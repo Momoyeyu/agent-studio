@@ -1,0 +1,2236 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent Studio — Keep your lead agent sharp</title>
+  <meta name="description" content="An open-source desktop workspace that organizes CLI coding agents into a multi-level leader and worker org tree, keeping leaders aligned while workers absorb execution noise." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='10' y='2.5' width='8' height='8' rx='2.2' fill='%232563EB'/%3E%3Cpath d='M14 10.5V16.5M6.5 16.5H21.5M6.5 16.5V20M21.5 16.5V20' stroke='%230F172A' stroke-width='1.8' stroke-linecap='round'/%3E%3Crect x='2.5' y='18.5' width='8' height='7' rx='2' fill='%23FFFFFF' stroke='%230F172A' stroke-width='1.8'/%3E%3Crect x='17.5' y='18.5' width='8' height='7' rx='2' fill='%23FFFFFF' stroke='%230D9488' stroke-width='1.8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="./shared/workflow.css" />
+  <style>
+    :root {
+      --canvas: #F2F4F7;
+      --surface: #FFFFFF;
+      --inset: #E8EDF3;
+      --inset-soft: #F7F9FC;
+      --ink: #0F172A;
+      --muted: #475569;
+      --faint: #64748B;
+      --line: #D5DDE8;
+      --leader: #2563EB;
+      --leader-soft: #EFF5FF;
+      --leader-line: #C3D7FE;
+      --worker: #0D9488;
+      --worker-soft: #ECFDF8;
+      --worker-line: #B5E8DF;
+      --warn: #D97706;
+      --warn-soft: #FFFBEB;
+      --warn-line: #FDE2B5;
+      --danger: #DC2626;
+
+      --app-bg: #161618;
+      --app-panel: #1D1D21;
+      --app-elevated: #28282E;
+      --app-selected: #34343D;
+      --app-line: #2C2C33;
+      --app-ink: #E8E8EC;
+      --app-muted: #8B8B96;
+
+      --font-sans: "Plus Jakarta Sans", "PingFang SC", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --max-w: 1280px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    h1, h2, h3, p { margin: 0; }
+    code, pre, .mono { font-family: var(--font-mono); }
+    [hidden] { display: none !important; }
+
+    :focus-visible {
+      outline: 2px solid var(--leader);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding-left: 32px;
+      padding-right: 32px;
+    }
+
+    /* ---------- Brand Mark ---------- */
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16.5px;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .brand svg { width: 26px; height: 26px; flex-shrink: 0; }
+
+    /* ---------- Sticky Header ---------- */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: rgba(242, 244, 247, 0.88);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--line);
+    }
+    .header-inner {
+      min-height: 68px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 20px;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .tab-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--inset);
+      border: 1px solid var(--line);
+    }
+    .tab-list { display: contents; }
+    .tab-btn, .nav-pill-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      line-height: 1.45;
+      padding: 7px 18px;
+      border-radius: 999px;
+      transition: background 0.2s var(--ease), color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+      white-space: nowrap;
+    }
+    .tab-btn:hover, .nav-pill-link:hover { color: var(--ink); }
+    .tab-btn[aria-selected="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(213, 221, 232, 0.7);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+      padding: 10px 18px;
+      line-height: 1.2;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+      white-space: nowrap;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn-sm { padding: 8px 14px; font-size: 13px; border-radius: 9px; }
+    .btn-primary { background: var(--leader); color: #fff; }
+    .btn-primary:hover { background: #1D4ED8; }
+    .btn-ink { background: var(--ink); color: #fff; }
+    .btn-ink:hover { background: #1E293B; }
+    .btn-ghost {
+      background: transparent;
+      color: var(--ink);
+      border-color: transparent;
+    }
+    .btn-ghost:hover { background: var(--inset); }
+    .btn-outline {
+      background: var(--surface);
+      border-color: var(--line);
+      color: var(--ink);
+    }
+    .btn-outline:hover { border-color: #B4C1D4; background: var(--inset-soft); }
+    .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+    /* ---------- Hero ---------- */
+    .hero {
+      padding-top: 64px;
+      padding-bottom: 72px;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: 56px;
+      align-items: center;
+    }
+    .hero-copy h1 {
+      font-size: clamp(42px, 4.55vw, 64px);
+      line-height: 1.05;
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      max-width: 12ch;
+    }
+    .hero-copy .lede {
+      margin-top: 24px;
+      font-size: 17.5px;
+      line-height: 1.6;
+      color: var(--muted);
+      max-width: 47ch;
+      letter-spacing: -0.01em;
+    }
+    .hero-actions {
+      margin-top: 32px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .hero-specs {
+      margin-top: 32px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 24px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .hero-specs span { display: inline-flex; align-items: center; gap: 7px; }
+    .hero-specs svg { width: 14px; height: 14px; color: var(--worker); flex-shrink: 0; }
+
+    /* ---------- Desktop Preview Instrument ---------- */
+    .preview-wrap {
+      min-width: 0;
+    }
+    .preview-hint {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 10px;
+      padding: 0 2px;
+    }
+    .preview-hint strong { color: var(--ink); font-weight: 600; }
+    .desktop-window {
+      background: var(--app-bg);
+      color: var(--app-ink);
+      border-radius: 14px;
+      border: 1px solid #0B0B0D;
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.06) inset,
+        0 24px 48px -24px rgba(15, 23, 42, 0.28),
+        0 2px 6px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+      font-size: 12px;
+      position: relative;
+      user-select: none;
+    }
+    .win-titlebar {
+      height: 38px;
+      display: flex;
+      align-items: center;
+      border-bottom: 1px solid var(--app-line);
+      padding-left: 14px;
+      gap: 12px;
+    }
+    .traffic { display: flex; gap: 7px; align-items: center; flex-shrink: 0; width: 54px; }
+    .traffic i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+    .traffic i:nth-child(1) { background: #FF5F57; }
+    .traffic i:nth-child(2) { background: #FEBC2E; }
+    .traffic i:nth-child(3) { background: #28C840; }
+    .win-crumb {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 212px;
+      flex-shrink: 0;
+      min-width: 0;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .win-crumb .proj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .win-crumb .slash { color: var(--app-muted); font-weight: 400; }
+    .win-crumb .task { color: var(--app-muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .win-nodebar {
+      flex: 1;
+      min-width: 0;
+      height: 100%;
+      border-left: 1px solid var(--app-line);
+      padding: 0 10px 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .win-node-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 500; }
+    .win-node-meta svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .win-node-meta svg.tree-crown { width: 11px; height: 11px; }
+    .win-node-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .win-actions { display: flex; gap: 4px; color: var(--app-muted); }
+    .win-actions svg { width: 13px; height: 13px; }
+
+    .win-body {
+      display: grid;
+      grid-template-columns: 42px 204px minmax(0, 1fr);
+      height: 350px;
+    }
+    .win-rail {
+      border-right: 1px solid var(--app-line);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 0;
+      color: var(--app-muted);
+    }
+    .rail-top { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+    .rail-item {
+      width: 28px; height: 28px;
+      display: grid; place-items: center;
+      border-radius: 8px;
+      font-size: 11.5px; font-weight: 600;
+    }
+    .rail-item.on { background: var(--app-selected); color: var(--app-ink); position: relative; }
+    .rail-item.on::before {
+      content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 2px;
+      border-radius: 2px; background: var(--app-ink);
+    }
+    .rail-item svg { width: 14px; height: 14px; }
+
+    .win-tree {
+      background: var(--app-panel);
+      border-right: 1px solid var(--app-line);
+      padding: 8px 6px;
+      overflow-y: auto;
+    }
+    .tree-row {
+      position: relative;
+      height: 28px;
+      display: flex;
+      align-items: center;
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--app-ink);
+      font-size: 12px;
+      font-family: var(--font-sans);
+      text-align: left;
+      padding: 0 6px 0 calc(4px + var(--depth, 0) * 14px);
+      border-radius: 4px;
+      gap: 5px;
+      transition: background 0.12s ease;
+    }
+    .tree-row:hover { background: rgba(40, 40, 46, 0.7); }
+    .tree-row[aria-selected="true"] { background: var(--app-selected); }
+    .tree-row:focus-visible { outline: 1px solid #5B9CF5; outline-offset: -1px; }
+    .tree-chev {
+      width: 12px; height: 12px; flex-shrink: 0;
+      color: var(--app-muted);
+      display: grid; place-items: center;
+    }
+    .tree-chev svg { width: 11px; height: 11px; }
+    .tree-chev.leaf { visibility: hidden; }
+    .tree-cli { width: 14px; height: 14px; flex-shrink: 0; display: grid; place-items: center; }
+    .tree-cli svg { width: 13px; height: 13px; }
+    .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-crown { width: 11px; height: 11px; color: #E5B567; flex-shrink: 0; }
+    .tree-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .dot-idle { background: #4CC38A; }
+    .dot-running { background: #5B9CF5; animation: pulse-dot 1.6s ease-in-out infinite; }
+    .dot-warn { background: #E5B567; }
+    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .win-term {
+      background: var(--app-bg);
+      padding: 10px 12px;
+      overflow: auto;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.6;
+      user-select: text;
+    }
+    .term-line { white-space: pre-wrap; word-break: break-word; color: #C8C8D0; }
+    .term-line.dim { color: var(--app-muted); }
+    .term-line.blue { color: #7DB3FF; }
+    .term-line.green { color: #4CC38A; }
+    .term-line.amber { color: #E5B567; }
+    .term-line.red { color: #E06C75; }
+    .term-line.bright { color: #FFFFFF; font-weight: 500; }
+    .term-caret {
+      display: inline-block; width: 6px; height: 12px;
+      background: #8B8B96; vertical-align: -2px; margin-left: 2px;
+    }
+
+    .ctx-menu {
+      position: absolute;
+      z-index: 20;
+      min-width: 164px;
+      background: var(--app-elevated);
+      border: 1px solid #3A3A44;
+      border-radius: 10px;
+      padding: 5px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+      font-size: 12px;
+    }
+    .ctx-menu button {
+      display: flex; width: 100%; align-items: center; justify-content: space-between;
+      background: transparent; border: 0; color: var(--app-ink);
+      padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px;
+    }
+    .ctx-menu button:hover { background: var(--app-selected); }
+    .ctx-menu button span:last-child { color: var(--app-muted); font-size: 11px; }
+    .ctx-menu button.danger { color: #E06C75; }
+
+    /* Context Purity Strip beneath Desktop Window */
+    .purity-strip {
+      margin-top: 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 13px 16px;
+      display: grid;
+      grid-template-columns: auto minmax(120px, 1fr) auto;
+      align-items: center;
+      gap: 14px;
+    }
+    .purity-label { min-width: 0; }
+    .purity-label .k { font-size: 12px; font-weight: 600; color: var(--muted); display: block; }
+    .purity-label .v { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; margin-top: 1px; }
+    .purity-label .v code { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+    .purity-meter {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--inset);
+      border: 1px solid var(--line);
+      overflow: hidden;
+      display: flex;
+    }
+    .purity-signal { background: var(--leader); height: 100%; transition: width 0.45s var(--ease); }
+    .purity-noise { background: var(--warn); height: 100%; transition: width 0.45s var(--ease); }
+    .purity-readout { text-align: right; min-width: 110px; }
+    .purity-readout .num { font-size: 17px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+    .purity-readout .cap { font-size: 11.5px; color: var(--muted); }
+    .purity-note {
+      grid-column: 1 / -1;
+      font-size: 12.5px;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+      padding-top: 9px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .purity-legend { display: inline-flex; gap: 14px; font-size: 11.5px; flex-shrink: 0; }
+    .purity-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
+
+    /* ---------- Signature Context Comparison ---------- */
+    .section-pad { padding: 72px 0; }
+    .instrument {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .inst-head {
+      padding: 32px 36px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 24px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--line);
+    }
+    .inst-head h2 {
+      font-size: clamp(28px, 3.1vw, 40px);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      max-width: 20ch;
+    }
+    .inst-head p { margin-top: 10px; color: var(--muted); font-size: 15.5px; max-width: 52ch; }
+    .seg-control {
+      display: inline-flex;
+      padding: 4px;
+      gap: 3px;
+      border-radius: 11px;
+      background: var(--inset);
+      border: 1px solid var(--line);
+      flex-shrink: 0;
+    }
+    .seg-control button {
+      border: 0;
+      background: transparent;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--muted);
+      letter-spacing: -0.01em;
+      transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .seg-control button[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1), inset 0 0 0 1px rgba(213, 221, 232, 0.8);
+    }
+
+    .inst-body {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+    }
+    .inst-readout {
+      padding: 32px 36px;
+      border-right: 1px solid var(--line);
+      background: var(--inset-soft);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 28px;
+    }
+    .readout-kicker { font-size: 13.5px; font-weight: 600; color: var(--muted); }
+    .readout-big {
+      margin-top: 8px;
+      font-size: clamp(64px, 6.5vw, 88px);
+      line-height: 1;
+      font-weight: 700;
+      letter-spacing: -0.045em;
+      font-variant-numeric: tabular-nums;
+      transition: color 0.25s ease;
+    }
+    .readout-big.is-clean { color: var(--leader); }
+    .readout-big.is-polluted { color: var(--warn); }
+    .readout-desc { margin-top: 14px; font-size: 14.5px; line-height: 1.6; color: var(--muted); max-width: 34ch; }
+    .readout-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      align-self: flex-start;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .readout-status i { width: 8px; height: 8px; border-radius: 50%; }
+    .readout-status.ok { color: #0F766E; border-color: var(--worker-line); background: var(--worker-soft); }
+    .readout-status.ok i { background: var(--worker); }
+    .readout-status.warn { color: #B45309; border-color: var(--warn-line); background: var(--warn-soft); }
+    .readout-status.warn i { background: var(--warn); }
+
+    .inst-viz { padding: 28px 36px 30px; display: flex; flex-direction: column; gap: 24px; }
+    .scrubber-box { padding-bottom: 6px; }
+    .scrubber-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+    .scrubber-top span:last-child { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+    input[type="range"].scrubber {
+      width: 100%;
+      appearance: none;
+      -webkit-appearance: none;
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(to right, var(--leader) 0%, var(--leader) var(--fill, 100%), var(--inset) var(--fill, 100%), var(--inset) 100%);
+      outline-offset: 6px;
+      margin: 6px 0;
+    }
+    input[type="range"].scrubber::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 20px; height: 20px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 2px solid var(--ink);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
+      cursor: grab;
+    }
+    input[type="range"].scrubber::-moz-range-thumb {
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 2px solid var(--ink);
+      cursor: grab;
+    }
+    .scrubber-ticks {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 8px;
+      font-size: 11.5px;
+      color: var(--faint);
+    }
+    .scrubber-ticks button {
+      background: transparent; border: 0; padding: 2px 0;
+      color: inherit; font-size: inherit; font-weight: 500;
+    }
+    .scrubber-ticks button:hover, .scrubber-ticks button.on { color: var(--ink); }
+
+    .budget-rows { display: flex; flex-direction: column; gap: 14px; }
+    .budget-row {
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      padding: 13px 16px;
+      background: var(--surface);
+      transition: border-color 0.2s ease, opacity 0.2s ease;
+    }
+    .budget-row.tone-warn { border-color: var(--warn-line); background: #FFFDF7; }
+    .budget-row.tone-leader { border-color: var(--leader-line); }
+    .budget-row.tone-worker { border-color: var(--worker-line); }
+    .budget-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+    .budget-name { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .budget-name code { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+    .budget-pct { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    .budget-bar {
+      height: 9px;
+      border-radius: 999px;
+      background: var(--inset);
+      overflow: hidden;
+      display: flex;
+    }
+    .budget-fill-signal { background: var(--leader); height: 100%; transition: width 0.4s var(--ease); }
+    .budget-fill-noise { background: var(--warn); height: 100%; transition: width 0.4s var(--ease); }
+    .budget-row.tone-worker .budget-fill-signal { background: var(--worker); }
+    .budget-sub { margin-top: 7px; font-size: 12.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .inst-foot {
+      border-top: 1px solid var(--line);
+      padding-top: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .cmd-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      background: var(--inset-soft);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink);
+    }
+
+    /* ---------- Editorial Chapters ---------- */
+    .chapters { border-top: 1px solid var(--line); }
+    .chapter {
+      padding: 88px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .chapter-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: 64px;
+      align-items: center;
+    }
+    .chapter.flip .chapter-copy { order: 2; }
+    .chapter.flip .chapter-visual { order: 1; }
+    .chapter-index {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--leader);
+      margin-bottom: 18px;
+    }
+    .chapter-index::before { content: ""; width: 22px; height: 1.5px; background: var(--leader); }
+    .chapter-copy h3 {
+      font-size: clamp(28px, 3vw, 40px);
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      max-width: 15ch;
+    }
+    .chapter-copy p {
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1.65;
+      max-width: 44ch;
+    }
+    .chapter-points {
+      margin: 24px 0 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      font-size: 14px;
+      color: var(--ink);
+    }
+    .chapter-points li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; }
+    .chapter-points svg { width: 16px; height: 16px; color: var(--worker); flex-shrink: 0; margin-top: 2px; }
+    .chapter-points code { font-size: 12.5px; background: var(--inset); padding: 1px 5px; border-radius: 4px; }
+    .chapter-copy .btn { margin-top: 26px; }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .panel-bar {
+      min-height: 44px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--inset-soft);
+    }
+
+    /* Chapter 1: Prompt -> Org Builder */
+    .prompt-box {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: flex-start;
+      gap: 12px;
+      font-size: 13.5px;
+      line-height: 1.55;
+    }
+    .prompt-tag {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--leader);
+      background: var(--leader-soft);
+      border: 1px solid var(--leader-line);
+      padding: 2px 7px;
+      border-radius: 6px;
+      white-space: nowrap;
+      margin-top: 1px;
+    }
+    .org-sim {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      min-height: 260px;
+    }
+    .org-cli {
+      background: #121620;
+      color: #D5DCE8;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.7;
+      overflow-x: auto;
+    }
+    .org-cli div { white-space: pre-wrap; word-break: break-word; }
+    .org-cli .p { color: #7DB3FF; }
+    .org-cli .ok { color: #34D399; }
+    .org-cli .dim { color: #7C879B; }
+    .org-diagram {
+      padding: 18px 12px;
+      display: grid;
+      place-items: center;
+      background-image: radial-gradient(#DFE6EF 1px, transparent 1.1px);
+      background-size: 16px 16px;
+    }
+    .org-diagram svg { width: 100%; max-width: 250px; height: auto; overflow: visible; }
+    .org-edge { stroke: #B8C4D6; stroke-width: 1.5; fill: none; transition: opacity 0.3s ease; }
+    .org-node { transition: opacity 0.3s var(--ease), transform 0.3s var(--ease); transform-origin: center; }
+    .org-node.is-hidden, .org-edge.is-hidden { opacity: 0; }
+    .org-node rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
+    .org-node.leader rect { stroke: var(--leader); fill: var(--leader-soft); }
+    .org-node.worker rect { stroke: var(--worker-line); fill: var(--surface); }
+    .org-node text { font-family: var(--font-sans); font-size: 11px; font-weight: 600; fill: var(--ink); text-anchor: middle; }
+    .org-node .sub { font-family: var(--font-mono); font-size: 9px; font-weight: 400; fill: var(--muted); }
+
+    /* Chapter 2: Audit Console */
+    .audit-controls {
+      display: flex;
+      gap: 8px;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+      flex-wrap: wrap;
+    }
+    .audit-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+      min-height: 256px;
+    }
+    .audit-out {
+      background: #121620;
+      color: #CBD5E1;
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.65;
+      border-right: 1px solid var(--line);
+    }
+    .audit-side { padding: 16px; display: flex; flex-direction: column; gap: 14px; background: var(--inset-soft); }
+    .audit-stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
+    .audit-stat .lbl { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+    .audit-stat .val { font-size: 13px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .audit-stat .track { margin-top: 8px; height: 6px; border-radius: 99px; background: var(--inset); overflow: hidden; }
+    .audit-stat .fill { height: 100%; background: var(--leader); border-radius: 99px; transition: width 0.4s var(--ease), background 0.25s ease; }
+
+    /* Chapter 3: CLI Matrix & Isolation */
+    .preset-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .preset-table th {
+      text-align: left; font-weight: 600; color: var(--muted); font-size: 12px;
+      padding: 10px 16px; background: var(--inset-soft); border-bottom: 1px solid var(--line);
+    }
+    .preset-table td { padding: 9px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    .preset-table tr:last-child td { border-bottom: 0; }
+    .preset-table .cli-cell { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .preset-table .cli-cell svg { width: 14px; height: 14px; flex-shrink: 0; }
+    .preset-table code { font-size: 11.5px; color: var(--muted); }
+    .alias-band {
+      padding: 14px 16px;
+      background: var(--leader-soft);
+      border-top: 1px solid var(--leader-line);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .alias-band code { font-size: 11.5px; background: var(--surface); padding: 3px 7px; border-radius: 5px; border: 1px solid var(--leader-line); }
+    .fs-tree {
+      padding: 14px 16px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.7;
+      color: var(--ink);
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 2px 16px;
+      align-items: baseline;
+    }
+    .fs-tree .note { color: var(--faint); font-size: 11px; text-align: right; }
+    .fs-tree .hl { color: var(--worker); font-weight: 500; }
+
+    /* ---------- Quick Start Footer Band ---------- */
+    .quickstart {
+      padding: 72px 0 64px;
+    }
+    .qs-band {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+      overflow: hidden;
+    }
+    .qs-copy { padding: 40px; }
+    .qs-copy h2 { font-size: clamp(26px, 2.8vw, 36px); line-height: 1.15; letter-spacing: -0.03em; font-weight: 700; }
+    .qs-copy p { margin-top: 14px; color: var(--muted); font-size: 15px; max-width: 40ch; }
+    .qs-badges { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 12px; font-weight: 600; color: var(--muted);
+      border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px;
+      background: var(--inset-soft);
+    }
+    .badge svg { width: 13px; height: 13px; }
+    .qs-code {
+      background: var(--inset);
+      border-left: 1px solid var(--line);
+      padding: 32px 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 14px;
+    }
+    .qs-code-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    .code-well {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 16px 18px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.85;
+      overflow-x: auto;
+      color: var(--ink);
+    }
+    .code-well .cm { color: var(--faint); }
+    .code-well .pr { color: var(--leader); user-select: none; }
+
+    .site-footer {
+      border-top: 1px solid var(--line);
+      padding: 26px 0 34px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 10px 20px; font-weight: 500; }
+    .footer-links a:hover, .footer-links button:hover { color: var(--ink); }
+    .footer-links button { background: none; border: 0; padding: 0; font: inherit; color: inherit; }
+
+    /* ---------- Workflow Tab Overrides ---------- */
+    .tab-intro { padding: 52px 0 28px; }
+    .tab-intro h1 {
+      font-size: clamp(30px, 3.5vw, 44px);
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      max-width: 24ch;
+    }
+    .tab-intro p { margin-top: 12px; color: var(--muted); font-size: 16px; max-width: 62ch; }
+    .workflow-stage { padding-bottom: 72px; }
+    .as-wf {
+      --wf-bg: #F2F4F7;
+      --wf-surface: #FFFFFF;
+      --wf-surface-2: #F7F9FC;
+      --wf-fg: #0F172A;
+      --wf-muted: #475569;
+      --wf-line: #D5DDE8;
+      --wf-edge: #94A3B8;
+      --wf-dot: #DDE4EE;
+      --wf-shell: #475569;
+      --wf-shell-zone: #F7F9FC;
+      --wf-shell-line: #D5DDE8;
+      --wf-kernel: #2563EB;
+      --wf-kernel-zone: #EFF5FF;
+      --wf-kernel-line: #C3D7FE;
+      --wf-pipe: #DBEAFE;
+      --wf-org: #0D9488;
+      --wf-org-zone: #F0FDF9;
+      --wf-org-line: #B5E8DF;
+      --wf-ws: #D97706;
+      --wf-ws-zone: #FFFBEB;
+      --wf-ws-line: #FDE2B5;
+      --wf-leader: #2563EB;
+      --wf-leader-t: #EFF5FF;
+      --wf-worker: #0D9488;
+      --wf-worker-t: #ECFDF8;
+      --wf-warn: #D97706;
+      --wf-warn-t: #FEF3C7;
+      --wf-display: "Plus Jakarta Sans", "PingFang SC", system-ui, sans-serif;
+      --wf-body: "Plus Jakarta Sans", "PingFang SC", system-ui, sans-serif;
+      --wf-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    .as-wf-bar, .as-wf-canvas { border-radius: 12px; }
+    .as-wf-card { border-radius: 12px; padding: 16px 18px; }
+    .as-wf-card figcaption {
+      font-family: var(--wf-body);
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      text-transform: none;
+    }
+    .as-wf-tab { border-radius: 8px; font-weight: 600; letter-spacing: -0.01em; }
+    .as-wf-tab[aria-selected="true"] { background: var(--leader); border-color: var(--leader); color: #fff; }
+    .as-wf-ib, .as-wf-seg { border-radius: 8px; }
+    @media (max-width: 900px) {
+      .as-wf-bar { grid-template-columns: minmax(0, 1fr); }
+      .as-wf-ctrl { justify-content: flex-start; }
+    }
+
+    /* ---------- CLI & Skill Tab ---------- */
+    .cli-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: 28px;
+      padding-bottom: 72px;
+      align-items: start;
+    }
+    .filter-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+    .filter-pill {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      transition: all 0.15s ease;
+    }
+    .filter-pill:hover { border-color: #B4C1D4; color: var(--ink); }
+    .filter-pill[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .cmd-list { display: flex; flex-direction: column; }
+    .cmd-item {
+      display: grid;
+      grid-template-columns: 154px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 14px;
+      width: 100%;
+      text-align: left;
+      padding: 13px 18px;
+      background: var(--surface);
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      transition: background 0.14s ease;
+    }
+    .cmd-item:last-child { border-bottom: 0; }
+    .cmd-item:hover { background: var(--inset-soft); }
+    .cmd-item[aria-selected="true"] { background: var(--leader-soft); box-shadow: inset 3px 0 0 var(--leader); }
+    .cmd-item .cmd-name { font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--ink); }
+    .cmd-item .cmd-desc { font-size: 13.5px; color: var(--muted); }
+    .cmd-item .cmd-cat { font-size: 11.5px; font-weight: 600; color: var(--faint); }
+    .cmd-detail { margin-top: 16px; }
+    .cmd-detail-body { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; }
+    .cmd-detail-body p { font-size: 14.5px; color: var(--muted); }
+    .cmd-syntax { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); background: var(--inset); padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
+
+    /* Alias Builder */
+    .alias-builder { position: sticky; top: 88px; }
+    .alias-form { padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; border-bottom: 1px solid var(--line); }
+    .field label { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 6px; color: var(--ink); }
+    .field input[type="text"] {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--inset-soft);
+    }
+    .field input[type="text"]:focus { outline: 2px solid var(--leader); outline-offset: 1px; border-color: var(--leader); }
+    .base-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .base-btn {
+      border: 1px solid var(--line);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 7px 6px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      transition: all 0.15s ease;
+    }
+    .base-btn:hover { border-color: #B4C1D4; color: var(--ink); }
+    .base-btn[aria-pressed="true"] { background: var(--leader-soft); border-color: var(--leader); color: var(--leader); font-weight: 600; }
+    .mode-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .mode-btn {
+      border: 1px solid var(--line); background: var(--surface); border-radius: 8px;
+      padding: 7px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted);
+    }
+    .mode-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .alias-out { padding: 20px 22px; background: var(--inset-soft); display: flex; flex-direction: column; gap: 14px; }
+    .inherit-list { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+    .inherit-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+    .inherit-row dt { color: var(--muted); font-weight: 500; }
+    .inherit-row dd { margin: 0; font-family: var(--font-mono); font-size: 11.5px; word-break: break-word; }
+
+    /* Copy Button */
+    .copy-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--muted);
+      font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 7px;
+      transition: all 0.15s ease;
+    }
+    .copy-btn:hover { color: var(--ink); border-color: #B4C1D4; }
+    .copy-btn.copied { color: var(--worker); border-color: var(--worker-line); background: var(--worker-soft); }
+    .copy-btn svg { width: 13px; height: 13px; }
+
+    /* ---------- Responsive ---------- */
+    @media (max-width: 980px) {
+      .header-inner {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 10px 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+      }
+      .tab-bar { grid-column: 1 / -1; grid-row: 2; justify-self: center; max-width: 100%; }
+    }
+
+    @media (max-width: 1100px) {
+      .hero-grid { grid-template-columns: 1fr; gap: 44px; }
+      .hero-copy h1 { max-width: 15ch; }
+      .hero-copy .lede { max-width: 58ch; }
+      .inst-body { grid-template-columns: 1fr; }
+      .inst-readout { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; flex-wrap: wrap; }
+      .chapter-grid { grid-template-columns: 1fr; gap: 36px; }
+      .chapter.flip .chapter-copy { order: 1; }
+      .chapter.flip .chapter-visual { order: 2; }
+      .chapter-copy h3, .chapter-copy p { max-width: 56ch; }
+      .qs-band { grid-template-columns: 1fr; }
+      .qs-code { border-left: 0; border-top: 1px solid var(--line); }
+      .cli-layout { grid-template-columns: 1fr; }
+      .alias-builder { position: static; }
+    }
+
+    @media (max-width: 760px) {
+      .container { padding-left: 18px; padding-right: 18px; }
+      .header-inner {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 10px 12px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+      }
+      .tab-bar { grid-column: 1 / -1; grid-row: 2; width: 100%; justify-self: stretch; justify-content: space-between; }
+      .tab-btn, .nav-pill-link { flex: 1 1 0; min-width: 0; padding: 7px 8px; text-align: center; }
+      .header-right { gap: 4px; }
+      .header-right .btn-ghost { padding: 8px 10px; }
+      .header-right .btn-ink { padding: 7px 12px; }
+      .hero { padding-top: 36px; padding-bottom: 48px; }
+      .hero-actions .btn { flex: 1; }
+      .preview-hint span:last-child { display: none; }
+      .win-body { grid-template-columns: 132px minmax(0, 1fr); height: 320px; }
+      .win-rail { display: none; }
+      .win-crumb { width: 118px; }
+      .win-tree { padding: 6px 4px; }
+      .tree-row { font-size: 11px; padding-left: calc(2px + var(--depth, 0) * 10px); gap: 4px; }
+      .tree-crown { display: none; }
+      .win-term { font-size: 10px; padding: 8px 10px; }
+      .purity-strip { grid-template-columns: 1fr auto; gap: 10px; }
+      .purity-meter { grid-column: 1 / -1; grid-row: 2; }
+      .section-pad { padding: 48px 0; }
+      .inst-head, .inst-readout, .inst-viz { padding: 22px 20px; }
+      .seg-control { width: 100%; }
+      .seg-control button { flex: 1; padding: 9px 10px; }
+      .scrubber-ticks { font-size: 10.5px; }
+      .chapter { padding: 56px 0; }
+      .org-sim, .audit-grid { grid-template-columns: 1fr; }
+      .org-diagram { padding: 20px 16px 24px; }
+      .audit-out { border-right: 0; border-bottom: 1px solid var(--line); min-height: 200px; }
+      .fs-tree { grid-template-columns: 1fr; }
+      .fs-tree .note { text-align: left; margin-bottom: 6px; }
+      .qs-copy, .qs-code { padding: 26px 20px; }
+      .cmd-item { grid-template-columns: 1fr; padding: 12px 14px; gap: 4px; }
+      .cmd-item .cmd-cat { display: none; }
+      .cmd-item .cmd-desc { font-size: 13px; }
+      .base-grid { grid-template-columns: repeat(4, 1fr); }
+      .alias-builder { scroll-margin-top: 140px; }
+    }
+
+    @media (max-width: 460px) {
+      .win-crumb { width: auto; flex: 1; padding-right: 8px; }
+      .win-crumb .slash, .win-crumb .task { display: none; }
+      .win-nodebar { flex: 0 0 auto; padding-left: 10px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#product" data-goto-tab="product" aria-label="Agent Studio home">
+        <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <rect x="10" y="2.5" width="8" height="8" rx="2.2" fill="#2563EB" />
+          <path d="M14 10.5V16.5M6.5 16.5H21.5M6.5 16.5V20M21.5 16.5V20" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="2.5" y="18.5" width="8" height="7" rx="2" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8" />
+          <rect x="17.5" y="18.5" width="8" height="7" rx="2" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" />
+        </svg>
+        <span>Agent Studio</span>
+      </a>
+
+      <nav class="tab-bar" aria-label="Product sections">
+        <div class="tab-list" role="tablist" aria-label="Site sections">
+          <button class="tab-btn" id="tab-product" role="tab" aria-selected="true" aria-controls="panel-product" data-tab="product" type="button">Product</button>
+          <button class="tab-btn" id="tab-workflow" role="tab" aria-selected="false" aria-controls="panel-workflow" data-tab="workflow" type="button" tabindex="-1">Workflow</button>
+          <button class="tab-btn" id="tab-cli" role="tab" aria-selected="false" aria-controls="panel-cli" data-tab="cli" type="button" tabindex="-1">CLI &amp; Skill</button>
+        </div>
+        <a href="./ui/" class="nav-pill-link">UI Kit</a>
+      </nav>
+
+      <div class="header-right">
+        <a class="btn btn-ghost btn-sm" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.75 2.69 1.25 3.35.95.1-.74.4-1.25.72-1.53-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.35.78 1.05.78 2.12 0 1.53-.01 2.76-.01 3.14 0 .3.2.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          <span>GitHub</span>
+        </a>
+        <a class="btn btn-ink btn-sm" href="#quick-start" data-download>Download</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ==================== TAB 1: PRODUCT ==================== -->
+    <section id="panel-product" role="tabpanel" aria-labelledby="tab-product">
+      <div class="container hero">
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <h1>Keep your lead agent sharp. Let workers carry the noise.</h1>
+            <p class="lede">Coding agents lose track of your goal once build logs, stack traces, and trial edits fill their context. Agent Studio organizes CLI agents into a leader and worker org tree, so leaders stay aligned while workers handle the messy execution in isolated terminals.</p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#quick-start" data-download>Get started free</a>
+              <button class="btn btn-outline" type="button" data-goto-tab="workflow">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.5v9l7.5-4.5L5 3.5Z" fill="currentColor"/></svg>
+                Watch live workflow
+              </button>
+            </div>
+            <div class="hero-specs">
+              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>MIT open source</span>
+              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Zero startup prompt injection</span>
+              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Runs locally on macOS &amp; Linux</span>
+            </div>
+          </div>
+
+          <div class="preview-wrap">
+            <div class="preview-hint">
+              <span><strong>Interactive desktop preview</strong></span>
+              <span>Click a node to switch terminals, right-click for actions</span>
+            </div>
+            <div class="desktop-window" id="desktop-window">
+              <div class="win-titlebar">
+                <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+                <div class="win-crumb"><span class="proj">acme-app</span><span class="slash">/</span><span class="task">v2-launch</span></div>
+                <div class="win-nodebar">
+                  <div class="win-node-meta" id="win-node-meta"></div>
+                  <div class="win-actions" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none"><path d="M3 3.5h4l1.5 2H13v7H3v-9Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                    <svg viewBox="0 0 16 16" fill="none"><path d="M12.5 6A5 5 0 1 0 13 9.5M12.5 2.5V6H9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <svg viewBox="0 0 16 16" fill="none"><rect x="4" y="4" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3"/></svg>
+                  </div>
+                </div>
+              </div>
+              <div class="win-body">
+                <div class="win-rail" aria-hidden="true">
+                  <div class="rail-top">
+                    <div class="rail-item on">A</div>
+                    <div class="rail-item">D</div>
+                    <div class="rail-item"><svg viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
+                  </div>
+                  <div class="rail-item"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.3"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div>
+                </div>
+                <div class="win-tree" role="tree" aria-label="Agent org tree" id="win-tree"></div>
+                <div class="win-term" id="win-term" aria-live="polite"></div>
+              </div>
+              <div class="ctx-menu" id="ctx-menu" hidden></div>
+            </div>
+
+            <div class="purity-strip">
+              <div class="purity-label">
+                <span class="k">Context purity</span>
+                <span class="v"><span id="purity-node">leader</span> <code id="purity-id">n-root01</code></span>
+              </div>
+              <div class="purity-meter" role="meter" aria-label="Context window usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14" id="purity-meter">
+                <div class="purity-signal" id="purity-signal" style="width: 10%"></div>
+                <div class="purity-noise" id="purity-noise" style="width: 4%"></div>
+              </div>
+              <div class="purity-readout">
+                <div class="num" id="purity-num">86% clean</div>
+                <div class="cap" id="purity-cap">14% context used</div>
+              </div>
+              <div class="purity-note">
+                <span id="purity-desc">Holds your original spec and reviews concise summaries. Never reads raw build logs.</span>
+                <span class="purity-legend">
+                  <span><i style="background:var(--leader)"></i>Goal &amp; decisions</span>
+                  <span><i style="background:var(--warn)"></i>Logs &amp; trial edits</span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Signature Bold Moment: Context Pollution Comparison -->
+      <div class="container section-pad" style="padding-top: 12px;">
+        <div class="instrument" id="comparison">
+          <div class="inst-head">
+            <div>
+              <h2>One context window fills up. An org tree keeps it clean.</h2>
+              <p>Scrub through a 45-minute feature build to see where build logs and trial edits end up.</p>
+            </div>
+            <div class="seg-control" role="group" aria-label="Architecture mode">
+              <button type="button" data-mode="flat" aria-pressed="false">Flat single agent</button>
+              <button type="button" data-mode="tree" aria-pressed="true">Agent Studio org tree</button>
+            </div>
+          </div>
+
+          <div class="inst-body">
+            <div class="inst-readout">
+              <div>
+                <div class="readout-kicker" id="cmp-kicker">Root leader context used</div>
+                <div class="readout-big is-clean" id="cmp-big">14%</div>
+                <p class="readout-desc" id="cmp-desc">Your lead agent holds the spec, acceptance criteria, and two crisp worker summaries. Nothing else enters its context.</p>
+              </div>
+              <div class="readout-status ok" id="cmp-status"><i></i><span>Original goal intact</span></div>
+            </div>
+
+            <div class="inst-viz">
+              <div class="scrubber-box">
+                <div class="scrubber-top">
+                  <span>Session timeline</span>
+                  <span id="cmp-time">45 min</span>
+                </div>
+                <input type="range" class="scrubber" id="cmp-range" min="0" max="4" step="1" value="4" aria-label="Session progress" />
+                <div class="scrubber-ticks" id="cmp-ticks">
+                  <button type="button" data-step="0">Brief</button>
+                  <button type="button" data-step="1">First build</button>
+                  <button type="button" data-step="2">Test failures</button>
+                  <button type="button" data-step="3">Trial edits</button>
+                  <button type="button" data-step="4" class="on">45 min in</button>
+                </div>
+              </div>
+
+              <div class="budget-rows" id="cmp-rows"></div>
+
+              <div class="inst-foot" id="cmp-foot"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Editorial Chapters -->
+      <div class="chapters">
+        <!-- Chapter 01 -->
+        <section class="chapter">
+          <div class="container chapter-grid">
+            <div class="chapter-copy">
+              <span class="chapter-index">Chapter 01</span>
+              <h3>One prompt builds an org chart.</h3>
+              <p>Agents boot with zero injected prompts. When you type <code class="mono" style="font-size:14px">/agent-studio</code>, the node loads the team skill on demand and recruits a multi-level hierarchy with the <code class="mono" style="font-size:14px">studio</code> CLI.</p>
+              <ul class="chapter-points">
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Any node with children automatically becomes a <code>leader</code>.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mix models and CLIs per node. Give leaders stronger models and workers fast ones.</span></li>
+              </ul>
+              <button class="btn btn-outline btn-sm" type="button" id="org-replay">Replay team setup</button>
+            </div>
+            <div class="chapter-visual">
+              <div class="panel">
+                <div class="panel-bar">
+                  <span>Root leader terminal</span>
+                  <span id="org-step-label">4 of 4 commands complete</span>
+                </div>
+                <div class="prompt-box">
+                  <span class="prompt-tag">/agent-studio</span>
+                  <span>Create <strong>ui</strong> and <strong>api</strong> leaders using Claude in auto mode, each with one Codex worker in full-access mode.</span>
+                </div>
+                <div class="org-sim">
+                  <div class="org-cli" id="org-cli" aria-live="polite"></div>
+                  <div class="org-diagram">
+                    <svg viewBox="0 0 240 200" role="img" aria-label="Generated org chart">
+                      <path class="org-edge is-hidden" data-vis="1" d="M120 42V64M60 64H180M60 64V82M180 64V82" />
+                      <path class="org-edge is-hidden" data-vis="3" d="M60 118V148" />
+                      <path class="org-edge is-hidden" data-vis="4" d="M180 118V148" />
+
+                      <g class="org-node leader" data-vis="0">
+                        <rect x="72" y="10" width="96" height="32" rx="7" />
+                        <text x="120" y="24">leader</text>
+                        <text x="120" y="36" class="sub">claude (auto)</text>
+                      </g>
+                      <g class="org-node leader is-hidden" data-vis="1">
+                        <rect x="18" y="82" width="84" height="36" rx="7" />
+                        <text x="60" y="97">ui</text>
+                        <text x="60" y="110" class="sub">claude (auto)</text>
+                      </g>
+                      <g class="org-node leader is-hidden" data-vis="2">
+                        <rect x="138" y="82" width="84" height="36" rx="7" />
+                        <text x="180" y="97">api</text>
+                        <text x="180" y="110" class="sub">claude (auto)</text>
+                      </g>
+                      <g class="org-node worker is-hidden" data-vis="3">
+                        <rect x="8" y="148" width="104" height="38" rx="7" />
+                        <text x="60" y="164">ui-worker</text>
+                        <text x="60" y="178" class="sub">codex (full-access)</text>
+                      </g>
+                      <g class="org-node worker is-hidden" data-vis="4">
+                        <rect x="128" y="148" width="104" height="38" rx="7" />
+                        <text x="180" y="164">api-worker</text>
+                        <text x="180" y="178" class="sub">codex (full-access)</text>
+                      </g>
+                    </svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Chapter 02 -->
+        <section class="chapter">
+          <div class="container chapter-grid flip">
+            <div class="chapter-copy">
+              <span class="chapter-index">Chapter 02</span>
+              <h3>Supervise without drowning in logs.</h3>
+              <p>Spot-check a busy worker with a bounded, ANSI-stripped tail. When it drifts off spec, send Esc and a one-line correction while your leader's context barely moves.</p>
+              <ul class="chapter-points">
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span><code>studio peek</code> caps output at 60 lines and 4KB of clean plain text.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span><code>studio interrupt</code> sends Esc, waits for the prompt, then delivers your redirect.</span></li>
+              </ul>
+            </div>
+            <div class="chapter-visual">
+              <div class="panel">
+                <div class="panel-bar">
+                  <span>Leader audit console: <code class="mono">@ui-worker</code></span>
+                  <span id="audit-badge">Drifting off spec</span>
+                </div>
+                <div class="audit-controls">
+                  <button class="btn btn-outline btn-sm" type="button" id="btn-peek">Peek last 40 lines</button>
+                  <button class="btn btn-ink btn-sm" type="button" id="btn-interrupt">Interrupt &amp; redirect</button>
+                </div>
+                <div class="audit-grid">
+                  <div class="audit-out" id="audit-out" aria-live="polite"></div>
+                  <div class="audit-side">
+                    <div class="audit-stat">
+                      <div class="lbl"><span>ui-leader context</span><span id="audit-leader-pct">21%</span></div>
+                      <div class="track"><div class="fill" id="audit-leader-fill" style="width:21%"></div></div>
+                      <div style="font-size:11.5px;color:var(--muted);margin-top:6px" id="audit-leader-note">Clean module spec only</div>
+                    </div>
+                    <div class="audit-stat">
+                      <div class="lbl"><span>ui-worker status</span></div>
+                      <div class="val" id="audit-worker-state" style="color:var(--warn)">Refactoring theme tokens</div>
+                      <div style="font-size:11.5px;color:var(--muted);margin-top:6px" id="audit-worker-note">84% context filled with CSS trial diffs</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Chapter 03 -->
+        <section class="chapter">
+          <div class="container chapter-grid">
+            <div class="chapter-copy">
+              <span class="chapter-index">Chapter 03</span>
+              <h3>Every CLI, zero lock-in.</h3>
+              <p>Built-in presets cover public coding CLIs. Need your own launcher? Register a wrapper alias that inherits the base CLI's flags and session resume. Every task stays isolated in one shared folder.</p>
+              <ul class="chapter-points">
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Aliases inherit permission flags, <code>--model</code>, and native UUID resume.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Automatic <code>.gitignore</code> keeps parallel task databases out of <code>git status</code>.</span></li>
+              </ul>
+              <button class="btn btn-outline btn-sm" type="button" data-goto-tab="cli">Try the alias builder</button>
+            </div>
+            <div class="chapter-visual">
+              <div class="panel">
+                <table class="preset-table">
+                  <thead>
+                    <tr><th>Built-in preset</th><th>Preset ID</th><th>Auto-edit mode flag</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" stroke="#D97757" stroke-width="2.4" stroke-linecap="round"/></svg>Claude Code</span></td><td><code>claude</code></td><td><code>--permission-mode acceptEdits</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="#475569" stroke-width="1.8"/><path d="M12 7.2 16.4 9.7v4.6L12 16.8l-4.4-2.5V9.7L12 7.2Z" fill="#475569" opacity=".65"/></svg>Codex</span></td><td><code>codex</code></td><td><code>--ask-for-approval never</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5c.7 5.4 4.1 8.8 9.5 9.5-5.4.7-8.8 4.1-9.5 9.5-.7-5.4-4.1-8.8-9.5-9.5 5.4-.7 8.8-4.1 9.5-9.5Z" fill="#5B9CF5"/></svg>Gemini CLI</span></td><td><code>gemini</code></td><td><code>--approval-mode auto_edit</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#2563EB" stroke-width="2"/><path d="M8 7v10M15.5 7 10.5 12l5 5" stroke="#2563EB" stroke-width="2" stroke-linecap="round"/></svg>Kimi Code</span></td><td><code>kimi</code></td><td><code>-y</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5c.7 5.4 4.1 8.8 9.5 9.5-5.4.7-8.8 4.1-9.5 9.5-.7-5.4-4.1-8.8-9.5-9.5 5.4-.7 8.8-4.1 9.5-9.5Z" fill="#8B5CF6"/></svg>Antigravity CLI</span></td><td><code>agy</code></td><td><code>--mode auto</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><rect x="4" y="5" width="16" height="14" rx="4" stroke="#0D9488" stroke-width="2"/><circle cx="9" cy="11" r="1.4" fill="#0D9488"/><circle cx="15" cy="11" r="1.4" fill="#0D9488"/><path d="M9 15h6" stroke="#0D9488" stroke-width="1.8" stroke-linecap="round"/></svg>OpenCode &amp; Qwen Code</span></td><td><code>opencode</code> / <code>qwen</code></td><td><code>native TUI / auto_edit</code></td></tr>
+                  </tbody>
+                </table>
+                <div class="alias-band">
+                  <span><strong>Custom wrapper alias</strong> inherits base CLI capabilities</span>
+                  <code>base_preset_id: "codex"</code>
+                </div>
+                <div class="fs-tree">
+                  <span>~/Projects/acme-app</span><span class="note">shared working directory</span>
+                  <span>├── .agent-studio/</span><span class="note"></span>
+                  <span>│   ├── .gitignore <span class="hl">"*"</span></span><span class="note hl">git status stays clean</span>
+                  <span>│   └── tasks/</span><span class="note"></span>
+                  <span>│       ├── v2-launch/</span><span class="note">studio.db, logs/, worktrees/</span>
+                  <span>│       └── hotfix-auth/</span><span class="note">isolated parallel task</span>
+                  <span>└── src/</span><span class="note">your code, untouched</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Quick Start Footer Band -->
+      <div class="container quickstart" id="quick-start">
+        <div class="qs-band">
+          <div class="qs-copy">
+            <h2>Run it locally in two commands.</h2>
+            <p>Clone the repo and launch the Electron desktop app with hot reload. No cloud account, no telemetry, no API middleman.</p>
+            <div class="qs-badges">
+              <span class="badge"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v12M3 5l5-3 5 3M3 5v5l3 2 2-1.5M13 5v5l-3 2-2-1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>MIT License</span>
+              <span class="badge">macOS &amp; Linux</span>
+              <span class="badge">Node.js 24+</span>
+              <span class="badge">pnpm 10+</span>
+            </div>
+          </div>
+          <div class="qs-code">
+            <div class="qs-code-head">
+              <span>Terminal</span>
+              <button class="copy-btn" type="button" data-copy-target="qs-commands">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <pre class="code-well" id="qs-commands" style="margin:0"><span class="pr">$ </span>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span>
+<span class="pr">$ </span>cd agent-studio
+<span class="pr">$ </span>pnpm install &amp;&amp; pnpm dev</pre>
+            <div style="font-size:12.5px;color:var(--muted)">Then open <strong>Settings → Install Skill</strong> to teach your CLIs the <code class="mono" style="font-size:11.5px">/agent-studio</code> workflow.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: WORKFLOW ==================== -->
+    <section id="panel-workflow" role="tabpanel" aria-labelledby="tab-workflow" hidden>
+      <div class="container tab-intro">
+        <h1>Follow one message from your prompt to a worker and back.</h1>
+        <p>Step through how the desktop shell, local Node 24 kernel, and org tree keep leaders clean during a live drift correction.</p>
+      </div>
+      <div class="container workflow-stage">
+        <div id="workflow-root"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: CLI & SKILL ==================== -->
+    <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli" hidden>
+      <div class="container tab-intro">
+        <h1>One small CLI for the whole org tree.</h1>
+        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, and report on demand.</p>
+      </div>
+      <div class="container cli-layout">
+        <div>
+          <div class="panel">
+            <div class="filter-row" id="cli-filters" role="group" aria-label="Filter commands">
+              <button class="filter-pill" type="button" data-filter="all" aria-pressed="true">All commands</button>
+              <button class="filter-pill" type="button" data-filter="team" aria-pressed="false">Team</button>
+              <button class="filter-pill" type="button" data-filter="messaging" aria-pressed="false">Messaging</button>
+              <button class="filter-pill" type="button" data-filter="audit" aria-pressed="false">Supervision</button>
+              <button class="filter-pill" type="button" data-filter="setup" aria-pressed="false">Setup &amp; aliases</button>
+            </div>
+            <div class="cmd-list" id="cmd-list" role="listbox" aria-label="studio commands"></div>
+          </div>
+
+          <div class="panel cmd-detail" id="cmd-detail">
+            <div class="panel-bar">
+              <span>Command reference</span>
+              <button class="copy-btn" type="button" id="cmd-copy">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
+                <span>Copy command</span>
+              </button>
+            </div>
+            <div class="cmd-detail-body">
+              <div class="cmd-syntax" id="cmd-syntax"></div>
+              <p id="cmd-long"></p>
+            </div>
+          </div>
+        </div>
+
+        <aside class="panel alias-builder" id="alias-builder" aria-label="Custom CLI alias builder">
+          <div class="panel-bar">
+            <span>Custom alias builder</span>
+            <span>Inherits base preset</span>
+          </div>
+          <div class="alias-form">
+            <div class="field">
+              <label for="alias-id">Alias ID</label>
+              <input type="text" id="alias-id" value="my-codex" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="alias-cmd">Wrapper command</label>
+              <input type="text" id="alias-cmd" value="my-wrapper codex" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label>Base CLI preset</label>
+              <div class="base-grid" id="alias-bases"></div>
+            </div>
+            <div class="field">
+              <label>Permission mode to inherit</label>
+              <div class="mode-row" id="alias-modes">
+                <button class="mode-btn" type="button" data-amode="default" aria-pressed="false">default</button>
+                <button class="mode-btn" type="button" data-amode="auto" aria-pressed="true">auto</button>
+                <button class="mode-btn" type="button" data-amode="full-access" aria-pressed="false">full-access</button>
+              </div>
+            </div>
+          </div>
+          <div class="alias-out">
+            <dl class="inherit-list" id="alias-inherit"></dl>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:var(--muted)">
+              <span>Generated command</span>
+              <button class="copy-btn" type="button" id="alias-copy">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
+                <span>Copy</span>
+              </button>
+            </div>
+            <pre class="code-well" id="alias-preview" style="margin:0"></pre>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Agent Studio is free and open source under the MIT License.</span>
+      <div class="footer-links">
+        <button type="button" data-goto-tab="product">Product</button>
+        <button type="button" data-goto-tab="workflow">Workflow</button>
+        <button type="button" data-goto-tab="cli">CLI &amp; Skill</button>
+        <a href="./ui/">UI Kit</a>
+        <a href="./workflow.html">Standalone Workflow</a>
+        <a data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a data-license-link href="https://github.com/momoyeyu/agent-studio/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./shared/workflow.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const $ = (sel, root = document) => root.querySelector(sel);
+      const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+      const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+      /* ---------- Repository Link Resolver (GitHub Pages aware) ---------- */
+      const ghHost = window.location.hostname.match(/^([^.]+)\.github\.io$/);
+      const pathParts = window.location.pathname.split('/').filter(Boolean);
+      const repoSlug = ghHost
+        ? `${ghHost[1]}/${pathParts[0] || 'agent-studio'}`
+        : 'momoyeyu/agent-studio';
+      const repoUrl = `https://github.com/${repoSlug}`;
+      $$('[data-repo-link]').forEach((a) => { a.href = repoUrl; });
+      $$('[data-license-link]').forEach((a) => { a.href = `${repoUrl}/blob/master/LICENSE`; });
+      $$('[data-clone-url]').forEach((el) => { el.textContent = `${repoUrl}.git`; });
+
+      /* ---------- Copy Helper ---------- */
+      function legacyCopy(text) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove();
+          return ok;
+        } catch (_) { return false; }
+      }
+      async function copyText(text, btn) {
+        let ok = false;
+        if (navigator.clipboard && window.isSecureContext) {
+          try {
+            await navigator.clipboard.writeText(text);
+            ok = true;
+          } catch (_) {
+            ok = legacyCopy(text);
+          }
+        } else {
+          ok = legacyCopy(text);
+        }
+        if (btn) {
+          const label = $('span:last-child', btn) || btn;
+          const prev = label.textContent;
+          btn.classList.add('copied');
+          label.textContent = ok ? 'Copied' : 'Select & copy';
+          clearTimeout(btn._t);
+          btn._t = setTimeout(() => { btn.classList.remove('copied'); label.textContent = prev; }, 1800);
+        }
+      }
+      $$('[data-copy-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = document.getElementById(btn.dataset.copyTarget);
+          if (target) copyText(target.innerText.replace(/^\$ /gm, ''), btn);
+        });
+      });
+
+      /* ---------- Tab Router ---------- */
+      const TABS = ['product', 'workflow', 'cli'];
+      const tabBtns = $$('.tab-btn');
+      let workflowMounted = false;
+      let currentTab = 'product';
+
+      function activateTab(id, { updateHash = true, scrollTop = true } = {}) {
+        if (!TABS.includes(id)) id = 'product';
+        currentTab = id;
+        tabBtns.forEach((b) => {
+          const active = b.dataset.tab === id;
+          b.setAttribute('aria-selected', String(active));
+          b.tabIndex = active ? 0 : -1;
+        });
+        TABS.forEach((t) => { $(`#panel-${t}`).hidden = t !== id; });
+
+        if (id === 'workflow' && !workflowMounted && typeof window.mountAgentStudioWorkflow === 'function') {
+          window.mountAgentStudioWorkflow('#workflow-root', { theme: 'light', lang: 'en', scenario: 'audit' });
+          workflowMounted = true;
+        }
+        if (updateHash) {
+          const nextHash = `#${id}`;
+          if (window.location.hash !== nextHash) history.replaceState(null, '', nextHash);
+        }
+        if (scrollTop) window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+
+      tabBtns.forEach((btn, idx) => {
+        btn.addEventListener('click', () => activateTab(btn.dataset.tab));
+        btn.addEventListener('keydown', (e) => {
+          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          e.preventDefault();
+          const dir = e.key === 'ArrowRight' ? 1 : -1;
+          const next = tabBtns[(idx + dir + tabBtns.length) % tabBtns.length];
+          next.focus();
+          activateTab(next.dataset.tab);
+        });
+      });
+
+      $$('[data-goto-tab]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          activateTab(el.dataset.gotoTab);
+        });
+      });
+
+      $$('[data-download]').forEach((el) => {
+        el.addEventListener('click', (e) => {
+          e.preventDefault();
+          if (currentTab !== 'product') activateTab('product', { scrollTop: false });
+          history.replaceState(null, '', '#quick-start');
+          $('#quick-start').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+        });
+      });
+
+      function syncFromHash() {
+        const raw = window.location.hash.replace('#', '');
+        if (raw === 'quick-start') {
+          activateTab('product', { updateHash: false, scrollTop: false });
+          requestAnimationFrame(() => $('#quick-start').scrollIntoView({ block: 'start' }));
+        } else if (TABS.includes(raw)) {
+          activateTab(raw, { updateHash: false, scrollTop: true });
+        }
+      }
+      window.addEventListener('hashchange', syncFromHash);
+      syncFromHash();
+
+      /* ---------- Shared CLI Icons (matching desktop renderer) ---------- */
+      const CLI_ICONS = {
+        claude: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" stroke="#D97757" stroke-width="2.4" stroke-linecap="round"/></svg>',
+        codex: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="#E8E8EC" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 7.2 16.4 9.7v4.6L12 16.8l-4.4-2.5V9.7L12 7.2Z" fill="#E8E8EC" opacity="0.7"/></svg>',
+        kimi: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#6E8BFF" stroke-width="2"/><path d="M8 7v10M15.5 7 10.5 12l5 5" stroke="#6E8BFF" stroke-width="2" stroke-linecap="round"/></svg>',
+      };
+      const CROWN = '<svg class="tree-crown" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 5.5 5 8l3-4 3 4 2.5-2.5-1 6h-9l-1-6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+      const CHEV = '<svg viewBox="0 0 16 16" fill="none"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" transform="rotate(90 8 8)"/></svg>';
+
+      /* ---------- Hero Desktop Preview ---------- */
+      const DEMO_NODES = [
+        {
+          id: 'n-root01', name: 'leader', depth: 0, role: 'leader', preset: 'claude', status: 'idle', children: true,
+          signal: 10, noise: 4,
+          desc: 'Holds your original spec and reviews concise summaries. Never reads raw build logs.',
+          term: [
+            ['dim', '❯ /agent-studio Ship checkout UI and billing API in parallel'],
+            ['bright', 'Plan: recruit ui & api leaders, delegate implementation, keep spec aligned.'],
+            ['blue', '$ studio recruit --name ui --role leader --preset claude --mode auto'],
+            ['dim', '  created n-ui8a (leader, claude, auto)'],
+            ['blue', '$ studio recruit --name api --role leader --preset claude --mode auto'],
+            ['dim', '  created n-api2 (leader, claude, auto)'],
+            ['blue', '$ studio send @ui "Own checkout layout; delegate coding to a worker"'],
+            ['blue', '$ studio send @api "Own idempotent billing endpoints; delegate to a worker"'],
+            ['green', '✓ @ui reported: Checkout layout merged | Verified: 16/16 tests pass, 2 review fixes verified'],
+            ['dim', '❯ '],
+          ],
+        },
+        {
+          id: 'n-ui8a', name: 'ui', depth: 1, role: 'leader', preset: 'claude', status: 'idle', children: true,
+          signal: 16, noise: 5,
+          desc: 'Coordinates UI work and audits workers with bounded 4KB peeks instead of reading build logs.',
+          term: [
+            ['dim', '❯ studio status children'],
+            ['bright', '  ui-worker  n-wui1  running  active 6m   ctx 84%'],
+            ['bright', '  reviewer   n-rev7  idle     active 1m   ctx 18%'],
+            ['blue', '$ studio peek @ui-worker --lines 40'],
+            ['amber', '  [4KB tail] editing src/theme/tokens.css (off spec!)'],
+            ['blue', '$ studio interrupt @ui-worker --message "Revert theme edits; finish checkout layout per spec"'],
+            ['green', '✓ Esc sent, prompt ready, correction delivered'],
+            ['green', '✓ @ui-worker reported: Done: checkout layout | Verified: pnpm test (16 pass)'],
+            ['dim', '❯ '],
+          ],
+        },
+        {
+          id: 'n-wui1', name: 'ui-worker', depth: 2, role: 'worker', preset: 'codex', status: 'running', children: false,
+          signal: 12, noise: 66,
+          desc: 'Absorbs Vite builds, Vitest stack traces, and trial edits safely inside its own isolated PTY.',
+          term: [
+            ['dim', '$ pnpm test --filter checkout'],
+            ['red', ' FAIL  src/checkout/Checkout.test.tsx > submits empty cart'],
+            ['red', ' AssertionError: expected 400, received 200'],
+            ['dim', '  ❯ src/api/cart.ts:42:11'],
+            ['amber', ' editing src/theme/tokens.css (exploring spacing scale...)'],
+            ['amber', ' editing src/theme/tokens.css (retry 3...)'],
+            ['bright', '\u001b[Esc] generation halted by @ui'],
+            ['blue', '› Revert theme edits; finish checkout layout per spec'],
+            ['green', ' PASS  src/checkout/Checkout.test.tsx (16 tests) 412ms'],
+            ['blue', '$ studio report "Done: checkout UI | Verified: 16 tests pass"'],
+          ],
+        },
+        {
+          id: 'n-rev7', name: 'reviewer', depth: 2, role: 'worker', preset: 'codex', status: 'idle', children: false,
+          signal: 15, noise: 3,
+          desc: 'Fresh reviewer spawned via a custom alias with zero author bias and an unpolluted context.',
+          term: [
+            ['dim', 'codex (alias: my-codex, base: codex)'],
+            ['blue', '› Review the checkout diff against spec; report bugs concisely'],
+            ['bright', 'Found 2 edge cases:'],
+            ['bright', ' 1. Focus trap missing when discount dialog opens'],
+            ['bright', ' 2. Empty cart response not guarded in Checkout.tsx:88'],
+            ['blue', '$ studio report "2 findings: fix keyboard focus trap; guard empty cart"'],
+            ['green', '✓ report delivered to @ui'],
+            ['dim', '? for shortcuts'],
+          ],
+        },
+        {
+          id: 'n-api2', name: 'api', depth: 1, role: 'leader', preset: 'claude', status: 'running', children: true,
+          signal: 14, noise: 5,
+          desc: 'Owns the billing module spec and waits on api-worker while staying under 20% context.',
+          term: [
+            ['dim', '❯ studio whoami'],
+            ['dim', '  id=n-api2 role=leader parent=n-root01 children=[n-wapi]'],
+            ['blue', '$ studio send @api-worker "Add POST /billing/webhook with idempotency key + OpenAPI spec"'],
+            ['green', '✓ delivered to n-wapi'],
+            ['blue', '$ studio peek @api-worker --lines 20'],
+            ['dim', '  webhook handler implemented; running integration tests...'],
+            ['dim', '❯ '],
+          ],
+        },
+        {
+          id: 'n-wapi', name: 'api-worker', depth: 2, role: 'worker', preset: 'codex', status: 'running', children: false,
+          signal: 10, noise: 54,
+          desc: 'Runs database migrations and webhook retries without waking the root leader.',
+          term: [
+            ['dim', '$ pnpm test src/billing'],
+            ['red', ' FAIL  webhook duplicate delivery retried twice'],
+            ['dim', ' adding unique constraint on (provider, event_id)...'],
+            ['dim', '$ pnpm db:migrate'],
+            ['green', '✓ migration 0042_billing_idempotency applied'],
+            ['green', ' PASS  src/billing/webhook.test.ts (9 tests)'],
+            ['blue', '$ studio report "Done: idempotent webhook + OpenAPI | Verified: 9 tests pass"'],
+          ],
+        },
+      ];
+
+      const treeEl = $('#win-tree');
+      const termEl = $('#win-term');
+      const nodeMetaEl = $('#win-node-meta');
+      const ctxMenu = $('#ctx-menu');
+      let selectedNode = DEMO_NODES[0];
+
+      function dotClass(status) {
+        return status === 'running' ? 'dot-running' : status === 'starting' ? 'dot-warn' : 'dot-idle';
+      }
+
+      function renderTree() {
+        treeEl.innerHTML = DEMO_NODES.map((n) => `
+          <button class="tree-row" type="button" role="treeitem" data-node="${n.id}" style="--depth:${n.depth}"
+            aria-selected="${n.id === selectedNode.id}" ${n.children ? 'aria-expanded="true"' : ''}>
+            <span class="tree-chev ${n.children ? '' : 'leaf'}">${CHEV}</span>
+            <span class="tree-cli">${CLI_ICONS[n.preset]}</span>
+            <span class="tree-name">${n.name}</span>
+            ${n.role === 'leader' ? CROWN : ''}
+            <span class="tree-dot ${dotClass(n.status)}"></span>
+          </button>`).join('');
+      }
+
+      function selectNode(id) {
+        const node = DEMO_NODES.find((n) => n.id === id);
+        if (!node) return;
+        selectedNode = node;
+        $$('.tree-row', treeEl).forEach((r) => r.setAttribute('aria-selected', String(r.dataset.node === id)));
+        nodeMetaEl.innerHTML = `${CLI_ICONS[node.preset]}<span>${node.name}</span>${node.role === 'leader' ? CROWN : ''}<span class="tree-dot ${dotClass(node.status)}"></span>`;
+        termEl.innerHTML = node.term.map(([cls, txt]) => `<div class="term-line ${cls}">${esc(txt)}</div>`).join('') + (node.status !== 'running' ? '<span class="term-caret"></span>' : '');
+
+        const used = node.signal + node.noise;
+        $('#purity-node').textContent = node.name;
+        $('#purity-id').textContent = node.id;
+        $('#purity-signal').style.width = `${node.signal}%`;
+        $('#purity-noise').style.width = `${node.noise}%`;
+        $('#purity-meter').setAttribute('aria-valuenow', String(used));
+        $('#purity-num').textContent = `${100 - used}% clean`;
+        $('#purity-num').style.color = used >= 60 ? 'var(--warn)' : 'var(--ink)';
+        $('#purity-cap').textContent = `${used}% context used`;
+        $('#purity-desc').textContent = node.desc;
+      }
+
+      treeEl.addEventListener('click', (e) => {
+        const row = e.target.closest('.tree-row');
+        if (row) selectNode(row.dataset.node);
+      });
+
+      function hideCtxMenu() { ctxMenu.hidden = true; }
+      document.addEventListener('click', hideCtxMenu);
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtxMenu(); });
+      window.addEventListener('scroll', hideCtxMenu, { passive: true });
+
+      treeEl.addEventListener('contextmenu', (e) => {
+        const row = e.target.closest('.tree-row');
+        if (!row) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const node = DEMO_NODES.find((n) => n.id === row.dataset.node);
+        selectNode(node.id);
+        ctxMenu.innerHTML = `
+          <button type="button" data-act="mention">Copy @mention <span>@${node.name}</span></button>
+          <button type="button" data-act="id">Copy Node ID <span>${node.id}</span></button>
+          <button type="button" data-act="rename">Rename <span>F2</span></button>
+          <button type="button" data-act="recruit">Recruit child <span>+</span></button>
+          <button type="button" data-act="restart">Restart <span>↻</span></button>
+          <button type="button" data-act="delete" class="danger">Delete <span>⌫</span></button>`;
+        const winRect = $('#desktop-window').getBoundingClientRect();
+        ctxMenu.hidden = false;
+        const mw = ctxMenu.offsetWidth;
+        const mh = ctxMenu.offsetHeight;
+        const x = Math.min(e.clientX - winRect.left, winRect.width - mw - 8);
+        const y = Math.min(e.clientY - winRect.top, winRect.height - mh - 8);
+        ctxMenu.style.left = `${Math.max(8, x)}px`;
+        ctxMenu.style.top = `${Math.max(8, y)}px`;
+      });
+
+      ctxMenu.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const act = btn.dataset.act;
+        if (act === 'mention') copyText(`@${selectedNode.name}`, btn);
+        else if (act === 'id') copyText(selectedNode.id, btn);
+        else if (act === 'restart') {
+          selectNode(selectedNode.id);
+          const line = document.createElement('div');
+          line.className = 'term-line green';
+          line.textContent = `✓ session resumed (${selectedNode.id}); monotonic offset preserved`;
+          termEl.appendChild(line);
+        }
+        if (act !== 'mention' && act !== 'id') hideCtxMenu();
+      });
+
+      renderTree();
+      selectNode(selectedNode.id);
+
+      /* ---------- Signature Context Pollution Comparison ---------- */
+      const CMP_TIMES = ['0 min', '10 min', '22 min', '34 min', '45 min'];
+      const CMP_FLAT = [
+        { pct: 8, signal: 8, noise: 0, desc: 'You paste the full checkout spec. The agent understands every constraint and starts planning.', status: 'Aligned with your brief', ok: true },
+        { pct: 29, signal: 8, noise: 21, desc: 'The first Vite build and TypeScript output enter the same context window as your original spec.', status: 'Build logs accumulating', ok: true },
+        { pct: 57, signal: 7, noise: 50, desc: 'Three failed test runs add long stack traces. The agent begins re-reading files it already read.', status: 'Attention thinning', ok: false },
+        { pct: 78, signal: 6, noise: 72, desc: 'Trial edits and reverted diffs crowd out earlier constraints. The agent drifts into unrelated CSS tokens.', status: 'Drifting off spec', ok: false },
+        { pct: 91, signal: 5, noise: 86, desc: '91% of the window is full, mostly logs and retries. The original acceptance criteria are pushed out of active attention.', status: 'Forgot original requirement', ok: false },
+      ];
+      const CMP_TREE = [
+        { root: 8, sub: 0, worker: 0, desc: 'Root leader reads your brief and aligns on acceptance criteria before recruiting anyone.', status: 'Original goal intact', ok: true },
+        { root: 10, sub: 12, worker: 24, desc: 'Leaders send focused briefs. Workers run the first build inside their own isolated PTYs.', status: 'Noise isolated in workers', ok: true },
+        { root: 12, sub: 17, worker: 49, desc: 'Workers chew through failing test traces. ui-leader checks progress with studio status children.', status: 'Leaders stay clean', ok: true },
+        { root: 13, sub: 21, worker: 71, desc: 'ui-worker starts drifting. ui-leader spots it via a 4KB studio peek (+2% context) and sends Esc with a redirect.', status: 'Drift caught in 1 turn', ok: true },
+        { root: 14, sub: 21, worker: 78, desc: 'Your lead agent holds the spec, acceptance criteria, and two crisp worker summaries. Nothing else enters its context.', status: 'Original goal intact', ok: true },
+      ];
+      let cmpMode = 'tree';
+      let cmpStep = 4;
+
+      function budgetRow({ cls = '', name, tag, pct, signal, noise, sub, right }) {
+        return `
+          <div class="budget-row ${cls}">
+            <div class="budget-meta">
+              <span class="budget-name">${name}${tag ? `<code>${tag}</code>` : ''}</span>
+              <span class="budget-pct">${pct}% used</span>
+            </div>
+            <div class="budget-bar"><div class="budget-fill-signal" style="width:${signal}%"></div><div class="budget-fill-noise" style="width:${noise}%"></div></div>
+            <div class="budget-sub"><span>${sub}</span><span>${right}</span></div>
+          </div>`;
+      }
+
+      function renderComparison() {
+        $('#cmp-time').textContent = CMP_TIMES[cmpStep];
+        const range = $('#cmp-range');
+        range.value = String(cmpStep);
+        range.style.setProperty('--fill', `${(cmpStep / 4) * 100}%`);
+        $$('#cmp-ticks button').forEach((b) => b.classList.toggle('on', Number(b.dataset.step) === cmpStep));
+
+        const big = $('#cmp-big');
+        const status = $('#cmp-status');
+        let pct, desc, ok, statusText;
+
+        if (cmpMode === 'flat') {
+          const s = CMP_FLAT[cmpStep];
+          pct = s.pct; desc = s.desc; ok = s.ok; statusText = s.status;
+          $('#cmp-kicker').textContent = 'Single agent context used';
+          $('#cmp-rows').innerHTML = budgetRow({
+            cls: ok ? '' : 'tone-warn',
+            name: 'solo-agent', tag: 'one PTY', pct: s.pct, signal: s.signal, noise: s.noise,
+            sub: `Goal & plan: ${s.signal}%`,
+            right: `Logs, traces & retries: ${s.noise}%`,
+          });
+          $('#cmp-foot').innerHTML = `<span>Every build log and stack trace competes with your original requirement in the same context window.</span>`;
+        } else {
+          const s = CMP_TREE[cmpStep];
+          pct = s.root; desc = s.desc; ok = s.ok; statusText = s.status;
+          $('#cmp-kicker').textContent = 'Root leader context used';
+          const hasTeam = cmpStep > 0;
+          $('#cmp-rows').innerHTML = [
+            budgetRow({
+              cls: 'tone-leader', name: 'leader', tag: 'n-root01', pct: s.root,
+              signal: Math.max(1, s.root - 2), noise: Math.min(2, s.root),
+              sub: 'Holds original goal & acceptance criteria', right: 'Reviews summaries only',
+            }),
+            budgetRow({
+              cls: 'tone-leader', name: 'ui & api', tag: 'n-ui8a / n-api2', pct: s.sub,
+              signal: hasTeam ? s.sub - 2 : 0, noise: hasTeam ? 2 : 0,
+              sub: hasTeam ? 'Hold module specs and audit with studio peek' : 'Recruited when delegation begins',
+              right: hasTeam ? '+2% per audit' : 'Standby',
+            }),
+            budgetRow({
+              cls: 'tone-worker', name: 'ui-worker & api-worker', tag: 'n-wui1 / n-wapi', pct: s.worker,
+              signal: hasTeam ? Math.min(12, s.worker) : 0, noise: hasTeam ? Math.max(0, s.worker - 12) : 0,
+              sub: hasTeam ? 'Absorb builds, stack traces & trial edits in isolated PTYs' : 'Spawned on demand',
+              right: hasTeam ? 'Spot-checked & interruptible' : 'Standby',
+            }),
+          ].join('');
+          $('#cmp-foot').innerHTML = cmpStep >= 3
+            ? `<span>Audit and correct drift without polluting upstream context:</span>
+               <span style="display:flex;gap:8px;flex-wrap:wrap"><code class="cmd-chip">studio peek @ui-worker --lines 40</code><code class="cmd-chip">studio interrupt @ui-worker --message "..."</code></span>`
+            : `<span>Heavy execution stays inside worker PTYs. Leaders exchange concise briefs and structured reports.</span>`;
+        }
+
+        big.textContent = `${pct}%`;
+        big.classList.toggle('is-clean', cmpMode === 'tree' || pct < 40);
+        big.classList.toggle('is-polluted', cmpMode === 'flat' && pct >= 40);
+        $('#cmp-desc').textContent = desc;
+        status.className = `readout-status ${ok ? 'ok' : 'warn'}`;
+        $('span', status).textContent = statusText;
+      }
+
+      $$('#comparison [data-mode]').forEach((b) => {
+        b.addEventListener('click', () => {
+          cmpMode = b.dataset.mode;
+          $$('#comparison [data-mode]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+          renderComparison();
+        });
+      });
+      $('#cmp-range').addEventListener('input', (e) => { cmpStep = Number(e.target.value); renderComparison(); });
+      $$('#cmp-ticks button').forEach((b) => b.addEventListener('click', () => { cmpStep = Number(b.dataset.step); renderComparison(); }));
+      renderComparison();
+
+      /* ---------- Chapter 01: Org Builder Simulation ---------- */
+      const ORG_CMDS = [
+        { cmd: 'studio recruit --name ui --role leader --preset claude --mode auto', out: '✓ n-ui8a ready (role: leader)' },
+        { cmd: 'studio recruit --name api --role leader --preset claude --mode auto', out: '✓ n-api2 ready (role: leader)' },
+        { cmd: 'studio recruit --name ui-worker --parent ui --preset codex --mode full-access', out: '✓ n-wui1 ready (parent ui confirmed leader)' },
+        { cmd: 'studio recruit --name api-worker --parent api --preset codex --mode full-access', out: '✓ n-wapi ready (parent api confirmed leader)' },
+      ];
+      const orgCli = $('#org-cli');
+      let orgTimers = [];
+
+      function setOrgProgress(step) {
+        $$('.org-diagram [data-vis]').forEach((el) => el.classList.toggle('is-hidden', Number(el.dataset.vis) > step));
+        $('#org-step-label').textContent = `${step} of 4 commands complete`;
+      }
+
+      function renderOrgStep(step) {
+        let html = '<div class="dim"># Zero startup prompt injected. Skill loaded on demand.</div>';
+        for (let i = 0; i < step; i++) {
+          html += `<div><span class="p">$ </span>${esc(ORG_CMDS[i].cmd)}</div><div class="ok">${esc(ORG_CMDS[i].out)}</div>`;
+        }
+        orgCli.innerHTML = html;
+        setOrgProgress(step);
+      }
+
+      function playOrg() {
+        orgTimers.forEach(clearTimeout);
+        orgTimers = [];
+        if (reducedMotion) { renderOrgStep(4); return; }
+        renderOrgStep(0);
+        for (let i = 1; i <= 4; i++) {
+          orgTimers.push(setTimeout(() => renderOrgStep(i), i * 850));
+        }
+      }
+      $('#org-replay').addEventListener('click', playOrg);
+      renderOrgStep(4);
+      if ('IntersectionObserver' in window && !reducedMotion) {
+        const io = new IntersectionObserver((entries) => {
+          if (entries.some((en) => en.isIntersecting)) { playOrg(); io.disconnect(); }
+        }, { threshold: 0.35 });
+        io.observe(orgCli);
+      } else {
+        renderOrgStep(4);
+      }
+
+      /* ---------- Chapter 02: Audit Console ---------- */
+      const auditOut = $('#audit-out');
+      let auditState = 'idle';
+      let auditTimers = [];
+      const AUDIT_IDLE = [
+        ['p', '$ studio status children'],
+        ['', 'ui-worker  n-wui1  running  active 6m  ctx 84%'],
+        ['', 'reviewer   n-rev7  idle     active 1m  ctx 18%'],
+        ['dim', ''],
+        ['dim', '# ui-worker has been active 6m without reporting.'],
+        ['dim', '# Click "Peek last 40 lines" to inspect its recent tail'],
+        ['dim', '# without pulling raw build logs into this context.'],
+      ].map(([c, t]) => `<div class="${c}">${esc(t)}</div>`).join('');
+      auditOut.innerHTML = AUDIT_IDLE;
+
+      $('#btn-peek').addEventListener('click', () => {
+        auditTimers.forEach(clearTimeout);
+        auditOut.innerHTML = [
+          '<div class="p">$ studio peek @ui-worker --lines 40</div>',
+          '<div class="dim">── 40 lines | 3.8 KB | ANSI stripped ──</div>',
+          '<div> FAIL  Checkout.test.tsx › renders discount badge</div>',
+          '<div> Expected: "$10 off"   Received: undefined</div>',
+          '<div class="ok">+ editing src/theme/tokens.css (line 84)</div>',
+          '<div class="ok">+ editing src/theme/tokens.css (line 112)</div>',
+          '<div class="dim">── end of tail (worker still running) ──</div>',
+        ].join('');
+        $('#audit-leader-pct').textContent = '23%';
+        $('#audit-leader-fill').style.width = '23%';
+        $('#audit-leader-note').textContent = '+2% only. Raw ANSI and scrollback stayed in the kernel.';
+      });
+
+      $('#btn-interrupt').addEventListener('click', () => {
+        auditTimers.forEach(clearTimeout);
+        $('#audit-leader-pct').textContent = '23%';
+        $('#audit-leader-fill').style.width = '23%';
+        const steps = [
+          '<div class="p">$ studio interrupt @ui-worker --message "Stop theme refactor; finish checkout layout per spec"</div>',
+          '<div class="dim">1. Sending Esc (\\x1b) to halt generation...</div>',
+        ];
+        auditOut.innerHTML = steps.join('');
+        $('#audit-worker-state').textContent = 'Halting generation…';
+        const finish = () => {
+          steps.push('<div class="dim">2. Prompt-ready marker matched (codex TUI)</div>');
+          steps.push('<div class="ok">3. Corrective brief delivered via bracketed paste</div>');
+          steps.push('<div class="ok">✓ ui-worker reverted tokens.css; running checkout tests</div>');
+          auditOut.innerHTML = steps.join('');
+          auditState = 'realigned';
+          $('#audit-badge').textContent = 'Realigned on spec';
+          $('#audit-worker-state').textContent = 'Back on checkout layout';
+          $('#audit-worker-state').style.color = 'var(--worker)';
+          $('#audit-worker-note').textContent = 'Off-spec edits dropped. Leader context untouched at 23%.';
+          $('#audit-leader-note').textContent = 'Held at 23%. Caught and fixed drift in one turn.';
+        };
+        if (reducedMotion) finish();
+        else auditTimers.push(setTimeout(finish, 550));
+      });
+
+      /* ---------- Tab 3: CLI Reference ---------- */
+      const COMMANDS = [
+        { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Create and start a child node under any parent', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --brief "Implement checkout layout + tests"', long: 'Spawns a new PTY node. Any node that gains children is automatically promoted to leader. Modes: default (normal approvals), auto (auto-accept routine edits), full-access (bypass sandbox).' },
+        { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text via bracketed paste. Accepts @name, @node-id, parent, or children. Add --stdin to pipe a file, or --interrupt to halt generation first.' },
+        { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary to your parent', syntax: 'studio report "Done: checkout UI in Checkout.tsx | Verified: pnpm test (16 pass) | Risks: none"', long: 'Workers report upward with Done, Verified, and Risks instead of raw transcripts. Keeps leader context crystal-clean while preserving a structured audit trail.' },
+        { id: 'status', cat: 'audit', catLabel: 'Supervision', desc: 'Check runtime, unread count, preset, and cwd', syntax: 'studio status children --json', long: 'Shows status, last active time, unread messages, model, and working directory for a target or all direct reports, without reading a single line of terminal output.' },
+        { id: 'peek', cat: 'audit', catLabel: 'Supervision', desc: 'Read a bounded, ANSI-stripped terminal tail', syntax: 'studio peek @ui-worker --lines 40', long: 'Reads recent output from the kernel ring buffer (capped at 60 lines and 4KB), strips ANSI escape codes, and renders carriage returns. Alias: studio tail.' },
+        { id: 'interrupt', cat: 'audit', catLabel: 'Supervision', desc: 'Send Esc and optionally deliver a redirect', syntax: 'studio interrupt @ui-worker --message "Stop refactor; finish checkout layout per spec"', long: 'Writes Esc to halt drifting generation, waits for the prompt-ready marker, then delivers your concise correction cleanly.' },
+        { id: 'delete', cat: 'team', catLabel: 'Team', desc: 'Remove a finished or stuck worker node', syntax: 'studio delete @ui-worker', long: 'Non-recursive delete refuses nodes that still have children. Pass --recursive to remove an entire subtree. The root leader can only be removed by deleting the task.' },
+        { id: 'alias', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Creates a custom preset with base_preset_id set to the base CLI. Inherits permission flags, --model handling, session capture/resume, and TUI input behavior.' },
+        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio for supported CLIs', syntax: 'node out/main/cli/studio.js skill install', long: 'Writes the skill to ~/.agents/skills, ~/.claude, ~/.codex, and ~/.gemini so agents learn orchestration only when you invoke /agent-studio, with zero startup prompt injection.' },
+        { id: 'tree', cat: 'team', catLabel: 'Team', desc: 'Print the full org tree with IDs and statuses', syntax: 'studio tree', long: 'Displays the live hierarchy of leaders and workers with immutable node IDs, roles, presets, and current running state.' },
+        { id: 'whoami', cat: 'setup', catLabel: 'Setup', desc: 'Show your own node ID, role, parent, and cwd', syntax: 'studio whoami --json', long: 'Reads AGENT_STUDIO_* environment variables to identify the current node, its parent leader, direct children, and task working directory.' },
+      ];
+      let cliFilter = 'all';
+      let selectedCmd = COMMANDS[0];
+
+      function renderCmdList() {
+        const list = COMMANDS.filter((c) => cliFilter === 'all' || c.cat === cliFilter);
+        $('#cmd-list').innerHTML = list.map((c) => `
+          <button class="cmd-item" type="button" role="option" data-cmd="${c.id}" aria-selected="${c.id === selectedCmd.id}">
+            <span class="cmd-name">studio ${c.id}</span>
+            <span class="cmd-desc">${esc(c.desc)}</span>
+            <span class="cmd-cat">${c.catLabel}</span>
+          </button>`).join('');
+        if (!list.some((c) => c.id === selectedCmd.id) && list.length) selectCmd(list[0].id);
+      }
+
+      function selectCmd(id) {
+        const cmd = COMMANDS.find((c) => c.id === id);
+        if (!cmd) return;
+        selectedCmd = cmd;
+        $$('#cmd-list .cmd-item').forEach((el) => el.setAttribute('aria-selected', String(el.dataset.cmd === id)));
+        $('#cmd-syntax').textContent = cmd.syntax;
+        $('#cmd-long').textContent = cmd.long;
+      }
+
+      $('#cmd-list').addEventListener('click', (e) => {
+        const item = e.target.closest('.cmd-item');
+        if (item) selectCmd(item.dataset.cmd);
+      });
+      $('#cmd-copy').addEventListener('click', (e) => copyText(selectedCmd.syntax, e.currentTarget));
+      $$('#cli-filters .filter-pill').forEach((b) => {
+        b.addEventListener('click', () => {
+          cliFilter = b.dataset.filter;
+          $$('#cli-filters .filter-pill').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+          renderCmdList();
+        });
+      });
+      renderCmdList();
+      selectCmd('recruit');
+
+      /* ---------- Tab 3: Custom Alias Builder (exact flags from src/shared/presets.ts) ---------- */
+      const PRESETS = {
+        codex: { label: 'Codex', auto: '--ask-for-approval never --sandbox workspace-write', full: '--dangerously-bypass-approvals-and-sandbox', resume: 'codex resume <uuid>', capture: '~/.codex/sessions/**/*.jsonl', paste: 'bracketed' },
+        claude: { label: 'Claude Code', auto: '--permission-mode acceptEdits', full: '--dangerously-skip-permissions', resume: 'claude --resume <uuid>', capture: '~/.claude/projects/{cwd}/*.jsonl', paste: 'bracketed' },
+        kimi: { label: 'Kimi Code', auto: '-y', full: '--auto', resume: 'kimi --session <id>', capture: 'native session store', paste: 'bracketed' },
+        agy: { label: 'Antigravity CLI', auto: '--mode auto', full: '--dangerously-skip-permissions', resume: 'agy --conversation <uuid>', capture: 'stdout UUID capture', paste: 'bracketed' },
+        gemini: { label: 'Gemini CLI', auto: '--approval-mode auto_edit', full: '--yolo', resume: 'gemini --resume <id>', capture: '~/.gemini/tmp/*/chats/*.json', paste: 'plain' },
+        opencode: { label: 'OpenCode', auto: '(none required)', full: '(none required)', resume: 'opencode --session <id>', capture: 'native session store', paste: 'bracketed' },
+        qwen: { label: 'Qwen Code', auto: '--approval-mode auto_edit', full: '--approval-mode yolo', resume: 'qwen --resume <id>', capture: '~/.qwen/sessions/**/*.json', paste: 'plain' },
+      };
+      let aliasBase = 'codex';
+      let aliasMode = 'auto';
+
+      $('#alias-bases').innerHTML = Object.keys(PRESETS).map((id) => `
+        <button class="base-btn" type="button" data-base="${id}" aria-pressed="${id === aliasBase}" title="${PRESETS[id].label}">${id}</button>`).join('');
+
+      function renderAlias() {
+        const p = PRESETS[aliasBase];
+        const rawId = $('#alias-id').value.trim().replace(/\s+/g, '-') || 'my-alias';
+        const rawCmd = $('#alias-cmd').value.trim().replace(/"/g, '\\"') || `my-wrapper ${aliasBase}`;
+        const modeFlags = aliasMode === 'auto' ? p.auto : aliasMode === 'full-access' ? p.full : '(normal interactive approvals)';
+
+        $$('#alias-bases .base-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.base === aliasBase)));
+        $$('#alias-modes .mode-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.amode === aliasMode)));
+
+        $('#alias-inherit').innerHTML = `
+          <div class="inherit-row"><dt>Base CLI</dt><dd>${esc(p.label)} (${aliasBase})</dd></div>
+          <div class="inherit-row"><dt>Mode flags</dt><dd>${esc(modeFlags)}</dd></div>
+          <div class="inherit-row"><dt>Model flag</dt><dd>--model &lt;model&gt;</dd></div>
+          <div class="inherit-row"><dt>Resume</dt><dd>${esc(p.resume)}</dd></div>
+          <div class="inherit-row"><dt>Paste style</dt><dd>${esc(p.paste)} (waits for prompt)</dd></div>`;
+
+        const addCmd = `studio alias add --id ${rawId} --base ${aliasBase} --command "${rawCmd}"`;
+        const useCmd = `studio recruit --name reviewer --preset ${rawId} --mode ${aliasMode}`;
+        $('#alias-preview').innerHTML = `<span class="pr">$ </span>${esc(addCmd)}\n<span class="pr">$ </span>${esc(useCmd)}`;
+        $('#alias-copy')._cmd = `${addCmd}\n${useCmd}`;
+      }
+
+      $('#alias-bases').addEventListener('click', (e) => {
+        const b = e.target.closest('.base-btn');
+        if (!b) return;
+        aliasBase = b.dataset.base;
+        $('#alias-cmd').value = `my-wrapper ${aliasBase}`;
+        renderAlias();
+      });
+      $('#alias-modes').addEventListener('click', (e) => {
+        const b = e.target.closest('.mode-btn');
+        if (!b) return;
+        aliasMode = b.dataset.amode;
+        renderAlias();
+      });
+      $('#alias-id').addEventListener('input', renderAlias);
+      $('#alias-cmd').addEventListener('input', renderAlias);
+      $('#alias-copy').addEventListener('click', (e) => copyText(e.currentTarget._cmd, e.currentTarget));
+      renderAlias();
+    })();
+  </script>
+</body>
+</html>

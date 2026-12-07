@@ -1,0 +1,582 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  CommandPresetInput,
+  MessageDelivery,
+  MessageKind,
+  NodeRole,
+  NodeStatus,
+  PermissionMode,
+  Project,
+  StudioMessage,
+  Task,
+} from '../shared/types.ts'
+
+export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  root_dir TEXT NOT NULL,
+  emoji TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  root_node_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE TABLE IF NOT EXISTS nodes (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('leader', 'worker')),
+  emoji TEXT,
+  preset_id TEXT NOT NULL,
+  model TEXT,
+  mode TEXT NOT NULL DEFAULT 'default',
+  cwd TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'stopped',
+  session_id TEXT,
+  unread_count INTEGER NOT NULL DEFAULT 0,
+  last_active_at INTEGER,
+  exit_code INTEGER,
+  auth_token TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(task_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_nodes_task ON nodes(task_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  from_node_id TEXT,
+  to_node_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  body TEXT NOT NULL,
+  delivery TEXT NOT NULL DEFAULT 'pending',
+  created_at INTEGER NOT NULL,
+  delivered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
+CREATE TABLE IF NOT EXISTS command_presets (
+  id TEXT PRIMARY KEY,
+  base_preset_id TEXT,
+  display_name TEXT NOT NULL,
+  command TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '[]',
+  env TEXT NOT NULL DEFAULT '{}',
+  is_builtin INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`
+
+const parseJson = <T>(raw: unknown, fallback: T): T => {
+  if (typeof raw !== 'string') return fallback
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
+type Row = Record<string, unknown>
+
+const toProject = (r: Row): Project => ({
+  id: String(r.id),
+  name: String(r.name),
+  root_dir: String(r.root_dir),
+  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
+})
+
+const toTask = (r: Row): Task => ({
+  id: String(r.id),
+  project_id: String(r.project_id),
+  name: String(r.name),
+  root_node_id: String(r.root_node_id),
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
+})
+
+const toNode = (r: Row): AgentNode => ({
+  id: String(r.id),
+  task_id: String(r.task_id),
+  parent_id: r.parent_id === null || r.parent_id === undefined ? null : String(r.parent_id),
+  name: String(r.name),
+  role: String(r.role) as NodeRole,
+  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
+  preset_id: String(r.preset_id),
+  model: r.model === null || r.model === undefined ? null : String(r.model),
+  mode: String(r.mode) as PermissionMode,
+  cwd: String(r.cwd),
+  status: String(r.status) as NodeStatus,
+  session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
+  unread_count: Number(r.unread_count ?? 0),
+  last_active_at:
+    r.last_active_at === null || r.last_active_at === undefined ? null : Number(r.last_active_at),
+  exit_code: r.exit_code === null || r.exit_code === undefined ? null : Number(r.exit_code),
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
+})
+
+const toPreset = (r: Row): CommandPreset => ({
+  id: String(r.id),
+  base_preset_id:
+    r.base_preset_id === null || r.base_preset_id === undefined ? null : String(r.base_preset_id),
+  display_name: String(r.display_name),
+  command: String(r.command),
+  args: parseJson<string[]>(r.args, []),
+  env: parseJson<Record<string, string>>(r.env, {}),
+  is_builtin: Number(r.is_builtin) === 1,
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
+})
+
+const toMessage = (r: Row): StudioMessage => ({
+  id: String(r.id),
+  task_id: String(r.task_id),
+  from_node_id:
+    r.from_node_id === null || r.from_node_id === undefined ? null : String(r.from_node_id),
+  to_node_id: String(r.to_node_id),
+  kind: String(r.kind) as MessageKind,
+  body: String(r.body),
+  delivery: String(r.delivery) as MessageDelivery,
+  created_at: Number(r.created_at),
+  delivered_at:
+    r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),
+})
+
+export class StudioDb {
+  readonly db: DatabaseSync
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+    this.db = new DatabaseSync(path)
+    this.db.exec('PRAGMA journal_mode = WAL;')
+    this.db.exec('PRAGMA foreign_keys = ON;')
+    this.db.exec(SCHEMA)
+    this.migrateParentCascade()
+    this.seedBuiltinPresets()
+    this.db.exec(
+      "UPDATE nodes SET status = 'stopped' WHERE status IN ('starting', 'running', 'idle')"
+    )
+  }
+
+  private migrateParentCascade() {
+    const fks = this.db.prepare('PRAGMA foreign_key_list(nodes)').all() as Array<{
+      from: string
+      on_delete: string
+    }>
+    const parentFk = fks.find((fk) => fk.from === 'parent_id')
+    if (!parentFk || parentFk.on_delete === 'CASCADE') return
+    this.db.exec('PRAGMA foreign_keys = OFF;')
+    try {
+      this.transaction(() => {
+        this.db.exec(`
+          CREATE TABLE nodes_cascade (
+            id TEXT PRIMARY KEY,
+            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            parent_id TEXT REFERENCES nodes_cascade(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('leader', 'worker')),
+            emoji TEXT,
+            preset_id TEXT NOT NULL,
+            model TEXT,
+            mode TEXT NOT NULL DEFAULT 'default',
+            cwd TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'stopped',
+            session_id TEXT,
+            unread_count INTEGER NOT NULL DEFAULT 0,
+            last_active_at INTEGER,
+            exit_code INTEGER,
+            auth_token TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            UNIQUE(task_id, name)
+          );
+          INSERT INTO nodes_cascade SELECT * FROM nodes;
+          DROP TABLE nodes;
+          ALTER TABLE nodes_cascade RENAME TO nodes;
+          CREATE INDEX IF NOT EXISTS idx_nodes_task ON nodes(task_id);
+          CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
+        `)
+      })
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;')
+    }
+  }
+
+  close() {
+    this.db.close()
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  private seedBuiltinPresets() {
+    const now = Date.now()
+    const stmt = this.db.prepare(
+      `INSERT OR IGNORE INTO command_presets
+       (id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at)
+       VALUES (?, NULL, ?, ?, '[]', '{}', 1, ?, ?)`
+    )
+    for (const caps of Object.values(PUBLIC_CLI_CAPABILITIES)) {
+      stmt.run(caps.brand, caps.display_name, caps.command, now, now)
+    }
+  }
+
+  listProjects(): Project[] {
+    return (this.db.prepare('SELECT * FROM projects ORDER BY created_at ASC').all() as Row[]).map(
+      toProject
+    )
+  }
+
+  getProject(id: string): Project | undefined {
+    const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined
+    return row ? toProject(row) : undefined
+  }
+
+  createProject(input: { name: string; root_dir: string; emoji?: string | null }): Project {
+    const now = Date.now()
+    const project: Project = {
+      id: randomUUID(),
+      name: input.name.trim(),
+      root_dir: input.root_dir,
+      emoji: input.emoji ?? null,
+      created_at: now,
+      updated_at: now,
+    }
+    this.db
+      .prepare(
+        'INSERT INTO projects (id, name, root_dir, emoji, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      )
+      .run(project.id, project.name, project.root_dir, project.emoji, now, now)
+    return project
+  }
+
+  renameProject(id: string, name: string) {
+    this.db
+      .prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?')
+      .run(name.trim(), Date.now(), id)
+  }
+
+  deleteProject(id: string) {
+    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id)
+  }
+
+  listTasks(projectId?: string): Task[] {
+    const rows = (
+      projectId
+        ? this.db
+            .prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at ASC')
+            .all(projectId)
+        : this.db.prepare('SELECT * FROM tasks ORDER BY created_at ASC').all()
+    ) as Row[]
+    return rows.map(toTask)
+  }
+
+  getTask(id: string): Task | undefined {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
+    return row ? toTask(row) : undefined
+  }
+
+  renameTask(id: string, name: string) {
+    this.db
+      .prepare('UPDATE tasks SET name = ?, updated_at = ? WHERE id = ?')
+      .run(name.trim(), Date.now(), id)
+  }
+
+  deleteTask(id: string) {
+    this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+  }
+
+  insertTaskWithRoot(task: Task, node: AgentNode, authToken: string) {
+    this.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT INTO tasks (id, project_id, name, root_node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+        )
+        .run(
+          task.id,
+          task.project_id,
+          task.name,
+          task.root_node_id,
+          task.created_at,
+          task.updated_at
+        )
+      this.insertNodeRow(node, authToken)
+    })
+  }
+
+  private insertNodeRow(node: AgentNode, authToken: string) {
+    this.db
+      .prepare(
+        `INSERT INTO nodes (
+          id, task_id, parent_id, name, role, emoji, preset_id, model, mode, cwd,
+          status, session_id, unread_count, last_active_at, exit_code, auth_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        node.id,
+        node.task_id,
+        node.parent_id,
+        node.name,
+        node.role,
+        node.emoji,
+        node.preset_id,
+        node.model,
+        node.mode,
+        node.cwd,
+        node.status,
+        node.session_id,
+        node.unread_count,
+        node.last_active_at,
+        node.exit_code,
+        authToken,
+        node.created_at,
+        node.updated_at
+      )
+  }
+
+  createNode(
+    input: Omit<AgentNode, 'id' | 'created_at' | 'updated_at' | 'unread_count'> & { id?: string }
+  ): { node: AgentNode; authToken: string } {
+    return this.transaction(() => {
+      const now = Date.now()
+      const authToken = randomBytes(24).toString('hex')
+      const node: AgentNode = {
+        ...input,
+        id: input.id ?? shortNodeId(),
+        unread_count: 0,
+        created_at: now,
+        updated_at: now,
+      }
+      this.insertNodeRow(node, authToken)
+      if (node.parent_id) {
+        this.db
+          .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
+          .run(now, node.parent_id)
+      }
+      return { node, authToken }
+    })
+  }
+
+  listNodes(taskId?: string): AgentNode[] {
+    const rows = (
+      taskId
+        ? this.db
+            .prepare('SELECT * FROM nodes WHERE task_id = ? ORDER BY created_at ASC')
+            .all(taskId)
+        : this.db.prepare('SELECT * FROM nodes ORDER BY created_at ASC').all()
+    ) as Row[]
+    return rows.map(toNode)
+  }
+
+  getNode(id: string): AgentNode | undefined {
+    const row = this.db.prepare('SELECT * FROM nodes WHERE id = ?').get(id) as Row | undefined
+    return row ? toNode(row) : undefined
+  }
+
+  getNodeByName(taskId: string, name: string): AgentNode | undefined {
+    const row = this.db
+      .prepare('SELECT * FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE')
+      .get(taskId, name) as Row | undefined
+    return row ? toNode(row) : undefined
+  }
+
+  getNodeAuthToken(id: string): string | undefined {
+    const row = this.db.prepare('SELECT auth_token FROM nodes WHERE id = ?').get(id) as
+      | Row
+      | undefined
+    return row ? String(row.auth_token) : undefined
+  }
+
+  updateNode(
+    id: string,
+    patch: Partial<
+      Pick<
+        AgentNode,
+        | 'name'
+        | 'role'
+        | 'emoji'
+        | 'status'
+        | 'session_id'
+        | 'last_active_at'
+        | 'exit_code'
+        | 'cwd'
+        | 'model'
+        | 'mode'
+      >
+    >
+  ) {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined)
+    if (entries.length === 0) return
+    const sets = entries.map(([k]) => `${k} = ?`).join(', ')
+    const values = entries.map(([, v]) => v)
+    this.db
+      .prepare(`UPDATE nodes SET ${sets}, updated_at = ? WHERE id = ?`)
+      .run(...(values as (string | number | null)[]), Date.now(), id)
+  }
+
+  incrementUnread(id: string, delta: number) {
+    this.db
+      .prepare(
+        'UPDATE nodes SET unread_count = MAX(0, unread_count + ?), updated_at = ? WHERE id = ?'
+      )
+      .run(delta, Date.now(), id)
+  }
+
+  markNodeRead(id: string) {
+    this.db.prepare('UPDATE nodes SET unread_count = 0 WHERE id = ?').run(id)
+  }
+
+  deleteNode(id: string) {
+    this.db.prepare('DELETE FROM messages WHERE to_node_id = ? OR from_node_id = ?').run(id, id)
+    this.db.prepare('DELETE FROM nodes WHERE id = ?').run(id)
+  }
+
+  listPresets(): CommandPreset[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM command_presets ORDER BY is_builtin DESC, created_at ASC')
+        .all() as Row[]
+    ).map(toPreset)
+  }
+
+  getPreset(id: string): CommandPreset | undefined {
+    const row = this.db.prepare('SELECT * FROM command_presets WHERE id = ?').get(id) as
+      | Row
+      | undefined
+    return row ? toPreset(row) : undefined
+  }
+
+  upsertPreset(input: CommandPresetInput): CommandPreset {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(input.id)) {
+      throw new Error(
+        'Preset id must start with a letter or digit and contain only letters, digits, _ or -'
+      )
+    }
+    const existing = this.getPreset(input.id)
+    if (existing?.is_builtin) {
+      throw new Error(`Builtin preset "${input.id}" is read-only; create an alias instead`)
+    }
+    if (input.base_preset_id) {
+      const base = this.getPreset(input.base_preset_id)
+      if (!base || base.id === input.id || base.base_preset_id) {
+        throw new Error(`Invalid base preset: ${input.base_preset_id}`)
+      }
+    }
+    const now = Date.now()
+    this.db
+      .prepare(
+        `INSERT INTO command_presets (id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           base_preset_id = excluded.base_preset_id,
+           display_name = excluded.display_name,
+           command = excluded.command,
+           args = excluded.args,
+           env = excluded.env,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        input.id,
+        input.base_preset_id ?? null,
+        input.display_name.trim(),
+        input.command.trim(),
+        JSON.stringify(input.args ?? []),
+        JSON.stringify(input.env ?? {}),
+        existing?.created_at ?? now,
+        now
+      )
+    return this.getPreset(input.id)!
+  }
+
+  deletePreset(id: string) {
+    const preset = this.getPreset(id)
+    if (!preset) return
+    if (preset.is_builtin) throw new Error(`Cannot delete builtin preset: ${id}`)
+    const usedByAlias = this.listPresets().some((p) => p.base_preset_id === id)
+    if (usedByAlias) throw new Error(`Preset "${id}" is used as a base by an alias`)
+    this.db.prepare('DELETE FROM command_presets WHERE id = ?').run(id)
+  }
+
+  insertMessage(input: {
+    task_id: string
+    from_node_id: string | null
+    to_node_id: string
+    kind: MessageKind
+    body: string
+  }): StudioMessage {
+    const now = Date.now()
+    const message: StudioMessage = {
+      id: randomUUID(),
+      task_id: input.task_id,
+      from_node_id: input.from_node_id,
+      to_node_id: input.to_node_id,
+      kind: input.kind,
+      body: input.body,
+      delivery: 'pending',
+      created_at: now,
+      delivered_at: null,
+    }
+    this.db
+      .prepare(
+        `INSERT INTO messages (id, task_id, from_node_id, to_node_id, kind, body, delivery, created_at, delivered_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)`
+      )
+      .run(
+        message.id,
+        message.task_id,
+        message.from_node_id,
+        message.to_node_id,
+        message.kind,
+        message.body,
+        now
+      )
+    return message
+  }
+
+  setMessageDelivery(id: string, delivery: MessageDelivery) {
+    this.db
+      .prepare('UPDATE messages SET delivery = ?, delivered_at = ? WHERE id = ?')
+      .run(delivery, delivery === 'delivered' ? Date.now() : null, id)
+  }
+
+  listMessages(taskId: string, nodeId: string): StudioMessage[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT * FROM messages WHERE task_id = ? AND to_node_id = ? ORDER BY created_at DESC LIMIT 50'
+        )
+        .all(taskId, nodeId) as Row[]
+    )
+      .map(toMessage)
+      .reverse()
+  }
+}

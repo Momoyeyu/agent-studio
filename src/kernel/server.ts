@@ -1,0 +1,379 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { type WebSocket, WebSocketServer } from 'ws'
+import type { AgentNode, CommandPresetInput, PermissionMode, StudioEvent } from '../shared/types.ts'
+import { discoverPresetModels } from './model-discovery.ts'
+import { resolvePreset } from './presets.ts'
+import type { StudioService } from './service.ts'
+import { installAgentStudioSkill } from './skill.ts'
+
+interface CallerContext {
+  isMaster: boolean
+  node: AgentNode | null
+}
+
+type RpcBody = Record<string, unknown>
+
+const readBody = async (req: IncomingMessage): Promise<RpcBody> => {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buf.length
+    if (size > 10 * 1024 * 1024) throw new Error('Request body too large')
+    chunks.push(buf)
+  }
+  if (chunks.length === 0) return {}
+  const text = Buffer.concat(chunks).toString('utf8').trim()
+  return text ? (JSON.parse(text) as RpcBody) : {}
+}
+
+const sendJson = (res: ServerResponse, status: number, payload: unknown) => {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  })
+  res.end(body)
+}
+
+const assertMaster = (ctx: CallerContext) => {
+  if (!ctx.isMaster) throw new Error('This operation requires desktop/master permissions')
+}
+
+const resolveTaskScope = (ctx: CallerContext, body: RpcBody): string => {
+  if (ctx.node) return ctx.node.task_id
+  const taskId = typeof body.task_id === 'string' ? body.task_id : ''
+  if (!taskId) throw new Error('task_id is required')
+  return taskId
+}
+
+export interface ControlServerHandle {
+  url: string
+  port: number
+  broadcast: (event: StudioEvent) => void
+  close: () => Promise<void>
+}
+
+export const startControlServer = async (input: {
+  service: StudioService
+  masterToken: string
+  host?: string
+  port?: number
+}): Promise<ControlServerHandle> => {
+  const { service, masterToken } = input
+  const host = input.host ?? '127.0.0.1'
+  const clients = new Set<{ ws: WebSocket; ctx: CallerContext }>()
+
+  const authenticate = (token: string | null): CallerContext => {
+    if (!token) throw new Error('Missing bearer token')
+    if (token === masterToken) return { isMaster: true, node: null }
+    const row = service.db.db.prepare('SELECT id FROM nodes WHERE auth_token = ?').get(token) as
+      | { id: string }
+      | undefined
+    if (!row) throw new Error('Invalid token')
+    const node = service.db.getNode(row.id)
+    if (!node) throw new Error('Node no longer exists')
+    return { isMaster: false, node }
+  }
+
+  const dispatch = async (method: string, body: RpcBody, ctx: CallerContext): Promise<unknown> => {
+    const callerId = ctx.node?.id ?? null
+    switch (method) {
+      case 'snapshot':
+        assertMaster(ctx)
+        return service.snapshot()
+
+      case 'project.create':
+        assertMaster(ctx)
+        return service.createProject({
+          name: String(body.name ?? ''),
+          root_dir: String(body.root_dir ?? ''),
+          emoji: typeof body.emoji === 'string' ? body.emoji : null,
+        })
+      case 'project.rename':
+        assertMaster(ctx)
+        return service.renameProject(String(body.id), String(body.name ?? ''))
+      case 'project.delete':
+        assertMaster(ctx)
+        return service.deleteProject(String(body.id))
+
+      case 'task.create': {
+        assertMaster(ctx)
+        return service.createTask({
+          project_id: String(body.project_id ?? ''),
+          name: String(body.name ?? ''),
+          root_name: typeof body.root_name === 'string' ? body.root_name : undefined,
+          preset_id: String(body.preset_id ?? ''),
+          model: typeof body.model === 'string' ? body.model : null,
+          mode: (body.mode as PermissionMode | undefined) ?? 'default',
+        })
+      }
+      case 'task.rename':
+        assertMaster(ctx)
+        return service.renameTask(String(body.id), String(body.name ?? ''))
+      case 'task.delete':
+        assertMaster(ctx)
+        return service.deleteTask(String(body.id))
+
+      case 'node.whoami': {
+        if (!ctx.node) throw new Error('node.whoami requires a node token')
+        const task = service.db.getTask(ctx.node.task_id)!
+        const project = service.db.getProject(task.project_id)!
+        const parent = ctx.node.parent_id ? service.db.getNode(ctx.node.parent_id) : null
+        const children = service.db
+          .listNodes(ctx.node.task_id)
+          .filter((n) => n.parent_id === ctx.node!.id)
+        return { node: ctx.node, parent, children, task, project }
+      }
+
+      case 'node.tree': {
+        const taskId = resolveTaskScope(ctx, body)
+        const task = service.db.getTask(taskId)
+        if (!task) throw new Error(`Task not found: ${taskId}`)
+        return { task, nodes: service.db.listNodes(taskId) }
+      }
+
+      case 'node.recruit': {
+        const taskId = resolveTaskScope(ctx, body)
+        const parentRef =
+          typeof body.parent === 'string'
+            ? body.parent
+            : typeof body.parent_id === 'string'
+              ? body.parent_id
+              : undefined
+        const parentId = parentRef ? service.resolveNode(taskId, parentRef, callerId).id : undefined
+        return service.recruit(
+          {
+            task_id: taskId,
+            parent_id: parentId,
+            name: String(body.name ?? ''),
+            role: body.role === 'leader' ? 'leader' : undefined,
+            preset_id: String(body.preset_id ?? body.preset ?? ''),
+            model: typeof body.model === 'string' ? body.model : null,
+            mode: (body.mode as PermissionMode | undefined) ?? undefined,
+            cwd: typeof body.cwd === 'string' ? body.cwd : null,
+            brief: typeof body.brief === 'string' ? body.brief : null,
+            start: body.start !== false,
+          },
+          callerId
+        )
+      }
+
+      case 'node.rename':
+        return service.renameNode(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          String(body.name ?? ''),
+          callerId
+        )
+      case 'node.start':
+        return service.startNode(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          callerId
+        )
+      case 'node.stop':
+        return service.stopNode(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          callerId
+        )
+      case 'node.restart':
+        return service.restartNode(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          callerId
+        )
+      case 'node.delete':
+        return service.deleteNode(resolveTaskScope(ctx, body), String(body.target ?? ''), {
+          recursive: body.recursive === true,
+          callerId,
+        })
+      case 'node.status':
+        return service.status(
+          resolveTaskScope(ctx, body),
+          typeof body.target === 'string' ? body.target : undefined,
+          callerId
+        )
+      case 'node.peek':
+        return service.peek(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? ''),
+          typeof body.lines === 'number' ? body.lines : Number(body.lines ?? 60),
+          callerId
+        )
+      case 'node.interrupt':
+        return service.interrupt(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? ''),
+          typeof body.message === 'string' ? body.message : undefined,
+          callerId
+        )
+      case 'node.markRead': {
+        const taskId = resolveTaskScope(ctx, body)
+        return service.markRead(taskId, String(body.node_id))
+      }
+
+      case 'message.send': {
+        const taskId = resolveTaskScope(ctx, body)
+        const targets = Array.isArray(body.targets)
+          ? body.targets.map(String)
+          : [String(body.target ?? '')]
+        return service.send(
+          {
+            task_id: taskId,
+            from_node_id: callerId,
+            targets,
+            body: String(body.body ?? ''),
+            kind:
+              body.kind === 'report' || body.kind === 'user' || body.kind === 'system'
+                ? body.kind
+                : 'send',
+            interrupt: body.interrupt === true,
+          },
+          { autoStart: body.auto_start === true }
+        )
+      }
+      case 'message.inbox': {
+        const taskId = resolveTaskScope(ctx, body)
+        const nodeId = callerId ?? String(body.node_id ?? '')
+        return service.inbox(taskId, nodeId)
+      }
+
+      case 'terminal.input': {
+        const nodeId = String(body.node_id ?? '')
+        const node = service.db.getNode(nodeId)
+        if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
+          throw new Error('Node not found in scope')
+        }
+        service.pty.writeInput(nodeId, String(body.data ?? ''))
+        return { ok: true }
+      }
+      case 'terminal.resize': {
+        const nodeId = String(body.node_id ?? '')
+        const node = service.db.getNode(nodeId)
+        if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
+          throw new Error('Node not found in scope')
+        }
+        service.pty.resize(nodeId, Number(body.cols ?? 0), Number(body.rows ?? 0))
+        return { ok: true }
+      }
+      case 'terminal.history': {
+        const nodeId = String(body.node_id ?? '')
+        const node = service.db.getNode(nodeId)
+        if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
+          throw new Error('Node not found in scope')
+        }
+        return service.pty.getSnapshotWithOffset(node)
+      }
+
+      case 'preset.list':
+        return service.db.listPresets()
+      case 'preset.models': {
+        const ref = String(body.id ?? body.preset_id ?? body.preset ?? '')
+        const { preset } = resolvePreset(service.db, ref)
+        return discoverPresetModels(preset)
+      }
+      case 'preset.upsert':
+        return service.upsertPreset(body as unknown as CommandPresetInput)
+      case 'preset.delete':
+        assertMaster(ctx)
+        return service.deletePreset(String(body.id ?? ''))
+
+      case 'skill.install':
+        assertMaster(ctx)
+        return installAgentStudioSkill()
+
+      default:
+        throw new Error(`Unknown RPC method: ${method}`)
+    }
+  }
+
+  const server: Server = createServer((req, res) => {
+    void (async () => {
+      try {
+        const url = new URL(req.url ?? '/', `http://${host}`)
+        if (req.method === 'GET' && url.pathname === '/healthz') {
+          sendJson(res, 200, { ok: true })
+          return
+        }
+        if (req.method !== 'POST' || !url.pathname.startsWith('/rpc/')) {
+          sendJson(res, 404, { ok: false, error: 'Not found' })
+          return
+        }
+        const auth = req.headers.authorization ?? ''
+        const token = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token')
+        const ctx = authenticate(token)
+        const body = await readBody(req)
+        const method = decodeURIComponent(url.pathname.slice('/rpc/'.length))
+        const data = await dispatch(method, body, ctx)
+        sendJson(res, 200, { ok: true, data })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const status = /token|permissions/i.test(message) ? 401 : 400
+        sendJson(res, status, { ok: false, error: message })
+      }
+    })()
+  })
+
+  const wss = new WebSocketServer({ noServer: true })
+  server.on('upgrade', (req, socket, head) => {
+    try {
+      const url = new URL(req.url ?? '/', `http://${host}`)
+      if (url.pathname !== '/ws') {
+        socket.destroy()
+        return
+      }
+      const auth = req.headers.authorization ?? ''
+      const token = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token')
+      const ctx = authenticate(token)
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        clients.add({ ws, ctx })
+        ws.on('close', () => {
+          for (const client of clients) {
+            if (client.ws === ws) clients.delete(client)
+          }
+        })
+      })
+    } catch {
+      socket.destroy()
+    }
+  })
+
+  const broadcast = (event: StudioEvent) => {
+    const payload = JSON.stringify(event)
+    for (const client of clients) {
+      if (client.ws.readyState !== client.ws.OPEN) continue
+      if (!client.ctx.isMaster) {
+        const taskId = client.ctx.node!.task_id
+        if (event.type === 'nodes' && event.task_id !== taskId) continue
+        if (event.type === 'terminal') {
+          const node = service.db.getNode(event.node_id)
+          if (!node || node.task_id !== taskId) continue
+        }
+        if (event.type === 'projects' || event.type === 'tasks') continue
+      }
+      client.ws.send(payload)
+    }
+  }
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen)
+    server.listen(input.port ?? 0, host, () => resolveListen())
+  })
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Failed to bind control server')
+
+  return {
+    url: `http://${host}:${address.port}`,
+    port: address.port,
+    broadcast,
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        for (const client of clients) client.ws.terminate()
+        wss.close()
+        server.close(() => resolveClose())
+      }),
+  }
+}

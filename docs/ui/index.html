@@ -1,0 +1,1725 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Agent Studio UI — a semantic React component system for focused, hierarchical agent workspaces.">
+  <meta name="theme-color" content="#111215">
+  <title>Introduction · Agent Studio UI</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M12 3v5M6 13v3m12-3v3M6 13h12M12 8v5' stroke='%233b82f6' stroke-width='1.8' stroke-linecap='round'/%3E%3Crect x='9' y='2' width='6' height='6' rx='2' stroke='%233b82f6' stroke-width='1.8'/%3E%3Crect x='3' y='15' width='6' height='6' rx='2' stroke='%233b82f6' stroke-width='1.8'/%3E%3Crect x='15' y='15' width='6' height='6' rx='2' stroke='%233b82f6' stroke-width='1.8'/%3E%3C/svg%3E">
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('agent-studio-ui-theme');
+      if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+    } catch (_) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;550;600;650;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --as-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --as-font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+      --as-title-size: 30px;
+      --as-title-leading: 38px;
+      --as-title-weight: 650;
+      --as-section-size: 20px;
+      --as-section-leading: 28px;
+      --as-section-weight: 600;
+      --as-body-size: 14px;
+      --as-body-leading: 22px;
+      --as-body-weight: 400;
+      --as-caption-size: 12px;
+      --as-caption-leading: 18px;
+      --as-caption-weight: 450;
+      --as-mono-size: 12px;
+      --as-mono-leading: 20px;
+      --as-mono-weight: 400;
+      --as-radius-xs: 6px;
+      --as-radius-sm: 8px;
+      --as-radius-md: 10px;
+      --as-radius-lg: 14px;
+      --as-radius-xl: 18px;
+      --as-radius-full: 9999px;
+      --as-space-1: 4px;
+      --as-space-2: 8px;
+      --as-space-3: 12px;
+      --as-space-4: 16px;
+      --as-space-5: 20px;
+      --as-space-6: 24px;
+      --as-space-7: 28px;
+      --as-space-8: 32px;
+      --header-height: 56px;
+      --nav-width: 248px;
+      color-scheme: dark;
+    }
+
+    :root, :root[data-theme='dark'] {
+      --as-bg-app: #111215;
+      --as-bg-panel: #17191d;
+      --as-bg-elevated: #202329;
+      --as-bg-selected: #2a2f3a;
+      --as-label-primary: rgba(255,255,255,0.90);
+      --as-label-secondary: rgba(255,255,255,0.60);
+      --as-label-tertiary: rgba(255,255,255,0.40);
+      --as-fill-1: rgba(255,255,255,0.04);
+      --as-fill-2: rgba(255,255,255,0.08);
+      --as-fill-3: rgba(255,255,255,0.12);
+      --as-border: rgba(255,255,255,0.10);
+      --as-accent: #3b82f6;
+      --as-accent-soft: rgba(59,130,246,0.14);
+      --as-success: #22c55e;
+      --as-warning: #f59e0b;
+      --as-danger: #ef4444;
+      --as-shadow: 0 18px 60px rgba(0,0,0,0.42), 0 2px 10px rgba(0,0,0,0.24);
+      --as-shadow-small: 0 10px 30px rgba(0,0,0,0.28), 0 2px 8px rgba(0,0,0,0.18);
+    }
+
+    :root[data-theme='light'] {
+      --as-bg-app: #ffffff;
+      --as-bg-panel: #f7f8fa;
+      --as-bg-elevated: #ffffff;
+      --as-bg-selected: #eef2f6;
+      --as-label-primary: rgba(15,23,42,0.92);
+      --as-label-secondary: rgba(15,23,42,0.62);
+      --as-label-tertiary: rgba(15,23,42,0.42);
+      --as-fill-1: rgba(15,23,42,0.03);
+      --as-fill-2: rgba(15,23,42,0.06);
+      --as-fill-3: rgba(15,23,42,0.09);
+      --as-border: rgba(15,23,42,0.11);
+      --as-accent: #2563eb;
+      --as-accent-soft: rgba(37,99,235,0.10);
+      --as-success: #16a34a;
+      --as-warning: #d97706;
+      --as-danger: #dc2626;
+      --as-shadow: 0 22px 60px rgba(15,23,42,0.15), 0 2px 10px rgba(15,23,42,0.07);
+      --as-shadow-small: 0 10px 28px rgba(15,23,42,0.12), 0 2px 8px rgba(15,23,42,0.05);
+      color-scheme: light;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--as-bg-app);
+      color: var(--as-label-primary);
+      font: var(--as-body-weight) var(--as-body-size)/var(--as-body-leading) var(--as-font-sans);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    button, input, select, textarea { font: inherit; }
+    button, a, input, select { -webkit-tap-highlight-color: transparent; }
+    button { color: inherit; }
+    a { color: inherit; text-decoration: none; }
+    button { border: 0; cursor: pointer; }
+    button:disabled, input:disabled, select:disabled { cursor: not-allowed; }
+    svg { display: block; flex: none; }
+    ::selection { color: var(--as-label-primary); background: var(--as-accent-soft); }
+    :focus-visible { outline: 2px solid var(--as-accent); outline-offset: 3px; }
+    .theme-changing, .theme-changing *, .theme-changing *::before, .theme-changing *::after {
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, fill 180ms ease, stroke 180ms ease, box-shadow 180ms ease !important;
+    }
+    .icon { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-sm { width: 14px; height: 14px; }
+    .icon-lg { width: 19px; height: 19px; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    .skip-link { position: fixed; z-index: 1000; top: 8px; left: 8px; padding: 8px 12px; border-radius: var(--as-radius-sm); background: var(--as-accent); color: white; transform: translateY(-150%); }
+    .skip-link:focus { transform: translateY(0); }
+
+    .top-header {
+      position: fixed;
+      z-index: 60;
+      inset: 0 0 auto;
+      height: var(--header-height);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--as-border);
+      background: color-mix(in srgb, var(--as-bg-app) 92%, transparent);
+      backdrop-filter: blur(16px);
+    }
+    .header-left, .header-right, .brand, .header-actions { display: flex; align-items: center; }
+    .header-left { gap: 18px; min-width: 0; }
+    .brand { gap: 10px; font-size: 14px; font-weight: 650; letter-spacing: -0.015em; white-space: nowrap; }
+    .brand-mark { width: 23px; height: 23px; color: var(--as-accent); }
+    .product-links { display: flex; align-items: center; gap: 14px; margin-left: 18px; padding-left: 18px; border-left: 1px solid var(--as-border); }
+    .product-link { color: var(--as-label-tertiary); font-size: 13px; white-space: nowrap; transition: color 140ms ease; }
+    .product-link:hover { color: var(--as-label-primary); }
+    .header-actions { gap: 8px; }
+    .search-trigger {
+      height: 32px;
+      width: 228px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 7px 0 10px;
+      border: 1px solid var(--as-border);
+      border-radius: var(--as-radius-sm);
+      background: var(--as-fill-1);
+      color: var(--as-label-tertiary);
+      font-size: 12px;
+      text-align: left;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .search-trigger:hover { background: var(--as-fill-2); border-color: var(--as-fill-3); }
+    .search-trigger .search-label { flex: 1; }
+    kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 21px; height: 21px; padding: 0 5px; border: 1px solid var(--as-border); border-radius: 5px; background: var(--as-bg-elevated); color: var(--as-label-tertiary); font: 400 11px/1 var(--as-font-sans); box-shadow: 0 1px 0 var(--as-border); }
+    .icon-button-plain, .mobile-nav-button {
+      width: 32px;
+      height: 32px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid transparent;
+      border-radius: var(--as-radius-sm);
+      background: transparent;
+      color: var(--as-label-secondary);
+      transition: color 140ms ease, background 140ms ease;
+    }
+    .icon-button-plain:hover, .mobile-nav-button:hover { color: var(--as-label-primary); background: var(--as-fill-2); }
+    .mobile-nav-button { display: none; }
+
+    .left-sidebar {
+      position: fixed;
+      z-index: 50;
+      top: var(--header-height);
+      bottom: 0;
+      left: 0;
+      width: var(--nav-width);
+      border-right: 1px solid var(--as-border);
+      background: var(--as-bg-app);
+      overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--as-fill-3) transparent;
+    }
+    .nav-inner { padding: 24px 14px 48px; }
+    .nav-group { margin-top: 26px; }
+    .nav-heading { margin: 0 10px 8px; color: var(--as-label-tertiary); font-size: 12px; font-weight: 550; }
+    .nav-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
+    .nav-link {
+      min-height: 33px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: var(--as-radius-xs);
+      color: var(--as-label-secondary);
+      font-size: 13px;
+      line-height: 18px;
+      transition: color 130ms ease, background 130ms ease;
+    }
+    .nav-link:hover { color: var(--as-label-primary); background: var(--as-fill-1); }
+    .nav-link[aria-current='page'] { color: var(--as-label-primary); background: var(--as-accent-soft); box-shadow: inset 2px 0 0 var(--as-accent); }
+    .stable-badge { margin-left: auto; padding: 1px 5px; border: 1px solid color-mix(in srgb, var(--as-success) 20%, transparent); border-radius: var(--as-radius-full); background: color-mix(in srgb, var(--as-success) 8%, transparent); color: var(--as-success); font-size: 9px; font-weight: 550; line-height: 14px; }
+    .nav-footer { margin: 30px 10px 0; padding-top: 18px; border-top: 1px solid var(--as-border); color: var(--as-label-tertiary); font-size: 11px; line-height: 18px; }
+    .nav-footer code { font-family: var(--as-font-mono); color: var(--as-label-secondary); }
+    .nav-backdrop { display: none; }
+
+    .page-layout { margin-left: var(--nav-width); padding-top: var(--header-height); min-height: 100vh; }
+    .content-wrap { max-width: 1108px; margin: 0 auto; padding: 44px 40px 88px; display: grid; grid-template-columns: minmax(0, 780px) 200px; gap: 48px; align-items: start; }
+    .content-column { min-width: 0; max-width: 780px; }
+    .page-enter { animation: page-in 220ms ease both; }
+    @keyframes page-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .page-header { margin-bottom: 32px; }
+    .page-kicker { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--as-label-tertiary); font-size: 12px; }
+    .page-kicker .dot { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 12px; font-size: var(--as-title-size); line-height: var(--as-title-leading); font-weight: var(--as-title-weight); letter-spacing: -0.035em; }
+    h2 { margin-bottom: 8px; font-size: var(--as-section-size); line-height: var(--as-section-leading); font-weight: var(--as-section-weight); letter-spacing: -0.022em; }
+    h3 { margin-bottom: 6px; font-size: 14px; line-height: 22px; font-weight: 600; letter-spacing: -0.01em; }
+    .page-description { max-width: 650px; margin-bottom: 0; color: var(--as-label-secondary); font-size: 15px; line-height: 25px; letter-spacing: -0.008em; }
+    .section-block { margin-top: 44px; scroll-margin-top: 80px; }
+    .section-heading { margin-bottom: 16px; }
+    .section-heading p { max-width: 650px; margin-bottom: 0; color: var(--as-label-secondary); }
+    .section-anchor { color: inherit; }
+    .section-anchor:hover { color: var(--as-accent); }
+    .muted { color: var(--as-label-secondary); }
+    .tertiary { color: var(--as-label-tertiary); }
+    .mono { font-family: var(--as-font-mono); }
+
+    .right-toc { position: sticky; top: calc(var(--header-height) + 42px); padding-top: 4px; }
+    .toc-heading { margin: 0 0 12px; font-size: 12px; font-weight: 550; color: var(--as-label-primary); }
+    .toc-links { position: relative; display: grid; gap: 1px; }
+    .toc-links::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 1px; background: var(--as-border); }
+    .toc-link { position: relative; display: block; padding: 5px 0 5px 15px; color: var(--as-label-tertiary); font-size: 12px; line-height: 18px; transition: color 140ms ease; }
+    .toc-link::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 2px; background: transparent; }
+    .toc-link:hover { color: var(--as-label-primary); }
+    .toc-link.is-active { color: var(--as-label-primary); }
+    .toc-link.is-active::before { background: var(--as-accent); }
+
+    .playground-card { overflow: visible; border: 1px solid var(--as-border); border-radius: 12px; background: var(--as-bg-panel); }
+    .preview-stage { position: relative; min-height: 160px; display: flex; align-items: center; justify-content: center; padding: 36px 28px; border-radius: 12px 12px 0 0; background: var(--as-bg-app); overflow: visible; }
+    .preview-stage::before { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; background-image: radial-gradient(var(--as-fill-2) 0.65px, transparent 0.65px); background-size: 12px 12px; opacity: 0.42; }
+    .preview-stage > * { position: relative; }
+    .props-divider { height: 41px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-top: 1px solid var(--as-border); border-bottom: 1px solid var(--as-border); color: var(--as-label-secondary); font-size: 12px; font-weight: 550; }
+    .reset-button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px; background: transparent; color: var(--as-label-tertiary); font-size: 11px; font-weight: 450; }
+    .reset-button:hover { background: var(--as-fill-2); color: var(--as-label-primary); }
+    .props-table { padding: 2px 16px 8px; }
+    .prop-row { min-height: 74px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, auto); align-items: center; gap: 24px; padding: 13px 0; border-bottom: 1px solid var(--as-border); }
+    .prop-row:last-child { border-bottom: 0; }
+    .prop-name { display: block; margin-bottom: 2px; color: var(--as-label-primary); font: 500 12px/18px var(--as-font-mono); }
+    .prop-description { display: block; color: var(--as-label-secondary); font-size: 12px; line-height: 18px; }
+    .prop-default { display: block; margin-top: 3px; color: var(--as-label-tertiary); font: 400 10px/16px var(--as-font-mono); }
+    .prop-control { display: flex; justify-content: flex-end; }
+    .control-select, .control-input, .as-input {
+      width: 100%;
+      border: 1px solid var(--as-border);
+      border-radius: var(--as-radius-xs);
+      background: var(--as-bg-elevated);
+      color: var(--as-label-primary);
+      transition: border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .control-select { width: 154px; height: 32px; padding: 0 28px 0 10px; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--as-label-tertiary) 50%), linear-gradient(135deg, var(--as-label-tertiary) 50%, transparent 50%); background-position: calc(100% - 13px) 13px, calc(100% - 9px) 13px; background-size: 4px 4px, 4px 4px; background-repeat: no-repeat; font-size: 12px; }
+    .control-input { width: 180px; height: 32px; padding: 0 10px; font-size: 12px; }
+    .control-select:hover, .control-input:hover, .as-input:hover { border-color: var(--as-fill-3); }
+    .control-select:focus, .control-input:focus, .as-input:focus { border-color: var(--as-accent); outline: 0; box-shadow: 0 0 0 3px var(--as-accent-soft); }
+    .control-switch { position: relative; width: 34px; height: 20px; padding: 0; border: 1px solid var(--as-border); border-radius: var(--as-radius-full); background: var(--as-fill-3); transition: background 160ms ease, border-color 160ms ease; }
+    .control-switch::after { content: ''; position: absolute; width: 14px; height: 14px; top: 2px; left: 2px; border-radius: 50%; background: var(--as-label-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.24); transition: transform 160ms ease; }
+    .control-switch[aria-checked='true'] { background: var(--as-accent); border-color: var(--as-accent); }
+    .control-switch[aria-checked='true']::after { transform: translateX(14px); background: white; }
+
+    .example-stage { padding: 26px; border: 1px solid var(--as-border); border-radius: 12px; background: var(--as-bg-panel); }
+    .example-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .example-row + .example-row { margin-top: 18px; }
+    .example-stack { display: grid; gap: 16px; }
+    .example-caption { margin: 14px 0 0; color: var(--as-label-tertiary); font-size: 12px; }
+    .demo-label { display: block; margin-bottom: 8px; color: var(--as-label-secondary); font-size: 12px; }
+    .example-item { min-width: 0; }
+
+    .code-block { overflow: hidden; border: 1px solid var(--as-border); border-radius: 12px; background: var(--as-bg-panel); }
+    .code-header { height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px 0 16px; border-bottom: 1px solid var(--as-border); color: var(--as-label-tertiary); font-size: 11px; }
+    .copy-button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--as-radius-xs); background: transparent; color: var(--as-label-secondary); font-size: 11px; }
+    .copy-button:hover { background: var(--as-fill-2); color: var(--as-label-primary); }
+    pre { margin: 0; padding: 18px 20px 20px; overflow-x: auto; color: var(--as-label-secondary); font: 400 12px/21px var(--as-font-mono); tab-size: 2; }
+    code { font-family: var(--as-font-mono); }
+    .token-tag, .token-keyword { color: var(--as-accent); }
+    .token-string { color: var(--as-success); }
+    .token-brace { color: var(--as-warning); }
+    .token-comment { color: var(--as-label-tertiary); }
+
+    .page-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 52px; padding-top: 24px; border-top: 1px solid var(--as-border); }
+    .page-nav-card { min-height: 78px; display: flex; flex-direction: column; justify-content: center; padding: 14px 16px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-panel); transition: border-color 140ms ease, background 140ms ease; }
+    .page-nav-card:hover { border-color: var(--as-fill-3); background: var(--as-fill-1); }
+    .page-nav-card.next { text-align: right; }
+    .page-nav-label { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; color: var(--as-label-tertiary); font-size: 11px; }
+    .page-nav-card.next .page-nav-label { justify-content: flex-end; }
+    .page-nav-title { color: var(--as-label-primary); font-size: 13px; font-weight: 550; }
+
+    .as-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: var(--as-radius-sm); font-weight: 550; white-space: nowrap; transition: background 130ms ease, border-color 130ms ease, color 130ms ease, transform 80ms ease; }
+    .as-button:active:not(:disabled) { transform: translateY(1px); }
+    .as-button.sm { height: 30px; padding: 0 11px; font-size: 12px; }
+    .as-button.md { height: 36px; padding: 0 15px; font-size: 13px; }
+    .as-button.lg { height: 42px; padding: 0 19px; font-size: 14px; }
+    .as-button.primary { background: var(--as-accent); color: white; }
+    :root[data-theme='dark'] .as-button.primary { color: #fff; }
+    .as-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--as-accent) 88%, white); }
+    .as-button.secondary { border-color: var(--as-border); background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+    .as-button.secondary:hover:not(:disabled) { background: var(--as-fill-2); }
+    .as-button.ghost { background: transparent; color: var(--as-label-secondary); }
+    .as-button.ghost:hover:not(:disabled) { background: var(--as-fill-2); color: var(--as-label-primary); }
+    .as-button.danger { background: var(--as-danger); color: white; }
+    .as-button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--as-danger) 88%, white); }
+    .as-button:disabled { opacity: 0.42; }
+    .as-button.icon-only.sm { width: 30px; padding: 0; }
+    .as-button.icon-only.md { width: 36px; padding: 0; }
+    .as-button.icon-only.lg { width: 42px; padding: 0; }
+    .spinner { width: 14px; height: 14px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 700ms linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .as-icon-button { display: inline-flex; align-items: center; justify-content: center; flex: none; border: 1px solid transparent; background: transparent; color: var(--as-label-secondary); transition: background 130ms ease, color 130ms ease, border-color 130ms ease; }
+    .as-icon-button.sm { width: 28px; height: 28px; }
+    .as-icon-button.md { width: 34px; height: 34px; }
+    .as-icon-button.lg { width: 40px; height: 40px; }
+    .as-icon-button.square { border-radius: var(--as-radius-xs); }
+    .as-icon-button.rounded { border-radius: var(--as-radius-full); }
+    .as-icon-button.circle { border-radius: 50%; }
+    .as-icon-button:hover:not(:disabled) { color: var(--as-label-primary); background: var(--as-fill-2); }
+    .as-icon-button.secondary { border-color: var(--as-border); background: var(--as-bg-elevated); color: var(--as-label-primary); }
+    .as-icon-button.accent { background: var(--as-accent-soft); color: var(--as-accent); }
+    .as-icon-button:disabled { opacity: 0.4; }
+
+    .field { display: grid; gap: 7px; width: min(100%, 340px); text-align: left; }
+    .field-label { color: var(--as-label-primary); font-size: 12px; font-weight: 550; }
+    .as-input { height: 36px; padding: 0 11px; font-size: 13px; }
+    .as-input.sm { height: 30px; font-size: 12px; }
+    .as-input.lg { height: 42px; padding: 0 13px; font-size: 14px; }
+    .as-input::placeholder { color: var(--as-label-tertiary); }
+    .as-input:disabled { opacity: 0.45; background: var(--as-fill-1); }
+    .field.error .as-input { border-color: var(--as-danger); }
+    .field.success .as-input { border-color: var(--as-success); }
+    .field-hint { color: var(--as-label-tertiary); font-size: 11px; line-height: 17px; }
+    .field.error .field-hint { color: var(--as-danger); }
+    .field.success .field-hint { color: var(--as-success); }
+    .input-affix { position: relative; }
+    .input-affix .as-input { padding-left: 34px; }
+    .input-affix > .icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--as-label-tertiary); pointer-events: none; }
+
+    .as-combobox { position: relative; width: min(100%, 340px); text-align: left; }
+    .combo-control { display: flex; align-items: center; border: 1px solid var(--as-border); border-radius: var(--as-radius-sm); background: var(--as-bg-elevated); transition: border-color 140ms ease, box-shadow 140ms ease; }
+    .combo-control:focus-within { border-color: var(--as-accent); box-shadow: 0 0 0 3px var(--as-accent-soft); }
+    .combo-control .icon { margin-left: 11px; color: var(--as-label-tertiary); }
+    .combo-input { min-width: 0; flex: 1; height: 38px; padding: 0 8px; border: 0; outline: 0; background: transparent; color: var(--as-label-primary); font-size: 12px; }
+    .combo-input::placeholder { color: var(--as-label-tertiary); }
+    .combo-control.sm .combo-input { height: 32px; font-size: 11px; }
+    .combo-control.sm .combo-toggle { height: 30px; }
+    .combo-control.lg .combo-input { height: 44px; font-size: 13px; }
+    .combo-control.lg .combo-toggle { height: 42px; }
+    .combo-input:disabled { opacity: 0.45; }
+    .combo-toggle { width: 34px; height: 36px; display: grid; place-items: center; background: transparent; color: var(--as-label-tertiary); }
+    .combo-popover, .menu-popover { position: absolute; z-index: 30; padding: 5px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-elevated); box-shadow: var(--as-shadow-small); }
+    .combo-popover { top: calc(100% + 6px); left: 0; right: 0; max-height: 230px; overflow-y: auto; }
+    .combo-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 9px; border-radius: var(--as-radius-xs); background: transparent; text-align: left; }
+    .combo-option:hover, .combo-option.is-active { background: var(--as-fill-2); }
+    .combo-model { overflow: hidden; text-overflow: ellipsis; color: var(--as-label-primary); font: 400 11px/17px var(--as-font-mono); white-space: nowrap; }
+    .combo-provider { color: var(--as-label-tertiary); font-size: 10px; white-space: nowrap; }
+    .combo-empty { padding: 16px 10px; color: var(--as-label-tertiary); font-size: 12px; text-align: center; }
+
+    .segmented { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-fill-1); }
+    .segment { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--as-radius-xs); background: transparent; color: var(--as-label-secondary); font-weight: 500; transition: background 130ms ease, color 130ms ease, box-shadow 130ms ease; }
+    .segmented.sm .segment { height: 26px; padding: 0 10px; font-size: 11px; }
+    .segmented.md .segment { height: 30px; padding: 0 13px; font-size: 12px; }
+    .segmented.lg .segment { height: 36px; padding: 0 16px; font-size: 13px; }
+    .segment[aria-pressed='true'] { background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
+    .segment:hover:not([aria-pressed='true']):not(:disabled) { color: var(--as-label-primary); }
+    .segmented.disabled { opacity: 0.45; }
+    .segmented.full-width { display: flex; width: 100%; }
+    .segmented.full-width .segment { flex: 1; }
+    .segmented-wrap { width: min(100%, 410px); }
+    .permission-hint { margin: 10px 0 0; color: var(--as-label-tertiary); font-size: 11px; text-align: center; }
+
+    .menu-root { position: relative; display: inline-block; }
+    .menu-popover { top: calc(100% + 6px); left: 0; width: 208px; display: none; }
+    .menu-root.is-open > .menu-popover { display: block; animation: popover-in 120ms ease; }
+    @keyframes popover-in { from { opacity: 0; transform: translateY(-3px) scale(0.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .menu-item { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: var(--as-radius-xs); background: transparent; color: var(--as-label-secondary); font-size: 12px; text-align: left; }
+    .menu-item:hover, .menu-item:focus-visible { background: var(--as-fill-2); color: var(--as-label-primary); }
+    .menu-item.danger { color: var(--as-danger); }
+    .menu-item.danger:hover { background: color-mix(in srgb, var(--as-danger) 10%, transparent); }
+    .menu-item kbd { margin-left: auto; border: 0; background: transparent; box-shadow: none; font-size: 10px; }
+    .menu-separator { height: 1px; margin: 5px; background: var(--as-border); }
+    .context-root { display: block; width: min(100%, 390px); }
+    .context-surface { min-height: 112px; display: grid; place-items: center; padding: 20px; border: 1px dashed var(--as-fill-3); border-radius: var(--as-radius-md); background: var(--as-fill-1); color: var(--as-label-tertiary); font-size: 12px; text-align: center; user-select: none; }
+    .context-root .menu-popover { top: 34px; left: 28px; }
+
+    .as-dialog { width: min(calc(100% - 32px), 460px); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--as-border); border-radius: var(--as-radius-lg); background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: var(--as-shadow); }
+    .as-dialog.sm { max-width: 380px; }
+    .as-dialog.md { max-width: 460px; }
+    .as-dialog.lg { max-width: 600px; }
+    .as-dialog::backdrop { background: rgba(0,0,0,0.54); backdrop-filter: blur(3px); }
+    .as-dialog[open] { animation: dialog-in 150ms ease; }
+    @keyframes dialog-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .dialog-header { position: relative; padding: 22px 22px 0; }
+    .dialog-title { margin: 0; padding-right: 26px; font-size: 17px; line-height: 25px; font-weight: 600; letter-spacing: -0.02em; }
+    .dialog-description { margin: 6px 0 0; color: var(--as-label-secondary); font-size: 13px; line-height: 21px; }
+    .dialog-close { position: absolute; top: 16px; right: 16px; }
+    .dialog-body { padding: 20px 22px; }
+    .dialog-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--as-border); background: var(--as-fill-1); border-radius: 0 0 var(--as-radius-lg) var(--as-radius-lg); }
+
+    .as-switch { display: inline-flex; align-items: center; gap: 10px; padding: 0; background: transparent; color: var(--as-label-primary); text-align: left; }
+    .switch-track { position: relative; flex: none; width: 36px; height: 21px; border: 1px solid var(--as-border); border-radius: var(--as-radius-full); background: var(--as-fill-3); transition: background 160ms ease, border-color 160ms ease; }
+    .switch-thumb { position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: var(--as-label-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.24); transition: transform 160ms ease; }
+    .as-switch[aria-checked='true'] .switch-track { border-color: var(--as-accent); background: var(--as-accent); }
+    .as-switch[aria-checked='true'] .switch-thumb { transform: translateX(15px); background: white; }
+    .as-switch.sm .switch-track { width: 30px; height: 18px; }
+    .as-switch.sm .switch-thumb { width: 12px; height: 12px; }
+    .as-switch.sm[aria-checked='true'] .switch-thumb { transform: translateX(12px); }
+    .as-switch.lg .switch-track { width: 42px; height: 24px; }
+    .as-switch.lg .switch-thumb { width: 18px; height: 18px; }
+    .as-switch.lg[aria-checked='true'] .switch-thumb { transform: translateX(18px); }
+    .as-switch:disabled { opacity: 0.42; }
+    .switch-label { font-size: 13px; }
+    .settings-list { width: min(100%, 440px); border: 1px solid var(--as-border); border-radius: var(--as-radius-md); overflow: hidden; }
+    .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 15px 16px; border-bottom: 1px solid var(--as-border); }
+    .setting-row:last-child { border-bottom: 0; }
+    .setting-title { margin-bottom: 2px; font-size: 12px; font-weight: 550; }
+    .setting-description { color: var(--as-label-tertiary); font-size: 11px; }
+
+    .tooltip-wrap { position: relative; display: inline-flex; }
+    .as-tooltip { position: absolute; z-index: 40; width: max-content; max-width: 220px; padding: 6px 9px; border: 1px solid var(--as-border); border-radius: var(--as-radius-xs); background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: var(--as-shadow-small); font-size: 11px; line-height: 17px; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 120ms ease, transform 120ms ease, visibility 120ms; transition-delay: var(--tooltip-delay, 0ms); }
+    .tooltip-wrap:hover .as-tooltip, .tooltip-wrap:focus-within .as-tooltip { opacity: 1; visibility: visible; }
+    .as-tooltip.top { bottom: calc(100% + 7px); left: 50%; transform: translate(-50%, 3px); }
+    .as-tooltip.bottom { top: calc(100% + 7px); left: 50%; transform: translate(-50%, -3px); }
+    .as-tooltip.left { right: calc(100% + 7px); top: 50%; transform: translate(3px, -50%); }
+    .as-tooltip.right { left: calc(100% + 7px); top: 50%; transform: translate(-3px, -50%); }
+    .tooltip-wrap:hover .as-tooltip.top, .tooltip-wrap:focus-within .as-tooltip.top, .tooltip-wrap:hover .as-tooltip.bottom, .tooltip-wrap:focus-within .as-tooltip.bottom { transform: translate(-50%, 0); }
+    .tooltip-wrap:hover .as-tooltip.left, .tooltip-wrap:focus-within .as-tooltip.left, .tooltip-wrap:hover .as-tooltip.right, .tooltip-wrap:focus-within .as-tooltip.right { transform: translate(0, -50%); }
+
+    .toast-region { position: fixed; z-index: 200; right: 20px; bottom: 20px; width: min(360px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: stretch; gap: 10px; pointer-events: none; }
+    .toast { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 11px; padding: 13px 12px 13px 14px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-elevated); box-shadow: var(--as-shadow-small); pointer-events: auto; animation: toast-in 180ms ease; }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    .toast.is-leaving { opacity: 0; transform: translateX(12px); transition: opacity 140ms ease, transform 140ms ease; }
+    .toast-status { margin-top: 1px; color: var(--as-accent); }
+    .toast.success .toast-status { color: var(--as-success); }
+    .toast.warning .toast-status { color: var(--as-warning); }
+    .toast.danger .toast-status { color: var(--as-danger); }
+    .toast-title { color: var(--as-label-primary); font-size: 12px; font-weight: 600; line-height: 18px; }
+    .toast-description { margin-top: 2px; color: var(--as-label-secondary); font-size: 11px; line-height: 17px; overflow-wrap: anywhere; }
+    .toast-close { width: 24px; height: 24px; margin: -3px -3px 0 0; display: grid; place-items: center; border-radius: 5px; background: transparent; color: var(--as-label-tertiary); }
+    .toast-close:hover { background: var(--as-fill-2); color: var(--as-label-primary); }
+    .toast-action { margin-top: 7px; padding: 0; background: transparent; color: var(--as-accent); font-size: 11px; font-weight: 550; }
+    .toast-inline { width: min(100%, 340px); box-shadow: none; pointer-events: auto; animation: none; }
+    .toast-preview-wrap { display: grid; justify-items: center; gap: 18px; width: min(100%, 360px); }
+
+    .tree-demo { width: min(100%, 360px); padding: 7px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-panel); }
+    .tree-list, .tree-children { list-style: none; margin: 0; padding: 0; }
+    .tree-row { position: relative; min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px calc(8px + var(--level, 0) * 18px); border-radius: var(--as-radius-xs); color: var(--as-label-secondary); font-size: 12px; line-height: 18px; cursor: pointer; user-select: none; }
+    .tree-row::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(17px + (var(--level, 0) - 1) * 18px); width: 1px; background: var(--as-border); opacity: 0; }
+    .tree-row[data-level]:not([data-level='0'])::before { opacity: 1; }
+    .tree-row:hover { background: var(--as-fill-1); color: var(--as-label-primary); }
+    .tree-row.is-selected, .tree-row[aria-selected='true'] { background: var(--as-accent-soft); color: var(--as-label-primary); }
+    .tree-chevron { width: 18px; height: 22px; display: grid; place-items: center; flex: none; padding: 0; border-radius: 4px; background: transparent; color: var(--as-label-tertiary); }
+    .tree-chevron:hover { background: var(--as-fill-2); color: var(--as-label-primary); }
+    .tree-chevron .icon { transition: transform 140ms ease; }
+    .tree-node.is-expanded > .tree-row .tree-chevron .icon, .tree-row.is-expanded .tree-chevron .icon { transform: rotate(90deg); }
+    .tree-spacer { width: 18px; flex: none; }
+    .tree-role-icon { color: var(--as-label-tertiary); }
+    .tree-row.is-selected .tree-role-icon, .tree-row[aria-selected='true'] .tree-role-icon { color: var(--as-accent); }
+    .tree-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tree-label.mono { font-size: 11px; }
+    .tree-rename { width: 100%; min-width: 80px; height: 23px; padding: 0 5px; border: 1px solid var(--as-accent); border-radius: 4px; outline: 0; background: var(--as-bg-elevated); color: var(--as-label-primary); font: 400 11px/18px var(--as-font-mono); }
+    .tree-edit-button { width: 22px; height: 22px; display: none; place-items: center; flex: none; padding: 0; border-radius: 4px; background: transparent; color: var(--as-label-tertiary); }
+    .tree-row:hover .tree-edit-button, .tree-edit-button:focus-visible { display: grid; }
+    .tree-edit-button:hover { color: var(--as-label-primary); background: var(--as-fill-2); }
+    .tree-children { display: none; }
+    .tree-node.is-expanded > .tree-children { display: block; }
+    .status-dot { position: relative; display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--as-label-tertiary); }
+    .status-dot.sm { width: 6px; height: 6px; }
+    .status-dot.md { width: 8px; height: 8px; }
+    .status-dot.lg { width: 10px; height: 10px; }
+    .status-dot.online, .status-dot.success { background: var(--as-success); }
+    .status-dot.idle { background: var(--as-accent); }
+    .status-dot.busy, .status-dot.warning { background: var(--as-warning); }
+    .status-dot.danger { background: var(--as-danger); }
+    .status-dot.offline { background: var(--as-label-tertiary); }
+    .status-dot.pulse::after { content: ''; position: absolute; inset: -3px; border: 1px solid currentColor; border-radius: 50%; color: inherit; animation: status-pulse 1.8s ease-out infinite; }
+    .status-dot.online.pulse, .status-dot.success.pulse { color: var(--as-success); }
+    .status-dot.busy.pulse, .status-dot.warning.pulse { color: var(--as-warning); }
+    .status-dot.idle.pulse { color: var(--as-accent); }
+    @keyframes status-pulse { 0% { opacity: 0.65; transform: scale(0.6); } 75%, 100% { opacity: 0; transform: scale(1.5); } }
+    .status-label { display: inline-flex; align-items: center; gap: 8px; color: var(--as-label-secondary); font-size: 12px; }
+    .status-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 24px; }
+    .tree-row > .status-dot { margin-left: 2px; }
+
+    .search-dialog { width: min(620px, calc(100% - 28px)); max-height: min(560px, calc(100vh - 80px)); margin: 12vh auto 0; padding: 0; overflow: hidden; border: 1px solid var(--as-border); border-radius: var(--as-radius-lg); background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: var(--as-shadow); }
+    .search-dialog::backdrop { background: rgba(0,0,0,0.52); backdrop-filter: blur(4px); }
+    .search-dialog[open] { animation: dialog-in 140ms ease; }
+    .command-input-wrap { display: flex; align-items: center; gap: 11px; height: 58px; padding: 0 16px; border-bottom: 1px solid var(--as-border); }
+    .command-input-wrap > .icon { color: var(--as-label-tertiary); }
+    .command-input { min-width: 0; flex: 1; height: 100%; border: 0; outline: 0; background: transparent; color: var(--as-label-primary); font-size: 14px; }
+    .command-input::placeholder { color: var(--as-label-tertiary); }
+    .command-results { max-height: 400px; overflow-y: auto; padding: 8px; }
+    .command-group-label { padding: 9px 9px 5px; color: var(--as-label-tertiary); font-size: 11px; }
+    .command-result { width: 100%; display: flex; align-items: center; gap: 11px; padding: 9px; border-radius: var(--as-radius-sm); background: transparent; text-align: left; }
+    .command-result.is-active { background: var(--as-accent-soft); }
+    .command-result-icon { width: 30px; height: 30px; display: grid; place-items: center; flex: none; border: 1px solid var(--as-border); border-radius: var(--as-radius-xs); background: var(--as-fill-1); color: var(--as-label-secondary); }
+    .command-result.is-active .command-result-icon { color: var(--as-accent); border-color: color-mix(in srgb, var(--as-accent) 25%, transparent); }
+    .command-result-copy { min-width: 0; flex: 1; }
+    .command-result-title { display: block; color: var(--as-label-primary); font-size: 12px; font-weight: 550; }
+    .command-result-description { display: block; overflow: hidden; color: var(--as-label-tertiary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .command-enter { opacity: 0; color: var(--as-label-tertiary); }
+    .command-result.is-active .command-enter { opacity: 1; }
+    .command-empty { padding: 44px 20px; color: var(--as-label-secondary); text-align: center; }
+    .command-empty strong { display: block; margin-bottom: 4px; color: var(--as-label-primary); font-size: 13px; }
+    .command-empty span { font-size: 12px; }
+    .command-footer { display: flex; align-items: center; gap: 14px; padding: 9px 14px; border-top: 1px solid var(--as-border); color: var(--as-label-tertiary); font-size: 10px; }
+    .command-footer span { display: flex; align-items: center; gap: 4px; }
+    .command-footer kbd { min-width: 18px; height: 18px; padding: 0 4px; font-size: 10px; }
+
+    .intro-lead { max-width: 630px; color: var(--as-label-secondary); font-size: 17px; line-height: 28px; letter-spacing: -0.015em; }
+    .package-line { display: inline-flex; align-items: center; gap: 9px; margin-top: 20px; padding: 7px 10px; border: 1px solid var(--as-border); border-radius: var(--as-radius-sm); background: var(--as-bg-panel); color: var(--as-label-secondary); font: 400 12px/18px var(--as-font-mono); }
+    .intro-diagram { margin-top: 30px; display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 0; overflow: hidden; border: 1px solid var(--as-border); border-radius: 12px; background: var(--as-bg-panel); }
+    .intro-tree { padding: 22px; border-right: 1px solid var(--as-border); }
+    .intro-tree-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; color: var(--as-label-tertiary); font-size: 11px; }
+    .intro-tree-aside { padding: 22px 18px; background: var(--as-fill-1); }
+    .intro-aside-title { margin-bottom: 14px; color: var(--as-label-tertiary); font-size: 11px; }
+    .token-line { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--as-label-secondary); font: 400 10px/16px var(--as-font-mono); }
+    .token-line::before { content: ''; width: 8px; height: 8px; border-radius: 3px; background: var(--line-color); }
+    .philosophy-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; border-top: 1px solid var(--as-border); }
+    .philosophy-item { padding: 20px 0; border-bottom: 1px solid var(--as-border); }
+    .philosophy-item h3 { display: flex; align-items: center; gap: 8px; }
+    .philosophy-item h3 .icon { color: var(--as-accent); }
+    .philosophy-item p { margin: 0; color: var(--as-label-secondary); font-size: 13px; line-height: 21px; }
+    .inline-code { padding: 2px 5px; border: 1px solid var(--as-border); border-radius: 4px; background: var(--as-fill-1); color: var(--as-label-primary); font: 400 0.88em/1.4 var(--as-font-mono); }
+
+    .swatch-section { margin-top: 34px; scroll-margin-top: 80px; }
+    .swatch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .swatch { overflow: hidden; padding: 0; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-panel); text-align: left; transition: border-color 140ms ease, transform 140ms ease; }
+    .swatch:hover { border-color: var(--as-fill-3); transform: translateY(-1px); }
+    .swatch-color { position: relative; height: 78px; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid var(--as-border); background: var(--swatch); color: var(--swatch-label, var(--as-label-primary)); }
+    .swatch-color .icon { opacity: 0; transition: opacity 140ms ease; }
+    .swatch:hover .swatch-color .icon { opacity: 0.7; }
+    .swatch-color .swatch-letter { font-size: 25px; font-weight: 600; }
+    .swatch-info { padding: 11px 12px; }
+    .swatch-name { display: block; color: var(--as-label-primary); font: 400 11px/17px var(--as-font-mono); overflow-wrap: anywhere; }
+    .swatch-value { display: block; margin-top: 3px; color: var(--as-label-tertiary); font: 400 10px/16px var(--as-font-mono); overflow-wrap: anywhere; }
+    .token-tip { margin-top: 16px; color: var(--as-label-tertiary); font-size: 12px; }
+    .type-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .type-toolbar .as-input { max-width: 380px; }
+    .type-list { border-top: 1px solid var(--as-border); }
+    .type-specimen { width: 100%; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 24px; align-items: center; padding: 24px 0; border-bottom: 1px solid var(--as-border); background: transparent; text-align: left; }
+    .type-meta strong { display: block; margin-bottom: 5px; color: var(--as-label-primary); font-size: 12px; font-weight: 550; }
+    .type-meta span { display: block; color: var(--as-label-tertiary); font: 400 10px/17px var(--as-font-mono); }
+    .type-sample { min-width: 0; overflow-wrap: anywhere; color: var(--as-label-primary); }
+    .type-title { font: var(--as-title-weight) var(--as-title-size)/var(--as-title-leading) var(--as-font-sans); letter-spacing: -0.035em; }
+    .type-section { font: var(--as-section-weight) var(--as-section-size)/var(--as-section-leading) var(--as-font-sans); letter-spacing: -0.022em; }
+    .type-body { font: var(--as-body-weight) var(--as-body-size)/var(--as-body-leading) var(--as-font-sans); }
+    .type-caption { font: var(--as-caption-weight) var(--as-caption-size)/var(--as-caption-leading) var(--as-font-sans); }
+    .type-mono { font: var(--as-mono-weight) var(--as-mono-size)/var(--as-mono-leading) var(--as-font-mono); }
+    .radius-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .radius-specimen { padding: 18px 12px 12px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-panel); }
+    .radius-box { height: 76px; display: grid; place-items: center; margin-bottom: 12px; border: 1px solid color-mix(in srgb, var(--as-accent) 42%, var(--as-border)); border-radius: var(--radius); background: var(--as-accent-soft); color: var(--as-accent); }
+    .radius-name { display: block; color: var(--as-label-primary); font: 400 11px/17px var(--as-font-mono); }
+    .radius-value { display: block; margin-top: 3px; color: var(--as-label-tertiary); font: 400 10px/16px var(--as-font-mono); }
+    .spacing-list { display: grid; gap: 8px; }
+    .spacing-specimen { display: grid; grid-template-columns: 120px minmax(0, 1fr) 42px; align-items: center; gap: 16px; min-height: 38px; padding: 4px 10px; border-radius: var(--as-radius-xs); background: transparent; text-align: left; }
+    .spacing-specimen:hover { background: var(--as-fill-1); }
+    .spacing-name { color: var(--as-label-secondary); font: 400 11px/17px var(--as-font-mono); }
+    .spacing-track { height: 12px; display: flex; align-items: center; }
+    .spacing-bar { width: var(--space); max-width: 100%; height: 8px; border-radius: 2px; background: var(--as-accent); }
+    .spacing-value { color: var(--as-label-tertiary); font: 400 10px/16px var(--as-font-mono); text-align: right; }
+
+    @media (max-width: 1199px) {
+      .right-toc { display: none; }
+      .content-wrap { display: block; max-width: 860px; }
+      .content-column { margin: 0 auto; }
+    }
+    @media (max-width: 860px) {
+      .top-header { padding: 0 16px; }
+      .mobile-nav-button { display: inline-flex; }
+      .header-left { gap: 10px; }
+      .product-links { display: none; }
+      .left-sidebar { transform: translateX(-100%); transition: transform 180ms ease; box-shadow: var(--as-shadow); }
+      .nav-backdrop { position: fixed; z-index: 45; inset: var(--header-height) 0 0; background: rgba(0,0,0,0.42); }
+      body.nav-open .left-sidebar { transform: translateX(0); }
+      body.nav-open .nav-backdrop { display: block; }
+      .page-layout { margin-left: 0; }
+      .content-wrap { padding: 36px 28px 70px; }
+      .search-trigger { width: 190px; }
+    }
+    @media (max-width: 600px) {
+      .top-header { gap: 8px; padding: 0 12px; }
+      .brand { gap: 7px; font-size: 12px; }
+      .brand-mark { width: 20px; height: 20px; }
+      .header-actions { gap: 3px; }
+      .search-trigger { width: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; }
+      .search-trigger .search-label, .search-trigger kbd { display: none; }
+      .content-wrap { padding: 30px 18px 60px; }
+      h1 { font-size: 27px; line-height: 35px; }
+      .page-description { font-size: 14px; line-height: 23px; }
+      .section-block { margin-top: 38px; }
+      .preview-stage { padding: 30px 18px; }
+      .props-table { padding-inline: 13px; }
+      .prop-row { grid-template-columns: 1fr; gap: 10px; padding: 15px 0; }
+      .prop-control { justify-content: flex-start; }
+      .control-select, .control-input { width: min(100%, 240px); }
+      .example-stage { padding: 20px 16px; }
+      .page-nav { gap: 8px; }
+      .page-nav-card { padding: 12px; }
+      .intro-diagram { grid-template-columns: 1fr; }
+      .intro-tree { border-right: 0; border-bottom: 1px solid var(--as-border); }
+      .intro-tree-aside { display: none; }
+      .philosophy-list { grid-template-columns: 1fr; }
+      .swatch-grid { grid-template-columns: 1fr; }
+      .radius-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .type-specimen { grid-template-columns: 1fr; gap: 12px; }
+      .type-title { font-size: 26px; line-height: 34px; }
+      .spacing-specimen { grid-template-columns: 105px minmax(0, 1fr) 34px; gap: 10px; }
+      .toast-region { right: 16px; bottom: 16px; }
+      .command-footer { display: none; }
+      .search-dialog { margin-top: 7vh; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  <header class="top-header">
+    <div class="header-left">
+      <button class="mobile-nav-button" id="mobile-nav-button" aria-label="Open navigation" aria-expanded="false" aria-controls="left-sidebar"></button>
+      <a class="brand" href="#introduction" data-page-link="introduction" aria-label="Agent Studio UI introduction">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v5M6 13v3m12-3v3M6 13h12M12 8v5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="9" y="2" width="6" height="6" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="15" width="6" height="6" rx="2" stroke="currentColor" stroke-width="1.6"/><rect x="15" y="15" width="6" height="6" rx="2" stroke="currentColor" stroke-width="1.6"/></svg>
+        <span>Agent Studio UI</span>
+      </a>
+      <div class="product-links">
+        <a class="product-link" href="../">Product</a>
+        <a class="product-link" href="../#workflow">Workflow</a>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="search-trigger" id="search-trigger" aria-label="Search documentation" aria-haspopup="dialog">
+        <span id="search-trigger-icon"></span><span class="search-label">Search...</span><kbd>⌘K</kbd>
+      </button>
+      <button class="icon-button-plain" id="theme-toggle" aria-label="Switch to light theme" title="Switch to light theme"></button>
+    </div>
+  </header>
+
+  <nav class="left-sidebar" id="left-sidebar" aria-label="Documentation navigation">
+    <div class="nav-inner" id="primary-nav"></div>
+  </nav>
+  <button class="nav-backdrop" id="nav-backdrop" aria-label="Close navigation" tabindex="-1"></button>
+
+  <main class="page-layout" id="main-content">
+    <div class="content-wrap">
+      <article class="content-column" id="page-content"></article>
+      <aside class="right-toc" aria-label="On this page">
+        <p class="toc-heading">On this page</p>
+        <div class="toc-links" id="toc-links"></div>
+      </aside>
+    </div>
+  </main>
+
+  <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
+    <div class="command-input-wrap">
+      <span id="command-search-icon"></span>
+      <input class="command-input" id="command-input" type="text" placeholder="Search tokens and components..." autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="command-results">
+      <kbd>esc</kbd>
+    </div>
+    <div class="command-results" id="command-results" role="listbox" aria-label="Documentation pages"></div>
+    <div class="command-footer"><span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span><span><kbd>esc</kbd> Close</span></div>
+  </dialog>
+
+  <dialog class="as-dialog" id="component-dialog" aria-labelledby="dialog-title"></dialog>
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-label="Notifications"></div>
+  <noscript><p style="padding:100px 24px">Agent Studio UI documentation requires JavaScript for live component previews.</p></noscript>
+
+  <script>
+  'use strict';
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const esc = (value = '') => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  const toTitle = value => value.replace(/(^|-)(\w)/g, (_, space, char) => `${space ? ' ' : ''}${char.toUpperCase()}`);
+
+  const iconPaths = {
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>',
+    moon: '<path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z"/>',
+    reset: '<path d="M4 8V3m0 5h5M4.8 8a8 8 0 1 1-.4 7"/>',
+    copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    'chevron-right': '<path d="m9 5 7 7-7 7"/>',
+    'chevron-down': '<path d="m5 9 7 7 7-7"/>',
+    'arrow-left': '<path d="m14 5-7 7 7 7M7 12h13"/>',
+    'arrow-right': '<path d="m10 5 7 7-7 7M3 12h14"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    x: '<path d="m6 6 12 12M18 6 6 18"/>',
+    layers: '<path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2-.7a7 7 0 0 0-.7-1.7l.9-1.9-2.1-2.1-1.9.9a7 7 0 0 0-1.7-.7L10.5 2h-3l-.7 2a7 7 0 0 0-1.7.7l-1.9-.9-2.1 2.1.9 1.9a7 7 0 0 0-.7 1.7l-2 .7v3l2 .7a7 7 0 0 0 .7 1.7l-.9 1.9 2.1 2.1 1.9-.9a7 7 0 0 0 1.7.7l.7 2h3l.7-2a7 7 0 0 0 1.7-.7l1.9.9 2.1-2.1-.9-1.9a7 7 0 0 0 .7-1.7l2-.7Z" transform="translate(2.5 0) scale(.8)"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>',
+    success: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+    warning: '<path d="M10.3 3.6 2.4 18a2 2 0 0 0 1.8 3h15.6a2 2 0 0 0 1.8-3L13.7 3.6a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 4h.01"/>',
+    danger: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+    code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"/>',
+    component: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+    palette: '<path d="M12 3a9 9 0 0 0 0 18h1.5a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h5a4 4 0 0 0 4-4c0-3.3-4-6-9-6Z"/><path d="M7.5 8h.01M11 6h.01M15 7h.01M6.5 12h.01"/>',
+    type: '<path d="M4 6V3h16v3M12 3v18m-4 0h8"/>',
+    radius: '<path d="M3 21V11a8 8 0 0 1 8-8h10M3 15v6h6"/>',
+    book: '<path d="M4 4a3 3 0 0 1 3-3h5v18H7a3 3 0 0 0-3 3V4Zm16 0a3 3 0 0 0-3-3h-5v18h5a3 3 0 0 1 3 3V4Z"/>',
+    pencil: '<path d="m14 5 5 5M4 20l3.5-.7L20 6.8a2 2 0 0 0 0-2.8l-.1-.1a2 2 0 0 0-2.8 0L4.7 16.5 4 20Z"/>',
+    leader: '<path d="M12 3v5M6 13v3m12-3v3M6 13h12M12 8v5"/><rect x="9" y="2" width="6" height="6" rx="2"/><rect x="3" y="15" width="6" height="6" rx="2"/><rect x="15" y="15" width="6" height="6" rx="2"/>',
+    worker: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8m-8 4h5"/>',
+    lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    zap: '<path d="m13 2-9 12h8l-1 8 9-12h-8l1-8Z"/>',
+    model: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m9 12 2 2 4-5M9 2v2m6-2v2M9 20v2m6-2v2M2 9h2m-2 6h2m16-6h2m-2 6h2"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    focus: '<path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3m13 5h3a2 2 0 0 0 2-2v-3"/><circle cx="12" cy="12" r="3"/>',
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9ZM10 21h4"/>',
+    panel: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/>',
+    braces: '<path d="M8 3H6a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h2m8-16h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-2"/>',
+    eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+    more: '<circle cx="5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none"/>',
+    corner: '<path d="M5 4v10a6 6 0 0 0 6 6h9m-5-5 5 5-5 5"/>',
+    trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>',
+    play: '<path d="m8 5 11 7-11 7V5Z"/>',
+    refresh: '<path d="M20 7V3m0 4h-4m4 0a8 8 0 1 0 1 8"/>'
+  };
+  const icon = (name, className = '') => `<svg class="icon ${className}" viewBox="0 0 24 24" aria-hidden="true">${iconPaths[name] || iconPaths.component}</svg>`;
+  const select = (key, description, options, defaultValue) => ({ key, description, type: 'select', options, default: defaultValue });
+  const bool = (key, description, defaultValue = false) => ({ key, description, type: 'boolean', default: defaultValue });
+  const text = (key, description, defaultValue) => ({ key, description, type: 'text', default: defaultValue });
+  let currentProps = {};
+  let runtime = {};
+
+  function buttonHTML(state, options = {}) {
+    const label = state.label ?? 'Create worker';
+    const classes = `as-button ${state.variant || 'primary'} ${state.size || 'md'} ${state.iconOnly ? 'icon-only' : ''}`;
+    const content = state.loading ? '<span class="spinner" aria-hidden="true"></span>' : (state.iconOnly ? icon('plus') : '');
+    return `<button class="${classes}" data-action="${options.action || 'button-demo'}" data-message="${esc(options.message || `${label} clicked`)}" aria-label="${esc(label)}" ${state.loading ? 'aria-busy="true"' : ''} ${state.disabled ? 'disabled' : ''}>${content}${state.iconOnly ? '' : `<span>${esc(state.loading ? (options.loadingLabel || 'Working...') : label)}</span>`}</button>`;
+  }
+
+  function iconButtonHTML(state, options = {}) {
+    return `<button class="as-icon-button ${state.variant || 'ghost'} ${state.size || 'md'} ${state.shape || 'rounded'}" data-action="icon-demo" data-message="${esc(options.message || state.label || 'Settings')}" aria-label="${esc(state.label || 'Settings')}" title="${esc(state.label || 'Settings')}" ${state.disabled ? 'disabled' : ''}>${icon(options.icon || 'settings')}</button>`;
+  }
+
+  function inputHTML(state, options = {}) {
+    const id = options.id || `input-${Math.random().toString(36).slice(2, 8)}`;
+    const hint = state.status === 'error' ? 'Enter a valid workspace path.' : state.status === 'success' ? 'Workspace path is available.' : (options.hint || 'Use a path inside the current workspace.');
+    return `<label class="field ${state.status || 'default'}" for="${id}"><span class="field-label">${esc(state.label || 'Workspace')}</span><input class="as-input ${state.size || 'md'}" id="${id}" type="${options.type || 'text'}" placeholder="${esc(state.placeholder || '/workspace/agent-studio')}" value="${esc(options.value || '')}" ${state.disabled ? 'disabled' : ''}><span class="field-hint">${esc(hint)}</span></label>`;
+  }
+
+  const models = [
+    { value: 'openai/gpt-5', provider: 'OpenAI' },
+    { value: 'anthropic/claude-sonnet-4', provider: 'Anthropic' },
+    { value: 'google/gemini-3-pro', provider: 'Google' },
+    { value: 'qwen/qwen3-coder-plus', provider: 'Qwen' },
+    { value: 'local/code-reasoner', provider: 'Local endpoint' }
+  ];
+
+  function comboResults(query = '', allowCustom = true) {
+    const normalized = query.trim().toLowerCase();
+    const matches = models.filter(model => `${model.value} ${model.provider}`.toLowerCase().includes(normalized));
+    let html = matches.map((model, index) => `<button class="combo-option ${index === 0 ? 'is-active' : ''}" role="option" aria-selected="${index === 0}" data-model="${esc(model.value)}"><span class="combo-model">${esc(model.value)}</span><span class="combo-provider">${esc(model.provider)}</span></button>`).join('');
+    if (allowCustom && normalized && !models.some(model => model.value.toLowerCase() === normalized)) {
+      html += `<button class="combo-option ${matches.length ? '' : 'is-active'}" role="option" aria-selected="${!matches.length}" data-model="${esc(query.trim())}"><span class="combo-model">Use “${esc(query.trim())}”</span><span class="combo-provider">Custom model</span></button>`;
+    }
+    return html || '<div class="combo-empty">No matching models. Try another provider or model ID.</div>';
+  }
+
+  let comboInstance = 0;
+  function comboHTML(state, options = {}) {
+    const isPlayground = !!options.playground;
+    const listId = `combo-list-${++comboInstance}`;
+    const query = isPlayground ? (runtime.query ?? options.value ?? state.value ?? '') : (options.value ?? state.value ?? '');
+    const open = isPlayground ? !!runtime.comboOpen : false;
+    return `<div class="as-combobox" data-combobox ${isPlayground ? 'data-playground-combo' : ''} data-allow-custom="${state.allowCustom !== false}"><div class="combo-control ${state.size || 'md'}">${icon('model')}<input class="combo-input" data-combobox-input value="${esc(query)}" placeholder="${esc(state.placeholder || 'Select a model...')}" role="combobox" aria-label="Model" aria-autocomplete="list" aria-expanded="${open}" aria-controls="${listId}" ${state.disabled ? 'disabled' : ''}><button class="combo-toggle" data-action="combo-toggle" aria-label="Show models" aria-expanded="${open}" ${state.disabled ? 'disabled' : ''}>${icon('chevron-down', 'icon-sm')}</button></div><div class="combo-popover" id="${listId}" role="listbox" ${open ? '' : 'hidden'}>${open ? comboResults(isPlayground && runtime.showAll ? '' : query, state.allowCustom !== false) : ''}</div></div>`;
+  }
+
+  const permissionModes = [
+    { value: 'ask', label: 'Ask', icon: 'lock', hint: 'Ask before editing files or running commands.' },
+    { value: 'edit', label: 'Edit', icon: 'pencil', hint: 'Allow file edits; ask before running commands.' },
+    { value: 'auto', label: 'Auto', icon: 'zap', hint: 'Allow edits and commands within the workspace.' }
+  ];
+  function segmentedHTML(state, options = {}) {
+    return `<div class="segmented-wrap"><div class="segmented ${state.size || 'md'} ${state.fullWidth ? 'full-width' : ''} ${state.disabled ? 'disabled' : ''}" role="group" aria-label="Permission mode">${permissionModes.map(mode => `<button class="segment" data-action="${options.playground ? 'playground-segment' : 'example-segment'}" data-value="${mode.value}" aria-pressed="${state.mode === mode.value}" ${state.disabled ? 'disabled' : ''}>${icon(mode.icon, 'icon-sm')}${mode.label}</button>`).join('')}</div><p class="permission-hint" data-permission-hint>${esc(permissionModes.find(mode => mode.value === state.mode)?.hint || permissionModes[0].hint)}</p></div>`;
+  }
+
+  function menuItems(showDanger = true) {
+    return `<button class="menu-item" role="menuitem" data-menu-choice="Rename">${icon('pencil', 'icon-sm')}Rename<kbd>↵</kbd></button><button class="menu-item" role="menuitem" data-menu-choice="Copy ID">${icon('copy', 'icon-sm')}Copy ID<kbd>⌘C</kbd></button><div class="menu-separator" role="separator"></div><button class="menu-item" role="menuitem" data-menu-choice="Duplicate">${icon('layers', 'icon-sm')}Duplicate</button>${showDanger ? `<div class="menu-separator" role="separator"></div><button class="menu-item danger" role="menuitem" data-menu-choice="Delete">${icon('trash', 'icon-sm')}Delete<kbd>⌫</kbd></button>` : ''}`;
+  }
+  function menuHTML(state, options = {}) {
+    const mode = state.mode || 'dropdown';
+    if (mode === 'context') {
+      return `<div class="menu-root context-root" data-menu-root><div class="context-surface" data-context-menu tabindex="0" aria-label="Node actions. Right click to open the context menu.">${icon('more', 'icon-lg')}<span>Right-click this node region<br>to open its context menu</span></div><div class="menu-popover" role="menu">${menuItems(state.showDanger !== false)}</div></div>`;
+    }
+    return `<div class="menu-root" data-menu-root><button class="as-button secondary md" data-action="menu-toggle" aria-haspopup="menu" aria-expanded="false" ${state.disabled ? 'disabled' : ''}>${esc(state.label || 'Node actions')}${icon('chevron-down', 'icon-sm')}</button><div class="menu-popover" role="menu">${menuItems(state.showDanger !== false)}</div></div>`;
+  }
+
+  function switchHTML(state, options = {}) {
+    const label = state.label || 'Live updates';
+    return `<button class="as-switch ${state.size || 'md'}" role="switch" aria-checked="${!!state.checked}" aria-label="${esc(options.ariaLabel || label)}" data-action="${options.playground ? 'playground-switch' : 'example-switch'}" ${state.disabled ? 'disabled' : ''}><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span><span class="switch-label" ${state.label ? '' : 'aria-hidden="true"'}>${esc(label)}</span></button>`;
+  }
+
+  function tooltipHTML(state, options = {}) {
+    const content = state.label || 'Inspect node';
+    return `<span class="tooltip-wrap" style="--tooltip-delay:${Number(state.delay || 0)}ms"><button class="as-button secondary md" data-action="tooltip-demo">${icon(options.icon || 'focus')}<span>${esc(options.buttonLabel || 'Hover or focus me')}</span></button>${state.disabled ? '' : `<span class="as-tooltip ${state.side || 'top'}" role="tooltip">${esc(content)}</span>`}</span>`;
+  }
+
+  function statusHTML(state, options = {}) {
+    const label = state.label || toTitle(state.status || 'online');
+    const dot = `<span class="status-dot ${state.status || 'online'} ${state.size || 'md'} ${state.pulse ? 'pulse' : ''}" data-status-dot></span>`;
+    return state.showLabel === false ? dot : `<span class="status-label">${dot}<span data-status-label>${esc(options.label || label)}</span></span>`;
+  }
+
+  function treeItemHTML(state, options = {}) {
+    const hasChildren = !!state.hasChildren;
+    const level = Number(state.level || 0);
+    return `<div class="tree-demo" role="tree" aria-label="Node preview"><div class="tree-row ${state.selected ? 'is-selected' : ''} ${state.expanded ? 'is-expanded' : ''}" style="--level:${level}" data-level="${level}" role="treeitem" tabindex="0" aria-selected="${!!state.selected}" ${hasChildren ? `aria-expanded="${!!state.expanded}"` : ''} data-action="tree-playground-select" data-playground-tree-row>${hasChildren ? `<button class="tree-chevron" data-action="tree-playground-expand" aria-label="${state.expanded ? 'Collapse' : 'Expand'} node">${icon('chevron-right', 'icon-sm')}</button>` : '<span class="tree-spacer"></span>'}${icon(state.role || 'leader', 'tree-role-icon icon-sm')}<span class="tree-label mono" data-tree-label title="Double-click to rename">${esc(state.label || 'orchestrator')}</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename ${esc(state.label || 'node')}">${icon('pencil', 'icon-sm')}</button>${statusHTML({ status: state.status || 'online', size: 'sm', showLabel: false, pulse: state.status === 'busy' })}</div>${hasChildren && state.expanded ? `<div class="tree-row" style="--level:${level + 1}" data-level="${level + 1}" role="treeitem" aria-selected="false"><span class="tree-spacer"></span>${icon('worker', 'tree-role-icon icon-sm')}<span class="tree-label mono">worker-01</span><span class="status-dot idle sm"></span></div>` : ''}</div>`;
+  }
+
+  function miniTreeHTML() {
+    return `<div class="tree-demo" role="tree" aria-label="Example agent organization"><ul class="tree-list"><li class="tree-node is-expanded" role="none"><div class="tree-row is-selected is-expanded" style="--level:0" data-level="0" role="treeitem" tabindex="0" aria-selected="true" aria-expanded="true" data-action="tree-select"><button class="tree-chevron" data-action="tree-expand" aria-label="Collapse leader">${icon('chevron-right', 'icon-sm')}</button>${icon('leader', 'tree-role-icon icon-sm')}<span class="tree-label mono" data-tree-label title="Double-click to rename">leader</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename leader">${icon('pencil', 'icon-sm')}</button><span class="status-dot idle sm"></span></div><ul class="tree-children" role="group"><li class="tree-node is-expanded" role="none"><div class="tree-row is-expanded" style="--level:1" data-level="1" role="treeitem" tabindex="0" aria-selected="false" aria-expanded="true" data-action="tree-select"><button class="tree-chevron" data-action="tree-expand" aria-label="Collapse ui">${icon('chevron-right', 'icon-sm')}</button>${icon('leader', 'tree-role-icon icon-sm')}<span class="tree-label mono" data-tree-label title="Double-click to rename">ui</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename ui">${icon('pencil', 'icon-sm')}</button><span class="status-dot online sm"></span></div><ul class="tree-children" role="group"><li class="tree-node" role="none"><div class="tree-row" style="--level:2" data-level="2" role="treeitem" tabindex="0" aria-selected="false" data-action="tree-select"><span class="tree-spacer"></span>${icon('worker', 'tree-role-icon icon-sm')}<span class="tree-label mono" data-tree-label title="Double-click to rename">ui-worker</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename ui-worker">${icon('pencil', 'icon-sm')}</button><span class="status-dot busy sm pulse"></span></div></li></ul></li></ul></li></ul></div>`;
+  }
+
+  function toastInlineHTML(state) {
+    const variant = state.variant || 'info';
+    const iconName = variant === 'info' ? 'info' : variant;
+    return `<div class="toast toast-inline ${variant}"><span class="toast-status">${icon(iconName)}</span><div><div class="toast-title">${esc(state.title || 'Worker finished')}</div><div class="toast-description">${esc(state.description || 'The UI worker completed its task.')}</div></div><button class="toast-close" aria-label="Dismiss preview" data-action="dismiss-inline-toast">${icon('x', 'icon-sm')}</button></div>`;
+  }
+
+  const components = [
+    {
+      id: 'button', name: 'Button', description: 'Triggers an action with clear visual hierarchy and accessible loading states.', keywords: 'action submit primary danger loading icon',
+      controls: [select('variant', 'Sets the visual emphasis.', ['primary', 'secondary', 'ghost', 'danger'], 'primary'), select('size', 'Controls height and typography.', ['sm', 'md', 'lg'], 'md'), text('label', 'The accessible action label.', 'Create worker'), bool('loading', 'Shows progress and keeps the label stable.'), bool('disabled', 'Prevents pointer and keyboard interaction.'), bool('iconOnly', 'Replaces the visible label with an icon.')],
+      preview: state => buttonHTML(state),
+      code: state => state.iconOnly ? `<Button\n  variant="${state.variant}"\n  size="${state.size}"\n  aria-label="${state.label}"\n  iconOnly${state.loading ? '\n  loading' : ''}${state.disabled ? '\n  disabled' : ''}\n/>` : `<Button\n  variant="${state.variant}"\n  size="${state.size}"${state.loading ? '\n  loading' : ''}${state.disabled ? '\n  disabled' : ''}\n>\n  ${state.label}\n</Button>`,
+      examples: () => [
+        { id: 'variants', title: 'Variants', description: 'Match emphasis to the action. Reserve danger for destructive work.', html: `<div class="example-row">${['primary', 'secondary', 'ghost', 'danger'].map(variant => buttonHTML({ variant, size: 'md', label: toTitle(variant) }, { message: `${toTitle(variant)} action` })).join('')}</div>` },
+        { id: 'sizes', title: 'Sizes', description: 'Three sizes share the same rhythm and hit-area conventions.', html: `<div class="example-row">${['sm', 'md', 'lg'].map(size => buttonHTML({ variant: 'secondary', size, label: size.toUpperCase() }, { message: `${size.toUpperCase()} button` })).join('')}</div>` },
+        { id: 'states', title: 'States', description: 'Loading and icon-only treatments preserve accessible names.', html: `<div class="example-row">${buttonHTML({ variant: 'primary', size: 'md', label: 'Deploy', loading: true }, { loadingLabel: 'Deploying...', message: 'Deployment in progress' })}${buttonHTML({ variant: 'secondary', size: 'md', label: 'Disabled', disabled: true })}${buttonHTML({ variant: 'secondary', size: 'md', label: 'Add worker', iconOnly: true }, { message: 'Add worker' })}</div>` }
+      ]
+    },
+    {
+      id: 'icon-button', name: 'IconButton', description: 'A compact action button that always keeps an accessible name.', keywords: 'icon compact settings square circle shape',
+      controls: [select('variant', 'Sets background and border emphasis.', ['ghost', 'secondary', 'accent'], 'ghost'), select('size', 'Sets the square hit area.', ['sm', 'md', 'lg'], 'md'), select('shape', 'Controls the corner geometry.', ['square', 'rounded', 'circle'], 'rounded'), text('label', 'Accessible name and native tooltip.', 'Open settings'), bool('disabled', 'Prevents interaction.')],
+      preview: state => iconButtonHTML(state),
+      code: state => `<IconButton\n  icon={Settings}\n  aria-label="${state.label}"\n  variant="${state.variant}"\n  size="${state.size}"\n  shape="${state.shape}"${state.disabled ? '\n  disabled' : ''}\n/>`,
+      examples: () => [
+        { id: 'variants', title: 'Variants', description: 'Quiet by default, outlined on panels, or tinted for a selected tool.', html: `<div class="example-row">${['ghost', 'secondary', 'accent'].map(variant => iconButtonHTML({ variant, size: 'md', shape: 'rounded', label: `${toTitle(variant)} settings` })).join('')}</div>` },
+        { id: 'shapes', title: 'Shapes', description: 'Use geometry consistently within each toolbar.', html: `<div class="example-row">${['square', 'rounded', 'circle'].map(shape => iconButtonHTML({ variant: 'secondary', size: 'lg', shape, label: `${toTitle(shape)} action`, icon: shape === 'circle' ? 'plus' : 'settings' })).join('')}</div>` },
+        { id: 'sizes', title: 'Sizes', description: 'Small suits dense tree rows; large suits primary toolbars.', html: `<div class="example-row">${['sm', 'md', 'lg'].map(size => iconButtonHTML({ variant: 'secondary', size, shape: 'rounded', label: `${size.toUpperCase()} settings` })).join('')}</div>` }
+      ]
+    },
+    {
+      id: 'input', name: 'Input', description: 'Collects short text with a persistent label and contextual validation.', keywords: 'field form text error success placeholder',
+      controls: [text('label', 'Visible label associated with the field.', 'Workspace path'), text('placeholder', 'A short example of the expected value.', '/workspace/agent-studio'), select('size', 'Controls field height and text size.', ['sm', 'md', 'lg'], 'md'), select('status', 'Communicates validation state.', ['default', 'error', 'success'], 'default'), bool('disabled', 'Prevents editing and dims the field.')],
+      preview: state => inputHTML(state, { id: 'playground-input' }),
+      code: state => `<Input\n  label="${state.label}"\n  placeholder="${state.placeholder}"\n  size="${state.size}"\n  status="${state.status}"${state.disabled ? '\n  disabled' : ''}\n/>`,
+      examples: () => [
+        { id: 'states', title: 'States', description: 'Validation uses both color and explanatory text.', html: `<div class="example-stack">${inputHTML({ label: 'Workspace path', placeholder: '/workspace/new-task', status: 'default', size: 'md' }, { id: 'example-input-default' })}${inputHTML({ label: 'Workspace path', placeholder: '/workspace/new-task', status: 'error', size: 'md' }, { id: 'example-input-error', value: '/outside/workspace' })}${inputHTML({ label: 'Workspace path', placeholder: '/workspace/new-task', status: 'success', size: 'md' }, { id: 'example-input-success', value: '/workspace/docs' })}</div>` },
+        { id: 'sizes', title: 'Sizes', description: 'Choose a height that matches surrounding controls.', html: `<div class="example-stack">${['sm', 'md', 'lg'].map(size => inputHTML({ label: `${size.toUpperCase()} input`, placeholder: 'Type to edit this field', status: 'default', size }, { id: `example-input-${size}` })).join('')}</div>` }
+      ]
+    },
+    {
+      id: 'combobox', name: 'Combobox', description: 'Combines model search and selection with support for custom BYOK identifiers.', keywords: 'byok model picker search provider custom autocomplete',
+      controls: [text('placeholder', 'Guides the model search when empty.', 'Search or enter a model...'), select('size', 'Controls the input height.', ['sm', 'md', 'lg'], 'md'), bool('allowCustom', 'Accepts model IDs outside the suggestion list.', true), bool('disabled', 'Prevents opening and editing.')],
+      preview: state => comboHTML(state, { playground: true }),
+      code: state => `<Combobox\n  value={model}\n  onValueChange={setModel}\n  placeholder="${state.placeholder}"\n  size="${state.size}"\n  allowCustom={${state.allowCustom}}${state.disabled ? '\n  disabled' : ''}\n  models={availableModels}\n/>`,
+      examples: () => [
+        { id: 'model-picker', title: 'BYOK model picker', description: 'Type to filter providers, or enter any model ID supported by your endpoint.', html: `<div class="example-stack"><div><span class="demo-label">Runtime model</span>${comboHTML({ placeholder: 'Search models...', allowCustom: true, size: 'md' }, { value: 'openai/gpt-5' })}</div><p class="example-caption">Try “local”, “reasoning/custom-v1”, or your own provider/model ID.</p></div>` },
+        { id: 'custom-models', title: 'Custom models', description: 'Custom entries can be disabled when a task requires an approved model.', html: `<div class="example-stack">${comboHTML({ placeholder: 'Approved models only', allowCustom: false, size: 'md' }, {})}<p class="example-caption">Filter with “google” or enter an unknown ID to see the empty state.</p></div>` }
+      ]
+    },
+    {
+      id: 'segmented-control', name: 'SegmentedControl', description: 'Selects one mode from a small, mutually exclusive set.', keywords: 'permission cli ask edit auto mode tabs',
+      controls: [select('mode', 'The selected permission mode.', [{ value: 'ask', label: 'Ask' }, { value: 'edit', label: 'Edit' }, { value: 'auto', label: 'Auto' }], 'ask'), select('size', 'Controls segment height and density.', ['sm', 'md', 'lg'], 'md'), bool('fullWidth', 'Distributes segments across the container.'), bool('disabled', 'Locks the current permission mode.')],
+      preview: state => segmentedHTML(state, { playground: true }),
+      code: state => `<SegmentedControl\n  value="${state.mode}"\n  onValueChange={setPermissionMode}\n  options={permissionModes}\n  size="${state.size}"${state.fullWidth ? '\n  fullWidth' : ''}${state.disabled ? '\n  disabled' : ''}\n/>`,
+      examples: () => [
+        { id: 'permission-modes', title: 'Permission modes', description: 'Expose the same permission vocabulary across every configured CLI.', html: segmentedHTML({ mode: 'edit', size: 'md', fullWidth: true }) },
+        { id: 'sizes', title: 'Sizes', description: 'Dense layouts and spacious dialogs use the same selected treatment.', html: `<div class="example-stack">${['sm', 'md', 'lg'].map(size => segmentedHTML({ mode: 'ask', size, fullWidth: true })).join('')}</div>` }
+      ]
+    },
+    {
+      id: 'menu', name: 'Menu', description: 'Presents contextual actions through one dropdown and right-click menu primitive.', keywords: 'context dropdown right click rename copy delete actions',
+      controls: [select('mode', 'Chooses dropdown or right-click behavior.', [{ value: 'dropdown', label: 'DropdownMenu' }, { value: 'context', label: 'ContextMenu' }], 'dropdown'), text('label', 'The dropdown trigger label.', 'Node actions'), bool('showDanger', 'Includes the separated destructive action.', true), bool('disabled', 'Disables the dropdown trigger.')],
+      preview: state => menuHTML(state),
+      code: state => state.mode === 'context' ? `<ContextMenu>\n  <ContextMenuTrigger>\n    <TreeItem label="ui-worker" />\n  </ContextMenuTrigger>\n  <MenuContent>\n    <MenuItem>Rename</MenuItem>\n    <MenuItem>Copy ID</MenuItem>${state.showDanger ? '\n    <MenuItem variant="danger">Delete</MenuItem>' : ''}\n  </MenuContent>\n</ContextMenu>` : `<DropdownMenu>\n  <MenuTrigger disabled={${state.disabled}}>${state.label}</MenuTrigger>\n  <MenuContent>\n    <MenuItem>Rename</MenuItem>\n    <MenuItem>Copy ID</MenuItem>${state.showDanger ? '\n    <MenuItem variant="danger">Delete</MenuItem>' : ''}\n  </MenuContent>\n</DropdownMenu>`,
+      examples: () => [
+        { id: 'dropdown', title: 'DropdownMenu', description: 'Open from a visible trigger, then choose an action.', html: menuHTML({ mode: 'dropdown', label: 'Worker actions', showDanger: true }) },
+        { id: 'context-menu', title: 'ContextMenu', description: 'Right-click the region to reveal actions where the pointer is working.', html: menuHTML({ mode: 'context', showDanger: true }) },
+        { id: 'destructive-actions', title: 'Destructive actions', description: 'Danger stays visually separated from frequent, reversible commands.', html: `<div class="example-row">${menuHTML({ mode: 'dropdown', label: 'With delete', showDanger: true })}${menuHTML({ mode: 'dropdown', label: 'Safe actions', showDanger: false })}</div>` }
+      ]
+    },
+    {
+      id: 'modal', name: 'Modal & Dialog', description: 'Focuses attention on a short task while trapping focus and preserving context.', keywords: 'dialog modal overlay confirm focus trap alert',
+      controls: [select('kind', 'Chooses task dialog or destructive confirmation.', ['modal', 'confirm'], 'modal'), select('size', 'Sets the maximum dialog width.', ['sm', 'md', 'lg'], 'md'), text('title', 'A concise task-oriented title.', 'Create worker'), bool('showClose', 'Shows the corner close button.', true)],
+      preview: state => `<div class="example-stack" style="justify-items:center"><button class="as-button primary md" data-action="open-modal" data-source="playground">${icon('panel')}Open ${state.kind === 'confirm' ? 'confirmation' : 'dialog'}</button><span class="tertiary" style="font-size:11px">Focus stays inside until you close it</span></div>`,
+      code: state => state.kind === 'confirm' ? `<AlertDialog\n  open={open}\n  onOpenChange={setOpen}\n  size="${state.size}"\n>\n  <DialogTitle>${state.title}</DialogTitle>\n  <DialogDescription>\n    This action cannot be undone.\n  </DialogDescription>\n  <DialogAction variant="danger">Delete</DialogAction>\n</AlertDialog>` : `<Modal\n  open={open}\n  onOpenChange={setOpen}\n  size="${state.size}"\n  showClose={${state.showClose}}\n>\n  <DialogTitle>${state.title}</DialogTitle>\n  <WorkerForm />\n</Modal>`,
+      examples: () => [
+        { id: 'task-dialog', title: 'Task dialog', description: 'Collect focused input without losing the underlying workspace.', html: `<button class="as-button primary md" data-action="open-modal" data-kind="modal" data-size="md" data-title="Create worker" data-show-close="true">${icon('plus')}Create worker</button>` },
+        { id: 'confirmation', title: 'Confirmation', description: 'Destructive confirmation names the action and its consequence.', html: `<button class="as-button danger md" data-action="open-modal" data-kind="confirm" data-size="sm" data-title="Remove worker?" data-show-close="true">${icon('trash')}Remove worker</button>` },
+        { id: 'focus-management', title: 'Focus management', description: 'Tab cycles through the dialog; Escape closes it and restores focus.', html: `<button class="as-button secondary md" data-action="open-modal" data-kind="modal" data-size="lg" data-title="Inspect focus order" data-show-close="true">${icon('focus')}Test keyboard focus</button>` }
+      ]
+    },
+    {
+      id: 'switch', name: 'Switch', description: 'Toggles an immediate binary setting with visible and assistive state.', keywords: 'toggle boolean checked setting animated',
+      controls: [text('label', 'Describes the setting being changed.', 'Live terminal updates'), select('size', 'Controls track and thumb size.', ['sm', 'md', 'lg'], 'md'), bool('checked', 'Whether the setting is enabled.', true), bool('disabled', 'Prevents changing the setting.')],
+      preview: state => switchHTML(state, { playground: true }),
+      code: state => `<Switch\n  checked={${state.checked}}\n  onCheckedChange={setEnabled}\n  label="${state.label}"\n  size="${state.size}"${state.disabled ? '\n  disabled' : ''}\n/>`,
+      examples: () => [
+        { id: 'states', title: 'States', description: 'The thumb position, track color, and ARIA state change together.', html: `<div class="example-stack">${switchHTML({ checked: false, label: 'Notifications', size: 'md' })}${switchHTML({ checked: true, label: 'Notifications', size: 'md' })}${switchHTML({ checked: true, label: 'Disabled setting', size: 'md', disabled: true })}</div>` },
+        { id: 'settings', title: 'Settings lists', description: 'Align switches to the setting, not to the length of its description.', html: `<div class="settings-list"><div class="setting-row"><div><div class="setting-title">Auto-scroll terminal</div><div class="setting-description">Follow new output as it arrives</div></div>${switchHTML({ checked: true, label: '', size: 'sm' }, { ariaLabel: 'Auto-scroll terminal' })}</div><div class="setting-row"><div><div class="setting-title">Completion sounds</div><div class="setting-description">Play a sound when a worker finishes</div></div>${switchHTML({ checked: false, label: '', size: 'sm' }, { ariaLabel: 'Completion sounds' })}</div></div>` },
+        { id: 'sizes', title: 'Sizes', description: 'Use smaller switches in dense preference rows.', html: `<div class="example-row">${['sm', 'md', 'lg'].map(size => switchHTML({ checked: true, label: size.toUpperCase(), size })).join('')}</div>` }
+      ]
+    },
+    {
+      id: 'tooltip', name: 'Tooltip', description: 'Adds a short, nonessential hint on hover or keyboard focus.', keywords: 'hover focus hint placement delay floating',
+      controls: [text('label', 'The concise hint content.', 'Inspect node'), select('side', 'Positions the hint around its trigger.', ['top', 'right', 'bottom', 'left'], 'top'), select('delay', 'Delay before the hint appears.', [{ value: '0', label: '0 ms' }, { value: '300', label: '300 ms' }, { value: '700', label: '700 ms' }], '300'), bool('disabled', 'Suppresses the hint while keeping the trigger active.')],
+      preview: state => tooltipHTML(state),
+      code: state => `<Tooltip\n  content="${state.label}"\n  side="${state.side}"\n  delay={${state.delay}}${state.disabled ? '\n  disabled' : ''}\n>\n  <IconButton icon={Focus} aria-label="Inspect node" />\n</Tooltip>`,
+      examples: () => [
+        { id: 'placements', title: 'Placements', description: 'Choose the side with enough space; hints remain available on focus.', html: `<div class="example-row" style="padding:24px 32px;justify-content:center">${['top', 'right', 'bottom', 'left'].map(side => tooltipHTML({ label: `${toTitle(side)} tooltip`, side, delay: '0' }, { buttonLabel: toTitle(side), icon: 'corner' })).join('')}</div>` },
+        { id: 'keyboard', title: 'Keyboard access', description: 'Tab to the control to reveal the same hint without a pointer.', html: tooltipHTML({ label: 'This hint appeared on focus', side: 'top', delay: '0' }, { buttonLabel: 'Focus with Tab', icon: 'focus' }) }
+      ]
+    },
+    {
+      id: 'toast', name: 'Toast', description: 'Confirms a completed action or reports a nonblocking status update.', keywords: 'notification stacked success warning danger status bottom right',
+      controls: [select('variant', 'Sets the semantic status.', ['info', 'success', 'warning', 'danger'], 'success'), text('title', 'A concise summary of the update.', 'Worker finished'), text('description', 'Useful detail about the result.', 'The UI worker completed its task.'), select('duration', 'Time before automatic dismissal.', [{ value: '3000', label: '3 seconds' }, { value: '5000', label: '5 seconds' }, { value: '0', label: 'Persistent' }], '5000')],
+      preview: state => `<div class="toast-preview-wrap">${toastInlineHTML(state)}<button class="as-button secondary sm" data-action="toast-playground">${icon('bell', 'icon-sm')}Trigger this toast</button></div>`,
+      code: state => `toast({\n  variant: "${state.variant}",\n  title: "${state.title}",\n  description: "${state.description}",\n  duration: ${state.duration}\n});`,
+      examples: () => [
+        { id: 'variants', title: 'Variants', description: 'Trigger each semantic treatment in the live notification region.', html: `<div class="example-row">${['info', 'success', 'warning', 'danger'].map(variant => `<button class="as-button secondary md" data-action="toast-example" data-variant="${variant}" data-title="${toTitle(variant)} update" data-description="${({ info: 'A worker is waiting for input.', success: 'Changes saved to the workspace.', warning: 'The model quota is nearly exhausted.', danger: 'The worker stopped unexpectedly.' })[variant]}">${icon(variant === 'info' ? 'info' : variant)}${toTitle(variant)}</button>`).join('')}</div>` },
+        { id: 'stacked', title: 'Stacked notifications', description: 'New updates collect at the bottom-right without shifting page content.', html: `<button class="as-button primary md" data-action="toast-stack">${icon('layers')}Show three updates</button>` },
+        { id: 'actions', title: 'Actions and persistence', description: 'Persistent toasts stay available until dismissed; actions remain optional.', html: `<button class="as-button secondary md" data-action="toast-action">${icon('reset')}Show undo toast</button>` }
+      ]
+    },
+    {
+      id: 'tree-item', name: 'TreeItem', description: 'Represents one agent in an accessible, single-line hierarchical organization tree.', keywords: 'org tree leader worker indent chevron rename status ide',
+      controls: [text('label', 'The editable node display name.', 'orchestrator'), select('role', 'Sets the organizational role icon.', ['leader', 'worker'], 'leader'), select('status', 'Shows current runtime status.', ['online', 'idle', 'busy', 'offline'], 'online'), select('level', 'Sets indentation depth.', [{ value: '0', label: '0 — Root' }, { value: '1', label: '1 — Child' }, { value: '2', label: '2 — Grandchild' }], '0'), bool('hasChildren', 'Shows an expand and collapse chevron.', true), bool('expanded', 'Reveals the preview child row.', true), bool('selected', 'Applies the selected-row tint.', true)],
+      preview: state => treeItemHTML(state, { playground: true }),
+      code: state => `<TreeItem\n  label="${state.label}"\n  role="${state.role}"\n  status="${state.status}"\n  level={${state.level}}${state.hasChildren ? '\n  hasChildren' : ''}\n  expanded={${state.expanded}}\n  selected={${state.selected}}\n  onRename={handleRename}\n/>`,
+      examples: () => [
+        { id: 'organization-tree', title: 'Organization tree', description: 'Expand leaders, select any row, or double-click a label to rename it.', html: miniTreeHTML() + '<p class="example-caption">The chevron and label have independent actions; status remains visible at rest.</p>' },
+        { id: 'statuses', title: 'Runtime statuses', description: 'Compact status dots distinguish activity without adding a second line.', html: `<div class="tree-demo" role="tree" aria-label="Node status examples">${['online', 'idle', 'busy', 'offline'].map((status, index) => `<div class="tree-row" style="--level:0" data-level="0" role="treeitem" tabindex="0" aria-selected="false" data-action="tree-select"><span class="tree-spacer"></span>${icon(index === 0 ? 'leader' : 'worker', 'tree-role-icon icon-sm')}<span class="tree-label mono">${status}-node</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename ${status}-node">${icon('pencil', 'icon-sm')}</button>${statusHTML({ status, size: 'sm', showLabel: false, pulse: status === 'busy' })}</div>`).join('')}</div>` },
+        { id: 'inline-rename', title: 'Inline rename', description: 'Use the pencil or double-click; Enter saves and Escape cancels.', html: `<div class="tree-demo" role="tree" aria-label="Rename example"><div class="tree-row is-selected" style="--level:0" data-level="0" role="treeitem" tabindex="0" aria-selected="true" data-action="tree-select"><span class="tree-spacer"></span>${icon('worker', 'tree-role-icon icon-sm')}<span class="tree-label mono" data-tree-label title="Double-click to rename">research-worker</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename research-worker">${icon('pencil', 'icon-sm')}</button><span class="status-dot online sm"></span></div></div>` }
+      ]
+    },
+    {
+      id: 'status-dot', name: 'StatusDot', description: 'Communicates compact runtime status through semantic color and optional motion.', keywords: 'online busy idle offline indicator pulse success',
+      controls: [select('status', 'Sets the semantic runtime state.', ['online', 'idle', 'busy', 'offline', 'danger'], 'online'), text('label', 'Visible text paired with the dot.', 'Available'), select('size', 'Sets the dot diameter.', ['sm', 'md', 'lg'], 'md'), bool('showLabel', 'Displays a readable status label.', true), bool('pulse', 'Adds a subtle activity ring.')],
+      preview: state => statusHTML(state),
+      code: state => `<StatusDot\n  status="${state.status}"\n  label="${state.label}"\n  size="${state.size}"\n  showLabel={${state.showLabel}}${state.pulse ? '\n  pulse' : ''}\n/>`,
+      examples: () => [
+        { id: 'statuses', title: 'Statuses', description: 'Pair every color with a readable label when space allows.', html: `<div class="status-grid">${[['online', 'Available'], ['idle', 'Waiting'], ['busy', 'Running'], ['offline', 'Offline'], ['danger', 'Failed']].map(([status, label]) => statusHTML({ status, label, size: 'md', showLabel: true, pulse: status === 'busy' })).join('')}</div>` },
+        { id: 'sizes', title: 'Sizes', description: 'Small dots fit tree rows; larger dots suit details and headers.', html: `<div class="example-row">${['sm', 'md', 'lg'].map(size => statusHTML({ status: 'online', label: size.toUpperCase(), size, showLabel: true })).join('')}</div>` },
+        { id: 'live-status', title: 'Live status', description: 'Cycle the indicator to preview state changes and optional motion.', html: `<div class="example-row"><span data-live-status>${statusHTML({ status: 'online', label: 'Available', size: 'lg', showLabel: true })}</span><button class="as-button secondary sm" data-action="cycle-status">${icon('refresh', 'icon-sm')}Cycle status</button></div>` }
+      ]
+    }
+  ];
+
+  const colorGroups = [
+    { id: 'surfaces', title: 'Surfaces', description: 'Layer the workspace from app canvas to elevated overlays.', tokens: [
+      ['--as-bg-app', '#111215', '#ffffff'], ['--as-bg-panel', '#17191d', '#f7f8fa'], ['--as-bg-elevated', '#202329', '#ffffff'], ['--as-bg-selected', '#2a2f3a', '#eef2f6']
+    ] },
+    { id: 'labels', title: 'Labels', description: 'Use opacity steps to establish readable, consistent hierarchy.', tokens: [
+      ['--as-label-primary', 'rgba(255,255,255,0.90)', 'rgba(15,23,42,0.92)', '90%'], ['--as-label-secondary', 'rgba(255,255,255,0.60)', 'rgba(15,23,42,0.62)', '60%'], ['--as-label-tertiary', 'rgba(255,255,255,0.40)', 'rgba(15,23,42,0.42)', '40% dark · 42% light']
+    ] },
+    { id: 'fills-borders', title: 'Fills & Borders', description: 'Separate controls and regions without introducing new hues.', tokens: [
+      ['--as-fill-1', 'rgba(255,255,255,0.04)', 'rgba(15,23,42,0.03)'], ['--as-fill-2', 'rgba(255,255,255,0.08)', 'rgba(15,23,42,0.06)'], ['--as-fill-3', 'rgba(255,255,255,0.12)', 'rgba(15,23,42,0.09)'], ['--as-border', 'rgba(255,255,255,0.10)', 'rgba(15,23,42,0.11)']
+    ] },
+    { id: 'semantic-status', title: 'Semantic Status', description: 'Reserve saturated color for action and meaningful system state.', tokens: [
+      ['--as-accent', '#3b82f6', '#2563eb'], ['--as-accent-soft', 'rgba(59,130,246,0.14)', 'rgba(37,99,235,0.10)'], ['--as-success', '#22c55e', '#16a34a'], ['--as-warning', '#f59e0b', '#d97706'], ['--as-danger', '#ef4444', '#dc2626']
+    ] }
+  ];
+
+  const tokenPages = [
+    { id: 'colors', name: 'Colors', group: 'Design Tokens', icon: 'palette', description: 'Semantic color tokens for layered surfaces, readable labels, and meaningful status.', keywords: 'surface label fill border accent success warning danger palette', render: renderColorsPage },
+    { id: 'typography', name: 'Typography', group: 'Design Tokens', icon: 'type', description: 'A compact type scale for dense workspaces, readable prose, and precise runtime data.', keywords: 'font inter jetbrains mono title section body caption scale', render: renderTypographyPage },
+    { id: 'radius-spacing', name: 'Radius & Spacing', group: 'Design Tokens', icon: 'radius', description: 'Shared geometry and a 4px spacing rhythm keep every surface aligned.', keywords: 'corner rounded size space scale 4px 32px', render: renderRadiusPage }
+  ];
+
+  const introductionPage = { id: 'introduction', name: 'Introduction', group: 'Introduction', icon: 'book', description: 'A semantic design system for clear, focused agent workspaces.', keywords: 'react radix tailwind philosophy install overview', render: renderIntroductionPage };
+  const pages = [introductionPage, ...tokenPages, ...components.map(component => ({ ...component, group: 'Components', icon: 'component', type: 'component' }))];
+  const pageById = id => pages.find(page => page.id === id);
+  let currentPage = introductionPage;
+  let tocSections = [];
+  let scrollTicking = false;
+
+  function pageHeader(page, groupLabel) {
+    return `<header class="page-header" data-toc id="overview" data-toc-title="Overview"><div class="page-kicker"><span>${esc(groupLabel || page.group)}</span>${page.group === 'Components' ? '<span class="dot"></span><span style="color:var(--as-success)">Stable</span>' : ''}</div><h1>${esc(page.name)}</h1><p class="page-description">${esc(page.description)}</p></header>`;
+  }
+
+  function highlightCode(code) {
+    const pattern = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|<\/?[A-Za-z][\w.]*|\/?>|\b(?:import|from|const|let|return|export|true|false)\b|[{}])/g;
+    let output = '';
+    let last = 0;
+    for (const match of code.matchAll(pattern)) {
+      output += esc(code.slice(last, match.index));
+      const token = match[0];
+      const className = token.startsWith('//') ? 'token-comment' : token.startsWith('"') || token.startsWith("'") ? 'token-string' : token === '{' || token === '}' ? 'token-brace' : /^(import|from|const|let|return|export|true|false)$/.test(token) ? 'token-keyword' : 'token-tag';
+      output += `<span class="${className}">${esc(token)}</span>`;
+      last = match.index + token.length;
+    }
+    return output + esc(code.slice(last));
+  }
+
+  function codeBlock(code, options = {}) {
+    return `<div class="code-block"><div class="code-header"><span>${esc(options.label || 'Usage.jsx')}</span><button class="copy-button" data-copy-code aria-label="Copy code">${icon('copy', 'icon-sm')}<span>Copy</span></button></div><pre><code ${options.live ? 'id="usage-code"' : ''}>${highlightCode(code)}</code></pre></div>`;
+  }
+
+  function pageNavigation(page) {
+    const index = pages.indexOf(page);
+    const previous = pages[index - 1];
+    const next = pages[index + 1];
+    return `<nav class="page-nav" aria-label="Adjacent pages">${previous ? `<a class="page-nav-card previous" href="#${previous.id}" data-page-link="${previous.id}"><span class="page-nav-label">${icon('arrow-left', 'icon-sm')}Previous</span><span class="page-nav-title">${esc(previous.name)}</span></a>` : '<span></span>'}${next ? `<a class="page-nav-card next" href="#${next.id}" data-page-link="${next.id}"><span class="page-nav-label">Next${icon('arrow-right', 'icon-sm')}</span><span class="page-nav-title">${esc(next.name)}</span></a>` : ''}</nav>`;
+  }
+
+  function renderIntroductionPage() {
+    return `${pageHeader(introductionPage, '@agent-studio/ui')}<p class="intro-lead">React 19 primitives, Radix UI behavior, and Tailwind v4 semantic tokens—composed into one clear interface language for the Agent Studio desktop app.</p><div class="package-line">${icon('braces', 'icon-sm')}@agent-studio/ui<span style="color:var(--as-success)">v1 · Stable</span></div><div class="intro-diagram"><div class="intro-tree"><div class="intro-tree-header"><span>Organization</span><span>3 nodes</span></div>${miniTreeHTML()}</div><div class="intro-tree-aside"><div class="intro-aside-title">One semantic language</div><div class="token-line" style="--line-color:var(--as-accent)">Selected surface</div><div class="token-line" style="--line-color:var(--as-success)">Available worker</div><div class="token-line" style="--line-color:var(--as-warning)">Running worker</div><div class="token-line" style="--line-color:var(--as-border)">Hierarchy line</div></div></div><section class="section-block" id="philosophy" data-toc data-toc-title="Design Philosophy"><div class="section-heading"><h2>Design Philosophy</h2><p>Quiet chrome, explicit state, and predictable behavior leave room for the agent’s work.</p></div><div class="philosophy-list"><div class="philosophy-item"><h3>${icon('layers', 'icon-sm')}Semantic layers</h3><p>App, panel, elevated, and selected surfaces describe purpose—not arbitrary shades.</p></div><div class="philosophy-item"><h3>${icon('palette', 'icon-sm')}No ad-hoc color</h3><p>Components consume shared tokens, so product themes change without local hex values.</p></div><div class="philosophy-item"><h3>${icon('component', 'icon-sm')}Consistent iconography</h3><p>Monochrome <span class="inline-code">lucide-react</span> icons share stroke weight, size, and optical alignment.</p></div><div class="philosophy-item"><h3>${icon('focus', 'icon-sm')}Focus-safe overlays</h3><p>Dialogs, menus, and tooltips preserve keyboard order, escape behavior, and focus return.</p></div><div class="philosophy-item"><h3>${icon('sun', 'icon-sm')}Light and dark parity</h3><p>Both themes express the same hierarchy, status, contrast, and component behavior.</p></div><div class="philosophy-item"><h3>${icon('code', 'icon-sm')}Composable by default</h3><p>Small React primitives stay accessible while adapting to dense desktop workflows.</p></div></div></section><section class="section-block" id="usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Import primitives from the workspace UI alias and compose them with semantic tokens.</p></div>${codeBlock("import { Button, Modal, Menu, TreeItem } from '@/ui';", { label: 'App.tsx' })}</section>${pageNavigation(introductionPage)}`;
+  }
+
+  function renderColorsPage() {
+    const theme = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+    const groups = colorGroups.map(group => `<section class="swatch-section" id="${group.id}" data-toc data-toc-title="${group.title}"><div class="section-heading"><h2>${group.title}</h2><p>${group.description}</p></div><div class="swatch-grid">${group.tokens.map(([name, dark, light, label]) => `<button class="swatch" data-copy="${name}" aria-label="Copy ${name}"><span class="swatch-color" style="--swatch:${group.id === 'labels' ? 'var(--as-bg-elevated)' : `var(${name})`};--swatch-label:var(${group.id === 'labels' ? name : '--as-label-primary'})">${group.id === 'labels' ? `<span class="swatch-letter">Aa</span>` : ''}${icon('copy')}</span><span class="swatch-info"><span class="swatch-name">${name}${label ? ` · ${label}` : ''}</span><span class="swatch-value" data-dark="${dark}" data-light="${light}">${theme === 'dark' ? dark : light}</span></span></button>`).join('')}</div></section>`).join('');
+    return `${pageHeader(tokenPages[0])}<p class="token-tip">Select any swatch to copy its CSS variable. Values shown follow the active theme.</p>${groups}<section class="section-block" id="color-usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Reference roles in component CSS instead of introducing local color values.</p></div>${codeBlock('.worker-panel {\n  background: var(--as-bg-panel);\n  border: 1px solid var(--as-border);\n  color: var(--as-label-primary);\n}', { label: 'worker-panel.css' })}</section>${pageNavigation(tokenPages[0])}`;
+  }
+
+  const typeTokens = [
+    { name: 'Title', className: 'type-title', size: '30px', leading: '38px', weight: '650', variable: '--as-title-size', sample: 'Orchestrate with clarity' },
+    { name: 'Section', className: 'type-section', size: '20px', leading: '28px', weight: '600', variable: '--as-section-size', sample: 'Workspace settings' },
+    { name: 'Body', className: 'type-body', size: '14px', leading: '22px', weight: '400', variable: '--as-body-size', sample: 'Delegate focused work to a worker and follow its progress in the terminal.' },
+    { name: 'Caption', className: 'type-caption', size: '12px', leading: '18px', weight: '450', variable: '--as-caption-size', sample: 'Updated just now · 3 active workers' },
+    { name: 'Mono', className: 'type-mono', size: '12px', leading: '20px', weight: '400', variable: '--as-mono-size', sample: 'studio nodes create --preset shell' }
+  ];
+  function renderTypographyPage() {
+    return `${pageHeader(tokenPages[1])}<div class="type-toolbar"><label class="sr-only" for="type-preview-text">Preview text</label><input class="as-input" id="type-preview-text" value="Design calm tools for complex work" placeholder="Type to preview the scale..."><span class="tertiary" style="font-size:11px">Live preview</span></div><div class="type-list">${typeTokens.map(token => `<button class="type-specimen" data-copy="font: ${token.weight} ${token.size}/${token.leading} var(--as-font-${token.name === 'Mono' ? 'mono' : 'sans'});" aria-label="Copy ${token.name} font styles"><span class="type-meta"><strong>${token.name}</strong><span>${token.size} / ${token.leading}</span><span>Weight ${token.weight}</span><span>var(${token.variable})</span></span><span class="type-sample ${token.className}" data-type-sample data-default-sample="${esc(token.sample)}">Design calm tools for complex work</span></button>`).join('')}</div><p class="token-tip">Edit the preview text or select a specimen to copy its exact font declaration.</p><section class="section-block" id="type-usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Use the semantic role tokens together to preserve size, leading, and weight.</p></div>${codeBlock('.section-title {\n  font-family: var(--as-font-sans);\n  font-size: var(--as-section-size);\n  line-height: var(--as-section-leading);\n  font-weight: var(--as-section-weight);\n}', { label: 'typography.css' })}</section>${pageNavigation(tokenPages[1])}`;
+  }
+
+  const radiusTokens = [['xs', '6px'], ['sm', '8px'], ['md', '10px'], ['lg', '14px'], ['xl', '18px'], ['full', '9999px']];
+  function renderRadiusPage() {
+    return `${pageHeader(tokenPages[2])}<section class="swatch-section" id="radius" data-toc data-toc-title="Radius"><div class="section-heading"><h2>Radius</h2><p>Small controls stay crisp; overlays earn a softer outline.</p></div><div class="radius-grid">${radiusTokens.map(([name, value]) => `<button class="radius-specimen" data-copy="--as-radius-${name}" aria-label="Copy radius ${name}"><span class="radius-box" style="--radius:var(--as-radius-${name})">${icon('copy')}</span><span class="radius-name">--as-radius-${name}</span><span class="radius-value">${value}</span></button>`).join('')}</div></section><section class="section-block" id="spacing" data-toc data-toc-title="Spacing"><div class="section-heading"><h2>Spacing</h2><p>Eight steps from 4px to 32px cover control gaps, section padding, and layout rhythm.</p></div><div class="spacing-list">${Array.from({ length: 8 }, (_, index) => { const step = index + 1; const value = step * 4; return `<button class="spacing-specimen" data-copy="--as-space-${step}" aria-label="Copy spacing ${step}"><span class="spacing-name">--as-space-${step}</span><span class="spacing-track"><span class="spacing-bar" style="--space:${value}px"></span></span><span class="spacing-value">${value}px</span></button>`; }).join('')}</div><p class="token-tip">Select any specimen to copy its CSS variable.</p></section><section class="section-block" id="geometry-usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Compose geometry tokens rather than matching pixel values by eye.</p></div>${codeBlock('.node-action {\n  gap: var(--as-space-2);\n  padding: var(--as-space-3);\n  border-radius: var(--as-radius-sm);\n}', { label: 'geometry.css' })}</section>${pageNavigation(tokenPages[2])}`;
+  }
+
+  function defaultProps(component) {
+    return Object.fromEntries(component.controls.map(control => [control.key, control.default]));
+  }
+
+  function renderControl(control) {
+    const value = currentProps[control.key];
+    let controlHTML = '';
+    if (control.type === 'select') {
+      controlHTML = `<select class="control-select" data-prop="${control.key}" aria-label="${control.key}">${control.options.map(option => { const optionValue = typeof option === 'object' ? option.value : option; const label = typeof option === 'object' ? option.label : toTitle(option); return `<option value="${esc(optionValue)}" ${String(value) === String(optionValue) ? 'selected' : ''}>${esc(label)}</option>`; }).join('')}</select>`;
+    } else if (control.type === 'boolean') {
+      controlHTML = `<button class="control-switch" type="button" role="switch" aria-checked="${!!value}" data-prop="${control.key}" aria-label="${control.key}"></button>`;
+    } else {
+      controlHTML = `<input class="control-input" data-prop="${control.key}" value="${esc(value)}" aria-label="${control.key}" spellcheck="false">`;
+    }
+    const defaultValue = typeof control.default === 'string' ? `"${control.default}"` : String(control.default);
+    return `<div class="prop-row"><div><span class="prop-name">${control.key}</span><span class="prop-description">${esc(control.description)}</span><span class="prop-default">Default: ${esc(defaultValue)}</span></div><div class="prop-control">${controlHTML}</div></div>`;
+  }
+
+  function renderComponentPage(component) {
+    const examples = component.examples();
+    return `${pageHeader(component)}<section class="section-block" id="playground" data-toc data-toc-title="Playground" style="margin-top:0"><div class="playground-card"><div class="preview-stage" id="preview-stage">${component.preview(currentProps)}</div><div class="props-divider"><span>Props</span><button class="reset-button" data-action="reset-props">${icon('reset', 'icon-sm')}Reset</button></div><div class="props-table" id="props-table">${component.controls.map(renderControl).join('')}</div></div></section>${examples.map(example => `<section class="section-block" id="${example.id}" data-toc data-toc-title="${example.title}"><div class="section-heading"><h2><a class="section-anchor" href="#${component.id}" data-scroll="${example.id}">${example.title}</a></h2><p>${example.description}</p></div><div class="example-stage">${example.html}</div></section>`).join('')}<section class="section-block" id="usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>The JSX below follows the playground controls in real time.</p></div>${codeBlock(component.code(currentProps), { live: true })}</section>${pageNavigation(component)}`;
+  }
+
+  function renderNavigation() {
+    const navLink = page => `<li><a class="nav-link" href="#${page.id}" data-page-link="${page.id}"><span>${esc(page.name)}</span>${page.group === 'Components' ? '<span class="stable-badge">Stable</span>' : ''}</a></li>`;
+    $('#primary-nav').innerHTML = `<ul class="nav-list">${navLink(introductionPage)}</ul><div class="nav-group"><p class="nav-heading">Design Tokens</p><ul class="nav-list">${tokenPages.map(navLink).join('')}</ul></div><div class="nav-group"><p class="nav-heading">Components</p><ul class="nav-list">${components.map(navLink).join('')}</ul></div><div class="nav-footer">Open-source primitives for<br><code>@agent-studio/ui</code></div>`;
+  }
+
+  function setActiveToc(id) {
+    $$('.toc-link').forEach(link => link.classList.toggle('is-active', link.dataset.scroll === id));
+  }
+
+  function updateTocOnScroll() {
+    if (!tocSections.length) return;
+    let active = tocSections[0].id;
+    for (const section of tocSections) {
+      if (section.getBoundingClientRect().top <= 132) active = section.id;
+    }
+    setActiveToc(active);
+    scrollTicking = false;
+  }
+
+  function renderToc() {
+    tocSections = $$('[data-toc]', $('#page-content'));
+    $('#toc-links').innerHTML = tocSections.map(section => `<a class="toc-link" href="#${currentPage.id}" data-scroll="${section.id}">${esc(section.dataset.tocTitle)}</a>`).join('');
+    setActiveToc(tocSections[0]?.id);
+    updateTocOnScroll();
+  }
+
+  function closeMobileNav() {
+    document.body.classList.remove('nav-open');
+    $('#mobile-nav-button').setAttribute('aria-expanded', 'false');
+    $('#mobile-nav-button').setAttribute('aria-label', 'Open navigation');
+  }
+
+  function renderPage() {
+    const requested = location.hash.replace(/^#/, '') || 'introduction';
+    currentPage = pageById(requested) || introductionPage;
+    if (requested !== currentPage.id) history.replaceState(null, '', `#${currentPage.id}`);
+    runtime = {};
+    currentProps = currentPage.type === 'component' ? defaultProps(currentPage) : {};
+    $('#page-content').innerHTML = currentPage.type === 'component' ? renderComponentPage(currentPage) : currentPage.render();
+    $('#page-content').classList.remove('page-enter');
+    void $('#page-content').offsetWidth;
+    $('#page-content').classList.add('page-enter');
+    $$('.nav-link').forEach(link => link.getAttribute('data-page-link') === currentPage.id ? link.setAttribute('aria-current', 'page') : link.removeAttribute('aria-current'));
+    document.title = `${currentPage.name} · Agent Studio UI`;
+    closeMobileNav();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    renderToc();
+  }
+
+  function navigate(id) {
+    if (!pageById(id)) return;
+    if ($('#search-dialog').open) $('#search-dialog').close();
+    history.pushState(null, '', `#${id}`);
+    renderPage();
+  }
+
+  function refreshPlayground(refreshControls = false) {
+    if (currentPage.type !== 'component') return;
+    $('#preview-stage').innerHTML = currentPage.preview(currentProps);
+    $('#usage-code').innerHTML = highlightCode(currentPage.code(currentProps));
+    if (refreshControls) $('#props-table').innerHTML = currentPage.controls.map(renderControl).join('');
+  }
+
+  function setProp(key, value, refreshControls = false) {
+    currentProps[key] = value;
+    refreshPlayground(refreshControls);
+  }
+
+  function showToast({ variant = 'info', title = 'Updated', description = '', duration = 5000, action = '' } = {}) {
+    const region = $('#toast-region');
+    while (region.children.length >= 5) region.firstElementChild.remove();
+    const toast = document.createElement('div');
+    const iconName = variant === 'info' ? 'info' : variant;
+    toast.className = `toast ${variant}`;
+    toast.setAttribute('role', variant === 'danger' ? 'alert' : 'status');
+    toast.innerHTML = `<span class="toast-status">${icon(iconName)}</span><div><div class="toast-title">${esc(title)}</div>${description ? `<div class="toast-description">${esc(description)}</div>` : ''}${action ? `<button class="toast-action" data-action="toast-action-button">${esc(action)}</button>` : ''}</div><button class="toast-close" data-action="toast-close" aria-label="Dismiss notification">${icon('x', 'icon-sm')}</button>`;
+    region.append(toast);
+    if (Number(duration) > 0) toast.dismissTimer = setTimeout(() => dismissToast(toast), Number(duration));
+    return toast;
+  }
+
+  function dismissToast(toast) {
+    if (!toast || !toast.isConnected || toast.classList.contains('is-leaving')) return;
+    clearTimeout(toast.dismissTimer);
+    toast.classList.add('is-leaving');
+    setTimeout(() => toast.remove(), 150);
+  }
+
+  async function copyText(value, trigger) {
+    let copied = false;
+    try {
+      if (!navigator.clipboard || !window.isSecureContext) throw new Error('Clipboard API unavailable');
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch (_) {
+      const textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.setAttribute('readonly', '');
+      textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.append(textarea);
+      textarea.select();
+      try { copied = document.execCommand('copy'); } catch (_) { copied = false; }
+      textarea.remove();
+    }
+    if (trigger) {
+      const original = trigger.innerHTML;
+      trigger.innerHTML = `${icon(copied ? 'check' : 'x', 'icon-sm')}<span>${copied ? 'Copied' : 'Failed'}</span>`;
+      setTimeout(() => { if (trigger.isConnected) trigger.innerHTML = original; }, 1400);
+    }
+    showToast({ variant: copied ? 'success' : 'danger', title: copied ? 'Copied to clipboard' : 'Copy failed', description: copied ? value : 'Select the value and copy it manually.', duration: 3000 });
+    return copied;
+  }
+
+  const searchDialog = $('#search-dialog');
+  const commandInput = $('#command-input');
+  let commandMatches = pages;
+  let commandIndex = 0;
+
+  function renderCommandResults() {
+    const query = commandInput.value.trim().toLowerCase();
+    commandMatches = pages.filter(page => `${page.name} ${page.group} ${page.description} ${page.keywords || ''}`.toLowerCase().includes(query));
+    commandIndex = Math.min(commandIndex, Math.max(0, commandMatches.length - 1));
+    if (!commandMatches.length) {
+      $('#command-results').innerHTML = `<div class="command-empty"><strong>No results for “${esc(commandInput.value.trim())}”</strong><span>Try a component name, token, or capability.</span></div>`;
+      commandInput.removeAttribute('aria-activedescendant');
+      return;
+    }
+    let markup = '';
+    ['Introduction', 'Design Tokens', 'Components'].forEach(group => {
+      const groupPages = commandMatches.map((page, index) => ({ page, index })).filter(item => item.page.group === group);
+      if (!groupPages.length) return;
+      markup += `<div class="command-group-label">${group}</div>${groupPages.map(({ page, index }) => `<button class="command-result ${index === commandIndex ? 'is-active' : ''}" id="command-option-${index}" role="option" aria-selected="${index === commandIndex}" data-search-index="${index}"><span class="command-result-icon">${icon(page.icon, 'icon-sm')}</span><span class="command-result-copy"><span class="command-result-title">${esc(page.name)}</span><span class="command-result-description">${esc(page.description)}</span></span>${icon('corner', 'command-enter icon-sm')}</button>`).join('')}`;
+    });
+    $('#command-results').innerHTML = markup;
+    commandInput.setAttribute('aria-activedescendant', `command-option-${commandIndex}`);
+    $('.command-result.is-active')?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function setCommandActive(index, scroll = true) {
+    if (!commandMatches.length) return;
+    commandIndex = (index + commandMatches.length) % commandMatches.length;
+    $$('.command-result', $('#command-results')).forEach(result => {
+      const active = Number(result.dataset.searchIndex) === commandIndex;
+      result.classList.toggle('is-active', active);
+      result.setAttribute('aria-selected', String(active));
+    });
+    commandInput.setAttribute('aria-activedescendant', `command-option-${commandIndex}`);
+    if (scroll) $(`#command-option-${commandIndex}`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openSearch() {
+    if ($('#component-dialog').open) return;
+    if (searchDialog.open) {
+      commandInput.focus();
+      return;
+    }
+    commandInput.value = '';
+    commandIndex = 0;
+    renderCommandResults();
+    searchDialog.showModal();
+    commandInput.focus();
+  }
+
+  function syncThemeControl() {
+    const dark = document.documentElement.dataset.theme !== 'light';
+    $('#theme-toggle').innerHTML = icon(dark ? 'sun' : 'moon');
+    $('#theme-toggle').setAttribute('aria-label', `Switch to ${dark ? 'light' : 'dark'} theme`);
+    $('#theme-toggle').title = `Switch to ${dark ? 'light' : 'dark'} theme`;
+    $('meta[name="theme-color"]').content = dark ? '#111215' : '#ffffff';
+  }
+
+  function setTheme(theme) {
+    document.documentElement.classList.add('theme-changing');
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('agent-studio-ui-theme', theme); } catch (_) {}
+    syncThemeControl();
+    $$('.swatch-value').forEach(value => { value.textContent = value.dataset[theme]; });
+    setTimeout(() => document.documentElement.classList.remove('theme-changing'), 200);
+  }
+
+  function closeMenus(except = null) {
+    $$('[data-menu-root]').forEach(root => {
+      if (root === except) return;
+      root.classList.remove('is-open');
+      $('[data-action="menu-toggle"]', root)?.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function trapDialogFocus(event, dialog) {
+    if (event.key !== 'Tab' || !dialog.open) return;
+    const focusable = $$('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', dialog).filter(element => element.getClientRects().length > 0);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey && (active === first || !dialog.contains(active))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function openModal(trigger) {
+    const dialog = $('#component-dialog');
+    const fromPlayground = trigger.dataset.source === 'playground';
+    const state = fromPlayground ? currentProps : {
+      kind: trigger.dataset.kind || 'modal',
+      size: trigger.dataset.size || 'md',
+      title: trigger.dataset.title || 'Create worker',
+      showClose: trigger.dataset.showClose === 'true'
+    };
+    const confirm = state.kind === 'confirm';
+    dialog.className = `as-dialog ${state.size || 'md'}`;
+    dialog.innerHTML = `<div class="dialog-header"><h2 class="dialog-title" id="dialog-title">${esc(state.title || (confirm ? 'Remove worker?' : 'Create worker'))}</h2><p class="dialog-description">${confirm ? 'Remove ui-worker from this task? Its existing terminal output will remain in the task log.' : 'Configure a focused worker for this task. You can change its model and instructions later.'}</p>${state.showClose ? `<button class="as-icon-button sm rounded dialog-close" data-action="dialog-cancel" aria-label="Close dialog">${icon('x', 'icon-sm')}</button>` : ''}</div>${confirm ? '' : `<div class="dialog-body"><div class="example-stack"><label class="field" for="dialog-worker-name"><span class="field-label">Worker name</span><input class="as-input" id="dialog-worker-name" value="ui-worker" placeholder="worker-name"><span class="field-hint">Use a short name that describes the task.</span></label><label class="field" for="dialog-runtime"><span class="field-label">Runtime</span><select class="control-select" id="dialog-runtime" style="width:100%"><option>Generic CLI preset</option><option>Shell worker</option><option>Custom command</option></select></label></div></div>`}<div class="dialog-footer"><button class="as-button secondary md" data-action="dialog-cancel">${confirm ? 'Keep worker' : 'Cancel'}</button><button class="as-button ${confirm ? 'danger' : 'primary'} md" data-action="dialog-confirm" data-kind="${state.kind}">${confirm ? 'Remove worker' : 'Create worker'}</button></div>`;
+    dialog.showModal();
+    requestAnimationFrame(() => (confirm ? $('[data-action="dialog-confirm"]', dialog) : $('#dialog-worker-name'))?.focus());
+  }
+
+  function startTreeRename(label) {
+    if (!label || $('.tree-rename', label.closest('.tree-row'))) return;
+    const input = document.createElement('input');
+    input.className = 'tree-rename';
+    input.value = label.textContent.trim();
+    input.dataset.original = input.value;
+    input.setAttribute('aria-label', 'Node name');
+    label.replaceWith(input);
+    input.focus();
+    input.select();
+  }
+
+  function finishTreeRename(input, save) {
+    if (!input.isConnected) return;
+    const row = input.closest('.tree-row');
+    const original = input.dataset.original;
+    const value = save ? (input.value.trim() || original) : original;
+    if (save && row.hasAttribute('data-playground-tree-row')) {
+      setProp('label', value, true);
+    } else {
+      const label = document.createElement('span');
+      label.className = 'tree-label mono';
+      label.dataset.treeLabel = '';
+      label.title = 'Double-click to rename';
+      label.textContent = value;
+      input.replaceWith(label);
+      $('.tree-edit-button', row)?.setAttribute('aria-label', `Rename ${value}`);
+    }
+    if (save && value !== original) showToast({ variant: 'success', title: 'Node renamed', description: value, duration: 3000 });
+  }
+
+  document.addEventListener('click', event => {
+    const pageLink = event.target.closest('[data-page-link]');
+    if (pageLink) {
+      event.preventDefault();
+      navigate(pageLink.dataset.pageLink);
+      return;
+    }
+    const scrollLink = event.target.closest('[data-scroll]');
+    if (scrollLink) {
+      event.preventDefault();
+      const section = document.getElementById(scrollLink.dataset.scroll);
+      if (section) {
+        section.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+        setActiveToc(section.id);
+      }
+      return;
+    }
+    const codeCopy = event.target.closest('[data-copy-code]');
+    if (codeCopy) {
+      copyText($('code', codeCopy.closest('.code-block')).textContent, codeCopy);
+      return;
+    }
+    const valueCopy = event.target.closest('[data-copy]');
+    if (valueCopy) {
+      copyText(valueCopy.dataset.copy, valueCopy.matches('.copy-button') ? valueCopy : null);
+      return;
+    }
+    const searchResult = event.target.closest('[data-search-index]');
+    if (searchResult) {
+      const page = commandMatches[Number(searchResult.dataset.searchIndex)];
+      if (page) navigate(page.id);
+      return;
+    }
+    const modelOption = event.target.closest('[data-model]');
+    if (modelOption) {
+      const root = modelOption.closest('[data-combobox]');
+      const value = modelOption.dataset.model;
+      if (root.hasAttribute('data-playground-combo')) {
+        runtime.query = value;
+        runtime.comboOpen = false;
+        runtime.showAll = false;
+        refreshPlayground();
+      } else {
+        $('[data-combobox-input]', root).value = value;
+        $('.combo-popover', root).hidden = true;
+        $$('[aria-expanded]', root).forEach(control => control.setAttribute('aria-expanded', 'false'));
+        root.dataset.value = value;
+      }
+      return;
+    }
+    const menuChoice = event.target.closest('[data-menu-choice]');
+    if (menuChoice) {
+      const choice = menuChoice.dataset.menuChoice;
+      closeMenus();
+      if (choice === 'Copy ID') copyText('node_ui-worker');
+      else showToast({ variant: choice === 'Delete' ? 'danger' : 'info', title: `${choice} selected`, description: choice === 'Delete' ? 'Open a confirmation dialog before deleting workspace data.' : `${choice} is ready in this menu preview.`, duration: 3500 });
+      return;
+    }
+    const control = event.target.closest('.control-switch[data-prop]');
+    if (control) {
+      const value = !currentProps[control.dataset.prop];
+      setProp(control.dataset.prop, value);
+      control.setAttribute('aria-checked', String(value));
+      return;
+    }
+    const actionElement = event.target.closest('[data-action]');
+    if (!actionElement) return;
+    const action = actionElement.dataset.action;
+    switch (action) {
+      case 'reset-props':
+        currentProps = defaultProps(currentPage);
+        runtime = {};
+        refreshPlayground(true);
+        showToast({ title: 'Playground reset', description: 'Default props restored.', duration: 2500 });
+        break;
+      case 'button-demo':
+      case 'icon-demo':
+        showToast({ title: actionElement.dataset.message || 'Action triggered', description: 'Live component preview.', duration: 2500 });
+        break;
+      case 'combo-toggle': {
+        const root = actionElement.closest('[data-combobox]');
+        if (root.hasAttribute('data-playground-combo')) {
+          runtime.comboOpen = !runtime.comboOpen;
+          runtime.showAll = !!runtime.comboOpen;
+          refreshPlayground();
+        } else {
+          const list = $('.combo-popover', root);
+          list.hidden = !list.hidden;
+          if (!list.hidden) list.innerHTML = comboResults('', root.dataset.allowCustom === 'true');
+          $$('[aria-expanded]', root).forEach(item => item.setAttribute('aria-expanded', String(!list.hidden)));
+          if (!list.hidden) $('[data-combobox-input]', root).focus();
+        }
+        break;
+      }
+      case 'playground-segment':
+        setProp('mode', actionElement.dataset.value, true);
+        break;
+      case 'example-segment': {
+        const group = actionElement.closest('.segmented-wrap');
+        $$('.segment', group).forEach(segment => segment.setAttribute('aria-pressed', String(segment === actionElement)));
+        $('[data-permission-hint]', group).textContent = permissionModes.find(mode => mode.value === actionElement.dataset.value)?.hint || '';
+        break;
+      }
+      case 'menu-toggle': {
+        const root = actionElement.closest('[data-menu-root]');
+        const open = !root.classList.contains('is-open');
+        closeMenus(root);
+        root.classList.toggle('is-open', open);
+        actionElement.setAttribute('aria-expanded', String(open));
+        if (open) requestAnimationFrame(() => $('.menu-item', root)?.focus());
+        break;
+      }
+      case 'open-modal':
+        openModal(actionElement);
+        break;
+      case 'dialog-cancel':
+        $('#component-dialog').close();
+        break;
+      case 'dialog-confirm': {
+        const confirm = actionElement.dataset.kind === 'confirm';
+        $('#component-dialog').close();
+        showToast({ variant: confirm ? 'success' : 'success', title: confirm ? 'Removal confirmed' : 'Worker form confirmed', description: 'Docs preview only—no workspace data was changed.', duration: 4000 });
+        break;
+      }
+      case 'playground-switch':
+        setProp('checked', !currentProps.checked, true);
+        break;
+      case 'example-switch':
+        actionElement.setAttribute('aria-checked', String(actionElement.getAttribute('aria-checked') !== 'true'));
+        break;
+      case 'toast-playground':
+        showToast(currentProps);
+        break;
+      case 'toast-example':
+        showToast({ variant: actionElement.dataset.variant, title: actionElement.dataset.title, description: actionElement.dataset.description, duration: 5000 });
+        break;
+      case 'toast-stack':
+        [
+          { variant: 'info', title: 'Task started', description: 'Three workers received their assignments.' },
+          { variant: 'success', title: 'UI worker finished', description: 'Component previews are ready.' },
+          { variant: 'warning', title: 'Review needed', description: 'One worker is waiting for approval.' }
+        ].forEach((toast, index) => setTimeout(() => showToast(toast), index * 120));
+        break;
+      case 'toast-action':
+        showToast({ variant: 'info', title: 'Worker removed', description: 'You can undo this preview action.', duration: 0, action: 'Undo' });
+        break;
+      case 'toast-action-button':
+        dismissToast(actionElement.closest('.toast'));
+        showToast({ variant: 'success', title: 'Action undone', description: 'The preview worker was restored.', duration: 3000 });
+        break;
+      case 'toast-close':
+        dismissToast(actionElement.closest('.toast'));
+        break;
+      case 'dismiss-inline-toast':
+        actionElement.closest('.toast-inline').style.display = 'none';
+        break;
+      case 'tree-playground-expand':
+        setProp('expanded', !currentProps.expanded, true);
+        break;
+      case 'tree-playground-select':
+        setProp('selected', true, true);
+        break;
+      case 'tree-expand': {
+        const node = actionElement.closest('.tree-node');
+        const expanded = node.classList.toggle('is-expanded');
+        const row = $(':scope > .tree-row', node);
+        row.classList.toggle('is-expanded', expanded);
+        row.setAttribute('aria-expanded', String(expanded));
+        actionElement.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${$('[data-tree-label]', row)?.textContent || 'node'}`);
+        break;
+      }
+      case 'tree-select': {
+        const row = actionElement.closest('.tree-row');
+        const tree = row.closest('.tree-demo');
+        $$('.tree-row', tree).forEach(item => { item.classList.remove('is-selected'); item.setAttribute('aria-selected', 'false'); });
+        row.classList.add('is-selected');
+        row.setAttribute('aria-selected', 'true');
+        break;
+      }
+      case 'tree-rename':
+        startTreeRename($('[data-tree-label]', actionElement.closest('.tree-row')));
+        break;
+      case 'cycle-status': {
+        const statuses = [['online', 'Available'], ['busy', 'Running'], ['idle', 'Waiting'], ['offline', 'Offline']];
+        runtime.statusIndex = ((runtime.statusIndex ?? 0) + 1) % statuses.length;
+        const [status, label] = statuses[runtime.statusIndex];
+        $('[data-live-status]').innerHTML = statusHTML({ status, label, size: 'lg', showLabel: true, pulse: status === 'busy' });
+        break;
+      }
+      default:
+        break;
+    }
+  });
+
+  document.addEventListener('input', event => {
+    const propInput = event.target.closest('.control-input[data-prop]');
+    if (propInput) {
+      setProp(propInput.dataset.prop, propInput.value);
+      return;
+    }
+    const comboInput = event.target.closest('[data-combobox-input]');
+    if (comboInput) {
+      const root = comboInput.closest('[data-combobox]');
+      if (root.hasAttribute('data-playground-combo')) {
+        runtime.query = comboInput.value;
+        runtime.comboOpen = true;
+        runtime.showAll = false;
+      }
+      const list = $('.combo-popover', root);
+      list.innerHTML = comboResults(comboInput.value, root.dataset.allowCustom === 'true');
+      list.hidden = false;
+      $$('[aria-expanded]', root).forEach(control => control.setAttribute('aria-expanded', 'true'));
+      return;
+    }
+    if (event.target.id === 'type-preview-text') {
+      const value = event.target.value;
+      $$('[data-type-sample]').forEach(sample => { sample.textContent = value || sample.dataset.defaultSample; });
+    }
+  });
+
+  document.addEventListener('change', event => {
+    const propSelect = event.target.closest('.control-select[data-prop]');
+    if (propSelect) setProp(propSelect.dataset.prop, propSelect.value);
+  });
+
+  document.addEventListener('dblclick', event => {
+    const label = event.target.closest('[data-tree-label]');
+    if (label) {
+      event.preventDefault();
+      startTreeRename(label);
+    }
+  });
+
+  document.addEventListener('pointerdown', event => {
+    if (!event.target.closest('[data-menu-root]')) closeMenus();
+    $$('[data-combobox]').forEach(root => {
+      if (root.contains(event.target)) return;
+      $('.combo-popover', root).hidden = true;
+      $$('[aria-expanded]', root).forEach(control => control.setAttribute('aria-expanded', 'false'));
+      if (root.hasAttribute('data-playground-combo')) runtime.comboOpen = false;
+    });
+  });
+
+  document.addEventListener('contextmenu', event => {
+    const surface = event.target.closest('[data-context-menu]');
+    if (!surface) return;
+    event.preventDefault();
+    const root = surface.closest('[data-menu-root]');
+    closeMenus(root);
+    root.classList.add('is-open');
+    const bounds = root.getBoundingClientRect();
+    const popover = $('.menu-popover', root);
+    popover.style.left = `${Math.max(8, Math.min(event.clientX - bounds.left, root.clientWidth - 216))}px`;
+    popover.style.top = `${Math.max(8, event.clientY - bounds.top)}px`;
+    requestAnimationFrame(() => $('.menu-item', root)?.focus());
+  });
+
+  document.addEventListener('keydown', event => {
+    const renameInput = event.target.closest('.tree-rename');
+    if (renameInput) {
+      if (event.key === 'Enter') { event.preventDefault(); finishTreeRename(renameInput, true); }
+      if (event.key === 'Escape') { event.preventDefault(); finishTreeRename(renameInput, false); }
+      return;
+    }
+    const comboInput = event.target.closest('[data-combobox-input]');
+    if (comboInput && ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) {
+      const root = comboInput.closest('[data-combobox]');
+      const list = $('.combo-popover', root);
+      if (event.key === 'Escape') {
+        list.hidden = true;
+        $$('[aria-expanded]', root).forEach(control => control.setAttribute('aria-expanded', 'false'));
+        if (root.hasAttribute('data-playground-combo')) runtime.comboOpen = false;
+        return;
+      }
+      if (list.hidden && event.key !== 'Enter') {
+        list.innerHTML = comboResults(comboInput.value, root.dataset.allowCustom === 'true');
+        list.hidden = false;
+      }
+      const options = $$('[data-model]', list);
+      if (!options.length) return;
+      event.preventDefault();
+      let index = options.findIndex(option => option.classList.contains('is-active'));
+      if (event.key === 'ArrowDown') index = (index + 1) % options.length;
+      if (event.key === 'ArrowUp') index = (index - 1 + options.length) % options.length;
+      options.forEach((option, optionIndex) => {
+        option.classList.toggle('is-active', optionIndex === index);
+        option.setAttribute('aria-selected', String(optionIndex === index));
+      });
+      if (event.key === 'Enter') (options[Math.max(0, index)] || options[0]).click();
+      else options[Math.max(0, index)].scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const menuItem = event.target.closest('[role="menuitem"]');
+    if (menuItem && ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key)) {
+      const root = menuItem.closest('[data-menu-root]');
+      const items = $$('[role="menuitem"]', root);
+      let index = items.indexOf(menuItem);
+      if (event.key === 'ArrowDown') index = (index + 1) % items.length;
+      if (event.key === 'ArrowUp') index = (index - 1 + items.length) % items.length;
+      if (event.key === 'Home') index = 0;
+      if (event.key === 'End') index = items.length - 1;
+      event.preventDefault();
+      if (event.key === 'Escape') {
+        closeMenus();
+        $('[data-action="menu-toggle"]', root)?.focus();
+      } else items[index].focus();
+      return;
+    }
+    const menuTrigger = event.target.closest('[data-action="menu-toggle"]');
+    if (menuTrigger && event.key === 'ArrowDown') {
+      event.preventDefault();
+      menuTrigger.click();
+      return;
+    }
+    const treeRow = event.target.matches('.tree-row') ? event.target : null;
+    if (treeRow && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      treeRow.click();
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      if (searchDialog.open) searchDialog.close(); else openSearch();
+      return;
+    }
+    if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.target.closest('input, textarea, select, [contenteditable="true"]') && !searchDialog.open && !$('#component-dialog').open) {
+      event.preventDefault();
+      openSearch();
+      return;
+    }
+    if (event.key === 'Escape' && document.body.classList.contains('nav-open')) closeMobileNav();
+  });
+
+  document.addEventListener('focusout', event => {
+    if (event.target.matches('.tree-rename')) setTimeout(() => { if (event.target.isConnected) finishTreeRename(event.target, true); }, 0);
+  });
+
+  commandInput.addEventListener('input', () => { commandIndex = 0; renderCommandResults(); });
+  commandInput.addEventListener('keydown', event => {
+    if (event.key === 'ArrowDown') { event.preventDefault(); setCommandActive(commandIndex + 1); }
+    if (event.key === 'ArrowUp') { event.preventDefault(); setCommandActive(commandIndex - 1); }
+    if (event.key === 'Enter') { event.preventDefault(); if (commandMatches[commandIndex]) navigate(commandMatches[commandIndex].id); }
+    if (event.key === 'Escape') { event.preventDefault(); searchDialog.close(); }
+  });
+  $('#command-results').addEventListener('pointermove', event => {
+    const result = event.target.closest('[data-search-index]');
+    if (result) setCommandActive(Number(result.dataset.searchIndex), false);
+  });
+  $('#search-trigger').addEventListener('click', openSearch);
+  searchDialog.addEventListener('click', event => {
+    if (event.target !== searchDialog) return;
+    const rect = searchDialog.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) searchDialog.close();
+  });
+  $('#component-dialog').addEventListener('keydown', event => trapDialogFocus(event, event.currentTarget));
+  searchDialog.addEventListener('keydown', event => trapDialogFocus(event, searchDialog));
+  $('#component-dialog').addEventListener('click', event => {
+    if (event.target !== $('#component-dialog')) return;
+    const rect = event.target.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) event.target.close();
+  });
+  $('#theme-toggle').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'));
+  $('#mobile-nav-button').addEventListener('click', () => {
+    const open = !document.body.classList.contains('nav-open');
+    document.body.classList.toggle('nav-open', open);
+    $('#mobile-nav-button').setAttribute('aria-expanded', String(open));
+    $('#mobile-nav-button').setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+  });
+  $('#nav-backdrop').addEventListener('click', closeMobileNav);
+  window.addEventListener('scroll', () => {
+    if (!scrollTicking) {
+      scrollTicking = true;
+      requestAnimationFrame(updateTocOnScroll);
+    }
+  }, { passive: true });
+  let routeQueued = false;
+  const queueRoute = () => {
+    if (routeQueued) return;
+    routeQueued = true;
+    queueMicrotask(() => { routeQueued = false; renderPage(); });
+  };
+  window.addEventListener('popstate', queueRoute);
+  window.addEventListener('hashchange', queueRoute);
+
+  $('#mobile-nav-button').innerHTML = icon('menu');
+  $('#search-trigger-icon').innerHTML = icon('search', 'icon-sm');
+  $('#command-search-icon').innerHTML = icon('search');
+  syncThemeControl();
+  renderNavigation();
+  renderPage();
+  </script>
+</body>
+</html>

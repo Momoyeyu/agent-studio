@@ -1,0 +1,109 @@
+import { type BaseWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from 'electron'
+import { IPC } from '../shared/ipc.ts'
+import type { CommandPresetInput } from '../shared/types.ts'
+import type { KernelClient } from './kernel-client.ts'
+
+const isTrustedSender = (event: IpcMainInvokeEvent): boolean => {
+  const url = event.senderFrame?.url ?? ''
+  const devUrl = process.env.ELECTRON_RENDERER_URL
+  if (devUrl && url.startsWith(devUrl)) return true
+  return url.startsWith('file://')
+}
+
+const guarded = <T extends unknown[], R>(
+  channel: string,
+  handler: (event: IpcMainInvokeEvent, ...args: T) => Promise<R>
+) => {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender')
+    return handler(event, ...(args as T))
+  })
+}
+
+export const registerIpcHandlers = (
+  kernel: KernelClient,
+  getMainWindow: () => BaseWindow | null
+) => {
+  guarded(IPC.SNAPSHOT, () => kernel.call('snapshot'))
+
+  guarded(
+    IPC.PROJECT_CREATE,
+    (_e, input: { name: string; root_dir: string; emoji?: string | null }) =>
+      kernel.call('project.create', input)
+  )
+  guarded(IPC.PROJECT_RENAME, (_e, input: { id: string; name: string }) =>
+    kernel.call('project.rename', input)
+  )
+  guarded(IPC.PROJECT_DELETE, (_e, input: { id: string }) => kernel.call('project.delete', input))
+
+  guarded(IPC.TASK_CREATE, (_e, input: Record<string, unknown>) =>
+    kernel.call('task.create', input)
+  )
+  guarded(IPC.TASK_RENAME, (_e, input: { id: string; name: string }) =>
+    kernel.call('task.rename', input)
+  )
+  guarded(IPC.TASK_DELETE, (_e, input: { id: string }) => kernel.call('task.delete', input))
+
+  guarded(IPC.NODE_RECRUIT, (_e, input: Record<string, unknown>) =>
+    kernel.call('node.recruit', input)
+  )
+  guarded(IPC.NODE_RENAME, (_e, input: { task_id: string; target: string; name: string }) =>
+    kernel.call('node.rename', input)
+  )
+  guarded(IPC.NODE_START, (_e, input: { task_id: string; target: string }) =>
+    kernel.call('node.start', input)
+  )
+  guarded(IPC.NODE_RESTART, (_e, input: { task_id: string; target: string }) =>
+    kernel.call('node.restart', input)
+  )
+  guarded(IPC.NODE_STOP, (_e, input: { task_id: string; target: string }) =>
+    kernel.call('node.stop', input)
+  )
+  guarded(IPC.NODE_DELETE, (_e, input: { task_id: string; target: string; recursive?: boolean }) =>
+    kernel.call('node.delete', input)
+  )
+  guarded(IPC.NODE_MARK_READ, (_e, input: { task_id: string; node_id: string }) =>
+    kernel.call('node.markRead', input)
+  )
+
+  guarded(IPC.MESSAGE_SEND, (_e, input: Record<string, unknown>) =>
+    kernel.call('message.send', input)
+  )
+
+  guarded(IPC.TERMINAL_INPUT, (_e, input: { node_id: string; data: string }) =>
+    kernel.call('terminal.input', input)
+  )
+  guarded(IPC.TERMINAL_RESIZE, (_e, input: { node_id: string; cols: number; rows: number }) =>
+    kernel.call('terminal.resize', input)
+  )
+  guarded(IPC.TERMINAL_HISTORY, (_e, input: { node_id: string }) =>
+    kernel.call('terminal.history', input)
+  )
+
+  guarded(IPC.PRESET_UPSERT, (_e, input: CommandPresetInput) =>
+    kernel.call('preset.upsert', input as unknown as Record<string, unknown>)
+  )
+  guarded(IPC.PRESET_DELETE, (_e, input: { id: string }) => kernel.call('preset.delete', input))
+  guarded(IPC.PRESET_MODELS, (_e, input: { id: string }) => kernel.call('preset.models', input))
+
+  guarded(IPC.SKILL_INSTALL, () => kernel.call('skill.install'))
+
+  guarded(IPC.DIALOG_PICK_DIR, async (_event, input?: { title?: string; defaultPath?: string }) => {
+    const win = getMainWindow()
+    const options = {
+      title: input?.title ?? 'Choose project directory',
+      defaultPath: input?.defaultPath,
+      properties: ['openDirectory', 'createDirectory'] as Array<
+        'openDirectory' | 'createDirectory'
+      >,
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    return { canceled: result.canceled, path: result.filePaths[0] }
+  })
+
+  guarded(IPC.SHELL_OPEN_PATH, async (_e, input: { path: string }) => {
+    return shell.openPath(input.path)
+  })
+}

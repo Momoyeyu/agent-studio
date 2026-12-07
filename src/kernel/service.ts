@@ -1,0 +1,465 @@
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { isAbsolute, resolve } from 'node:path'
+import type {
+  AgentNode,
+  CommandPresetInput,
+  CreateProjectInput,
+  CreateTaskInput,
+  MessageKind,
+  NodeRole,
+  PermissionMode,
+  Project,
+  RecruitInput,
+  SendMessageInput,
+  StudioMessage,
+  StudioSnapshot,
+  Task,
+} from '../shared/types.ts'
+import { type StudioDb, shortNodeId } from './db.ts'
+import { ensureTaskWorkspace } from './paths.ts'
+import { resolvePreset } from './presets.ts'
+import type { PtyManager } from './pty-manager.ts'
+
+export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
+
+export class StudioService {
+  constructor(
+    readonly db: StudioDb,
+    readonly pty: PtyManager,
+    private readonly emit: {
+      projects: () => void
+      tasks: (projectId: string) => void
+      nodes: (taskId: string) => void
+      presets: () => void
+    }
+  ) {}
+
+  snapshot(): StudioSnapshot {
+    return {
+      projects: this.db.listProjects(),
+      tasks: this.db.listTasks(),
+      nodes: this.db.listNodes(),
+      presets: this.db.listPresets(),
+    }
+  }
+
+  private requireProject(id: string): Project {
+    const project = this.db.getProject(id)
+    if (!project) throw new Error(`Project not found: ${id}`)
+    return project
+  }
+
+  private requireTask(id: string): Task {
+    const task = this.db.getTask(id)
+    if (!task) throw new Error(`Task not found: ${id}`)
+    return task
+  }
+
+  private requireNode(id: string): AgentNode {
+    const node = this.db.getNode(id)
+    if (!node) throw new Error(`Node not found: ${id}`)
+    return node
+  }
+
+  resolveNode(taskId: string, target: string, callerId?: string | null): AgentNode {
+    const trimmed = target.trim()
+    const key = stripMentionPrefix(trimmed)
+    if (key === 'parent') {
+      if (!callerId) throw new Error('"parent" requires a caller node')
+      const caller = this.requireNode(callerId)
+      if (!caller.parent_id) throw new Error('Root leader has no parent')
+      return this.requireNode(caller.parent_id)
+    }
+    if (key === 'self' && callerId) return this.requireNode(callerId)
+    const direct = this.db.getNode(key)
+    if (direct && direct.task_id === taskId) return direct
+    const byName = this.db.getNodeByName(taskId, key)
+    if (byName) return byName
+    throw new Error(`Unknown node "${target}" in task ${taskId}`)
+  }
+
+  resolveTargets(taskId: string, target: string, callerId?: string | null): AgentNode[] {
+    const key = stripMentionPrefix(target)
+    if (key === 'children') {
+      if (!callerId) throw new Error('"children" requires a caller node')
+      return this.db.listNodes(taskId).filter((n) => n.parent_id === callerId)
+    }
+    if (key === 'all' || target.trim() === '*') {
+      return this.db.listNodes(taskId).filter((n) => n.id !== callerId)
+    }
+    return [this.resolveNode(taskId, target, callerId)]
+  }
+
+  createProject(input: CreateProjectInput): Project {
+    const rootDir = resolve(input.root_dir)
+    if (!existsSync(rootDir)) mkdirSync(rootDir, { recursive: true })
+    const project = this.db.createProject({
+      name: input.name,
+      root_dir: realpathSync(rootDir),
+      emoji: input.emoji,
+    })
+    this.emit.projects()
+    return project
+  }
+
+  renameProject(id: string, name: string) {
+    this.requireProject(id)
+    if (!name.trim()) throw new Error('Project name cannot be empty')
+    this.db.renameProject(id, name)
+    this.emit.projects()
+  }
+
+  async deleteProject(id: string) {
+    const tasks = this.db.listTasks(id)
+    for (const task of tasks) {
+      for (const node of this.db.listNodes(task.id)) {
+        await this.pty.stop(node.id)
+      }
+    }
+    this.db.deleteProject(id)
+    this.emit.projects()
+  }
+
+  async createTask(input: CreateTaskInput): Promise<{ task: Task; root: AgentNode }> {
+    const project = this.requireProject(input.project_id)
+    const { preset } = resolvePreset(this.db, input.preset_id)
+    const now = Date.now()
+    const rootId = shortNodeId()
+    const task: Task = {
+      id: randomUUID(),
+      project_id: project.id,
+      name: input.name.trim() || 'untitled',
+      root_node_id: rootId,
+      created_at: now,
+      updated_at: now,
+    }
+    const root: AgentNode = {
+      id: rootId,
+      task_id: task.id,
+      parent_id: null,
+      name: input.root_name?.trim() || 'leader',
+      role: 'leader',
+      emoji: null,
+      preset_id: preset.id,
+      model: input.model?.trim() || null,
+      mode: input.mode ?? 'default',
+      cwd: project.root_dir,
+      status: 'stopped',
+      session_id: null,
+      unread_count: 0,
+      last_active_at: null,
+      exit_code: null,
+      created_at: now,
+      updated_at: now,
+    }
+    ensureTaskWorkspace(project.root_dir, task)
+    this.db.insertTaskWithRoot(task, root, randomUUID() + randomUUID())
+    this.emit.tasks(project.id)
+    await this.pty.start(root.id)
+    return { task, root: this.requireNode(rootId) }
+  }
+
+  renameTask(id: string, name: string) {
+    const task = this.requireTask(id)
+    if (!name.trim()) throw new Error('Task name cannot be empty')
+    this.db.renameTask(id, name)
+    this.emit.tasks(task.project_id)
+  }
+
+  async deleteTask(id: string) {
+    const task = this.requireTask(id)
+    for (const node of this.db.listNodes(id)) {
+      await this.pty.stop(node.id)
+    }
+    this.db.deleteTask(id)
+    this.emit.tasks(task.project_id)
+  }
+
+  private uniqueNodeName(taskId: string, desired: string): string {
+    const base = desired.trim().replace(/\s+/g, '-') || 'worker'
+    if (!this.db.getNodeByName(taskId, base)) return base
+    for (let i = 2; i < 1000; i++) {
+      const candidate = `${base}-${i}`
+      if (!this.db.getNodeByName(taskId, candidate)) return candidate
+    }
+    throw new Error(`Cannot allocate unique node name for ${base}`)
+  }
+
+  async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
+    const task = this.requireTask(input.task_id)
+    const project = this.requireProject(task.project_id)
+    const parentId =
+      input.parent_id !== undefined && input.parent_id !== null
+        ? this.resolveNode(task.id, input.parent_id, callerId).id
+        : (callerId ?? task.root_node_id)
+    const parent = this.requireNode(parentId)
+    if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
+
+    const { preset } = resolvePreset(this.db, input.preset_id || parent.preset_id)
+    const cwd = input.cwd?.trim()
+      ? realpathSync(
+          resolve(isAbsolute(input.cwd) ? input.cwd : resolve(project.root_dir, input.cwd))
+        )
+      : parent.cwd
+
+    const role: NodeRole = input.role ?? 'worker'
+    const mode: PermissionMode = input.mode ?? parent.mode ?? 'default'
+    const name = this.uniqueNodeName(task.id, input.name)
+
+    const { node } = this.db.createNode({
+      task_id: task.id,
+      parent_id: parent.id,
+      name,
+      role,
+      emoji: null,
+      preset_id: preset.id,
+      model: input.model?.trim() || null,
+      mode,
+      cwd,
+      status: 'stopped',
+      session_id: null,
+      last_active_at: null,
+      exit_code: null,
+    })
+    this.emit.nodes(task.id)
+
+    if (input.start !== false) {
+      await this.pty.start(node.id)
+    }
+    if (input.brief?.trim()) {
+      await this.send(
+        {
+          task_id: task.id,
+          from_node_id: callerId ?? parent.id,
+          targets: [node.id],
+          body: input.brief.trim(),
+          kind: 'send',
+        },
+        { autoStart: true }
+      )
+    }
+    return this.requireNode(node.id)
+  }
+
+  renameNode(
+    taskId: string,
+    target: string,
+    nextName: string,
+    callerId?: string | null
+  ): AgentNode {
+    const node = this.resolveNode(taskId, target, callerId)
+    const trimmed = nextName.trim()
+    if (!trimmed) throw new Error('Node name cannot be empty')
+    const conflict = this.db.getNodeByName(taskId, trimmed)
+    if (conflict && conflict.id !== node.id) {
+      throw new Error(`Node name "${trimmed}" already exists in this task`)
+    }
+    this.db.updateNode(node.id, { name: trimmed })
+    this.emit.nodes(taskId)
+    return this.requireNode(node.id)
+  }
+
+  async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
+    const node = this.resolveNode(taskId, target, callerId)
+    await this.pty.start(node.id)
+    return this.requireNode(node.id)
+  }
+
+  async restartNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
+    const node = this.resolveNode(taskId, target, callerId)
+    await this.pty.stop(node.id)
+    await this.pty.start(node.id)
+    return this.requireNode(node.id)
+  }
+
+  async stopNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
+    const node = this.resolveNode(taskId, target, callerId)
+    await this.pty.stop(node.id)
+    return this.requireNode(node.id)
+  }
+
+  async deleteNode(
+    taskId: string,
+    target: string,
+    options: { recursive?: boolean; callerId?: string | null } = {}
+  ): Promise<{ deleted_ids: string[] }> {
+    const task = this.requireTask(taskId)
+    const node = this.resolveNode(taskId, target, options.callerId)
+    if (node.id === task.root_node_id) {
+      throw new Error('Cannot delete the root leader; delete the task instead')
+    }
+    const all = this.db.listNodes(taskId)
+    const toDelete: AgentNode[] = []
+    const collect = (current: AgentNode) => {
+      toDelete.push(current)
+      for (const child of all.filter((n) => n.parent_id === current.id)) collect(child)
+    }
+    collect(node)
+    if (toDelete.length > 1 && !options.recursive) {
+      const children = toDelete
+        .slice(1)
+        .map((n) => n.name)
+        .join(', ')
+      throw new Error(
+        `Node "${node.name}" has child nodes (${children}); pass --recursive to delete the subtree`
+      )
+    }
+    for (const item of toDelete.reverse()) {
+      await this.pty.stop(item.id)
+      this.db.deleteNode(item.id)
+    }
+    const remainingChildren = this.db.listNodes(taskId).some((n) => n.parent_id === node.parent_id)
+    if (node.parent_id && !remainingChildren && node.parent_id !== task.root_node_id) {
+      this.db.updateNode(node.parent_id, { role: 'worker' })
+    }
+    this.emit.nodes(taskId)
+    return { deleted_ids: toDelete.map((n) => n.id) }
+  }
+
+  status(taskId: string, target?: string, callerId?: string | null) {
+    const nodes = target
+      ? this.resolveTargets(taskId, target, callerId)
+      : callerId
+        ? [this.requireNode(callerId)]
+        : this.db.listNodes(taskId)
+    const all = this.db.listNodes(taskId)
+    return nodes.map((n) => ({
+      ...n,
+      children_count: all.filter((c) => c.parent_id === n.id).length,
+      live: this.pty.isLive(n.id),
+    }))
+  }
+
+  peek(taskId: string, target: string, lines = 60, callerId?: string | null) {
+    return this.resolveTargets(taskId, target, callerId).map((node) => ({
+      node_id: node.id,
+      name: node.name,
+      status: node.status,
+      output: this.pty.peek(node, lines),
+    }))
+  }
+
+  async interrupt(
+    taskId: string,
+    target: string,
+    message?: string,
+    callerId?: string | null
+  ): Promise<AgentNode[]> {
+    const nodes = this.resolveTargets(taskId, target, callerId)
+    for (const node of nodes) {
+      await this.pty.interrupt(node.id)
+      if (message?.trim()) {
+        await this.send(
+          {
+            task_id: taskId,
+            from_node_id: callerId ?? null,
+            targets: [node.id],
+            body: message.trim(),
+            kind: 'send',
+            interrupt: false,
+          },
+          { autoStart: false }
+        )
+      }
+    }
+    return nodes.map((n) => this.requireNode(n.id))
+  }
+
+  private formatEnvelope(fromNode: AgentNode | null, kind: MessageKind, body: string): string {
+    if (!fromNode) return body
+    const safeBody = body.replaceAll('</studio-message>', '<\\/studio-message>')
+    const hint =
+      kind === 'report'
+        ? `Reply to ${fromNode.name}: studio send ${fromNode.id} "..."`
+        : fromNode.parent_id
+          ? `Reply: studio send ${fromNode.id} "..." | Report to leader: studio report "..."`
+          : `Reply: studio send ${fromNode.id} "..."`
+    return [
+      `<studio-message from="${fromNode.name}" from_id="${fromNode.id}" kind="${kind}">`,
+      safeBody,
+      `</studio-message>`,
+      `[studio] ${hint} (load /agent-studio skill for team commands)`,
+    ].join('\n')
+  }
+
+  async send(
+    input: SendMessageInput,
+    options: { autoStart?: boolean } = {}
+  ): Promise<Array<{ node_id: string; name: string; delivery: string; reason?: string }>> {
+    this.requireTask(input.task_id)
+    const fromNode = input.from_node_id ? this.requireNode(input.from_node_id) : null
+    const targets = input.targets.flatMap((t) =>
+      this.resolveTargets(input.task_id, t, input.from_node_id)
+    )
+    if (targets.length === 0) return []
+    const kind: MessageKind = input.kind ?? 'send'
+    const payload = this.formatEnvelope(fromNode, kind, input.body)
+    const results: Array<{ node_id: string; name: string; delivery: string; reason?: string }> = []
+
+    for (const target of targets) {
+      const msg = this.db.insertMessage({
+        task_id: input.task_id,
+        from_node_id: fromNode?.id ?? null,
+        to_node_id: target.id,
+        kind,
+        body: input.body,
+      })
+      this.db.incrementUnread(target.id, 1)
+      if (input.interrupt && this.pty.isLive(target.id)) {
+        await this.pty.interrupt(target.id)
+      }
+      if (!this.pty.isLive(target.id) && options.autoStart) {
+        await this.pty.start(target.id)
+      }
+      if (!this.pty.isLive(target.id)) {
+        results.push({
+          node_id: target.id,
+          name: target.name,
+          delivery: 'queued',
+          reason: 'node_not_running',
+        })
+        continue
+      }
+      try {
+        await this.pty.submitPrompt(target.id, payload)
+        this.db.setMessageDelivery(msg.id, 'delivered')
+        results.push({ node_id: target.id, name: target.name, delivery: 'delivered' })
+      } catch (error) {
+        this.db.setMessageDelivery(msg.id, 'failed')
+        results.push({
+          node_id: target.id,
+          name: target.name,
+          delivery: 'failed',
+          reason: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    this.emit.nodes(input.task_id)
+    return results
+  }
+
+  inbox(taskId: string, nodeId: string): StudioMessage[] {
+    this.requireNode(nodeId)
+    const messages = this.db.listMessages(taskId, nodeId)
+    this.db.markNodeRead(nodeId)
+    this.emit.nodes(taskId)
+    return messages
+  }
+
+  markRead(taskId: string, nodeId: string) {
+    this.db.markNodeRead(nodeId)
+    this.emit.nodes(taskId)
+  }
+
+  upsertPreset(input: CommandPresetInput) {
+    const preset = this.db.upsertPreset(input)
+    this.emit.presets()
+    return preset
+  }
+
+  deletePreset(id: string) {
+    this.db.deletePreset(id)
+    this.emit.presets()
+  }
+}

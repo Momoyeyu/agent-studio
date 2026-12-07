@@ -1,0 +1,105 @@
+import { randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { delimiter, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { StudioEvent } from '../shared/types.ts'
+import { StudioDb } from './db.ts'
+import { cliBinDir, defaultDbPath, discoverUserPath, ensureCliShims, studioHome } from './paths.ts'
+import { PtyManager } from './pty-manager.ts'
+import { startControlServer } from './server.ts'
+import { StudioService } from './service.ts'
+
+const moduleDir = dirname(fileURLToPath(import.meta.url))
+
+const resolveCliEntry = (): string => {
+  const override = process.env.AGENT_STUDIO_CLI_ENTRY?.trim()
+  if (override) return override
+  const compiled = resolve(moduleDir, '../cli/studio.js')
+  if (existsSync(compiled)) return compiled
+  return resolve(moduleDir, '../cli/studio.ts')
+}
+
+export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: string } = {}) => {
+  const dbPath = options.dbPath ?? defaultDbPath()
+  const masterToken =
+    options.masterToken ?? process.env.AGENT_STUDIO_MASTER_TOKEN ?? randomBytes(32).toString('hex')
+
+  const userPath = await discoverUserPath()
+  const shimDir = ensureCliShims(resolveCliEntry())
+  const db = new StudioDb(dbPath)
+
+  let broadcast: (event: StudioEvent) => void = () => {}
+  const emitNodes = (taskId: string) =>
+    broadcast({ type: 'nodes', task_id: taskId, nodes: db.listNodes(taskId) })
+
+  const pty = new PtyManager(
+    db,
+    {
+      onTerminal: (nodeId, data, endOffset) =>
+        broadcast({ type: 'terminal', node_id: nodeId, data, end_offset: endOffset }),
+      onNodesChanged: emitNodes,
+    },
+    (node) => ({
+      PATH: `${shimDir}${delimiter}${userPath}`,
+      AGENT_STUDIO_URL: serverUrl,
+      AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
+      AGENT_STUDIO_NODE_ID: node.id,
+      AGENT_STUDIO_TASK_ID: node.task_id,
+      AGENT_STUDIO_PARENT_ID: node.parent_id ?? '',
+      AGENT_STUDIO_ROLE: node.role,
+      AGENT_STUDIO_NAME: node.name,
+      AGENT_STUDIO_HOME: studioHome(),
+    })
+  )
+
+  let serverUrl = ''
+  const service = new StudioService(db, pty, {
+    projects: () => broadcast({ type: 'projects', projects: db.listProjects() }),
+    tasks: (projectId) =>
+      broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
+    nodes: emitNodes,
+    presets: () => broadcast({ type: 'presets', presets: db.listPresets() }),
+  })
+
+  const server = await startControlServer({ service, masterToken })
+  serverUrl = server.url
+  broadcast = server.broadcast
+
+  return {
+    db,
+    pty,
+    service,
+    server,
+    masterToken,
+    binDir: cliBinDir(),
+    shutdown: async () => {
+      await pty.stopAll()
+      await server.close()
+      db.close()
+    },
+  }
+}
+
+const isMain = (() => {
+  const entry = process.argv[1] ? resolve(process.argv[1]) : ''
+  return entry === fileURLToPath(import.meta.url)
+})()
+
+if (isMain) {
+  const kernel = await bootstrapKernel()
+  process.stdout.write(
+    `${JSON.stringify({
+      type: 'studio-kernel-ready',
+      url: kernel.server.url,
+      token: kernel.masterToken,
+    })}\n`
+  )
+  const shutdown = async () => {
+    await kernel.shutdown()
+    process.exit(0)
+  }
+  process.on('SIGINT', () => void shutdown())
+  process.on('SIGTERM', () => void shutdown())
+}
+
+export const kernelEntryDir = () => join(moduleDir)

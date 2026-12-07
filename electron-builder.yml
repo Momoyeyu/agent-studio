@@ -1,0 +1,28 @@
+appId: dev.agentstudio.app
+productName: Agent Studio
+asar: false
+# Plain Node 24 loads @lydell/node-pty prebuilt binaries; never rebuild them against Electron ABI.
+npmRebuild: false
+directories:
+  output: release
+  buildResources: resources
+# Runtime node_modules (including optional platform packages such as
+# @lydell/node-pty-darwin-arm64) are collected automatically from production dependencies.
+# A literal node_modules/** glob here would also copy devDependencies and raw pnpm symlinks.
+files:
+  - out/**
+  - resources/icon.png
+  - resources/icon.icns
+  - skills/**
+  - package.json
+  - "!site-demos/**"
+  - "!docs/**"
+  - "!tests/**"
+  - "!src/**"
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.icns
+  target:
+    - dir
+    - dmg
+  identity: null

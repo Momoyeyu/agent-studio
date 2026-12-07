@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent Studio — Interactive Workflow Architecture</title>
+  <meta name="description" content="Interactive architecture diagram of Agent Studio's desktop shell, local Node 24 kernel, and hierarchical leader/worker agent teams." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='10' y='2.5' width='8' height='8' rx='2.2' fill='%232563EB'/%3E%3Cpath d='M14 10.5V16.5M6.5 16.5H21.5M6.5 16.5V20M21.5 16.5V20' stroke='%230F172A' stroke-width='1.8' stroke-linecap='round'/%3E%3Crect x='2.5' y='18.5' width='8' height='7' rx='2' fill='%23FFFFFF' stroke='%230F172A' stroke-width='1.8'/%3E%3Crect x='17.5' y='18.5' width='8' height='7' rx='2' fill='%23FFFFFF' stroke='%230D9488' stroke-width='1.8'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" />
+  <link rel="stylesheet" href="./shared/workflow.css" />
+  <style>
+    :root { --bg: #eef2f5; --fg: #0f172a; --muted: #556375; --line: #cbd5e1; --card: #ffffff; }
+    :root[data-theme="dark"] { --bg: #0b0f17; --fg: #e8eef8; --muted: #8b9bb4; --line: #253047; --card: #121826; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font-family: "Inter", "PingFang SC", system-ui, sans-serif; }
+    .shell { max-width: 1600px; margin: 0 auto; padding: 28px 20px 56px; display: flex; flex-direction: column; gap: 20px; }
+    .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+    .back-link { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: none; transition: color 0.15s ease; }
+    .back-link:hover { color: var(--fg); }
+    h1 { margin: 0; font: 700 clamp(28px, 3.6vw, 42px)/1.08 "Space Grotesk", "PingFang SC", sans-serif; letter-spacing: -0.025em; }
+    p { margin: 8px 0 0; color: var(--muted); font-size: 15px; max-width: 64ch; }
+    .toggle { font: 500 13px/1 "Inter", sans-serif; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+    @media (max-width: 900px) {
+      .as-wf-bar { grid-template-columns: minmax(0, 1fr); }
+      .as-wf-ctrl { justify-content: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <div>
+        <a class="back-link" href="./">← Agent Studio</a>
+        <h1>Agent Studio Workflow</h1>
+        <p>Keep high-level leaders sharp and aligned while workers absorb heavy implementation noise inside isolated local PTYs.</p>
+      </div>
+      <button class="toggle" id="themeBtn" type="button">Switch to Dark</button>
+    </header>
+    <div id="wf-mount"></div>
+  </div>
+  <script src="./shared/workflow.js"></script>
+  <script>
+    const wf = window.mountAgentStudioWorkflow('#wf-mount', { theme: 'light', lang: 'en', scenario: 'audit' });
+    let dark = false;
+    document.getElementById('themeBtn').addEventListener('click', (e) => {
+      dark = !dark;
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      wf.setTheme(dark ? 'dark' : 'light');
+      e.currentTarget.textContent = dark ? 'Switch to Light' : 'Switch to Dark';
+    });
+  </script>
+</body>
+</html>

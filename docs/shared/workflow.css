@@ -1,0 +1,798 @@
+/* Agent Studio — Interactive SVG Workflow Engine Styles
+   Theme-adaptable via --wf-* custom properties so every landing page variant
+   inherits native palette & typography while preserving crisp architectural contrast. */
+
+.as-wf {
+  --wf-bg: #eef2f5;
+  --wf-surface: #ffffff;
+  --wf-surface-2: #f6f8fa;
+  --wf-fg: #0f172a;
+  --wf-muted: #556375;
+  --wf-line: #cbd5e1;
+  --wf-edge: #94a3b8;
+  --wf-dot: #cbd5e1;
+
+  --wf-shell: #475569;
+  --wf-shell-zone: #f8fafc;
+  --wf-shell-line: #cbd5e1;
+
+  --wf-kernel: #2563eb;
+  --wf-kernel-zone: #eff5ff;
+  --wf-kernel-line: #b9d2fb;
+  --wf-pipe: #dbeafe;
+
+  --wf-org: #0d9488;
+  --wf-org-zone: #eefaf7;
+  --wf-org-line: #a7e3d6;
+
+  --wf-ws: #b45309;
+  --wf-ws-zone: #fef7ed;
+  --wf-ws-line: #f4cfa3;
+
+  --wf-leader: #2563eb;
+  --wf-leader-t: #e6f0ff;
+  --wf-worker: #0f766e;
+  --wf-worker-t: #e4f7f3;
+
+  --wf-ok: #059669;
+  --wf-ok-t: #e1f7ef;
+  --wf-warn: #d97706;
+  --wf-warn-t: #fef3db;
+  --wf-bad: #dc2626;
+  --wf-bad-t: #fde8e8;
+  --wf-cross: #7c3aed;
+  --wf-cross-t: #f1e9fe;
+
+  --wf-display: "Space Grotesk", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --wf-body: "Inter", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --wf-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--wf-fg);
+  font-family: var(--wf-body);
+}
+
+.as-wf[data-wf-theme="dark"] {
+  --wf-bg: #0b0f17;
+  --wf-surface: #121826;
+  --wf-surface-2: #0e1420;
+  --wf-fg: #e8eef8;
+  --wf-muted: #8b9bb4;
+  --wf-line: #253047;
+  --wf-edge: #3b4b6b;
+  --wf-dot: #1d273b;
+
+  --wf-shell: #94a3b8;
+  --wf-shell-zone: #101623;
+  --wf-shell-line: #263248;
+
+  --wf-kernel: #60a5fa;
+  --wf-kernel-zone: #0f192d;
+  --wf-kernel-line: #263d69;
+  --wf-pipe: #1b2e52;
+
+  --wf-org: #2dd4bf;
+  --wf-org-zone: #0d1d1f;
+  --wf-org-line: #1e4b4d;
+
+  --wf-ws: #f59e0b;
+  --wf-ws-zone: #1c160e;
+  --wf-ws-line: #523b1c;
+
+  --wf-leader: #60a5fa;
+  --wf-leader-t: #162642;
+  --wf-worker: #34d399;
+  --wf-worker-t: #102a24;
+
+  --wf-ok: #34d399;
+  --wf-ok-t: #0f2a22;
+  --wf-warn: #fbbf24;
+  --wf-warn-t: #2e2410;
+  --wf-bad: #fb7185;
+  --wf-bad-t: #35141c;
+  --wf-cross: #c084fc;
+  --wf-cross-t: #26183b;
+}
+
+.as-wf * {
+  box-sizing: border-box;
+}
+
+/* ---------- Control Bar ---------- */
+.as-wf-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--wf-line);
+  background: var(--wf-surface);
+}
+
+.as-wf-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.as-wf-tab {
+  font: 500 13px/1 var(--wf-body);
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--wf-line);
+  background: var(--wf-surface-2);
+  color: var(--wf-fg);
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.as-wf-tab:hover {
+  border-color: var(--wf-edge);
+}
+
+.as-wf-tab[aria-selected="true"] {
+  background: var(--wf-fg);
+  color: var(--wf-surface);
+  border-color: var(--wf-fg);
+}
+
+.as-wf-ctrl {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.as-wf-ib {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--wf-line);
+  background: var(--wf-surface-2);
+  color: var(--wf-fg);
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.as-wf-ib:hover {
+  border-color: var(--wf-edge);
+  background: var(--wf-surface);
+}
+
+.as-wf-ib svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+}
+
+.as-wf-seg {
+  display: inline-flex;
+  border: 1px solid var(--wf-line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--wf-surface-2);
+}
+
+.as-wf-seg button {
+  font: 500 12px/1 var(--wf-mono);
+  padding: 0 9px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  color: var(--wf-muted);
+  cursor: pointer;
+}
+
+.as-wf-seg button[aria-pressed="true"] {
+  background: var(--wf-fg);
+  color: var(--wf-surface);
+}
+
+.as-wf button:focus-visible {
+  outline: 2px solid var(--wf-kernel);
+  outline-offset: 2px;
+}
+
+.as-wf-ticker {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-height: 1.6em;
+  padding-top: 2px;
+}
+
+.as-wf-stepno {
+  font: 600 12px/1 var(--wf-mono);
+  color: var(--wf-kernel);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.as-wf-cap {
+  font: 500 15px/1.45 var(--wf-body);
+  color: var(--wf-fg);
+  min-width: 0;
+}
+
+.as-wf-dots {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 4px;
+}
+
+.as-wf-dots button {
+  flex: 1;
+  height: 5px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--wf-line);
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.22s ease;
+}
+
+.as-wf-dots button.done {
+  background: var(--wf-edge);
+}
+
+.as-wf-dots button.cur {
+  background: var(--wf-kernel);
+}
+
+/* ---------- Main Grid ---------- */
+.as-wf-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1180px) {
+  .as-wf-grid {
+    grid-template-columns: minmax(0, 1fr) 318px;
+  }
+}
+
+.as-wf-canvas {
+  border: 1px solid var(--wf-line);
+  border-radius: 14px;
+  overflow-x: auto;
+  background-color: var(--wf-surface-2);
+  background-image: radial-gradient(var(--wf-dot) 1px, transparent 1.2px);
+  background-size: 20px 20px;
+}
+
+.as-wf-svg {
+  display: block;
+  width: 100%;
+  min-width: 680px;
+  height: auto;
+}
+
+.as-wf-side {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+}
+
+@media (min-width: 760px) and (max-width: 1279px) {
+  .as-wf-side {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.as-wf-card {
+  margin: 0;
+  background: var(--wf-surface);
+  border: 1px solid var(--wf-line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.as-wf-card figcaption {
+  font: 600 11px/1 var(--wf-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--wf-muted);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.as-wf-pill {
+  font: 500 11px/1 var(--wf-mono);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--wf-kernel);
+  background: var(--wf-kernel-zone);
+  border: 1px solid var(--wf-kernel-line);
+  border-radius: 999px;
+  padding: 4px 8px;
+  white-space: nowrap;
+}
+
+.as-wf-fsm {
+  width: 100%;
+  max-width: 340px;
+  height: auto;
+  align-self: center;
+}
+
+/* Context Purity Comparison Readout */
+.as-wf-meters {
+  display: grid;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--wf-line);
+}
+
+.as-wf-meter-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  font: 500 11.5px/1 var(--wf-mono);
+}
+
+.as-wf-meter-label {
+  color: var(--wf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.as-wf-meter-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--wf-surface-2);
+  border: 1px solid var(--wf-line);
+  overflow: hidden;
+}
+
+.as-wf-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--wf-ok);
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1), background 0.3s ease;
+}
+
+.as-wf-meter-fill.warn {
+  background: var(--wf-warn);
+}
+
+.as-wf-meter-fill.bad {
+  background: var(--wf-bad);
+}
+
+.as-wf-meter-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--wf-fg);
+}
+
+.as-wf-frame {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  font: 12px/1.45 var(--wf-mono);
+  min-height: 156px;
+  align-content: start;
+}
+
+.as-wf-frame dt {
+  color: var(--wf-muted);
+}
+
+.as-wf-frame dd {
+  margin: 0;
+  color: var(--wf-fg);
+  overflow-wrap: anywhere;
+}
+
+.as-wf-frame dt,
+.as-wf-frame dd {
+  animation: as-wf-rowin 0.32s ease both;
+}
+
+@keyframes as-wf-rowin {
+  from {
+    opacity: 0.15;
+    transform: translateX(-4px);
+  }
+}
+
+.as-wf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+  color: var(--wf-muted);
+  padding: 2px 4px;
+}
+
+.as-wf-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.as-wf-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.as-wf-legend i.pipe {
+  width: 20px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--wf-pipe);
+  box-shadow: inset 0 0 0 1px var(--wf-kernel-line);
+}
+
+/* ---------- SVG Internals ---------- */
+.as-wf .zone rect {
+  stroke-width: 1.2;
+}
+.as-wf .z-shell rect {
+  fill: var(--wf-shell-zone);
+  stroke: var(--wf-shell-line);
+}
+.as-wf .z-kernel rect {
+  fill: var(--wf-kernel-zone);
+  stroke: var(--wf-kernel-line);
+}
+.as-wf .z-org rect {
+  fill: var(--wf-org-zone);
+  stroke: var(--wf-org-line);
+}
+.as-wf .z-ws rect {
+  fill: var(--wf-ws-zone);
+  stroke: var(--wf-ws-line);
+}
+.as-wf .zt {
+  font: 600 10.5px var(--wf-mono);
+  letter-spacing: 0.09em;
+}
+.as-wf .z-shell .zt { fill: var(--wf-shell); }
+.as-wf .z-kernel .zt { fill: var(--wf-kernel); }
+.as-wf .z-org .zt { fill: var(--wf-org); }
+.as-wf .z-ws .zt { fill: var(--wf-ws); }
+.as-wf .zs {
+  font: 400 11px var(--wf-body);
+  fill: var(--wf-muted);
+}
+
+.as-wf .node {
+  transition: opacity 0.35s ease;
+}
+.as-wf .node .box {
+  fill: var(--wf-surface);
+  stroke: var(--wf-line);
+  stroke-width: 1.25;
+  transition: stroke 0.25s ease, fill 0.25s ease, stroke-dasharray 0.25s ease;
+}
+.as-wf .node.z-k .box { stroke: var(--wf-kernel-line); }
+.as-wf .node.z-o .box { stroke: var(--wf-org-line); }
+.as-wf .node.z-w .box { stroke: var(--wf-ws-line); }
+
+.as-wf .node.ghost {
+  opacity: 0.42;
+}
+.as-wf .node.ghost .box {
+  fill: none;
+  stroke-dasharray: 5 4;
+  stroke: var(--wf-edge);
+}
+
+.as-wf .nt {
+  font: 600 12.5px var(--wf-display);
+  fill: var(--wf-fg);
+}
+.as-wf .ns {
+  font: 400 10.5px var(--wf-body);
+  fill: var(--wf-muted);
+}
+.as-wf .nm {
+  font: 500 10px var(--wf-mono);
+  fill: var(--wf-muted);
+}
+.as-wf .k-pill .nt {
+  font: 500 12px var(--wf-body);
+}
+.as-wf .k-chip .box {
+  fill: var(--wf-surface-2);
+}
+.as-wf .k-chip .nt {
+  font: 500 10.5px var(--wf-mono);
+}
+
+/* Role badges inside org nodes */
+.as-wf .role-pill rect {
+  stroke-width: 1;
+  transition: fill 0.3s ease, stroke 0.3s ease;
+}
+.as-wf .role-pill text {
+  font: 600 9.5px var(--wf-mono);
+  text-anchor: middle;
+}
+.as-wf .role-leader rect {
+  fill: var(--wf-leader-t);
+  stroke: var(--wf-leader);
+}
+.as-wf .role-leader text {
+  fill: var(--wf-leader);
+}
+.as-wf .role-worker rect {
+  fill: var(--wf-worker-t);
+  stroke: var(--wf-worker);
+}
+.as-wf .role-worker text {
+  fill: var(--wf-worker);
+}
+
+/* Context progress bar inside org nodes */
+.as-wf .ctx-trk {
+  fill: var(--wf-surface-2);
+  stroke: var(--wf-line);
+  stroke-width: 0.9;
+}
+.as-wf .ctx-fill {
+  fill: var(--wf-ok);
+  transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1), fill 0.3s ease;
+}
+.as-wf .ctx-fill.warn { fill: var(--wf-warn); }
+.as-wf .ctx-fill.bad { fill: var(--wf-bad); }
+.as-wf .ctx-pct {
+  font: 600 9.5px var(--wf-mono);
+  fill: var(--wf-muted);
+  text-anchor: end;
+}
+
+/* Focus & Highlight states */
+.as-wf-svg.focus .node:not(.hl) {
+  opacity: 0.52;
+}
+.as-wf .node.hl.z-k .box { stroke: var(--wf-kernel); stroke-width: 2; }
+.as-wf .node.hl.z-o .box { stroke: var(--wf-org); stroke-width: 2; }
+.as-wf .node.hl.z-w .box { stroke: var(--wf-ws); stroke-width: 2; }
+.as-wf .node.hl:not(.z-k):not(.z-o):not(.z-w) .box { stroke: var(--wf-fg); stroke-width: 1.9; }
+.as-wf .node.hl.ghost { opacity: 0.95; }
+
+.as-wf .node.ping .box {
+  animation: as-wf-ping 0.55s ease-out;
+}
+@keyframes as-wf-ping {
+  0% { stroke-width: 5; }
+  100% { stroke-width: 2; }
+}
+
+.as-wf .node.pulse .box {
+  animation: as-wf-pulse 1.3s ease-in-out infinite;
+}
+@keyframes as-wf-pulse {
+  50% { stroke-width: 3.8; }
+}
+
+/* Edges & Pipes */
+.as-wf .edge {
+  fill: none;
+  stroke: var(--wf-edge);
+  stroke-width: 1.35;
+  stroke-linejoin: round;
+  transition: stroke 0.25s ease, opacity 0.25s ease, stroke-width 0.25s ease;
+}
+.as-wf .edge.dash {
+  stroke-dasharray: 4 4;
+}
+.as-wf-svg.focus .edge:not(.act) {
+  opacity: 0.44;
+}
+.as-wf .edge.act {
+  stroke-width: 2.25;
+}
+.as-wf .edge.act.c-req { stroke: var(--wf-kernel); }
+.as-wf .edge.act.c-ok { stroke: var(--wf-ok); }
+.as-wf .edge.act.c-warn { stroke: var(--wf-warn); }
+.as-wf .edge.act.c-bad { stroke: var(--wf-bad); }
+.as-wf .edge.act.c-cross { stroke: var(--wf-cross); }
+.as-wf .el {
+  font: 500 9.5px var(--wf-mono);
+  fill: var(--wf-muted);
+}
+
+.as-wf .pipe {
+  transition: opacity 0.28s ease;
+}
+.as-wf .pipe .pb {
+  fill: none;
+  stroke: var(--wf-pipe);
+  stroke-width: 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.as-wf .pipe .pf {
+  fill: none;
+  stroke: var(--wf-kernel);
+  stroke-width: 1.6;
+  stroke-dasharray: 2 8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: as-wf-flow 1.15s linear infinite;
+}
+@keyframes as-wf-flow {
+  to { stroke-dashoffset: -20; }
+}
+.as-wf-svg.focus .pipe:not(.act) {
+  opacity: 0.35;
+}
+
+/* Animated Spinner inside PTY Engine */
+.as-wf .trk {
+  fill: none;
+  stroke: var(--wf-line);
+  stroke-width: 2.6;
+}
+.as-wf .spin {
+  transform-box: view-box;
+  transform-origin: 76px 290px;
+  animation: as-wf-spin 2.4s linear infinite;
+}
+@keyframes as-wf-spin {
+  to { transform: rotate(360deg); }
+}
+.as-wf .spin path {
+  fill: none;
+  stroke: var(--wf-kernel);
+  stroke-width: 2.6;
+  stroke-linecap: round;
+}
+.as-wf .spin polygon,
+.as-wf .core {
+  fill: var(--wf-kernel);
+}
+
+/* Moving Packets */
+.as-wf .pk .dot {
+  stroke: var(--wf-surface);
+  stroke-width: 1.6;
+}
+.as-wf .pk .halo {
+  opacity: 0.24;
+}
+.as-wf .pk.c-req .dot, .as-wf .pk.c-req .halo { fill: var(--wf-kernel); }
+.as-wf .pk.c-ok .dot, .as-wf .pk.c-ok .halo { fill: var(--wf-ok); }
+.as-wf .pk.c-warn .dot, .as-wf .pk.c-warn .halo { fill: var(--wf-warn); }
+.as-wf .pk.c-bad .dot, .as-wf .pk.c-bad .halo { fill: var(--wf-bad); }
+.as-wf .pk.c-cross .dot, .as-wf .pk.c-cross .halo { fill: var(--wf-cross); }
+
+.as-wf .tg rect {
+  fill: var(--wf-surface);
+  stroke-width: 1.1;
+}
+.as-wf .tg text {
+  font: 500 10px var(--wf-mono);
+  fill: var(--wf-fg);
+}
+.as-wf .pk.c-req .tg rect { stroke: var(--wf-kernel); }
+.as-wf .pk.c-ok .tg rect { stroke: var(--wf-ok); }
+.as-wf .pk.c-warn .tg rect { stroke: var(--wf-warn); }
+.as-wf .pk.c-bad .tg rect { stroke: var(--wf-bad); }
+.as-wf .pk.c-cross .tg rect { stroke: var(--wf-cross); }
+
+/* Floating Status Chips */
+.as-wf .chip {
+  animation: as-wf-pop 0.32s ease-out;
+}
+@keyframes as-wf-pop {
+  from { opacity: 0; transform: translateY(4px); }
+}
+.as-wf .chip rect {
+  fill: var(--wf-surface);
+  stroke-width: 1.2;
+}
+.as-wf .chip text {
+  font: 600 10px var(--wf-mono);
+}
+.as-wf .chip.c-ok rect { stroke: var(--wf-ok); }
+.as-wf .chip.c-ok text { fill: var(--wf-ok); }
+.as-wf .chip.c-warn rect { stroke: var(--wf-warn); }
+.as-wf .chip.c-warn text { fill: var(--wf-warn); }
+.as-wf .chip.c-bad rect { stroke: var(--wf-bad); }
+.as-wf .chip.c-bad text { fill: var(--wf-bad); }
+.as-wf .chip.c-cross rect { stroke: var(--wf-cross); }
+.as-wf .chip.c-cross text { fill: var(--wf-cross); }
+.as-wf .chip.c-req rect { stroke: var(--wf-kernel); }
+.as-wf .chip.c-req text { fill: var(--wf-kernel); }
+
+/* Sliding Append-Only Event Cells */
+.as-wf .cell {
+  transition: transform 0.42s ease, opacity 0.42s ease;
+}
+.as-wf-svg.instant .cell,
+.as-wf-svg.instant .ctx-fill {
+  transition: none;
+}
+.as-wf-svg.instant .chip {
+  animation: none;
+}
+.as-wf .cell rect {
+  stroke-width: 1;
+}
+.as-wf .cell text {
+  font: 500 9.5px var(--wf-mono);
+  text-anchor: middle;
+}
+.as-wf .cell.c-n rect { fill: var(--wf-surface-2); stroke: var(--wf-line); }
+.as-wf .cell.c-n text { fill: var(--wf-muted); }
+.as-wf .cell.c-req rect { fill: var(--wf-kernel-zone); stroke: var(--wf-kernel); }
+.as-wf .cell.c-req text { fill: var(--wf-kernel); }
+.as-wf .cell.c-ok rect { fill: var(--wf-ok-t); stroke: var(--wf-ok); }
+.as-wf .cell.c-ok text { fill: var(--wf-ok); }
+.as-wf .cell.c-warn rect { fill: var(--wf-warn-t); stroke: var(--wf-warn); }
+.as-wf .cell.c-warn text { fill: var(--wf-warn); }
+.as-wf .cell.c-bad rect { fill: var(--wf-bad-t); stroke: var(--wf-bad); }
+.as-wf .cell.c-bad text { fill: var(--wf-bad); }
+.as-wf .cell.c-cross rect { fill: var(--wf-cross-t); stroke: var(--wf-cross); }
+.as-wf .cell.c-cross text { fill: var(--wf-cross); }
+
+/* Mini FSM SVG */
+.as-wf .fs rect {
+  fill: var(--wf-surface-2);
+  stroke: var(--wf-line);
+  stroke-width: 1.2;
+  transition: fill 0.25s ease, stroke 0.25s ease;
+}
+.as-wf .fs .fl {
+  font: 600 10.5px var(--wf-mono);
+  fill: var(--wf-fg);
+  text-anchor: middle;
+  transition: fill 0.25s ease;
+}
+.as-wf .fs .fsub {
+  font: 400 10px var(--wf-body);
+  fill: var(--wf-muted);
+  text-anchor: middle;
+  transition: fill 0.25s ease;
+}
+.as-wf .fs.on rect { fill: var(--wf-kernel); stroke: var(--wf-kernel); }
+.as-wf .fs.on.w rect { fill: var(--wf-warn); stroke: var(--wf-warn); }
+.as-wf .fs.on.ok rect { fill: var(--wf-ok); stroke: var(--wf-ok); }
+.as-wf .fs.on.bad rect { fill: var(--wf-bad); stroke: var(--wf-bad); }
+.as-wf .fs.on .fl,
+.as-wf .fs.on .fsub { fill: var(--wf-surface); }
+.as-wf .fa { fill: none; stroke: var(--wf-edge); stroke-width: 1.3; }
+.as-wf .fah { fill: var(--wf-edge); }
+.as-wf .fal { font: 500 9.5px var(--wf-mono); fill: var(--wf-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .as-wf .spin,
+  .as-wf .pipe .pf,
+  .as-wf .node.ping .box,
+  .as-wf .node.pulse .box,
+  .as-wf .chip,
+  .as-wf-frame dt,
+  .as-wf-frame dd {
+    animation: none;
+  }
+  .as-wf .cell,
+  .as-wf .ctx-fill,
+  .as-wf-meter-fill {
+    transition: none;
+  }
+}

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile-slate" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#181C26"/>
+      <stop offset="0.55" stop-color="#131720"/>
+      <stop offset="1" stop-color="#0E1118"/>
+    </linearGradient>
+
+    <radialGradient id="cobalt-ambient" cx="512" cy="520" r="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B82F6" stop-opacity="0.16"/>
+      <stop offset="0.65" stop-color="#3B82F6" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#3B82F6" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="tile-bevel" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="0.22" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+
+    <linearGradient id="leader-porcelain" x1="0" y1="286" x2="0" y2="446" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F8FAFC"/>
+    </linearGradient>
+
+    <linearGradient id="tree-cobalt" x1="0" y1="446" x2="0" y2="606" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#3B82F6"/>
+    </linearGradient>
+
+    <linearGradient id="worker-cobalt" x1="0" y1="606" x2="0" y2="738" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60A5FA"/>
+      <stop offset="1" stop-color="#3B82F6"/>
+    </linearGradient>
+
+    <clipPath id="tile-clip">
+      <rect x="100" y="100" width="824" height="824" rx="224"/>
+    </clipPath>
+  </defs>
+
+  <!-- macOS rounded-square tile (824x824 centered on 1024x1024 canvas) -->
+  <rect x="100" y="100" width="824" height="824" rx="224" fill="url(#tile-slate)"/>
+
+  <g clip-path="url(#tile-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#cobalt-ambient)"/>
+
+    <!-- Inner hairline top bevel -->
+    <rect x="102" y="102" width="820" height="820" rx="222" fill="none" stroke="url(#tile-bevel)" stroke-width="3"/>
+  </g>
+
+  <!-- Crisp outer edge -->
+  <rect x="101" y="101" width="822" height="822" rx="223" fill="none" stroke="#000000" stroke-opacity="0.28" stroke-width="2"/>
+
+  <!-- Orthogonal leader-to-worker branching tree -->
+  <path d="M 512 446 V 524" fill="none" stroke="url(#tree-cobalt)" stroke-width="46"/>
+  <path d="M 332 606 V 550 Q 332 524 358 524 H 666 Q 692 524 692 550 V 606" fill="none" stroke="url(#tree-cobalt)" stroke-width="46" stroke-linejoin="round"/>
+
+  <!-- Worker nodes -->
+  <rect x="266" y="606" width="132" height="132" rx="32" fill="url(#worker-cobalt)"/>
+  <rect x="626" y="606" width="132" height="132" rx="32" fill="url(#worker-cobalt)"/>
+  <rect x="268" y="608" width="128" height="128" rx="30" fill="none" stroke="#BFDBFE" stroke-opacity="0.38" stroke-width="3"/>
+  <rect x="628" y="608" width="128" height="128" rx="30" fill="none" stroke="#BFDBFE" stroke-opacity="0.38" stroke-width="3"/>
+
+  <!-- Root Leader node -->
+  <rect x="432" y="286" width="160" height="160" rx="40" fill="url(#leader-porcelain)"/>
+  <rect x="434" y="288" width="156" height="156" rx="38" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="3"/>
+</svg>

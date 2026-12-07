@@ -1,0 +1,180 @@
+export type NodeRole = 'leader' | 'worker'
+
+export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
+
+export type PermissionMode =
+  | 'default'
+  | 'auto'
+  | 'full-access'
+  | 'plan'
+  | 'accept-edits'
+  | (string & Record<never, never>)
+
+export interface PermissionModeOption {
+  id: string
+  label: string
+  args: string[]
+}
+
+export type SessionCaptureSpec =
+  | { kind: 'glob-newest'; pattern: string }
+  | { kind: 'stdout-regex'; pattern: string }
+
+export interface PresetCapabilities {
+  brand: string
+  display_name: string
+  command: string
+  permission_modes: PermissionModeOption[]
+  model_args?: (model: string) => string[]
+  mode_args?: {
+    auto?: string[]
+    full_access?: string[]
+  }
+  resume_args?: (sessionId: string) => string[]
+  session_capture?: SessionCaptureSpec
+  prompt_ready?: RegExp
+  paste_style?: 'bracketed' | 'plain'
+}
+
+export interface CommandPreset {
+  id: string
+  base_preset_id: string | null
+  display_name: string
+  command: string
+  args: string[]
+  env: Record<string, string>
+  is_builtin: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface CommandPresetInput {
+  id: string
+  base_preset_id?: string | null
+  display_name: string
+  command: string
+  args?: string[]
+  env?: Record<string, string>
+}
+
+export interface Project {
+  id: string
+  name: string
+  root_dir: string
+  emoji: string | null
+  created_at: number
+  updated_at: number
+}
+
+export interface Task {
+  id: string
+  project_id: string
+  name: string
+  root_node_id: string
+  created_at: number
+  updated_at: number
+}
+
+export interface AgentNode {
+  id: string
+  task_id: string
+  parent_id: string | null
+  name: string
+  role: NodeRole
+  emoji: string | null
+  preset_id: string
+  model: string | null
+  mode: PermissionMode
+  cwd: string
+  status: NodeStatus
+  session_id: string | null
+  unread_count: number
+  last_active_at: number | null
+  exit_code: number | null
+  created_at: number
+  updated_at: number
+}
+
+export type MessageKind = 'user' | 'send' | 'report' | 'system'
+export type MessageDelivery = 'pending' | 'delivered' | 'failed'
+
+export interface StudioMessage {
+  id: string
+  task_id: string
+  from_node_id: string | null
+  to_node_id: string
+  kind: MessageKind
+  body: string
+  delivery: MessageDelivery
+  created_at: number
+  delivered_at: number | null
+}
+
+export interface StudioSnapshot {
+  projects: Project[]
+  tasks: Task[]
+  nodes: AgentNode[]
+  presets: CommandPreset[]
+}
+
+export type StudioEvent =
+  | { type: 'nodes'; task_id: string; nodes: AgentNode[] }
+  | { type: 'projects'; projects: Project[] }
+  | { type: 'tasks'; project_id: string; tasks: Task[] }
+  | { type: 'presets'; presets: CommandPreset[] }
+  | { type: 'terminal'; node_id: string; data: string; end_offset: number }
+
+export interface RecruitInput {
+  task_id: string
+  parent_id?: string | null
+  name: string
+  role?: NodeRole
+  preset_id: string
+  model?: string | null
+  mode?: PermissionMode
+  cwd?: string | null
+  brief?: string | null
+  start?: boolean
+}
+
+export interface CreateProjectInput {
+  name: string
+  root_dir: string
+  emoji?: string | null
+}
+
+export interface CreateTaskInput {
+  project_id: string
+  name: string
+  root_name?: string
+  preset_id: string
+  model?: string | null
+  mode?: PermissionMode
+}
+
+export interface SendMessageInput {
+  task_id: string
+  from_node_id: string | null
+  targets: string[]
+  body: string
+  kind?: MessageKind
+  interrupt?: boolean
+}
+
+export interface ResolvedLaunch {
+  command: string
+  args: string[]
+  env: Record<string, string>
+  brand: string
+  capabilities: PresetCapabilities | null
+}
+
+export interface DiscoveredModel {
+  id: string
+  source: 'config' | 'builtin'
+}
+
+export interface PresetModelsResult {
+  models: DiscoveredModel[]
+  default_model: string | null
+}

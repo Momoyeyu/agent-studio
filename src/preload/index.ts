@@ -1,0 +1,65 @@
+import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
+import { IPC } from '../shared/ipc.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  CommandPresetInput,
+  CreateProjectInput,
+  CreateTaskInput,
+  PresetModelsResult,
+  Project,
+  StudioEvent,
+  StudioSnapshot,
+  Task,
+} from '../shared/types.ts'
+
+const invoke = <T>(channel: string, payload?: unknown): Promise<T> =>
+  ipcRenderer.invoke(channel, payload) as Promise<T>
+
+const api = {
+  getSnapshot: () => invoke<StudioSnapshot>(IPC.SNAPSHOT),
+  createProject: (input: CreateProjectInput) => invoke<Project>(IPC.PROJECT_CREATE, input),
+  renameProject: (id: string, name: string) => invoke<void>(IPC.PROJECT_RENAME, { id, name }),
+  deleteProject: (id: string) => invoke<void>(IPC.PROJECT_DELETE, { id }),
+  createTask: (input: CreateTaskInput) =>
+    invoke<{ task: Task; root: AgentNode }>(IPC.TASK_CREATE, input),
+  renameTask: (id: string, name: string) => invoke<void>(IPC.TASK_RENAME, { id, name }),
+  deleteTask: (id: string) => invoke<void>(IPC.TASK_DELETE, { id }),
+  recruit: (input: Record<string, unknown>) => invoke<AgentNode>(IPC.NODE_RECRUIT, input),
+  renameNode: (task_id: string, target: string, name: string) =>
+    invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
+  startNode: (task_id: string, target: string) =>
+    invoke<AgentNode>(IPC.NODE_START, { task_id, target }),
+  restartNode: (task_id: string, target: string) =>
+    invoke<AgentNode>(IPC.NODE_RESTART, { task_id, target }),
+  stopNode: (task_id: string, target: string) =>
+    invoke<AgentNode>(IPC.NODE_STOP, { task_id, target }),
+  deleteNode: (task_id: string, target: string, recursive = false) =>
+    invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, { task_id, target, recursive }),
+  markNodeRead: (task_id: string, node_id: string) =>
+    invoke<void>(IPC.NODE_MARK_READ, { task_id, node_id }),
+  sendMessage: (input: Record<string, unknown>) => invoke(IPC.MESSAGE_SEND, input),
+  terminalInput: (node_id: string, data: string) => invoke(IPC.TERMINAL_INPUT, { node_id, data }),
+  terminalResize: (node_id: string, cols: number, rows: number) =>
+    invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows }),
+  terminalHistory: (node_id: string) =>
+    invoke<{ data: string; total_chars: number }>(IPC.TERMINAL_HISTORY, { node_id }),
+  upsertPreset: (input: CommandPresetInput) => invoke<CommandPreset>(IPC.PRESET_UPSERT, input),
+  deletePreset: (id: string) => invoke<void>(IPC.PRESET_DELETE, { id }),
+  listModels: (id: string) => invoke<PresetModelsResult>(IPC.PRESET_MODELS, { id }),
+  installSkill: () => invoke<{ installed: string[] }>(IPC.SKILL_INSTALL),
+  pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
+    invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),
+  openPath: (path: string) => invoke<string>(IPC.SHELL_OPEN_PATH, { path }),
+  onEvent: (callback: (event: StudioEvent) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, payload: StudioEvent) => callback(payload)
+    ipcRenderer.on(IPC.EVENT, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.EVENT, listener)
+    }
+  },
+}
+
+export type AgentStudioBridge = typeof api
+
+contextBridge.exposeInMainWorld('agentStudio', api)
