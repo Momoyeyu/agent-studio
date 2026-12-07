@@ -1,68 +1,196 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <linearGradient id="tile-slate" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#181C26"/>
-      <stop offset="0.55" stop-color="#131720"/>
-      <stop offset="1" stop-color="#0E1118"/>
+    <path id="tile" d="M512 100C664 100 729 100 786 117C850 136 888 174 907 238C924 295 924 360 924 512C924 664 924 729 907 786C888 850 850 888 786 907C729 924 664 924 512 924C360 924 295 924 238 907C174 888 136 850 117 786C100 729 100 664 100 512C100 360 100 295 117 238C136 174 174 136 238 117C295 100 360 100 512 100Z"/>
+    <clipPath id="tileClip"><use href="#tile"/></clipPath>
+    <linearGradient id="bg" x1="240" y1="123" x2="768" y2="917" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2C3149"/><stop offset=".22" stop-color="#10121B"/><stop offset=".55" stop-color="#1B2032"/><stop offset="1" stop-color="#0B0D14"/>
     </linearGradient>
-
-    <radialGradient id="cobalt-ambient" cx="512" cy="520" r="360" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#3B82F6" stop-opacity="0.16"/>
-      <stop offset="0.65" stop-color="#3B82F6" stop-opacity="0.05"/>
-      <stop offset="1" stop-color="#3B82F6" stop-opacity="0"/>
+    <radialGradient id="cyanBounce" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(213 224) rotate(42) scale(603 487)">
+      <stop stop-color="#A3F3FF" stop-opacity=".22"/><stop offset=".27" stop-color="#50CFE9" stop-opacity=".10"/><stop offset=".67" stop-color="#285E84" stop-opacity=".03"/><stop offset="1" stop-color="#152334" stop-opacity="0"/>
     </radialGradient>
-
-    <linearGradient id="tile-bevel" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.24"/>
-      <stop offset="0.22" stop-color="#FFFFFF" stop-opacity="0.07"/>
-      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    <radialGradient id="indigoBounce" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(833 739) rotate(-141) scale(574 506)">
+      <stop stop-color="#535BFF" stop-opacity=".30"/><stop offset=".38" stop-color="#4338BB" stop-opacity=".12"/><stop offset="1" stop-color="#1B1B3B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bevel" x1="316" y1="97" x2="701" y2="927" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E7FCFF" stop-opacity=".85"/><stop offset=".18" stop-color="#9EDCE9" stop-opacity=".40"/><stop offset=".46" stop-color="#A6B7DA" stop-opacity=".07"/><stop offset=".75" stop-color="#636DCD" stop-opacity=".12"/><stop offset="1" stop-color="#8992FF" stop-opacity=".45"/>
     </linearGradient>
-
-    <linearGradient id="leader-porcelain" x1="0" y1="286" x2="0" y2="446" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#F8FAFC"/>
+    <linearGradient id="pin" x1="0" y1="360" x2="0" y2="698" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C4F7FF" stop-opacity="0"/><stop offset=".18" stop-color="#B7F4FF" stop-opacity=".9"/><stop offset=".55" stop-color="#5FC4FF" stop-opacity=".64"/><stop offset="1" stop-color="#6677FF" stop-opacity="0"/>
     </linearGradient>
-
-    <linearGradient id="tree-cobalt" x1="0" y1="446" x2="0" y2="606" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#60A5FA"/>
-      <stop offset="1" stop-color="#3B82F6"/>
+    <linearGradient id="leaderTop" x1="354" y1="266" x2="638" y2="465" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/><stop offset=".20" stop-color="#E9F5FF"/><stop offset=".43" stop-color="#B8C8DD"/><stop offset=".61" stop-color="#F7FCFF"/><stop offset=".80" stop-color="#C3D5E9"/><stop offset="1" stop-color="#8398B8"/>
     </linearGradient>
-
-    <linearGradient id="worker-cobalt" x1="0" y1="606" x2="0" y2="738" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#60A5FA"/>
-      <stop offset="1" stop-color="#3B82F6"/>
+    <linearGradient id="leaderLeft" x1="308" y1="361" x2="517" y2="500" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A9BED6"/><stop offset=".38" stop-color="#647B9C"/><stop offset=".75" stop-color="#344663"/><stop offset="1" stop-color="#93B0D0"/>
     </linearGradient>
-
-    <clipPath id="tile-clip">
-      <rect x="100" y="100" width="824" height="824" rx="224"/>
-    </clipPath>
+    <linearGradient id="leaderRight" x1="712" y1="367" x2="520" y2="499" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#BCD7ED"/><stop offset=".34" stop-color="#6E88A8"/><stop offset=".76" stop-color="#354663"/><stop offset="1" stop-color="#7795B7"/>
+    </linearGradient>
+    <linearGradient id="silverEdge" x1="340" y1="291" x2="670" y2="469" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/><stop offset=".30" stop-color="#D6FAFF"/><stop offset=".57" stop-color="#8097B7"/><stop offset=".78" stop-color="#F2FCFF"/><stop offset="1" stop-color="#8FAACB"/>
+    </linearGradient>
+    <linearGradient id="sapphireTop" x1="267" y1="478" x2="526" y2="648" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A2E9FF" stop-opacity=".91"/><stop offset=".18" stop-color="#4CABE7" stop-opacity=".87"/><stop offset=".46" stop-color="#285DAC" stop-opacity=".88"/><stop offset=".68" stop-color="#3B75C2" stop-opacity=".90"/><stop offset="1" stop-color="#172B5B" stop-opacity=".96"/>
+    </linearGradient>
+    <linearGradient id="sapphireLeft" x1="232" y1="548" x2="413" y2="688" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#28568B" stop-opacity=".95"/><stop offset=".55" stop-color="#142B51"/><stop offset="1" stop-color="#27599C"/>
+    </linearGradient>
+    <linearGradient id="sapphireRight" x1="570" y1="552" x2="408" y2="688" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#376DAD"/><stop offset=".48" stop-color="#1B3768"/><stop offset="1" stop-color="#224B89"/>
+    </linearGradient>
+    <linearGradient id="tealTop" x1="473" y1="576" x2="741" y2="752" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B2FFF1" stop-opacity=".91"/><stop offset=".20" stop-color="#4ED7CA" stop-opacity=".88"/><stop offset=".44" stop-color="#228E9C" stop-opacity=".89"/><stop offset=".69" stop-color="#287A92" stop-opacity=".93"/><stop offset="1" stop-color="#16374F" stop-opacity=".97"/>
+    </linearGradient>
+    <linearGradient id="tealLeft" x1="438" y1="671" x2="622" y2="811" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#286775"/><stop offset=".48" stop-color="#153C4B"/><stop offset="1" stop-color="#226576"/>
+    </linearGradient>
+    <linearGradient id="tealRight" x1="800" y1="675" x2="619" y2="813" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#348A93"/><stop offset=".5" stop-color="#1D495C"/><stop offset="1" stop-color="#24566F"/>
+    </linearGradient>
+    <linearGradient id="workerEdge" x1="264" y1="493" x2="766" y2="760" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D9FFFF"/><stop offset=".30" stop-color="#78DFFF"/><stop offset=".60" stop-color="#76D9E8"/><stop offset="1" stop-color="#7B9DFF"/>
+    </linearGradient>
+    <radialGradient id="jewel" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(494 329) rotate(43) scale(81 68)">
+      <stop stop-color="#FFFFFF"/><stop offset=".13" stop-color="#B8E8FF"/><stop offset=".33" stop-color="#5E9BFF"/><stop offset=".60" stop-color="#3655E8"/><stop offset=".83" stop-color="#252496"/><stop offset="1" stop-color="#111448"/>
+    </radialGradient>
+    <linearGradient id="jewelFacet" x1="478" y1="319" x2="548" y2="380" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D9F5FF"/><stop offset=".34" stop-color="#5D8FFF"/><stop offset="1" stop-color="#27258C"/>
+    </linearGradient>
+    <pattern id="grid" width="52" height="52" patternUnits="userSpaceOnUse">
+      <path d="M52 0H0V52" stroke="#C3D5FF" stroke-opacity=".04" stroke-width="1"/>
+      <path d="M23 26H29M26 23V29" stroke="#D9E8FF" stroke-opacity=".055" stroke-width="1"/>
+    </pattern>
+    <pattern id="isoGrid" width="112" height="64" patternUnits="userSpaceOnUse" patternTransform="translate(8 4)">
+      <path d="M0 32L56 0L112 32L56 64L0 32ZM56 0V64" stroke="#B5D5FF" stroke-opacity=".035" stroke-width="1"/>
+    </pattern>
+    <filter id="tileShadow" x="-25%" y="-20%" width="150%" height="155%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="18" stdDeviation="14" flood-color="#02040B" flood-opacity=".50"/>
+    </filter>
+    <filter id="deckShadow" x="-45%" y="-55%" width="190%" height="230%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="21" stdDeviation="17" flood-color="#01030A" flood-opacity=".64"/>
+    </filter>
+    <filter id="softBlur" x="-60%" y="-60%" width="220%" height="220%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="17"/></filter>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7"/></filter>
+    <filter id="innerSoft" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7"/></filter>
+    <clipPath id="leaderClip"><path d="M512 245L718 358L512 475L306 358L512 245Z"/></clipPath>
+    <clipPath id="sapphireClip"><path d="M402 469L574 567L402 669L230 567L402 469Z"/></clipPath>
+    <clipPath id="tealClip"><path d="M622 568L802 670L622 776L442 670L622 568Z"/></clipPath>
   </defs>
 
-  <!-- macOS rounded-square tile (824x824 centered on 1024x1024 canvas) -->
-  <rect x="100" y="100" width="824" height="824" rx="224" fill="url(#tile-slate)"/>
+  <use href="#tile" fill="#0B0D14" filter="url(#tileShadow)"/>
+  <g clip-path="url(#tileClip)">
+    <use href="#tile" fill="url(#bg)"/>
+    <use href="#tile" fill="url(#cyanBounce)"/>
+    <use href="#tile" fill="url(#indigoBounce)"/>
+    <rect x="120" y="120" width="784" height="784" fill="url(#grid)"/>
+    <rect x="152" y="260" width="720" height="590" fill="url(#isoGrid)"/>
+    <path d="M100 746C283 675 361 726 512 741C663 756 791 692 924 608V924H100V746Z" fill="#0A0D19" fill-opacity=".27"/>
+    <ellipse cx="663" cy="794" rx="246" ry="58" fill="#4B4FE8" fill-opacity=".13" filter="url(#softBlur)"/>
+    <ellipse cx="376" cy="662" rx="211" ry="50" fill="#199ED0" fill-opacity=".09" filter="url(#softBlur)"/>
 
-  <g clip-path="url(#tile-clip)">
-    <rect x="100" y="100" width="824" height="824" fill="url(#cobalt-ambient)"/>
+    <g opacity=".32" stroke="#B5D8FF" stroke-width="1">
+      <path d="M198 292V242H248M776 242H826V292M198 732V782H248M776 782H826V732"/>
+      <path d="M512 178V204M512 820V846M178 512H204M820 512H846"/>
+      <circle cx="512" cy="512" r="300" stroke-dasharray="1 18" stroke-linecap="round" stroke-opacity=".36"/>
+    </g>
 
-    <!-- Inner hairline top bevel -->
-    <rect x="102" y="102" width="820" height="820" rx="222" fill="none" stroke="url(#tile-bevel)" stroke-width="3"/>
+    <g stroke-linecap="round">
+      <path d="M394 378V607" stroke="#54C8FF" stroke-opacity=".22" stroke-width="12" filter="url(#glow)"/>
+      <path d="M630 403V680" stroke="#6C7CFF" stroke-opacity=".22" stroke-width="12" filter="url(#glow)"/>
+      <path d="M394 378V607" stroke="url(#pin)" stroke-width="3"/>
+      <path d="M630 403V680" stroke="url(#pin)" stroke-width="3"/>
+      <path d="M512 415V654" stroke="url(#pin)" stroke-width="1.4" opacity=".45"/>
+      <circle cx="394" cy="420" r="5" fill="#C8F8FF"/><circle cx="630" cy="455" r="5" fill="#A5B5FF"/>
+      <circle cx="394" cy="420" r="14" fill="#75DFFF" fill-opacity=".24" filter="url(#glow)"/>
+      <circle cx="630" cy="455" r="14" fill="#677CFF" fill-opacity=".24" filter="url(#glow)"/>
+    </g>
+
+    <ellipse cx="512" cy="472" rx="199" ry="48" fill="#01030A" fill-opacity=".65" filter="url(#softBlur)"/>
+    <g filter="url(#deckShadow)">
+      <path d="M306 358L512 475V502L306 383V358Z" fill="url(#leaderLeft)"/>
+      <path d="M718 358L512 475V502L718 383V358Z" fill="url(#leaderRight)"/>
+      <path d="M512 245L718 358L512 475L306 358L512 245Z" fill="url(#leaderTop)"/>
+      <g clip-path="url(#leaderClip)">
+        <path d="M284 335L471 227L548 271L360 382L284 335Z" fill="#FFFFFF" fill-opacity=".30"/>
+        <path d="M477 477L672 364L695 377L501 490L477 477Z" fill="#FFFFFF" fill-opacity=".15"/>
+        <path d="M322 358L512 249L702 358" stroke="#FFFFFF" stroke-opacity=".46" stroke-width="2"/>
+        <path d="M330 373L512 477L694 373" stroke="#718CAF" stroke-opacity=".22" stroke-width="1.4"/>
+        <path d="M350 335L514 430M554 274L690 352" stroke="#FFFFFF" stroke-opacity=".24" stroke-width="1.2"/>
+      </g>
+      <path d="M512 245L718 358L512 475L306 358L512 245Z" stroke="url(#silverEdge)" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M307 363L512 480L717 363" stroke="#E4F7FF" stroke-opacity=".68" stroke-width="2.4" stroke-linecap="round"/>
+      <path d="M309 382L512 499L715 382" stroke="#7FA2C5" stroke-opacity=".55" stroke-width="2"/>
+      <path d="M334 352L512 250L690 352" stroke="#FFFFFF" stroke-opacity=".72" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+
+    <ellipse cx="512" cy="360" rx="88" ry="47" stroke="#314F84" stroke-opacity=".42" stroke-width="7"/>
+    <ellipse cx="512" cy="358" rx="88" ry="47" stroke="#E8FAFF" stroke-opacity=".77" stroke-width="2.5"/>
+    <ellipse cx="512" cy="358" rx="102" ry="56" stroke="#3B6FFF" stroke-opacity=".28" stroke-width="1.5" stroke-dasharray="2 9" stroke-linecap="round"/>
+    <path d="M512 302V315M512 399V412M414 358H432M592 358H610" stroke="#F4FDFF" stroke-opacity=".72" stroke-width="2" stroke-linecap="round"/>
+    <ellipse cx="512" cy="370" rx="63" ry="30" fill="#3B54FF" fill-opacity=".22" filter="url(#glow)"/>
+    <g filter="url(#deckShadow)">
+      <path d="M469 339L512 313L555 339V363L512 391L469 363V339Z" fill="#20266F"/>
+      <path d="M469 339L512 365V391L469 363V339Z" fill="#27379C"/>
+      <path d="M555 339L512 365V391L555 363V339Z" fill="#182360"/>
+      <path d="M512 313L555 339L512 365L469 339L512 313Z" fill="url(#jewel)"/>
+      <path d="M512 313L512 340L469 339L512 313Z" fill="#BFE8FF" fill-opacity=".70"/>
+      <path d="M512 313L555 339L512 340V313Z" fill="url(#jewelFacet)"/>
+      <path d="M469 339L512 340V365L469 339Z" fill="#4C70EB" fill-opacity=".75"/>
+      <path d="M555 339L512 340V365L555 339Z" fill="#2834A7" fill-opacity=".78"/>
+      <path d="M512 313L555 339L512 365L469 339L512 313Z" stroke="#D8F4FF" stroke-opacity=".88" stroke-width="1.8"/>
+      <path d="M480 335L509 318" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+    </g>
+
+    <ellipse cx="400" cy="670" rx="163" ry="42" fill="#01040B" fill-opacity=".58" filter="url(#softBlur)"/>
+    <g filter="url(#deckShadow)">
+      <path d="M230 567L402 669V696L230 592V567Z" fill="url(#sapphireLeft)"/>
+      <path d="M574 567L402 669V696L574 592V567Z" fill="url(#sapphireRight)"/>
+      <path d="M402 469L574 567L402 669L230 567L402 469Z" fill="url(#sapphireTop)"/>
+      <g clip-path="url(#sapphireClip)">
+        <path d="M213 550L363 463L405 487L254 576L213 550Z" fill="#D6F9FF" fill-opacity=".18"/>
+        <path d="M316 639L494 536L522 552L344 655L316 639Z" fill="#9CDBFF" fill-opacity=".12"/>
+        <path d="M251 572L402 475L553 567" stroke="#D9F7FF" stroke-opacity=".35" stroke-width="1.6"/>
+        <path d="M281 595L405 666L550 581" stroke="#82C6FF" stroke-opacity=".20" stroke-width="1.2"/>
+        <path d="M284 551L404 620M409 493L534 565" stroke="#D4F4FF" stroke-opacity=".20" stroke-width="1.2"/>
+        <path d="M302 579L395 525M327 594L420 540M352 609L445 555" stroke="#B4E9FF" stroke-opacity=".12" stroke-width="1"/>
+      </g>
+      <path d="M402 469L574 567L402 669L230 567L402 469Z" stroke="url(#workerEdge)" stroke-opacity=".85" stroke-width="2.6" stroke-linejoin="round"/>
+      <path d="M232 571L402 673L572 571" stroke="#A3E8FF" stroke-opacity=".62" stroke-width="2.2"/>
+      <path d="M234 591L402 693L570 591" stroke="#4E8FD1" stroke-opacity=".58" stroke-width="1.8"/>
+      <path d="M253 557L402 471L550 557" stroke="#E2FAFF" stroke-opacity=".60" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g opacity=".75">
+      <ellipse cx="402" cy="566" rx="41" ry="23" stroke="#9BDFFF" stroke-opacity=".54" stroke-width="1.5"/>
+      <path d="M402 541L429 556L402 572L375 556L402 541Z" fill="#8EDCFF" fill-opacity=".18" stroke="#C4F3FF" stroke-opacity=".62" stroke-width="1.5"/>
+      <circle cx="402" cy="556" r="4" fill="#D6FAFF"/>
+    </g>
+
+    <ellipse cx="626" cy="786" rx="170" ry="42" fill="#01040B" fill-opacity=".60" filter="url(#softBlur)"/>
+    <g filter="url(#deckShadow)">
+      <path d="M442 670L622 776V803L442 695V670Z" fill="url(#tealLeft)"/>
+      <path d="M802 670L622 776V803L802 695V670Z" fill="url(#tealRight)"/>
+      <path d="M622 568L802 670L622 776L442 670L622 568Z" fill="url(#tealTop)"/>
+      <g clip-path="url(#tealClip)">
+        <path d="M430 653L586 564L628 588L471 679L430 653Z" fill="#D8FFF7" fill-opacity=".19"/>
+        <path d="M541 747L725 642L752 658L569 763L541 747Z" fill="#B9FFF3" fill-opacity=".11"/>
+        <path d="M463 675L622 574L782 670" stroke="#D7FFF8" stroke-opacity=".35" stroke-width="1.6"/>
+        <path d="M480 697L624 773L779 684" stroke="#87E4D9" stroke-opacity=".21" stroke-width="1.2"/>
+        <path d="M493 653L624 727M632 592L762 667" stroke="#D2FFF7" stroke-opacity=".20" stroke-width="1.2"/>
+        <path d="M519 686L615 631M544 701L640 646M570 716L665 661" stroke="#C4FFF3" stroke-opacity=".12" stroke-width="1"/>
+      </g>
+      <path d="M622 568L802 670L622 776L442 670L622 568Z" stroke="url(#workerEdge)" stroke-opacity=".87" stroke-width="2.6" stroke-linejoin="round"/>
+      <path d="M444 674L622 780L800 674" stroke="#A5FFF1" stroke-opacity=".62" stroke-width="2.2"/>
+      <path d="M446 694L622 800L798 694" stroke="#4BA3AC" stroke-opacity=".62" stroke-width="1.8"/>
+      <path d="M465 660L622 571L779 660" stroke="#DFFFF9" stroke-opacity=".58" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g opacity=".78">
+      <ellipse cx="622" cy="670" rx="42" ry="24" stroke="#A7F8E9" stroke-opacity=".52" stroke-width="1.5"/>
+      <path d="M622 644L650 660L622 677L594 660L622 644Z" fill="#9AF4E3" fill-opacity=".18" stroke="#D0FFF5" stroke-opacity=".64" stroke-width="1.5"/>
+      <circle cx="622" cy="660" r="4" fill="#DEFFF8"/>
+    </g>
+
+    <use href="#tile" stroke="#02040A" stroke-opacity=".55" stroke-width="30" filter="url(#innerSoft)"/>
+    <use href="#tile" stroke="url(#bevel)" stroke-width="3"/>
+    <path d="M242 119C298 102 361 102 512 102C663 102 726 102 782 119" stroke="#EBFDFF" stroke-opacity=".52" stroke-width="1.5" stroke-linecap="round"/>
   </g>
-
-  <!-- Crisp outer edge -->
-  <rect x="101" y="101" width="822" height="822" rx="223" fill="none" stroke="#000000" stroke-opacity="0.28" stroke-width="2"/>
-
-  <!-- Orthogonal leader-to-worker branching tree -->
-  <path d="M 512 446 V 524" fill="none" stroke="url(#tree-cobalt)" stroke-width="46"/>
-  <path d="M 332 606 V 550 Q 332 524 358 524 H 666 Q 692 524 692 550 V 606" fill="none" stroke="url(#tree-cobalt)" stroke-width="46" stroke-linejoin="round"/>
-
-  <!-- Worker nodes -->
-  <rect x="266" y="606" width="132" height="132" rx="32" fill="url(#worker-cobalt)"/>
-  <rect x="626" y="606" width="132" height="132" rx="32" fill="url(#worker-cobalt)"/>
-  <rect x="268" y="608" width="128" height="128" rx="30" fill="none" stroke="#BFDBFE" stroke-opacity="0.38" stroke-width="3"/>
-  <rect x="628" y="608" width="128" height="128" rx="30" fill="none" stroke="#BFDBFE" stroke-opacity="0.38" stroke-width="3"/>
-
-  <!-- Root Leader node -->
-  <rect x="432" y="286" width="160" height="160" rx="40" fill="url(#leader-porcelain)"/>
-  <rect x="434" y="288" width="156" height="156" rx="38" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="3"/>
 </svg>

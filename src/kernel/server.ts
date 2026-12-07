@@ -117,14 +117,17 @@ export const startControlServer = async (input: {
         return service.deleteTask(String(body.id))
 
       case 'node.whoami': {
-        if (!ctx.node) throw new Error('node.whoami requires a node token')
-        const task = service.db.getTask(ctx.node.task_id)!
-        const project = service.db.getProject(task.project_id)!
-        const parent = ctx.node.parent_id ? service.db.getNode(ctx.node.parent_id) : null
+        const caller = ctx.node
+        if (!caller) throw new Error('node.whoami requires a node token')
+        const task = service.db.getTask(caller.task_id)
+        if (!task) throw new Error(`Task not found: ${caller.task_id}`)
+        const project = service.db.getProject(task.project_id)
+        if (!project) throw new Error(`Project not found: ${task.project_id}`)
+        const parent = caller.parent_id ? service.db.getNode(caller.parent_id) : null
         const children = service.db
-          .listNodes(ctx.node.task_id)
-          .filter((n) => n.parent_id === ctx.node!.id)
-        return { node: ctx.node, parent, children, task, project }
+          .listNodes(caller.task_id)
+          .filter((n) => n.parent_id === caller.id)
+        return { node: caller, parent, children, task, project }
       }
 
       case 'node.tree': {
@@ -273,7 +276,9 @@ export const startControlServer = async (input: {
       case 'preset.models': {
         const ref = String(body.id ?? body.preset_id ?? body.preset ?? '')
         const { preset } = resolvePreset(service.db, ref)
-        return discoverPresetModels(preset)
+        return discoverPresetModels(preset, {
+          recentModels: service.db.listRecentModels(preset.id),
+        })
       }
       case 'preset.upsert':
         return service.upsertPreset(body as unknown as CommandPresetInput)
@@ -346,7 +351,9 @@ export const startControlServer = async (input: {
     for (const client of clients) {
       if (client.ws.readyState !== client.ws.OPEN) continue
       if (!client.ctx.isMaster) {
-        const taskId = client.ctx.node!.task_id
+        const caller = client.ctx.node
+        if (!caller) continue
+        const taskId = caller.task_id
         if (event.type === 'nodes' && event.task_id !== taskId) continue
         if (event.type === 'terminal') {
           const node = service.db.getNode(event.node_id)

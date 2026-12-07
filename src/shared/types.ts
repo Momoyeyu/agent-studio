@@ -171,7 +171,9 @@ export interface ResolvedLaunch {
 
 export interface DiscoveredModel {
   id: string
-  source: 'config' | 'builtin'
+  label?: string
+  description?: string
+  source: 'config' | 'recent' | 'builtin'
 }
 
 export interface PresetModelsResult {

@@ -25,7 +25,7 @@ export const Modal = ({
   description,
   children,
   footer,
-  width = 'max-w-[440px]',
+  width = 'max-w-[520px]',
   showClose = true,
   className,
 }: ModalProps) => (
@@ -34,33 +34,33 @@ export const Modal = ({
       <Dialog.Overlay className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
       <Dialog.Content
         className={cn(
-          'fixed top-1/2 left-1/2 z-50 w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 rounded-as-lg border border-line bg-panel p-5 text-ink shadow-modal outline-none',
+          'as-scroll fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-48px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--as-radius-lg)] border border-line bg-panel p-6 text-ink shadow-modal outline-none',
           'motion-safe:data-[state=open]:animate-modal-in',
           width,
           className
         )}
       >
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <Dialog.Title className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">
+        <div className="mb-5 flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1.5">
+            <Dialog.Title className="text-[17px] leading-snug font-semibold tracking-tight text-ink">
               {title}
             </Dialog.Title>
             {description && (
-              <Dialog.Description className="text-[13px] leading-relaxed text-muted">
+              <Dialog.Description className="text-[13.5px] leading-relaxed text-muted">
                 {description}
               </Dialog.Description>
             )}
           </div>
           {showClose && (
             <Dialog.Close asChild>
-              <IconButton aria-label="Close" size="sm" className="-mt-0.5 -mr-1">
+              <IconButton aria-label="Close" size="sm" className="-mt-1 -mr-1.5 shrink-0">
                 <X />
               </IconButton>
             </Dialog.Close>
           )}
         </div>
         {children}
-        {footer && <div className="mt-5 flex items-center justify-end gap-2">{footer}</div>}
+        {footer && <div className="mt-6 flex items-center justify-end gap-2.5">{footer}</div>}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>
@@ -128,7 +128,7 @@ export const ConfirmDialog = ({
       {error && (
         <p
           role="alert"
-          className="rounded-as-sm bg-danger-soft px-3 py-2 text-[12.5px] text-danger"
+          className="rounded-as-sm bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger"
         >
           {error}
         </p>

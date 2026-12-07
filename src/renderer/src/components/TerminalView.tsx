@@ -119,8 +119,8 @@ export const TerminalView = ({
     if (!session) {
       const term = new Terminal({
         fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, monospace",
-        fontSize: 13,
-        lineHeight: 1.4,
+        fontSize: 14,
+        lineHeight: 1.45,
         cursorBlink: true,
         allowProposedApi: true,
         scrollback: 5000,

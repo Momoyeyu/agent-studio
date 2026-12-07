@@ -24,7 +24,7 @@ export const StatusDot = ({ status, size = 'md', className }: StatusDotProps) =>
     aria-label={status}
     className={cn(
       'inline-block shrink-0 rounded-full',
-      size === 'sm' ? 'h-1.5 w-1.5' : 'h-2 w-2',
+      size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5',
       statusColor[status],
       className
     )}

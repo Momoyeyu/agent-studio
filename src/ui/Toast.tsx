@@ -83,24 +83,26 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed right-4 bottom-4 z-[150] flex w-[340px] max-w-[calc(100vw-32px)] flex-col gap-2"
+        className="pointer-events-none fixed right-5 bottom-5 z-[150] flex w-[340px] max-w-[calc(100vw-40px)] flex-col items-end gap-2.5"
       >
         {toasts.map((item) => (
           <div
             key={item.id}
             role={item.variant === 'error' ? 'alert' : 'status'}
             className={cn(
-              'pointer-events-auto flex items-start gap-2.5 rounded-as-md border border-line bg-elevated p-3 text-ink shadow-popover',
+              'pointer-events-auto flex min-w-[280px] max-w-[400px] items-start gap-3 rounded-[var(--as-radius-md)] border border-line bg-elevated px-4 py-3 text-ink shadow-popover',
               'motion-safe:animate-toast-in'
             )}
           >
             <span className="mt-0.5 shrink-0">{variantIcon[item.variant]}</span>
-            <p className="min-w-0 flex-1 text-[12.5px] leading-snug break-words">{item.message}</p>
+            <p className="min-w-0 flex-1 py-0.5 text-[13.5px] leading-snug break-words">
+              {item.message}
+            </p>
             <IconButton
               size="sm"
               aria-label="Dismiss notification"
               onClick={() => dismiss(item.id)}
-              className="-mt-1 -mr-1.5 h-5 w-5"
+              className="-mt-1 -mr-2 h-7 w-7"
             >
               <X />
             </IconButton>

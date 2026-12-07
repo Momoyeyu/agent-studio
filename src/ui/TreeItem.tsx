@@ -22,6 +22,8 @@ export interface TreeItemProps extends React.HTMLAttributes<HTMLDivElement> {
   ref?: React.Ref<HTMLDivElement>
 }
 
+const BASE_INDENT = 8
+
 export const TreeItem = ({
   depth,
   selected = false,
@@ -38,7 +40,7 @@ export const TreeItem = ({
   onEditChange,
   onEditCommit,
   onEditCancel,
-  indentStep = 14,
+  indentStep = 18,
   className,
   style,
   onClick,
@@ -55,12 +57,12 @@ export const TreeItem = ({
     tabIndex={0}
     data-selected={selected}
     className={cn(
-      'group relative flex h-7 cursor-default items-center pr-2 outline-none transition-colors select-none',
-      'focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-focus-ring',
+      'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-sm)] pr-2.5 text-[13.5px] outline-none transition-colors select-none',
+      'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
       selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
       className
     )}
-    style={{ paddingLeft: `${6 + depth * indentStep}px`, ...style }}
+    style={{ paddingLeft: `${BASE_INDENT + depth * indentStep}px`, ...style }}
     onClick={(e) => {
       onClick?.(e)
       if (!e.defaultPrevented) onSelect?.()
@@ -87,7 +89,7 @@ export const TreeItem = ({
           key={level}
           aria-hidden="true"
           className="pointer-events-none absolute top-0 bottom-0 border-l border-line"
-          style={{ left: `${14 + level * indentStep}px` }}
+          style={{ left: `${BASE_INDENT + 12 + level * indentStep}px` }}
         />
       ))}
 
@@ -100,19 +102,19 @@ export const TreeItem = ({
         onToggleExpand?.()
       }}
       className={cn(
-        'mr-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-as-xs text-muted transition-colors hover:bg-fill-2 hover:text-ink',
+        'flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--as-radius-xs)] text-muted transition-colors hover:bg-fill-2 hover:text-ink',
         !hasChildren && 'invisible'
       )}
     >
       <ChevronRight
-        size={13}
+        size={14}
         strokeWidth={1.75}
         className={cn('transition-transform duration-150', expanded && 'rotate-90')}
       />
     </button>
 
     {icon && (
-      <span className="mr-1.5 flex shrink-0 items-center justify-center [&_svg]:h-3.5 [&_svg]:w-3.5">
+      <span className="flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:h-4 [&_svg]:w-4">
         {icon}
       </span>
     )}
@@ -137,13 +139,13 @@ export const TreeItem = ({
             onEditCancel?.()
           }
         }}
-        className="h-5 min-w-0 flex-1 rounded-as-xs border border-accent bg-app px-1 text-[13px] text-ink outline-none"
+        className="h-7 min-w-0 flex-1 rounded-[var(--as-radius-xs)] border border-accent bg-app px-2 text-[13.5px] text-ink outline-none"
       />
     ) : (
-      <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
     )}
 
-    {badge && <span className="ml-1.5 shrink-0">{badge}</span>}
-    {trailing && <span className="ml-1 flex shrink-0 items-center gap-0.5">{trailing}</span>}
+    {badge && <span className="ml-1 shrink-0">{badge}</span>}
+    {trailing && <span className="ml-1 flex shrink-0 items-center gap-1.5">{trailing}</span>}
   </div>
 )

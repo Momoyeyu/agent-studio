@@ -475,6 +475,17 @@ export class StudioDb {
     return row ? toPreset(row) : undefined
   }
 
+  listRecentModels(presetId: string, limit = 20): string[] {
+    const rows = this.db
+      .prepare(
+        `SELECT model FROM nodes
+         WHERE preset_id = ? AND model IS NOT NULL AND trim(model) != ''
+         GROUP BY model ORDER BY MAX(updated_at) DESC LIMIT ?`
+      )
+      .all(presetId, limit) as Row[]
+    return rows.map((r) => String(r.model).trim()).filter(Boolean)
+  }
+
   upsertPreset(input: CommandPresetInput): CommandPreset {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(input.id)) {
       throw new Error(
@@ -514,7 +525,9 @@ export class StudioDb {
         existing?.created_at ?? now,
         now
       )
-    return this.getPreset(input.id)!
+    const preset = this.getPreset(input.id)
+    if (!preset) throw new Error(`Failed to load preset: ${input.id}`)
+    return preset
   }
 
   deletePreset(id: string) {

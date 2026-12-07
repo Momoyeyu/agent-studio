@@ -4,8 +4,8 @@ import { useId } from 'react'
 import { cn } from './cn.ts'
 
 const controlBase =
-  'w-full rounded-as-sm border border-line bg-app text-[13px] text-ink transition-colors outline-none ' +
-  'placeholder:text-faint hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/20 ' +
+  'w-full rounded-as-sm border border-line bg-app text-[14px] text-ink transition-colors outline-none ' +
+  'placeholder:text-faint hover:border-line-strong focus:border-accent focus:ring-2 focus:ring-accent/25 ' +
   'disabled:cursor-not-allowed disabled:opacity-50'
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -20,7 +20,7 @@ export const Input = ({ className, invalid, ref, ...props }: InputProps) => (
     aria-invalid={invalid || undefined}
     className={cn(
       controlBase,
-      'h-8 px-3',
+      'h-10 px-3.5',
       invalid && 'border-danger focus:border-danger focus:ring-danger/20',
       className
     )}
@@ -39,7 +39,7 @@ export const Textarea = ({ className, invalid, ref, ...props }: TextareaProps) =
     aria-invalid={invalid || undefined}
     className={cn(
       controlBase,
-      'min-h-[80px] resize-none px-3 py-2 leading-relaxed',
+      'min-h-[88px] resize-none px-3.5 py-2.5 leading-relaxed',
       invalid && 'border-danger focus:border-danger focus:ring-danger/20',
       className
     )}
@@ -67,7 +67,7 @@ export const Select = ({
       aria-invalid={invalid || undefined}
       className={cn(
         controlBase,
-        'h-8 cursor-pointer appearance-none truncate pr-8 pl-3',
+        'h-10 cursor-pointer appearance-none truncate pr-9 pl-3.5',
         invalid && 'border-danger focus:border-danger focus:ring-danger/20',
         className
       )}
@@ -75,10 +75,10 @@ export const Select = ({
       {children}
     </select>
     <ChevronDown
-      size={14}
+      size={16}
       strokeWidth={1.75}
       aria-hidden="true"
-      className="pointer-events-none absolute right-2.5 text-muted"
+      className="pointer-events-none absolute right-3 text-muted"
     />
   </div>
 )
@@ -107,11 +107,11 @@ export const Field = ({
   const hasError = Boolean(error)
 
   return (
-    <div className={cn('space-y-1.5', className)}>
+    <div className={cn('flex flex-col gap-1.5', className)}>
       {label && (
         <label
           htmlFor={htmlFor}
-          className="flex items-center gap-1 text-[12px] font-medium text-muted select-none"
+          className="flex items-center gap-1.5 text-[13px] leading-snug font-medium text-ink/85 select-none"
         >
           {label}
           {required && <span className="text-danger">*</span>}
@@ -122,7 +122,7 @@ export const Field = ({
         <p
           id={messageId}
           role={hasError ? 'alert' : undefined}
-          className={cn('text-[12px] leading-snug', hasError ? 'text-danger' : 'text-faint')}
+          className={cn('text-[12.5px] leading-snug', hasError ? 'text-danger' : 'text-faint')}
         >
           {hasError ? error : hint}
         </p>

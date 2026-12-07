@@ -32,16 +32,24 @@ export const SegmentedControl = ({
 
   if (options.length === 0) return null
 
+  const wrap = options.length >= 4
+
   if (options.length === 1) {
     const only = options[0]
     return (
       <div
-        className={cn('flex rounded-as-sm border border-line bg-app p-0.5 opacity-75', className)}
+        role="radiogroup"
+        aria-label={ariaLabel}
+        className={cn(
+          'flex rounded-[var(--as-radius-sm)] border border-line bg-app p-1 opacity-75',
+          size === 'sm' ? 'min-h-[32px]' : 'min-h-[38px]',
+          className
+        )}
       >
         <span
           className={cn(
-            'flex flex-1 items-center justify-center truncate rounded-as-xs bg-fill-2 font-medium text-muted select-none',
-            size === 'sm' ? 'h-6 px-2 text-[12px]' : 'h-7 px-2.5 text-[12px]'
+            'flex flex-1 items-center justify-center rounded-[var(--as-radius-xs)] bg-fill-2 px-3 py-1.5 font-medium whitespace-nowrap text-muted select-none',
+            size === 'sm' ? 'text-[12.5px]' : 'text-[13px]'
           )}
           title={only?.title ?? only?.label}
         >
@@ -98,8 +106,18 @@ export const SegmentedControl = ({
       role="radiogroup"
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
-      className={cn('grid gap-0.5 rounded-as-sm border border-line bg-app p-0.5', className)}
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+      className={cn(
+        'rounded-[var(--as-radius-sm)] border border-line bg-app p-1',
+        size === 'sm' ? 'min-h-[32px]' : 'min-h-[38px]',
+        wrap
+          ? 'flex flex-wrap gap-1'
+          : cn(
+              'grid gap-1',
+              options.length === 2 && 'grid-cols-2',
+              options.length === 3 && 'grid-cols-3'
+            ),
+        className
+      )}
     >
       {options.map((opt, index) => {
         const selected = opt.value === value
@@ -120,15 +138,16 @@ export const SegmentedControl = ({
             onClick={() => onChange(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, index)}
             className={cn(
-              'flex cursor-default items-center justify-center truncate rounded-as-xs font-medium transition-colors select-none',
+              'flex cursor-default items-center justify-center rounded-[var(--as-radius-xs)] px-3 py-1.5 font-medium whitespace-nowrap transition-colors select-none',
               'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40',
-              size === 'sm' ? 'h-6 px-2 text-[12px]' : 'h-7 px-2.5 text-[12px]',
+              wrap ? 'min-w-[fit-content] flex-1' : 'min-w-0',
+              size === 'sm' ? 'px-2.5 py-1 text-[12.5px]' : 'text-[13px]',
               selected
                 ? 'bg-selected text-ink shadow-xs'
                 : 'text-muted hover:bg-fill-1 hover:text-ink'
             )}
           >
-            <span className="truncate">{opt.label}</span>
+            {opt.label}
           </button>
         )
       })}

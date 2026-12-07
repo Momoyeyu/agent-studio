@@ -6,7 +6,7 @@
   <meta name="description" content="Agent Studio UI — a semantic React component system for focused, hierarchical agent workspaces.">
   <meta name="theme-color" content="#ffffff">
   <title>Introduction · Agent Studio UI</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M12 3v5M6 13v3m12-3v3M6 13h12M12 8v5' stroke='%233b82f6' stroke-width='1.8' stroke-linecap='round'/%3E%3Crect x='9' y='2' width='6' height='6' rx='2' stroke='%233b82f6' stroke-width='1.8'/%3E%3Crect x='3' y='15' width='6' height='6' rx='2' stroke='%233b82f6' stroke-width='1.8'/%3E%3Crect x='15' y='15' width='6' height='6' rx='2' stroke='%233b82f6' stroke-width='1.8'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='4' y1='2' x2='24' y2='26' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%231E273B'/%3E%3Cstop offset='1' stop-color='%230A0E18'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='1' y='1' width='26' height='26' rx='7' fill='url(%23b)'/%3E%3Cpath d='M5.2 17.7L9.6 20.3L14 17.7V19.2L9.6 21.8L5.2 19.2Z' fill='%231D4ED8'/%3E%3Cpath d='M9.6 15.1L14 17.7L9.6 20.3L5.2 17.7Z' fill='%233B82F6'/%3E%3Cpath d='M14 18.8L18.4 21.4L22.8 18.8V20.3L18.4 22.9L14 20.3Z' fill='%230F766E'/%3E%3Cpath d='M18.4 16.2L22.8 18.8L18.4 21.4L14 18.8Z' fill='%2314B8A6'/%3E%3Cpath d='M8 9.2L14 12.7L20 9.2V10.6L14 14.1L8 10.6Z' fill='%2394A3B8'/%3E%3Cpath d='M14 5.7L20 9.2L14 12.7L8 9.2Z' fill='%23F8FAFC'/%3E%3Cpath d='M14 7.4L16.4 8.9L14 10.4L11.6 8.9Z' fill='%233B82F6'/%3E%3C/svg%3E">
   <script>
     (function () {
       var root = document.documentElement;
@@ -390,9 +390,9 @@
 
     .as-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: var(--as-radius-sm); font-weight: 550; white-space: nowrap; transition: background 130ms ease, border-color 130ms ease, color 130ms ease, transform 80ms ease; }
     .as-button:active:not(:disabled) { transform: translateY(1px); }
-    .as-button.sm { height: 30px; padding: 0 11px; font-size: 12px; }
-    .as-button.md { height: 36px; padding: 0 15px; font-size: 13px; }
-    .as-button.lg { height: 42px; padding: 0 19px; font-size: 14px; }
+    .as-button.sm { height: 32px; padding: 0 14px; font-size: 13px; }
+    .as-button.md { height: 40px; padding: 0 16px; font-size: 14px; }
+    .as-button.lg { height: 44px; padding: 0 20px; font-size: 15px; border-radius: var(--as-radius-md); }
     .as-button.primary { background: var(--as-accent); color: white; }
     :root[data-theme='dark'] .as-button.primary { color: #fff; }
     .as-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--as-accent) 88%, white); }
@@ -403,29 +403,30 @@
     .as-button.danger { background: var(--as-danger); color: white; }
     .as-button.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--as-danger) 88%, white); }
     .as-button:disabled { opacity: 0.42; }
-    .as-button.icon-only.sm { width: 30px; padding: 0; }
-    .as-button.icon-only.md { width: 36px; padding: 0; }
-    .as-button.icon-only.lg { width: 42px; padding: 0; }
+    .as-button.icon-only.sm { width: 32px; padding: 0; }
+    .as-button.icon-only.md { width: 40px; padding: 0; }
+    .as-button.icon-only.lg { width: 44px; padding: 0; }
     .spinner { width: 14px; height: 14px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 700ms linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
 
     .as-icon-button { display: inline-flex; align-items: center; justify-content: center; flex: none; border: 1px solid transparent; background: transparent; color: var(--as-label-secondary); transition: background 130ms ease, color 130ms ease, border-color 130ms ease; }
-    .as-icon-button.sm { width: 28px; height: 28px; }
-    .as-icon-button.md { width: 34px; height: 34px; }
+    .as-icon-button.sm { width: 32px; height: 32px; }
+    .as-icon-button.md { width: 36px; height: 36px; }
     .as-icon-button.lg { width: 40px; height: 40px; }
     .as-icon-button.square { border-radius: var(--as-radius-xs); }
-    .as-icon-button.rounded { border-radius: var(--as-radius-full); }
+    .as-icon-button.rounded { border-radius: var(--as-radius-sm); }
     .as-icon-button.circle { border-radius: 50%; }
     .as-icon-button:hover:not(:disabled) { color: var(--as-label-primary); background: var(--as-fill-2); }
-    .as-icon-button.secondary { border-color: var(--as-border); background: var(--as-bg-elevated); color: var(--as-label-primary); }
-    .as-icon-button.accent { background: var(--as-accent-soft); color: var(--as-accent); }
+    .as-icon-button.secondary, .as-icon-button.subtle { border-color: var(--as-border); background: var(--as-fill-1); color: var(--as-label-secondary); }
+    .as-icon-button.secondary:hover:not(:disabled), .as-icon-button.subtle:hover:not(:disabled) { color: var(--as-label-primary); background: var(--as-fill-2); }
+    .as-icon-button.accent, .as-icon-button[aria-pressed='true'] { border-color: transparent; background: var(--as-bg-selected); color: var(--as-label-primary); }
     .as-icon-button:disabled { opacity: 0.4; }
 
-    .field { display: grid; gap: 7px; width: min(100%, 340px); text-align: left; }
+    .field { display: grid; gap: 7px; width: min(100%, 360px); text-align: left; }
     .field-label { color: var(--as-label-primary); font-size: 12px; font-weight: 550; }
-    .as-input { height: 36px; padding: 0 11px; font-size: 13px; }
-    .as-input.sm { height: 30px; font-size: 12px; }
-    .as-input.lg { height: 42px; padding: 0 13px; font-size: 14px; }
+    .as-input { height: 40px; padding: 0 14px; font-size: 14px; }
+    .as-input.sm { height: 32px; padding: 0 12px; font-size: 13px; }
+    .as-input.lg { height: 44px; padding: 0 14px; font-size: 15px; }
     .as-input::placeholder { color: var(--as-label-tertiary); }
     .as-input:disabled { opacity: 0.45; background: var(--as-fill-1); }
     .field.error .as-input { border-color: var(--as-danger); }
@@ -437,38 +438,65 @@
     .input-affix .as-input { padding-left: 34px; }
     .input-affix > .icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--as-label-tertiary); pointer-events: none; }
 
-    .as-combobox { position: relative; width: min(100%, 340px); text-align: left; }
+    .as-combobox { position: relative; width: min(100%, 380px); text-align: left; }
     .combo-control { display: flex; align-items: center; border: 1px solid var(--as-border); border-radius: var(--as-radius-sm); background: var(--as-bg-elevated); transition: border-color 140ms ease, box-shadow 140ms ease; }
     .combo-control:focus-within { border-color: var(--as-accent); box-shadow: 0 0 0 3px var(--as-accent-soft); }
-    .combo-control .icon { margin-left: 11px; color: var(--as-label-tertiary); }
-    .combo-input { min-width: 0; flex: 1; height: 38px; padding: 0 8px; border: 0; outline: 0; background: transparent; color: var(--as-label-primary); font-size: 12px; }
+    .combo-control > .combo-leading { margin-left: 12px; color: var(--as-label-tertiary); }
+    .combo-input { min-width: 0; flex: 1; height: 40px; padding: 0 8px; border: 0; outline: 0; background: transparent; color: var(--as-label-primary); font-size: 14px; }
     .combo-input::placeholder { color: var(--as-label-tertiary); }
-    .combo-control.sm .combo-input { height: 32px; font-size: 11px; }
-    .combo-control.sm .combo-toggle { height: 30px; }
-    .combo-control.lg .combo-input { height: 44px; font-size: 13px; }
-    .combo-control.lg .combo-toggle { height: 42px; }
+    .combo-control.sm .combo-input { height: 32px; font-size: 12px; }
+    .combo-control.sm .combo-toggle, .combo-control.sm .combo-clear { height: 30px; }
+    .combo-control.lg .combo-input { height: 44px; font-size: 14px; }
+    .combo-control.lg .combo-toggle, .combo-control.lg .combo-clear { height: 42px; }
     .combo-input:disabled { opacity: 0.45; }
-    .combo-toggle { width: 34px; height: 36px; display: grid; place-items: center; background: transparent; color: var(--as-label-tertiary); }
+    .combo-clear { width: 28px; height: 38px; display: grid; place-items: center; flex: none; border-radius: var(--as-radius-xs); background: transparent; color: var(--as-label-tertiary); }
+    .combo-clear:hover { color: var(--as-label-primary); background: var(--as-fill-2); }
+    .combo-toggle { width: 34px; height: 38px; display: grid; place-items: center; flex: none; background: transparent; color: var(--as-label-tertiary); }
+    .combo-toggle .icon { transition: transform 140ms ease; }
+    .combo-toggle[aria-expanded='true'] .icon { transform: rotate(180deg); }
     .combo-popover, .menu-popover { position: absolute; z-index: 30; padding: 5px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-elevated); box-shadow: var(--as-shadow-small); }
-    .combo-popover { top: calc(100% + 6px); left: 0; right: 0; max-height: 230px; overflow-y: auto; }
-    .combo-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 9px; border-radius: var(--as-radius-xs); background: transparent; text-align: left; }
+    .combo-popover { top: calc(100% + 6px); left: 0; right: 0; max-height: 300px; overflow-y: auto; }
+    .combo-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px -5px -5px; padding: 7px 12px; border-top: 1px solid var(--as-border); background: color-mix(in srgb, var(--as-bg-panel) 60%, transparent); color: var(--as-label-tertiary); font-size: 11px; }
+    .combo-footer kbd { min-width: 0; height: auto; padding: 0; border: 0; background: transparent; box-shadow: none; font-size: 11px; }
+    .combo-option { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: var(--as-radius-xs); background: transparent; text-align: left; }
     .combo-option:hover, .combo-option.is-active { background: var(--as-fill-2); }
-    .combo-model { overflow: hidden; text-overflow: ellipsis; color: var(--as-label-primary); font: 400 11px/17px var(--as-font-mono); white-space: nowrap; }
+    .combo-copy { min-width: 0; flex: 1; display: grid; gap: 2px; }
+    .combo-model { overflow: hidden; text-overflow: ellipsis; color: var(--as-label-primary); font-size: 13px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+    .combo-id { overflow: hidden; text-overflow: ellipsis; color: var(--as-label-tertiary); font: 400 11px/16px var(--as-font-mono); white-space: nowrap; }
+    .combo-badge { flex: none; padding: 2px 6px; border-radius: var(--as-radius-xs); background: var(--as-fill-2); color: var(--as-label-secondary); font: 500 10px/15px var(--as-font-mono); }
+    .combo-badge.config { background: var(--as-accent-soft); color: var(--as-accent); }
+    .combo-badge.recent { background: color-mix(in srgb, var(--as-success) 12%, transparent); color: var(--as-success); }
+    .combo-badge.builtin { background: var(--as-fill-2); color: var(--as-label-secondary); }
+    .combo-badge.custom { background: var(--as-accent-soft); color: var(--as-accent); }
     .combo-provider { color: var(--as-label-tertiary); font-size: 10px; white-space: nowrap; }
     .combo-empty { padding: 16px 10px; color: var(--as-label-tertiary); font-size: 12px; text-align: center; }
 
-    .segmented { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-fill-1); }
-    .segment { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--as-radius-xs); background: transparent; color: var(--as-label-secondary); font-weight: 500; transition: background 130ms ease, color 130ms ease, box-shadow 130ms ease; }
-    .segmented.sm .segment { height: 26px; padding: 0 10px; font-size: 11px; }
-    .segmented.md .segment { height: 30px; padding: 0 13px; font-size: 12px; }
-    .segmented.lg .segment { height: 36px; padding: 0 16px; font-size: 13px; }
-    .segment[aria-pressed='true'] { background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
-    .segment:hover:not([aria-pressed='true']):not(:disabled) { color: var(--as-label-primary); }
-    .segmented.disabled { opacity: 0.45; }
+    .segmented { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; padding: 4px; min-height: 38px; border: 1px solid var(--as-border); border-radius: var(--as-radius-sm); background: var(--as-bg-app); }
+    .segmented.sm { min-height: 32px; }
+    .segmented.lg { min-height: 42px; }
+    .segmented.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .segmented.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .segment { flex: 1 1 fit-content; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 12px; border-radius: var(--as-radius-xs); background: transparent; color: var(--as-label-secondary); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background 130ms ease, color 130ms ease, box-shadow 130ms ease; }
+    .segmented.grid-2 .segment, .segmented.grid-3 .segment { flex: none; }
+    .segmented.sm .segment { padding: 4px 10px; font-size: 12.5px; }
+    .segmented.md .segment { padding: 6px 12px; font-size: 13px; }
+    .segmented.lg .segment { padding: 8px 16px; font-size: 14px; }
+    .segment[aria-pressed='true'], .segment[aria-checked='true'] { background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
+    .segment:hover:not([aria-pressed='true']):not([aria-checked='true']):not(:disabled) { color: var(--as-label-primary); }
+    .segmented.disabled { opacity: 0.55; }
     .segmented.full-width { display: flex; width: 100%; }
-    .segmented.full-width .segment { flex: 1; }
-    .segmented-wrap { width: min(100%, 410px); }
-    .permission-hint { margin: 10px 0 0; color: var(--as-label-tertiary); font-size: 11px; text-align: center; }
+    .segmented.single-option { opacity: 0.78; background: var(--as-fill-1); }
+    .segment-single { width: 100%; min-height: 38px; display: flex; align-items: center; justify-content: center; border-radius: var(--as-radius-xs); background: var(--as-fill-2); color: var(--as-label-secondary); font-size: 12.5px; font-weight: 500; cursor: not-allowed; }
+    .segmented-wrap { width: min(100%, 520px); }
+    .permission-hint { margin: 10px 0 0; color: var(--as-label-tertiary); font: 400 11px/17px var(--as-font-mono); text-align: left; overflow-wrap: anywhere; }
+    .metric-pill { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid var(--as-border); border-radius: var(--as-radius-full); background: var(--as-bg-elevated); color: var(--as-label-secondary); font: 500 11px/16px var(--as-font-mono); }
+    .metric-item { display: inline-flex; flex-direction: column; align-items: center; gap: 8px; }
+    .metric-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .metric-table th { padding: 10px 14px; border-bottom: 1px solid var(--as-border); background: var(--as-fill-1); color: var(--as-label-secondary); font-size: 12px; font-weight: 550; text-align: left; }
+    .metric-table td { padding: 11px 14px; border-bottom: 1px solid var(--as-border); color: var(--as-label-secondary); }
+    .metric-table tr:last-child td { border-bottom: 0; }
+    .metric-table td:first-child { color: var(--as-label-primary); font-weight: 550; }
+    .metric-table code { font: 400 12px/18px var(--as-font-mono); color: var(--as-label-primary); }
 
     .menu-root { position: relative; display: inline-block; }
     .menu-popover { top: calc(100% + 6px); left: 0; width: 208px; display: none; }
@@ -484,19 +512,19 @@
     .context-surface { min-height: 112px; display: grid; place-items: center; padding: 20px; border: 1px dashed var(--as-fill-3); border-radius: var(--as-radius-md); background: var(--as-fill-1); color: var(--as-label-tertiary); font-size: 12px; text-align: center; user-select: none; }
     .context-root .menu-popover { top: 34px; left: 28px; }
 
-    .as-dialog { width: min(calc(100% - 32px), 460px); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--as-border); border-radius: var(--as-radius-lg); background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: var(--as-shadow); }
-    .as-dialog.sm { max-width: 380px; }
-    .as-dialog.md { max-width: 460px; }
-    .as-dialog.lg { max-width: 600px; }
+    .as-dialog { width: min(calc(100% - 32px), 520px); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--as-border); border-radius: var(--as-radius-lg); background: var(--as-bg-elevated); color: var(--as-label-primary); box-shadow: var(--as-shadow); }
+    .as-dialog.sm { width: min(calc(100% - 32px), 400px); max-width: 400px; }
+    .as-dialog.md { width: min(calc(100% - 32px), 520px); max-width: 520px; }
+    .as-dialog.lg { width: min(calc(100% - 32px), 640px); max-width: 640px; }
     .as-dialog::backdrop { background: rgba(0,0,0,0.54); backdrop-filter: blur(3px); }
     .as-dialog[open] { animation: dialog-in 150ms ease; }
     @keyframes dialog-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
-    .dialog-header { position: relative; padding: 22px 22px 0; }
-    .dialog-title { margin: 0; padding-right: 26px; font-size: 17px; line-height: 25px; font-weight: 600; letter-spacing: -0.02em; }
-    .dialog-description { margin: 6px 0 0; color: var(--as-label-secondary); font-size: 13px; line-height: 21px; }
-    .dialog-close { position: absolute; top: 16px; right: 16px; }
-    .dialog-body { padding: 20px 22px; }
-    .dialog-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 22px; border-top: 1px solid var(--as-border); background: var(--as-fill-1); border-radius: 0 0 var(--as-radius-lg) var(--as-radius-lg); }
+    .dialog-header { position: relative; padding: 24px 24px 0; }
+    .dialog-title { margin: 0; padding-right: 32px; font-size: 17px; line-height: 26px; font-weight: 600; letter-spacing: -0.02em; }
+    .dialog-description { margin: 6px 0 0; color: var(--as-label-secondary); font-size: 13.5px; line-height: 22px; }
+    .dialog-close { position: absolute; top: 20px; right: 20px; }
+    .dialog-body { padding: 20px 24px 24px; }
+    .dialog-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--as-border); background: var(--as-fill-1); border-radius: 0 0 var(--as-radius-lg) var(--as-radius-lg); }
 
     .as-switch { display: inline-flex; align-items: center; gap: 10px; padding: 0; background: transparent; color: var(--as-label-primary); text-align: left; }
     .switch-track { position: relative; flex: none; width: 36px; height: 21px; border: 1px solid var(--as-border); border-radius: var(--as-radius-full); background: var(--as-fill-3); transition: background 160ms ease, border-color 160ms ease; }
@@ -545,7 +573,7 @@
 
     .tree-demo { width: min(100%, 360px); padding: 7px; border: 1px solid var(--as-border); border-radius: var(--as-radius-md); background: var(--as-bg-panel); }
     .tree-list, .tree-children { list-style: none; margin: 0; padding: 0; }
-    .tree-row { position: relative; min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px calc(8px + var(--level, 0) * 18px); border-radius: var(--as-radius-xs); color: var(--as-label-secondary); font-size: 12px; line-height: 18px; cursor: pointer; user-select: none; }
+    .tree-row { position: relative; height: 36px; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px calc(8px + var(--level, 0) * 18px); border-radius: var(--as-radius-sm); color: var(--as-label-secondary); font-size: 13.5px; line-height: 20px; cursor: pointer; user-select: none; }
     .tree-row::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(17px + (var(--level, 0) - 1) * 18px); width: 1px; background: var(--as-border); opacity: 0; }
     .tree-row[data-level]:not([data-level='0'])::before { opacity: 1; }
     .tree-row:hover { background: var(--as-fill-1); color: var(--as-label-primary); }
@@ -769,10 +797,36 @@
       <button class="mobile-nav-button" id="mobile-nav-button" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="left-sidebar"><span id="mobile-nav-icon"></span><span class="nav-drawer-label">Components</span></button>
       <a class="brand" href="../" aria-label="Agent Studio home">
         <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <rect x="10" y="2.5" width="8" height="8" rx="2.2" fill="#2563EB" />
-          <path d="M14 10.5V16.5M6.5 16.5H21.5M6.5 16.5V20M21.5 16.5V20" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-          <rect x="2.5" y="18.5" width="8" height="7" rx="2" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8" />
-          <rect x="17.5" y="18.5" width="8" height="7" rx="2" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" />
+          <defs>
+            <linearGradient id="uiBrandBg" x1="4" y1="2" x2="24" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#1E273B" />
+              <stop offset="0.55" stop-color="#121826" />
+              <stop offset="1" stop-color="#0A0E18" />
+            </linearGradient>
+            <linearGradient id="uiBrandLeader" x1="8" y1="5" x2="20" y2="13" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#FFFFFF" />
+              <stop offset="1" stop-color="#DCE6F5" />
+            </linearGradient>
+            <linearGradient id="uiBrandCobalt" x1="5" y1="14" x2="14" y2="21" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#60A5FA" />
+              <stop offset="1" stop-color="#2563EB" />
+            </linearGradient>
+            <linearGradient id="uiBrandTeal" x1="14" y1="15" x2="23" y2="22" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#2DD4BF" />
+              <stop offset="1" stop-color="#0D9488" />
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="26" height="26" rx="7" fill="url(#uiBrandBg)" />
+          <rect x="1.5" y="1.5" width="25" height="25" rx="6.5" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1" />
+          <path d="M14 12.6V15.4M10.2 12.1V15.2M17.8 12.1V16" stroke="#94A3B8" stroke-opacity="0.48" stroke-width="0.9" stroke-linecap="round" />
+          <path d="M5.2 17.7L9.6 20.3L14 17.7V19.2L9.6 21.8L5.2 19.2Z" fill="#1D4ED8" />
+          <path d="M9.6 15.1L14 17.7L9.6 20.3L5.2 17.7Z" fill="url(#uiBrandCobalt)" />
+          <path d="M14 18.8L18.4 21.4L22.8 18.8V20.3L18.4 22.9L14 20.3Z" fill="#0F766E" />
+          <path d="M18.4 16.2L22.8 18.8L18.4 21.4L14 18.8Z" fill="url(#uiBrandTeal)" />
+          <path d="M8 9.2L14 12.7L20 9.2V10.6L14 14.1L8 10.6Z" fill="#94A3B8" />
+          <path d="M14 5.7L20 9.2L14 12.7L8 9.2Z" fill="url(#uiBrandLeader)" />
+          <path d="M14 7.4L16.4 8.9L14 10.4L11.6 8.9Z" fill="#3B82F6" />
+          <path d="M14 7.4L16.4 8.9L14 9.5L11.6 8.9Z" fill="#93C5FD" fill-opacity="0.6" />
         </svg>
         <span>Agent Studio</span>
       </a>
@@ -906,7 +960,7 @@
   }
 
   function iconButtonHTML(state, options = {}) {
-    return `<button class="as-icon-button ${state.variant || 'ghost'} ${state.size || 'md'} ${state.shape || 'rounded'}" data-action="icon-demo" data-message="${esc(options.message || state.label || 'Settings')}" aria-label="${esc(state.label || 'Settings')}" title="${esc(state.label || 'Settings')}" ${state.disabled ? 'disabled' : ''}>${icon(options.icon || 'settings')}</button>`;
+    return `<button class="as-icon-button ${state.variant || 'ghost'} ${state.size || 'md'} ${state.shape || 'rounded'}" data-action="icon-demo" data-message="${esc(options.message || state.label || 'Settings')}" aria-label="${esc(state.label || 'Settings')}" title="${esc(state.label || 'Settings')}" ${state.active ? 'aria-pressed="true"' : ''} ${state.disabled ? 'disabled' : ''}>${icon(options.icon || 'settings')}</button>`;
   }
 
   function inputHTML(state, options = {}) {
@@ -916,21 +970,21 @@
   }
 
   const models = [
-    { value: 'openai/gpt-5', provider: 'OpenAI' },
-    { value: 'anthropic/claude-sonnet-4', provider: 'Anthropic' },
-    { value: 'google/gemini-3-pro', provider: 'Google' },
-    { value: 'qwen/qwen3-coder-plus', provider: 'Qwen' },
-    { value: 'local/code-reasoner', provider: 'Local endpoint' }
+    { value: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', source: 'builtin' },
+    { value: 'openrouter/openai/gpt-5.2-codex', label: 'GPT-5.2 Codex via OpenRouter', source: 'config' },
+    { value: 'bedrock/claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (BYOK Bedrock)', source: 'config' },
+    { value: 'ollama/qwen3-coder', label: 'Qwen3 Coder · local endpoint', source: 'recent' },
+    { value: 'claude-opus-4-6', label: 'Claude Opus 4.6', source: 'builtin' }
   ];
 
   function comboResults(query = '', allowCustom = true) {
     const normalized = query.trim().toLowerCase();
-    const matches = models.filter(model => `${model.value} ${model.provider}`.toLowerCase().includes(normalized));
-    let html = matches.map((model, index) => `<button class="combo-option ${index === 0 ? 'is-active' : ''}" role="option" aria-selected="${index === 0}" data-model="${esc(model.value)}"><span class="combo-model">${esc(model.value)}</span><span class="combo-provider">${esc(model.provider)}</span></button>`).join('');
+    const matches = models.filter(model => `${model.value} ${model.label} ${model.source}`.toLowerCase().includes(normalized));
+    let html = matches.map((model, index) => `<button class="combo-option ${index === 0 ? 'is-active' : ''}" role="option" aria-selected="${index === 0}" data-model="${esc(model.value)}"><span class="combo-copy"><span class="combo-model">${esc(model.label)}</span><span class="combo-id">${esc(model.value)}</span></span><span class="combo-badge ${esc(model.source)}">${esc(model.source)}</span></button>`).join('');
     if (allowCustom && normalized && !models.some(model => model.value.toLowerCase() === normalized)) {
-      html += `<button class="combo-option ${matches.length ? '' : 'is-active'}" role="option" aria-selected="${!matches.length}" data-model="${esc(query.trim())}"><span class="combo-model">Use “${esc(query.trim())}”</span><span class="combo-provider">Custom model</span></button>`;
+      html += `<button class="combo-option ${matches.length ? '' : 'is-active'}" role="option" aria-selected="${!matches.length}" data-model="${esc(query.trim())}"><span class="combo-copy"><span class="combo-model">Use “${esc(query.trim())}”</span><span class="combo-id">${esc(query.trim())}</span></span><span class="combo-badge custom">custom</span></button>`;
     }
-    return html || '<div class="combo-empty">No matching models. Try another provider or model ID.</div>';
+    return html || '<div class="combo-empty">No matching models. Type a custom model ID or clear the search.</div>';
   }
 
   let comboInstance = 0;
@@ -939,16 +993,64 @@
     const listId = `combo-list-${++comboInstance}`;
     const query = isPlayground ? (runtime.query ?? options.value ?? state.value ?? '') : (options.value ?? state.value ?? '');
     const open = isPlayground ? !!runtime.comboOpen : false;
-    return `<div class="as-combobox" data-combobox ${isPlayground ? 'data-playground-combo' : ''} data-allow-custom="${state.allowCustom !== false}"><div class="combo-control ${state.size || 'md'}">${icon('model')}<input class="combo-input" data-combobox-input value="${esc(query)}" placeholder="${esc(state.placeholder || 'Select a model...')}" role="combobox" aria-label="Model" aria-autocomplete="list" aria-expanded="${open}" aria-controls="${listId}" ${state.disabled ? 'disabled' : ''}><button class="combo-toggle" data-action="combo-toggle" aria-label="Show models" aria-expanded="${open}" ${state.disabled ? 'disabled' : ''}>${icon('chevron-down', 'icon-sm')}</button></div><div class="combo-popover" id="${listId}" role="listbox" ${open ? '' : 'hidden'}>${open ? comboResults(isPlayground && runtime.showAll ? '' : query, state.allowCustom !== false) : ''}</div></div>`;
+    const clearBtn = query && !state.disabled ? `<button class="combo-clear" type="button" data-action="combo-clear" aria-label="Clear model" title="Clear">${icon('x', 'icon-sm')}</button>` : '';
+    const footer = `<div class="combo-footer"><span>${models.length} options${state.allowCustom !== false ? ' · type any custom ID' : ''}</span><kbd>↑↓ · ↵</kbd></div>`;
+    return `<div class="as-combobox" data-combobox ${isPlayground ? 'data-playground-combo' : ''} data-allow-custom="${state.allowCustom !== false}"><div class="combo-control ${state.size || 'md'}"><span class="combo-leading">${icon('model')}</span><input class="combo-input" data-combobox-input value="${esc(query)}" placeholder="${esc(state.placeholder || 'Default model')}" role="combobox" aria-label="Model" aria-autocomplete="list" aria-expanded="${open}" aria-controls="${listId}" ${state.disabled ? 'disabled' : ''}>${clearBtn}<button class="combo-toggle" type="button" data-action="combo-toggle" aria-label="Show models" aria-expanded="${open}" ${state.disabled ? 'disabled' : ''}>${icon('chevron-down', 'icon-sm')}</button></div><div class="combo-popover" id="${listId}" role="listbox" ${open ? '' : 'hidden'}>${open ? comboResults(isPlayground && runtime.showAll ? '' : query, state.allowCustom !== false) + footer : ''}</div></div>`;
   }
 
-  const permissionModes = [
-    { value: 'ask', label: 'Ask', icon: 'lock', hint: 'Ask before editing files or running commands.' },
-    { value: 'edit', label: 'Edit', icon: 'pencil', hint: 'Allow file edits; ask before running commands.' },
-    { value: 'auto', label: 'Auto', icon: 'zap', hint: 'Allow edits and commands within the workspace.' }
-  ];
+  const cliPermissionModes = {
+    claude: [
+      { value: 'default', label: 'Default', args: [] },
+      { value: 'auto', label: 'Accept edits', args: ['--permission-mode', 'acceptEdits'] },
+      { value: 'plan', label: 'Plan', args: ['--permission-mode', 'plan'] },
+      { value: 'full-access', label: 'Bypass', args: ['--dangerously-skip-permissions'] }
+    ],
+    codex: [
+      { value: 'default', label: 'Default', args: [] },
+      { value: 'auto', label: 'Workspace write', args: ['--ask-for-approval', 'never', '--sandbox', 'workspace-write'] },
+      { value: 'full-access', label: 'Full access', args: ['--dangerously-bypass-approvals-and-sandbox'] }
+    ],
+    gemini: [
+      { value: 'default', label: 'Default', args: [] },
+      { value: 'auto', label: 'Auto edit', args: ['--approval-mode', 'auto_edit'] },
+      { value: 'full-access', label: 'YOLO', args: ['--yolo'] }
+    ],
+    kimi: [
+      { value: 'default', label: 'Default', args: [] },
+      { value: 'auto', label: 'Ask when needed (-y)', args: ['-y'] },
+      { value: 'full-access', label: 'Never ask (--auto)', args: ['--auto'] }
+    ],
+    agy: [
+      { value: 'default', label: 'Default', args: [] },
+      { value: 'accept-edits', label: 'Accept edits', args: ['--mode', 'accept-edits'] },
+      { value: 'auto', label: 'Auto', args: ['--mode', 'auto'] },
+      { value: 'plan', label: 'Plan', args: ['--mode', 'plan'] },
+      { value: 'full-access', label: 'Bypass', args: ['--dangerously-skip-permissions'] }
+    ],
+    opencode: [
+      { value: 'default', label: 'Default', args: [] }
+    ],
+    qwen: [
+      { value: 'default', label: 'Default', args: [] },
+      { value: 'auto', label: 'Auto edit', args: ['--approval-mode', 'auto_edit'] },
+      { value: 'full-access', label: 'YOLO', args: ['--approval-mode', 'yolo'] }
+    ]
+  };
+  const preferredCliMode = modes => (modes.find(mode => mode.value === 'auto') || modes[0]).value;
+  const modeHint = (preset, value) => {
+    const mode = (cliPermissionModes[preset] || cliPermissionModes.claude).find(item => item.value === value);
+    if (!mode) return '';
+    return `--mode ${mode.value} → ${mode.args.length ? `${preset} ${mode.args.join(' ')}` : `${preset} (no extra flag — normal approvals)`}`;
+  };
   function segmentedHTML(state, options = {}) {
-    return `<div class="segmented-wrap"><div class="segmented ${state.size || 'md'} ${state.fullWidth ? 'full-width' : ''} ${state.disabled ? 'disabled' : ''}" role="group" aria-label="Permission mode">${permissionModes.map(mode => `<button class="segment" data-action="${options.playground ? 'playground-segment' : 'example-segment'}" data-value="${mode.value}" aria-pressed="${state.mode === mode.value}" ${state.disabled ? 'disabled' : ''}>${icon(mode.icon, 'icon-sm')}${mode.label}</button>`).join('')}</div><p class="permission-hint" data-permission-hint>${esc(permissionModes.find(mode => mode.value === state.mode)?.hint || permissionModes[0].hint)}</p></div>`;
+    const preset = state.preset || 'claude';
+    const modes = cliPermissionModes[preset] || cliPermissionModes.claude;
+    const selected = modes.some(mode => mode.value === state.mode) ? state.mode : preferredCliMode(modes);
+    if (modes.length === 1) {
+      return `<div class="segmented-wrap" data-preset="${preset}"><div class="segmented single-option ${state.size || 'md'} full-width" role="radiogroup" aria-label="OpenCode permission mode" aria-disabled="true"><button type="button" class="segment-single" role="radio" aria-checked="true" disabled title="OpenCode manages approvals natively in its TUI">${esc(modes[0].label)}</button></div><p class="permission-hint" data-permission-hint>${esc(modeHint(preset, 'default'))}</p></div>`;
+    }
+    const gridClass = modes.length === 2 || modes.length === 3 ? `grid-${modes.length}` : '';
+    return `<div class="segmented-wrap" data-preset="${preset}"><div class="segmented ${state.size || 'md'} ${gridClass} ${state.fullWidth ? 'full-width' : ''} ${state.disabled ? 'disabled' : ''}" role="radiogroup" aria-label="${esc(preset)} permission mode">${modes.map(mode => `<button type="button" class="segment" role="radio" data-action="${options.playground ? 'playground-segment' : 'example-segment'}" data-value="${mode.value}" aria-checked="${selected === mode.value}" ${state.disabled ? 'disabled' : ''}>${esc(mode.label)}</button>`).join('')}</div><p class="permission-hint" data-permission-hint>${esc(modeHint(preset, selected))}</p></div>`;
   }
 
   function menuItems(showDanger = true) {
@@ -996,55 +1098,56 @@
 
   const components = [
     {
-      id: 'button', name: 'Button', description: 'Triggers an action with clear visual hierarchy and accessible loading states.', keywords: 'action submit primary danger loading icon',
-      controls: [select('variant', 'Sets the visual emphasis.', ['primary', 'secondary', 'ghost', 'danger'], 'primary'), select('size', 'Controls height and typography.', ['sm', 'md', 'lg'], 'md'), text('label', 'The accessible action label.', 'Create worker'), bool('loading', 'Shows progress and keeps the label stable.'), bool('disabled', 'Prevents pointer and keyboard interaction.'), bool('iconOnly', 'Replaces the visible label with an icon.')],
+      id: 'button', name: 'Button', description: 'Triggers an action with clear visual hierarchy and accessible loading states at a spacious 32 / 40 / 44px scale.', keywords: 'action submit primary danger loading icon 32px 40px 44px',
+      controls: [select('variant', 'Sets the visual emphasis.', ['primary', 'secondary', 'ghost', 'danger'], 'primary'), select('size', 'Controls height: sm 32px, md 40px, lg 44px.', ['sm', 'md', 'lg'], 'md'), text('label', 'The accessible action label.', 'Create worker'), bool('loading', 'Shows progress and keeps the label stable.'), bool('disabled', 'Prevents pointer and keyboard interaction.'), bool('iconOnly', 'Replaces the visible label with an icon.')],
       preview: state => buttonHTML(state),
       code: state => state.iconOnly ? `<Button\n  variant="${state.variant}"\n  size="${state.size}"\n  aria-label="${state.label}"\n  iconOnly${state.loading ? '\n  loading' : ''}${state.disabled ? '\n  disabled' : ''}\n/>` : `<Button\n  variant="${state.variant}"\n  size="${state.size}"${state.loading ? '\n  loading' : ''}${state.disabled ? '\n  disabled' : ''}\n>\n  ${state.label}\n</Button>`,
       examples: () => [
         { id: 'variants', title: 'Variants', description: 'Match emphasis to the action. Reserve danger for destructive work.', html: `<div class="example-row">${['primary', 'secondary', 'ghost', 'danger'].map(variant => buttonHTML({ variant, size: 'md', label: toTitle(variant) }, { message: `${toTitle(variant)} action` })).join('')}</div>` },
-        { id: 'sizes', title: 'Sizes', description: 'Three sizes share the same rhythm and hit-area conventions.', html: `<div class="example-row">${['sm', 'md', 'lg'].map(size => buttonHTML({ variant: 'secondary', size, label: size.toUpperCase() }, { message: `${size.toUpperCase()} button` })).join('')}</div>` },
-        { id: 'states', title: 'States', description: 'Loading and icon-only treatments preserve accessible names.', html: `<div class="example-row">${buttonHTML({ variant: 'primary', size: 'md', label: 'Deploy', loading: true }, { loadingLabel: 'Deploying...', message: 'Deployment in progress' })}${buttonHTML({ variant: 'secondary', size: 'md', label: 'Disabled', disabled: true })}${buttonHTML({ variant: 'secondary', size: 'md', label: 'Add worker', iconOnly: true }, { message: 'Add worker' })}</div>` }
+        { id: 'sizes', title: 'Sizes', description: 'Spacious hit targets: sm 32px, md 40px (default), and lg 44px on a 14px base body.', html: `<div class="example-row" style="align-items:flex-end;gap:20px">${[['sm', '32px'], ['md', '40px'], ['lg', '44px']].map(([size, px]) => `<span class="metric-item">${buttonHTML({ variant: 'secondary', size, label: size.toUpperCase() }, { message: `${size.toUpperCase()} (${px}) button` })}<span class="metric-pill">${px}</span></span>`).join('')}</div>` },
+        { id: 'states', title: 'States', description: 'Loading and icon-only treatments preserve accessible names and square hit areas.', html: `<div class="example-row">${buttonHTML({ variant: 'primary', size: 'md', label: 'Deploy', loading: true }, { loadingLabel: 'Deploying...', message: 'Deployment in progress' })}${buttonHTML({ variant: 'secondary', size: 'md', label: 'Disabled', disabled: true })}${buttonHTML({ variant: 'secondary', size: 'md', label: 'Add worker', iconOnly: true }, { message: 'Add worker (40 × 40px)' })}</div>` }
       ]
     },
     {
-      id: 'icon-button', name: 'IconButton', description: 'A compact action button that always keeps an accessible name.', keywords: 'icon compact settings square circle shape',
-      controls: [select('variant', 'Sets background and border emphasis.', ['ghost', 'secondary', 'accent'], 'ghost'), select('size', 'Sets the square hit area.', ['sm', 'md', 'lg'], 'md'), select('shape', 'Controls the corner geometry.', ['square', 'rounded', 'circle'], 'rounded'), text('label', 'Accessible name and native tooltip.', 'Open settings'), bool('disabled', 'Prevents interaction.')],
+      id: 'icon-button', name: 'IconButton', description: 'A square icon action with a 32 / 36 / 40px hit area, optional tooltip, and active state.', keywords: 'icon compact settings square circle shape 32px 36px 40px subtle active',
+      controls: [select('variant', 'Sets background and border emphasis.', ['ghost', 'subtle'], 'ghost'), select('size', 'Sets the square hit area: sm 32px, md 36px, lg 40px.', ['sm', 'md', 'lg'], 'md'), select('shape', 'Controls the corner geometry.', ['square', 'rounded', 'circle'], 'rounded'), text('label', 'Accessible name and native tooltip.', 'Open settings'), bool('active', 'Applies the selected surface treatment.'), bool('disabled', 'Prevents interaction.')],
       preview: state => iconButtonHTML(state),
-      code: state => `<IconButton\n  icon={Settings}\n  aria-label="${state.label}"\n  variant="${state.variant}"\n  size="${state.size}"\n  shape="${state.shape}"${state.disabled ? '\n  disabled' : ''}\n/>`,
+      code: state => `<IconButton\n  aria-label="${state.label}"\n  tooltip="${state.label}"\n  variant="${state.variant}"\n  size="${state.size}"${state.active ? '\n  active' : ''}${state.disabled ? '\n  disabled' : ''}\n>\n  <Settings2 />\n</IconButton>`,
       examples: () => [
-        { id: 'variants', title: 'Variants', description: 'Quiet by default, outlined on panels, or tinted for a selected tool.', html: `<div class="example-row">${['ghost', 'secondary', 'accent'].map(variant => iconButtonHTML({ variant, size: 'md', shape: 'rounded', label: `${toTitle(variant)} settings` })).join('')}</div>` },
-        { id: 'shapes', title: 'Shapes', description: 'Use geometry consistently within each toolbar.', html: `<div class="example-row">${['square', 'rounded', 'circle'].map(shape => iconButtonHTML({ variant: 'secondary', size: 'lg', shape, label: `${toTitle(shape)} action`, icon: shape === 'circle' ? 'plus' : 'settings' })).join('')}</div>` },
-        { id: 'sizes', title: 'Sizes', description: 'Small suits dense tree rows; large suits primary toolbars.', html: `<div class="example-row">${['sm', 'md', 'lg'].map(size => iconButtonHTML({ variant: 'secondary', size, shape: 'rounded', label: `${size.toUpperCase()} settings` })).join('')}</div>` }
+        { id: 'variants', title: 'Variants & active state', description: 'Ghost for quiet chrome, subtle for outlined panels, and active for the selected project rail item.', html: `<div class="example-row">${iconButtonHTML({ variant: 'ghost', size: 'md', shape: 'rounded', label: 'Ghost settings' })}${iconButtonHTML({ variant: 'subtle', size: 'md', shape: 'rounded', label: 'Subtle settings' })}${iconButtonHTML({ variant: 'ghost', active: true, size: 'md', shape: 'rounded', label: 'Active project' })}</div>` },
+        { id: 'shapes', title: 'Shapes', description: 'Use geometry consistently within each toolbar.', html: `<div class="example-row">${['square', 'rounded', 'circle'].map(shape => iconButtonHTML({ variant: 'subtle', size: 'lg', shape, label: `${toTitle(shape)} action`, icon: shape === 'circle' ? 'plus' : 'settings' })).join('')}</div>` },
+        { id: 'sizes', title: 'Sizes', description: 'Square hit areas: sm 32px, md 36px (default), and lg 40px for rail and primary toolbars.', html: `<div class="example-row" style="align-items:flex-end;gap:20px">${[['sm', '32px'], ['md', '36px'], ['lg', '40px']].map(([size, px]) => `<span class="metric-item">${iconButtonHTML({ variant: 'subtle', size, shape: 'rounded', label: `${size.toUpperCase()} (${px}) settings` })}<span class="metric-pill">${px}</span></span>`).join('')}</div>` }
       ]
     },
     {
-      id: 'input', name: 'Input', description: 'Collects short text with a persistent label and contextual validation.', keywords: 'field form text error success placeholder',
-      controls: [text('label', 'Visible label associated with the field.', 'Workspace path'), text('placeholder', 'A short example of the expected value.', '/workspace/agent-studio'), select('size', 'Controls field height and text size.', ['sm', 'md', 'lg'], 'md'), select('status', 'Communicates validation state.', ['default', 'error', 'success'], 'default'), bool('disabled', 'Prevents editing and dims the field.')],
+      id: 'input', name: 'Input', description: 'Collects short text in a spacious 40px field with a persistent label and contextual validation.', keywords: 'field form text error success placeholder 40px',
+      controls: [text('label', 'Visible label associated with the field.', 'Workspace path'), text('placeholder', 'A short example of the expected value.', '/workspace/agent-studio'), select('size', 'Controls field height: sm 32px, md 40px, lg 44px.', ['sm', 'md', 'lg'], 'md'), select('status', 'Communicates validation state.', ['default', 'error', 'success'], 'default'), bool('disabled', 'Prevents editing and dims the field.')],
       preview: state => inputHTML(state, { id: 'playground-input' }),
-      code: state => `<Input\n  label="${state.label}"\n  placeholder="${state.placeholder}"\n  size="${state.size}"\n  status="${state.status}"${state.disabled ? '\n  disabled' : ''}\n/>`,
+      code: state => `<Field label="${state.label}">\n  <Input\n    placeholder="${state.placeholder}"\n    invalid={${state.status === 'error'}}${state.disabled ? '\n    disabled' : ''}\n  />\n</Field>`,
       examples: () => [
         { id: 'states', title: 'States', description: 'Validation uses both color and explanatory text.', html: `<div class="example-stack">${inputHTML({ label: 'Workspace path', placeholder: '/workspace/new-task', status: 'default', size: 'md' }, { id: 'example-input-default' })}${inputHTML({ label: 'Workspace path', placeholder: '/workspace/new-task', status: 'error', size: 'md' }, { id: 'example-input-error', value: '/outside/workspace' })}${inputHTML({ label: 'Workspace path', placeholder: '/workspace/new-task', status: 'success', size: 'md' }, { id: 'example-input-success', value: '/workspace/docs' })}</div>` },
-        { id: 'sizes', title: 'Sizes', description: 'Choose a height that matches surrounding controls.', html: `<div class="example-stack">${['sm', 'md', 'lg'].map(size => inputHTML({ label: `${size.toUpperCase()} input`, placeholder: 'Type to edit this field', status: 'default', size }, { id: `example-input-${size}` })).join('')}</div>` }
+        { id: 'sizes', title: 'Sizes', description: 'Default fields stand 40px tall (sm 32px · lg 44px) to match Button and Combobox.', html: `<div class="example-stack">${['sm', 'md', 'lg'].map(size => inputHTML({ label: `${size.toUpperCase()} input (${{ sm: '32px', md: '40px', lg: '44px' }[size]})`, placeholder: 'Type to edit this field', status: 'default', size }, { id: `example-input-${size}` })).join('')}</div>` }
       ]
     },
     {
-      id: 'combobox', name: 'Combobox', description: 'Combines model search and selection with support for custom BYOK identifiers.', keywords: 'byok model picker search provider custom autocomplete',
-      controls: [text('placeholder', 'Guides the model search when empty.', 'Search or enter a model...'), select('size', 'Controls the input height.', ['sm', 'md', 'lg'], 'md'), bool('allowCustom', 'Accepts model IDs outside the suggestion list.', true), bool('disabled', 'Prevents opening and editing.')],
-      preview: state => comboHTML(state, { playground: true }),
-      code: state => `<Combobox\n  value={model}\n  onValueChange={setModel}\n  placeholder="${state.placeholder}"\n  size="${state.size}"\n  allowCustom={${state.allowCustom}}${state.disabled ? '\n  disabled' : ''}\n  models={availableModels}\n/>`,
+      id: 'combobox', name: 'Combobox', description: 'A 40px model picker with rich labels, mono IDs, config / recent / builtin source badges, a clear button, and free-text BYOK input.', keywords: 'byok model picker search provider custom autocomplete config recent builtin clear 40px',
+      controls: [text('placeholder', 'Guides the model search when empty.', 'Default model'), select('size', 'Controls the input height: sm 32px, md 40px, lg 44px.', ['sm', 'md', 'lg'], 'md'), bool('allowCustom', 'Accepts model IDs outside the suggestion list.', true), bool('disabled', 'Prevents opening and editing.')],
+      preview: state => comboHTML(state, { playground: true, value: 'gpt-5.3-codex' }),
+      code: state => `<Combobox\n  value={model}\n  onChange={setModel}\n  placeholder="${state.placeholder}"\n  allowCustom={${state.allowCustom}}${state.disabled ? '\n  disabled' : ''}\n  options={discoveredModels.map(m => ({\n    value: m.id,\n    label: m.label,\n    tag: m.source, // config | recent | builtin\n  }))}\n/>`,
       examples: () => [
-        { id: 'model-picker', title: 'BYOK model picker', description: 'Type to filter providers, or enter any model ID supported by your endpoint.', html: `<div class="example-stack"><div><span class="demo-label">Runtime model</span>${comboHTML({ placeholder: 'Search models...', allowCustom: true, size: 'md' }, { value: 'openai/gpt-5' })}</div><p class="example-caption">Try “local”, “reasoning/custom-v1”, or your own provider/model ID.</p></div>` },
-        { id: 'custom-models', title: 'Custom models', description: 'Custom entries can be disabled when a task requires an approved model.', html: `<div class="example-stack">${comboHTML({ placeholder: 'Approved models only', allowCustom: false, size: 'md' }, {})}<p class="example-caption">Filter with “google” or enter an unknown ID to see the empty state.</p></div>` }
+        { id: 'model-picker', title: 'Discovered & BYOK model picker', description: 'Local TOML/JSON configs, recent picks, and builtin catalogs carry source badges; typing a value reveals the clear button.', html: `<div class="example-stack"><div><span class="demo-label">Runtime model (40px)</span>${comboHTML({ placeholder: 'Default model', allowCustom: true, size: 'md' }, { value: 'openrouter/openai/gpt-5.2-codex' })}</div><p class="example-caption">Click × to clear, or filter with “config”, “recent”, “builtin”, or your own provider/model ID.</p></div>` },
+        { id: 'custom-models', title: 'Approved models only', description: 'Custom entries can be disabled when a task requires an approved model.', html: `<div class="example-stack">${comboHTML({ placeholder: 'Approved models only', allowCustom: false, size: 'md' }, {})}<p class="example-caption">Enter an unknown ID to see the empty state without a custom option.</p></div>` }
       ]
     },
     {
-      id: 'segmented-control', name: 'SegmentedControl', description: 'Selects one mode from a small, mutually exclusive set.', keywords: 'permission cli ask edit auto mode tabs',
-      controls: [select('mode', 'The selected permission mode.', [{ value: 'ask', label: 'Ask' }, { value: 'edit', label: 'Edit' }, { value: 'auto', label: 'Auto' }], 'ask'), select('size', 'Controls segment height and density.', ['sm', 'md', 'lg'], 'md'), bool('fullWidth', 'Distributes segments across the container.'), bool('disabled', 'Locks the current permission mode.')],
+      id: 'segmented-control', name: 'SegmentedControl', description: 'Selects one per-CLI permission mode in a 38px min-height segmented group that wraps cleanly across 4–5 options.', keywords: 'permission cli claude agy opencode codex kimi plan accept-edits bypass wrap 38px',
+      controls: [select('preset', 'Base CLI preset (determines supported permission modes).', ['claude', 'agy', 'codex', 'kimi', 'gemini', 'qwen', 'opencode'], 'claude'), select('mode', 'The selected --mode value.', cliPermissionModes.claude.map(mode => ({ value: mode.value, label: `${mode.label} (${mode.value})` })), 'auto'), select('size', 'Controls segment min-height (md = 38px).', ['sm', 'md', 'lg'], 'md'), bool('fullWidth', 'Stretches and wraps segments across the container.', true), bool('disabled', 'Locks the current permission mode.')],
       preview: state => segmentedHTML(state, { playground: true }),
-      code: state => `<SegmentedControl\n  value="${state.mode}"\n  onValueChange={setPermissionMode}\n  options={permissionModes}\n  size="${state.size}"${state.fullWidth ? '\n  fullWidth' : ''}${state.disabled ? '\n  disabled' : ''}\n/>`,
+      code: state => `<SegmentedControl\n  aria-label="Permission mode"\n  options={permissionModesForPreset(preset).map(m => ({\n    value: m.id,\n    label: m.label,\n  }))}\n  value="${state.mode}"\n  onChange={setMode}\n/>`,
       examples: () => [
-        { id: 'permission-modes', title: 'Permission modes', description: 'Expose the same permission vocabulary across every configured CLI.', html: segmentedHTML({ mode: 'edit', size: 'md', fullWidth: true }) },
-        { id: 'sizes', title: 'Sizes', description: 'Dense layouts and spacious dialogs use the same selected treatment.', html: `<div class="example-stack">${['sm', 'md', 'lg'].map(size => segmentedHTML({ mode: 'ask', size, fullWidth: true })).join('')}</div>` }
+        { id: 'claude-modes', title: 'Claude Code · 4 modes', description: 'Default, Accept edits (auto), Plan, and Bypass (full-access) with exact launch flags.', html: segmentedHTML({ preset: 'claude', mode: 'plan', size: 'md', fullWidth: true }) },
+        { id: 'agy-modes', title: 'Antigravity CLI · 5 modes', description: 'Five segments wrap gracefully at 38px min-height without truncating labels.', html: segmentedHTML({ preset: 'agy', mode: 'accept-edits', size: 'md', fullWidth: true }) },
+        { id: 'single-option', title: 'OpenCode · Default-only disabled pill', description: 'When a CLI exposes only one mode, SegmentedControl renders a single non-interactive pill.', html: `<div class="example-stack">${segmentedHTML({ preset: 'opencode', mode: 'default', size: 'md', fullWidth: true })}${segmentedHTML({ preset: 'kimi', mode: 'full-access', size: 'md', fullWidth: true })}</div>` }
       ]
     },
     {
@@ -1059,14 +1162,14 @@
       ]
     },
     {
-      id: 'modal', name: 'Modal & Dialog', description: 'Focuses attention on a short task while trapping focus and preserving context.', keywords: 'dialog modal overlay confirm focus trap alert',
-      controls: [select('kind', 'Chooses task dialog or destructive confirmation.', ['modal', 'confirm'], 'modal'), select('size', 'Sets the maximum dialog width.', ['sm', 'md', 'lg'], 'md'), text('title', 'A concise task-oriented title.', 'Create worker'), bool('showClose', 'Shows the corner close button.', true)],
-      preview: state => `<div class="example-stack" style="justify-items:center"><button class="as-button primary md" data-action="open-modal" data-source="playground">${icon('panel')}Open ${state.kind === 'confirm' ? 'confirmation' : 'dialog'}</button><span class="tertiary" style="font-size:11px">Focus stays inside until you close it</span></div>`,
-      code: state => state.kind === 'confirm' ? `<AlertDialog\n  open={open}\n  onOpenChange={setOpen}\n  size="${state.size}"\n>\n  <DialogTitle>${state.title}</DialogTitle>\n  <DialogDescription>\n    This action cannot be undone.\n  </DialogDescription>\n  <DialogAction variant="danger">Delete</DialogAction>\n</AlertDialog>` : `<Modal\n  open={open}\n  onOpenChange={setOpen}\n  size="${state.size}"\n  showClose={${state.showClose}}\n>\n  <DialogTitle>${state.title}</DialogTitle>\n  <WorkerForm />\n</Modal>`,
+      id: 'modal', name: 'Modal & Dialog', description: 'Focuses attention in a 520px default-width dialog (p-6 padding, 17px title) while trapping focus and preserving context.', keywords: 'dialog modal overlay confirm focus trap alert 520px p-6 17px',
+      controls: [select('kind', 'Chooses task dialog or destructive confirmation.', ['modal', 'confirm'], 'modal'), select('size', 'Sets dialog width: sm 400px, md 520px (default), lg 640px.', ['sm', 'md', 'lg'], 'md'), text('title', 'A concise task-oriented title (17px).', 'Create worker'), bool('showClose', 'Shows the corner close button.', true)],
+      preview: state => `<div class="example-stack" style="justify-items:center"><button class="as-button primary md" data-action="open-modal" data-source="playground">${icon('panel')}Open ${state.kind === 'confirm' ? 'confirmation' : 'dialog'}</button><span class="metric-pill">${{ sm: '400px', md: '520px', lg: '640px' }[state.size || 'md']} · p-6 · 17px title</span></div>`,
+      code: state => state.kind === 'confirm' ? `<ConfirmDialog\n  title="${state.title}"\n  description="This action cannot be undone."\n  confirmLabel="Delete"\n  onClose={() => setOpen(false)}\n  onConfirm={handleDelete}\n/>` : `<Modal\n  open={open}\n  onOpenChange={setOpen}\n  title="${state.title}"\n  showClose={${state.showClose}}\n>\n  <WorkerForm />\n</Modal>`,
       examples: () => [
-        { id: 'task-dialog', title: 'Task dialog', description: 'Collect focused input without losing the underlying workspace.', html: `<button class="as-button primary md" data-action="open-modal" data-kind="modal" data-size="md" data-title="Create worker" data-show-close="true">${icon('plus')}Create worker</button>` },
-        { id: 'confirmation', title: 'Confirmation', description: 'Destructive confirmation names the action and its consequence.', html: `<button class="as-button danger md" data-action="open-modal" data-kind="confirm" data-size="sm" data-title="Remove worker?" data-show-close="true">${icon('trash')}Remove worker</button>` },
-        { id: 'focus-management', title: 'Focus management', description: 'Tab cycles through the dialog; Escape closes it and restores focus.', html: `<button class="as-button secondary md" data-action="open-modal" data-kind="modal" data-size="lg" data-title="Inspect focus order" data-show-close="true">${icon('focus')}Test keyboard focus</button>` }
+        { id: 'task-dialog', title: 'Task dialog (520px default)', description: 'Collect focused input in a 520px p-6 surface with a 17px semibold title.', html: `<button class="as-button primary md" data-action="open-modal" data-kind="modal" data-size="md" data-title="Create worker" data-show-close="true">${icon('plus')}Create worker</button>` },
+        { id: 'confirmation', title: 'Confirmation (400px)', description: 'Destructive confirmation names the action and its consequence.', html: `<button class="as-button danger md" data-action="open-modal" data-kind="confirm" data-size="sm" data-title="Remove worker?" data-show-close="true">${icon('trash')}Remove worker</button>` },
+        { id: 'focus-management', title: 'Focus management (640px)', description: 'Tab cycles through the dialog; Escape closes it and restores focus.', html: `<button class="as-button secondary md" data-action="open-modal" data-kind="modal" data-size="lg" data-title="Inspect focus order" data-show-close="true">${icon('focus')}Test keyboard focus</button>` }
       ]
     },
     {
@@ -1102,12 +1205,12 @@
       ]
     },
     {
-      id: 'tree-item', name: 'TreeItem', description: 'Represents one agent in an accessible, single-line hierarchical organization tree.', keywords: 'org tree leader worker indent chevron rename status ide',
+      id: 'tree-item', name: 'TreeItem', description: 'Represents one agent in a comfortable 36px (h-9) single-line hierarchical organization tree.', keywords: 'org tree leader worker indent chevron rename status ide 36px h-9',
       controls: [text('label', 'The editable node display name.', 'orchestrator'), select('role', 'Sets the organizational role icon.', ['leader', 'worker'], 'leader'), select('status', 'Shows current runtime status.', ['online', 'idle', 'busy', 'offline'], 'online'), select('level', 'Sets indentation depth.', [{ value: '0', label: '0 — Root' }, { value: '1', label: '1 — Child' }, { value: '2', label: '2 — Grandchild' }], '0'), bool('hasChildren', 'Shows an expand and collapse chevron.', true), bool('expanded', 'Reveals the preview child row.', true), bool('selected', 'Applies the selected-row tint.', true)],
       preview: state => treeItemHTML(state, { playground: true }),
       code: state => `<TreeItem\n  label="${state.label}"\n  role="${state.role}"\n  status="${state.status}"\n  level={${state.level}}${state.hasChildren ? '\n  hasChildren' : ''}\n  expanded={${state.expanded}}\n  selected={${state.selected}}\n  onRename={handleRename}\n/>`,
       examples: () => [
-        { id: 'organization-tree', title: 'Organization tree', description: 'Expand leaders, select any row, or double-click a label to rename it.', html: miniTreeHTML() + '<p class="example-caption">The chevron and label have independent actions; status remains visible at rest.</p>' },
+        { id: 'organization-tree', title: 'Organization tree (36px rows)', description: 'Spacious h-9 (36px) rows keep glyphs, leader crowns, and status dots easy to scan and click.', html: miniTreeHTML() + '<p class="example-caption">36px row height · 18px indent step · independent chevron and label actions.</p>' },
         { id: 'statuses', title: 'Runtime statuses', description: 'Compact status dots distinguish activity without adding a second line.', html: `<div class="tree-demo" role="tree" aria-label="Node status examples">${['online', 'idle', 'busy', 'offline'].map((status, index) => `<div class="tree-row" style="--level:0" data-level="0" role="treeitem" tabindex="0" aria-selected="false" data-action="tree-select"><span class="tree-spacer"></span>${icon(index === 0 ? 'leader' : 'worker', 'tree-role-icon icon-sm')}<span class="tree-label mono">${status}-node</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename ${status}-node">${icon('pencil', 'icon-sm')}</button>${statusHTML({ status, size: 'sm', showLabel: false, pulse: status === 'busy' })}</div>`).join('')}</div>` },
         { id: 'inline-rename', title: 'Inline rename', description: 'Use the pencil or double-click; Enter saves and Escape cancels.', html: `<div class="tree-demo" role="tree" aria-label="Rename example"><div class="tree-row is-selected" style="--level:0" data-level="0" role="treeitem" tabindex="0" aria-selected="true" data-action="tree-select"><span class="tree-spacer"></span>${icon('worker', 'tree-role-icon icon-sm')}<span class="tree-label mono" data-tree-label title="Double-click to rename">research-worker</span><button class="tree-edit-button" data-action="tree-rename" aria-label="Rename research-worker">${icon('pencil', 'icon-sm')}</button><span class="status-dot online sm"></span></div></div>` }
       ]
@@ -1183,7 +1286,7 @@
   }
 
   function renderIntroductionPage() {
-    return `${pageHeader(introductionPage, '@agent-studio/ui')}<p class="intro-lead">React 19 primitives, Radix UI behavior, and Tailwind v4 semantic tokens—composed into one clear interface language for the Agent Studio desktop app.</p><div class="package-line">${icon('braces', 'icon-sm')}@agent-studio/ui<span style="color:var(--as-success)">v1 · Stable</span></div><div class="intro-diagram"><div class="intro-tree"><div class="intro-tree-header"><span>Organization</span><span>3 nodes</span></div>${miniTreeHTML()}</div><div class="intro-tree-aside"><div class="intro-aside-title">One semantic language</div><div class="token-line" style="--line-color:var(--as-accent)">Selected surface</div><div class="token-line" style="--line-color:var(--as-success)">Available worker</div><div class="token-line" style="--line-color:var(--as-warning)">Running worker</div><div class="token-line" style="--line-color:var(--as-border)">Hierarchy line</div></div></div><section class="section-block" id="philosophy" data-toc data-toc-title="Design Philosophy"><div class="section-heading"><h2>Design Philosophy</h2><p>Quiet chrome, explicit state, and predictable behavior leave room for the agent’s work.</p></div><div class="philosophy-list"><div class="philosophy-item"><h3>${icon('layers', 'icon-sm')}Semantic layers</h3><p>App, panel, elevated, and selected surfaces describe purpose—not arbitrary shades.</p></div><div class="philosophy-item"><h3>${icon('palette', 'icon-sm')}No ad-hoc color</h3><p>Components consume shared tokens, so product themes change without local hex values.</p></div><div class="philosophy-item"><h3>${icon('component', 'icon-sm')}Consistent iconography</h3><p>Monochrome <span class="inline-code">lucide-react</span> icons share stroke weight, size, and optical alignment.</p></div><div class="philosophy-item"><h3>${icon('focus', 'icon-sm')}Focus-safe overlays</h3><p>Dialogs, menus, and tooltips preserve keyboard order, escape behavior, and focus return.</p></div><div class="philosophy-item"><h3>${icon('sun', 'icon-sm')}Light and dark parity</h3><p>Both themes express the same hierarchy, status, contrast, and component behavior.</p></div><div class="philosophy-item"><h3>${icon('code', 'icon-sm')}Composable by default</h3><p>Small React primitives stay accessible while adapting to dense desktop workflows.</p></div></div></section><section class="section-block" id="usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Import primitives from the workspace UI alias and compose them with semantic tokens.</p></div>${codeBlock("import { Button, Modal, Menu, TreeItem } from '@/ui';", { label: 'App.tsx' })}</section>${pageNavigation(introductionPage)}`;
+    return `${pageHeader(introductionPage, '@agent-studio/ui')}<p class="intro-lead">React 19 primitives, Radix UI behavior, and Tailwind v4 semantic tokens—composed into one clear interface language for the Agent Studio desktop app.</p><div class="package-line">${icon('braces', 'icon-sm')}@agent-studio/ui<span style="color:var(--as-success)">v1 · Stable</span></div><div class="intro-diagram"><div class="intro-tree"><div class="intro-tree-header"><span>Organization</span><span>3 nodes</span></div>${miniTreeHTML()}</div><div class="intro-tree-aside"><div class="intro-aside-title">One semantic language</div><div class="token-line" style="--line-color:var(--as-accent)">Selected surface</div><div class="token-line" style="--line-color:var(--as-success)">Available worker</div><div class="token-line" style="--line-color:var(--as-warning)">Running worker</div><div class="token-line" style="--line-color:var(--as-border)">Hierarchy line</div></div></div><section class="section-block" id="philosophy" data-toc data-toc-title="Design Philosophy"><div class="section-heading"><h2>Design Philosophy</h2><p>Quiet chrome, explicit state, and predictable behavior leave room for the agent’s work.</p></div><div class="philosophy-list"><div class="philosophy-item"><h3>${icon('layers', 'icon-sm')}Semantic layers</h3><p>App, panel, elevated, and selected surfaces describe purpose—not arbitrary shades.</p></div><div class="philosophy-item"><h3>${icon('palette', 'icon-sm')}No ad-hoc color</h3><p>Components consume shared tokens, so product themes change without local hex values.</p></div><div class="philosophy-item"><h3>${icon('component', 'icon-sm')}Consistent iconography</h3><p>Monochrome <span class="inline-code">lucide-react</span> icons share stroke weight, size, and optical alignment.</p></div><div class="philosophy-item"><h3>${icon('focus', 'icon-sm')}Focus-safe overlays</h3><p>Dialogs, menus, and tooltips preserve keyboard order, escape behavior, and focus return.</p></div><div class="philosophy-item"><h3>${icon('sun', 'icon-sm')}Light and dark parity</h3><p>Both themes express the same hierarchy, status, contrast, and component behavior.</p></div><div class="philosophy-item"><h3>${icon('code', 'icon-sm')}Composable by default</h3><p>Small React primitives stay accessible while adapting to dense desktop workflows.</p></div></div></section><section class="section-block" id="scale" data-toc data-toc-title="Component Scale"><div class="section-heading"><h2>Spacious Component Scale</h2><p>Built on a 14px base body, every interactive primitive shares comfortable desktop hit targets and density.</p></div><div class="playground-card"><table class="metric-table"><thead><tr><th>Primitive</th><th>Dimensions</th><th>Notes</th></tr></thead><tbody><tr><td>Base body</td><td><code>14px / 22px</code></td><td>Default workspace typography</td></tr><tr><td>Button</td><td><code>sm 32px · md 40px · lg 44px</code></td><td>Icon-only buttons stay square</td></tr><tr><td>IconButton</td><td><code>sm 32px · md 36px · lg 40px</code></td><td>Ghost / subtle variants + active state</td></tr><tr><td>Input &amp; Combobox</td><td><code>40px</code> (sm <code>32px</code> · lg <code>44px</code>)</td><td>Rich label + mono ID + source badges + clear</td></tr><tr><td>SegmentedControl</td><td><code>38px</code> min-height</td><td>Wraps 4–5 per-CLI modes; disabled single pill</td></tr><tr><td>TreeItem</td><td><code>36px</code> (<code>h-9</code>)</td><td>Single-line org rows with indent guides</td></tr><tr><td>Modal</td><td><code>520px</code> default width</td><td><code>p-6</code> padding · <code>17px</code> title</td></tr></tbody></table></div></section><section class="section-block" id="usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Import primitives from the workspace UI alias and compose them with semantic tokens.</p></div>${codeBlock("import { Button, Modal, Menu, TreeItem } from '@/ui';", { label: 'App.tsx' })}</section>${pageNavigation(introductionPage)}`;
   }
 
   function renderColorsPage() {
@@ -1197,7 +1300,7 @@
     { name: 'Section', className: 'type-section', size: '20px', leading: '28px', weight: '600', variable: '--as-section-size', sample: 'Workspace settings' },
     { name: 'Body', className: 'type-body', size: '14px', leading: '22px', weight: '400', variable: '--as-body-size', sample: 'Delegate focused work to a worker and follow its progress in the terminal.' },
     { name: 'Caption', className: 'type-caption', size: '12px', leading: '18px', weight: '450', variable: '--as-caption-size', sample: 'Updated just now · 3 active workers' },
-    { name: 'Mono', className: 'type-mono', size: '12px', leading: '20px', weight: '400', variable: '--as-mono-size', sample: 'studio nodes create --preset shell' }
+    { name: 'Mono', className: 'type-mono', size: '12px', leading: '20px', weight: '400', variable: '--as-mono-size', sample: 'studio recruit --name ui-worker --preset claude --mode plan' }
   ];
   function renderTypographyPage() {
     return `${pageHeader(tokenPages[1])}<div class="type-toolbar"><label class="sr-only" for="type-preview-text">Preview text</label><input class="as-input" id="type-preview-text" value="Design calm tools for complex work" placeholder="Type to preview the scale..."><span class="tertiary" style="font-size:11px">Live preview</span></div><div class="type-list">${typeTokens.map(token => `<button class="type-specimen" data-copy="font: ${token.weight} ${token.size}/${token.leading} var(--as-font-${token.name === 'Mono' ? 'mono' : 'sans'});" aria-label="Copy ${token.name} font styles"><span class="type-meta"><strong>${token.name}</strong><span>${token.size} / ${token.leading}</span><span>Weight ${token.weight}</span><span>var(${token.variable})</span></span><span class="type-sample ${token.className}" data-type-sample data-default-sample="${esc(token.sample)}">Design calm tools for complex work</span></button>`).join('')}</div><p class="token-tip">Edit the preview text or select a specimen to copy its exact font declaration.</p><section class="section-block" id="type-usage" data-toc data-toc-title="Usage"><div class="section-heading"><h2>Usage</h2><p>Use the semantic role tokens together to preserve size, leading, and weight.</p></div>${codeBlock('.section-title {\n  font-family: var(--as-font-sans);\n  font-size: var(--as-section-size);\n  line-height: var(--as-section-leading);\n  font-weight: var(--as-section-weight);\n}', { label: 'typography.css' })}</section>${pageNavigation(tokenPages[1])}`;
@@ -1300,6 +1403,18 @@
 
   function setProp(key, value, refreshControls = false) {
     currentProps[key] = value;
+    if (currentPage.id === 'segmented-control' && key === 'preset') {
+      const modes = cliPermissionModes[value] || cliPermissionModes.claude;
+      if (!modes.some(mode => mode.value === currentProps.mode)) {
+        currentProps.mode = preferredCliMode(modes);
+      }
+      const modeControl = currentPage.controls.find(control => control.key === 'mode');
+      if (modeControl) {
+        modeControl.options = modes.map(mode => ({ value: mode.value, label: `${mode.label} (${mode.value})` }));
+        modeControl.default = currentProps.mode;
+      }
+      refreshControls = true;
+    }
     refreshPlayground(refreshControls);
   }
 
@@ -1452,7 +1567,7 @@
     };
     const confirm = state.kind === 'confirm';
     dialog.className = `as-dialog ${state.size || 'md'}`;
-    dialog.innerHTML = `<div class="dialog-header"><h2 class="dialog-title" id="dialog-title">${esc(state.title || (confirm ? 'Remove worker?' : 'Create worker'))}</h2><p class="dialog-description">${confirm ? 'Remove ui-worker from this task? Its existing terminal output will remain in the task log.' : 'Configure a focused worker for this task. You can change its model and instructions later.'}</p>${state.showClose ? `<button class="as-icon-button sm rounded dialog-close" data-action="dialog-cancel" aria-label="Close dialog">${icon('x', 'icon-sm')}</button>` : ''}</div>${confirm ? '' : `<div class="dialog-body"><div class="example-stack"><label class="field" for="dialog-worker-name"><span class="field-label">Worker name</span><input class="as-input" id="dialog-worker-name" value="ui-worker" placeholder="worker-name"><span class="field-hint">Use a short name that describes the task.</span></label><label class="field" for="dialog-runtime"><span class="field-label">Runtime</span><select class="control-select" id="dialog-runtime" style="width:100%"><option>Generic CLI preset</option><option>Shell worker</option><option>Custom command</option></select></label></div></div>`}<div class="dialog-footer"><button class="as-button secondary md" data-action="dialog-cancel">${confirm ? 'Keep worker' : 'Cancel'}</button><button class="as-button ${confirm ? 'danger' : 'primary'} md" data-action="dialog-confirm" data-kind="${state.kind}">${confirm ? 'Remove worker' : 'Create worker'}</button></div>`;
+    dialog.innerHTML = `<div class="dialog-header"><h2 class="dialog-title" id="dialog-title">${esc(state.title || (confirm ? 'Remove worker?' : 'Create worker'))}</h2><p class="dialog-description">${confirm ? 'Remove ui-worker from this task? Its existing terminal output will remain in the task log.' : 'Configure a focused worker for this task. You can change its model and instructions later.'}</p>${state.showClose ? `<button class="as-icon-button sm rounded dialog-close" data-action="dialog-cancel" aria-label="Close dialog">${icon('x', 'icon-sm')}</button>` : ''}</div>${confirm ? '' : `<div class="dialog-body"><div class="example-stack"><label class="field" for="dialog-worker-name"><span class="field-label">Worker name</span><input class="as-input" id="dialog-worker-name" value="ui-worker" placeholder="worker-name"><span class="field-hint">Use a short name that describes the task.</span></label><label class="field" for="dialog-runtime"><span class="field-label">Runtime</span><select class="control-select" id="dialog-runtime" style="width:100%;height:40px;font-size:13px"><option>Generic CLI preset</option><option>Shell worker</option><option>Custom command</option></select></label></div></div>`}<div class="dialog-footer"><button class="as-button secondary md" data-action="dialog-cancel">${confirm ? 'Keep worker' : 'Cancel'}</button><button class="as-button ${confirm ? 'danger' : 'primary'} md" data-action="dialog-confirm" data-kind="${state.kind}">${confirm ? 'Remove worker' : 'Create worker'}</button></div>`;
     dialog.showModal();
     requestAnimationFrame(() => (confirm ? $('[data-action="dialog-confirm"]', dialog) : $('#dialog-worker-name'))?.focus());
   }
@@ -1532,6 +1647,7 @@
         refreshPlayground();
       } else {
         $('[data-combobox-input]', root).value = value;
+        syncComboClear(root);
         $('.combo-popover', root).hidden = true;
         $$('[aria-expanded]', root).forEach(control => control.setAttribute('aria-expanded', 'false'));
         root.dataset.value = value;
@@ -1582,13 +1698,32 @@
         }
         break;
       }
+      case 'combo-clear': {
+        const root = actionElement.closest('[data-combobox]');
+        if (root.hasAttribute('data-playground-combo')) {
+          runtime.query = '';
+          runtime.comboOpen = false;
+          runtime.showAll = false;
+          refreshPlayground();
+        } else {
+          const input = $('[data-combobox-input]', root);
+          input.value = '';
+          syncComboClear(root);
+          input.focus();
+          const list = $('.combo-popover', root);
+          list.innerHTML = comboResults('', root.dataset.allowCustom === 'true');
+          list.hidden = false;
+          $$('[aria-expanded]', root).forEach(control => control.setAttribute('aria-expanded', 'true'));
+        }
+        break;
+      }
       case 'playground-segment':
         setProp('mode', actionElement.dataset.value, true);
         break;
       case 'example-segment': {
         const group = actionElement.closest('.segmented-wrap');
-        $$('.segment', group).forEach(segment => segment.setAttribute('aria-pressed', String(segment === actionElement)));
-        $('[data-permission-hint]', group).textContent = permissionModes.find(mode => mode.value === actionElement.dataset.value)?.hint || '';
+        $$('.segment', group).forEach(segment => segment.setAttribute('aria-checked', String(segment === actionElement)));
+        $('[data-permission-hint]', group).textContent = modeHint(group.dataset.preset || 'claude', actionElement.dataset.value);
         break;
       }
       case 'menu-toggle': {
@@ -1682,6 +1817,20 @@
     }
   });
 
+  function syncComboClear(root) {
+    const input = $('[data-combobox-input]', root);
+    const toggle = $('.combo-toggle', root);
+    const existing = $('.combo-clear', root);
+    if (!input || !toggle) return;
+    if (input.value && !input.disabled) {
+      if (!existing) {
+        toggle.insertAdjacentHTML('beforebegin', `<button class="combo-clear" type="button" data-action="combo-clear" aria-label="Clear model" title="Clear">${icon('x', 'icon-sm')}</button>`);
+      }
+    } else if (existing) {
+      existing.remove();
+    }
+  }
+
   document.addEventListener('input', event => {
     const propInput = event.target.closest('.control-input[data-prop]');
     if (propInput) {
@@ -1692,6 +1841,7 @@
     if (comboInput) {
       const root = comboInput.closest('[data-combobox]');
       if (root.hasAttribute('data-playground-combo')) {
+        syncComboClear(root);
         runtime.query = comboInput.value;
         runtime.comboOpen = true;
         runtime.showAll = false;

@@ -15,9 +15,9 @@ export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEl
 }
 
 const sizeClasses: Record<IconButtonSize, string> = {
-  sm: 'h-6 w-6 rounded-as-xs [&_svg]:h-3.5 [&_svg]:w-3.5',
-  md: 'h-7 w-7 rounded-as-sm [&_svg]:h-4 [&_svg]:w-4',
-  lg: 'h-8 w-8 rounded-as-md [&_svg]:h-4 [&_svg]:w-4',
+  sm: 'h-8 w-8 rounded-[var(--as-radius-xs)] [&_svg]:h-4 [&_svg]:w-4',
+  md: 'h-9 w-9 rounded-[var(--as-radius-sm)] [&_svg]:h-[17px] [&_svg]:w-[17px]',
+  lg: 'h-10 w-10 rounded-[var(--as-radius-sm)] [&_svg]:h-[18px] [&_svg]:w-[18px]',
 }
 
 const variantClasses: Record<IconButtonVariant, string> = {

@@ -24,9 +24,9 @@ const variantClasses: Record<ButtonVariant, string> = {
 }
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: 'h-7 gap-1.5 rounded-as-xs px-2.5 text-[12px] [&_svg]:h-3.5 [&_svg]:w-3.5',
-  md: 'h-8 gap-1.5 rounded-as-sm px-3.5 text-[13px] [&_svg]:h-4 [&_svg]:w-4',
-  lg: 'h-9 gap-2 rounded-as-sm px-4 text-[13px] [&_svg]:h-4 [&_svg]:w-4',
+  sm: 'h-8 gap-1.5 rounded-[var(--as-radius-sm)] px-3.5 text-[13px] [&_svg]:h-4 [&_svg]:w-4',
+  md: 'h-10 gap-2 rounded-[var(--as-radius-sm)] px-4 text-[14px] font-medium [&_svg]:h-4 [&_svg]:w-4',
+  lg: 'h-11 gap-2 rounded-[var(--as-radius-md)] px-5 text-[15px] font-medium [&_svg]:h-[18px] [&_svg]:w-[18px]',
 }
 
 export const Button = ({

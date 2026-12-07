@@ -4,7 +4,7 @@ import type * as React from 'react'
 import { cn } from './cn.ts'
 
 const contentClasses =
-  'z-[110] min-w-[180px] overflow-hidden rounded-as-md border border-line bg-elevated p-1 text-ink shadow-popover outline-none motion-safe:data-[state=open]:animate-fade-in'
+  'z-[110] min-w-[196px] overflow-hidden rounded-[var(--as-radius-md)] border border-line bg-elevated p-1.5 text-ink shadow-popover outline-none motion-safe:data-[state=open]:animate-fade-in'
 
 interface MenuItemExtraProps {
   danger?: boolean
@@ -13,7 +13,7 @@ interface MenuItemExtraProps {
 
 const itemClasses = (danger?: boolean, className?: string) =>
   cn(
-    'group flex cursor-default items-center gap-2 rounded-as-xs px-2 py-1.5 text-[12.5px] transition-colors outline-none select-none',
+    'group flex min-h-[34px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-xs)] px-3 py-1.5 text-[13.5px] transition-colors outline-none select-none',
     'data-[disabled]:pointer-events-none data-[disabled]:opacity-45',
     danger
       ? 'text-danger data-[highlighted]:bg-danger-soft data-[highlighted]:text-danger'
@@ -26,7 +26,7 @@ const MenuIcon = ({ icon, danger }: { icon?: React.ReactNode; danger?: boolean }
   return (
     <span
       className={cn(
-        'flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:[stroke-width:1.75]',
+        'flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:h-4 [&_svg]:w-4 [&_svg]:[stroke-width:1.75]',
         danger ? 'text-danger' : 'text-muted group-data-[highlighted]:text-ink'
       )}
     >
@@ -140,5 +140,15 @@ export const DropdownMenuSeparator = ({
   className,
   ...props
 }: RadixDropdownMenu.DropdownMenuSeparatorProps) => (
-  <RadixDropdownMenu.Separator {...props} className={cn('my-1 h-px bg-line', className)} />
+  <RadixDropdownMenu.Separator {...props} className={cn('my-1.5 h-px bg-line', className)} />
+)
+
+export const DropdownMenuLabel = ({
+  className,
+  ...props
+}: RadixDropdownMenu.DropdownMenuLabelProps) => (
+  <RadixDropdownMenu.Label
+    {...props}
+    className={cn('px-3 py-1.5 text-[12px] font-medium text-faint select-none', className)}
+  />
 )

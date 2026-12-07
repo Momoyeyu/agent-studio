@@ -10,3 +10,16 @@
 4. **Clean-room & iconography**: Never copy proprietary code, CSS, or product logos. Use monochrome `lucide-react` icons (`strokeWidth={1.75}`) or original geometric marks.
 5. **Accessibility & focus safety**: Preserve keyboard navigation (`Arrow*`/`Enter`/`Escape`/`Tab`), `aria-*` semantics, visible `:focus-visible` rings, reduced-motion safety, and Radix `onCloseAutoFocus` handling (e.g. preventing focus steal when triggering inline rename from a `ContextMenu`).
 6. **Process boundary**: `src/ui/` is renderer-only React + CSS. Import only pure types from `src/shared/`; never import `electron`, `node:*`, preload bridges, or kernel code. Register new exports in `src/ui/index.ts` and keep `@source "../../ui";` active in `src/renderer/src/index.css` so Tailwind v4 scans classes used here.
+
+## Scale & Ergonomics
+
+- **Base typography**: `14px` root font size with `1.45` line height; xterm terminal `14px` / `1.45` with `12px 10px 10px 16px` padding.
+- **True-pixel spacing**: `--spacing: 4px` is pinned in `@theme inline` (`tokens.css`) so Tailwind spacing utilities (`h-10`, `p-6`, `gap-2.5`, etc.) resolve to exact pixels rather than scaling with the `14px` root `rem`.
+- **Corner radii**: `--as-radius-xs: 7px`, `sm: 9px`, `md: 11px`, `lg: 15px`, `xl: 18px` (use `rounded-as-*` or `var(--as-radius-*)`).
+- **Pointer targets**:
+  - `Button`: `sm` 32px (`h-8 px-3.5 text-[13px]`), `md` 40px (`h-10 px-4 text-[14px]`), `lg` 44px (`h-11 px-5 text-[15px]`).
+  - `IconButton`: `sm` 32×32px, `md` 36×36px (default), `lg` 40×40px.
+  - `Input` / `Select` / `Combobox`: 40px (`h-10 px-3.5 text-[14px]`); `Textarea`: `min-h-[88px]`.
+  - `SegmentedControl`: `min-h-[38px]`; `<= 3` options use an equal-width grid, `>= 4` options wrap as full-label pills (never truncate permission modes).
+  - `TreeItem`: 36px rows (`h-9`), `18px` indent step, `24×24px` expand hit area.
+  - `Menu` items: `min-h-[34px]`; `Modal`: `max-w-[520px]` default with `p-6`; `Toast`: `280–400px`.

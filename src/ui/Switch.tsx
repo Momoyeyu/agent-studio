@@ -31,7 +31,7 @@ export const Switch = ({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        'relative inline-flex h-[18px] w-8 shrink-0 cursor-default items-center rounded-full border border-transparent p-[2px] transition-colors',
+        'relative inline-flex h-[22px] w-10 shrink-0 cursor-default items-center rounded-full border border-transparent p-[2px] transition-colors',
         'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:ring-offset-panel',
         'disabled:pointer-events-none disabled:opacity-45',
         checked ? 'bg-accent' : 'bg-fill-3',
@@ -41,8 +41,8 @@ export const Switch = ({
       <span
         aria-hidden="true"
         className={cn(
-          'block h-3.5 w-3.5 rounded-full bg-switch-thumb shadow-xs transition-transform duration-150 motion-reduce:transition-none',
-          checked ? 'translate-x-[14px]' : 'translate-x-0'
+          'block h-[18px] w-[18px] rounded-full bg-switch-thumb shadow-xs transition-transform duration-150 motion-reduce:transition-none',
+          checked ? 'translate-x-[18px]' : 'translate-x-0'
         )}
       />
     </button>
@@ -52,7 +52,7 @@ export const Switch = ({
 
   return (
     <div className={cn('flex items-center justify-between gap-3', className)}>
-      <label htmlFor={switchId} className="cursor-default text-[13px] text-ink select-none">
+      <label htmlFor={switchId} className="cursor-default text-[14px] text-ink select-none">
         {label}
       </label>
       {control}

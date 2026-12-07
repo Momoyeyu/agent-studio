@@ -47,7 +47,7 @@ export const Tooltip = ({
           align={align}
           sideOffset={sideOffset}
           className={cn(
-            'z-[120] max-w-[260px] select-none rounded-as-xs border border-line bg-elevated px-2 py-1 text-[12px] leading-snug text-ink shadow-popover motion-safe:animate-fade-in',
+            'z-[120] max-w-[280px] select-none rounded-[var(--as-radius-xs)] border border-line bg-elevated px-2.5 py-1.5 text-[12.5px] leading-snug text-ink shadow-popover motion-safe:animate-fade-in',
             className
           )}
         >

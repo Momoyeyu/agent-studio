@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Agent Studio — Keep your lead agent sharp</title>
   <meta name="description" content="An open-source desktop workspace that organizes CLI coding agents into a multi-level leader and worker org tree, keeping leaders aligned while workers absorb execution noise." />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect x='10' y='2.5' width='8' height='8' rx='2.2' fill='%232563EB'/%3E%3Cpath d='M14 10.5V16.5M6.5 16.5H21.5M6.5 16.5V20M21.5 16.5V20' stroke='%230F172A' stroke-width='1.8' stroke-linecap='round'/%3E%3Crect x='2.5' y='18.5' width='8' height='7' rx='2' fill='%23FFFFFF' stroke='%230F172A' stroke-width='1.8'/%3E%3Crect x='17.5' y='18.5' width='8' height='7' rx='2' fill='%23FFFFFF' stroke='%230D9488' stroke-width='1.8'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='4' y1='2' x2='24' y2='26' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%231E273B'/%3E%3Cstop offset='1' stop-color='%230A0E18'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='1' y='1' width='26' height='26' rx='7' fill='url(%23b)'/%3E%3Cpath d='M5.2 17.7L9.6 20.3L14 17.7V19.2L9.6 21.8L5.2 19.2Z' fill='%231D4ED8'/%3E%3Cpath d='M9.6 15.1L14 17.7L9.6 20.3L5.2 17.7Z' fill='%233B82F6'/%3E%3Cpath d='M14 18.8L18.4 21.4L22.8 18.8V20.3L18.4 22.9L14 20.3Z' fill='%230F766E'/%3E%3Cpath d='M18.4 16.2L22.8 18.8L18.4 21.4L14 18.8Z' fill='%2314B8A6'/%3E%3Cpath d='M8 9.2L14 12.7L20 9.2V10.6L14 14.1L8 10.6Z' fill='%2394A3B8'/%3E%3Cpath d='M14 5.7L20 9.2L14 12.7L8 9.2Z' fill='%23F8FAFC'/%3E%3Cpath d='M14 7.4L16.4 8.9L14 10.4L11.6 8.9Z' fill='%233B82F6'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" />
@@ -31,13 +31,25 @@
       --warn-line: #FDE2B5;
       --danger: #DC2626;
 
-      --app-bg: #161618;
-      --app-panel: #1D1D21;
-      --app-elevated: #28282E;
-      --app-selected: #34343D;
-      --app-line: #2C2C33;
-      --app-ink: #E8E8EC;
-      --app-muted: #8B8B96;
+      --app-bg: #111215;
+      --app-panel: #17191D;
+      --app-elevated: #202329;
+      --app-selected: #2A2F3A;
+      --app-line: rgba(255, 255, 255, 0.10);
+      --app-line-strong: rgba(255, 255, 255, 0.16);
+      --app-fill-1: rgba(255, 255, 255, 0.04);
+      --app-fill-2: rgba(255, 255, 255, 0.08);
+      --app-ink: rgba(255, 255, 255, 0.90);
+      --app-muted: rgba(255, 255, 255, 0.60);
+      --app-faint: rgba(255, 255, 255, 0.40);
+      --app-terminal: #111215;
+      --app-term-fg: #CBD5E1;
+      --app-term-bright: #F1F5F9;
+      --app-accent: #3B82F6;
+      --app-accent-soft: rgba(59, 130, 246, 0.15);
+      --app-success: #22C55E;
+      --app-warning: #F59E0B;
+      --app-danger: #EF4444;
 
       --font-sans: "Plus Jakarta Sans", "PingFang SC", system-ui, -apple-system, sans-serif;
       --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -265,15 +277,47 @@
       background: var(--app-bg);
       color: var(--app-ink);
       border-radius: 14px;
-      border: 1px solid #0B0B0D;
+      border: 1px solid #08090C;
       box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.06) inset,
-        0 24px 48px -24px rgba(15, 23, 42, 0.28),
+        0 0 0 1px rgba(255, 255, 255, 0.05) inset,
+        0 24px 48px -24px rgba(15, 23, 42, 0.32),
         0 2px 6px rgba(15, 23, 42, 0.08);
       overflow: hidden;
       font-size: 12px;
       position: relative;
       user-select: none;
+    }
+    .desktop-window[data-preview-theme="light"] {
+      --app-bg: #FFFFFF;
+      --app-panel: #F7F8FA;
+      --app-elevated: #FFFFFF;
+      --app-selected: #EEF2F6;
+      --app-line: rgba(15, 23, 42, 0.10);
+      --app-line-strong: rgba(15, 23, 42, 0.18);
+      --app-fill-1: rgba(15, 23, 42, 0.03);
+      --app-fill-2: rgba(15, 23, 42, 0.06);
+      --app-ink: rgba(15, 23, 42, 0.92);
+      --app-muted: rgba(15, 23, 42, 0.62);
+      --app-faint: rgba(15, 23, 42, 0.42);
+      --app-terminal: #FAFBFC;
+      --app-term-fg: #334155;
+      --app-term-bright: #0F172A;
+      --app-accent: #2563EB;
+      --app-accent-soft: rgba(37, 99, 235, 0.10);
+      --app-success: #16A34A;
+      --app-warning: #D97706;
+      --app-danger: #DC2626;
+      border-color: #CBD5E1;
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, 0.8) inset,
+        0 24px 48px -24px rgba(15, 23, 42, 0.22),
+        0 2px 6px rgba(15, 23, 42, 0.06);
+    }
+    .desktop-window.theme-changing,
+    .desktop-window.theme-changing *,
+    .desktop-window.theme-changing *::before,
+    .desktop-window.theme-changing *::after {
+      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease !important;
     }
     .win-titlebar {
       height: 38px;
@@ -312,114 +356,179 @@
       justify-content: space-between;
       gap: 8px;
     }
-    .win-node-meta { display: flex; align-items: center; gap: 7px; min-width: 0; font-weight: 500; }
-    .win-node-meta svg { width: 13px; height: 13px; flex-shrink: 0; }
-    .win-node-meta svg.tree-crown { width: 11px; height: 11px; }
-    .win-node-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .win-actions { display: flex; gap: 4px; color: var(--app-muted); }
-    .win-actions svg { width: 13px; height: 13px; }
+    .win-node-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
+    .win-node-meta .tree-cli svg { width: 15px; height: 15px; }
+    .win-node-meta svg.tree-crown { width: 12px; height: 12px; }
+    .win-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+    .win-node-badges { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+    .win-node-badge {
+      max-width: 120px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      border-radius: 999px;
+      background: var(--app-fill-1);
+      padding: 2px 8px;
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--app-muted);
+    }
+    .win-node-badge.mode { font-weight: 400; }
+    .win-actions { display: flex; gap: 2px; color: var(--app-muted); flex-shrink: 0; }
+    .win-action-btn {
+      width: 26px; height: 26px;
+      display: grid; place-items: center;
+      border: 0; border-radius: 7px;
+      background: transparent; color: var(--app-muted);
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .win-action-btn:hover { background: var(--app-fill-2); color: var(--app-ink); }
+    .win-action-btn.danger:hover { color: var(--app-danger); }
+    .win-action-btn svg { width: 13.5px; height: 13.5px; }
 
     .win-body {
       display: grid;
-      grid-template-columns: 42px 204px minmax(0, 1fr);
-      height: 350px;
+      grid-template-columns: 44px 212px minmax(0, 1fr);
+      height: 368px;
     }
     .win-rail {
+      background: var(--app-bg);
       border-right: 1px solid var(--app-line);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 8px 0;
+      padding: 9px 0;
       color: var(--app-muted);
     }
-    .rail-top { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+    .rail-top, .rail-bottom { display: flex; flex-direction: column; gap: 6px; align-items: center; }
+    .rail-divider { width: 22px; height: 1px; background: var(--app-line); margin: 2px 0; }
     .rail-item {
-      width: 28px; height: 28px;
+      width: 32px; height: 32px;
       display: grid; place-items: center;
-      border-radius: 8px;
-      font-size: 11.5px; font-weight: 600;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--app-muted);
+      font-size: 12.5px; font-weight: 600;
     }
+    .rail-item.muted-tile { background: var(--app-fill-1); }
     .rail-item.on { background: var(--app-selected); color: var(--app-ink); position: relative; }
     .rail-item.on::before {
-      content: ""; position: absolute; left: -7px; top: 7px; bottom: 7px; width: 2px;
-      border-radius: 2px; background: var(--app-ink);
+      content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 2.5px;
+      border-radius: 2px; background: var(--app-accent);
     }
-    .rail-item svg { width: 14px; height: 14px; }
+    .rail-btn { cursor: pointer; transition: background 0.14s ease, color 0.14s ease, transform 0.18s var(--ease); }
+    .rail-btn:hover { background: var(--app-fill-2); color: var(--app-ink); }
+    .rail-btn:active svg { transform: rotate(24deg) scale(0.92); }
+    .rail-btn svg { transition: transform 0.25s var(--ease); }
+    .rail-item svg { width: 14.5px; height: 14.5px; }
 
     .win-tree {
       background: var(--app-panel);
       border-right: 1px solid var(--app-line);
-      padding: 8px 6px;
+      padding: 0 4px 8px;
       overflow-y: auto;
     }
+    .win-tree-head {
+      height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 8px 2px 10px;
+      color: var(--app-muted);
+    }
+    .win-tree-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .win-tree-title svg { width: 13px; height: 13px; color: var(--app-faint); }
+    .win-tree-count {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      background: var(--app-fill-2);
+      padding: 2px 6px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.1;
+      font-weight: 400;
+      color: var(--app-muted);
+    }
+    .win-tree-add { display: grid; place-items: center; width: 22px; height: 22px; color: var(--app-muted); }
+    .win-tree-add svg { width: 13px; height: 13px; }
     .tree-row {
       position: relative;
-      height: 28px;
+      height: 36px;
       display: flex;
       align-items: center;
       width: 100%;
       border: 0;
       background: transparent;
       color: var(--app-ink);
-      font-size: 12px;
+      font-size: 12.5px;
       font-family: var(--font-sans);
       text-align: left;
-      padding: 0 6px 0 calc(4px + var(--depth, 0) * 14px);
-      border-radius: 4px;
-      gap: 5px;
+      padding: 0 6px 0 calc(6px + var(--depth, 0) * 13px);
+      border-radius: 6px;
+      gap: 6px;
       transition: background 0.12s ease;
     }
-    .tree-row:hover { background: rgba(40, 40, 46, 0.7); }
+    .tree-row:hover { background: var(--app-fill-1); }
     .tree-row[aria-selected="true"] { background: var(--app-selected); }
-    .tree-row:focus-visible { outline: 1px solid #5B9CF5; outline-offset: -1px; }
+    .tree-row:focus-visible { outline: 1px solid var(--app-accent); outline-offset: -1px; }
     .tree-chev {
-      width: 12px; height: 12px; flex-shrink: 0;
+      width: 13px; height: 13px; flex-shrink: 0;
       color: var(--app-muted);
       display: grid; place-items: center;
     }
     .tree-chev svg { width: 11px; height: 11px; }
     .tree-chev.leaf { visibility: hidden; }
-    .tree-cli { width: 14px; height: 14px; flex-shrink: 0; display: grid; place-items: center; }
-    .tree-cli svg { width: 13px; height: 13px; }
+    .tree-cli { width: 15px; height: 15px; flex-shrink: 0; display: grid; place-items: center; color: var(--app-muted); }
+    .tree-row[aria-selected="true"] .tree-cli, .win-node-meta .tree-cli { color: var(--app-ink); }
+    .tree-cli svg { width: 14px; height: 14px; }
     .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .tree-crown { width: 11px; height: 11px; color: #E5B567; flex-shrink: 0; }
+    .tree-crown { width: 11px; height: 11px; color: var(--app-warning); flex-shrink: 0; }
     .tree-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-    .dot-idle { background: #4CC38A; }
-    .dot-running { background: #5B9CF5; animation: pulse-dot 1.6s ease-in-out infinite; }
-    .dot-warn { background: #E5B567; }
+    .dot-idle { background: var(--app-success); }
+    .dot-running { background: var(--app-accent); animation: pulse-dot 1.6s ease-in-out infinite; }
+    .dot-warn { background: var(--app-warning); }
+    .dot-stopped { background: var(--app-faint); }
     @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
     .win-term {
-      background: var(--app-bg);
-      padding: 10px 12px;
+      background: var(--app-terminal);
+      padding: 12px 14px;
       overflow: auto;
       font-family: var(--font-mono);
       font-size: 11px;
-      line-height: 1.6;
+      line-height: 1.65;
       user-select: text;
     }
-    .term-line { white-space: pre-wrap; word-break: break-word; color: #C8C8D0; }
+    .term-line { white-space: pre-wrap; word-break: break-word; color: var(--app-term-fg); }
     .term-line.dim { color: var(--app-muted); }
-    .term-line.blue { color: #7DB3FF; }
-    .term-line.green { color: #4CC38A; }
-    .term-line.amber { color: #E5B567; }
-    .term-line.red { color: #E06C75; }
-    .term-line.bright { color: #FFFFFF; font-weight: 500; }
+    .term-line.blue { color: var(--app-accent); }
+    .term-line.green { color: var(--app-success); }
+    .term-line.amber { color: var(--app-warning); }
+    .term-line.red { color: var(--app-danger); }
+    .term-line.bright { color: var(--app-term-bright); font-weight: 500; }
     .term-caret {
       display: inline-block; width: 6px; height: 12px;
-      background: #8B8B96; vertical-align: -2px; margin-left: 2px;
+      background: var(--app-muted); vertical-align: -2px; margin-left: 2px;
     }
 
     .ctx-menu {
       position: absolute;
       z-index: 20;
-      min-width: 164px;
+      min-width: 172px;
       background: var(--app-elevated);
-      border: 1px solid #3A3A44;
+      border: 1px solid var(--app-line-strong);
       border-radius: 10px;
       padding: 5px;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
       font-size: 12px;
     }
     .ctx-menu button {
@@ -429,7 +538,8 @@
     }
     .ctx-menu button:hover { background: var(--app-selected); }
     .ctx-menu button span:last-child { color: var(--app-muted); font-size: 11px; }
-    .ctx-menu button.danger { color: #E06C75; }
+    .ctx-menu button.danger { color: var(--app-danger); }
+    .ctx-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     /* Context Purity Strip beneath Desktop Window */
     .purity-strip {
@@ -830,7 +940,7 @@
     .preset-table td { padding: 9px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
     .preset-table tr:last-child td { border-bottom: 0; }
     .preset-table .cli-cell { font-weight: 600; display: flex; align-items: center; gap: 8px; }
-    .preset-table .cli-cell svg { width: 14px; height: 14px; flex-shrink: 0; }
+    .preset-table .cli-cell svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--muted); }
     .preset-table code { font-size: 11.5px; color: var(--muted); }
     .alias-band {
       padding: 14px 16px;
@@ -1051,17 +1161,81 @@
     }
     .base-btn:hover { border-color: #B4C1D4; color: var(--ink); }
     .base-btn[aria-pressed="true"] { background: var(--leader-soft); border-color: var(--leader); color: var(--leader); font-weight: 600; }
-    .mode-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .mode-btn {
-      border: 1px solid var(--line); background: var(--surface); border-radius: 8px;
-      padding: 7px 6px; font-size: 12.5px; font-weight: 600; color: var(--muted);
+    .mode-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--inset);
     }
-    .mode-btn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .mode-btn {
+      flex: 1 1 132px;
+      min-width: 0;
+      min-height: 38px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      padding: 5px 8px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .mode-btn:hover:not(:disabled) { color: var(--ink); background: rgba(255, 255, 255, 0.55); }
+    .mode-btn .mode-label { font-size: 12px; font-weight: 600; line-height: 1.3; text-align: center; }
+    .mode-btn .mode-id { font-family: var(--font-mono); font-size: 10.5px; font-weight: 400; color: var(--faint); line-height: 1.3; }
+    .mode-btn[aria-checked="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1), inset 0 0 0 1px rgba(213, 221, 232, 0.85);
+    }
+    .mode-btn[aria-checked="true"] .mode-id { color: var(--leader); font-weight: 500; }
+    .mode-btn-single {
+      flex: 1 1 100%;
+      cursor: not-allowed;
+      background: var(--inset-soft);
+      border-color: var(--line);
+      color: var(--muted);
+      opacity: 0.78;
+    }
+    .mode-btn-single .mode-label { font-weight: 600; }
+    .mode-note { margin-top: 7px; font-size: 11.5px; color: var(--faint); line-height: 1.45; }
     .alias-out { padding: 20px 22px; background: var(--inset-soft); display: flex; flex-direction: column; gap: 14px; }
-    .inherit-list { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
-    .inherit-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+    .inherit-list { display: flex; flex-direction: column; gap: 7px; font-size: 12px; margin: 0; }
+    .inherit-row { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 10px; align-items: baseline; }
     .inherit-row dt { color: var(--muted); font-weight: 500; }
-    .inherit-row dd { margin: 0; font-family: var(--font-mono); font-size: 11.5px; word-break: break-word; }
+    .inherit-row dd { margin: 0; font-family: var(--font-mono); font-size: 11px; line-height: 1.55; word-break: break-word; overflow-wrap: anywhere; color: var(--ink); }
+
+    /* Per-CLI Permission Mode Matrix */
+    .matrix-panel { margin-top: 28px; margin-bottom: 72px; }
+    .matrix-scroll { overflow-x: auto; }
+    .matrix-table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12.5px; }
+    .matrix-table th {
+      text-align: left; font-weight: 600; color: var(--muted); font-size: 11.5px;
+      padding: 11px 16px; background: var(--inset-soft); border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    .matrix-table td { padding: 12px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .matrix-table tr:last-child td { border-bottom: 0; }
+    .matrix-cli { display: flex; align-items: center; gap: 9px; font-weight: 600; white-space: nowrap; }
+    .matrix-cli svg { width: 15px; height: 15px; color: var(--muted); flex-shrink: 0; }
+    .matrix-cli code { font-size: 11px; color: var(--faint); font-weight: 400; }
+    .matrix-modes { display: flex; flex-wrap: wrap; gap: 4px; }
+    .matrix-mode-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line);
+      background: var(--inset-soft); font-size: 11px; font-weight: 500; white-space: nowrap;
+    }
+    .matrix-mode-chip code { font-size: 10px; color: var(--muted); }
+    .matrix-flags { display: flex; flex-direction: column; gap: 4px; font-family: var(--font-mono); font-size: 11px; line-height: 1.5; }
+    .matrix-flags span { color: var(--ink); overflow-wrap: anywhere; }
+    .matrix-flags b { color: var(--leader); font-weight: 500; }
+    .matrix-table td > code { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; word-break: break-word; }
 
     /* Copy Button */
     .copy-btn {
@@ -1149,6 +1323,9 @@
       .win-crumb { width: auto; flex: 1; padding-right: 8px; }
       .win-crumb .slash, .win-crumb .task { display: none; }
       .win-nodebar { flex: 0 0 auto; padding-left: 10px; }
+      .win-node-badges { display: none; }
+      .win-body { grid-template-columns: 128px minmax(0, 1fr); height: 344px; }
+      .tree-row { height: 34px; font-size: 11.5px; }
     }
 
     /* ---------- Tab Panel Entrance & UI Kit Host Shell ---------- */
@@ -1211,10 +1388,36 @@
     <div class="container header-inner">
       <a class="brand" href="#product" data-goto-tab="product" aria-label="Agent Studio home">
         <svg viewBox="0 0 28 28" fill="none" aria-hidden="true">
-          <rect x="10" y="2.5" width="8" height="8" rx="2.2" fill="#2563EB" />
-          <path d="M14 10.5V16.5M6.5 16.5H21.5M6.5 16.5V20M21.5 16.5V20" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-          <rect x="2.5" y="18.5" width="8" height="7" rx="2" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8" />
-          <rect x="17.5" y="18.5" width="8" height="7" rx="2" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" />
+          <defs>
+            <linearGradient id="brandBg" x1="4" y1="2" x2="24" y2="26" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#1E273B" />
+              <stop offset="0.55" stop-color="#121826" />
+              <stop offset="1" stop-color="#0A0E18" />
+            </linearGradient>
+            <linearGradient id="brandLeader" x1="8" y1="5" x2="20" y2="13" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#FFFFFF" />
+              <stop offset="1" stop-color="#DCE6F5" />
+            </linearGradient>
+            <linearGradient id="brandCobalt" x1="5" y1="14" x2="14" y2="21" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#60A5FA" />
+              <stop offset="1" stop-color="#2563EB" />
+            </linearGradient>
+            <linearGradient id="brandTeal" x1="14" y1="15" x2="23" y2="22" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#2DD4BF" />
+              <stop offset="1" stop-color="#0D9488" />
+            </linearGradient>
+          </defs>
+          <rect x="1" y="1" width="26" height="26" rx="7" fill="url(#brandBg)" />
+          <rect x="1.5" y="1.5" width="25" height="25" rx="6.5" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1" />
+          <path d="M14 12.6V15.4M10.2 12.1V15.2M17.8 12.1V16" stroke="#94A3B8" stroke-opacity="0.48" stroke-width="0.9" stroke-linecap="round" />
+          <path d="M5.2 17.7L9.6 20.3L14 17.7V19.2L9.6 21.8L5.2 19.2Z" fill="#1D4ED8" />
+          <path d="M9.6 15.1L14 17.7L9.6 20.3L5.2 17.7Z" fill="url(#brandCobalt)" />
+          <path d="M14 18.8L18.4 21.4L22.8 18.8V20.3L18.4 22.9L14 20.3Z" fill="#0F766E" />
+          <path d="M18.4 16.2L22.8 18.8L18.4 21.4L14 18.8Z" fill="url(#brandTeal)" />
+          <path d="M8 9.2L14 12.7L20 9.2V10.6L14 14.1L8 10.6Z" fill="#94A3B8" />
+          <path d="M14 5.7L20 9.2L14 12.7L8 9.2Z" fill="url(#brandLeader)" />
+          <path d="M14 7.4L16.4 8.9L14 10.4L11.6 8.9Z" fill="#3B82F6" />
+          <path d="M14 7.4L16.4 8.9L14 9.5L11.6 8.9Z" fill="#93C5FD" fill-opacity="0.6" />
         </svg>
         <span>Agent Studio</span>
       </a>
@@ -1264,31 +1467,52 @@
           <div class="preview-wrap">
             <div class="preview-hint">
               <span><strong>Interactive desktop preview</strong></span>
-              <span>Click a node to switch terminals, right-click for actions</span>
+              <span>Click a node to switch terminals, right-click for actions, or toggle theme in the rail</span>
             </div>
-            <div class="desktop-window" id="desktop-window">
+            <div class="desktop-window" id="desktop-window" data-preview-theme="dark">
               <div class="win-titlebar">
                 <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
                 <div class="win-crumb"><span class="proj">acme-app</span><span class="slash">/</span><span class="task">v2-launch</span></div>
                 <div class="win-nodebar">
                   <div class="win-node-meta" id="win-node-meta"></div>
-                  <div class="win-actions" aria-hidden="true">
-                    <svg viewBox="0 0 16 16" fill="none"><path d="M3 3.5h4l1.5 2H13v7H3v-9Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-                    <svg viewBox="0 0 16 16" fill="none"><path d="M12.5 6A5 5 0 1 0 13 9.5M12.5 2.5V6H9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    <svg viewBox="0 0 16 16" fill="none"><rect x="4" y="4" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3"/></svg>
+                  <div class="win-actions">
+                    <button class="win-action-btn" type="button" id="win-copy-id" aria-label="Copy node ID" title="Copy ID">
+                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.5v-2A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" stroke="currentColor" stroke-width="1.4"/></svg>
+                    </button>
+                    <button class="win-action-btn" type="button" id="win-open-folder" aria-label="Open node directory" title="Open in Finder">
+                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h4.5A1.5 1.5 0 0 1 14 6.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button class="win-action-btn" type="button" id="win-restart" aria-label="Restart node" title="Restart">
+                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.5 6A5 5 0 1 0 13 9.5M12.5 2.5V6H9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button class="win-action-btn danger" type="button" id="win-stop" aria-label="Stop node" title="Stop">
+                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4"/></svg>
+                    </button>
                   </div>
                 </div>
               </div>
               <div class="win-body">
-                <div class="win-rail" aria-hidden="true">
-                  <div class="rail-top">
+                <div class="win-rail" aria-label="Projects and appearance">
+                  <div class="rail-top" aria-hidden="true">
                     <div class="rail-item on">A</div>
-                    <div class="rail-item">D</div>
-                    <div class="rail-item"><svg viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></div>
+                    <div class="rail-item muted-tile">D</div>
                   </div>
-                  <div class="rail-item"><svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.3"/><path d="M8 2v1.5M8 12.5V14M2 8h1.5M12.5 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div>
+                  <div class="rail-bottom">
+                    <div class="rail-item" aria-hidden="true" title="New project"><svg viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
+                    <div class="rail-divider" aria-hidden="true"></div>
+                    <button class="rail-item rail-btn" type="button" id="preview-theme-toggle" aria-label="Switch preview to light theme" title="Switch to light mode" aria-pressed="false">
+                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.75"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+                    </button>
+                    <div class="rail-item" aria-hidden="true" title="Settings &amp; Skill"><svg viewBox="0 0 24 24" fill="none"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+                  </div>
                 </div>
-                <div class="win-tree" role="tree" aria-label="Agent org tree" id="win-tree"></div>
+                <div class="win-tree">
+                  <div class="win-tree-head">
+                    <span class="win-tree-title"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.75"/><rect x="2" y="16" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.75"/><rect x="16" y="16" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.75"/><path d="M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" stroke="currentColor" stroke-width="1.75"/></svg>Agents <span class="win-tree-count">6</span></span>
+                    <span class="win-tree-add" aria-hidden="true" title="Recruit child"><svg viewBox="0 0 24 24" fill="none"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="1.75"/><path d="M19 8v6M22 11h-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></span>
+                  </div>
+                  <div role="tree" aria-label="Agent org tree" id="win-tree"></div>
+                </div>
                 <div class="win-term" id="win-term" aria-live="polite"></div>
               </div>
               <div class="ctx-menu" id="ctx-menu" hidden></div>
@@ -1481,10 +1705,11 @@
             <div class="chapter-copy">
               <span class="chapter-index">Chapter 03</span>
               <h3>Every CLI, zero lock-in.</h3>
-              <p>Built-in presets cover public coding CLIs. Need your own launcher? Register a wrapper alias that inherits the base CLI's flags and session resume. Every task stays isolated in one shared folder.</p>
+              <p>Seven built-in presets expose their real per-CLI permission modes instead of a lowest-common-denominator toggle. Every new task starts with a root <code class="mono" style="font-size:14px">leader</code> (customizable name, default <code class="mono" style="font-size:14px">leader</code>) in an isolated shared workspace.</p>
               <ul class="chapter-points">
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Aliases inherit permission flags, <code>--model</code>, and native UUID resume.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Automatic <code>.gitignore</code> keeps parallel task databases out of <code>git status</code>.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Exact per-CLI modes: <code>claude</code> 4 (incl. <code>plan</code>), <code>agy</code> 5 (incl. <code>accept-edits</code>), <code>opencode</code> Default-only.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Automatic local &amp; BYOK model discovery from TOML/JSON configs + built-in catalogs, plus free-text custom model input.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Wrapper aliases inherit base modes, <code>--model</code>, and resume; automatic <code>.gitignore</code> keeps <code>git status</code> clean.</span></li>
               </ul>
               <button class="btn btn-outline btn-sm" type="button" data-goto-tab="cli">Try the alias builder</button>
             </div>
@@ -1492,19 +1717,20 @@
               <div class="panel">
                 <table class="preset-table">
                   <thead>
-                    <tr><th>Built-in preset</th><th>Preset ID</th><th>Auto-edit mode flag</th></tr>
+                    <tr><th>Built-in preset</th><th>Preset ID</th><th>Permission modes</th></tr>
                   </thead>
                   <tbody>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" stroke="#D97757" stroke-width="2.4" stroke-linecap="round"/></svg>Claude Code</span></td><td><code>claude</code></td><td><code>--permission-mode acceptEdits</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="#475569" stroke-width="1.8"/><path d="M12 7.2 16.4 9.7v4.6L12 16.8l-4.4-2.5V9.7L12 7.2Z" fill="#475569" opacity=".65"/></svg>Codex</span></td><td><code>codex</code></td><td><code>--ask-for-approval never</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5c.7 5.4 4.1 8.8 9.5 9.5-5.4.7-8.8 4.1-9.5 9.5-.7-5.4-4.1-8.8-9.5-9.5 5.4-.7 8.8-4.1 9.5-9.5Z" fill="#5B9CF5"/></svg>Gemini CLI</span></td><td><code>gemini</code></td><td><code>--approval-mode auto_edit</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#2563EB" stroke-width="2"/><path d="M8 7v10M15.5 7 10.5 12l5 5" stroke="#2563EB" stroke-width="2" stroke-linecap="round"/></svg>Kimi Code</span></td><td><code>kimi</code></td><td><code>-y</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5c.7 5.4 4.1 8.8 9.5 9.5-5.4.7-8.8 4.1-9.5 9.5-.7-5.4-4.1-8.8-9.5-9.5 5.4-.7 8.8-4.1 9.5-9.5Z" fill="#8B5CF6"/></svg>Antigravity CLI</span></td><td><code>agy</code></td><td><code>--mode auto</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none"><rect x="4" y="5" width="16" height="14" rx="4" stroke="#0D9488" stroke-width="2"/><circle cx="9" cy="11" r="1.4" fill="#0D9488"/><circle cx="15" cy="11" r="1.4" fill="#0D9488"/><path d="M9 15h6" stroke="#0D9488" stroke-width="1.8" stroke-linecap="round"/></svg>OpenCode &amp; Qwen Code</span></td><td><code>opencode</code> / <code>qwen</code></td><td><code>native TUI / auto_edit</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>Claude Code</span></td><td><code>claude</code></td><td><code>4 modes · --permission-mode acceptEdits</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 7.4 16 9.7v4.6L12 16.6l-4-2.3V9.7l4-2.3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>Codex</span></td><td><code>codex</code></td><td><code>3 modes · --sandbox workspace-write</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h12l4 6-10 13L2 9l4-6Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M11 3 8 9l4 13 4-13-3-6M2 9h20" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>Gemini CLI</span></td><td><code>gemini</code></td><td><code>3 modes · --approval-mode auto_edit</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75"/><circle cx="19" cy="5" r="2" stroke="currentColor" stroke-width="1.75"/><circle cx="5" cy="19" r="2" stroke="currentColor" stroke-width="1.75"/><path d="m9.9 9.9 7.8-3.6M14.1 14.1l-7.8 3.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>Kimi Code</span></td><td><code>kimi</code></td><td><code>3 modes · -y / --auto</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m12 2 9.4 4.3a1 1 0 0 1 0 1.8L12 12.5 2.6 8.1a1 1 0 0 1 0-1.8L12 2Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="m22 12.5-10 4.6L2 12.5M22 17.5l-10 4.6L2 17.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>Antigravity CLI</span></td><td><code>agy</code></td><td><code>5 modes · --mode auto</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>OpenCode</span></td><td><code>opencode</code></td><td><code>Default only · native TUI approvals</code></td></tr>
+                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.75"/><rect x="9" y="9" width="6" height="6" stroke="currentColor" stroke-width="1.75"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>Qwen Code</span></td><td><code>qwen</code></td><td><code>3 modes · --approval-mode auto_edit</code></td></tr>
                   </tbody>
                 </table>
                 <div class="alias-band">
-                  <span><strong>Custom wrapper alias</strong> inherits base CLI capabilities</span>
+                  <span><strong>Custom wrapper alias</strong> inherits base modes, discovery &amp; resume</span>
                   <code>base_preset_id: "codex"</code>
                 </div>
                 <div class="fs-tree">
@@ -1605,23 +1831,20 @@
           <div class="alias-form">
             <div class="field">
               <label for="alias-id">Alias ID</label>
-              <input type="text" id="alias-id" value="my-codex" spellcheck="false" autocomplete="off" />
+              <input type="text" id="alias-id" value="my-claude" spellcheck="false" autocomplete="off" />
             </div>
             <div class="field">
               <label for="alias-cmd">Wrapper command</label>
-              <input type="text" id="alias-cmd" value="my-wrapper codex" spellcheck="false" autocomplete="off" />
+              <input type="text" id="alias-cmd" value="my-wrapper claude" spellcheck="false" autocomplete="off" />
             </div>
             <div class="field">
               <label>Base CLI preset</label>
-              <div class="base-grid" id="alias-bases"></div>
+              <div class="base-grid" id="alias-bases" role="group" aria-label="Base CLI preset"></div>
             </div>
             <div class="field">
-              <label>Permission mode to inherit</label>
-              <div class="mode-row" id="alias-modes">
-                <button class="mode-btn" type="button" data-amode="default" aria-pressed="false">default</button>
-                <button class="mode-btn" type="button" data-amode="auto" aria-pressed="true">auto</button>
-                <button class="mode-btn" type="button" data-amode="full-access" aria-pressed="false">full-access</button>
-              </div>
+              <label id="alias-modes-label">Permission mode <span style="font-weight:400;color:var(--faint)">(exact desktop label + --mode id)</span></label>
+              <div class="mode-group" id="alias-modes" role="radiogroup" aria-labelledby="alias-modes-label"></div>
+              <div class="mode-note" id="alias-mode-note"></div>
             </div>
           </div>
           <div class="alias-out">
@@ -1636,6 +1859,29 @@
             <pre class="code-well" id="alias-preview" style="margin:0"></pre>
           </div>
         </aside>
+      </div>
+
+      <div class="container matrix-panel">
+        <div class="panel">
+          <div class="panel-bar">
+            <span>Built-in CLI capability matrix</span>
+            <span>Rendered from <code class="mono" style="font-size:11px">#preset-catalog-data</code> · verified in CI against <code class="mono" style="font-size:11px">src/shared/presets.ts</code></span>
+          </div>
+          <div class="matrix-scroll">
+            <table class="matrix-table" id="preset-matrix">
+              <thead>
+                <tr>
+                  <th scope="col">CLI Preset</th>
+                  <th scope="col">Supported Modes</th>
+                  <th scope="col">Exact CLI Flags</th>
+                  <th scope="col">Resume</th>
+                  <th scope="col">Session Capture</th>
+                </tr>
+              </thead>
+              <tbody id="preset-matrix-body"></tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1660,6 +1906,116 @@
     </div>
   </footer>
 
+  <script id="preset-catalog-data" type="application/json">
+{
+  "claude": {
+    "id": "claude",
+    "display_name": "Claude Code",
+    "command": "claude",
+    "paste_style": "bracketed",
+    "model_flag": "--model <model>",
+    "resume_example": "claude --resume <session-id>",
+    "session_capture": { "kind": "glob-newest", "pattern": "~/.claude/projects/{cwd_slug}/*.jsonl" },
+    "config_discovery": "~/.claude/settings.json, settings.local.json (model + ANTHROPIC_*_MODEL) · builtin + recent + free-text custom",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] },
+      { "id": "auto", "label": "Accept edits", "args": ["--permission-mode", "acceptEdits"] },
+      { "id": "plan", "label": "Plan", "args": ["--permission-mode", "plan"] },
+      { "id": "full-access", "label": "Bypass", "args": ["--dangerously-skip-permissions"] }
+    ]
+  },
+  "codex": {
+    "id": "codex",
+    "display_name": "Codex",
+    "command": "codex",
+    "paste_style": "bracketed",
+    "model_flag": "--model <model>",
+    "resume_example": "codex resume <session-id>",
+    "session_capture": { "kind": "glob-newest", "pattern": "~/.codex/sessions/**/*.jsonl" },
+    "config_discovery": "~/.codex/config.toml (model, profiles, model_providers, model_catalog_json) + models_cache.json · builtin + recent + custom",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] },
+      { "id": "auto", "label": "Workspace write", "args": ["--ask-for-approval", "never", "--sandbox", "workspace-write"] },
+      { "id": "full-access", "label": "Full access", "args": ["--dangerously-bypass-approvals-and-sandbox"] }
+    ]
+  },
+  "gemini": {
+    "id": "gemini",
+    "display_name": "Gemini CLI",
+    "command": "gemini",
+    "paste_style": "plain",
+    "model_flag": "--model <model>",
+    "resume_example": "gemini --resume <session-id>",
+    "session_capture": { "kind": "glob-newest", "pattern": "~/.gemini/tmp/*/chats/*.json" },
+    "config_discovery": "~/.gemini/settings.json · builtin catalog + recent + free-text custom model",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] },
+      { "id": "auto", "label": "Auto edit", "args": ["--approval-mode", "auto_edit"] },
+      { "id": "full-access", "label": "YOLO", "args": ["--yolo"] }
+    ]
+  },
+  "kimi": {
+    "id": "kimi",
+    "display_name": "Kimi Code",
+    "command": "kimi",
+    "paste_style": "bracketed",
+    "model_flag": "--model <model>",
+    "resume_example": "kimi --session <session-id>",
+    "session_capture": null,
+    "config_discovery": "~/.kimi-code/config.toml (default_model + [models.*]) + models.json, kimi-bootstrap.json · recent + free-text custom",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] },
+      { "id": "auto", "label": "Ask when needed (-y)", "args": ["-y"] },
+      { "id": "full-access", "label": "Never ask (--auto)", "args": ["--auto"] }
+    ]
+  },
+  "agy": {
+    "id": "agy",
+    "display_name": "Antigravity CLI",
+    "command": "agy",
+    "paste_style": "bracketed",
+    "model_flag": "--model <model>",
+    "resume_example": "agy --conversation <session-id>",
+    "session_capture": { "kind": "stdout-regex", "pattern": "--conversation\\s+([0-9a-fA-F-]{36})" },
+    "config_discovery": "~/.gemini/antigravity/settings.json, ~/.gemini/antigravity-cli/settings.json, ~/.config/agy/settings.json · recent + custom",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] },
+      { "id": "accept-edits", "label": "Accept edits", "args": ["--mode", "accept-edits"] },
+      { "id": "auto", "label": "Auto", "args": ["--mode", "auto"] },
+      { "id": "plan", "label": "Plan", "args": ["--mode", "plan"] },
+      { "id": "full-access", "label": "Bypass", "args": ["--dangerously-skip-permissions"] }
+    ]
+  },
+  "opencode": {
+    "id": "opencode",
+    "display_name": "OpenCode",
+    "command": "opencode",
+    "paste_style": "bracketed",
+    "model_flag": "--model <model>",
+    "resume_example": "opencode --session <session-id>",
+    "session_capture": null,
+    "config_discovery": "~/.config/opencode/opencode.json(c) (model + provider.models) · recent + free-text custom model",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] }
+    ]
+  },
+  "qwen": {
+    "id": "qwen",
+    "display_name": "Qwen Code",
+    "command": "qwen",
+    "paste_style": "plain",
+    "model_flag": "--model <model>",
+    "resume_example": "qwen --resume <session-id>",
+    "session_capture": { "kind": "glob-newest", "pattern": "~/.qwen/sessions/**/*.json" },
+    "config_discovery": "~/.qwen/settings.json · builtin catalog + recent + free-text custom model",
+    "permission_modes": [
+      { "id": "default", "label": "Default", "args": [] },
+      { "id": "auto", "label": "Auto edit", "args": ["--approval-mode", "auto_edit"] },
+      { "id": "full-access", "label": "YOLO", "args": ["--approval-mode", "yolo"] }
+    ]
+  }
+}
+  </script>
   <script src="./shared/workflow.js"></script>
   <script>
     (() => {
@@ -1906,28 +2262,36 @@
       syncFromHash();
       positionTabIndicator(false);
 
-      /* ---------- Shared CLI Icons (matching desktop renderer) ---------- */
+      /* ---------- Shared Monochrome CLI Glyphs (matching src/renderer/src/components/icons.tsx) ---------- */
       const CLI_ICONS = {
-        claude: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4" stroke="#D97757" stroke-width="2.4" stroke-linecap="round"/></svg>',
-        codex: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="#E8E8EC" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 7.2 16.4 9.7v4.6L12 16.8l-4.4-2.5V9.7L12 7.2Z" fill="#E8E8EC" opacity="0.7"/></svg>',
-        kimi: '<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="#6E8BFF" stroke-width="2"/><path d="M8 7v10M15.5 7 10.5 12l5 5" stroke="#6E8BFF" stroke-width="2" stroke-linecap="round"/></svg>',
+        claude: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>',
+        codex: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 7.4 16 9.7v4.6L12 16.6l-4-2.3V9.7l4-2.3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>',
+        gemini: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h12l4 6-10 13L2 9l4-6Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M11 3 8 9l4 13 4-13-3-6M2 9h20" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>',
+        kimi: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75"/><circle cx="19" cy="5" r="2" stroke="currentColor" stroke-width="1.75"/><circle cx="5" cy="19" r="2" stroke="currentColor" stroke-width="1.75"/><path d="m9.9 9.9 7.8-3.6M14.1 14.1l-7.8 3.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
+        agy: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m12 2 9.4 4.3a1 1 0 0 1 0 1.8L12 12.5 2.6 8.1a1 1 0 0 1 0-1.8L12 2Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="m22 12.5-10 4.6L2 12.5M22 17.5l-10 4.6L2 17.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        opencode: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+        qwen: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.75"/><rect x="9" y="9" width="6" height="6" stroke="currentColor" stroke-width="1.75"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
+        generic: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3" stroke="currentColor" stroke-width="1.75"/><path d="M12 3v4M8.5 12v1.5M15.5 12v1.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
       };
+      const SUN_ICON = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.75"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>';
+      const MOON_ICON = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>';
+      const cliGlyph = (id) => CLI_ICONS[id] || CLI_ICONS.generic;
       const CROWN = '<svg class="tree-crown" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 5.5 5 8l3-4 3 4 2.5-2.5-1 6h-9l-1-6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
       const CHEV = '<svg viewBox="0 0 16 16" fill="none"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" transform="rotate(90 8 8)"/></svg>';
 
       /* ---------- Hero Desktop Preview ---------- */
       const DEMO_NODES = [
         {
-          id: 'n-root01', name: 'leader', depth: 0, role: 'leader', preset: 'claude', status: 'idle', children: true,
+          id: 'n-root01', name: 'leader', depth: 0, role: 'leader', isRoot: true, preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'idle', children: true,
           signal: 10, noise: 4,
           desc: 'Holds your original spec and reviews concise summaries. Never reads raw build logs.',
           term: [
             ['dim', '❯ /agent-studio Ship checkout UI and billing API in parallel'],
             ['bright', 'Plan: recruit ui & api leaders, delegate implementation, keep spec aligned.'],
             ['blue', '$ studio recruit --name ui --role leader --preset claude --mode auto'],
-            ['dim', '  created n-ui8a (leader, claude, auto)'],
+            ['dim', '  Recruited ui (n-ui8a) role=leader parent=n-root01 preset=claude status=idle'],
             ['blue', '$ studio recruit --name api --role leader --preset claude --mode auto'],
-            ['dim', '  created n-api2 (leader, claude, auto)'],
+            ['dim', '  Recruited api (n-api2) role=leader parent=n-root01 preset=claude status=running'],
             ['blue', '$ studio send @ui "Own checkout layout; delegate coding to a worker"'],
             ['blue', '$ studio send @api "Own idempotent billing endpoints; delegate to a worker"'],
             ['green', '✓ @ui reported: Checkout layout merged | Verified: 16/16 tests pass, 2 review fixes verified'],
@@ -1935,23 +2299,24 @@
           ],
         },
         {
-          id: 'n-ui8a', name: 'ui', depth: 1, role: 'leader', preset: 'claude', status: 'idle', children: true,
+          id: 'n-ui8a', name: 'ui', depth: 1, role: 'leader', preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'idle', children: true,
           signal: 16, noise: 5,
           desc: 'Coordinates UI work and audits workers with bounded 4KB peeks instead of reading build logs.',
           term: [
             ['dim', '❯ studio status children'],
-            ['bright', '  ui-worker  n-wui1  running  active 6m   ctx 84%'],
-            ['bright', '  reviewer   n-rev7  idle     active 1m   ctx 18%'],
+            ['bright', 'ui-worker (n-wui1) worker status=running unread=0 children=0'],
+            ['dim', '  preset=codex model=default mode=full-access cwd=~/Projects/acme-app'],
+            ['bright', 'reviewer (n-rev7) worker status=idle unread=0 children=0'],
             ['blue', '$ studio peek @ui-worker --lines 40'],
             ['amber', '  [4KB tail] editing src/theme/tokens.css (off spec!)'],
             ['blue', '$ studio interrupt @ui-worker --message "Revert theme edits; finish checkout layout per spec"'],
-            ['green', '✓ Esc sent, prompt ready, correction delivered'],
+            ['green', 'Interrupted @ui-worker'],
             ['green', '✓ @ui-worker reported: Done: checkout layout | Verified: pnpm test (16 pass)'],
             ['dim', '❯ '],
           ],
         },
         {
-          id: 'n-wui1', name: 'ui-worker', depth: 2, role: 'worker', preset: 'codex', status: 'running', children: false,
+          id: 'n-wui1', name: 'ui-worker', depth: 2, role: 'worker', preset: 'codex', presetName: 'Codex', mode: 'full-access', modeLabel: 'Full access', status: 'running', children: false,
           signal: 12, noise: 66,
           desc: 'Absorbs Vite builds, Vitest stack traces, and trial edits safely inside its own isolated PTY.',
           term: [
@@ -1968,11 +2333,11 @@
           ],
         },
         {
-          id: 'n-rev7', name: 'reviewer', depth: 2, role: 'worker', preset: 'codex', status: 'idle', children: false,
+          id: 'n-rev7', name: 'reviewer', depth: 2, role: 'worker', preset: 'codex', presetLabel: 'my-codex', presetName: 'My Codex', mode: 'full-access', modeLabel: 'Full access', status: 'idle', children: false,
           signal: 15, noise: 3,
           desc: 'Fresh reviewer spawned via a custom alias with zero author bias and an unpolluted context.',
           term: [
-            ['dim', 'codex (alias: my-codex, base: codex)'],
+            ['dim', 'codex (alias: my-codex, inherits codex, mode: full-access)'],
             ['blue', '› Review the checkout diff against spec; report bugs concisely'],
             ['bright', 'Found 2 edge cases:'],
             ['bright', ' 1. Focus trap missing when discount dialog opens'],
@@ -1983,12 +2348,13 @@
           ],
         },
         {
-          id: 'n-api2', name: 'api', depth: 1, role: 'leader', preset: 'claude', status: 'running', children: true,
+          id: 'n-api2', name: 'api', depth: 1, role: 'leader', preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'running', children: true,
           signal: 14, noise: 5,
           desc: 'Owns the billing module spec and waits on api-worker while staying under 20% context.',
           term: [
             ['dim', '❯ studio whoami'],
-            ['dim', '  id=n-api2 role=leader parent=n-root01 children=[n-wapi]'],
+            ['dim', 'api (n-api2) role=leader status=running'],
+            ['dim', 'parent=leader (n-root01) children=api-worker(n-wapi)'],
             ['blue', '$ studio send @api-worker "Add POST /billing/webhook with idempotency key + OpenAPI spec"'],
             ['green', '✓ delivered to n-wapi'],
             ['blue', '$ studio peek @api-worker --lines 20'],
@@ -1997,7 +2363,7 @@
           ],
         },
         {
-          id: 'n-wapi', name: 'api-worker', depth: 2, role: 'worker', preset: 'codex', status: 'running', children: false,
+          id: 'n-wapi', name: 'api-worker', depth: 2, role: 'worker', preset: 'codex', presetName: 'Codex', mode: 'full-access', modeLabel: 'Full access', status: 'running', children: false,
           signal: 10, noise: 54,
           desc: 'Runs database migrations and webhook retries without waking the root leader.',
           term: [
@@ -2012,35 +2378,72 @@
         },
       ];
 
+      const desktopWin = $('#desktop-window');
+      const previewThemeBtn = $('#preview-theme-toggle');
       const treeEl = $('#win-tree');
       const termEl = $('#win-term');
       const nodeMetaEl = $('#win-node-meta');
       const ctxMenu = $('#ctx-menu');
       let selectedNode = DEMO_NODES[0];
+      const stoppedNodes = new Set();
+
+      function effectiveStatus(node) {
+        return stoppedNodes.has(node.id) ? 'stopped' : node.status;
+      }
 
       function dotClass(status) {
+        if (status === 'stopped') return 'dot-stopped';
         return status === 'running' ? 'dot-running' : status === 'starting' ? 'dot-warn' : 'dot-idle';
       }
+
+      previewThemeBtn.addEventListener('click', () => {
+        const next = desktopWin.dataset.previewTheme === 'light' ? 'dark' : 'light';
+        desktopWin.classList.add('theme-changing');
+        desktopWin.dataset.previewTheme = next;
+        const isDark = next === 'dark';
+        previewThemeBtn.innerHTML = isDark ? SUN_ICON : MOON_ICON;
+        previewThemeBtn.setAttribute('aria-pressed', String(!isDark));
+        previewThemeBtn.setAttribute('aria-label', `Switch preview to ${isDark ? 'light' : 'dark'} theme`);
+        previewThemeBtn.title = `Switch to ${isDark ? 'light' : 'dark'} mode`;
+        clearTimeout(previewThemeBtn._t);
+        previewThemeBtn._t = setTimeout(() => desktopWin.classList.remove('theme-changing'), 200);
+      });
 
       function renderTree() {
         treeEl.innerHTML = DEMO_NODES.map((n) => `
           <button class="tree-row" type="button" role="treeitem" data-node="${n.id}" style="--depth:${n.depth}"
             aria-selected="${n.id === selectedNode.id}" ${n.children ? 'aria-expanded="true"' : ''}>
             <span class="tree-chev ${n.children ? '' : 'leaf'}">${CHEV}</span>
-            <span class="tree-cli">${CLI_ICONS[n.preset]}</span>
+            <span class="tree-cli">${cliGlyph(n.preset)}</span>
             <span class="tree-name">${n.name}</span>
-            ${n.role === 'leader' ? CROWN : ''}
-            <span class="tree-dot ${dotClass(n.status)}"></span>
+            ${n.role === 'leader' && !n.isRoot ? CROWN : ''}
+            <span class="tree-dot ${dotClass(effectiveStatus(n))}"></span>
           </button>`).join('');
+      }
+
+      function renderTerm(node) {
+        const status = effectiveStatus(node);
+        termEl.innerHTML = node.term.map(([cls, txt]) => `<div class="term-line ${cls}">${esc(txt)}</div>`).join('') + (status !== 'running' ? '<span class="term-caret"></span>' : '');
       }
 
       function selectNode(id) {
         const node = DEMO_NODES.find((n) => n.id === id);
         if (!node) return;
         selectedNode = node;
-        $$('.tree-row', treeEl).forEach((r) => r.setAttribute('aria-selected', String(r.dataset.node === id)));
-        nodeMetaEl.innerHTML = `${CLI_ICONS[node.preset]}<span>${node.name}</span>${node.role === 'leader' ? CROWN : ''}<span class="tree-dot ${dotClass(node.status)}"></span>`;
-        termEl.innerHTML = node.term.map(([cls, txt]) => `<div class="term-line ${cls}">${esc(txt)}</div>`).join('') + (node.status !== 'running' ? '<span class="term-caret"></span>' : '');
+        const status = effectiveStatus(node);
+        $$('.tree-row', treeEl).forEach((r) => {
+          const active = r.dataset.node === id;
+          r.setAttribute('aria-selected', String(active));
+          const dot = $('.tree-dot', r);
+          if (dot) dot.className = `tree-dot ${dotClass(effectiveStatus(DEMO_NODES.find((n) => n.id === r.dataset.node)))}`;
+        });
+        const presetName = node.presetName || node.presetLabel || node.preset;
+        nodeMetaEl.innerHTML = `<span class="tree-cli">${cliGlyph(node.preset)}</span><span class="win-node-name">${node.name}</span>${node.role === 'leader' ? CROWN : ''}<span class="win-node-badges" title="${esc(node.preset)} · ${esc(node.mode)}"><span class="win-node-badge">${esc(presetName)}</span><span class="win-node-badge mode">${esc(node.modeLabel || node.mode)}</span></span><span class="tree-dot ${dotClass(status)}"></span>`;
+        const stopBtn = $('#win-stop');
+        const isStopped = status === 'stopped';
+        stopBtn.setAttribute('aria-label', isStopped ? 'Start node' : 'Stop node');
+        stopBtn.title = isStopped ? 'Start' : 'Stop';
+        renderTerm(node);
 
         const used = node.signal + node.noise;
         $('#purity-node').textContent = node.name;
@@ -2053,6 +2456,43 @@
         $('#purity-cap').textContent = `${used}% context used`;
         $('#purity-desc').textContent = node.desc;
       }
+
+      function appendTermLine(cls, text) {
+        const caret = $('.term-caret', termEl);
+        if (caret) caret.remove();
+        const line = document.createElement('div');
+        line.className = `term-line ${cls}`;
+        line.textContent = text;
+        termEl.appendChild(line);
+        termEl.scrollTop = termEl.scrollHeight;
+      }
+
+      $('#win-copy-id').addEventListener('click', (e) => {
+        const btn = e.currentTarget;
+        copyText(selectedNode.id, null);
+        btn.title = `Copied ${selectedNode.id}`;
+        clearTimeout(btn._t);
+        btn._t = setTimeout(() => { btn.title = 'Copy ID'; }, 1600);
+      });
+      $('#win-open-folder').addEventListener('click', () => {
+        appendTermLine('dim', `↗ openPath(~/Projects/acme-app) — ${selectedNode.id}`);
+      });
+      $('#win-restart').addEventListener('click', () => {
+        stoppedNodes.delete(selectedNode.id);
+        selectNode(selectedNode.id);
+        appendTermLine('green', `✓ session resumed (${selectedNode.id}); monotonic offset preserved`);
+      });
+      $('#win-stop').addEventListener('click', () => {
+        if (stoppedNodes.has(selectedNode.id)) {
+          stoppedNodes.delete(selectedNode.id);
+          selectNode(selectedNode.id);
+          appendTermLine('blue', `● PTY started (${selectedNode.id})`);
+        } else {
+          stoppedNodes.add(selectedNode.id);
+          selectNode(selectedNode.id);
+          appendTermLine('amber', `■ PTY stopped (${selectedNode.id}); session & disk log preserved`);
+        }
+      });
 
       treeEl.addEventListener('click', (e) => {
         const row = e.target.closest('.tree-row');
@@ -2071,13 +2511,15 @@
         e.stopPropagation();
         const node = DEMO_NODES.find((n) => n.id === row.dataset.node);
         selectNode(node.id);
+        const isStopped = stoppedNodes.has(node.id);
         ctxMenu.innerHTML = `
+          <button type="button" data-act="recruit">Recruit child <span>+</span></button>
+          <button type="button" data-act="rename">Rename <span>F2</span></button>
           <button type="button" data-act="mention">Copy @mention <span>@${node.name}</span></button>
           <button type="button" data-act="id">Copy Node ID <span>${node.id}</span></button>
-          <button type="button" data-act="rename">Rename <span>F2</span></button>
-          <button type="button" data-act="recruit">Recruit child <span>+</span></button>
           <button type="button" data-act="restart">Restart <span>↻</span></button>
-          <button type="button" data-act="delete" class="danger">Delete <span>⌫</span></button>`;
+          <button type="button" data-act="stop">${isStopped ? 'Start' : 'Stop'} <span>${isStopped ? '▶' : '■'}</span></button>
+          <button type="button" data-act="delete" class="danger" ${node.isRoot ? 'disabled title="Root leader can only be removed by deleting the task"' : ''}>Delete <span>⌫</span></button>`;
         const winRect = $('#desktop-window').getBoundingClientRect();
         ctxMenu.hidden = false;
         const mw = ctxMenu.offsetWidth;
@@ -2091,17 +2533,12 @@
       ctxMenu.addEventListener('click', (e) => {
         e.stopPropagation();
         const btn = e.target.closest('button');
-        if (!btn) return;
+        if (!btn || btn.disabled) return;
         const act = btn.dataset.act;
         if (act === 'mention') copyText(`@${selectedNode.name}`, btn);
         else if (act === 'id') copyText(selectedNode.id, btn);
-        else if (act === 'restart') {
-          selectNode(selectedNode.id);
-          const line = document.createElement('div');
-          line.className = 'term-line green';
-          line.textContent = `✓ session resumed (${selectedNode.id}); monotonic offset preserved`;
-          termEl.appendChild(line);
-        }
+        else if (act === 'restart') $('#win-restart').click();
+        else if (act === 'stop') $('#win-stop').click();
         if (act !== 'mention' && act !== 'id') hideCtxMenu();
       });
 
@@ -2311,19 +2748,24 @@
         else auditTimers.push(setTimeout(finish, 550));
       });
 
-      /* ---------- Tab 3: CLI Reference ---------- */
+      /* ---------- Tab 3: CLI Reference (audited against src/cli/studio.ts) ---------- */
       const COMMANDS = [
-        { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Create and start a child node under any parent', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --brief "Implement checkout layout + tests"', long: 'Spawns a new PTY node. Any node that gains children is automatically promoted to leader. Modes: default (normal approvals), auto (auto-accept routine edits), full-access (bypass sandbox).' },
-        { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text via bracketed paste. Accepts @name, @node-id, parent, or children. Add --stdin to pipe a file, or --interrupt to halt generation first.' },
-        { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary to your parent', syntax: 'studio report "Done: checkout UI in Checkout.tsx | Verified: pnpm test (16 pass) | Risks: none"', long: 'Workers report upward with Done, Verified, and Risks instead of raw transcripts. Keeps leader context crystal-clean while preserving a structured audit trail.' },
-        { id: 'status', cat: 'audit', catLabel: 'Supervision', desc: 'Check runtime, unread count, preset, and cwd', syntax: 'studio status children --json', long: 'Shows status, last active time, unread messages, model, and working directory for a target or all direct reports, without reading a single line of terminal output.' },
-        { id: 'peek', cat: 'audit', catLabel: 'Supervision', desc: 'Read a bounded, ANSI-stripped terminal tail', syntax: 'studio peek @ui-worker --lines 40', long: 'Reads recent output from the kernel ring buffer (capped at 60 lines and 4KB), strips ANSI escape codes, and renders carriage returns. Alias: studio tail.' },
-        { id: 'interrupt', cat: 'audit', catLabel: 'Supervision', desc: 'Send Esc and optionally deliver a redirect', syntax: 'studio interrupt @ui-worker --message "Stop refactor; finish checkout layout per spec"', long: 'Writes Esc to halt drifting generation, waits for the prompt-ready marker, then delivers your concise correction cleanly.' },
-        { id: 'delete', cat: 'team', catLabel: 'Team', desc: 'Remove a finished or stuck worker node', syntax: 'studio delete @ui-worker', long: 'Non-recursive delete refuses nodes that still have children. Pass --recursive to remove an entire subtree. The root leader can only be removed by deleting the task.' },
-        { id: 'alias', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Creates a custom preset with base_preset_id set to the base CLI. Inherits permission flags, --model handling, session capture/resume, and TUI input behavior.' },
-        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio for supported CLIs', syntax: 'node out/main/cli/studio.js skill install', long: 'Writes the skill to ~/.agents/skills, ~/.claude, ~/.codex, and ~/.gemini so agents learn orchestration only when you invoke /agent-studio, with zero startup prompt injection.' },
-        { id: 'tree', cat: 'team', catLabel: 'Team', desc: 'Print the full org tree with IDs and statuses', syntax: 'studio tree', long: 'Displays the live hierarchy of leaders and workers with immutable node IDs, roles, presets, and current running state.' },
-        { id: 'whoami', cat: 'setup', catLabel: 'Setup', desc: 'Show your own node ID, role, parent, and cwd', syntax: 'studio whoami --json', long: 'Reads AGENT_STUDIO_* environment variables to identify the current node, its parent leader, direct children, and task working directory.' },
+        { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Create and start a child leader or worker under any parent', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --brief "Implement checkout layout + tests"', long: 'Flags: --name/-n (or positional name), --parent/-p (defaults to caller, else root leader), --preset (ID, display name, or alias command; defaults to parent preset), --model/-m, --mode, --role leader|worker (default worker), --cwd, --brief, --no-start, --json. --mode accepts default | auto | plan | accept-edits | full-access; each CLI supports its own subset and falls back to default when unsupported. Any node with children becomes a leader; a task\'s custom root leader defaults to "leader".' },
+        { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text using the preset\'s paste style (bracketed or plain). Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children (broadcast). Add --stdin (or pipe non-TTY stdin) to send a file, or --interrupt to send Esc first.' },
+        { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary upstream', syntax: 'studio report "Done: checkout UI in Checkout.tsx | Verified: pnpm test (16 pass) | Notes/Risks: none"', long: 'Sends kind="report" to your parent by default (override with --to <target>). Workers report Done, Verified, and Notes/Risks instead of raw transcripts, keeping leader context clean. Supports --stdin and --json.' },
+        { id: 'inbox', cat: 'messaging', catLabel: 'Messaging', desc: 'Read recent messages sent to you and mark them read', syntax: 'studio inbox', long: 'Lists messages addressed to the current node with ISO timestamp, kind (user / send / report / system), sender node ID (or user), delivery state, and body, then clears the unread badge. Supports --json.' },
+        { id: 'status', cat: 'audit', catLabel: 'Supervision', desc: 'Check status, unread count, preset, model, mode, and cwd', syntax: 'studio status children --json', long: 'Usage: studio status [target]. With no target, shows the current node. Pass a target (e.g. @ui-worker or children) to inspect role, status, unread_count, children_count, preset, model, permission mode, ISO last_active timestamp, and cwd without reading terminal output.' },
+        { id: 'peek', cat: 'audit', catLabel: 'Supervision', desc: 'Read a bounded, ANSI-stripped terminal tail', syntax: 'studio peek @ui-worker --lines 40', long: 'Alias: studio tail. Flags: --lines/-l (default 60), --target, --json. Reads recent output from the kernel ring buffer (capped at 60 lines and 4KB), strips ANSI escape codes, and collapses carriage-return spinners.' },
+        { id: 'interrupt', cat: 'audit', catLabel: 'Supervision', desc: 'Send Esc and optionally deliver a redirect', syntax: 'studio interrupt @ui-worker --message "Stop refactor; finish checkout layout per spec"', long: 'Usage: studio interrupt <target> [--message "..."]. Writes Esc to halt generation on the target PTY. When --message is provided, waits for the prompt-ready marker and delivers your concise correction cleanly.' },
+        { id: 'start', cat: 'audit', catLabel: 'Supervision', desc: 'Start (or resume) a stopped node\'s PTY', syntax: 'studio start @ui-worker', long: 'Usage: studio start <target>. Launches the node in its configured cwd with zero startup prompt injection. When a captured session ID exists, appends the preset\'s native resume args while keeping terminal offsets monotonic.' },
+        { id: 'stop', cat: 'audit', catLabel: 'Supervision', desc: 'Stop a node\'s PTY without deleting its history', syntax: 'studio stop @ui-worker', long: 'Usage: studio stop <target>. Stops the node\'s PTY process while preserving its database record, captured session ID, and disk terminal log so it can be restarted later.' },
+        { id: 'tree', cat: 'team', catLabel: 'Team', desc: 'Print the full org tree with IDs, roles, and statuses', syntax: 'studio tree', long: 'Renders the live task hierarchy with ◆ for leaders and ○ for workers, immutable [node-id] labels, and status glyphs (● running, ○ idle, ◌ starting, × exited). Supports --json.' },
+        { id: 'whoami', cat: 'team', catLabel: 'Team', desc: 'Show your node ID, role, parent, children, and cwd', syntax: 'studio whoami --json', long: 'Queries the local kernel over loopback HTTP using AGENT_STUDIO_URL and your bearer AGENT_STUDIO_TOKEN to print your node name, ID, role, status, task, project, cwd, parent, and direct children.' },
+        { id: 'rename', cat: 'team', catLabel: 'Team', desc: 'Rename a node in the org tree', syntax: 'studio rename @ui-worker checkout-worker', long: 'Usage: studio rename <target> <new-name>. Updates the node\'s display name (also addressable as @<new-name>). Equivalent to pressing F2 or double-clicking a row in the desktop Agents sidebar.' },
+        { id: 'delete', cat: 'team', catLabel: 'Team', desc: 'Remove a finished or stuck worker node', syntax: 'studio delete @ui-worker', long: 'Usage: studio delete <target> [--recursive]. Non-recursive delete refuses nodes that still have children. Pass --recursive to remove an entire subtree. The root leader can only be removed by deleting the task.' },
+        { id: 'list-presets', cat: 'setup', catLabel: 'Setup', desc: 'List built-in CLI presets and custom aliases', syntax: 'studio list-presets', long: 'Alias: studio presets. Prints every preset ID, launch command, and inherited base preset (e.g. "my-codex my-wrapper codex (inherits codex)"). Supports --json.' },
+        { id: 'alias add', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Flags: --id, --base <preset>, --command "<cmd...>", --name "<display>" (defaults to --id). Creates a preset with base_preset_id set to --base, inheriting its exact permission_modes, --model flag, session capture/resume args, prompt-ready regex, and paste style.' },
+        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Writes SKILL.md to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, and ~/.codex/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in Settings → Install Skill.' },
       ];
       let cliFilter = 'all';
       let selectedCmd = COMMANDS[0];
@@ -2363,40 +2805,86 @@
       renderCmdList();
       selectCmd('recruit');
 
-      /* ---------- Tab 3: Custom Alias Builder (exact flags from src/shared/presets.ts) ---------- */
-      const PRESETS = {
-        codex: { label: 'Codex', auto: '--ask-for-approval never --sandbox workspace-write', full: '--dangerously-bypass-approvals-and-sandbox', resume: 'codex resume <uuid>', capture: '~/.codex/sessions/**/*.jsonl', paste: 'bracketed' },
-        claude: { label: 'Claude Code', auto: '--permission-mode acceptEdits', full: '--dangerously-skip-permissions', resume: 'claude --resume <uuid>', capture: '~/.claude/projects/{cwd}/*.jsonl', paste: 'bracketed' },
-        kimi: { label: 'Kimi Code', auto: '-y', full: '--auto', resume: 'kimi --session <id>', capture: 'native session store', paste: 'bracketed' },
-        agy: { label: 'Antigravity CLI', auto: '--mode auto', full: '--dangerously-skip-permissions', resume: 'agy --conversation <uuid>', capture: 'stdout UUID capture', paste: 'bracketed' },
-        gemini: { label: 'Gemini CLI', auto: '--approval-mode auto_edit', full: '--yolo', resume: 'gemini --resume <id>', capture: '~/.gemini/tmp/*/chats/*.json', paste: 'plain' },
-        opencode: { label: 'OpenCode', auto: '(none required)', full: '(none required)', resume: 'opencode --session <id>', capture: 'native session store', paste: 'bracketed' },
-        qwen: { label: 'Qwen Code', auto: '--approval-mode auto_edit', full: '--approval-mode yolo', resume: 'qwen --resume <id>', capture: '~/.qwen/sessions/**/*.json', paste: 'plain' },
+      /* ---------- Tab 3: Canonical Preset Catalog & Per-CLI Capability Matrix ---------- */
+      const PRESETS = JSON.parse($('#preset-catalog-data').textContent);
+      const PRESET_IDS = Object.keys(PRESETS);
+      const preferredPermissionMode = (modes) => modes.find((m) => m.id === 'auto') ?? modes[0] ?? { id: 'default', label: 'Default', args: [] };
+      const formatCapture = (capture) => {
+        if (!capture) return 'Native session store';
+        return capture.kind === 'stdout-regex' ? `stdout regex: ${capture.pattern}` : capture.pattern;
       };
-      let aliasBase = 'codex';
-      let aliasMode = 'auto';
 
-      $('#alias-bases').innerHTML = Object.keys(PRESETS).map((id) => `
-        <button class="base-btn" type="button" data-base="${id}" aria-pressed="${id === aliasBase}" title="${PRESETS[id].label}">${id}</button>`).join('');
+      $('#preset-matrix-body').innerHTML = PRESET_IDS.map((id) => {
+        const p = PRESETS[id];
+        const modesHtml = p.permission_modes.map((m) => `<span class="matrix-mode-chip">${esc(m.label)}<code>${esc(m.id)}</code></span>`).join('');
+        const flagged = p.permission_modes.filter((m) => m.args.length > 0);
+        const flagsHtml = flagged.length
+          ? flagged.map((m) => `<span><b>${esc(m.id)}</b> → ${esc(m.args.join(' '))}</span>`).join('')
+          : '<span>(no extra flag — native TUI approvals)</span>';
+        return `<tr>
+          <td><span class="matrix-cli">${cliGlyph(id)}${esc(p.display_name)}<code>${esc(p.id)}</code></span></td>
+          <td><div class="matrix-modes">${modesHtml}</div></td>
+          <td><div class="matrix-flags">${flagsHtml}</div></td>
+          <td><code>${esc(p.resume_example)}</code></td>
+          <td><code>${esc(formatCapture(p.session_capture))}</code></td>
+        </tr>`;
+      }).join('');
+
+      /* ---------- Tab 3: Custom Alias Builder (driven by #preset-catalog-data) ---------- */
+      let aliasBase = 'claude';
+      let aliasMode = preferredPermissionMode(PRESETS[aliasBase].permission_modes).id;
+
+      $('#alias-bases').innerHTML = PRESET_IDS.map((id) => {
+        const count = PRESETS[id].permission_modes.length;
+        return `<button class="base-btn" type="button" data-base="${id}" aria-pressed="${id === aliasBase}" title="${esc(PRESETS[id].display_name)} (${count} mode${count === 1 ? '' : 's'})">${id}</button>`;
+      }).join('');
+
+      function renderAliasModes() {
+        const p = PRESETS[aliasBase];
+        const modes = p.permission_modes;
+        const group = $('#alias-modes');
+        if (modes.length === 1) {
+          const only = modes[0];
+          group.setAttribute('aria-disabled', 'true');
+          group.innerHTML = `<button class="mode-btn mode-btn-single" type="button" role="radio" data-amode="${esc(only.id)}" aria-checked="true" disabled title="${esc(p.display_name)} manages approvals natively in its TUI"><span class="mode-label">${esc(only.label)}</span><code class="mode-id">${esc(only.id)}</code></button>`;
+        } else {
+          group.removeAttribute('aria-disabled');
+          group.innerHTML = modes.map((m) => {
+            const selected = m.id === aliasMode;
+            return `<button class="mode-btn" type="button" role="radio" data-amode="${esc(m.id)}" aria-checked="${selected}" tabindex="${selected ? '0' : '-1'}" title="--mode ${esc(m.id)}${m.args.length ? ` · ${esc(m.args.join(' '))}` : ''}"><span class="mode-label">${esc(m.label)}</span><code class="mode-id">${esc(m.id)}</code></button>`;
+          }).join('');
+        }
+        $('#alias-mode-note').textContent = modes.length === 1
+          ? `${p.display_name} exposes Default only — approvals stay inside its native TUI.`
+          : `${p.display_name} supports ${modes.length} modes. Switching CLIs keeps your mode when supported, otherwise resets via preferredPermissionMode() → auto (else default).`;
+      }
 
       function renderAlias() {
         const p = PRESETS[aliasBase];
+        const mode = p.permission_modes.find((m) => m.id === aliasMode) ?? preferredPermissionMode(p.permission_modes);
         const rawId = $('#alias-id').value.trim().replace(/\s+/g, '-') || 'my-alias';
         const rawCmd = $('#alias-cmd').value.trim().replace(/"/g, '\\"') || `my-wrapper ${aliasBase}`;
-        const modeFlags = aliasMode === 'auto' ? p.auto : aliasMode === 'full-access' ? p.full : '(normal interactive approvals)';
+        const modeArgs = mode.args.length ? mode.args.join(' ') : '(no extra flag — normal approvals)';
 
         $$('#alias-bases .base-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.base === aliasBase)));
-        $$('#alias-modes .mode-btn').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.amode === aliasMode)));
+        $$('#alias-modes .mode-btn').forEach((b) => {
+          const active = b.dataset.amode === mode.id;
+          b.setAttribute('aria-checked', String(active));
+          if (!b.disabled) b.tabIndex = active ? 0 : -1;
+        });
 
         $('#alias-inherit').innerHTML = `
-          <div class="inherit-row"><dt>Base CLI</dt><dd>${esc(p.label)} (${aliasBase})</dd></div>
-          <div class="inherit-row"><dt>Mode flags</dt><dd>${esc(modeFlags)}</dd></div>
-          <div class="inherit-row"><dt>Model flag</dt><dd>--model &lt;model&gt;</dd></div>
-          <div class="inherit-row"><dt>Resume</dt><dd>${esc(p.resume)}</dd></div>
-          <div class="inherit-row"><dt>Paste style</dt><dd>${esc(p.paste)} (waits for prompt)</dd></div>`;
+          <div class="inherit-row"><dt>Base CLI</dt><dd>${esc(p.display_name)} (${esc(p.id)})</dd></div>
+          <div class="inherit-row"><dt>Studio flag</dt><dd>--mode ${esc(mode.id)}</dd></div>
+          <div class="inherit-row"><dt>CLI mode args</dt><dd>${esc(modeArgs)}</dd></div>
+          <div class="inherit-row"><dt>Model flag</dt><dd>${esc(p.model_flag)}</dd></div>
+          <div class="inherit-row"><dt>Resume args</dt><dd>${esc(p.resume_example)}</dd></div>
+          <div class="inherit-row"><dt>Session capture</dt><dd>${esc(formatCapture(p.session_capture))}</dd></div>
+          <div class="inherit-row"><dt>Paste style</dt><dd>${esc(p.paste_style)} (waits for prompt)</dd></div>
+          <div class="inherit-row"><dt>Model discovery</dt><dd>${esc(p.config_discovery)}</dd></div>`;
 
         const addCmd = `studio alias add --id ${rawId} --base ${aliasBase} --command "${rawCmd}"`;
-        const useCmd = `studio recruit --name reviewer --preset ${rawId} --mode ${aliasMode}`;
+        const useCmd = `studio recruit --name reviewer --preset ${rawId} --mode ${mode.id}`;
         $('#alias-preview').innerHTML = `<span class="pr">$ </span>${esc(addCmd)}\n<span class="pr">$ </span>${esc(useCmd)}`;
         $('#alias-copy')._cmd = `${addCmd}\n${useCmd}`;
       }
@@ -2405,18 +2893,39 @@
         const b = e.target.closest('.base-btn');
         if (!b) return;
         aliasBase = b.dataset.base;
+        const modes = PRESETS[aliasBase].permission_modes;
+        if (!modes.some((m) => m.id === aliasMode)) {
+          aliasMode = preferredPermissionMode(modes).id;
+        }
         $('#alias-cmd').value = `my-wrapper ${aliasBase}`;
+        renderAliasModes();
         renderAlias();
       });
       $('#alias-modes').addEventListener('click', (e) => {
         const b = e.target.closest('.mode-btn');
-        if (!b) return;
+        if (!b || b.disabled) return;
         aliasMode = b.dataset.amode;
         renderAlias();
+      });
+      $('#alias-modes').addEventListener('keydown', (e) => {
+        if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+        const btns = $$('#alias-modes .mode-btn:not(:disabled)');
+        if (!btns.length) return;
+        e.preventDefault();
+        const idx = Math.max(0, btns.findIndex((b) => b.dataset.amode === aliasMode));
+        let next = idx;
+        if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = btns.length - 1;
+        else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (idx + 1) % btns.length;
+        else next = (idx - 1 + btns.length) % btns.length;
+        aliasMode = btns[next].dataset.amode;
+        renderAlias();
+        btns[next].focus();
       });
       $('#alias-id').addEventListener('input', renderAlias);
       $('#alias-cmd').addEventListener('input', renderAlias);
       $('#alias-copy').addEventListener('click', (e) => copyText(e.currentTarget._cmd, e.currentTarget));
+      renderAliasModes();
       renderAlias();
     })();
   </script>
