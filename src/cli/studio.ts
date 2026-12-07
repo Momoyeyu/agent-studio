@@ -160,7 +160,7 @@ Usage:
   studio tree
   studio list-presets
   studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m>]
-                 [--mode <mode>] [--role leader|worker] [--cwd <dir>] [--brief <text>]
+                 [--mode <mode>] [--command "<cmd>"] [--role leader|worker] [--cwd <dir>] [--brief <text>]
   studio send <target> [message...] [--stdin] [--interrupt]
   studio report [message...] [--stdin]
   studio status [target]
@@ -253,6 +253,7 @@ const main = async () => {
         preset: flags.preset,
         model: flags.model,
         mode: mode as PermissionMode | undefined,
+        startup_command: flags['startup-command'] ?? flags.command,
         role: flags.role,
         cwd: flags.cwd,
         brief: flags.brief,

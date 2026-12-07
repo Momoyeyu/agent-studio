@@ -39,6 +39,7 @@ if (!gotLock) {
       title: 'Agent Studio',
       ...(iconPath ? { icon: iconPath } : {}),
       titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+      ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 17 } } : {}),
       backgroundColor: '#17171a',
       show: false,
     })

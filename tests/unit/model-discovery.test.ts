@@ -815,6 +815,7 @@ describe('StudioDb.listRecentModels', () => {
         preset_id: 'codex',
         model: 'alpha-model',
         mode: 'default',
+        startup_command: null,
         cwd: tempHome,
         status: 'stopped',
         session_id: null,

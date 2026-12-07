@@ -129,8 +129,8 @@ export const OrgTree = ({
                 <CliIcon
                   presetId={node.preset_id}
                   presets={presets}
-                  size={16}
-                  className={isSelected ? 'text-ink' : undefined}
+                  startupCommand={node.startup_command}
+                  size={19}
                 />
               }
               label={

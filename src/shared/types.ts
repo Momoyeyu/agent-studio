@@ -85,6 +85,7 @@ export interface AgentNode {
   preset_id: string
   model: string | null
   mode: PermissionMode
+  startup_command: string | null
   cwd: string
   status: NodeStatus
   session_id: string | null
@@ -129,9 +130,10 @@ export interface RecruitInput {
   parent_id?: string | null
   name: string
   role?: NodeRole
-  preset_id: string
+  preset_id?: string
   model?: string | null
   mode?: PermissionMode
+  startup_command?: string | null
   cwd?: string | null
   brief?: string | null
   start?: boolean
@@ -147,9 +149,10 @@ export interface CreateTaskInput {
   project_id: string
   name: string
   root_name?: string
-  preset_id: string
+  preset_id?: string
   model?: string | null
   mode?: PermissionMode
+  startup_command?: string | null
 }
 
 export interface SendMessageInput {
@@ -179,4 +182,12 @@ export interface DiscoveredModel {
 export interface PresetModelsResult {
   models: DiscoveredModel[]
   default_model: string | null
+}
+
+export interface SkillStatus {
+  installed: boolean
+  up_to_date: boolean
+  installed_paths: string[]
+  missing_paths: string[]
+  targets: string[]
 }

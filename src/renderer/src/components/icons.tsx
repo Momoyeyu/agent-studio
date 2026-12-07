@@ -1,63 +1,141 @@
-import {
-  Bot,
-  Boxes,
-  Braces,
-  Cpu,
-  Crown,
-  Gem,
-  Layers,
-  type LucideIcon,
-  Orbit,
-  Sparkles,
-} from 'lucide-react'
-import { useId } from 'react'
+import { Crown, Terminal } from 'lucide-react'
+import { useId, useState } from 'react'
 import { cn } from '@/ui'
 import type { CommandPreset, NodeRole } from '../../../shared/types.ts'
+import agyIcon from '../assets/cli-icons/agy.png'
+import claudeIcon from '../assets/cli-icons/claude.png'
+import codexIcon from '../assets/cli-icons/codex.png'
+import geminiIcon from '../assets/cli-icons/gemini.png'
+import kimiIcon from '../assets/cli-icons/kimi.png'
+import opencodeIcon from '../assets/cli-icons/opencode.svg'
+import qwenIcon from '../assets/cli-icons/qwen.png'
 
-const BRAND_ICONS: Record<string, LucideIcon> = {
-  claude: Sparkles,
-  codex: Boxes,
-  gemini: Gem,
-  kimi: Orbit,
-  agy: Layers,
-  opencode: Braces,
-  qwen: Cpu,
+interface CliLogoSpec {
+  src: string
+  surface: string
+  label: string
+}
+
+const CLI_LOGOS: Record<string, CliLogoSpec> = {
+  claude: { src: claudeIcon, surface: '#f7f5f2', label: 'Claude Code' },
+  codex: { src: codexIcon, surface: '#f4f4f4', label: 'Codex' },
+  gemini: { src: geminiIcon, surface: '#f4f4f4', label: 'Gemini CLI' },
+  kimi: { src: kimiIcon, surface: '#f4f8ff', label: 'Kimi Code' },
+  agy: { src: agyIcon, surface: '#f4f4f4', label: 'Antigravity CLI' },
+  opencode: { src: opencodeIcon, surface: '#f4f4f4', label: 'OpenCode' },
+  qwen: { src: qwenIcon, surface: '#f4f8ff', label: 'Qwen Code' },
+}
+
+const inferBrandFromCommand = (command: string | null | undefined): string | null => {
+  if (!command?.trim()) return null
+  const tokens = command
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok && tok !== 'env' && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok))
+  for (const tok of tokens.slice(0, 4)) {
+    if (tok.startsWith('-')) continue
+    const clean = tok
+      .replace(/^["']|["']$/g, '')
+      .replace(/^.*[\\/]/, '')
+      .toLowerCase()
+      .replace(/\.(cmd|bat|exe|ps1)$/u, '')
+    if (CLI_LOGOS[clean]) return clean
+    if (clean === 'claude-code') return 'claude'
+    if (clean === 'gemini-cli') return 'gemini'
+    if (clean === 'qwen-code') return 'qwen'
+    if (clean === 'opencode-ai') return 'opencode'
+    if (clean === 'kimi-cli') return 'kimi'
+  }
+  return null
 }
 
 export const resolvePresetBrand = (
   preset: CommandPreset | undefined,
-  presets: CommandPreset[]
+  presets: CommandPreset[],
+  startupCommand?: string | null
 ): string => {
+  const fromStartup = inferBrandFromCommand(startupCommand)
+  if (fromStartup) return fromStartup
   if (!preset) return 'generic'
   if (preset.base_preset_id) {
     const base = presets.find((p) => p.id === preset.base_preset_id)
     if (base) return resolvePresetBrand(base, presets)
     return preset.base_preset_id
   }
-  return BRAND_ICONS[preset.id] ? preset.id : preset.command
+  return CLI_LOGOS[preset.id] ? preset.id : (inferBrandFromCommand(preset.command) ?? 'generic')
 }
 
 export const CliIcon = ({
   presetId,
   presets,
-  size = 16,
+  startupCommand,
+  size = 18,
   className,
 }: {
   presetId: string
   presets: CommandPreset[]
+  startupCommand?: string | null
   size?: number
   className?: string
 }) => {
   const preset = presets.find((p) => p.id === presetId)
-  const brand = resolvePresetBrand(preset, presets)
-  const Icon = BRAND_ICONS[brand] ?? Bot
+  const brand = resolvePresetBrand(preset, presets, startupCommand)
+  const logo = CLI_LOGOS[brand]
+  const isAlias = Boolean(preset?.base_preset_id)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+
+  if (!logo || failedSrc === logo.src) {
+    return (
+      <span
+        aria-hidden="true"
+        className={cn(
+          'inline-flex shrink-0 items-center justify-center rounded-[5px] border border-line bg-fill-2 text-muted',
+          className
+        )}
+        style={{ width: size, height: size }}
+      >
+        <Terminal size={Math.max(11, Math.round(size * 0.62))} strokeWidth={1.85} />
+      </span>
+    )
+  }
+
+  const innerSize = Math.max(12, Math.round(size * 0.78))
+  const badgeSize = Math.max(8, Math.round(size * 0.44))
+
   return (
-    <Icon
-      size={size}
-      strokeWidth={1.75}
+    <span
+      data-cli-brand={brand}
+      data-cli-alias={isAlias || undefined}
       aria-hidden="true"
-      className={cn('shrink-0 text-muted', className)}
-    />
+      className={cn(
+        'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-black/10 dark:border-white/15',
+        className
+      )}
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: logo.surface,
+      }}
+    >
+      <img
+        src={logo.src}
+        alt=""
+        decoding="sync"
+        width={innerSize}
+        height={innerSize}
+        onError={() => setFailedSrc(logo.src)}
+        className="pointer-events-none select-none"
+        style={{ width: innerSize, height: innerSize, objectFit: 'contain' }}
+      />
+      {isAlias && (
+        <span
+          className="absolute right-0 bottom-0 flex items-center justify-center rounded-tl-[3px] border-t border-l border-line bg-panel text-accent"
+          style={{ width: badgeSize, height: badgeSize }}
+        >
+          <Terminal size={Math.max(6, Math.round(badgeSize * 0.68))} strokeWidth={2.5} />
+        </span>
+      )}
+    </span>
   )
 }
 

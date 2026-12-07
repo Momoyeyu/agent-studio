@@ -4,7 +4,7 @@ import type { AgentNode, CommandPresetInput, PermissionMode, StudioEvent } from 
 import { discoverPresetModels } from './model-discovery.ts'
 import { resolvePreset } from './presets.ts'
 import type { StudioService } from './service.ts'
-import { installAgentStudioSkill } from './skill.ts'
+import { getAgentStudioSkillStatus, installAgentStudioSkill } from './skill.ts'
 
 interface CallerContext {
   isMaster: boolean
@@ -104,9 +104,10 @@ export const startControlServer = async (input: {
           project_id: String(body.project_id ?? ''),
           name: String(body.name ?? ''),
           root_name: typeof body.root_name === 'string' ? body.root_name : undefined,
-          preset_id: String(body.preset_id ?? ''),
+          preset_id: typeof body.preset_id === 'string' ? body.preset_id : undefined,
           model: typeof body.model === 'string' ? body.model : null,
           mode: (body.mode as PermissionMode | undefined) ?? 'default',
+          startup_command: typeof body.startup_command === 'string' ? body.startup_command : null,
         })
       }
       case 'task.rename':
@@ -152,9 +153,20 @@ export const startControlServer = async (input: {
             parent_id: parentId,
             name: String(body.name ?? ''),
             role: body.role === 'leader' ? 'leader' : undefined,
-            preset_id: String(body.preset_id ?? body.preset ?? ''),
+            preset_id:
+              typeof body.preset_id === 'string'
+                ? body.preset_id
+                : typeof body.preset === 'string'
+                  ? body.preset
+                  : undefined,
             model: typeof body.model === 'string' ? body.model : null,
             mode: (body.mode as PermissionMode | undefined) ?? undefined,
+            startup_command:
+              typeof body.startup_command === 'string'
+                ? body.startup_command
+                : typeof body.command === 'string'
+                  ? body.command
+                  : null,
             cwd: typeof body.cwd === 'string' ? body.cwd : null,
             brief: typeof body.brief === 'string' ? body.brief : null,
             start: body.start !== false,
@@ -286,6 +298,9 @@ export const startControlServer = async (input: {
         assertMaster(ctx)
         return service.deletePreset(String(body.id ?? ''))
 
+      case 'skill.status':
+        assertMaster(ctx)
+        return getAgentStudioSkillStatus()
       case 'skill.install':
         assertMaster(ctx)
         return installAgentStudioSkill()

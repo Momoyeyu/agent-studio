@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   preset_id TEXT NOT NULL,
   model TEXT,
   mode TEXT NOT NULL DEFAULT 'default',
+  startup_command TEXT,
   cwd TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'stopped',
   session_id TEXT,
@@ -124,6 +125,10 @@ const toNode = (r: Row): AgentNode => ({
   preset_id: String(r.preset_id),
   model: r.model === null || r.model === undefined ? null : String(r.model),
   mode: String(r.mode) as PermissionMode,
+  startup_command:
+    r.startup_command === null || r.startup_command === undefined
+      ? null
+      : String(r.startup_command),
   cwd: String(r.cwd),
   status: String(r.status) as NodeStatus,
   session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
@@ -172,6 +177,7 @@ export class StudioDb {
     this.db.exec('PRAGMA foreign_keys = ON;')
     this.db.exec(SCHEMA)
     this.migrateParentCascade()
+    this.migrateStartupCommand()
     this.seedBuiltinPresets()
     this.db.exec(
       "UPDATE nodes SET status = 'stopped' WHERE status IN ('starting', 'running', 'idle')"
@@ -219,6 +225,13 @@ export class StudioDb {
       })
     } finally {
       this.db.exec('PRAGMA foreign_keys = ON;')
+    }
+  }
+
+  private migrateStartupCommand() {
+    const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+    if (!cols.some((col) => col.name === 'startup_command')) {
+      this.db.exec('ALTER TABLE nodes ADD COLUMN startup_command TEXT')
     }
   }
 
@@ -337,9 +350,9 @@ export class StudioDb {
     this.db
       .prepare(
         `INSERT INTO nodes (
-          id, task_id, parent_id, name, role, emoji, preset_id, model, mode, cwd,
+          id, task_id, parent_id, name, role, emoji, preset_id, model, mode, startup_command, cwd,
           status, session_id, unread_count, last_active_at, exit_code, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         node.id,
@@ -351,6 +364,7 @@ export class StudioDb {
         node.preset_id,
         node.model,
         node.mode,
+        node.startup_command ?? null,
         node.cwd,
         node.status,
         node.session_id,
@@ -431,6 +445,7 @@ export class StudioDb {
         | 'cwd'
         | 'model'
         | 'mode'
+        | 'startup_command'
       >
     >
   ) {

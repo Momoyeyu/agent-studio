@@ -8,6 +8,7 @@ import type {
   CreateTaskInput,
   PresetModelsResult,
   Project,
+  SkillStatus,
   StudioEvent,
   StudioSnapshot,
   Task,
@@ -17,6 +18,7 @@ const invoke = <T>(channel: string, payload?: unknown): Promise<T> =>
   ipcRenderer.invoke(channel, payload) as Promise<T>
 
 const api = {
+  platform: process.platform,
   getSnapshot: () => invoke<StudioSnapshot>(IPC.SNAPSHOT),
   createProject: (input: CreateProjectInput) => invoke<Project>(IPC.PROJECT_CREATE, input),
   renameProject: (id: string, name: string) => invoke<void>(IPC.PROJECT_RENAME, { id, name }),
@@ -47,6 +49,7 @@ const api = {
   upsertPreset: (input: CommandPresetInput) => invoke<CommandPreset>(IPC.PRESET_UPSERT, input),
   deletePreset: (id: string) => invoke<void>(IPC.PRESET_DELETE, { id }),
   listModels: (id: string) => invoke<PresetModelsResult>(IPC.PRESET_MODELS, { id }),
+  getSkillStatus: () => invoke<SkillStatus>(IPC.SKILL_STATUS),
   installSkill: () => invoke<{ installed: string[] }>(IPC.SKILL_INSTALL),
   pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),

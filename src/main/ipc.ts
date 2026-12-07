@@ -86,6 +86,7 @@ export const registerIpcHandlers = (
   guarded(IPC.PRESET_DELETE, (_e, input: { id: string }) => kernel.call('preset.delete', input))
   guarded(IPC.PRESET_MODELS, (_e, input: { id: string }) => kernel.call('preset.models', input))
 
+  guarded(IPC.SKILL_STATUS, () => kernel.call('skill.status'))
   guarded(IPC.SKILL_INSTALL, () => kernel.call('skill.install'))
 
   guarded(IPC.DIALOG_PICK_DIR, async (_event, input?: { title?: string; defaultPath?: string }) => {

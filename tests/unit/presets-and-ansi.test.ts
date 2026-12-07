@@ -1,7 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { summarizeTerminalTail } from '../../src/kernel/ansi.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { buildNodeLaunch, resolvePreset } from '../../src/kernel/presets.ts'
+import {
+  buildNodeLaunch,
+  createShellLaunch,
+  inferPresetFromStartupCommand,
+  resolvePreset,
+} from '../../src/kernel/presets.ts'
+import { getAgentStudioSkillStatus, installAgentStudioSkill } from '../../src/kernel/skill.ts'
 import {
   DEFAULT_PERMISSION_MODES,
   PUBLIC_CLI_CAPABILITIES,
@@ -200,6 +209,110 @@ describe('per-CLI permission_modes launch resolution', () => {
       expect(preferredPermissionMode(permissionModesForPreset(custom.preset)).id).toBe('default')
     } finally {
       db.close()
+    }
+  })
+})
+
+describe('custom startup command & session import', () => {
+  it('wraps startup commands in login interactive shell on POSIX and cmd.exe on Windows', () => {
+    const zsh = createShellLaunch('claude --resume abc-123', { SHELL: '/bin/zsh' }, 'darwin')
+    expect(zsh).toEqual({ command: '/bin/zsh', args: ['-lic', 'claude --resume abc-123'] })
+
+    const fish = createShellLaunch(
+      'codex resume xyz',
+      { SHELL: '/opt/homebrew/bin/fish' },
+      'darwin'
+    )
+    expect(fish).toEqual({ command: '/opt/homebrew/bin/fish', args: ['-ic', 'codex resume xyz'] })
+
+    const win = createShellLaunch(
+      'claude --resume abc',
+      { ComSpec: 'C:\\Windows\\cmd.exe' },
+      'win32'
+    )
+    expect(win).toEqual({
+      command: 'C:\\Windows\\cmd.exe',
+      args: ['/d', '/s', '/c', 'claude --resume abc'],
+    })
+  })
+
+  it('infers CLI brand and capabilities from startup_command without double-appending flags', () => {
+    const db = new StudioDb(':memory:')
+    try {
+      db.upsertPreset({
+        id: 'my-codex',
+        base_preset_id: 'codex',
+        display_name: 'My Codex',
+        command: 'wrapper',
+        args: ['codex'],
+        env: { CUSTOM_FLAG: '1' },
+      })
+
+      const presets = db.listPresets()
+      expect(inferPresetFromStartupCommand(presets, 'claude --resume s-1').brand).toBe('claude')
+      expect(
+        inferPresetFromStartupCommand(presets, 'env FOO=bar agy --conversation=713b').brand
+      ).toBe('agy')
+      expect(inferPresetFromStartupCommand(presets, 'kimi -r session_42').brand).toBe('kimi')
+      expect(inferPresetFromStartupCommand(presets, 'wrapper codex resume 999').preset?.id).toBe(
+        'my-codex'
+      )
+
+      const launch = buildNodeLaunch(db, {
+        preset_id: 'my-codex',
+        mode: 'full-access',
+        model: 'ignored-when-custom',
+        session_id: 'should-not-append',
+        startup_command: 'wrapper codex resume 01a222c7',
+      })
+      expect(launch.args.at(-1)).toBe('wrapper codex resume 01a222c7')
+      expect(launch.brand).toBe('codex')
+      expect(launch.capabilities?.brand).toBe('codex')
+      expect(launch.env).toEqual({ CUSTOM_FLAG: '1' })
+
+      const customShell = buildNodeLaunch(db, {
+        preset_id: 'custom',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'python3 my-agent.py --interactive',
+      })
+      expect(customShell.args.at(-1)).toBe('python3 my-agent.py --interactive')
+      expect(customShell.brand).toBe('python3')
+      expect(customShell.capabilities).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('global skill status & installation', () => {
+  it('detects missing global skill, installs all targets, and detects drift', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'agent-studio-skill-test-'))
+    try {
+      const before = getAgentStudioSkillStatus(fakeHome)
+      expect(before.installed).toBe(false)
+      expect(before.up_to_date).toBe(false)
+      expect(before.missing_paths.length).toBeGreaterThanOrEqual(5)
+
+      const res = installAgentStudioSkill(fakeHome)
+      expect(res.installed.length).toBe(before.targets.length)
+
+      const after = getAgentStudioSkillStatus(fakeHome)
+      expect(after.installed).toBe(true)
+      expect(after.up_to_date).toBe(true)
+      expect(after.missing_paths).toEqual([])
+
+      writeFileSync(
+        join(fakeHome, '.agents', 'skills', 'agent-studio', 'SKILL.md'),
+        'stale',
+        'utf8'
+      )
+      const drifted = getAgentStudioSkillStatus(fakeHome)
+      expect(drifted.installed).toBe(true)
+      expect(drifted.up_to_date).toBe(false)
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true })
     }
   })
 })

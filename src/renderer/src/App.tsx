@@ -14,6 +14,7 @@ import {
   Settings2,
   Square,
   Sun,
+  Terminal,
   Trash2,
   UserPlus,
 } from 'lucide-react'
@@ -40,9 +41,15 @@ import {
   useToast,
 } from '@/ui'
 import { permissionModesForPreset } from '../../shared/presets.ts'
-import type { AgentNode, Project } from '../../shared/types.ts'
+import type { AgentNode, Project, SkillStatus } from '../../shared/types.ts'
 import { api } from './api.ts'
-import { ProjectDialog, RecruitDialog, SettingsDialog, TaskDialog } from './components/Dialogs.tsx'
+import {
+  ProjectDialog,
+  RecruitDialog,
+  SettingsDialog,
+  SkillSetupDialog,
+  TaskDialog,
+} from './components/Dialogs.tsx'
 import { BrandMark, CliIcon, RoleBadge } from './components/icons.tsx'
 import { OrgTree } from './components/OrgTree.tsx'
 import { TerminalView } from './components/TerminalView.tsx'
@@ -52,6 +59,8 @@ import { useTheme } from './theme.ts'
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const SIDEBAR_STORAGE_KEY = 'agent-studio-sidebar-width'
+const SKILL_PROMPT_DISMISSED_KEY = 'agent-studio-skill-prompt-dismissed'
+const RAIL_WIDTH = 56
 const SIDEBAR_DEFAULT_WIDTH = 276
 const SIDEBAR_MIN_WIDTH = 220
 const SIDEBAR_MAX_WIDTH = 440
@@ -270,6 +279,9 @@ export const App = () => {
   const [showProject, setShowProject] = useState(false)
   const [showTask, setShowTask] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showSkillPrompt, setShowSkillPrompt] = useState(false)
+  const [skillStatus, setSkillStatus] = useState<SkillStatus | null>(null)
+  const skillCheckedRef = useRef(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
   const [renameProject, setRenameProject] = useState<Project | null>(null)
@@ -279,6 +291,28 @@ export const App = () => {
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth)
   const [resizingSidebar, setResizingSidebar] = useState(false)
   const stopResizeRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    if (!store.ready || skillCheckedRef.current) return
+    skillCheckedRef.current = true
+    void api
+      .getSkillStatus()
+      .then((status) => {
+        setSkillStatus(status)
+        if (!status.installed) {
+          let dismissed = false
+          try {
+            dismissed = window.localStorage.getItem(SKILL_PROMPT_DISMISSED_KEY) === '1'
+          } catch {
+            dismissed = false
+          }
+          if (!dismissed) setShowSkillPrompt(true)
+        }
+      })
+      .catch(() => {
+        // Non-fatal: Settings still allows manual installation.
+      })
+  }, [store.ready])
 
   useEffect(() => {
     try {
@@ -339,61 +373,19 @@ export const App = () => {
       currentNode.status === 'starting')
 
   const reportError = (err: unknown) => toast.error(errorMessage(err))
+  const isMac = api.platform === 'darwin'
+  const showSkillDot = skillStatus !== null && !skillStatus.installed
 
   return (
-    <div className="flex h-full bg-app text-ink">
-      <nav
-        aria-label="项目"
-        className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-line bg-app pb-3"
-      >
-        <div className="titlebar-drag flex max-h-full w-full flex-col items-center pt-12">
-          <div className="as-scroll titlebar-no-drag flex w-full flex-col items-center gap-2 overflow-y-auto px-2 pb-2">
-            {store.projects.map((project) => (
-              <ProjectRailItem
-                key={project.id}
-                project={project}
-                active={project.id === store.selectedProjectId}
-                onSelect={() => store.setSelectedProjectId(project.id)}
-                onRename={() => setRenameProject(project)}
-                onDelete={() => setDeleteProject(project)}
-              />
-            ))}
-          </div>
-        </div>
-        <div className="flex shrink-0 flex-col items-center gap-1.5 pt-2">
-          <IconButton
-            size="lg"
-            tooltip="新建项目"
-            tooltipSide="right"
-            onClick={() => setShowProject(true)}
-          >
-            <Plus />
-          </IconButton>
-          <div aria-hidden="true" className="my-0.5 h-px w-6 bg-line" />
-          <IconButton
-            size="lg"
-            tooltip={theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
-            tooltipSide="right"
-            onClick={toggleTheme}
-          >
-            {theme === 'dark' ? <Sun /> : <Moon />}
-          </IconButton>
-          <IconButton
-            size="lg"
-            tooltip="设置与 Skill"
-            tooltipSide="right"
-            onClick={() => setShowSettings(true)}
-          >
-            <Settings2 />
-          </IconButton>
-        </div>
-      </nav>
-
-      <aside
-        className="relative flex shrink-0 flex-col border-r border-line bg-panel"
-        style={{ width: sidebarWidth }}
-      >
-        <div className="titlebar-drag flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-3.5">
+    <div className="flex h-full flex-col bg-app text-ink">
+      <header className="titlebar-drag flex h-[48px] shrink-0 items-center border-b border-line bg-panel">
+        <div
+          className={cn(
+            'flex h-full shrink-0 items-center gap-1.5 border-r border-line pr-2.5',
+            isMac ? 'pl-[86px]' : 'pl-3.5'
+          )}
+          style={{ width: RAIL_WIDTH + sidebarWidth }}
+        >
           {currentProject ? (
             <>
               <DropdownMenu>
@@ -403,13 +395,13 @@ export const App = () => {
                     size="sm"
                     aria-label="切换任务"
                     title={`${currentProject.name} / ${currentTask?.name ?? '选择任务'}`}
-                    className="titlebar-no-drag h-9 min-w-0 flex-1 justify-between gap-2 px-2.5 text-[14px] font-medium text-ink hover:bg-fill-2"
+                    className="titlebar-no-drag h-8 min-w-0 flex-1 justify-between gap-2 px-2.5 text-[13.5px] font-medium text-ink hover:bg-fill-2"
                   >
                     <span className="truncate">{currentTask?.name ?? '选择任务'}</span>
                     <ChevronsUpDown className="text-faint" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" className="w-[224px]">
+                <DropdownMenuContent align="start" className="w-[228px]">
                   <DropdownMenuLabel className="truncate">{currentProject.name}</DropdownMenuLabel>
                   {store.tasks.length === 0 && <DropdownMenuItem disabled>无任务</DropdownMenuItem>}
                   {store.tasks.map((t) => (
@@ -469,145 +461,51 @@ export const App = () => {
               )}
             </>
           ) : (
-            <span className="flex min-w-0 items-center gap-2 truncate text-[15px] font-semibold tracking-tight text-ink">
-              <BrandMark size={22} />
+            <span className="flex min-w-0 items-center gap-2 truncate text-[14.5px] font-semibold tracking-tight text-ink">
+              <BrandMark size={20} />
               <span className="truncate">Agent Studio</span>
             </span>
           )}
         </div>
 
-        <div className="as-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
-          {currentTask ? (
-            <>
-              <div className="flex shrink-0 items-center justify-between px-3 py-2">
-                <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted select-none">
-                  <Network size={14} strokeWidth={1.75} className="text-faint" />
-                  Agents
-                  <span className="rounded-full bg-fill-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted">
-                    {store.nodes.length}
-                  </span>
-                </span>
-                {rootNode && (
-                  <IconButton
-                    size="sm"
-                    tooltip="招聘子节点"
-                    tooltipSide="bottom"
-                    onClick={() => setRecruitParent(rootNode)}
-                    className="-my-1"
-                  >
-                    <UserPlus />
-                  </IconButton>
-                )}
-              </div>
-              <OrgTree
-                nodes={store.nodes}
-                presets={store.presets}
-                rootNodeId={currentTask.root_node_id}
-                selectedNodeId={store.selectedNodeId}
-                onSelect={store.selectNodeAndMarkRead}
-                onRecruit={setRecruitParent}
-                onRename={async (node, name) => {
-                  await api.renameNode(node.task_id, node.id, name)
-                }}
-                onStart={(node) => {
-                  void api.startNode(node.task_id, node.id).catch(reportError)
-                }}
-                onRestart={(node) => {
-                  void api.restartNode(node.task_id, node.id).catch(reportError)
-                }}
-                onStop={(node) => {
-                  void api.stopNode(node.task_id, node.id).catch(reportError)
-                }}
-                onDelete={setDeleteNode}
-              />
-            </>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
-              <div className="flex h-11 w-11 items-center justify-center rounded-[var(--as-radius-md)] border border-line bg-elevated text-muted">
-                <FolderClosed size={20} strokeWidth={1.75} />
-              </div>
-              <div className="space-y-1.5">
-                <p className="text-[14px] font-medium text-ink">
-                  {currentProject ? '还没有任务' : '还没有项目'}
-                </p>
-                <p className="text-[13px] leading-relaxed text-muted">
-                  {currentProject ? '创建任务以组建 Agent 团队' : '关联本地目录开始协作'}
-                </p>
-              </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => (currentProject ? setShowTask(true) : setShowProject(true))}
-              >
-                <Plus />
-                {currentProject ? '新建任务' : '新建项目'}
-              </Button>
-            </div>
-          )}
-        </div>
-
-        {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA window splitter requires a focusable vertical separator */}
-        <div
-          role="separator"
-          aria-label="调整侧栏宽度"
-          aria-orientation="vertical"
-          aria-valuemin={SIDEBAR_MIN_WIDTH}
-          aria-valuemax={SIDEBAR_MAX_WIDTH}
-          aria-valuenow={sidebarWidth}
-          tabIndex={0}
-          onPointerDown={startSidebarResize}
-          onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowLeft') {
-              e.preventDefault()
-              setSidebarWidth((w) => clampSidebarWidth(w - 16))
-            } else if (e.key === 'ArrowRight') {
-              e.preventDefault()
-              setSidebarWidth((w) => clampSidebarWidth(w + 16))
-            } else if (e.key === 'Home') {
-              e.preventDefault()
-              setSidebarWidth(SIDEBAR_MIN_WIDTH)
-            } else if (e.key === 'End') {
-              e.preventDefault()
-              setSidebarWidth(SIDEBAR_MAX_WIDTH)
-            }
-          }}
-          className={cn(
-            'absolute top-0 -right-0.5 z-30 h-full w-1 cursor-col-resize touch-none outline-none',
-            'after:absolute after:inset-y-0 after:left-0.5 after:w-0.5 after:bg-transparent after:transition-colors',
-            'hover:after:bg-accent/60 focus-visible:after:bg-accent',
-            resizingSidebar && 'after:bg-accent'
-          )}
-        />
-      </aside>
-
-      <main className="flex min-w-0 flex-1 flex-col bg-terminal">
-        <header className="titlebar-drag flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-line bg-app px-4">
+        <div className="flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app px-4">
           {currentNode ? (
             <>
-              <div className="flex min-w-0 items-center gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <CliIcon
                   presetId={currentNode.preset_id}
                   presets={store.presets}
-                  size={17}
-                  className="text-ink/80"
+                  startupCommand={currentNode.startup_command}
+                  size={20}
                 />
-                <span className="max-w-[220px] truncate text-[15px] font-semibold tracking-tight text-ink">
+                <span className="max-w-[220px] truncate text-[14.5px] font-semibold tracking-tight text-ink">
                   {currentNode.name}
                 </span>
                 <RoleBadge role={currentNode.role} size={14} />
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 rounded-full bg-fill-1 px-2.5 py-0.5 text-[12px] font-medium text-muted">
-                    {currentPreset?.display_name ?? currentNode.preset_id}
-                  </span>
-                  {currentNode.model && (
-                    <span className="max-w-[160px] truncate rounded-full bg-fill-1 px-2.5 py-0.5 font-mono text-[11.5px] text-muted">
-                      {currentNode.model}
+                  {currentNode.startup_command ? (
+                    <span
+                      title={currentNode.startup_command}
+                      className="inline-flex max-w-[300px] items-center gap-1.5 truncate rounded-full bg-fill-1 px-2.5 py-0.5 font-mono text-[11.5px] text-muted"
+                    >
+                      <Terminal size={12} strokeWidth={1.85} className="shrink-0 text-accent" />
+                      <span className="truncate">{currentNode.startup_command}</span>
                     </span>
+                  ) : (
+                    <>
+                      <span className="shrink-0 rounded-full bg-fill-1 px-2.5 py-0.5 text-[12px] font-medium text-muted">
+                        {currentPreset?.display_name ?? currentNode.preset_id}
+                      </span>
+                      {currentNode.model && (
+                        <span className="max-w-[180px] truncate rounded-full bg-fill-1 px-2.5 py-0.5 font-mono text-[11.5px] text-muted">
+                          {currentNode.model}
+                        </span>
+                      )}
+                      <span className="shrink-0 rounded-full bg-fill-1 px-2.5 py-0.5 text-[12px] text-muted">
+                        {currentModeLabel}
+                      </span>
+                    </>
                   )}
-                  <span className="shrink-0 rounded-full bg-fill-1 px-2.5 py-0.5 text-[12px] text-muted">
-                    {currentModeLabel}
-                  </span>
                 </div>
                 <StatusDot status={currentNode.status} size="md" />
               </div>
@@ -618,104 +516,291 @@ export const App = () => {
               {currentProject ? currentProject.name : 'Agent Studio'}
             </div>
           )}
-        </header>
+        </div>
+      </header>
 
-        <div className="relative min-h-0 flex-1">
-          {currentNode ? (
-            <>
-              <TerminalView
-                nodeId={currentNode.id}
-                nodes={store.nodes}
-                onTerminalData={store.onTerminalData}
+      <div className="flex min-h-0 flex-1">
+        <nav
+          aria-label="项目"
+          className="flex shrink-0 flex-col items-center justify-between border-r border-line bg-app pt-2.5 pb-3"
+          style={{ width: RAIL_WIDTH }}
+        >
+          <div className="as-scroll flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto px-2 pb-2">
+            {store.projects.map((project) => (
+              <ProjectRailItem
+                key={project.id}
+                project={project}
+                active={project.id === store.selectedProjectId}
+                onSelect={() => store.setSelectedProjectId(project.id)}
+                onRename={() => setRenameProject(project)}
+                onDelete={() => setDeleteProject(project)}
               />
-              {!isNodeLive && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
-                  <div className="pointer-events-auto flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
-                    <p className="text-[13.5px] text-muted">
-                      {currentNode.status === 'exited'
-                        ? `进程已退出 (code ${currentNode.exit_code ?? 0})`
-                        : 'Agent 尚未运行'}
-                    </p>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void api.startNode(currentNode.task_id, currentNode.id).catch(reportError)
-                      }
-                    >
-                      <Play />
-                      启动 Agent
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-5 px-8 text-center">
-              {store.error ? (
-                <div className="max-w-[420px] space-y-2">
-                  <h1 className="text-[18px] font-semibold tracking-tight text-ink">连接失败</h1>
-                  <p className="text-[14px] leading-relaxed break-words text-muted">
-                    {store.error}
-                  </p>
-                </div>
-              ) : !store.ready ? (
-                <div className="flex flex-col items-center gap-3">
-                  <BrandMark size={52} className="drop-shadow-sm" />
-                  <div className="space-y-1.5">
-                    <h1 className="text-[18px] font-semibold tracking-tight text-ink">正在启动</h1>
-                    <p className="text-[14px] text-muted">正在连接本地内核…</p>
-                  </div>
-                </div>
-              ) : !currentProject ? (
-                <>
-                  <BrandMark size={56} className="drop-shadow-sm" />
-                  <div className="max-w-[360px] space-y-2">
-                    <h1 className="text-[18px] font-semibold tracking-tight text-ink">开始协作</h1>
-                    <p className="text-[14px] leading-relaxed text-muted">
-                      关联一个本地项目目录，组建你的 Agent 团队。
-                    </p>
-                  </div>
-                  <Button onClick={() => setShowProject(true)}>
-                    <Plus />
-                    新建项目
-                  </Button>
-                </>
-              ) : !currentTask ? (
-                <>
-                  <div className="max-w-[360px] space-y-2">
-                    <h1 className="text-[18px] font-semibold tracking-tight text-ink">创建任务</h1>
-                    <p className="text-[14px] leading-relaxed text-muted">
-                      每个任务拥有独立的组织树与工作区。
-                    </p>
-                  </div>
-                  <Button onClick={() => setShowTask(true)}>
-                    <Plus />
-                    新建任务
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <div className="max-w-[360px] space-y-2">
-                    <h1 className="text-[18px] font-semibold tracking-tight text-ink">
-                      选择一个 Agent
-                    </h1>
-                    <p className="text-[14px] leading-relaxed text-muted">
-                      在左侧组织树中选择节点以查看终端。
-                    </p>
-                  </div>
-                  {rootNode && (
-                    <Button onClick={() => setRecruitParent(rootNode)}>
-                      <UserPlus />
-                      招聘子节点
-                    </Button>
-                  )}
-                </>
+            ))}
+          </div>
+          <div className="flex shrink-0 flex-col items-center gap-1.5 pt-2">
+            <IconButton
+              size="lg"
+              tooltip="新建项目"
+              tooltipSide="right"
+              onClick={() => setShowProject(true)}
+            >
+              <Plus />
+            </IconButton>
+            <div aria-hidden="true" className="my-0.5 h-px w-6 bg-line" />
+            <IconButton
+              size="lg"
+              tooltip={theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+              tooltipSide="right"
+              onClick={toggleTheme}
+            >
+              {theme === 'dark' ? <Sun /> : <Moon />}
+            </IconButton>
+            <div className="relative">
+              <IconButton
+                size="lg"
+                tooltip={showSkillDot ? '设置与 Skill（待全局安装）' : '设置与 Skill'}
+                tooltipSide="right"
+                onClick={() => setShowSettings(true)}
+              >
+                <Settings2 />
+              </IconButton>
+              {showSkillDot && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-warning ring-2 ring-app"
+                />
               )}
             </div>
-          )}
-        </div>
-      </main>
+          </div>
+        </nav>
 
+        <aside
+          className="relative flex shrink-0 flex-col border-r border-line bg-panel"
+          style={{ width: sidebarWidth }}
+        >
+          <div className="as-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
+            {currentTask ? (
+              <>
+                <div className="flex shrink-0 items-center justify-between px-3 py-2.5">
+                  <span className="flex items-center gap-1.5 text-[12px] font-medium text-muted select-none">
+                    <Network size={14} strokeWidth={1.75} className="text-faint" />
+                    Agents
+                    <span className="rounded-full bg-fill-2 px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted">
+                      {store.nodes.length}
+                    </span>
+                  </span>
+                  {rootNode && (
+                    <IconButton
+                      size="sm"
+                      tooltip="招聘子节点"
+                      tooltipSide="bottom"
+                      onClick={() => setRecruitParent(rootNode)}
+                      className="-my-1"
+                    >
+                      <UserPlus />
+                    </IconButton>
+                  )}
+                </div>
+                <OrgTree
+                  nodes={store.nodes}
+                  presets={store.presets}
+                  rootNodeId={currentTask.root_node_id}
+                  selectedNodeId={store.selectedNodeId}
+                  onSelect={store.selectNodeAndMarkRead}
+                  onRecruit={setRecruitParent}
+                  onRename={async (node, name) => {
+                    await api.renameNode(node.task_id, node.id, name)
+                  }}
+                  onStart={(node) => {
+                    void api.startNode(node.task_id, node.id).catch(reportError)
+                  }}
+                  onRestart={(node) => {
+                    void api.restartNode(node.task_id, node.id).catch(reportError)
+                  }}
+                  onStop={(node) => {
+                    void api.stopNode(node.task_id, node.id).catch(reportError)
+                  }}
+                  onDelete={setDeleteNode}
+                />
+              </>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-[var(--as-radius-md)] border border-line bg-elevated text-muted">
+                  <FolderClosed size={20} strokeWidth={1.75} />
+                </div>
+                <div className="space-y-1.5">
+                  <p className="text-[14px] font-medium text-ink">
+                    {currentProject ? '还没有任务' : '还没有项目'}
+                  </p>
+                  <p className="text-[13px] leading-relaxed text-muted">
+                    {currentProject ? '创建任务以组建 Agent 团队' : '关联本地目录开始协作'}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => (currentProject ? setShowTask(true) : setShowProject(true))}
+                >
+                  <Plus />
+                  {currentProject ? '新建任务' : '新建项目'}
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA window splitter requires a focusable vertical separator */}
+          <div
+            role="separator"
+            aria-label="调整侧栏宽度"
+            aria-orientation="vertical"
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            onPointerDown={startSidebarResize}
+            onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault()
+                setSidebarWidth((w) => clampSidebarWidth(w - 16))
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault()
+                setSidebarWidth((w) => clampSidebarWidth(w + 16))
+              } else if (e.key === 'Home') {
+                e.preventDefault()
+                setSidebarWidth(SIDEBAR_MIN_WIDTH)
+              } else if (e.key === 'End') {
+                e.preventDefault()
+                setSidebarWidth(SIDEBAR_MAX_WIDTH)
+              }
+            }}
+            className={cn(
+              'absolute top-0 -right-0.5 z-30 h-full w-1 cursor-col-resize touch-none outline-none',
+              'after:absolute after:inset-y-0 after:left-0.5 after:w-0.5 after:bg-transparent after:transition-colors',
+              'hover:after:bg-accent/60 focus-visible:after:bg-accent',
+              resizingSidebar && 'after:bg-accent'
+            )}
+          />
+        </aside>
+
+        <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
+          <div className="relative min-h-0 flex-1">
+            {currentNode ? (
+              <>
+                <TerminalView
+                  nodeId={currentNode.id}
+                  nodes={store.nodes}
+                  onTerminalData={store.onTerminalData}
+                />
+                {!isNodeLive && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
+                    <div className="pointer-events-auto flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
+                      <p className="text-[13.5px] text-muted">
+                        {currentNode.status === 'exited'
+                          ? `进程已退出 (code ${currentNode.exit_code ?? 0})`
+                          : 'Agent 尚未运行'}
+                      </p>
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          void api.startNode(currentNode.task_id, currentNode.id).catch(reportError)
+                        }
+                      >
+                        <Play />
+                        启动 Agent
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-5 px-8 text-center">
+                {store.error ? (
+                  <div className="max-w-[420px] space-y-2">
+                    <h1 className="text-[18px] font-semibold tracking-tight text-ink">连接失败</h1>
+                    <p className="text-[14px] leading-relaxed break-words text-muted">
+                      {store.error}
+                    </p>
+                  </div>
+                ) : !store.ready ? (
+                  <div className="flex flex-col items-center gap-3">
+                    <BrandMark size={52} className="drop-shadow-sm" />
+                    <div className="space-y-1.5">
+                      <h1 className="text-[18px] font-semibold tracking-tight text-ink">
+                        正在启动
+                      </h1>
+                      <p className="text-[14px] text-muted">正在连接本地内核…</p>
+                    </div>
+                  </div>
+                ) : !currentProject ? (
+                  <>
+                    <BrandMark size={56} className="drop-shadow-sm" />
+                    <div className="max-w-[360px] space-y-2">
+                      <h1 className="text-[18px] font-semibold tracking-tight text-ink">
+                        开始协作
+                      </h1>
+                      <p className="text-[14px] leading-relaxed text-muted">
+                        关联一个本地项目目录，组建你的 Agent 团队。
+                      </p>
+                    </div>
+                    <Button onClick={() => setShowProject(true)}>
+                      <Plus />
+                      新建项目
+                    </Button>
+                  </>
+                ) : !currentTask ? (
+                  <>
+                    <div className="max-w-[360px] space-y-2">
+                      <h1 className="text-[18px] font-semibold tracking-tight text-ink">
+                        创建任务
+                      </h1>
+                      <p className="text-[14px] leading-relaxed text-muted">
+                        每个任务拥有独立的组织树与工作区，也支持直接导入已有 CLI 会话。
+                      </p>
+                    </div>
+                    <Button onClick={() => setShowTask(true)}>
+                      <Plus />
+                      新建任务
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <div className="max-w-[360px] space-y-2">
+                      <h1 className="text-[18px] font-semibold tracking-tight text-ink">
+                        选择一个 Agent
+                      </h1>
+                      <p className="text-[14px] leading-relaxed text-muted">
+                        在左侧组织树中选择节点以查看终端。
+                      </p>
+                    </div>
+                    {rootNode && (
+                      <Button onClick={() => setRecruitParent(rootNode)}>
+                        <UserPlus />
+                        招聘子节点
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+
+      <SkillSetupDialog
+        open={showSkillPrompt}
+        status={skillStatus}
+        onOpenChange={setShowSkillPrompt}
+        onInstalled={setSkillStatus}
+        onDismissForever={() => {
+          try {
+            window.localStorage.setItem(SKILL_PROMPT_DISMISSED_KEY, '1')
+          } catch {
+            // Ignore storage errors
+          }
+          setShowSkillPrompt(false)
+        }}
+      />
       <ProjectDialog open={showProject} onOpenChange={setShowProject} />
       <TaskDialog
         open={showTask}
@@ -738,6 +823,8 @@ export const App = () => {
         presets={store.presets}
         theme={theme}
         onThemeChange={setTheme}
+        skillStatus={skillStatus}
+        onSkillStatusChange={setSkillStatus}
       />
 
       {recruitParent && (

@@ -77,6 +77,9 @@ studio recruit --name ui-worker --parent frontend --preset codex --mode full-acc
 
 # Pre-declare an empty leader or attach under @name / @id
 studio recruit --name pm --parent @frontend --preset claude --role leader
+
+# Import an existing CLI session or pass a full custom launch command
+studio recruit --name resumed-worker --command "claude --resume <session-id>"
 ```
 - `--preset` accepts a preset ID, display name, or alias command string (e.g. `codex`, `"my-cli codex"`).
 - `--mode` is CLI-specific: `default` (normal approvals), `auto` (auto-accept routine edits / workspace-write), `full-access` (bypass approvals/sandbox), plus `plan` and `accept-edits` where supported (e.g. `claude` supports `plan`; `agy` supports `accept-edits` and `plan`). Unsupported modes fall back to the CLI's default behavior. Omit `--model` to use the CLI's default model.

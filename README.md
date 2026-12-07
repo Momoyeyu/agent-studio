@@ -9,9 +9,10 @@ High-level leaders keep their context clean and aligned with your intent, delega
 - **Multi-level org tree**: Every task is a tree of `leader` and `worker` nodes. Any node that recruits children becomes a leader; the root node is always a leader.
 - **Clean leader context**: Leaders inspect workers with bounded, ANSI-stripped snapshots (`studio status`, `studio peek`) instead of pulling full build logs into their own context.
 - **Supervise & correct drift**: Interrupt off-track workers with `studio interrupt <target> --message "..."` or `studio send --interrupt`, and recruit independent reviewers when needed.
-- **AI-native, zero startup prompt injection**: Agents are launched cleanly. Team orchestration is taught on demand via the `/agent-studio` skill and the `studio` CLI.
+- **AI-native, zero startup prompt injection**: Agents are launched cleanly. Team orchestration is taught on demand via the globally installed `/agent-studio` skill and the `studio` CLI.
+- **Import existing sessions & custom startup commands**: When creating a task or recruiting an agent, you can either pick a CLI preset (with per-CLI permissions & BYOK model discovery) or pass any custom startup command (e.g. `claude --resume <id>`, `codex resume <id>`, `agy --conversation=<id>`, `kimi -r <id>`) to attach an existing session or use any CLI flag directly through your login shell.
 - **One directory, many tasks**: Tasks live under `<root>/.agent-studio/tasks/<task-id>/`. Agent Studio writes `*` to `<root>/.agent-studio/.gitignore` automatically so your repository's `git status` stays clean.
-- **Minimal desktop UI**: An IDE-style org tree with icon actions, inline rename, right-click menus, and instant terminal switching—built on the internal `@agent-studio/ui` component library (`src/ui/`) with full Dark and Light theme support.
+- **Native desktop UI**: A polished macOS-first workspace with unified titlebar chrome, official CLI brand icons, inline rename, right-click menus, and instant terminal switching—built on `@agent-studio/ui` (`src/ui/`) with Dark and Light theme support.
 - **Per-CLI permissions & BYOK models**: Each preset exposes its native permission modes (`default`, `auto`, `full-access`, plus CLI-specific modes such as `plan` or `accept-edits`). The model picker combines built-in suggestions with models discovered from local CLI configs and environment variables, and accepts any custom BYOK model ID.
 - **Custom CLI aliases**: Launch any CLI through a custom command or profile while inheriting the base CLI's model, permission, resume, and TUI behavior.
 
@@ -57,10 +58,19 @@ pnpm typecheck    # Type-check Main/Preload/Kernel/CLI and Renderer
 pnpm check        # Biome lint & format check
 ```
 
-## Using the `/agent-studio` Skill
+## Global `/agent-studio` Skill Installation (Required)
 
-Open **Settings → Install Skill** in the app (or run `studio skill install` inside any Agent Studio terminal) to install the skill into:
-- `~/.agents/skills/agent-studio/SKILL.md`
+Because Agent Studio never injects hidden startup prompts into your agents, you **must install the `agent-studio` skill globally** so your CLI agents know how to use the `studio` team commands.
+
+1. **In-app one-click install (recommended)**: On startup, Agent Studio automatically checks whether the global skill is installed and prompts you to install it in one click. You can also run **Settings → /agent-studio 全局 Skill → 一键全局安装** anytime.
+2. **Via CLI**: Inside any Agent Studio terminal, run:
+   ```bash
+   studio skill install
+   ```
+3. **Manual global install**: Copy [`skills/agent-studio/SKILL.md`](./skills/agent-studio/SKILL.md) to your global agent skills directory (`~/.agents/skills/agent-studio/SKILL.md`, plus `~/.claude/skills/agent-studio/SKILL.md` and `~/.codex/skills/agent-studio/SKILL.md`).
+
+One-click / CLI installation writes all supported global locations automatically:
+- `~/.agents/skills/agent-studio/SKILL.md` (universal global skills path used by AGY, Kimi, Codex, OpenCode, etc.)
 - `~/.claude/skills/agent-studio/SKILL.md` and `~/.claude/commands/agent-studio.md`
 - `~/.codex/skills/agent-studio/SKILL.md`
 - `~/.gemini/commands/agent-studio.toml`
@@ -75,6 +85,26 @@ Leaders use claude in auto mode; workers use codex in full-access mode with defa
 ```text
 /agent-studio Ask @ui to recruit a reviewer using codex and review the worker's diff.
 ```
+
+## Importing Existing Sessions & Custom Startup Commands
+
+When creating a task or recruiting a node, expand **Import existing session / Custom startup command (导入已有会话 / 自定义启动指令)** to run any command directly through your login shell (`$SHELL -lic` on macOS/Linux, `cmd.exe /d /s /c` on Windows):
+
+```bash
+claude --resume <session-id>
+codex resume <session-id>
+agy --conversation=<conversation-id>
+kimi -r <session-id>
+gemini --resume <session-id>
+```
+
+You can also recruit via CLI with `--command`:
+
+```bash
+studio recruit --name continued-lead --command "claude --resume <session-id>"
+```
+
+Agent Studio automatically infers the CLI brand icon and TUI input behavior from the command while giving you 100% access to every flag your CLI supports.
 
 ## `studio` CLI Reference
 

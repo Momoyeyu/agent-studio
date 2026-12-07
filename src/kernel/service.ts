@@ -18,7 +18,7 @@ import type {
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
 import { ensureTaskWorkspace } from './paths.ts'
-import { resolvePreset } from './presets.ts'
+import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
@@ -123,7 +123,18 @@ export class StudioService {
 
   async createTask(input: CreateTaskInput): Promise<{ task: Task; root: AgentNode }> {
     const project = this.requireProject(input.project_id)
-    const { preset } = resolvePreset(this.db, input.preset_id)
+    const startupCommand = input.startup_command?.trim() || null
+    let presetId = 'custom'
+    if (startupCommand) {
+      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), startupCommand)
+      if (inferred.preset) {
+        presetId = inferred.preset.id
+      } else if (input.preset_id?.trim()) {
+        presetId = resolvePreset(this.db, input.preset_id).preset.id
+      }
+    } else {
+      presetId = resolvePreset(this.db, input.preset_id ?? '').preset.id
+    }
     const now = Date.now()
     const rootId = shortNodeId()
     const task: Task = {
@@ -141,9 +152,10 @@ export class StudioService {
       name: input.root_name?.trim() || 'leader',
       role: 'leader',
       emoji: null,
-      preset_id: preset.id,
-      model: input.model?.trim() || null,
-      mode: input.mode ?? 'default',
+      preset_id: presetId,
+      model: startupCommand ? null : input.model?.trim() || null,
+      mode: startupCommand ? 'default' : (input.mode ?? 'default'),
+      startup_command: startupCommand,
       cwd: project.root_dir,
       status: 'stopped',
       session_id: null,
@@ -196,7 +208,20 @@ export class StudioService {
     const parent = this.requireNode(parentId)
     if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
 
-    const { preset } = resolvePreset(this.db, input.preset_id || parent.preset_id)
+    const startupCommand = input.startup_command?.trim() || null
+    let presetId = 'custom'
+    if (startupCommand) {
+      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), startupCommand)
+      if (inferred.preset) {
+        presetId = inferred.preset.id
+      } else if (input.preset_id?.trim()) {
+        presetId = resolvePreset(this.db, input.preset_id).preset.id
+      }
+    } else {
+      const fallbackRef =
+        input.preset_id?.trim() || (parent.preset_id !== 'custom' ? parent.preset_id : '')
+      presetId = resolvePreset(this.db, fallbackRef).preset.id
+    }
     const cwd = input.cwd?.trim()
       ? realpathSync(
           resolve(isAbsolute(input.cwd) ? input.cwd : resolve(project.root_dir, input.cwd))
@@ -204,7 +229,9 @@ export class StudioService {
       : parent.cwd
 
     const role: NodeRole = input.role ?? 'worker'
-    const mode: PermissionMode = input.mode ?? parent.mode ?? 'default'
+    const mode: PermissionMode = startupCommand
+      ? 'default'
+      : (input.mode ?? parent.mode ?? 'default')
     const name = this.uniqueNodeName(task.id, input.name)
 
     const { node } = this.db.createNode({
@@ -213,9 +240,10 @@ export class StudioService {
       name,
       role,
       emoji: null,
-      preset_id: preset.id,
-      model: input.model?.trim() || null,
+      preset_id: presetId,
+      model: startupCommand ? null : input.model?.trim() || null,
       mode,
+      startup_command: startupCommand,
       cwd,
       status: 'stopped',
       session_id: null,

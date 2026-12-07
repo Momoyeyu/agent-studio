@@ -22,6 +22,7 @@ export const IPC = {
   PRESET_MODELS: 'studio:preset:models',
   DIALOG_PICK_DIR: 'studio:dialog:pick-dir',
   SHELL_OPEN_PATH: 'studio:shell:open-path',
+  SKILL_STATUS: 'studio:skill:status',
   SKILL_INSTALL: 'studio:skill:install',
   EVENT: 'studio:event',
 } as const
