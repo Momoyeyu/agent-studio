@@ -42,6 +42,7 @@
       --font-sans: "Plus Jakarta Sans", "PingFang SC", system-ui, -apple-system, sans-serif;
       --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
       --max-w: 1280px;
+      --header-h: 68px;
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
@@ -114,6 +115,7 @@
       gap: 10px;
     }
     .tab-bar {
+      position: relative;
       display: inline-flex;
       align-items: center;
       gap: 2px;
@@ -121,9 +123,27 @@
       border-radius: 999px;
       background: var(--inset);
       border: 1px solid var(--line);
+      isolation: isolate;
     }
     .tab-list { display: contents; }
-    .tab-btn, .nav-pill-link {
+    .tab-indicator {
+      position: absolute;
+      left: 0;
+      top: 0;
+      z-index: 0;
+      border-radius: 999px;
+      background: var(--surface);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(213, 221, 232, 0.7);
+      pointer-events: none;
+      opacity: 0;
+      transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), width 280ms cubic-bezier(0.22, 1, 0.36, 1), height 280ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform, width, height;
+    }
+    .tab-indicator.is-ready { opacity: 1; }
+    .tab-indicator.no-motion { transition: none; }
+    .tab-btn {
+      position: relative;
+      z-index: 1;
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -136,14 +156,14 @@
       line-height: 1.45;
       padding: 7px 18px;
       border-radius: 999px;
-      transition: background 0.2s var(--ease), color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+      transition: color 160ms ease;
       white-space: nowrap;
     }
-    .tab-btn:hover, .nav-pill-link:hover { color: var(--ink); }
+    .tab-btn:hover { color: var(--ink); }
     .tab-btn[aria-selected="true"] {
-      background: var(--surface);
+      background: transparent;
       color: var(--ink);
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(213, 221, 232, 0.7);
+      box-shadow: none;
     }
 
     .btn {
@@ -1090,7 +1110,7 @@
         padding-bottom: 10px;
       }
       .tab-bar { grid-column: 1 / -1; grid-row: 2; width: 100%; justify-self: stretch; justify-content: space-between; }
-      .tab-btn, .nav-pill-link { flex: 1 1 0; min-width: 0; padding: 7px 8px; text-align: center; }
+      .tab-btn { flex: 1 1 0; min-width: 0; padding: 7px 8px; text-align: center; }
       .header-right { gap: 4px; }
       .header-right .btn-ghost { padding: 8px 10px; }
       .header-right .btn-ink { padding: 7px 12px; }
@@ -1131,12 +1151,57 @@
       .win-nodebar { flex: 0 0 auto; padding-left: 10px; }
     }
 
+    /* ---------- Tab Panel Entrance & UI Kit Host Shell ---------- */
+    @keyframes tab-panel-in {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes tab-ui-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    #panel-product:not([hidden]),
+    #panel-workflow:not([hidden]),
+    #panel-cli:not([hidden]) {
+      animation: tab-panel-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #panel-ui {
+      width: 100%;
+      height: calc(100dvh - var(--header-h));
+      background: #FFFFFF;
+    }
+    #panel-ui:not([hidden]) {
+      animation: tab-ui-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #uiKitFrame {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: #FFFFFF;
+    }
+    html.is-ui-tab, body.is-ui-tab {
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+    body.is-ui-tab main {
+      height: calc(100dvh - var(--header-h));
+      overflow: hidden;
+    }
+    body.is-ui-tab .site-footer { display: none; }
+
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       *, *::before, *::after {
         animation-duration: 0.001ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.001ms !important;
+      }
+      .tab-indicator { transition: none !important; }
+      .tab-btn { transition: color 0ms ease !important; }
+      #panel-product, #panel-workflow, #panel-cli, #panel-ui {
+        animation: none !important;
+        transition: none !important;
       }
     }
   </style>
@@ -1155,12 +1220,13 @@
       </a>
 
       <nav class="tab-bar" aria-label="Product sections">
+        <span class="tab-indicator" aria-hidden="true"></span>
         <div class="tab-list" role="tablist" aria-label="Site sections">
           <button class="tab-btn" id="tab-product" role="tab" aria-selected="true" aria-controls="panel-product" data-tab="product" type="button">Product</button>
           <button class="tab-btn" id="tab-workflow" role="tab" aria-selected="false" aria-controls="panel-workflow" data-tab="workflow" type="button" tabindex="-1">Workflow</button>
           <button class="tab-btn" id="tab-cli" role="tab" aria-selected="false" aria-controls="panel-cli" data-tab="cli" type="button" tabindex="-1">CLI &amp; Skill</button>
+          <button class="tab-btn" id="tab-ui" role="tab" aria-selected="false" aria-controls="panel-ui" data-tab="ui" type="button" tabindex="-1">UI Kit</button>
         </div>
-        <a href="./ui/" class="nav-pill-link">UI Kit</a>
       </nav>
 
       <div class="header-right">
@@ -1572,6 +1638,11 @@
         </aside>
       </div>
     </section>
+
+    <!-- ==================== TAB 4: UI KIT ==================== -->
+    <section id="panel-ui" role="tabpanel" aria-labelledby="tab-ui" hidden>
+      <iframe id="uiKitFrame" title="Agent Studio UI Kit Documentation" data-src="./ui/index.html?embed=1"></iframe>
+    </section>
   </main>
 
   <footer class="site-footer">
@@ -1581,7 +1652,7 @@
         <button type="button" data-goto-tab="product">Product</button>
         <button type="button" data-goto-tab="workflow">Workflow</button>
         <button type="button" data-goto-tab="cli">CLI &amp; Skill</button>
-        <a href="./ui/">UI Kit</a>
+        <button type="button" data-goto-tab="ui">UI Kit</button>
         <a href="./workflow.html">Standalone Workflow</a>
         <a data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
         <a data-license-link href="https://github.com/momoyeyu/agent-studio/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
@@ -1651,13 +1722,66 @@
         });
       });
 
-      /* ---------- Tab Router ---------- */
-      const TABS = ['product', 'workflow', 'cli'];
+      /* ---------- Tab Router & Sliding Pill Indicator ---------- */
+      const TABS = ['product', 'workflow', 'cli', 'ui'];
+      const tabBar = $('.tab-bar');
+      const tabIndicator = $('.tab-indicator');
       const tabBtns = $$('.tab-btn');
+      const siteHeader = $('.site-header');
+      const uiFrame = $('#uiKitFrame');
+      const frameOrigin = window.location.origin === 'null' ? '*' : window.location.origin;
       let workflowMounted = false;
+      let uiFrameLoaded = false;
       let currentTab = 'product';
+      let currentUiSlug = 'introduction';
 
-      function activateTab(id, { updateHash = true, scrollTop = true } = {}) {
+      function syncHeaderHeight() {
+        if (siteHeader) {
+          document.documentElement.style.setProperty('--header-h', `${siteHeader.offsetHeight}px`);
+        }
+      }
+
+      function positionTabIndicator(animate = true) {
+        const activeBtn = tabBtns.find((b) => b.getAttribute('aria-selected') === 'true') || tabBtns[0];
+        if (!activeBtn || !tabIndicator) return;
+        const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = activeBtn;
+        if (!w || !h) return;
+        const wasReady = tabIndicator.classList.contains('is-ready');
+        const shouldAnimate = animate && wasReady && !reducedMotion;
+        if (!shouldAnimate) tabIndicator.classList.add('no-motion');
+        tabIndicator.style.width = `${w}px`;
+        tabIndicator.style.height = `${h}px`;
+        tabIndicator.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        tabIndicator.classList.add('is-ready');
+        if (!shouldAnimate) {
+          void tabIndicator.offsetWidth;
+          requestAnimationFrame(() => tabIndicator.classList.remove('no-motion'));
+        }
+      }
+
+      function parseUiHash(raw) {
+        if (raw === 'ui') return '';
+        if (raw.startsWith('ui/')) {
+          try { return decodeURIComponent(raw.slice(3)).replace(/^#/, ''); }
+          catch (_) { return raw.slice(3).replace(/^#/, ''); }
+        }
+        return null;
+      }
+
+      function loadUiFrame(slug) {
+        if (!uiFrame) return;
+        const targetSlug = slug || 'introduction';
+        currentUiSlug = targetSlug;
+        if (!uiFrameLoaded) {
+          uiFrameLoaded = true;
+          const base = uiFrame.dataset.src || './ui/index.html?embed=1';
+          uiFrame.src = `${base}#${encodeURIComponent(targetSlug)}`;
+        } else if (uiFrame.contentWindow) {
+          uiFrame.contentWindow.postMessage({ type: 'as-ui-navigate', slug: targetSlug }, frameOrigin);
+        }
+      }
+
+      function activateTab(id, { updateHash = true, scrollTop = true, uiSlug = '' } = {}) {
         if (!TABS.includes(id)) id = 'product';
         currentTab = id;
         tabBtns.forEach((b) => {
@@ -1666,25 +1790,38 @@
           b.tabIndex = active ? 0 : -1;
         });
         TABS.forEach((t) => { $(`#panel-${t}`).hidden = t !== id; });
+        document.documentElement.classList.toggle('is-ui-tab', id === 'ui');
+        document.body.classList.toggle('is-ui-tab', id === 'ui');
 
         if (id === 'workflow' && !workflowMounted && typeof window.mountAgentStudioWorkflow === 'function') {
           window.mountAgentStudioWorkflow('#workflow-root', { theme: 'light', lang: 'en', scenario: 'audit' });
           workflowMounted = true;
         }
+        if (id === 'ui' && (!uiFrameLoaded || uiSlug)) loadUiFrame(uiSlug);
+
+        syncHeaderHeight();
+        positionTabIndicator(true);
+
         if (updateHash) {
-          const nextHash = `#${id}`;
+          const nextHash = id === 'ui'
+            ? (uiSlug ? `#ui/${encodeURIComponent(uiSlug)}` : (uiFrameLoaded ? `#ui/${encodeURIComponent(currentUiSlug)}` : '#ui'))
+            : `#${id}`;
           if (window.location.hash !== nextHash) history.replaceState(null, '', nextHash);
         }
-        if (scrollTop) window.scrollTo({ top: 0, behavior: 'auto' });
+        if (scrollTop || id === 'ui') window.scrollTo({ top: 0, behavior: 'instant' });
       }
 
       tabBtns.forEach((btn, idx) => {
         btn.addEventListener('click', () => activateTab(btn.dataset.tab));
         btn.addEventListener('keydown', (e) => {
-          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          let nextIdx = null;
+          if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabBtns.length;
+          else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+          else if (e.key === 'Home') nextIdx = 0;
+          else if (e.key === 'End') nextIdx = tabBtns.length - 1;
+          if (nextIdx === null) return;
           e.preventDefault();
-          const dir = e.key === 'ArrowRight' ? 1 : -1;
-          const next = tabBtns[(idx + dir + tabBtns.length) % tabBtns.length];
+          const next = tabBtns[nextIdx];
           next.focus();
           activateTab(next.dataset.tab);
         });
@@ -1706,17 +1843,68 @@
         });
       });
 
+      window.addEventListener('message', (e) => {
+        if (!uiFrame || e.source !== uiFrame.contentWindow) return;
+        if (frameOrigin !== '*' && e.origin !== frameOrigin) return;
+        const data = e.data;
+        if (!data || data.type !== 'as-ui-route' || typeof data.slug !== 'string') return;
+        const cleanSlug = data.slug.replace(/^#/, '') || 'introduction';
+        currentUiSlug = cleanSlug;
+        if (currentTab === 'ui') {
+          const nextHash = `#ui/${encodeURIComponent(cleanSlug)}`;
+          if (window.location.hash !== nextHash) history.replaceState(null, '', nextHash);
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (currentTab !== 'ui' || e.altKey || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'k') return;
+        e.preventDefault();
+        if (uiFrame && uiFrame.contentWindow) {
+          uiFrame.contentWindow.postMessage({ type: 'as-ui-open-search' }, frameOrigin);
+        }
+      });
+
+      syncHeaderHeight();
+      if ('ResizeObserver' in window) {
+        const layoutObserver = new ResizeObserver(() => {
+          syncHeaderHeight();
+          positionTabIndicator(false);
+        });
+        if (siteHeader) layoutObserver.observe(siteHeader);
+        if (tabBar) layoutObserver.observe(tabBar);
+      }
+      window.addEventListener('resize', () => {
+        syncHeaderHeight();
+        positionTabIndicator(false);
+      });
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => {
+          syncHeaderHeight();
+          positionTabIndicator(false);
+        });
+      }
+
       function syncFromHash() {
-        const raw = window.location.hash.replace('#', '');
+        const raw = window.location.hash.replace(/^#/, '');
         if (raw === 'quick-start') {
           activateTab('product', { updateHash: false, scrollTop: false });
           requestAnimationFrame(() => $('#quick-start').scrollIntoView({ block: 'start' }));
-        } else if (TABS.includes(raw)) {
+          return;
+        }
+        const uiSlug = parseUiHash(raw);
+        if (uiSlug !== null) {
+          activateTab('ui', { updateHash: false, scrollTop: currentTab !== 'ui', uiSlug });
+          return;
+        }
+        if (TABS.includes(raw)) {
           activateTab(raw, { updateHash: false, scrollTop: true });
+        } else {
+          activateTab('product', { updateHash: false, scrollTop: false });
         }
       }
       window.addEventListener('hashchange', syncFromHash);
       syncFromHash();
+      positionTabIndicator(false);
 
       /* ---------- Shared CLI Icons (matching desktop renderer) ---------- */
       const CLI_ICONS = {
