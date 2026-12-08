@@ -1,9 +1,29 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
-import type { AgentNode, PresetCapabilities } from '../shared/types.ts'
-import { summarizeTerminalTail } from './ansi.ts'
+import type { SerializeAddon as XtermSerializeAddon } from '@xterm/addon-serialize'
+import type {
+  Terminal as HeadlessTerminal,
+  ITerminalAddon as HeadlessTerminalAddon,
+} from '@xterm/headless'
+import { TERMINAL_MODE_RESET } from '../shared/terminal.ts'
+import type { AgentNode, PresetCapabilities, TerminalSnapshot } from '../shared/types.ts'
+import {
+  sliceSafeUtf8Tail,
+  stripTerminalQueries,
+  summarizeTerminalTail,
+  trimRingBuffer,
+} from './ansi.ts'
 import type { StudioDb } from './db.ts'
 import { isPromptReady, NodeInputWriter } from './input-writer.ts'
 import { resolveTaskDir } from './paths.ts'
@@ -16,9 +36,17 @@ import {
 
 const require = createRequire(import.meta.url)
 const { spawn: ptySpawn } = require('@lydell/node-pty') as typeof import('@lydell/node-pty')
+const { Terminal: HeadlessTerminalCtor } =
+  require('@xterm/headless') as typeof import('@xterm/headless')
+const { SerializeAddon: SerializeAddonCtor } =
+  require('@xterm/addon-serialize') as typeof import('@xterm/addon-serialize')
 
 const BUFFER_LIMIT = 256 * 1024
 const LOG_READ_LIMIT = 96 * 1024
+const HEADLESS_SCROLLBACK = 5000
+const DEFAULT_COLS = 120
+const DEFAULT_ROWS = 32
+const SNAPSHOT_FLUSH_TIMEOUT_MS = 2000
 const USER_EMPTY_GRACE_MS = 1500
 const FLUSH_AFTER_SUBMIT_MS = 800
 const FLUSH_AFTER_CLEAR_MS = 450
@@ -52,6 +80,15 @@ interface LiveNode {
   proc: IPty
   writer: NodeInputWriter
   capabilities: PresetCapabilities | null
+  cols: number
+  rows: number
+  headless: HeadlessTerminal
+  serialize: XtermSerializeAddon
+  sgrMouse: boolean
+  sgrPixelsMouse: boolean
+  cursorVisible: boolean
+  emittedReset: boolean
+  pendingSnapshots: Set<() => void>
   buffer: string
   totalChars: number
   logPath: string
@@ -78,6 +115,11 @@ export interface PtyManagerEvents {
 export class PtyManager {
   private live = new Map<string, LiveNode>()
   private offsets = new Map<string, number>()
+  private nodeSizes = new Map<string, { cols: number; rows: number }>()
+  private lastKnownSize: { cols: number; rows: number } = {
+    cols: DEFAULT_COLS,
+    rows: DEFAULT_ROWS,
+  }
 
   constructor(
     private readonly db: StudioDb,
@@ -105,13 +147,13 @@ export class PtyManager {
     try {
       const size = statSync(logPath).size
       if (size <= LOG_READ_LIMIT) return readFileSync(logPath, 'utf8')
-      const fd = require('node:fs').openSync(logPath, 'r') as number
+      const fd = openSync(logPath, 'r')
       try {
         const buf = Buffer.alloc(LOG_READ_LIMIT)
-        require('node:fs').readSync(fd, buf, 0, LOG_READ_LIMIT, size - LOG_READ_LIMIT)
-        return buf.toString('utf8')
+        const bytesRead = readSync(fd, buf, 0, LOG_READ_LIMIT, size - LOG_READ_LIMIT)
+        return sliceSafeUtf8Tail(buf.subarray(0, bytesRead), true)
       } finally {
-        require('node:fs').closeSync(fd)
+        closeSync(fd)
       }
     } catch {
       return ''
@@ -125,6 +167,90 @@ export class PtyManager {
     const base = Math.max(this.offsets.get(node.id) ?? 0, data.length)
     this.offsets.set(node.id, base)
     return { data, total_chars: base }
+  }
+
+  async getSnapshotAsync(node: AgentNode): Promise<TerminalSnapshot> {
+    const entry = this.live.get(node.id)
+    if (entry) {
+      // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
+      // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
+      const snapOffset = entry.totalChars
+      const serialized = await new Promise<{
+        ok: boolean
+        data: string
+        cols: number
+        rows: number
+      }>((resolve) => {
+        let settled = false
+        let timer: NodeJS.Timeout | null = null
+        const finish = (result: { ok: boolean; data: string; cols: number; rows: number }) => {
+          if (settled) return
+          settled = true
+          if (timer) clearTimeout(timer)
+          entry.pendingSnapshots.delete(onTeardown)
+          resolve(result)
+        }
+        const onTeardown = () => finish({ ok: false, data: '', cols: entry.cols, rows: entry.rows })
+        entry.pendingSnapshots.add(onTeardown)
+        timer = setTimeout(() => {
+          finish({
+            ok: this.live.get(node.id) === entry,
+            data: stripTerminalQueries(entry.buffer),
+            cols: entry.cols,
+            rows: entry.rows,
+          })
+        }, SNAPSHOT_FLUSH_TIMEOUT_MS)
+        timer.unref()
+        try {
+          entry.headless.write('', () => {
+            if (this.live.get(node.id) !== entry) {
+              finish({ ok: false, data: '', cols: entry.cols, rows: entry.rows })
+              return
+            }
+            let text = entry.serialize.serialize({
+              scrollback: HEADLESS_SCROLLBACK,
+              excludeModes: false,
+            })
+            if (entry.headless.modes.mouseTrackingMode !== 'none') {
+              if (entry.sgrMouse) text += '\u001b[?1006h'
+              if (entry.sgrPixelsMouse) text += '\u001b[?1016h'
+            }
+            if (!entry.cursorVisible) {
+              text += '\u001b[?25l'
+            }
+            finish({
+              ok: true,
+              data: text,
+              cols: entry.headless.cols,
+              rows: entry.headless.rows,
+            })
+          })
+        } catch {
+          finish({
+            ok: this.live.get(node.id) === entry,
+            data: stripTerminalQueries(entry.buffer),
+            cols: entry.cols,
+            rows: entry.rows,
+          })
+        }
+      })
+      if (serialized.ok) {
+        return {
+          data: serialized.data,
+          total_chars: snapOffset,
+          cols: serialized.cols,
+          rows: serialized.rows,
+          serialized: true,
+        }
+      }
+    }
+
+    const raw = this.getHistory(node)
+    const cleaned = stripTerminalQueries(raw)
+    const data = cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : ''
+    const base = Math.max(this.offsets.get(node.id) ?? 0, raw.length)
+    this.offsets.set(node.id, base)
+    return { data, total_chars: base, serialized: false }
   }
 
   peek(node: AgentNode, lines: number): string {
@@ -171,9 +297,9 @@ export class PtyManager {
         return
       }
       // Clean up stale entry whose process already vanished without firing onExit.
+      this.live.delete(nodeId)
       this.cleanupEntryTimers(existing)
       this.failDeferredPrompts(existing, new Error('Agent process exited'))
-      this.live.delete(nodeId)
     }
 
     if (!existsSync(node.cwd)) {
@@ -235,13 +361,23 @@ export class PtyManager {
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
     } as Record<string, string>
+    delete env.COLUMNS
+    delete env.LINES
+    const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || ''
+    if (!/utf-?8/i.test(locale)) {
+      if (!env.LANG || /^(?:C|POSIX)$/i.test(env.LANG)) env.LANG = 'en_US.UTF-8'
+      if (process.platform === 'darwin' && (!env.LC_CTYPE || /^(?:C|POSIX)$/i.test(env.LC_CTYPE))) {
+        env.LC_CTYPE = 'UTF-8'
+      }
+    }
 
+    const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
     let proc: IPty
     try {
       proc = ptySpawn(launch.command, launch.args, {
         name: 'xterm-256color',
-        cols: 120,
-        rows: 32,
+        cols: initialSize.cols,
+        rows: initialSize.rows,
         cwd: node.cwd,
         env,
       })
@@ -253,11 +389,29 @@ export class PtyManager {
       throw error
     }
 
+    const headless = new HeadlessTerminalCtor({
+      cols: initialSize.cols,
+      rows: initialSize.rows,
+      scrollback: HEADLESS_SCROLLBACK,
+      allowProposedApi: true,
+    })
+    const serialize = new SerializeAddonCtor()
+    headless.loadAddon(serialize as unknown as HeadlessTerminalAddon)
+
     const entry: LiveNode = {
       nodeId,
       taskId: node.task_id,
       proc,
       capabilities: launch.capabilities,
+      cols: initialSize.cols,
+      rows: initialSize.rows,
+      headless,
+      serialize,
+      sgrMouse: false,
+      sgrPixelsMouse: false,
+      cursorVisible: true,
+      emittedReset: false,
+      pendingSnapshots: new Set(),
       buffer: '',
       totalChars: this.offsets.get(nodeId) ?? 0,
       logPath,
@@ -276,6 +430,36 @@ export class PtyManager {
       deferredPrompts: [],
       writer: null as unknown as NodeInputWriter,
     }
+
+    // Track DEC private modes that @xterm/addon-serialize@0.14 does not serialize yet.
+    headless.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+      for (const p of params) {
+        if (p === 1006) entry.sgrMouse = true
+        else if (p === 1016) entry.sgrPixelsMouse = true
+        else if (p === 25) entry.cursorVisible = true
+      }
+      return false
+    })
+    headless.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
+      for (const p of params) {
+        if (p === 1006) entry.sgrMouse = false
+        else if (p === 1016) entry.sgrPixelsMouse = false
+        else if (p === 25) entry.cursorVisible = false
+      }
+      return false
+    })
+    headless.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
+      entry.sgrMouse = false
+      entry.sgrPixelsMouse = false
+      entry.cursorVisible = true
+      return false
+    })
+    headless.parser.registerEscHandler({ final: 'c' }, () => {
+      entry.sgrMouse = false
+      entry.sgrPixelsMouse = false
+      entry.cursorVisible = true
+      return false
+    })
 
     entry.writer = new NodeInputWriter(
       {
@@ -300,19 +484,23 @@ export class PtyManager {
 
     proc.onData((data) => {
       if (this.live.get(nodeId) !== entry) return
+      const out = entry.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
+      entry.emittedReset = true
+      entry.headless.write(out)
+      const combined = entry.buffer + out
       entry.buffer =
-        entry.buffer.length + data.length > BUFFER_LIMIT
-          ? entry.buffer.slice(-Math.floor(BUFFER_LIMIT / 2)) + data
-          : entry.buffer + data
+        combined.length > BUFFER_LIMIT
+          ? trimRingBuffer(combined, Math.floor(BUFFER_LIMIT / 2))
+          : combined
       liveBuffer = entry.buffer
-      entry.totalChars += data.length
+      entry.totalChars += out.length
       this.offsets.set(nodeId, entry.totalChars)
       try {
         appendFileSync(logPath, data)
       } catch {
         // Best-effort disk log; ring buffer still serves live viewers.
       }
-      this.events.onTerminal(nodeId, data, entry.totalChars)
+      this.events.onTerminal(nodeId, out, entry.totalChars)
 
       const now = Date.now()
       const liveNode = this.db.getNode(nodeId)
@@ -343,10 +531,13 @@ export class PtyManager {
 
     proc.onExit(({ exitCode }) => {
       if (this.live.get(nodeId) !== entry) return
+      this.live.delete(nodeId)
       this.cleanupEntryTimers(entry)
       this.failDeferredPrompts(entry, new Error(`Agent exited (${exitCode})`))
-      this.live.delete(nodeId)
-      appendFileSync(logPath, `\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`)
+      appendFileSync(
+        logPath,
+        `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
+      )
       this.setStatus(nodeId, entry.userStopped ? 'stopped' : 'exited', exitCode)
     })
   }
@@ -366,6 +557,24 @@ export class PtyManager {
     }
     entry.sessionCapture?.stop()
     entry.abortCapture.abort()
+    for (const release of [...entry.pendingSnapshots]) {
+      try {
+        release()
+      } catch {
+        // Ignore snapshot release errors during teardown.
+      }
+    }
+    entry.pendingSnapshots.clear()
+    try {
+      entry.serialize.dispose()
+    } catch {
+      // Ignore already-disposed addon.
+    }
+    try {
+      entry.headless.dispose()
+    } catch {
+      // Ignore already-disposed headless terminal.
+    }
   }
 
   private failDeferredPrompts(entry: LiveNode, error: Error) {
@@ -448,9 +657,19 @@ export class PtyManager {
             this.setStatus(nodeId, 'running')
           })
           if (deferredAgain) break
-          next.onDelivered?.()
+          try {
+            next.onDelivered?.()
+          } catch {
+            // Ignore callback failure during teardown.
+          }
         } catch (error) {
-          if (!deferredAgain) next.onFailed?.(error)
+          if (!deferredAgain) {
+            try {
+              next.onFailed?.(error)
+            } catch {
+              // Ignore callback failure during teardown.
+            }
+          }
         }
       }
     } finally {
@@ -659,10 +878,23 @@ export class PtyManager {
   }
 
   resize(nodeId: string, cols: number, rows: number) {
+    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 2 || rows < 2) return
+    const nextCols = Math.floor(cols)
+    const nextRows = Math.floor(rows)
+    this.nodeSizes.set(nodeId, { cols: nextCols, rows: nextRows })
+    this.lastKnownSize = { cols: nextCols, rows: nextRows }
     const entry = this.live.get(nodeId)
-    if (!entry || cols < 2 || rows < 2) return
+    if (!entry) return
+    if (entry.cols === nextCols && entry.rows === nextRows) return
+    entry.cols = nextCols
+    entry.rows = nextRows
     try {
-      entry.proc.resize(Math.floor(cols), Math.floor(rows))
+      entry.headless.resize(nextCols, nextRows)
+    } catch {
+      // Headless terminal may already be disposing.
+    }
+    try {
+      entry.proc.resize(nextCols, nextRows)
     } catch {
       // Process may have exited between isLive and resize.
     }
@@ -679,9 +911,9 @@ export class PtyManager {
       return
     }
     entry.userStopped = true
+    this.live.delete(nodeId)
     this.cleanupEntryTimers(entry)
     this.failDeferredPrompts(entry, new Error('Agent stopped'))
-    this.live.delete(nodeId)
     try {
       if (process.platform !== 'win32' && entry.proc.pid > 0) {
         try {

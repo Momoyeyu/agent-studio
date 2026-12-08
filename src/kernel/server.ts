@@ -311,7 +311,7 @@ export const startControlServer = async (input: {
         if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
           throw new Error('Node not found in scope')
         }
-        return service.pty.getSnapshotWithOffset(node)
+        return service.pty.getSnapshotAsync(node)
       }
 
       case 'preset.list':

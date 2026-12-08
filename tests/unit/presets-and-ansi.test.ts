@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { summarizeTerminalTail } from '../../src/kernel/ansi.ts'
+import {
+  sliceSafeUtf8Tail,
+  stripTerminalQueries,
+  summarizeTerminalTail,
+  trimRingBuffer,
+} from '../../src/kernel/ansi.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import {
   buildNodeLaunch,
@@ -324,5 +329,39 @@ describe('terminal peek rendering', () => {
     expect(text).toBe('done!\nnext line')
     const capped = summarizeTerminalTail('a\nb\nc\nd', { lines: 2 })
     expect(capped).toBe('c\nd')
+  })
+
+  it('slices truncated UTF-8 + ANSI tails cleanly without U+FFFD or orphan escape fragments', () => {
+    // Construct a buffer sliced right inside a 3-byte CJK char ("中") and a CSI color sequence.
+    const full = Buffer.from('prefix中文\u001b[38;2;215;119;87mheader\r\n干净的第二行\r\n', 'utf8')
+    const midCjk = full.subarray(7) // starts on UTF-8 continuation byte of '中'
+    const safe1 = sliceSafeUtf8Tail(midCjk, true)
+    expect(safe1).not.toContain('\ufffd')
+    expect(safe1).toBe('干净的第二行\r\n')
+
+    // Truncated stream with NO newlines starting mid-CSI sequence (e.g., cursor-positioned TUI)
+    const midCsi = Buffer.from('38;2;215;119;87m\u001b[1;1HClaude Code 中文', 'utf8')
+    const safe2 = sliceSafeUtf8Tail(midCsi, true)
+    expect(safe2).toBe('\u001b[1;1HClaude Code 中文')
+
+    // Plain text without newlines or orphan escapes must not be chopped
+    const plain = Buffer.from('Hello 中文', 'utf8')
+    expect(sliceSafeUtf8Tail(plain, true)).toBe('Hello 中文')
+    expect(sliceSafeUtf8Tail(plain, false)).toBe('Hello 中文')
+  })
+
+  it('strips terminal interrogation queries while preserving normal ANSI styling', () => {
+    const raw =
+      '\u001b[38;2;215;119;87mTitle\u001b[0m\u001b[6n\u001b[c\u001b[>0c\u001b]11;?\u0007\u001b[?2026$p\u001b[?uOK'
+    expect(stripTerminalQueries(raw)).toBe('\u001b[38;2;215;119;87mTitle\u001b[0mOK')
+  })
+
+  it('trims ring buffers at clean boundaries without splitting surrogate pairs or ANSI sequences', () => {
+    const emoji = '🚀' // UTF-16 surrogate pair
+    const raw = `line0\n${emoji}\u001b[38;2;1;2;3mline1\nline2\n`
+    const trimmed = trimRingBuffer(raw, raw.length - 7)
+    expect(trimmed.startsWith('\ud800')).toBe(false)
+    expect(trimmed).toContain('line2')
+    expect(trimmed).not.toMatch(/^[0-9;]+m/)
   })
 })

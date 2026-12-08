@@ -13,6 +13,7 @@ import type {
   StudioEvent,
   StudioSnapshot,
   Task,
+  TerminalSnapshot,
 } from '../shared/types.ts'
 
 const invoke = <T>(channel: string, payload?: unknown): Promise<T> =>
@@ -64,8 +65,7 @@ const api = {
     invoke(IPC.TERMINAL_COMPOSING, { node_id, composing }),
   terminalResize: (node_id: string, cols: number, rows: number) =>
     invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows }),
-  terminalHistory: (node_id: string) =>
-    invoke<{ data: string; total_chars: number }>(IPC.TERMINAL_HISTORY, { node_id }),
+  terminalHistory: (node_id: string) => invoke<TerminalSnapshot>(IPC.TERMINAL_HISTORY, { node_id }),
   upsertPreset: (input: CommandPresetInput) => invoke<CommandPreset>(IPC.PRESET_UPSERT, input),
   deletePreset: (id: string) => invoke<void>(IPC.PRESET_DELETE, { id }),
   listModels: (id: string) => invoke<PresetModelsResult>(IPC.PRESET_MODELS, { id }),

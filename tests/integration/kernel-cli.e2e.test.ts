@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
-import type { AgentNode } from '../../src/shared/types.ts'
+import type { AgentNode, TerminalSnapshot } from '../../src/shared/types.ts'
+
+const require = createRequire(import.meta.url)
+const { Terminal: HeadlessTerminal } =
+  require('@xterm/headless') as typeof import('@xterm/headless')
 
 const execFileAsync = promisify(execFile)
 const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
@@ -263,5 +268,113 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
 
     kernel.pty.setUserComposing(root.id, false)
     await waitFor(() => kernel.pty.peek(root, 40).includes('During IME pre-edit'))
+  })
+
+  it('serves clean headless serialized snapshots for heavy >300KB alt-screen CJK TUIs, preserves SGR mouse & cursor modes, and remembers pre-start viewport size', async () => {
+    const tuiScript = join(rootDir, 'heavy-tui.mjs')
+    writeFileSync(
+      tuiScript,
+      `
+const cols = process.stdout.columns || 0;
+const rows = process.stdout.rows || 0;
+// Enter alt-screen + SGR mouse tracking + hidden cursor + emit terminal queries
+process.stdout.write('\\x1b[?1049h\\x1b[?2004h\\x1b[?1003h\\x1b[?1006h\\x1b[?25l');
+process.stdout.write('\\x1b[6n\\x1b[c\\x1b]11;?\\x07');
+// Flood >300KB of truecolor + CJK updates (far exceeding old 256KB ring buffer)
+const line = '\\x1b[38;2;215;119;87m中文状态输出测试 Claude/Codex 渲染验证 0123456789\\x1b[0m';
+for (let i = 0; i < 4500; i++) {
+  process.stdout.write('\\x1b[3;1H\\x1b[2K' + line + ' #' + i);
+}
+// Paint final structured screen
+process.stdout.write('\\x1b[1;1H\\x1b[2KSIZE=' + cols + 'x' + rows);
+process.stdout.write('\\x1b[2;1H\\x1b[2K中文最终帧正常 RENDER_OK');
+process.stdout.write('\\x1b[4;1H\\x1b[2KREADY_MARKER');
+setInterval(() => {}, 10000);
+`,
+      'utf8'
+    )
+
+    kernel.service.upsertPreset({
+      id: 'heavy-tui',
+      display_name: 'Heavy TUI',
+      command: process.execPath,
+      args: [tuiScript],
+    })
+
+    const project = kernel.service.createProject({ name: 'tui-snap', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'snap-task',
+      preset_id: 'fake-cli',
+    })
+
+    const worker = await kernel.service.recruit(
+      {
+        task_id: task.id,
+        parent_id: root.id,
+        name: 'tui-worker',
+        preset_id: 'heavy-tui',
+        start: false,
+      },
+      root.id
+    )
+
+    // Pre-start resize must be remembered when spawning the PTY!
+    kernel.pty.resize(worker.id, 134, 38)
+    await kernel.service.startNode(task.id, worker.id)
+    await waitFor(() => kernel.pty.getHistory(worker).includes('READY_MARKER'), 12000)
+
+    // Fetch snapshot over real control HTTP RPC (same path as desktop renderer)
+    const res = await fetch(`${kernel.server.url}/rpc/terminal.history`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer master-test-token',
+      },
+      body: JSON.stringify({ node_id: worker.id }),
+    })
+    const payload = (await res.json()) as { ok: boolean; data: TerminalSnapshot }
+    expect(payload.ok).toBe(true)
+    const snap = payload.data
+    expect(snap.serialized).toBe(true)
+    expect(snap.cols).toBe(134)
+    expect(snap.rows).toBe(38)
+    expect(snap.data).not.toContain('\u001b[6n')
+    expect(snap.data).not.toContain('\u001b]11;?')
+    expect(snap.data).toContain('\u001b[?1049h')
+    expect(snap.data).toContain('\u001b[?1003h')
+    expect(snap.data).toContain('\u001b[?1006h')
+    expect(snap.data).toContain('\u001b[?25l')
+    expect(snap.data).not.toContain('\ufffd')
+
+    // Replay snapshot into a fresh terminal at (snap.cols, snap.rows) and verify exact screen rows
+    const client = new HeadlessTerminal({
+      cols: snap.cols ?? 120,
+      rows: snap.rows ?? 32,
+      scrollback: 5000,
+      allowProposedApi: true,
+    })
+    try {
+      await new Promise<void>((r) => client.write(snap.data, r))
+      expect(client.buffer.active.type).toBe('alternate')
+      expect(client.buffer.active.getLine(0)?.translateToString(true)).toBe('SIZE=134x38')
+      expect(client.buffer.active.getLine(1)?.translateToString(true)).toBe(
+        '中文最终帧正常 RENDER_OK'
+      )
+      expect(client.buffer.active.getLine(3)?.translateToString(true)).toBe('READY_MARKER')
+    } finally {
+      client.dispose()
+    }
+
+    // Stop worker and verify disk-log history snapshot strips queries and appends mode reset
+    await kernel.service.stopNode(task.id, worker.id)
+    const diskSnap = await kernel.pty.getSnapshotAsync(worker)
+    expect(diskSnap.serialized).toBe(false)
+    expect(diskSnap.data).not.toContain('\ufffd')
+    expect(diskSnap.data).not.toContain('\u001b[6n')
+    expect(diskSnap.data).not.toContain('\u001b]11;?')
+    expect(diskSnap.data).toContain('\u001b[?1049l')
+    expect(diskSnap.data).toContain('\u001b[?1006l')
+    expect(diskSnap.data).toContain('\u001b[?25h')
   })
 })

@@ -1,9 +1,9 @@
 import { ClipboardAddon } from '@xterm/addon-clipboard'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
+import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 
@@ -17,9 +17,18 @@ interface TerminalSession {
   fit: FitAddon
   host: HTMLDivElement
   hydrated: boolean
+  hydrating: boolean
   baseOffset: number
   pending: PendingChunk[]
+  lastSentCols: number
+  lastSentRows: number
+  wasLive: boolean
+  wasAtBottom: boolean
+  savedViewportY: number
 }
+
+const isNodeLive = (node: AgentNode | undefined): boolean =>
+  node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
 
 const readTerminalTheme = (): ITheme => {
   const styles = getComputedStyle(document.documentElement)
@@ -70,6 +79,19 @@ export const TerminalView = ({
   const containerRef = useRef<HTMLDivElement>(null)
   const sessionsRef = useRef(new Map<string, TerminalSession>())
   const activeIdRef = useRef<string | null>(null)
+  const nodesRef = useRef(nodes)
+  const syncActiveSizeRef = useRef<(() => void) | null>(null)
+  nodesRef.current = nodes
+
+  useEffect(() => {
+    return () => {
+      for (const session of sessionsRef.current.values()) {
+        session.term.dispose()
+        session.host.remove()
+      }
+      sessionsRef.current.clear()
+    }
+  }, [])
 
   useEffect(() => {
     return onTerminalData((id, data, endOffset) => {
@@ -100,13 +122,26 @@ export const TerminalView = ({
   }, [])
 
   useEffect(() => {
-    const validIds = new Set(nodes.map((n) => n.id))
+    const byId = new Map(nodes.map((n) => [n.id, n]))
     for (const [id, session] of sessionsRef.current) {
-      if (!validIds.has(id)) {
+      const node = byId.get(id)
+      if (!node) {
         session.term.dispose()
         session.host.remove()
         sessionsRef.current.delete(id)
+        continue
       }
+      const live = isNodeLive(node)
+      if (session.wasLive && !live) {
+        session.term.write(TERMINAL_MODE_RESET)
+      } else if (!session.wasLive && live) {
+        session.lastSentCols = 0
+        session.lastSentRows = 0
+        if (id === activeIdRef.current && session.hydrated) {
+          requestAnimationFrame(() => syncActiveSizeRef.current?.())
+        }
+      }
+      session.wasLive = live
     }
   }, [nodes])
 
@@ -116,7 +151,11 @@ export const TerminalView = ({
     activeIdRef.current = nodeId
 
     let session = sessionsRef.current.get(nodeId)
+    let newlyCreated = false
     if (!session) {
+      newlyCreated = true
+      // Use xterm's built-in DOM renderer: avoids @xterm/addon-webgl@0.19 texture-atlas
+      // page-merge version collisions and Chromium's 16-WebGL-context limit across multi-agent trees.
       const term = new Terminal({
         fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, monospace",
         fontSize: 14,
@@ -133,50 +172,125 @@ export const TerminalView = ({
       const host = document.createElement('div')
       host.style.width = '100%'
       host.style.height = '100%'
-      term.open(host)
-      try {
-        term.loadAddon(new WebglAddon())
-      } catch {
-        // Fall back to the canvas/DOM renderer when WebGL is unavailable.
+
+      const created: TerminalSession = {
+        term,
+        fit,
+        host,
+        hydrated: false,
+        hydrating: false,
+        baseOffset: 0,
+        pending: [],
+        lastSentCols: 0,
+        lastSentRows: 0,
+        wasLive: isNodeLive(nodesRef.current.find((n) => n.id === nodeId)),
+        wasAtBottom: true,
+        savedViewportY: 0,
       }
       term.onData((data) => {
+        if (created.hydrating) return
         void api.terminalInput(nodeId, data).catch(() => undefined)
       })
-      session = { term, fit, host, hydrated: false, baseOffset: 0, pending: [] }
-      sessionsRef.current.set(nodeId, session)
+      session = created
+      sessionsRef.current.set(nodeId, created)
     }
 
     const current = session
+    // Mount host into the live DOM container BEFORE term.open(host) so xterm measures real metrics.
     container.replaceChildren(current.host)
-
-    if (!current.hydrated) {
-      void api
-        .terminalHistory(nodeId)
-        .then(({ data, total_chars }) => {
-          current.baseOffset = total_chars
-          if (data) current.term.write(data)
-          current.hydrated = true
-          const queued = current.pending
-          current.pending = []
-          for (const chunk of queued) writeWithDedup(current, chunk)
-        })
-        .catch(() => {
-          current.hydrated = true
-        })
+    if (newlyCreated) {
+      current.term.open(current.host)
     }
 
-    const syncSize = () => {
-      if (activeIdRef.current !== nodeId) return
+    const syncSize = (forceResize = false) => {
+      if (activeIdRef.current !== nodeId || !current.hydrated) return
+      if (container.clientWidth === 0 || container.clientHeight === 0) return
       try {
         current.fit.fit()
-        if (current.term.cols > 1 && current.term.rows > 1) {
-          void api
-            .terminalResize(nodeId, current.term.cols, current.term.rows)
-            .catch(() => undefined)
+        const { cols, rows } = current.term
+        if (
+          cols > 1 &&
+          rows > 1 &&
+          (forceResize || cols !== current.lastSentCols || rows !== current.lastSentRows)
+        ) {
+          current.lastSentCols = cols
+          current.lastSentRows = rows
+          void api.terminalResize(nodeId, cols, rows).catch(() => undefined)
         }
       } catch {
         // Host may be mid-layout.
       }
+    }
+    const syncHandle = () => syncSize(true)
+    syncActiveSizeRef.current = syncHandle
+
+    const drainPending = () => {
+      const queued = current.pending
+      current.pending = []
+      for (const chunk of queued) writeWithDedup(current, chunk)
+    }
+
+    if (!current.hydrated && !current.hydrating) {
+      current.hydrating = true
+      void api
+        .terminalHistory(nodeId)
+        .then((snapshot) => {
+          if (sessionsRef.current.get(nodeId) !== current) return
+          current.baseOffset = snapshot.total_chars
+          if (snapshot.cols && snapshot.rows && snapshot.cols >= 2 && snapshot.rows >= 2) {
+            // Hydrate serialized snapshots at the exact dimensions they were serialized for,
+            // then fit & sync to the live viewport after pending chunks drain.
+            current.term.resize(snapshot.cols, snapshot.rows)
+          } else if (
+            activeIdRef.current === nodeId &&
+            container.clientWidth > 0 &&
+            container.clientHeight > 0
+          ) {
+            try {
+              current.fit.fit()
+            } catch {
+              // Host may be mid-layout.
+            }
+          }
+
+          const finishHydration = () => {
+            if (sessionsRef.current.get(nodeId) !== current) return
+            current.hydrated = true
+            current.hydrating = false
+            drainPending()
+            if (activeIdRef.current === nodeId) {
+              requestAnimationFrame(() => {
+                if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) {
+                  return
+                }
+                syncSize(true)
+                current.term.refresh(0, Math.max(0, current.term.rows - 1))
+                current.term.focus()
+              })
+            }
+          }
+
+          if (snapshot.data) {
+            current.term.write(snapshot.data, finishHydration)
+          } else {
+            finishHydration()
+          }
+        })
+        .catch(() => {
+          if (sessionsRef.current.get(nodeId) !== current) return
+          current.hydrated = true
+          current.hydrating = false
+          drainPending()
+          if (activeIdRef.current === nodeId) {
+            requestAnimationFrame(() => {
+              if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) {
+                return
+              }
+              syncSize(true)
+              current.term.focus()
+            })
+          }
+        })
     }
 
     const onCompositionStart = () => {
@@ -192,18 +306,44 @@ export const TerminalView = ({
     container.addEventListener('compositionstart', onCompositionStart, true)
     container.addEventListener('compositionend', onCompositionEnd, true)
 
-    const raf = requestAnimationFrame(() => {
-      syncSize()
-      current.term.focus()
+    let raf: number | null = null
+    if (current.hydrated) {
+      raf = requestAnimationFrame(() => {
+        raf = null
+        if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) return
+        syncSize()
+        current.term.refresh(0, Math.max(0, current.term.rows - 1))
+        if (current.wasAtBottom) {
+          current.term.scrollToBottom()
+        } else {
+          current.term.scrollToLine(current.savedViewportY)
+        }
+        current.term.focus()
+      })
+    }
+
+    let resizeRaf: number | null = null
+    const observer = new ResizeObserver(() => {
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf)
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null
+        syncSize()
+      })
     })
-    const observer = new ResizeObserver(() => syncSize())
     observer.observe(container)
 
     return () => {
+      const buf = current.term.buffer.active
+      current.wasAtBottom = buf.viewportY >= buf.baseY
+      current.savedViewportY = buf.viewportY
+      if (syncActiveSizeRef.current === syncHandle) {
+        syncActiveSizeRef.current = null
+      }
       container.removeEventListener('compositionstart', onCompositionStart, true)
       container.removeEventListener('compositionend', onCompositionEnd, true)
       void api.terminalComposing(nodeId, false).catch(() => undefined)
-      cancelAnimationFrame(raf)
+      if (raf !== null) cancelAnimationFrame(raf)
+      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf)
       observer.disconnect()
     }
   }, [nodeId])

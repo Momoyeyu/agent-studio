@@ -11,6 +11,69 @@ const ANSI_PATTERN = new RegExp(
   'g'
 )
 
+// Terminal interrogation sequences that cause xterm.js to emit automatic replies via onData.
+const TERMINAL_QUERY_PATTERN = new RegExp(
+  [
+    `${ESC}\\[\\??[56]n`, // DSR status / cursor position query
+    `${ESC}\\[[>=]?0?c`, // DA1 / DA2 / DA3 device attributes
+    `${ESC}\\[\\??\\d+\\$p`, // DECRQM mode query
+    `${ESC}\\[>0?q`, // XTVERSION
+    `${ESC}\\[\\?u`, // Kitty keyboard protocol query
+    `${ESC}\\[(?:14|16|18)t`, // XTWINOPS size queries
+    `${ESC}\\](?:10|11|12|4;\\d+);\\?(?:${BEL}|${ESC}\\\\)`, // OSC color queries
+  ].join('|'),
+  'g'
+)
+
+// Matches an orphaned CSI/OSC fragment at the beginning of a sliced stream (never plain text).
+const ORPHAN_ESCAPE_PREFIX_RE = new RegExp(
+  `^(?:\\[[0-9;?<>=:]*[ -/]*[@-~]|[0-9;?<>=:]+[ -/]*[@-~]|\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\))`
+)
+
+export const stripTerminalQueries = (input: string): string =>
+  input.replace(TERMINAL_QUERY_PATTERN, '')
+
+const trimLeadingPartialSequence = (text: string, maxNewlineScan = 8192): string => {
+  let out = text
+  // Drop an unpaired leading UTF-16 low surrogate if sliced mid-surrogate-pair.
+  if (out.length > 0) {
+    const firstCode = out.charCodeAt(0)
+    if (firstCode >= 0xdc00 && firstCode <= 0xdfff) {
+      out = out.slice(1)
+    }
+  }
+  const nl = out.indexOf('\n')
+  if (nl !== -1 && nl < maxNewlineScan) {
+    return out.slice(nl + 1)
+  }
+  if (!out.startsWith(ESC)) {
+    const nextEsc = out.indexOf(ESC)
+    if (nextEsc > 0 && nextEsc <= 512 && ORPHAN_ESCAPE_PREFIX_RE.test(out.slice(0, nextEsc))) {
+      return out.slice(nextEsc)
+    }
+    const orphan = out.match(ORPHAN_ESCAPE_PREFIX_RE)
+    if (orphan && orphan[0].length > 0 && orphan[0].length <= 64) {
+      return out.slice(orphan[0].length)
+    }
+  }
+  return out
+}
+
+export const sliceSafeUtf8Tail = (buf: Buffer, truncated: boolean): string => {
+  if (!truncated) return buf.toString('utf8')
+  let offset = 0
+  // Skip UTF-8 continuation bytes (10xxxxxx) at the start of an arbitrary byte slice.
+  while (offset < buf.length && ((buf[offset] ?? 0) & 0xc0) === 0x80) {
+    offset += 1
+  }
+  return trimLeadingPartialSequence(buf.subarray(offset).toString('utf8'))
+}
+
+export const trimRingBuffer = (buffer: string, keepChars: number): string => {
+  if (buffer.length <= keepChars) return buffer
+  return trimLeadingPartialSequence(buffer.slice(-keepChars), 4096)
+}
+
 export const stripAnsi = (input: string): string =>
   input
     .replace(ANSI_PATTERN, '')

@@ -120,6 +120,14 @@ export interface StudioSnapshot {
   presets: CommandPreset[]
 }
 
+export interface TerminalSnapshot {
+  data: string
+  total_chars: number
+  cols?: number
+  rows?: number
+  serialized?: boolean
+}
+
 export type StudioEvent =
   | { type: 'nodes'; task_id: string; nodes: AgentNode[] }
   | { type: 'projects'; projects: Project[] }
