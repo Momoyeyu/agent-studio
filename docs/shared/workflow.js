@@ -54,7 +54,7 @@
       nodes: {
         human: ['Human Prompt', 'Talk to any tier'],
         'tree-ui': ['IDE Org Tree', 'Right-click · Copy ID · F2'],
-        xterm: ['Live xterm.js', 'DOM · headless snapshot'],
+        xterm: ['Live xterm.js', 'Single-WebGL · headless snap'],
         skill: ['/agent-studio Skill', 'Zero startup injection'],
         'alias-ui': ['CLI Alias Settings', 'base_preset_id inherit'],
         rpc: ['Control HTTP / WS', 'Master & per-node tokens'],
@@ -173,7 +173,7 @@
       nodes: {
         human: ['人类指令', '可直达任意层级'],
         'tree-ui': ['IDE 风格组织树', '右键复制 ID · F2 重命名'],
-        xterm: ['保活 xterm.js', 'DOM 渲染 · 状态快照'],
+        xterm: ['保活 xterm.js', '单实例 WebGL · 状态快照'],
         skill: ['/agent-studio Skill', '零启动注入 · 按需加载'],
         'alias-ui': ['CLI Alias 配置', 'base_preset_id 能力继承'],
         rpc: ['Control HTTP / WS', '主令牌 + 节点令牌隔离'],
