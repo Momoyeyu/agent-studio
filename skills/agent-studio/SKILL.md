@@ -12,7 +12,7 @@ You are running as a node inside an **Agent Studio** org tree (a company-like hi
 Your runtime provides these environment variables (no startup prompt was injected; read them on demand):
 - `AGENT_STUDIO_NODE_ID`: your unique node ID (e.g. `n-a1b2c3d4`).
 - `AGENT_STUDIO_TASK_ID`: the task you belong to.
-- `AGENT_STUDIO_PARENT_ID`: your leader's node ID (empty for the root leader).
+- `AGENT_STUDIO_PARENT_ID`: your leader's node ID (empty for the top-level root leader, named `boss` by default).
 - `AGENT_STUDIO_ROLE`: `leader` or `worker`.
 - `AGENT_STUDIO_NAME`: your display name.
 

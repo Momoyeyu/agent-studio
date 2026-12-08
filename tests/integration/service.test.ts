@@ -54,7 +54,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
     }
   })
 
-  it('defaults root leader name to "leader" when omitted or blank and respects explicit names', async () => {
+  it('defaults root leader name to "boss" when omitted or blank and respects explicit names', async () => {
     const { rootDir, db, service } = createHarness()
     try {
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
@@ -63,7 +63,8 @@ describe('StudioService hierarchy & workspace isolation', () => {
         name: 'artifact',
         preset_id: 'claude',
       })
-      expect(omitted.root.name).toBe('leader')
+      expect(omitted.root.name).toBe('boss')
+      expect(omitted.root.role).toBe('leader')
 
       const blank = await service.createTask({
         project_id: project.id,
@@ -71,7 +72,8 @@ describe('StudioService hierarchy & workspace isolation', () => {
         root_name: '   ',
         preset_id: 'codex',
       })
-      expect(blank.root.name).toBe('leader')
+      expect(blank.root.name).toBe('boss')
+      expect(blank.root.role).toBe('leader')
 
       const named = await service.createTask({
         project_id: project.id,

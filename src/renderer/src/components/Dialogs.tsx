@@ -405,7 +405,7 @@ export const TaskDialog = ({
   const startupCmdId = useId()
   const defaultPreset = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
   const [name, setName] = useState('')
-  const [rootName, setRootName] = useState('leader')
+  const [rootName, setRootName] = useState('boss')
   const [presetId, setPresetId] = useState(defaultPreset)
   const [mode, setMode] = useState<PermissionMode>('auto')
   const [model, setModel] = useState('')
@@ -420,7 +420,7 @@ export const TaskDialog = ({
   useEffect(() => {
     if (open) {
       setPresetId(defaultPreset)
-      setRootName('leader')
+      setRootName('boss')
       setStartupCommand('')
       setError('')
     }
@@ -440,7 +440,7 @@ export const TaskDialog = ({
     try {
       await onCreate({
         name: name.trim(),
-        root_name: rootName.trim() || 'leader',
+        root_name: rootName.trim() || 'boss',
         preset_id: presetId,
         mode,
         model: model.trim() || null,
@@ -448,7 +448,7 @@ export const TaskDialog = ({
       })
       onOpenChange(false)
       setName('')
-      setRootName('leader')
+      setRootName('boss')
       setModel('')
       setStartupCommand('')
     } catch (err) {

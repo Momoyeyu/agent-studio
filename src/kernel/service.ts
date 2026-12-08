@@ -149,7 +149,7 @@ export class StudioService {
       id: rootId,
       task_id: task.id,
       parent_id: null,
-      name: input.root_name?.trim() || 'leader',
+      name: input.root_name?.trim() || 'boss',
       role: 'leader',
       emoji: null,
       preset_id: presetId,

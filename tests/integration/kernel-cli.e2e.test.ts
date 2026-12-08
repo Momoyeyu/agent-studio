@@ -75,8 +75,9 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
       preset_id: 'fake-cli',
     })
 
-    expect(root.name).toBe('leader')
-    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY leader'))
+    expect(root.name).toBe('boss')
+    expect(root.role).toBe('leader')
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
     expect(kernel.pty.peek(root, 20)).not.toContain('studio-message')
 
     await runCli(root.id, ['recruit', '--name', '3d', '--role', 'leader', '--preset', 'fake-cli'])
@@ -101,7 +102,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     const sendResult = await runCli(root.id, ['send', '@3d-worker', 'implement the 3d scene'])
     try {
       await waitFor(() =>
-        kernel.pty.peek(worker, 40).includes('ECHO[3d-worker] <studio-message from="leader"')
+        kernel.pty.peek(worker, 40).includes('ECHO[3d-worker] <studio-message from="boss"')
       )
     } catch (err) {
       console.error('SEND RESULT:', sendResult)
@@ -161,7 +162,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
 
     await runCli(root.id, ['delete', 'review', '--recursive'])
     await runCli(root.id, ['delete', '3d'])
-    expect(kernel.db.listNodes(task.id).map((n) => n.name)).toEqual(['leader'])
+    expect(kernel.db.listNodes(task.id).map((n) => n.name)).toEqual(['boss'])
   })
 
   it('serves per-preset model discovery over preset.models RPC', async () => {
