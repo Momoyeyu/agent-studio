@@ -8,6 +8,7 @@ export const IPC = {
   TASK_DELETE: 'studio:task:delete',
   NODE_RECRUIT: 'studio:node:recruit',
   NODE_RENAME: 'studio:node:rename',
+  NODE_MOVE: 'studio:node:move',
   NODE_START: 'studio:node:start',
   NODE_RESTART: 'studio:node:restart',
   NODE_STOP: 'studio:node:stop',

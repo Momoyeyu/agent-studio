@@ -30,6 +30,12 @@ const api = {
   recruit: (input: Record<string, unknown>) => invoke<AgentNode>(IPC.NODE_RECRUIT, input),
   renameNode: (task_id: string, target: string, name: string) =>
     invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
+  moveNode: (task_id: string, target: string, parent: string) =>
+    invoke<{ task: Task; node: AgentNode; promoted_root: boolean }>(IPC.NODE_MOVE, {
+      task_id,
+      target,
+      parent,
+    }),
   startNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_START, { task_id, target }),
   restartNode: (task_id: string, target: string) =>

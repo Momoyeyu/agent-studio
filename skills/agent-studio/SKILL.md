@@ -16,7 +16,7 @@ Your runtime provides these environment variables (no startup prompt was injecte
 - `AGENT_STUDIO_ROLE`: `leader` or `worker`.
 - `AGENT_STUDIO_NAME`: your display name.
 
-The `studio` CLI is already on your `PATH`. Pass `--json` to any command for machine-readable output.
+The `studio` CLI is already on your `PATH`. Pass `--json` to any command for machine-readable output. Always use `studio whoami` and `studio tree` to inspect the live hierarchy (nodes can be reparented or promoted at runtime).
 
 ## Collaboration Discipline (Core Rules)
 
@@ -109,6 +109,7 @@ studio send @ui-worker --interrupt "Correction: ..."
 
 studio stop <target>               # Stop a node's PTY
 studio rename <target> <new-name>  # Rename a node
+studio move <target> --parent <p>  # Reparent a node/subtree (updates roles & task metadata automatically)
 studio delete <target>             # Delete a leaf node (refuses if it has children)
 studio delete <target> --recursive # Delete a whole subtree
 ```

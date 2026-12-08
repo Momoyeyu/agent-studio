@@ -17,9 +17,69 @@ export const cliBinDir = (): string => join(studioHome(), 'bin')
 export const resolveTaskDir = (projectRootDir: string, taskId: string): string =>
   join(projectRootDir, '.agent-studio', 'tasks', taskId)
 
+export interface TaskManifestNode {
+  id: string
+  parent_id: string | null
+  name: string
+  role: string
+  preset_id: string
+  model: string | null
+  mode: string
+  startup_command: string | null
+  session_id: string | null
+  cwd: string
+}
+
+export const writeTaskManifest = (
+  projectRootDir: string,
+  task: {
+    id: string
+    project_id: string
+    name: string
+    root_node_id: string
+    created_at: number
+    updated_at: number
+  },
+  nodes: TaskManifestNode[]
+): string => {
+  const taskDir = resolveTaskDir(projectRootDir, task.id)
+  mkdirSync(taskDir, { recursive: true })
+  const manifestPath = join(taskDir, 'task.json')
+  const payload = {
+    id: task.id,
+    project_id: task.project_id,
+    name: task.name,
+    root_node_id: task.root_node_id,
+    created_at: task.created_at,
+    updated_at: task.updated_at,
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      parent_id: n.parent_id,
+      name: n.name,
+      role: n.role,
+      preset_id: n.preset_id,
+      model: n.model,
+      mode: n.mode,
+      startup_command: n.startup_command,
+      session_id: n.session_id,
+      cwd: n.cwd,
+    })),
+  }
+  writeFileSync(manifestPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+  return manifestPath
+}
+
 export const ensureTaskWorkspace = (
   projectRootDir: string,
-  task: { id: string; project_id: string; name: string; created_at: number }
+  task: {
+    id: string
+    project_id: string
+    name: string
+    root_node_id: string
+    created_at: number
+    updated_at: number
+  },
+  nodes: TaskManifestNode[] = []
 ): string => {
   const studioDir = join(projectRootDir, '.agent-studio')
   const taskDir = resolveTaskDir(projectRootDir, task.id)
@@ -29,10 +89,7 @@ export const ensureTaskWorkspace = (
   if (!existsSync(gitignorePath)) {
     writeFileSync(gitignorePath, '*\n', 'utf8')
   }
-  const manifestPath = join(taskDir, 'task.json')
-  if (!existsSync(manifestPath)) {
-    writeFileSync(`${manifestPath}`, `${JSON.stringify(task, null, 2)}\n`, 'utf8')
-  }
+  writeTaskManifest(projectRootDir, task, nodes)
   return taskDir
 }
 

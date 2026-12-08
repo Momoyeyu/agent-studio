@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -139,7 +139,28 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     expect(treeOut).toContain('3d')
     expect(treeOut).toContain('3d-worker')
 
-    await runCli(root.id, ['delete', '3d', '--recursive'])
+    await runCli(root.id, ['recruit', '--name', 'review', '--preset', 'fake-cli'])
+    await runCli(root.id, ['move', '@3d-worker', '--parent', '@review'])
+    const movedWhoami = JSON.parse(await runCli(worker.id, ['whoami', '--json'])) as {
+      node: AgentNode
+      parent: { id: string; name: string } | null
+    }
+    expect(movedWhoami.parent?.name).toBe('review')
+    expect(kernel.db.listNodes(task.id).find((n) => n.name === 'review')?.role).toBe('leader')
+    expect(kernel.db.listNodes(task.id).find((n) => n.name === '3d')?.role).toBe('worker')
+
+    const manifest = JSON.parse(
+      readFileSync(join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json'), 'utf8')
+    ) as { nodes: Array<{ name: string; parent_id: string | null; role: string }> }
+    const reviewManifest = manifest.nodes.find((n) => n.name === 'review')
+    const workerManifest = manifest.nodes.find((n) => n.name === '3d-worker')
+    expect(reviewManifest?.role).toBe('leader')
+    expect(workerManifest?.parent_id).toBe(
+      kernel.db.listNodes(task.id).find((n) => n.name === 'review')?.id
+    )
+
+    await runCli(root.id, ['delete', 'review', '--recursive'])
+    await runCli(root.id, ['delete', '3d'])
     expect(kernel.db.listNodes(task.id).map((n) => n.name)).toEqual(['leader'])
   })
 

@@ -703,6 +703,14 @@ export const App = () => {
                   onRename={async (node, name) => {
                     await api.renameNode(node.task_id, node.id, name)
                   }}
+                  onMove={async (node, targetParent) => {
+                    const result = await api.moveNode(node.task_id, node.id, targetParent.id)
+                    toast.success(
+                      result.promoted_root
+                        ? `已将 ${targetParent.name} 设为根 Leader，${node.name} 移至其下`
+                        : `已将 ${node.name} 移至 ${targetParent.name} 下`
+                    )
+                  }}
                   onStart={(node) => {
                     void api.startNode(node.task_id, node.id).catch(reportError)
                   }}

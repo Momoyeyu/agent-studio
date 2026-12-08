@@ -475,6 +475,105 @@ export class StudioDb {
     this.db.prepare('DELETE FROM nodes WHERE id = ?').run(id)
   }
 
+  reparentNode(
+    taskId: string,
+    nodeId: string,
+    newParentId: string
+  ): { task: Task; node: AgentNode; promotedRoot: boolean } {
+    return this.transaction(() => {
+      const task = this.getTask(taskId)
+      if (!task) throw new Error(`Task not found: ${taskId}`)
+      const node = this.getNode(nodeId)
+      const target = this.getNode(newParentId)
+      if (!node || node.task_id !== taskId) throw new Error(`Node not found in task: ${nodeId}`)
+      if (!target || target.task_id !== taskId) {
+        throw new Error(`Target parent not found in task: ${newParentId}`)
+      }
+      if (node.id === target.id) {
+        throw new Error(`Cannot move "${node.name}" under itself`)
+      }
+      if (node.parent_id === target.id) {
+        return { task, node, promotedRoot: false }
+      }
+
+      const now = Date.now()
+      const all = this.listNodes(taskId)
+      const byId = new Map(all.map((n) => [n.id, n]))
+      const hasRemainingChildren = (parentId: string) =>
+        Boolean(
+          this.db
+            .prepare('SELECT 1 FROM nodes WHERE task_id = ? AND parent_id = ? LIMIT 1')
+            .get(taskId, parentId)
+        )
+
+      let promotedRoot = false
+
+      if (node.id === task.root_node_id) {
+        // Dragging root leader onto another node promotes target to new root and moves old root under it.
+        const oldTargetParentId = target.parent_id
+        this.db
+          .prepare(
+            "UPDATE nodes SET parent_id = NULL, role = 'leader', updated_at = ? WHERE id = ?"
+          )
+          .run(now, target.id)
+        this.db
+          .prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?')
+          .run(target.id, now, node.id)
+        this.db
+          .prepare('UPDATE tasks SET root_node_id = ?, updated_at = ? WHERE id = ?')
+          .run(target.id, now, taskId)
+
+        const oldRootRole: NodeRole = hasRemainingChildren(node.id) ? 'leader' : 'worker'
+        this.db
+          .prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?')
+          .run(oldRootRole, now, node.id)
+
+        if (oldTargetParentId && oldTargetParentId !== target.id && oldTargetParentId !== node.id) {
+          const oldParentRole: NodeRole = hasRemainingChildren(oldTargetParentId)
+            ? 'leader'
+            : 'worker'
+          this.db
+            .prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?')
+            .run(oldParentRole, now, oldTargetParentId)
+        }
+        promotedRoot = true
+      } else {
+        // Non-root reparent: guard against cycles (target must not be inside node's subtree).
+        let cursor: AgentNode | undefined = target
+        while (cursor) {
+          if (cursor.id === node.id) {
+            throw new Error(`Cannot move "${node.name}" under its own descendant "${target.name}"`)
+          }
+          cursor = cursor.parent_id ? byId.get(cursor.parent_id) : undefined
+        }
+
+        const oldParentId = node.parent_id
+        this.db
+          .prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?')
+          .run(target.id, now, node.id)
+        this.db
+          .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
+          .run(now, target.id)
+
+        if (
+          oldParentId &&
+          oldParentId !== task.root_node_id &&
+          !hasRemainingChildren(oldParentId)
+        ) {
+          this.db
+            .prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?")
+            .run(now, oldParentId)
+        }
+        this.db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
+      }
+
+      const updatedTask = this.getTask(taskId)
+      const updatedNode = this.getNode(node.id)
+      if (!updatedTask || !updatedNode) throw new Error('Failed to reload reparented node')
+      return { task: updatedTask, node: updatedNode, promotedRoot }
+    })
+  }
+
   listPresets(): CommandPreset[] {
     return (
       this.db

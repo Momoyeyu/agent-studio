@@ -50,6 +50,9 @@ export const registerIpcHandlers = (
   guarded(IPC.NODE_RENAME, (_e, input: { task_id: string; target: string; name: string }) =>
     kernel.call('node.rename', input)
   )
+  guarded(IPC.NODE_MOVE, (_e, input: { task_id: string; target: string; parent: string }) =>
+    kernel.call('node.move', input)
+  )
   guarded(IPC.NODE_START, (_e, input: { task_id: string; target: string }) =>
     kernel.call('node.start', input)
   )

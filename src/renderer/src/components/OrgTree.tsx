@@ -1,11 +1,12 @@
 import { AtSign, Copy, Link2, Pencil, Play, RotateCw, Square, Trash2, UserPlus } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  cn,
   IconButton,
   StatusDot,
   TreeItem,
@@ -23,11 +24,14 @@ interface OrgTreeProps {
   onRecruit: (node: AgentNode) => void
   onBindSession: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
+  onMove: (node: AgentNode, targetParent: AgentNode) => Promise<void>
   onStart: (node: AgentNode) => void
   onRestart: (node: AgentNode) => void
   onStop: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
+
+const DRAG_MIME = 'application/x-agent-studio-node'
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
@@ -40,6 +44,7 @@ export const OrgTree = ({
   onRecruit,
   onBindSession,
   onRename,
+  onMove,
   onStart,
   onRestart,
   onStop,
@@ -49,7 +54,22 @@ export const OrgTree = ({
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null)
   const renameFromMenuRef = useRef(false)
+  const draggingIdRef = useRef<string | null>(null)
+  const hoverExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearHoverExpand = useCallback(() => {
+    if (hoverExpandTimerRef.current !== null) {
+      clearTimeout(hoverExpandTimerRef.current)
+      hoverExpandTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearHoverExpand, [clearHoverExpand])
+
+  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, AgentNode[]>()
@@ -61,9 +81,33 @@ export const OrgTree = ({
     return map
   }, [nodes])
 
-  const roots = rootNodeId
-    ? nodes.filter((n) => n.id === rootNodeId)
-    : nodes.filter((n) => n.parent_id === null)
+  const roots = useMemo(() => {
+    const topLevel = nodes.filter((n) => n.parent_id === null)
+    if (topLevel.length > 0) return topLevel
+    return rootNodeId ? nodes.filter((n) => n.id === rootNodeId) : []
+  }, [nodes, rootNodeId])
+
+  const canDropOn = useCallback(
+    (sourceId: string | null, targetId: string): boolean => {
+      if (!sourceId || sourceId === targetId) return false
+      const source = nodeById.get(sourceId)
+      const target = nodeById.get(targetId)
+      if (!source || !target) return false
+      if (source.parent_id === target.id) return false
+      if (source.parent_id === null) return true
+
+      // Guard against moving a non-root node under one of its own descendants.
+      const seen = new Set<string>()
+      let cursor: AgentNode | undefined = target
+      while (cursor && !seen.has(cursor.id)) {
+        if (cursor.id === source.id) return false
+        seen.add(cursor.id)
+        cursor = cursor.parent_id ? nodeById.get(cursor.parent_id) : undefined
+      }
+      return true
+    },
+    [nodeById]
+  )
 
   const toggleCollapse = (id: string) => {
     setCollapsed((prev) => {
@@ -99,7 +143,20 @@ export const OrgTree = ({
     }
   }
 
-  const renderNode = (node: AgentNode, depth: number): React.ReactNode => {
+  const resetDragState = useCallback(() => {
+    clearHoverExpand()
+    draggingIdRef.current = null
+    setDraggingId(null)
+    setDropTargetId(null)
+  }, [clearHoverExpand])
+
+  const draggingNode = draggingId ? (nodeById.get(draggingId) ?? null) : null
+
+  const renderNode = (node: AgentNode, depth: number, visited: Set<string>): React.ReactNode => {
+    if (visited.has(node.id)) return null
+    const nextVisited = new Set(visited)
+    nextVisited.add(node.id)
+
     const children = childrenByParent.get(node.id) ?? []
     const hasChildren = children.length > 0
     const expanded = !collapsed.has(node.id)
@@ -108,12 +165,82 @@ export const OrgTree = ({
     const isRoot = node.parent_id === null
     const isSelected = node.id === selectedNodeId
     const isEditing = renamingId === node.id
+    const isDragging = draggingId === node.id
+    const isDropTarget = dropTargetId === node.id
+    const dropLabel = draggingNode?.parent_id === null ? '设为根 Leader' : '移至其下'
 
     return (
       <div key={node.id}>
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <TreeItem
+              data-node-id={node.id}
+              data-node-role={node.role}
+              data-parent-id={node.parent_id ?? ''}
+              data-drop-target={isDropTarget ? 'true' : undefined}
+              draggable={!isEditing}
+              onDragStart={(e) => {
+                if (isEditing) {
+                  e.preventDefault()
+                  return
+                }
+                draggingIdRef.current = node.id
+                setDraggingId(node.id)
+                setDropTargetId(null)
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData(DRAG_MIME, node.id)
+                e.dataTransfer.setData('text/plain', node.id)
+              }}
+              onDragOver={(e) => {
+                const sourceId = draggingIdRef.current
+                if (!canDropOn(sourceId, node.id)) return
+                e.preventDefault()
+                e.stopPropagation()
+                e.dataTransfer.dropEffect = 'move'
+                if (dropTargetId !== node.id) {
+                  setDropTargetId(node.id)
+                  clearHoverExpand()
+                  if (hasChildren && !expanded) {
+                    hoverExpandTimerRef.current = setTimeout(() => {
+                      setCollapsed((prev) => {
+                        if (!prev.has(node.id)) return prev
+                        const next = new Set(prev)
+                        next.delete(node.id)
+                        return next
+                      })
+                    }, 500)
+                  }
+                }
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+                if (dropTargetId === node.id) setDropTargetId(null)
+                clearHoverExpand()
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                const sourceId =
+                  draggingIdRef.current ||
+                  e.dataTransfer.getData(DRAG_MIME) ||
+                  e.dataTransfer.getData('text/plain')
+                resetDragState()
+                if (!sourceId || !canDropOn(sourceId, node.id)) return
+                const sourceNode = nodeById.get(sourceId)
+                if (!sourceNode) return
+                setCollapsed((prev) => {
+                  if (!prev.has(node.id)) return prev
+                  const next = new Set(prev)
+                  next.delete(node.id)
+                  return next
+                })
+                void onMove(sourceNode, node).catch((err) => toast.error(errorMessage(err)))
+              }}
+              onDragEnd={resetDragState}
+              className={cn(
+                isDragging && 'opacity-45',
+                isDropTarget && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
+              )}
               depth={depth}
               selected={isSelected}
               hasChildren={hasChildren}
@@ -147,7 +274,11 @@ export const OrgTree = ({
               onEditCommit={() => void commitRename(node)}
               onEditCancel={() => setRenamingId(null)}
               badge={
-                node.unread_count > 0 ? (
+                isDropTarget ? (
+                  <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-accent-ink">
+                    {dropLabel}
+                  </span>
+                ) : node.unread_count > 0 ? (
                   <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] leading-none font-medium text-accent">
                     {node.unread_count}
                   </span>
@@ -157,6 +288,7 @@ export const OrgTree = ({
                 <>
                   <IconButton
                     size="sm"
+                    draggable={false}
                     tooltip="招聘子节点"
                     tooltipSide="right"
                     onClick={(e) => {
@@ -243,7 +375,9 @@ export const OrgTree = ({
 
         {hasChildren && expanded && (
           // biome-ignore lint/a11y/useSemanticElements: ARIA treeview pattern requires role="group" for nested levels
-          <div role="group">{children.map((child) => renderNode(child, depth + 1))}</div>
+          <div role="group">
+            {children.map((child) => renderNode(child, depth + 1, nextVisited))}
+          </div>
         )}
       </div>
     )
@@ -255,7 +389,7 @@ export const OrgTree = ({
       aria-label="Agent organization"
       className="flex flex-col gap-0.5 px-1.5 py-1.5"
     >
-      {roots.map((root) => renderNode(root, 0))}
+      {roots.map((root) => renderNode(root, 0, new Set()))}
     </div>
   )
 }

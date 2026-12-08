@@ -113,11 +113,7 @@ export const TreeItem = ({
       />
     </button>
 
-    {icon && (
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center [&_svg]:h-4 [&_svg]:w-4">
-        {icon}
-      </span>
-    )}
+    {icon && <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>}
 
     {editing ? (
       <input

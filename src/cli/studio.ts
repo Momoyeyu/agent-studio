@@ -169,6 +169,7 @@ Usage:
   studio inbox
   studio start <target> | stop <target>
   studio rename <target> <new-name>
+  studio move <target> --parent <new-parent>
   studio delete <target> [--recursive]
   studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]
   studio skill install
@@ -375,6 +376,28 @@ const main = async () => {
       if (!target || !name) throw new Error('Usage: studio rename <target> <new-name>')
       const node = await rpc<AgentNode>('node.rename', { target, name })
       out(node, () => console.log(`Renamed ${target} -> ${node.name} (${node.id})`))
+      break
+    }
+
+    case 'move':
+    case 'reparent': {
+      const target = positional[0] ?? (flags.target ? String(flags.target) : '')
+      const parent = String(flags.parent ?? positional[1] ?? '')
+      if (!target || !parent) {
+        throw new Error('Usage: studio move <target> --parent <new-parent>')
+      }
+      const result = await rpc<{
+        task: { id: string; root_node_id: string }
+        node: AgentNode
+        promoted_root: boolean
+      }>('node.move', { target, parent })
+      out(result, () => {
+        console.log(
+          result.promoted_root
+            ? `Promoted ${result.task.root_node_id} to root leader; moved ${result.node.name} (${result.node.id}) under it (role=${result.node.role})`
+            : `Moved ${result.node.name} (${result.node.id}) -> parent=${result.node.parent_id} role=${result.node.role}`
+        )
+      })
       break
     }
 

@@ -182,6 +182,13 @@ export const startControlServer = async (input: {
           String(body.name ?? ''),
           callerId
         )
+      case 'node.move':
+        return service.moveNode(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          String(body.parent ?? body.parent_id ?? ''),
+          callerId
+        )
       case 'node.start':
         return service.startNode(
           resolveTaskScope(ctx, body),

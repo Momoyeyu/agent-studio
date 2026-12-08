@@ -163,4 +163,150 @@ describe('StudioService hierarchy & workspace isolation', () => {
       db.close()
     }
   })
+
+  it('reparents subtrees, updates leader/worker roles, guards cycles, and syncs task.json metadata', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'reorg',
+        preset_id: 'codex',
+      })
+
+      const alpha = await service.recruit(
+        { task_id: task.id, name: 'alpha', preset_id: 'codex' },
+        root.id
+      )
+      const leaf = await service.recruit(
+        { task_id: task.id, parent_id: alpha.id, name: 'leaf', preset_id: 'codex' },
+        root.id
+      )
+      const beta = await service.recruit(
+        { task_id: task.id, name: 'beta', preset_id: 'claude' },
+        root.id
+      )
+
+      expect(db.getNode(alpha.id)?.role).toBe('leader')
+      expect(db.getNode(beta.id)?.role).toBe('worker')
+
+      // Move leaf from alpha -> beta: promotes beta to leader and demotes alpha back to worker.
+      const move1 = service.moveNode(task.id, leaf.id, beta.id, root.id)
+      expect(move1.promoted_root).toBe(false)
+      expect(move1.node.parent_id).toBe(beta.id)
+      expect(db.getNode(beta.id)?.role).toBe('leader')
+      expect(db.getNode(alpha.id)?.role).toBe('worker')
+
+      // Guard against cycles & self-moves.
+      expect(() => service.moveNode(task.id, beta.id, leaf.id, root.id)).toThrow(/descendant/i)
+      expect(() => service.moveNode(task.id, beta.id, beta.id, root.id)).toThrow(/itself/i)
+
+      // Move subtree (beta + leaf) under alpha: alpha becomes leader again, leaf stays under beta.
+      const move2 = service.moveNode(task.id, '@beta', '@alpha', root.id)
+      expect(move2.promoted_root).toBe(false)
+      expect(db.getNode(beta.id)?.parent_id).toBe(alpha.id)
+      expect(db.getNode(leaf.id)?.parent_id).toBe(beta.id)
+      expect(db.getNode(alpha.id)?.role).toBe('leader')
+      expect(db.getNode(beta.id)?.role).toBe('leader')
+
+      const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        root_node_id: string
+        nodes: Array<{ id: string; parent_id: string | null; role: string }>
+      }
+      expect(manifest.root_node_id).toBe(root.id)
+      const byId = new Map(manifest.nodes.map((n) => [n.id, n]))
+      expect(byId.get(alpha.id)).toMatchObject({ parent_id: root.id, role: 'leader' })
+      expect(byId.get(beta.id)).toMatchObject({ parent_id: alpha.id, role: 'leader' })
+      expect(byId.get(leaf.id)).toMatchObject({ parent_id: beta.id, role: 'worker' })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('promotes target to root leader when moving the root node onto another node without cycles', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'promote-root',
+        preset_id: 'codex',
+      })
+
+      const alpha = await service.recruit(
+        { task_id: task.id, name: 'alpha', preset_id: 'codex' },
+        root.id
+      )
+      const beta = await service.recruit(
+        { task_id: task.id, parent_id: alpha.id, name: 'beta', preset_id: 'claude' },
+        root.id
+      )
+      const leaf = await service.recruit(
+        { task_id: task.id, parent_id: beta.id, name: 'leaf', preset_id: 'codex' },
+        root.id
+      )
+      const sibling = await service.recruit(
+        { task_id: task.id, name: 'sibling', preset_id: 'codex' },
+        root.id
+      )
+
+      // Move root under deep descendant beta: beta becomes new root, root attaches under beta,
+      // alpha loses its only child and becomes worker, leaf stays under beta.
+      const moved = service.moveNode(task.id, root.id, beta.id, root.id)
+      expect(moved.promoted_root).toBe(true)
+      expect(moved.task.root_node_id).toBe(beta.id)
+      expect(db.getTask(task.id)?.root_node_id).toBe(beta.id)
+
+      expect(db.getNode(beta.id)).toMatchObject({ parent_id: null, role: 'leader' })
+      expect(db.getNode(root.id)).toMatchObject({ parent_id: beta.id, role: 'leader' })
+      expect(db.getNode(alpha.id)).toMatchObject({ parent_id: root.id, role: 'worker' })
+      expect(db.getNode(leaf.id)).toMatchObject({ parent_id: beta.id, role: 'worker' })
+      expect(db.getNode(sibling.id)).toMatchObject({ parent_id: root.id, role: 'worker' })
+
+      // Verify zero cycles: every node reaches beta (the new root).
+      const all = db.listNodes(task.id)
+      const byId = new Map(all.map((n) => [n.id, n]))
+      for (const n of all) {
+        const seen = new Set<string>()
+        let cur = n
+        while (cur.parent_id) {
+          expect(seen.has(cur.id)).toBe(false)
+          seen.add(cur.id)
+          const parent = byId.get(cur.parent_id)
+          if (!parent) throw new Error(`Missing parent ${cur.parent_id}`)
+          cur = parent
+        }
+        expect(cur.id).toBe(beta.id)
+      }
+
+      const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        root_node_id: string
+        nodes: Array<{ id: string; parent_id: string | null; role: string }>
+      }
+      expect(manifest.root_node_id).toBe(beta.id)
+      const manifestById = new Map(manifest.nodes.map((n) => [n.id, n]))
+      expect(manifestById.get(beta.id)).toMatchObject({ parent_id: null, role: 'leader' })
+      expect(manifestById.get(root.id)).toMatchObject({ parent_id: beta.id, role: 'leader' })
+      expect(manifestById.get(alpha.id)).toMatchObject({ parent_id: root.id, role: 'worker' })
+
+      // Also verify 2-node swap demotes old root to worker when it has no other children.
+      const t2 = await service.createTask({
+        project_id: project.id,
+        name: 'two-node',
+        preset_id: 'codex',
+      })
+      const solo = await service.recruit(
+        { task_id: t2.task.id, name: 'solo', preset_id: 'claude' },
+        t2.root.id
+      )
+      const swap = service.moveNode(t2.task.id, t2.root.id, solo.id)
+      expect(swap.promoted_root).toBe(true)
+      expect(db.getNode(solo.id)).toMatchObject({ parent_id: null, role: 'leader' })
+      expect(db.getNode(t2.root.id)).toMatchObject({ parent_id: solo.id, role: 'worker' })
+    } finally {
+      db.close()
+    }
+  })
 })
