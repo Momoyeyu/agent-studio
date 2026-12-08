@@ -205,6 +205,16 @@ export const startControlServer = async (input: {
           recursive: body.recursive === true,
           callerId,
         })
+      case 'node.setSession':
+        assertMaster(ctx)
+        return service.setNodeSession(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          typeof body.session_id === 'string' && body.session_id.trim()
+            ? body.session_id.trim()
+            : null,
+          body.restart === true
+        )
       case 'node.status':
         return service.status(
           resolveTaskScope(ctx, body),
@@ -300,10 +310,10 @@ export const startControlServer = async (input: {
 
       case 'skill.status':
         assertMaster(ctx)
-        return getAgentStudioSkillStatus()
+        return getAgentStudioSkillStatus(undefined, service.db.listPresets())
       case 'skill.install':
         assertMaster(ctx)
-        return installAgentStudioSkill()
+        return installAgentStudioSkill(undefined, service.db.listPresets())
 
       default:
         throw new Error(`Unknown RPC method: ${method}`)

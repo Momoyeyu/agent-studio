@@ -7,8 +7,12 @@ import { summarizeTerminalTail } from './ansi.ts'
 import type { StudioDb } from './db.ts'
 import { isPromptReady, NodeInputWriter } from './input-writer.ts'
 import { resolveTaskDir } from './paths.ts'
-import { buildNodeLaunch } from './presets.ts'
-import { captureSessionId } from './session-capture.ts'
+import { buildNodeLaunch, inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
+import {
+  extractSessionIdFromCommand,
+  type SessionCaptureHandle,
+  startSessionCapture,
+} from './session-capture.ts'
 
 const require = createRequire(import.meta.url)
 const { spawn: ptySpawn } = require('@lydell/node-pty') as typeof import('@lydell/node-pty')
@@ -28,6 +32,7 @@ interface LiveNode {
   userStopped: boolean
   quietTimer: NodeJS.Timeout | null
   abortCapture: AbortController
+  sessionCapture: SessionCaptureHandle | null
   lastStatusWrite: number
 }
 
@@ -112,7 +117,48 @@ export class PtyManager {
     const logPath = this.logPathFor(node)
     mkdirSync(dirname(logPath), { recursive: true })
 
+    // Resolve preset object (if any) so session capture can discover wrapper-isolated homes
+    let resolvedPreset = null
+    if (node.startup_command?.trim()) {
+      resolvedPreset = inferPresetFromStartupCommand(
+        this.db.listPresets(),
+        node.startup_command
+      ).preset
+    }
+    if (!resolvedPreset && node.preset_id && node.preset_id !== 'custom') {
+      try {
+        resolvedPreset = resolvePreset(this.db, node.preset_id).preset
+      } catch {
+        resolvedPreset = null
+      }
+    }
+
     const startedAt = Date.now()
+    const abortCapture = new AbortController()
+    let liveBuffer = ''
+    let sessionCapture: SessionCaptureHandle | null = null
+
+    // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races.
+    const initialFromCmd = extractSessionIdFromCommand(node.startup_command)
+    if (!node.session_id && initialFromCmd) {
+      this.db.updateNode(nodeId, { session_id: initialFromCmd })
+      this.events.onNodesChanged(node.task_id)
+    } else if (!node.session_id) {
+      sessionCapture = startSessionCapture({
+        spec: launch.capabilities?.session_capture,
+        brand: launch.brand,
+        preset: resolvedPreset,
+        cwd: node.cwd,
+        startedAt,
+        getOutput: () => liveBuffer,
+        signal: abortCapture.signal,
+        onCapture: (sessionId) => {
+          this.db.updateNode(nodeId, { session_id: sessionId })
+          this.events.onNodesChanged(node.task_id)
+        },
+      })
+    }
+
     const env = {
       ...process.env,
       ...this.getEnvForNode(node),
@@ -131,12 +177,13 @@ export class PtyManager {
         env,
       })
     } catch (error) {
+      abortCapture.abort()
+      sessionCapture?.stop()
       this.db.updateNode(nodeId, { status: 'exited', exit_code: -1 })
       this.events.onNodesChanged(node.task_id)
       throw error
     }
 
-    const abortCapture = new AbortController()
     const entry: LiveNode = {
       nodeId,
       taskId: node.task_id,
@@ -148,6 +195,7 @@ export class PtyManager {
       userStopped: false,
       quietTimer: null,
       abortCapture,
+      sessionCapture,
       lastStatusWrite: 0,
       writer: null as unknown as NodeInputWriter,
     }
@@ -179,6 +227,7 @@ export class PtyManager {
         entry.buffer.length + data.length > BUFFER_LIMIT
           ? entry.buffer.slice(-Math.floor(BUFFER_LIMIT / 2)) + data
           : entry.buffer + data
+      liveBuffer = entry.buffer
       entry.totalChars += data.length
       this.offsets.set(nodeId, entry.totalChars)
       try {
@@ -211,25 +260,12 @@ export class PtyManager {
     proc.onExit(({ exitCode }) => {
       if (this.live.get(nodeId) !== entry) return
       if (entry.quietTimer) clearTimeout(entry.quietTimer)
+      entry.sessionCapture?.stop()
       entry.abortCapture.abort()
       this.live.delete(nodeId)
       appendFileSync(logPath, `\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`)
       this.setStatus(nodeId, entry.userStopped ? 'stopped' : 'exited', exitCode)
     })
-
-    if (!node.session_id && launch.capabilities?.session_capture) {
-      void captureSessionId({
-        spec: launch.capabilities.session_capture,
-        cwd: node.cwd,
-        startedAt,
-        getOutput: () => entry.buffer,
-        signal: abortCapture.signal,
-        onCapture: (sessionId) => {
-          this.db.updateNode(nodeId, { session_id: sessionId })
-          this.events.onNodesChanged(node.task_id)
-        },
-      })
-    }
   }
 
   async waitUntilReady(nodeId: string, timeoutMs = 10000): Promise<void> {
@@ -291,6 +327,7 @@ export class PtyManager {
       return
     }
     entry.userStopped = true
+    entry.sessionCapture?.stop()
     entry.abortCapture.abort()
     if (entry.quietTimer) clearTimeout(entry.quietTimer)
     this.live.delete(nodeId)

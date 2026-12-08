@@ -5,6 +5,7 @@ import {
   Ellipsis,
   FolderClosed,
   FolderOpen,
+  Link2,
   Moon,
   Network,
   Pencil,
@@ -77,6 +78,78 @@ const readStoredSidebarWidth = () => {
   } catch {
     return SIDEBAR_DEFAULT_WIDTH
   }
+}
+
+const BindSessionDialog = ({
+  node,
+  onClose,
+  onSave,
+}: {
+  node: AgentNode
+  onClose: () => void
+  onSave: (sessionId: string | null, restart: boolean) => Promise<void>
+}) => {
+  const inputId = useId()
+  const formId = useId()
+  const [value, setValue] = useState(node.session_id ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const save = async (restart: boolean) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await onSave(value.trim() || null, restart)
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onOpenChange={(v) => !v && !busy && onClose()}
+      title={`绑定会话 · ${node.name}`}
+      description="绑定后，每次启动或重启该节点都会自动接续此原生会话 ID。留空保存可解除绑定。"
+      width="max-w-[480px]"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          <Button variant="secondary" onClick={() => void save(false)} loading={busy}>
+            仅保存
+          </Button>
+          <Button type="submit" form={formId} loading={busy}>
+            保存并接续重启
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={formId}
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save(true)
+        }}
+      >
+        <Field label="Session / Conversation ID" htmlFor={inputId} error={error}>
+          <Input
+            id={inputId}
+            autoFocus
+            spellCheck={false}
+            placeholder="例如 a5cd36f8-37fe-4377-a520-45d2303d2141"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            className="font-mono text-[13px]"
+          />
+        </Field>
+      </form>
+    </Modal>
+  )
 }
 
 const RenameValueDialog = ({
@@ -284,6 +357,7 @@ export const App = () => {
   const [startingNodeId, setStartingNodeId] = useState<string | null>(null)
   const skillCheckedRef = useRef(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
+  const [bindSessionNode, setBindSessionNode] = useState<AgentNode | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
   const [renameProject, setRenameProject] = useState<Project | null>(null)
   const [deleteProject, setDeleteProject] = useState<Project | null>(null)
@@ -507,6 +581,22 @@ export const App = () => {
                       </span>
                     </>
                   )}
+                  {currentNode.session_id && (
+                    <button
+                      type="button"
+                      title={`已绑定会话 ${currentNode.session_id}（重启自动接续，点击复制）`}
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(currentNode.session_id ?? '')
+                          .then(() => toast.success('已复制 Session ID'))
+                          .catch(reportError)
+                      }}
+                      className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85"
+                    >
+                      <Link2 size={11} strokeWidth={2} />
+                      <span>{currentNode.session_id.slice(0, 8)}</span>
+                    </button>
+                  )}
                 </div>
                 <StatusDot status={currentNode.status} size="md" />
               </div>
@@ -609,6 +699,7 @@ export const App = () => {
                   selectedNodeId={store.selectedNodeId}
                   onSelect={store.selectNodeAndMarkRead}
                   onRecruit={setRecruitParent}
+                  onBindSession={setBindSessionNode}
                   onRename={async (node, name) => {
                     await api.renameNode(node.task_id, node.id, name)
                   }}
@@ -850,6 +941,28 @@ export const App = () => {
             })
             store.selectNode(child.id)
             toast.success(`已招聘 ${child.name}`)
+          }}
+        />
+      )}
+
+      {bindSessionNode && (
+        <BindSessionDialog
+          node={bindSessionNode}
+          onClose={() => setBindSessionNode(null)}
+          onSave={async (sessionId, restart) => {
+            await api.setNodeSession(
+              bindSessionNode.task_id,
+              bindSessionNode.id,
+              sessionId,
+              restart
+            )
+            toast.success(
+              sessionId
+                ? restart
+                  ? `已绑定会话 ${sessionId.slice(0, 8)} 并接续启动`
+                  : `已绑定会话 ${sessionId.slice(0, 8)}`
+                : '已清除会话绑定'
+            )
           }}
         />
       )}

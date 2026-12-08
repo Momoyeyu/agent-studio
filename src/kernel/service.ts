@@ -307,6 +307,22 @@ export class StudioService {
     return this.requireNode(node.id)
   }
 
+  async setNodeSession(
+    taskId: string,
+    target: string,
+    sessionId: string | null,
+    restart = false
+  ): Promise<AgentNode> {
+    const node = this.resolveNode(taskId, target)
+    this.db.updateNode(node.id, { session_id: sessionId?.trim() || null })
+    this.emit.nodes(taskId)
+    if (restart) {
+      await this.pty.stop(node.id)
+      await this.pty.start(node.id)
+    }
+    return this.requireNode(node.id)
+  }
+
   async deleteNode(
     taskId: string,
     target: string,

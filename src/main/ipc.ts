@@ -62,6 +62,13 @@ export const registerIpcHandlers = (
   guarded(IPC.NODE_DELETE, (_e, input: { task_id: string; target: string; recursive?: boolean }) =>
     kernel.call('node.delete', input)
   )
+  guarded(
+    IPC.NODE_SET_SESSION,
+    (
+      _e,
+      input: { task_id: string; target: string; session_id: string | null; restart?: boolean }
+    ) => kernel.call('node.setSession', input)
+  )
   guarded(IPC.NODE_MARK_READ, (_e, input: { task_id: string; node_id: string }) =>
     kernel.call('node.markRead', input)
   )

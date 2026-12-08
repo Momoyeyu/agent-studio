@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SkillStatus } from '../shared/types.ts'
+import type { CommandPreset, SkillStatus } from '../shared/types.ts'
+import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
 
@@ -27,30 +28,66 @@ export interface SkillInstallResult {
 const resolveSkillHome = (home?: string): string =>
   home ?? process.env.AGENT_STUDIO_SKILL_HOME ?? homedir()
 
-const buildSkillArtifacts = (home: string): Array<{ path: string; content: string }> => {
+const buildSkillArtifacts = (
+  home: string,
+  presets: CommandPreset[] = []
+): Array<{ path: string; content: string }> => {
   const markdown = readSkillMarkdown()
   const bodyWithoutFrontmatter = markdown.replace(/^---\n[\s\S]*?\n---\n/, '')
+  const claudeCommand = `---\ndescription: Orchestrate Agent Studio leader/worker teams\n---\n\n${bodyWithoutFrontmatter}\n\nUser request: $ARGUMENTS\n`
   const tomlPrompt = `${bodyWithoutFrontmatter}\n\nUser request: {{args}}\n`
     .replaceAll('\\', '\\\\')
     .replaceAll('"""', '\\"\\"\\"')
+  const geminiCommand = `description = "Orchestrate Agent Studio leader/worker teams"\nprompt = """\n${tomlPrompt}"""\n`
 
-  return [
-    { path: join(home, '.agents', 'skills', 'agent-studio', 'SKILL.md'), content: markdown },
-    { path: join(home, '.claude', 'skills', 'agent-studio', 'SKILL.md'), content: markdown },
-    { path: join(home, '.codex', 'skills', 'agent-studio', 'SKILL.md'), content: markdown },
-    {
-      path: join(home, '.claude', 'commands', 'agent-studio.md'),
-      content: `---\ndescription: Orchestrate Agent Studio leader/worker teams\n---\n\n${bodyWithoutFrontmatter}\n\nUser request: $ARGUMENTS\n`,
-    },
-    {
-      path: join(home, '.gemini', 'commands', 'agent-studio.toml'),
-      content: `description = "Orchestrate Agent Studio leader/worker teams"\nprompt = """\n${tomlPrompt}"""\n`,
-    },
-  ]
+  const map = new Map<string, string>()
+  const add = (targetPath: string, content: string) => {
+    if (!map.has(targetPath)) map.set(targetPath, content)
+  }
+
+  add(join(home, '.agents', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+  add(join(home, '.claude', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+  add(join(home, '.codex', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+  add(join(home, '.gemini', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+  add(join(home, '.gemini', 'antigravity-cli', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+  add(join(home, '.claude', 'commands', 'agent-studio.md'), claudeCommand)
+  add(join(home, '.gemini', 'commands', 'agent-studio.toml'), geminiCommand)
+
+  // Also sync into existing isolated wrapper harness homes for registered custom presets
+  for (const preset of presets) {
+    if (preset.is_builtin) continue
+    const brand = resolveBrandForPreset(preset)
+    const { wrapperRoots } = resolvePresetHomeRoots(preset, brand, home)
+    for (const root of wrapperRoots) {
+      if (brand === 'agy' || brand === 'gemini') {
+        if (existsSync(join(root, '.gemini', 'antigravity-cli'))) {
+          add(
+            join(root, '.gemini', 'antigravity-cli', 'skills', 'agent-studio', 'SKILL.md'),
+            markdown
+          )
+        }
+        if (existsSync(join(root, '.gemini'))) {
+          add(join(root, '.gemini', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+        }
+      } else if (brand === 'claude') {
+        add(join(root, 'skills', 'agent-studio', 'SKILL.md'), markdown)
+        add(join(root, 'commands', 'agent-studio.md'), claudeCommand)
+      } else if (brand === 'codex') {
+        add(join(root, 'skills', 'agent-studio', 'SKILL.md'), markdown)
+      } else {
+        add(join(root, '.agents', 'skills', 'agent-studio', 'SKILL.md'), markdown)
+      }
+    }
+  }
+
+  return [...map.entries()].map(([path, content]) => ({ path, content }))
 }
 
-export const getAgentStudioSkillStatus = (home?: string): SkillStatus => {
-  const artifacts = buildSkillArtifacts(resolveSkillHome(home))
+export const getAgentStudioSkillStatus = (
+  home?: string,
+  presets: CommandPreset[] = []
+): SkillStatus => {
+  const artifacts = buildSkillArtifacts(resolveSkillHome(home), presets)
   const installedPaths: string[] = []
   const missingPaths: string[] = []
   let upToDate = true
@@ -78,8 +115,11 @@ export const getAgentStudioSkillStatus = (home?: string): SkillStatus => {
   }
 }
 
-export const installAgentStudioSkill = (home?: string): SkillInstallResult => {
-  const artifacts = buildSkillArtifacts(resolveSkillHome(home))
+export const installAgentStudioSkill = (
+  home?: string,
+  presets: CommandPreset[] = []
+): SkillInstallResult => {
+  const artifacts = buildSkillArtifacts(resolveSkillHome(home), presets)
   const installed: string[] = []
 
   for (const item of artifacts) {

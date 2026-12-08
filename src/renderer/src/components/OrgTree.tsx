@@ -1,4 +1,4 @@
-import { AtSign, Copy, Pencil, Play, RotateCw, Square, Trash2, UserPlus } from 'lucide-react'
+import { AtSign, Copy, Link2, Pencil, Play, RotateCw, Square, Trash2, UserPlus } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import {
   ContextMenu,
@@ -21,6 +21,7 @@ interface OrgTreeProps {
   selectedNodeId: string | null
   onSelect: (id: string) => void
   onRecruit: (node: AgentNode) => void
+  onBindSession: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
   onStart: (node: AgentNode) => void
   onRestart: (node: AgentNode) => void
@@ -37,6 +38,7 @@ export const OrgTree = ({
   selectedNodeId,
   onSelect,
   onRecruit,
+  onBindSession,
   onRename,
   onStart,
   onRestart,
@@ -201,6 +203,17 @@ export const OrgTree = ({
             </ContextMenuItem>
             <ContextMenuItem icon={<Copy />} onSelect={() => void copyText(node.id, 'Node ID')}>
               复制 Node ID
+            </ContextMenuItem>
+            {node.session_id && (
+              <ContextMenuItem
+                icon={<Copy />}
+                onSelect={() => void copyText(node.session_id ?? '', 'Session ID')}
+              >
+                复制 Session ID
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem icon={<Link2 />} onSelect={() => onBindSession(node)}>
+              {node.session_id ? '修改绑定会话' : '绑定已有会话'}
             </ContextMenuItem>
             <ContextMenuSeparator />
             {isRunning ? (

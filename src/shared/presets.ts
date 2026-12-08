@@ -108,7 +108,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     resume_args: (sessionId) => ['--conversation', sessionId],
     session_capture: {
       kind: 'stdout-regex',
-      pattern: '--conversation\\s+([0-9a-fA-F-]{36})',
+      pattern: '--conversation[=\\s]+([0-9a-fA-F-]{36})',
     },
     prompt_ready: /(?:^|\n)\s*>\s*\n\s*(?:─{4,}|\?\s*for shortcuts)/,
     paste_style: 'bracketed',

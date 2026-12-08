@@ -1,14 +1,19 @@
-import { existsSync, globSync, statSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, join, sep } from 'node:path'
-import type { SessionCaptureSpec } from '../shared/types.ts'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { CommandPreset, SessionCaptureSpec } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
+import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
 
-const expandPattern = (pattern: string, cwd: string): string => {
+const TRAILING_UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const UUID_EXACT = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+
+const expandPatternForRoot = (pattern: string, cwd: string, root: string): string => {
   const cwdSlug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
   let expanded = pattern.replaceAll('{cwd_slug}', cwdSlug).replaceAll('{cwd}', cwd)
   if (expanded.startsWith('~/') || expanded.startsWith('~\\')) {
-    expanded = join(homedir(), expanded.slice(2))
+    expanded = join(root, expanded.slice(2))
   }
   if (process.env.CODEX_HOME && expanded.startsWith(join(homedir(), '.codex'))) {
     expanded = expanded.replace(join(homedir(), '.codex'), process.env.CODEX_HOME)
@@ -16,8 +21,7 @@ const expandPattern = (pattern: string, cwd: string): string => {
   return expanded
 }
 
-const listCandidateFiles = (pattern: string, cwd: string): string[] => {
-  const expanded = expandPattern(pattern, cwd)
+const listFilesMatching = (expanded: string): string[] => {
   const segments = expanded.split(/[\\/]/)
   const wildcardIndex = segments.findIndex((seg) => /[*?[\]]/.test(seg))
   const staticRoot = wildcardIndex <= 0 ? sep : segments.slice(0, wildcardIndex).join(sep) || sep
@@ -35,10 +39,8 @@ const listCandidateFiles = (pattern: string, cwd: string): string[] => {
   }
 }
 
-const TRAILING_UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
-
 const sessionIdFromFile = (file: string): string => {
-  if (file.endsWith('.jsonl') || file.endsWith('.json')) {
+  if (file.endsWith('.jsonl') || file.endsWith('.json') || file.endsWith('.db')) {
     const stem = basename(file, extname(file))
     const uuid = TRAILING_UUID.exec(stem)?.[0]
     return uuid ?? stem
@@ -46,48 +48,358 @@ const sessionIdFromFile = (file: string): string => {
   return basename(dirname(file)) || basename(file, extname(file)) || file
 }
 
-export const captureSessionId = async (input: {
+const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
+  if (!existsSync(file)) return null
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as T
+  } catch {
+    return null
+  }
+}
+
+const normalizePathKey = (p: string): string => resolve(p).replace(/[\\/]+$/, '')
+
+const buildBrandGlobPatterns = (
+  brand: string,
+  spec: SessionCaptureSpec | undefined,
+  cwd: string,
+  roots: string[]
+): string[] => {
+  const patterns: string[] = []
+  const push = (p: string) => {
+    if (p && !patterns.includes(p)) patterns.push(p)
+  }
+  const cwdSlug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
+
+  if (spec?.kind === 'glob-newest') {
+    for (const root of roots) {
+      push(expandPatternForRoot(spec.pattern, cwd, root))
+    }
+  }
+
+  for (const root of roots) {
+    switch (brand) {
+      case 'claude':
+        push(join(root, '.claude', 'projects', cwdSlug, '*.jsonl'))
+        push(join(root, 'projects', cwdSlug, '*.jsonl'))
+        break
+      case 'codex':
+        push(join(root, '.codex', 'sessions', '**', '*.jsonl'))
+        push(join(root, 'sessions', '**', '*.jsonl'))
+        break
+      case 'gemini':
+        push(join(root, '.gemini', 'tmp', '*', 'chats', '*.json'))
+        push(join(root, 'tmp', '*', 'chats', '*.json'))
+        break
+      case 'qwen':
+        push(join(root, '.qwen', 'sessions', '**', '*.json'))
+        push(join(root, 'sessions', '**', '*.json'))
+        break
+      case 'kimi':
+        push(join(root, '.kimi', 'sessions', '*', '*', 'context.jsonl'))
+        push(join(root, '.kimi', 'sessions', '*', '*', 'wire.jsonl'))
+        push(join(root, 'sessions', '*', '*', 'context.jsonl'))
+        break
+      case 'agy':
+        push(join(root, '.gemini', 'antigravity-cli', 'conversations', '*.db'))
+        push(join(root, 'antigravity-cli', 'conversations', '*.db'))
+        push(join(root, 'conversations', '*.db'))
+        break
+    }
+  }
+
+  return patterns
+}
+
+const readCodexSessionCwd = (file: string): string | null => {
+  try {
+    const firstChunk = readFileSync(file, 'utf8').slice(0, 4096)
+    const firstLine = firstChunk.split('\n')[0]
+    if (!firstLine) return null
+    const parsed = JSON.parse(firstLine) as { payload?: { cwd?: string }; cwd?: string }
+    const found = parsed.payload?.cwd ?? parsed.cwd
+    return typeof found === 'string' && found.trim() ? normalizePathKey(found) : null
+  } catch {
+    return null
+  }
+}
+
+const isAgyConversationInternal = (convDbPath: string, uuid: string): boolean => {
+  const agyRoot = dirname(dirname(convDbPath))
+  const meta = safeReadJson<{ conversations?: Record<string, { is_internal?: boolean }> }>(
+    join(agyRoot, 'cache', 'conversation_metadata.json')
+  )
+  return meta?.conversations?.[uuid]?.is_internal === true
+}
+
+const agyLastConversationFiles = (roots: string[]): string[] => {
+  const files: string[] = []
+  for (const root of roots) {
+    for (const candidate of [
+      join(root, '.gemini', 'antigravity-cli', 'cache', 'last_conversations.json'),
+      join(root, 'antigravity-cli', 'cache', 'last_conversations.json'),
+      join(root, 'cache', 'last_conversations.json'),
+    ]) {
+      if (!files.includes(candidate)) files.push(candidate)
+    }
+  }
+  return files
+}
+
+const readAgyLastConversationForCwd = (file: string, normalizedCwd: string): string | null => {
+  const map = safeReadJson<Record<string, unknown>>(file)
+  if (!map) return null
+  for (const [key, value] of Object.entries(map)) {
+    if (typeof value === 'string' && value.trim() && normalizePathKey(key) === normalizedCwd) {
+      return value.trim()
+    }
+  }
+  return null
+}
+
+const queryNewestOpenCodeSession = (
+  roots: string[],
+  normalizedCwd: string,
+  startedAt: number,
+  knownIds: Set<string>
+): string | null => {
+  for (const root of roots) {
+    const dbPath = join(root, '.local', 'share', 'opencode', 'opencode.db')
+    if (!existsSync(dbPath)) continue
+    let db: DatabaseSync | null = null
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true })
+      const rows = db
+        .prepare(
+          'SELECT id, directory, time_created FROM session ORDER BY time_created DESC LIMIT 20'
+        )
+        .all() as Array<{ id?: string; directory?: string; time_created?: number }>
+      for (const row of rows) {
+        const id = typeof row.id === 'string' ? row.id.trim() : ''
+        const dir = typeof row.directory === 'string' ? normalizePathKey(row.directory) : ''
+        const created = Number(row.time_created ?? 0)
+        if (id && !knownIds.has(id) && dir === normalizedCwd && created >= startedAt - 5000) {
+          return id
+        }
+      }
+    } catch {
+      // OpenCode DB schema may vary or be locked; ignore safely.
+    } finally {
+      try {
+        db?.close()
+      } catch {}
+    }
+  }
+  return null
+}
+
+const snapshotOpenCodeIds = (roots: string[]): Set<string> => {
+  const ids = new Set<string>()
+  for (const root of roots) {
+    const dbPath = join(root, '.local', 'share', 'opencode', 'opencode.db')
+    if (!existsSync(dbPath)) continue
+    let db: DatabaseSync | null = null
+    try {
+      db = new DatabaseSync(dbPath, { readOnly: true })
+      const rows = db.prepare('SELECT id FROM session').all() as Array<{ id?: string }>
+      for (const row of rows) {
+        if (typeof row.id === 'string' && row.id.trim()) ids.add(row.id.trim())
+      }
+    } catch {
+      // Ignore unreadable DB.
+    } finally {
+      try {
+        db?.close()
+      } catch {}
+    }
+  }
+  return ids
+}
+
+const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined): RegExp[] => {
+  const list: RegExp[] = []
+  if (spec?.kind === 'stdout-regex') {
+    list.push(new RegExp(spec.pattern))
+  }
+  if (brand === 'agy') {
+    list.push(/--conversation[=\s]+([0-9a-fA-F-]{36})/)
+  } else if (brand === 'kimi') {
+    list.push(/(?:kimi\s+(?:-r|--session)|--session)[=\s]+([A-Za-z0-9_-]+)/)
+  }
+  return list
+}
+
+export const extractSessionIdFromCommand = (command: string | null | undefined): string | null => {
+  const trimmed = command?.trim()
+  if (!trimmed) return null
+  const patterns = [
+    /--conversation[=\s]+["']?([0-9a-fA-F-]{36})["']?/,
+    /--resume[=\s]+["']?([A-Za-z0-9_.:-]+)["']?/,
+    /(?:^|\s)resume\s+["']?([0-9a-fA-F-]{36}|[A-Za-z0-9_.:-]+)["']?/,
+    /(?:--session|-S|-r)[=\s]+["']?([A-Za-z0-9_.:-]+)["']?/,
+  ]
+  for (const re of patterns) {
+    const m = re.exec(trimmed)
+    const id = m?.[1]?.trim()
+    if (id && !id.startsWith('-') && id !== '<session-id>' && id !== '<id>') return id
+  }
+  return null
+}
+
+export interface SessionCaptureInput {
   spec: SessionCaptureSpec | undefined
+  brand?: string
+  preset?: Pick<CommandPreset, 'id' | 'base_preset_id' | 'command' | 'args' | 'env'> | null
   cwd: string
   startedAt: number
   getOutput: () => string
   signal: AbortSignal
   onCapture: (sessionId: string) => void
-}): Promise<void> => {
+  timeoutMs?: number
+}
+
+export interface SessionCaptureHandle {
+  flushNow: () => string | null
+  stop: () => void
+  done: Promise<void>
+}
+
+export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureHandle => {
   const { spec, cwd, startedAt, signal, onCapture } = input
-  if (!spec) return
-  if (spec.kind === 'stdout-regex') {
-    const regex = new RegExp(spec.pattern)
-    const deadline = Date.now() + 25000
-    while (!signal.aborted && Date.now() < deadline) {
-      const match = regex.exec(stripAnsi(input.getOutput()))
-      if (match?.[1]) {
-        onCapture(match[1])
-        return
-      }
-      await new Promise((r) => setTimeout(r, 300))
+  const brand = input.brand ?? resolveBrandForPreset(input.preset)
+  const normalizedCwd = normalizePathKey(cwd)
+  const roots = input.preset ? resolvePresetHomeRoots(input.preset, brand).roots : [homedir()]
+
+  const globPatterns = buildBrandGlobPatterns(brand, spec, cwd, roots)
+  const stdoutRegexes = buildStdoutRegexes(brand, spec)
+  const agyLastFiles = brand === 'agy' ? agyLastConversationFiles(roots) : []
+
+  // Snapshot pre-existing state synchronously BEFORE the child writes anything
+  const existingFiles = new Set<string>()
+  for (const pat of globPatterns) {
+    for (const file of listFilesMatching(pat)) existingFiles.add(file)
+  }
+  const initialAgyLast = new Map<string, string | null>()
+  for (const file of agyLastFiles) {
+    initialAgyLast.set(file, readAgyLastConversationForCwd(file, normalizedCwd))
+  }
+  const initialOpenCodeIds = brand === 'opencode' ? snapshotOpenCodeIds(roots) : new Set<string>()
+
+  let captured: string | null = null
+  let stopped = false
+
+  const emit = (sessionId: string): string => {
+    if (!captured) {
+      captured = sessionId
+      onCapture(sessionId)
     }
-    return
+    return captured
   }
 
-  const existing = new Set(listCandidateFiles(spec.pattern, cwd))
-  const deadline = Date.now() + 25000
-  while (!signal.aborted && Date.now() < deadline) {
-    const files = listCandidateFiles(spec.pattern, cwd)
-    let newest: { file: string; mtimeMs: number } | null = null
-    for (const file of files) {
-      if (existing.has(file)) continue
-      try {
-        const stat = statSync(file)
-        if (stat.mtimeMs >= startedAt - 2000 && (!newest || stat.mtimeMs > newest.mtimeMs)) {
-          newest = { file, mtimeMs: stat.mtimeMs }
+  const probeOnce = (): string | null => {
+    if (captured) return captured
+
+    // 1. Check stdout regexes (handles exit banners & startup banners)
+    if (stdoutRegexes.length > 0) {
+      const clean = stripAnsi(input.getOutput())
+      for (const regex of stdoutRegexes) {
+        const match = regex.exec(clean)
+        if (match?.[1]) return emit(match[1])
+      }
+    }
+
+    // 2. For AGY: check workspace-keyed cache/last_conversations.json first (exact cwd match!)
+    if (brand === 'agy') {
+      for (const file of agyLastFiles) {
+        const current = readAgyLastConversationForCwd(file, normalizedCwd)
+        const before = initialAgyLast.get(file) ?? null
+        if (current && current !== before && UUID_EXACT.test(current)) {
+          try {
+            if (statSync(file).mtimeMs >= startedAt - 2000) {
+              return emit(current)
+            }
+          } catch {}
         }
-      } catch {}
+      }
     }
-    if (newest) {
-      onCapture(sessionIdFromFile(newest.file))
-      return
+
+    // 3. For OpenCode: check SQLite session table
+    if (brand === 'opencode') {
+      const found = queryNewestOpenCodeSession(roots, normalizedCwd, startedAt, initialOpenCodeIds)
+      if (found) return emit(found)
     }
-    await new Promise((r) => setTimeout(r, 300))
+
+    // 4. Glob-based new session file detection across all roots (including wrapper homes!)
+    if (globPatterns.length > 0) {
+      let newest: { file: string; id: string; mtimeMs: number } | null = null
+      for (const pat of globPatterns) {
+        for (const file of listFilesMatching(pat)) {
+          if (existingFiles.has(file)) continue
+          try {
+            const stat = statSync(file)
+            if (stat.mtimeMs < startedAt - 2000) continue
+            const id =
+              brand === 'kimi' && (file.endsWith('context.jsonl') || file.endsWith('wire.jsonl'))
+                ? basename(dirname(file))
+                : sessionIdFromFile(file)
+            if (!id) continue
+            if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
+              continue
+            }
+            if (brand === 'codex') {
+              const metaCwd = readCodexSessionCwd(file)
+              if (metaCwd && metaCwd !== normalizedCwd) continue
+            }
+            if (!newest || stat.mtimeMs > newest.mtimeMs) {
+              newest = { file, id, mtimeMs: stat.mtimeMs }
+            }
+          } catch {}
+        }
+      }
+      if (newest) return emit(newest.id)
+    }
+
+    return null
   }
+
+  const hasAnyDetector =
+    globPatterns.length > 0 ||
+    stdoutRegexes.length > 0 ||
+    agyLastFiles.length > 0 ||
+    brand === 'opencode'
+
+  const done = (async () => {
+    if (!hasAnyDetector) return
+    const deadline = input.timeoutMs ? Date.now() + input.timeoutMs : Number.POSITIVE_INFINITY
+    const fastUntil = Date.now() + 12000
+    while (!stopped && !signal.aborted && !captured && Date.now() < deadline) {
+      if (probeOnce()) return
+      const interval = Date.now() < fastUntil ? 350 : 1500
+      await new Promise<void>((r) => {
+        const timer = setTimeout(r, interval)
+        timer.unref?.()
+        if (signal.aborted) {
+          clearTimeout(timer)
+          r()
+        }
+      })
+    }
+  })()
+
+  return {
+    flushNow: () => probeOnce(),
+    stop: () => {
+      probeOnce()
+      stopped = true
+    },
+    done,
+  }
+}
+
+export const captureSessionId = async (input: SessionCaptureInput): Promise<void> => {
+  const handle = startSessionCapture({
+    ...input,
+    timeoutMs: input.timeoutMs ?? 25000,
+  })
+  await handle.done
 }
