@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 390" fill="none" role="img" aria-label="Agent Studio Hierarchy and Local Kernel Architecture">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="960" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fafbfc"/>
+      <stop offset="100%" stop-color="#f3f5f8"/>
+    </linearGradient>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrowMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#059669"/>
+    </marker>
+    <style>
+      .t-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+      .t-mono { font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect width="960" height="390" rx="16" fill="url(#bg)" stroke="#e2e8f0" stroke-width="1"/>
+
+  <!-- Left Panel: Hierarchical Org Tree -->
+  <rect x="24" y="24" width="516" height="342" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="44" y="52" class="t-sans" font-size="11.5" font-weight="700" letter-spacing="0.08em" fill="#2563eb">ORG TREE · CONTEXT ISOLATION</text>
+  <text x="520" y="52" text-anchor="end" class="t-mono" font-size="11" fill="#64748b">drag to reparent &amp; reorder</text>
+
+  <!-- Human Node -->
+  <rect x="44" y="72" width="118" height="44" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="64" cy="94" r="5" fill="#64748b"/>
+  <text x="78" y="98" class="t-sans" font-size="13" font-weight="600" fill="#0f172a">You</text>
+
+  <!-- Arrow You -> Boss -->
+  <line x1="162" y1="94" x2="210" y2="94" stroke="#2563eb" stroke-width="1.5" marker-end="url(#arrowBlue)"/>
+
+  <!-- Boss Node -->
+  <rect x="216" y="66" width="302" height="56" rx="11" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.25"/>
+  <circle cx="236" cy="86" r="4.5" fill="#d97706"/>
+  <text x="249" y="90" class="t-sans" font-size="13.5" font-weight="700" fill="#0f172a">boss</text>
+  <rect x="290" y="76" width="56" height="18" rx="9" fill="#dbeafe"/>
+  <text x="318" y="88.5" text-anchor="middle" class="t-mono" font-size="10" font-weight="600" fill="#1d4ed8">leader</text>
+  <rect x="404" y="76" width="100" height="18" rx="9" fill="#dcfce7"/>
+  <text x="454" y="88.5" text-anchor="middle" class="t-mono" font-size="10" font-weight="600" fill="#15803d">clean context</text>
+  <text x="236" y="109" class="t-sans" font-size="11.5" fill="#475569">Aligns intent · delegates · audits via studio peek</text>
+
+  <!-- Tree Connectors Boss -> Mid Level -->
+  <path d="M 310 122 L 310 144 L 154 144 L 154 164" stroke="#94a3b8" stroke-width="1.35" fill="none" marker-end="url(#arrowMuted)"/>
+  <path d="M 310 122 L 310 144 L 418 144 L 418 164" stroke="#94a3b8" stroke-width="1.35" fill="none" marker-end="url(#arrowMuted)"/>
+
+  <!-- Sub-leader Node -->
+  <rect x="44" y="170" width="222" height="54" rx="10" fill="#f8fafc" stroke="#93c5fd" stroke-width="1.15"/>
+  <circle cx="62" cy="190" r="4" fill="#d97706"/>
+  <text x="74" y="194" class="t-sans" font-size="13" font-weight="600" fill="#0f172a">dev-leader</text>
+  <rect x="150" y="180" width="52" height="18" rx="9" fill="#e0f2fe"/>
+  <text x="176" y="192.5" text-anchor="middle" class="t-mono" font-size="10" fill="#0369a1">leader</text>
+  <text x="62" y="212" class="t-mono" font-size="10.5" fill="#475569">Codex · shared contracts</text>
+
+  <!-- Reviewer Node -->
+  <rect x="318" y="170" width="200" height="54" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="336" cy="190" r="4" fill="#059669"/>
+  <text x="348" y="194" class="t-sans" font-size="13" font-weight="600" fill="#0f172a">reviewer</text>
+  <rect x="414" y="180" width="54" height="18" rx="9" fill="#f1f5f9"/>
+  <text x="441" y="192.5" text-anchor="middle" class="t-mono" font-size="10" fill="#475569">worker</text>
+  <text x="336" y="212" class="t-mono" font-size="10.5" fill="#475569">Antigravity · independent audit</text>
+
+  <!-- Tree Connectors dev-leader -> Workers -->
+  <path d="M 154 224 L 154 246 L 106 246 L 106 266" stroke="#94a3b8" stroke-width="1.35" fill="none" marker-end="url(#arrowMuted)"/>
+  <path d="M 154 224 L 154 246 L 266 246 L 266 266" stroke="#94a3b8" stroke-width="1.35" fill="none" marker-end="url(#arrowMuted)"/>
+
+  <!-- Worker 1 -->
+  <rect x="44" y="272" width="142" height="54" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <circle cx="60" cy="291" r="3.5" fill="#2563eb"/>
+  <text x="72" y="295" class="t-sans" font-size="12.5" font-weight="600" fill="#0f172a">frontend-dev</text>
+  <text x="60" y="313" class="t-mono" font-size="10.5" fill="#64748b">Gemini · heavy logs</text>
+
+  <!-- Worker 2 -->
+  <rect x="200" y="272" width="142" height="54" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <circle cx="216" cy="291" r="3.5" fill="#2563eb"/>
+  <text x="228" y="295" class="t-sans" font-size="12.5" font-weight="600" fill="#0f172a">backend-dev</text>
+  <text x="216" y="313" class="t-mono" font-size="10.5" fill="#64748b">Kimi · builds &amp; tests</text>
+
+  <!-- Report Loop Badge -->
+  <rect x="358" y="272" width="160" height="54" rx="10" fill="#ecfdf5" stroke="#10b981" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="4 3"/>
+  <text x="374" y="293" class="t-mono" font-size="10.5" font-weight="600" fill="#047857">studio report / send</text>
+  <text x="374" y="312" class="t-sans" font-size="11" fill="#475569">Concise summaries up</text>
+
+  <!-- Footer legend inside left panel -->
+  <text x="44" y="350" class="t-mono" font-size="10.5" fill="#64748b">studio recruit · send · report · peek · interrupt · move  |  @name cross-level routing</text>
+
+  <!-- Connector Left Panel <-> Right Panel -->
+  <line x1="540" y1="195" x2="578" y2="195" stroke="#059669" stroke-width="1.6" marker-end="url(#arrowGreen)" marker-start="url(#arrowBlue)"/>
+
+  <!-- Right Panel: Local Runtime Architecture -->
+  <rect x="584" y="24" width="352" height="342" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="604" y="52" class="t-sans" font-size="11.5" font-weight="700" letter-spacing="0.08em" fill="#059669">LOCAL-FIRST RUNTIME</text>
+
+  <!-- Layer 1: Electron Desktop -->
+  <rect x="604" y="70" width="312" height="72" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="620" y="92" class="t-sans" font-size="13" font-weight="600" fill="#0f172a">Electron Desktop UI</text>
+  <text x="620" y="111" class="t-sans" font-size="11.5" fill="#475569">React 19 · xterm.js WebGL · @agent-studio/ui</text>
+  <text x="620" y="129" class="t-mono" font-size="10.5" fill="#2563eb">Typed IPC + WebSocket event stream</text>
+
+  <!-- Connector L1 -> L2 -->
+  <line x1="760" y1="142" x2="760" y2="164" stroke="#2563eb" stroke-width="1.4" marker-end="url(#arrowBlue)"/>
+
+  <!-- Layer 2: Node 24 Kernel -->
+  <rect x="604" y="170" width="312" height="106" rx="10" fill="#f8fafc" stroke="#3b82f6" stroke-opacity="0.65" stroke-width="1.2"/>
+  <text x="620" y="192" class="t-sans" font-size="13" font-weight="600" fill="#0f172a">Isolated Node 24 Kernel</text>
+  <text x="900" y="192" text-anchor="end" class="t-mono" font-size="10" fill="#64748b">127.0.0.1</text>
+
+  <rect x="620" y="204" width="134" height="26" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="687" y="220.5" text-anchor="middle" class="t-mono" font-size="10.5" fill="#334155">SQLite + task.json</text>
+
+  <rect x="764" y="204" width="136" height="26" rx="6" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="832" y="220.5" text-anchor="middle" class="t-mono" font-size="10.5" fill="#334155">node-pty Manager</text>
+
+  <rect x="620" y="238" width="134" height="26" rx="6" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="687" y="254.5" text-anchor="middle" class="t-mono" font-size="10.5" fill="#047857">Typing-Safe Queue</text>
+
+  <rect x="764" y="238" width="136" height="26" rx="6" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="832" y="254.5" text-anchor="middle" class="t-mono" font-size="10.5" fill="#1d4ed8">Session Capture</text>
+
+  <!-- Connector L2 -> L3 -->
+  <line x1="760" y1="276" x2="760" y2="298" stroke="#059669" stroke-width="1.4" marker-end="url(#arrowGreen)"/>
+
+  <!-- Layer 3: Real Native CLIs -->
+  <rect x="604" y="304" width="312" height="46" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="620" y="324" class="t-sans" font-size="12" font-weight="600" fill="#0f172a">Real Native CLI PTYs</text>
+  <text x="620" y="340" class="t-mono" font-size="10.5" fill="#475569">claude · codex · gemini · kimi · agy · opencode · qwen</text>
+</svg>
