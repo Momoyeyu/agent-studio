@@ -2282,7 +2282,7 @@
       /* ---------- Hero Desktop Preview ---------- */
       const DEMO_NODES = [
         {
-          id: 'n-root01', name: 'leader', depth: 0, role: 'leader', isRoot: true, preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'idle', children: true,
+          id: 'n-root01', name: 'boss', depth: 0, role: 'leader', isRoot: true, preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'idle', children: true,
           signal: 10, noise: 4,
           desc: 'Holds your original spec and reviews concise summaries. Never reads raw build logs.',
           term: [
@@ -2605,7 +2605,7 @@
           const hasTeam = cmpStep > 0;
           $('#cmp-rows').innerHTML = [
             budgetRow({
-              cls: 'tone-leader', name: 'leader', tag: 'n-root01', pct: s.root,
+              cls: 'tone-leader', name: 'boss', tag: 'n-root01', pct: s.root,
               signal: Math.max(1, s.root - 2), noise: Math.min(2, s.root),
               sub: 'Holds original goal & acceptance criteria', right: 'Reviews summaries only',
             }),

@@ -463,7 +463,7 @@ export const TaskDialog = ({
       open={open}
       onOpenChange={onOpenChange}
       title="新建任务"
-      description="创建一个独立工作区，并由主 Agent 领导执行。"
+      description="创建一个独立工作区，并由顶层 Boss（Leader）领导执行。"
       width="max-w-[540px]"
       footer={
         <>
@@ -486,10 +486,10 @@ export const TaskDialog = ({
               onChange={(e) => setName(e.target.value)}
             />
           </Field>
-          <Field label="主 Agent" htmlFor={rootNameId}>
+          <Field label="顶层 Boss" htmlFor={rootNameId}>
             <Input
               id={rootNameId}
-              placeholder="主 Agent"
+              placeholder="boss"
               value={rootName}
               onChange={(e) => setRootName(e.target.value)}
             />

@@ -322,7 +322,9 @@ export class StudioService {
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
     await this.pty.start(node.id)
-    return this.requireNode(node.id)
+    const updated = this.requireNode(node.id)
+    this.emit.nodes(node.task_id)
+    return updated
   }
 
   async restartNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {

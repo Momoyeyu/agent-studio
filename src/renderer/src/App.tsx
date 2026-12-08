@@ -57,7 +57,10 @@ import { TerminalView } from './components/TerminalView.tsx'
 import { useStudioStore } from './store.ts'
 import { useTheme } from './theme.ts'
 
-const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const errorMessage = (err: unknown) => {
+  const raw = err instanceof Error ? err.message : String(err)
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').trim()
+}
 
 const SIDEBAR_STORAGE_KEY = 'agent-studio-sidebar-width'
 const SKILL_PROMPT_DISMISSED_KEY = 'agent-studio-skill-prompt-dismissed'
@@ -219,9 +222,13 @@ const RenameValueDialog = ({
 
 const NodeActions = ({
   node,
+  starting,
+  onStart,
   onDelete,
 }: {
   node: AgentNode
+  starting?: boolean
+  onStart: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }) => {
   const toast = useToast()
@@ -271,11 +278,7 @@ const NodeActions = ({
           </IconButton>
         </>
       ) : (
-        <IconButton
-          size="md"
-          tooltip="启动"
-          onClick={() => run(() => api.startNode(node.task_id, node.id))}
-        >
+        <IconButton size="md" tooltip="启动" disabled={starting} onClick={() => onStart(node)}>
           <Play />
         </IconButton>
       )}
@@ -448,6 +451,28 @@ export const App = () => {
       currentNode.status === 'starting')
 
   const reportError = (err: unknown) => toast.error(errorMessage(err))
+
+  const startNodeWithFeedback = async (node: AgentNode) => {
+    if (startingNodeId === node.id) return
+    setStartingNodeId(node.id)
+    try {
+      const updated = await api.startNode(node.task_id, node.id)
+      store.upsertNode(updated)
+      const live =
+        updated.status === 'running' || updated.status === 'idle' || updated.status === 'starting'
+      if (!live) {
+        toast.error(
+          `启动失败：${updated.name} 当前状态为 ${updated.status}${
+            updated.exit_code !== null ? ` (code ${updated.exit_code})` : ''
+          }`
+        )
+      }
+    } catch (err) {
+      reportError(err)
+    } finally {
+      setStartingNodeId((prev) => (prev === node.id ? null : prev))
+    }
+  }
   const isMac = api.platform === 'darwin'
   const showSkillDot = skillStatus !== null && !skillStatus.installed
 
@@ -600,7 +625,12 @@ export const App = () => {
                 </div>
                 <StatusDot status={currentNode.status} size="md" />
               </div>
-              <NodeActions node={currentNode} onDelete={setDeleteNode} />
+              <NodeActions
+                node={currentNode}
+                starting={startingNodeId === currentNode.id}
+                onStart={(node) => void startNodeWithFeedback(node)}
+                onDelete={setDeleteNode}
+              />
             </>
           ) : (
             <div className="min-w-0 truncate text-[13px] font-medium text-faint">
@@ -707,12 +737,12 @@ export const App = () => {
                     const result = await api.moveNode(node.task_id, node.id, targetParent.id)
                     toast.success(
                       result.promoted_root
-                        ? `已将 ${targetParent.name} 设为根 Leader，${node.name} 移至其下`
+                        ? `已将 ${targetParent.name} 设为顶层 Boss，${node.name} 移至其下`
                         : `已将 ${node.name} 移至 ${targetParent.name} 下`
                     )
                   }}
                   onStart={(node) => {
-                    void api.startNode(node.task_id, node.id).catch(reportError)
+                    void startNodeWithFeedback(node)
                   }}
                   onRestart={(node) => {
                     void api.restartNode(node.task_id, node.id).catch(reportError)
@@ -803,16 +833,7 @@ export const App = () => {
                       <Button
                         variant="secondary"
                         loading={startingNodeId === currentNode.id}
-                        onClick={() => {
-                          if (startingNodeId === currentNode.id) return
-                          setStartingNodeId(currentNode.id)
-                          void api
-                            .startNode(currentNode.task_id, currentNode.id)
-                            .catch(reportError)
-                            .finally(() =>
-                              setStartingNodeId((prev) => (prev === currentNode.id ? null : prev))
-                            )
-                        }}
+                        onClick={() => void startNodeWithFeedback(currentNode)}
                       >
                         <Play />
                         启动 Agent

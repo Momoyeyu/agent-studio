@@ -311,4 +311,50 @@ describe('StudioService hierarchy & workspace isolation', () => {
       db.close()
     }
   })
+
+  it('does not clobber live node statuses when another StudioDb handle opens the same file', async () => {
+    const { rootDir } = createHarness()
+    const dbFile = join(rootDir, 'studio-shared.db')
+    const primary = new StudioDb(dbFile, { resetActiveStatuses: true })
+    try {
+      const pty = new PtyManager(
+        primary,
+        { onTerminal: () => {}, onNodesChanged: () => {} },
+        () => ({})
+      )
+      pty.start = async () => {}
+      const service = new StudioService(primary, pty, {
+        projects: () => {},
+        tasks: () => {},
+        nodes: () => {},
+        presets: () => {},
+      })
+      const project = service.createProject({ name: 'shared', root_dir: rootDir })
+      const { root } = await service.createTask({
+        project_id: project.id,
+        name: 'live-task',
+        preset_id: 'claude',
+      })
+      primary.updateNode(root.id, { status: 'running' })
+
+      // Secondary DB reader (default options) must preserve active statuses.
+      const reader = new StudioDb(dbFile)
+      try {
+        expect(reader.getNode(root.id)?.status).toBe('running')
+      } finally {
+        reader.close()
+      }
+      expect(primary.getNode(root.id)?.status).toBe('running')
+
+      // Explicit kernel boot with resetActiveStatuses resets stale active statuses.
+      const rebooted = new StudioDb(dbFile, { resetActiveStatuses: true })
+      try {
+        expect(rebooted.getNode(root.id)?.status).toBe('stopped')
+      } finally {
+        rebooted.close()
+      }
+    } finally {
+      primary.close()
+    }
+  })
 })

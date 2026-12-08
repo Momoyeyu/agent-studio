@@ -26,7 +26,7 @@ export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: 
 
   const userPath = await discoverUserPath()
   const shimDir = ensureCliShims(resolveCliEntry())
-  const db = new StudioDb(dbPath)
+  const db = new StudioDb(dbPath, { resetActiveStatuses: true })
 
   let broadcast: (event: StudioEvent) => void = () => {}
   const emitNodes = (taskId: string) =>

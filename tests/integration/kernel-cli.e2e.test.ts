@@ -192,4 +192,22 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
       payload.data.models.some((m) => m.id === 'gpt-5.3-codex' && m.source === 'builtin')
     ).toBe(true)
   })
+
+  it('heals drifted stopped DB status when startNode is called on an already-live PTY', async () => {
+    const project = kernel.service.createProject({ name: 'heal', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'heal-task',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+
+    // Simulate external DB status drift while PTY process is still alive.
+    kernel.db.updateNode(root.id, { status: 'stopped' })
+    expect(kernel.db.getNode(root.id)?.status).toBe('stopped')
+
+    const started = await kernel.service.startNode(task.id, root.id)
+    expect(['running', 'idle']).toContain(started.status)
+    expect(kernel.db.getNode(root.id)?.status).toBe(started.status)
+  })
 })

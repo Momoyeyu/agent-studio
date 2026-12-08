@@ -167,7 +167,7 @@ export const OrgTree = ({
     const isEditing = renamingId === node.id
     const isDragging = draggingId === node.id
     const isDropTarget = dropTargetId === node.id
-    const dropLabel = draggingNode?.parent_id === null ? '设为根 Leader' : '移至其下'
+    const dropLabel = draggingNode?.parent_id === null ? '设为顶层 Boss' : '移至其下'
 
     return (
       <div key={node.id}>

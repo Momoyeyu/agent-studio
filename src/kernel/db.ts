@@ -170,7 +170,7 @@ const toMessage = (r: Row): StudioMessage => ({
 export class StudioDb {
   readonly db: DatabaseSync
 
-  constructor(path: string) {
+  constructor(path: string, options: { resetActiveStatuses?: boolean } = {}) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL;')
@@ -179,6 +179,12 @@ export class StudioDb {
     this.migrateParentCascade()
     this.migrateStartupCommand()
     this.seedBuiltinPresets()
+    if (options.resetActiveStatuses) {
+      this.resetActiveStatuses()
+    }
+  }
+
+  resetActiveStatuses() {
     this.db.exec(
       "UPDATE nodes SET status = 'stopped' WHERE status IN ('starting', 'running', 'idle')"
     )

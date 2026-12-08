@@ -123,6 +123,17 @@ export const useStudioStore = () => {
     [selectedTaskId, taskNodes]
   )
 
+  const upsertNode = useCallback((updated: AgentNode) => {
+    revRef.current.nodes += 1
+    setNodes((prev) => {
+      const idx = prev.findIndex((n) => n.id === updated.id)
+      if (idx === -1) return [...prev, updated]
+      const next = [...prev]
+      next[idx] = updated
+      return next
+    })
+  }, [])
+
   const onTerminalData = useCallback((listener: TerminalListener) => {
     terminalListeners.current.add(listener)
     return () => {
@@ -144,6 +155,7 @@ export const useStudioStore = () => {
     setSelectedTaskId,
     selectNode: setSelectedNodeId,
     selectNodeAndMarkRead: selectNode,
+    upsertNode,
     onTerminalData,
   }
 }

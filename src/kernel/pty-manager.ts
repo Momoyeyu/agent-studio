@@ -108,10 +108,46 @@ export class PtyManager {
     this.events.onNodesChanged(node.task_id)
   }
 
+  private isPidAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) return false
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code === 'EPERM'
+    }
+  }
+
   async start(nodeId: string): Promise<void> {
-    if (this.live.has(nodeId)) return
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
+
+    const existing = this.live.get(nodeId)
+    if (existing) {
+      if (this.isPidAlive(existing.proc.pid)) {
+        const liveStatus = isPromptReady(existing.buffer.slice(-16384), existing.capabilities)
+          ? 'idle'
+          : 'running'
+        this.db.updateNode(nodeId, {
+          status: liveStatus,
+          exit_code: null,
+          last_active_at: Date.now(),
+        })
+        this.events.onNodesChanged(node.task_id)
+        return
+      }
+      // Clean up stale entry whose process already vanished without firing onExit.
+      if (existing.quietTimer) clearTimeout(existing.quietTimer)
+      existing.sessionCapture?.stop()
+      existing.abortCapture.abort()
+      this.live.delete(nodeId)
+    }
+
+    if (!existsSync(node.cwd)) {
+      this.db.updateNode(nodeId, { status: 'exited', exit_code: -1 })
+      this.events.onNodesChanged(node.task_id)
+      throw new Error(`工作目录不存在：${node.cwd}`)
+    }
 
     const launch = buildNodeLaunch(this.db, node, { resume: true })
     const logPath = this.logPathFor(node)
@@ -238,7 +274,10 @@ export class PtyManager {
       this.events.onTerminal(nodeId, data, entry.totalChars)
 
       const now = Date.now()
-      if (now - entry.lastStatusWrite > 1000) {
+      const liveNode = this.db.getNode(nodeId)
+      if (liveNode && (liveNode.status === 'stopped' || liveNode.status === 'exited')) {
+        this.setStatus(nodeId, 'running', null)
+      } else if (now - entry.lastStatusWrite > 1000) {
         entry.lastStatusWrite = now
         this.db.updateNode(nodeId, { last_active_at: now })
       }
@@ -249,8 +288,12 @@ export class PtyManager {
         const current = this.db.getNode(nodeId)
         if (!current) return
         const ready = isPromptReady(entry.buffer.slice(-16384), entry.capabilities)
-        if (current.status === 'starting') {
-          this.setStatus(nodeId, ready ? 'idle' : 'running')
+        if (
+          current.status === 'starting' ||
+          current.status === 'stopped' ||
+          current.status === 'exited'
+        ) {
+          this.setStatus(nodeId, ready ? 'idle' : 'running', null)
         } else if (current.status === 'running' && ready) {
           this.setStatus(nodeId, 'idle')
         }
