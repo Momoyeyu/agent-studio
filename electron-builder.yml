@@ -25,4 +25,4 @@ mac:
   target:
     - dir
     - dmg
-  identity: null
+  identity: '-'
