@@ -192,5 +192,10 @@ export const TerminalView = ({
     }
   }, [nodeId])
 
-  return <div ref={containerRef} className="h-full w-full overflow-hidden bg-terminal" />
+  return (
+    <div
+      ref={containerRef}
+      className="relative z-0 isolate h-full w-full overflow-hidden bg-terminal"
+    />
+  )
 }

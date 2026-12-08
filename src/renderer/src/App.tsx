@@ -281,6 +281,7 @@ export const App = () => {
   const [showSettings, setShowSettings] = useState(false)
   const [showSkillPrompt, setShowSkillPrompt] = useState(false)
   const [skillStatus, setSkillStatus] = useState<SkillStatus | null>(null)
+  const [startingNodeId, setStartingNodeId] = useState<string | null>(null)
   const skillCheckedRef = useRef(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
@@ -693,8 +694,8 @@ export const App = () => {
                   onTerminalData={store.onTerminalData}
                 />
                 {!isNodeLive && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
-                    <div className="pointer-events-auto flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
+                  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
+                    <div className="pointer-events-auto relative z-10 flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
                       <p className="text-[13.5px] text-muted">
                         {currentNode.status === 'exited'
                           ? `进程已退出 (code ${currentNode.exit_code ?? 0})`
@@ -702,9 +703,17 @@ export const App = () => {
                       </p>
                       <Button
                         variant="secondary"
-                        onClick={() =>
-                          void api.startNode(currentNode.task_id, currentNode.id).catch(reportError)
-                        }
+                        loading={startingNodeId === currentNode.id}
+                        onClick={() => {
+                          if (startingNodeId === currentNode.id) return
+                          setStartingNodeId(currentNode.id)
+                          void api
+                            .startNode(currentNode.task_id, currentNode.id)
+                            .catch(reportError)
+                            .finally(() =>
+                              setStartingNodeId((prev) => (prev === currentNode.id ? null : prev))
+                            )
+                        }}
                       >
                         <Play />
                         启动 Agent

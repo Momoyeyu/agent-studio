@@ -31,10 +31,10 @@ export const Modal = ({
 }: ModalProps) => (
   <Dialog.Root open={open} onOpenChange={onOpenChange}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
+      <Dialog.Overlay className="titlebar-no-drag fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
       <Dialog.Content
         className={cn(
-          'as-scroll fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-48px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--as-radius-lg)] border border-line bg-panel p-6 text-ink shadow-modal outline-none',
+          'as-scroll titlebar-no-drag fixed top-1/2 left-1/2 z-[60] max-h-[calc(100vh-48px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--as-radius-lg)] border border-line bg-panel p-6 text-ink shadow-modal outline-none',
           'motion-safe:data-[state=open]:animate-modal-in',
           width,
           className
