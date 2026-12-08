@@ -1,4 +1,4 @@
-import { Check, ChevronDown, FolderOpen, Plus, Sparkles, Terminal, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, FolderOpen, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Button,
@@ -196,19 +196,11 @@ export const ModelCombobox = ({
   const options = useMemo(() => models.map(toModelOption), [models])
 
   return (
-    <Field
-      label="模型"
-      htmlFor={id}
-      hint={
-        defaultModel
-          ? `留空使用默认模型 ${defaultModel}，或输入任意自定义模型 ID`
-          : '留空使用 CLI 默认模型，或输入任意自定义模型 ID'
-      }
-    >
+    <Field label="模型" htmlFor={id}>
       <Combobox
         id={id}
         aria-label="模型"
-        placeholder="默认模型"
+        placeholder={defaultModel || '默认模型'}
         value={value}
         onChange={onChange}
         options={options}
@@ -327,7 +319,6 @@ const StartupCommandSection = ({
   value: string
   onChange: (value: string) => void
 }) => {
-  const inputRef = useRef<HTMLInputElement>(null)
   const [expanded, setExpanded] = useState(Boolean(value.trim()))
   const clean = value.trim()
   const example = useMemo(() => buildResumeExample(preset), [preset])
@@ -336,92 +327,52 @@ const StartupCommandSection = ({
     if (clean) setExpanded(true)
   }, [clean])
 
-  const applyTemplate = () => {
-    onChange(example)
-    requestAnimationFrame(() => {
-      const el = inputRef.current
-      if (!el) return
-      el.focus()
-      const marker = '<session-id>'
-      const start = example.indexOf(marker)
-      if (start >= 0) el.setSelectionRange(start, start + marker.length)
-    })
-  }
-
   return (
     <div className="rounded-[var(--as-radius-md)] border border-line bg-fill-1/60">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left outline-none transition-colors hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-focus-ring rounded-[var(--as-radius-md)]"
+        className="flex w-full cursor-pointer items-center gap-2 rounded-[var(--as-radius-md)] px-3.5 py-2.5 text-left transition-colors outline-none hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <ChevronDown
-            size={15}
-            strokeWidth={1.9}
-            aria-hidden="true"
-            className={cn(
-              'shrink-0 text-muted transition-transform duration-150',
-              !expanded && '-rotate-90'
-            )}
-          />
-          <Terminal
-            size={14}
-            strokeWidth={1.85}
-            aria-hidden="true"
-            className="shrink-0 text-muted"
-          />
-          <span className="truncate text-[13px] font-medium text-ink">
-            导入已有会话 / 自定义启动指令
-          </span>
-          {clean && (
-            <span className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
-              已启用
-            </span>
+        <ChevronDown
+          size={15}
+          strokeWidth={1.9}
+          aria-hidden="true"
+          className={cn(
+            'shrink-0 text-muted transition-transform duration-150',
+            !expanded && '-rotate-90'
           )}
-        </span>
-        <span className="shrink-0 text-[11.5px] text-faint">{expanded ? '收起' : '可选'}</span>
+        />
+        <span className="text-[13px] font-medium text-ink">高级</span>
       </button>
 
       {expanded && (
-        <div className="space-y-2.5 border-t border-line px-3.5 py-3">
-          <div className="flex items-center gap-2">
-            <Input
-              ref={inputRef}
-              id={id}
-              aria-label="自定义启动指令"
-              placeholder={example}
-              value={value}
-              onChange={(e) => onChange(e.target.value)}
-              spellCheck={false}
-              className="flex-1 font-mono text-[13px]"
-            />
-            {clean && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => onChange('')}
-                className="shrink-0 text-muted"
-              >
-                清除
-              </Button>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="min-w-0 flex-1 text-[12px] leading-relaxed text-muted">
-              通过登录 Shell 原样执行，支持导入已有会话或任意 CLI
-              参数；填写后将覆盖上方预设、模式与模型设置。
-            </p>
-            <button
-              type="button"
-              onClick={applyTemplate}
-              className="shrink-0 cursor-pointer rounded-[var(--as-radius-xs)] border border-line bg-app px-2.5 py-1 font-mono text-[11.5px] text-ink/85 transition-colors hover:border-accent/50 hover:text-accent"
-            >
-              填入恢复模板
-            </button>
-          </div>
+        <div className="border-t border-line px-3.5 py-3">
+          <Field label="自定义启动指令" htmlFor={id}>
+            <div className="flex items-center gap-2">
+              <Input
+                id={id}
+                aria-label="自定义启动指令"
+                placeholder={example}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                spellCheck={false}
+                className="flex-1 font-mono text-[13px]"
+              />
+              {clean && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onChange('')}
+                  className="shrink-0 text-muted"
+                >
+                  清除
+                </Button>
+              )}
+            </div>
+          </Field>
         </div>
       )}
     </div>
@@ -512,7 +463,7 @@ export const TaskDialog = ({
       open={open}
       onOpenChange={onOpenChange}
       title="新建任务"
-      description="创建一个独立工作区，并由主 Agent 领导执行，或直接通过启动指令导入已有会话。"
+      description="创建一个独立工作区，并由主 Agent 领导执行。"
       width="max-w-[540px]"
       footer={
         <>
