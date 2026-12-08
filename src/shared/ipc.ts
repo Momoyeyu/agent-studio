@@ -17,6 +17,7 @@ export const IPC = {
   NODE_MARK_READ: 'studio:node:mark-read',
   MESSAGE_SEND: 'studio:message:send',
   TERMINAL_INPUT: 'studio:terminal:input',
+  TERMINAL_COMPOSING: 'studio:terminal:composing',
   TERMINAL_RESIZE: 'studio:terminal:resize',
   TERMINAL_HISTORY: 'studio:terminal:history',
   PRESET_UPSERT: 'studio:preset:upsert',

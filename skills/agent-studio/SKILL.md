@@ -109,7 +109,7 @@ studio send @ui-worker --interrupt "Correction: ..."
 
 studio stop <target>               # Stop a node's PTY
 studio rename <target> <new-name>  # Rename a node
-studio move <target> --parent <p>  # Reparent a node/subtree (updates roles & task metadata automatically)
+studio move <target> --parent <p>  # Reparent a node/subtree (or use --before / --after <sibling> to reorder)
 studio delete <target>             # Delete a leaf node (refuses if it has children)
 studio delete <target> --recursive # Delete a whole subtree
 ```

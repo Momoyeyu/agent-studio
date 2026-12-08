@@ -179,6 +179,19 @@ export const TerminalView = ({
       }
     }
 
+    const onCompositionStart = () => {
+      if (activeIdRef.current === nodeId) {
+        void api.terminalComposing(nodeId, true).catch(() => undefined)
+      }
+    }
+    const onCompositionEnd = () => {
+      if (activeIdRef.current === nodeId) {
+        void api.terminalComposing(nodeId, false).catch(() => undefined)
+      }
+    }
+    container.addEventListener('compositionstart', onCompositionStart, true)
+    container.addEventListener('compositionend', onCompositionEnd, true)
+
     const raf = requestAnimationFrame(() => {
       syncSize()
       current.term.focus()
@@ -187,6 +200,9 @@ export const TerminalView = ({
     observer.observe(container)
 
     return () => {
+      container.removeEventListener('compositionstart', onCompositionStart, true)
+      container.removeEventListener('compositionend', onCompositionEnd, true)
+      void api.terminalComposing(nodeId, false).catch(() => undefined)
       cancelAnimationFrame(raf)
       observer.disconnect()
     }

@@ -19,6 +19,32 @@ const { spawn: ptySpawn } = require('@lydell/node-pty') as typeof import('@lydel
 
 const BUFFER_LIMIT = 256 * 1024
 const LOG_READ_LIMIT = 96 * 1024
+const USER_EMPTY_GRACE_MS = 1500
+const FLUSH_AFTER_SUBMIT_MS = 800
+const FLUSH_AFTER_CLEAR_MS = 450
+
+const ESC = '\u001b'
+const BEL = '\u0007'
+
+// Pure terminal protocol replies emitted automatically by xterm.js (never human keystrokes).
+const TERMINAL_PROTOCOL_RE = new RegExp(
+  `^(?:${ESC}\\[[IO]|${ESC}\\[\\d+;\\d+R|${ESC}\\[[?>=][\\d;]*c|${ESC}P>\\|[^${ESC}]*${ESC}\\\\|${ESC}\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}\\[<\\d+;\\d+;\\d+[Mm]|${ESC}\\[M[\\s\\S]{3})+$`,
+  'u'
+)
+const SHIFT_ENTER_RE = new RegExp(`^(?:${ESC}\\r|${ESC}\\[13;2u|${ESC}\\[27;2;13~)$`, 'u')
+const CURSOR_NAV_RE = new RegExp(
+  `^(?:${ESC}\\[[ABCDHF]|${ESC}\\[1;\\d+[ABCD]|${ESC}[bf]|\\x01|\\x05|\\x17)$`,
+  'u'
+)
+const DELETE_KEYS_RE = new RegExp(`^(?:\\x7f|\\x08|${ESC}\\[3~)+$`, 'u')
+const DELETE_KEYS_MATCH_RE = new RegExp(`\\x7f|\\x08|${ESC}\\[3~`, 'gu')
+const CSI_SEQ_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'gu')
+
+interface DeferredPrompt {
+  text: string
+  onDelivered?: () => void
+  onFailed?: (error: unknown) => void
+}
 
 interface LiveNode {
   nodeId: string
@@ -34,6 +60,14 @@ interface LiveNode {
   abortCapture: AbortController
   sessionCapture: SessionCaptureHandle | null
   lastStatusWrite: number
+  userDraftChars: number
+  userTyping: boolean
+  userComposing: boolean
+  lastUserKeyAt: number
+  userIdleTimer: NodeJS.Timeout | null
+  flushTimer: NodeJS.Timeout | null
+  flushingDeferred: boolean
+  deferredPrompts: DeferredPrompt[]
 }
 
 export interface PtyManagerEvents {
@@ -137,9 +171,8 @@ export class PtyManager {
         return
       }
       // Clean up stale entry whose process already vanished without firing onExit.
-      if (existing.quietTimer) clearTimeout(existing.quietTimer)
-      existing.sessionCapture?.stop()
-      existing.abortCapture.abort()
+      this.cleanupEntryTimers(existing)
+      this.failDeferredPrompts(existing, new Error('Agent process exited'))
       this.live.delete(nodeId)
     }
 
@@ -233,6 +266,14 @@ export class PtyManager {
       abortCapture,
       sessionCapture,
       lastStatusWrite: 0,
+      userDraftChars: 0,
+      userTyping: false,
+      userComposing: false,
+      lastUserKeyAt: 0,
+      userIdleTimer: null,
+      flushTimer: null,
+      flushingDeferred: false,
+      deferredPrompts: [],
       writer: null as unknown as NodeInputWriter,
     }
 
@@ -302,13 +343,119 @@ export class PtyManager {
 
     proc.onExit(({ exitCode }) => {
       if (this.live.get(nodeId) !== entry) return
-      if (entry.quietTimer) clearTimeout(entry.quietTimer)
-      entry.sessionCapture?.stop()
-      entry.abortCapture.abort()
+      this.cleanupEntryTimers(entry)
+      this.failDeferredPrompts(entry, new Error(`Agent exited (${exitCode})`))
       this.live.delete(nodeId)
       appendFileSync(logPath, `\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`)
       this.setStatus(nodeId, entry.userStopped ? 'stopped' : 'exited', exitCode)
     })
+  }
+
+  private cleanupEntryTimers(entry: LiveNode) {
+    if (entry.quietTimer) {
+      clearTimeout(entry.quietTimer)
+      entry.quietTimer = null
+    }
+    if (entry.userIdleTimer) {
+      clearTimeout(entry.userIdleTimer)
+      entry.userIdleTimer = null
+    }
+    if (entry.flushTimer) {
+      clearTimeout(entry.flushTimer)
+      entry.flushTimer = null
+    }
+    entry.sessionCapture?.stop()
+    entry.abortCapture.abort()
+  }
+
+  private failDeferredPrompts(entry: LiveNode, error: Error) {
+    for (const item of entry.deferredPrompts.splice(0)) {
+      try {
+        item.onFailed?.(error)
+      } catch {
+        // Ignore callback failure during teardown.
+      }
+    }
+  }
+
+  isUserTyping(nodeId: string): boolean {
+    const entry = this.live.get(nodeId)
+    if (!entry) return false
+    return entry.userComposing || entry.userTyping
+  }
+
+  getDeferredPromptCount(nodeId: string): number {
+    return this.live.get(nodeId)?.deferredPrompts.length ?? 0
+  }
+
+  setUserComposing(nodeId: string, composing: boolean) {
+    const entry = this.live.get(nodeId)
+    if (!entry) return
+    entry.userComposing = composing
+    if (composing) {
+      entry.lastUserKeyAt = Date.now()
+      if (entry.flushTimer) {
+        clearTimeout(entry.flushTimer)
+        entry.flushTimer = null
+      }
+      if (entry.userIdleTimer) {
+        clearTimeout(entry.userIdleTimer)
+        entry.userIdleTimer = null
+      }
+    } else if (!entry.userTyping && entry.deferredPrompts.length > 0) {
+      this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_CLEAR_MS)
+    }
+  }
+
+  private scheduleDeferredFlush(nodeId: string, delayMs: number) {
+    const entry = this.live.get(nodeId)
+    if (!entry || entry.deferredPrompts.length === 0) return
+    if (entry.flushTimer) clearTimeout(entry.flushTimer)
+    entry.flushTimer = setTimeout(() => {
+      entry.flushTimer = null
+      void this.flushDeferredPrompts(nodeId)
+    }, delayMs)
+  }
+
+  private async flushDeferredPrompts(nodeId: string) {
+    const entry = this.live.get(nodeId)
+    if (!entry || entry.flushingDeferred) return
+    if (this.isUserTyping(nodeId)) return
+    entry.flushingDeferred = true
+    try {
+      while (this.live.get(nodeId) === entry && entry.deferredPrompts.length > 0) {
+        if (this.isUserTyping(nodeId)) break
+        const next = entry.deferredPrompts.shift()
+        if (!next) break
+        let deferredAgain = false
+        try {
+          await entry.writer.enqueue(async () => {
+            if (this.live.get(nodeId) !== entry) {
+              throw new Error('Agent is not running')
+            }
+            if (this.isUserTyping(nodeId)) {
+              entry.deferredPrompts.unshift(next)
+              deferredAgain = true
+              return
+            }
+            await entry.writer.waitForPrompt(8000)
+            if (this.isUserTyping(nodeId)) {
+              entry.deferredPrompts.unshift(next)
+              deferredAgain = true
+              return
+            }
+            await entry.writer.submitPromptNow(next.text)
+            this.setStatus(nodeId, 'running')
+          })
+          if (deferredAgain) break
+          next.onDelivered?.()
+        } catch (error) {
+          if (!deferredAgain) next.onFailed?.(error)
+        }
+      }
+    } finally {
+      entry.flushingDeferred = false
+    }
   }
 
   async waitUntilReady(nodeId: string, timeoutMs = 10000): Promise<void> {
@@ -317,32 +464,194 @@ export class PtyManager {
     await entry.writer.waitForPrompt(timeoutMs)
   }
 
-  async submitPrompt(nodeId: string, text: string, options: { interrupt?: boolean } = {}) {
+  async submitPrompt(
+    nodeId: string,
+    text: string,
+    options: {
+      interrupt?: boolean
+      onDelivered?: () => void
+      onFailed?: (error: unknown) => void
+    } = {}
+  ): Promise<'delivered' | 'queued'> {
     const entry = this.live.get(nodeId)
     if (!entry) throw new Error('Agent is not running; start it first')
+
+    if (!options.interrupt && (this.isUserTyping(nodeId) || entry.deferredPrompts.length > 0)) {
+      entry.deferredPrompts.push({
+        text,
+        onDelivered: options.onDelivered,
+        onFailed: options.onFailed,
+      })
+      if (!this.isUserTyping(nodeId)) {
+        this.scheduleDeferredFlush(nodeId, 80)
+      }
+      return 'queued'
+    }
+
+    if (options.interrupt) {
+      entry.userDraftChars = 0
+      entry.userTyping = false
+      entry.userComposing = false
+    }
+
+    let result: 'delivered' | 'queued' = 'delivered'
     await entry.writer.enqueue(async () => {
+      if (this.live.get(nodeId) !== entry) throw new Error('Agent is not running; start it first')
       if (options.interrupt) {
         entry.writer.writeRaw('\u001b')
         await new Promise((r) => setTimeout(r, 300))
       }
       await entry.writer.waitForPrompt(8000)
+      if (!options.interrupt && this.isUserTyping(nodeId)) {
+        entry.deferredPrompts.push({
+          text,
+          onDelivered: options.onDelivered,
+          onFailed: options.onFailed,
+        })
+        result = 'queued'
+        return
+      }
       await entry.writer.submitPromptNow(text)
       this.setStatus(nodeId, 'running')
     })
+    return result
   }
 
   async interrupt(nodeId: string) {
     const entry = this.live.get(nodeId)
     if (!entry) return
+    entry.userDraftChars = 0
+    entry.userTyping = false
+    entry.userComposing = false
     await entry.writer.interrupt()
     this.setStatus(nodeId, 'idle')
+  }
+
+  private trackUserTerminalInput(entry: LiveNode, data: string) {
+    if (!data || TERMINAL_PROTOCOL_RE.test(data)) return
+
+    const clearIdle = () => {
+      if (entry.userIdleTimer) {
+        clearTimeout(entry.userIdleTimer)
+        entry.userIdleTimer = null
+      }
+    }
+    const clearFlush = () => {
+      if (entry.flushTimer) {
+        clearTimeout(entry.flushTimer)
+        entry.flushTimer = null
+      }
+    }
+
+    // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
+    const isDirectSubmit =
+      data === '\r' ||
+      data === '\n' ||
+      (!SHIFT_ENTER_RE.test(data) && !data.includes('\u001b[200~') && /(?:\r|\n)$/.test(data))
+    if (isDirectSubmit) {
+      clearIdle()
+      entry.userDraftChars = 0
+      entry.userTyping = false
+      entry.userComposing = false
+      entry.lastUserKeyAt = Date.now()
+      if (entry.deferredPrompts.length > 0) {
+        this.scheduleDeferredFlush(entry.nodeId, FLUSH_AFTER_SUBMIT_MS)
+      }
+      return
+    }
+
+    // Ctrl+C / Ctrl+U / Ctrl+D / standalone Esc clears/cancels the user's draft.
+    if (data === '\u0003' || data === '\u0015' || data === '\u0004' || data === '\u001b') {
+      clearIdle()
+      entry.userDraftChars = 0
+      entry.userTyping = false
+      entry.userComposing = false
+      entry.lastUserKeyAt = Date.now()
+      if (entry.deferredPrompts.length > 0) {
+        this.scheduleDeferredFlush(entry.nodeId, FLUSH_AFTER_CLEAR_MS)
+      }
+      return
+    }
+
+    // Shift+Enter / Alt+Enter adds a newline inside the active draft.
+    if (SHIFT_ENTER_RE.test(data)) {
+      clearIdle()
+      clearFlush()
+      entry.userDraftChars = Math.max(1, entry.userDraftChars + 1)
+      entry.userTyping = true
+      entry.lastUserKeyAt = Date.now()
+      return
+    }
+
+    // Backspace / Delete
+    if (DELETE_KEYS_RE.test(data)) {
+      clearFlush()
+      const deletions = (data.match(DELETE_KEYS_MATCH_RE) ?? []).length
+      entry.userDraftChars = Math.max(0, entry.userDraftChars - deletions)
+      entry.lastUserKeyAt = Date.now()
+      if (entry.userDraftChars > 0) {
+        clearIdle()
+        entry.userTyping = true
+      } else {
+        entry.userTyping = true
+        clearIdle()
+        entry.userIdleTimer = setTimeout(() => {
+          entry.userIdleTimer = null
+          if (entry.userDraftChars === 0 && !entry.userComposing) {
+            entry.userTyping = false
+            if (entry.deferredPrompts.length > 0) {
+              this.scheduleDeferredFlush(entry.nodeId, 120)
+            }
+          }
+        }, USER_EMPTY_GRACE_MS)
+      }
+      return
+    }
+
+    // Arrow/cursor navigation (Up arrow can recall shell/CLI history into the input box).
+    if (CURSOR_NAV_RE.test(data)) {
+      if (data === '\u001b[A') {
+        clearIdle()
+        clearFlush()
+        entry.userDraftChars = Math.max(1, entry.userDraftChars)
+        entry.userTyping = true
+        entry.lastUserKeyAt = Date.now()
+      } else if (entry.userTyping) {
+        clearFlush()
+        entry.lastUserKeyAt = Date.now()
+      }
+      return
+    }
+
+    // Bracketed paste or normal printable text (ASCII / Unicode / CJK).
+    const stripped = data
+      .replaceAll('\u001b[200~', '')
+      .replaceAll('\u001b[201~', '')
+      .replace(CSI_SEQ_RE, '')
+    const printable = [...stripped].filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0
+      return code >= 0x20 && code !== 0x7f
+    }).length
+
+    if (printable > 0) {
+      clearIdle()
+      clearFlush()
+      entry.userDraftChars += printable
+      entry.userTyping = true
+      entry.lastUserKeyAt = Date.now()
+    }
   }
 
   writeInput(nodeId: string, data: string) {
     const entry = this.live.get(nodeId)
     if (!entry) throw new Error('Agent is not running')
+    this.trackUserTerminalInput(entry, data)
     entry.writer.writeRaw(data)
-    if (data.includes('\r') || data.includes('\n')) {
+    if (
+      data === '\r' ||
+      data === '\n' ||
+      (!SHIFT_ENTER_RE.test(data) && !data.includes('\u001b[200~') && /(?:\r|\n)$/.test(data))
+    ) {
       this.setStatus(nodeId, 'running')
     } else if (data === '\u0003' || data === '\u001b') {
       this.setStatus(nodeId, 'idle')
@@ -370,9 +679,8 @@ export class PtyManager {
       return
     }
     entry.userStopped = true
-    entry.sessionCapture?.stop()
-    entry.abortCapture.abort()
-    if (entry.quietTimer) clearTimeout(entry.quietTimer)
+    this.cleanupEntryTimers(entry)
+    this.failDeferredPrompts(entry, new Error('Agent stopped'))
     this.live.delete(nodeId)
     try {
       if (process.platform !== 'win32' && entry.proc.pid > 0) {

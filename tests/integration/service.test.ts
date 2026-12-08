@@ -357,4 +357,79 @@ describe('StudioService hierarchy & workspace isolation', () => {
       primary.close()
     }
   })
+
+  it('supports free sibling reordering and cross-parent before/after insertion with task.json sync', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'reorder',
+        preset_id: 'claude',
+      })
+
+      const a = await service.recruit({ task_id: task.id, name: 'a', preset_id: 'codex' }, root.id)
+      const b = await service.recruit({ task_id: task.id, name: 'b', preset_id: 'codex' }, root.id)
+      const c = await service.recruit({ task_id: task.id, name: 'c', preset_id: 'codex' }, root.id)
+
+      const childNames = (parentId: string) =>
+        db
+          .listNodes(task.id)
+          .filter((n) => n.parent_id === parentId)
+          .map((n) => n.name)
+
+      expect(childNames(root.id)).toEqual(['a', 'b', 'c'])
+
+      // Reorder sibling c before a -> [c, a, b]
+      const r1 = service.moveNode(task.id, c.id, a.id, root.id, 'before')
+      expect(r1.reordered_only).toBe(true)
+      expect(r1.promoted_root).toBe(false)
+      expect(childNames(root.id)).toEqual(['c', 'a', 'b'])
+
+      // Reorder sibling c after b -> [a, b, c]
+      const r2 = service.moveNode(task.id, c.id, b.id, root.id, 'after')
+      expect(r2.reordered_only).toBe(true)
+      expect(childNames(root.id)).toEqual(['a', 'b', 'c'])
+
+      // Reorder sibling a after b -> [b, a, c]
+      service.moveNode(task.id, a.id, b.id, root.id, 'after')
+      expect(childNames(root.id)).toEqual(['b', 'a', 'c'])
+
+      // Cross-parent slot insert: put x & y under b, then move c before y under b -> [x, c, y]
+      const x = await service.recruit(
+        { task_id: task.id, parent_id: b.id, name: 'x', preset_id: 'codex' },
+        root.id
+      )
+      const y = await service.recruit(
+        { task_id: task.id, parent_id: b.id, name: 'y', preset_id: 'codex' },
+        root.id
+      )
+      const r3 = service.moveNode(task.id, c.id, y.id, root.id, 'before')
+      expect(r3.reordered_only).toBe(false)
+      expect(childNames(b.id)).toEqual([x.name, c.name, y.name])
+      expect(childNames(root.id)).toEqual(['b', 'a'])
+
+      // Guard against inserting before/after root or moving root as sibling.
+      expect(() => service.moveNode(task.id, a.id, root.id, root.id, 'before')).toThrow(/boss/i)
+      expect(() => service.moveNode(task.id, root.id, a.id, root.id, 'after')).toThrow(/boss/i)
+      // Guard against cycle via cross-parent before/after.
+      expect(() => service.moveNode(task.id, b.id, y.id, root.id, 'before')).toThrow(/descendant/i)
+
+      const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+        nodes: Array<{ name: string; parent_id: string | null; sort_order: number }>
+      }
+      const bChildrenManifest = manifest.nodes
+        .filter((n) => n.parent_id === b.id)
+        .sort((m1, m2) => m1.sort_order - m2.sort_order)
+        .map((n) => [n.name, n.sort_order])
+      expect(bChildrenManifest).toEqual([
+        ['x', 0],
+        ['c', 1],
+        ['y', 2],
+      ])
+    } finally {
+      db.close()
+    }
+  })
 })

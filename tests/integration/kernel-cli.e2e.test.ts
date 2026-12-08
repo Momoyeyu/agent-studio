@@ -210,4 +210,58 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     expect(['running', 'idle']).toContain(started.status)
     expect(kernel.db.getNode(root.id)?.status).toBe(started.status)
   })
+
+  it('defers incoming agent messages while the user is typing or composing IME input', async () => {
+    const project = kernel.service.createProject({ name: 'typing-guard', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'no-interrupt',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'worker-1', preset_id: 'fake-cli' },
+      root.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-1'))
+
+    // 1. User begins typing a prompt (without hitting Enter yet)
+    kernel.pty.writeInput(root.id, 'my half typed ')
+    expect(kernel.pty.isUserTyping(root.id)).toBe(true)
+
+    // 2. Worker sends a report -> must queue cleanly instead of injecting into the user's draft!
+    const sendRes = JSON.parse(
+      await runCli(worker.id, ['report', 'Worker finished report', '--json'])
+    ) as Array<{ delivery: string; reason?: string }>
+    expect(sendRes[0]?.delivery).toBe('queued')
+    expect(sendRes[0]?.reason).toBe('user_typing')
+
+    await new Promise((r) => setTimeout(r, 350))
+    expect(kernel.pty.peek(root, 40)).not.toContain('Worker finished report')
+    expect(kernel.pty.getDeferredPromptCount(root.id)).toBe(1)
+
+    // 3. User finishes typing and presses Enter -> user prompt runs intact, THEN queued message flushes!
+    kernel.pty.writeInput(root.id, 'human prompt\r')
+    await waitFor(() => kernel.pty.peek(root, 40).includes('ECHO[boss] my half typed human prompt'))
+    await waitFor(() => kernel.pty.peek(root, 40).includes('Worker finished report'))
+    expect(kernel.pty.getDeferredPromptCount(root.id)).toBe(0)
+
+    // Verify user prompt line was NOT polluted by <studio-message>
+    const tail = kernel.pty.peek(root, 60)
+    expect(tail).toContain('ECHO[boss] my half typed human prompt')
+    expect(tail).not.toContain('my half typed human prompt<studio-message')
+
+    // 4. Verify IME composition guard before any characters are committed
+    kernel.pty.setUserComposing(root.id, true)
+    expect(kernel.pty.isUserTyping(root.id)).toBe(true)
+    const imeRes = JSON.parse(
+      await runCli(worker.id, ['report', 'During IME pre-edit', '--json'])
+    ) as Array<{ delivery: string; reason?: string }>
+    expect(imeRes[0]?.delivery).toBe('queued')
+    expect(imeRes[0]?.reason).toBe('user_typing')
+    expect(kernel.pty.peek(root, 40)).not.toContain('During IME pre-edit')
+
+    kernel.pty.setUserComposing(root.id, false)
+    await waitFor(() => kernel.pty.peek(root, 40).includes('During IME pre-edit'))
+  })
 })

@@ -382,20 +382,29 @@ const main = async () => {
     case 'move':
     case 'reparent': {
       const target = positional[0] ?? (flags.target ? String(flags.target) : '')
-      const parent = String(flags.parent ?? positional[1] ?? '')
-      if (!target || !parent) {
-        throw new Error('Usage: studio move <target> --parent <new-parent>')
+      const before = flags.before ? String(flags.before) : ''
+      const after = flags.after ? String(flags.after) : ''
+      const parent = String(flags.parent ?? (before || after ? '' : (positional[1] ?? '')))
+      const position = before ? 'before' : after ? 'after' : 'inside'
+      const destination = before || after || parent
+      if (!target || !destination) {
+        throw new Error(
+          'Usage: studio move <target> --parent <new-parent> | --before <sibling> | --after <sibling>'
+        )
       }
       const result = await rpc<{
         task: { id: string; root_node_id: string }
         node: AgentNode
         promoted_root: boolean
-      }>('node.move', { target, parent })
+        reordered_only?: boolean
+      }>('node.move', { target, parent: destination, position })
       out(result, () => {
         console.log(
           result.promoted_root
             ? `Promoted ${result.task.root_node_id} to root leader; moved ${result.node.name} (${result.node.id}) under it (role=${result.node.role})`
-            : `Moved ${result.node.name} (${result.node.id}) -> parent=${result.node.parent_id} role=${result.node.role}`
+            : result.reordered_only
+              ? `Reordered ${result.node.name} (${result.node.id}) -> order=${result.node.sort_order}`
+              : `Moved ${result.node.name} (${result.node.id}) -> parent=${result.node.parent_id} role=${result.node.role} order=${result.node.sort_order}`
         )
       })
       break

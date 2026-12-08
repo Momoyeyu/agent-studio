@@ -22,6 +22,7 @@ export interface TaskManifestNode {
   parent_id: string | null
   name: string
   role: string
+  sort_order: number
   preset_id: string
   model: string | null
   mode: string
@@ -57,6 +58,7 @@ export const writeTaskManifest = (
       parent_id: n.parent_id,
       name: n.name,
       role: n.role,
+      sort_order: n.sort_order,
       preset_id: n.preset_id,
       model: n.model,
       mode: n.mode,

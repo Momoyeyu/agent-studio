@@ -172,9 +172,12 @@ const RenameValueDialog = ({
   const [value, setValue] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const composingRef = useRef(false)
+  const lastCompositionEndRef = useRef(0)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (composingRef.current || Date.now() - lastCompositionEndRef.current < 100) return
     if (!value.trim() || busy) return
     setBusy(true)
     setError('')
@@ -213,6 +216,24 @@ const RenameValueDialog = ({
             value={value}
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setValue(e.target.value)}
+            onCompositionStart={() => {
+              composingRef.current = true
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false
+              lastCompositionEndRef.current = Date.now()
+            }}
+            onKeyDown={(e) => {
+              if (
+                e.key === 'Enter' &&
+                (e.nativeEvent.isComposing ||
+                  composingRef.current ||
+                  e.keyCode === 229 ||
+                  Date.now() - lastCompositionEndRef.current < 100)
+              ) {
+                e.preventDefault()
+              }
+            }}
           />
         </Field>
       </form>
@@ -733,13 +754,20 @@ export const App = () => {
                   onRename={async (node, name) => {
                     await api.renameNode(node.task_id, node.id, name)
                   }}
-                  onMove={async (node, targetParent) => {
-                    const result = await api.moveNode(node.task_id, node.id, targetParent.id)
-                    toast.success(
-                      result.promoted_root
-                        ? `已将 ${targetParent.name} 设为顶层 Boss，${node.name} 移至其下`
-                        : `已将 ${node.name} 移至 ${targetParent.name} 下`
-                    )
+                  onMove={async (node, target, position) => {
+                    const result = await api.moveNode(node.task_id, node.id, target.id, position)
+                    if (result.reordered_only) {
+                      toast.success(`已调整 ${node.name} 的顺序`)
+                    } else if (result.promoted_root) {
+                      toast.success(`已将 ${target.name} 设为顶层 Boss，${node.name} 移至其下`)
+                    } else {
+                      const parentName =
+                        position === 'inside'
+                          ? target.name
+                          : (store.nodes.find((n) => n.id === target.parent_id)?.name ??
+                            target.name)
+                      toast.success(`已将 ${node.name} 移至 ${parentName} 下`)
+                    }
                   }}
                   onStart={(node) => {
                     void startNodeWithFeedback(node)

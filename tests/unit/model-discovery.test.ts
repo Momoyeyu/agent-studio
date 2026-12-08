@@ -819,6 +819,7 @@ describe('StudioDb.listRecentModels', () => {
         cwd: tempHome,
         status: 'stopped',
         session_id: null,
+        sort_order: 0,
         unread_count: 0,
         last_active_at: null,
         exit_code: null,

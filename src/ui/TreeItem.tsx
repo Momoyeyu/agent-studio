@@ -1,5 +1,6 @@
 import { ChevronRight } from 'lucide-react'
 import type * as React from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { cn } from './cn.ts'
 
 export interface TreeItemProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -13,6 +14,7 @@ export interface TreeItemProps extends React.HTMLAttributes<HTMLDivElement> {
   label: React.ReactNode
   badge?: React.ReactNode
   trailing?: React.ReactNode
+  dropIndicator?: 'before' | 'after' | null
   editing?: boolean
   editValue?: string
   onEditChange?: (value: string) => void
@@ -35,6 +37,7 @@ export const TreeItem = ({
   label,
   badge,
   trailing,
+  dropIndicator = null,
   editing = false,
   editValue = '',
   onEditChange,
@@ -47,101 +50,183 @@ export const TreeItem = ({
   onKeyDown,
   ref,
   ...props
-}: TreeItemProps) => (
-  <div
-    {...props}
-    ref={ref}
-    role="treeitem"
-    aria-selected={selected}
-    aria-expanded={hasChildren ? expanded : undefined}
-    tabIndex={0}
-    data-selected={selected}
-    className={cn(
-      'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-sm)] pr-2.5 text-[13.5px] outline-none transition-colors select-none',
-      'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
-      selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
-      className
-    )}
-    style={{ paddingLeft: `${BASE_INDENT + depth * indentStep}px`, ...style }}
-    onClick={(e) => {
-      onClick?.(e)
-      if (!e.defaultPrevented) onSelect?.()
-    }}
-    onKeyDown={(e) => {
-      onKeyDown?.(e)
-      if (e.defaultPrevented) return
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        onSelect?.()
-      } else if (e.key === 'ArrowRight' && hasChildren && !expanded) {
-        e.preventDefault()
-        onToggleExpand?.()
-      } else if (e.key === 'ArrowLeft' && hasChildren && expanded) {
-        e.preventDefault()
-        onToggleExpand?.()
-      }
-    }}
-  >
-    {depth > 0 &&
-      Array.from({ length: depth }).map((_, level) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: static indent guides never reorder
-          key={level}
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 bottom-0 border-l border-line"
-          style={{ left: `${BASE_INDENT + 12 + level * indentStep}px` }}
-        />
-      ))}
+}: TreeItemProps) => {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const composingRef = useRef(false)
+  const lastCompositionEndRef = useRef(0)
+  const settledRef = useRef(false)
+  const openedAtRef = useRef(0)
 
-    <button
-      type="button"
-      tabIndex={-1}
-      aria-label={expanded ? 'Collapse' : 'Expand'}
-      onClick={(e) => {
-        e.stopPropagation()
-        onToggleExpand?.()
-      }}
+  const focusInput = useCallback(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.focus({ preventScroll: true })
+    el.select()
+  }, [])
+
+  useEffect(() => {
+    if (!editing) return
+    settledRef.current = false
+    composingRef.current = false
+    lastCompositionEndRef.current = 0
+    openedAtRef.current = Date.now()
+    focusInput()
+    const raf = requestAnimationFrame(focusInput)
+    const timer = setTimeout(() => {
+      if (document.activeElement !== inputRef.current) focusInput()
+    }, 60)
+    return () => {
+      cancelAnimationFrame(raf)
+      clearTimeout(timer)
+    }
+  }, [editing, focusInput])
+
+  const commitOnce = () => {
+    if (settledRef.current) return
+    settledRef.current = true
+    onEditCommit?.()
+  }
+
+  const cancelOnce = () => {
+    if (settledRef.current) return
+    settledRef.current = true
+    onEditCancel?.()
+  }
+
+  const isImeKey = (e: React.KeyboardEvent<HTMLInputElement>) =>
+    e.nativeEvent.isComposing ||
+    composingRef.current ||
+    e.keyCode === 229 ||
+    Date.now() - lastCompositionEndRef.current < 100
+
+  return (
+    <div
+      {...props}
+      ref={ref}
+      role="treeitem"
+      aria-selected={selected}
+      aria-expanded={hasChildren ? expanded : undefined}
+      tabIndex={editing ? -1 : 0}
+      data-selected={selected}
       className={cn(
-        'flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--as-radius-xs)] text-muted transition-colors hover:bg-fill-2 hover:text-ink',
-        !hasChildren && 'invisible'
+        'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-sm)] pr-2.5 text-[13.5px] outline-none transition-colors select-none',
+        'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
+        selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
+        className
       )}
+      style={{ paddingLeft: `${BASE_INDENT + depth * indentStep}px`, ...style }}
+      onClick={(e) => {
+        onClick?.(e)
+        if (!e.defaultPrevented && !editing) onSelect?.()
+      }}
+      onKeyDown={(e) => {
+        onKeyDown?.(e)
+        if (e.defaultPrevented || editing) return
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          onSelect?.()
+        } else if (e.key === 'ArrowRight' && hasChildren && !expanded) {
+          e.preventDefault()
+          onToggleExpand?.()
+        } else if (e.key === 'ArrowLeft' && hasChildren && expanded) {
+          e.preventDefault()
+          onToggleExpand?.()
+        }
+      }}
     >
-      <ChevronRight
-        size={14}
-        strokeWidth={1.75}
-        className={cn('transition-transform duration-150', expanded && 'rotate-90')}
-      />
-    </button>
+      {dropIndicator && (
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute right-2 z-20 h-0.5 rounded-full bg-accent',
+            dropIndicator === 'before' ? '-top-[1px]' : '-bottom-[1px]'
+          )}
+          style={{ left: `${BASE_INDENT + depth * indentStep + 6}px` }}
+        >
+          <span className="absolute -top-[2px] -left-1 h-1.5 w-1.5 rounded-full bg-accent" />
+        </span>
+      )}
 
-    {icon && <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>}
+      {depth > 0 &&
+        Array.from({ length: depth }).map((_, level) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: static indent guides never reorder
+            key={level}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 bottom-0 border-l border-line"
+            style={{ left: `${BASE_INDENT + 12 + level * indentStep}px` }}
+          />
+        ))}
 
-    {editing ? (
-      <input
-        // biome-ignore lint/a11y/noAutofocus: inline tree rename requires immediate focus
-        autoFocus
-        aria-label="Rename"
-        value={editValue}
-        onFocus={(e) => e.currentTarget.select()}
-        onChange={(e) => onEditChange?.(e.target.value)}
-        onClick={(e) => e.stopPropagation()}
-        onBlur={() => onEditCommit?.()}
-        onKeyDown={(e) => {
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={expanded ? 'Collapse' : 'Expand'}
+        onClick={(e) => {
           e.stopPropagation()
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            onEditCommit?.()
-          } else if (e.key === 'Escape') {
-            e.preventDefault()
-            onEditCancel?.()
-          }
+          onToggleExpand?.()
         }}
-        className="h-7 min-w-0 flex-1 rounded-[var(--as-radius-xs)] border border-accent bg-app px-2 text-[13.5px] text-ink outline-none"
-      />
-    ) : (
-      <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
-    )}
+        className={cn(
+          'flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--as-radius-xs)] text-muted transition-colors hover:bg-fill-2 hover:text-ink',
+          !hasChildren && 'invisible'
+        )}
+      >
+        <ChevronRight
+          size={14}
+          strokeWidth={1.75}
+          className={cn('transition-transform duration-150', expanded && 'rotate-90')}
+        />
+      </button>
 
-    {badge && <span className="ml-1 shrink-0">{badge}</span>}
-    {trailing && <span className="ml-1 flex shrink-0 items-center gap-1.5">{trailing}</span>}
-  </div>
-)
+      {icon && <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>}
+
+      {editing ? (
+        <input
+          ref={inputRef}
+          // biome-ignore lint/a11y/noAutofocus: inline tree rename requires immediate focus
+          autoFocus
+          draggable={false}
+          aria-label="Rename"
+          value={editValue}
+          onChange={(e) => onEditChange?.(e.target.value)}
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onCompositionStart={() => {
+            composingRef.current = true
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false
+            lastCompositionEndRef.current = Date.now()
+          }}
+          onBlur={() => {
+            if (settledRef.current || composingRef.current) return
+            if (Date.now() - openedAtRef.current < 180) {
+              requestAnimationFrame(focusInput)
+              return
+            }
+            commitOnce()
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (isImeKey(e)) return
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitOnce()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              cancelOnce()
+            }
+          }}
+          className="h-7 min-w-0 flex-1 rounded-[var(--as-radius-xs)] border border-accent bg-app px-2 text-[13.5px] text-ink outline-none select-text"
+        />
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
+      )}
+
+      {badge && <span className="ml-1 shrink-0">{badge}</span>}
+      {trailing && <span className="ml-1 flex shrink-0 items-center gap-1.5">{trailing}</span>}
+    </div>
+  )
+}

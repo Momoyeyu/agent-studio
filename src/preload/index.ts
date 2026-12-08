@@ -6,6 +6,7 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
+  NodeMovePosition,
   PresetModelsResult,
   Project,
   SkillStatus,
@@ -30,12 +31,21 @@ const api = {
   recruit: (input: Record<string, unknown>) => invoke<AgentNode>(IPC.NODE_RECRUIT, input),
   renameNode: (task_id: string, target: string, name: string) =>
     invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
-  moveNode: (task_id: string, target: string, parent: string) =>
-    invoke<{ task: Task; node: AgentNode; promoted_root: boolean }>(IPC.NODE_MOVE, {
-      task_id,
-      target,
-      parent,
-    }),
+  moveNode: (
+    task_id: string,
+    target: string,
+    parent: string,
+    position: NodeMovePosition = 'inside'
+  ) =>
+    invoke<{ task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean }>(
+      IPC.NODE_MOVE,
+      {
+        task_id,
+        target,
+        parent,
+        position,
+      }
+    ),
   startNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_START, { task_id, target }),
   restartNode: (task_id: string, target: string) =>
@@ -50,6 +60,8 @@ const api = {
     invoke<void>(IPC.NODE_MARK_READ, { task_id, node_id }),
   sendMessage: (input: Record<string, unknown>) => invoke(IPC.MESSAGE_SEND, input),
   terminalInput: (node_id: string, data: string) => invoke(IPC.TERMINAL_INPUT, { node_id, data }),
+  terminalComposing: (node_id: string, composing: boolean) =>
+    invoke(IPC.TERMINAL_COMPOSING, { node_id, composing }),
   terminalResize: (node_id: string, cols: number, rows: number) =>
     invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows }),
   terminalHistory: (node_id: string) =>

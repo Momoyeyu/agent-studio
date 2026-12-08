@@ -1,4 +1,5 @@
 export type NodeRole = 'leader' | 'worker'
+export type NodeMovePosition = 'inside' | 'before' | 'after'
 
 export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
 
@@ -89,6 +90,7 @@ export interface AgentNode {
   cwd: string
   status: NodeStatus
   session_id: string | null
+  sort_order: number
   unread_count: number
   last_active_at: number | null
   exit_code: number | null

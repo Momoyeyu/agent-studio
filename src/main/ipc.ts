@@ -50,8 +50,17 @@ export const registerIpcHandlers = (
   guarded(IPC.NODE_RENAME, (_e, input: { task_id: string; target: string; name: string }) =>
     kernel.call('node.rename', input)
   )
-  guarded(IPC.NODE_MOVE, (_e, input: { task_id: string; target: string; parent: string }) =>
-    kernel.call('node.move', input)
+  guarded(
+    IPC.NODE_MOVE,
+    (
+      _e,
+      input: {
+        task_id: string
+        target: string
+        parent: string
+        position?: 'inside' | 'before' | 'after'
+      }
+    ) => kernel.call('node.move', input)
   )
   guarded(IPC.NODE_START, (_e, input: { task_id: string; target: string }) =>
     kernel.call('node.start', input)
@@ -82,6 +91,9 @@ export const registerIpcHandlers = (
 
   guarded(IPC.TERMINAL_INPUT, (_e, input: { node_id: string; data: string }) =>
     kernel.call('terminal.input', input)
+  )
+  guarded(IPC.TERMINAL_COMPOSING, (_e, input: { node_id: string; composing: boolean }) =>
+    kernel.call('terminal.composing', input)
   )
   guarded(IPC.TERMINAL_RESIZE, (_e, input: { node_id: string; cols: number; rows: number }) =>
     kernel.call('terminal.resize', input)

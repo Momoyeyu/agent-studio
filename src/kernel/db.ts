@@ -9,6 +9,7 @@ import type {
   CommandPresetInput,
   MessageDelivery,
   MessageKind,
+  NodeMovePosition,
   NodeRole,
   NodeStatus,
   PermissionMode,
@@ -51,6 +52,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   cwd TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'stopped',
   session_id TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   unread_count INTEGER NOT NULL DEFAULT 0,
   last_active_at INTEGER,
   exit_code INTEGER,
@@ -132,6 +134,7 @@ const toNode = (r: Row): AgentNode => ({
   cwd: String(r.cwd),
   status: String(r.status) as NodeStatus,
   session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
+  sort_order: Number(r.sort_order ?? 0),
   unread_count: Number(r.unread_count ?? 0),
   last_active_at:
     r.last_active_at === null || r.last_active_at === undefined ? null : Number(r.last_active_at),
@@ -178,6 +181,7 @@ export class StudioDb {
     this.db.exec(SCHEMA)
     this.migrateParentCascade()
     this.migrateStartupCommand()
+    this.migrateSortOrder()
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
       this.resetActiveStatuses()
@@ -239,6 +243,27 @@ export class StudioDb {
     if (!cols.some((col) => col.name === 'startup_command')) {
       this.db.exec('ALTER TABLE nodes ADD COLUMN startup_command TEXT')
     }
+  }
+
+  private migrateSortOrder() {
+    const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+    if (cols.some((col) => col.name === 'sort_order')) return
+    this.transaction(() => {
+      this.db.exec('ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+      const rows = this.db
+        .prepare(
+          'SELECT id, task_id, parent_id FROM nodes ORDER BY task_id ASC, created_at ASC, rowid ASC'
+        )
+        .all() as Array<{ id: string; task_id: string; parent_id: string | null }>
+      const counters = new Map<string, number>()
+      const stmt = this.db.prepare('UPDATE nodes SET sort_order = ? WHERE id = ?')
+      for (const row of rows) {
+        const key = `${row.task_id}::${row.parent_id ?? ''}`
+        const order = counters.get(key) ?? 0
+        stmt.run(order, row.id)
+        counters.set(key, order + 1)
+      }
+    })
   }
 
   close() {
@@ -357,8 +382,8 @@ export class StudioDb {
       .prepare(
         `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, mode, startup_command, cwd,
-          status, session_id, unread_count, last_active_at, exit_code, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          status, session_id, sort_order, unread_count, last_active_at, exit_code, auth_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         node.id,
@@ -374,6 +399,7 @@ export class StudioDb {
         node.cwd,
         node.status,
         node.session_id,
+        node.sort_order,
         node.unread_count,
         node.last_active_at,
         node.exit_code,
@@ -383,15 +409,77 @@ export class StudioDb {
       )
   }
 
+  private nextSiblingOrder(taskId: string, parentId: string | null): number {
+    const row = (
+      parentId === null
+        ? this.db
+            .prepare(
+              'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id IS NULL'
+            )
+            .get(taskId)
+        : this.db
+            .prepare(
+              'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id = ?'
+            )
+            .get(taskId, parentId)
+    ) as { max_order: number } | undefined
+    return Number(row?.max_order ?? -1) + 1
+  }
+
+  private reindexSiblings(
+    taskId: string,
+    parentId: string | null,
+    orderedIds: string[],
+    now: number
+  ) {
+    const stmt = this.db.prepare('UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ?')
+    for (let i = 0; i < orderedIds.length; i++) {
+      const id = orderedIds[i]
+      if (id) stmt.run(i, now, id)
+    }
+    if (parentId !== null) {
+      // Ensure any remaining siblings not in orderedIds stay compactly ordered after.
+      const existing = this.listChildrenIds(taskId, parentId)
+      let cursor = orderedIds.length
+      for (const id of existing) {
+        if (!orderedIds.includes(id)) {
+          stmt.run(cursor++, now, id)
+        }
+      }
+    }
+  }
+
+  private listChildrenIds(taskId: string, parentId: string | null): string[] {
+    const rows = (
+      parentId === null
+        ? this.db
+            .prepare(
+              'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY sort_order ASC, created_at ASC'
+            )
+            .all(taskId)
+        : this.db
+            .prepare(
+              'SELECT id FROM nodes WHERE task_id = ? AND parent_id = ? ORDER BY sort_order ASC, created_at ASC'
+            )
+            .all(taskId, parentId)
+    ) as Array<{ id: string }>
+    return rows.map((r) => String(r.id))
+  }
+
   createNode(
-    input: Omit<AgentNode, 'id' | 'created_at' | 'updated_at' | 'unread_count'> & { id?: string }
+    input: Omit<AgentNode, 'id' | 'created_at' | 'updated_at' | 'unread_count' | 'sort_order'> & {
+      id?: string
+      sort_order?: number
+    }
   ): { node: AgentNode; authToken: string } {
     return this.transaction(() => {
       const now = Date.now()
       const authToken = randomBytes(24).toString('hex')
+      const sortOrder = input.sort_order ?? this.nextSiblingOrder(input.task_id, input.parent_id)
       const node: AgentNode = {
         ...input,
         id: input.id ?? shortNodeId(),
+        sort_order: sortOrder,
         unread_count: 0,
         created_at: now,
         updated_at: now,
@@ -410,9 +498,11 @@ export class StudioDb {
     const rows = (
       taskId
         ? this.db
-            .prepare('SELECT * FROM nodes WHERE task_id = ? ORDER BY created_at ASC')
+            .prepare(
+              'SELECT * FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC'
+            )
             .all(taskId)
-        : this.db.prepare('SELECT * FROM nodes ORDER BY created_at ASC').all()
+        : this.db.prepare('SELECT * FROM nodes ORDER BY sort_order ASC, created_at ASC').all()
     ) as Row[]
     return rows.map(toNode)
   }
@@ -484,22 +574,20 @@ export class StudioDb {
   reparentNode(
     taskId: string,
     nodeId: string,
-    newParentId: string
-  ): { task: Task; node: AgentNode; promotedRoot: boolean } {
+    targetId: string,
+    position: NodeMovePosition = 'inside'
+  ): { task: Task; node: AgentNode; promotedRoot: boolean; reorderedOnly: boolean } {
     return this.transaction(() => {
       const task = this.getTask(taskId)
       if (!task) throw new Error(`Task not found: ${taskId}`)
       const node = this.getNode(nodeId)
-      const target = this.getNode(newParentId)
+      const target = this.getNode(targetId)
       if (!node || node.task_id !== taskId) throw new Error(`Node not found in task: ${nodeId}`)
       if (!target || target.task_id !== taskId) {
-        throw new Error(`Target parent not found in task: ${newParentId}`)
+        throw new Error(`Target node not found in task: ${targetId}`)
       }
       if (node.id === target.id) {
-        throw new Error(`Cannot move "${node.name}" under itself`)
-      }
-      if (node.parent_id === target.id) {
-        return { task, node, promotedRoot: false }
+        throw new Error(`Cannot move "${node.name}" relative to itself`)
       }
 
       const now = Date.now()
@@ -511,20 +599,81 @@ export class StudioDb {
             .prepare('SELECT 1 FROM nodes WHERE task_id = ? AND parent_id = ? LIMIT 1')
             .get(taskId, parentId)
         )
+      const assertNoCycle = (destParentId: string) => {
+        let cursor: AgentNode | undefined = byId.get(destParentId)
+        const seen = new Set<string>()
+        while (cursor && !seen.has(cursor.id)) {
+          if (cursor.id === node.id) {
+            throw new Error(`Cannot move "${node.name}" under its own descendant "${target.name}"`)
+          }
+          seen.add(cursor.id)
+          cursor = cursor.parent_id ? byId.get(cursor.parent_id) : undefined
+        }
+      }
 
       let promotedRoot = false
+      let reorderedOnly = false
 
-      if (node.id === task.root_node_id) {
-        // Dragging root leader onto another node promotes target to new root and moves old root under it.
+      if (position === 'before' || position === 'after') {
+        if (node.id === task.root_node_id) {
+          throw new Error('Cannot reorder the top-level boss as a sibling')
+        }
+        if (target.parent_id === null) {
+          throw new Error('Cannot insert a sibling before or after the top-level boss')
+        }
+        const destParentId = target.parent_id
+        const oldParentId = node.parent_id
+        if (destParentId !== oldParentId) {
+          assertNoCycle(destParentId)
+        }
+
+        const siblings = this.listChildrenIds(taskId, destParentId).filter((id) => id !== node.id)
+        const anchorIdx = siblings.indexOf(target.id)
+        if (anchorIdx === -1) throw new Error(`Anchor sibling not found: ${target.id}`)
+        const insertIdx = position === 'before' ? anchorIdx : anchorIdx + 1
+        siblings.splice(insertIdx, 0, node.id)
+
+        if (destParentId !== oldParentId) {
+          this.db
+            .prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?')
+            .run(destParentId, now, node.id)
+          this.db
+            .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
+            .run(now, destParentId)
+          if (
+            oldParentId &&
+            oldParentId !== task.root_node_id &&
+            !hasRemainingChildren(oldParentId)
+          ) {
+            this.db
+              .prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?")
+              .run(now, oldParentId)
+          }
+          if (oldParentId) {
+            this.reindexSiblings(
+              taskId,
+              oldParentId,
+              this.listChildrenIds(taskId, oldParentId),
+              now
+            )
+          }
+        } else {
+          reorderedOnly = true
+        }
+        this.reindexSiblings(taskId, destParentId, siblings, now)
+        this.db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
+      } else if (node.id === task.root_node_id) {
+        // Dragging top-level boss onto another node promotes target to new root and moves old root under it.
         const oldTargetParentId = target.parent_id
         this.db
           .prepare(
-            "UPDATE nodes SET parent_id = NULL, role = 'leader', updated_at = ? WHERE id = ?"
+            "UPDATE nodes SET parent_id = NULL, role = 'leader', sort_order = 0, updated_at = ? WHERE id = ?"
           )
           .run(now, target.id)
+        const nextOrder = this.nextSiblingOrder(taskId, target.id)
         this.db
-          .prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?')
-          .run(target.id, now, node.id)
+          .prepare('UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?')
+          .run(target.id, nextOrder, now, node.id)
         this.db
           .prepare('UPDATE tasks SET root_node_id = ?, updated_at = ? WHERE id = ?')
           .run(target.id, now, taskId)
@@ -541,22 +690,26 @@ export class StudioDb {
           this.db
             .prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?')
             .run(oldParentRole, now, oldTargetParentId)
+          this.reindexSiblings(
+            taskId,
+            oldTargetParentId,
+            this.listChildrenIds(taskId, oldTargetParentId),
+            now
+          )
         }
+        this.reindexSiblings(taskId, target.id, this.listChildrenIds(taskId, target.id), now)
         promotedRoot = true
       } else {
-        // Non-root reparent: guard against cycles (target must not be inside node's subtree).
-        let cursor: AgentNode | undefined = target
-        while (cursor) {
-          if (cursor.id === node.id) {
-            throw new Error(`Cannot move "${node.name}" under its own descendant "${target.name}"`)
-          }
-          cursor = cursor.parent_id ? byId.get(cursor.parent_id) : undefined
+        if (node.parent_id === target.id) {
+          return { task, node, promotedRoot: false, reorderedOnly: false }
         }
+        assertNoCycle(target.id)
 
         const oldParentId = node.parent_id
+        const nextOrder = this.nextSiblingOrder(taskId, target.id)
         this.db
-          .prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?')
-          .run(target.id, now, node.id)
+          .prepare('UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?')
+          .run(target.id, nextOrder, now, node.id)
         this.db
           .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
           .run(now, target.id)
@@ -570,13 +723,17 @@ export class StudioDb {
             .prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?")
             .run(now, oldParentId)
         }
+        if (oldParentId) {
+          this.reindexSiblings(taskId, oldParentId, this.listChildrenIds(taskId, oldParentId), now)
+        }
+        this.reindexSiblings(taskId, target.id, this.listChildrenIds(taskId, target.id), now)
         this.db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
       }
 
       const updatedTask = this.getTask(taskId)
       const updatedNode = this.getNode(node.id)
       if (!updatedTask || !updatedNode) throw new Error('Failed to reload reparented node')
-      return { task: updatedTask, node: updatedNode, promotedRoot }
+      return { task: updatedTask, node: updatedNode, promotedRoot, reorderedOnly }
     })
   }
 

@@ -7,6 +7,7 @@ import type {
   CreateProjectInput,
   CreateTaskInput,
   MessageKind,
+  NodeMovePosition,
   NodeRole,
   PermissionMode,
   Project,
@@ -159,6 +160,7 @@ export class StudioService {
       cwd: project.root_dir,
       status: 'stopped',
       session_id: null,
+      sort_order: 0,
       unread_count: 0,
       last_active_at: null,
       exit_code: null,
@@ -307,16 +309,22 @@ export class StudioService {
   moveNode(
     taskId: string,
     target: string,
-    newParent: string,
-    callerId?: string | null
-  ): { task: Task; node: AgentNode; promoted_root: boolean } {
+    destination: string,
+    callerId?: string | null,
+    position: NodeMovePosition = 'inside'
+  ): { task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean } {
     const source = this.resolveNode(taskId, target, callerId)
-    const dest = this.resolveNode(taskId, newParent, callerId)
-    const { task, node, promotedRoot } = this.db.reparentNode(taskId, source.id, dest.id)
+    const dest = this.resolveNode(taskId, destination, callerId)
+    const { task, node, promotedRoot, reorderedOnly } = this.db.reparentNode(
+      taskId,
+      source.id,
+      dest.id,
+      position
+    )
     this.syncTaskManifest(taskId)
     if (promotedRoot) this.emit.tasks(task.project_id)
     this.emit.nodes(taskId)
-    return { task, node, promoted_root: promotedRoot }
+    return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
   }
 
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
@@ -501,9 +509,28 @@ export class StudioService {
         continue
       }
       try {
-        await this.pty.submitPrompt(target.id, payload)
-        this.db.setMessageDelivery(msg.id, 'delivered')
-        results.push({ node_id: target.id, name: target.name, delivery: 'delivered' })
+        const delivery = await this.pty.submitPrompt(target.id, payload, {
+          interrupt: input.interrupt === true,
+          onDelivered: () => {
+            this.db.setMessageDelivery(msg.id, 'delivered')
+            this.emit.nodes(input.task_id)
+          },
+          onFailed: () => {
+            this.db.setMessageDelivery(msg.id, 'failed')
+            this.emit.nodes(input.task_id)
+          },
+        })
+        if (delivery === 'delivered') {
+          this.db.setMessageDelivery(msg.id, 'delivered')
+          results.push({ node_id: target.id, name: target.name, delivery: 'delivered' })
+        } else {
+          results.push({
+            node_id: target.id,
+            name: target.name,
+            delivery: 'queued',
+            reason: 'user_typing',
+          })
+        }
       } catch (error) {
         this.db.setMessageDelivery(msg.id, 'failed')
         results.push({

@@ -182,13 +182,18 @@ export const startControlServer = async (input: {
           String(body.name ?? ''),
           callerId
         )
-      case 'node.move':
+      case 'node.move': {
+        const rawPos = body.position
+        const position =
+          rawPos === 'before' || rawPos === 'after' || rawPos === 'inside' ? rawPos : 'inside'
         return service.moveNode(
           resolveTaskScope(ctx, body),
           String(body.target ?? body.node_id ?? ''),
-          String(body.parent ?? body.parent_id ?? ''),
-          callerId
+          String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
+          callerId,
+          position
         )
+      }
       case 'node.start':
         return service.startNode(
           resolveTaskScope(ctx, body),
@@ -280,6 +285,15 @@ export const startControlServer = async (input: {
           throw new Error('Node not found in scope')
         }
         service.pty.writeInput(nodeId, String(body.data ?? ''))
+        return { ok: true }
+      }
+      case 'terminal.composing': {
+        const nodeId = String(body.node_id ?? '')
+        const node = service.db.getNode(nodeId)
+        if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
+          throw new Error('Node not found in scope')
+        }
+        service.pty.setUserComposing(nodeId, body.composing === true)
         return { ok: true }
       }
       case 'terminal.resize': {
