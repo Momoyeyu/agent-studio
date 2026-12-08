@@ -1,6 +1,7 @@
 import { ClipboardAddon } from '@xterm/addon-clipboard'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
+import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
 import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
@@ -12,10 +13,17 @@ interface PendingChunk {
   endOffset: number
 }
 
+interface WebglBinding {
+  addon: WebglAddon
+  lossSub: { dispose: () => void }
+}
+
 interface TerminalSession {
   term: Terminal
   fit: FitAddon
   host: HTMLDivElement
+  webgl: WebglBinding | null
+  webglRetries: number
   hydrated: boolean
   hydrating: boolean
   baseOffset: number
@@ -65,6 +73,68 @@ const writeWithDedup = (session: TerminalSession, chunk: PendingChunk) => {
   session.baseOffset = chunk.endOffset
 }
 
+const detachWebgl = (
+  session: TerminalSession,
+  activeWebglSessionRef: { current: TerminalSession | null }
+) => {
+  const binding = session.webgl
+  if (!binding) return
+  session.webgl = null
+  if (activeWebglSessionRef.current === session) {
+    activeWebglSessionRef.current = null
+  }
+  try {
+    binding.lossSub.dispose()
+  } catch {
+    // Ignore listener teardown errors.
+  }
+  try {
+    binding.addon.dispose()
+  } catch {
+    // Ignore already-disposed WebGL addon.
+  }
+}
+
+const attachWebgl = (
+  session: TerminalSession,
+  id: string,
+  refs: {
+    activeIdRef: { current: string | null }
+    activeWebglSessionRef: { current: TerminalSession | null }
+    sessionsRef: { current: Map<string, TerminalSession> }
+  }
+) => {
+  if (session.webgl || !session.host.isConnected) return
+  // Strictly keep at most 1 live WebGL2 context across the entire app so multi-agent
+  // org trees never approach Chromium's 16-context limit or waste background GPU VRAM.
+  if (refs.activeWebglSessionRef.current && refs.activeWebglSessionRef.current !== session) {
+    detachWebgl(refs.activeWebglSessionRef.current, refs.activeWebglSessionRef)
+  }
+  try {
+    const addon = new WebglAddon({ customGlyphs: true })
+    const lossSub = addon.onContextLoss(() => {
+      detachWebgl(session, refs.activeWebglSessionRef)
+      if (
+        refs.activeIdRef.current === id &&
+        refs.sessionsRef.current.get(id) === session &&
+        session.webglRetries < 2
+      ) {
+        session.webglRetries += 1
+        requestAnimationFrame(() => {
+          if (refs.activeIdRef.current === id && refs.sessionsRef.current.get(id) === session) {
+            attachWebgl(session, id, refs)
+          }
+        })
+      }
+    })
+    session.term.loadAddon(addon)
+    session.webgl = { addon, lossSub }
+    refs.activeWebglSessionRef.current = session
+  } catch {
+    // Fall back gracefully to xterm's built-in DOM renderer when WebGL2 is unavailable.
+  }
+}
+
 export const TerminalView = ({
   nodeId,
   nodes,
@@ -79,6 +149,7 @@ export const TerminalView = ({
   const containerRef = useRef<HTMLDivElement>(null)
   const sessionsRef = useRef(new Map<string, TerminalSession>())
   const activeIdRef = useRef<string | null>(null)
+  const activeWebglSessionRef = useRef<TerminalSession | null>(null)
   const nodesRef = useRef(nodes)
   const syncActiveSizeRef = useRef<(() => void) | null>(null)
   nodesRef.current = nodes
@@ -86,10 +157,12 @@ export const TerminalView = ({
   useEffect(() => {
     return () => {
       for (const session of sessionsRef.current.values()) {
+        detachWebgl(session, activeWebglSessionRef)
         session.term.dispose()
         session.host.remove()
       }
       sessionsRef.current.clear()
+      activeWebglSessionRef.current = null
     }
   }, [])
 
@@ -126,6 +199,7 @@ export const TerminalView = ({
     for (const [id, session] of sessionsRef.current) {
       const node = byId.get(id)
       if (!node) {
+        detachWebgl(session, activeWebglSessionRef)
         session.term.dispose()
         session.host.remove()
         sessionsRef.current.delete(id)
@@ -154,14 +228,13 @@ export const TerminalView = ({
     let newlyCreated = false
     if (!session) {
       newlyCreated = true
-      // Use xterm's built-in DOM renderer: avoids @xterm/addon-webgl@0.19 texture-atlas
-      // page-merge version collisions and Chromium's 16-WebGL-context limit across multi-agent trees.
       const term = new Terminal({
         fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, monospace",
         fontSize: 14,
         lineHeight: 1.45,
         cursorBlink: true,
         allowProposedApi: true,
+        rescaleOverlappingGlyphs: true,
         scrollback: 5000,
         theme: readTerminalTheme(),
       })
@@ -177,6 +250,8 @@ export const TerminalView = ({
         term,
         fit,
         host,
+        webgl: null,
+        webglRetries: 0,
         hydrated: false,
         hydrating: false,
         baseOffset: 0,
@@ -196,11 +271,14 @@ export const TerminalView = ({
     }
 
     const current = session
-    // Mount host into the live DOM container BEFORE term.open(host) so xterm measures real metrics.
+    current.webglRetries = 0
+    // Mount host into the live DOM container BEFORE term.open(host) & attachWebgl so xterm
+    // measures real metrics and renders straight to GPU on the active tab.
     container.replaceChildren(current.host)
     if (newlyCreated) {
       current.term.open(current.host)
     }
+    attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef })
 
     const syncSize = (forceResize = false) => {
       if (activeIdRef.current !== nodeId || !current.hydrated) return
@@ -264,7 +342,6 @@ export const TerminalView = ({
                   return
                 }
                 syncSize(true)
-                current.term.refresh(0, Math.max(0, current.term.rows - 1))
                 current.term.focus()
               })
             }
@@ -312,7 +389,6 @@ export const TerminalView = ({
         raf = null
         if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) return
         syncSize()
-        current.term.refresh(0, Math.max(0, current.term.rows - 1))
         if (current.wasAtBottom) {
           current.term.scrollToBottom()
         } else {
@@ -336,6 +412,7 @@ export const TerminalView = ({
       const buf = current.term.buffer.active
       current.wasAtBottom = buf.viewportY >= buf.baseY
       current.savedViewportY = buf.viewportY
+      detachWebgl(current, activeWebglSessionRef)
       if (syncActiveSizeRef.current === syncHandle) {
         syncActiveSizeRef.current = null
       }
