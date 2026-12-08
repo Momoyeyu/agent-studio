@@ -1,4 +1,13 @@
-import { Check, ChevronDown, FolderOpen, Plus, Sparkles, Trash2 } from 'lucide-react'
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  FolderOpen,
+  Link2,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Button,
@@ -22,6 +31,7 @@ import {
   splitCommandLine,
 } from '../../../shared/presets.ts'
 import type {
+  AgentNode,
   CommandPreset,
   DiscoveredModel,
   NodeRole,
@@ -34,7 +44,10 @@ import { BrandMark, CliIcon } from './icons.tsx'
 
 export { ConfirmDialog, Modal } from '@/ui'
 
-const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
+const errorMessage = (err: unknown) => {
+  const raw = err instanceof Error ? err.message : String(err)
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').trim()
+}
 
 const FormError = ({ message }: { message: string }) => {
   if (!message) return null
@@ -1036,6 +1049,281 @@ export const SettingsDialog = ({
         </section>
         <FormError message={error} />
       </div>
+    </Modal>
+  )
+}
+
+export const SwitchAgentDialog = ({
+  node,
+  presets,
+  onClose,
+  onSubmit,
+}: {
+  node: AgentNode
+  presets: CommandPreset[]
+  onClose: () => void
+  onSubmit: (input: {
+    preset_id: string
+    model: string | null
+    mode: PermissionMode
+    startup_command: string | null
+    session_id: string | null
+    handoff: boolean
+    handoff_note: string | null
+    restart: boolean
+  }) => Promise<void>
+}) => {
+  const formId = useId()
+  const presetSelectId = useId()
+  const modelId = useId()
+  const sessionInputId = useId()
+  const startupCmdId = useId()
+  const handoffSwitchId = useId()
+  const handoffNoteId = useId()
+
+  const fallbackPreset = presets.some((p) => p.id === node.preset_id)
+    ? node.preset_id
+    : (presets[0]?.id ?? 'claude')
+  const [presetId, setPresetId] = useState(fallbackPreset)
+  const [mode, setMode] = useState<PermissionMode>(node.mode)
+  const [model, setModel] = useState(node.model ?? '')
+  const [startupCommand, setStartupCommand] = useState(node.startup_command ?? '')
+  const [sessionId, setSessionId] = useState(node.session_id ?? '')
+  const [handoff, setHandoff] = useState(false)
+  const [handoffNote, setHandoffNote] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const currentPreset = useMemo(
+    () => presets.find((p) => p.id === node.preset_id),
+    [presets, node.preset_id]
+  )
+  const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
+  const modeOptions = useMemo(() => permissionModesForPreset(selectedPreset), [selectedPreset])
+  const usingCustomCommand = Boolean(startupCommand.trim())
+
+  useEffect(() => {
+    if (!modeOptions.some((opt) => opt.id === mode)) {
+      setMode(preferredPermissionMode(modeOptions).id)
+    }
+  }, [modeOptions, mode])
+
+  const currentSessionId = node.session_id?.trim() || null
+  const currentStartupCmd = node.startup_command?.trim() || null
+  const targetSessionId = sessionId.trim() || null
+  const targetStartupCmd = startupCommand.trim() || null
+
+  const handoffBoundaryError = useMemo(() => {
+    if (!handoff) return ''
+    if (!usingCustomCommand && currentSessionId && targetSessionId === currentSessionId) {
+      return '不能向同一个会话接力：目标 Session ID 与当前会话相同，请留空开启全新会话或填入其他会话。'
+    }
+    if (usingCustomCommand && currentStartupCmd && targetStartupCmd === currentStartupCmd) {
+      return '不能向同一个自定义启动指令接力，请更换目标指令或改用预设开启全新会话。'
+    }
+    return ''
+  }, [
+    handoff,
+    usingCustomCommand,
+    currentSessionId,
+    targetSessionId,
+    currentStartupCmd,
+    targetStartupCmd,
+  ])
+
+  const handlePresetChange = (nextId: string) => {
+    setPresetId(nextId)
+    setModel('')
+    setError('')
+    if (nextId !== node.preset_id && currentSessionId && sessionId.trim() === currentSessionId) {
+      setSessionId('')
+    }
+  }
+
+  const handleHandoffChange = (next: boolean) => {
+    setHandoff(next)
+    setError('')
+    if (next) {
+      if (currentSessionId && sessionId.trim() === currentSessionId) {
+        setSessionId('')
+      }
+      if (currentStartupCmd && startupCommand.trim() === currentStartupCmd) {
+        setStartupCommand('')
+      }
+    }
+  }
+
+  const runSubmit = async (restart: boolean) => {
+    if (busy || handoffBoundaryError) return
+    setBusy(true)
+    setError('')
+    try {
+      await onSubmit({
+        preset_id: presetId,
+        model: usingCustomCommand ? null : model.trim() || null,
+        mode: usingCustomCommand ? 'default' : mode,
+        startup_command: targetStartupCmd,
+        session_id: usingCustomCommand ? null : targetSessionId,
+        handoff,
+        handoff_note: handoff ? handoffNote.trim() || null : null,
+        restart: handoff ? true : restart,
+      })
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+      setBusy(false)
+    }
+  }
+
+  const currentCliTitle = node.startup_command
+    ? node.startup_command
+    : (currentPreset?.display_name ?? node.preset_id)
+
+  return (
+    <Modal
+      open
+      onOpenChange={(v) => !v && !busy && onClose()}
+      title={`切换 / 接力 · ${node.name}`}
+      width="max-w-[560px]"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>
+            取消
+          </Button>
+          {!handoff && (
+            <Button
+              variant="secondary"
+              onClick={() => void runSubmit(false)}
+              loading={busy}
+              disabled={Boolean(handoffBoundaryError)}
+            >
+              仅保存
+            </Button>
+          )}
+          <Button
+            type="submit"
+            form={formId}
+            loading={busy}
+            disabled={Boolean(handoffBoundaryError)}
+          >
+            <ArrowLeftRight />
+            {handoff ? '切换并接力' : '确认切换'}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={formId}
+        onSubmit={(e) => {
+          e.preventDefault()
+          void runSubmit(true)
+        }}
+        className="space-y-4"
+      >
+        <div className="flex flex-wrap items-center gap-2 rounded-[var(--as-radius-md)] border border-line bg-fill-1/60 px-3.5 py-2.5 text-[12.5px] text-muted">
+          <span className="text-faint select-none">当前</span>
+          <CliIcon
+            presetId={node.preset_id}
+            presets={presets}
+            startupCommand={node.startup_command}
+            size={16}
+          />
+          <span className="max-w-[260px] truncate font-medium text-ink" title={currentCliTitle}>
+            {currentCliTitle}
+          </span>
+          {!node.startup_command && node.model && (
+            <span className="max-w-[160px] truncate rounded-full bg-fill-2 px-2 py-0.5 font-mono text-[11.5px] text-muted">
+              {node.model}
+            </span>
+          )}
+          {currentSessionId && (
+            <span
+              title={currentSessionId}
+              className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent"
+            >
+              <Link2 size={11} strokeWidth={2} />
+              {currentSessionId.slice(0, 8)}
+            </span>
+          )}
+        </div>
+
+        <div className={cn('space-y-3.5 transition-opacity', usingCustomCommand && 'opacity-50')}>
+          <Field label="目标 CLI" htmlFor={presetSelectId}>
+            <PresetPicker
+              id={presetSelectId}
+              presets={presets}
+              value={presetId}
+              onChange={handlePresetChange}
+            />
+          </Field>
+          <Field label="权限模式">
+            <SegmentedControl
+              aria-label="权限模式"
+              options={modeOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
+              value={mode}
+              onChange={setMode}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3.5">
+            <ModelCombobox id={modelId} presetId={presetId} value={model} onChange={setModel} />
+            <Field label="目标 Session ID" htmlFor={sessionInputId}>
+              <Input
+                id={sessionInputId}
+                spellCheck={false}
+                placeholder="留空开启新会话"
+                value={sessionId}
+                onChange={(e) => {
+                  setSessionId(e.target.value)
+                  setError('')
+                }}
+                className="font-mono text-[13px]"
+              />
+            </Field>
+          </div>
+        </div>
+
+        <StartupCommandSection
+          id={startupCmdId}
+          preset={selectedPreset}
+          value={startupCommand}
+          onChange={(v) => {
+            setStartupCommand(v)
+            setError('')
+          }}
+        />
+
+        <div
+          className={cn(
+            'space-y-3 rounded-[var(--as-radius-md)] border px-3.5 py-3 transition-colors',
+            handoff ? 'border-accent/45 bg-accent-soft/35' : 'border-line bg-fill-1/50'
+          )}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <label htmlFor={handoffSwitchId} className="min-w-0 flex-1 cursor-pointer select-none">
+              <p className="text-[13.5px] font-medium text-ink">接力交接</p>
+              <p className="mt-0.5 text-[12px] text-muted">
+                {handoff
+                  ? '启动后自动向新会话发送交接提示，引导其按需读取前序记录并继续任务。'
+                  : '直接切换为目标 CLI 或会话，不携带前序会话上下文。'}
+              </p>
+            </label>
+            <Switch id={handoffSwitchId} checked={handoff} onCheckedChange={handleHandoffChange} />
+          </div>
+
+          {handoff && (
+            <Field label="交接备注（可选）" htmlFor={handoffNoteId}>
+              <Input
+                id={handoffNoteId}
+                placeholder="例如：前序会话额度耗尽 / 触发 400 错误，需继续完成当前任务"
+                value={handoffNote}
+                onChange={(e) => setHandoffNote(e.target.value)}
+              />
+            </Field>
+          )}
+        </div>
+
+        <FormError message={handoffBoundaryError || error} />
+      </form>
     </Modal>
   )
 }

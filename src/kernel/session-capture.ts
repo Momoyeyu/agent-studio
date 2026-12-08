@@ -403,3 +403,106 @@ export const captureSessionId = async (input: SessionCaptureInput): Promise<void
   })
   await handle.done
 }
+
+const isExistingFile = (path: string): boolean => {
+  try {
+    return existsSync(path) && statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+export interface LocateSessionTranscriptsInput {
+  brand?: string
+  preset?: Pick<CommandPreset, 'id' | 'base_preset_id' | 'command' | 'args' | 'env'> | null
+  cwd: string
+  sessionId: string | null | undefined
+  baseHome?: string
+}
+
+/**
+ * Locate existing on-disk transcript / session storage files for a CLI session across both
+ * standard homes and wrapper-isolated harness homes. Returns ordered, deduplicated paths.
+ */
+export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): string[] => {
+  const sessionId = input.sessionId?.trim()
+  if (!sessionId) return []
+  const brand = input.brand ?? resolveBrandForPreset(input.preset)
+  const baseHome = input.baseHome ?? homedir()
+  const roots = input.preset
+    ? resolvePresetHomeRoots(input.preset, brand, baseHome).roots
+    : [baseHome]
+  const cwdSlug = input.cwd.replace(/[^a-zA-Z0-9]/g, '-')
+
+  const found: string[] = []
+  const addFile = (path: string) => {
+    if (isExistingFile(path) && !found.includes(path)) found.push(path)
+  }
+  const addGlob = (pattern: string) => {
+    for (const file of listFilesMatching(pattern)) {
+      if (!found.includes(file)) found.push(file)
+    }
+  }
+
+  for (const root of roots) {
+    switch (brand) {
+      case 'agy': {
+        const agyBases = [
+          join(root, '.gemini', 'antigravity-cli'),
+          join(root, 'antigravity-cli'),
+          root,
+        ]
+        for (const base of agyBases) {
+          addFile(join(base, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl'))
+          addFile(
+            join(base, 'brain', sessionId, '.system_generated', 'logs', 'transcript_full.jsonl')
+          )
+        }
+        if (found.length === 0) {
+          for (const base of agyBases) {
+            addFile(join(base, 'conversations', `${sessionId}.db`))
+          }
+        }
+        break
+      }
+      case 'claude': {
+        addFile(join(root, '.claude', 'projects', cwdSlug, `${sessionId}.jsonl`))
+        addFile(join(root, 'projects', cwdSlug, `${sessionId}.jsonl`))
+        if (found.length === 0) {
+          addGlob(join(root, '.claude', 'projects', '*', `${sessionId}.jsonl`))
+          addGlob(join(root, 'projects', '*', `${sessionId}.jsonl`))
+        }
+        break
+      }
+      case 'codex': {
+        addGlob(join(root, '.codex', 'sessions', '**', `*${sessionId}*.jsonl`))
+        addGlob(join(root, 'sessions', '**', `*${sessionId}*.jsonl`))
+        break
+      }
+      case 'kimi': {
+        addGlob(join(root, '.kimi', 'sessions', '*', sessionId, 'context.jsonl'))
+        addGlob(join(root, 'sessions', '*', sessionId, 'context.jsonl'))
+        addGlob(join(root, '.kimi', 'sessions', '*', sessionId, 'wire.jsonl'))
+        addGlob(join(root, 'sessions', '*', sessionId, 'wire.jsonl'))
+        break
+      }
+      case 'gemini': {
+        addGlob(join(root, '.gemini', 'tmp', '*', 'chats', `*${sessionId}*.json`))
+        addGlob(join(root, 'tmp', '*', 'chats', `*${sessionId}*.json`))
+        break
+      }
+      case 'qwen': {
+        addGlob(join(root, '.qwen', 'sessions', '**', `*${sessionId}*.json`))
+        addGlob(join(root, 'sessions', '**', `*${sessionId}*.json`))
+        break
+      }
+      case 'opencode': {
+        addFile(join(root, '.local', 'share', 'opencode', 'opencode.db'))
+        addFile(join(root, 'opencode.db'))
+        break
+      }
+    }
+  }
+
+  return found
+}

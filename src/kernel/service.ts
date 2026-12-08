@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type {
   AgentNode,
+  CommandPreset,
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
@@ -15,12 +16,16 @@ import type {
   SendMessageInput,
   StudioMessage,
   StudioSnapshot,
+  SwitchNodeInput,
+  SwitchNodeResult,
   Task,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
+import { buildHandoffPrompt, validateSwitchRequest } from './handoff.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
+import { extractSessionIdFromCommand, locateSessionTranscripts } from './session-capture.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
@@ -363,6 +368,212 @@ export class StudioService {
       await this.pty.start(node.id)
     }
     return this.requireNode(node.id)
+  }
+
+  private resolvePresetMetadata(
+    presetId: string,
+    startupCommand: string | null
+  ): { preset: CommandPreset | null; brand: string; label: string } {
+    const presets = this.db.listPresets()
+    if (startupCommand?.trim()) {
+      const inferred = inferPresetFromStartupCommand(presets, startupCommand)
+      if (inferred.preset) {
+        return {
+          preset: inferred.preset,
+          brand: inferred.brand,
+          label: `${inferred.preset.display_name} (${startupCommand.trim()})`,
+        }
+      }
+      return {
+        preset: null,
+        brand: inferred.brand,
+        label: startupCommand.trim(),
+      }
+    }
+    if (presetId && presetId !== 'custom') {
+      try {
+        const resolved = resolvePreset(this.db, presetId)
+        return {
+          preset: resolved.preset,
+          brand: resolved.capabilities?.brand ?? resolved.preset.id,
+          label: resolved.preset.display_name,
+        }
+      } catch {
+        // Fallback when preset was removed after node creation.
+      }
+    }
+    return { preset: null, brand: presetId || 'custom', label: presetId || 'custom' }
+  }
+
+  async switchNode(input: SwitchNodeInput): Promise<SwitchNodeResult> {
+    const task = this.requireTask(input.task_id)
+    const initialNode = this.resolveNode(task.id, input.target)
+
+    // Probe session capture one last time before stopping the predecessor process.
+    this.pty.flushSessionCapture(initialNode.id)
+    const prevNode = this.requireNode(initialNode.id)
+
+    const handoff = input.handoff === true
+    const prevMeta = this.resolvePresetMetadata(prevNode.preset_id, prevNode.startup_command)
+    const prevEffectiveSessionId =
+      prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
+    const prevLog = this.pty.getLogFileInfo(prevNode)
+    const prevHasMessages = this.db.listMessages(task.id, prevNode.id).length > 0
+
+    const nextStartupCmd = input.startup_command?.trim() || null
+    let nextPresetId = prevNode.preset_id
+    if (nextStartupCmd) {
+      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), nextStartupCmd)
+      if (inferred.preset) {
+        nextPresetId = inferred.preset.id
+      } else if (input.preset_id?.trim()) {
+        nextPresetId = resolvePreset(this.db, input.preset_id).preset.id
+      } else {
+        nextPresetId = 'custom'
+      }
+    } else if (input.preset_id?.trim()) {
+      nextPresetId = resolvePreset(this.db, input.preset_id).preset.id
+    } else if (prevNode.preset_id === 'custom') {
+      throw new Error('请选择目标 CLI 预设或填写自定义启动指令')
+    }
+
+    const nextMeta = this.resolvePresetMetadata(nextPresetId, nextStartupCmd)
+    const nextModel = nextStartupCmd
+      ? null
+      : input.model !== undefined
+        ? input.model?.trim() || null
+        : prevNode.preset_id === nextPresetId
+          ? prevNode.model
+          : null
+    const nextMode: PermissionMode = nextStartupCmd
+      ? 'default'
+      : (input.mode ?? prevNode.mode ?? 'default')
+    const nextSessionId = nextStartupCmd
+      ? (extractSessionIdFromCommand(nextStartupCmd) ?? (input.session_id?.trim() || null))
+      : input.session_id !== undefined
+        ? input.session_id?.trim() || null
+        : null
+
+    validateSwitchRequest({
+      handoff,
+      previousPresetId: prevNode.preset_id,
+      previousBrand: prevMeta.brand,
+      previousStartupCommand: prevNode.startup_command,
+      previousSessionId: prevEffectiveSessionId,
+      previousHasLog: prevLog.bytes > 0,
+      previousHasMessages: prevHasMessages,
+      nextPresetId,
+      nextBrand: nextMeta.brand,
+      nextStartupCommand: nextStartupCmd,
+      nextSessionId,
+    })
+
+    const transcriptPaths = handoff
+      ? locateSessionTranscripts({
+          brand: prevMeta.brand,
+          preset: prevMeta.preset,
+          cwd: prevNode.cwd,
+          sessionId: prevEffectiveSessionId,
+        })
+      : []
+
+    const shouldStart = handoff || input.restart !== false
+    if (shouldStart || this.pty.isLive(prevNode.id)) {
+      await this.pty.stop(prevNode.id)
+    }
+
+    this.db.updateNode(prevNode.id, {
+      preset_id: nextPresetId,
+      model: nextModel,
+      mode: nextMode,
+      startup_command: nextStartupCmd,
+      session_id: nextSessionId,
+    })
+    this.syncTaskManifest(task.id)
+    this.emit.nodes(task.id)
+
+    const updatedNode = this.requireNode(prevNode.id)
+    if (shouldStart) {
+      const nextLabel = nextModel ? `${nextMeta.label} (${nextModel})` : nextMeta.label
+      this.pty.appendNotice(
+        updatedNode,
+        handoff
+          ? `已切换至 ${nextLabel}（接力交接 · 原会话 ${prevEffectiveSessionId?.slice(0, 8) ?? '日志'}）`
+          : `已切换至 ${nextLabel}`
+      )
+      await this.pty.start(updatedNode.id)
+    }
+
+    if (handoff) {
+      const prevLabel = prevNode.model ? `${prevMeta.label} (${prevNode.model})` : prevMeta.label
+      const taskNodes = this.db.listNodes(task.id)
+      const handoffPrompt = buildHandoffPrompt({
+        nodeId: updatedNode.id,
+        nodeName: updatedNode.name,
+        nodeRole: updatedNode.role,
+        taskName: task.name,
+        isTeamTask: taskNodes.length > 1,
+        previousCliLabel: prevLabel,
+        previousBrand: prevMeta.brand,
+        previousSessionId: prevEffectiveSessionId,
+        transcriptPaths,
+        terminalLogPath: prevLog.bytes > 0 ? prevLog.path : null,
+        terminalLogBytes: prevLog.bytes,
+        handoffNote: input.handoff_note?.trim() || null,
+      })
+      const msg = this.db.insertMessage({
+        task_id: task.id,
+        from_node_id: null,
+        to_node_id: updatedNode.id,
+        kind: 'system',
+        body: handoffPrompt,
+      })
+      void this.pty
+        .submitPrompt(updatedNode.id, handoffPrompt, {
+          readyTimeoutMs: 15000,
+          onDelivered: () => {
+            try {
+              this.db.setMessageDelivery(msg.id, 'delivered')
+              this.emit.nodes(task.id)
+            } catch {
+              // Ignore teardown DB errors.
+            }
+          },
+          onFailed: () => {
+            try {
+              this.db.setMessageDelivery(msg.id, 'failed')
+              this.emit.nodes(task.id)
+            } catch {
+              // Ignore teardown DB errors.
+            }
+          },
+        })
+        .then((delivery) => {
+          if (delivery === 'delivered') {
+            try {
+              this.db.setMessageDelivery(msg.id, 'delivered')
+              this.emit.nodes(task.id)
+            } catch {
+              // Ignore teardown DB errors.
+            }
+          }
+        })
+        .catch(() => {
+          try {
+            this.db.setMessageDelivery(msg.id, 'failed')
+            this.emit.nodes(task.id)
+          } catch {
+            // Ignore teardown DB errors.
+          }
+        })
+    }
+
+    return {
+      node: this.requireNode(updatedNode.id),
+      handoff_queued: handoff,
+      previous_session_id: prevEffectiveSessionId,
+      transcript_paths: transcriptPaths,
+    }
   }
 
   async deleteNode(

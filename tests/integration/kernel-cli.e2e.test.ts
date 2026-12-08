@@ -377,4 +377,123 @@ setInterval(() => {}, 10000);
     expect(diskSnap.data).toContain('\u001b[?1006l')
     expect(diskSnap.data).toContain('\u001b[?25h')
   })
+
+  it('switches any node (including boss) across CLIs with optional lazy handoff and enforces same-session boundary checks', async () => {
+    kernel.service.upsertPreset({
+      id: 'fake-cli-b',
+      display_name: 'Fake CLI B',
+      command: process.execPath,
+      args: [fixturePath],
+    })
+
+    const project = kernel.service.createProject({ name: 'switch-demo', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'relay-task',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'worker-a', preset_id: 'fake-cli' },
+      root.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+
+    // Bind a known session ID onto boss before switching
+    await kernel.service.setNodeSession(task.id, root.id, 'prev-session-1111', false)
+
+    // 1. Boundary check: self-handoff to the exact same session ID must fail without stopping boss
+    await expect(
+      kernel.service.switchNode({
+        task_id: task.id,
+        target: root.id,
+        preset_id: 'fake-cli',
+        session_id: 'prev-session-1111',
+        handoff: true,
+      })
+    ).rejects.toThrow(/同一个会话/)
+    expect(kernel.pty.isLive(root.id)).toBe(true)
+    expect(kernel.db.getNode(root.id)?.preset_id).toBe('fake-cli')
+
+    // 2. Cross-CLI switch WITH handoff on boss -> preserves id/role/root/children and injects handoff prompt
+    const res = await kernel.service.switchNode({
+      task_id: task.id,
+      target: root.id,
+      preset_id: 'fake-cli-b',
+      mode: 'full-access',
+      model: 'relay-model-x',
+      session_id: null,
+      handoff: true,
+      handoff_note: 'quota exhausted mid-task',
+    })
+    expect(res.handoff_queued).toBe(true)
+    expect(res.previous_session_id).toBe('prev-session-1111')
+    expect(res.node.id).toBe(root.id)
+    expect(res.node.role).toBe('leader')
+    expect(res.node.preset_id).toBe('fake-cli-b')
+    expect(res.node.model).toBe('relay-model-x')
+    expect(res.node.mode).toBe('full-access')
+    expect(res.node.session_id).toBeNull()
+    expect(kernel.db.getTask(task.id)?.root_node_id).toBe(root.id)
+    expect(kernel.db.getNode(worker.id)?.parent_id).toBe(root.id)
+
+    await waitFor(() => kernel.pty.peek(root, 60).includes('prev-session-1111'), 10000)
+    const bossTail = kernel.pty.peek(root, 60)
+    expect(bossTail).toContain('[Agent Studio 会话接力]')
+    expect(bossTail).toContain('quota exhausted mid-task')
+    expect(bossTail).toContain('最近发送的 5 条')
+    expect(bossTail).toContain('studio whoami')
+
+    const deliveredMsgs = kernel.db
+      .listMessages(task.id, root.id)
+      .filter((m) => m.kind === 'system' && m.body.includes('[Agent Studio 会话接力]'))
+    expect(deliveredMsgs.length).toBe(1)
+    await waitFor(() =>
+      kernel.db
+        .listMessages(task.id, root.id)
+        .some((m) => m.id === deliveredMsgs[0]?.id && m.delivery === 'delivered')
+    )
+
+    // Verify task.json manifest synced with new CLI config
+    const manifest = JSON.parse(
+      readFileSync(join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json'), 'utf8')
+    ) as { nodes: Array<{ id: string; preset_id: string; model: string | null }> }
+    expect(manifest.nodes.find((n) => n.id === root.id)).toMatchObject({
+      preset_id: 'fake-cli-b',
+      model: 'relay-model-x',
+    })
+
+    // 3. Same-CLI fresh-session handoff (allowed when session_id is cleared!)
+    const sameCliRelay = await kernel.service.switchNode({
+      task_id: task.id,
+      target: root.id,
+      preset_id: 'fake-cli-b',
+      session_id: null,
+      handoff: true,
+    })
+    expect(sameCliRelay.handoff_queued).toBe(true)
+    await waitFor(
+      () =>
+        kernel.db
+          .listMessages(task.id, root.id)
+          .filter((m) => m.kind === 'system' && m.delivery === 'delivered').length === 2,
+      10000
+    )
+
+    // 4. Direct switch WITHOUT handoff on worker -> replaces CLI & session cleanly without injecting prompt
+    const direct = await kernel.service.switchNode({
+      task_id: task.id,
+      target: worker.id,
+      preset_id: 'fake-cli-b',
+      session_id: 'target-existing-999',
+      handoff: false,
+    })
+    expect(direct.handoff_queued).toBe(false)
+    expect(direct.node.preset_id).toBe('fake-cli-b')
+    expect(direct.node.session_id).toBe('target-existing-999')
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+    expect(kernel.db.listMessages(task.id, worker.id)).toHaveLength(0)
+    expect(kernel.pty.peek(worker, 40)).not.toContain('[Agent Studio 会话接力]')
+  })
 })

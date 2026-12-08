@@ -227,6 +227,38 @@ export const startControlServer = async (input: {
             : null,
           body.restart === true
         )
+      case 'node.switch':
+        assertMaster(ctx)
+        return service.switchNode({
+          task_id: resolveTaskScope(ctx, body),
+          target: String(body.target ?? body.node_id ?? ''),
+          preset_id:
+            typeof body.preset_id === 'string'
+              ? body.preset_id
+              : typeof body.preset === 'string'
+                ? body.preset
+                : undefined,
+          model:
+            body.model === null ? null : typeof body.model === 'string' ? body.model : undefined,
+          mode: (body.mode as PermissionMode | undefined) ?? undefined,
+          startup_command:
+            body.startup_command === null
+              ? null
+              : typeof body.startup_command === 'string'
+                ? body.startup_command
+                : typeof body.command === 'string'
+                  ? body.command
+                  : undefined,
+          session_id:
+            body.session_id === null
+              ? null
+              : typeof body.session_id === 'string'
+                ? body.session_id
+                : undefined,
+          handoff: body.handoff === true,
+          handoff_note: typeof body.handoff_note === 'string' ? body.handoff_note : null,
+          restart: body.restart !== false,
+        })
       case 'node.status':
         return service.status(
           resolveTaskScope(ctx, body),

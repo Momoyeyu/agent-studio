@@ -34,13 +34,13 @@ export const Modal = ({
       <Dialog.Overlay className="titlebar-no-drag fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
       <Dialog.Content
         className={cn(
-          'as-scroll titlebar-no-drag fixed top-1/2 left-1/2 z-[60] max-h-[calc(100vh-48px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[var(--as-radius-lg)] border border-line bg-panel p-6 text-ink shadow-modal outline-none',
+          'titlebar-no-drag fixed top-1/2 left-1/2 z-[60] flex max-h-[calc(100vh-40px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--as-radius-lg)] border border-line bg-panel text-ink shadow-modal outline-none',
           'motion-safe:data-[state=open]:animate-modal-in',
           width,
           className
         )}
       >
-        <div className="mb-5 flex items-start justify-between gap-4">
+        <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">
           <div className="min-w-0 space-y-1.5">
             <Dialog.Title className="text-[17px] leading-snug font-semibold tracking-tight text-ink">
               {title}
@@ -59,8 +59,16 @@ export const Modal = ({
             </Dialog.Close>
           )}
         </div>
-        {children}
-        {footer && <div className="mt-6 flex items-center justify-end gap-2.5">{footer}</div>}
+        <div
+          className={cn('as-scroll min-h-0 flex-1 overflow-y-auto px-6', footer ? 'pb-5' : 'pb-6')}
+        >
+          {children}
+        </div>
+        {footer && (
+          <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-line/60 px-6 py-4">
+            {footer}
+          </div>
+        )}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>

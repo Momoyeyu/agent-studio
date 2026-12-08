@@ -131,6 +131,34 @@ export class PtyManager {
     return this.live.has(nodeId)
   }
 
+  flushSessionCapture(nodeId: string): string | null {
+    return this.live.get(nodeId)?.sessionCapture?.flushNow() ?? null
+  }
+
+  getLogFileInfo(node: AgentNode): { path: string; bytes: number } {
+    const logPath = this.logPathFor(node)
+    if (!existsSync(logPath)) return { path: logPath, bytes: 0 }
+    try {
+      return { path: logPath, bytes: statSync(logPath).size }
+    } catch {
+      return { path: logPath, bytes: 0 }
+    }
+  }
+
+  appendNotice(node: AgentNode, text: string) {
+    const logPath = this.logPathFor(node)
+    const payload = `${TERMINAL_MODE_RESET}\r\n\u001b[2m── ${text} ──\u001b[0m\r\n`
+    try {
+      mkdirSync(dirname(logPath), { recursive: true })
+      appendFileSync(logPath, payload)
+    } catch {
+      // Best-effort log marker.
+    }
+    const nextOffset = (this.offsets.get(node.id) ?? 0) + payload.length
+    this.offsets.set(node.id, nextOffset)
+    this.events.onTerminal(node.id, payload, nextOffset)
+  }
+
   private logPathFor(node: AgentNode): string {
     const task = this.db.getTask(node.task_id)
     if (!task) throw new Error(`Task not found: ${node.task_id}`)
@@ -688,6 +716,7 @@ export class PtyManager {
     text: string,
     options: {
       interrupt?: boolean
+      readyTimeoutMs?: number
       onDelivered?: () => void
       onFailed?: (error: unknown) => void
     } = {}
@@ -720,7 +749,7 @@ export class PtyManager {
         entry.writer.writeRaw('\u001b')
         await new Promise((r) => setTimeout(r, 300))
       }
-      await entry.writer.waitForPrompt(8000)
+      await entry.writer.waitForPrompt(options.readyTimeoutMs ?? 8000)
       if (!options.interrupt && this.isUserTyping(nodeId)) {
         entry.deferredPrompts.push({
           text,

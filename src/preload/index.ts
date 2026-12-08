@@ -12,6 +12,8 @@ import type {
   SkillStatus,
   StudioEvent,
   StudioSnapshot,
+  SwitchNodeInput,
+  SwitchNodeResult,
   Task,
   TerminalSnapshot,
 } from '../shared/types.ts'
@@ -57,6 +59,7 @@ const api = {
     invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, { task_id, target, recursive }),
   setNodeSession: (task_id: string, target: string, session_id: string | null, restart = false) =>
     invoke<AgentNode>(IPC.NODE_SET_SESSION, { task_id, target, session_id, restart }),
+  switchNode: (input: SwitchNodeInput) => invoke<SwitchNodeResult>(IPC.NODE_SWITCH, input),
   markNodeRead: (task_id: string, node_id: string) =>
     invoke<void>(IPC.NODE_MARK_READ, { task_id, node_id }),
   sendMessage: (input: Record<string, unknown>) => invoke(IPC.MESSAGE_SEND, input),

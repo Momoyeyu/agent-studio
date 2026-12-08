@@ -534,6 +534,7 @@ export class StudioDb {
         | 'name'
         | 'role'
         | 'emoji'
+        | 'preset_id'
         | 'status'
         | 'session_id'
         | 'last_active_at'

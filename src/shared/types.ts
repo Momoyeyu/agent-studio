@@ -174,6 +174,26 @@ export interface SendMessageInput {
   interrupt?: boolean
 }
 
+export interface SwitchNodeInput {
+  task_id: string
+  target: string
+  preset_id?: string
+  model?: string | null
+  mode?: PermissionMode
+  startup_command?: string | null
+  session_id?: string | null
+  handoff?: boolean
+  handoff_note?: string | null
+  restart?: boolean
+}
+
+export interface SwitchNodeResult {
+  node: AgentNode
+  handoff_queued: boolean
+  previous_session_id: string | null
+  transcript_paths: string[]
+}
+
 export interface ResolvedLaunch {
   command: string
   args: string[]

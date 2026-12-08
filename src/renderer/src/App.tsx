@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Check,
   ChevronsUpDown,
   Copy,
@@ -49,6 +50,7 @@ import {
   RecruitDialog,
   SettingsDialog,
   SkillSetupDialog,
+  SwitchAgentDialog,
   TaskDialog,
 } from './components/Dialogs.tsx'
 import { BrandMark, CliIcon, RoleBadge } from './components/icons.tsx'
@@ -81,78 +83,6 @@ const readStoredSidebarWidth = () => {
   } catch {
     return SIDEBAR_DEFAULT_WIDTH
   }
-}
-
-const BindSessionDialog = ({
-  node,
-  onClose,
-  onSave,
-}: {
-  node: AgentNode
-  onClose: () => void
-  onSave: (sessionId: string | null, restart: boolean) => Promise<void>
-}) => {
-  const inputId = useId()
-  const formId = useId()
-  const [value, setValue] = useState(node.session_id ?? '')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  const save = async (restart: boolean) => {
-    if (busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await onSave(value.trim() || null, restart)
-      onClose()
-    } catch (err) {
-      setError(errorMessage(err))
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Modal
-      open
-      onOpenChange={(v) => !v && !busy && onClose()}
-      title={`绑定会话 · ${node.name}`}
-      description="绑定后，每次启动或重启该节点都会自动接续此原生会话 ID。留空保存可解除绑定。"
-      width="max-w-[480px]"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
-            取消
-          </Button>
-          <Button variant="secondary" onClick={() => void save(false)} loading={busy}>
-            仅保存
-          </Button>
-          <Button type="submit" form={formId} loading={busy}>
-            保存并接续重启
-          </Button>
-        </>
-      }
-    >
-      <form
-        id={formId}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save(true)
-        }}
-      >
-        <Field label="Session / Conversation ID" htmlFor={inputId} error={error}>
-          <Input
-            id={inputId}
-            autoFocus
-            spellCheck={false}
-            placeholder="例如 a5cd36f8-37fe-4377-a520-45d2303d2141"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            className="font-mono text-[13px]"
-          />
-        </Field>
-      </form>
-    </Modal>
-  )
 }
 
 const RenameValueDialog = ({
@@ -244,11 +174,13 @@ const RenameValueDialog = ({
 const NodeActions = ({
   node,
   starting,
+  onSwitchAgent,
   onStart,
   onDelete,
 }: {
   node: AgentNode
   starting?: boolean
+  onSwitchAgent: (node: AgentNode) => void
   onStart: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }) => {
@@ -279,6 +211,9 @@ const NodeActions = ({
         onClick={() => run(() => api.openPath(node.cwd))}
       >
         <FolderOpen />
+      </IconButton>
+      <IconButton size="md" tooltip="切换 / 接力" onClick={() => onSwitchAgent(node)}>
+        <ArrowLeftRight />
       </IconButton>
       {isLive ? (
         <>
@@ -381,7 +316,7 @@ export const App = () => {
   const [startingNodeId, setStartingNodeId] = useState<string | null>(null)
   const skillCheckedRef = useRef(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
-  const [bindSessionNode, setBindSessionNode] = useState<AgentNode | null>(null)
+  const [switchNode, setSwitchNode] = useState<AgentNode | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
   const [renameProject, setRenameProject] = useState<Project | null>(null)
   const [deleteProject, setDeleteProject] = useState<Project | null>(null)
@@ -649,6 +584,7 @@ export const App = () => {
               <NodeActions
                 node={currentNode}
                 starting={startingNodeId === currentNode.id}
+                onSwitchAgent={setSwitchNode}
                 onStart={(node) => void startNodeWithFeedback(node)}
                 onDelete={setDeleteNode}
               />
@@ -750,7 +686,7 @@ export const App = () => {
                   selectedNodeId={store.selectedNodeId}
                   onSelect={store.selectNodeAndMarkRead}
                   onRecruit={setRecruitParent}
-                  onBindSession={setBindSessionNode}
+                  onSwitchAgent={setSwitchNode}
                   onRename={async (node, name) => {
                     await api.renameNode(node.task_id, node.id, name)
                   }}
@@ -1002,23 +938,28 @@ export const App = () => {
         />
       )}
 
-      {bindSessionNode && (
-        <BindSessionDialog
-          node={bindSessionNode}
-          onClose={() => setBindSessionNode(null)}
-          onSave={async (sessionId, restart) => {
-            await api.setNodeSession(
-              bindSessionNode.task_id,
-              bindSessionNode.id,
-              sessionId,
-              restart
-            )
+      {switchNode && (
+        <SwitchAgentDialog
+          node={switchNode}
+          presets={store.presets}
+          onClose={() => setSwitchNode(null)}
+          onSubmit={async (input) => {
+            const result = await api.switchNode({
+              task_id: switchNode.task_id,
+              target: switchNode.id,
+              ...input,
+            })
+            store.upsertNode(result.node)
+            const targetPreset = store.presets.find((p) => p.id === result.node.preset_id)
+            const targetLabel = result.node.startup_command
+              ? '自定义指令'
+              : (targetPreset?.display_name ?? result.node.preset_id)
             toast.success(
-              sessionId
-                ? restart
-                  ? `已绑定会话 ${sessionId.slice(0, 8)} 并接续启动`
-                  : `已绑定会话 ${sessionId.slice(0, 8)}`
-                : '已清除会话绑定'
+              result.handoff_queued
+                ? `已将 ${switchNode.name} 切换至 ${targetLabel}，正在向新会话发送接力提示`
+                : input.restart
+                  ? `已将 ${switchNode.name} 切换至 ${targetLabel}`
+                  : `已保存 ${switchNode.name} 的配置`
             )
           }}
         />
