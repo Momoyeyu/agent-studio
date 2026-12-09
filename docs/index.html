@@ -1460,7 +1460,7 @@
             <div class="hero-specs">
               <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>MIT open source</span>
               <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Zero startup prompt injection</span>
-              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Runs locally on macOS &amp; Linux</span>
+              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Runs locally on macOS &amp; Windows 11</span>
             </div>
           </div>
 
@@ -1603,6 +1603,7 @@
               <ul class="chapter-points">
                 <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Any node with children automatically becomes a <code>leader</code>.</span></li>
                 <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mix models and CLIs per node. Give leaders stronger models and workers fast ones.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Progressive-disclosure skill: a compact <code>SKILL.md</code> teaches core commands, while <code>references/cli.md</code> and <code>references/supervision.md</code> load only when needed.</span></li>
               </ul>
               <button class="btn btn-outline btn-sm" type="button" id="org-replay">Replay team setup</button>
             </div>
@@ -1667,6 +1668,7 @@
               <ul class="chapter-points">
                 <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span><code>studio peek</code> caps output at 60 lines and 4KB of clean plain text.</span></li>
                 <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span><code>studio interrupt</code> sends Esc, waits for the prompt, then delivers your redirect.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Built-in prompt triage: parent leaders answer routine worker prompts with <code>studio respond</code> / <code>studio keys</code>, or escalate real decisions to you with <code>studio escalate</code>.</span></li>
               </ul>
             </div>
             <div class="chapter-visual">
@@ -1746,17 +1748,62 @@
             </div>
           </div>
         </section>
+
+        <!-- Chapter 04 -->
+        <section class="chapter">
+          <div class="container chapter-grid flip">
+            <div class="chapter-copy">
+              <span class="chapter-index">Chapter 04</span>
+              <h3>Native on macOS &amp; Windows 11.</h3>
+              <p>Run the same hierarchical agent workspace on macOS (Apple Silicon) and Windows 11 (x64). Parent leaders unblock routine worker prompts on their own and bring you in only when a decision genuinely needs a human.</p>
+              <ul class="chapter-points">
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Official macOS (Apple Silicon) &amp; Windows 11 (x64) desktop support with theme-aware native titlebars, CJK IME-friendly terminals, and full process-tree shutdown.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Escalated prompts surface once as a desktop banner and org-tree badge, so you never have to poll every terminal.</span></li>
+                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>MIT-licensed clean-room implementation with zero vendor lock-in: built-in presets are generic public CLIs, and company wrappers stay in your own aliases.</span></li>
+              </ul>
+            </div>
+            <div class="chapter-visual">
+              <div class="panel">
+                <div class="panel-bar">
+                  <span>Parent-handled interaction triage</span>
+                  <span>Built-in capability · model judgment</span>
+                </div>
+                <div class="prompt-box">
+                  <span class="prompt-tag">@ui-worker</span>
+                  <span>Paused on a TUI prompt: <strong>Allow editing files in ./src?</strong> (or requesting login credentials)</span>
+                </div>
+                <div style="padding:16px 18px;display:grid;gap:12px;font-size:13px;line-height:1.55">
+                  <div>
+                    <div style="font-weight:600;margin-bottom:3px">1. Routine &amp; reversible → leader answers</div>
+                    <code class="mono" style="font-size:12px;color:var(--muted)">studio respond @ui-worker --keys "down,enter"</code>
+                  </div>
+                  <div>
+                    <div style="font-weight:600;margin-bottom:3px">2. Sensitive or ambiguous → escalate to you</div>
+                    <code class="mono" style="font-size:12px;color:var(--muted)">studio escalate @ui-worker "Login required; please authenticate"</code>
+                  </div>
+                  <div class="fs-tree" style="margin-top:4px">
+                    <span>~/.agents/skills/agent-studio/</span><span class="note">progressive disclosure</span>
+                    <span>├── SKILL.md</span><span class="note">core workflow &amp; commands</span>
+                    <span>└── references/</span><span class="note">read on demand</span>
+                    <span>    ├── cli.md</span><span class="note">flags, keys, aliases</span>
+                    <span>    └── supervision.md</span><span class="note">prompt triage &amp; delegation</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
 
       <!-- Quick Start Footer Band -->
       <div class="container quickstart" id="quick-start">
         <div class="qs-band">
           <div class="qs-copy">
-            <h2>Run it locally in two commands.</h2>
-            <p>Clone the repo and launch the Electron desktop app with hot reload. No cloud account, no telemetry, no API middleman.</p>
+            <h2>Run it locally on macOS &amp; Windows 11.</h2>
+            <p>Download the latest <code class="mono" style="font-size:12px">.dmg</code> (macOS, Apple Silicon) or <code class="mono" style="font-size:12px">.exe</code> installer / portable build (Windows 11, x64) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>, or clone the repo and launch with hot reload. No cloud account, no telemetry, no API middleman.</p>
             <div class="qs-badges">
               <span class="badge"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v12M3 5l5-3 5 3M3 5v5l3 2 2-1.5M13 5v5l-3 2-2-1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>MIT License</span>
-              <span class="badge">macOS &amp; Linux</span>
+              <span class="badge">macOS &amp; Windows 11</span>
               <span class="badge">Node.js 24+</span>
               <span class="badge">pnpm 10+</span>
             </div>
@@ -1772,7 +1819,7 @@
             <pre class="code-well" id="qs-commands" style="margin:0"><span class="pr">$ </span>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span>
 <span class="pr">$ </span>cd agent-studio
 <span class="pr">$ </span>pnpm install &amp;&amp; pnpm dev</pre>
-            <div style="font-size:12.5px;color:var(--muted)">Then open <strong>Settings → Install Skill</strong> to teach your CLIs the <code class="mono" style="font-size:11.5px">/agent-studio</code> workflow.</div>
+            <div style="font-size:12.5px;color:var(--muted)">Then open <strong>Settings → Install Skill</strong> to install the progressive-disclosure <code class="mono" style="font-size:11.5px">/agent-studio</code> skill (<code class="mono" style="font-size:11.5px">SKILL.md</code> + on-demand <code class="mono" style="font-size:11.5px">references/</code>).</div>
           </div>
         </div>
       </div>
@@ -1793,7 +1840,7 @@
     <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli" hidden>
       <div class="container tab-intro">
         <h1>One small CLI for the whole org tree.</h1>
-        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, and report on demand.</p>
+        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, answer routine worker prompts (<code class="mono" style="font-size:14px">respond</code> / <code class="mono" style="font-size:14px">keys</code>), or escalate decisions to you (<code class="mono" style="font-size:14px">escalate</code>). The skill uses progressive disclosure: a lean <code class="mono" style="font-size:14px">SKILL.md</code> covers core workflows, while <code class="mono" style="font-size:14px">references/cli.md</code> and <code class="mono" style="font-size:14px">references/supervision.md</code> are read on demand.</p>
       </div>
       <div class="container cli-layout">
         <div>
@@ -2034,6 +2081,7 @@
         : 'momoyeyu/agent-studio';
       const repoUrl = `https://github.com/${repoSlug}`;
       $$('[data-repo-link]').forEach((a) => { a.href = repoUrl; });
+      $$('[data-releases-link]').forEach((a) => { a.href = `${repoUrl}/releases/latest`; });
       $$('[data-license-link]').forEach((a) => { a.href = `${repoUrl}/blob/master/LICENSE`; });
       $$('[data-clone-url]').forEach((el) => { el.textContent = `${repoUrl}.git`; });
 
@@ -2753,6 +2801,9 @@
         { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Create and start a child leader or worker under any parent', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --brief "Implement checkout layout + tests"', long: 'Flags: --name/-n (or positional name), --parent/-p (defaults to caller, else root leader), --preset (ID, display name, or alias command; defaults to parent preset), --model/-m, --mode, --role leader|worker (default worker), --cwd, --brief, --no-start, --json. --mode accepts default | auto | plan | accept-edits | full-access; each CLI supports its own subset and falls back to default when unsupported. Any node with children becomes a leader; a task\'s custom root leader defaults to "leader".' },
         { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text using the preset\'s paste style (bracketed or plain). Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children (broadcast). Add --stdin (or pipe non-TTY stdin) to send a file, or --interrupt to send Esc first.' },
         { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary upstream', syntax: 'studio report "Done: checkout UI in Checkout.tsx | Verified: pnpm test (16 pass) | Notes/Risks: none"', long: 'Sends kind="report" to your parent by default (override with --to <target>). Workers report Done, Verified, and Notes/Risks instead of raw transcripts, keeping leader context clean. Supports --stdin and --json.' },
+        { id: 'respond', cat: 'messaging', catLabel: 'Messaging', desc: 'Answer a node\'s TUI prompt or clarification question', syntax: 'studio respond @ui-worker --keys "down,enter" "Proceed with option 2"', long: 'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]. Built-in parent-handled interaction: inspect the pending prompt with studio peek, then send optional navigation --keys followed by response text (submitted with Enter unless --no-enter is set). Reads piped stdin when neither text nor --keys is given; --delay <ms> sets spacing between steps (default 90ms). Prints the resulting screen and interaction state so the parent model can verify the outcome.' },
+        { id: 'keys', cat: 'messaging', catLabel: 'Messaging', desc: 'Send discrete keystrokes to operate TUI menus and dialogs', syntax: 'studio keys @ui-worker down enter', long: 'Usage: studio keys <target> <key...> [--delay 90] [--note "..."]. Accepts space- or comma-separated key names, or --keys "down,enter". Supported names: enter/return, esc/escape, tab, shift+tab/backtab, space, backspace, up/down/left/right, ctrl+c/ctrl+d/ctrl+u/ctrl+y, and single printable characters (y, n, 1-9). Lets a leader handle routine TUI prompts without taking over the worker\'s terminal.' },
+        { id: 'escalate', cat: 'messaging', catLabel: 'Messaging', desc: 'Escalate a node\'s pending prompt to the human user', syntax: 'studio escalate @ui-worker "CLI requests login credentials; user authentication needed"', long: 'Usage: studio escalate <target> [reason...] [--stdin]. Marks the target\'s pending interaction as escalated_to_user with your reason. The desktop app surfaces a toast, an org-tree decision badge, and an interaction banner so you step in only for sensitive or genuinely ambiguous choices while parent leaders handle routine prompts themselves.' },
         { id: 'inbox', cat: 'messaging', catLabel: 'Messaging', desc: 'Read recent messages sent to you and mark them read', syntax: 'studio inbox', long: 'Lists messages addressed to the current node with ISO timestamp, kind (user / send / report / system), sender node ID (or user), delivery state, and body, then clears the unread badge. Supports --json.' },
         { id: 'status', cat: 'audit', catLabel: 'Supervision', desc: 'Check status, unread count, preset, model, mode, and cwd', syntax: 'studio status children --json', long: 'Usage: studio status [target]. With no target, shows the current node. Pass a target (e.g. @ui-worker or children) to inspect role, status, unread_count, children_count, preset, model, permission mode, ISO last_active timestamp, and cwd without reading terminal output.' },
         { id: 'peek', cat: 'audit', catLabel: 'Supervision', desc: 'Read a bounded, ANSI-stripped terminal tail', syntax: 'studio peek @ui-worker --lines 40', long: 'Alias: studio tail. Flags: --lines/-l (default 60), --target, --json. Reads recent output from the kernel ring buffer (capped at 60 lines and 4KB), strips ANSI escape codes, and collapses carriage-return spinners.' },
@@ -2762,10 +2813,11 @@
         { id: 'tree', cat: 'team', catLabel: 'Team', desc: 'Print the full org tree with IDs, roles, and statuses', syntax: 'studio tree', long: 'Renders the live task hierarchy with ◆ for leaders and ○ for workers, immutable [node-id] labels, and status glyphs (● running, ○ idle, ◌ starting, × exited). Supports --json.' },
         { id: 'whoami', cat: 'team', catLabel: 'Team', desc: 'Show your node ID, role, parent, children, and cwd', syntax: 'studio whoami --json', long: 'Queries the local kernel over loopback HTTP using AGENT_STUDIO_URL and your bearer AGENT_STUDIO_TOKEN to print your node name, ID, role, status, task, project, cwd, parent, and direct children.' },
         { id: 'rename', cat: 'team', catLabel: 'Team', desc: 'Rename a node in the org tree', syntax: 'studio rename @ui-worker checkout-worker', long: 'Usage: studio rename <target> <new-name>. Updates the node\'s display name (also addressable as @<new-name>). Equivalent to pressing F2 or double-clicking a row in the desktop Agents sidebar.' },
+        { id: 'move', cat: 'team', catLabel: 'Team', desc: 'Reparent a node or subtree under a new parent', syntax: 'studio move @checkout-worker --parent @ui', long: 'Usage: studio move <target> --parent <new-parent> (alias: studio reparent; also accepts --before <sibling> or --after <sibling> to reorder). Moves a node together with its subtree, automatically updating leader/worker roles, SQLite state, and .agent-studio/tasks/<id>/task.json. Equivalent to dragging a node in the desktop Agents sidebar.' },
         { id: 'delete', cat: 'team', catLabel: 'Team', desc: 'Remove a finished or stuck worker node', syntax: 'studio delete @ui-worker', long: 'Usage: studio delete <target> [--recursive]. Non-recursive delete refuses nodes that still have children. Pass --recursive to remove an entire subtree. The root leader can only be removed by deleting the task.' },
         { id: 'list-presets', cat: 'setup', catLabel: 'Setup', desc: 'List built-in CLI presets and custom aliases', syntax: 'studio list-presets', long: 'Alias: studio presets. Prints every preset ID, launch command, and inherited base preset (e.g. "my-codex my-wrapper codex (inherits codex)"). Supports --json.' },
         { id: 'alias add', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Flags: --id, --base <preset>, --command "<cmd...>", --name "<display>" (defaults to --id). Creates a preset with base_preset_id set to --base, inheriting its exact permission_modes, --model flag, session capture/resume args, prompt-ready regex, and paste style.' },
-        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Writes SKILL.md to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, and ~/.codex/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in Settings → Install Skill.' },
+        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Installs the progressive-disclosure skill tree (SKILL.md plus on-demand references/cli.md and references/supervision.md) to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, ~/.codex/skills/agent-studio/, and ~/.gemini/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in Settings → Install Skill.' },
       ];
       let cliFilter = 'all';
       let selectedCmd = COMMANDS[0];

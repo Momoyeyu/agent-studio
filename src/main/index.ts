@@ -3,20 +3,30 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, BaseWindow, shell, WebContentsView } from 'electron'
 import { IPC } from '../shared/ipc.ts'
-import { registerIpcHandlers } from './ipc.ts'
+import { registerIpcHandlers, WINDOWS_TITLE_BAR_OVERLAY } from './ipc.ts'
 import { KernelClient } from './kernel-client.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
+const isMac = process.platform === 'darwin'
+const isWindows = process.platform === 'win32'
 
 const resolveAppIcon = (): string | undefined => {
-  const candidates = [
-    resolve(moduleDir, '../../resources/icon.png'),
-    join(app.getAppPath(), 'resources/icon.png'),
-  ]
-  return candidates.find((candidate) => existsSync(candidate))
+  const names = isWindows ? ['icon.ico', 'icon.png'] : ['icon.png']
+  for (const name of names) {
+    const candidates = [
+      resolve(moduleDir, '../../resources', name),
+      join(app.getAppPath(), 'resources', name),
+    ]
+    const found = candidates.find((candidate) => existsSync(candidate))
+    if (found) return found
+  }
+  return undefined
 }
 
 app.setName('Agent Studio')
+if (isWindows) {
+  app.setAppUserModelId('dev.agentstudio.app')
+}
 app.setPath('userData', join(app.getPath('appData'), 'agent-studio'))
 
 const gotLock = app.requestSingleInstanceLock()
@@ -38,9 +48,10 @@ if (!gotLock) {
       minHeight: 600,
       title: 'Agent Studio',
       ...(iconPath ? { icon: iconPath } : {}),
-      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-      ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 17 } } : {}),
-      backgroundColor: '#17171a',
+      titleBarStyle: isMac ? 'hiddenInset' : isWindows ? 'hidden' : 'default',
+      ...(isMac ? { trafficLightPosition: { x: 16, y: 17 } } : {}),
+      ...(isWindows ? { titleBarOverlay: WINDOWS_TITLE_BAR_OVERLAY.dark } : {}),
+      backgroundColor: '#111215',
       show: false,
     })
     mainWindow = win
@@ -129,6 +140,11 @@ if (!gotLock) {
     if (quitting || !kernel) return
     event.preventDefault()
     quitting = true
-    void kernel.stop().finally(() => app.quit())
+    const forceQuitTimer = setTimeout(() => app.exit(0), 8000)
+    forceQuitTimer.unref()
+    void kernel.stop().finally(() => {
+      clearTimeout(forceQuitTimer)
+      app.quit()
+    })
   })
 }

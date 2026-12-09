@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import {
   appendFileSync,
   closeSync,
@@ -9,7 +10,7 @@ import {
   statSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import type { SerializeAddon as XtermSerializeAddon } from '@xterm/addon-serialize'
 import type {
@@ -26,9 +27,22 @@ import {
   trimRingBuffer,
 } from './ansi.ts'
 import type { StudioDb } from './db.ts'
-import { isAgentBusyScreen, isPromptReady, NodeInputWriter } from './input-writer.ts'
-import { resolveTaskDir } from './paths.ts'
-import { buildNodeLaunch, inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
+import {
+  detectInteractivePrompt,
+  encodeTerminalKey,
+  type InteractivePromptMatch,
+  isAgentBusyScreen,
+  isPromptReady,
+  NodeInputWriter,
+} from './input-writer.ts'
+import { mergeEnvPath, resolveTaskDir } from './paths.ts'
+import {
+  buildNodeLaunch,
+  inferPresetFromStartupCommand,
+  resolveLaunchForPlatform,
+  resolvePreset,
+  toPtySpawnArgs,
+} from './presets.ts'
 import {
   extractSessionIdFromCommand,
   type SessionCaptureHandle,
@@ -58,6 +72,20 @@ const ACTIVE_STREAM_CHARS_THRESHOLD = 80
 const USER_ECHO_WINDOW_MS = 900
 const RESIZE_REDRAW_WINDOW_MS = 900
 
+const killProcessTreeWindows = (pid: number): Promise<void> =>
+  new Promise((resolveKill) => {
+    if (!Number.isInteger(pid) || pid <= 0) {
+      resolveKill()
+      return
+    }
+    execFile(
+      'taskkill',
+      ['/pid', String(pid), '/T', '/F'],
+      { windowsHide: true, timeout: 5000 },
+      () => resolveKill()
+    )
+  })
+
 const extractHeadlessViewportText = (headless: HeadlessTerminal): string => {
   const buf = headless.buffer.active
   const lines: string[] = []
@@ -66,6 +94,46 @@ const extractHeadlessViewportText = (headless: HeadlessTerminal): string => {
     lines.push(line ? line.translateToString(true) : '')
   }
   return lines.join('\n')
+}
+
+const capUtf8Tail = (text: string, maxBytes: number): string => {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
+  let lo = 0
+  let hi = text.length
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (Buffer.byteLength(text.slice(-mid), 'utf8') <= maxBytes) lo = mid
+    else hi = mid - 1
+  }
+  let start = text.length - lo
+  if (start > 0) {
+    const code = text.charCodeAt(start)
+    if (code >= 0xdc00 && code <= 0xdfff) start += 1
+  }
+  return `…\n${text.slice(start)}`
+}
+
+const extractHeadlessLines = (headless: HeadlessTerminal, maxLines: number): string => {
+  const buf = headless.buffer.active
+  let endRow = -1
+  for (let row = headless.rows - 1; row >= 0; row -= 1) {
+    const line = buf.getLine(buf.baseY + row)
+    if (line && line.translateToString(true).trim().length > 0) {
+      endRow = buf.baseY + row
+      break
+    }
+  }
+  if (endRow < 0) return ''
+  const limit = Math.max(1, Math.min(maxLines, 500))
+  const minRow = buf.type === 'alternate' ? buf.baseY : 0
+  const startRow = Math.max(minRow, endRow - limit + 1)
+  const lines: string[] = []
+  for (let y = startRow; y <= endRow; y += 1) {
+    const line = buf.getLine(y)
+    lines.push(line ? line.translateToString(true) : '')
+  }
+  while (lines.length > 0 && (lines[0] ?? '').trim().length === 0) lines.shift()
+  return capUtf8Tail(lines.join('\n'), 8192)
 }
 
 const ESC = '\u001b'
@@ -128,11 +196,13 @@ interface LiveNode {
   flushTimer: NodeJS.Timeout | null
   flushingDeferred: boolean
   deferredPrompts: DeferredPrompt[]
+  lastInteractionKey: string | null
 }
 
 export interface PtyManagerEvents {
   onTerminal: (nodeId: string, data: string, endOffset: number) => void
   onNodesChanged: (taskId: string) => void
+  onInteractionChange?: (nodeId: string, detected: InteractivePromptMatch | null) => void
 }
 
 export class PtyManager {
@@ -301,8 +371,117 @@ export class PtyManager {
     return { data, total_chars: base, serialized: false }
   }
 
+  getRenderedScreen(nodeId: string, lines = 32): string {
+    const entry = this.live.get(nodeId)
+    if (!entry) {
+      const node = this.db.getNode(nodeId)
+      if (!node) return ''
+      return summarizeTerminalTail(this.getHistory(node), { lines, maxBytes: 4096 })
+    }
+    const rendered = extractHeadlessLines(entry.headless, lines)
+    if (rendered.trim()) return rendered
+    return summarizeTerminalTail(entry.buffer, { lines, maxBytes: 4096 })
+  }
+
   peek(node: AgentNode, lines: number): string {
+    if (this.live.has(node.id)) return this.getRenderedScreen(node.id, lines)
     return summarizeTerminalTail(this.getHistory(node), { lines, maxBytes: 4096 })
+  }
+
+  async sendKeys(
+    nodeId: string,
+    input: { keys?: string[]; text?: string; submit?: boolean; delayMs?: number }
+  ): Promise<{ sent_steps: number; screen_after: string }> {
+    const entry = this.live.get(nodeId)
+    if (!entry) throw new Error('Agent is not running; start it first')
+    if (
+      entry.userTyping ||
+      entry.userComposing ||
+      (entry.userDraftChars > 0 && Date.now() - entry.lastUserKeyAt < 1200)
+    ) {
+      throw new Error('用户正在该节点终端输入中，已取消代为按键，请稍后重试')
+    }
+    const keys = (input.keys ?? []).map((k) => k.trim()).filter(Boolean)
+    const text = input.text ?? ''
+    if (keys.length === 0 && !text) throw new Error('No keys or text provided')
+    const delayMs = Math.max(20, Math.min(1000, Math.round(input.delayMs ?? 90)))
+    const enterKey = encodeTerminalKey('enter', false)
+    let sentSteps = 0
+
+    const writeStep = async (data: string, waitMs: number) => {
+      if (this.live.get(nodeId) !== entry) throw new Error('Agent is not running')
+      entry.proc.write(data)
+      sentSteps += 1
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    }
+
+    for (const key of keys) {
+      const encoded = encodeTerminalKey(key, entry.headless.modes.applicationCursorKeysMode)
+      await writeStep(encoded, delayMs)
+    }
+    if (text) {
+      const bracketed = text.includes('\n') && entry.headless.modes.bracketedPasteMode
+      await writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text, 120)
+      if (input.submit !== false) {
+        await writeStep(enterKey, delayMs)
+        entry.lastSubmitAt = Date.now()
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    if (this.live.get(nodeId) !== entry) {
+      return { sent_steps: sentSteps, screen_after: '' }
+    }
+    const screenAfter = await new Promise<string>((resolve) => {
+      let settled = false
+      const finish = (value: string) => {
+        if (settled) return
+        settled = true
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(extractHeadlessLines(entry.headless, 40)), 1500)
+      timer.unref()
+      try {
+        entry.headless.write('', () => {
+          clearTimeout(timer)
+          finish(extractHeadlessLines(entry.headless, 40))
+        })
+      } catch {
+        clearTimeout(timer)
+        finish('')
+      }
+    })
+    if (this.live.get(nodeId) === entry) {
+      entry.activeOutputChars = 0
+      this.detectInteraction(nodeId, entry, screenAfter)
+      this.evaluateScreenStatus(nodeId, entry, 'quiet')
+      if (entry.deferredPrompts.length > 0 && !this.isUserTyping(nodeId)) {
+        this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
+      }
+    }
+    return { sent_steps: sentSteps, screen_after: screenAfter }
+  }
+
+  private detectInteraction(
+    nodeId: string,
+    entry: LiveNode,
+    screen: string
+  ): InteractivePromptMatch | null {
+    if (this.live.get(nodeId) !== entry) return null
+    const detected = detectInteractivePrompt(screen, { preRendered: true })
+    const key = detected ? `${detected.kind}\n${detected.label}\n${detected.excerpt}` : null
+    if (key !== entry.lastInteractionKey) {
+      entry.lastInteractionKey = key
+      this.events.onInteractionChange?.(nodeId, detected)
+    }
+    return detected
+  }
+
+  private clearInteraction(nodeId: string, entry: LiveNode) {
+    if (entry.lastInteractionKey !== null) {
+      entry.lastInteractionKey = null
+      this.events.onInteractionChange?.(nodeId, null)
+    }
   }
 
   private setStatus(nodeId: string, status: AgentNode['status'], exitCode?: number | null) {
@@ -346,6 +525,7 @@ export class PtyManager {
       }
       // Clean up stale entry whose process already vanished without firing onExit.
       this.live.delete(nodeId)
+      this.clearInteraction(nodeId, existing)
       this.cleanupEntryTimers(existing)
       this.failDeferredPrompts(existing, new Error('Agent process exited'))
     }
@@ -403,13 +583,22 @@ export class PtyManager {
       })
     }
 
-    const env = {
-      ...process.env,
-      ...this.getEnvForNode(node),
-      ...launch.env,
-      TERM: 'xterm-256color',
-      COLORTERM: 'truecolor',
-    } as Record<string, string>
+    const nodeEnv = this.getEnvForNode(node)
+    const baseEnv: NodeJS.ProcessEnv = { ...process.env }
+    const prependPaths: string[] = []
+    for (const source of [nodeEnv, launch.env]) {
+      for (const [key, value] of Object.entries(source)) {
+        if (value === undefined) continue
+        if (key.toLowerCase() === 'path') {
+          prependPaths.push(...value.split(delimiter).filter(Boolean))
+        } else {
+          baseEnv[key] = value
+        }
+      }
+    }
+    const env = mergeEnvPath(baseEnv, prependPaths) as Record<string, string>
+    env.TERM = 'xterm-256color'
+    env.COLORTERM = 'truecolor'
     delete env.COLUMNS
     delete env.LINES
     const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || ''
@@ -420,15 +609,17 @@ export class PtyManager {
       }
     }
 
+    const platformLaunch = resolveLaunchForPlatform(launch, env)
     const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
     let proc: IPty
     try {
-      proc = ptySpawn(launch.command, launch.args, {
+      proc = ptySpawn(platformLaunch.command, toPtySpawnArgs(platformLaunch), {
         name: 'xterm-256color',
         cols: initialSize.cols,
         rows: initialSize.rows,
         cwd: node.cwd,
         env,
+        ...(process.platform === 'win32' ? { useConpty: true } : {}),
       })
     } catch (error) {
       abortCapture.abort()
@@ -488,6 +679,7 @@ export class PtyManager {
       flushTimer: null,
       flushingDeferred: false,
       deferredPrompts: [],
+      lastInteractionKey: null,
       writer: null as unknown as NodeInputWriter,
     }
 
@@ -614,6 +806,7 @@ export class PtyManager {
       entry.resolveExit()
       if (this.live.get(nodeId) !== entry) return
       this.live.delete(nodeId)
+      this.clearInteraction(nodeId, entry)
       this.cleanupEntryTimers(entry)
       this.failDeferredPrompts(entry, new Error(`Agent exited (${exitCode})`))
       appendFileSync(
@@ -662,6 +855,8 @@ export class PtyManager {
           }
           return
         }
+
+        this.detectInteraction(nodeId, entry, screen)
 
         if (busy) {
           entry.activeOutputChars = 0
@@ -1116,15 +1311,18 @@ export class PtyManager {
     }
     entry.userStopped = true
     this.live.delete(nodeId)
+    this.clearInteraction(nodeId, entry)
     this.cleanupEntryTimers(entry)
     this.failDeferredPrompts(entry, new Error('Agent stopped'))
     const resetOffset = (this.offsets.get(nodeId) ?? entry.totalChars) + TERMINAL_MODE_RESET.length
     this.offsets.set(nodeId, resetOffset)
     this.events.onTerminal(nodeId, TERMINAL_MODE_RESET, resetOffset)
+    const isWindows = process.platform === 'win32'
+    const pid = entry.proc.pid
     try {
-      if (process.platform !== 'win32' && entry.proc.pid > 0) {
+      if (!isWindows && pid > 0) {
         try {
-          process.kill(-entry.proc.pid, 'SIGHUP')
+          process.kill(-pid, 'SIGHUP')
         } catch {
           entry.proc.kill()
         }
@@ -1135,10 +1333,14 @@ export class PtyManager {
       // Already gone.
     }
     setTimeout(() => {
-      try {
-        entry.proc.kill('SIGKILL')
-      } catch {
-        // Already reaped.
+      if (isWindows) {
+        if (this.isPidAlive(pid)) void killProcessTreeWindows(pid)
+      } else {
+        try {
+          entry.proc.kill('SIGKILL')
+        } catch {
+          // Already reaped.
+        }
       }
     }, 1500).unref()
     await Promise.race([
@@ -1148,6 +1350,9 @@ export class PtyManager {
         timer.unref?.()
       }),
     ])
+    if (isWindows && this.isPidAlive(pid)) {
+      await killProcessTreeWindows(pid)
+    }
     this.setStatus(nodeId, 'stopped', null)
   }
 

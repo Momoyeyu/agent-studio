@@ -13,6 +13,7 @@ files:
   - out/**
   - resources/icon.png
   - resources/icon.icns
+  - resources/icon.ico
   - skills/**
   - package.json
   - "!site-demos/**"
@@ -26,3 +27,19 @@ mac:
     - dir
     - dmg
   identity: null
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Agent Studio

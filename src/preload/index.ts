@@ -64,6 +64,7 @@ const api = {
   retryHandoff: (task_id: string, target: string) =>
     invoke<NodeHandoffState>(IPC.NODE_RETRY_HANDOFF, { task_id, target }),
   dismissHandoff: (node_id: string) => invoke<void>(IPC.NODE_DISMISS_HANDOFF, { node_id }),
+  dismissInteraction: (node_id: string) => invoke<void>(IPC.NODE_DISMISS_INTERACTION, { node_id }),
   markNodeRead: (task_id: string, node_id: string) =>
     invoke<void>(IPC.NODE_MARK_READ, { task_id, node_id }),
   sendMessage: (input: Record<string, unknown>) => invoke(IPC.MESSAGE_SEND, input),
@@ -78,6 +79,7 @@ const api = {
   listModels: (id: string) => invoke<PresetModelsResult>(IPC.PRESET_MODELS, { id }),
   getSkillStatus: () => invoke<SkillStatus>(IPC.SKILL_STATUS),
   installSkill: () => invoke<{ installed: string[] }>(IPC.SKILL_INSTALL),
+  syncTheme: (theme: 'dark' | 'light') => invoke<void>(IPC.THEME_CHANGE, { theme }),
   pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),
   openPath: (path: string) => invoke<string>(IPC.SHELL_OPEN_PATH, { path }),
