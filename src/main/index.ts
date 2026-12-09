@@ -188,7 +188,7 @@ if (!gotLock) {
     if (quitting || !kernel) return
     event.preventDefault()
     quitting = true
-    const forceQuitTimer = setTimeout(() => app.exit(0), 8000)
+    const forceQuitTimer = setTimeout(() => app.exit(0), 11000)
     forceQuitTimer.unref()
     void kernel.stop().finally(() => {
       clearTimeout(forceQuitTimer)

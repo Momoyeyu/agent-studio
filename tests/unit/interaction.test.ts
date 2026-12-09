@@ -204,6 +204,229 @@ describe('detectInteractivePrompt', () => {
       expect(detectInteractivePrompt(prose, { preRendered: true }), prose).toBeNull()
     }
   })
+
+  it('v0.4.0: returns null for all 5 real production false-positive classes', () => {
+    const falsePositives: Array<[string, string]> = [
+      [
+        'class-1 braille Running command + Tip + Gemini status bar',
+        screen([
+          '✻ Worked for 3s',
+          '⢿ Running command... 21s',
+          '  └ Tip: Use @ to include files or /commands for shortcuts',
+          'esc to cancel · auto · Gemini',
+        ]),
+      ],
+      [
+        'class-2 braille Generating + Tip',
+        screen([
+          '⣽ Generating...',
+          '  └ Tip: You can drag and drop images into the terminal',
+          'esc to cancel · auto · Gemini',
+        ]),
+      ],
+      [
+        'class-3 Ran/Called/Thought bullets without a braille spinner',
+        screen([
+          '● Ran 3 commands (pnpm check && pnpm typecheck && pnpm test)',
+          '  └ ✓ All checks passed',
+          '● Called 1 MCP tool (server: github)',
+          '▸ Thought for 14s',
+          'esc to cancel · auto · Gemini',
+        ]),
+      ],
+      [
+        'class-3b Ran/Thought bullets scrolled idle below',
+        screen([
+          '● Ran 3 commands (ls -la)',
+          '● Called 1 MCP tool',
+          '▸ Thought for 14s',
+          '────────────────────',
+          '❯ ',
+          '────────────────────',
+          '  ? for shortcuts',
+        ]),
+      ],
+      [
+        'class-4a idle bare > prompt below long <studio-message> quoting modal phrases (boundary scrolled off)',
+        screen([
+          '<studio-message from="leader" kind="send">',
+          'Quoted text: "Do you trust" and "Quick safety check"',
+          ...Array.from({ length: 30 }, (_, i) => ` filler context line ${i}`),
+          'Also quoted: "Do you want to proceed?" and "AskUserQuestion"',
+          '</studio-message>',
+          '> ',
+        ]),
+      ],
+      [
+        'class-4b AGY Auto mode bare > composer above quoted modal phrases',
+        screen([
+          '<studio-message from="leader" kind="send">',
+          'Please verify "Do you trust", "Quick safety check", "Do you want to proceed?", "AskUserQuestion".',
+          '❯ 1. Yes',
+          '  2. No',
+          '</studio-message>',
+          '> Auto mode: edits & safe commands auto-approved',
+        ]),
+      ],
+      [
+        'class-4c boxed AGY Auto mode composer above quoted modal phrases',
+        screen([
+          '<studio-message from="leader" kind="send">',
+          'Quoted: "Do you trust" / "Quick safety check" / "Do you want to proceed?" / "AskUserQuestion"',
+          '❯ 1. Yes',
+          '  2. No',
+          '</studio-message>',
+          '╭──────────────────────────────────────────────────────╮',
+          '│ > Auto mode: edits & safe commands auto-approved     │',
+          '╰──────────────────────────────────────────────────────╯',
+        ]),
+      ],
+      [
+        'class-5a Interrupted · What should Claude do instead? with divider and shortcuts',
+        screen([
+          '✻ Worked for 9s',
+          '⎿ Interrupted · What should Claude do instead?',
+          '────────────────────',
+          '❯ ',
+          '────────────────────',
+          '  ? for shortcuts',
+        ]),
+      ],
+      [
+        'class-5b Interrupted · What should Claude do instead? with bare prompt only',
+        screen(['⎿ Interrupted · What should Claude do instead?', '❯ ']),
+      ],
+    ]
+    for (const [label, sample] of falsePositives) {
+      expect(detectInteractivePrompt(sample, { preRendered: true }), label).toBeNull()
+    }
+  })
+
+  it('v0.4.0: keeps 100% detection of real Claude/Codex/AGY/Kimi trust, login, permission, and AskUserQuestion modals', () => {
+    const realModals: Array<[string, string, string]> = [
+      [
+        'claude trust',
+        'trust',
+        screen([
+          'Do you trust the files in this folder?',
+          '',
+          '/Users/dev/agent-studio',
+          '',
+          '❯ 1. Yes, I trust this folder',
+          '  2. No, exit',
+          '',
+          'Enter to confirm · Esc to exit',
+        ]),
+      ],
+      [
+        'codex trust',
+        'trust',
+        screen([
+          'You are running Codex in /Users/dev/agent-studio',
+          '',
+          '❯ 1. Yes, I trust this directory',
+          '  2. No, exit',
+          '',
+          'Press enter to confirm or esc to cancel',
+        ]),
+      ],
+      [
+        'agy trust',
+        'trust',
+        screen([
+          'Do you trust the files in this folder?',
+          '/Users/dev/agent-studio',
+          '❯ Yes, I trust this folder',
+          '  No, exit',
+        ]),
+      ],
+      [
+        'kimi quick safety check',
+        'trust',
+        screen([
+          'Quick safety check',
+          'Kimi wants to access files in /Users/dev/agent-studio',
+          '❯ Trust and continue',
+          '  Cancel',
+          '↑↓ to navigate · Enter to select',
+        ]),
+      ],
+      [
+        'kimi login',
+        'login',
+        screen([
+          '╭────────────────────────────────────╮',
+          '│ Authentication required            │',
+          '│ ❯ 1. Log in with browser           │',
+          '│   2. Paste your API key            │',
+          '╰────────────────────────────────────╯',
+          '↑↓ to navigate · Enter to select',
+        ]),
+      ],
+      [
+        'codex login',
+        'login',
+        screen([
+          'Sign in to Codex',
+          '❯ 1. Sign in with ChatGPT',
+          '  2. Enter your API key',
+          'Press enter to confirm or esc to cancel',
+        ]),
+      ],
+      [
+        'claude permission',
+        'permission',
+        screen([
+          '╭────────────────────────────────────────────╮',
+          '│ Bash(pnpm test)                            │',
+          '│ Do you want to proceed?                    │',
+          '│ ❯ 1. Yes                                   │',
+          "│   2. Yes, and don't ask again              │",
+          '│   3. No                                    │',
+          '╰────────────────────────────────────────────╯',
+          'Esc to cancel',
+        ]),
+      ],
+      [
+        'codex permission',
+        'permission',
+        screen([
+          '● Would you like to run the following command?',
+          '└ bash -lc "pnpm test"',
+          '',
+          '❯ 1. Yes, proceed',
+          '  2. No, and tell Codex what to do differently',
+          'Press enter to confirm or esc to cancel',
+        ]),
+      ],
+      [
+        'agy permission',
+        'permission',
+        screen([
+          'Allow command execution of "git status"?',
+          '❯ Yes, allow once',
+          '  Yes, allow always',
+          '  No',
+        ]),
+      ],
+      [
+        'claude AskUserQuestion',
+        'question',
+        screen([
+          'Question 1 of 1',
+          'AskUserQuestion: Which test database should we use?',
+          '❯ PostgreSQL (Recommended)',
+          '  SQLite',
+          '  Type something.',
+          'Enter to select · ↑/↓ to navigate',
+        ]),
+      ],
+    ]
+    for (const [label, expectedKind, sample] of realModals) {
+      const match = detectInteractivePrompt(sample, { preRendered: true })
+      expect(match?.kind, label).toBe(expectedKind)
+    }
+  })
 })
 
 describe('encodeTerminalKey', () => {

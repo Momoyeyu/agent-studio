@@ -1,7 +1,14 @@
 import { fileURLToPath } from 'node:url'
-import { type BaseWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from 'electron'
+import {
+  type BaseWindow,
+  dialog,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  shell,
+} from 'electron'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
-import type { CommandPresetInput } from '../shared/types.ts'
+import type { CommandPresetInput, RecoverySettings } from '../shared/types.ts'
 import type { KernelClient } from './kernel-client.ts'
 
 export const WINDOWS_TITLE_BAR_OVERLAY: Record<'dark' | 'light', Electron.TitleBarOverlayOptions> =
@@ -10,7 +17,7 @@ export const WINDOWS_TITLE_BAR_OVERLAY: Record<'dark' | 'light', Electron.TitleB
     light: { color: '#ffffff', symbolColor: '#1e293b', height: 48 },
   }
 
-const isTrustedSender = (event: IpcMainInvokeEvent): boolean => {
+const isTrustedSender = (event: Pick<IpcMainInvokeEvent, 'senderFrame'>): boolean => {
   const url = event.senderFrame?.url ?? ''
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl && url.startsWith(devUrl)) return true
@@ -24,6 +31,16 @@ const guarded = <T extends unknown[], R>(
   ipcMain.handle(channel, async (event, ...args) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender')
     return handler(event, ...(args as T))
+  })
+}
+
+const onGuarded = <T extends unknown[]>(
+  channel: string,
+  handler: (event: IpcMainEvent, ...args: T) => void
+) => {
+  ipcMain.on(channel, (event, ...args) => {
+    if (!isTrustedSender(event)) return
+    handler(event, ...(args as T))
   })
 }
 
@@ -129,18 +146,23 @@ export const registerIpcHandlers = (
     kernel.call('message.send', input)
   )
 
-  guarded(IPC.TERMINAL_INPUT, (_e, input: { node_id: string; data: string }) =>
-    kernel.call('terminal.input', input)
-  )
-  guarded(IPC.TERMINAL_COMPOSING, (_e, input: { node_id: string; composing: boolean }) =>
-    kernel.call('terminal.composing', input)
-  )
+  onGuarded(IPC.TERMINAL_INPUT, (_e, input: { node_id?: unknown; data?: unknown }) => {
+    if (typeof input?.node_id !== 'string' || typeof input?.data !== 'string') return
+    void kernel.terminalInput(input.node_id, input.data).catch(() => undefined)
+  })
+  onGuarded(IPC.TERMINAL_COMPOSING, (_e, input: { node_id?: unknown; composing?: unknown }) => {
+    if (typeof input?.node_id !== 'string') return
+    void kernel.setTerminalComposing(input.node_id, input.composing === true).catch(() => undefined)
+  })
   guarded(IPC.TERMINAL_RESIZE, (_e, input: { node_id: string; cols: number; rows: number }) =>
     kernel.call('terminal.resize', input)
   )
   guarded(IPC.TERMINAL_HISTORY, (_e, input: { node_id: string }) =>
     kernel.call('terminal.history', input)
   )
+  guarded(IPC.TERMINAL_SUBSCRIBE, async (_e, input: { node_id?: unknown }) => {
+    kernel.setActiveTerminal(typeof input?.node_id === 'string' ? input.node_id : null)
+  })
 
   guarded(IPC.PRESET_UPSERT, (_e, input: CommandPresetInput) =>
     kernel.call('preset.upsert', input as unknown as Record<string, unknown>)
@@ -150,6 +172,22 @@ export const registerIpcHandlers = (
 
   guarded(IPC.SKILL_STATUS, () => kernel.call('skill.status'))
   guarded(IPC.SKILL_INSTALL, () => kernel.call('skill.install'))
+
+  guarded(IPC.SETTINGS_GET, () => kernel.getSettings())
+  guarded(IPC.SETTINGS_UPDATE, (_e, input: Partial<RecoverySettings>) =>
+    kernel.updateSettings({
+      ...(typeof input?.auto_restore_on_startup === 'boolean'
+        ? { auto_restore_on_startup: input.auto_restore_on_startup }
+        : {}),
+      ...(typeof input?.auto_continue_interrupted === 'boolean'
+        ? { auto_continue_interrupted: input.auto_continue_interrupted }
+        : {}),
+    })
+  )
+  guarded(IPC.RECOVERY_GET_STATUS, () => kernel.getRecoveryStatus())
+  guarded(IPC.RECOVERY_CANCEL, () => kernel.cancelRecovery())
+  guarded(IPC.RECOVERY_RETRY_FAILED, () => kernel.retryFailedRecovery())
+  guarded(IPC.RECOVERY_DISMISS, () => kernel.dismissRecovery())
 
   guarded(IPC.THEME_CHANGE, async (_e, input: { theme?: string }) => {
     if (process.platform !== 'win32') return

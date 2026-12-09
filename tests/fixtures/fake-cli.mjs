@@ -1,4 +1,6 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const name = process.env.AGENT_STUDIO_NAME ?? 'unknown'
 const initialMode = process.env.FAKE_CLI_MODE ?? 'ready'
@@ -13,6 +15,13 @@ let rawMode = false
 let buffer = ''
 let selectedIndex = 0
 let draft = ''
+let continueCount = 0
+let busyTimer = null
+let streamTimer = null
+let streamSeq = 0
+let streamBuffer = ''
+
+const BRAILLE_FRAMES = ['⢿', '⣻', '⣽', '⣾', '⣷', '⣯', '⣟', '⡿']
 
 const prompt = () => process.stdout.write('\r\n❯ ')
 
@@ -22,12 +31,96 @@ const enableRawMode = () => {
 }
 
 const enterReady = () => {
+  if (busyTimer) {
+    clearInterval(busyTimer)
+    busyTimer = null
+  }
   mode = 'ready'
   buffer = ''
   draft = ''
   selectedIndex = 0
   process.stdout.write(`\r\nFAKE READY ${name}`)
   prompt()
+}
+
+const enterBusy = () => {
+  if (busyTimer) clearInterval(busyTimer)
+  mode = 'ready'
+  buffer = ''
+  let tick = 0
+  const renderBusy = () => {
+    const frame = BRAILLE_FRAMES[tick % BRAILLE_FRAMES.length]
+    tick += 1
+    process.stdout.write(
+      `\r\n${frame} Running command... ${tick}s\r\n  └ Tip: Use @ to include files in your prompt\r\nesc to cancel · auto · Gemini`
+    )
+  }
+  renderBusy()
+  busyTimer = setInterval(renderBusy, 120)
+}
+
+const dumpProxyEnv = () => {
+  const keys = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
+  for (const key of keys) {
+    process.stdout.write(`\r\nPROXY[${name}] ${key}=${process.env[key] ?? '<unset>'}`)
+  }
+  process.stdout.write(`\r\nENVDUMP_DONE[${name}]`)
+}
+
+const startStreaming = () => {
+  if (streamTimer) return
+  const intervalMs = Math.max(5, Number(process.env.FAKE_CLI_STREAM_INTERVAL_MS ?? 20) || 20)
+  const byteTarget = Math.max(16, Number(process.env.FAKE_CLI_STREAM_BYTES ?? 200) || 200)
+  streamTimer = setInterval(() => {
+    streamSeq += 1
+    const payload = `chunk-${streamSeq}-`.padEnd(byteTarget, 'x')
+    process.stdout.write(`\x1b[36m[stream ${streamSeq}]\x1b[0m ${payload}\r\n`)
+  }, intervalMs)
+}
+
+const stopStreaming = () => {
+  if (streamTimer) {
+    clearInterval(streamTimer)
+    streamTimer = null
+  }
+}
+
+const enterStream = () => {
+  enableRawMode()
+  mode = 'stream'
+  streamBuffer = ''
+  process.stdout.write(`\r\nSTREAM READY ${name}\r\n❯ `)
+  if (process.env.FAKE_CLI_STREAM_AUTOSTART !== '0') startStreaming()
+}
+
+const handleStreamText = (text) => {
+  if (text === '\u0003') {
+    process.exit(0)
+  }
+  const hex = Buffer.from(text, 'utf8').toString('hex')
+  process.stdout.write(`\r\nSTREAM_ECHO[${hex}]`)
+  streamBuffer += text
+  while (streamBuffer.includes('\r') || streamBuffer.includes('\n')) {
+    const match = /[\r\n]/.exec(streamBuffer)
+    const line = streamBuffer
+      .slice(0, match.index)
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: strips bracketed-paste markers
+      .replace(/\u001b\[200~|\u001b\[201~/g, '')
+      .trim()
+    streamBuffer = streamBuffer.slice(match.index + match[0].length)
+    if (line === 'STREAM:stop') {
+      stopStreaming()
+      process.stdout.write('\r\nSTREAM_STOPPED\r\n❯ ')
+    } else if (line === 'STREAM:start') {
+      startStreaming()
+      process.stdout.write('\r\nSTREAM_STARTED\r\n❯ ')
+    } else if (line === 'ENVDUMP') {
+      dumpProxyEnv()
+      process.stdout.write('\r\n❯ ')
+    } else if (line === 'PIDINFO') {
+      process.stdout.write(`\r\nPIDINFO ${process.pid}\r\n❯ `)
+    }
+  }
 }
 
 const renderTrust = () => {
@@ -216,6 +309,38 @@ const handleReadyText = (text) => {
       enterKeyprobe()
       continue
     }
+    if (line === 'BUSY') {
+      enterBusy()
+      continue
+    }
+    if (line === 'IDLE') {
+      enterReady()
+      continue
+    }
+    if (line === 'continue') {
+      continueCount += 1
+      process.stdout.write(`\r\nCONTINUE[${name}] ${continueCount}\r\n✻ Worked for 1s`)
+      prompt()
+      continue
+    }
+    if (line === 'ENVDUMP') {
+      dumpProxyEnv()
+      prompt()
+      continue
+    }
+    if (line === 'PIDINFO') {
+      process.stdout.write(`\r\nPIDINFO ${process.pid}`)
+      prompt()
+      continue
+    }
+    if (line === 'SPAWN:child') {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+      })
+      process.stdout.write(`\r\nCHILD_PID ${child.pid}`)
+      prompt()
+      continue
+    }
     if (line.startsWith('RUN:')) {
       const args = line.slice(4).trim().split(/\s+/)
       try {
@@ -243,13 +368,47 @@ if (initialMode === 'trust') {
   enterQuestion()
 } else if (initialMode === 'keyprobe') {
   enterKeyprobe()
+} else if (initialMode === 'stream') {
+  enterStream()
+} else if (initialMode === 'recovery') {
+  const stateFile =
+    process.env.FAKE_CLI_STATE_FILE ??
+    (process.env.FAKE_CLI_STATE_DIR
+      ? join(
+          process.env.FAKE_CLI_STATE_DIR,
+          `${process.env.AGENT_STUDIO_NODE_ID ?? 'unknown'}.state`
+        )
+      : '')
+  const alreadyBooted =
+    Boolean(stateFile) &&
+    existsSync(stateFile) &&
+    readFileSync(stateFile, 'utf8').includes('booted')
+  if (process.env.FAKE_CLI_START_BUSY === '1' && !alreadyBooted) {
+    if (stateFile) writeFileSync(stateFile, 'booted\n', 'utf8')
+    enterBusy()
+  } else {
+    if (stateFile) writeFileSync(stateFile, 'booted\n', 'utf8')
+    enterReady()
+  }
 } else {
   process.stdout.write(`FAKE READY ${name}`)
   prompt()
 }
 
+if (process.env.FAKE_CLI_PID_DIR) {
+  writeFileSync(
+    join(process.env.FAKE_CLI_PID_DIR, `${process.env.AGENT_STUDIO_NODE_ID ?? 'unknown'}.pid`),
+    String(process.pid),
+    'utf8'
+  )
+}
+
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (text) => {
+  if (mode === 'stream') {
+    handleStreamText(text)
+    return
+  }
   if (mode === 'keyprobe') {
     handleKeyprobeText(text)
     return

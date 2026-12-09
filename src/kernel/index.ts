@@ -14,6 +14,7 @@ import {
   studioHome,
 } from './paths.ts'
 import { PtyManager } from './pty-manager.ts'
+import { RecoveryManager, type RecoveryManagerOptions } from './recovery.ts'
 import { startControlServer } from './server.ts'
 import { StudioService } from './service.ts'
 
@@ -27,7 +28,15 @@ const resolveCliEntry = (): string => {
   return resolve(moduleDir, '../cli/studio.ts')
 }
 
-export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: string } = {}) => {
+export const bootstrapKernel = async (
+  options: {
+    dbPath?: string
+    masterToken?: string
+    autoRestore?: boolean
+    recoveryOptions?: RecoveryManagerOptions
+    onShutdownRequest?: () => void
+  } = {}
+) => {
   const dbPath = options.dbPath ?? defaultDbPath()
   const masterToken =
     options.masterToken ?? process.env.AGENT_STUDIO_MASTER_TOKEN ?? randomBytes(32).toString('hex')
@@ -62,36 +71,74 @@ export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: 
     })
   )
 
-  let serverUrl = ''
-  service = new StudioService(db, pty, {
-    projects: () => broadcast({ type: 'projects', projects: db.listProjects() }),
-    tasks: (projectId) =>
-      broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
-    nodes: emitNodes,
-    presets: () => broadcast({ type: 'presets', presets: db.listPresets() }),
-    handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
-    handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
-    interaction: (interaction) => broadcast({ type: 'interaction', interaction }),
-    interactionCleared: (nodeId, taskId) =>
-      broadcast({ type: 'interaction_cleared', node_id: nodeId, task_id: taskId }),
-  })
+  const recovery = new RecoveryManager(
+    db,
+    pty,
+    (status) => broadcast({ type: 'recovery', status }),
+    options.recoveryOptions
+  )
 
-  const server = await startControlServer({ service, masterToken })
+  let serverUrl = ''
+  service = new StudioService(
+    db,
+    pty,
+    {
+      projects: () => broadcast({ type: 'projects', projects: db.listProjects() }),
+      tasks: (projectId) =>
+        broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
+      nodes: emitNodes,
+      presets: () => broadcast({ type: 'presets', presets: db.listPresets() }),
+      handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
+      handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
+      interaction: (interaction) => broadcast({ type: 'interaction', interaction }),
+      interactionCleared: (nodeId, taskId) =>
+        broadcast({ type: 'interaction_cleared', node_id: nodeId, task_id: taskId }),
+      recovery: (status) => broadcast({ type: 'recovery', status }),
+    },
+    recovery
+  )
+
+  const server = await startControlServer({
+    service,
+    masterToken,
+    onShutdown: () => options.onShutdownRequest?.(),
+  })
   serverUrl = server.url
   broadcast = server.broadcast
+
+  if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
+    setImmediate(() => {
+      void recovery.start({ auto: true })
+    })
+  }
+
+  let shutdownPromise: Promise<void> | null = null
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise
+    shutdownPromise = (async () => {
+      recovery.stop()
+      try {
+        const entries = pty.captureShutdownRecoverySnapshot()
+        db.replaceRecoveryEntries(entries, { preserveUnresolvedFailed: true })
+      } catch {
+        // Best-effort recovery snapshot before graceful teardown.
+      }
+      await pty.stopAll({ graceful: true })
+      await server.close()
+      db.close()
+    })()
+    return shutdownPromise
+  }
 
   return {
     db,
     pty,
     service,
+    recovery,
     server,
     masterToken,
     binDir: cliBinDir(),
-    shutdown: async () => {
-      await pty.stopAll()
-      await server.close()
-      db.close()
-    },
+    shutdown,
   }
 }
 
@@ -101,7 +148,22 @@ const isMain = (() => {
 })()
 
 if (isMain) {
-  const kernel = await bootstrapKernel()
+  let shuttingDown = false
+  let shutdownFn: () => Promise<void> = async () => {}
+  const shutdown = async () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    const forceTimer = setTimeout(() => process.exit(0), 8500)
+    forceTimer.unref()
+    try {
+      await shutdownFn()
+    } finally {
+      clearTimeout(forceTimer)
+      process.exit(0)
+    }
+  }
+  const kernel = await bootstrapKernel({ onShutdownRequest: () => void shutdown() })
+  shutdownFn = kernel.shutdown
   process.stdout.write(
     `${JSON.stringify({
       type: 'studio-kernel-ready',
@@ -109,19 +171,6 @@ if (isMain) {
       token: kernel.masterToken,
     })}\n`
   )
-  let shuttingDown = false
-  const shutdown = async () => {
-    if (shuttingDown) return
-    shuttingDown = true
-    const forceTimer = setTimeout(() => process.exit(0), 5000)
-    forceTimer.unref()
-    try {
-      await kernel.shutdown()
-    } finally {
-      clearTimeout(forceTimer)
-      process.exit(0)
-    }
-  }
   process.on('SIGINT', () => void shutdown())
   process.on('SIGTERM', () => void shutdown())
   if (process.stdin instanceof Socket) {

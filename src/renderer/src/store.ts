@@ -5,6 +5,7 @@ import type {
   NodeHandoffState,
   NodeInteractionState,
   Project,
+  RecoveryStatus,
   StudioEvent,
   StudioSnapshot,
   Task,
@@ -41,6 +42,7 @@ export const useStudioStore = () => {
   const [interactionsByNode, setInteractionsByNode] = useState<
     Record<string, NodeInteractionState>
   >({})
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryStatus | null>(null)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -68,6 +70,7 @@ export const useStudioStore = () => {
   const selectedTaskIdRef = useRef<string | null>(null)
   const memoryRef = useRef<SelectionMemory | null>(null)
   const interactionsRef = useRef<Record<string, NodeInteractionState>>({})
+  const recoveryRevRef = useRef(0)
 
   selectedProjectIdRef.current = selectedProjectId
   selectedTaskIdRef.current = selectedTaskId
@@ -214,10 +217,22 @@ export const useStudioStore = () => {
             listener(event.node_id, event.data, event.end_offset)
           }
           break
+        case 'recovery':
+          recoveryRevRef.current += 1
+          setRecoveryStatus(event.status)
+          break
       }
     }
 
     const unsubscribe = api.onEvent(applyEvent)
+    const startRecoveryRev = recoveryRevRef.current
+    void api
+      .getRecoveryStatus()
+      .then((status) => {
+        if (disposed || recoveryRevRef.current !== startRecoveryRev || !status) return
+        setRecoveryStatus(status)
+      })
+      .catch(() => undefined)
     const startRev = { ...revRef.current }
     api
       .getSnapshot()
@@ -423,6 +438,25 @@ export const useStudioStore = () => {
     setNodes(next)
   }, [])
 
+  const applyRecoveryResult = useCallback((status: RecoveryStatus | undefined) => {
+    if (status && typeof status.phase === 'string') {
+      recoveryRevRef.current += 1
+      setRecoveryStatus(status)
+    }
+  }, [])
+
+  const cancelRecovery = useCallback(async () => {
+    applyRecoveryResult(await api.cancelRecovery())
+  }, [applyRecoveryResult])
+
+  const retryFailedRecovery = useCallback(async () => {
+    applyRecoveryResult(await api.retryFailedRecovery())
+  }, [applyRecoveryResult])
+
+  const dismissRecovery = useCallback(async () => {
+    applyRecoveryResult(await api.dismissRecovery())
+  }, [applyRecoveryResult])
+
   const onTerminalData = useCallback((listener: TerminalListener) => {
     terminalListeners.current.add(listener)
     return () => {
@@ -456,6 +490,7 @@ export const useStudioStore = () => {
     presets,
     handoffs,
     interactionsByNode,
+    recoveryStatus,
     selectedProjectId,
     selectedTaskId,
     selectedNodeId,
@@ -465,6 +500,9 @@ export const useStudioStore = () => {
     selectNodeAndMarkRead: selectNode,
     selectCreatedTask,
     upsertNode,
+    cancelRecovery,
+    retryFailedRecovery,
+    dismissRecovery,
     onTerminalData,
     onHandoffEvent,
     onInteractionEscalated,
