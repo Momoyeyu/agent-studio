@@ -6,6 +6,7 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
+  NodeHandoffState,
   NodeMovePosition,
   PresetModelsResult,
   Project,
@@ -60,6 +61,9 @@ const api = {
   setNodeSession: (task_id: string, target: string, session_id: string | null, restart = false) =>
     invoke<AgentNode>(IPC.NODE_SET_SESSION, { task_id, target, session_id, restart }),
   switchNode: (input: SwitchNodeInput) => invoke<SwitchNodeResult>(IPC.NODE_SWITCH, input),
+  retryHandoff: (task_id: string, target: string) =>
+    invoke<NodeHandoffState>(IPC.NODE_RETRY_HANDOFF, { task_id, target }),
+  dismissHandoff: (node_id: string) => invoke<void>(IPC.NODE_DISMISS_HANDOFF, { node_id }),
   markNodeRead: (task_id: string, node_id: string) =>
     invoke<void>(IPC.NODE_MARK_READ, { task_id, node_id }),
   sendMessage: (input: Record<string, unknown>) => invoke(IPC.MESSAGE_SEND, input),

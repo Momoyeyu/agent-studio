@@ -1,4 +1,4 @@
-import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -57,7 +57,14 @@ const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
   }
 }
 
-const normalizePathKey = (p: string): string => resolve(p).replace(/[\\/]+$/, '')
+const normalizePathKey = (p: string): string => {
+  const resolved = resolve(p)
+  try {
+    return realpathSync(resolved).replace(/[\\/]+$/, '')
+  } catch {
+    return resolved.replace(/[\\/]+$/, '')
+  }
+}
 
 const buildBrandGlobPatterns = (
   brand: string,
@@ -96,6 +103,10 @@ const buildBrandGlobPatterns = (
         push(join(root, 'sessions', '**', '*.json'))
         break
       case 'kimi':
+        push(join(root, '.kimi-code', 'sessions', '*', '*', 'agents', 'main', 'wire.jsonl'))
+        push(join(root, '.kimi-code', 'sessions', '*', '*', 'state.json'))
+        push(join(root, 'sessions', '*', '*', 'agents', 'main', 'wire.jsonl'))
+        push(join(root, 'sessions', '*', '*', 'state.json'))
         push(join(root, '.kimi', 'sessions', '*', '*', 'context.jsonl'))
         push(join(root, '.kimi', 'sessions', '*', '*', 'wire.jsonl'))
         push(join(root, 'sessions', '*', '*', 'context.jsonl'))
@@ -122,6 +133,81 @@ const readCodexSessionCwd = (file: string): string | null => {
   } catch {
     return null
   }
+}
+
+const kimiCodeIndexFiles = (roots: string[]): string[] => {
+  const files: string[] = []
+  for (const root of roots) {
+    for (const candidate of [
+      join(root, '.kimi-code', 'session_index.jsonl'),
+      join(root, 'session_index.jsonl'),
+    ]) {
+      if (!files.includes(candidate)) files.push(candidate)
+    }
+  }
+  return files
+}
+
+const readKimiCodeIndexEntries = (
+  file: string
+): Array<{ sessionId: string; sessionDir: string; workDir: string }> => {
+  if (!existsSync(file)) return []
+  try {
+    const raw = readFileSync(file, 'utf8')
+    const out: Array<{ sessionId: string; sessionDir: string; workDir: string }> = []
+    for (const line of raw.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      try {
+        const parsed = JSON.parse(trimmed) as {
+          sessionId?: string
+          sessionDir?: string
+          workDir?: string
+        }
+        if (
+          typeof parsed.sessionId === 'string' &&
+          parsed.sessionId.trim() &&
+          typeof parsed.workDir === 'string' &&
+          parsed.workDir.trim()
+        ) {
+          out.push({
+            sessionId: parsed.sessionId.trim(),
+            sessionDir: typeof parsed.sessionDir === 'string' ? parsed.sessionDir.trim() : '',
+            workDir: normalizePathKey(parsed.workDir),
+          })
+        }
+      } catch {
+        // Skip malformed trailing line during concurrent writes.
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+const snapshotKimiCodeIds = (files: string[]): Set<string> => {
+  const ids = new Set<string>()
+  for (const file of files) {
+    for (const entry of readKimiCodeIndexEntries(file)) {
+      ids.add(entry.sessionId)
+    }
+  }
+  return ids
+}
+
+const readKimiSessionDirAndCwd = (file: string): { id: string; cwd: string | null } => {
+  const isAgentWire =
+    basename(file) === 'wire.jsonl' &&
+    basename(dirname(file)) === 'main' &&
+    basename(dirname(dirname(file))) === 'agents'
+  const sessionDir = isAgentWire ? dirname(dirname(dirname(file))) : dirname(file)
+  const id = basename(sessionDir)
+  const state = safeReadJson<{ id?: string; cwd?: string }>(join(sessionDir, 'state.json'))
+  const resolvedId = typeof state?.id === 'string' && state.id.trim() ? state.id.trim() : id
+  const resolvedCwd =
+    typeof state?.cwd === 'string' && state.cwd.trim() ? normalizePathKey(state.cwd) : null
+  return { id: resolvedId, cwd: resolvedCwd }
 }
 
 const isAgyConversationInternal = (convDbPath: string, uuid: string): boolean => {
@@ -224,7 +310,9 @@ const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined)
   if (brand === 'agy') {
     list.push(/--conversation[=\s]+([0-9a-fA-F-]{36})/)
   } else if (brand === 'kimi') {
-    list.push(/(?:kimi\s+(?:-r|--session)|--session)[=\s]+([A-Za-z0-9_-]+)/)
+    list.push(/│\s+Session:\s+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})/)
+    list.push(/\bSession:\s+(session_[0-9a-fA-F-]{36})\b/)
+    list.push(/(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+([A-Za-z0-9_-]+)/)
   }
   return list
 }
@@ -256,6 +344,7 @@ export interface SessionCaptureInput {
   signal: AbortSignal
   onCapture: (sessionId: string) => void
   timeoutMs?: number
+  excludeSessionIds?: Iterable<string>
 }
 
 export interface SessionCaptureHandle {
@@ -273,6 +362,15 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   const globPatterns = buildBrandGlobPatterns(brand, spec, cwd, roots)
   const stdoutRegexes = buildStdoutRegexes(brand, spec)
   const agyLastFiles = brand === 'agy' ? agyLastConversationFiles(roots) : []
+  const kimiIndexFiles = brand === 'kimi' ? kimiCodeIndexFiles(roots) : []
+
+  const excludedIds = new Set<string>()
+  if (input.excludeSessionIds) {
+    for (const rawId of input.excludeSessionIds) {
+      const trimmed = rawId?.trim()
+      if (trimmed) excludedIds.add(trimmed)
+    }
+  }
 
   // Snapshot pre-existing state synchronously BEFORE the child writes anything
   const existingFiles = new Set<string>()
@@ -283,15 +381,22 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   for (const file of agyLastFiles) {
     initialAgyLast.set(file, readAgyLastConversationForCwd(file, normalizedCwd))
   }
+  const initialKimiIds = brand === 'kimi' ? snapshotKimiCodeIds(kimiIndexFiles) : new Set<string>()
   const initialOpenCodeIds = brand === 'opencode' ? snapshotOpenCodeIds(roots) : new Set<string>()
+  for (const id of excludedIds) {
+    initialKimiIds.add(id)
+    initialOpenCodeIds.add(id)
+  }
 
   let captured: string | null = null
   let stopped = false
 
-  const emit = (sessionId: string): string => {
+  const emit = (sessionId: string): string | null => {
+    const trimmed = sessionId.trim()
+    if (!trimmed || excludedIds.has(trimmed)) return null
     if (!captured) {
-      captured = sessionId
-      onCapture(sessionId)
+      captured = trimmed
+      onCapture(trimmed)
     }
     return captured
   }
@@ -299,12 +404,19 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   const probeOnce = (): string | null => {
     if (captured) return captured
 
-    // 1. Check stdout regexes (handles exit banners & startup banners)
+    // 1. Check stdout regexes (handles exit banners & startup banners; skips excluded predecessor IDs)
     if (stdoutRegexes.length > 0) {
       const clean = stripAnsi(input.getOutput())
       for (const regex of stdoutRegexes) {
-        const match = regex.exec(clean)
-        if (match?.[1]) return emit(match[1])
+        const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
+        const globalRe = new RegExp(regex.source, flags)
+        for (const match of clean.matchAll(globalRe)) {
+          const candidate = match[1]?.trim()
+          if (candidate && !excludedIds.has(candidate)) {
+            const emitted = emit(candidate)
+            if (emitted) return emitted
+          }
+        }
       }
     }
 
@@ -313,12 +425,37 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
       for (const file of agyLastFiles) {
         const current = readAgyLastConversationForCwd(file, normalizedCwd)
         const before = initialAgyLast.get(file) ?? null
-        if (current && current !== before && UUID_EXACT.test(current)) {
+        if (
+          current &&
+          current !== before &&
+          !excludedIds.has(current) &&
+          UUID_EXACT.test(current)
+        ) {
           try {
             if (statSync(file).mtimeMs >= startedAt - 2000) {
-              return emit(current)
+              const emitted = emit(current)
+              if (emitted) return emitted
             }
           } catch {}
+        }
+      }
+    }
+
+    // 2.5 For Kimi Code 2.9+: check session_index.jsonl (exact workDir match!)
+    if (brand === 'kimi') {
+      for (const file of kimiIndexFiles) {
+        if (!existsSync(file)) continue
+        try {
+          if (statSync(file).mtimeMs < startedAt - 2000) continue
+        } catch {
+          continue
+        }
+        const entries = readKimiCodeIndexEntries(file)
+        for (let i = entries.length - 1; i >= 0; i -= 1) {
+          const entry = entries[i]
+          if (entry && !initialKimiIds.has(entry.sessionId) && entry.workDir === normalizedCwd) {
+            return emit(entry.sessionId)
+          }
         }
       }
     }
@@ -338,11 +475,23 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
           try {
             const stat = statSync(file)
             if (stat.mtimeMs < startedAt - 2000) continue
-            const id =
-              brand === 'kimi' && (file.endsWith('context.jsonl') || file.endsWith('wire.jsonl'))
-                ? basename(dirname(file))
-                : sessionIdFromFile(file)
-            if (!id) continue
+            let id = ''
+            if (brand === 'kimi') {
+              if (
+                file.endsWith('state.json') ||
+                file.endsWith('wire.jsonl') ||
+                file.endsWith('context.jsonl')
+              ) {
+                const parsed = readKimiSessionDirAndCwd(file)
+                if (parsed.cwd && parsed.cwd !== normalizedCwd) continue
+                id = parsed.id
+              } else {
+                id = sessionIdFromFile(file)
+              }
+            } else {
+              id = sessionIdFromFile(file)
+            }
+            if (!id || excludedIds.has(id)) continue
             if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
               continue
             }
@@ -366,6 +515,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     globPatterns.length > 0 ||
     stdoutRegexes.length > 0 ||
     agyLastFiles.length > 0 ||
+    kimiIndexFiles.length > 0 ||
     brand === 'opencode'
 
   const done = (async () => {
@@ -477,9 +627,30 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
       case 'codex': {
         addGlob(join(root, '.codex', 'sessions', '**', `*${sessionId}*.jsonl`))
         addGlob(join(root, 'sessions', '**', `*${sessionId}*.jsonl`))
+        addGlob(join(root, '.codex', 'archived_sessions', `*${sessionId}*.jsonl`))
+        addGlob(join(root, 'archived_sessions', `*${sessionId}*.jsonl`))
         break
       }
       case 'kimi': {
+        addGlob(
+          join(root, '.kimi-code', 'sessions', '*', sessionId, 'agents', 'main', 'wire.jsonl')
+        )
+        addGlob(join(root, 'sessions', '*', sessionId, 'agents', 'main', 'wire.jsonl'))
+        if (found.length === 0) {
+          addGlob(
+            join(
+              root,
+              '.kimi-code',
+              'sessions',
+              '*',
+              `*${sessionId}*`,
+              'agents',
+              'main',
+              'wire.jsonl'
+            )
+          )
+          addGlob(join(root, 'sessions', '*', `*${sessionId}*`, 'agents', 'main', 'wire.jsonl'))
+        }
         addGlob(join(root, '.kimi', 'sessions', '*', sessionId, 'context.jsonl'))
         addGlob(join(root, 'sessions', '*', sessionId, 'context.jsonl'))
         addGlob(join(root, '.kimi', 'sessions', '*', sessionId, 'wire.jsonl'))

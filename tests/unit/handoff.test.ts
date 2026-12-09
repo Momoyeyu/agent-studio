@@ -1,9 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildHandoffPrompt, validateSwitchRequest } from '../../src/kernel/handoff.ts'
-import { locateSessionTranscripts } from '../../src/kernel/session-capture.ts'
+import {
+  buildHandoffPrompt,
+  createHandoffArtifact,
+  extractTranscriptDigest,
+  validateSwitchRequest,
+} from '../../src/kernel/handoff.ts'
+import { detectInteractiveBlocker, isPromptReady } from '../../src/kernel/input-writer.ts'
+import { locateSessionTranscripts, startSessionCapture } from '../../src/kernel/session-capture.ts'
+import { formatShortSessionId, PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 const tempDirs: string[] = []
 
@@ -260,5 +267,288 @@ describe('buildHandoffPrompt', () => {
     expect(prompt).toContain('尚未捕获')
     expect(prompt).not.toContain('studio whoami')
     expect(prompt).not.toContain('交接备注')
+  })
+
+  it('locates and captures Kimi Code 2.9+ (~/.kimi-code) sessions and transcripts', () => {
+    const home = mkdtempSync(join(tmpdir(), 'studio-kimi29-home-'))
+    tempDirs.push(home)
+    const cwd = '/tmp/kimi-proj'
+    const sid = 'session_0536ccd0-c8b4-4429-b0af-60d6f3d495c9'
+    const wireFile = touch(
+      join(
+        home,
+        '.kimi-code',
+        'sessions',
+        'wd_kimi_proj_1234',
+        sid,
+        'agents',
+        'main',
+        'wire.jsonl'
+      ),
+      [
+        JSON.stringify({
+          type: 'turn.prompt',
+          input: [{ type: 'text', text: 'Implement auth middleware' }],
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          event: {
+            type: 'content.part',
+            part: { type: 'text', text: 'Auth middleware added in src/auth.ts' },
+          },
+        }),
+      ].join('\n')
+    )
+
+    expect(
+      locateSessionTranscripts({ brand: 'kimi', cwd, sessionId: sid, baseHome: home })
+    ).toEqual([wireFile])
+
+    const captured: string[] = []
+    const ac = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'kimi',
+      cwd,
+      startedAt: Date.now(),
+      getOutput: () => `│  Session:   ${sid}  │\n`,
+      signal: ac.signal,
+      onCapture: (id) => captured.push(id),
+    })
+    expect(handle.flushNow()).toBe(sid)
+    expect(captured).toEqual([sid])
+    handle.stop()
+    ac.abort()
+  })
+
+  it('extracts last 5 user prompts and assistant replies across all transcript schemas and writes workspace handoff.md', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'studio-digest-'))
+    tempDirs.push(tmp)
+
+    const kimiWire = touch(
+      join(tmp, 'wire.jsonl'),
+      [
+        ...Array.from({ length: 7 }, (_, i) =>
+          JSON.stringify({
+            type: 'turn.prompt',
+            input: [{ type: 'text', text: `Kimi user prompt #${i + 1}` }],
+          })
+        ),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          event: { type: 'content.part', part: { type: 'text', text: 'Kimi final reply' } },
+        }),
+      ].join('\n')
+    )
+    const kimiDigest = extractTranscriptDigest({ brand: 'kimi', transcriptPaths: [kimiWire] })
+    expect(kimiDigest.recentUserPrompts).toEqual([
+      'Kimi user prompt #3',
+      'Kimi user prompt #4',
+      'Kimi user prompt #5',
+      'Kimi user prompt #6',
+      'Kimi user prompt #7',
+    ])
+    expect(kimiDigest.recentAssistantOutputs).toEqual(['Kimi final reply'])
+
+    const claudeFile = touch(
+      join(tmp, 'claude.jsonl'),
+      [
+        JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: 'Fix sidebar spacing' },
+        }),
+        JSON.stringify({
+          type: 'assistant',
+          message: {
+            role: 'assistant',
+            content: [
+              { type: 'thinking', thinking: 'internal' },
+              { type: 'text', text: 'Fixed TreeItem layout.' },
+            ],
+          },
+        }),
+      ].join('\n')
+    )
+    const claudeDigest = extractTranscriptDigest({ brand: 'claude', transcriptPaths: [claudeFile] })
+    expect(claudeDigest.recentUserPrompts).toEqual(['Fix sidebar spacing'])
+    expect(claudeDigest.recentAssistantOutputs).toEqual(['Fixed TreeItem layout.'])
+
+    const codexFile = touch(
+      join(tmp, 'codex.jsonl'),
+      [
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [
+              { type: 'input_text', text: '<environment_context>cwd</environment_context>' },
+            ],
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: 'Audit handoff delivery' }],
+          },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          payload: {
+            type: 'message',
+            role: 'assistant',
+            content: [{ type: 'output_text', text: 'Found 3 race conditions.' }],
+          },
+        }),
+      ].join('\n')
+    )
+    const codexDigest = extractTranscriptDigest({ brand: 'codex', transcriptPaths: [codexFile] })
+    expect(codexDigest.recentUserPrompts).toEqual(['Audit handoff delivery'])
+    expect(codexDigest.recentAssistantOutputs).toEqual(['Found 3 race conditions.'])
+
+    const agyFile = touch(
+      join(tmp, 'transcript.jsonl'),
+      [
+        JSON.stringify({
+          type: 'USER_INPUT',
+          content: '<USER_REQUEST>\nShip v0.2.2\n</USER_REQUEST>',
+        }),
+        JSON.stringify({
+          type: 'PLANNER_RESPONSE',
+          response: 'Working on v0.2.2 handoff fixes.',
+        }),
+      ].join('\n')
+    )
+    const agyDigest = extractTranscriptDigest({ brand: 'agy', transcriptPaths: [agyFile] })
+    expect(agyDigest.recentUserPrompts).toEqual(['Ship v0.2.2'])
+    expect(agyDigest.recentAssistantOutputs).toEqual(['Working on v0.2.2 handoff fixes.'])
+
+    const projectDir = join(tmp, 'project')
+    mkdirSync(projectDir, { recursive: true })
+    const artifact = createHandoffArtifact({
+      projectRootDir: projectDir,
+      taskId: 't-1',
+      taskName: 'release-022',
+      nodeId: 'n-boss',
+      nodeName: 'boss',
+      nodeRole: 'leader',
+      previousCliLabel: 'Kimi Code',
+      previousBrand: 'kimi',
+      previousSessionId: 'session_123',
+      nextCliLabel: 'Codex',
+      transcriptPaths: [kimiWire],
+      terminalRawHistory: '\u001b[32mAll unit tests passed\u001b[0m\r\n',
+      handoffNote: '继续完成发布',
+    })
+    const md = readFileSync(artifact.handoffFilePath, 'utf8')
+    expect(md).toContain('Kimi Code → Codex')
+    expect(md).toContain('Kimi user prompt #7')
+    expect(md).toContain('Kimi final reply')
+    expect(artifact.frozenTerminalPath).not.toBeNull()
+    expect(readFileSync(artifact.frozenTerminalPath ?? '', 'utf8')).toContain(
+      'All unit tests passed'
+    )
+  })
+
+  it('blocks handoff prompt injection during real Claude/AGY/Kimi trust and migration modals', () => {
+    const claudeTrust = [
+      'Quick safety check: Is this a project you created or one you trust?',
+      ' ❯ No, exit',
+      '   Yes, I trust this folder',
+      ' Enter to confirm · Esc to cancel',
+    ].join('\n')
+    expect(detectInteractiveBlocker(claudeTrust, { preRendered: true })).toBe('信任目录确认')
+    expect(isPromptReady(claudeTrust, PUBLIC_CLI_CAPABILITIES.claude, { preRendered: true })).toBe(
+      false
+    )
+
+    const kimiTrust = [
+      'Trust this project?',
+      '↑↓ navigate · Enter select · Esc exit',
+      ' ❯ Trust and continue',
+    ].join('\n')
+    expect(detectInteractiveBlocker(kimiTrust, { preRendered: true })).toBe('信任目录确认')
+    expect(isPromptReady(kimiTrust, PUBLIC_CLI_CAPABILITIES.kimi, { preRendered: true })).toBe(
+      false
+    )
+
+    const kimiMigration = [
+      'Model migration available',
+      '↑↓ navigate · Enter select · Esc cancel',
+      ' ❯ Switch to new model',
+    ].join('\n')
+    expect(detectInteractiveBlocker(kimiMigration, { preRendered: true })).toBe('模型迁移提示')
+    expect(isPromptReady(kimiMigration, PUBLIC_CLI_CAPABILITIES.kimi, { preRendered: true })).toBe(
+      false
+    )
+  })
+
+  it('never re-captures a predecessor session ID echoed in a handoff prompt', () => {
+    const home = mkdtempSync(join(tmpdir(), 'studio-capture-exclude-'))
+    tempDirs.push(home)
+    const cwd = join(home, 'workspace')
+    mkdirSync(cwd, { recursive: true })
+
+    const prevAgyUuid = '657496c3-8791-4ee8-9cf8-e87308c7f8af'
+    const prevKimiId = 'session_11111111-2222-4333-8444-555555555555'
+    const nextKimiId = 'session_aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const nextAgyUuid = '99999999-8888-4777-8666-555555555555'
+
+    // 1. Kimi echoing a predecessor bare UUID in prompt text must NOT capture it
+    let kimiOutput = `- 前序 CLI：Antigravity CLI | Session: ${prevAgyUuid}\n- 前序会话：${prevAgyUuid}\n`
+    const capturedKimi: string[] = []
+    const ac1 = new AbortController()
+    const h1 = startSessionCapture({
+      spec: undefined,
+      brand: 'kimi',
+      preset: {
+        id: 'kimi',
+        base_preset_id: 'kimi',
+        command: 'kimi',
+        args: [],
+        env: { HOME: home },
+      },
+      cwd,
+      startedAt: Date.now(),
+      getOutput: () => kimiOutput,
+      signal: ac1.signal,
+      excludeSessionIds: [prevAgyUuid, prevKimiId],
+      onCapture: (id) => capturedKimi.push(id),
+    })
+    expect(h1.flushNow()).toBeNull()
+    expect(capturedKimi).toEqual([])
+
+    // Even if excluded Kimi session appears first in stdout, skip it and capture the real new one
+    kimiOutput += `│  Session:   ${prevKimiId}  │\n│  Session:   ${nextKimiId}  │\n`
+    expect(h1.flushNow()).toBe(nextKimiId)
+    expect(capturedKimi).toEqual([nextKimiId])
+    h1.stop()
+    ac1.abort()
+
+    // 2. AGY skips excluded predecessor --conversation=<prev> and captures later <next>
+    const capturedAgy: string[] = []
+    const ac2 = new AbortController()
+    const h2 = startSessionCapture({
+      spec: PUBLIC_CLI_CAPABILITIES.agy?.session_capture,
+      brand: 'agy',
+      cwd,
+      startedAt: Date.now(),
+      getOutput: () =>
+        `Resuming from --conversation=${prevAgyUuid}\nCreated --conversation=${nextAgyUuid}\n`,
+      signal: ac2.signal,
+      excludeSessionIds: [prevAgyUuid],
+      onCapture: (id) => capturedAgy.push(id),
+    })
+    expect(h2.flushNow()).toBe(nextAgyUuid)
+    expect(capturedAgy).toEqual([nextAgyUuid])
+    h2.stop()
+    ac2.abort()
+
+    // 3. Short session ID badge strips common vendor prefixes (session_, ses_)
+    expect(formatShortSessionId(nextKimiId)).toBe('aaaaaaaa')
+    expect(formatShortSessionId('ses_9876543210abcdef')).toBe('98765432')
+    expect(formatShortSessionId(prevAgyUuid)).toBe('657496c3')
   })
 })
