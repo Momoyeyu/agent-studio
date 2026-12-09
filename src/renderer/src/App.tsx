@@ -27,7 +27,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
   Button,
   ConfirmDialog,
@@ -69,6 +69,7 @@ import {
 } from './components/Dialogs.tsx'
 import { BrandMark, CliIcon, RoleBadge } from './components/icons.tsx'
 import { OrgTree } from './components/OrgTree.tsx'
+import { RecoveryBanner } from './components/RecoveryBanner.tsx'
 import { TerminalView } from './components/TerminalView.tsx'
 import { useStudioStore } from './store.ts'
 import { useTheme } from './theme.ts'
@@ -480,7 +481,7 @@ export const App = () => {
     Boolean(currentInteraction) &&
     (currentInteraction?.escalated_to_user === true || currentHandoff?.status !== 'waiting_user')
 
-  const reportError = (err: unknown) => toast.error(errorMessage(err))
+  const reportError = useCallback((err: unknown) => toast.error(errorMessage(err)), [toast])
 
   const startNodeWithFeedback = async (node: AgentNode) => {
     if (startingNodeId === node.id) return
@@ -674,6 +675,14 @@ export const App = () => {
           )}
         </div>
       </header>
+
+      <RecoveryBanner
+        status={store.recoveryStatus}
+        onCancel={store.cancelRecovery}
+        onRetryFailed={store.retryFailedRecovery}
+        onDismiss={store.dismissRecovery}
+        onError={reportError}
+      />
 
       <div className="flex min-h-0 flex-1">
         <nav

@@ -14,11 +14,36 @@ import type {
   NodeStatus,
   PermissionMode,
   Project,
+  RecoveryEntry,
+  RecoveryItemState,
+  RecoverySettings,
+  RecoverySource,
   StudioMessage,
   Task,
 } from '../shared/types.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
+
+export const DEFAULT_RECOVERY_SETTINGS: RecoverySettings = {
+  auto_restore_on_startup: true,
+  auto_continue_interrupted: true,
+}
+
+export const recoveryPriority = (node: Pick<AgentNode, 'role'>, needsContinue: boolean): number =>
+  (needsContinue ? 100 : 0) + (node.role === 'leader' ? 10 : 0)
+
+export const hasResumableSession = (
+  node: Pick<AgentNode, 'session_id' | 'startup_command'>
+): boolean => {
+  if (node.session_id?.trim()) return true
+  const cmd = node.startup_command?.trim()
+  if (!cmd) return false
+  return (
+    /(?:^|\s)--(?:resume|conversation|session|continue)(?:[=:\s]|$)/i.test(cmd) ||
+    /(?:^|\s)-[rSc](?:\s|=|$)/.test(cmd) ||
+    /(?:^|\s)(?:resume|continue)(?:\s|$)/i.test(cmd)
+  )
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects (
@@ -86,6 +111,29 @@ CREATE TABLE IF NOT EXISTS command_presets (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recovery_entries (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  node_name TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'shutdown',
+  was_status TEXT NOT NULL,
+  needs_continue INTEGER NOT NULL DEFAULT 0,
+  had_interaction INTEGER NOT NULL DEFAULT 0,
+  session_id TEXT,
+  priority INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL DEFAULT 'pending',
+  error TEXT,
+  captured_at INTEGER NOT NULL,
+  continued_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
 `
 
 const parseJson = <T>(raw: unknown, fallback: T): T => {
@@ -170,10 +218,31 @@ const toMessage = (r: Row): StudioMessage => ({
     r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),
 })
 
+const toRecoveryEntry = (r: Row): RecoveryEntry => ({
+  node_id: String(r.node_id),
+  task_id: String(r.task_id),
+  project_id: String(r.project_id),
+  node_name: String(r.node_name),
+  source: (r.source === 'crash' ? 'crash' : 'shutdown') as RecoverySource,
+  was_status: String(r.was_status) as NodeStatus,
+  needs_continue: Number(r.needs_continue) === 1,
+  had_interaction: Number(r.had_interaction) === 1,
+  session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
+  priority: Number(r.priority ?? 0),
+  state: String(r.state) as RecoveryItemState,
+  error: r.error === null || r.error === undefined ? null : String(r.error),
+  captured_at: Number(r.captured_at),
+  continued_at:
+    r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at),
+  updated_at: Number(r.updated_at),
+})
+
 export class StudioDb {
   readonly db: DatabaseSync
+  private readonly isMemory: boolean
 
   constructor(path: string, options: { resetActiveStatuses?: boolean } = {}) {
+    this.isMemory = path === ':memory:'
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL;')
@@ -184,8 +253,68 @@ export class StudioDb {
     this.migrateSortOrder()
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
+      this.captureCrashRecoverySnapshot()
       this.resetActiveStatuses()
     }
+  }
+
+  private captureCrashRecoverySnapshot() {
+    const hasPendingShutdown = this.db
+      .prepare(
+        "SELECT 1 AS found FROM recovery_entries WHERE state = 'pending' AND source = 'shutdown' LIMIT 1"
+      )
+      .get()
+    if (hasPendingShutdown) return
+
+    const rows = this.db
+      .prepare(
+        `SELECT n.*, t.project_id AS project_id
+         FROM nodes n JOIN tasks t ON t.id = n.task_id
+         WHERE n.status IN ('starting', 'running', 'idle')
+         ORDER BY n.created_at ASC`
+      )
+      .all() as Row[]
+    if (rows.length === 0) return
+
+    const now = Date.now()
+    const continueGuardMs = 5 * 60 * 1000
+    const previousContinues = new Map<string, number | null>()
+    for (const r of this.db
+      .prepare('SELECT node_id, continued_at FROM recovery_entries')
+      .all() as Row[]) {
+      previousContinues.set(
+        String(r.node_id),
+        r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at)
+      )
+    }
+    const entries: RecoveryEntry[] = rows.map((r) => {
+      const node = toNode(r)
+      const prevContinuedAt = previousContinues.get(node.id) ?? null
+      const continuedRecently =
+        prevContinuedAt !== null &&
+        now - prevContinuedAt >= 0 &&
+        now - prevContinuedAt < continueGuardMs
+      const needsContinue =
+        node.status === 'running' && hasResumableSession(node) && !continuedRecently
+      return {
+        node_id: node.id,
+        task_id: String(r.task_id),
+        project_id: String(r.project_id),
+        node_name: node.name,
+        source: 'crash',
+        was_status: node.status,
+        needs_continue: needsContinue,
+        had_interaction: false,
+        session_id: node.session_id,
+        priority: recoveryPriority(node, needsContinue),
+        state: 'pending',
+        error: null,
+        captured_at: now,
+        continued_at: continuedRecently ? prevContinuedAt : null,
+        updated_at: now,
+      }
+    })
+    this.replaceRecoveryEntries(entries, { preserveUnresolvedFailed: true })
   }
 
   resetActiveStatuses() {
@@ -267,6 +396,13 @@ export class StudioDb {
   }
 
   close() {
+    if (!this.isMemory) {
+      try {
+        this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+      } catch {
+        // Best-effort WAL checkpoint; never block shutdown.
+      }
+    }
     this.db.close()
   }
 
@@ -869,5 +1005,151 @@ export class StudioDb {
     )
       .map(toMessage)
       .reverse()
+  }
+
+  getRecoverySettings(): RecoverySettings {
+    const row = this.db.prepare('SELECT value FROM app_settings WHERE key = ?').get('recovery') as
+      | Row
+      | undefined
+    const parsed = parseJson<Partial<RecoverySettings>>(row?.value, {})
+    return {
+      auto_restore_on_startup:
+        typeof parsed.auto_restore_on_startup === 'boolean'
+          ? parsed.auto_restore_on_startup
+          : DEFAULT_RECOVERY_SETTINGS.auto_restore_on_startup,
+      auto_continue_interrupted:
+        typeof parsed.auto_continue_interrupted === 'boolean'
+          ? parsed.auto_continue_interrupted
+          : DEFAULT_RECOVERY_SETTINGS.auto_continue_interrupted,
+    }
+  }
+
+  updateRecoverySettings(patch: Partial<RecoverySettings>): RecoverySettings {
+    const current = this.getRecoverySettings()
+    const next: RecoverySettings = {
+      auto_restore_on_startup:
+        typeof patch.auto_restore_on_startup === 'boolean'
+          ? patch.auto_restore_on_startup
+          : current.auto_restore_on_startup,
+      auto_continue_interrupted:
+        typeof patch.auto_continue_interrupted === 'boolean'
+          ? patch.auto_continue_interrupted
+          : current.auto_continue_interrupted,
+    }
+    this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('recovery', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run(JSON.stringify(next), Date.now())
+    return next
+  }
+
+  replaceRecoveryEntries(
+    entries: RecoveryEntry[],
+    options: { preserveUnresolvedFailed?: boolean } = {}
+  ) {
+    this.transaction(() => {
+      if (options.preserveUnresolvedFailed) {
+        const ids = entries.map((e) => e.node_id)
+        const placeholders = ids.map(() => '?').join(', ')
+        this.db
+          .prepare(
+            `DELETE FROM recovery_entries
+             WHERE NOT (state = 'failed'${
+               ids.length > 0 ? ` AND node_id NOT IN (${placeholders})` : ''
+             })`
+          )
+          .run(...ids)
+      } else {
+        this.db.prepare('DELETE FROM recovery_entries').run()
+      }
+      const stmt = this.db.prepare(
+        `INSERT OR REPLACE INTO recovery_entries (
+          node_id, task_id, project_id, node_name, source, was_status, needs_continue,
+          had_interaction, session_id, priority, state, error, captured_at, continued_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const entry of entries) {
+        stmt.run(
+          entry.node_id,
+          entry.task_id,
+          entry.project_id,
+          entry.node_name,
+          entry.source,
+          entry.was_status,
+          entry.needs_continue ? 1 : 0,
+          entry.had_interaction ? 1 : 0,
+          entry.session_id,
+          entry.priority,
+          entry.state,
+          entry.error,
+          entry.captured_at,
+          entry.continued_at,
+          entry.updated_at
+        )
+      }
+    })
+  }
+
+  listRecoveryEntries(): RecoveryEntry[] {
+    return (
+      this.db
+        .prepare(
+          'SELECT * FROM recovery_entries ORDER BY priority DESC, captured_at ASC, rowid ASC'
+        )
+        .all() as Row[]
+    ).map(toRecoveryEntry)
+  }
+
+  getRecoveryEntry(nodeId: string): RecoveryEntry | undefined {
+    const row = this.db.prepare('SELECT * FROM recovery_entries WHERE node_id = ?').get(nodeId) as
+      | Row
+      | undefined
+    return row ? toRecoveryEntry(row) : undefined
+  }
+
+  updateRecoveryEntry(
+    nodeId: string,
+    patch: Partial<Pick<RecoveryEntry, 'state' | 'error' | 'continued_at' | 'needs_continue'>>
+  ) {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined)
+    if (entries.length === 0) return
+    const sets = entries.map(([k]) => `${k} = ?`).join(', ')
+    const values = entries.map(([k, v]) =>
+      k === 'needs_continue' ? (v ? 1 : 0) : (v as string | number | null)
+    )
+    this.db
+      .prepare(`UPDATE recovery_entries SET ${sets}, updated_at = ? WHERE node_id = ?`)
+      .run(...values, Date.now(), nodeId)
+  }
+
+  markRecoveryPendingWhere(states: RecoveryItemState[], target: RecoveryItemState) {
+    if (states.length === 0) return
+    const placeholders = states.map(() => '?').join(', ')
+    this.db
+      .prepare(
+        `UPDATE recovery_entries SET state = ?, updated_at = ? WHERE state IN (${placeholders})`
+      )
+      .run(target, Date.now(), ...states)
+  }
+
+  claimRecoveryContinue(nodeId: string, continuedAt = Date.now()): boolean {
+    const result = this.db
+      .prepare(
+        `UPDATE recovery_entries
+         SET continued_at = ?, state = 'continuing', updated_at = ?
+         WHERE node_id = ? AND continued_at IS NULL`
+      )
+      .run(continuedAt, continuedAt, nodeId)
+    return Number(result.changes) > 0
+  }
+
+  clearFinishedRecoveryEntries() {
+    this.db
+      .prepare(
+        "DELETE FROM recovery_entries WHERE state IN ('restored', 'continued', 'skipped', 'failed', 'cancelled')"
+      )
+      .run()
   }
 }

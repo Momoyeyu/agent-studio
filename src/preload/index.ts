@@ -10,6 +10,8 @@ import type {
   NodeMovePosition,
   PresetModelsResult,
   Project,
+  RecoverySettings,
+  RecoveryStatus,
   SkillStatus,
   StudioEvent,
   StudioSnapshot,
@@ -68,17 +70,30 @@ const api = {
   markNodeRead: (task_id: string, node_id: string) =>
     invoke<void>(IPC.NODE_MARK_READ, { task_id, node_id }),
   sendMessage: (input: Record<string, unknown>) => invoke(IPC.MESSAGE_SEND, input),
-  terminalInput: (node_id: string, data: string) => invoke(IPC.TERMINAL_INPUT, { node_id, data }),
-  terminalComposing: (node_id: string, composing: boolean) =>
-    invoke(IPC.TERMINAL_COMPOSING, { node_id, composing }),
+  terminalInput: (node_id: string, data: string): Promise<void> => {
+    ipcRenderer.send(IPC.TERMINAL_INPUT, { node_id, data })
+    return Promise.resolve()
+  },
+  terminalComposing: (node_id: string, composing: boolean): Promise<void> => {
+    ipcRenderer.send(IPC.TERMINAL_COMPOSING, { node_id, composing })
+    return Promise.resolve()
+  },
   terminalResize: (node_id: string, cols: number, rows: number) =>
     invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows }),
   terminalHistory: (node_id: string) => invoke<TerminalSnapshot>(IPC.TERMINAL_HISTORY, { node_id }),
+  setActiveTerminal: (node_id: string | null) => invoke<void>(IPC.TERMINAL_SUBSCRIBE, { node_id }),
   upsertPreset: (input: CommandPresetInput) => invoke<CommandPreset>(IPC.PRESET_UPSERT, input),
   deletePreset: (id: string) => invoke<void>(IPC.PRESET_DELETE, { id }),
   listModels: (id: string) => invoke<PresetModelsResult>(IPC.PRESET_MODELS, { id }),
   getSkillStatus: () => invoke<SkillStatus>(IPC.SKILL_STATUS),
   installSkill: () => invoke<{ installed: string[] }>(IPC.SKILL_INSTALL),
+  getSettings: () => invoke<RecoverySettings>(IPC.SETTINGS_GET),
+  updateSettings: (settings: Partial<RecoverySettings>) =>
+    invoke<RecoverySettings>(IPC.SETTINGS_UPDATE, settings),
+  getRecoveryStatus: () => invoke<RecoveryStatus>(IPC.RECOVERY_GET_STATUS),
+  cancelRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_CANCEL),
+  retryFailedRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_RETRY_FAILED),
+  dismissRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_DISMISS),
   syncTheme: (theme: 'dark' | 'light') => invoke<void>(IPC.THEME_CHANGE, { theme }),
   pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),

@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
 import type { AgentNode } from '../../../shared/types.ts'
@@ -50,6 +50,8 @@ interface TerminalSession {
   handledKeys: HandledShortcutTracker
   hydrated: boolean
   hydrating: boolean
+  stale: boolean
+  lastAccess: number
   baseOffset: number
   pending: PendingChunk[]
   lastSentCols: number
@@ -59,8 +61,21 @@ interface TerminalSession {
   savedViewportY: number
 }
 
+const MAX_CACHED_SESSIONS = 6
+
 const isNodeLive = (node: AgentNode | undefined): boolean =>
   node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
+
+const areTerminalNodesEqual = (prev: AgentNode[], next: AgentNode[]): boolean => {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  const liveById = new Map<string, boolean>()
+  for (const node of prev) liveById.set(node.id, isNodeLive(node))
+  for (const node of next) {
+    if (liveById.get(node.id) !== isNodeLive(node)) return false
+  }
+  return true
+}
 
 const focusTerminal = (term: Terminal) => {
   if (document.querySelector('[role="dialog"][data-state="open"]')) return
@@ -100,11 +115,7 @@ const readTerminalTheme = (): ITheme => {
   }
 }
 
-const writeWithDedup = (
-  session: TerminalSession,
-  chunk: PendingChunk,
-  onSessionReset?: () => void
-) => {
+const writeWithDedup = (session: TerminalSession, chunk: PendingChunk) => {
   if (chunk.endOffset <= session.baseOffset) return
   const startOffset = chunk.endOffset - chunk.data.length
   const skip = Math.max(0, session.baseOffset - startOffset)
@@ -121,7 +132,6 @@ const writeWithDedup = (
     session.savedViewportY = 0
     const after = slice.slice(resetIdx + TERMINAL_SESSION_RESET.length)
     if (after) session.term.write(after)
-    onSessionReset?.()
   } else if (slice) {
     session.term.write(slice)
   }
@@ -190,33 +200,63 @@ const attachWebgl = (
   }
 }
 
-export const TerminalView = ({
-  nodeId,
-  nodes,
-  onTerminalData,
-}: {
+const disposeSession = (
+  session: TerminalSession,
+  activeWebglSessionRef: { current: TerminalSession | null }
+) => {
+  session.imeContext?.dispose()
+  session.imeContext = null
+  detachWebgl(session, activeWebglSessionRef)
+  session.term.dispose()
+  session.host.remove()
+}
+
+const evictLruSessions = (
+  sessions: Map<string, TerminalSession>,
+  activeId: string | null,
+  activeWebglSessionRef: { current: TerminalSession | null }
+) => {
+  while (sessions.size > MAX_CACHED_SESSIONS) {
+    let oldestId: string | null = null
+    let oldestAccess = Number.POSITIVE_INFINITY
+    for (const [id, candidate] of sessions) {
+      if (id === activeId) continue
+      if (candidate.lastAccess < oldestAccess) {
+        oldestAccess = candidate.lastAccess
+        oldestId = id
+      }
+    }
+    if (!oldestId) break
+    const victim = sessions.get(oldestId)
+    sessions.delete(oldestId)
+    if (victim) disposeSession(victim, activeWebglSessionRef)
+  }
+}
+
+export interface TerminalViewProps {
   nodeId: string | null
   nodes: AgentNode[]
   onTerminalData: (
     listener: (nodeId: string, data: string, endOffset: number) => void
   ) => () => void
-}) => {
+}
+
+const TerminalViewComponent = ({ nodeId, nodes, onTerminalData }: TerminalViewProps) => {
   const containerRef = useRef<HTMLDivElement>(null)
   const sessionsRef = useRef(new Map<string, TerminalSession>())
   const activeIdRef = useRef<string | null>(null)
   const activeWebglSessionRef = useRef<TerminalSession | null>(null)
+  const lruClockRef = useRef(0)
   const nodesRef = useRef(nodes)
   const syncActiveSizeRef = useRef<(() => void) | null>(null)
   nodesRef.current = nodes
 
   useEffect(() => {
     return () => {
+      activeIdRef.current = null
+      void api.setActiveTerminal(null).catch(() => undefined)
       for (const session of sessionsRef.current.values()) {
-        session.imeContext?.dispose()
-        session.imeContext = null
-        detachWebgl(session, activeWebglSessionRef)
-        session.term.dispose()
-        session.host.remove()
+        disposeSession(session, activeWebglSessionRef)
       }
       sessionsRef.current.clear()
       activeWebglSessionRef.current = null
@@ -225,17 +265,18 @@ export const TerminalView = ({
 
   useEffect(() => {
     return onTerminalData((id, data, endOffset) => {
+      if (id !== activeIdRef.current) {
+        const hidden = sessionsRef.current.get(id)
+        if (hidden?.hydrated) hidden.stale = true
+        return
+      }
       const session = sessionsRef.current.get(id)
       if (!session) return
       if (!session.hydrated) {
         session.pending.push({ data, endOffset })
         return
       }
-      writeWithDedup(session, { data, endOffset }, () => {
-        if (id === activeIdRef.current) {
-          requestAnimationFrame(() => syncActiveSizeRef.current?.())
-        }
-      })
+      writeWithDedup(session, { data, endOffset })
     })
   }, [onTerminalData])
 
@@ -260,11 +301,7 @@ export const TerminalView = ({
     for (const [id, session] of sessionsRef.current) {
       const node = byId.get(id)
       if (!node) {
-        session.imeContext?.dispose()
-        session.imeContext = null
-        detachWebgl(session, activeWebglSessionRef)
-        session.term.dispose()
-        session.host.remove()
+        disposeSession(session, activeWebglSessionRef)
         sessionsRef.current.delete(id)
         continue
       }
@@ -286,6 +323,7 @@ export const TerminalView = ({
     const container = containerRef.current
     if (!container || !nodeId) return
     activeIdRef.current = nodeId
+    void api.setActiveTerminal(nodeId).catch(() => undefined)
 
     let session = sessionsRef.current.get(nodeId)
     let newlyCreated = false
@@ -333,6 +371,8 @@ export const TerminalView = ({
         handledKeys: createHandledShortcutTracker(),
         hydrated: false,
         hydrating: false,
+        stale: false,
+        lastAccess: 0,
         baseOffset: 0,
         pending: [],
         lastSentCols: 0,
@@ -386,6 +426,20 @@ export const TerminalView = ({
     }
 
     const current = session
+    current.lastAccess = ++lruClockRef.current
+    evictLruSessions(sessionsRef.current, nodeId, activeWebglSessionRef)
+    // Hidden sessions miss live frames while unsubscribed; rehydrate the exact screen & Kitty state.
+    if (current.stale && !current.hydrating) {
+      current.stale = false
+      current.hydrated = false
+      current.pending = []
+      current.term.reset()
+      current.imeContext?.reset()
+      resetKittyKeyboardState(current.kitty)
+      resetHandledShortcutTracker(current.handledKeys)
+      current.lastSentCols = 0
+      current.lastSentRows = 0
+    }
     const sendInput = (data: string) => {
       if (current.hydrating || sessionsRef.current.get(nodeId) !== current) return
       current.imeContext?.onTerminalData(data)
@@ -499,11 +553,7 @@ export const TerminalView = ({
       const queued = current.pending
       current.pending = []
       for (const chunk of queued) {
-        writeWithDedup(current, chunk, () => {
-          if (activeIdRef.current === nodeId) {
-            requestAnimationFrame(() => syncActiveSizeRef.current?.())
-          }
-        })
+        writeWithDedup(current, chunk)
       }
     }
 
@@ -637,6 +687,8 @@ export const TerminalView = ({
       const buf = current.term.buffer.active
       current.wasAtBottom = buf.viewportY >= buf.baseY
       current.savedViewportY = buf.viewportY
+      if (current.hydrated) current.stale = true
+      if (activeIdRef.current === nodeId) activeIdRef.current = null
       detachWebgl(current, activeWebglSessionRef)
       if (syncActiveSizeRef.current === syncHandle) {
         syncActiveSizeRef.current = null
@@ -657,3 +709,11 @@ export const TerminalView = ({
     />
   )
 }
+
+export const TerminalView = memo(
+  TerminalViewComponent,
+  (prev, next) =>
+    prev.nodeId === next.nodeId &&
+    prev.onTerminalData === next.onTerminalData &&
+    areTerminalNodesEqual(prev.nodes, next.nodes)
+)
