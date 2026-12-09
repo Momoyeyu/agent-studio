@@ -29,8 +29,92 @@ export const IPC = {
   PRESET_MODELS: 'studio:preset:models',
   DIALOG_PICK_DIR: 'studio:dialog:pick-dir',
   SHELL_OPEN_PATH: 'studio:shell:open-path',
+  SHELL_OPEN_EXTERNAL: 'studio:shell:open-external',
   SKILL_STATUS: 'studio:skill:status',
   SKILL_INSTALL: 'studio:skill:install',
   THEME_CHANGE: 'studio:theme:change',
   EVENT: 'studio:event',
 } as const
+
+export type ExternalUrlTarget = { kind: 'external'; url: string } | { kind: 'file'; url: string }
+
+const MAX_EXTERNAL_URL_LENGTH = 8192
+const MAILTO_ADDRESS_RE = /^[^\s@/?#]+@[^\s@/?#]+$/
+const NUL = '\u0000'
+const UNIT_SEPARATOR = '\u001f'
+const DEL = '\u007f'
+const URL_CONTROL_CHARS_RE = new RegExp(`[${NUL}-${UNIT_SEPARATOR}${DEL}]`, 'u')
+
+const EXECUTABLE_FILE_EXTENSIONS = new Set([
+  // Windows executables, scripts, installers, and shell associations
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.msi',
+  '.ps1',
+  '.vbs',
+  '.vbe',
+  '.js',
+  '.jse',
+  '.wsf',
+  '.wsh',
+  '.scr',
+  '.hta',
+  '.lnk',
+  '.reg',
+  '.pif',
+  '.cpl',
+  '.msc',
+  // macOS bundles, scripts, and installers
+  '.app',
+  '.command',
+  '.sh',
+  '.dmg',
+  '.pkg',
+  // Cross-platform script / bytecode handlers associated on Windows & macOS
+  '.py',
+  '.pyw',
+  '.pl',
+  '.rb',
+  '.jar',
+])
+
+export const isExecutableFilePath = (filePath: unknown): boolean => {
+  if (typeof filePath !== 'string' || !filePath) return false
+  const normalized = filePath.replace(/[\\/]+$/, '')
+  const slashIndex = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
+  const baseName = normalized.slice(slashIndex + 1).toLowerCase()
+  const dotIndex = baseName.lastIndexOf('.')
+  if (dotIndex <= 0) return false
+  return EXECUTABLE_FILE_EXTENSIONS.has(baseName.slice(dotIndex))
+}
+
+export const classifyExternalUrl = (raw: unknown): ExternalUrlTarget | null => {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > MAX_EXTERNAL_URL_LENGTH || URL_CONTROL_CHARS_RE.test(trimmed)) {
+    return null
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return null
+  }
+  const protocol = parsed.protocol.toLowerCase()
+  if (protocol === 'http:' || protocol === 'https:') {
+    return parsed.hostname ? { kind: 'external', url: parsed.href } : null
+  }
+  if (protocol === 'mailto:') {
+    return MAILTO_ADDRESS_RE.test(parsed.pathname) ? { kind: 'external', url: parsed.href } : null
+  }
+  if (protocol === 'file:') {
+    const host = parsed.hostname.toLowerCase()
+    if (host !== '' && host !== 'localhost') return null
+    if (!parsed.pathname || parsed.pathname === '/') return null
+    if (/%2f|%5c|%00/i.test(parsed.pathname)) return null
+    return { kind: 'file', url: parsed.href }
+  }
+  return null
+}
