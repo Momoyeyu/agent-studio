@@ -15,6 +15,8 @@ export const IPC = {
   NODE_DELETE: 'studio:node:delete',
   NODE_SET_SESSION: 'studio:node:set-session',
   NODE_SWITCH: 'studio:node:switch',
+  NODE_RETRY_HANDOFF: 'studio:node:retry-handoff',
+  NODE_DISMISS_HANDOFF: 'studio:node:dismiss-handoff',
   NODE_MARK_READ: 'studio:node:mark-read',
   MESSAGE_SEND: 'studio:message:send',
   TERMINAL_INPUT: 'studio:terminal:input',

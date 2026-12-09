@@ -138,7 +138,10 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     const offsetBeforeRestart = kernel.pty.getSnapshotWithOffset(worker).total_chars
     const restarted = await kernel.service.restartNode(task.id, '@3d-worker', root.id)
     expect(['starting', 'idle', 'running']).toContain(restarted.status)
-    await waitFor(() => kernel.pty.getSnapshotWithOffset(worker).total_chars > offsetBeforeRestart)
+    await waitFor(() => {
+      const snap = kernel.pty.getSnapshotWithOffset(worker)
+      return snap.total_chars > offsetBeforeRestart && snap.data.includes('FAKE READY 3d-worker')
+    })
     expect(kernel.pty.getSnapshotWithOffset(worker).data).toContain('FAKE READY 3d-worker')
 
     const treeOut = await runCli(root.id, ['tree'])
@@ -572,5 +575,107 @@ process.stdin.on('data', (buf) => {
     // 5. Resuming busy work directly from idle (without pressing Enter) must transition back to running.
     kernel.pty.writeInput(root.id, 'w')
     await waitFor(() => kernel.db.getNode(root.id)?.status === 'running', 3000)
+  })
+
+  it('pauses handoff during startup trust dialogs, resumes automatically after confirmation, and resets screen cleanly', async () => {
+    const altScreenCli = join(rootDir, 'alt-screen-cli.mjs')
+    writeFileSync(
+      altScreenCli,
+      `
+process.stdout.write('\\x1b[?1049h\\x1b[?2026h\\x1b[5;15rOLD_CLI_ALT_GARBAGE\\r\\n❯ ')
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdin.on('data', () => {})
+`,
+      'utf8'
+    )
+
+    const trustThenReadyCli = join(rootDir, 'trust-target-cli.mjs')
+    const receivedLog = join(rootDir, 'trust-target-received.txt')
+    writeFileSync(
+      trustThenReadyCli,
+      `
+import { appendFileSync } from 'node:fs'
+let trusted = false
+let buf = ''
+process.stdout.write('\\x1b[?2004h\\x1b[2J\\x1b[HTrust this project?\\r\\n↑↓ navigate · Enter select · Esc exit\\r\\n ❯ Trust and continue\\r\\n')
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdin.on('data', (chunk) => {
+  const s = chunk.toString('utf8')
+  if (s === '\\x03') process.exit(0)
+  if (!trusted) {
+    if (s.includes('\\r') || s.includes('\\n')) {
+      trusted = true
+      process.stdout.write('\\x1b[2J\\x1b[H╭──────────╮\\r\\n│ >        │\\r\\n╰──────────╯\\r\\n')
+    }
+    return
+  }
+  buf += s
+  if (s.includes('\\r') || s.includes('\\n')) {
+    appendFileSync(${JSON.stringify(receivedLog)}, buf + '\\n---SUBMIT---\\n')
+    buf = ''
+    process.stdout.write('\\r\\n● HANDOFF_ACCEPTED\\r\\n│ >        │\\r\\n')
+  }
+})
+`,
+      'utf8'
+    )
+
+    kernel.db.upsertPreset({
+      id: 'fake-alt-a',
+      base_preset_id: 'claude',
+      display_name: 'Alt CLI A',
+      command: process.execPath,
+      args: [altScreenCli],
+    })
+    kernel.db.upsertPreset({
+      id: 'fake-trust-kimi',
+      base_preset_id: 'kimi',
+      display_name: 'Trust Kimi B',
+      command: process.execPath,
+      args: [trustThenReadyCli],
+    })
+
+    const project = kernel.service.createProject({ name: 'HandoffTrust', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'TrustFlow',
+      preset_id: 'fake-alt-a',
+    })
+    await waitFor(() => kernel.pty.getHistory(root).includes('OLD_CLI_ALT_GARBAGE'))
+
+    // Switch with handoff from dirty alt-screen CLI A -> Trust-gated Kimi-like CLI B
+    const switched = await kernel.service.switchNode({
+      task_id: task.id,
+      target: root.id,
+      preset_id: 'fake-trust-kimi',
+      handoff: true,
+      handoff_note: '请接续前序任务',
+    })
+    expect(switched.handoff_queued).toBe(true)
+    expect(switched.handoff_file).toBeTruthy()
+    expect(readFileSync(switched.handoff_file ?? '', 'utf8')).toContain('Alt CLI A → Trust Kimi B')
+
+    // 1. Snapshot of switched node must be cleanly reset (zero OLD_CLI_ALT_GARBAGE leak!)
+    const snap = await kernel.pty.getSnapshotAsync(switched.node)
+    expect(snap.data).not.toContain('OLD_CLI_ALT_GARBAGE')
+
+    // 2. Handoff MUST pause in waiting_user while Trust dialog is shown (must NOT swallow prompt!)
+    await waitFor(() => {
+      const h = kernel.service.snapshot().handoffs?.find((item) => item.node_id === root.id)
+      return h?.status === 'waiting_user' && h.reason === '信任目录确认'
+    }, 6000)
+
+    // 3. User confirms Trust dialog with Enter -> handoff automatically delivers & reaches 'delivered'!
+    kernel.pty.writeInput(root.id, '\r')
+    await waitFor(() => {
+      const h = kernel.service.snapshot().handoffs?.find((item) => item.node_id === root.id)
+      return h?.status === 'delivered'
+    }, 8000)
+
+    // 4. Target CLI actually received the handoff prompt referencing workspace handoff.md
+    await waitFor(() => kernel.pty.peek(switched.node, 20).includes('HANDOFF_ACCEPTED'), 4000)
+    const received = readFileSync(receivedLog, 'utf8')
+    expect(received).toContain('[Agent Studio 会话接力]')
+    expect(received).toContain('handoff.md')
   })
 })
