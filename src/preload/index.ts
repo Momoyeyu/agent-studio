@@ -83,6 +83,7 @@ const api = {
   pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),
   openPath: (path: string) => invoke<string>(IPC.SHELL_OPEN_PATH, { path }),
+  openExternal: (url: string) => invoke<boolean>(IPC.SHELL_OPEN_EXTERNAL, { url }),
   onEvent: (callback: (event: StudioEvent) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, payload: StudioEvent) => callback(payload)
     ipcRenderer.on(IPC.EVENT, listener)

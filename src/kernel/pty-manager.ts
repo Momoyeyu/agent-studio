@@ -17,8 +17,24 @@ import type {
   Terminal as HeadlessTerminal,
   ITerminalAddon as HeadlessTerminalAddon,
 } from '@xterm/headless'
-import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
-import type { AgentNode, PresetCapabilities, TerminalSnapshot } from '../shared/types.ts'
+import {
+  isBackspaceSeq,
+  isDraftClearControlSeq,
+  isForwardDeleteSeq,
+  isKittyKeyReleaseSeq,
+  isModifiedNewlineSeq,
+  isSubmitEnterSeq,
+  isTerminalProtocolReply,
+  stripTerminalInputControls,
+  TERMINAL_MODE_RESET,
+  TERMINAL_SESSION_RESET,
+} from '../shared/terminal.ts'
+import type {
+  AgentNode,
+  PresetCapabilities,
+  TerminalKittyState,
+  TerminalSnapshot,
+} from '../shared/types.ts'
 import {
   sliceSafeUtf8Tail,
   stripAnsi,
@@ -86,6 +102,11 @@ const killProcessTreeWindows = (pid: number): Promise<void> =>
     )
   })
 
+const firstParamNumber = (value: number | number[] | undefined, fallback: number): number => {
+  if (Array.isArray(value)) return value[0] ?? fallback
+  return value ?? fallback
+}
+
 const extractHeadlessViewportText = (headless: HeadlessTerminal): string => {
   const buf = headless.buffer.active
   const lines: string[] = []
@@ -137,21 +158,22 @@ const extractHeadlessLines = (headless: HeadlessTerminal, maxLines: number): str
 }
 
 const ESC = '\u001b'
-const BEL = '\u0007'
 
-// Pure terminal protocol replies emitted automatically by xterm.js (never human keystrokes).
-const TERMINAL_PROTOCOL_RE = new RegExp(
-  `^(?:${ESC}\\[[IO]|${ESC}\\[\\d+;\\d+R|${ESC}\\[[?>=][\\d;]*c|${ESC}P>\\|[^${ESC}]*${ESC}\\\\|${ESC}\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}\\[<\\d+;\\d+;\\d+[Mm]|${ESC}\\[M[\\s\\S]{3})+$`,
-  'u'
-)
-const SHIFT_ENTER_RE = new RegExp(`^(?:${ESC}\\r|${ESC}\\[13;2u|${ESC}\\[27;2;13~)$`, 'u')
 const CURSOR_NAV_RE = new RegExp(
-  `^(?:${ESC}\\[[ABCDHF]|${ESC}\\[1;\\d+[ABCD]|${ESC}[bf]|\\x01|\\x05|\\x17)$`,
+  `^(?:${ESC}\\[[ABCDHF]|${ESC}O[ABCDHF]|${ESC}\\[1;[\\d:]+[ABCDHF]|${ESC}\\[(?:57350|57351|57352|57353|57354|57355|57356|57357)(?:;[\\d:]+)?u|${ESC}[bf]|\\x01|\\x05|\\x17)$`,
   'u'
 )
-const DELETE_KEYS_RE = new RegExp(`^(?:\\x7f|\\x08|${ESC}\\[3~)+$`, 'u')
-const DELETE_KEYS_MATCH_RE = new RegExp(`\\x7f|\\x08|${ESC}\\[3~`, 'gu')
-const CSI_SEQ_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'gu')
+const HISTORY_UP_RE = new RegExp(
+  `^(?:${ESC}\\[A|${ESC}OA|${ESC}\\[1;1(?::1)?A|${ESC}\\[57352(?:;1(?::[12])?)?u)$`,
+  'u'
+)
+const DELETE_KEYS_MATCH_RE = new RegExp(
+  `\\x7f|\\x08|${ESC}\\[(?:127|8|57349)(?:;[\\d:]+)?u|${ESC}\\[3(?:;[\\d:]+)?~`,
+  'gu'
+)
+const TRAILING_KEY_SEQ_RE = new RegExp(`(${ESC}\\[[\\d;:]*[u~])$`, 'u')
+const TRAILING_CR_RE = new RegExp(`(?:^|[^${ESC}])\\r$`, 'u')
+const KITTY_STACK_LIMIT = 16
 
 interface DeferredPrompt {
   text: string
@@ -172,6 +194,11 @@ interface LiveNode {
   sgrMouse: boolean
   sgrPixelsMouse: boolean
   cursorVisible: boolean
+  kittyFlags: number
+  kittyMainFlags: number
+  kittyAltFlags: number
+  kittyStackMain: number[]
+  kittyStackAlt: number[]
   emittedReset: boolean
   pendingSnapshots: Set<() => void>
   buffer: string
@@ -298,17 +325,34 @@ export class PtyManager {
         data: string
         cols: number
         rows: number
+        kittyFlags: number
+        kittyState: TerminalKittyState
       }>((resolve) => {
         let settled = false
         let timer: NodeJS.Timeout | null = null
-        const finish = (result: { ok: boolean; data: string; cols: number; rows: number }) => {
+        const finish = (result: {
+          ok: boolean
+          data: string
+          cols: number
+          rows: number
+          kittyFlags: number
+          kittyState: TerminalKittyState
+        }) => {
           if (settled) return
           settled = true
           if (timer) clearTimeout(timer)
           entry.pendingSnapshots.delete(onTeardown)
           resolve(result)
         }
-        const onTeardown = () => finish({ ok: false, data: '', cols: entry.cols, rows: entry.rows })
+        const onTeardown = () =>
+          finish({
+            ok: false,
+            data: '',
+            cols: entry.cols,
+            rows: entry.rows,
+            kittyFlags: 0,
+            kittyState: this.snapshotKittyState(entry),
+          })
         entry.pendingSnapshots.add(onTeardown)
         timer = setTimeout(() => {
           finish({
@@ -316,13 +360,22 @@ export class PtyManager {
             data: stripTerminalQueries(entry.buffer),
             cols: entry.cols,
             rows: entry.rows,
+            kittyFlags: this.currentKittyFlags(entry),
+            kittyState: this.snapshotKittyState(entry),
           })
         }, SNAPSHOT_FLUSH_TIMEOUT_MS)
         timer.unref()
         try {
           entry.headless.write('', () => {
             if (this.live.get(node.id) !== entry) {
-              finish({ ok: false, data: '', cols: entry.cols, rows: entry.rows })
+              finish({
+                ok: false,
+                data: '',
+                cols: entry.cols,
+                rows: entry.rows,
+                kittyFlags: 0,
+                kittyState: this.snapshotKittyState(entry),
+              })
               return
             }
             let text = entry.serialize.serialize({
@@ -336,11 +389,17 @@ export class PtyManager {
             if (!entry.cursorVisible) {
               text += '\u001b[?25l'
             }
+            const kittyFlags = this.currentKittyFlags(entry)
+            if (kittyFlags > 0) {
+              text += `\u001b[=${kittyFlags};1u`
+            }
             finish({
               ok: true,
               data: text,
               cols: entry.headless.cols,
               rows: entry.headless.rows,
+              kittyFlags,
+              kittyState: this.snapshotKittyState(entry),
             })
           })
         } catch {
@@ -349,6 +408,8 @@ export class PtyManager {
             data: stripTerminalQueries(entry.buffer),
             cols: entry.cols,
             rows: entry.rows,
+            kittyFlags: this.currentKittyFlags(entry),
+            kittyState: this.snapshotKittyState(entry),
           })
         }
       })
@@ -359,6 +420,8 @@ export class PtyManager {
           cols: serialized.cols,
           rows: serialized.rows,
           serialized: true,
+          kitty_flags: serialized.kittyFlags,
+          kitty_state: serialized.kittyState,
         }
       }
     }
@@ -368,7 +431,35 @@ export class PtyManager {
     const data = cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : ''
     const base = Math.max(this.offsets.get(node.id) ?? 0, raw.length)
     this.offsets.set(node.id, base)
-    return { data, total_chars: base, serialized: false }
+    return {
+      data,
+      total_chars: base,
+      serialized: false,
+      kitty_flags: 0,
+      kitty_state: {
+        main_flags: 0,
+        main_stack: [],
+        alt_flags: 0,
+        alt_stack: [],
+        alt_active: false,
+      },
+    }
+  }
+
+  private currentKittyFlags(entry: LiveNode): number {
+    return entry.kittyFlags & 0x1f
+  }
+
+  private snapshotKittyState(entry: LiveNode): TerminalKittyState {
+    const altActive =
+      this.live.get(entry.nodeId) === entry && entry.headless.buffer.active.type === 'alternate'
+    return {
+      main_flags: (altActive ? entry.kittyMainFlags : entry.kittyFlags) & 0x1f,
+      main_stack: [...entry.kittyStackMain],
+      alt_flags: (altActive ? entry.kittyFlags : entry.kittyAltFlags) & 0x1f,
+      alt_stack: [...entry.kittyStackAlt],
+      alt_active: altActive,
+    }
   }
 
   getRenderedScreen(nodeId: string, lines = 32): string {
@@ -405,7 +496,8 @@ export class PtyManager {
     const text = input.text ?? ''
     if (keys.length === 0 && !text) throw new Error('No keys or text provided')
     const delayMs = Math.max(20, Math.min(1000, Math.round(input.delayMs ?? 90)))
-    const enterKey = encodeTerminalKey('enter', false)
+    const kittyFlags = this.currentKittyFlags(entry)
+    const enterKey = encodeTerminalKey('enter', false, kittyFlags)
     let sentSteps = 0
 
     const writeStep = async (data: string, waitMs: number) => {
@@ -416,7 +508,11 @@ export class PtyManager {
     }
 
     for (const key of keys) {
-      const encoded = encodeTerminalKey(key, entry.headless.modes.applicationCursorKeysMode)
+      const encoded = encodeTerminalKey(
+        key,
+        entry.headless.modes.applicationCursorKeysMode,
+        kittyFlags
+      )
       await writeStep(encoded, delayMs)
     }
     if (text) {
@@ -655,6 +751,11 @@ export class PtyManager {
       sgrMouse: false,
       sgrPixelsMouse: false,
       cursorVisible: true,
+      kittyFlags: 0,
+      kittyMainFlags: 0,
+      kittyAltFlags: 0,
+      kittyStackMain: [],
+      kittyStackAlt: [],
       emittedReset: false,
       pendingSnapshots: new Set(),
       buffer: '',
@@ -689,6 +790,13 @@ export class PtyManager {
         if (p === 1006) entry.sgrMouse = true
         else if (p === 1016) entry.sgrPixelsMouse = true
         else if (p === 25) entry.cursorVisible = true
+        else if (
+          (p === 47 || p === 1047 || p === 1049) &&
+          headless.buffer.active.type !== 'alternate'
+        ) {
+          entry.kittyMainFlags = entry.kittyFlags
+          entry.kittyFlags = entry.kittyAltFlags
+        }
       }
       return false
     })
@@ -697,19 +805,69 @@ export class PtyManager {
         if (p === 1006) entry.sgrMouse = false
         else if (p === 1016) entry.sgrPixelsMouse = false
         else if (p === 25) entry.cursorVisible = false
+        else if (
+          (p === 47 || p === 1047 || p === 1049) &&
+          headless.buffer.active.type === 'alternate'
+        ) {
+          entry.kittyAltFlags = entry.kittyFlags
+          entry.kittyFlags = entry.kittyMainFlags
+        }
       }
       return false
     })
+    headless.parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
+      const flags = firstParamNumber(params[0], 0) || 0
+      const stack =
+        entry.headless.buffer.active.type === 'alternate'
+          ? entry.kittyStackAlt
+          : entry.kittyStackMain
+      if (stack.length >= KITTY_STACK_LIMIT) stack.shift()
+      stack.push(entry.kittyFlags)
+      entry.kittyFlags = flags
+      return false
+    })
+    headless.parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
+      const count = Math.max(1, firstParamNumber(params[0], 1) || 1)
+      const stack =
+        entry.headless.buffer.active.type === 'alternate'
+          ? entry.kittyStackAlt
+          : entry.kittyStackMain
+      for (let i = 0; i < count; i += 1) {
+        if (stack.length === 0) {
+          entry.kittyFlags = 0
+          break
+        }
+        entry.kittyFlags = stack.pop() ?? 0
+      }
+      return false
+    })
+    headless.parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
+      const flags = firstParamNumber(params[0], 0) || 0
+      const mode = params.length > 1 ? firstParamNumber(params[1], 1) || 1 : 1
+      if (mode === 1) entry.kittyFlags = flags
+      else if (mode === 2) entry.kittyFlags |= flags
+      else if (mode === 3) entry.kittyFlags &= ~flags
+      return false
+    })
+    const resetKittyKeyboard = () => {
+      entry.kittyFlags = 0
+      entry.kittyMainFlags = 0
+      entry.kittyAltFlags = 0
+      entry.kittyStackMain.length = 0
+      entry.kittyStackAlt.length = 0
+    }
     headless.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
       entry.sgrMouse = false
       entry.sgrPixelsMouse = false
       entry.cursorVisible = true
+      resetKittyKeyboard()
       return false
     })
     headless.parser.registerEscHandler({ final: 'c' }, () => {
       entry.sgrMouse = false
       entry.sgrPixelsMouse = false
       entry.cursorVisible = true
+      resetKittyKeyboard()
       return false
     })
 
@@ -1131,8 +1289,17 @@ export class PtyManager {
     }, INTERRUPT_RECHECK_MS)
   }
 
+  private isDirectSubmitInput(data: string): boolean {
+    if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return false
+    if (isSubmitEnterSeq(data)) return true
+    if (data.includes('\u001b[200~') || isModifiedNewlineSeq(data)) return false
+    if (TRAILING_CR_RE.test(data)) return true
+    const trailing = data.match(TRAILING_KEY_SEQ_RE)?.[1]
+    return trailing ? isSubmitEnterSeq(trailing) : false
+  }
+
   private trackUserTerminalInput(entry: LiveNode, data: string) {
-    if (!data || TERMINAL_PROTOCOL_RE.test(data)) return
+    if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return
 
     const clearIdle = () => {
       if (entry.userIdleTimer) {
@@ -1148,11 +1315,7 @@ export class PtyManager {
     }
 
     // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
-    const isDirectSubmit =
-      data === '\r' ||
-      data === '\n' ||
-      (!SHIFT_ENTER_RE.test(data) && !data.includes('\u001b[200~') && /(?:\r|\n)$/.test(data))
-    if (isDirectSubmit) {
+    if (this.isDirectSubmitInput(data)) {
       clearIdle()
       entry.userDraftChars = 0
       entry.userTyping = false
@@ -1164,8 +1327,8 @@ export class PtyManager {
       return
     }
 
-    // Ctrl+C / Ctrl+U / Ctrl+D / standalone Esc clears/cancels the user's draft.
-    if (data === '\u0003' || data === '\u0015' || data === '\u0004' || data === '\u001b') {
+    // Ctrl+C / Ctrl+U / Ctrl+D / Ctrl+S / standalone Esc (legacy or Kitty CSI u) clears/stashes draft.
+    if (isDraftClearControlSeq(data)) {
       clearIdle()
       entry.userDraftChars = 0
       entry.userTyping = false
@@ -1177,8 +1340,8 @@ export class PtyManager {
       return
     }
 
-    // Shift+Enter / Alt+Enter adds a newline inside the active draft.
-    if (SHIFT_ENTER_RE.test(data)) {
+    // Shift+Enter / Alt+Enter / Ctrl+J adds a newline inside the active draft.
+    if (isModifiedNewlineSeq(data)) {
       clearIdle()
       clearFlush()
       entry.userDraftChars = Math.max(1, entry.userDraftChars + 1)
@@ -1187,10 +1350,10 @@ export class PtyManager {
       return
     }
 
-    // Backspace / Delete
-    if (DELETE_KEYS_RE.test(data)) {
+    // Backspace / Forward Delete
+    if (isBackspaceSeq(data) || isForwardDeleteSeq(data)) {
       clearFlush()
-      const deletions = (data.match(DELETE_KEYS_MATCH_RE) ?? []).length
+      const deletions = Math.max(1, (data.match(DELETE_KEYS_MATCH_RE) ?? []).length)
       entry.userDraftChars = Math.max(0, entry.userDraftChars - deletions)
       entry.lastUserKeyAt = Date.now()
       if (entry.userDraftChars > 0) {
@@ -1201,6 +1364,7 @@ export class PtyManager {
         clearIdle()
         entry.userIdleTimer = setTimeout(() => {
           entry.userIdleTimer = null
+          if (this.live.get(entry.nodeId) !== entry) return
           if (entry.userDraftChars === 0 && !entry.userComposing) {
             entry.userTyping = false
             if (entry.deferredPrompts.length > 0) {
@@ -1214,7 +1378,7 @@ export class PtyManager {
 
     // Arrow/cursor navigation (Up arrow can recall shell/CLI history into the input box).
     if (CURSOR_NAV_RE.test(data)) {
-      if (data === '\u001b[A') {
+      if (HISTORY_UP_RE.test(data)) {
         clearIdle()
         clearFlush()
         entry.userDraftChars = Math.max(1, entry.userDraftChars)
@@ -1228,19 +1392,14 @@ export class PtyManager {
     }
 
     // Bracketed paste or normal printable text (ASCII / Unicode / CJK).
-    const stripped = data
-      .replaceAll('\u001b[200~', '')
-      .replaceAll('\u001b[201~', '')
-      .replace(CSI_SEQ_RE, '')
-    const printable = [...stripped].filter((ch) => {
-      const code = ch.codePointAt(0) ?? 0
-      return code >= 0x20 && code !== 0x7f
-    }).length
+    const hadBracketedPaste = data.includes('\u001b[200~')
+    const stripped = stripTerminalInputControls(data)
+    const printable = [...stripped].length
 
-    if (printable > 0) {
+    if (printable > 0 || (hadBracketedPaste && /[\r\n]/.test(data))) {
       clearIdle()
       clearFlush()
-      entry.userDraftChars += printable
+      entry.userDraftChars += Math.max(1, printable)
       entry.userTyping = true
       entry.lastUserKeyAt = Date.now()
     }
@@ -1249,30 +1408,30 @@ export class PtyManager {
   writeInput(nodeId: string, data: string) {
     const entry = this.live.get(nodeId)
     if (!entry) throw new Error('Agent is not running')
-    this.trackUserTerminalInput(entry, data)
-    entry.writer.writeRaw(data)
-    if (
-      data === '\r' ||
-      data === '\n' ||
-      (!SHIFT_ENTER_RE.test(data) && !data.includes('\u001b[200~') && /(?:\r|\n)$/.test(data))
-    ) {
-      entry.lastSubmitAt = Date.now()
-      entry.lastUserKeyAt = 0
-      entry.activeOutputChars = 0
-      this.setStatus(nodeId, 'running')
-      // Ensure pressing Enter on an empty prompt (which may emit zero PTY bytes) settles back to idle.
-      if (entry.quietTimer) clearTimeout(entry.quietTimer)
-      entry.quietTimer = setTimeout(() => {
-        entry.quietTimer = null
-        this.evaluateScreenStatus(nodeId, entry, 'quiet')
-      }, QUIET_SETTLE_MS)
-    } else if (data === '\u0003' || data === '\u001b') {
-      if (entry.quietTimer) clearTimeout(entry.quietTimer)
-      entry.quietTimer = setTimeout(() => {
-        entry.quietTimer = null
-        this.evaluateScreenStatus(nodeId, entry, 'quiet')
-      }, INTERRUPT_RECHECK_MS)
-    }
+    entry.writer.writeUserInput(data, () => {
+      if (this.live.get(nodeId) !== entry) return
+      this.trackUserTerminalInput(entry, data)
+      if (this.isDirectSubmitInput(data)) {
+        entry.lastSubmitAt = Date.now()
+        entry.lastUserKeyAt = 0
+        entry.activeOutputChars = 0
+        this.setStatus(nodeId, 'running')
+        // Ensure pressing Enter on an empty prompt (which may emit zero PTY bytes) settles back to idle.
+        if (entry.quietTimer) clearTimeout(entry.quietTimer)
+        entry.quietTimer = setTimeout(() => {
+          entry.quietTimer = null
+          if (this.live.get(nodeId) !== entry) return
+          this.evaluateScreenStatus(nodeId, entry, 'quiet')
+        }, QUIET_SETTLE_MS)
+      } else if (isDraftClearControlSeq(data)) {
+        if (entry.quietTimer) clearTimeout(entry.quietTimer)
+        entry.quietTimer = setTimeout(() => {
+          entry.quietTimer = null
+          if (this.live.get(nodeId) !== entry) return
+          this.evaluateScreenStatus(nodeId, entry, 'quiet')
+        }, INTERRUPT_RECHECK_MS)
+      }
+    })
   }
 
   resize(nodeId: string, cols: number, rows: number) {
