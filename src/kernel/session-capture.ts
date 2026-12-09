@@ -24,10 +24,18 @@ const expandPatternForRoot = (pattern: string, cwd: string, root: string): strin
 const listFilesMatching = (expanded: string): string[] => {
   const segments = expanded.split(/[\\/]/)
   const wildcardIndex = segments.findIndex((seg) => /[*?[\]]/.test(seg))
-  const staticRoot = wildcardIndex <= 0 ? sep : segments.slice(0, wildcardIndex).join(sep) || sep
+  const staticRoot =
+    wildcardIndex < 0
+      ? expanded
+      : wildcardIndex === 0
+        ? sep
+        : wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')
+          ? `${segments[0]}${sep}`
+          : segments.slice(0, wildcardIndex).join(sep) || sep
   if (!existsSync(staticRoot)) return []
+  const pattern = process.platform === 'win32' ? expanded.replaceAll('\\', '/') : expanded
   try {
-    return globSync(expanded).filter((file) => {
+    return globSync(pattern).filter((file) => {
       try {
         return statSync(file).isFile()
       } catch {
@@ -59,11 +67,13 @@ const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
 
 const normalizePathKey = (p: string): string => {
   const resolved = resolve(p)
+  let key: string
   try {
-    return realpathSync(resolved).replace(/[\\/]+$/, '')
+    key = realpathSync(resolved).replace(/[\\/]+$/, '')
   } catch {
-    return resolved.replace(/[\\/]+$/, '')
+    key = resolved.replace(/[\\/]+$/, '')
   }
+  return process.platform === 'win32' ? key.replace(/^\\\\\?\\/, '').toLowerCase() : key
 }
 
 const buildBrandGlobPatterns = (
@@ -243,14 +253,37 @@ const readAgyLastConversationForCwd = (file: string, normalizedCwd: string): str
   return null
 }
 
+const openCodeDbCandidates = (roots: string[]): string[] => {
+  const paths: string[] = []
+  const add = (p: string) => {
+    if (!paths.includes(p)) paths.push(p)
+  }
+  for (const dataDir of [
+    process.env.LOCALAPPDATA,
+    process.env.APPDATA,
+    process.env.XDG_DATA_HOME,
+  ]) {
+    if (dataDir?.trim()) add(join(dataDir.trim(), 'opencode', 'opencode.db'))
+  }
+  for (const root of roots) {
+    add(join(root, '.local', 'share', 'opencode', 'opencode.db'))
+    add(join(root, 'opencode.db'))
+    add(join(root, 'opencode', 'opencode.db'))
+    if (process.platform === 'win32') {
+      add(join(root, 'AppData', 'Local', 'opencode', 'opencode.db'))
+      add(join(root, 'AppData', 'Roaming', 'opencode', 'opencode.db'))
+    }
+  }
+  return paths
+}
+
 const queryNewestOpenCodeSession = (
   roots: string[],
   normalizedCwd: string,
   startedAt: number,
   knownIds: Set<string>
 ): string | null => {
-  for (const root of roots) {
-    const dbPath = join(root, '.local', 'share', 'opencode', 'opencode.db')
+  for (const dbPath of openCodeDbCandidates(roots)) {
     if (!existsSync(dbPath)) continue
     let db: DatabaseSync | null = null
     try {
@@ -281,8 +314,7 @@ const queryNewestOpenCodeSession = (
 
 const snapshotOpenCodeIds = (roots: string[]): Set<string> => {
   const ids = new Set<string>()
-  for (const root of roots) {
-    const dbPath = join(root, '.local', 'share', 'opencode', 'opencode.db')
+  for (const dbPath of openCodeDbCandidates(roots)) {
     if (!existsSync(dbPath)) continue
     let db: DatabaseSync | null = null
     try {
@@ -593,6 +625,9 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
       if (!found.includes(file)) found.push(file)
     }
   }
+  if (brand === 'opencode') {
+    for (const file of openCodeDbCandidates(roots)) addFile(file)
+  }
 
   for (const root of roots) {
     switch (brand) {
@@ -665,11 +700,6 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
       case 'qwen': {
         addGlob(join(root, '.qwen', 'sessions', '**', `*${sessionId}*.json`))
         addGlob(join(root, 'sessions', '**', `*${sessionId}*.json`))
-        break
-      }
-      case 'opencode': {
-        addFile(join(root, '.local', 'share', 'opencode', 'opencode.db'))
-        addFile(join(root, 'opencode.db'))
         break
       }
     }

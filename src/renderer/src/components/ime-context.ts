@@ -117,8 +117,13 @@ export interface TerminalImeContextHandle {
   dispose: () => void
 }
 
-export const attachTerminalImeContext = (term: Terminal): TerminalImeContextHandle => {
-  const textarea = term.textarea
+export const attachTerminalImeContext = (
+  term: Terminal,
+  enabled = true
+): TerminalImeContextHandle => {
+  // Only enable the helper-textarea context patch on macOS (NSTextInputClient);
+  // mutating textarea value/selection around composition disrupts Windows 11 TSF IMEs.
+  const textarea = enabled ? term.textarea : undefined
   if (!textarea) {
     return {
       onTerminalData: () => undefined,

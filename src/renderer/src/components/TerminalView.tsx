@@ -257,7 +257,7 @@ export const TerminalView = ({
     if (!session) {
       newlyCreated = true
       const term = new Terminal({
-        fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, monospace",
+        fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, 'Cascadia Mono', Consolas, monospace",
         fontSize: 14,
         lineHeight: 1.45,
         cursorBlink: true,
@@ -307,7 +307,7 @@ export const TerminalView = ({
     container.replaceChildren(current.host)
     if (newlyCreated) {
       current.term.open(current.host)
-      current.imeContext = attachTerminalImeContext(current.term)
+      current.imeContext = attachTerminalImeContext(current.term, api.platform === 'darwin')
     }
     attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef })
 

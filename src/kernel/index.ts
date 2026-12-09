@@ -1,10 +1,18 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { Socket } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { StudioEvent } from '../shared/types.ts'
 import { StudioDb } from './db.ts'
-import { cliBinDir, defaultDbPath, discoverUserPath, ensureCliShims, studioHome } from './paths.ts'
+import {
+  cliBinDir,
+  defaultDbPath,
+  discoverUserPath,
+  ensureCliShims,
+  mergeEnvPath,
+  studioHome,
+} from './paths.ts'
 import { PtyManager } from './pty-manager.ts'
 import { startControlServer } from './server.ts'
 import { StudioService } from './service.ts'
@@ -32,15 +40,17 @@ export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: 
   const emitNodes = (taskId: string) =>
     broadcast({ type: 'nodes', task_id: taskId, nodes: db.listNodes(taskId) })
 
+  let service!: StudioService
   const pty = new PtyManager(
     db,
     {
       onTerminal: (nodeId, data, endOffset) =>
         broadcast({ type: 'terminal', node_id: nodeId, data, end_offset: endOffset }),
       onNodesChanged: emitNodes,
+      onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
     },
     (node) => ({
-      PATH: `${shimDir}${delimiter}${userPath}`,
+      ...mergeEnvPath({}, [shimDir, userPath]),
       AGENT_STUDIO_URL: serverUrl,
       AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
       AGENT_STUDIO_NODE_ID: node.id,
@@ -53,7 +63,7 @@ export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: 
   )
 
   let serverUrl = ''
-  const service = new StudioService(db, pty, {
+  service = new StudioService(db, pty, {
     projects: () => broadcast({ type: 'projects', projects: db.listProjects() }),
     tasks: (projectId) =>
       broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
@@ -61,6 +71,9 @@ export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: 
     presets: () => broadcast({ type: 'presets', presets: db.listPresets() }),
     handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
     handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
+    interaction: (interaction) => broadcast({ type: 'interaction', interaction }),
+    interactionCleared: (nodeId, taskId) =>
+      broadcast({ type: 'interaction_cleared', node_id: nodeId, task_id: taskId }),
   })
 
   const server = await startControlServer({ service, masterToken })
@@ -96,12 +109,26 @@ if (isMain) {
       token: kernel.masterToken,
     })}\n`
   )
+  let shuttingDown = false
   const shutdown = async () => {
-    await kernel.shutdown()
-    process.exit(0)
+    if (shuttingDown) return
+    shuttingDown = true
+    const forceTimer = setTimeout(() => process.exit(0), 5000)
+    forceTimer.unref()
+    try {
+      await kernel.shutdown()
+    } finally {
+      clearTimeout(forceTimer)
+      process.exit(0)
+    }
   }
   process.on('SIGINT', () => void shutdown())
   process.on('SIGTERM', () => void shutdown())
+  if (process.stdin instanceof Socket) {
+    process.stdin.on('end', () => void shutdown())
+    process.stdin.on('close', () => void shutdown())
+    process.stdin.resume()
+  }
 }
 
 export const kernelEntryDir = () => join(moduleDir)

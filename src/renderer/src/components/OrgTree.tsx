@@ -2,6 +2,8 @@ import {
   ArrowLeftRight,
   AtSign,
   Copy,
+  MessageCircleQuestion,
+  MessageSquareWarning,
   Pencil,
   Play,
   RotateCw,
@@ -22,12 +24,18 @@ import {
   TreeItem,
   useToast,
 } from '@/ui'
-import type { AgentNode, CommandPreset, NodeMovePosition } from '../../../shared/types.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  NodeInteractionState,
+  NodeMovePosition,
+} from '../../../shared/types.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
 
 interface OrgTreeProps {
   nodes: AgentNode[]
   presets: CommandPreset[]
+  interactionsByNode?: Record<string, NodeInteractionState>
   rootNodeId?: string
   selectedNodeId: string | null
   onSelect: (id: string) => void
@@ -56,6 +64,7 @@ const errorMessage = (err: unknown) => {
 export const OrgTree = ({
   nodes,
   presets,
+  interactionsByNode = {},
   rootNodeId,
   selectedNodeId,
   onSelect,
@@ -281,6 +290,52 @@ export const OrgTree = ({
     const activeDrop = dropIndicator?.targetId === node.id ? dropIndicator.position : null
     const isDropInside = activeDrop === 'inside'
     const dropLabel = draggingNode?.parent_id === null ? '设为顶层 Boss' : '移至其下'
+    const interaction = interactionsByNode[node.id]
+    const interactionTitle = interaction
+      ? interaction.escalated_to_user
+        ? `需要你决策：${interaction.escalation_note?.trim() || interaction.label}`
+        : `等待交互：${interaction.label}`
+      : undefined
+    const interactionBadge = interaction ? (
+      interaction.escalated_to_user ? (
+        <span
+          data-node-interaction={interaction.kind}
+          data-interaction-escalated="true"
+          title={interactionTitle}
+          className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-warning/15 px-1.5 text-[10.5px] leading-none font-medium text-ink ring-1 ring-inset ring-warning/30"
+        >
+          <MessageSquareWarning
+            size={11}
+            strokeWidth={2}
+            aria-hidden="true"
+            className="shrink-0 text-warning"
+          />
+          <span aria-hidden="true">需决策</span>
+          <span className="sr-only">{interactionTitle}</span>
+        </span>
+      ) : (
+        <span
+          data-node-interaction={interaction.kind}
+          data-interaction-escalated="false"
+          title={interactionTitle}
+          className="inline-flex shrink-0 items-center text-muted"
+        >
+          <MessageCircleQuestion
+            size={13}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="shrink-0"
+          />
+          <span className="sr-only">{interactionTitle}</span>
+        </span>
+      )
+    ) : null
+    const unreadBadge =
+      !isDropInside && node.unread_count > 0 ? (
+        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] leading-none font-medium text-accent">
+          {node.unread_count}
+        </span>
+      ) : null
 
     return (
       <div key={node.id}>
@@ -426,9 +481,10 @@ export const OrgTree = ({
                   <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-accent-ink">
                     {dropLabel}
                   </span>
-                ) : node.unread_count > 0 ? (
-                  <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] leading-none font-medium text-accent">
-                    {node.unread_count}
+                ) : interactionBadge || unreadBadge ? (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    {interactionBadge}
+                    {unreadBadge}
                   </span>
                 ) : undefined
               }

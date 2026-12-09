@@ -20,6 +20,9 @@ const EXPLICIT_DIR_ENV_KEYS = [
 
 const CONFIG_ARG_FLAGS = new Set(['--config', '--config-file', '--config-dir', '--settings', '-c'])
 
+const defaultHome = (): string =>
+  (process.platform === 'win32' && process.env.USERPROFILE?.trim()) || homedir()
+
 const expandHome = (value: string, home: string): string => {
   if (value === '~') return home
   if (value.startsWith('~/') || value.startsWith('~\\')) return join(home, value.slice(2))
@@ -100,7 +103,7 @@ export const resolvePresetHomeRoots = (
     | null
     | undefined,
   brandOverride?: string,
-  baseHome = homedir()
+  baseHome = defaultHome()
 ): { home: string; xdgConfig: string; wrapperRoots: string[]; roots: string[] } => {
   const presetEnv = preset?.env ?? {}
   const envVal = (key: string): string | undefined => {
@@ -168,6 +171,20 @@ export const resolvePresetHomeRoots = (
 
   pushUnique(roots, home)
   pushUnique(roots, xdgConfig)
+
+  const isWindows = process.platform === 'win32'
+  const userProfile = isWindows ? process.env.USERPROFILE?.trim() : undefined
+  if (userProfile) pushUnique(roots, resolveFrom(userProfile, home, home))
+
+  const appData = envVal('APPDATA') ?? (isWindows ? join(home, 'AppData', 'Roaming') : undefined)
+  const localAppData =
+    envVal('LOCALAPPDATA') ?? (isWindows ? join(home, 'AppData', 'Local') : undefined)
+  for (const dataRoot of [appData, localAppData]) {
+    if (!dataRoot) continue
+    const resolvedDataRoot = resolveFrom(dataRoot, home, home)
+    pushUnique(roots, resolvedDataRoot)
+    pushUnique(roots, join(resolvedDataRoot, brand))
+  }
 
   return { home, xdgConfig, wrapperRoots, roots }
 }

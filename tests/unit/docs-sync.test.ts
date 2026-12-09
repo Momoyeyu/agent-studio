@@ -23,8 +23,46 @@ interface DocsPresetEntry {
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const DOCS_DIR = join(REPO_ROOT, 'docs')
+const SKILL_DIR = join(REPO_ROOT, 'skills', 'agent-studio')
 const INDEX_HTML = readFileSync(join(DOCS_DIR, 'index.html'), 'utf8')
 const UI_HTML = readFileSync(join(DOCS_DIR, 'ui', 'index.html'), 'utf8')
+const SKILL_MD = readFileSync(join(SKILL_DIR, 'SKILL.md'), 'utf8')
+const CLI_REF_MD = readFileSync(join(SKILL_DIR, 'references', 'cli.md'), 'utf8')
+
+const forbiddenPatterns = [
+  /\bfile:\/\//i,
+  /\/Users\/[a-z0-9._-]+\//i,
+  /\/home\/[a-z0-9._-]+\//i,
+  /https?:\/\/(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+/i,
+]
+
+const extractUsageCommands = (usage: string): string[] => {
+  const commands: string[] = []
+  for (const match of usage.matchAll(/^\s{2}studio\s+(.+)$/gm)) {
+    const expr = match[1] ?? ''
+    for (const branch of expr.split('|')) {
+      const tokens = branch.trim().split(/\s+/)
+      const head = tokens[0]
+      if (!head || head.startsWith('-') || head.startsWith('<')) continue
+      const sub = tokens[1]
+      const cmd =
+        (head === 'alias' || head === 'skill') &&
+        sub &&
+        !sub.startsWith('-') &&
+        !sub.startsWith('<')
+          ? `${head} ${sub}`
+          : head
+      commands.push(cmd)
+    }
+  }
+  return commands
+}
+
+const extractDocsCommandIds = (html: string): string[] => {
+  const block = html.match(/const COMMANDS = \[([\s\S]*?)\];/)?.[1] ?? ''
+  if (!block) throw new Error('docs/index.html must define const COMMANDS = [...]')
+  return [...block.matchAll(/\bid:\s*'([^']+)'/g)].map((m) => m[1] ?? '')
+}
 
 const parsePresetCatalog = (html: string): Record<string, DocsPresetEntry> => {
   const match = html.match(
@@ -81,7 +119,7 @@ describe('GitHub Pages preset catalog sync', () => {
       expect(entry.resume_example).toBe(
         [caps.command, ...(caps.resume_args?.('<session-id>') ?? [])].join(' ')
       )
-      expect(entry.model_flag).toBe(['--model', '<model>'].join(' '))
+      expect(entry.model_flag).toBe((caps.model_args?.('<model>') ?? []).join(' '))
       expect(entry.config_discovery.length).toBeGreaterThan(0)
     }
   })
@@ -122,32 +160,47 @@ describe('GitHub Pages preset catalog sync', () => {
 describe('CLI & skill documentation accuracy', () => {
   const cliSource = readFileSync(join(REPO_ROOT, 'src', 'cli', 'studio.ts'), 'utf8')
 
-  it('documents every studio subcommand exposed in src/cli/studio.ts USAGE', () => {
+  it('keeps studio.ts USAGE, switch cases, docs/index.html COMMANDS, and references/cli.md in sync', () => {
     const usage = cliSource.match(/const USAGE = `([\s\S]*?)`/)?.[1] ?? ''
     expect(usage).not.toBe('')
-    const documented = [
-      'whoami',
-      'tree',
-      'list-presets',
-      'recruit',
-      'send',
-      'report',
-      'status',
-      'peek',
-      'interrupt',
-      'inbox',
-      'start',
-      'stop',
-      'rename',
-      'delete',
-      'alias add',
-      'skill install',
-    ]
-    for (const cmd of documented) {
+    const usageCommands = extractUsageCommands(usage)
+    expect(usageCommands.length).toBeGreaterThanOrEqual(19)
+    expect(usageCommands).toEqual(expect.arrayContaining(['move', 'keys', 'respond', 'escalate']))
+
+    const implementedHeads = new Set([...cliSource.matchAll(/case '([a-z-]+)':/g)].map((m) => m[1]))
+    const docsCommands = extractDocsCommandIds(INDEX_HTML)
+    for (const cmd of usageCommands) {
       const head = cmd.split(' ')[0]
-      if (!head) throw new Error(`Invalid command "${cmd}"`)
-      expect(usage).toContain(head)
-      expect(INDEX_HTML).toContain(`id: '${cmd}'`)
+      expect(
+        implementedHeads.has(head ?? ''),
+        `USAGE command "${cmd}" must have a switch case in studio.ts`
+      ).toBe(true)
+      expect(docsCommands, `docs/index.html COMMANDS must document "${cmd}"`).toContain(cmd)
+      expect(
+        new RegExp(`studio\\s+${cmd}(?:\\s|$)`).test(CLI_REF_MD),
+        `skills/agent-studio/references/cli.md must document "studio ${cmd}"`
+      ).toBe(true)
+    }
+    for (const docId of docsCommands) {
+      expect(usageCommands, `docs/index.html documents unknown command "${docId}"`).toContain(docId)
+    }
+  })
+
+  it('keeps SKILL.md concise with progressive disclosure to references/ and zero private hardcoding', () => {
+    expect(SKILL_MD.trim().split('\n').length).toBeLessThanOrEqual(90)
+    expect(SKILL_MD).toContain('[references/cli.md](references/cli.md)')
+    expect(SKILL_MD).toContain('[references/supervision.md](references/supervision.md)')
+    expect(SKILL_MD).not.toContain('## CLI Reference')
+
+    const skillFiles = listDocsFiles(SKILL_DIR)
+    expect(skillFiles.length).toBeGreaterThanOrEqual(3)
+    for (const file of skillFiles) {
+      const text = readFileSync(file, 'utf8')
+      const rel = relative(REPO_ROOT, file)
+      for (const pattern of forbiddenPatterns) {
+        expect(pattern.test(text), `${rel} must not match ${pattern}`).toBe(false)
+      }
+      expect(text, `${rel} must not hardcode private harness wrappers`).not.toMatch(/\brecode\b/i)
     }
   })
 
@@ -185,13 +238,6 @@ describe('CLI & skill documentation accuracy', () => {
 })
 
 describe('public docs hygiene & branding', () => {
-  const forbiddenPatterns = [
-    /\bfile:\/\//i,
-    /\/Users\/[a-z0-9._-]+\//i,
-    /\/home\/[a-z0-9._-]+\//i,
-    /https?:\/\/(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+/i,
-  ]
-
   it('contains zero local file paths or private network addresses across docs/', () => {
     const files = listDocsFiles(DOCS_DIR)
     expect(files.length).toBeGreaterThan(0)

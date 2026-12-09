@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
+import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 import type { StudioEvent } from '../shared/types.ts'
@@ -15,6 +15,27 @@ const candidateNodePaths = (): string[] => {
   if (process.env.AGENT_STUDIO_NODE) candidates.push(process.env.AGENT_STUDIO_NODE)
   for (const dir of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
     candidates.push(join(dir, process.platform === 'win32' ? 'node.exe' : 'node'))
+  }
+  if (process.platform === 'win32') {
+    const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
+    const programFilesX86 = process.env['ProgramFiles(x86)']
+    const localAppData = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
+    const appData = process.env.APPDATA ?? join(home, 'AppData', 'Roaming')
+    candidates.push(
+      join(programFiles, 'nodejs', 'node.exe'),
+      ...(programFilesX86 ? [join(programFilesX86, 'nodejs', 'node.exe')] : []),
+      join(localAppData, 'Programs', 'nodejs', 'node.exe'),
+      join(localAppData, 'Volta', 'bin', 'node.exe'),
+      join(localAppData, 'Microsoft', 'WinGet', 'Links', 'node.exe'),
+      join(appData, 'nvm', 'current', 'node.exe'),
+      join(home, 'scoop', 'shims', 'node.exe'),
+      join(home, 'scoop', 'apps', 'nodejs', 'current', 'node.exe'),
+      join(home, '.fnm', 'aliases', 'default', 'node.exe')
+    )
+    if (process.env.NVM_SYMLINK) candidates.push(join(process.env.NVM_SYMLINK, 'node.exe'))
+    if (process.env.NVM_HOME) candidates.push(join(process.env.NVM_HOME, 'current', 'node.exe'))
+    candidates.push('node.exe', 'node')
+    return candidates
   }
   const nvmRoot = join(home, '.nvm', 'versions', 'node')
   if (existsSync(nvmRoot)) {
@@ -35,6 +56,32 @@ const candidateNodePaths = (): string[] => {
   return candidates
 }
 
+const whereNodeWindows = (): Promise<string[]> =>
+  new Promise((resolvePaths) => {
+    execFile('where.exe', ['node'], { timeout: 3000, windowsHide: true }, (error, stdout) => {
+      if (error || !stdout) {
+        resolvePaths([])
+        return
+      }
+      resolvePaths(
+        stdout
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      )
+    })
+  })
+
+const killProcessTreeWindows = (pid: number): Promise<void> =>
+  new Promise((resolveKill) => {
+    execFile(
+      'taskkill',
+      ['/pid', String(pid), '/T', '/F'],
+      { timeout: 5000, windowsHide: true },
+      () => resolveKill()
+    )
+  })
+
 const resolveKernelEntry = (): string => {
   const entry = process.env.AGENT_STUDIO_KERNEL_ENTRY
     ? resolve(process.env.AGENT_STUDIO_KERNEL_ENTRY)
@@ -49,7 +96,7 @@ const nodeMajorVersion = (nodePath: string): Promise<number> =>
     execFile(
       nodePath,
       ['-p', 'process.versions.node.split(".")[0]'],
-      { timeout: 3000 },
+      { timeout: 3000, windowsHide: true },
       (error, stdout) => {
         if (error) resolveVersion(0)
         else resolveVersion(Number(stdout.trim()) || 0)
@@ -58,11 +105,17 @@ const nodeMajorVersion = (nodePath: string): Promise<number> =>
   })
 
 export const findNode24 = async (): Promise<string> => {
+  const isWindows = process.platform === 'win32'
+  const candidates = candidateNodePaths()
+  if (isWindows) {
+    candidates.push(...(await whereNodeWindows()))
+  }
   const seen = new Set<string>()
-  for (const candidate of candidateNodePaths()) {
-    if (seen.has(candidate)) continue
-    seen.add(candidate)
-    if (candidate.includes('/') && !existsSync(candidate)) continue
+  for (const candidate of candidates) {
+    const key = isWindows ? candidate.toLowerCase() : candidate
+    if (seen.has(key)) continue
+    seen.add(key)
+    if ((isAbsolute(candidate) || /[\\/]/.test(candidate)) && !existsSync(candidate)) continue
     const major = await nodeMajorVersion(candidate)
     if (major >= 24) return candidate
   }
@@ -100,7 +153,8 @@ export class KernelClient {
         AGENT_STUDIO_MASTER_TOKEN: token,
         AGENT_STUDIO_DB: this.dbPath,
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
     })
     this.child = child
 
@@ -194,17 +248,49 @@ export class KernelClient {
     this.stopping = true
     this.ws?.close()
     const child = this.child
-    if (!child || child.exitCode !== null) return
+    if (!child) return
+    try {
+      child.stdin?.end()
+    } catch {
+      // Ignore stdin close errors during shutdown.
+    }
+    if (child.exitCode !== null || child.signalCode !== null) return
     await new Promise<void>((resolveExit) => {
-      const timer = setTimeout(() => {
-        child.kill('SIGKILL')
-        resolveExit()
-      }, 4000)
-      child.once('exit', () => {
+      let settled = false
+      let finalTimer: ReturnType<typeof setTimeout> | null = null
+      const finish = () => {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
+        if (finalTimer) clearTimeout(finalTimer)
         resolveExit()
-      })
-      child.kill('SIGTERM')
+      }
+      const forceKill = () => {
+        if (process.platform === 'win32') {
+          // Run taskkill while the kernel is still alive so /T can walk and kill its child tree.
+          const fallback = () => {
+            try {
+              if (child.exitCode === null && child.signalCode === null) child.kill()
+            } catch {
+              // Process may already be gone.
+            }
+            finalTimer = setTimeout(finish, 1000)
+          }
+          if (child.pid) {
+            void killProcessTreeWindows(child.pid).then(fallback)
+          } else {
+            fallback()
+          }
+          return
+        }
+        child.kill('SIGKILL')
+        finish()
+      }
+      const timer = setTimeout(forceKill, process.platform === 'win32' ? 1500 : 4000)
+      child.once('exit', finish)
+      if (process.platform !== 'win32') {
+        child.kill('SIGTERM')
+      }
     })
   }
 }

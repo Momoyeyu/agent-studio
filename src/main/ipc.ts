@@ -3,6 +3,12 @@ import { IPC } from '../shared/ipc.ts'
 import type { CommandPresetInput } from '../shared/types.ts'
 import type { KernelClient } from './kernel-client.ts'
 
+export const WINDOWS_TITLE_BAR_OVERLAY: Record<'dark' | 'light', Electron.TitleBarOverlayOptions> =
+  {
+    dark: { color: '#111215', symbolColor: '#eceef2', height: 48 },
+    light: { color: '#ffffff', symbolColor: '#1e293b', height: 48 },
+  }
+
 const isTrustedSender = (event: IpcMainInvokeEvent): boolean => {
   const url = event.senderFrame?.url ?? ''
   const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -90,6 +96,9 @@ export const registerIpcHandlers = (
   guarded(IPC.NODE_DISMISS_HANDOFF, (_e, input: { node_id: string }) =>
     kernel.call('node.dismissHandoff', input)
   )
+  guarded(IPC.NODE_DISMISS_INTERACTION, (_e, input: { node_id: string }) =>
+    kernel.call('node.dismissInteraction', input)
+  )
   guarded(IPC.NODE_MARK_READ, (_e, input: { task_id: string; node_id: string }) =>
     kernel.call('node.markRead', input)
   )
@@ -119,6 +128,14 @@ export const registerIpcHandlers = (
 
   guarded(IPC.SKILL_STATUS, () => kernel.call('skill.status'))
   guarded(IPC.SKILL_INSTALL, () => kernel.call('skill.install'))
+
+  guarded(IPC.THEME_CHANGE, async (_e, input: { theme?: string }) => {
+    if (process.platform !== 'win32') return
+    const win = getMainWindow()
+    if (!win || win.isDestroyed()) return
+    const theme = input?.theme === 'light' ? 'light' : 'dark'
+    win.setTitleBarOverlay(WINDOWS_TITLE_BAR_OVERLAY[theme])
+  })
 
   guarded(IPC.DIALOG_PICK_DIR, async (_event, input?: { title?: string; defaultPath?: string }) => {
     const win = getMainWindow()

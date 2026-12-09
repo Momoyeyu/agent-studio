@@ -1,6 +1,11 @@
 import { installAgentStudioSkill } from '../kernel/skill.ts'
 import { PUBLIC_CLI_CAPABILITIES, splitCommandLine } from '../shared/presets.ts'
-import type { AgentNode, PermissionMode } from '../shared/types.ts'
+import type {
+  AgentNode,
+  NodeInteractionState,
+  NodeKeyResult,
+  PermissionMode,
+} from '../shared/types.ts'
 
 const KNOWN_MODES = [
   ...new Set(
@@ -16,7 +21,16 @@ interface ParsedArgs {
   flags: Record<string, string | boolean>
 }
 
-const BOOLEAN_FLAGS = new Set(['json', 'stdin', 'interrupt', 'recursive', 'no-start', 'help', 'h'])
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'stdin',
+  'interrupt',
+  'recursive',
+  'no-start',
+  'no-enter',
+  'help',
+  'h',
+])
 
 const SHORT_FLAGS: Record<string, string> = {
   n: 'name',
@@ -153,6 +167,28 @@ const requireMessage = async (positional: string[], flags: Record<string, string
   throw new Error('Message body is required (pass text or use --stdin)')
 }
 
+const printKeyResult = (result: NodeKeyResult) => {
+  console.log(`Sent ${result.sent_steps} step(s) to ${result.node_id}`)
+  if (result.interaction_after) {
+    const tag = result.interaction_after.escalated_to_user ? '已上报用户' : '等待交互'
+    console.log(`[${tag}: ${result.interaction_after.label}]`)
+  }
+  if (result.screen_after) console.log(result.screen_after)
+}
+
+const splitKeyList = (items: string[]): string[] =>
+  items
+    .flatMap((item) => item.split(','))
+    .map((item) => item.trim())
+    .filter(Boolean)
+
+const parseDelayMs = (flags: Record<string, string | boolean>): number | undefined => {
+  if (flags.delay === undefined) return undefined
+  const value = Number(flags.delay)
+  if (!Number.isFinite(value)) throw new Error('--delay must be a finite number (milliseconds)')
+  return value
+}
+
 const USAGE = `studio — Agent Studio team CLI
 
 Usage:
@@ -165,6 +201,9 @@ Usage:
   studio report [message...] [--stdin]
   studio status [target]
   studio peek <target> [--lines 60]        (alias: tail)
+  studio keys <target> <key...> [--delay 90] [--note "..."]
+  studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]
+  studio escalate <target> [reason...] [--stdin]
   studio interrupt <target> [--message "..."]
   studio inbox
   studio start <target> | stop <target>
@@ -293,16 +332,28 @@ const main = async () => {
     }
 
     case 'status': {
-      const rows = await rpc<Array<AgentNode & { children_count: number; live: boolean }>>(
-        'node.status',
-        positional[0] ? { target: positional[0] } : {}
-      )
+      const rows = await rpc<
+        Array<
+          AgentNode & {
+            children_count: number
+            live: boolean
+            pending_interaction: NodeInteractionState | null
+          }
+        >
+      >('node.status', positional[0] ? { target: positional[0] } : {})
       out(rows, () => {
         for (const n of rows) {
           const active = n.last_active_at ? new Date(n.last_active_at).toISOString() : 'never'
           console.log(
             `${n.name} (${n.id}) ${n.role} status=${n.status} unread=${n.unread_count} children=${n.children_count}`
           )
+          if (n.pending_interaction) {
+            const tag = n.pending_interaction.escalated_to_user ? '已上报用户' : '等待交互'
+            const note = n.pending_interaction.escalation_note
+              ? ` — ${n.pending_interaction.escalation_note}`
+              : ''
+            console.log(`  [${tag}: ${n.pending_interaction.label}]${note}`)
+          }
           console.log(
             `  preset=${n.preset_id} model=${n.model ?? 'default'} mode=${n.mode} last_active=${active} cwd=${n.cwd}`
           )
@@ -324,6 +375,71 @@ const main = async () => {
           if (rows.length > 1) console.log(`── ${row.name} (${row.node_id}) ${row.status} ──`)
           console.log(row.output || '(no output yet)')
         }
+      })
+      break
+    }
+
+    case 'keys': {
+      const [target, ...rest] = positional
+      if (!target) {
+        throw new Error('Usage: studio keys <target> <key...> [--delay 90] [--note "..."]')
+      }
+      const keys = splitKeyList([...(flags.keys ? [String(flags.keys)] : []), ...rest])
+      if (keys.length === 0) {
+        throw new Error('At least one key is required (e.g. studio keys @worker down enter)')
+      }
+      const result = await rpc<NodeKeyResult>('node.keys', {
+        target,
+        keys,
+        delay_ms: parseDelayMs(flags),
+        note: flags.note ? String(flags.note) : undefined,
+      })
+      out(result, () => printKeyResult(result))
+      break
+    }
+
+    case 'respond': {
+      const [target, ...rest] = positional
+      if (!target) {
+        throw new Error(
+          'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"]'
+        )
+      }
+      let text = rest.join(' ')
+      if (flags.stdin === true) {
+        text = await readStdin()
+      } else if (!text && !flags.keys && !process.stdin.isTTY) {
+        text = await readStdin()
+      }
+      const keys = flags.keys ? splitKeyList([String(flags.keys)]) : []
+      if (!text && keys.length === 0) {
+        throw new Error('Provide response text (--stdin or args) and/or --keys "down,enter"')
+      }
+      const result = await rpc<NodeKeyResult>('node.keys', {
+        target,
+        keys: keys.length > 0 ? keys : undefined,
+        text: text || undefined,
+        submit: flags['no-enter'] === true ? false : undefined,
+        delay_ms: parseDelayMs(flags),
+        note: flags.note ? String(flags.note) : undefined,
+      })
+      out(result, () => printKeyResult(result))
+      break
+    }
+
+    case 'escalate': {
+      const [target, ...rest] = positional
+      if (!target) throw new Error('Usage: studio escalate <target> [reason...] [--stdin]')
+      let reason = rest.join(' ').trim()
+      if (flags.stdin === true || (!reason && !process.stdin.isTTY)) {
+        const piped = await readStdin()
+        if (piped) reason = reason ? `${reason}\n${piped}` : piped
+      }
+      const result = await rpc<NodeInteractionState>('node.escalate', { target, reason })
+      out(result, () => {
+        console.log(
+          `Escalated ${result.node_id} to user [${result.label}]${reason ? `: ${reason}` : ''}`
+        )
       })
       break
     }
