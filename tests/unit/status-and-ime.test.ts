@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import { isAgentBusyScreen, isPromptReady } from '../../src/kernel/input-writer.ts'
+import {
+  advanceImeContext,
+  getTextareaContextChar,
+} from '../../src/renderer/src/components/ime-context.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
+
+describe('status detection: isAgentBusyScreen & isPromptReady', () => {
+  it('treats Claude Code busy screen as running even while prompt glyph remains visible', () => {
+    const busyScreen = [
+      '✶ Thinking… (12s · ↓ 450 tokens)',
+      '────────────────────────────────────────',
+      '❯ ',
+      '────────────────────────────────────────',
+      '  ⏵⏵ accept edits on · esc to interrupt',
+    ].join('\n')
+
+    expect(isAgentBusyScreen(busyScreen, { preRendered: true })).toBe(true)
+    expect(isPromptReady(busyScreen, PUBLIC_CLI_CAPABILITIES.claude, { preRendered: true })).toBe(
+      false
+    )
+  })
+
+  it('treats Claude Code completed summary with placeholder prompt as idle', () => {
+    const idleScreen = [
+      'All tests pass.',
+      '✻ Worked for 1m 6s',
+      '────────────────────────────────────────',
+      '❯ Try "refactor auth.ts"',
+      '────────────────────────────────────────',
+      '  ⏵⏵ accept edits on · ? for shortcuts',
+    ].join('\n')
+
+    expect(isAgentBusyScreen(idleScreen, { preRendered: true })).toBe(false)
+    expect(isPromptReady(idleScreen, PUBLIC_CLI_CAPABILITIES.claude, { preRendered: true })).toBe(
+      true
+    )
+  })
+
+  it('does not false-trigger busy when assistant prose mentions "esc to interrupt" in quotes', () => {
+    const proseIdleScreen = [
+      'Claude shows "esc to interrupt" in the footer while running.',
+      'We handle `esc to interrupt` carefully.',
+      '────────────────────────────────────────',
+      '❯\u00a0',
+      '────────────────────────────────────────',
+    ].join('\n')
+
+    expect(isAgentBusyScreen(proseIdleScreen, { preRendered: true })).toBe(false)
+    expect(
+      isPromptReady(proseIdleScreen, PUBLIC_CLI_CAPABILITIES.claude, { preRendered: true })
+    ).toBe(true)
+  })
+
+  it('distinguishes Codex busy vs idle screens even though ? for shortcuts stays visible', () => {
+    const busyCodex = ['• Working (6s • esc to interrupt)', '', '› ', '  ? for shortcuts'].join(
+      '\n'
+    )
+    expect(isAgentBusyScreen(busyCodex, { preRendered: true })).toBe(true)
+    expect(isPromptReady(busyCodex, PUBLIC_CLI_CAPABILITIES.codex, { preRendered: true })).toBe(
+      false
+    )
+
+    const idleCodex = [
+      'Done updating files.',
+      '',
+      '› Implement next step',
+      '  ? for shortcuts',
+    ].join('\n')
+    expect(isAgentBusyScreen(idleCodex, { preRendered: true })).toBe(false)
+    expect(isPromptReady(idleCodex, PUBLIC_CLI_CAPABILITIES.codex, { preRendered: true })).toBe(
+      true
+    )
+  })
+
+  it('handles AGY, Kimi, Gemini, Qwen, and OpenCode busy and idle screens', () => {
+    const agyBusy = ['⠋ Running tool… (esc to cancel)', '> ', '────────────────────'].join('\n')
+    const agyIdle = ['Completed.', '> Ask anything...', '────────────────────'].join('\n')
+    expect(isAgentBusyScreen(agyBusy, { preRendered: true })).toBe(true)
+    expect(isPromptReady(agyBusy, PUBLIC_CLI_CAPABILITIES.agy, { preRendered: true })).toBe(false)
+    expect(isAgentBusyScreen(agyIdle, { preRendered: true })).toBe(false)
+    expect(isPromptReady(agyIdle, PUBLIC_CLI_CAPABILITIES.agy, { preRendered: true })).toBe(true)
+
+    const kimiBusy = ['⠙ Thinking...', 'Press Ctrl+C to interrupt', '│ > │'].join('\n')
+    const kimiIdle = ['Done.', '│ > Type a message │'].join('\n')
+    expect(isAgentBusyScreen(kimiBusy, { preRendered: true })).toBe(true)
+    expect(isPromptReady(kimiBusy, PUBLIC_CLI_CAPABILITIES.kimi, { preRendered: true })).toBe(false)
+    expect(isAgentBusyScreen(kimiIdle, { preRendered: true })).toBe(false)
+    expect(isPromptReady(kimiIdle, PUBLIC_CLI_CAPABILITIES.kimi, { preRendered: true })).toBe(true)
+
+    const geminiBusy = ['⠹ Thinking... (esc to cancel, 5s)', '│ > Type your message │'].join('\n')
+    const geminiIdle = ['Answer ready.', '│ > Type your message │'].join('\n')
+    expect(isPromptReady(geminiBusy, PUBLIC_CLI_CAPABILITIES.gemini, { preRendered: true })).toBe(
+      false
+    )
+    expect(isPromptReady(geminiIdle, PUBLIC_CLI_CAPABILITIES.gemini, { preRendered: true })).toBe(
+      true
+    )
+    expect(isPromptReady(geminiIdle, PUBLIC_CLI_CAPABILITIES.qwen, { preRendered: true })).toBe(
+      true
+    )
+
+    const openCodeBusy = ['Generating...', 'esc interrupt · tab agents'].join('\n')
+    const openCodeIdle = ['Done.', 'Ask anything'].join('\n')
+    expect(
+      isPromptReady(openCodeBusy, PUBLIC_CLI_CAPABILITIES.opencode, { preRendered: true })
+    ).toBe(false)
+    expect(
+      isPromptReady(openCodeIdle, PUBLIC_CLI_CAPABILITIES.opencode, { preRendered: true })
+    ).toBe(true)
+  })
+
+  it('rejects trust/login dialogs and recognizes generic POSIX shell prompts cleanly', () => {
+    const trustDialog = ['Do you trust the files in this folder?', '❯ 1. Yes, proceed'].join('\n')
+    expect(isPromptReady(trustDialog, PUBLIC_CLI_CAPABILITIES.claude, { preRendered: true })).toBe(
+      false
+    )
+
+    expect(isPromptReady('user@mac-mini ~/repo % ', null, { preRendered: true })).toBe(true)
+    expect(isPromptReady('bash-3.2$ ', null, { preRendered: true })).toBe(true)
+    expect(isPromptReady('Building bundle: 50%', null, { preRendered: true })).toBe(false)
+  })
+})
+
+describe('IME textarea surrounding context tracking', () => {
+  it('tracks digits, punctuation, Chinese text, and multi-step backspace accurately', () => {
+    let ctx = ''
+    ctx = advanceImeContext(ctx, '1') ?? ctx
+    expect(ctx).toBe('1')
+    expect(getTextareaContextChar(ctx)).toBe('1')
+
+    ctx = advanceImeContext(ctx, '2') ?? ctx
+    expect(ctx).toBe('12')
+    expect(getTextareaContextChar(ctx)).toBe('2')
+
+    // Deleting '2' restores '1' so typing '.' right after still has digit context.
+    ctx = advanceImeContext(ctx, '\x7f') ?? ctx
+    expect(ctx).toBe('1')
+    expect(getTextareaContextChar(ctx)).toBe('1')
+
+    ctx = advanceImeContext(ctx, '.') ?? ctx
+    expect(ctx).toBe('1.')
+    expect(getTextareaContextChar(ctx)).toBe('.')
+
+    // Deleting '.' then '1' leaves empty context.
+    ctx = advanceImeContext(ctx, '\x7f\x7f') ?? ctx
+    expect(ctx).toBe('')
+    expect(getTextareaContextChar(ctx)).toBe('')
+
+    // Chinese text followed by digit sets trailing context to the digit.
+    ctx = advanceImeContext(ctx, '你好') ?? ctx
+    expect(getTextareaContextChar(ctx)).toBe('好')
+    ctx = advanceImeContext(ctx, '1') ?? ctx
+    expect(getTextareaContextChar(ctx)).toBe('1')
+  })
+
+  it('resets context on whitespace, enter, control keys, and cursor navigation', () => {
+    expect(advanceImeContext('1', ' ')).toBe('')
+    expect(advanceImeContext('1', '\r')).toBe('')
+    expect(advanceImeContext('1', '\n')).toBe('')
+    expect(advanceImeContext('1', '\u001b\r')).toBe('')
+    expect(advanceImeContext('1', '\u001b[13;2u')).toBe('')
+    expect(advanceImeContext('1', '\u0003')).toBe('')
+    expect(advanceImeContext('1', '\u001b')).toBe('')
+    expect(advanceImeContext('1', '\u001b[D')).toBe('')
+    expect(advanceImeContext('1', '\u001b[A')).toBe('')
+  })
+
+  it('ignores terminal protocol replies and handles bracketed paste and emoji safely', () => {
+    expect(advanceImeContext('1', '\u001b[12;4R')).toBeNull()
+    expect(advanceImeContext('1', '\u001b[?1;2c')).toBeNull()
+    expect(advanceImeContext('1', '\u001b[I')).toBeNull()
+    expect(advanceImeContext('1', '\u001b[<0;10;5M')).toBeNull()
+
+    const pasted = advanceImeContext('', '\u001b[200~line1\nitem 42\u001b[201~')
+    expect(pasted).toBe('42')
+    expect(getTextareaContextChar(pasted ?? '')).toBe('2')
+
+    const pastedTrailingSpace = advanceImeContext('1', '\u001b[200~42 \u001b[201~')
+    expect(pastedTrailingSpace).toBe('')
+
+    // Emoji surrogate pair pops cleanly as a single code point.
+    const withEmoji = advanceImeContext('1', '😀') ?? ''
+    expect(getTextareaContextChar(withEmoji)).toBe('😀')
+    const afterBackspace = advanceImeContext(withEmoji, '\x7f') ?? ''
+    expect(afterBackspace).toBe('1')
+    expect(getTextareaContextChar(afterBackspace)).toBe('1')
+  })
+})

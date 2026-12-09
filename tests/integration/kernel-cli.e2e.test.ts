@@ -496,4 +496,81 @@ setInterval(() => {}, 10000);
     expect(kernel.db.listMessages(task.id, worker.id)).toHaveLength(0)
     expect(kernel.pty.peek(worker, 40)).not.toContain('[Agent Studio 会话接力]')
   })
+
+  it('tracks running vs idle status accurately across busy pauses, ANSI redraws, and idle resume', async () => {
+    const tuiScript = join(rootDir, 'status-tui.mjs')
+    writeFileSync(
+      tuiScript,
+      `
+import readline from 'node:readline'
+const drawIdle = (hint = 'Try "run tests"') => {
+  process.stdout.write('\\x1b[2J\\x1b[HAll set.\\r\\n✻ Worked for 4s\\r\\n────────────────────\\r\\n❯ ' + hint + '\\r\\n────────────────────\\r\\n  ? for shortcuts')
+}
+const drawBusy = () => {
+  // Keep ❯ visible on screen while showing busy indicator, just like real Ink/Ratatui TUIs.
+  process.stdout.write('\\x1b[2J\\x1b[H✶ Thinking… (2s · ↓ 120 tokens)\\r\\n────────────────────\\r\\n❯ \\r\\n────────────────────\\r\\n  accept edits on · esc to interrupt')
+}
+drawIdle('Try "start"')
+readline.emitKeypressEvents(process.stdin)
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdin.on('data', (buf) => {
+  const s = buf.toString('utf8')
+  if (s === '\\x03') process.exit(0)
+  if (s === 'b') {
+    // Enter busy state and stay completely silent (simulating slow LLM/tool wait).
+    drawBusy()
+  } else if (s === 'f') {
+    // Finish by updating ONLY top and bottom rows via cursor addressing (leaving ❯ untouched).
+    process.stdout.write('\\x1b[1;1H\\x1b[2K✻ Worked for 12s\\x1b[5;1H\\x1b[2K  ? for shortcuts\\x1b[3;3HTry "done"')
+  } else if (s === 'w') {
+    // Resume busy work directly from idle without user pressing Enter.
+    drawBusy()
+  } else if (s === '1') {
+    // Echo normal typing at idle prompt.
+    process.stdout.write('\\x1b[3;3H\\x1b[K1')
+  }
+})
+`,
+      'utf8'
+    )
+
+    kernel.db.upsertPreset({
+      id: 'fake-claude-tui',
+      base_preset_id: 'claude',
+      display_name: 'Fake Claude TUI',
+      command: process.execPath,
+      args: [tuiScript],
+    })
+
+    const project = kernel.service.createProject({ name: 'StatusProj', root_dir: rootDir })
+    const { root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'StatusTask',
+      root_name: 'boss',
+      preset_id: 'fake-claude-tui',
+    })
+
+    // 1. Startup with placeholder prompt ("❯ Try \"start\"") must settle to idle (never stuck blue).
+    await waitFor(() => kernel.db.getNode(root.id)?.status === 'idle', 6000)
+
+    // 2. Typing a character at idle prompt must NOT flicker status to running.
+    kernel.pty.writeInput(root.id, '1')
+    await new Promise((r) => setTimeout(r, 500))
+    expect(kernel.db.getNode(root.id)?.status).toBe('idle')
+
+    // 3. Entering busy screen (with ❯ still visible!) transitions to running and stays running
+    //    even across a >1.4s completely silent wait (never false-green).
+    kernel.pty.writeInput(root.id, 'b')
+    await waitFor(() => kernel.db.getNode(root.id)?.status === 'running', 3000)
+    await new Promise((r) => setTimeout(r, 1450))
+    expect(kernel.db.getNode(root.id)?.status).toBe('running')
+
+    // 4. Clearing the busy line via ANSI cursor positioning (without re-emitting ❯) must settle to idle.
+    kernel.pty.writeInput(root.id, 'f')
+    await waitFor(() => kernel.db.getNode(root.id)?.status === 'idle', 4000)
+
+    // 5. Resuming busy work directly from idle (without pressing Enter) must transition back to running.
+    kernel.pty.writeInput(root.id, 'w')
+    await waitFor(() => kernel.db.getNode(root.id)?.status === 'running', 3000)
+  })
 })

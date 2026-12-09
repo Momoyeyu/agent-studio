@@ -20,12 +20,13 @@ import { TERMINAL_MODE_RESET } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, TerminalSnapshot } from '../shared/types.ts'
 import {
   sliceSafeUtf8Tail,
+  stripAnsi,
   stripTerminalQueries,
   summarizeTerminalTail,
   trimRingBuffer,
 } from './ansi.ts'
 import type { StudioDb } from './db.ts'
-import { isPromptReady, NodeInputWriter } from './input-writer.ts'
+import { isAgentBusyScreen, isPromptReady, NodeInputWriter } from './input-writer.ts'
 import { resolveTaskDir } from './paths.ts'
 import { buildNodeLaunch, inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import {
@@ -50,6 +51,22 @@ const SNAPSHOT_FLUSH_TIMEOUT_MS = 2000
 const USER_EMPTY_GRACE_MS = 1500
 const FLUSH_AFTER_SUBMIT_MS = 800
 const FLUSH_AFTER_CLEAR_MS = 450
+const ACTIVE_CHECK_INTERVAL_MS = 300
+const QUIET_SETTLE_MS = 1100
+const INTERRUPT_RECHECK_MS = 350
+const ACTIVE_STREAM_CHARS_THRESHOLD = 80
+const USER_ECHO_WINDOW_MS = 900
+const RESIZE_REDRAW_WINDOW_MS = 900
+
+const extractHeadlessViewportText = (headless: HeadlessTerminal): string => {
+  const buf = headless.buffer.active
+  const lines: string[] = []
+  for (let row = 0; row < headless.rows; row += 1) {
+    const line = buf.getLine(buf.baseY + row)
+    lines.push(line ? line.translateToString(true) : '')
+  }
+  return lines.join('\n')
+}
 
 const ESC = '\u001b'
 const BEL = '\u0007'
@@ -94,6 +111,10 @@ interface LiveNode {
   logPath: string
   userStopped: boolean
   quietTimer: NodeJS.Timeout | null
+  activeCheckTimer: NodeJS.Timeout | null
+  activeOutputChars: number
+  lastResizeAt: number
+  lastSubmitAt: number
   abortCapture: AbortController
   sessionCapture: SessionCaptureHandle | null
   lastStatusWrite: number
@@ -445,6 +466,10 @@ export class PtyManager {
       logPath,
       userStopped: false,
       quietTimer: null,
+      activeCheckTimer: null,
+      activeOutputChars: 0,
+      lastResizeAt: 0,
+      lastSubmitAt: 0,
       abortCapture,
       sessionCapture,
       lastStatusWrite: 0,
@@ -499,6 +524,7 @@ export class PtyManager {
           return entry.buffer.slice(start)
         },
         getTail: () => entry.buffer.slice(-16384),
+        getScreen: () => extractHeadlessViewportText(entry.headless),
       },
       launch.capabilities
     )
@@ -539,22 +565,34 @@ export class PtyManager {
         this.db.updateNode(nodeId, { last_active_at: now })
       }
 
+      if (liveNode?.status === 'idle') {
+        const isEchoOrResize =
+          entry.userComposing ||
+          now - entry.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
+          now - entry.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
+        if (!isEchoOrResize) {
+          entry.activeOutputChars += stripAnsi(data).replace(/\s+/g, '').length
+        }
+        if (!entry.activeCheckTimer) {
+          entry.activeCheckTimer = setTimeout(() => {
+            entry.activeCheckTimer = null
+            this.evaluateScreenStatus(nodeId, entry, 'active')
+          }, ACTIVE_CHECK_INTERVAL_MS)
+        }
+      } else if (liveNode?.status === 'starting') {
+        if (!entry.activeCheckTimer) {
+          entry.activeCheckTimer = setTimeout(() => {
+            entry.activeCheckTimer = null
+            this.evaluateScreenStatus(nodeId, entry, 'active')
+          }, ACTIVE_CHECK_INTERVAL_MS)
+        }
+      }
+
       if (entry.quietTimer) clearTimeout(entry.quietTimer)
       entry.quietTimer = setTimeout(() => {
-        if (this.live.get(nodeId) !== entry) return
-        const current = this.db.getNode(nodeId)
-        if (!current) return
-        const ready = isPromptReady(entry.buffer.slice(-16384), entry.capabilities)
-        if (
-          current.status === 'starting' ||
-          current.status === 'stopped' ||
-          current.status === 'exited'
-        ) {
-          this.setStatus(nodeId, ready ? 'idle' : 'running', null)
-        } else if (current.status === 'running' && ready) {
-          this.setStatus(nodeId, 'idle')
-        }
-      }, 450)
+        entry.quietTimer = null
+        this.evaluateScreenStatus(nodeId, entry, 'quiet')
+      }, QUIET_SETTLE_MS)
     })
 
     proc.onExit(({ exitCode }) => {
@@ -570,10 +608,80 @@ export class PtyManager {
     })
   }
 
+  private evaluateScreenStatus(nodeId: string, entry: LiveNode, mode: 'active' | 'quiet') {
+    if (this.live.get(nodeId) !== entry) return
+    try {
+      entry.headless.write('', () => {
+        if (this.live.get(nodeId) !== entry) return
+        let current: AgentNode | undefined
+        try {
+          current = this.db.getNode(nodeId)
+        } catch {
+          return
+        }
+        if (!current) return
+        const screen = extractHeadlessViewportText(entry.headless)
+        const busy = isAgentBusyScreen(screen, { preRendered: true })
+        const ready = !busy && isPromptReady(screen, entry.capabilities, { preRendered: true })
+        const now = Date.now()
+
+        if (mode === 'active') {
+          if (busy) {
+            entry.activeOutputChars = 0
+            this.setStatus(nodeId, 'running', null)
+            return
+          }
+          const isEchoOrResize =
+            entry.userComposing ||
+            now - entry.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
+            now - entry.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
+          if (
+            current.status === 'idle' &&
+            !ready &&
+            !isEchoOrResize &&
+            entry.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
+          ) {
+            entry.activeOutputChars = 0
+            this.setStatus(nodeId, 'running', null)
+          }
+          return
+        }
+
+        if (busy) {
+          entry.activeOutputChars = 0
+          this.setStatus(nodeId, 'running', null)
+          return
+        }
+        if (ready) {
+          entry.activeOutputChars = 0
+          const clearExitCode =
+            current.status === 'starting' ||
+            current.status === 'stopped' ||
+            current.status === 'exited'
+          this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined)
+          return
+        }
+        if (
+          current.status === 'starting' ||
+          current.status === 'stopped' ||
+          current.status === 'exited'
+        ) {
+          this.setStatus(nodeId, 'running', null)
+        }
+      })
+    } catch {
+      // Headless terminal may already be disposing.
+    }
+  }
+
   private cleanupEntryTimers(entry: LiveNode) {
     if (entry.quietTimer) {
       clearTimeout(entry.quietTimer)
       entry.quietTimer = null
+    }
+    if (entry.activeCheckTimer) {
+      clearTimeout(entry.activeCheckTimer)
+      entry.activeCheckTimer = null
     }
     if (entry.userIdleTimer) {
       clearTimeout(entry.userIdleTimer)
@@ -682,6 +790,8 @@ export class PtyManager {
               return
             }
             await entry.writer.submitPromptNow(next.text)
+            entry.lastSubmitAt = Date.now()
+            entry.activeOutputChars = 0
             this.setStatus(nodeId, 'running')
           })
           if (deferredAgain) break
@@ -760,6 +870,8 @@ export class PtyManager {
         return
       }
       await entry.writer.submitPromptNow(text)
+      entry.lastSubmitAt = Date.now()
+      entry.activeOutputChars = 0
       this.setStatus(nodeId, 'running')
     })
     return result
@@ -772,7 +884,13 @@ export class PtyManager {
     entry.userTyping = false
     entry.userComposing = false
     await entry.writer.interrupt()
-    this.setStatus(nodeId, 'idle')
+    if (this.live.get(nodeId) !== entry) return
+    this.evaluateScreenStatus(nodeId, entry, 'quiet')
+    if (entry.quietTimer) clearTimeout(entry.quietTimer)
+    entry.quietTimer = setTimeout(() => {
+      entry.quietTimer = null
+      this.evaluateScreenStatus(nodeId, entry, 'quiet')
+    }, INTERRUPT_RECHECK_MS)
   }
 
   private trackUserTerminalInput(entry: LiveNode, data: string) {
@@ -900,9 +1018,22 @@ export class PtyManager {
       data === '\n' ||
       (!SHIFT_ENTER_RE.test(data) && !data.includes('\u001b[200~') && /(?:\r|\n)$/.test(data))
     ) {
+      entry.lastSubmitAt = Date.now()
+      entry.lastUserKeyAt = 0
+      entry.activeOutputChars = 0
       this.setStatus(nodeId, 'running')
+      // Ensure pressing Enter on an empty prompt (which may emit zero PTY bytes) settles back to idle.
+      if (entry.quietTimer) clearTimeout(entry.quietTimer)
+      entry.quietTimer = setTimeout(() => {
+        entry.quietTimer = null
+        this.evaluateScreenStatus(nodeId, entry, 'quiet')
+      }, QUIET_SETTLE_MS)
     } else if (data === '\u0003' || data === '\u001b') {
-      this.setStatus(nodeId, 'idle')
+      if (entry.quietTimer) clearTimeout(entry.quietTimer)
+      entry.quietTimer = setTimeout(() => {
+        entry.quietTimer = null
+        this.evaluateScreenStatus(nodeId, entry, 'quiet')
+      }, INTERRUPT_RECHECK_MS)
     }
   }
 
@@ -917,6 +1048,7 @@ export class PtyManager {
     if (entry.cols === nextCols && entry.rows === nextRows) return
     entry.cols = nextCols
     entry.rows = nextRows
+    entry.lastResizeAt = Date.now()
     try {
       entry.headless.resize(nextCols, nextRows)
     } catch {
