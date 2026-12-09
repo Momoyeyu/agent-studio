@@ -1154,8 +1154,7 @@ export const App = () => {
             project_id: store.selectedProjectId,
             ...input,
           })
-          store.setSelectedTaskId(task.id)
-          store.selectNode(root.id)
+          store.selectCreatedTask(task, root)
           toast.success(`已创建任务 ${task.name}`)
         }}
       />

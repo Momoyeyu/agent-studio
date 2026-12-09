@@ -65,6 +65,91 @@ const enterQuestion = () => {
   renderQuestion()
 }
 
+const emitProbeProtocol = (spec) => {
+  const [kind, rawValue = ''] = spec.split('=')
+  const value = rawValue.trim().toLowerCase()
+  if (kind === 'kitty') {
+    if (value === 'pop') process.stdout.write('\u001b[<u')
+    else if (value === 'query') process.stdout.write('\u001b[?u')
+    else if (/^\d+$/.test(value)) process.stdout.write(`\u001b[>${Number(value)}u`)
+    else return false
+  } else if (kind === 'kittyset') {
+    const match = /^(\d+)(?:;([123]))?$/.exec(value)
+    if (!match) return false
+    process.stdout.write(`\u001b[=${Number(match[1])};${Number(match[2] ?? '1')}u`)
+  } else if (kind === 'kittypop') {
+    if (!/^\d+$/.test(value)) return false
+    process.stdout.write(`\u001b[<${Number(value)}u`)
+  } else if (kind === 'alt') {
+    if (value !== 'on' && value !== 'off') return false
+    process.stdout.write(value === 'on' ? '\u001b[?1049h' : '\u001b[?1049l')
+  } else if (kind === 'mok') {
+    if (value === '0' || value === 'off') process.stdout.write('\u001b[>4m')
+    else if (value === '1' || value === '2') process.stdout.write(`\u001b[>4;${value}m`)
+    else return false
+  } else if (kind === 'paste') {
+    if (value !== 'on' && value !== 'off') return false
+    process.stdout.write(value === 'on' ? '\u001b[?2004h' : '\u001b[?2004l')
+  } else if (kind === 'decckm') {
+    if (value !== 'on' && value !== 'off') return false
+    process.stdout.write(value === 'on' ? '\u001b[?1h' : '\u001b[?1l')
+  } else {
+    return false
+  }
+  return true
+}
+
+const emitStartupProbeProtocols = () => {
+  const kittyFlags = process.env.FAKE_CLI_KITTY_FLAGS
+  if (kittyFlags !== undefined && kittyFlags !== '') emitProbeProtocol(`kitty=${kittyFlags}`)
+  if (process.env.FAKE_CLI_KITTY_QUERY === '1') emitProbeProtocol('kitty=query')
+  const mok = process.env.FAKE_CLI_MODIFY_OTHER_KEYS
+  if (mok !== undefined && mok !== '') emitProbeProtocol(`mok=${mok}`)
+  if (process.env.FAKE_CLI_DECCKM === '1') emitProbeProtocol('decckm=on')
+  if (process.env.FAKE_CLI_BRACKETED_PASTE !== '0') emitProbeProtocol('paste=on')
+}
+
+const enterKeyprobe = () => {
+  enableRawMode()
+  mode = 'keyprobe'
+  buffer = ''
+  draft = ''
+  emitStartupProbeProtocols()
+  process.stdout.write(`\r\nKEYPROBE READY ${name}\r\n❯ `)
+}
+
+const handleKeyprobeText = (text) => {
+  const bytes = Buffer.from(text, 'utf8')
+  process.stdout.write(`HEX[${bytes.toString('hex')}] LEN[${bytes.length}]\r\n❯ `)
+
+  buffer += text
+  if (buffer.length > 4096) buffer = buffer.slice(-1024)
+  while (buffer.includes('\r') || buffer.includes('\n')) {
+    const match = /[\r\n]/.exec(buffer)
+    const index = match.index
+    const rawLine = buffer.slice(0, index)
+    buffer = buffer.slice(index + match[0].length)
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips bracketed-paste markers
+    const line = rawLine.replace(/\u001b\[200~|\u001b\[201~/g, '')
+    const probeIndex = line.indexOf('PROBE:')
+    if (probeIndex < 0) continue
+    const command = line.slice(probeIndex + 6).trim()
+    if (command === 'exit') {
+      process.stdout.write('PROBE_OK exit\r\n')
+      process.exit(0)
+    }
+    if (command.startsWith('mark=')) {
+      process.stdout.write(`PROBE_MARK ${command.slice(5)}\r\n`)
+      continue
+    }
+    if (emitProbeProtocol(command)) {
+      process.stdout.write(`PROBE_OK ${command}\r\n`)
+    } else {
+      process.stdout.write(`PROBE_ERR ${command}\r\n`)
+    }
+  }
+}
+
 const handleInteractiveToken = (token) => {
   if (token === '\u0003') {
     process.exit(0)
@@ -127,6 +212,10 @@ const handleReadyText = (text) => {
       enterQuestion()
       continue
     }
+    if (line === 'KEYPROBE') {
+      enterKeyprobe()
+      continue
+    }
     if (line.startsWith('RUN:')) {
       const args = line.slice(4).trim().split(/\s+/)
       try {
@@ -152,6 +241,8 @@ if (initialMode === 'trust') {
   enterTrust()
 } else if (initialMode === 'question') {
   enterQuestion()
+} else if (initialMode === 'keyprobe') {
+  enterKeyprobe()
 } else {
   process.stdout.write(`FAKE READY ${name}`)
   prompt()
@@ -159,6 +250,10 @@ if (initialMode === 'trust') {
 
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (text) => {
+  if (mode === 'keyprobe') {
+    handleKeyprobeText(text)
+    return
+  }
   if (mode === 'ready') {
     if (text === '\u001b') {
       process.stdout.write('\r\n[interrupted]')

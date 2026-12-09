@@ -1,28 +1,48 @@
 import type { Terminal } from '@xterm/xterm'
+import {
+  isBackspaceSeq,
+  isDraftClearControlSeq,
+  isForwardDeleteSeq,
+  isKittyKeyReleaseSeq,
+  isModifiedNewlineSeq,
+  isSubmitEnterSeq,
+  isTerminalProtocolReply,
+  stripTerminalInputControls,
+  TERMINAL_CSI_SEQ_RE,
+} from '../../../shared/terminal.ts'
 
 const ESC = '\u001b'
-const BEL = '\u0007'
 const MAX_CONTEXT_CODE_POINTS = 32
 const IME_SETTLE_FALLBACK_MS = 60
 
-// Pure terminal protocol replies emitted automatically by xterm.js (never user keystrokes).
-const TERMINAL_PROTOCOL_RE = new RegExp(
-  `^(?:${ESC}\\[[IO]|${ESC}\\[\\d+;\\d+R|${ESC}\\[[?>=][\\d;]*c|${ESC}P>\\|[^${ESC}]*${ESC}\\\\|${ESC}\\]\\d+;[^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|${ESC}\\[<\\d+;\\d+;\\d+[Mm]|${ESC}\\[M[\\s\\S]{3})+$`,
+const PLAIN_KITTY_BACKSPACE_RE = new RegExp(`^(?:${ESC}\\[(?:8|127)(?:;1(?::[12])?)?u)+$`, 'u')
+const KITTY_CSI_U_TOKEN_RE = new RegExp(
+  `^${ESC}\\[(\\d+)(?::(\\d+))?(?::\\d+)?(?:;(\\d+)(?::(\\d+))?)?u$`,
   'u'
 )
-const FORWARD_DELETE_RE = new RegExp(`^(?:${ESC}\\[3~)+$`, 'u')
-const SHIFT_ENTER_RE = new RegExp(`^(?:${ESC}\\r|${ESC}\\[13;2u|${ESC}\\[27;2;13~)$`, 'u')
-const CSI_SEQ_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, 'gu')
-const OSC_SEQ_RE = new RegExp(`${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`, 'gu')
-const ESC_SEQ_RE = new RegExp(`${ESC}[O][A-Z]|${ESC}[\\s\\S]`, 'gu')
 
-const isBackspaceOnly = (value: string): boolean => {
-  if (value.length === 0) return false
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (code !== 0x08 && code !== 0x7f) return false
+const decodeKittyPrintableText = (data: string): string | null => {
+  if (!data.startsWith(ESC)) return null
+  const tokens = data.match(TERMINAL_CSI_SEQ_RE)
+  if (!tokens || tokens.join('') !== data) return null
+  let text = ''
+  for (const token of tokens) {
+    const match = KITTY_CSI_U_TOKEN_RE.exec(token)
+    if (!match) return null
+    const key = Number(match[1])
+    const shifted = match[2] ? Number(match[2]) : 0
+    const mods = ((match[3] ? Number(match[3]) : 1) - 1) & ~(64 | 128)
+    const event = match[4] ? Number(match[4]) : 1
+    if (event === 3 || key < 32 || key === 127 || key >= 57344) return null
+    if (mods === 0) {
+      text += String.fromCodePoint(key)
+    } else if (mods === 1 && shifted >= 32) {
+      text += String.fromCodePoint(shifted)
+    } else {
+      return null
+    }
   }
-  return true
+  return text || null
 }
 
 const hasControlChar = (value: string): boolean => {
@@ -59,34 +79,44 @@ const takeLastCodePoints = (value: string, max: number): string => {
  * Returns `null` when `data` is an automated terminal protocol reply that should not alter context.
  */
 export const advanceImeContext = (prev: string, data: string): string | null => {
-  if (!data || TERMINAL_PROTOCOL_RE.test(data)) return null
+  if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
 
-  if (FORWARD_DELETE_RE.test(data)) return prev
+  if (isForwardDeleteSeq(data)) return prev
 
-  if (isBackspaceOnly(data)) {
+  if (isBackspaceSeq(data)) {
+    if (!PLAIN_KITTY_BACKSPACE_RE.test(data) && data.startsWith(ESC)) return ''
+    const count = data.startsWith(ESC)
+      ? (data.match(TERMINAL_CSI_SEQ_RE)?.length ?? 1)
+      : data.length
     const chars = [...prev]
-    const nextLen = Math.max(0, chars.length - data.length)
+    const nextLen = Math.max(0, chars.length - count)
     return chars.slice(0, nextLen).join('')
   }
 
-  if (SHIFT_ENTER_RE.test(data)) return ''
+  if (isSubmitEnterSeq(data) || isModifiedNewlineSeq(data) || isDraftClearControlSeq(data)) {
+    return ''
+  }
 
   const hadBracketedPaste = data.includes(`${ESC}[200~`) || data.includes(`${ESC}[201~`)
   const unbracketed = data.replaceAll(`${ESC}[200~`, '').replaceAll(`${ESC}[201~`, '')
 
-  // Non-paste escape sequences (arrows, Esc, Home/End, Alt-navigation, function keys) invalidate
-  // linear character context before the caret.
-  if (!hadBracketedPaste && unbracketed.includes(ESC)) return ''
+  let printableInput = unbracketed
+  if (!hadBracketedPaste && unbracketed.includes(ESC)) {
+    const kittyText = decodeKittyPrintableText(unbracketed)
+    if (kittyText === null) {
+      // Navigation, function keys, and modified shortcuts invalidate linear caret context.
+      return ''
+    }
+    printableInput = kittyText
+  }
 
-  const stripped = unbracketed
-    .replace(OSC_SEQ_RE, '')
-    .replace(CSI_SEQ_RE, '')
-    .replace(ESC_SEQ_RE, '')
+  // Line breaks or C0 control keys (Tab, Ctrl+W/A/E, etc.) start a fresh context.
+  if (!hadBracketedPaste && hasControlChar(printableInput)) return ''
+
+  // Treat pasted newlines/tabs as token separators before stripping remaining control sequences.
+  const stripped = stripTerminalInputControls(printableInput.replace(/[\r\n\t]/g, ' '))
 
   if (!stripped) return ''
-
-  // Line breaks or C0 control keys (Enter, Tab, Ctrl+C/U/W/A/E/D, etc.) start a fresh context.
-  if (!hadBracketedPaste && hasControlChar(stripped)) return ''
 
   // Split on any control char or whitespace (including spaces and pasted newlines); keep only
   // the trailing non-whitespace token because punctuation after whitespace is never numeric.

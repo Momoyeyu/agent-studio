@@ -178,12 +178,22 @@ export interface StudioSnapshot {
   interactions?: NodeInteractionState[]
 }
 
+export interface TerminalKittyState {
+  main_flags: number
+  main_stack: number[]
+  alt_flags: number
+  alt_stack: number[]
+  alt_active: boolean
+}
+
 export interface TerminalSnapshot {
   data: string
   total_chars: number
   cols?: number
   rows?: number
   serialized?: boolean
+  kitty_flags?: number
+  kitty_state?: TerminalKittyState
 }
 
 export type StudioEvent =

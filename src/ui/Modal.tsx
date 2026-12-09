@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import type * as React from 'react'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Button } from './Button.tsx'
 import { cn } from './cn.ts'
 import { IconButton } from './IconButton.tsx'
@@ -28,51 +28,84 @@ export const Modal = ({
   width = 'max-w-[520px]',
   showClose = true,
   className,
-}: ModalProps) => (
-  <Dialog.Root open={open} onOpenChange={onOpenChange}>
-    <Dialog.Portal>
-      <Dialog.Overlay className="titlebar-no-drag fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
-      <Dialog.Content
-        className={cn(
-          'titlebar-no-drag fixed top-1/2 left-1/2 z-[60] flex max-h-[calc(100vh-40px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--as-radius-lg)] border border-line bg-panel text-ink shadow-modal outline-none',
-          'motion-safe:data-[state=open]:animate-modal-in',
-          width,
-          className
-        )}
-      >
-        <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">
-          <div className="min-w-0 space-y-1.5">
-            <Dialog.Title className="text-[17px] leading-snug font-semibold tracking-tight text-ink">
-              {title}
-            </Dialog.Title>
-            {description && (
-              <Dialog.Description className="text-[13.5px] leading-relaxed text-muted">
-                {description}
-              </Dialog.Description>
+}: ModalProps) => {
+  const restoreFocusRef = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const active = document.activeElement
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !active.closest('[role="dialog"], [data-radix-popper-content-wrapper]')
+    ) {
+      restoreFocusRef.current = active
+      // Radix's hideOthers() passive effect runs before FocusScope moves focus into the
+      // portal, so blur the background element now (layout phase) to avoid Chromium
+      // blocking aria-hidden on an ancestor of document.activeElement.
+      active.blur()
+    }
+  }, [open])
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="titlebar-no-drag fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
+        <Dialog.Content
+          className={cn(
+            'titlebar-no-drag fixed top-1/2 left-1/2 z-[60] flex max-h-[calc(100vh-40px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--as-radius-lg)] border border-line bg-panel text-ink shadow-modal outline-none',
+            'motion-safe:data-[state=open]:animate-modal-in',
+            width,
+            className
+          )}
+          onCloseAutoFocus={(event) => {
+            const previous = restoreFocusRef.current
+            restoreFocusRef.current = null
+            event.preventDefault()
+            if (document.querySelector('[role="dialog"][data-state="open"]')) return
+            const fallback = previous?.isConnected
+              ? previous
+              : document.querySelector<HTMLElement>('.xterm-helper-textarea')
+            fallback?.focus({ preventScroll: true })
+          }}
+        >
+          <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">
+            <div className="min-w-0 space-y-1.5">
+              <Dialog.Title className="text-[17px] leading-snug font-semibold tracking-tight text-ink">
+                {title}
+              </Dialog.Title>
+              {description && (
+                <Dialog.Description className="text-[13.5px] leading-relaxed text-muted">
+                  {description}
+                </Dialog.Description>
+              )}
+            </div>
+            {showClose && (
+              <Dialog.Close asChild>
+                <IconButton aria-label="Close" size="sm" className="-mt-1 -mr-1.5 shrink-0">
+                  <X />
+                </IconButton>
+              </Dialog.Close>
             )}
           </div>
-          {showClose && (
-            <Dialog.Close asChild>
-              <IconButton aria-label="Close" size="sm" className="-mt-1 -mr-1.5 shrink-0">
-                <X />
-              </IconButton>
-            </Dialog.Close>
-          )}
-        </div>
-        <div
-          className={cn('as-scroll min-h-0 flex-1 overflow-y-auto px-6', footer ? 'pb-5' : 'pb-6')}
-        >
-          {children}
-        </div>
-        {footer && (
-          <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-line/60 px-6 py-4">
-            {footer}
+          <div
+            className={cn(
+              'as-scroll min-h-0 flex-1 overflow-y-auto px-6',
+              footer ? 'pb-5' : 'pb-6'
+            )}
+          >
+            {children}
           </div>
-        )}
-      </Dialog.Content>
-    </Dialog.Portal>
-  </Dialog.Root>
-)
+          {footer && (
+            <div className="flex shrink-0 items-center justify-end gap-2.5 border-t border-line/60 px-6 py-4">
+              {footer}
+            </div>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
 
 export interface ConfirmDialogProps {
   open?: boolean

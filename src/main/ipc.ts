@@ -1,5 +1,6 @@
+import { fileURLToPath } from 'node:url'
 import { type BaseWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from 'electron'
-import { IPC } from '../shared/ipc.ts'
+import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
 import type { CommandPresetInput } from '../shared/types.ts'
 import type { KernelClient } from './kernel-client.ts'
 
@@ -24,6 +25,27 @@ const guarded = <T extends unknown[], R>(
     if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender')
     return handler(event, ...(args as T))
   })
+}
+
+export const openExternalUrl = async (rawUrl: unknown): Promise<boolean> => {
+  const target = classifyExternalUrl(rawUrl)
+  if (!target) return false
+  try {
+    if (target.kind === 'file') {
+      const localPath = fileURLToPath(target.url)
+      // Never shell-execute scripts/bundles/installers from terminal links; reveal them instead.
+      if (isExecutableFilePath(localPath)) {
+        shell.showItemInFolder(localPath)
+        return true
+      }
+      const error = await shell.openPath(localPath)
+      return !error
+    }
+    await shell.openExternal(target.url)
+    return true
+  } catch {
+    return false
+  }
 }
 
 export const registerIpcHandlers = (
@@ -155,4 +177,6 @@ export const registerIpcHandlers = (
   guarded(IPC.SHELL_OPEN_PATH, async (_e, input: { path: string }) => {
     return shell.openPath(input.path)
   })
+
+  guarded(IPC.SHELL_OPEN_EXTERNAL, (_e, input: { url: string }) => openExternalUrl(input?.url))
 }

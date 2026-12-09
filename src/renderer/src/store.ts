@@ -10,8 +10,27 @@ import type {
   Task,
 } from '../../shared/types.ts'
 import { api } from './api.ts'
+import {
+  parseSelectionMemory,
+  pruneSelectionMemory,
+  rememberNodeForTask,
+  rememberTaskForProject,
+  resolveProjectSelection,
+  resolveTaskSelection,
+  SELECTION_MEMORY_STORAGE_KEY,
+  type SelectionMemory,
+  serializeSelectionMemory,
+} from './selection-memory.ts'
 
 type TerminalListener = (nodeId: string, data: string, endOffset: number) => void
+
+const readStoredSelectionMemory = (): SelectionMemory => {
+  try {
+    return parseSelectionMemory(window.localStorage.getItem(SELECTION_MEMORY_STORAGE_KEY))
+  } catch {
+    return parseSelectionMemory(null)
+  }
+}
 
 export const useStudioStore = () => {
   const [projects, setProjects] = useState<Project[]>([])
@@ -42,8 +61,38 @@ export const useStudioStore = () => {
   const interactionEscalatedListeners = useRef(
     new Set<(interaction: NodeInteractionState) => void>()
   )
+  const projectsRef = useRef<Project[]>([])
   const tasksRef = useRef<Task[]>([])
+  const nodesRef = useRef<AgentNode[]>([])
+  const selectedProjectIdRef = useRef<string | null>(null)
+  const selectedTaskIdRef = useRef<string | null>(null)
+  const memoryRef = useRef<SelectionMemory | null>(null)
   const interactionsRef = useRef<Record<string, NodeInteractionState>>({})
+
+  selectedProjectIdRef.current = selectedProjectId
+  selectedTaskIdRef.current = selectedTaskId
+
+  const commitMemory = useCallback((next: SelectionMemory) => {
+    if (memoryRef.current === next) return
+    memoryRef.current = next
+    try {
+      window.localStorage.setItem(SELECTION_MEMORY_STORAGE_KEY, serializeSelectionMemory(next))
+    } catch {
+      // Storage may be unavailable or full in restricted contexts.
+    }
+  }, [])
+
+  const getMemory = useCallback((): SelectionMemory => {
+    if (!memoryRef.current) memoryRef.current = readStoredSelectionMemory()
+    return memoryRef.current
+  }, [])
+
+  const syncPrunedMemory = useCallback(
+    (projectList: Project[], taskList: Task[], nodeList: AgentNode[]) => {
+      commitMemory(pruneSelectionMemory(getMemory(), projectList, taskList, nodeList))
+    },
+    [commitMemory, getMemory]
+  )
 
   useEffect(() => {
     let disposed = false
@@ -67,14 +116,19 @@ export const useStudioStore = () => {
       switch (event.type) {
         case 'projects': {
           revRef.current.projects += 1
+          projectsRef.current = event.projects
           setProjects(event.projects)
           const projectIds = new Set(event.projects.map((p) => p.id))
           const removedTaskIds = new Set(
             tasksRef.current.filter((t) => !projectIds.has(t.project_id)).map((t) => t.id)
           )
           if (removedTaskIds.size > 0) {
+            const nextTasks = tasksRef.current.filter((t) => projectIds.has(t.project_id))
+            tasksRef.current = nextTasks
+            setTasks(nextTasks)
             pruneInteractions((item) => removedTaskIds.has(item.task_id))
           }
+          syncPrunedMemory(event.projects, tasksRef.current, nodesRef.current)
           break
         }
         case 'tasks': {
@@ -94,13 +148,20 @@ export const useStudioStore = () => {
           if (removedTaskIds.size > 0) {
             pruneInteractions((item) => removedTaskIds.has(item.task_id))
           }
+          syncPrunedMemory(projectsRef.current, nextTasks, nodesRef.current)
           break
         }
         case 'nodes': {
           revRef.current.nodes += 1
-          setNodes((prev) => [...prev.filter((n) => n.task_id !== event.task_id), ...event.nodes])
+          const nextNodes = [
+            ...nodesRef.current.filter((n) => n.task_id !== event.task_id),
+            ...event.nodes,
+          ]
+          nodesRef.current = nextNodes
+          setNodes(nextNodes)
           const nodeIds = new Set(event.nodes.map((n) => n.id))
           pruneInteractions((item) => item.task_id === event.task_id && !nodeIds.has(item.node_id))
+          syncPrunedMemory(projectsRef.current, tasksRef.current, nextNodes)
           break
         }
         case 'presets':
@@ -163,12 +224,19 @@ export const useStudioStore = () => {
       .then((snapshot: StudioSnapshot) => {
         if (disposed) return
         const rev = revRef.current
-        if (rev.projects === startRev.projects) setProjects(snapshot.projects)
+        if (rev.projects === startRev.projects) {
+          projectsRef.current = snapshot.projects
+          setProjects(snapshot.projects)
+        }
         if (rev.tasks === startRev.tasks) {
           tasksRef.current = snapshot.tasks
           setTasks(snapshot.tasks)
         }
-        if (rev.nodes === startRev.nodes) setNodes(snapshot.nodes)
+        if (rev.nodes === startRev.nodes) {
+          nodesRef.current = snapshot.nodes
+          setNodes(snapshot.nodes)
+        }
+        syncPrunedMemory(projectsRef.current, tasksRef.current, nodesRef.current)
         if (rev.presets === startRev.presets) setPresets(snapshot.presets)
         if (rev.handoffs === startRev.handoffs && snapshot.handoffs) {
           const map: Record<string, NodeHandoffState> = {}
@@ -191,7 +259,7 @@ export const useStudioStore = () => {
       disposed = true
       unsubscribe()
     }
-  }, [])
+  }, [syncPrunedMemory])
 
   const projectTasks = useMemo(
     () => tasks.filter((t) => t.project_id === selectedProjectId),
@@ -204,47 +272,155 @@ export const useStudioStore = () => {
 
   useEffect(() => {
     if (!ready) return
-    if (!selectedProjectId || !projects.some((p) => p.id === selectedProjectId)) {
-      setSelectedProjectId(projects[0]?.id ?? null)
-    }
-  }, [ready, projects, selectedProjectId])
+    if (selectedProjectId && projects.some((p) => p.id === selectedProjectId)) return
+    const nextProjectId = projects[0]?.id ?? null
+    const memory = getMemory()
+    const target = resolveProjectSelection(nextProjectId, tasks, nodes, memory)
+    setSelectedProjectId(target.projectId)
+    setSelectedTaskId(target.taskId)
+    setSelectedNodeId(target.nodeId)
+    const next = rememberNodeForTask(
+      rememberTaskForProject(memory, target.projectId, target.taskId),
+      target.taskId,
+      target.nodeId
+    )
+    commitMemory(next)
+  }, [ready, projects, selectedProjectId, tasks, nodes, commitMemory, getMemory])
 
   useEffect(() => {
     if (!ready) return
-    if (!projectTasks.some((t) => t.id === selectedTaskId)) {
-      setSelectedTaskId(projectTasks.at(-1)?.id ?? null)
+    const memory = getMemory()
+    if (projectTasks.some((t) => t.id === selectedTaskId)) {
+      if (selectedProjectId && selectedTaskId) {
+        commitMemory(rememberTaskForProject(memory, selectedProjectId, selectedTaskId))
+      }
+      return
     }
-  }, [ready, projectTasks, selectedTaskId])
+    const target = resolveProjectSelection(selectedProjectId, tasks, nodes, memory)
+    setSelectedTaskId(target.taskId)
+    setSelectedNodeId(target.nodeId)
+    const next = rememberNodeForTask(
+      rememberTaskForProject(memory, target.projectId, target.taskId),
+      target.taskId,
+      target.nodeId
+    )
+    commitMemory(next)
+  }, [
+    ready,
+    selectedProjectId,
+    projectTasks,
+    selectedTaskId,
+    tasks,
+    nodes,
+    commitMemory,
+    getMemory,
+  ])
 
   useEffect(() => {
     if (!ready) return
-    if (!taskNodes.some((n) => n.id === selectedNodeId)) {
-      setSelectedNodeId(taskNodes.find((n) => n.parent_id === null)?.id ?? taskNodes[0]?.id ?? null)
+    const memory = getMemory()
+    if (taskNodes.some((n) => n.id === selectedNodeId)) {
+      if (selectedTaskId && selectedNodeId) {
+        commitMemory(rememberNodeForTask(memory, selectedTaskId, selectedNodeId))
+      }
+      return
     }
-  }, [ready, taskNodes, selectedNodeId])
+    const target = resolveTaskSelection(selectedTaskId, tasks, nodes, memory)
+    setSelectedNodeId(target.nodeId)
+    if (target.taskId && target.nodeId) {
+      commitMemory(rememberNodeForTask(memory, target.taskId, target.nodeId))
+    }
+  }, [ready, selectedTaskId, taskNodes, selectedNodeId, tasks, nodes, commitMemory, getMemory])
+
+  const selectProject = useCallback(
+    (projectId: string) => {
+      const memory = getMemory()
+      const target = resolveProjectSelection(projectId, tasksRef.current, nodesRef.current, memory)
+      setSelectedProjectId(target.projectId)
+      setSelectedTaskId(target.taskId)
+      setSelectedNodeId(target.nodeId)
+      const next = rememberNodeForTask(
+        rememberTaskForProject(memory, target.projectId, target.taskId),
+        target.taskId,
+        target.nodeId
+      )
+      commitMemory(next)
+    },
+    [commitMemory, getMemory]
+  )
+
+  const selectTask = useCallback(
+    (taskId: string) => {
+      const memory = getMemory()
+      const target = resolveTaskSelection(taskId, tasksRef.current, nodesRef.current, memory)
+      const projectId = target.projectId ?? selectedProjectIdRef.current
+      setSelectedTaskId(taskId)
+      setSelectedNodeId(target.nodeId)
+      const next = rememberNodeForTask(
+        rememberTaskForProject(memory, projectId, taskId),
+        taskId,
+        target.nodeId
+      )
+      commitMemory(next)
+    },
+    [commitMemory, getMemory]
+  )
+
+  const rememberSelectedNode = useCallback(
+    (nodeId: string) => {
+      const node = nodesRef.current.find((n) => n.id === nodeId)
+      const taskId = node?.task_id ?? selectedTaskIdRef.current
+      setSelectedNodeId(nodeId)
+      commitMemory(rememberNodeForTask(getMemory(), taskId, nodeId))
+    },
+    [commitMemory, getMemory]
+  )
 
   const selectNode = useCallback(
     (nodeId: string) => {
-      setSelectedNodeId(nodeId)
-      if (selectedTaskId) {
-        const node = taskNodes.find((n) => n.id === nodeId)
-        if (node && node.unread_count > 0) {
-          void api.markNodeRead(selectedTaskId, nodeId).catch(() => undefined)
-        }
+      rememberSelectedNode(nodeId)
+      const node = nodesRef.current.find((n) => n.id === nodeId)
+      const taskId = node?.task_id ?? selectedTaskIdRef.current
+      if (taskId && node && node.unread_count > 0) {
+        void api.markNodeRead(taskId, nodeId).catch(() => undefined)
       }
     },
-    [selectedTaskId, taskNodes]
+    [rememberSelectedNode]
+  )
+
+  const selectCreatedTask = useCallback(
+    (task: Task, root: AgentNode) => {
+      revRef.current.tasks += 1
+      revRef.current.nodes += 1
+      const nextTasks = tasksRef.current.some((t) => t.id === task.id)
+        ? tasksRef.current
+        : [...tasksRef.current, task]
+      const nextNodes = nodesRef.current.some((n) => n.id === root.id)
+        ? nodesRef.current
+        : [...nodesRef.current, root]
+      tasksRef.current = nextTasks
+      nodesRef.current = nextNodes
+      setTasks(nextTasks)
+      setNodes(nextNodes)
+      setSelectedProjectId(task.project_id)
+      setSelectedTaskId(task.id)
+      setSelectedNodeId(root.id)
+      const next = rememberNodeForTask(
+        rememberTaskForProject(getMemory(), task.project_id, task.id),
+        task.id,
+        root.id
+      )
+      commitMemory(next)
+    },
+    [commitMemory, getMemory]
   )
 
   const upsertNode = useCallback((updated: AgentNode) => {
     revRef.current.nodes += 1
-    setNodes((prev) => {
-      const idx = prev.findIndex((n) => n.id === updated.id)
-      if (idx === -1) return [...prev, updated]
-      const next = [...prev]
-      next[idx] = updated
-      return next
-    })
+    const idx = nodesRef.current.findIndex((n) => n.id === updated.id)
+    const next = idx === -1 ? [...nodesRef.current, updated] : nodesRef.current.with(idx, updated)
+    nodesRef.current = next
+    setNodes(next)
   }, [])
 
   const onTerminalData = useCallback((listener: TerminalListener) => {
@@ -283,10 +459,11 @@ export const useStudioStore = () => {
     selectedProjectId,
     selectedTaskId,
     selectedNodeId,
-    setSelectedProjectId,
-    setSelectedTaskId,
-    selectNode: setSelectedNodeId,
+    setSelectedProjectId: selectProject,
+    setSelectedTaskId: selectTask,
+    selectNode: rememberSelectedNode,
     selectNodeAndMarkRead: selectNode,
+    selectCreatedTask,
     upsertNode,
     onTerminalData,
     onHandoffEvent,

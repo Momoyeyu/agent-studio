@@ -258,6 +258,8 @@ const NAMED_KEYS: Record<string, string> = {
   spacebar: ' ',
   backspace: DEL,
   bs: DEL,
+  insert: `${ESC}[2~`,
+  ins: `${ESC}[2~`,
   delete: `${ESC}[3~`,
   del: `${ESC}[3~`,
   pageup: `${ESC}[5~`,
@@ -291,7 +293,101 @@ const CURSOR_KEYS: Record<string, string> = {
   end: 'F',
 }
 
-export const encodeTerminalKey = (key: string, applicationCursorKeys: boolean): string => {
+const KITTY_MOD_BITS: Record<string, number> = {
+  shift: 1,
+  alt: 2,
+  opt: 2,
+  option: 2,
+  meta: 2,
+  ctrl: 4,
+  control: 4,
+  cmd: 8,
+  super: 8,
+  win: 8,
+}
+
+const TILDE_KEYS: Record<string, number> = {
+  insert: 2,
+  ins: 2,
+  delete: 3,
+  del: 3,
+  pageup: 5,
+  pgup: 5,
+  pagedown: 6,
+  pgdn: 6,
+  f5: 15,
+  f6: 17,
+  f7: 18,
+  f8: 19,
+  f9: 20,
+  f10: 21,
+  f11: 23,
+  f12: 24,
+}
+
+const SS3_FUNCTION_KEYS: Record<string, string> = {
+  f1: 'P',
+  f2: 'Q',
+  f3: 'R',
+  f4: 'S',
+}
+
+const KITTY_KEY_CODES: Record<string, number> = {
+  enter: 13,
+  return: 13,
+  esc: 27,
+  escape: 27,
+  tab: 9,
+  space: 32,
+  spacebar: 32,
+  backspace: 127,
+  bs: 127,
+}
+
+const encodeKittyKey = (normalized: string, kittyFlags: number): string | null => {
+  const reportAll = (kittyFlags & 8) !== 0
+  if (normalized === 'enter' || normalized === 'return') return reportAll ? `${ESC}[13u` : '\r'
+  if (normalized === 'esc' || normalized === 'escape') return `${ESC}[27u`
+  if (normalized === 'tab') return reportAll ? `${ESC}[9u` : '\t'
+  if (normalized === 'shift+tab' || normalized === 'backtab' || normalized === 'btab') {
+    return `${ESC}[9;2u`
+  }
+  if (normalized === 'backspace' || normalized === 'bs') {
+    return reportAll ? `${ESC}[127u` : DEL
+  }
+
+  const parts = normalized.split('+')
+  if (parts.length < 2) return null
+  const base = parts[parts.length - 1] ?? ''
+  let mask = 0
+  for (const mod of parts.slice(0, -1)) {
+    const bit = Object.hasOwn(KITTY_MOD_BITS, mod) ? KITTY_MOD_BITS[mod] : undefined
+    if (!bit) return null
+    mask |= bit
+  }
+  if (mask === 0) return null
+  const mods = mask + 1
+
+  const cursorFinal = CURSOR_KEYS[base]
+  if (cursorFinal) return `${ESC}[1;${mods}${cursorFinal}`
+  const ss3Final = Object.hasOwn(SS3_FUNCTION_KEYS, base) ? SS3_FUNCTION_KEYS[base] : undefined
+  if (ss3Final) return `${ESC}[1;${mods}${ss3Final}`
+  const tildeNumber = Object.hasOwn(TILDE_KEYS, base) ? TILDE_KEYS[base] : undefined
+  if (tildeNumber !== undefined) return `${ESC}[${tildeNumber};${mods}~`
+
+  const namedCode = Object.hasOwn(KITTY_KEY_CODES, base) ? KITTY_KEY_CODES[base] : undefined
+  if (namedCode !== undefined) return `${ESC}[${namedCode};${mods}u`
+  if (/^[a-z0-9]$/.test(base) || base === '[' || base === '@' || base === '-' || base === '=') {
+    return `${ESC}[${base.charCodeAt(0)};${mods}u`
+  }
+  return null
+}
+
+export const encodeTerminalKey = (
+  key: string,
+  applicationCursorKeys: boolean,
+  kittyFlags = 0
+): string => {
   if ([...key].length === 1) {
     const code = key.codePointAt(0) ?? 0
     if (code >= 0x20) return key
@@ -299,6 +395,10 @@ export const encodeTerminalKey = (key: string, applicationCursorKeys: boolean): 
   }
   const normalized = key.trim().toLowerCase().replace(/\s+/g, '')
   if (!normalized) throw new Error('Key cannot be empty')
+  if (kittyFlags > 0) {
+    const kitty = encodeKittyKey(normalized, kittyFlags)
+    if (kitty) return kitty
+  }
   const named = Object.hasOwn(NAMED_KEYS, normalized) ? NAMED_KEYS[normalized] : undefined
   if (named) return named
   const cursorFinal = CURSOR_KEYS[normalized]
@@ -385,8 +485,17 @@ const hasUnsubmittedPasteInInputBox = (screen: string, firstLineSnippet: string)
   return false
 }
 
+interface PendingUserInput {
+  data: string
+  onWritten?: () => void
+}
+
 export class NodeInputWriter {
   private chain: Promise<unknown> = Promise.resolve()
+  private submitDepth = 0
+  private userInputSeq = 0
+  private readonly pendingUserInput: PendingUserInput[] = []
+  private drainWaiters: Array<() => void> = []
 
   constructor(
     private readonly target: WriterTarget,
@@ -401,6 +510,62 @@ export class NodeInputWriter {
 
   writeRaw(data: string) {
     if (this.target.isAlive()) this.target.write(data)
+  }
+
+  writeUserInput(data: string, onWritten?: () => void) {
+    if (!data) return
+    this.userInputSeq += 1
+    if (this.submitDepth > 0) {
+      this.pendingUserInput.push({ data, onWritten })
+      return
+    }
+    this.writeUserInputNow(data, onWritten)
+  }
+
+  private writeUserInputNow(data: string, onWritten?: () => void) {
+    if (!this.target.isAlive()) return
+    this.target.write(data)
+    onWritten?.()
+  }
+
+  private flushPendingUserInput() {
+    if (this.submitDepth > 0 || this.pendingUserInput.length === 0) return
+    const items = this.pendingUserInput.splice(0)
+    if (!this.target.isAlive()) return
+    for (const item of items) {
+      this.writeUserInputNow(item.data, item.onWritten)
+    }
+  }
+
+  private releaseSubmitSection() {
+    this.submitDepth = Math.max(0, this.submitDepth - 1)
+    this.flushPendingUserInput()
+    if (
+      this.submitDepth === 0 &&
+      this.pendingUserInput.length === 0 &&
+      this.drainWaiters.length > 0
+    ) {
+      const waiters = this.drainWaiters.splice(0)
+      for (const wake of waiters) wake()
+    }
+  }
+
+  private waitForSubmitDrain(timeoutMs = 3000): Promise<void> {
+    if (this.submitDepth === 0 && this.pendingUserInput.length === 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        const idx = this.drainWaiters.indexOf(finish)
+        if (idx >= 0) this.drainWaiters.splice(idx, 1)
+        resolve()
+      }
+      const timer = setTimeout(finish, timeoutMs)
+      timer.unref?.()
+      this.drainWaiters.push(finish)
+    })
   }
 
   private readRendered(): { text: string; preRendered: boolean } {
@@ -515,66 +680,84 @@ export class NodeInputWriter {
       this.target.isBracketedPasteEnabled?.() === true
     const baseline = this.target.getOutputLength()
 
-    if (!bracketed) {
-      // Collapse newlines when bracketed paste is unavailable so multiline prompts are never
-      // fragmented into multiple premature Enter submissions.
-      const singleLine = clean.replace(/\r?\n+/g, '  ')
-      this.target.write(singleLine)
-      await sleep(150)
-      if (this.target.isAlive()) this.target.write('\r')
-      return { blockedBy: null }
-    }
+    // Buffer human keystrokes only across paste -> ack -> Enter so they can neither splice into
+    // the bracketed paste nor get stuck behind the post-submit verification wait.
+    this.submitDepth += 1
+    let beforeEnterLen = baseline
+    let submitted = false
+    try {
+      if (!bracketed) {
+        // Collapse newlines when bracketed paste is unavailable so multiline prompts are never
+        // fragmented into multiple premature Enter submissions.
+        const singleLine = clean.replace(/\r?\n+/g, '  ')
+        this.target.write(singleLine)
+        await sleep(150)
+        if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
+        this.target.write('\r')
+        submitted = true
+        return { blockedBy: null }
+      }
 
-    this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
-    const minDelay = Math.min(1200, Math.max(220, Math.ceil(clean.length / 5)))
-    const ackDeadline = Date.now() + 2400
-    const startedAt = Date.now()
-    let acknowledgedAt: number | null = null
-    let lastOutputLen = baseline
-    let lastChangeAt = startedAt
+      this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
+      const minDelay = Math.min(1200, Math.max(220, Math.ceil(clean.length / 5)))
+      const ackDeadline = Date.now() + 2400
+      const startedAt = Date.now()
+      let acknowledgedAt: number | null = null
+      let lastOutputLen = baseline
+      let lastChangeAt = startedAt
 
-    while (this.target.isAlive()) {
+      while (this.target.isAlive()) {
+        if (options.verifySubmit) {
+          const mid = this.readRendered()
+          const midBlocker = detectInteractiveBlocker(mid.text, { preRendered: mid.preRendered })
+          if (midBlocker) return { blockedBy: midBlocker }
+        }
+        const currentLen = this.target.getOutputLength()
+        if (currentLen !== lastOutputLen) {
+          lastOutputLen = currentLen
+          lastChangeAt = Date.now()
+        }
+        const delta = this.target.getOutputSince(baseline)
+        if (
+          acknowledgedAt === null &&
+          PASTE_ACK.test(summarizeTerminalTail(delta, { lines: 20 }))
+        ) {
+          acknowledgedAt = Date.now()
+        }
+        const now = Date.now()
+        const elapsed = now - startedAt
+        if (acknowledgedAt !== null && now - acknowledgedAt >= 100 && elapsed >= minDelay) {
+          break
+        }
+        const outputSettled = lastOutputLen > baseline && now - lastChangeAt >= 140
+        if (
+          elapsed >= minDelay &&
+          (outputSettled ||
+            (clean.length < 1800 && elapsed >= minDelay + 120) ||
+            now >= ackDeadline)
+        ) {
+          break
+        }
+        await sleep(40)
+      }
+
+      if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
       if (options.verifySubmit) {
-        const mid = this.readRendered()
-        const midBlocker = detectInteractiveBlocker(mid.text, { preRendered: mid.preRendered })
-        if (midBlocker) return { blockedBy: midBlocker }
+        const beforeCr = this.readRendered()
+        const beforeCrBlocker = detectInteractiveBlocker(beforeCr.text, {
+          preRendered: beforeCr.preRendered,
+        })
+        if (beforeCrBlocker) return { blockedBy: beforeCrBlocker }
       }
-      const currentLen = this.target.getOutputLength()
-      if (currentLen !== lastOutputLen) {
-        lastOutputLen = currentLen
-        lastChangeAt = Date.now()
-      }
-      const delta = this.target.getOutputSince(baseline)
-      if (acknowledgedAt === null && PASTE_ACK.test(summarizeTerminalTail(delta, { lines: 20 }))) {
-        acknowledgedAt = Date.now()
-      }
-      const now = Date.now()
-      const elapsed = now - startedAt
-      if (acknowledgedAt !== null && now - acknowledgedAt >= 100 && elapsed >= minDelay) {
-        break
-      }
-      const outputSettled = lastOutputLen > baseline && now - lastChangeAt >= 140
-      if (
-        elapsed >= minDelay &&
-        (outputSettled || (clean.length < 1800 && elapsed >= minDelay + 120) || now >= ackDeadline)
-      ) {
-        break
-      }
-      await sleep(40)
+      beforeEnterLen = this.target.getOutputLength()
+      this.target.write('\r')
+      submitted = true
+    } finally {
+      this.releaseSubmitSection()
     }
 
-    if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
-    if (options.verifySubmit) {
-      const beforeCr = this.readRendered()
-      const beforeCrBlocker = detectInteractiveBlocker(beforeCr.text, {
-        preRendered: beforeCr.preRendered,
-      })
-      if (beforeCrBlocker) return { blockedBy: beforeCrBlocker }
-    }
-    const beforeEnterLen = this.target.getOutputLength()
-    this.target.write('\r')
-
-    if (options.verifySubmit) {
+    if (submitted && bracketed && options.verifySubmit) {
+      const seqAtEnter = this.userInputSeq
       const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '')
         .trim()
         .slice(0, 24)
@@ -586,7 +769,9 @@ export class NodeInputWriter {
       const busy = screen ? isAgentBusyScreen(screen, { preRendered: true }) : false
       const unchanged = this.target.getOutputLength() === beforeEnterLen
       if (!busy && (unchanged || (screen && hasUnsubmittedPasteInInputBox(screen, firstLine)))) {
-        this.target.write('\r')
+        if (this.userInputSeq === seqAtEnter) {
+          this.target.write('\r')
+        }
         await sleep(500)
       }
     }
@@ -595,6 +780,8 @@ export class NodeInputWriter {
 
   async interrupt(): Promise<void> {
     return this.enqueue(async () => {
+      await this.waitForSubmitDrain()
+      this.flushPendingUserInput()
       if (!this.target.isAlive()) return
       this.target.write('\u001b')
       await sleep(250)

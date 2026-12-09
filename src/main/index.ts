@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { app, BaseWindow, shell, WebContentsView } from 'electron'
-import { IPC } from '../shared/ipc.ts'
-import { registerIpcHandlers, WINDOWS_TITLE_BAR_OVERLAY } from './ipc.ts'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { app, BaseWindow, Menu, WebContentsView } from 'electron'
+import { classifyExternalUrl, IPC } from '../shared/ipc.ts'
+import { openExternalUrl, registerIpcHandlers, WINDOWS_TITLE_BAR_OVERLAY } from './ipc.ts'
 import { KernelClient } from './kernel-client.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
@@ -21,6 +21,30 @@ const resolveAppIcon = (): string | undefined => {
     if (found) return found
   }
   return undefined
+}
+
+const installApplicationMenu = () => {
+  if (!isMac) {
+    Menu.setApplicationMenu(null)
+    return
+  }
+  const isDev = Boolean(process.env.ELECTRON_RENDERER_URL) || !app.isPackaged
+  const devItems: Electron.MenuItemConstructorOptions[] = isDev
+    ? [{ role: 'toggleDevTools' }, { type: 'separator' }]
+    : []
+  const template: Electron.MenuItemConstructorOptions[] = [
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    {
+      label: 'View',
+      submenu: [...devItems, { role: 'togglefullscreen' }],
+    },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }],
+    },
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 app.setName('Agent Studio')
@@ -53,8 +77,10 @@ if (!gotLock) {
       ...(isWindows ? { titleBarOverlay: WINDOWS_TITLE_BAR_OVERLAY.dark } : {}),
       backgroundColor: '#111215',
       show: false,
+      autoHideMenuBar: !isMac,
     })
     mainWindow = win
+    win.removeMenu?.()
 
     const view = new WebContentsView({
       webPreferences: {
@@ -75,16 +101,37 @@ if (!gotLock) {
     win.on('resize', fitView)
 
     view.webContents.setWindowOpenHandler(({ url }) => {
-      if (url.startsWith('https://') || url.startsWith('http://')) {
-        void shell.openExternal(url)
+      if (classifyExternalUrl(url)?.kind === 'external') {
+        void openExternalUrl(url)
       }
       return { action: 'deny' }
     })
+    const bundledRendererUrl = pathToFileURL(join(moduleDir, '../renderer/index.html')).href
     view.webContents.on('will-navigate', (event, url) => {
       const devUrl = process.env.ELECTRON_RENDERER_URL
-      const allowed = devUrl ? url.startsWith(devUrl) : url.startsWith('file://')
-      if (!allowed) event.preventDefault()
+      const targetPathUrl = url.split('#')[0]?.split('?')[0] ?? url
+      const allowed = devUrl ? url.startsWith(devUrl) : targetPathUrl === bundledRendererUrl
+      if (allowed) return
+      event.preventDefault()
+      if (classifyExternalUrl(url)?.kind === 'external') {
+        void openExternalUrl(url)
+      }
     })
+
+    // Removing menu reload roles already stops browser reloads while letting Ctrl+R / F5 reach
+    // xterm for shell history search and TUIs; only swallow explicit force-reload chords in prod.
+    const isDev = Boolean(process.env.ELECTRON_RENDERER_URL) || !app.isPackaged
+    if (!isDev) {
+      view.webContents.on('before-input-event', (event, input) => {
+        if (input.type !== 'keyDown') return
+        const key = input.key.toLowerCase()
+        if (input.meta && key === 'r') {
+          event.preventDefault()
+        } else if (input.control && input.shift && key === 'r') {
+          event.preventDefault()
+        }
+      })
+    }
 
     view.webContents.once('did-finish-load', () => win.show())
 
@@ -109,6 +156,7 @@ if (!gotLock) {
   })
 
   app.whenReady().then(async () => {
+    installApplicationMenu()
     if (process.platform === 'darwin' && iconPath) {
       app.dock?.setIcon(iconPath)
     }
