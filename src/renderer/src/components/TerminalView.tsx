@@ -4,7 +4,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
-import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
+import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { attachTerminalImeContext, type TerminalImeContextHandle } from './ime-context.ts'
@@ -67,11 +67,29 @@ const readTerminalTheme = (): ITheme => {
   }
 }
 
-const writeWithDedup = (session: TerminalSession, chunk: PendingChunk) => {
+const writeWithDedup = (
+  session: TerminalSession,
+  chunk: PendingChunk,
+  onSessionReset?: () => void
+) => {
   if (chunk.endOffset <= session.baseOffset) return
   const startOffset = chunk.endOffset - chunk.data.length
   const skip = Math.max(0, session.baseOffset - startOffset)
-  session.term.write(chunk.data.slice(skip))
+  const slice = chunk.data.slice(skip)
+  const resetIdx = slice.lastIndexOf(TERMINAL_SESSION_RESET)
+  if (resetIdx !== -1) {
+    session.term.reset()
+    session.imeContext?.reset()
+    session.lastSentCols = 0
+    session.lastSentRows = 0
+    session.wasAtBottom = true
+    session.savedViewportY = 0
+    const after = slice.slice(resetIdx + TERMINAL_SESSION_RESET.length)
+    if (after) session.term.write(after)
+    onSessionReset?.()
+  } else if (slice) {
+    session.term.write(slice)
+  }
   session.baseOffset = chunk.endOffset
 }
 
@@ -178,7 +196,11 @@ export const TerminalView = ({
         session.pending.push({ data, endOffset })
         return
       }
-      writeWithDedup(session, { data, endOffset })
+      writeWithDedup(session, { data, endOffset }, () => {
+        if (id === activeIdRef.current) {
+          requestAnimationFrame(() => syncActiveSizeRef.current?.())
+        }
+      })
     })
   }, [onTerminalData])
 
@@ -314,7 +336,13 @@ export const TerminalView = ({
     const drainPending = () => {
       const queued = current.pending
       current.pending = []
-      for (const chunk of queued) writeWithDedup(current, chunk)
+      for (const chunk of queued) {
+        writeWithDedup(current, chunk, () => {
+          if (activeIdRef.current === nodeId) {
+            requestAnimationFrame(() => syncActiveSizeRef.current?.())
+          }
+        })
+      }
     }
 
     if (!current.hydrated && !current.hydrating) {

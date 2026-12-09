@@ -259,6 +259,16 @@ export const startControlServer = async (input: {
           handoff_note: typeof body.handoff_note === 'string' ? body.handoff_note : null,
           restart: body.restart !== false,
         })
+      case 'node.retryHandoff':
+        assertMaster(ctx)
+        return service.retryHandoff(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? '')
+        )
+      case 'node.dismissHandoff':
+        assertMaster(ctx)
+        service.dismissHandoff(String(body.node_id ?? body.target ?? ''))
+        return { ok: true }
       case 'node.status':
         return service.status(
           resolveTaskScope(ctx, body),

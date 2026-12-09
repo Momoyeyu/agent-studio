@@ -1,12 +1,16 @@
 import {
+  AlertCircle,
   ArrowLeftRight,
   Check,
+  CheckCircle2,
   ChevronsUpDown,
   Copy,
   Ellipsis,
+  FileText,
   FolderClosed,
   FolderOpen,
   Link2,
+  Loader2,
   Moon,
   Network,
   Pencil,
@@ -19,6 +23,7 @@ import {
   Terminal,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
@@ -42,10 +47,11 @@ import {
   StatusDot,
   useToast,
 } from '@/ui'
-import { permissionModesForPreset } from '../../shared/presets.ts'
-import type { AgentNode, Project, SkillStatus } from '../../shared/types.ts'
+import { formatShortSessionId, permissionModesForPreset } from '../../shared/presets.ts'
+import type { AgentNode, NodeHandoffState, Project, SkillStatus } from '../../shared/types.ts'
 import { api } from './api.ts'
 import {
+  HandoffDetailDialog,
   ProjectDialog,
   RecruitDialog,
   SettingsDialog,
@@ -317,6 +323,8 @@ export const App = () => {
   const skillCheckedRef = useRef(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
   const [switchNode, setSwitchNode] = useState<AgentNode | null>(null)
+  const [handoffDetailNodeId, setHandoffDetailNodeId] = useState<string | null>(null)
+  const [retryingHandoffNodeId, setRetryingHandoffNodeId] = useState<string | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
   const [renameProject, setRenameProject] = useState<Project | null>(null)
   const [deleteProject, setDeleteProject] = useState<Project | null>(null)
@@ -325,6 +333,35 @@ export const App = () => {
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth)
   const [resizingSidebar, setResizingSidebar] = useState(false)
   const stopResizeRef = useRef<(() => void) | null>(null)
+  const notifiedHandoffsRef = useRef(new Set<string>())
+  const allNodesRef = useRef(store.nodes)
+  allNodesRef.current = store.nodes
+
+  useEffect(() => {
+    return store.onHandoffEvent((handoff: NodeHandoffState) => {
+      const key = `${handoff.id}:${handoff.status}`
+      if (notifiedHandoffsRef.current.has(key)) return
+      if (
+        handoff.status !== 'delivered' &&
+        handoff.status !== 'failed' &&
+        handoff.status !== 'waiting_user'
+      ) {
+        return
+      }
+      notifiedHandoffsRef.current.add(key)
+      const nodeName =
+        allNodesRef.current.find((n) => n.id === handoff.node_id)?.name ?? handoff.node_id
+      if (handoff.status === 'delivered') {
+        toast.success(`接力提示已送达 ${nodeName}（${handoff.to_label}）`)
+      } else if (handoff.status === 'waiting_user') {
+        toast.info(
+          `${nodeName} 正在等待终端确认${handoff.reason ? `（${handoff.reason}）` : ''}，确认后将自动发送接力`
+        )
+      } else if (handoff.status === 'failed') {
+        toast.error(`${nodeName} 接力发送失败：${handoff.reason ?? '请重试'}`)
+      }
+    })
+  }, [store.onHandoffEvent, toast])
 
   useEffect(() => {
     if (!store.ready || skillCheckedRef.current) return
@@ -575,7 +612,7 @@ export const App = () => {
                       className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85"
                     >
                       <Link2 size={11} strokeWidth={2} />
-                      <span>{currentNode.session_id.slice(0, 8)}</span>
+                      <span>{formatShortSessionId(currentNode.session_id)}</span>
                     </button>
                   )}
                 </div>
@@ -778,6 +815,104 @@ export const App = () => {
         </aside>
 
         <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
+          {currentNode &&
+            store.handoffs[currentNode.id] &&
+            (() => {
+              const handoff = store.handoffs[currentNode.id]
+              if (!handoff) return null
+              const isWorking = handoff.status === 'starting' || handoff.status === 'sending'
+              const isWaiting = handoff.status === 'waiting_user'
+              const isDelivered = handoff.status === 'delivered'
+              const isFailed = handoff.status === 'failed'
+              const statusText =
+                handoff.status === 'starting'
+                  ? '正在等待新会话就绪，完成后自动注入接力提示…'
+                  : handoff.status === 'sending'
+                    ? '新会话已就绪，正在发送接力提示…'
+                    : handoff.status === 'waiting_user'
+                      ? `等待你在下方终端确认（${handoff.reason ?? '交互提示'}），确认后将自动发送接力`
+                      : handoff.status === 'delivered'
+                        ? '接力提示已送达新会话，请查看终端确认接续状态'
+                        : `接力未自动送达：${handoff.reason ?? '请重试或手动复制提示词'}`
+
+              return (
+                <div
+                  data-handoff-banner={handoff.status}
+                  className={cn(
+                    'flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-[12.5px]',
+                    isDelivered
+                      ? 'bg-success-soft/70 text-ink'
+                      : isFailed
+                        ? 'bg-danger-soft/80 text-ink'
+                        : isWaiting
+                          ? 'bg-panel text-ink'
+                          : 'bg-accent-soft/45 text-ink'
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    {isWorking ? (
+                      <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
+                    ) : isWaiting ? (
+                      <AlertCircle size={14} className="shrink-0 text-warning" />
+                    ) : isDelivered ? (
+                      <CheckCircle2 size={14} className="shrink-0 text-success" />
+                    ) : (
+                      <AlertCircle size={14} className="shrink-0 text-danger" />
+                    )}
+                    <span className="shrink-0 font-medium text-ink">
+                      {handoff.from_label} → {handoff.to_label}
+                    </span>
+                    <span className="truncate text-muted" title={statusText}>
+                      {statusText}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 px-2.5 text-[12px]"
+                      onClick={() => setHandoffDetailNodeId(currentNode.id)}
+                    >
+                      <FileText />
+                      查看交接
+                    </Button>
+                    {(isFailed || isWaiting) && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="h-7 px-2.5 text-[12px]"
+                        loading={retryingHandoffNodeId === currentNode.id}
+                        onClick={() => {
+                          setRetryingHandoffNodeId(currentNode.id)
+                          void api
+                            .retryHandoff(currentNode.task_id, currentNode.id)
+                            .catch((err) => toast.error(errorMessage(err)))
+                            .finally(() =>
+                              setRetryingHandoffNodeId((prev) =>
+                                prev === currentNode.id ? null : prev
+                              )
+                            )
+                        }}
+                      >
+                        <RotateCw />
+                        重试发送
+                      </Button>
+                    )}
+                    {(isDelivered || isFailed) && (
+                      <IconButton
+                        size="xs"
+                        tooltip="关闭提示"
+                        onClick={() =>
+                          void api.dismissHandoff(currentNode.id).catch(() => undefined)
+                        }
+                      >
+                        <X />
+                      </IconButton>
+                    )}
+                  </div>
+                </div>
+              )
+            })()}
           <div className="relative min-h-0 flex-1">
             {currentNode ? (
               <>
@@ -954,13 +1089,32 @@ export const App = () => {
             const targetLabel = result.node.startup_command
               ? '自定义指令'
               : (targetPreset?.display_name ?? result.node.preset_id)
-            toast.success(
-              result.handoff_queued
-                ? `已将 ${switchNode.name} 切换至 ${targetLabel}，正在向新会话发送接力提示`
-                : input.restart
+            if (result.handoff_queued) {
+              toast.info(
+                `已将 ${switchNode.name} 切换至 ${targetLabel}，正在等待新会话就绪后发送接力`
+              )
+            } else {
+              toast.success(
+                input.restart
                   ? `已将 ${switchNode.name} 切换至 ${targetLabel}`
                   : `已保存 ${switchNode.name} 的配置`
-            )
+              )
+            }
+          }}
+        />
+      )}
+
+      {handoffDetailNodeId && store.handoffs[handoffDetailNodeId] && (
+        <HandoffDetailDialog
+          nodeName={
+            store.nodes.find((n) => n.id === handoffDetailNodeId)?.name ?? handoffDetailNodeId
+          }
+          handoff={store.handoffs[handoffDetailNodeId]}
+          onClose={() => setHandoffDetailNodeId(null)}
+          onRetry={async () => {
+            const target = store.handoffs[handoffDetailNodeId]
+            if (!target) return
+            await api.retryHandoff(target.task_id, target.node_id)
           }}
         />
       )}

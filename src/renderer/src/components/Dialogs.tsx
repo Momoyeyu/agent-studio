@@ -1,10 +1,16 @@
 import {
+  AlertCircle,
   ArrowLeftRight,
   Check,
+  CheckCircle2,
   ChevronDown,
+  Copy,
+  FileText,
   FolderOpen,
   Link2,
+  Loader2,
   Plus,
+  RotateCw,
   Sparkles,
   Trash2,
 } from 'lucide-react'
@@ -25,6 +31,7 @@ import {
   useToast,
 } from '@/ui'
 import {
+  formatShortSessionId,
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
   preferredPermissionMode,
@@ -34,6 +41,7 @@ import type {
   AgentNode,
   CommandPreset,
   DiscoveredModel,
+  NodeHandoffState,
   NodeRole,
   PermissionMode,
   SkillStatus,
@@ -1242,7 +1250,7 @@ export const SwitchAgentDialog = ({
               className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent"
             >
               <Link2 size={11} strokeWidth={2} />
-              {currentSessionId.slice(0, 8)}
+              {formatShortSessionId(currentSessionId)}
             </span>
           )}
         </div>
@@ -1324,6 +1332,165 @@ export const SwitchAgentDialog = ({
 
         <FormError message={handoffBoundaryError || error} />
       </form>
+    </Modal>
+  )
+}
+
+const handoffStatusMeta: Record<NodeHandoffState['status'], { label: string; className: string }> =
+  {
+    starting: { label: '等待新会话就绪', className: 'bg-accent-soft text-accent' },
+    waiting_user: { label: '等待终端确认', className: 'bg-fill-2 text-warning' },
+    sending: { label: '正在发送接力提示', className: 'bg-accent-soft text-accent' },
+    delivered: { label: '已送达新会话', className: 'bg-success-soft text-success' },
+    failed: { label: '接力发送失败', className: 'bg-danger-soft text-danger' },
+  }
+
+export const HandoffDetailDialog = ({
+  nodeName,
+  handoff,
+  onClose,
+  onRetry,
+}: {
+  nodeName: string
+  handoff: NodeHandoffState
+  onClose: () => void
+  onRetry: () => Promise<void>
+}) => {
+  const toast = useToast()
+  const [retrying, setRetrying] = useState(false)
+  const meta = handoffStatusMeta[handoff.status]
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`已复制${label}`)
+    } catch (err) {
+      toast.error(errorMessage(err))
+    }
+  }
+
+  const handleRetry = async () => {
+    if (retrying) return
+    setRetrying(true)
+    try {
+      await onRetry()
+      onClose()
+    } catch (err) {
+      toast.error(errorMessage(err))
+      setRetrying(false)
+    }
+  }
+
+  return (
+    <Modal
+      open
+      onOpenChange={(v) => !v && onClose()}
+      title={`接力交接详情 · ${nodeName}`}
+      width="max-w-[600px]"
+      footer={
+        <>
+          <Button variant="secondary" onClick={() => void copyText(handoff.prompt, '接力提示词')}>
+            <Copy />
+            复制提示词
+          </Button>
+          {(handoff.status === 'failed' || handoff.status === 'waiting_user') && (
+            <Button onClick={() => void handleRetry()} loading={retrying}>
+              <RotateCw />
+              重试发送
+            </Button>
+          )}
+          <Button variant="secondary" onClick={onClose}>
+            关闭
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--as-radius-md)] border border-line bg-fill-1/60 px-3.5 py-2.5 text-[13px]">
+          <div className="flex min-w-0 items-center gap-2 text-ink">
+            <ArrowLeftRight size={14} className="shrink-0 text-muted" />
+            <span className="truncate font-medium">
+              {handoff.from_label} → {handoff.to_label}
+            </span>
+          </div>
+          <span
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium',
+              meta.className
+            )}
+          >
+            {handoff.status === 'delivered' ? (
+              <CheckCircle2 size={12} />
+            ) : handoff.status === 'failed' || handoff.status === 'waiting_user' ? (
+              <AlertCircle size={12} />
+            ) : (
+              <Loader2 size={12} className="animate-spin" />
+            )}
+            {meta.label}
+          </span>
+        </div>
+
+        {handoff.reason && (
+          <p
+            className={cn(
+              'rounded-[var(--as-radius-sm)] px-3.5 py-2.5 text-[12.5px]',
+              handoff.status === 'failed' ? 'bg-danger-soft text-danger' : 'bg-fill-2 text-warning'
+            )}
+          >
+            {handoff.reason}
+          </p>
+        )}
+
+        <div className="space-y-2 text-[12.5px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted">前序 Session ID</span>
+            <span className="font-mono text-ink">
+              {handoff.previous_session_id ?? '尚未捕获（已通过日志/摘要交接）'}
+            </span>
+          </div>
+
+          {handoff.handoff_file && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-muted">
+                  <FileText size={13} />
+                  工作区交接摘要文件
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 px-2 text-[11.5px]"
+                  onClick={() => void copyText(handoff.handoff_file ?? '', '摘要路径')}
+                >
+                  <Copy />
+                  复制路径
+                </Button>
+              </div>
+              <div className="rounded-[var(--as-radius-xs)] border border-line bg-fill-1 px-2.5 py-1.5 font-mono text-[11.5px] break-all text-ink/90">
+                {handoff.handoff_file}
+              </div>
+            </div>
+          )}
+
+          {handoff.transcript_paths.length > 0 && (
+            <div className="space-y-1">
+              <span className="text-muted">关联的原生会话记录</span>
+              <div className="space-y-1 rounded-[var(--as-radius-xs)] border border-line bg-fill-1 px-2.5 py-1.5 font-mono text-[11.5px] break-all text-muted">
+                {handoff.transcript_paths.map((file) => (
+                  <div key={file}>{file}</div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <span className="text-[12.5px] text-muted">发送给新会话的接力提示词</span>
+          <pre className="max-h-[220px] overflow-auto rounded-[var(--as-radius-sm)] border border-line bg-terminal p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink/90 select-text">
+            {handoff.prompt}
+          </pre>
+        </div>
+      </div>
     </Modal>
   )
 }

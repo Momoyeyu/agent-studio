@@ -113,6 +113,7 @@ export const getTextareaContextChar = (contextBuffer: string): string => {
 
 export interface TerminalImeContextHandle {
   onTerminalData: (data: string) => void
+  reset: () => void
   dispose: () => void
 }
 
@@ -121,6 +122,7 @@ export const attachTerminalImeContext = (term: Terminal): TerminalImeContextHand
   if (!textarea) {
     return {
       onTerminalData: () => undefined,
+      reset: () => undefined,
       dispose: () => undefined,
     }
   }
@@ -227,6 +229,18 @@ export const attachTerminalImeContext = (term: Terminal): TerminalImeContextHand
         clearSettleTimer()
       }
       scheduleSync()
+    },
+    reset() {
+      contextBuffer = ''
+      isComposing = false
+      imeSettling = false
+      imeKeyPending = false
+      clearSyncTimer()
+      clearSettleTimer()
+      if (!disposed && document.activeElement === textarea) {
+        textarea.value = ''
+        textarea.setSelectionRange(0, 0)
+      }
     },
     dispose() {
       disposed = true
