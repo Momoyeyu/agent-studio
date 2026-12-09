@@ -17,6 +17,7 @@ export const IPC = {
   NODE_SWITCH: 'studio:node:switch',
   NODE_RETRY_HANDOFF: 'studio:node:retry-handoff',
   NODE_DISMISS_HANDOFF: 'studio:node:dismiss-handoff',
+  NODE_DISMISS_INTERACTION: 'studio:node:dismiss-interaction',
   NODE_MARK_READ: 'studio:node:mark-read',
   MESSAGE_SEND: 'studio:message:send',
   TERMINAL_INPUT: 'studio:terminal:input',
@@ -30,5 +31,6 @@ export const IPC = {
   SHELL_OPEN_PATH: 'studio:shell:open-path',
   SKILL_STATUS: 'studio:skill:status',
   SKILL_INSTALL: 'studio:skill:install',
+  THEME_CHANGE: 'studio:theme:change',
   EVENT: 'studio:event',
 } as const

@@ -10,6 +10,9 @@ import type {
   CreateTaskInput,
   MessageKind,
   NodeHandoffState,
+  NodeInteractionState,
+  NodeKeyInput,
+  NodeKeyResult,
   NodeMovePosition,
   NodeRole,
   PermissionMode,
@@ -24,6 +27,7 @@ import type {
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
 import { buildHandoffPrompt, createHandoffArtifact, validateSwitchRequest } from './handoff.ts'
+import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -31,8 +35,29 @@ import { extractSessionIdFromCommand, locateSessionTranscripts } from './session
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
+const stableInteractionKey = (
+  match: Pick<NodeInteractionState, 'kind' | 'label' | 'excerpt'>
+): string => {
+  const normalized = match.excerpt
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^\s*[│┃]\s*/, '')
+        .replace(/\s*[│┃]\s*$/, '')
+        .replace(/^\s*[❯›➤●○◉▸▶>]\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((line) => line.length > 0 && !/^[╭╮╰╯┌┐└┘─━\s]+$/.test(line))
+    .join('\n')
+  return `${match.kind}\n${match.label}\n${normalized}`
+}
+
 export class StudioService {
   private readonly handoffs = new Map<string, NodeHandoffState>()
+  private readonly interactions = new Map<string, NodeInteractionState>()
+  private readonly activeInteractionKeys = new Map<string, string>()
+  private readonly dismissedInteractionKeys = new Map<string, string>()
 
   constructor(
     readonly db: StudioDb,
@@ -44,6 +69,8 @@ export class StudioService {
       presets: () => void
       handoff?: (state: NodeHandoffState) => void
       handoffCleared?: (nodeId: string) => void
+      interaction?: (state: NodeInteractionState) => void
+      interactionCleared?: (nodeId: string, taskId?: string) => void
     }
   ) {}
 
@@ -54,7 +81,194 @@ export class StudioService {
       nodes: this.db.listNodes(),
       presets: this.db.listPresets(),
       handoffs: [...this.handoffs.values()],
+      interactions: [...this.interactions.values()],
     }
+  }
+
+  getInteraction(nodeId: string): NodeInteractionState | null {
+    return this.interactions.get(nodeId) ?? null
+  }
+
+  private clearInteractionState(nodeId: string) {
+    const taskId = this.interactions.get(nodeId)?.task_id ?? this.db.getNode(nodeId)?.task_id
+    this.activeInteractionKeys.delete(nodeId)
+    this.dismissedInteractionKeys.delete(nodeId)
+    if (this.interactions.delete(nodeId)) {
+      this.emit.interactionCleared?.(nodeId, taskId)
+    }
+  }
+
+  dismissInteraction(nodeId: string) {
+    const activeKey = this.activeInteractionKeys.get(nodeId)
+    if (activeKey) this.dismissedInteractionKeys.set(nodeId, activeKey)
+    const taskId = this.interactions.get(nodeId)?.task_id ?? this.db.getNode(nodeId)?.task_id
+    if (this.interactions.delete(nodeId)) {
+      this.emit.interactionCleared?.(nodeId, taskId)
+    }
+  }
+
+  handleInteractionChange(nodeId: string, detected: InteractivePromptMatch | null) {
+    if (!detected) {
+      this.clearInteractionState(nodeId)
+      return
+    }
+    const node = this.db.getNode(nodeId)
+    if (!node) return
+    const key = stableInteractionKey(detected)
+    if (this.dismissedInteractionKeys.get(nodeId) === key) return
+    this.dismissedInteractionKeys.delete(nodeId)
+
+    const existing = this.interactions.get(nodeId)
+    const samePrompt = this.activeInteractionKeys.get(nodeId) === key && Boolean(existing)
+    const now = Date.now()
+    const shouldNotifyParent =
+      Boolean(node.parent_id) && !(samePrompt && existing?.notified_parent_at)
+    const next: NodeInteractionState = {
+      id: samePrompt && existing ? existing.id : randomUUID(),
+      task_id: node.task_id,
+      node_id: node.id,
+      kind: detected.kind,
+      label: detected.label,
+      excerpt: detected.excerpt,
+      detected_at: samePrompt && existing ? existing.detected_at : now,
+      updated_at: now,
+      notified_parent_at:
+        samePrompt && existing ? existing.notified_parent_at : shouldNotifyParent ? now : null,
+      escalated_to_user: samePrompt && existing ? existing.escalated_to_user : false,
+      escalation_note: samePrompt && existing ? existing.escalation_note : null,
+    }
+    this.activeInteractionKeys.set(nodeId, key)
+    this.interactions.set(nodeId, next)
+    this.emit.interaction?.(next)
+
+    if (shouldNotifyParent && node.parent_id) {
+      const summary = detected.excerpt.split('\n').slice(0, 3).join(' / ').slice(0, 220)
+      const body = [
+        `[Agent Studio 交互待处理] 下级节点 @${node.name} (${node.id}) 正在等待交互：${detected.label}。`,
+        `画面摘要：${summary}`,
+        `请先运行 \`studio peek @${node.name}\` 查看完整画面，再按任务上下文自主判断：`,
+        `- 若可安全代为确认/回答：使用 \`studio keys @${node.name} <key...>\` 或 \`studio respond @${node.name} "<回答>"\`（可加 --keys "down,enter" 先导航）。`,
+        `- 若涉及登录认证、目录信任、敏感权限或需要用户拍板：运行 \`studio escalate @${node.name} "<原因>"\` 上报用户。`,
+      ].join('\n')
+      void this.send(
+        {
+          task_id: node.task_id,
+          from_node_id: null,
+          targets: [node.parent_id],
+          body,
+          kind: 'system',
+        },
+        { autoStart: false }
+      ).catch(() => {})
+    }
+  }
+
+  private assertInteractionTargetAccess(
+    callerId: string | null | undefined,
+    target: AgentNode,
+    action: 'send keys to' | 'escalate'
+  ) {
+    if (!callerId) return
+    if (target.id === callerId) {
+      throw new Error(`Cannot ${action} yourself; target a descendant node`)
+    }
+    const visited = new Set<string>([target.id])
+    let cursor: AgentNode | null = target
+    while (cursor?.parent_id && !visited.has(cursor.parent_id)) {
+      if (cursor.parent_id === callerId) return
+      visited.add(cursor.parent_id)
+      cursor = this.db.getNode(cursor.parent_id) ?? null
+    }
+    throw new Error(`Permission denied: agents can only ${action} their own descendant nodes`)
+  }
+
+  async sendNodeKeys(
+    taskId: string,
+    target: string,
+    input: Omit<NodeKeyInput, 'task_id' | 'target'>,
+    callerId?: string | null
+  ): Promise<NodeKeyResult> {
+    this.requireTask(taskId)
+    const node = this.resolveNode(taskId, target, callerId)
+    this.assertInteractionTargetAccess(callerId, node, 'send keys to')
+    const result = await this.pty.sendKeys(node.id, {
+      keys: input.keys,
+      text: input.text,
+      submit: input.submit,
+      delayMs: input.delay_ms,
+    })
+    if (input.note?.trim()) {
+      const caller = callerId ? this.db.getNode(callerId) : null
+      const parts: string[] = []
+      if (input.keys?.length) parts.push(`keys=[${input.keys.join(', ')}]`)
+      if (input.text) parts.push(`text=${JSON.stringify(input.text.slice(0, 120))}`)
+      this.db.insertMessage({
+        task_id: taskId,
+        from_node_id: callerId ?? null,
+        to_node_id: node.id,
+        kind: 'system',
+        body: `[代处理交互] ${caller ? `@${caller.name}` : 'desktop'} -> @${node.name} (${parts.join(' ')})：${input.note.trim()}`,
+      })
+      this.emit.nodes(taskId)
+    }
+    return {
+      node_id: node.id,
+      sent_steps: result.sent_steps,
+      screen_after: result.screen_after,
+      interaction_after: this.interactions.get(node.id) ?? null,
+    }
+  }
+
+  escalateInteraction(
+    taskId: string,
+    target: string,
+    reason: string,
+    callerId?: string | null
+  ): NodeInteractionState {
+    this.requireTask(taskId)
+    const node = this.resolveNode(taskId, target, callerId)
+    this.assertInteractionTargetAccess(callerId, node, 'escalate')
+    const note = reason.trim() || null
+    const now = Date.now()
+    let current = this.interactions.get(node.id)
+    if (!current) {
+      const detected = this.pty.isLive(node.id)
+        ? detectInteractivePrompt(this.pty.getRenderedScreen(node.id, 28), { preRendered: true })
+        : null
+      current = {
+        id: randomUUID(),
+        task_id: node.task_id,
+        node_id: node.id,
+        kind: detected?.kind ?? 'modal',
+        label: detected?.label ?? '交互已上报用户',
+        excerpt: detected?.excerpt ?? note ?? '',
+        detected_at: now,
+        updated_at: now,
+        notified_parent_at: null,
+        escalated_to_user: false,
+        escalation_note: null,
+      }
+    }
+    const next: NodeInteractionState = {
+      ...current,
+      escalated_to_user: true,
+      escalation_note: note,
+      updated_at: now,
+    }
+    this.activeInteractionKeys.set(node.id, stableInteractionKey(next))
+    this.dismissedInteractionKeys.delete(node.id)
+    this.interactions.set(node.id, next)
+    this.emit.interaction?.(next)
+    const caller = callerId ? this.db.getNode(callerId) : null
+    this.db.insertMessage({
+      task_id: node.task_id,
+      from_node_id: callerId ?? null,
+      to_node_id: node.id,
+      kind: 'system',
+      body: `[交互上报用户] ${caller ? `@${caller.name}` : 'desktop'} 将 @${node.name} 的「${next.label}」上报用户${note ? `：${note}` : ''}`,
+    })
+    this.emit.nodes(node.task_id)
+    return next
   }
 
   private setHandoffState(state: NodeHandoffState) {
@@ -467,6 +681,7 @@ export class StudioService {
   async stopNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
     await this.pty.stop(node.id)
+    this.clearInteractionState(node.id)
     return this.requireNode(node.id)
   }
 
@@ -762,6 +977,7 @@ export class StudioService {
     for (const item of toDelete.reverse()) {
       await this.pty.stop(item.id)
       this.dismissHandoff(item.id)
+      this.clearInteractionState(item.id)
       this.db.deleteNode(item.id)
     }
     const remainingChildren = this.db.listNodes(taskId).some((n) => n.parent_id === node.parent_id)
@@ -784,6 +1000,7 @@ export class StudioService {
       ...n,
       children_count: all.filter((c) => c.parent_id === n.id).length,
       live: this.pty.isLive(n.id),
+      pending_interaction: this.interactions.get(n.id) ?? null,
     }))
   }
 

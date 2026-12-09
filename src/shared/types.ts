@@ -130,12 +130,52 @@ export interface NodeHandoffState {
   updated_at: number
 }
 
+export type NodeInteractionKind =
+  | 'trust'
+  | 'migration'
+  | 'question'
+  | 'permission'
+  | 'login'
+  | 'modal'
+
+export interface NodeInteractionState {
+  id: string
+  task_id: string
+  node_id: string
+  kind: NodeInteractionKind
+  label: string
+  excerpt: string
+  detected_at: number
+  updated_at: number
+  notified_parent_at: number | null
+  escalated_to_user: boolean
+  escalation_note: string | null
+}
+
+export interface NodeKeyInput {
+  task_id: string
+  target: string
+  keys?: string[]
+  text?: string
+  submit?: boolean
+  delay_ms?: number
+  note?: string | null
+}
+
+export interface NodeKeyResult {
+  node_id: string
+  sent_steps: number
+  screen_after: string
+  interaction_after: NodeInteractionState | null
+}
+
 export interface StudioSnapshot {
   projects: Project[]
   tasks: Task[]
   nodes: AgentNode[]
   presets: CommandPreset[]
   handoffs?: NodeHandoffState[]
+  interactions?: NodeInteractionState[]
 }
 
 export interface TerminalSnapshot {
@@ -154,6 +194,8 @@ export type StudioEvent =
   | { type: 'terminal'; node_id: string; data: string; end_offset: number }
   | { type: 'handoff'; handoff: NodeHandoffState }
   | { type: 'handoff_cleared'; node_id: string }
+  | { type: 'interaction'; interaction: NodeInteractionState }
+  | { type: 'interaction_cleared'; node_id: string; task_id?: string }
 
 export interface RecruitInput {
   task_id: string

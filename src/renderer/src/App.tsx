@@ -11,6 +11,8 @@ import {
   FolderOpen,
   Link2,
   Loader2,
+  MessageCircleQuestion,
+  MessageSquareWarning,
   Moon,
   Network,
   Pencil,
@@ -48,7 +50,13 @@ import {
   useToast,
 } from '@/ui'
 import { formatShortSessionId, permissionModesForPreset } from '../../shared/presets.ts'
-import type { AgentNode, NodeHandoffState, Project, SkillStatus } from '../../shared/types.ts'
+import type {
+  AgentNode,
+  NodeHandoffState,
+  NodeInteractionState,
+  Project,
+  SkillStatus,
+} from '../../shared/types.ts'
 import { api } from './api.ts'
 import {
   HandoffDetailDialog,
@@ -76,6 +84,13 @@ const RAIL_WIDTH = 56
 const SIDEBAR_DEFAULT_WIDTH = 276
 const SIDEBAR_MIN_WIDTH = 220
 const SIDEBAR_MAX_WIDTH = 440
+const IS_MAC = api.platform === 'darwin'
+const IS_WINDOWS = api.platform === 'win32'
+const OPEN_IN_FILE_MANAGER_LABEL = IS_WINDOWS
+  ? '在文件资源管理器中打开'
+  : IS_MAC
+    ? '在访达中打开'
+    : '打开所在目录'
 
 const clampSidebarWidth = (value: number) =>
   Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)))
@@ -213,7 +228,7 @@ const NodeActions = ({
       </IconButton>
       <IconButton
         size="md"
-        tooltip="在访达中打开"
+        tooltip={OPEN_IN_FILE_MANAGER_LABEL}
         onClick={() => run(() => api.openPath(node.cwd))}
       >
         <FolderOpen />
@@ -314,6 +329,11 @@ export const App = () => {
   const store = useStudioStore()
   const toast = useToast()
   const { theme, setTheme, toggleTheme } = useTheme()
+
+  useEffect(() => {
+    if (!IS_WINDOWS) return
+    void api.syncTheme(theme).catch(() => undefined)
+  }, [theme])
   const [showProject, setShowProject] = useState(false)
   const [showTask, setShowTask] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -362,6 +382,17 @@ export const App = () => {
       }
     })
   }, [store.onHandoffEvent, toast])
+
+  useEffect(() => {
+    return store.onInteractionEscalated((interaction: NodeInteractionState) => {
+      const nodeName =
+        allNodesRef.current.find((n) => n.id === interaction.node_id)?.name ?? interaction.node_id
+      const note = interaction.escalation_note?.replace(/\s+/g, ' ').trim()
+      toast.info(`${nodeName} 需要你决策 · ${interaction.label}${note ? `：${note}` : ''}`, {
+        duration: 6000,
+      })
+    })
+  }, [store.onInteractionEscalated, toast])
 
   useEffect(() => {
     if (!store.ready || skillCheckedRef.current) return
@@ -443,6 +474,12 @@ export const App = () => {
       currentNode.status === 'idle' ||
       currentNode.status === 'starting')
 
+  const currentHandoff = currentNode ? store.handoffs[currentNode.id] : undefined
+  const currentInteraction = currentNode ? store.interactionsByNode[currentNode.id] : undefined
+  const showInteractionBanner =
+    Boolean(currentInteraction) &&
+    (currentInteraction?.escalated_to_user === true || currentHandoff?.status !== 'waiting_user')
+
   const reportError = (err: unknown) => toast.error(errorMessage(err))
 
   const startNodeWithFeedback = async (node: AgentNode) => {
@@ -466,7 +503,6 @@ export const App = () => {
       setStartingNodeId((prev) => (prev === node.id ? null : prev))
     }
   }
-  const isMac = api.platform === 'darwin'
   const showSkillDot = skillStatus !== null && !skillStatus.installed
 
   return (
@@ -475,7 +511,7 @@ export const App = () => {
         <div
           className={cn(
             'flex h-full shrink-0 items-center gap-1.5 border-r border-line pr-2.5',
-            isMac ? 'pl-[86px]' : 'pl-3.5'
+            IS_MAC ? 'pl-[86px]' : 'pl-3.5'
           )}
           style={{ width: RAIL_WIDTH + sidebarWidth }}
         >
@@ -561,7 +597,12 @@ export const App = () => {
           )}
         </div>
 
-        <div className="flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app px-4">
+        <div
+          className={cn(
+            'flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pl-4',
+            IS_WINDOWS ? 'pr-[140px]' : 'pr-4'
+          )}
+        >
           {currentNode ? (
             <>
               <div className="flex min-w-0 items-center gap-2.5">
@@ -719,6 +760,7 @@ export const App = () => {
                 <OrgTree
                   nodes={store.nodes}
                   presets={store.presets}
+                  interactionsByNode={store.interactionsByNode}
                   rootNodeId={currentTask.root_node_id}
                   selectedNodeId={store.selectedNodeId}
                   onSelect={store.selectNodeAndMarkRead}
@@ -910,6 +952,78 @@ export const App = () => {
                       </IconButton>
                     )}
                   </div>
+                </div>
+              )
+            })()}
+          {currentNode &&
+            currentInteraction &&
+            showInteractionBanner &&
+            (() => {
+              const escalated = currentInteraction.escalated_to_user
+              const note = currentInteraction.escalation_note?.replace(/\s+/g, ' ').trim()
+              const titleText = escalated
+                ? `需要你决策 · ${currentInteraction.label}`
+                : `等待交互 · ${currentInteraction.label}`
+              const detailText = escalated
+                ? note
+                  ? `${note}（请直接在下方终端确认/回答，或回复上级）`
+                  : '请直接在下方终端确认/回答，或回复上级'
+                : '（上级可代为处理，也可直接在终端操作）'
+
+              return (
+                <div
+                  data-interaction-banner={currentInteraction.kind}
+                  data-interaction-escalated={escalated}
+                  className={cn(
+                    'flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 text-[12.5px]',
+                    escalated
+                      ? 'border-warning/25 bg-warning/10 text-ink'
+                      : 'border-line bg-panel text-ink'
+                  )}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    {escalated ? (
+                      <MessageSquareWarning
+                        size={14}
+                        strokeWidth={1.85}
+                        className="shrink-0 text-warning"
+                      />
+                    ) : (
+                      <MessageCircleQuestion
+                        size={14}
+                        strokeWidth={1.75}
+                        className="shrink-0 text-muted"
+                      />
+                    )}
+                    <span className="min-w-0 truncate font-medium text-ink" title={titleText}>
+                      {escalated ? (
+                        <>
+                          <span className="text-warning">需要你决策</span>
+                          <span className="text-faint"> · </span>
+                          {currentInteraction.label}
+                        </>
+                      ) : (
+                        titleText
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-muted" title={detailText}>
+                      {detailText}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 shrink-0 px-2.5 text-[12px]"
+                    aria-label="关闭交互提示"
+                    onClick={() =>
+                      void api
+                        .dismissInteraction(currentNode.id)
+                        .catch((err) => toast.error(errorMessage(err)))
+                    }
+                  >
+                    <X />
+                    关闭
+                  </Button>
                 </div>
               )
             })()}

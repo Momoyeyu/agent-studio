@@ -95,23 +95,67 @@ export const ensureTaskWorkspace = (
   return taskDir
 }
 
-export const ensureCliShims = (cliEntryPath: string): string => {
+const findEnvPathKey = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string => {
+  if (platform === 'win32') {
+    const existing = Object.keys(env).find((key) => key.toLowerCase() === 'path')
+    if (existing) return existing
+  }
+  return 'PATH'
+}
+
+export const mergeEnvPath = (
+  env: NodeJS.ProcessEnv,
+  prependDirs: string[],
+  platform: NodeJS.Platform = process.platform
+): NodeJS.ProcessEnv => {
+  const pathSep = platform === 'win32' ? ';' : ':'
+  const pathKey = findEnvPathKey(env, platform)
+  const nextEnv: NodeJS.ProcessEnv = { ...env }
+  const existing: string[] = []
+  for (const key of Object.keys(nextEnv)) {
+    if (platform === 'win32' ? key.toLowerCase() === 'path' : key === pathKey) {
+      existing.push(...(nextEnv[key] ?? '').split(pathSep).filter(Boolean))
+      if (key !== pathKey) delete nextEnv[key]
+    }
+  }
+  const normalize = (dir: string) => (platform === 'win32' ? dir.toLowerCase() : dir)
+  const seen = new Set<string>()
+  const merged: string[] = []
+  for (const dir of [...prependDirs, ...existing]) {
+    const trimmed = dir.trim()
+    if (!trimmed) continue
+    const key = normalize(trimmed)
+    if (seen.has(key)) continue
+    seen.add(key)
+    merged.push(trimmed)
+  }
+  nextEnv[pathKey] = merged.join(pathSep)
+  return nextEnv
+}
+
+const quoteCmd = (value: string): string => `"${value.replaceAll('%', '%%')}"`
+const quotePs1 = (value: string): string => `'${value.replaceAll("'", "''")}'`
+
+export const ensureCliShims = (
+  cliEntryPath: string,
+  platform: NodeJS.Platform = process.platform
+): string => {
   const binDir = cliBinDir()
   mkdirSync(binDir, { recursive: true })
   const nodePath = process.execPath
+  const isWindows = platform === 'win32'
   const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
-  const script = `#!/bin/sh\nexec ${quoteSh(nodePath)} ${quoteSh(cliEntryPath)} "$@"\n`
+  const shScript = `#!/bin/sh\nexec ${quoteSh(nodePath)} ${quoteSh(cliEntryPath)} "$@"\n`
+  const cmdScript = `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${quoteCmd(nodePath)} ${quoteCmd(cliEntryPath)} %*\r\nexit /b %ERRORLEVEL%\r\n`
+  const ps1Script = `& ${quotePs1(nodePath)} ${quotePs1(cliEntryPath)} @args\r\nexit $LASTEXITCODE\r\n`
   for (const name of ['studio', 'agent-studio']) {
-    const shimPath = join(binDir, name)
-    writeFileSync(shimPath, script, 'utf8')
-    chmodSync(shimPath, 0o755)
-    if (process.platform === 'win32') {
-      writeFileSync(
-        join(binDir, `${name}.cmd`),
-        `@echo off\r\n"${nodePath}" "${cliEntryPath}" %*\r\n`,
-        'utf8'
-      )
+    if (isWindows) {
+      writeFileSync(join(binDir, `${name}.cmd`), cmdScript, 'utf8')
+      writeFileSync(join(binDir, `${name}.ps1`), ps1Script, 'utf8')
     }
+    const shimPath = join(binDir, name)
+    writeFileSync(shimPath, shScript, 'utf8')
+    if (!isWindows) chmodSync(shimPath, 0o755)
   }
   return binDir
 }
@@ -135,28 +179,69 @@ const findNvmNodeBins = (): string[] => {
   }
 }
 
+const findWindowsNodeBins = (home: string): string[] => {
+  const dirs: string[] = []
+  const push = (value: string | undefined) => {
+    if (value?.trim()) dirs.push(value.trim())
+  }
+  push(process.env.NVM_SYMLINK)
+  push(process.env.NVM_HOME)
+  push(process.env.PNPM_HOME)
+  push(process.env.VOLTA_HOME ? join(process.env.VOLTA_HOME, 'bin') : undefined)
+  push(join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs'))
+  const nvmHome =
+    process.env.NVM_HOME || join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'nvm')
+  try {
+    const versions = readdirSync(nvmHome)
+      .filter((entry) => /^v\d+\.\d+\.\d+$/.test(entry))
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    for (const version of versions) dirs.push(join(nvmHome, version))
+  } catch {
+    // nvm-windows not installed
+  }
+  return dirs
+}
+
 let cachedLoginPath: string | null = null
 
 export const discoverUserPath = async (): Promise<string> => {
   if (cachedLoginPath) return cachedLoginPath
-  const home = homedir()
-  const candidates = [
-    join(home, '.local', 'bin'),
-    join(home, '.kimi-code', 'bin'),
-    join(home, '.volta', 'bin'),
-    join(home, '.local', 'share', 'mise', 'shims'),
-    ...findNvmNodeBins(),
-    '/opt/homebrew/bin',
-    '/opt/homebrew/sbin',
-    '/usr/local/bin',
-    '/usr/bin',
-    '/bin',
-    '/usr/sbin',
-    '/sbin',
-  ]
-  const current = (process.env.PATH ?? '').split(delimiter).filter(Boolean)
+  const isWindows = process.platform === 'win32'
+  const home = (isWindows ? process.env.USERPROFILE : undefined) || homedir()
+  const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming')
+  const localAppData = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+  const candidates = isWindows
+    ? [
+        ...findWindowsNodeBins(home),
+        join(appData, 'npm'),
+        join(localAppData, 'Programs'),
+        join(localAppData, 'Microsoft', 'WinGet', 'Links'),
+        join(localAppData, 'Microsoft', 'WindowsApps'),
+        join(localAppData, 'pnpm'),
+        join(home, '.local', 'bin'),
+        join(home, '.kimi-code', 'bin'),
+        join(home, 'scoop', 'shims'),
+        join(home, '.volta', 'bin'),
+        join(home, '.local', 'share', 'mise', 'shims'),
+      ]
+    : [
+        join(home, '.local', 'bin'),
+        join(home, '.kimi-code', 'bin'),
+        join(home, '.volta', 'bin'),
+        join(home, '.local', 'share', 'mise', 'shims'),
+        ...findNvmNodeBins(),
+        '/opt/homebrew/bin',
+        '/opt/homebrew/sbin',
+        '/usr/local/bin',
+        '/usr/bin',
+        '/bin',
+        '/usr/sbin',
+        '/sbin',
+      ]
+  const pathKey = findEnvPathKey(process.env, process.platform)
+  const current = (process.env[pathKey] ?? '').split(delimiter).filter(Boolean)
   let loginEntries: string[] = []
-  if (process.platform !== 'win32') {
+  if (!isWindows) {
     const shell = process.env.SHELL || '/bin/zsh'
     try {
       const { stdout } = await execFileAsync(shell, ['-ilc', 'printf "%s" "$PATH"'], {
@@ -172,8 +257,9 @@ export const discoverUserPath = async (): Promise<string> => {
   const seen = new Set<string>()
   for (const dir of [...loginEntries, ...current, ...candidates]) {
     const normalized = resolve(dir)
-    if (!seen.has(normalized) && existsSync(normalized)) {
-      seen.add(normalized)
+    const key = isWindows ? normalized.toLowerCase() : normalized
+    if (!seen.has(key) && existsSync(normalized)) {
+      seen.add(key)
       merged.push(dir)
     }
   }

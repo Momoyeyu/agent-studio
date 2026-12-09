@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
@@ -428,6 +429,125 @@ describe('StudioService hierarchy & workspace isolation', () => {
         ['c', 1],
         ['y', 2],
       ])
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('StudioService interaction escalation state', () => {
+  const trustScreen = (selected: 1 | 2) =>
+    [
+      'Do you trust the files in this folder?',
+      '/Users/dev/project',
+      `${selected === 1 ? '❯' : ' '} 1. Yes, I trust this folder`,
+      `${selected === 2 ? '❯' : ' '} 2. No, exit`,
+      'Enter to confirm · Esc to exit',
+    ].join('\r\n')
+
+  it('keeps escalation state and avoids re-notifying the parent when cursor moves or box resizes on the same dialog', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'artifact',
+        preset_id: 'codex',
+      })
+      const worker = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'worker', preset_id: 'codex' },
+        root.id
+      )
+
+      const initial = detectInteractivePrompt(trustScreen(1), { preRendered: true })
+      expect(initial?.kind).toBe('trust')
+      service.handleInteractionChange(worker.id, initial)
+      const originalId = service.getInteraction(worker.id)?.id
+      expect(originalId).toBeTruthy()
+
+      const escalated = service.escalateInteraction(
+        task.id,
+        worker.id,
+        '请确认是否信任该目录',
+        root.id
+      )
+      expect(escalated.escalated_to_user).toBe(true)
+      expect(escalated.escalation_note).toBe('请确认是否信任该目录')
+
+      const notificationsBefore = db
+        .listMessages(task.id, root.id)
+        .filter((m) => m.body.includes('[Agent Studio 交互待处理]')).length
+      expect(notificationsBefore).toBe(1)
+
+      const moved = detectInteractivePrompt(trustScreen(2), { preRendered: true })
+      expect(moved?.kind).toBe('trust')
+      expect(moved?.excerpt).not.toBe(initial?.excerpt)
+      service.handleInteractionChange(worker.id, moved)
+
+      const after = service.getInteraction(worker.id)
+      expect(after?.escalated_to_user).toBe(true)
+      expect(after?.escalation_note).toBe('请确认是否信任该目录')
+      expect(after?.id).toBe(originalId)
+      const notificationsAfter = db
+        .listMessages(task.id, root.id)
+        .filter((m) => m.body.includes('[Agent Studio 交互待处理]')).length
+      expect(notificationsAfter).toBe(1)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('restricts sendNodeKeys and escalateInteraction to descendant nodes while allowing desktop master access', async () => {
+    const { rootDir, db, service, pty } = createHarness()
+    try {
+      pty.sendKeys = async () => ({ sent_steps: 1, screen_after: '' })
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'artifact',
+        preset_id: 'codex',
+      })
+      const team = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'team', preset_id: 'codex' },
+        root.id
+      )
+      const leaf = await service.recruit(
+        { task_id: task.id, parent_id: team.id, name: 'leaf', preset_id: 'codex' },
+        root.id
+      )
+      const sibling = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'sibling', preset_id: 'codex' },
+        root.id
+      )
+
+      await expect(
+        service.sendNodeKeys(task.id, leaf.id, { keys: ['enter'] }, team.id)
+      ).resolves.toMatchObject({ node_id: leaf.id, sent_steps: 1 })
+      expect(
+        service.escalateInteraction(task.id, leaf.id, 'need user', team.id).escalated_to_user
+      ).toBe(true)
+
+      for (const forbiddenTarget of [root.id, team.id, sibling.id, leaf.id]) {
+        await expect(
+          service.sendNodeKeys(task.id, forbiddenTarget, { keys: ['enter'] }, leaf.id)
+        ).rejects.toThrow(/descendant/i)
+        expect(() => service.escalateInteraction(task.id, forbiddenTarget, 'bad', leaf.id)).toThrow(
+          /descendant/i
+        )
+      }
+      await expect(
+        service.sendNodeKeys(task.id, leaf.id, { keys: ['enter'] }, sibling.id)
+      ).rejects.toThrow(/descendant/i)
+      expect(() => service.escalateInteraction(task.id, leaf.id, 'bad', sibling.id)).toThrow(
+        /descendant/i
+      )
+
+      await expect(
+        service.sendNodeKeys(task.id, leaf.id, { keys: ['enter'] }, null)
+      ).resolves.toMatchObject({ sent_steps: 1 })
+      expect(
+        service.escalateInteraction(task.id, root.id, 'desktop check', null).escalated_to_user
+      ).toBe(true)
     } finally {
       db.close()
     }
