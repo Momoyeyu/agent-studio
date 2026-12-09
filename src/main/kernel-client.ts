@@ -1,13 +1,106 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
-import type { StudioEvent } from '../shared/types.ts'
+import type { RecoverySettings, RecoveryStatus, StudioEvent } from '../shared/types.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
+
+const LOOPBACK_NO_PROXY_ENTRIES = ['127.0.0.1', 'localhost', '::1', '[::1]']
+const PROXY_ENV_KEYS = [
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+]
+
+const withLoopbackNoProxy = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const next = { ...env }
+  for (const key of ['NO_PROXY', 'no_proxy']) {
+    const raw = next[key] ?? env.NO_PROXY ?? env.no_proxy ?? ''
+    const entries = raw
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+    const seen = new Set(entries.map((entry) => entry.toLowerCase()))
+    if (!seen.has('*')) {
+      for (const host of LOOPBACK_NO_PROXY_ENTRIES) {
+        if (!seen.has(host)) {
+          entries.push(host)
+          seen.add(host)
+        }
+      }
+    }
+    next[key] = entries.join(',')
+  }
+  return next
+}
+
+const parseLoopbackProxy = (raw: string | undefined): { host: string; port: number } | null => {
+  const trimmed = raw?.trim()
+  if (!trimmed) return null
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    const isIpv4Loopback = /^127(?:\.\d{1,3}){3}$/.test(host)
+    if (!isIpv4Loopback && host !== 'localhost' && host !== '::1') return null
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80))
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+    return { host, port }
+  } catch {
+    return null
+  }
+}
+
+const isTcpPortOpen = (host: string, port: number, timeoutMs = 250): Promise<boolean> =>
+  new Promise((resolveOpen) => {
+    const socket = createConnection({ host, port })
+    let settled = false
+    const finish = (open: boolean) => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolveOpen(open)
+    }
+    socket.setTimeout(timeoutMs)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+
+// Keep external proxies intact for agent CLIs, but never route loopback RPC through a proxy
+// and drop loopback proxy vars whose local port is no longer listening (e.g. a stopped VPN).
+const sanitizeKernelProxyEnv = async (env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> => {
+  const next = withLoopbackNoProxy(env)
+  const probes = new Map<string, Promise<boolean>>()
+  const dropped: string[] = []
+  await Promise.all(
+    PROXY_ENV_KEYS.map(async (key) => {
+      const target = parseLoopbackProxy(next[key])
+      if (!target) return
+      const cacheKey = `${target.host}:${target.port}`
+      let probe = probes.get(cacheKey)
+      if (!probe) {
+        probe = isTcpPortOpen(target.host, target.port)
+        probes.set(cacheKey, probe)
+      }
+      if (!(await probe)) {
+        delete next[key]
+        dropped.push(`${key}=${env[key]}`)
+      }
+    })
+  )
+  if (dropped.length > 0) {
+    console.warn(`[kernel] ignoring unreachable loopback proxy: ${dropped.join(', ')}`)
+  }
+  return next
+}
 
 const candidateNodePaths = (): string[] => {
   const home = homedir()
@@ -131,6 +224,8 @@ export class KernelClient {
   private token = randomBytes(32).toString('hex')
   private stopping = false
   private readyPromise: Promise<void> | null = null
+  private activeTerminalId: string | null = null
+  private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     private readonly dbPath: string,
@@ -147,9 +242,12 @@ export class KernelClient {
     const kernelEntry = resolveKernelEntry()
 
     const token = this.token
+    const env = await sanitizeKernelProxyEnv(process.env)
+    process.env.NO_PROXY = env.NO_PROXY
+    process.env.no_proxy = env.no_proxy
     const child = spawn(nodePath, [kernelEntry], {
       env: {
-        ...process.env,
+        ...env,
         AGENT_STUDIO_MASTER_TOKEN: token,
         AGENT_STUDIO_DB: this.dbPath,
       },
@@ -208,9 +306,15 @@ export class KernelClient {
   }
 
   private connectWs() {
-    const wsUrl = `${this.baseUrl.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(this.token)}`
+    const subscribe = encodeURIComponent(this.activeTerminalId ?? '__none__')
+    const wsUrl = `${this.baseUrl.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(this.token)}&subscribe=${subscribe}`
     const ws = new WebSocket(wsUrl)
     this.ws = ws
+    ws.on('open', () => {
+      if (this.ws === ws) {
+        this.sendWs({ type: 'subscribe_terminal', node_id: this.activeTerminalId })
+      }
+    })
     ws.on('message', (raw) => {
       try {
         this.onEvent(JSON.parse(raw.toString('utf8')) as StudioEvent)
@@ -219,13 +323,40 @@ export class KernelClient {
       }
     })
     ws.on('close', () => {
-      if (!this.stopping && this.ws === ws) {
-        setTimeout(() => {
+      if (!this.stopping && this.ws === ws && !this.wsReconnectTimer) {
+        this.wsReconnectTimer = setTimeout(() => {
+          this.wsReconnectTimer = null
           if (!this.stopping) this.connectWs()
         }, 500)
       }
     })
     ws.on('error', () => ws.close())
+  }
+
+  private sendWs(payload: Record<string, unknown>): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false
+    try {
+      this.ws.send(JSON.stringify(payload))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  setActiveTerminal(nodeId: string | null): void {
+    if (this.activeTerminalId === nodeId) return
+    this.activeTerminalId = nodeId
+    this.sendWs({ type: 'subscribe_terminal', node_id: nodeId })
+  }
+
+  async terminalInput(nodeId: string, data: string): Promise<void> {
+    if (this.sendWs({ type: 'terminal_input', node_id: nodeId, data })) return
+    await this.call('terminal.input', { node_id: nodeId, data })
+  }
+
+  async setTerminalComposing(nodeId: string, composing: boolean): Promise<void> {
+    if (this.sendWs({ type: 'terminal_composing', node_id: nodeId, composing })) return
+    await this.call('terminal.composing', { node_id: nodeId, composing })
   }
 
   async call<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
@@ -244,8 +375,36 @@ export class KernelClient {
     return payload.data as T
   }
 
+  getSettings(): Promise<RecoverySettings> {
+    return this.call<RecoverySettings>('getSettings')
+  }
+
+  updateSettings(input: Partial<RecoverySettings>): Promise<RecoverySettings> {
+    return this.call<RecoverySettings>('updateSettings', input as Record<string, unknown>)
+  }
+
+  getRecoveryStatus(): Promise<RecoveryStatus> {
+    return this.call<RecoveryStatus>('getRecoveryStatus')
+  }
+
+  cancelRecovery(): Promise<RecoveryStatus> {
+    return this.call<RecoveryStatus>('cancelRecovery')
+  }
+
+  retryFailedRecovery(): Promise<RecoveryStatus> {
+    return this.call<RecoveryStatus>('retryFailedRecovery')
+  }
+
+  dismissRecovery(): Promise<RecoveryStatus> {
+    return this.call<RecoveryStatus>('dismissRecovery')
+  }
+
   async stop(): Promise<void> {
     this.stopping = true
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer)
+      this.wsReconnectTimer = null
+    }
     this.ws?.close()
     const child = this.child
     if (!child) return
@@ -286,7 +445,7 @@ export class KernelClient {
         child.kill('SIGKILL')
         finish()
       }
-      const timer = setTimeout(forceKill, process.platform === 'win32' ? 1500 : 4000)
+      const timer = setTimeout(forceKill, 9000)
       child.once('exit', finish)
       if (process.platform !== 'win32') {
         child.kill('SIGTERM')

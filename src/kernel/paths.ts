@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -265,4 +266,98 @@ export const discoverUserPath = async (): Promise<string> => {
   }
   cachedLoginPath = merged.join(delimiter)
   return cachedLoginPath
+}
+
+const PROXY_ENV_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy'])
+
+const LOOPBACK_PROBE_TIMEOUT_MS = 250
+const LOOPBACK_PROBE_CACHE_MS = 5000
+const LOOPBACK_PROBE_MISS_CACHE_MS = 1000
+const loopbackProbeCache = new Map<
+  string,
+  { alive: boolean; expiresAt: number; pending?: Promise<boolean> }
+>()
+
+const parseLoopbackEndpoint = (raw: string): { host: string; port: number } | null => {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
+    const hostname = url.hostname.toLowerCase()
+    const isLoopback =
+      hostname === 'localhost' ||
+      hostname === '::1' ||
+      hostname === '[::1]' ||
+      /^127(?:\.\d{1,3}){3}$/.test(hostname)
+    if (!isLoopback) return null
+    const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null
+    return { host: hostname === '[::1]' ? '::1' : hostname, port }
+  } catch {
+    return null
+  }
+}
+
+const probeLoopbackPort = (host: string, port: number): Promise<boolean> => {
+  const key = `${host}:${port}`
+  const now = Date.now()
+  const cached = loopbackProbeCache.get(key)
+  if (cached) {
+    if (cached.pending) return cached.pending
+    if (cached.expiresAt > now) return Promise.resolve(cached.alive)
+  }
+  const pending = new Promise<boolean>((resolve) => {
+    let settled = false
+    const socket = connect({ host, port })
+    const finish = (alive: boolean) => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      loopbackProbeCache.set(key, {
+        alive,
+        expiresAt: Date.now() + (alive ? LOOPBACK_PROBE_CACHE_MS : LOOPBACK_PROBE_MISS_CACHE_MS),
+      })
+      resolve(alive)
+    }
+    socket.setTimeout(LOOPBACK_PROBE_TIMEOUT_MS)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+  loopbackProbeCache.set(key, { alive: false, expiresAt: 0, pending })
+  return pending
+}
+
+export const sanitizeStaleLoopbackProxyEnv = async (
+  env: Record<string, string>,
+  explicitKeys?: Set<string>
+): Promise<Record<string, string>> => {
+  const explicitLower = new Set([...(explicitKeys ?? [])].map((key) => key.toLowerCase()))
+  const candidates: Array<{ key: string; endpoint: { host: string; port: number } }> = []
+  for (const key of Object.keys(env)) {
+    if (!PROXY_ENV_KEYS.has(key.toLowerCase())) continue
+    if (explicitLower.has(key.toLowerCase())) continue
+    const endpoint = parseLoopbackEndpoint(env[key] ?? '')
+    if (endpoint) candidates.push({ key, endpoint })
+  }
+  if (candidates.length === 0) return env
+
+  const uniqueEndpoints = new Map<string, { host: string; port: number }>()
+  for (const { endpoint } of candidates) {
+    uniqueEndpoints.set(`${endpoint.host}:${endpoint.port}`, endpoint)
+  }
+  const reachability = new Map<string, boolean>()
+  await Promise.all(
+    [...uniqueEndpoints.entries()].map(async ([id, endpoint]) => {
+      reachability.set(id, await probeLoopbackPort(endpoint.host, endpoint.port))
+    })
+  )
+
+  const next = { ...env }
+  for (const { key, endpoint } of candidates) {
+    if (!reachability.get(`${endpoint.host}:${endpoint.port}`)) {
+      delete next[key]
+    }
+  }
+  return next
 }

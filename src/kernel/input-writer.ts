@@ -18,7 +18,9 @@ const QUESTION_STRONG_RE =
 const QUESTION_CUE_RE =
   /\bEnter to select\b|\bType something\.?(?:\s*[│┃])?\s*$|\bAskUserQuestion\b/i
 const PICKER_BLOCKER_RE =
-  /(?:↑↓|↑\/↓)\s*(?:to\s*)?navigate.*(?:Enter|enter)\s*(?:to\s*)?(?:select|confirm)|(?:Press\s+)?Enter to (?:confirm|select)|(?:Press\s+)?Esc to cancel/i
+  /(?:↑↓|↑\/↓)\s*(?:to\s*)?navigate.*(?:Enter|enter)\s*(?:to\s*)?(?:select|confirm)|(?:Press\s+)?Enter to (?:confirm|select)/i
+const ESC_TO_CANCEL_RE = /(?:^|[\s(·•|│┃])(?:Press\s+)?Esc to cancel(?:$|[\s)·•|│┃,;])/i
+const STATUS_MODEL_BAR_RE = /\b(?:auto|default|fast|plan)\s*[·•|]\s*\S/i
 const YES_NO_PROMPT_RE = /(?:\((?:y\/n|Y\/n|y\/N|Y\/N)\)|\[(?:y\/n|Y\/n|y\/N|Y\/N)\])\s*:?\s*$/i
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
 
@@ -27,25 +29,34 @@ const IDLE_HINT_RE =
 const ESC_INTERRUPT_RE =
   /(?:^|[\s(·•|│┃])(?:(?:esc|escape|ctrl\s*\+\s*c)\s+(?:again\s+)?to\s+interrupt|(?:esc|ctrl\s*\+\s*c)\s+interrupt)(?:$|[\s)·•|│┃,;])/i
 const BARE_INPUT_PROMPT_RE =
-  /^\s*(?:[│┃]\s*)?(?:[❯›]\s*|[│┃]\s*[>❯›]\s*(?:Type a message)?\s*[│┃]\s*)$/
+  /^\s*(?:[│┃]\s*)?(?:[❯›]\s*|>\s*(?:Auto mode\b.*|Mode:.*|Type (?:your )?message.*|Ask anything.*)?|[│┃]\s*[>❯›]\s*(?:Type a message|Type your message|Ask anything)?\s*[│┃]\s*)$/
 const COMPOSER_LINE_RE = /^\s*(?:[│┃]\s*>|[❯›])\s+\S/
 const BOXED_GT_COMPOSER_RE = /^\s*[│┃]\s*>/
 const HORIZONTAL_RULE_RE = /^\s*[─━]{4,}\s*$/
-const OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤●◉▸▶]\s+\S/
-const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤●◉▸▶]\s+\d+[.)]\s+\S/
-const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]*[╮╯┐┘]|[│┃].*[│┃])\s*$/
+const PRIMARY_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\S/
+const BULLET_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[●◉▸▶]\s+\S/
+const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s+\S/
+const HORIZONTAL_BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘])\s*$/
+const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘]|[│┃].*[│┃])\s*$/
+const TIP_OR_TOOL_SUBLINE_RE = /^\s*(?:[│┃]\s*)?[└├⎿↳]\s/
+const STUDIO_MESSAGE_BOUNDARY_RE = /<\/?studio-message\b/i
+const TOOL_ACTIVITY_LINE_RE =
+  /^\s*(?:[│┃]\s*)?[●○◉◦▸▶]\s+(?:Ran|Called|Read|Reading|Edited|Edit|Wrote|Write|Writing|Checked|Explored|Searched|Search|Running|Thought|Thinking|Worked|Using|Bash|Glob|Grep|Task|WebFetch|WebSearch|Updated|Created|Deleted|Listed|Found)(?:\b|\()/i
 
 // Unquoted TUI footer/status hints that real agent CLIs only display while actively executing.
 const INTERRUPT_HINT_RE =
   /(?:^|[\s(·•|│┃,])(?:(?:press\s+)?(?:esc|escape|ctrl\s*\+\s*c)\s+(?:again\s+)?(?:to\s+)?(?:interrupt|cancel|stop|abort)|(?:esc|ctrl\s*\+\s*c)\s+interrupt)(?:$|[\s)·•|│┃,;])/i
 
-// Leading Braille spinner frame (used by Ink/Ratatui/PromptToolkit TUIs while busy).
-const BRAILLE_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?:\s|$)/
+// Leading Braille spinner frame (covers both U+280x and U+28xx/U+28Fx spinner sets).
+const BRAILLE_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[⠀-⣿](?:\s|$)/
 
 // Short active spinner/progress line ending in ellipsis (distinguishes "✶ Thinking… (12s)" from
 // completed summary lines like "✻ Worked for 1m 6s" and regular prose bullets).
 const ACTIVE_PROGRESS_LINE_RE =
-  /^\s*(?:[│┃]\s*)?[·✢✳✶✻✽*●•◦○◐◓◑◒]\s+(?:[A-Z][A-Za-z0-9'-]*(?:\s+[A-Za-z0-9'./-]+){0,5})\s*(?:…|\.\.\.)(?:\s*\([^)]*\))?\s*(?:[│┃]\s*)?$/
+  /^\s*(?:[│┃]\s*)?[·✢✳✶✻✽*●•◦○◐◓◑◒✦✧]\s+(?:[A-Z][A-Za-z0-9'-]*(?:\s+[A-Za-z0-9'./-]+){0,5})\s*(?:…|\.\.\.)(?:\s*\d+s)?(?:\s*\([^)]*\))?(?:\s*[│┃]\s*)?$/
+
+const BUSY_VERB_LINE_RE =
+  /^\s*(?:[│┃]\s*)?(?:[·✢✳✶✻✽*●•◦○◐◓◑◒▸▶✦✧]\s+)?(?:Generating|Running|Working|Thinking|Executing|Processing|Searching|Reading|Writing|Waiting|Compiling|Building|Testing|Installing|Fetching|Loading|Analyzing|Planning|Connecting|Retrying)\b[^\n]{0,64}(?:…|\.\.\.|\(\d+s|\s\d+s\b)/i
 
 // Standard interactive CLI / POSIX shell prompts for custom presets without explicit prompt_ready.
 const GENERIC_CLI_PROMPT_RE = /(?:^|\n)\s*[❯›➜λ](?:[\s\u00a0]|$)/
@@ -88,9 +99,67 @@ const normalizeScreenLines = (
     .filter((line) => line.trim().length > 0)
 }
 
+const isBusyActivityLine = (line: string): boolean =>
+  BRAILLE_SPINNER_LINE_RE.test(line) ||
+  ACTIVE_PROGRESS_LINE_RE.test(line) ||
+  BUSY_VERB_LINE_RE.test(line)
+
 const ACTIVE_SPINNER_RE = new RegExp(
-  `(?:${BRAILLE_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source})`
+  `(?:${BRAILLE_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source}|${BUSY_VERB_LINE_RE.source})`
 )
+
+const hasExplicitInteractiveCue = (line: string): boolean =>
+  HORIZONTAL_BOX_BORDER_RE.test(line) ||
+  PRIMARY_OPTION_CURSOR_RE.test(line) ||
+  PICKER_BLOCKER_RE.test(line) ||
+  QUESTION_STRONG_RE.test(line)
+
+const CANCEL_HINT_RE =
+  /(?:^|[\s(·•|│┃])(?:Esc|Escape)\s+(?:to\s+)?(?:cancel|exit|close|dismiss|back)(?:$|[\s)·•|│┃,;])/i
+
+// Interactive dialogs (e.g. Claude Code / Kimi trust, migration, and permission prompts) can print
+// "Esc to cancel" or "Esc cancel" in their footer. Distinguish those from busy footers
+// ("esc to cancel · auto · Gemini" / spinner + "esc to cancel").
+const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
+  const bottom = nonEmpty.slice(-12)
+  for (const line of bottom) {
+    if (isBusyActivityLine(line) || ESC_INTERRUPT_RE.test(line) || STATUS_MODEL_BAR_RE.test(line)) {
+      return false
+    }
+    if (
+      INTERRUPT_HINT_RE.test(line) &&
+      !CANCEL_HINT_RE.test(line) &&
+      !PICKER_BLOCKER_RE.test(line)
+    ) {
+      return false
+    }
+  }
+  const lastIdx = nonEmpty.length - 1
+  let sawCancelOrPicker = false
+  for (let i = lastIdx; i >= Math.max(0, lastIdx - 4); i -= 1) {
+    const line = nonEmpty[i] ?? ''
+    if (CANCEL_HINT_RE.test(line) || PICKER_BLOCKER_RE.test(line)) {
+      sawCancelOrPicker = true
+      break
+    }
+  }
+  if (!sawCancelOrPicker) return false
+  const windowLines = nonEmpty.slice(Math.max(0, lastIdx - 14), lastIdx + 1)
+  if (!windowLines.some((l) => PRIMARY_OPTION_CURSOR_RE.test(l) || NUMBERED_CURSOR_RE.test(l))) {
+    return false
+  }
+  return windowLines.some(
+    (l) =>
+      HORIZONTAL_BOX_BORDER_RE.test(l) ||
+      PICKER_BLOCKER_RE.test(l) ||
+      TRUST_BLOCKER_RE.test(l) ||
+      PERMISSION_BLOCKER_RE.test(l) ||
+      MIGRATION_BLOCKER_RE.test(l) ||
+      QUESTION_CUE_RE.test(l) ||
+      YES_NO_PROMPT_RE.test(l) ||
+      (OPTION_LIKE_LINE_RE.test(l) && !TIP_OR_TOOL_SUBLINE_RE.test(l))
+  )
+}
 
 const OPTION_LIKE_LINE_RE =
   /^\s*(?:[│┃]\s*)?(?:\d+[.)]\s+\S|(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Skip\b|Allow\b|Accept\b|Decline\b|Update\b|Trust\b|Switch\b|Exit\b|Quit\b|Type something|Sign in\b|Log in\b|Use\b))/i
@@ -120,6 +189,13 @@ export const detectInteractivePrompt = (
     maxBytes: 8192,
   })
   if (nonEmpty.length === 0) return null
+  const bottomWindow = nonEmpty.slice(-12)
+  if (
+    bottomWindow.some(isBusyActivityLine) ||
+    (isAgentBusyScreen(screenOrRaw, options) && !isInteractiveDialogWithCancelFooter(nonEmpty))
+  ) {
+    return null
+  }
   const recent = nonEmpty.slice(-28)
   const lastIndex = recent.length - 1
   if (lastIndex < 0) return null
@@ -132,8 +208,10 @@ export const detectInteractivePrompt = (
   }
 
   let sawDialogCue = false
+  let sawStrongDialogCue = false
   let sawPickerCue = false
   let sawSiblingOption = false
+  let shortNumberedOptions = 0
   let menuCursorIndex = -1
   let best: { kind: NodeInteractionKind; priority: number; index: number } | null = null
 
@@ -147,19 +225,36 @@ export const detectInteractivePrompt = (
     const line = recent[i] ?? ''
     const depth = lastIndex - i
 
+    if (STUDIO_MESSAGE_BOUNDARY_RE.test(line)) break
     if (IDLE_HINT_RE.test(line) || ESC_INTERRUPT_RE.test(line) || ACTIVE_SPINNER_RE.test(line)) {
       break
     }
     if (BARE_INPUT_PROMPT_RE.test(line)) {
       break
     }
-    if (BOX_BORDER_RE.test(line)) {
+    if (HORIZONTAL_BOX_BORDER_RE.test(line)) {
+      if (depth <= 14) {
+        sawDialogCue = true
+        sawStrongDialogCue = true
+      }
+    } else if (
+      BOX_BORDER_RE.test(line) &&
+      sawStrongDialogCue &&
+      !TIP_OR_TOOL_SUBLINE_RE.test(line)
+    ) {
       if (depth <= 14) sawDialogCue = true
+    }
+    if (/^\s*>\s+\S/.test(line)) {
+      const below = recent[i + 1] ?? ''
+      const above = recent[i - 1] ?? ''
+      if (HORIZONTAL_RULE_RE.test(below) || HORIZONTAL_RULE_RE.test(above) || depth <= 2) {
+        break
+      }
     }
     if (COMPOSER_LINE_RE.test(line) && !NUMBERED_CURSOR_RE.test(line)) {
       const below = recent[i + 1] ?? ''
       const above = recent[i - 1] ?? ''
-      const optionText = line.replace(/^\s*(?:[│┃]\s*)?[❯›➤●◉▸▶>]\s+/, '')
+      const optionText = line.replace(/^\s*(?:[│┃]\s*)?[❯›➤>]\s+/, '')
       const isInputBox =
         HORIZONTAL_RULE_RE.test(below) ||
         HORIZONTAL_RULE_RE.test(above) ||
@@ -172,16 +267,29 @@ export const detectInteractivePrompt = (
       if (isInputBox) break
     }
 
-    if (TRUST_BLOCKER_RE.test(line)) consider('trust', 6, i)
-    if (MIGRATION_BLOCKER_RE.test(line)) consider('migration', 5, i)
+    const hasMenuContext =
+      sawStrongDialogCue ||
+      (sawDialogCue && sawSiblingOption) ||
+      (sawSiblingOption && shortNumberedOptions >= 2)
+
+    if (TRUST_BLOCKER_RE.test(line) && hasMenuContext) {
+      consider('trust', 6, i)
+    }
+    if (MIGRATION_BLOCKER_RE.test(line) && hasMenuContext) {
+      consider('migration', 5, i)
+    }
     if (QUESTION_STRONG_RE.test(line)) {
       sawPickerCue = true
+      sawStrongDialogCue = true
       consider('question', 3.5, i)
     }
-    if (LOGIN_BLOCKER_RE.test(line) && (sawDialogCue || depth <= 6)) {
+    if (
+      LOGIN_BLOCKER_RE.test(line) &&
+      (hasMenuContext || (depth <= 6 && sawSiblingOption && !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line)))
+    ) {
       consider('login', 4, i)
     }
-    if (PERMISSION_BLOCKER_RE.test(line) && sawDialogCue) {
+    if (PERMISSION_BLOCKER_RE.test(line) && hasMenuContext) {
       consider('permission', 3, i)
     }
     if (QUESTION_CUE_RE.test(line) && sawDialogCue) {
@@ -199,19 +307,53 @@ export const detectInteractivePrompt = (
     }
     if (PICKER_BLOCKER_RE.test(line)) {
       sawDialogCue = true
+      sawStrongDialogCue = true
       sawPickerCue = true
+      consider('modal', 1, i)
+    } else if (ESC_TO_CANCEL_RE.test(line)) {
+      const above = recent.slice(Math.max(0, i - 14), i)
+      const dialogAbove = above.some(
+        (l) =>
+          hasExplicitInteractiveCue(l) ||
+          TRUST_BLOCKER_RE.test(l) ||
+          PERMISSION_BLOCKER_RE.test(l) ||
+          QUESTION_CUE_RE.test(l) ||
+          YES_NO_PROMPT_RE.test(l)
+      )
+      if (
+        !dialogAbove &&
+        (STATUS_MODEL_BAR_RE.test(line) ||
+          (!sawStrongDialogCue && !sawPickerCue && menuCursorIndex < 0))
+      ) {
+        break
+      }
+      sawDialogCue = true
+      sawPickerCue = true
+      if (dialogAbove) sawStrongDialogCue = true
       consider('modal', 1, i)
     }
     if (NUMBERED_CURSOR_RE.test(line)) {
       sawDialogCue = true
+      sawStrongDialogCue = true
       sawPickerCue = true
       if (menuCursorIndex < 0) menuCursorIndex = i
-    } else if (OPTION_CURSOR_RE.test(line) && (sawSiblingOption || sawDialogCue)) {
+    } else if (PRIMARY_OPTION_CURSOR_RE.test(line) && (sawSiblingOption || sawDialogCue)) {
       sawDialogCue = true
+      if (sawSiblingOption) sawStrongDialogCue = true
       if (menuCursorIndex < 0) menuCursorIndex = i
+    } else if (
+      BULLET_OPTION_CURSOR_RE.test(line) &&
+      !TOOL_ACTIVITY_LINE_RE.test(line) &&
+      sawPickerCue &&
+      (sawSiblingOption || sawDialogCue)
+    ) {
+      sawDialogCue = true
     }
-    if (OPTION_LIKE_LINE_RE.test(line)) {
+    if (OPTION_LIKE_LINE_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
       sawSiblingOption = true
+      if (/^\s*(?:[│┃]\s*)?\d+[.)]\s+\S/.test(line) && line.trim().length < 60) {
+        shortNumberedOptions += 1
+      }
     }
   }
 
@@ -432,10 +574,11 @@ export const isAgentBusyScreen = (
     maxBytes: 8192,
   })
   const bottom = nonEmpty.slice(-12)
-  for (const line of bottom) {
-    if (INTERRUPT_HINT_RE.test(line)) return true
-    if (BRAILLE_SPINNER_LINE_RE.test(line)) return true
-    if (ACTIVE_PROGRESS_LINE_RE.test(line)) return true
+  if (bottom.some(isBusyActivityLine) || bottom.some((line) => ESC_INTERRUPT_RE.test(line))) {
+    return true
+  }
+  if (bottom.some((line) => INTERRUPT_HINT_RE.test(line))) {
+    return !isInteractiveDialogWithCancelFooter(nonEmpty)
   }
   return false
 }

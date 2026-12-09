@@ -1,6 +1,12 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { type WebSocket, WebSocketServer } from 'ws'
-import type { AgentNode, CommandPresetInput, PermissionMode, StudioEvent } from '../shared/types.ts'
+import type {
+  AgentNode,
+  CommandPresetInput,
+  PermissionMode,
+  RecoverySettings,
+  StudioEvent,
+} from '../shared/types.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { resolvePreset } from './presets.ts'
 import type { StudioService } from './service.ts'
@@ -60,10 +66,16 @@ export const startControlServer = async (input: {
   masterToken: string
   host?: string
   port?: number
+  onShutdown?: () => void
 }): Promise<ControlServerHandle> => {
   const { service, masterToken } = input
   const host = input.host ?? '127.0.0.1'
-  const clients = new Set<{ ws: WebSocket; ctx: CallerContext }>()
+  const clients = new Set<{
+    ws: WebSocket
+    ctx: CallerContext
+    hasTerminalSubscription: boolean
+    subscribedNodeId: string | null
+  }>()
 
   const authenticate = (token: string | null): CallerContext => {
     if (!token) throw new Error('Missing bearer token')
@@ -83,6 +95,44 @@ export const startControlServer = async (input: {
       case 'snapshot':
         assertMaster(ctx)
         return service.snapshot()
+
+      case 'getSettings':
+      case 'settings.get':
+        assertMaster(ctx)
+        return service.getSettings()
+      case 'updateSettings':
+      case 'settings.update':
+        assertMaster(ctx)
+        return service.updateSettings({
+          auto_restore_on_startup:
+            typeof body.auto_restore_on_startup === 'boolean'
+              ? body.auto_restore_on_startup
+              : undefined,
+          auto_continue_interrupted:
+            typeof body.auto_continue_interrupted === 'boolean'
+              ? body.auto_continue_interrupted
+              : undefined,
+        } satisfies Partial<RecoverySettings>)
+      case 'getRecoveryStatus':
+      case 'recovery.status':
+        assertMaster(ctx)
+        return service.getRecoveryStatus()
+      case 'cancelRecovery':
+      case 'recovery.cancel':
+        assertMaster(ctx)
+        return service.cancelRecovery()
+      case 'retryFailedRecovery':
+      case 'recovery.retryFailed':
+        assertMaster(ctx)
+        return service.retryFailedRecovery()
+      case 'dismissRecovery':
+      case 'recovery.dismiss':
+        assertMaster(ctx)
+        return service.dismissRecovery()
+      case 'shutdown':
+        assertMaster(ctx)
+        setImmediate(() => input.onShutdown?.())
+        return { ok: true }
 
       case 'project.create':
         assertMaster(ctx)
@@ -350,24 +400,16 @@ export const startControlServer = async (input: {
         return service.inbox(taskId, nodeId)
       }
 
-      case 'terminal.input': {
-        const nodeId = String(body.node_id ?? '')
-        const node = service.db.getNode(nodeId)
-        if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
-          throw new Error('Node not found in scope')
-        }
-        service.pty.writeInput(nodeId, String(body.data ?? ''))
-        return { ok: true }
-      }
-      case 'terminal.composing': {
-        const nodeId = String(body.node_id ?? '')
-        const node = service.db.getNode(nodeId)
-        if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
-          throw new Error('Node not found in scope')
-        }
-        service.pty.setUserComposing(nodeId, body.composing === true)
-        return { ok: true }
-      }
+      case 'terminal.input':
+      case 'terminalInput':
+        return service.terminalInput(String(body.node_id ?? ''), String(body.data ?? ''), callerId)
+      case 'terminal.composing':
+      case 'terminalComposing':
+        return service.setTerminalComposing(
+          String(body.node_id ?? ''),
+          body.composing === true,
+          callerId
+        )
       case 'terminal.resize': {
         const nodeId = String(body.node_id ?? '')
         const node = service.db.getNode(nodeId)
@@ -455,6 +497,20 @@ export const startControlServer = async (input: {
   })
 
   const wss = new WebSocketServer({ noServer: true })
+  const syncFocusedNodes = () => {
+    const masterSubscribers = [...clients].filter(
+      (c) => c.ctx.isMaster && c.hasTerminalSubscription
+    )
+    if (masterSubscribers.length === 0) {
+      service.pty.clearFocusedNode()
+      return
+    }
+    const ids = new Set<string>()
+    for (const c of masterSubscribers) {
+      if (c.subscribedNodeId) ids.add(c.subscribedNodeId)
+    }
+    service.pty.setFocusedNodes(ids)
+  }
   server.on('upgrade', (req, socket, head) => {
     try {
       const url = new URL(req.url ?? '/', `http://${host}`)
@@ -465,12 +521,71 @@ export const startControlServer = async (input: {
       const auth = req.headers.authorization ?? ''
       const token = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token')
       const ctx = authenticate(token)
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        clients.add({ ws, ctx })
-        ws.on('close', () => {
-          for (const client of clients) {
-            if (client.ws === ws) clients.delete(client)
+      const subscribeParam = url.searchParams.get('subscribe')
+      let hasInitialSubscription = false
+      let initialNodeId: string | null = null
+      if (subscribeParam !== null) {
+        hasInitialSubscription = true
+        const candidate = subscribeParam.trim()
+        if (candidate && candidate !== '__none__') {
+          if (ctx.node) {
+            const target = service.db.getNode(candidate)
+            if (target && target.task_id === ctx.node.task_id) initialNodeId = candidate
+          } else {
+            initialNodeId = candidate
           }
+        }
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        const client = {
+          ws,
+          ctx,
+          hasTerminalSubscription: hasInitialSubscription,
+          subscribedNodeId: initialNodeId,
+        }
+        clients.add(client)
+        if (hasInitialSubscription) syncFocusedNodes()
+        ws.on('message', (raw) => {
+          try {
+            const text = Array.isArray(raw)
+              ? Buffer.concat(raw).toString('utf8')
+              : Buffer.isBuffer(raw)
+                ? raw.toString('utf8')
+                : String(raw)
+            if (text.length > 1024 * 1024) return
+            const msg = JSON.parse(text) as Record<string, unknown>
+            if (!msg || typeof msg !== 'object') return
+            if (msg.type === 'subscribe_terminal') {
+              const nodeId =
+                typeof msg.node_id === 'string' && msg.node_id.trim() ? msg.node_id : null
+              if (nodeId && ctx.node) {
+                const target = service.db.getNode(nodeId)
+                if (!target || target.task_id !== ctx.node.task_id) return
+              }
+              client.hasTerminalSubscription = true
+              client.subscribedNodeId = nodeId
+              syncFocusedNodes()
+              return
+            }
+            if (msg.type === 'terminal_input') {
+              const nodeId = typeof msg.node_id === 'string' ? msg.node_id : ''
+              const data = typeof msg.data === 'string' ? msg.data : ''
+              if (!nodeId || !data) return
+              service.terminalInput(nodeId, data, ctx.node?.id ?? null)
+              return
+            }
+            if (msg.type === 'terminal_composing') {
+              const nodeId = typeof msg.node_id === 'string' ? msg.node_id : ''
+              if (!nodeId) return
+              service.setTerminalComposing(nodeId, msg.composing === true, ctx.node?.id ?? null)
+            }
+          } catch {
+            // Ignore malformed or out-of-scope control frames.
+          }
+        })
+        ws.on('close', () => {
+          clients.delete(client)
+          if (client.hasTerminalSubscription) syncFocusedNodes()
         })
       })
     } catch {
@@ -482,6 +597,13 @@ export const startControlServer = async (input: {
     const payload = JSON.stringify(event)
     for (const client of clients) {
       if (client.ws.readyState !== client.ws.OPEN) continue
+      if (
+        event.type === 'terminal' &&
+        client.hasTerminalSubscription &&
+        client.subscribedNodeId !== event.node_id
+      ) {
+        continue
+      }
       if (!client.ctx.isMaster) {
         const caller = client.ctx.node
         if (!caller) continue
@@ -495,7 +617,9 @@ export const startControlServer = async (input: {
         if (event.type === 'interaction_cleared' && (!event.task_id || event.task_id !== taskId)) {
           continue
         }
-        if (event.type === 'projects' || event.type === 'tasks') continue
+        if (event.type === 'projects' || event.type === 'tasks' || event.type === 'recovery') {
+          continue
+        }
       }
       client.ws.send(payload)
     }

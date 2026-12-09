@@ -8,6 +8,7 @@ export interface SwitchProps {
   label?: string
   id?: string
   className?: string
+  'data-testid'?: string
 }
 
 export const Switch = ({
@@ -17,6 +18,7 @@ export const Switch = ({
   label,
   id,
   className,
+  'data-testid': dataTestId,
 }: SwitchProps) => {
   const autoId = useId()
   const switchId = id ?? autoId
@@ -29,6 +31,7 @@ export const Switch = ({
       aria-checked={checked}
       aria-label={label ? undefined : 'Toggle'}
       disabled={disabled}
+      data-testid={dataTestId}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
         'relative inline-flex h-[22px] w-10 shrink-0 cursor-default items-center rounded-full border border-transparent p-[2px] transition-colors',

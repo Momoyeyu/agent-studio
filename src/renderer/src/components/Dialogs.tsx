@@ -44,6 +44,7 @@ import type {
   NodeHandoffState,
   NodeRole,
   PermissionMode,
+  RecoverySettings,
   SkillStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
@@ -844,6 +845,11 @@ export const SettingsDialog = ({
   const [error, setError] = useState('')
   const [installingSkill, setInstallingSkill] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [recoverySettings, setRecoverySettings] = useState<RecoverySettings>({
+    auto_restore_on_startup: true,
+    auto_continue_interrupted: true,
+  })
+  const [savingRecoveryKey, setSavingRecoveryKey] = useState<keyof RecoverySettings | null>(null)
 
   const skillInstalled = Boolean(skillStatus?.installed)
 
@@ -854,6 +860,39 @@ export const SettingsDialog = ({
       .then(onSkillStatusChange)
       .catch(() => {})
   }, [open, onSkillStatusChange])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void api
+      .getSettings()
+      .then((settings) => {
+        if (!cancelled && settings) setRecoverySettings(settings)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  const updateRecoverySetting = async (key: keyof RecoverySettings, checked: boolean) => {
+    if (savingRecoveryKey) return
+    const previous = recoverySettings
+    setRecoverySettings({ ...previous, [key]: checked })
+    setSavingRecoveryKey(key)
+    try {
+      const saved = await api.updateSettings({ [key]: checked })
+      if (saved && typeof saved.auto_restore_on_startup === 'boolean') {
+        setRecoverySettings(saved)
+      }
+      toast.success('启动与恢复设置已保存')
+    } catch (err) {
+      setRecoverySettings(previous)
+      toast.error(`保存失败：${errorMessage(err)}`)
+    } finally {
+      setSavingRecoveryKey(null)
+    }
+  }
 
   const saveAlias = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -909,7 +948,7 @@ export const SettingsDialog = ({
       open={open}
       onOpenChange={onOpenChange}
       title="设置"
-      description="管理外观、全局协作 Skill 与自定义 CLI Alias。"
+      description="管理外观、启动恢复、全局协作 Skill 与自定义 CLI Alias。"
       width="max-w-[620px]"
     >
       <div className="space-y-6">
@@ -958,6 +997,57 @@ export const SettingsDialog = ({
               {skillInstalled ? <Check /> : <Sparkles />}
               {skillInstalled ? '重新安装' : '一键全局安装'}
             </Button>
+          </div>
+        </section>
+
+        <section className="space-y-2.5">
+          <h3 className="text-[12px] font-medium tracking-wider text-muted uppercase">
+            启动与恢复
+          </h3>
+          <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-app px-4 py-3.5">
+            <div className="min-w-0">
+              <label
+                htmlFor="setting-auto-restore"
+                className="block cursor-default text-[14px] font-medium text-ink"
+              >
+                应用启动时自动恢复上次运行中的 Agent
+              </label>
+              <p className="mt-0.5 text-[13px] text-muted">
+                重新打开应用时自动拉起上次退出前仍在运行的 Agent 会话
+              </p>
+            </div>
+            <Switch
+              id="setting-auto-restore"
+              data-testid="setting-auto-restore"
+              checked={recoverySettings.auto_restore_on_startup}
+              disabled={savingRecoveryKey !== null}
+              onCheckedChange={(checked) =>
+                void updateRecoverySetting('auto_restore_on_startup', checked)
+              }
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-app px-4 py-3.5">
+            <div className="min-w-0">
+              <label
+                htmlFor="setting-auto-continue"
+                className="block cursor-default text-[14px] font-medium text-ink"
+              >
+                对中断时正在执行任务的 Agent 自动发送 continue 续跑
+              </label>
+              <p className="mt-0.5 text-[13px] text-muted">
+                启动自动恢复或手动重试失败项时生效，向中断前正在工作的 Agent 发送 continue
+                接续未完成的回复
+              </p>
+            </div>
+            <Switch
+              id="setting-auto-continue"
+              data-testid="setting-auto-continue"
+              checked={recoverySettings.auto_continue_interrupted}
+              disabled={savingRecoveryKey !== null}
+              onCheckedChange={(checked) =>
+                void updateRecoverySetting('auto_continue_interrupted', checked)
+              }
+            />
           </div>
         </section>
 
