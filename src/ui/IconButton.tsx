@@ -3,7 +3,7 @@ import { cn } from './cn.ts'
 import { Tooltip } from './Tooltip.tsx'
 
 export type IconButtonVariant = 'ghost' | 'subtle'
-export type IconButtonSize = 'sm' | 'md' | 'lg'
+export type IconButtonSize = 'xs' | 'sm' | 'md' | 'lg'
 
 export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   size?: IconButtonSize
@@ -15,6 +15,7 @@ export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEl
 }
 
 const sizeClasses: Record<IconButtonSize, string> = {
+  xs: 'h-6 w-6 rounded-[var(--as-radius-xs)] [&_svg]:h-3.5 [&_svg]:w-3.5',
   sm: 'h-8 w-8 rounded-[var(--as-radius-xs)] [&_svg]:h-4 [&_svg]:w-4',
   md: 'h-9 w-9 rounded-[var(--as-radius-sm)] [&_svg]:h-[17px] [&_svg]:w-[17px]',
   lg: 'h-10 w-10 rounded-[var(--as-radius-sm)] [&_svg]:h-[18px] [&_svg]:w-[18px]',

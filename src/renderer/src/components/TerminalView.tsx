@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react'
 import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { attachTerminalImeContext, type TerminalImeContextHandle } from './ime-context.ts'
 
 interface PendingChunk {
   data: string
@@ -24,6 +25,7 @@ interface TerminalSession {
   host: HTMLDivElement
   webgl: WebglBinding | null
   webglRetries: number
+  imeContext: TerminalImeContextHandle | null
   hydrated: boolean
   hydrating: boolean
   baseOffset: number
@@ -157,6 +159,8 @@ export const TerminalView = ({
   useEffect(() => {
     return () => {
       for (const session of sessionsRef.current.values()) {
+        session.imeContext?.dispose()
+        session.imeContext = null
         detachWebgl(session, activeWebglSessionRef)
         session.term.dispose()
         session.host.remove()
@@ -199,6 +203,8 @@ export const TerminalView = ({
     for (const [id, session] of sessionsRef.current) {
       const node = byId.get(id)
       if (!node) {
+        session.imeContext?.dispose()
+        session.imeContext = null
         detachWebgl(session, activeWebglSessionRef)
         session.term.dispose()
         session.host.remove()
@@ -252,6 +258,7 @@ export const TerminalView = ({
         host,
         webgl: null,
         webglRetries: 0,
+        imeContext: null,
         hydrated: false,
         hydrating: false,
         baseOffset: 0,
@@ -264,6 +271,7 @@ export const TerminalView = ({
       }
       term.onData((data) => {
         if (created.hydrating) return
+        created.imeContext?.onTerminalData(data)
         void api.terminalInput(nodeId, data).catch(() => undefined)
       })
       session = created
@@ -277,6 +285,7 @@ export const TerminalView = ({
     container.replaceChildren(current.host)
     if (newlyCreated) {
       current.term.open(current.host)
+      current.imeContext = attachTerminalImeContext(current.term)
     }
     attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef })
 
