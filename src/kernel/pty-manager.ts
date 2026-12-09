@@ -16,7 +16,7 @@ import type {
   Terminal as HeadlessTerminal,
   ITerminalAddon as HeadlessTerminalAddon,
 } from '@xterm/headless'
-import { TERMINAL_MODE_RESET } from '../shared/terminal.ts'
+import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, TerminalSnapshot } from '../shared/types.ts'
 import {
   sliceSafeUtf8Tail,
@@ -110,6 +110,8 @@ interface LiveNode {
   totalChars: number
   logPath: string
   userStopped: boolean
+  exitPromise: Promise<void>
+  resolveExit: () => void
   quietTimer: NodeJS.Timeout | null
   activeCheckTimer: NodeJS.Timeout | null
   activeOutputChars: number
@@ -175,9 +177,6 @@ export class PtyManager {
     } catch {
       // Best-effort log marker.
     }
-    const nextOffset = (this.offsets.get(node.id) ?? 0) + payload.length
-    this.offsets.set(node.id, nextOffset)
-    this.events.onTerminal(node.id, payload, nextOffset)
   }
 
   private logPathFor(node: AgentNode): string {
@@ -327,7 +326,7 @@ export class PtyManager {
     }
   }
 
-  async start(nodeId: string): Promise<void> {
+  async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
 
@@ -396,6 +395,7 @@ export class PtyManager {
         startedAt,
         getOutput: () => liveBuffer,
         signal: abortCapture.signal,
+        excludeSessionIds: options?.excludeSessionIds,
         onCapture: (sessionId) => {
           this.db.updateNode(nodeId, { session_id: sessionId })
           this.events.onNodesChanged(node.task_id)
@@ -447,6 +447,11 @@ export class PtyManager {
     const serialize = new SerializeAddonCtor()
     headless.loadAddon(serialize as unknown as HeadlessTerminalAddon)
 
+    let resolveExit: () => void = () => {}
+    const exitPromise = new Promise<void>((resolve) => {
+      resolveExit = resolve
+    })
+
     const entry: LiveNode = {
       nodeId,
       taskId: node.task_id,
@@ -465,6 +470,8 @@ export class PtyManager {
       totalChars: this.offsets.get(nodeId) ?? 0,
       logPath,
       userStopped: false,
+      exitPromise,
+      resolveExit,
       quietTimer: null,
       activeCheckTimer: null,
       activeOutputChars: 0,
@@ -525,6 +532,7 @@ export class PtyManager {
         },
         getTail: () => entry.buffer.slice(-16384),
         getScreen: () => extractHeadlessViewportText(entry.headless),
+        isBracketedPasteEnabled: () => entry.headless.modes.bracketedPasteMode,
       },
       launch.capabilities
     )
@@ -534,6 +542,13 @@ export class PtyManager {
       logPath,
       `\r\n\x1b[2m── agent-studio started ${new Date(startedAt).toISOString()} ──\x1b[0m\r\n`
     )
+    entry.emittedReset = true
+    entry.headless.write(TERMINAL_SESSION_RESET)
+    entry.buffer = TERMINAL_SESSION_RESET
+    liveBuffer = entry.buffer
+    entry.totalChars += TERMINAL_SESSION_RESET.length
+    this.offsets.set(nodeId, entry.totalChars)
+    this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, entry.totalChars)
     this.setStatus(nodeId, 'starting', null)
 
     proc.onData((data) => {
@@ -596,6 +611,7 @@ export class PtyManager {
     })
 
     proc.onExit(({ exitCode }) => {
+      entry.resolveExit()
       if (this.live.get(nodeId) !== entry) return
       this.live.delete(nodeId)
       this.cleanupEntryTimers(entry)
@@ -827,6 +843,11 @@ export class PtyManager {
     options: {
       interrupt?: boolean
       readyTimeoutMs?: number
+      strictReady?: boolean
+      settleMs?: number
+      verifySubmit?: boolean
+      onBlockerChange?: (reason: string | null) => void
+      onSending?: () => void
       onDelivered?: () => void
       onFailed?: (error: unknown) => void
     } = {}
@@ -859,20 +880,42 @@ export class PtyManager {
         entry.writer.writeRaw('\u001b')
         await new Promise((r) => setTimeout(r, 300))
       }
-      await entry.writer.waitForPrompt(options.readyTimeoutMs ?? 8000)
-      if (!options.interrupt && this.isUserTyping(nodeId)) {
-        entry.deferredPrompts.push({
-          text,
-          onDelivered: options.onDelivered,
-          onFailed: options.onFailed,
+      const deadline = Date.now() + (options.readyTimeoutMs ?? 8000)
+      const maxAttempts = options.verifySubmit ? 3 : 1
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        const remaining = Math.max(1000, deadline - Date.now())
+        await entry.writer.waitForPrompt({
+          timeoutMs: remaining,
+          strictReady: options.strictReady,
+          settleMs: options.settleMs,
+          onBlockerChange: options.onBlockerChange,
         })
-        result = 'queued'
-        return
+        if (!options.interrupt && this.isUserTyping(nodeId)) {
+          entry.deferredPrompts.push({
+            text,
+            onDelivered: options.onDelivered,
+            onFailed: options.onFailed,
+          })
+          result = 'queued'
+          return
+        }
+        options.onSending?.()
+        const submitResult = await entry.writer.submitPromptNow(text, {
+          verifySubmit: options.verifySubmit,
+        })
+        if (!submitResult.blockedBy) {
+          entry.lastSubmitAt = Date.now()
+          entry.activeOutputChars = 0
+          this.setStatus(nodeId, 'running')
+          return
+        }
+        options.onBlockerChange?.(submitResult.blockedBy)
+        if (attempt === maxAttempts - 1) {
+          throw new Error(
+            `终端出现交互弹窗（${submitResult.blockedBy}），请在终端确认后重试发送接力`
+          )
+        }
       }
-      await entry.writer.submitPromptNow(text)
-      entry.lastSubmitAt = Date.now()
-      entry.activeOutputChars = 0
-      this.setStatus(nodeId, 'running')
     })
     return result
   }
@@ -1075,6 +1118,9 @@ export class PtyManager {
     this.live.delete(nodeId)
     this.cleanupEntryTimers(entry)
     this.failDeferredPrompts(entry, new Error('Agent stopped'))
+    const resetOffset = (this.offsets.get(nodeId) ?? entry.totalChars) + TERMINAL_MODE_RESET.length
+    this.offsets.set(nodeId, resetOffset)
+    this.events.onTerminal(nodeId, TERMINAL_MODE_RESET, resetOffset)
     try {
       if (process.platform !== 'win32' && entry.proc.pid > 0) {
         try {
@@ -1095,6 +1141,13 @@ export class PtyManager {
         // Already reaped.
       }
     }, 1500).unref()
+    await Promise.race([
+      entry.exitPromise,
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 450)
+        timer.unref?.()
+      }),
+    ])
     this.setStatus(nodeId, 'stopped', null)
   }
 

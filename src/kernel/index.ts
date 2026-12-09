@@ -59,6 +59,8 @@ export const bootstrapKernel = async (options: { dbPath?: string; masterToken?: 
       broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
     nodes: emitNodes,
     presets: () => broadcast({ type: 'presets', presets: db.listPresets() }),
+    handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
+    handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
   })
 
   const server = await startControlServer({ service, masterToken })

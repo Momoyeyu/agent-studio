@@ -1,4 +1,22 @@
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { join, relative } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { NodeRole } from '../shared/types.ts'
+import { sliceSafeUtf8Tail, summarizeTerminalTail } from './ansi.ts'
+import { resolveTaskDir } from './paths.ts'
+
+const TRANSCRIPT_TAIL_LIMIT_BYTES = 2 * 1024 * 1024
+const MAX_PROMPT_ITEM_CHARS = 700
+const MAX_ASSISTANT_ITEM_CHARS = 900
 
 export interface SwitchValidationInput {
   handoff: boolean
@@ -49,6 +67,409 @@ export const validateSwitchRequest = (input: SwitchValidationInput): void => {
   }
 }
 
+export interface TranscriptDigest {
+  recentUserPrompts: string[]
+  recentAssistantOutputs: string[]
+  sourceFile: string | null
+}
+
+const readTailUtf8 = (file: string, maxBytes = TRANSCRIPT_TAIL_LIMIT_BYTES): string => {
+  const size = statSync(file).size
+  if (size <= maxBytes) return readFileSync(file, 'utf8')
+  const fd = openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(maxBytes)
+    const read = readSync(fd, buf, 0, maxBytes, size - maxBytes)
+    return sliceSafeUtf8Tail(buf.subarray(0, read), true)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+const clipText = (text: string, maxChars: number): string => {
+  const normalized = text.replace(/\r\n/g, '\n').trim()
+  if (normalized.length <= maxChars) return normalized
+  return `${normalized.slice(0, maxChars).trimEnd()}…`
+}
+
+const extractTextFromContent = (content: unknown): string => {
+  if (typeof content === 'string') return content.trim()
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  for (const item of content) {
+    if (typeof item === 'string') {
+      parts.push(item)
+      continue
+    }
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const kind = typeof rec.type === 'string' ? rec.type : ''
+    if (kind === 'thinking' || kind === 'think' || kind === 'tool_use' || kind === 'tool_result') {
+      continue
+    }
+    if (typeof rec.text === 'string' && rec.text.trim()) {
+      parts.push(rec.text.trim())
+    }
+  }
+  return parts.join('\n').trim()
+}
+
+const stripUserRequestTags = (text: string): string => {
+  const match = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(text)
+  if (match?.[1]) return match[1].trim()
+  return text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, '').trim()
+}
+
+const isBoilerplateUserContext = (text: string): boolean => {
+  const trimmed = text.trim()
+  if (!trimmed) return true
+  if (
+    /^<(?:environment_context|system-reminder|permissions instructions|INSTRUCTIONS)/i.test(trimmed)
+  ) {
+    return true
+  }
+  return false
+}
+
+const pushUniqueBounded = (list: string[], value: string, maxChars: number) => {
+  const clipped = clipText(value, maxChars)
+  if (!clipped) return
+  if (list[list.length - 1] === clipped) return
+  list.push(clipped)
+}
+
+const parseJsonlTranscript = (
+  brand: string,
+  raw: string
+): { users: string[]; assistants: string[] } => {
+  const users: string[] = []
+  const assistants: string[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) continue
+    let obj: Record<string, unknown>
+    try {
+      obj = JSON.parse(trimmed) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    const type = typeof obj.type === 'string' ? obj.type : ''
+
+    if (brand === 'agy') {
+      if (type === 'USER_INPUT' && typeof obj.content === 'string') {
+        const cleaned = stripUserRequestTags(obj.content)
+        if (!isBoilerplateUserContext(cleaned)) {
+          pushUniqueBounded(users, cleaned, MAX_PROMPT_ITEM_CHARS)
+        }
+      } else if (type === 'PLANNER_RESPONSE') {
+        const out =
+          (typeof obj.response === 'string' && obj.response) ||
+          (typeof obj.content === 'string' && obj.content) ||
+          extractTextFromContent(obj.parts)
+        if (out) pushUniqueBounded(assistants, out, MAX_ASSISTANT_ITEM_CHARS)
+      }
+      continue
+    }
+
+    if (brand === 'claude') {
+      const msg = (obj.message as Record<string, unknown> | undefined) ?? undefined
+      if (type === 'user' && msg?.role === 'user') {
+        const text = extractTextFromContent(msg.content)
+        if (!isBoilerplateUserContext(text)) {
+          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+        }
+      } else if (type === 'assistant' && msg?.role === 'assistant') {
+        const text = extractTextFromContent(msg.content)
+        if (text) pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+      }
+      continue
+    }
+
+    if (brand === 'codex') {
+      const payload = (obj.payload as Record<string, unknown> | undefined) ?? undefined
+      if (type === 'response_item' && payload?.type === 'message') {
+        const role = payload.role
+        const text = extractTextFromContent(payload.content)
+        if (role === 'user' && !isBoilerplateUserContext(text)) {
+          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+        } else if (role === 'assistant' && text) {
+          pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+        }
+      }
+      continue
+    }
+
+    if (brand === 'kimi') {
+      if (type === 'turn.prompt') {
+        const text = extractTextFromContent(obj.input)
+        if (!isBoilerplateUserContext(text)) {
+          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+        }
+      } else if (type === 'context.append_message') {
+        const msg = (obj.message as Record<string, unknown> | undefined) ?? undefined
+        if (msg?.role === 'user') {
+          const text = extractTextFromContent(msg.content)
+          if (!isBoilerplateUserContext(text)) {
+            pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+          }
+        } else if (msg?.role === 'assistant') {
+          const text = extractTextFromContent(msg.content)
+          if (text) pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+        }
+      } else if (type === 'context.append_loop_event') {
+        const ev = (obj.event as Record<string, unknown> | undefined) ?? undefined
+        const part = (ev?.part as Record<string, unknown> | undefined) ?? undefined
+        if (ev?.type === 'content.part' && part?.type === 'text' && typeof part.text === 'string') {
+          pushUniqueBounded(assistants, part.text, MAX_ASSISTANT_ITEM_CHARS)
+        }
+      } else if (obj.role === 'user' || obj.role === 'assistant') {
+        // Legacy ~/.kimi context.jsonl format
+        const text = extractTextFromContent(obj.content)
+        if (obj.role === 'user' && !isBoilerplateUserContext(text)) {
+          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+        } else if (obj.role === 'assistant' && text) {
+          pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+        }
+      }
+      continue
+    }
+
+    // Generic JSONL fallback
+    const role =
+      typeof obj.role === 'string'
+        ? obj.role
+        : typeof (obj.message as Record<string, unknown> | undefined)?.role === 'string'
+          ? String((obj.message as Record<string, unknown>).role)
+          : ''
+    const text = extractTextFromContent(
+      obj.content ?? (obj.message as Record<string, unknown> | undefined)?.content
+    )
+    if (role === 'user' && !isBoilerplateUserContext(text)) {
+      pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+    } else if (role === 'assistant' && text) {
+      pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+    }
+  }
+  return { users, assistants }
+}
+
+const parseJsonChatTranscript = (raw: string): { users: string[]; assistants: string[] } => {
+  const users: string[] = []
+  const assistants: string[] = []
+  try {
+    const parsed = JSON.parse(raw) as
+      | { messages?: Array<Record<string, unknown>> }
+      | Array<Record<string, unknown>>
+    const messages = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.messages)
+        ? parsed.messages
+        : []
+    for (const item of messages) {
+      const role = String(item.type ?? item.role ?? '').toLowerCase()
+      const text = extractTextFromContent(item.content ?? item.parts ?? item.text)
+      if ((role === 'user' || role === 'human') && !isBoilerplateUserContext(text)) {
+        pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+      } else if ((role === 'assistant' || role === 'model' || role === 'gemini') && text) {
+        pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+      }
+    }
+  } catch {
+    // Ignore malformed JSON.
+  }
+  return { users, assistants }
+}
+
+const parseOpenCodeSqlite = (
+  dbPath: string,
+  sessionId: string | null | undefined
+): { users: string[]; assistants: string[] } => {
+  const users: string[] = []
+  const assistants: string[] = []
+  if (!sessionId) return { users, assistants }
+  let db: DatabaseSync | null = null
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true })
+    const rows = db
+      .prepare('SELECT data FROM message WHERE session_id = ? ORDER BY time_created DESC LIMIT 30')
+      .all(sessionId) as Array<{ data?: string }>
+    for (const row of rows.reverse()) {
+      if (typeof row.data !== 'string') continue
+      try {
+        const parsed = JSON.parse(row.data) as Record<string, unknown>
+        const role = String(parsed.role ?? '').toLowerCase()
+        const text = extractTextFromContent(parsed.content ?? parsed.text)
+        if (role === 'user' && !isBoilerplateUserContext(text)) {
+          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
+        } else if (role === 'assistant' && text) {
+          pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+        }
+      } catch {
+        // Ignore unparseable row.
+      }
+    }
+  } catch {
+    // Ignore schema differences or DB locks.
+  } finally {
+    try {
+      db?.close()
+    } catch {}
+  }
+  return { users, assistants }
+}
+
+/**
+ * Tail-reads the predecessor session's native transcript to extract at most the last 5 user
+ * prompts and last 3 assistant replies in a compact, CLI-agnostic digest.
+ */
+export const extractTranscriptDigest = (input: {
+  brand: string
+  transcriptPaths: string[]
+  sessionId?: string | null
+  maxUserPrompts?: number
+  maxAssistantOutputs?: number
+}): TranscriptDigest => {
+  const maxUsers = input.maxUserPrompts ?? 5
+  const maxAssistants = input.maxAssistantOutputs ?? 3
+
+  for (const file of input.transcriptPaths) {
+    if (!existsSync(file)) continue
+    try {
+      let extracted: { users: string[]; assistants: string[] } = { users: [], assistants: [] }
+      if (file.endsWith('.jsonl')) {
+        extracted = parseJsonlTranscript(input.brand, readTailUtf8(file))
+      } else if (file.endsWith('.json')) {
+        extracted = parseJsonChatTranscript(readTailUtf8(file))
+      } else if (input.brand === 'opencode' && file.endsWith('.db')) {
+        extracted = parseOpenCodeSqlite(file, input.sessionId)
+      }
+      if (extracted.users.length > 0 || extracted.assistants.length > 0) {
+        return {
+          recentUserPrompts: extracted.users.slice(-maxUsers),
+          recentAssistantOutputs: extracted.assistants.slice(-maxAssistants),
+          sourceFile: file,
+        }
+      }
+    } catch {
+      // Try next transcript candidate.
+    }
+  }
+
+  return { recentUserPrompts: [], recentAssistantOutputs: [], sourceFile: null }
+}
+
+export interface CreateHandoffArtifactInput {
+  projectRootDir: string
+  taskId: string
+  taskName: string
+  nodeId: string
+  nodeName: string
+  nodeRole: NodeRole
+  previousCliLabel: string
+  previousBrand: string
+  previousSessionId: string | null
+  nextCliLabel: string
+  transcriptPaths: string[]
+  terminalRawHistory: string
+  handoffNote: string | null
+  recentStudioMessages?: Array<{ from: string; kind: string; body: string }>
+}
+
+export interface CreatedHandoffArtifact {
+  handoffDir: string
+  handoffFilePath: string
+  handoffRelativePath: string
+  frozenTerminalPath: string | null
+  digest: TranscriptDigest
+}
+
+/**
+ * Materializes a compact, workspace-local handoff directory under
+ * `<project>/.agent-studio/tasks/<taskId>/handoffs/<ts>-<nodeId>/` (gitignored by
+ * `.agent-studio/.gitignore`) so every target CLI — including workspace-sandboxed Codex — can
+ * read predecessor context cleanly without permission prompts or cross-vendor schema guesswork.
+ */
+export const createHandoffArtifact = (
+  input: CreateHandoffArtifactInput
+): CreatedHandoffArtifact => {
+  const taskDir = resolveTaskDir(input.projectRootDir, input.taskId)
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z$/, 'Z')
+  const handoffDir = join(taskDir, 'handoffs', `${stamp}-${input.nodeId}`)
+  mkdirSync(handoffDir, { recursive: true })
+
+  const digest = extractTranscriptDigest({
+    brand: input.previousBrand,
+    transcriptPaths: input.transcriptPaths,
+    sessionId: input.previousSessionId,
+  })
+
+  let frozenTerminalPath: string | null = null
+  const cleanedTerminal = input.terminalRawHistory
+    ? summarizeTerminalTail(input.terminalRawHistory, { lines: 300, maxBytes: 48 * 1024 })
+    : ''
+  if (cleanedTerminal.trim().length > 0) {
+    frozenTerminalPath = join(handoffDir, 'predecessor-terminal.txt')
+    writeFileSync(frozenTerminalPath, `${cleanedTerminal}\n`, 'utf8')
+  }
+
+  const md: string[] = [
+    '# Agent Studio 会话接力摘要',
+    '',
+    `- 节点：${input.nodeName}（ID: \`${input.nodeId}\`，角色: \`${input.nodeRole}\`）`,
+    `- 任务：${input.taskName}`,
+    `- 交接链路：${input.previousCliLabel} → ${input.nextCliLabel}`,
+    `- 前序 Session ID：${input.previousSessionId ? `\`${input.previousSessionId}\`` : '尚未捕获'}`,
+  ]
+
+  if (input.handoffNote?.trim()) {
+    md.push(`- 交接备注：${input.handoffNote.trim()}`)
+  }
+
+  if (digest.recentUserPrompts.length > 0) {
+    md.push('', `## 前序最近 ${digest.recentUserPrompts.length} 条用户指令（按时间顺序）`, '')
+    digest.recentUserPrompts.forEach((prompt, idx) => {
+      md.push(`### ${idx + 1}.`, '', prompt, '')
+    })
+  }
+
+  if (digest.recentAssistantOutputs.length > 0) {
+    md.push('', '## 前序最新输出摘要', '')
+    digest.recentAssistantOutputs.forEach((output, idx) => {
+      md.push(`### 输出 ${idx + 1}`, '', output, '')
+    })
+  }
+
+  if (input.recentStudioMessages && input.recentStudioMessages.length > 0) {
+    md.push('', '## 最近 Agent Studio 协作消息', '')
+    for (const msg of input.recentStudioMessages.slice(-5)) {
+      md.push(`- [${msg.kind}] ${msg.from}: ${clipText(msg.body, 400)}`)
+    }
+  }
+
+  md.push('', '## 按需进一步查询入口', '')
+  if (frozenTerminalPath) {
+    md.push(`- 交接前终端纯文本快照（已去 ANSI）：\`${frozenTerminalPath}\``)
+  }
+  if (input.transcriptPaths.length > 0) {
+    md.push('- 前序原生会话记录（若以上摘要不足，请按需局部截取，切勿整文件读入）：')
+    for (const file of input.transcriptPaths) {
+      md.push(`  - \`${file}\``)
+    }
+  }
+  if (!frozenTerminalPath && input.transcriptPaths.length === 0) {
+    md.push('- 暂无额外日志文件，请结合工作区现状（`git status` / `git diff`）核对进度。')
+  }
+
+  const handoffFilePath = join(handoffDir, 'handoff.md')
+  const handoffRelativePath = relative(input.projectRootDir, handoffFilePath) || handoffFilePath
+  writeFileSync(handoffFilePath, `${md.join('\n')}\n`, 'utf8')
+
+  return { handoffDir, handoffFilePath, handoffRelativePath, frozenTerminalPath, digest }
+}
+
 export interface HandoffPromptContext {
   nodeId: string
   nodeName: string
@@ -62,6 +483,8 @@ export interface HandoffPromptContext {
   terminalLogPath: string | null
   terminalLogBytes: number
   handoffNote: string | null
+  handoffFilePath?: string | null
+  frozenTerminalPath?: string | null
 }
 
 const formatBytes = (bytes: number): string => {
@@ -71,6 +494,30 @@ const formatBytes = (bytes: number): string => {
 }
 
 export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
+  const note = ctx.handoffNote?.trim()
+
+  // Compact path when a workspace-local handoff.md was materialized: stays well under macOS
+  // 1024-byte canonical TTY line limits even on plain-paste CLIs while guiding lazy on-demand reads.
+  if (ctx.handoffFilePath) {
+    const lines: string[] = [
+      '[Agent Studio 会话接力]',
+      `你正在接替节点「${ctx.nodeName}」（${ctx.nodeId} / ${ctx.nodeRole} / 任务: ${ctx.taskName}）继续工作。`,
+      `- 前序 CLI：${ctx.previousCliLabel} | 前序会话：${ctx.previousSessionId ?? '尚未捕获'}`,
+    ]
+    if (note) lines.push(`- 交接备注：${note}`)
+    lines.push(`- 交接摘要：${ctx.handoffFilePath}`)
+    if (ctx.transcriptPaths.length > 0 && ctx.transcriptPaths[0]) {
+      lines.push(`- 原生记录（按需局部查询，勿整文件读入）：${ctx.transcriptPaths[0]}`)
+    }
+    const teamStep = ctx.isTeamTask
+      ? '3. 运行 `studio whoami`、`studio tree`、`studio inbox` 同步团队；4. '
+      : '3. '
+    lines.push(
+      `步骤：1. 先读取交接摘要（含最近发送的 5 条指令与输出），不足再按需查原生记录/快照；2. 结合 git status/diff 核对现状并规避前序错误；${teamStep}先输出 2-3 行【接力确认】（目标、进度、下一步），再继续执行。`
+    )
+    return lines.join('\n')
+  }
+
   const lines: string[] = [
     '[Agent Studio 会话接力]',
     `你正在接替节点「${ctx.nodeName}」（ID: ${ctx.nodeId}，角色: ${ctx.nodeRole}，任务: ${ctx.taskName}）的前序会话继续工作。`,
@@ -82,16 +529,19 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
   if (ctx.previousSessionId) {
     lines.push(`- 前序 Session ID：${ctx.previousSessionId}`)
   } else {
-    lines.push('- 前序 Session ID：尚未捕获（请优先参考下方节点终端日志与工作区现状）')
+    lines.push('- 前序 Session ID：尚未捕获（请优先参考下方接力摘要与终端快照）')
   }
 
-  const note = ctx.handoffNote?.trim()
   if (note) {
     lines.push(`- 交接备注：${note}`)
   }
 
+  if (ctx.frozenTerminalPath) {
+    lines.push(`- 交接前终端纯文本快照（已清理 ANSI）：${ctx.frozenTerminalPath}`)
+  }
+
   if (ctx.transcriptPaths.length > 0) {
-    lines.push('- 前序会话记录文件（按需截取查询，切勿整文件一次性读入）：')
+    lines.push('- 前序会话记录（若摘要不足再按需局部查询，切勿整文件读入）：')
     for (const file of ctx.transcriptPaths) {
       lines.push(`  - ${file}`)
     }
@@ -100,7 +550,7 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
     }
   }
 
-  if (ctx.terminalLogPath && ctx.terminalLogBytes > 0) {
+  if (!ctx.frozenTerminalPath && ctx.terminalLogPath && ctx.terminalLogBytes > 0) {
     lines.push(
       `- 节点终端运行日志（截至交接前约 ${formatBytes(ctx.terminalLogBytes)}，可清洗 ANSI 后按需查看尾部）：${ctx.terminalLogPath}`
     )
@@ -108,22 +558,22 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
 
   lines.push(
     '',
-    '接力步骤（请按需轻量读取，避免一次性加载过长上下文导致超限）：',
-    '1. 明确需求：优先查看前序会话中用户最近发送的 5 条指令/消息；若仅靠最近 5 条不足以还原完整背景，再继续向前按需追溯。',
-    '2. 核对进度：查看前序会话最新的输出与执行记录，并结合当前工作区实际状态（如 git status / diff 与相关文件）确认已完成部分与待办事项。',
+    '接力步骤（按需轻量读取，避免一次性加载过长上下文导致超限）：',
+    '1. 明确需求：优先查看前序会话中用户最近发送的 5 条指令/消息；若不足以还原完整背景再继续按需追溯。',
+    '2. 核对进度：核对前序最新输出与工作区现状（git status / diff 与相关文件）确认已完成与待办。',
     note
-      ? '3. 规避风险：结合交接备注与前序执行迹象，避免重复触发同类错误或干扰正在运行的其他任务。'
-      : '3. 规避风险：结合前序执行迹象（如报错、上下文过大或异常中断），避免重复触发同类错误或干扰正在运行的其他任务。'
+      ? '3. 规避风险：结合交接备注与前序迹象，避免重复触发同类错误或干扰其他运行中任务。'
+      : '3. 规避风险：结合前序迹象（报错、上下文过大或异常中断），避免重复触发同类错误或干扰其他任务。'
   )
 
   if (ctx.isTeamTask) {
     lines.push(
-      '4. 同步团队：当前处于多 Agent 协作任务中，请运行 `studio whoami`、`studio tree`、`studio inbox` 了解上下级关系与未读消息。',
-      '5. 继续执行：获取充足信息后直接接续推进任务；若关键需求仍有歧义或阻塞，先向用户或上级确认。'
+      '4. 同步团队：运行 `studio whoami`、`studio tree`、`studio inbox` 了解上下级关系与未读消息。',
+      '5. 确认并继续：先输出 2-3 行【接力确认】（目标、进度、下一步），再接续执行；有歧义先向用户/上级确认。'
     )
   } else {
     lines.push(
-      '4. 继续执行：获取充足信息后直接接续推进任务；若关键需求仍有歧义或阻塞，先向用户确认。'
+      '4. 确认并继续：先输出 2-3 行【接力确认】（目标、进度、下一步），再接续执行；有歧义先向用户确认。'
     )
   }
 

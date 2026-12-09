@@ -84,6 +84,12 @@ export const registerIpcHandlers = (
   guarded(IPC.NODE_SWITCH, (_e, input: Record<string, unknown>) =>
     kernel.call('node.switch', input)
   )
+  guarded(IPC.NODE_RETRY_HANDOFF, (_e, input: { task_id: string; target: string }) =>
+    kernel.call('node.retryHandoff', input)
+  )
+  guarded(IPC.NODE_DISMISS_HANDOFF, (_e, input: { node_id: string }) =>
+    kernel.call('node.dismissHandoff', input)
+  )
   guarded(IPC.NODE_MARK_READ, (_e, input: { task_id: string; node_id: string }) =>
     kernel.call('node.markRead', input)
   )

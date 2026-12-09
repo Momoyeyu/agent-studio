@@ -113,11 +113,29 @@ export interface StudioMessage {
   delivered_at: number | null
 }
 
+export type NodeHandoffStatus = 'starting' | 'waiting_user' | 'sending' | 'delivered' | 'failed'
+
+export interface NodeHandoffState {
+  id: string
+  task_id: string
+  node_id: string
+  status: NodeHandoffStatus
+  from_label: string
+  to_label: string
+  previous_session_id: string | null
+  handoff_file: string | null
+  transcript_paths: string[]
+  prompt: string
+  reason: string | null
+  updated_at: number
+}
+
 export interface StudioSnapshot {
   projects: Project[]
   tasks: Task[]
   nodes: AgentNode[]
   presets: CommandPreset[]
+  handoffs?: NodeHandoffState[]
 }
 
 export interface TerminalSnapshot {
@@ -134,6 +152,8 @@ export type StudioEvent =
   | { type: 'tasks'; project_id: string; tasks: Task[] }
   | { type: 'presets'; presets: CommandPreset[] }
   | { type: 'terminal'; node_id: string; data: string; end_offset: number }
+  | { type: 'handoff'; handoff: NodeHandoffState }
+  | { type: 'handoff_cleared'; node_id: string }
 
 export interface RecruitInput {
   task_id: string
@@ -192,6 +212,8 @@ export interface SwitchNodeResult {
   handoff_queued: boolean
   previous_session_id: string | null
   transcript_paths: string[]
+  handoff_file?: string | null
+  handoff_state?: NodeHandoffState | null
 }
 
 export interface ResolvedLaunch {

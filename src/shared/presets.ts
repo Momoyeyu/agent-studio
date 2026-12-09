@@ -162,6 +162,17 @@ export const permissionModesForPreset = (
 export const preferredPermissionMode = (modes: PermissionModeOption[]): PermissionModeOption =>
   modes.find((m) => m.id === 'auto') ?? modes[0] ?? FALLBACK_PERMISSION_MODE
 
+/**
+ * Format a compact, human-distinguishable session ID badge.
+ * Strips common vendor prefixes like `session_` (Kimi 2.9+) and `ses_` (OpenCode)
+ * so 8-char pills do not collapse to an identical prefix.
+ */
+export const formatShortSessionId = (sessionId: string, length = 8): string => {
+  const trimmed = sessionId.trim()
+  const stripped = trimmed.replace(/^(?:session[_-]|ses[_-])/i, '')
+  return (stripped || trimmed).slice(0, length)
+}
+
 export const splitCommandLine = (input: string): string[] => {
   const tokens: string[] = []
   let current = ''

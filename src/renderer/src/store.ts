@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentNode,
   CommandPreset,
+  NodeHandoffState,
   Project,
   StudioEvent,
   StudioSnapshot,
@@ -16,6 +17,7 @@ export const useStudioStore = () => {
   const [tasks, setTasks] = useState<Task[]>([])
   const [nodes, setNodes] = useState<AgentNode[]>([])
   const [presets, setPresets] = useState<CommandPreset[]>([])
+  const [handoffs, setHandoffs] = useState<Record<string, NodeHandoffState>>({})
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -23,8 +25,9 @@ export const useStudioStore = () => {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
 
-  const revRef = useRef({ projects: 0, tasks: 0, nodes: 0, presets: 0 })
+  const revRef = useRef({ projects: 0, tasks: 0, nodes: 0, presets: 0, handoffs: 0 })
   const terminalListeners = useRef(new Set<TerminalListener>())
+  const handoffListeners = useRef(new Set<(handoff: NodeHandoffState) => void>())
 
   useEffect(() => {
     let disposed = false
@@ -49,6 +52,22 @@ export const useStudioStore = () => {
           revRef.current.presets += 1
           setPresets(event.presets)
           break
+        case 'handoff':
+          revRef.current.handoffs += 1
+          setHandoffs((prev) => ({ ...prev, [event.handoff.node_id]: event.handoff }))
+          for (const listener of handoffListeners.current) {
+            listener(event.handoff)
+          }
+          break
+        case 'handoff_cleared':
+          revRef.current.handoffs += 1
+          setHandoffs((prev) => {
+            if (!(event.node_id in prev)) return prev
+            const next = { ...prev }
+            delete next[event.node_id]
+            return next
+          })
+          break
         case 'terminal':
           for (const listener of terminalListeners.current) {
             listener(event.node_id, event.data, event.end_offset)
@@ -68,6 +87,11 @@ export const useStudioStore = () => {
         if (rev.tasks === startRev.tasks) setTasks(snapshot.tasks)
         if (rev.nodes === startRev.nodes) setNodes(snapshot.nodes)
         if (rev.presets === startRev.presets) setPresets(snapshot.presets)
+        if (rev.handoffs === startRev.handoffs && snapshot.handoffs) {
+          const map: Record<string, NodeHandoffState> = {}
+          for (const item of snapshot.handoffs) map[item.node_id] = item
+          setHandoffs(map)
+        }
         setReady(true)
       })
       .catch((err) => {
@@ -141,6 +165,13 @@ export const useStudioStore = () => {
     }
   }, [])
 
+  const onHandoffEvent = useCallback((listener: (handoff: NodeHandoffState) => void) => {
+    handoffListeners.current.add(listener)
+    return () => {
+      handoffListeners.current.delete(listener)
+    }
+  }, [])
+
   return {
     ready,
     error,
@@ -148,6 +179,7 @@ export const useStudioStore = () => {
     tasks: projectTasks,
     nodes: taskNodes,
     presets,
+    handoffs,
     selectedProjectId,
     selectedTaskId,
     selectedNodeId,
@@ -157,5 +189,6 @@ export const useStudioStore = () => {
     selectNodeAndMarkRead: selectNode,
     upsertNode,
     onTerminalData,
+    onHandoffEvent,
   }
 }

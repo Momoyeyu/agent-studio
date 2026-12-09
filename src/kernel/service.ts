@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
+import { formatShortSessionId } from '../shared/presets.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -8,6 +9,7 @@ import type {
   CreateProjectInput,
   CreateTaskInput,
   MessageKind,
+  NodeHandoffState,
   NodeMovePosition,
   NodeRole,
   PermissionMode,
@@ -21,7 +23,7 @@ import type {
   Task,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
-import { buildHandoffPrompt, validateSwitchRequest } from './handoff.ts'
+import { buildHandoffPrompt, createHandoffArtifact, validateSwitchRequest } from './handoff.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -30,6 +32,8 @@ import { extractSessionIdFromCommand, locateSessionTranscripts } from './session
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
 export class StudioService {
+  private readonly handoffs = new Map<string, NodeHandoffState>()
+
   constructor(
     readonly db: StudioDb,
     readonly pty: PtyManager,
@@ -38,6 +42,8 @@ export class StudioService {
       tasks: (projectId: string) => void
       nodes: (taskId: string) => void
       presets: () => void
+      handoff?: (state: NodeHandoffState) => void
+      handoffCleared?: (nodeId: string) => void
     }
   ) {}
 
@@ -47,7 +53,118 @@ export class StudioService {
       tasks: this.db.listTasks(),
       nodes: this.db.listNodes(),
       presets: this.db.listPresets(),
+      handoffs: [...this.handoffs.values()],
     }
+  }
+
+  private setHandoffState(state: NodeHandoffState) {
+    this.handoffs.set(state.node_id, state)
+    this.emit.handoff?.(state)
+  }
+
+  dismissHandoff(nodeId: string) {
+    if (this.handoffs.delete(nodeId)) {
+      this.emit.handoffCleared?.(nodeId)
+    }
+  }
+
+  private scheduleHandoffDelivery(state: NodeHandoffState, messageId: string) {
+    const updateIfCurrent = (patch: Partial<NodeHandoffState>) => {
+      const current = this.handoffs.get(state.node_id)
+      if (!current || current.id !== state.id) return
+      const next: NodeHandoffState = {
+        ...current,
+        ...patch,
+        updated_at: Date.now(),
+      }
+      this.setHandoffState(next)
+    }
+
+    const markDelivered = () => {
+      try {
+        this.db.setMessageDelivery(messageId, 'delivered')
+        this.emit.nodes(state.task_id)
+      } catch {
+        // Ignore teardown DB errors.
+      }
+      updateIfCurrent({ status: 'delivered', reason: null })
+    }
+
+    const markFailed = (error: unknown) => {
+      try {
+        this.db.setMessageDelivery(messageId, 'failed')
+        this.emit.nodes(state.task_id)
+      } catch {
+        // Ignore teardown DB errors.
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'string'
+            ? error
+            : '接力提示发送失败'
+      updateIfCurrent({ status: 'failed', reason: message })
+    }
+
+    void this.pty
+      .submitPrompt(state.node_id, state.prompt, {
+        readyTimeoutMs: 60000,
+        strictReady: true,
+        settleMs: 1000,
+        verifySubmit: true,
+        onBlockerChange: (reason) => {
+          if (reason) {
+            updateIfCurrent({ status: 'waiting_user', reason })
+          } else {
+            const current = this.handoffs.get(state.node_id)
+            if (current && current.id === state.id && current.status === 'waiting_user') {
+              updateIfCurrent({ status: 'starting', reason: null })
+            }
+          }
+        },
+        onSending: () => {
+          updateIfCurrent({ status: 'sending', reason: null })
+        },
+        onDelivered: markDelivered,
+        onFailed: markFailed,
+      })
+      .then((delivery) => {
+        if (delivery === 'delivered') {
+          markDelivered()
+        }
+      })
+      .catch((error) => {
+        markFailed(error)
+      })
+  }
+
+  async retryHandoff(taskId: string, target: string): Promise<NodeHandoffState> {
+    const task = this.requireTask(taskId)
+    const node = this.resolveNode(task.id, target)
+    const existing = this.handoffs.get(node.id)
+    if (!existing) {
+      throw new Error('当前节点没有可重试的接力记录')
+    }
+    if (!this.pty.isLive(node.id)) {
+      await this.pty.start(node.id)
+    }
+    const msg = this.db.insertMessage({
+      task_id: task.id,
+      from_node_id: null,
+      to_node_id: node.id,
+      kind: 'system',
+      body: existing.prompt,
+    })
+    const nextState: NodeHandoffState = {
+      ...existing,
+      id: randomUUID(),
+      status: 'starting',
+      reason: null,
+      updated_at: Date.now(),
+    }
+    this.setHandoffState(nextState)
+    this.scheduleHandoffDelivery(nextState, msg.id)
+    return nextState
   }
 
   private requireProject(id: string): Project {
@@ -418,7 +535,9 @@ export class StudioService {
     const prevEffectiveSessionId =
       prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
     const prevLog = this.pty.getLogFileInfo(prevNode)
-    const prevHasMessages = this.db.listMessages(task.id, prevNode.id).length > 0
+    const prevMessages = this.db.listMessages(task.id, prevNode.id)
+    const prevHasMessages = prevMessages.length > 0
+    const prevTerminalHistory = handoff ? this.pty.getHistory(prevNode) : ''
 
     const nextStartupCmd = input.startup_command?.trim() || null
     let nextPresetId = prevNode.preset_id
@@ -477,9 +596,59 @@ export class StudioService {
         })
       : []
 
+    const project = this.requireProject(task.project_id)
+    const prevLabel = prevNode.model ? `${prevMeta.label} (${prevNode.model})` : prevMeta.label
+    const nextLabel = nextModel ? `${nextMeta.label} (${nextModel})` : nextMeta.label
+
     const shouldStart = handoff || input.restart !== false
     if (shouldStart || this.pty.isLive(prevNode.id)) {
       await this.pty.stop(prevNode.id)
+    }
+
+    // Re-probe transcript paths after the predecessor process exits (CLIs like Kimi/Claude/Codex
+    // may flush final session turns on SIGTERM/SIGHUP).
+    const finalTranscriptPaths = handoff
+      ? locateSessionTranscripts({
+          brand: prevMeta.brand,
+          preset: prevMeta.preset,
+          cwd: prevNode.cwd,
+          sessionId: prevEffectiveSessionId,
+        })
+      : []
+
+    let handoffFilePath: string | null = null
+    let handoffPromptFilePath: string | null = null
+    let frozenTerminalPath: string | null = null
+    if (handoff) {
+      const nodeNamesById = new Map(this.db.listNodes(task.id).map((n) => [n.id, n.name]))
+      const artifact = createHandoffArtifact({
+        projectRootDir: project.root_dir,
+        taskId: task.id,
+        taskName: task.name,
+        nodeId: prevNode.id,
+        nodeName: prevNode.name,
+        nodeRole: prevNode.role,
+        previousCliLabel: prevLabel,
+        previousBrand: prevMeta.brand,
+        previousSessionId: prevEffectiveSessionId,
+        nextCliLabel: nextLabel,
+        transcriptPaths: finalTranscriptPaths.length > 0 ? finalTranscriptPaths : transcriptPaths,
+        terminalRawHistory: prevTerminalHistory || this.pty.getHistory(prevNode),
+        handoffNote: input.handoff_note?.trim() || null,
+        recentStudioMessages: prevMessages.slice(-5).map((m) => ({
+          from: m.from_node_id ? (nodeNamesById.get(m.from_node_id) ?? m.from_node_id) : 'system',
+          kind: m.kind,
+          body: m.body,
+        })),
+      })
+      handoffFilePath = artifact.handoffFilePath
+      // Use workspace-relative path in the prompt when the node runs in project root (shorter &
+      // works naturally in sandboxed CLIs); fall back to absolute path for worktree/custom cwd.
+      handoffPromptFilePath =
+        resolve(prevNode.cwd) === resolve(project.root_dir)
+          ? artifact.handoffRelativePath
+          : artifact.handoffFilePath
+      frozenTerminalPath = artifact.frozenTerminalPath
     }
 
     this.db.updateNode(prevNode.id, {
@@ -494,18 +663,22 @@ export class StudioService {
 
     const updatedNode = this.requireNode(prevNode.id)
     if (shouldStart) {
-      const nextLabel = nextModel ? `${nextMeta.label} (${nextModel})` : nextMeta.label
       this.pty.appendNotice(
         updatedNode,
         handoff
-          ? `已切换至 ${nextLabel}（接力交接 · 原会话 ${prevEffectiveSessionId?.slice(0, 8) ?? '日志'}）`
+          ? `已切换至 ${nextLabel}（接力交接 · 原会话 ${prevEffectiveSessionId ? formatShortSessionId(prevEffectiveSessionId) : '日志'}）`
           : `已切换至 ${nextLabel}`
       )
-      await this.pty.start(updatedNode.id)
+      await this.pty.start(updatedNode.id, {
+        excludeSessionIds: prevEffectiveSessionId ? [prevEffectiveSessionId] : undefined,
+      })
     }
 
+    let handoffState: NodeHandoffState | null = null
+    const resolvedTranscripts =
+      finalTranscriptPaths.length > 0 ? finalTranscriptPaths : transcriptPaths
+
     if (handoff) {
-      const prevLabel = prevNode.model ? `${prevMeta.label} (${prevNode.model})` : prevMeta.label
       const taskNodes = this.db.listNodes(task.id)
       const handoffPrompt = buildHandoffPrompt({
         nodeId: updatedNode.id,
@@ -516,10 +689,12 @@ export class StudioService {
         previousCliLabel: prevLabel,
         previousBrand: prevMeta.brand,
         previousSessionId: prevEffectiveSessionId,
-        transcriptPaths,
+        transcriptPaths: resolvedTranscripts,
         terminalLogPath: prevLog.bytes > 0 ? prevLog.path : null,
         terminalLogBytes: prevLog.bytes,
         handoffNote: input.handoff_note?.trim() || null,
+        handoffFilePath: handoffPromptFilePath,
+        frozenTerminalPath,
       })
       const msg = this.db.insertMessage({
         task_id: task.id,
@@ -528,51 +703,33 @@ export class StudioService {
         kind: 'system',
         body: handoffPrompt,
       })
-      void this.pty
-        .submitPrompt(updatedNode.id, handoffPrompt, {
-          readyTimeoutMs: 15000,
-          onDelivered: () => {
-            try {
-              this.db.setMessageDelivery(msg.id, 'delivered')
-              this.emit.nodes(task.id)
-            } catch {
-              // Ignore teardown DB errors.
-            }
-          },
-          onFailed: () => {
-            try {
-              this.db.setMessageDelivery(msg.id, 'failed')
-              this.emit.nodes(task.id)
-            } catch {
-              // Ignore teardown DB errors.
-            }
-          },
-        })
-        .then((delivery) => {
-          if (delivery === 'delivered') {
-            try {
-              this.db.setMessageDelivery(msg.id, 'delivered')
-              this.emit.nodes(task.id)
-            } catch {
-              // Ignore teardown DB errors.
-            }
-          }
-        })
-        .catch(() => {
-          try {
-            this.db.setMessageDelivery(msg.id, 'failed')
-            this.emit.nodes(task.id)
-          } catch {
-            // Ignore teardown DB errors.
-          }
-        })
+      handoffState = {
+        id: randomUUID(),
+        task_id: task.id,
+        node_id: updatedNode.id,
+        status: 'starting',
+        from_label: prevLabel,
+        to_label: nextLabel,
+        previous_session_id: prevEffectiveSessionId,
+        handoff_file: handoffFilePath,
+        transcript_paths: resolvedTranscripts,
+        prompt: handoffPrompt,
+        reason: null,
+        updated_at: Date.now(),
+      }
+      this.setHandoffState(handoffState)
+      this.scheduleHandoffDelivery(handoffState, msg.id)
+    } else {
+      this.dismissHandoff(updatedNode.id)
     }
 
     return {
       node: this.requireNode(updatedNode.id),
       handoff_queued: handoff,
       previous_session_id: prevEffectiveSessionId,
-      transcript_paths: transcriptPaths,
+      transcript_paths: resolvedTranscripts,
+      handoff_file: handoffFilePath,
+      handoff_state: handoffState,
     }
   }
 
@@ -604,6 +761,7 @@ export class StudioService {
     }
     for (const item of toDelete.reverse()) {
       await this.pty.stop(item.id)
+      this.dismissHandoff(item.id)
       this.db.deleteNode(item.id)
     }
     const remainingChildren = this.db.listNodes(taskId).some((n) => n.parent_id === node.parent_id)
