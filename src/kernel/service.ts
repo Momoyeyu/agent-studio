@@ -17,6 +17,8 @@ import type {
   NodeRole,
   PermissionMode,
   Project,
+  RecoverySettings,
+  RecoveryStatus,
   RecruitInput,
   SendMessageInput,
   StudioMessage,
@@ -31,6 +33,7 @@ import { detectInteractivePrompt, type InteractivePromptMatch } from './input-wr
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
+import { RecoveryManager } from './recovery.ts'
 import { extractSessionIdFromCommand, locateSessionTranscripts } from './session-capture.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
@@ -58,6 +61,7 @@ export class StudioService {
   private readonly interactions = new Map<string, NodeInteractionState>()
   private readonly activeInteractionKeys = new Map<string, string>()
   private readonly dismissedInteractionKeys = new Map<string, string>()
+  private fallbackRecovery: RecoveryManager | null = null
 
   constructor(
     readonly db: StudioDb,
@@ -71,8 +75,66 @@ export class StudioService {
       handoffCleared?: (nodeId: string) => void
       interaction?: (state: NodeInteractionState) => void
       interactionCleared?: (nodeId: string, taskId?: string) => void
-    }
+      recovery?: (status: RecoveryStatus) => void
+    },
+    private readonly recoveryManager?: RecoveryManager
   ) {}
+
+  get recovery(): RecoveryManager {
+    if (this.recoveryManager) return this.recoveryManager
+    if (!this.fallbackRecovery) {
+      this.fallbackRecovery = new RecoveryManager(this.db, this.pty, (status) =>
+        this.emit.recovery?.(status)
+      )
+    }
+    return this.fallbackRecovery
+  }
+
+  getSettings(): RecoverySettings {
+    return this.db.getRecoverySettings()
+  }
+
+  updateSettings(patch: Partial<RecoverySettings>): RecoverySettings {
+    return this.db.updateRecoverySettings(patch)
+  }
+
+  getRecoveryStatus(): RecoveryStatus {
+    return this.recovery.getStatus()
+  }
+
+  cancelRecovery(): RecoveryStatus {
+    return this.recovery.cancel()
+  }
+
+  retryFailedRecovery(): RecoveryStatus {
+    return this.recovery.retryFailed()
+  }
+
+  dismissRecovery(): RecoveryStatus {
+    return this.recovery.dismiss()
+  }
+
+  private assertNodeInCallerScope(nodeId: string, callerId?: string | null): AgentNode {
+    const node = this.db.getNode(nodeId)
+    if (!node) throw new Error('Node not found in scope')
+    if (callerId) {
+      const caller = this.db.getNode(callerId)
+      if (caller && node.task_id !== caller.task_id) throw new Error('Node not found in scope')
+    }
+    return node
+  }
+
+  terminalInput(nodeId: string, data: string, callerId?: string | null): { ok: true } {
+    this.assertNodeInCallerScope(nodeId, callerId)
+    this.pty.writeInput(nodeId, data)
+    return { ok: true }
+  }
+
+  setTerminalComposing(nodeId: string, composing: boolean, callerId?: string | null): { ok: true } {
+    this.assertNodeInCallerScope(nodeId, callerId)
+    this.pty.setUserComposing(nodeId, composing)
+    return { ok: true }
+  }
 
   snapshot(): StudioSnapshot {
     return {
