@@ -1,12 +1,17 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
-import type { AgentNode, TerminalSnapshot } from '../../src/shared/types.ts'
+import type {
+  AgentNode,
+  NodeInteractionState,
+  NodeKeyResult,
+  TerminalSnapshot,
+} from '../../src/shared/types.ts'
 
 const require = createRequire(import.meta.url)
 const { Terminal: HeadlessTerminal } =
@@ -43,6 +48,20 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
       display_name: 'Fake CLI',
       command: process.execPath,
       args: [fixturePath],
+    })
+    kernel.service.upsertPreset({
+      id: 'fake-cli-trust',
+      display_name: 'Fake CLI Trust',
+      command: process.execPath,
+      args: [fixturePath],
+      env: { FAKE_CLI_MODE: 'trust' },
+    })
+    kernel.service.upsertPreset({
+      id: 'fake-cli-question',
+      display_name: 'Fake CLI Question',
+      command: process.execPath,
+      args: [fixturePath],
+      env: { FAKE_CLI_MODE: 'question' },
     })
   })
 
@@ -345,8 +364,10 @@ setInterval(() => {}, 10000);
     expect(snap.data).not.toContain('\u001b[6n')
     expect(snap.data).not.toContain('\u001b]11;?')
     expect(snap.data).toContain('\u001b[?1049h')
-    expect(snap.data).toContain('\u001b[?1003h')
-    expect(snap.data).toContain('\u001b[?1006h')
+    if (process.platform !== 'win32') {
+      expect(snap.data).toContain('\u001b[?1003h')
+      expect(snap.data).toContain('\u001b[?1006h')
+    }
     expect(snap.data).toContain('\u001b[?25l')
     expect(snap.data).not.toContain('\ufffd')
 
@@ -677,5 +698,281 @@ process.stdin.on('data', (chunk) => {
     const received = readFileSync(receivedLog, 'utf8')
     expect(received).toContain('[Agent Studio 会话接力]')
     expect(received).toContain('handoff.md')
+  })
+
+  it('detects startup trust dialogs, notifies the parent, resolves via studio keys, and resumes messaging', async () => {
+    const project = kernel.service.createProject({ name: 'trust-e2e', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'trust-flow',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'trust-worker', preset_id: 'fake-cli-trust' },
+      root.id
+    )
+
+    // 1. Kernel detects the startup trust dialog and notifies the parent leader.
+    await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'trust', 6000)
+    const detected = kernel.service.getInteraction(worker.id)
+    expect(detected?.label).toBe('信任目录确认')
+    expect(detected?.notified_parent_at).not.toBeNull()
+    await waitFor(() =>
+      kernel.db
+        .listMessages(task.id, root.id)
+        .some(
+          (m) =>
+            m.kind === 'system' &&
+            m.body.includes('[Agent Studio 交互待处理]') &&
+            m.body.includes('@trust-worker') &&
+            m.body.includes('信任目录确认')
+        )
+    )
+
+    // 2. Parent inspects a clean rendered screen via studio peek (no ANSI escapes).
+    const peeked = await runCli(root.id, ['peek', '@trust-worker', '--lines', '20'])
+    expect(peeked).toContain('Do you trust the files in this folder?')
+    expect(peeked).toContain('❯ No, exit')
+    expect(peeked).not.toContain('\u001b[')
+
+    // Self-targeting key injection is rejected.
+    await expect(runCli(worker.id, ['keys', 'self', 'enter'])).rejects.toThrow()
+
+    // 3. Parent answers with down + enter via studio keys.
+    const keyRes = JSON.parse(
+      await runCli(root.id, [
+        'keys',
+        '@trust-worker',
+        'down',
+        'enter',
+        '--note',
+        'Confirm test workspace trust',
+        '--json',
+      ])
+    ) as NodeKeyResult
+    expect(keyRes.node_id).toBe(worker.id)
+    expect(keyRes.sent_steps).toBe(2)
+    expect(keyRes.interaction_after).toBeNull()
+    expect(keyRes.screen_after).toContain('FAKE READY trust-worker')
+
+    await waitFor(() => kernel.service.getInteraction(worker.id) === null)
+    expect(
+      kernel.db
+        .listMessages(task.id, worker.id)
+        .some(
+          (m) => m.body.includes('[代处理交互]') && m.body.includes('Confirm test workspace trust')
+        )
+    ).toBe(true)
+
+    // 4. Normal messaging works after the trust dialog clears.
+    await runCli(root.id, ['send', '@trust-worker', 'post-trust hello'])
+    await waitFor(() => kernel.pty.peek(worker, 40).includes('post-trust hello'))
+    expect(kernel.pty.peek(worker, 40)).toContain('ECHO[trust-worker]')
+  })
+
+  it('detects clarification questions and lets the parent answer via studio respond (menu selection and free text)', async () => {
+    const project = kernel.service.createProject({ name: 'question-e2e', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'question-flow',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+
+    const worker = await kernel.service.recruit(
+      {
+        task_id: task.id,
+        parent_id: root.id,
+        name: 'question-worker',
+        preset_id: 'fake-cli-question',
+      },
+      root.id
+    )
+
+    // 1. Startup question detected and parent notified.
+    await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'question', 6000)
+    expect(kernel.service.getInteraction(worker.id)?.label).toBe('等待回答问题')
+    await waitFor(() =>
+      kernel.db
+        .listMessages(task.id, root.id)
+        .some(
+          (m) => m.body.includes('[Agent Studio 交互待处理]') && m.body.includes('@question-worker')
+        )
+    )
+
+    // 2. Navigate down + enter to pick the second option.
+    const menuRes = JSON.parse(
+      await runCli(root.id, [
+        'respond',
+        '@question-worker',
+        '--keys',
+        'down,enter',
+        '--note',
+        'Select recommended option',
+        '--json',
+      ])
+    ) as NodeKeyResult
+    expect(menuRes.interaction_after).toBeNull()
+    await waitFor(() =>
+      kernel.pty.peek(worker, 30).includes('ANSWER[question-worker] Option B (recommended)')
+    )
+    expect(kernel.pty.peek(worker, 30)).toContain('FAKE READY question-worker')
+    expect(kernel.service.getInteraction(worker.id)).toBeNull()
+
+    // 3. Trigger a mid-session question and answer with free-form CJK text.
+    kernel.pty.writeInput(worker.id, 'QUESTION\r')
+    await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'question', 6000)
+
+    const textRes = JSON.parse(
+      await runCli(root.id, [
+        'respond',
+        '@question-worker',
+        'Use the existing schema 保持现有结构',
+        '--json',
+      ])
+    ) as NodeKeyResult
+    expect(textRes.interaction_after).toBeNull()
+    await waitFor(() =>
+      kernel.pty
+        .peek(worker, 30)
+        .includes('ANSWER[question-worker] Use the existing schema 保持现有结构')
+    )
+    await waitFor(() => kernel.db.getNode(worker.id)?.status === 'idle', 6000)
+  })
+
+  it('escalates undecidable prompts to the user, surfaces escalation in studio status, and supports dismissInteraction', async () => {
+    const project = kernel.service.createProject({ name: 'escalate-e2e', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'escalate-flow',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+
+    const worker = await kernel.service.recruit(
+      {
+        task_id: task.id,
+        parent_id: root.id,
+        name: 'escalate-worker',
+        preset_id: 'fake-cli-question',
+      },
+      root.id
+    )
+    await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'question', 6000)
+
+    const escalated = JSON.parse(
+      await runCli(root.id, ['escalate', '@escalate-worker', '请确认默认方案', '--json'])
+    ) as NodeInteractionState
+    expect(escalated.node_id).toBe(worker.id)
+    expect(escalated.escalated_to_user).toBe(true)
+    expect(escalated.escalation_note).toBe('请确认默认方案')
+
+    const statusText = await runCli(root.id, ['status', '@escalate-worker'])
+    expect(statusText).toContain('[已上报用户: 等待回答问题] — 请确认默认方案')
+
+    const statusJson = JSON.parse(
+      await runCli(root.id, ['status', '@escalate-worker', '--json'])
+    ) as Array<{ pending_interaction: NodeInteractionState | null }>
+    expect(statusJson[0]?.pending_interaction?.escalated_to_user).toBe(true)
+    expect(statusJson[0]?.pending_interaction?.escalation_note).toBe('请确认默认方案')
+
+    // Dismiss via the same master-token RPC used by the desktop IPC handler.
+    const dismissRes = await fetch(`${kernel.server.url}/rpc/node.dismissInteraction`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer master-test-token',
+      },
+      body: JSON.stringify({ node_id: worker.id }),
+    })
+    expect(dismissRes.status).toBe(200)
+    expect(kernel.service.getInteraction(worker.id)).toBeNull()
+
+    // Unchanged screen after dismissal must not resurface the dismissed prompt.
+    await new Promise((r) => setTimeout(r, 600))
+    expect(kernel.service.getInteraction(worker.id)).toBeNull()
+
+    // Agent tokens cannot dismiss interactions (master-only guard).
+    const forbiddenRes = await fetch(`${kernel.server.url}/rpc/node.dismissInteraction`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${kernel.db.getNodeAuthToken(root.id)}`,
+      },
+      body: JSON.stringify({ node_id: worker.id }),
+    })
+    expect(forbiddenRes.status).toBe(401)
+  })
+
+  it('resolves preset env.PATH wrappers over real PTYs while keeping the built-in studio shim first', async () => {
+    const customBin = mkdtempSync(join(tmpdir(), 'studio-custom-bin-'))
+    tempDirs.push(customBin)
+    const isWin = process.platform === 'win32'
+    const probePath = join(customBin, isWin ? 'as-path-probe.cmd' : 'as-path-probe')
+    const decoyStudioPath = join(customBin, isWin ? 'studio.cmd' : 'studio')
+    const nodeBin = process.execPath
+
+    if (isWin) {
+      writeFileSync(
+        probePath,
+        [
+          '@echo off',
+          `call studio whoami --json > "${join(customBin, 'whoami.json')}"`,
+          'if errorlevel 1 exit /b 1',
+          `"${nodeBin}" "${fixturePath}" %*`,
+          '',
+        ].join('\r\n')
+      )
+      writeFileSync(decoyStudioPath, '@echo off\r\nexit /b 99\r\n')
+    } else {
+      writeFileSync(
+        probePath,
+        [
+          '#!/bin/sh',
+          `studio whoami --json > "${join(customBin, 'whoami.json')}" || exit 1`,
+          `exec "${nodeBin}" "${fixturePath}" "$@"`,
+          '',
+        ].join('\n')
+      )
+      writeFileSync(decoyStudioPath, '#!/bin/sh\nexit 99\n')
+      chmodSync(probePath, 0o755)
+      chmodSync(decoyStudioPath, 0o755)
+    }
+
+    kernel.service.upsertPreset({
+      id: 'path-probe-cli',
+      display_name: 'Path Probe CLI',
+      command: 'as-path-probe',
+      args: [],
+      env: { [isWin ? 'Path' : 'PATH']: customBin },
+    })
+
+    const project = kernel.service.createProject({ name: 'e2e', root_dir: rootDir })
+    await kernel.service.createTask({
+      project_id: project.id,
+      name: 'artifact',
+      preset_id: 'fake-cli',
+    })
+
+    await runCli(kernel.db.listNodes(kernel.db.listTasks()[0]?.id ?? '')[0]?.id ?? '', [
+      'recruit',
+      '--name',
+      'path-worker',
+      '--preset',
+      'path-probe-cli',
+    ])
+    const worker = kernel.db
+      .listNodes(kernel.db.listTasks()[0]?.id ?? '')
+      .find((n) => n.name === 'path-worker')
+    expect(worker).toBeTruthy()
+    if (!worker) throw new Error('path-worker missing')
+
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY path-worker'))
+    const whoami = JSON.parse(readFileSync(join(customBin, 'whoami.json'), 'utf8')) as {
+      node: { id: string }
+    }
+    expect(whoami.node.id).toBe(worker.id)
   })
 })

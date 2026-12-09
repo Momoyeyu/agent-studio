@@ -1,4 +1,5 @@
-import { basename } from 'node:path'
+import { statSync } from 'node:fs'
+import { basename, extname, join, resolve } from 'node:path'
 import { PUBLIC_CLI_CAPABILITIES, splitCommandLine } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -62,6 +63,113 @@ export const createShellLaunch = (
       ? '-lic'
       : '-ic'
   return { command: shell, args: [flag, trimmed] }
+}
+
+const WINDOWS_EXT_PRIORITY = ['.exe', '.cmd', '.bat', '.com']
+
+const quoteCmdArg = (arg: string): string => {
+  if (arg.length > 0 && !/[\s"&|<>()^%!,;]/.test(arg)) return arg
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1')}"`
+}
+
+const readEnvKey = (env: NodeJS.ProcessEnv, name: string): string | undefined => {
+  const key = Object.keys(env).find((k) => k.toLowerCase() === name.toLowerCase())
+  return key ? env[key] : undefined
+}
+
+const isRegularFile = (filePath: string): boolean => {
+  try {
+    return statSync(filePath).isFile()
+  } catch {
+    return false
+  }
+}
+
+const findExecutableOnWindows = (command: string, env: NodeJS.ProcessEnv): string | null => {
+  const pathext = (readEnvKey(env, 'PATHEXT') || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .map((ext) => ext.trim().toLowerCase())
+    .filter(Boolean)
+  const orderedExts = [
+    ...WINDOWS_EXT_PRIORITY,
+    ...pathext.filter((ext) => !WINDOWS_EXT_PRIORITY.includes(ext)),
+  ]
+  const lowerCommand = command.toLowerCase()
+  const hasKnownExt = orderedExts.some((ext) => lowerCommand.endsWith(ext))
+  const candidatesFor = (base: string): string[] =>
+    hasKnownExt ? [base] : orderedExts.map((ext) => `${base}${ext}`)
+
+  if (/[\\/]/.test(command)) {
+    for (const candidate of candidatesFor(command)) {
+      if (isRegularFile(candidate)) return resolve(candidate)
+    }
+    return null
+  }
+  const pathValue = readEnvKey(env, 'PATH') ?? ''
+  for (const rawDir of pathValue.split(';')) {
+    const dir = rawDir.trim().replace(/^"|"$/g, '')
+    if (!dir) continue
+    for (const candidate of candidatesFor(join(dir, command))) {
+      if (isRegularFile(candidate)) return candidate
+    }
+  }
+  return null
+}
+
+const WINDOWS_SHELL_NAMES = new Set([
+  'cmd',
+  'cmd.exe',
+  'powershell',
+  'powershell.exe',
+  'pwsh',
+  'pwsh.exe',
+])
+
+export const resolveLaunchForPlatform = (
+  launch: Pick<ResolvedLaunch, 'command' | 'args'>,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform
+): { command: string; args: string[] } => {
+  if (platform !== 'win32') return { command: launch.command, args: launch.args }
+  const base = basename(launch.command).toLowerCase()
+  if (WINDOWS_SHELL_NAMES.has(base)) {
+    return {
+      command:
+        base === 'cmd' || base === 'cmd.exe' ? env.ComSpec || launch.command : launch.command,
+      args: launch.args,
+    }
+  }
+  const resolved = findExecutableOnWindows(launch.command, env)
+  if (!resolved) return { command: launch.command, args: launch.args }
+  const ext = extname(resolved).toLowerCase()
+  if (ext === '.cmd' || ext === '.bat') {
+    const comspec = env.ComSpec || 'cmd.exe'
+    const commandLine = [`"${resolved.replaceAll('"', '')}"`, ...launch.args.map(quoteCmdArg)].join(
+      ' '
+    )
+    return { command: comspec, args: ['/d', '/s', '/c', commandLine] }
+  }
+  return { command: resolved, args: launch.args }
+}
+
+// node-pty CRT-escapes string[] args, which corrupts quotes inside `cmd /c` payloads.
+// Passing a pre-escaped command line string on Windows preserves cmd.exe quoting verbatim.
+export const toPtySpawnArgs = (
+  launch: { command: string; args: string[] },
+  platform: NodeJS.Platform = process.platform
+): string[] | string => {
+  if (platform !== 'win32') return launch.args
+  const base = basename(launch.command).toLowerCase()
+  if (
+    (base === 'cmd' || base === 'cmd.exe') &&
+    launch.args.length === 4 &&
+    launch.args[0] === '/d' &&
+    launch.args[1] === '/s' &&
+    launch.args[2] === '/c'
+  ) {
+    return `/d /s /c "${launch.args[3]}"`
+  }
+  return launch.args
 }
 
 export const inferPresetFromStartupCommand = (

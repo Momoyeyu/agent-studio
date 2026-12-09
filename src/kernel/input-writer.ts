@@ -1,4 +1,4 @@
-import type { PresetCapabilities } from '../shared/types.ts'
+import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
 
 const PASTE_START = '\u001b[200~'
@@ -6,11 +6,34 @@ const PASTE_END = '\u001b[201~'
 const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines pasted)/i
 
 const TRUST_BLOCKER_RE =
-  /Do you trust|trust this (?:folder|directory|workspace|project)|one you trust|Quick safety check|Trust and continue|Yes,\s*I trust/i
-const LOGIN_BLOCKER_RE = /\b(?:Log in|Sign in|Authenticate|Enter your API key|device code)\b/i
-const MIGRATION_BLOCKER_RE = /Model migration available|is retiring/i
+  /Do you trust|trust this (?:folder|directory|workspace|project)|trust the files in this|one you trust|Quick safety check|Trust and continue|Yes,\s*I trust/i
+const MIGRATION_BLOCKER_RE =
+  /Model migration available|is retiring|migrate to (?:the )?(?:new|latest) model/i
+const LOGIN_BLOCKER_RE =
+  /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
+const PERMISSION_BLOCKER_RE =
+  /Do you want to (?:proceed|allow|run|execute|make this edit|create|delete|write|modify|update|install)|Would you like to (?:run|execute|allow|proceed|apply|grant)|Allow (?:command|execution of|tool use|once|always)|Yes,\s*(?:and\s*)?(?:don'?t ask again|allow all)|Approval required|Permission required|Requesting permission|needs? your approval|requires? approval|Press enter to confirm or esc to cancel/i
+const QUESTION_STRONG_RE =
+  /Enter to select\s*[·•]\s*↑\/↓ to navigate|\bSubmit answers\b|\bQuestion \d+ of \d+\b|\bSelect an option\b/i
+const QUESTION_CUE_RE =
+  /\bEnter to select\b|\bType something\.?(?:\s*[│┃])?\s*$|\bAskUserQuestion\b/i
 const PICKER_BLOCKER_RE =
-  /(?:↑↓|↑\/↓)\s*navigate.*(?:Enter|enter)\s*(?:select|confirm)|(?:Press\s+)?Enter to confirm/i
+  /(?:↑↓|↑\/↓)\s*(?:to\s*)?navigate.*(?:Enter|enter)\s*(?:to\s*)?(?:select|confirm)|(?:Press\s+)?Enter to (?:confirm|select)|(?:Press\s+)?Esc to cancel/i
+const YES_NO_PROMPT_RE = /(?:\((?:y\/n|Y\/n|y\/N|Y\/N)\)|\[(?:y\/n|Y\/n|y\/N|Y\/N)\])\s*:?\s*$/i
+const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
+
+const IDLE_HINT_RE =
+  /\?\s+for shortcuts|shift\+tab to cycle|@\s*:\s*mention files|ctrl\+p\s+commands|Type your message|Ask anything|\d+%\s+context left/i
+const ESC_INTERRUPT_RE =
+  /(?:^|[\s(·•|│┃])(?:(?:esc|escape|ctrl\s*\+\s*c)\s+(?:again\s+)?to\s+interrupt|(?:esc|ctrl\s*\+\s*c)\s+interrupt)(?:$|[\s)·•|│┃,;])/i
+const BARE_INPUT_PROMPT_RE =
+  /^\s*(?:[│┃]\s*)?(?:[❯›]\s*|[│┃]\s*[>❯›]\s*(?:Type a message)?\s*[│┃]\s*)$/
+const COMPOSER_LINE_RE = /^\s*(?:[│┃]\s*>|[❯›])\s+\S/
+const BOXED_GT_COMPOSER_RE = /^\s*[│┃]\s*>/
+const HORIZONTAL_RULE_RE = /^\s*[─━]{4,}\s*$/
+const OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤●◉▸▶]\s+\S/
+const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤●◉▸▶]\s+\d+[.)]\s+\S/
+const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]*[╮╯┐┘]|[│┃].*[│┃])\s*$/
 
 // Unquoted TUI footer/status hints that real agent CLIs only display while actively executing.
 const INTERRUPT_HINT_RE =
@@ -65,22 +88,238 @@ const normalizeScreenLines = (
     .filter((line) => line.trim().length > 0)
 }
 
-export const detectInteractiveBlocker = (
+const ACTIVE_SPINNER_RE = new RegExp(
+  `(?:${BRAILLE_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source})`
+)
+
+const OPTION_LIKE_LINE_RE =
+  /^\s*(?:[│┃]\s*)?(?:\d+[.)]\s+\S|(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Skip\b|Allow\b|Accept\b|Decline\b|Update\b|Trust\b|Switch\b|Exit\b|Quit\b|Type something|Sign in\b|Log in\b|Use\b))/i
+
+const INTERACTION_LABELS: Record<NodeInteractionKind, string> = {
+  trust: '信任目录确认',
+  migration: '模型迁移提示',
+  login: '登录认证提示',
+  permission: '权限确认请求',
+  question: '等待回答问题',
+  modal: '交互确认弹窗',
+}
+
+export interface InteractivePromptMatch {
+  kind: NodeInteractionKind
+  label: string
+  excerpt: string
+}
+
+export const detectInteractivePrompt = (
   screenOrRaw: string,
   options: { preRendered?: boolean } = {}
-): string | null => {
+): InteractivePromptMatch | null => {
   const nonEmpty = normalizeScreenLines(screenOrRaw, {
     preRendered: options.preRendered,
-    lines: 30,
+    lines: 32,
     maxBytes: 8192,
   })
   if (nonEmpty.length === 0) return null
-  const text = nonEmpty.slice(-24).join('\n')
-  if (TRUST_BLOCKER_RE.test(text)) return '信任目录确认'
-  if (MIGRATION_BLOCKER_RE.test(text)) return '模型迁移提示'
-  if (LOGIN_BLOCKER_RE.test(text)) return '登录认证提示'
-  if (PICKER_BLOCKER_RE.test(text)) return '交互确认弹窗'
-  return null
+  const recent = nonEmpty.slice(-28)
+  const lastIndex = recent.length - 1
+  if (lastIndex < 0) return null
+  const lastLine = recent[lastIndex] ?? ''
+  if (
+    (POSIX_SHELL_PROMPT_RE.test(lastLine) || ZSH_PERCENT_PROMPT_RE.test(lastLine)) &&
+    !YES_NO_PROMPT_RE.test(lastLine)
+  ) {
+    return null
+  }
+
+  let sawDialogCue = false
+  let sawPickerCue = false
+  let sawSiblingOption = false
+  let menuCursorIndex = -1
+  let best: { kind: NodeInteractionKind; priority: number; index: number } | null = null
+
+  const consider = (kind: NodeInteractionKind, priority: number, index: number) => {
+    if (!best || priority > best.priority) {
+      best = { kind, priority, index }
+    }
+  }
+
+  for (let i = lastIndex; i >= Math.max(0, lastIndex - 22); i -= 1) {
+    const line = recent[i] ?? ''
+    const depth = lastIndex - i
+
+    if (IDLE_HINT_RE.test(line) || ESC_INTERRUPT_RE.test(line) || ACTIVE_SPINNER_RE.test(line)) {
+      break
+    }
+    if (BARE_INPUT_PROMPT_RE.test(line)) {
+      break
+    }
+    if (BOX_BORDER_RE.test(line)) {
+      if (depth <= 14) sawDialogCue = true
+    }
+    if (COMPOSER_LINE_RE.test(line) && !NUMBERED_CURSOR_RE.test(line)) {
+      const below = recent[i + 1] ?? ''
+      const above = recent[i - 1] ?? ''
+      const optionText = line.replace(/^\s*(?:[│┃]\s*)?[❯›➤●◉▸▶>]\s+/, '')
+      const isInputBox =
+        HORIZONTAL_RULE_RE.test(below) ||
+        HORIZONTAL_RULE_RE.test(above) ||
+        (!sawPickerCue &&
+          !sawSiblingOption &&
+          (BOXED_GT_COMPOSER_RE.test(line) ||
+            BOX_BORDER_RE.test(below) ||
+            BOX_BORDER_RE.test(above))) ||
+        (!sawDialogCue && !sawSiblingOption && !OPTION_LIKE_LINE_RE.test(optionText))
+      if (isInputBox) break
+    }
+
+    if (TRUST_BLOCKER_RE.test(line)) consider('trust', 6, i)
+    if (MIGRATION_BLOCKER_RE.test(line)) consider('migration', 5, i)
+    if (QUESTION_STRONG_RE.test(line)) {
+      sawPickerCue = true
+      consider('question', 3.5, i)
+    }
+    if (LOGIN_BLOCKER_RE.test(line) && (sawDialogCue || depth <= 6)) {
+      consider('login', 4, i)
+    }
+    if (PERMISSION_BLOCKER_RE.test(line) && sawDialogCue) {
+      consider('permission', 3, i)
+    }
+    if (QUESTION_CUE_RE.test(line) && sawDialogCue) {
+      sawPickerCue = true
+      consider('question', 2.5, i)
+    }
+    if (QUESTION_HEADER_RE.test(line) && sawDialogCue) {
+      consider('question', 2.5, i)
+    }
+    if (YES_NO_PROMPT_RE.test(line) && depth <= 5) {
+      const kind = /allow|proceed|run|execute|delete|overwrite|install|continue/i.test(line)
+        ? 'permission'
+        : 'question'
+      consider(kind, 3, i)
+    }
+    if (PICKER_BLOCKER_RE.test(line)) {
+      sawDialogCue = true
+      sawPickerCue = true
+      consider('modal', 1, i)
+    }
+    if (NUMBERED_CURSOR_RE.test(line)) {
+      sawDialogCue = true
+      sawPickerCue = true
+      if (menuCursorIndex < 0) menuCursorIndex = i
+    } else if (OPTION_CURSOR_RE.test(line) && (sawSiblingOption || sawDialogCue)) {
+      sawDialogCue = true
+      if (menuCursorIndex < 0) menuCursorIndex = i
+    }
+    if (OPTION_LIKE_LINE_RE.test(line)) {
+      sawSiblingOption = true
+    }
+  }
+
+  if (!best && menuCursorIndex >= 0) {
+    consider('modal', 1, menuCursorIndex)
+  }
+  const match = best as { kind: NodeInteractionKind; priority: number; index: number } | null
+  if (!match) return null
+
+  const start = Math.max(0, match.index - 6)
+  const end = Math.min(recent.length, match.index + 4)
+  const excerpt = recent
+    .slice(start, end)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 480)
+
+  return {
+    kind: match.kind,
+    label: INTERACTION_LABELS[match.kind],
+    excerpt,
+  }
+}
+
+export const detectInteractiveBlocker = (
+  screenOrRaw: string,
+  options: { preRendered?: boolean } = {}
+): string | null => detectInteractivePrompt(screenOrRaw, options)?.label ?? null
+
+const ESC = '\u001b'
+const DEL = '\u007f'
+
+const NAMED_KEYS: Record<string, string> = {
+  enter: '\r',
+  return: '\r',
+  esc: ESC,
+  escape: ESC,
+  tab: '\t',
+  'shift+tab': `${ESC}[Z`,
+  backtab: `${ESC}[Z`,
+  btab: `${ESC}[Z`,
+  space: ' ',
+  spacebar: ' ',
+  backspace: DEL,
+  bs: DEL,
+  delete: `${ESC}[3~`,
+  del: `${ESC}[3~`,
+  pageup: `${ESC}[5~`,
+  pgup: `${ESC}[5~`,
+  pagedown: `${ESC}[6~`,
+  pgdn: `${ESC}[6~`,
+  f1: `${ESC}OP`,
+  f2: `${ESC}OQ`,
+  f3: `${ESC}OR`,
+  f4: `${ESC}OS`,
+  f5: `${ESC}[15~`,
+  f6: `${ESC}[17~`,
+  f7: `${ESC}[18~`,
+  f8: `${ESC}[19~`,
+  f9: `${ESC}[20~`,
+  f10: `${ESC}[21~`,
+  f11: `${ESC}[23~`,
+  f12: `${ESC}[24~`,
+}
+
+const CURSOR_KEYS: Record<string, string> = {
+  up: 'A',
+  arrowup: 'A',
+  down: 'B',
+  arrowdown: 'B',
+  right: 'C',
+  arrowright: 'C',
+  left: 'D',
+  arrowleft: 'D',
+  home: 'H',
+  end: 'F',
+}
+
+export const encodeTerminalKey = (key: string, applicationCursorKeys: boolean): string => {
+  if ([...key].length === 1) {
+    const code = key.codePointAt(0) ?? 0
+    if (code >= 0x20) return key
+    if (key === '\r' || key === '\n' || key === '\t' || key === ESC) return key
+  }
+  const normalized = key.trim().toLowerCase().replace(/\s+/g, '')
+  if (!normalized) throw new Error('Key cannot be empty')
+  const named = Object.hasOwn(NAMED_KEYS, normalized) ? NAMED_KEYS[normalized] : undefined
+  if (named) return named
+  const cursorFinal = CURSOR_KEYS[normalized]
+  if (cursorFinal) {
+    return applicationCursorKeys ? `${ESC}O${cursorFinal}` : `${ESC}[${cursorFinal}`
+  }
+  if (normalized.startsWith('ctrl+') || normalized.startsWith('control+')) {
+    const ch = normalized.slice(normalized.indexOf('+') + 1)
+    if (/^[a-z]$/.test(ch)) return String.fromCharCode(ch.charCodeAt(0) - 96)
+    if (ch === '[') return ESC
+    if (ch === '@' || ch === 'space') return String.fromCharCode(0)
+  }
+  if (
+    normalized.startsWith('alt+') ||
+    normalized.startsWith('meta+') ||
+    normalized.startsWith('opt+')
+  ) {
+    const ch = normalized.slice(normalized.indexOf('+') + 1)
+    if (/^[a-z0-9]$/.test(ch)) return `${ESC}${ch}`
+  }
+  throw new Error(`Unsupported key "${key}"`)
 }
 
 export const isAgentBusyScreen = (

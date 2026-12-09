@@ -269,6 +269,36 @@ export const startControlServer = async (input: {
         assertMaster(ctx)
         service.dismissHandoff(String(body.node_id ?? body.target ?? ''))
         return { ok: true }
+      case 'node.dismissInteraction':
+        assertMaster(ctx)
+        service.dismissInteraction(String(body.node_id ?? body.target ?? ''))
+        return { ok: true }
+      case 'node.keys': {
+        const rawDelay = body.delay_ms ?? body.delayMs
+        const delayMs = rawDelay === undefined || rawDelay === null ? undefined : Number(rawDelay)
+        if (delayMs !== undefined && !Number.isFinite(delayMs)) {
+          throw new Error('delay_ms must be a finite number')
+        }
+        return service.sendNodeKeys(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          {
+            keys: Array.isArray(body.keys) ? body.keys.map(String) : undefined,
+            text: typeof body.text === 'string' ? body.text : undefined,
+            submit: typeof body.submit === 'boolean' ? body.submit : undefined,
+            delay_ms: delayMs,
+            note: typeof body.note === 'string' ? body.note : null,
+          },
+          callerId
+        )
+      }
+      case 'node.escalate':
+        return service.escalateInteraction(
+          resolveTaskScope(ctx, body),
+          String(body.target ?? body.node_id ?? ''),
+          typeof body.reason === 'string' ? body.reason : '',
+          callerId
+        )
       case 'node.status':
         return service.status(
           resolveTaskScope(ctx, body),
@@ -391,7 +421,13 @@ export const startControlServer = async (input: {
           sendJson(res, 200, { ok: true })
           return
         }
-        if (req.method !== 'POST' || !url.pathname.startsWith('/rpc/')) {
+        if (req.method !== 'POST') {
+          sendJson(res, 404, { ok: false, error: 'Not found' })
+          return
+        }
+        const apiMatch = /^\/api\/nodes\/([^/]+)\/(keys|escalate)$/.exec(url.pathname)
+        const isRpc = url.pathname.startsWith('/rpc/')
+        if (!apiMatch && !isRpc) {
           sendJson(res, 404, { ok: false, error: 'Not found' })
           return
         }
@@ -399,6 +435,14 @@ export const startControlServer = async (input: {
         const token = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token')
         const ctx = authenticate(token)
         const body = await readBody(req)
+        if (apiMatch) {
+          const target = decodeURIComponent(apiMatch[1] ?? '')
+          const action = apiMatch[2] === 'escalate' ? 'node.escalate' : 'node.keys'
+          const taskId = resolveTaskScope(ctx, body)
+          const data = await dispatch(action, { ...body, task_id: taskId, target }, ctx)
+          sendJson(res, 200, { ok: true, data })
+          return
+        }
         const method = decodeURIComponent(url.pathname.slice('/rpc/'.length))
         const data = await dispatch(method, body, ctx)
         sendJson(res, 200, { ok: true, data })
@@ -446,6 +490,10 @@ export const startControlServer = async (input: {
         if (event.type === 'terminal') {
           const node = service.db.getNode(event.node_id)
           if (!node || node.task_id !== taskId) continue
+        }
+        if (event.type === 'interaction' && event.interaction.task_id !== taskId) continue
+        if (event.type === 'interaction_cleared' && (!event.task_id || event.task_id !== taskId)) {
+          continue
         }
         if (event.type === 'projects' || event.type === 'tasks') continue
       }

@@ -169,8 +169,9 @@
   --shadow-modal: var(--as-shadow-modal);
 
   --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei UI",
+    system-ui, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", Menlo, "Cascadia Mono", Consolas, monospace;
 
   --animate-fade-in: as-fade-in 140ms ease-out;
   --animate-modal-in: as-modal-in 160ms cubic-bezier(0.16, 1, 0.3, 1);

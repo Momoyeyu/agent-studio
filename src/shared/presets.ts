@@ -176,37 +176,79 @@ export const formatShortSessionId = (sessionId: string, length = 8): string => {
 export const splitCommandLine = (input: string): string[] => {
   const tokens: string[] = []
   let current = ''
+  let hasToken = false
   let quote: '"' | "'" | null = null
-  let escaped = false
-  for (const ch of input.trim()) {
-    if (escaped) {
-      current += ch
-      escaped = false
-      continue
-    }
-    if (ch === '\\' && quote !== "'") {
-      escaped = true
-      continue
-    }
-    if (quote) {
-      if (ch === quote) quote = null
+  const text = input.trim()
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? ''
+    const next = text[i + 1]
+
+    if (quote === "'") {
+      if (ch === "'") quote = null
       else current += ch
       continue
     }
+
+    if (ch === '\\') {
+      const afterNext = text[i + 2]
+      if (quote === '"') {
+        if (current === '' && next === '\\' && afterNext && !/[\s\\]/.test(afterNext)) {
+          current += '\\\\'
+          i++
+        } else if (next === '"' || next === '\\') {
+          current += next
+          i++
+        } else {
+          current += ch
+        }
+        continue
+      }
+      // Preserve Windows UNC prefixes (\\server\share, \\wsl$\...).
+      if (current === '' && next === '\\' && afterNext && !/[\s\\]/.test(afterNext)) {
+        current += '\\\\'
+        hasToken = true
+        i++
+        continue
+      }
+      // Outside quotes, only escape whitespace, quotes, and backslashes so
+      // unquoted Windows paths like C:\Users\foo\bar.exe keep their backslashes.
+      if (
+        next !== undefined &&
+        (/\s/.test(next) || next === '"' || next === "'" || next === '\\')
+      ) {
+        current += next
+        hasToken = true
+        i++
+        continue
+      }
+      current += ch
+      hasToken = true
+      continue
+    }
+
+    if (quote === '"') {
+      if (ch === '"') quote = null
+      else current += ch
+      continue
+    }
+
     if (ch === '"' || ch === "'") {
       quote = ch
+      hasToken = true
       continue
     }
     if (/\s/.test(ch)) {
-      if (current) {
+      if (hasToken) {
         tokens.push(current)
         current = ''
+        hasToken = false
       }
       continue
     }
     current += ch
+    hasToken = true
   }
-  if (escaped) current += '\\'
-  if (current) tokens.push(current)
+  if (hasToken) tokens.push(current)
   return tokens
 }
