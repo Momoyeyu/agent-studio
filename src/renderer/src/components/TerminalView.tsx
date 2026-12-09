@@ -4,10 +4,30 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { useEffect, useRef } from 'react'
+import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { attachTerminalImeContext, type TerminalImeContextHandle } from './ime-context.ts'
+import {
+  applyKittyKeyboardPop,
+  applyKittyKeyboardPush,
+  applyKittyKeyboardSet,
+  buildKittyBufferRestoreSeq,
+  createHandledShortcutTracker,
+  createKittyKeyboardState,
+  type HandledShortcutTracker,
+  type KittyKeyboardState,
+  markShortcutKeyHandled,
+  resetHandledShortcutTracker,
+  resetKittyKeyboardState,
+  resolveTerminalShortcut,
+  restoreKittyKeyboardState,
+  shouldSuppressFollowUpKeyEvent,
+  shouldSuppressTerminalMouseReport,
+  swapKittyKeyboardBuffer,
+  TERMINAL_LINK_URL_RE,
+} from './terminal-shortcuts.ts'
 
 interface PendingChunk {
   data: string
@@ -26,6 +46,8 @@ interface TerminalSession {
   webgl: WebglBinding | null
   webglRetries: number
   imeContext: TerminalImeContextHandle | null
+  kitty: KittyKeyboardState
+  handledKeys: HandledShortcutTracker
   hydrated: boolean
   hydrating: boolean
   baseOffset: number
@@ -39,6 +61,17 @@ interface TerminalSession {
 
 const isNodeLive = (node: AgentNode | undefined): boolean =>
   node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
+
+const focusTerminal = (term: Terminal) => {
+  if (document.querySelector('[role="dialog"][data-state="open"]')) return
+  term.focus()
+}
+
+const readCsiNumber = (param: number | number[] | undefined, fallback: number): number => {
+  if (typeof param === 'number') return param
+  if (Array.isArray(param)) return param[0] ?? fallback
+  return fallback
+}
 
 const readTerminalTheme = (): ITheme => {
   const styles = getComputedStyle(document.documentElement)
@@ -80,6 +113,8 @@ const writeWithDedup = (
   if (resetIdx !== -1) {
     session.term.reset()
     session.imeContext?.reset()
+    resetKittyKeyboardState(session.kitty)
+    resetHandledShortcutTracker(session.handledKeys)
     session.lastSentCols = 0
     session.lastSentRows = 0
     session.wasAtBottom = true
@@ -256,6 +291,10 @@ export const TerminalView = ({
     let newlyCreated = false
     if (!session) {
       newlyCreated = true
+      const openLink = (uri: string) => {
+        if (!classifyExternalUrl(uri)) return
+        void api.openExternal(uri).catch(() => undefined)
+      }
       const term = new Terminal({
         fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, 'Cascadia Mono', Consolas, monospace",
         fontSize: 14,
@@ -264,12 +303,21 @@ export const TerminalView = ({
         allowProposedApi: true,
         rescaleOverlappingGlyphs: true,
         scrollback: 5000,
+        macOptionIsMeta: true,
+        macOptionClickForcesSelection: api.platform === 'darwin',
+        vtExtensions: { kittyKeyboard: true },
+        linkHandler: {
+          activate: (_event, uri) => openLink(uri),
+          allowNonHttpProtocols: true,
+        },
         theme: readTerminalTheme(),
       })
       const fit = new FitAddon()
       term.loadAddon(fit)
       term.loadAddon(new ClipboardAddon())
-      term.loadAddon(new WebLinksAddon())
+      term.loadAddon(
+        new WebLinksAddon((_event, uri) => openLink(uri), { urlRegex: TERMINAL_LINK_URL_RE })
+      )
       const host = document.createElement('div')
       host.style.width = '100%'
       host.style.height = '100%'
@@ -281,6 +329,8 @@ export const TerminalView = ({
         webgl: null,
         webglRetries: 0,
         imeContext: null,
+        kitty: createKittyKeyboardState(),
+        handledKeys: createHandledShortcutTracker(),
         hydrated: false,
         hydrating: false,
         baseOffset: 0,
@@ -291,16 +341,56 @@ export const TerminalView = ({
         wasAtBottom: true,
         savedViewportY: 0,
       }
-      term.onData((data) => {
-        if (created.hydrating) return
-        created.imeContext?.onTerminalData(data)
-        void api.terminalInput(nodeId, data).catch(() => undefined)
+      term.onData((data) => sendInput(data))
+      // Observe Kitty keyboard mode changes without consuming them (return false so
+      // InputHandler updates xterm's own encoder state alongside ours).
+      term.parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
+        applyKittyKeyboardPush(
+          created.kitty,
+          readCsiNumber(params[0], 0),
+          term.buffer.active.type === 'alternate'
+        )
+        return false
       })
+      term.parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
+        applyKittyKeyboardPop(
+          created.kitty,
+          readCsiNumber(params[0], 1),
+          term.buffer.active.type === 'alternate'
+        )
+        return false
+      })
+      term.parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
+        applyKittyKeyboardSet(
+          created.kitty,
+          readCsiNumber(params[0], 0),
+          readCsiNumber(params[1], 1)
+        )
+        return false
+      })
+      const onAltBufferSwitch = (toAlt: boolean) => (params: (number | number[])[]) => {
+        const isAlt = term.buffer.active.type === 'alternate'
+        for (const param of params) {
+          const mode = readCsiNumber(param, 0)
+          if (mode === 47 || mode === 1047 || mode === 1049) {
+            swapKittyKeyboardBuffer(created.kitty, toAlt, isAlt)
+            break
+          }
+        }
+        return false
+      }
+      term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, onAltBufferSwitch(true))
+      term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, onAltBufferSwitch(false))
       session = created
       sessionsRef.current.set(nodeId, created)
     }
 
     const current = session
+    const sendInput = (data: string) => {
+      if (current.hydrating || sessionsRef.current.get(nodeId) !== current) return
+      current.imeContext?.onTerminalData(data)
+      void api.terminalInput(nodeId, data).catch(() => undefined)
+    }
     current.webglRetries = 0
     // Mount host into the live DOM container BEFORE term.open(host) & attachWebgl so xterm
     // measures real metrics and renders straight to GPU on the active tab.
@@ -308,6 +398,78 @@ export const TerminalView = ({
     if (newlyCreated) {
       current.term.open(current.host)
       current.imeContext = attachTerminalImeContext(current.term, api.platform === 'darwin')
+      const screenElement = current.term.element?.querySelector('.xterm-screen')
+      if (screenElement) {
+        // Registered after term.open() so Linkifier's own mousedown on `.xterm-screen` runs first;
+        // stopping propagation here keeps `.xterm` MouseService from reporting link clicks to TUIs.
+        screenElement.addEventListener('mousedown', (event) => {
+          if (!(event instanceof MouseEvent)) return
+          if (
+            shouldSuppressTerminalMouseReport(event, {
+              platform: api.platform,
+              hoveringLink: screenElement.classList.contains('xterm-cursor-pointer'),
+              mouseTrackingActive: current.term.modes.mouseTrackingMode !== 'none',
+            })
+          ) {
+            event.preventDefault()
+            event.stopPropagation()
+            focusTerminal(current.term)
+          }
+        })
+      }
+      const copySelection = () => {
+        const selection = current.term.getSelection()
+        if (!selection) return
+        navigator.clipboard?.writeText(selection).catch(() => undefined)
+        current.term.clearSelection()
+      }
+      const pasteClipboard = (fallbackData?: string) => {
+        if (!navigator.clipboard?.readText) {
+          if (fallbackData) sendInput(fallbackData)
+          return
+        }
+        navigator.clipboard
+          .readText()
+          // Image-only clipboards (e.g. Win+Shift+S) reject readText() on Chromium.
+          .catch(() => '')
+          .then((text) => {
+            if (sessionsRef.current.get(nodeId) !== current) return
+            if (text) {
+              current.term.paste(text)
+            } else if (fallbackData) {
+              sendInput(fallbackData)
+            }
+          })
+      }
+      current.term.textarea?.addEventListener('blur', () => {
+        resetHandledShortcutTracker(current.handledKeys)
+      })
+      current.term.attachCustomKeyEventHandler((event) => {
+        if (shouldSuppressFollowUpKeyEvent(event, current.handledKeys)) {
+          event.preventDefault()
+          event.stopPropagation()
+          return false
+        }
+        const action = resolveTerminalShortcut(event, {
+          platform: api.platform,
+          hasSelection: current.term.hasSelection(),
+          kittyFlags: current.kitty.flags,
+        })
+        if (action.type === 'passthrough') return true
+        event.preventDefault()
+        event.stopPropagation()
+        markShortcutKeyHandled(event, current.handledKeys)
+        if (action.type === 'copy') {
+          copySelection()
+        } else if (action.type === 'paste') {
+          pasteClipboard()
+        } else if (action.type === 'paste-or-ctrl-v') {
+          pasteClipboard(action.fallbackData)
+        } else if (action.type === 'send') {
+          sendInput(action.data)
+        }
+        return false
+      })
     }
     attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef })
 
@@ -368,8 +530,28 @@ export const TerminalView = ({
             }
           }
 
+          const kittyState = snapshot.kitty_state
           const finishHydration = () => {
             if (sessionsRef.current.get(nodeId) !== current) return
+            if (kittyState) {
+              const isAlt = current.term.buffer.active.type === 'alternate'
+              let seq = ''
+              if (kittyState.alt_active && !isAlt) seq += '\u001b[?1049h'
+              else if (!kittyState.alt_active && isAlt) seq += '\u001b[?1049l'
+              seq += kittyState.alt_active
+                ? buildKittyBufferRestoreSeq(kittyState.alt_flags, kittyState.alt_stack)
+                : buildKittyBufferRestoreSeq(kittyState.main_flags, kittyState.main_stack)
+              current.term.write(seq, () => {
+                if (sessionsRef.current.get(nodeId) === current) {
+                  restoreKittyKeyboardState(current.kitty, kittyState)
+                }
+              })
+            } else if (
+              typeof snapshot.kitty_flags === 'number' &&
+              current.kitty.flags !== snapshot.kitty_flags
+            ) {
+              current.term.write(`\u001b[=${snapshot.kitty_flags};1u`)
+            }
             current.hydrated = true
             current.hydrating = false
             drainPending()
@@ -379,13 +561,19 @@ export const TerminalView = ({
                   return
                 }
                 syncSize(true)
-                current.term.focus()
+                focusTerminal(current.term)
               })
             }
           }
 
-          if (snapshot.data) {
-            current.term.write(snapshot.data, finishHydration)
+          // Seed main-screen Kitty flags/stack while still on the normal buffer so that if the
+          // serialized snapshot enters alt-screen (?1049h), xterm's own encoder saves mainFlags
+          // and restores them when the CLI later exits alt-screen.
+          const mainSeed = kittyState
+            ? buildKittyBufferRestoreSeq(kittyState.main_flags, kittyState.main_stack)
+            : ''
+          if (snapshot.data || mainSeed) {
+            current.term.write(`${mainSeed}${snapshot.data}`, finishHydration)
           } else {
             finishHydration()
           }
@@ -401,7 +589,7 @@ export const TerminalView = ({
                 return
               }
               syncSize(true)
-              current.term.focus()
+              focusTerminal(current.term)
             })
           }
         })
@@ -431,7 +619,7 @@ export const TerminalView = ({
         } else {
           current.term.scrollToLine(current.savedViewportY)
         }
-        current.term.focus()
+        focusTerminal(current.term)
       })
     }
 
