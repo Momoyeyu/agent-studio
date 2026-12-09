@@ -12,6 +12,7 @@ export interface TreeItemProps extends React.HTMLAttributes<HTMLDivElement> {
   onSelect?: () => void
   icon?: React.ReactNode
   label: React.ReactNode
+  actions?: React.ReactNode
   badge?: React.ReactNode
   trailing?: React.ReactNode
   dropIndicator?: 'before' | 'after' | null
@@ -35,6 +36,7 @@ export const TreeItem = ({
   onSelect,
   icon,
   label,
+  actions,
   badge,
   trailing,
   dropIndicator = null,
@@ -109,7 +111,7 @@ export const TreeItem = ({
       tabIndex={editing ? -1 : 0}
       data-selected={selected}
       className={cn(
-        'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2.5 rounded-[var(--as-radius-sm)] pr-2.5 text-[13.5px] outline-none transition-colors select-none',
+        'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2 rounded-[var(--as-radius-sm)] pr-2 text-[13.5px] outline-none transition-colors select-none',
         'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
         selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
         className
@@ -225,8 +227,17 @@ export const TreeItem = ({
         <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
       )}
 
-      {badge && <span className="ml-1 shrink-0">{badge}</span>}
-      {trailing && <span className="ml-1 flex shrink-0 items-center gap-1.5">{trailing}</span>}
+      {((!editing && actions) || badge || trailing) && (
+        <span className="flex shrink-0 items-center gap-1.5">
+          {!editing && actions && (
+            <span className="hidden shrink-0 items-center group-hover:inline-flex group-has-[:focus-visible]:inline-flex">
+              {actions}
+            </span>
+          )}
+          {badge}
+          {trailing}
+        </span>
+      )}
     </div>
   )
 }

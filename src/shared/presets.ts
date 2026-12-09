@@ -22,7 +22,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     },
     resume_args: (sessionId) => ['--resume', sessionId],
     session_capture: { kind: 'glob-newest', pattern: '~/.claude/projects/{cwd_slug}/*.jsonl' },
-    prompt_ready: /(?:^|\n)\s*❯\s*(?:\n|$)/,
+    prompt_ready: /(?:^|\n)\s*❯(?:[\s\u00a0]|$)/,
     paste_style: 'bracketed',
   },
   codex: {
@@ -49,7 +49,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     },
     resume_args: (sessionId) => ['resume', sessionId],
     session_capture: { kind: 'glob-newest', pattern: '~/.codex/sessions/**/*.jsonl' },
-    prompt_ready: /\?\s+for shortcuts/,
+    prompt_ready: /(?:\?\s+for shortcuts|(?:^|\n)\s*›(?:[\s\u00a0]|$))/,
     paste_style: 'bracketed',
   },
   gemini: {
@@ -68,7 +68,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     },
     resume_args: (sessionId) => ['--resume', sessionId],
     session_capture: { kind: 'glob-newest', pattern: '~/.gemini/tmp/*/chats/*.json' },
-    prompt_ready: /Type your message/i,
+    prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
   },
   kimi: {
@@ -86,7 +86,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
       full_access: ['--auto'],
     },
     resume_args: (sessionId) => ['--session', sessionId],
-    prompt_ready: /│\s*>\s*│/,
+    prompt_ready: /(?:[│┃]\s*>\s*[^│┃\n]*[│┃]|(?:^|\n)\s*(?:✨\s*)?[>❯›]\s*(?:$|\n\s*─{4,}))/,
     paste_style: 'bracketed',
   },
   agy: {
@@ -110,7 +110,8 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
       kind: 'stdout-regex',
       pattern: '--conversation[=\\s]+([0-9a-fA-F-]{36})',
     },
-    prompt_ready: /(?:^|\n)\s*>\s*\n\s*(?:─{4,}|\?\s*for shortcuts)/,
+    prompt_ready:
+      /(?:(?:^|\n)\s*[>❯›](?:[\s\u00a0][^\n]*)?\n(?:\s*\n)?\s*(?:─{4,}|\?\s*for shortcuts)|\?\s+for shortcuts)/,
     paste_style: 'bracketed',
   },
   opencode: {
@@ -124,7 +125,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
       full_access: [],
     },
     resume_args: (sessionId) => ['--session', sessionId],
-    prompt_ready: /Ask anything/,
+    prompt_ready: /(?:Ask anything|ctrl\+p\s+commands)/i,
     paste_style: 'bracketed',
   },
   qwen: {
@@ -143,7 +144,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     },
     resume_args: (sessionId) => ['--resume', sessionId],
     session_capture: { kind: 'glob-newest', pattern: '~/.qwen/sessions/**/*.json' },
-    prompt_ready: /Type your message/i,
+    prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
   },
 }

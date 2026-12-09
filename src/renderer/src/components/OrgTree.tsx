@@ -397,7 +397,7 @@ export const OrgTree = ({
                 />
               }
               label={
-                <span className="flex min-w-0 items-center gap-1.5">
+                <span className="flex min-w-0 items-center gap-1">
                   <span className="truncate">{node.name}</span>
                   {node.role === 'leader' && <RoleBadge role={node.role} size={13} />}
                 </span>
@@ -407,6 +407,20 @@ export const OrgTree = ({
               onEditChange={updateDraftName}
               onEditCommit={() => void commitRename(node)}
               onEditCancel={cancelRename}
+              actions={
+                <IconButton
+                  size="xs"
+                  draggable={false}
+                  tooltip="招聘子节点"
+                  tooltipSide="right"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRecruit(node)
+                  }}
+                >
+                  <UserPlus />
+                </IconButton>
+              }
               badge={
                 isDropInside ? (
                   <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-accent-ink">
@@ -418,24 +432,7 @@ export const OrgTree = ({
                   </span>
                 ) : undefined
               }
-              trailing={
-                <>
-                  <IconButton
-                    size="sm"
-                    draggable={false}
-                    tooltip="招聘子节点"
-                    tooltipSide="right"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onRecruit(node)
-                    }}
-                    className="h-7 w-7 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [&_svg]:h-3.5 [&_svg]:w-3.5"
-                  >
-                    <UserPlus />
-                  </IconButton>
-                  <StatusDot status={node.status} size="sm" />
-                </>
-              }
+              trailing={<StatusDot status={node.status} size="sm" />}
             />
           </ContextMenuTrigger>
 
