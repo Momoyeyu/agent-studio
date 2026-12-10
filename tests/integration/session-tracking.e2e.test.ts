@@ -368,6 +368,105 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(k1.db.getNode(worker.id)?.session_id).toBe(w1Session)
   }, 30000)
 
+  it('keeps same-cwd nodes bound to their own forks during concurrent auto-restore even when a later-started node writes first', async () => {
+    const home = makeDir('studio-conc-home-')
+    const rootDir = makeDir('studio-conc-root-')
+    const configDir = makeDir('studio-conc-claude-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    const dbPath = join(home, 'studio.db')
+
+    const bootDelayedKernel = async (autoRestore: boolean) => {
+      const kernel = await bootKernel(dbPath, configDir, { autoRestore })
+      kernel.service.upsertPreset({
+        id: 'fake-claude-delayed',
+        base_preset_id: 'claude',
+        display_name: 'Fake Claude Delayed',
+        command: process.execPath,
+        args: [fixturePath],
+        env: {
+          CLAUDE_CONFIG_DIR: configDir,
+          ...(autoRestore
+            ? {
+                FAKE_SESSION_START_DELAYS: JSON.stringify({
+                  'conc-root': 1200,
+                  'conc-w1': 80,
+                  'conc-w2': 250,
+                }),
+              }
+            : {}),
+        },
+      })
+      return kernel
+    }
+
+    const k1 = await bootDelayedKernel(false)
+    const project = k1.service.createProject({ name: 'conc-p', root_dir: rootDir })
+    const { task, root } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'conc-t',
+      preset_id: 'fake-claude-delayed',
+      root_name: 'conc-root',
+    })
+    const worker1 = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'conc-w1',
+      preset_id: 'fake-claude-delayed',
+    })
+    const worker2 = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'conc-w2',
+      preset_id: 'fake-claude-delayed',
+    })
+    const nodes = [root, worker1, worker2]
+    for (const node of nodes) {
+      await waitFor(() => k1.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
+      const id = extractSessionId(k1, node, 'SESSION_READY')
+      await waitFor(() => k1.db.getNode(node.id)?.session_id === id)
+      k1.pty.writeInput(node.id, `hello from ${node.name}\r`)
+      await waitFor(() =>
+        k1.pty.getHistory(node).includes(`ACK[${node.name}] hello from ${node.name}`)
+      )
+    }
+    const preRestartIds = new Map(nodes.map((n) => [n.id, k1.db.getNode(n.id)?.session_id]))
+
+    await shutdownKernel(k1)
+
+    const k2 = await bootDelayedKernel(true)
+    await waitFor(() => {
+      const phase = k2.recovery.getStatus().phase
+      return phase === 'completed' || phase === 'cancelled'
+    })
+
+    const postRestoreIds = new Map<string, string>()
+    for (const node of nodes) {
+      await waitFor(() => k2.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
+      expect(k2.pty.getHistory(node)).toContain(
+        `RESUME_ARG[${node.name}]=${preRestartIds.get(node.id)}`
+      )
+      postRestoreIds.set(node.id, extractSessionId(k2, node, 'SESSION_READY'))
+    }
+
+    await waitFor(
+      () => nodes.every((n) => k2.db.getNode(n.id)?.session_id === postRestoreIds.get(n.id)),
+      10000,
+      50,
+      () =>
+        nodes
+          .map(
+            (n) =>
+              `${n.name}: pty=${postRestoreIds.get(n.id)} db=${k2.db.getNode(n.id)?.session_id}`
+          )
+          .join(' | ')
+    )
+    await sleep(600)
+    for (const node of nodes) {
+      expect(k2.db.getNode(node.id)?.session_id).toBe(postRestoreIds.get(node.id))
+    }
+  }, 30000)
+
   it.skipIf(process.platform === 'win32')(
     'discovers wrapper-isolated Claude homes when launching via a custom wrapper startup_command',
     async () => {
