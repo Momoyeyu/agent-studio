@@ -43,6 +43,9 @@ export const IPC = {
   EVENT: 'studio:event',
   CLIPBOARD_READ_IMAGE: 'studio:clipboard:read-image',
   CLIPBOARD_RELEASE_IMAGE: 'studio:clipboard:release-image',
+  REPORT_LIST: 'report:list',
+  REPORT_DELETE: 'report:delete',
+  REPORT_MARK_READ: 'report:mark-read',
 } as const
 
 export type ExternalUrlTarget = { kind: 'external'; url: string } | { kind: 'file'; url: string }

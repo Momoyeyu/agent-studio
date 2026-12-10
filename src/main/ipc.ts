@@ -257,4 +257,12 @@ export const registerIpcHandlers = (
         })
       )
   )
+
+  guarded(IPC.REPORT_LIST, (_e, input: { taskId: string }) => kernel.call('report.list', input))
+  guarded(IPC.REPORT_DELETE, (_e, input: { reportId: string }) =>
+    kernel.call('report.delete', input)
+  )
+  guarded(IPC.REPORT_MARK_READ, (_e, input: { taskId: string }) =>
+    kernel.call('report.markRead', input)
+  )
 }
