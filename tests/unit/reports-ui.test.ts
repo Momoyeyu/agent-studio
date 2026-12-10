@@ -66,6 +66,7 @@ const makeReport = (overrides: Partial<UserReport>): UserReport => ({
   task_id: 't-1',
   node_id: 'n-1',
   node_name: 'worker',
+  node_role: 'worker',
   preset_id: 'claude',
   emoji: null,
   title: null,
@@ -277,21 +278,19 @@ describe('report feed helpers', () => {
   })
 
   it('prefers the report role snapshot so leader badges survive node changes or deletion', () => {
-    const leaderReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
-    leaderReport.node_role = 'leader'
+    const leaderReport = makeReport({ node_role: 'leader' })
     expect(resolveReportNodeRole(leaderReport, 'worker')).toBe('leader')
     expect(resolveReportNodeRole(leaderReport, undefined)).toBe('leader')
 
-    const workerReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
-    workerReport.node_role = 'worker'
+    const workerReport = makeReport({ node_role: 'worker' })
     expect(resolveReportNodeRole(workerReport, 'leader')).toBe('worker')
 
-    const legacyReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
+    const legacyReport: Partial<UserReport> = makeReport({})
+    delete legacyReport.node_role
     expect(resolveReportNodeRole(legacyReport, 'leader')).toBe('leader')
     expect(resolveReportNodeRole(legacyReport, undefined)).toBeNull()
 
-    const nullRoleReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
-    nullRoleReport.node_role = null
+    const nullRoleReport = { ...makeReport({}), node_role: null as NodeRole | null }
     expect(resolveReportNodeRole(nullRoleReport, 'worker')).toBe('worker')
   })
 
