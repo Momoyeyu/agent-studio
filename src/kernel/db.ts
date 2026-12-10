@@ -144,7 +144,8 @@ CREATE TABLE IF NOT EXISTS reports (
   emoji TEXT,
   title TEXT,
   body TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  node_role TEXT NOT NULL DEFAULT 'worker'
 );
 CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
 CREATE TABLE IF NOT EXISTS report_read_states (
@@ -264,6 +265,7 @@ const toUserReport = (r: Row): UserReport => ({
   title: r.title === null || r.title === undefined ? null : String(r.title),
   body: String(r.body),
   created_at: Number(r.created_at),
+  node_role: r.node_role === 'leader' ? 'leader' : 'worker',
 })
 
 export class StudioDb {
@@ -280,6 +282,7 @@ export class StudioDb {
     this.migrateParentCascade()
     this.migrateStartupCommand()
     this.migrateSortOrder()
+    this.migrateReportsNodeRole()
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
       this.captureCrashRecoverySnapshot()
@@ -421,6 +424,21 @@ export class StudioDb {
         stmt.run(order, row.id)
         counters.set(key, order + 1)
       }
+    })
+  }
+
+  private migrateReportsNodeRole() {
+    const cols = this.db.prepare('PRAGMA table_info(reports)').all() as Array<{ name: string }>
+    if (cols.some((col) => col.name === 'node_role')) return
+    this.transaction(() => {
+      this.db.exec("ALTER TABLE reports ADD COLUMN node_role TEXT NOT NULL DEFAULT 'worker'")
+      this.db.exec(
+        `UPDATE reports
+         SET node_role = COALESCE(
+           (SELECT n.role FROM nodes n WHERE n.id = reports.node_id),
+           'worker'
+         )`
+      )
     })
   }
 
@@ -1044,6 +1062,7 @@ export class StudioDb {
     emoji: string | null
     title: string | null
     body: string
+    node_role: NodeRole
   }): UserReport {
     const now = Date.now()
     const report: UserReport = {
@@ -1056,11 +1075,12 @@ export class StudioDb {
       title: input.title,
       body: input.body,
       created_at: now,
+      node_role: input.node_role,
     }
     this.db
       .prepare(
-        `INSERT INTO reports (id, task_id, node_id, node_name, preset_id, emoji, title, body, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO reports (id, task_id, node_id, node_name, preset_id, emoji, title, body, created_at, node_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         report.id,
@@ -1071,7 +1091,8 @@ export class StudioDb {
         report.emoji,
         report.title,
         report.body,
-        now
+        now,
+        report.node_role
       )
     return report
   }
