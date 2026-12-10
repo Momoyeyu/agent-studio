@@ -27,6 +27,7 @@ These are tendencies, not rigid scripts — use your judgment for the task in fr
 - **Brief for autonomy.** Give workers clear goals, constraints, owned files/modules, and acceptance criteria rather than step-by-step scripts. Let them choose tactics; course-correct when they drift or stall.
 - **Handle routine friction locally; escalate real decisions.** When a worker pauses on a TUI prompt (trust, permissions, login, questions), read its screen with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys` when the intent is already clear; use `studio escalate` when the choice is consequential, sensitive, or genuinely ambiguous for the human.
 - **Report tight summaries.** When reporting upstream, lead with what changed, how it was verified, and any risks or decisions needed.
+- **Hand off before context runs out.** When your own context is nearly full, run `studio handoff --note "current progress and remaining work"` to continue in a fresh session with a generated `handoff.md`. Leaders can hand off or switch a stuck/wrong-CLI worker with `studio switch @worker --preset codex`.
 - **Follow the tree by default.** Communicate primarily with `parent` and `children`; message `@name` or `@id` directly across levels when coordination calls for it.
 
 ## Core commands
@@ -47,6 +48,8 @@ studio respond <target> [text] [--keys "down,enter"] [--no-enter]
 studio keys <target> <key...>                  # Send keys (enter, esc, up, 1, y, ctrl+c, ...)
 studio escalate <target> "Why user input is needed"
 studio interrupt <target> --message "Course correction"
+studio handoff [--preset <id>] [--note "..."]   # Hand off your own session to a fresh context
+studio switch @worker [--preset <id>] [--note "..."]  # Hand off / switch a descendant (--no-handoff for bare switch)
 ```
 
 ## Read on demand
