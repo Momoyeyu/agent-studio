@@ -114,10 +114,8 @@ export const resolvePresetHomeRoots = (
     return process.env[key]?.trim() || undefined
   }
 
-  const inheritedHome =
-    presetEnv.HOME?.trim() || presetEnv.USERPROFILE?.trim() ? undefined : process.env.HOME?.trim()
   const home = resolveFrom(
-    presetEnv.HOME ?? presetEnv.USERPROFILE ?? inheritedHome ?? baseHome,
+    presetEnv.HOME ?? presetEnv.USERPROFILE ?? baseHome,
     process.cwd(),
     baseHome
   )
@@ -179,6 +177,9 @@ export const resolvePresetHomeRoots = (
   const isWindows = process.platform === 'win32'
   const userProfile = isWindows ? process.env.USERPROFILE?.trim() : undefined
   if (userProfile) pushUnique(roots, resolveFrom(userProfile, home, home))
+  if (!presetEnv.HOME?.trim() && !presetEnv.USERPROFILE?.trim() && process.env.HOME?.trim()) {
+    pushUnique(roots, resolveFrom(process.env.HOME, home, home))
+  }
 
   const appData = envVal('APPDATA') ?? (isWindows ? join(home, 'AppData', 'Roaming') : undefined)
   const localAppData =
