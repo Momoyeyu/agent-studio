@@ -20,6 +20,7 @@ import type {
   RecoverySource,
   StudioMessage,
   Task,
+  UserReport,
 } from '../shared/types.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
@@ -134,6 +135,22 @@ CREATE TABLE IF NOT EXISTS recovery_entries (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL,
+  node_name TEXT NOT NULL,
+  preset_id TEXT,
+  emoji TEXT,
+  title TEXT,
+  body TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
+CREATE TABLE IF NOT EXISTS report_read_states (
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  last_read_at INTEGER NOT NULL
+);
 `
 
 const parseJson = <T>(raw: unknown, fallback: T): T => {
@@ -235,6 +252,18 @@ const toRecoveryEntry = (r: Row): RecoveryEntry => ({
   continued_at:
     r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at),
   updated_at: Number(r.updated_at),
+})
+
+const toUserReport = (r: Row): UserReport => ({
+  id: String(r.id),
+  task_id: String(r.task_id),
+  node_id: String(r.node_id),
+  node_name: String(r.node_name),
+  preset_id: r.preset_id === null || r.preset_id === undefined ? null : String(r.preset_id),
+  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
+  title: r.title === null || r.title === undefined ? null : String(r.title),
+  body: String(r.body),
+  created_at: Number(r.created_at),
 })
 
 export class StudioDb {
@@ -1005,6 +1034,82 @@ export class StudioDb {
     )
       .map(toMessage)
       .reverse()
+  }
+
+  insertUserReport(input: {
+    task_id: string
+    node_id: string
+    node_name: string
+    preset_id: string | null
+    emoji: string | null
+    title: string | null
+    body: string
+  }): UserReport {
+    const now = Date.now()
+    const report: UserReport = {
+      id: randomUUID(),
+      task_id: input.task_id,
+      node_id: input.node_id,
+      node_name: input.node_name,
+      preset_id: input.preset_id,
+      emoji: input.emoji,
+      title: input.title,
+      body: input.body,
+      created_at: now,
+    }
+    this.db
+      .prepare(
+        `INSERT INTO reports (id, task_id, node_id, node_name, preset_id, emoji, title, body, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        report.id,
+        report.task_id,
+        report.node_id,
+        report.node_name,
+        report.preset_id,
+        report.emoji,
+        report.title,
+        report.body,
+        now
+      )
+    return report
+  }
+
+  listUserReports(taskId: string): UserReport[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM reports WHERE task_id = ? ORDER BY created_at ASC, rowid ASC')
+        .all(taskId) as Row[]
+    ).map(toUserReport)
+  }
+
+  getUserReport(id: string): UserReport | undefined {
+    const row = this.db.prepare('SELECT * FROM reports WHERE id = ?').get(id) as Row | undefined
+    return row ? toUserReport(row) : undefined
+  }
+
+  deleteUserReport(id: string): boolean {
+    const result = this.db.prepare('DELETE FROM reports WHERE id = ?').run(id)
+    return Number(result.changes) > 0
+  }
+
+  getReportsLastReadAt(taskId: string): number | null {
+    const row = this.db
+      .prepare('SELECT last_read_at FROM report_read_states WHERE task_id = ?')
+      .get(taskId) as Row | undefined
+    return row?.last_read_at === null || row?.last_read_at === undefined
+      ? null
+      : Number(row.last_read_at)
+  }
+
+  markReportsRead(taskId: string, readAt = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO report_read_states (task_id, last_read_at) VALUES (?, ?)
+         ON CONFLICT(task_id) DO UPDATE SET last_read_at = MAX(last_read_at, excluded.last_read_at)`
+      )
+      .run(taskId, readAt)
   }
 
   getRecoverySettings(): RecoverySettings {
