@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isAgentBusyScreen, isPromptReady } from '../../src/kernel/input-writer.ts'
-import { attachTerminalImeContext } from '../../src/renderer/src/components/ime-context.ts'
+import {
+  advanceImeContext,
+  attachTerminalImeContext,
+  encodeDeferredKittyKey,
+  getTextareaContextValue,
+  shouldDeferKeyToBeforeInput,
+} from '../../src/renderer/src/components/ime-context.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 describe('status detection: isAgentBusyScreen & isPromptReady', () => {
@@ -237,5 +243,462 @@ describe('IME helper textarea synchronization timing', () => {
     } finally {
       handle.dispose()
     }
+  })
+})
+
+describe('IME direct-commit punctuation via beforeinput (macOS SCIM)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const keyEvent = (overrides: Partial<KeyboardEvent> & { key: string }): KeyboardEvent => {
+    const ev: Record<string, unknown> = {
+      type: 'keydown',
+      keyCode: 0,
+      isComposing: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      ...overrides,
+    }
+    ev.preventDefault = () => {
+      ev.defaultPrevented = true
+    }
+    return ev as unknown as KeyboardEvent
+  }
+
+  const beforeInputEvent = (data: string, inputType = 'insertText') =>
+    Object.assign(new Event('beforeinput', { cancelable: true }), { data, inputType })
+
+  it('defers only unmodified single non-ASCII keydowns outside composition', () => {
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190 })).toBe(true)
+    expect(shouldDeferKeyToBeforeInput({ key: '？', keyCode: 191, shiftKey: true })).toBe(true)
+    expect(shouldDeferKeyToBeforeInput({ key: 'é', keyCode: 0 })).toBe(true)
+    expect(shouldDeferKeyToBeforeInput({ key: '😀', keyCode: 0 })).toBe(true)
+
+    expect(shouldDeferKeyToBeforeInput({ key: '.', keyCode: 190 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '1', keyCode: 49 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: 'Enter', keyCode: 13 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: 'Dead', keyCode: 0 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: 'Process', keyCode: 229 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 229 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190, isComposing: true })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190, metaKey: true })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190, ctrlKey: true })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '≥', keyCode: 190, altKey: true })).toBe(false)
+  })
+
+  it('uses the IME-committed beforeinput text instead of the pre-translated keydown.key', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      ownerDocument: { dispatchEvent: () => true },
+      setSelectionRange(start: number, end: number) {
+        textarea.selectionStart = start
+        textarea.selectionEnd = end
+      },
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const termStub = {
+      textarea,
+      input: (data: string) => handle.onTerminalData(data),
+    }
+    const handle = attachTerminalImeContext(
+      termStub as unknown as Parameters<typeof attachTerminalImeContext>[0]
+    )
+    const inputSpy = vi.spyOn(termStub, 'input')
+    try {
+      handle.onTerminalData('0.4')
+      expect(textarea.value).toBe(' 0.4')
+
+      // SCIM pre-translates NSEvent.characters to '。', so keydown.key is '。' even after a digit,
+      // while SCIM's TSM handler commits '.' via insertText -> beforeinput.
+      const down = keyEvent({ key: '。', keyCode: 190 })
+      expect(handle.handleKeyEvent(down)).toBe(false)
+      expect(down.defaultPrevented).toBe(false)
+      expect(inputSpy).not.toHaveBeenCalled()
+
+      const beforeInput = beforeInputEvent('.')
+      textarea.dispatchEvent(beforeInput)
+      expect(beforeInput.defaultPrevented).toBe(true)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(inputSpy).toHaveBeenCalledWith('.', true)
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(textarea.value).toBe(' 0.4.')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([5, 5])
+
+      // After Chinese text, SCIM commits '。' via insertText.
+      handle.onTerminalData(' ')
+      handle.onTerminalData('好')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(handle.handleKeyEvent(keyEvent({ key: '。', keyCode: 190 }))).toBe(false)
+      textarea.dispatchEvent(beforeInputEvent('。'))
+      expect(inputSpy).toHaveBeenCalledTimes(2)
+      expect(inputSpy).toHaveBeenLastCalledWith('。', true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(textarea.value).toBe(' 好。')
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('falls back to keydown.key when beforeinput never arrives, and commits keypress layouts via beforeinput', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange() {},
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const inputSpy = vi.fn()
+    const handle = attachTerminalImeContext({
+      textarea,
+      input: inputSpy,
+    } as unknown as Parameters<typeof attachTerminalImeContext>[0])
+    try {
+      // Fallback: keydown not followed by beforeinput or keypress.
+      expect(handle.handleKeyEvent(keyEvent({ key: '。', keyCode: 190 }))).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(inputSpy).toHaveBeenCalledWith('。', true)
+
+      // International keyboard layout (e.g. Cyrillic): skip xterm's raw _keyPress without
+      // canceling the event so beforeinput commits once without a transient dirty textarea write.
+      expect(handle.handleKeyEvent(keyEvent({ key: 'й', keyCode: 81, code: 'KeyQ' }))).toBe(false)
+      const press = keyEvent({
+        type: 'keypress',
+        key: 'й',
+        code: 'KeyQ',
+        charCode: 1081,
+      } as Partial<KeyboardEvent> & {
+        key: string
+      })
+      expect(handle.handleKeyEvent(press)).toBe(false)
+      expect(press.defaultPrevented).toBe(false)
+      const beforeInput = beforeInputEvent('й')
+      textarea.dispatchEvent(beforeInput)
+      expect(beforeInput.defaultPrevented).toBe(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(2)
+      expect(inputSpy).toHaveBeenLastCalledWith('й', true)
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('emits paired Kitty CSI-u press/repeat/release under flags=31 with no raw printables or orphan releases', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange() {},
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    let kittyFlags = 31
+    const chunks: string[] = []
+    const handle = attachTerminalImeContext(
+      {
+        textarea,
+        input: (data: string) => chunks.push(data),
+      } as unknown as Parameters<typeof attachTerminalImeContext>[0],
+      true,
+      () => kittyFlags
+    )
+
+    const auditKittyBytes = (stream: string[]) => {
+      const rawPrintable: string[] = []
+      const presses: string[] = []
+      const repeats: string[] = []
+      const orphanReleases: string[] = []
+      const pressedKeys: number[] = []
+      const csiU = new RegExp(`${'\u001b'}\\[([\\d;:]*)u`, 'g')
+      for (const chunk of stream) {
+        const csiMatches = [...chunk.matchAll(csiU)]
+        const stripped = chunk.replace(csiU, '')
+        if (stripped) rawPrintable.push(stripped)
+        for (const match of csiMatches) {
+          const fields = (match[1] ?? '').split(';')
+          const key = Number(fields[0]?.split(':')[0])
+          const modParts = (fields[1] ?? '').split(':')
+          const eventType = modParts[1] ? Number(modParts[1]) : 1
+          if (eventType === 3) {
+            if (!pressedKeys.includes(key)) orphanReleases.push(match[0])
+          } else {
+            pressedKeys.push(key)
+            if (eventType === 2) repeats.push(match[0])
+            else presses.push(match[0])
+          }
+        }
+      }
+      return { rawPrintable, presses, repeats, orphanReleases }
+    }
+
+    try {
+      // SCIM `0.4.1`: '.' is pre-translated to '。' on keydown/keyup but committed as '.'.
+      chunks.length = 0
+      for (const ch of ['0', '.', '4', '.', '1']) {
+        const isDot = ch === '.'
+        const code = isDot ? 'Period' : `Digit${ch}`
+        const keyCode = isDot ? 190 : ch.charCodeAt(0)
+        const key = isDot ? '。' : ch
+        if (isDot) {
+          expect(handle.handleKeyEvent(keyEvent({ key, code, keyCode }))).toBe(false)
+          textarea.dispatchEvent(beforeInputEvent(ch))
+        } else {
+          chunks.push(`\u001b[${ch.charCodeAt(0)};;${ch.charCodeAt(0)}u`)
+        }
+        if (isDot) {
+          expect(handle.handleKeyEvent(keyEvent({ type: 'keyup', key, code, keyCode }))).toBe(false)
+        } else {
+          chunks.push(`\u001b[${ch.charCodeAt(0)};1:3u`)
+        }
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(chunks).toEqual([
+        '\u001b[48;;48u',
+        '\u001b[48;1:3u',
+        '\u001b[46;;46u',
+        '\u001b[46;1:3u',
+        '\u001b[52;;52u',
+        '\u001b[52;1:3u',
+        '\u001b[46;;46u',
+        '\u001b[46;1:3u',
+        '\u001b[49;;49u',
+        '\u001b[49;1:3u',
+      ])
+      const scimAudit = auditKittyBytes(chunks)
+      expect(scimAudit.rawPrintable).toEqual([])
+      expect(scimAudit.orphanReleases).toEqual([])
+
+      // SCIM `。` (after Chinese) and Shift+/ `？`.
+      chunks.length = 0
+      expect(handle.handleKeyEvent(keyEvent({ key: '。', code: 'Period', keyCode: 190 }))).toBe(
+        false
+      )
+      textarea.dispatchEvent(beforeInputEvent('。'))
+      expect(
+        handle.handleKeyEvent(keyEvent({ type: 'keyup', key: '。', code: 'Period', keyCode: 190 }))
+      ).toBe(false)
+      expect(
+        handle.handleKeyEvent(keyEvent({ key: '？', code: 'Slash', keyCode: 191, shiftKey: true }))
+      ).toBe(false)
+      textarea.dispatchEvent(beforeInputEvent('？'))
+      expect(
+        handle.handleKeyEvent(
+          keyEvent({ type: 'keyup', key: '？', code: 'Slash', keyCode: 191, shiftKey: true })
+        )
+      ).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(chunks).toEqual([
+        '\u001b[12290;;12290u',
+        '\u001b[12290;1:3u',
+        '\u001b[65311:65311;2;65311u',
+        '\u001b[65311:65311;2:3u',
+      ])
+      const punctAudit = auditKittyBytes(chunks)
+      expect(punctAudit.rawPrintable).toEqual([])
+      expect(punctAudit.orphanReleases).toEqual([])
+
+      // German `ü` long-press: 1 press + 3 autorepeats + 1 release.
+      chunks.length = 0
+      for (let i = 0; i < 4; i += 1) {
+        expect(
+          handle.handleKeyEvent(
+            keyEvent({ key: 'ü', code: 'BracketLeft', keyCode: 186, repeat: i > 0 })
+          )
+        ).toBe(false)
+        textarea.dispatchEvent(beforeInputEvent('ü'))
+      }
+      expect(
+        handle.handleKeyEvent(
+          keyEvent({ type: 'keyup', key: 'ü', code: 'BracketLeft', keyCode: 186 })
+        )
+      ).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      const deAudit = auditKittyBytes(chunks)
+      expect(deAudit.rawPrintable).toEqual([])
+      expect(deAudit.orphanReleases).toEqual([])
+      expect(deAudit.presses).toEqual(['\u001b[252;;252u'])
+      expect(deAudit.repeats).toEqual([
+        '\u001b[252;1:2;252u',
+        '\u001b[252;1:2;252u',
+        '\u001b[252;1:2;252u',
+      ])
+      expect(chunks[4]).toBe('\u001b[252;1:3u')
+
+      // Without associated-text flag (flags=15), repeat is encoded as `:2u`.
+      kittyFlags = 15
+      chunks.length = 0
+      expect(
+        handle.handleKeyEvent(
+          keyEvent({ key: 'ü', code: 'BracketLeft', keyCode: 186, repeat: true })
+        )
+      ).toBe(false)
+      textarea.dispatchEvent(beforeInputEvent('ü'))
+      expect(chunks).toEqual(['\u001b[252;1:2u'])
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('preserves full non-BMP code points when keypress carries a >0xFFFF charCode', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange() {},
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const inputSpy = vi.fn()
+    const handle = attachTerminalImeContext({
+      textarea,
+      input: inputSpy,
+    } as unknown as Parameters<typeof attachTerminalImeContext>[0])
+    try {
+      // With beforeinput following keypress.
+      expect(handle.handleKeyEvent(keyEvent({ key: '😀', code: 'KeyE', keyCode: 69 }))).toBe(false)
+      const press = keyEvent({
+        type: 'keypress',
+        key: '😀',
+        code: 'KeyE',
+        charCode: 0x1f600,
+      } as Partial<KeyboardEvent> & {
+        key: string
+      })
+      expect(handle.handleKeyEvent(press)).toBe(false)
+      expect(press.defaultPrevented).toBe(true)
+      textarea.dispatchEvent(beforeInputEvent('😀'))
+      expect(handle.handleKeyEvent(keyEvent({ type: 'keyup', key: '😀', code: 'KeyE' }))).toBe(
+        false
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(inputSpy).toHaveBeenCalledWith('😀', true)
+      expect(inputSpy).not.toHaveBeenCalledWith('', true)
+
+      // Without beforeinput (canceling keypress suppresses native insertion): 0ms fallback sends '😀'.
+      inputSpy.mockClear()
+      expect(handle.handleKeyEvent(keyEvent({ key: '😀', code: 'KeyE', keyCode: 69 }))).toBe(false)
+      expect(handle.handleKeyEvent(press)).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(inputSpy).toHaveBeenCalledWith('😀', true)
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('does not fall back to keydown.key on empty-string insertText commits', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange() {},
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const inputSpy = vi.fn()
+    const handle = attachTerminalImeContext(
+      { textarea, input: inputSpy } as unknown as Parameters<typeof attachTerminalImeContext>[0],
+      true,
+      () => 31
+    )
+    try {
+      expect(handle.handleKeyEvent(keyEvent({ key: '。', code: 'Period', keyCode: 190 }))).toBe(
+        false
+      )
+      textarea.dispatchEvent(beforeInputEvent(''))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).not.toHaveBeenCalled()
+      // No press was emitted, so keyup must not emit an orphan release either.
+      expect(
+        handle.handleKeyEvent(keyEvent({ type: 'keyup', key: '。', code: 'Period', keyCode: 190 }))
+      ).toBe(false)
+      expect(inputSpy).not.toHaveBeenCalled()
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('leaves 229 / composing Japanese and Korean first keys on xterm native composition path', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange() {},
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const inputSpy = vi.fn()
+    const handle = attachTerminalImeContext({
+      textarea,
+      input: inputSpy,
+    } as unknown as Parameters<typeof attachTerminalImeContext>[0])
+    try {
+      // Japanese Kotoeri kana input and Roman input both mark the first key with keyCode 229.
+      expect(shouldDeferKeyToBeforeInput({ key: 'ち', keyCode: 229 })).toBe(false)
+      expect(handle.handleKeyEvent(keyEvent({ key: 'ち', keyCode: 229, code: 'KeyA' }))).toBe(true)
+      expect(shouldDeferKeyToBeforeInput({ key: 'a', keyCode: 229 })).toBe(false)
+      expect(handle.handleKeyEvent(keyEvent({ key: 'a', keyCode: 229, code: 'KeyA' }))).toBe(true)
+
+      // Korean 2-set composing keydown (isComposing) stays native.
+      expect(shouldDeferKeyToBeforeInput({ key: 'ㅗ', keyCode: 72, isComposing: true })).toBe(false)
+      expect(
+        handle.handleKeyEvent(keyEvent({ key: 'ㅗ', keyCode: 72, code: 'KeyH', isComposing: true }))
+      ).toBe(true)
+
+      // Cold-load non-229 keydown immediately followed by compositionstart cancels deferral.
+      expect(handle.handleKeyEvent(keyEvent({ key: 'ㅗ', keyCode: 72, code: 'KeyH' }))).toBe(false)
+      textarea.dispatchEvent(new Event('compositionstart'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).not.toHaveBeenCalled()
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('matches xterm Kitty CSI-u encoding across flag combinations', () => {
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 0, 1)).toBeNull()
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 1, 1)).toBe('ü')
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 1, 3)).toBeNull()
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 3, 1)).toBe('ü')
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 3, 3)).toBe('\u001b[252;1:3u')
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 9, 1)).toBe('\u001b[252u')
+    expect(encodeDeferredKittyKey({ key: 'ü' }, 9, 3)).toBeNull()
+    expect(encodeDeferredKittyKey({ key: 'Ф', code: 'KeyA', shiftKey: true }, 31, 1)).toBe(
+      '\u001b[97:1060;2;1060u'
+    )
+    expect(encodeDeferredKittyKey({ key: '！', code: 'Digit1', shiftKey: true }, 31, 1)).toBe(
+      '\u001b[49:65281;2;65281u'
+    )
+    expect(encodeDeferredKittyKey({ key: '😀' }, 31, 1)).toBeNull()
   })
 })
