@@ -158,6 +158,7 @@ export const startControlServer = async (input: {
           model: typeof body.model === 'string' ? body.model : null,
           mode: (body.mode as PermissionMode | undefined) ?? 'default',
           startup_command: typeof body.startup_command === 'string' ? body.startup_command : null,
+          session_id: typeof body.session_id === 'string' ? body.session_id : null,
         })
       }
       case 'task.rename':
@@ -217,6 +218,7 @@ export const startControlServer = async (input: {
                 : typeof body.command === 'string'
                   ? body.command
                   : null,
+            session_id: typeof body.session_id === 'string' ? body.session_id : null,
             cwd: typeof body.cwd === 'string' ? body.cwd : null,
             brief: typeof body.brief === 'string' ? body.brief : null,
             start: body.start !== false,

@@ -208,6 +208,68 @@ describe('validateSwitchRequest', () => {
         nextStartupCommand: 'claude --continue',
       })
     ).not.toThrow()
+
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        previousBrand: 'claude',
+        nextBrand: 'claude',
+        previousSessionId: uuid,
+        previousStartupCommand: `claude "--resume" ${uuid}`,
+        nextStartupCommand: `claude "--resume" ${uuid}`,
+      })
+    ).not.toThrow()
+
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        previousBrand: 'claude',
+        nextBrand: 'claude',
+        previousSessionId: uuid,
+        nextStartupCommand: `claude --resume="${uuid}"`,
+      })
+    ).not.toThrow()
+  })
+
+  it('does not false-positive on shell -c scripts, prompt text containing -c, or codex exec prompts', () => {
+    for (const nextStartupCommand of [
+      'sh -c "claude --model sonnet"',
+      'claude --append-system-prompt "use -c carefully"',
+      'claude --append-system-prompt "--continue"',
+      'codex exec resume "the deployment"',
+    ]) {
+      expect(() =>
+        validateSwitchRequest({
+          ...base,
+          previousBrand: 'claude',
+          nextBrand: 'bash',
+          nextStartupCommand,
+        })
+      ).not.toThrow()
+    }
+  })
+
+  it('rejects shell-wrapped resume commands consistently even when brand inference differs', () => {
+    const uuid = '11111111-2222-4333-8444-555555555555'
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        previousBrand: 'claude',
+        nextBrand: 'bash',
+        previousSessionId: uuid,
+        nextStartupCommand: `bash -lc "claude --resume ${uuid}"`,
+      })
+    ).toThrow(/同一个会话/)
+
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        previousBrand: 'claude',
+        nextBrand: 'bash',
+        previousSessionId: 'different-session',
+        nextStartupCommand: `bash -lc "claude --resume ${uuid}"`,
+      })
+    ).toThrow(/--resume/)
   })
 
   it('rejects custom startup commands that still point back to the predecessor session after stripping', () => {
