@@ -222,6 +222,19 @@ describe('validateSwitchRequest', () => {
 })
 
 describe('buildHandoffPrompt', () => {
+  const assertMinimalistGuidance = (prompt: string) => {
+    expect(prompt).toContain('若交接时有未完成的工作或待响应的指令就继续完成')
+    expect(prompt).toContain('如果没有，只需简要确认已继承上下文并待命')
+    expect(prompt).toContain('不要自行编造「下一步」')
+    expect(prompt).not.toContain('接力确认')
+    expect(prompt).not.toContain('接力步骤')
+    expect(prompt).not.toContain('步骤：')
+    expect(prompt).not.toContain('目标、进度、下一步')
+    expect(prompt).not.toContain('再继续执行')
+    expect(prompt).not.toContain('再接续执行')
+    expect(prompt).not.toMatch(/^\d+\.\s/m)
+  }
+
   it('generates a concise universal lazy-loading handoff prompt with optional note and team guidance', () => {
     const prompt = buildHandoffPrompt({
       nodeId: 'n-boss1234',
@@ -240,15 +253,21 @@ describe('buildHandoffPrompt', () => {
 
     expect(prompt).toContain('[Agent Studio 会话接力]')
     expect(prompt).toContain('boss')
+    expect(prompt).toContain('n-boss1234')
+    expect(prompt).toContain('leader')
+    expect(prompt).toContain('v2-launch')
+    expect(prompt).toContain('Antigravity')
     expect(prompt).toContain('f4951806-d1d4-402b-a654-a9916884e971')
     expect(prompt).toContain('/path/to/transcript.jsonl')
+    expect(prompt).toContain('勿整文件读入')
     expect(prompt).toContain('/repo/.agent-studio/tasks/t1/logs/n-boss1234.log')
     expect(prompt).toContain('前序额度用完，请继续完成发布前验证')
-    expect(prompt).toContain('最近发送的 5 条')
+    expect(prompt).toContain('继承前序上下文')
     expect(prompt).toContain('studio whoami')
+    assertMinimalistGuidance(prompt)
   })
 
-  it('omits team CLI step for solo tasks and handles missing session ID gracefully', () => {
+  it('omits team CLI hint for solo tasks and handles missing session ID gracefully', () => {
     const prompt = buildHandoffPrompt({
       nodeId: 'n-solo1111',
       nodeName: 'boss',
@@ -267,6 +286,69 @@ describe('buildHandoffPrompt', () => {
     expect(prompt).toContain('尚未捕获')
     expect(prompt).not.toContain('studio whoami')
     expect(prompt).not.toContain('交接备注')
+    assertMinimalistGuidance(prompt)
+  })
+
+  it('keeps the materialized handoff.md branch minimal without rigid steps or forced next actions', () => {
+    const prompt = buildHandoffPrompt({
+      nodeId: 'n-worker01',
+      nodeName: 'worker-1',
+      nodeRole: 'worker',
+      taskName: 'v041-release',
+      isTeamTask: true,
+      previousCliLabel: 'Claude Code',
+      previousBrand: 'claude',
+      previousSessionId: 'sess-prev-1',
+      transcriptPaths: ['/Users/u/.claude/projects/p/sess-prev-1.jsonl'],
+      terminalLogPath: '/repo/.agent-studio/tasks/t3/logs/n-worker01.log',
+      terminalLogBytes: 4096,
+      handoffNote: '已完成联调，暂未安排新任务',
+      handoffFilePath: '.agent-studio/tasks/t3/handoffs/20261209-n-worker01/handoff.md',
+    })
+
+    expect(prompt).toContain('[Agent Studio 会话接力]')
+    expect(prompt).toContain('worker-1')
+    expect(prompt).toContain('n-worker01')
+    expect(prompt).toContain('worker')
+    expect(prompt).toContain('v041-release')
+    expect(prompt).toContain('Claude Code')
+    expect(prompt).toContain('sess-prev-1')
+    expect(prompt).toContain('已完成联调，暂未安排新任务')
+    expect(prompt).toContain('.agent-studio/tasks/t3/handoffs/20261209-n-worker01/handoff.md')
+    expect(prompt).toContain('/Users/u/.claude/projects/p/sess-prev-1.jsonl')
+    expect(prompt).toContain('按需局部查询，勿整文件读入')
+    expect(prompt).toContain('请先阅读交接摘要继承上下文')
+    expect(prompt).toContain('studio whoami')
+    assertMinimalistGuidance(prompt)
+  })
+
+  it('omits note, transcript, and team hints in the handoff.md branch when absent', () => {
+    const prompt = buildHandoffPrompt({
+      nodeId: 'n-solo2222',
+      nodeName: 'solo',
+      nodeRole: 'leader',
+      taskName: 'solo-task',
+      isTeamTask: false,
+      previousCliLabel: 'Codex',
+      previousBrand: 'codex',
+      previousSessionId: null,
+      transcriptPaths: [],
+      terminalLogPath: null,
+      terminalLogBytes: 0,
+      handoffNote: '   ',
+      handoffFilePath: '/repo/.agent-studio/tasks/t4/handoffs/h/handoff.md',
+    })
+
+    expect(prompt).toContain('/repo/.agent-studio/tasks/t4/handoffs/h/handoff.md')
+    expect(prompt).toContain('尚未捕获')
+    expect(prompt).toContain('请先阅读交接摘要继承上下文')
+    expect(prompt).not.toContain('交接备注')
+    expect(prompt).not.toContain('原生记录')
+    expect(prompt).not.toContain('studio whoami')
+    expect(prompt).not.toContain('接力确认')
+    expect(prompt).not.toContain('步骤：')
+    expect(prompt).toContain('若交接时有未完成的工作或待响应的指令就继续完成')
+    expect(prompt).toContain('不要自行编造「下一步」')
   })
 
   it('locates and captures Kimi Code 2.9+ (~/.kimi-code) sessions and transcripts', () => {
