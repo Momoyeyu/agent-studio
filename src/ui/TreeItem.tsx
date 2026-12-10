@@ -67,7 +67,10 @@ export const TreeItem = ({
   }, [])
 
   useEffect(() => {
-    if (!editing) return
+    if (!editing) {
+      settledRef.current = false
+      return
+    }
     settledRef.current = false
     composingRef.current = false
     lastCompositionEndRef.current = 0
@@ -168,6 +171,7 @@ export const TreeItem = ({
           e.stopPropagation()
           onToggleExpand?.()
         }}
+        onDoubleClick={(e) => e.stopPropagation()}
         className={cn(
           'flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--as-radius-xs)] text-muted transition-colors hover:bg-fill-2 hover:text-ink',
           !hasChildren && 'invisible'
@@ -228,7 +232,7 @@ export const TreeItem = ({
       )}
 
       {((!editing && actions) || badge || trailing) && (
-        <span className="flex shrink-0 items-center gap-1.5">
+        <span data-no-rename="" className="flex shrink-0 items-center gap-1.5">
           {!editing && actions && (
             <span className="hidden shrink-0 items-center group-hover:inline-flex group-has-[:focus-visible]:inline-flex">
               {actions}

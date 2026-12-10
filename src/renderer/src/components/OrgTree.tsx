@@ -31,6 +31,11 @@ import type {
   NodeMovePosition,
 } from '../../../shared/types.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
+import {
+  isTreeRenameTarget,
+  resolveRenameCommit,
+  shouldStartTreeRename,
+} from './org-tree-interactions.ts'
 
 interface OrgTreeProps {
   nodes: AgentNode[]
@@ -86,7 +91,8 @@ export const OrgTree = ({
   const treeRef = useRef<HTMLDivElement>(null)
   const renameFromMenuRef = useRef<string | null>(null)
   const draftNameRef = useRef('')
-  const renameSubmittingRef = useRef(false)
+  const renameSubmittingIdRef = useRef<string | null>(null)
+  const lastExcludedPressRef = useRef<{ nodeId: string; time: number } | null>(null)
   const draggingIdRef = useRef<string | null>(null)
   const dropIndicatorRef = useRef<DropIndicator | null>(null)
   const hoverExpandTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -215,6 +221,7 @@ export const OrgTree = ({
   }, [])
 
   const startRename = (node: AgentNode) => {
+    if (renamingId === node.id) return
     draftNameRef.current = node.name
     setDraftName(node.name)
     setRenamingId(node.id)
@@ -225,24 +232,24 @@ export const OrgTree = ({
     setDraftName(value)
   }
 
-  const cancelRename = () => {
+  const cancelRename = (nodeId: string) => {
     renameFromMenuRef.current = null
-    setRenamingId(null)
+    setRenamingId((current) => (current === nodeId ? null : current))
   }
 
   const commitRename = async (node: AgentNode) => {
-    if (renameSubmittingRef.current) return
-    const next = draftNameRef.current.trim()
+    if (renameSubmittingIdRef.current === node.id) return
+    const next = resolveRenameCommit(node.name, draftNameRef.current)
     renameFromMenuRef.current = null
-    setRenamingId(null)
-    if (!next || next === node.name) return
-    renameSubmittingRef.current = true
+    setRenamingId((current) => (current === node.id ? null : current))
+    if (!next) return
+    renameSubmittingIdRef.current = node.id
     try {
       await onRename(node, next)
     } catch (err) {
       toast.error(errorMessage(err))
     } finally {
-      renameSubmittingRef.current = false
+      if (renameSubmittingIdRef.current === node.id) renameSubmittingIdRef.current = null
     }
   }
 
@@ -436,7 +443,23 @@ export const OrgTree = ({
               expanded={expanded}
               onToggleExpand={() => toggleCollapse(node.id)}
               onSelect={() => onSelect(node.id)}
-              onDoubleClick={() => startRename(node)}
+              onPointerDownCapture={(e) => {
+                if (e.button !== 0) return
+                if (!isTreeRenameTarget(e.target, e.currentTarget)) {
+                  lastExcludedPressRef.current = { nodeId: node.id, time: Date.now() }
+                }
+              }}
+              onDoubleClick={(e) => {
+                const lastExcluded = lastExcludedPressRef.current
+                const shouldRename = shouldStartTreeRename({
+                  target: e.target,
+                  currentTarget: e.currentTarget,
+                  isEditing,
+                  isDragging: draggingIdRef.current !== null,
+                  lastExcludedPressAt: lastExcluded?.nodeId === node.id ? lastExcluded.time : null,
+                })
+                if (shouldRename) startRename(node)
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'F2' && !isEditing) {
                   e.preventDefault()
@@ -461,7 +484,7 @@ export const OrgTree = ({
               editValue={draftName}
               onEditChange={updateDraftName}
               onEditCommit={() => void commitRename(node)}
-              onEditCancel={cancelRename}
+              onEditCancel={() => cancelRename(node.id)}
               actions={
                 <IconButton
                   size="xs"
