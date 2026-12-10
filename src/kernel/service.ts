@@ -39,6 +39,8 @@ import { extractSessionIdFromCommand, locateSessionTranscripts } from './session
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
+const AGENT_HANDOFF_COOLDOWN_MS = 30_000
+
 const stableInteractionKey = (
   match: Pick<NodeInteractionState, 'kind' | 'label' | 'excerpt'>
 ): string => {
@@ -59,6 +61,7 @@ const stableInteractionKey = (
 
 export class StudioService {
   private readonly handoffs = new Map<string, NodeHandoffState>()
+  private readonly agentHandoffCooldowns = new Map<string, number>()
   private readonly interactions = new Map<string, NodeInteractionState>()
   private readonly activeInteractionKeys = new Map<string, string>()
   private readonly dismissedInteractionKeys = new Map<string, string>()
@@ -229,10 +232,12 @@ export class StudioService {
   private assertInteractionTargetAccess(
     callerId: string | null | undefined,
     target: AgentNode,
-    action: 'send keys to' | 'escalate'
+    action: 'send keys to' | 'escalate' | 'switch',
+    options: { allowSelf?: boolean } = {}
   ) {
     if (!callerId) return
     if (target.id === callerId) {
+      if (options.allowSelf) return
       throw new Error(`Cannot ${action} yourself; target a descendant node`)
     }
     const visited = new Set<string>([target.id])
@@ -242,7 +247,11 @@ export class StudioService {
       visited.add(cursor.parent_id)
       cursor = this.db.getNode(cursor.parent_id) ?? null
     }
-    throw new Error(`Permission denied: agents can only ${action} their own descendant nodes`)
+    throw new Error(
+      options.allowSelf
+        ? `Permission denied: agents can only ${action} themselves or their own descendant nodes`
+        : `Permission denied: agents can only ${action} their own descendant nodes`
+    )
   }
 
   async sendNodeKeys(
@@ -471,7 +480,10 @@ export class StudioService {
       if (!caller.parent_id) throw new Error('Root leader has no parent')
       return this.requireNode(caller.parent_id)
     }
-    if (key === 'self' && callerId) return this.requireNode(callerId)
+    if (key === 'self') {
+      if (!callerId) throw new Error('"self" requires an agent caller')
+      return this.requireNode(callerId)
+    }
     const direct = this.db.getNode(key)
     if (direct && direct.task_id === taskId) return direct
     const byName = this.db.getNodeByName(taskId, key)
@@ -800,15 +812,38 @@ export class StudioService {
     return { preset: null, brand: presetId || 'custom', label: presetId || 'custom' }
   }
 
-  async switchNode(input: SwitchNodeInput): Promise<SwitchNodeResult> {
+  async switchNode(input: SwitchNodeInput, callerId?: string | null): Promise<SwitchNodeResult> {
     const task = this.requireTask(input.task_id)
-    const initialNode = this.resolveNode(task.id, input.target)
+    if (callerId) {
+      const caller = this.requireNode(callerId)
+      if (caller.task_id !== task.id) throw new Error('Node not found in scope')
+    }
+    const handoff = callerId ? input.handoff !== false : input.handoff === true
+    const initialNode = this.resolveNode(task.id, input.target, callerId)
+    this.assertNodeInCallerScope(initialNode.id, callerId)
+    this.assertInteractionTargetAccess(callerId, initialNode, 'switch', { allowSelf: true })
+    if (callerId && initialNode.id === callerId && !handoff) {
+      throw new Error(
+        'Permission denied: agents cannot switch themselves without handoff; use "studio handoff" to preserve context'
+      )
+    }
+    if (callerId && handoff) {
+      const lastHandoffAt = this.agentHandoffCooldowns.get(initialNode.id)
+      if (lastHandoffAt !== undefined) {
+        const elapsed = Date.now() - lastHandoffAt
+        if (elapsed < AGENT_HANDOFF_COOLDOWN_MS) {
+          const retrySec = Math.ceil((AGENT_HANDOFF_COOLDOWN_MS - elapsed) / 1000)
+          throw new Error(
+            `Handoff cooldown: @${initialNode.name} started a handoff less than 30s ago. Retry in ~${retrySec}s (prevents repeated handoffs on startup).`
+          )
+        }
+      }
+    }
 
     // Probe session capture one last time before stopping the predecessor process.
     this.pty.flushSessionCapture(initialNode.id)
     const prevNode = this.requireNode(initialNode.id)
 
-    const handoff = input.handoff === true
     const prevMeta = this.resolvePresetMetadata(prevNode.preset_id, prevNode.startup_command)
     const prevEffectiveSessionId =
       prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
@@ -868,6 +903,10 @@ export class StudioService {
       nextStartupCommand: nextStartupCmd,
       nextSessionId,
     })
+
+    if (callerId && handoff) {
+      this.agentHandoffCooldowns.set(prevNode.id, Date.now())
+    }
 
     const transcriptPaths = handoff
       ? locateSessionTranscripts({
@@ -1044,6 +1083,7 @@ export class StudioService {
     for (const item of toDelete.reverse()) {
       await this.pty.stop(item.id)
       this.dismissHandoff(item.id)
+      this.agentHandoffCooldowns.delete(item.id)
       this.clearInteractionState(item.id)
       this.db.deleteNode(item.id)
     }
