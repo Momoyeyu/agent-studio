@@ -67,7 +67,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
       full_access: ['--yolo'],
     },
     resume_args: (sessionId) => ['--resume', sessionId],
-    session_capture: { kind: 'glob-newest', pattern: '~/.gemini/tmp/*/chats/*.json' },
+    session_capture: { kind: 'glob-newest', pattern: '~/.gemini/tmp/*/chats/*.{json,jsonl}' },
     prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
   },
@@ -108,7 +108,8 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     resume_args: (sessionId) => ['--conversation', sessionId],
     session_capture: {
       kind: 'stdout-regex',
-      pattern: '--conversation[=\\s]+([0-9a-fA-F-]{36})',
+      pattern:
+        '\\bResume with[^\\n]*?(?:\\r?\\n+\\s*|[\\s:]+)(?:\\S*agy\\s+)?--conversation[=:\\s]+([0-9a-fA-F-]{36})',
     },
     prompt_ready:
       /(?:(?:^|\n)\s*[>❯›](?:[\s\u00a0][^\n]*)?\n(?:\s*\n)?\s*(?:─{4,}|\?\s*for shortcuts)|\?\s+for shortcuts)/,
@@ -143,7 +144,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
       full_access: ['--approval-mode', 'yolo'],
     },
     resume_args: (sessionId) => ['--resume', sessionId],
-    session_capture: { kind: 'glob-newest', pattern: '~/.qwen/sessions/**/*.json' },
+    session_capture: { kind: 'glob-newest', pattern: '~/.qwen/projects/*/chats/*.jsonl' },
     prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
   },

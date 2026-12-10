@@ -60,10 +60,25 @@ const listFilesMatching = (expanded: string): string[] => {
 const sessionIdFromFile = (file: string): string => {
   if (file.endsWith('.jsonl') || file.endsWith('.json') || file.endsWith('.db')) {
     const stem = basename(file, extname(file))
+    // Codex 0.170+ names active rollouts `rollout-<ts>-<thread_uuid>_<rollout_uuid>.jsonl`;
+    // the thread UUID (used by `codex resume`) is the first one.
+    const dual = new RegExp(`(${UUID_EXACT.source})_${UUID_EXACT.source}$`).exec(stem)
+    if (dual?.[1]) return dual[1]
     const uuid = TRAILING_UUID.exec(stem)?.[0]
     return uuid ?? stem
   }
   return basename(dirname(file)) || basename(file, extname(file)) || file
+}
+
+const isQwenSidecarOrRegistry = (file: string): boolean => {
+  const base = basename(file)
+  if (
+    base.endsWith('.ledger.jsonl') ||
+    /\.(?:pr|artifacts|goal|runtime|title|prompt-time)\.json$/.test(base)
+  ) {
+    return true
+  }
+  return /(?:^|[\\/])sessions[\\/][^\\/]+\.json$/.test(file)
 }
 
 const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
@@ -117,12 +132,18 @@ const buildBrandGlobPatterns = (
         push(join(root, 'sessions', '**', '*.jsonl'))
         break
       case 'gemini':
+        push(join(root, '.gemini', 'tmp', '*', 'chats', '*.jsonl'))
         push(join(root, '.gemini', 'tmp', '*', 'chats', '*.json'))
+        push(join(root, 'tmp', '*', 'chats', '*.jsonl'))
         push(join(root, 'tmp', '*', 'chats', '*.json'))
         break
       case 'qwen':
-        push(join(root, '.qwen', 'sessions', '**', '*.json'))
-        push(join(root, 'sessions', '**', '*.json'))
+        push(join(root, '.qwen', 'projects', '*', 'chats', '*.jsonl'))
+        push(join(root, 'projects', '*', 'chats', '*.jsonl'))
+        push(join(root, '.qwen', 'tmp', '*', 'chats', '*.jsonl'))
+        push(join(root, '.qwen', 'tmp', '*', 'chats', '*.json'))
+        push(join(root, 'tmp', '*', 'chats', '*.jsonl'))
+        push(join(root, 'tmp', '*', 'chats', '*.json'))
         break
       case 'kimi':
         push(join(root, '.kimi-code', 'sessions', '*', '*', 'agents', 'main', 'wire.jsonl'))
@@ -162,15 +183,30 @@ const readHeadUtf8 = (file: string, maxBytes: number): string => {
   }
 }
 
-const readCodexSessionCwd = (file: string): string | null => {
-  const firstLine = readHeadUtf8(file, 4096).split('\n')[0]
-  if (!firstLine) return null
+interface SessionFileMeta {
+  id: string | null
+  cwd: string | null
+  parentId: string | null
+  isSubagent: boolean
+  pending: boolean
+}
+
+const parseFirstJsonLine = (
+  head: string,
+  maxBytes: number
+): { value: Record<string, unknown> | null; pending: boolean } => {
+  const newlineIdx = head.indexOf('\n')
+  const firstLine = (newlineIdx >= 0 ? head.slice(0, newlineIdx) : head).trim()
+  if (!firstLine) return { value: null, pending: newlineIdx < 0 && head.length < maxBytes }
   try {
-    const parsed = JSON.parse(firstLine) as { payload?: { cwd?: string }; cwd?: string }
-    const found = parsed.payload?.cwd ?? parsed.cwd
-    return typeof found === 'string' && found.trim() ? normalizePathKey(found) : null
+    const parsed = JSON.parse(firstLine) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { value: parsed as Record<string, unknown>, pending: false }
+    }
+    return { value: null, pending: false }
   } catch {
-    return null
+    // First line was truncated mid-write; wait for the newline on the next poll.
+    return { value: null, pending: newlineIdx < 0 && head.length < maxBytes }
   }
 }
 
@@ -245,6 +281,85 @@ const readClaudeSessionHead = (file: string): ClaudeSessionHead => {
     }
   }
   return head
+}
+
+const readCodexSessionMeta = (file: string): SessionFileMeta => {
+  const head = readHeadUtf8(file, 8192)
+  const { value, pending } = parseFirstJsonLine(head, 8192)
+  const payload = (
+    value?.payload && typeof value.payload === 'object' ? value.payload : value
+  ) as Record<string, unknown> | null
+  const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  const threadSource = payload?.thread_source ?? payload?.source
+  const isSubagent =
+    Boolean(payload?.subagent_kind) ||
+    Boolean(payload?.agent_nickname) ||
+    Boolean(payload?.agent_role) ||
+    (typeof threadSource === 'string' && threadSource === 'subagent') ||
+    Boolean(
+      threadSource &&
+        typeof threadSource === 'object' &&
+        ('subagent' in threadSource || 'Subagent' in threadSource)
+    )
+  const rawId = str(payload?.session_id) ?? str(payload?.id) ?? str(value?.sessionId)
+  const rawCwd = str(payload?.cwd) ?? str(value?.cwd)
+  const parentId =
+    str(payload?.forked_from_id) ??
+    str(payload?.forked_from_thread_id) ??
+    str(payload?.parent_thread_id)
+  return {
+    id: rawId && UUID_EXACT.test(rawId) ? rawId : null,
+    cwd: rawCwd ? normalizePathKey(rawCwd) : null,
+    parentId,
+    isSubagent,
+    pending,
+  }
+}
+
+const readChatSessionMeta = (file: string): SessionFileMeta => {
+  const head = readHeadUtf8(file, 16384)
+  let value: Record<string, unknown> | null = null
+  let pending = false
+  if (file.endsWith('.json')) {
+    try {
+      const parsed = JSON.parse(head) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        value = parsed as Record<string, unknown>
+      }
+    } catch {
+      // Large legacy Gemini .json chat files put sessionId in the header keys.
+      if (head.length < 16384) pending = true
+    }
+  } else {
+    const parsed = parseFirstJsonLine(head, 16384)
+    value = parsed.value
+    pending = parsed.pending
+  }
+  const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+  let rawId = str(value?.sessionId) ?? str(value?.session_id)
+  if (!rawId && head) {
+    rawId = /"sessionId"\s*:\s*"([0-9a-fA-F-]{36})"/.exec(head)?.[1] ?? null
+  }
+  const kind = str(value?.kind) ?? str(value?.type)
+  const isSubagent =
+    kind === 'subagent' || value?.isSubagent === true || str(value?.parentSessionId) !== null
+  const rawCwd = str(value?.cwd)
+  return {
+    id: rawId && UUID_EXACT.test(rawId) ? rawId : null,
+    cwd: rawCwd ? normalizePathKey(rawCwd) : null,
+    parentId: null,
+    isSubagent,
+    pending: !rawId && pending,
+  }
+}
+
+const sessionIdForBoundFile = (brand: string, file: string): string => {
+  if (brand === 'kimi') return readKimiSessionDirAndCwd(file).id
+  if (brand === 'codex') return readCodexSessionMeta(file).id ?? sessionIdFromFile(file)
+  if (brand === 'gemini' || brand === 'qwen') {
+    return readChatSessionMeta(file).id ?? sessionIdFromFile(file)
+  }
+  return sessionIdFromFile(file)
 }
 
 const TAIL_UUID_RE =
@@ -381,52 +496,127 @@ const readAgyLastConversationForCwd = (file: string, normalizedCwd: string): str
   return null
 }
 
-const openCodeDbCandidates = (roots: string[]): string[] => {
+const qwenRegistryFiles = (roots: string[]): string[] => {
+  const files: string[] = []
+  for (const root of roots) {
+    for (const pattern of [
+      join(root, '.qwen', 'sessions', '*.json'),
+      join(root, 'sessions', '*.json'),
+    ]) {
+      for (const file of listFilesMatching(pattern)) {
+        if (!files.includes(file)) files.push(file)
+      }
+    }
+  }
+  return files
+}
+
+const readQwenRegistrySession = (
+  file: string,
+  normalizedCwd: string
+): { sessionId: string; pid: number | null } | null => {
+  const record = safeReadJson<{
+    sessionId?: string
+    cwd?: string
+    projectRoot?: string
+    pid?: number
+    kind?: string
+  }>(file)
+  if (!record || typeof record.sessionId !== 'string') return null
+  const sessionId = record.sessionId.trim()
+  if (!sessionId || record.kind === 'subagent') return null
+  const recordCwd = record.cwd ?? record.projectRoot
+  if (typeof recordCwd !== 'string' || !recordCwd.trim()) return null
+  if (normalizePathKey(recordCwd) !== normalizedCwd) return null
+  return { sessionId, pid: typeof record.pid === 'number' ? record.pid : null }
+}
+
+const openCodeDataDirs = (roots: string[], presetEnv?: Record<string, string>): string[] => {
+  const dirs: string[] = []
+  const add = (p: string | undefined) => {
+    const trimmed = p?.trim()
+    if (trimmed && !dirs.includes(trimmed)) dirs.push(trimmed)
+  }
+  const xdgData = presetEnv?.XDG_DATA_HOME?.trim() || process.env.XDG_DATA_HOME?.trim()
+  if (xdgData) add(join(xdgData, 'opencode'))
+  for (const dataDir of [process.env.LOCALAPPDATA, process.env.APPDATA]) {
+    if (dataDir?.trim()) add(join(dataDir.trim(), 'opencode'))
+  }
+  for (const root of roots) {
+    add(join(root, '.local', 'share', 'opencode'))
+    add(join(root, 'Library', 'Application Support', 'opencode'))
+    add(join(root, 'opencode'))
+    add(root)
+    if (process.platform === 'win32') {
+      add(join(root, 'AppData', 'Local', 'opencode'))
+      add(join(root, 'AppData', 'Roaming', 'opencode'))
+    }
+  }
+  return dirs
+}
+
+const openCodeDbCandidates = (roots: string[], presetEnv?: Record<string, string>): string[] => {
   const paths: string[] = []
   const add = (p: string) => {
     if (!paths.includes(p)) paths.push(p)
   }
-  for (const dataDir of [
-    process.env.LOCALAPPDATA,
-    process.env.APPDATA,
-    process.env.XDG_DATA_HOME,
-  ]) {
-    if (dataDir?.trim()) add(join(dataDir.trim(), 'opencode', 'opencode.db'))
+  const dataDirs = openCodeDataDirs(roots, presetEnv)
+  // OpenCode channels default to opencode-<channel>.db (e.g. opencode-1.19.6.db) unless OPENCODE_DB is set.
+  const explicitDb = presetEnv?.OPENCODE_DB?.trim() || process.env.OPENCODE_DB?.trim()
+  if (explicitDb && explicitDb !== ':memory:') {
+    if (resolve(explicitDb) === explicitDb) {
+      add(explicitDb)
+    } else {
+      for (const dir of dataDirs) add(resolve(dir, explicitDb))
+    }
   }
-  for (const root of roots) {
-    add(join(root, '.local', 'share', 'opencode', 'opencode.db'))
-    add(join(root, 'opencode.db'))
-    add(join(root, 'opencode', 'opencode.db'))
-    if (process.platform === 'win32') {
-      add(join(root, 'AppData', 'Local', 'opencode', 'opencode.db'))
-      add(join(root, 'AppData', 'Roaming', 'opencode', 'opencode.db'))
+  for (const dir of dataDirs) {
+    add(join(dir, 'opencode.db'))
+    if (existsSync(dir)) {
+      for (const match of listFilesMatching(join(dir, 'opencode-*.db'))) add(match)
     }
   }
   return paths
 }
 
-const queryNewestOpenCodeSession = (
+const queryNewOpenCodeSessions = (
   roots: string[],
   normalizedCwd: string,
   startedAt: number,
-  knownIds: Set<string>
-): string | null => {
-  for (const dbPath of openCodeDbCandidates(roots)) {
+  knownIds: Set<string>,
+  presetEnv?: Record<string, string>
+): Array<{ id: string; mtimeMs: number }> => {
+  const candidates: Array<{ id: string; mtimeMs: number }> = []
+  for (const dbPath of openCodeDbCandidates(roots, presetEnv)) {
     if (!existsSync(dbPath)) continue
     let db: DatabaseSync | null = null
     try {
       db = new DatabaseSync(dbPath, { readOnly: true })
       const rows = db
         .prepare(
-          'SELECT id, directory, time_created FROM session ORDER BY time_created DESC LIMIT 20'
+          'SELECT id, directory, parent_id, time_created, time_updated FROM session ORDER BY time_created DESC LIMIT 30'
         )
-        .all() as Array<{ id?: string; directory?: string; time_created?: number }>
+        .all() as Array<{
+        id?: string
+        directory?: string
+        parent_id?: string | null
+        time_created?: number
+        time_updated?: number
+      }>
       for (const row of rows) {
+        if (row.parent_id) continue
         const id = typeof row.id === 'string' ? row.id.trim() : ''
         const dir = typeof row.directory === 'string' ? normalizePathKey(row.directory) : ''
         const created = Number(row.time_created ?? 0)
-        if (id && !knownIds.has(id) && dir === normalizedCwd && created >= startedAt - 5000) {
-          return id
+        const updated = Number(row.time_updated ?? created)
+        if (
+          id &&
+          !knownIds.has(id) &&
+          !candidates.some((c) => c.id === id) &&
+          dir === normalizedCwd &&
+          created >= startedAt - 5000
+        ) {
+          candidates.push({ id, mtimeMs: Math.max(created, updated) })
         }
       }
     } catch {
@@ -437,12 +627,12 @@ const queryNewestOpenCodeSession = (
       } catch {}
     }
   }
-  return null
+  return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
 }
 
-const snapshotOpenCodeIds = (roots: string[]): Set<string> => {
+const snapshotOpenCodeIds = (roots: string[], presetEnv?: Record<string, string>): Set<string> => {
   const ids = new Set<string>()
-  for (const dbPath of openCodeDbCandidates(roots)) {
+  for (const dbPath of openCodeDbCandidates(roots, presetEnv)) {
     if (!existsSync(dbPath)) continue
     let db: DatabaseSync | null = null
     try {
@@ -468,11 +658,22 @@ const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined)
     list.push(new RegExp(spec.pattern))
   }
   if (brand === 'agy') {
-    list.push(/--conversation[=\s]+([0-9a-fA-F-]{36})/)
+    list.push(
+      /\bResume with[^\n]*?(?:\r?\n+\s*|[\s:]+)(?:\S*agy\s+)?--conversation[=:\s]+([0-9a-fA-F-]{36})/
+    )
+    list.push(/^\s*Conversation ID:\s*([0-9a-fA-F-]{36})\b/m)
+    list.push(/^\s*Resuming conversation\s+([0-9a-fA-F-]{36})\b/m)
+  } else if (brand === 'codex') {
+    list.push(
+      /\bTo continue this session, run:?(?:\r?\n+\s*|\s+)(?:\S*codex\s+)?resume\s+([0-9a-fA-F-]{36})\b/
+    )
   } else if (brand === 'kimi') {
     list.push(/│\s+Session:\s+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})/)
     list.push(/\bSession:\s+(session_[0-9a-fA-F-]{36})\b/)
-    list.push(/(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+([A-Za-z0-9_-]+)/)
+    list.push(/^\s*Session(?:\s+ID)?:\s*(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/m)
+    list.push(
+      /\b(?:To resume[^\n]*?(?:\r?\n+\s*|[\s:]+))?(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/
+    )
   }
   return list
 }
@@ -484,6 +685,7 @@ export interface SessionCaptureCandidate {
   id: string
   mtimeMs: number
   lineageMatch?: boolean
+  parentId?: string | null
 }
 
 export interface SessionCaptureInput {
@@ -493,6 +695,7 @@ export interface SessionCaptureInput {
   cwd: string
   startedAt: number
   initialSessionId?: string | null
+  getChildPid?: () => number | null | undefined
   getOutput: () => string
   getOutputLength?: () => number
   signal: AbortSignal
@@ -519,6 +722,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   const stdoutRegexes = buildStdoutRegexes(brand, spec)
   const agyLastFiles = brand === 'agy' ? agyLastConversationFiles(roots) : []
   const kimiIndexFiles = brand === 'kimi' ? kimiCodeIndexFiles(roots) : []
+  const presetEnv = input.preset?.env
 
   const excludedIds = new Set<string>()
   if (input.excludeSessionIds) {
@@ -541,8 +745,15 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   for (const file of agyLastFiles) {
     lastAgyLast.set(file, readAgyLastConversationForCwd(file, normalizedCwd))
   }
+  const lastQwenRegistry = new Map<string, string | null>()
+  if (brand === 'qwen') {
+    for (const file of qwenRegistryFiles(roots)) {
+      lastQwenRegistry.set(file, readQwenRegistrySession(file, normalizedCwd)?.sessionId ?? null)
+    }
+  }
   const seenKimiIds = brand === 'kimi' ? snapshotKimiCodeIds(kimiIndexFiles) : new Set<string>()
-  const seenOpenCodeIds = brand === 'opencode' ? snapshotOpenCodeIds(roots) : new Set<string>()
+  const seenOpenCodeIds =
+    brand === 'opencode' ? snapshotOpenCodeIds(roots, presetEnv) : new Set<string>()
   for (const id of excludedIds) {
     seenKimiIds.add(id)
     seenOpenCodeIds.add(id)
@@ -557,7 +768,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   let boundTailUuids = new Set<string>()
   if (captured) {
     for (const [file, mtimeMs] of knownFileMtimes) {
-      if (sessionIdFromFile(file) === captured) {
+      if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
+      if (sessionIdForBoundFile(brand, file) === captured) {
         boundFile = file
         boundFileMtimeMs = mtimeMs
         break
@@ -566,19 +778,31 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
   let scannedStdoutOffset = 0
   let stopped = false
+  const abandonedIds = new Map<string, number>()
+  if (captured) abandonedIds.set(captured, startedAt - 2000)
 
   const isUnavailable = (sessionId: string): boolean =>
     excludedIds.has(sessionId) ||
     sessionId === captured ||
     Boolean(input.isSessionClaimed?.(sessionId))
 
+  const isStaleCandidate = (sessionId: string, mtimeMs: number): boolean => {
+    const abandonedAt = abandonedIds.get(sessionId)
+    if (abandonedAt !== undefined && mtimeMs <= abandonedAt + 1000) return true
+    return Boolean(captured && mtimeMs < boundFileMtimeMs - 2000)
+  }
+
   const emit = (sessionId: string, file?: string, mtimeMs?: number): string | null => {
     const trimmed = sessionId.trim()
     if (!trimmed || isUnavailable(trimmed)) return null
+    const at = mtimeMs ?? Date.now()
+    if (captured && captured !== trimmed) abandonedIds.set(captured, at)
     captured = trimmed
     if (file) {
       boundFile = file
-      boundFileMtimeMs = mtimeMs ?? Date.now()
+      boundFileMtimeMs = Math.max(mtimeMs ?? Date.now(), boundFileMtimeMs - 1000)
+    } else {
+      boundFileMtimeMs = Math.max(boundFileMtimeMs, at)
     }
     onCapture(trimmed)
     return trimmed
@@ -625,9 +849,12 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
         const before = lastAgyLast.get(file) ?? null
         if (current && current !== before && !isUnavailable(current) && UUID_EXACT.test(current)) {
           try {
-            if (statSync(file).mtimeMs >= startedAt - 2000) {
+            const mtimeMs = statSync(file).mtimeMs
+            if (mtimeMs >= startedAt - 2000) {
+              if (isStaleCandidate(current, mtimeMs)) continue
+              if (input.shouldDeferNewSession?.({ id: current, mtimeMs })) continue
               lastAgyLast.set(file, current)
-              const emitted = emit(current)
+              const emitted = emit(current, undefined, mtimeMs)
               if (emitted) return emitted
             }
           } catch {}
@@ -635,12 +862,52 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
       }
     }
 
+    // 2.4 For Qwen Code: sessions/<pid>.json maps each live CLI process to its active sessionId
+    // and is updated in place when the user runs /clear or switches sessions.
+    if (brand === 'qwen') {
+      let best: { id: string; mtimeMs: number; file: string } | null = null
+      for (const file of qwenRegistryFiles(roots)) {
+        let mtimeMs: number
+        try {
+          mtimeMs = statSync(file).mtimeMs
+        } catch {
+          continue
+        }
+        if (mtimeMs < startedAt - 2000) continue
+        const record = readQwenRegistrySession(file, normalizedCwd)
+        if (!record || !UUID_EXACT.test(record.sessionId)) continue
+        const before = lastQwenRegistry.get(file) ?? null
+        if (record.sessionId === before || isUnavailable(record.sessionId)) continue
+        if (isStaleCandidate(record.sessionId, mtimeMs)) continue
+        const childPid = input.getChildPid?.() ?? null
+        const isOwnPid = childPid != null && record.pid != null && record.pid === childPid
+        if (!isOwnPid && input.shouldDeferNewSession?.({ id: record.sessionId, mtimeMs })) {
+          continue
+        }
+        if (isOwnPid) {
+          lastQwenRegistry.set(file, record.sessionId)
+          const emitted = emit(record.sessionId, file, mtimeMs)
+          if (emitted) return emitted
+        } else if (!best || mtimeMs > best.mtimeMs) {
+          best = { id: record.sessionId, mtimeMs, file }
+        }
+      }
+      if (best) {
+        const picked = best as { id: string; mtimeMs: number; file: string }
+        lastQwenRegistry.set(picked.file, picked.id)
+        const emitted = emit(picked.id, picked.file, picked.mtimeMs)
+        if (emitted) return emitted
+      }
+    }
+
     // 2.5 For Kimi Code 2.9+: check session_index.jsonl (exact workDir match!)
     if (brand === 'kimi') {
       for (const file of kimiIndexFiles) {
         if (!existsSync(file)) continue
+        let mtimeMs: number
         try {
-          if (statSync(file).mtimeMs < startedAt - 2000) continue
+          mtimeMs = statSync(file).mtimeMs
+          if (mtimeMs < startedAt - 2000) continue
         } catch {
           continue
         }
@@ -648,20 +915,33 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
         for (let i = entries.length - 1; i >= 0; i -= 1) {
           const entry = entries[i]
           if (entry && entry.workDir === normalizedCwd && !seenKimiIds.has(entry.sessionId)) {
+            if (isStaleCandidate(entry.sessionId, mtimeMs)) continue
+            if (input.shouldDeferNewSession?.({ id: entry.sessionId, mtimeMs })) continue
             seenKimiIds.add(entry.sessionId)
-            const emitted = emit(entry.sessionId)
+            const emitted = emit(entry.sessionId, undefined, mtimeMs)
             if (emitted) return emitted
           }
         }
       }
     }
 
-    // 3. For OpenCode: check SQLite session table
+    // 3. For OpenCode: check SQLite session table (top-level sessions only, newest first)
     if (brand === 'opencode') {
-      const found = queryNewestOpenCodeSession(roots, normalizedCwd, startedAt, seenOpenCodeIds)
-      if (found) {
-        seenOpenCodeIds.add(found)
-        const emitted = emit(found)
+      const candidates = queryNewOpenCodeSessions(
+        roots,
+        normalizedCwd,
+        startedAt,
+        seenOpenCodeIds,
+        presetEnv
+      )
+      for (const candidate of candidates) {
+        if (isUnavailable(candidate.id)) {
+          seenOpenCodeIds.add(candidate.id)
+          continue
+        }
+        if (input.shouldDeferNewSession?.(candidate)) continue
+        seenOpenCodeIds.add(candidate.id)
+        const emitted = emit(candidate.id, undefined, candidate.mtimeMs)
         if (emitted) return emitted
       }
     }
@@ -678,6 +958,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
       for (const pat of globPatterns) {
         for (const file of listFilesMatching(pat)) {
           if (knownFileMtimes.has(file)) continue
+          if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) {
+            knownFileMtimes.set(file, startedAt)
+            continue
+          }
           let mtimeMs: number
           try {
             mtimeMs = statSync(file).mtimeMs
@@ -689,6 +973,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             continue
           }
           let id = ''
+          let parentId: string | null = null
           if (brand === 'kimi') {
             if (
               file.endsWith('state.json') ||
@@ -704,6 +989,23 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             } else {
               id = sessionIdFromFile(file)
             }
+          } else if (brand === 'codex') {
+            const meta = readCodexSessionMeta(file)
+            if (meta.pending && !meta.id) continue
+            if (meta.isSubagent || (meta.cwd && meta.cwd !== normalizedCwd)) {
+              knownFileMtimes.set(file, mtimeMs)
+              continue
+            }
+            id = meta.id ?? sessionIdFromFile(file)
+            parentId = meta.parentId
+          } else if (brand === 'gemini' || brand === 'qwen') {
+            const meta = readChatSessionMeta(file)
+            if (meta.pending && !meta.id) continue
+            if (meta.isSubagent || (meta.cwd && meta.cwd !== normalizedCwd)) {
+              knownFileMtimes.set(file, mtimeMs)
+              continue
+            }
+            id = meta.id ?? sessionIdFromFile(file)
           } else {
             id = sessionIdFromFile(file)
           }
@@ -716,51 +1018,45 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             continue
           }
           let lineageMatch = false
-          if (brand === 'codex' || brand === 'claude') {
-            if (brand === 'codex') {
-              const metaCwd = readCodexSessionCwd(file)
-              if (metaCwd && metaCwd !== normalizedCwd) {
-                knownFileMtimes.set(file, mtimeMs)
-                continue
+          if (brand === 'codex') {
+            lineageMatch = Boolean(parentId && captured && parentId === captured)
+          } else if (brand === 'claude') {
+            const head = readClaudeSessionHead(file)
+            if (head.cwd && head.cwd !== normalizedCwd) {
+              knownFileMtimes.set(file, mtimeMs)
+              continue
+            }
+            if (captured && boundFile) {
+              if (boundAnchorFile !== boundFile) {
+                boundAnchorFile = boundFile
+                boundRootUuid = readClaudeSessionHead(boundFile).rootUuid
+                boundTailKey = ''
               }
-            } else {
-              const head = readClaudeSessionHead(file)
-              if (head.cwd && head.cwd !== normalizedCwd) {
-                knownFileMtimes.set(file, mtimeMs)
-                continue
-              }
-              if (captured && boundFile) {
-                if (boundAnchorFile !== boundFile) {
-                  boundAnchorFile = boundFile
-                  boundRootUuid = readClaudeSessionHead(boundFile).rootUuid
-                  boundTailKey = ''
-                }
-                if (boundRootUuid && head.rootUuid && head.rootUuid === boundRootUuid) {
-                  lineageMatch = true
-                } else if (
-                  head.summaryLeafUuid ||
-                  head.compactParentUuid ||
-                  head.logicalParentUuid ||
-                  head.firstParentUuid
-                ) {
-                  try {
-                    const bst = statSync(boundFile)
-                    const key = `${bst.mtimeMs}:${bst.size}`
-                    if (boundTailKey !== key) {
-                      boundTailKey = key
-                      boundTailUuids = readTailUuidSet(boundFile)
-                    }
-                  } catch {}
-                  lineageMatch =
-                    Boolean(head.summaryLeafUuid && boundTailUuids.has(head.summaryLeafUuid)) ||
-                    Boolean(head.compactParentUuid && boundTailUuids.has(head.compactParentUuid)) ||
-                    Boolean(head.logicalParentUuid && boundTailUuids.has(head.logicalParentUuid)) ||
-                    Boolean(
-                      head.firstParentUuid &&
-                        head.firstParentUuid !== head.rootUuid &&
-                        boundTailUuids.has(head.firstParentUuid)
-                    )
-                }
+              if (boundRootUuid && head.rootUuid && head.rootUuid === boundRootUuid) {
+                lineageMatch = true
+              } else if (
+                head.summaryLeafUuid ||
+                head.compactParentUuid ||
+                head.logicalParentUuid ||
+                head.firstParentUuid
+              ) {
+                try {
+                  const bst = statSync(boundFile)
+                  const key = `${bst.mtimeMs}:${bst.size}`
+                  if (boundTailKey !== key) {
+                    boundTailKey = key
+                    boundTailUuids = readTailUuidSet(boundFile)
+                  }
+                } catch {}
+                lineageMatch =
+                  Boolean(head.summaryLeafUuid && boundTailUuids.has(head.summaryLeafUuid)) ||
+                  Boolean(head.compactParentUuid && boundTailUuids.has(head.compactParentUuid)) ||
+                  Boolean(head.logicalParentUuid && boundTailUuids.has(head.logicalParentUuid)) ||
+                  Boolean(
+                    head.firstParentUuid &&
+                      head.firstParentUuid !== head.rootUuid &&
+                      boundTailUuids.has(head.firstParentUuid)
+                  )
               }
             }
           }
@@ -768,11 +1064,11 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
           // and yield startup-created files to unbound peers sharing the same cwd first.
           // Allow a 2s skew because CLIs often flush the outgoing transcript right after
           // creating the new session file on /clear or /resume.
-          if (captured && mtimeMs < boundFileMtimeMs - 2000) {
+          if (isStaleCandidate(id, mtimeMs)) {
             knownFileMtimes.set(file, mtimeMs)
             continue
           }
-          if (input.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch })) {
+          if (input.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch, parentId })) {
             deferred = true
             continue
           }
@@ -886,7 +1182,7 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
     }
   }
   if (brand === 'opencode') {
-    for (const file of openCodeDbCandidates(roots)) addFile(file)
+    for (const file of openCodeDbCandidates(roots, input.preset?.env)) addFile(file)
   }
 
   for (const root of roots) {
@@ -953,13 +1249,39 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
         break
       }
       case 'gemini': {
-        addGlob(join(root, '.gemini', 'tmp', '*', 'chats', `*${sessionId}*.json`))
-        addGlob(join(root, 'tmp', '*', 'chats', `*${sessionId}*.json`))
+        // Gemini filenames are session-<epochMs>-<id8>.jsonl; the full UUID lives in line 1.
+        const shortId = sessionId.slice(0, 8)
+        for (const chatsGlob of [
+          join(root, '.gemini', 'tmp', '*', 'chats', `*${shortId}*.jsonl`),
+          join(root, '.gemini', 'tmp', '*', 'chats', `*${shortId}*.json`),
+          join(root, 'tmp', '*', 'chats', `*${shortId}*.jsonl`),
+          join(root, 'tmp', '*', 'chats', `*${shortId}*.json`),
+        ]) {
+          for (const file of listFilesMatching(chatsGlob)) {
+            const metaId = readChatSessionMeta(file).id
+            if (
+              (metaId ? metaId === sessionId : file.includes(sessionId)) &&
+              !found.includes(file)
+            ) {
+              found.push(file)
+            }
+          }
+        }
         break
       }
       case 'qwen': {
-        addGlob(join(root, '.qwen', 'sessions', '**', `*${sessionId}*.json`))
-        addGlob(join(root, 'sessions', '**', `*${sessionId}*.json`))
+        for (const pattern of [
+          join(root, '.qwen', 'projects', '*', 'chats', `*${sessionId}*.jsonl`),
+          join(root, 'projects', '*', 'chats', `*${sessionId}*.jsonl`),
+          join(root, '.qwen', 'tmp', '*', 'chats', `*${sessionId}*.jsonl`),
+          join(root, '.qwen', 'tmp', '*', 'chats', `*${sessionId}*.json`),
+          join(root, 'tmp', '*', 'chats', `*${sessionId}*.jsonl`),
+          join(root, 'tmp', '*', 'chats', `*${sessionId}*.json`),
+        ]) {
+          for (const file of listFilesMatching(pattern)) {
+            if (!isQwenSidecarOrRegistry(file) && !found.includes(file)) found.push(file)
+          }
+        }
         break
       }
     }
