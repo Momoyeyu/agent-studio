@@ -1,20 +1,6 @@
-export interface UserReport {
-  id: string
-  task_id: string
-  node_id: string
-  node_name: string
-  preset_id: string | null
-  emoji: string | null
-  title: string | null
-  body: string
-  created_at: number
-}
+import type { UserReport } from '../../shared/types.ts'
 
-export interface ReportsBridge {
-  listReports: (taskId: string) => Promise<{ items: UserReport[]; lastReadAt: number | null }>
-  deleteReport: (reportId: string) => Promise<void>
-  markReportsRead: (taskId: string) => Promise<void>
-}
+export type { UserReport }
 
 export const REPORTS_PANEL_OPEN_STORAGE_KEY = 'agent-studio-reports-panel-open'
 export const REPORTS_PANEL_WIDTH_STORAGE_KEY = 'agent-studio-reports-panel-width'
