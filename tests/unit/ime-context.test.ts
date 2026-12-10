@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   advanceImeContext,
-  getTextareaContextChar,
+  getTextareaContextValue,
 } from '../../src/renderer/src/components/ime-context.ts'
 
 describe('advanceImeContext: legacy & pasted input tracking', () => {
@@ -9,28 +9,33 @@ describe('advanceImeContext: legacy & pasted input tracking', () => {
     let ctx = ''
     ctx = advanceImeContext(ctx, '1') ?? ctx
     expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 1')
 
     ctx = advanceImeContext(ctx, '2') ?? ctx
     expect(ctx).toBe('12')
-    expect(getTextareaContextChar(ctx)).toBe('2')
+    expect(getTextareaContextValue(ctx)).toBe(' 12')
 
     ctx = advanceImeContext(ctx, '\x7f') ?? ctx
     expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 1')
 
     ctx = advanceImeContext(ctx, '.') ?? ctx
     expect(ctx).toBe('1.')
-    expect(getTextareaContextChar(ctx)).toBe('.')
+    expect(getTextareaContextValue(ctx)).toBe(' 1.')
 
-    ctx = advanceImeContext(ctx, '\x7f\x7f') ?? ctx
+    ctx = advanceImeContext(ctx, '.4.1') ?? ctx
+    expect(ctx).toBe('1..4.1')
+    ctx = advanceImeContext('', '0.4.1') ?? ctx
+    expect(getTextareaContextValue(ctx)).toBe(' 0.4.1')
+
+    ctx = advanceImeContext(ctx, '\x7f\x7f\x7f\x7f\x7f') ?? ctx
     expect(ctx).toBe('')
-    expect(getTextareaContextChar(ctx)).toBe('')
+    expect(getTextareaContextValue(ctx)).toBe('')
 
     ctx = advanceImeContext(ctx, '你好') ?? ctx
-    expect(getTextareaContextChar(ctx)).toBe('好')
+    expect(getTextareaContextValue(ctx)).toBe(' 你好')
     ctx = advanceImeContext(ctx, '1') ?? ctx
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 你好1')
   })
 
   it('resets context on whitespace, enter, control keys, and cursor navigation', () => {
@@ -56,16 +61,16 @@ describe('advanceImeContext: legacy & pasted input tracking', () => {
 
     const pasted = advanceImeContext('', '\u001b[200~line1\nitem 42\u001b[201~')
     expect(pasted).toBe('42')
-    expect(getTextareaContextChar(pasted ?? '')).toBe('2')
+    expect(getTextareaContextValue(pasted ?? '')).toBe(' 42')
 
     const pastedTrailingSpace = advanceImeContext('1', '\u001b[200~42 \u001b[201~')
     expect(pastedTrailingSpace).toBe('')
 
     const withEmoji = advanceImeContext('1', '😀') ?? ''
-    expect(getTextareaContextChar(withEmoji)).toBe('😀')
+    expect(getTextareaContextValue(withEmoji)).toBe(' 1😀')
     const afterBackspace = advanceImeContext(withEmoji, '\x7f') ?? ''
     expect(afterBackspace).toBe('1')
-    expect(getTextareaContextChar(afterBackspace)).toBe('1')
+    expect(getTextareaContextValue(afterBackspace)).toBe(' 1')
   })
 
   it('caps context at 32 Unicode code points without splitting surrogate pairs', () => {
@@ -87,7 +92,7 @@ describe('advanceImeContext: Kitty CSI-u decoding (flags=5/7/15/31)', () => {
   it('decodes Kitty CSI-u digits, associated text, shifted punctuation, and backspace', () => {
     let ctx = advanceImeContext('', '\u001b[49;;49u') ?? ''
     expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 1')
 
     // Key release (:3) must not clear or duplicate context.
     expect(advanceImeContext(ctx, '\u001b[49;1:3u')).toBeNull()
@@ -100,10 +105,10 @@ describe('advanceImeContext: Kitty CSI-u decoding (flags=5/7/15/31)', () => {
     expect(ctx).toBe('12')
     ctx = advanceImeContext(ctx, '\u001b[49:33;2;33u') ?? ''
     expect(ctx).toBe('12!')
-    expect(getTextareaContextChar(ctx)).toBe('!')
+    expect(getTextareaContextValue(ctx)).toBe(' 12!')
 
     ctx = advanceImeContext('12', '\u001b[58:58;2u') ?? ''
-    expect(getTextareaContextChar(ctx)).toBe(':')
+    expect(getTextareaContextValue(ctx)).toBe(' 12:')
 
     // Shift+1 with CapsLock (mods = 1 + Shift(1) + CapsLock(64) = 66) still yields shifted '!'.
     ctx = advanceImeContext('', '\u001b[49:33;66u') ?? ''
