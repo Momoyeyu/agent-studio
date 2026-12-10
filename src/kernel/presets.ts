@@ -298,6 +298,66 @@ const hasResumeArgs = (args: string[]): boolean =>
     )
   )
 
+export const resolveSessionCapturePreset = (
+  db: StudioDb,
+  node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
+  brand: string
+): CommandPreset | null => {
+  let resolvedPreset: CommandPreset | null = null
+  const customCommand = node.startup_command?.trim()
+  if (customCommand) {
+    const tokens = splitCommandLine(customCommand)
+    const inlineEnv: Record<string, string> = {}
+    let start = 0
+    while (start < tokens.length) {
+      const tok = tokens[start] ?? ''
+      if (tok === 'env') {
+        start++
+        continue
+      }
+      const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(tok)
+      const envKey = eq?.[1]
+      if (envKey) {
+        inlineEnv[envKey] = eq?.[2] ?? ''
+        start++
+        continue
+      }
+      break
+    }
+    const effective = tokens.slice(start)
+    resolvedPreset = inferPresetFromStartupCommand(db.listPresets(), customCommand).preset
+    const cmd = effective[0]
+    if (cmd) {
+      const resolvedNorm = normalizeExecutable(resolvedPreset?.command)
+      const sameExecutable = resolvedNorm !== null && normalizeExecutable(cmd) === resolvedNorm
+      if (!resolvedPreset || !sameExecutable) {
+        return {
+          id: brand || 'custom',
+          base_preset_id: brand || null,
+          display_name: brand || cmd,
+          command: cmd,
+          args: effective.slice(1),
+          env: { ...(resolvedPreset?.env ?? {}), ...inlineEnv },
+          is_builtin: false,
+          created_at: 0,
+          updated_at: 0,
+        }
+      }
+      if (Object.keys(inlineEnv).length > 0) {
+        return { ...resolvedPreset, env: { ...resolvedPreset.env, ...inlineEnv } }
+      }
+    }
+  }
+  if (!resolvedPreset && node.preset_id && node.preset_id !== 'custom') {
+    try {
+      resolvedPreset = resolvePreset(db, node.preset_id).preset
+    } catch {
+      resolvedPreset = null
+    }
+  }
+  return resolvedPreset
+}
+
 export const buildNodeLaunch = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'model' | 'mode' | 'session_id'> & {
