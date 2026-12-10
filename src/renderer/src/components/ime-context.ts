@@ -185,7 +185,32 @@ export const advanceImeContext = (prev: string, data: string): string | null => 
 export const getTextareaContextValue = (contextBuffer: string): string =>
   contextBuffer ? ` ${contextBuffer}` : ''
 
+/**
+ * macOS Chinese IMEs (`SCIM`) pre-translate `NSEvent.characters` to full-width punctuation (`。`),
+ * so Chromium dispatches `keydown.key === '。'` even when the IME contextually commits half-width
+ * `.` via `insertText:` (e.g. after a digit in `0.4.1`). xterm cancels non-229 keydowns after
+ * emitting `event.key`, which suppresses `beforeinput` and loses the IME's actual decision.
+ * Defer unmodified single non-ASCII keydowns to `beforeinput` so the committed text wins.
+ */
+export const shouldDeferKeyToBeforeInput = (event: {
+  key: string
+  keyCode?: number
+  isComposing?: boolean
+  ctrlKey?: boolean
+  altKey?: boolean
+  metaKey?: boolean
+  shiftKey?: boolean
+}): boolean => {
+  if (event.isComposing || event.keyCode === 229) return false
+  if (event.ctrlKey || event.altKey || event.metaKey) return false
+  if (!event.key) return false
+  const code = event.key.codePointAt(0) ?? 0
+  if (code <= 0x7f) return false
+  return event.key.length === (code > 0xffff ? 2 : 1)
+}
+
 export interface TerminalImeContextHandle {
+  handleKeyEvent: (event: KeyboardEvent) => boolean
   onTerminalData: (data: string) => void
   reset: () => void
   dispose: () => void
@@ -200,6 +225,7 @@ export const attachTerminalImeContext = (
   const textarea = enabled ? term.textarea : undefined
   if (!textarea) {
     return {
+      handleKeyEvent: () => true,
       onTerminalData: () => undefined,
       reset: () => undefined,
       dispose: () => undefined,
@@ -214,6 +240,8 @@ export const attachTerminalImeContext = (
   let nativeInputPending = false
   let syncTimer: number | null = null
   let settleTimer: number | null = null
+  let pendingInsertTimer: number | null = null
+  let pendingDirectInsert: { fallback: string; done: boolean } | null = null
 
   const clearSyncTimer = () => {
     if (syncTimer !== null) {
@@ -227,6 +255,14 @@ export const attachTerminalImeContext = (
       window.clearTimeout(settleTimer)
       settleTimer = null
     }
+  }
+
+  const clearPendingInsert = () => {
+    if (pendingInsertTimer !== null) {
+      window.clearTimeout(pendingInsertTimer)
+      pendingInsertTimer = null
+    }
+    pendingDirectInsert = null
   }
 
   const syncTextarea = () => {
@@ -273,13 +309,29 @@ export const attachTerminalImeContext = (
     }
   }
 
-  const onBeforeInput = () => {
+  const onBeforeInput = (e: Event) => {
+    const pending = pendingDirectInsert
+    let directText: string | null = null
+    if (pending) {
+      pending.done = true
+      clearPendingInsert()
+      const inputEvent = e as InputEvent
+      if (!isComposing && (!inputEvent.inputType || inputEvent.inputType === 'insertText')) {
+        e.preventDefault()
+        e.stopPropagation()
+        directText = inputEvent.data || pending.fallback
+      }
+    }
     // Defer textarea writes until Blink finishes applying insertText / insertCompositionText.
     nativeInputPending = true
     clearSyncTimer()
+    if (directText) {
+      term.input(directText, true)
+      clearSyncTimer()
+    }
     syncTimer = window.setTimeout(() => {
       nativeInputPending = false
-      scheduleSync()
+      syncTextarea()
     }, 0)
   }
 
@@ -291,6 +343,7 @@ export const attachTerminalImeContext = (
   const onCompositionStart = () => {
     isComposing = true
     imeSettling = false
+    clearPendingInsert()
     clearSyncTimer()
     clearSettleTimer()
   }
@@ -312,6 +365,7 @@ export const attachTerminalImeContext = (
     imeSettling = false
     imeKeyPending = false
     nativeInputPending = false
+    clearPendingInsert()
     clearSyncTimer()
     clearSettleTimer()
   }
@@ -325,6 +379,33 @@ export const attachTerminalImeContext = (
   textarea.addEventListener('blur', onBlur)
 
   return {
+    handleKeyEvent(event: KeyboardEvent) {
+      if (disposed) return true
+      if (event.type === 'keydown') {
+        if (!shouldDeferKeyToBeforeInput(event)) return true
+        const pending = { fallback: event.key, done: false }
+        pendingDirectInsert = pending
+        if (pendingInsertTimer !== null) window.clearTimeout(pendingInsertTimer)
+        pendingInsertTimer = window.setTimeout(() => {
+          pendingInsertTimer = null
+          if (pendingDirectInsert === pending) pendingDirectInsert = null
+          if (!pending.done && !disposed) term.input(pending.fallback, true)
+        }, 0)
+        // Do not preventDefault: Blink must run the keydown default action to emit beforeinput.
+        return false
+      }
+      if (event.type === 'keypress' && pendingDirectInsert) {
+        if (event.charCode) {
+          // Non-IME international layout: let xterm's _keyPress emit the character and skip beforeinput.
+          pendingDirectInsert.done = true
+          clearPendingInsert()
+          return true
+        }
+        event.preventDefault()
+        return false
+      }
+      return true
+    },
     onTerminalData(data: string) {
       if (disposed) return
       const next = advanceImeContext(contextBuffer, data)
@@ -350,6 +431,7 @@ export const attachTerminalImeContext = (
       imeSettling = false
       imeKeyPending = false
       nativeInputPending = false
+      clearPendingInsert()
       clearSyncTimer()
       clearSettleTimer()
       if (!disposed && document.activeElement === textarea) {
@@ -359,6 +441,7 @@ export const attachTerminalImeContext = (
     },
     dispose() {
       disposed = true
+      clearPendingInsert()
       clearSyncTimer()
       clearSettleTimer()
       textarea.removeEventListener('keydown', onKeyDown, true)
