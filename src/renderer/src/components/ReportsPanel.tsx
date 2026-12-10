@@ -1,7 +1,7 @@
 import { ArrowDown, Check, Copy, MessageSquareText, PanelRightClose, Trash2 } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, ConfirmDialog, cn, IconButton, Tooltip, useToast } from '@/ui'
-import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
+import type { AgentNode, CommandPreset, NodeRole } from '../../../shared/types.ts'
 import { type MarkdownBlock, type MarkdownInline, parseMarkdown } from '../report-markdown.ts'
 import {
   clampReportsPanelWidth,
@@ -9,6 +9,7 @@ import {
   formatReportTimestamp,
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
+  resolveReportNodeRole,
   type UserReport,
 } from '../reports-types.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
@@ -246,6 +247,10 @@ const ReportCard = memo(function ReportCard({
   const emoji = report.emoji?.trim()
   const presetId = report.preset_id ?? node?.preset_id ?? 'custom'
   const senderName = report.node_name.trim() || node?.name || 'Agent'
+  const senderRole = resolveReportNodeRole(
+    report as UserReport & { node_role?: NodeRole | null },
+    node?.role
+  )
   const isoTime = Number.isNaN(new Date(report.created_at).getTime())
     ? undefined
     : new Date(report.created_at).toISOString()
@@ -277,7 +282,7 @@ const ReportCard = memo(function ReportCard({
         <span className="min-w-0 truncate text-[13px] font-medium text-ink" title={senderName}>
           {senderName}
         </span>
-        {node?.role === 'leader' && <RoleBadge role={node.role} size={12} />}
+        {senderRole === 'leader' && <RoleBadge role={senderRole} size={12} />}
         <time
           dateTime={isoTime}
           title={time.absolute}
@@ -355,16 +360,32 @@ export const ReportsPanel = ({
   const prevTaskIdRef = useRef(taskId)
   const prevLastKeyRef = useRef<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const [syncedReports, setSyncedReports] = useState(reports)
   const [pendingDelete, setPendingDelete] = useState<UserReport | null>(null)
   const [hasNewBelow, setHasNewBelow] = useState(false)
+
+  if (syncedReports !== reports) {
+    setSyncedReports(reports)
+    setNow(Date.now())
+  }
 
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const lastReport = reports[reports.length - 1]
   const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000)
-    return () => window.clearInterval(timer)
+    const syncNow = () => setNow(Date.now())
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') syncNow()
+    }
+    const timer = window.setInterval(syncNow, 30_000)
+    window.addEventListener('focus', syncNow)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', syncNow)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [])
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {

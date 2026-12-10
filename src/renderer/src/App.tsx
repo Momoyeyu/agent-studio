@@ -549,6 +549,7 @@ export const App = () => {
     [store.reports, store.reportsLastReadAt]
   )
   const markReportsRead = store.markReportsRead
+  const refreshReports = store.refreshReports
 
   const markCurrentReportsRead = useCallback(() => {
     if (!reportsPanelOpen || !currentTaskId) return
@@ -558,21 +559,30 @@ export const App = () => {
 
   useEffect(() => {
     if (!reportsPanelOpen || !currentTaskId) return
+    void refreshReports(currentTaskId)
+  }, [reportsPanelOpen, currentTaskId, refreshReports])
+
+  useEffect(() => {
+    if (!reportsPanelOpen || !currentTaskId) return
     if (document.visibilityState === 'visible' && document.hasFocus()) {
       markCurrentReportsRead()
     }
   }, [reportsPanelOpen, currentTaskId, markCurrentReportsRead])
 
   useEffect(() => {
-    if (!reportsPanelOpen || !currentTaskId) return
-    const onWindowFocus = () => markCurrentReportsRead()
+    if (!currentTaskId) return
+    const onWindowFocus = () => {
+      if (document.visibilityState !== 'visible') return
+      void refreshReports(currentTaskId)
+      if (reportsPanelOpen && document.hasFocus()) markCurrentReportsRead()
+    }
     window.addEventListener('focus', onWindowFocus)
     document.addEventListener('visibilitychange', onWindowFocus)
     return () => {
       window.removeEventListener('focus', onWindowFocus)
       document.removeEventListener('visibilitychange', onWindowFocus)
     }
-  }, [reportsPanelOpen, currentTaskId, markCurrentReportsRead])
+  }, [currentTaskId, reportsPanelOpen, refreshReports, markCurrentReportsRead])
 
   const handleOpenReportLink = useCallback((url: string) => {
     if (!classifyExternalUrl(url)) return
