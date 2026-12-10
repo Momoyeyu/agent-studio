@@ -2,6 +2,7 @@ import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { extractCommandSessionId } from '../shared/handoff-command.ts'
 import type { CommandPreset, SessionCaptureSpec } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
@@ -349,22 +350,8 @@ const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined)
   return list
 }
 
-export const extractSessionIdFromCommand = (command: string | null | undefined): string | null => {
-  const trimmed = command?.trim()
-  if (!trimmed) return null
-  const patterns = [
-    /--conversation[=\s]+["']?([0-9a-fA-F-]{36})["']?/,
-    /--resume[=\s]+["']?([A-Za-z0-9_.:-]+)["']?/,
-    /(?:^|\s)resume\s+["']?([0-9a-fA-F-]{36}|[A-Za-z0-9_.:-]+)["']?/,
-    /(?:--session|-S|-r)[=\s]+["']?([A-Za-z0-9_.:-]+)["']?/,
-  ]
-  for (const re of patterns) {
-    const m = re.exec(trimmed)
-    const id = m?.[1]?.trim()
-    if (id && !id.startsWith('-') && id !== '<session-id>' && id !== '<id>') return id
-  }
-  return null
-}
+export const extractSessionIdFromCommand = (command: string | null | undefined): string | null =>
+  extractCommandSessionId(command)
 
 export interface SessionCaptureInput {
   spec: SessionCaptureSpec | undefined
