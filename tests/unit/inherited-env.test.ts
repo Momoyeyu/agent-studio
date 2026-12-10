@@ -8,13 +8,17 @@ describe('sanitizeInheritedEnv', () => {
       HOME: '/Users/tester',
       CLAUDECODE: '1',
       CLAUDE_CODE_CHILD_SESSION: '1',
+      CLAUDE_CODE_STARTER_SAVES_NOTHING: '1',
+      CLAUDE_CODE_SKIP_PROMPT_HISTORY: '1',
       CLAUDE_CODE_ENTRYPOINT: 'cli',
       CLAUDE_CODE_SSE_PORT: '54321',
       CLAUDE_CODE_SESSION_ID: '11111111-1111-4111-8111-111111111111',
       CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/claude.sock',
       NO_COLOR: '1',
+      NODE_DISABLE_COLORS: '1',
       FORCE_COLOR: '0',
-      CLICOLOR_FORCE: '1',
+      CLICOLOR: '0',
+      CLICOLOR_FORCE: '0',
     }
 
     const cleaned = sanitizeInheritedEnv(env)
@@ -24,6 +28,23 @@ describe('sanitizeInheritedEnv', () => {
       HOME: '/Users/tester',
     })
     expect(env.CLAUDE_CODE_CHILD_SESSION).toBe('1')
+  })
+
+  it('preserves explicit color opt-ins while stripping color-disabling values', () => {
+    const cleaned = sanitizeInheritedEnv({
+      FORCE_COLOR: '1',
+      CLICOLOR: '1',
+      CLICOLOR_FORCE: '1',
+      TERM: 'xterm-256color',
+    })
+    expect(cleaned).toEqual({
+      FORCE_COLOR: '1',
+      CLICOLOR: '1',
+      CLICOLOR_FORCE: '1',
+      TERM: 'xterm-256color',
+    })
+    expect(sanitizeInheritedEnv({ FORCE_COLOR: 'false' })).toEqual({})
+    expect(sanitizeInheritedEnv({ NO_COLOR: '' })).toEqual({})
   })
 
   it('strips inherited AGENT_STUDIO_* node metadata, and all AGENT_STUDIO_* when requested', () => {
@@ -57,6 +78,8 @@ describe('sanitizeInheritedEnv', () => {
     const cleaned = sanitizeInheritedEnv({
       claudecode: '1',
       Claude_Code_Child_Session: '1',
+      claude_code_starter_saves_nothing: '1',
+      Claude_Code_Skip_Prompt_History: '1',
       agent_studio_node_id: 'n-other',
       GEMINI_CLI: '1',
       GEMINI_SESSION_ID: 'gem-1',

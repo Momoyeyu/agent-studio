@@ -102,6 +102,8 @@ const TERMINAL_ECHO_IMMEDIATE_MS = 150
 const HEADLESS_BG_BATCH_MS = 60
 const HEADLESS_BG_IMMEDIATE_CHARS = 32 * 1024
 const ACTIVE_CHECK_BG_INTERVAL_MS = 800
+const SESSION_SWITCH_WINDOW_MS = 120000
+const SESSION_SIGNAL_FLUSH_MS = 350
 
 const killProcessTreeWindows = (pid: number): Promise<void> =>
   new Promise((resolveKill) => {
@@ -270,6 +272,7 @@ interface LiveNode {
   boundAt: number
   capturedSinceStart: boolean
   lastSessionSignalAt: number
+  sessionFlushTimer: NodeJS.Timeout | null
   draftSlashCommand: boolean
   lastStatusWrite: number
   userDraftChars: number
@@ -316,6 +319,17 @@ export class PtyManager {
 
   flushSessionCapture(nodeId: string): string | null {
     return this.live.get(nodeId)?.sessionCapture?.flushNow() ?? null
+  }
+
+  private noteSessionSwitchSignal(entry: LiveNode) {
+    entry.lastSessionSignalAt = Date.now()
+    if (entry.sessionFlushTimer) clearTimeout(entry.sessionFlushTimer)
+    entry.sessionFlushTimer = setTimeout(() => {
+      entry.sessionFlushTimer = null
+      if (this.live.get(entry.nodeId) !== entry || entry.userStopped) return
+      entry.sessionCapture?.flushNow()
+    }, SESSION_SIGNAL_FLUSH_MS)
+    entry.sessionFlushTimer.unref?.()
   }
 
   private normalizeCwdKey(cwd: string): string {
@@ -367,15 +381,30 @@ export class PtyManager {
     }
     if (peers.length === 0) return false
 
-    // Sharing a cwd: once bound, only follow a newer transcript when this node itself
-    // initiated a session switch (/clear, /resume, etc.), never a sibling's fork.
-    if (self.capturedSinceStart) {
+    // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
+    // node. For brand-new roots (/clear, /resume picker), require a local slash-command signal
+    // so a bound bystander never adopts a sibling's new session.
+    const hasActiveBinding = self.capturedSinceStart || Boolean(self.boundSessionId)
+    const inStartupResumeWindow =
+      !self.capturedSinceStart && candidate.mtimeMs < self.startedAt + 10000
+    if (hasActiveBinding && !candidate.lineageMatch && !inStartupResumeWindow) {
       const signalAt = self.lastSessionSignalAt
       const hasSwitchSignal =
         signalAt >= self.boundAt - 500 &&
         candidate.mtimeMs >= signalAt - 1000 &&
-        candidate.mtimeMs <= signalAt + 30000
+        candidate.mtimeMs <= signalAt + SESSION_SWITCH_WINDOW_MS
       if (!hasSwitchSignal) return true
+      // If a bound peer issued a more recent switch signal that also covers this file,
+      // let that peer claim its own /clear or /resume session.
+      for (const peer of peers) {
+        if (!peer.boundSessionId || peer.lastSessionSignalAt <= signalAt) continue
+        if (
+          candidate.mtimeMs >= peer.lastSessionSignalAt - 1000 &&
+          candidate.mtimeMs <= peer.lastSessionSignalAt + SESSION_SWITCH_WINDOW_MS
+        ) {
+          return true
+        }
+      }
     }
 
     const now = Date.now()
@@ -907,7 +936,7 @@ export class PtyManager {
       if (input.submit !== false) {
         await writeStep(enterKey, delayMs)
         entry.lastSubmitAt = Date.now()
-        if (text.trimStart().startsWith('/')) entry.lastSessionSignalAt = Date.now()
+        if (text.trimStart().startsWith('/')) this.noteSessionSwitchSignal(entry)
       }
     }
 
@@ -1196,6 +1225,7 @@ export class PtyManager {
       boundAt: startedAt,
       capturedSinceStart: false,
       lastSessionSignalAt: 0,
+      sessionFlushTimer: null,
       draftSlashCommand: false,
       lastStatusWrite: 0,
       userDraftChars: 0,
@@ -1471,6 +1501,14 @@ export class PtyManager {
         if (ready) {
           this.clearInteraction(nodeId, entry)
           entry.activeOutputChars = 0
+          if (
+            currentStatus === 'starting' ||
+            !entry.capturedSinceStart ||
+            (entry.lastSessionSignalAt > 0 &&
+              now - entry.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
+          ) {
+            entry.sessionCapture?.flushNow()
+          }
           const clearExitCode =
             currentStatus === 'starting' ||
             currentStatus === 'stopped' ||
@@ -1509,6 +1547,10 @@ export class PtyManager {
     if (entry.flushTimer) {
       clearTimeout(entry.flushTimer)
       entry.flushTimer = null
+    }
+    if (entry.sessionFlushTimer) {
+      clearTimeout(entry.sessionFlushTimer)
+      entry.sessionFlushTimer = null
     }
   }
 
@@ -1781,7 +1823,7 @@ export class PtyManager {
     if (this.isDirectSubmitInput(data)) {
       clearIdle()
       if (entry.draftSlashCommand || stripTerminalInputControls(data).trimStart().startsWith('/')) {
-        entry.lastSessionSignalAt = Date.now()
+        this.noteSessionSwitchSignal(entry)
       }
       entry.draftSlashCommand = false
       entry.userDraftChars = 0

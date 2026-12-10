@@ -174,22 +174,103 @@ const readCodexSessionCwd = (file: string): string | null => {
   }
 }
 
-const readClaudeSessionCwd = (file: string): string | null => {
+interface ClaudeSessionHead {
+  cwd: string | null
+  rootUuid: string | null
+  summaryLeafUuid: string | null
+  compactParentUuid: string | null
+  logicalParentUuid: string | null
+  firstParentUuid: string | null
+}
+
+const readClaudeSessionHead = (file: string): ClaudeSessionHead => {
+  const head: ClaudeSessionHead = {
+    cwd: null,
+    rootUuid: null,
+    summaryLeafUuid: null,
+    compactParentUuid: null,
+    logicalParentUuid: null,
+    firstParentUuid: null,
+  }
   for (const line of readHeadUtf8(file, 16384).split('\n')) {
     const trimmed = line.trim()
     if (!trimmed.startsWith('{')) continue
     try {
       const parsed = JSON.parse(trimmed) as {
+        type?: string
         cwd?: string
+        uuid?: string
+        parentUuid?: string | null
+        logicalParentUuid?: string | null
+        leafUuid?: string
+        isCompactSummary?: boolean
+        snapshot?: { workingDirectory?: string }
         attachment?: { snapshot?: { workingDirectory?: string } }
       }
-      const found = parsed.cwd ?? parsed.attachment?.snapshot?.workingDirectory
-      if (typeof found === 'string' && found.trim()) return normalizePathKey(found)
+      if (!head.cwd) {
+        const found =
+          parsed.cwd ??
+          parsed.snapshot?.workingDirectory ??
+          parsed.attachment?.snapshot?.workingDirectory
+        if (typeof found === 'string' && found.trim()) head.cwd = normalizePathKey(found)
+      }
+      if (
+        parsed.type === 'summary' &&
+        typeof parsed.leafUuid === 'string' &&
+        !head.summaryLeafUuid
+      ) {
+        head.summaryLeafUuid = parsed.leafUuid
+      }
+      if (
+        parsed.isCompactSummary &&
+        typeof parsed.parentUuid === 'string' &&
+        !head.compactParentUuid
+      ) {
+        head.compactParentUuid = parsed.parentUuid
+      }
+      if (typeof parsed.logicalParentUuid === 'string' && !head.logicalParentUuid) {
+        head.logicalParentUuid = parsed.logicalParentUuid
+      }
+      if (typeof parsed.uuid === 'string' && parsed.uuid) {
+        if (!head.rootUuid && parsed.parentUuid === null) {
+          head.rootUuid = parsed.uuid
+        }
+        if (!head.firstParentUuid && typeof parsed.parentUuid === 'string' && parsed.parentUuid) {
+          head.firstParentUuid = parsed.parentUuid
+        }
+      }
+      if (head.cwd && head.rootUuid && head.firstParentUuid) break
     } catch {
       // Skip partial trailing line while the CLI is writing.
     }
   }
-  return null
+  return head
+}
+
+const TAIL_UUID_RE =
+  /"(?:uuid|leafUuid)"\s*:\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"/g
+
+// Regex scan instead of JSON.parse so single tool-result lines larger than maxBytes still yield UUIDs.
+const readTailUuidSet = (file: string, maxBytes = 65536): Set<string> => {
+  const uuids = new Set<string>()
+  let fd: number | null = null
+  try {
+    const size = statSync(file).size
+    fd = openSync(file, 'r')
+    const buf = Buffer.alloc(Math.min(size, maxBytes))
+    const bytesRead = readSync(fd, buf, 0, buf.length, Math.max(0, size - buf.length))
+    for (const match of buf.subarray(0, bytesRead).toString('utf8').matchAll(TAIL_UUID_RE)) {
+      if (match[1]) uuids.add(match[1])
+    }
+  } catch {
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+  return uuids
 }
 
 const kimiCodeIndexFiles = (roots: string[]): string[] => {
@@ -402,6 +483,7 @@ export const extractSessionIdFromCommand = (command: string | null | undefined):
 export interface SessionCaptureCandidate {
   id: string
   mtimeMs: number
+  lineageMatch?: boolean
 }
 
 export interface SessionCaptureInput {
@@ -469,6 +551,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   let captured: string | null = input.initialSessionId?.trim() || null
   let boundFile: string | null = null
   let boundFileMtimeMs = startedAt
+  let boundAnchorFile: string | null = null
+  let boundRootUuid: string | null = null
+  let boundTailKey = ''
+  let boundTailUuids = new Set<string>()
   if (captured) {
     for (const [file, mtimeMs] of knownFileMtimes) {
       if (sessionIdFromFile(file) === captured) {
@@ -629,21 +715,64 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             knownFileMtimes.set(file, mtimeMs)
             continue
           }
+          let lineageMatch = false
           if (brand === 'codex' || brand === 'claude') {
-            const metaCwd =
-              brand === 'codex' ? readCodexSessionCwd(file) : readClaudeSessionCwd(file)
-            if (metaCwd && metaCwd !== normalizedCwd) {
-              knownFileMtimes.set(file, mtimeMs)
-              continue
+            if (brand === 'codex') {
+              const metaCwd = readCodexSessionCwd(file)
+              if (metaCwd && metaCwd !== normalizedCwd) {
+                knownFileMtimes.set(file, mtimeMs)
+                continue
+              }
+            } else {
+              const head = readClaudeSessionHead(file)
+              if (head.cwd && head.cwd !== normalizedCwd) {
+                knownFileMtimes.set(file, mtimeMs)
+                continue
+              }
+              if (captured && boundFile) {
+                if (boundAnchorFile !== boundFile) {
+                  boundAnchorFile = boundFile
+                  boundRootUuid = readClaudeSessionHead(boundFile).rootUuid
+                  boundTailKey = ''
+                }
+                if (boundRootUuid && head.rootUuid && head.rootUuid === boundRootUuid) {
+                  lineageMatch = true
+                } else if (
+                  head.summaryLeafUuid ||
+                  head.compactParentUuid ||
+                  head.logicalParentUuid ||
+                  head.firstParentUuid
+                ) {
+                  try {
+                    const bst = statSync(boundFile)
+                    const key = `${bst.mtimeMs}:${bst.size}`
+                    if (boundTailKey !== key) {
+                      boundTailKey = key
+                      boundTailUuids = readTailUuidSet(boundFile)
+                    }
+                  } catch {}
+                  lineageMatch =
+                    Boolean(head.summaryLeafUuid && boundTailUuids.has(head.summaryLeafUuid)) ||
+                    Boolean(head.compactParentUuid && boundTailUuids.has(head.compactParentUuid)) ||
+                    Boolean(head.logicalParentUuid && boundTailUuids.has(head.logicalParentUuid)) ||
+                    Boolean(
+                      head.firstParentUuid &&
+                        head.firstParentUuid !== head.rootUuid &&
+                        boundTailUuids.has(head.firstParentUuid)
+                    )
+                }
+              }
             }
           }
           // Once bound to a session, only follow newer activity (e.g. /clear or --resume forks)
           // and yield startup-created files to unbound peers sharing the same cwd first.
-          if (captured && mtimeMs < boundFileMtimeMs) {
+          // Allow a 2s skew because CLIs often flush the outgoing transcript right after
+          // creating the new session file on /clear or /resume.
+          if (captured && mtimeMs < boundFileMtimeMs - 2000) {
             knownFileMtimes.set(file, mtimeMs)
             continue
           }
-          if (input.shouldDeferNewSession?.({ id, mtimeMs })) {
+          if (input.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch })) {
             deferred = true
             continue
           }
