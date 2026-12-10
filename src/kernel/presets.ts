@@ -1,6 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
-import { syncCommandSessionId } from '../shared/handoff-command.ts'
+import {
+  extractFreshClaudeSessionId,
+  findArgSessionId,
+  syncCommandSessionId,
+  withFreshClaudeSessionId,
+} from '../shared/handoff-command.ts'
 import { PUBLIC_CLI_CAPABILITIES, splitCommandLine } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -389,19 +395,38 @@ export const buildNodeLaunch = (
         // Ignore unknown preset fallback when custom startup_command is explicit
       }
     }
+    let freshSessionId: string | null = null
+    let resolvedCustomCommand = customCommand
+    const isResumeLaunch =
+      options.resume !== false && Boolean(node.session_id?.trim() && fallbackCaps?.resume_args)
+    if (isResumeLaunch && node.session_id && fallbackCaps?.resume_args) {
+      resolvedCustomCommand = syncCommandSessionId(
+        customCommand,
+        node.session_id,
+        fallbackCaps.resume_args
+      )
+    } else if (fallbackCaps?.brand === 'claude') {
+      const existingId = extractFreshClaudeSessionId(customCommand)
+      if (existingId) {
+        freshSessionId = existingId
+      } else {
+        const nextSessionId = randomUUID()
+        const updated = withFreshClaudeSessionId(customCommand, nextSessionId)
+        if (updated !== customCommand) {
+          resolvedCustomCommand = updated
+          freshSessionId = nextSessionId
+        }
+      }
+    }
     return {
       command: shellLaunch.command,
       args: shellLaunch.args.map((arg, idx) =>
-        idx === shellLaunch.args.length - 1 &&
-        options.resume !== false &&
-        node.session_id?.trim() &&
-        fallbackCaps?.resume_args
-          ? syncCommandSessionId(arg, node.session_id, fallbackCaps.resume_args)
-          : arg
+        idx === shellLaunch.args.length - 1 ? resolvedCustomCommand : arg
       ),
       env: fallbackPreset ? { ...fallbackPreset.env } : {},
       brand: fallbackCaps?.brand ?? inferred.brand,
       capabilities: fallbackCaps,
+      freshSessionId,
     }
   }
 
@@ -429,11 +454,26 @@ export const buildNodeLaunch = (
   ) {
     args = [...args, ...capabilities.resume_args(node.session_id)]
   }
+  let freshSessionId: string | null = null
+  if (
+    capabilities?.brand === 'claude' &&
+    !hasResumeArgs(args) &&
+    !args.includes('--fork-session')
+  ) {
+    const existing = findArgSessionId(args)
+    if (existing.sessionId) {
+      freshSessionId = existing.sessionId
+    } else if (!existing.present) {
+      freshSessionId = randomUUID()
+      args = [...args, '--session-id', freshSessionId]
+    }
+  }
   return {
     command: preset.command,
     args,
     env: { ...preset.env },
     brand: capabilities?.brand ?? preset.id,
     capabilities,
+    freshSessionId,
   }
 }

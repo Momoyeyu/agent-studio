@@ -170,7 +170,10 @@ describe('StudioService hierarchy & workspace isolation', () => {
         root.id
       )
       expect(blankSession.session_id).toBeNull()
-      expect(buildNodeLaunch(db, blankSession).args).toEqual([])
+      expect(buildNodeLaunch(db, blankSession).args).toEqual([
+        '--session-id',
+        expect.stringMatching(/^[0-9a-f-]{36}$/i),
+      ])
 
       const customCmdWorker = await service.recruit(
         {
