@@ -27,6 +27,7 @@ import type {
   SwitchNodeInput,
   SwitchNodeResult,
   Task,
+  UserReport,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
 import {
@@ -45,6 +46,9 @@ import { extractSessionIdFromCommand, locateSessionTranscripts } from './session
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
 const AGENT_HANDOFF_COOLDOWN_MS = 30_000
+
+export const MAX_USER_REPORT_BODY_BYTES = 64 * 1024
+export const MAX_USER_REPORT_TITLE_LENGTH = 200
 
 const stableInteractionKey = (
   match: Pick<NodeInteractionState, 'kind' | 'label' | 'excerpt'>
@@ -1256,6 +1260,51 @@ export class StudioService {
   markRead(taskId: string, nodeId: string) {
     this.db.markNodeRead(nodeId)
     this.emit.nodes(taskId)
+  }
+
+  createUserReport(input: { node_id: string; title?: string | null; body: string }): UserReport {
+    const node = this.requireNode(input.node_id)
+    const body = input.body.trim()
+    if (!body) throw new Error('Report body is required')
+    const bodyBytes = Buffer.byteLength(body, 'utf8')
+    if (bodyBytes > MAX_USER_REPORT_BODY_BYTES) {
+      throw new Error(
+        `Report body is too large (${bodyBytes} bytes; max ${MAX_USER_REPORT_BODY_BYTES} bytes). Summarize the key result instead of pasting raw logs.`
+      )
+    }
+    const rawTitle = typeof input.title === 'string' ? input.title.trim() : ''
+    const title = rawTitle
+      ? Array.from(rawTitle).slice(0, MAX_USER_REPORT_TITLE_LENGTH).join('')
+      : null
+    return this.db.insertUserReport({
+      task_id: node.task_id,
+      node_id: node.id,
+      node_name: node.name,
+      preset_id: node.preset_id,
+      emoji: node.emoji,
+      title,
+      body,
+    })
+  }
+
+  listUserReports(taskId: string): { items: UserReport[]; lastReadAt: number | null } {
+    this.requireTask(taskId)
+    return {
+      items: this.db.listUserReports(taskId),
+      lastReadAt: this.db.getReportsLastReadAt(taskId),
+    }
+  }
+
+  deleteUserReport(reportId: string): UserReport | null {
+    const existing = this.db.getUserReport(reportId)
+    if (!existing) return null
+    this.db.deleteUserReport(reportId)
+    return existing
+  }
+
+  markReportsRead(taskId: string): void {
+    this.requireTask(taskId)
+    this.db.markReportsRead(taskId)
   }
 
   upsertPreset(input: CommandPresetInput) {
