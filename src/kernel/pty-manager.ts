@@ -20,6 +20,11 @@ import type {
   ITerminalAddon as HeadlessTerminalAddon,
 } from '@xterm/headless'
 import {
+  matchRecentSessionPrompt,
+  normalizeSessionPromptText,
+  type RecentPromptRecord,
+} from '../shared/session-prompts.ts'
+import {
   isBackspaceSeq,
   isDraftClearControlSeq,
   isForwardDeleteSeq,
@@ -213,6 +218,8 @@ const TRAILING_KEY_SEQ_RE = new RegExp(`(${ESC}\\[[\\d;:]*[u~])$`, 'u')
 const TRAILING_CR_RE = new RegExp(`(?:^|[^${ESC}])\\r$`, 'u')
 const KITTY_STACK_LIMIT = 16
 
+export type { RecentPromptRecord } from '../shared/session-prompts.ts'
+
 export interface SessionPeerState {
   nodeId: string
   brand: string
@@ -221,9 +228,50 @@ export interface SessionPeerState {
   boundAt: number
   capturedSinceStart: boolean
   lastSessionSignalAt: number
+  pendingSwitchAt?: number
+  lastPromptSubmitAt?: number
+  expectedInitialSessionId?: string | null
+  recentPrompts?: readonly RecentPromptRecord[]
 }
 
 const RESUME_IN_PLACE_BRANDS = new Set(['agy', 'gemini', 'qwen', 'kimi', 'opencode'])
+const SESSION_CLOCK_SKEW_MS = 2000
+const EXPECTED_SESSION_GRACE_MS = 15000
+const RECENT_PROMPT_LIMIT = 6
+const MAX_PROMPT_DRAFT_CHARS = 16384
+
+const isPeerSwitchPending = (peer: SessionPeerState, now: number): boolean => {
+  if (!peer.boundSessionId || peer.lastSessionSignalAt <= 0) return false
+  const unsettled =
+    peer.pendingSwitchAt !== undefined
+      ? peer.pendingSwitchAt > 0
+      : peer.boundAt <= peer.lastSessionSignalAt
+  return unsettled && now - peer.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS
+}
+
+const isPeerInitialPending = (
+  peer: SessionPeerState,
+  candidateMtimeMs: number,
+  now: number
+): boolean => {
+  if (peer.boundSessionId || peer.capturedSinceStart) return false
+  if (now - peer.startedAt >= SESSION_SWITCH_WINDOW_MS) return false
+  if (candidateMtimeMs < peer.startedAt - SESSION_CLOCK_SKEW_MS) return false
+  if (peer.expectedInitialSessionId && now - peer.startedAt < EXPECTED_SESSION_GRACE_MS) {
+    return false
+  }
+  const startedRecently = now - peer.startedAt < EXPECTED_SESSION_GRACE_MS
+  const lastInputAt = peer.lastPromptSubmitAt ?? 0
+  const activeInput = lastInputAt >= peer.startedAt && now - lastInputAt < SESSION_SWITCH_WINDOW_MS
+  return startedRecently || activeInput
+}
+
+const isPeerStartupResumePending = (peer: SessionPeerState, now: number): boolean =>
+  Boolean(peer.boundSessionId) &&
+  !peer.capturedSinceStart &&
+  !RESUME_IN_PLACE_BRANDS.has(peer.brand) &&
+  peer.lastSessionSignalAt < peer.startedAt &&
+  now - peer.startedAt < STARTUP_SESSION_BIND_WINDOW_MS
 
 export const shouldDeferSameCwdSessionCandidate = (
   self: SessionPeerState,
@@ -231,66 +279,86 @@ export const shouldDeferSameCwdSessionCandidate = (
   candidate: SessionCaptureCandidate,
   now = Date.now()
 ): boolean => {
-  if (peers.length === 0) return false
   if (candidate.id === self.boundSessionId) return false
+  if (peers.length === 0) return false
+
+  // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
+  // waiting for the initial bind; if a wrapper dropped the flag, fall back to content matching.
+  if (self.expectedInitialSessionId && !self.boundSessionId && !self.capturedSinceStart) {
+    if (candidate.id === self.expectedInitialSessionId) return false
+    if (now - self.startedAt < EXPECTED_SESSION_GRACE_MS) return true
+  }
 
   // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
   if (candidate.parentId) {
     if (candidate.parentId === self.boundSessionId) return false
     if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
   }
+  if (candidate.lineageMatch && self.boundSessionId) return false
 
-  // Unbound nodes claim their initial session, yielding to an earlier-started unbound peer first.
-  if (!self.boundSessionId && !self.capturedSinceStart) {
-    for (const peer of peers) {
-      if (peer.boundSessionId || peer.capturedSinceStart) continue
-      if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
-      const earlier =
-        peer.startedAt < self.startedAt ||
-        (peer.startedAt === self.startedAt && peer.nodeId < self.nodeId)
-      if (earlier) return true
-    }
-    return false
-  }
-
+  const selfInitial = !self.boundSessionId && !self.capturedSinceStart
+  const selfSwitch = isPeerSwitchPending(self, now)
   // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
   // node. agy/gemini/qwen/kimi/opencode resume the exact same session in place rather than
   // forking on startup, so bound nodes on those brands never adopt a sibling's new session.
-  const inStartupResumeWindow =
+  const selfResumeWindow =
+    Boolean(self.boundSessionId) &&
     !RESUME_IN_PLACE_BRANDS.has(self.brand) &&
     !self.capturedSinceStart &&
+    !selfSwitch &&
+    candidate.mtimeMs >= self.startedAt - SESSION_CLOCK_SKEW_MS &&
     candidate.mtimeMs < self.startedAt + 10000
 
-  if (!candidate.lineageMatch && !inStartupResumeWindow) {
-    const signalAt = self.lastSessionSignalAt
-    const hasSwitchSignal =
-      signalAt >= self.boundAt - 500 &&
-      candidate.mtimeMs >= signalAt - 1000 &&
-      candidate.mtimeMs <= signalAt + SESSION_SWITCH_WINDOW_MS
-    if (!hasSwitchSignal) return true
-    // If a bound peer issued a more recent switch signal that also covers this file,
-    // let that peer claim its own /clear or /resume session.
-    for (const peer of peers) {
-      if (!peer.boundSessionId || peer.lastSessionSignalAt <= signalAt) continue
-      if (
-        candidate.mtimeMs >= peer.lastSessionSignalAt - 1000 &&
-        candidate.mtimeMs <= peer.lastSessionSignalAt + SESSION_SWITCH_WINDOW_MS
-      ) {
-        return true
-      }
-    }
-  }
-
-  for (const peer of peers) {
-    if (peer.capturedSinceStart) continue
-    if (peer.boundSessionId && RESUME_IN_PLACE_BRANDS.has(peer.brand)) continue
-    if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
-    const earlier =
-      peer.startedAt < self.startedAt ||
-      (peer.startedAt === self.startedAt && peer.nodeId < self.nodeId)
-    if (!self.capturedSinceStart && !earlier) continue
+  if (!selfInitial && !selfSwitch && !selfResumeWindow) return true
+  if (selfSwitch) {
+    if (candidate.mtimeMs < self.lastSessionSignalAt - SESSION_CLOCK_SKEW_MS) return true
+  } else if (candidate.mtimeMs < self.startedAt - SESSION_CLOCK_SKEW_MS) {
     return true
   }
+
+  const pendingPeers = peers.filter(
+    (peer) =>
+      isPeerInitialPending(peer, candidate.mtimeMs, now) ||
+      isPeerSwitchPending(peer, now) ||
+      isPeerStartupResumePending(peer, now)
+  )
+
+  const promptEvidenceSince = (peer: SessionPeerState): number => {
+    const anchor = isPeerSwitchPending(peer, now)
+      ? Math.max(peer.startedAt, peer.lastSessionSignalAt)
+      : peer.startedAt
+    return anchor - SESSION_CLOCK_SKEW_MS
+  }
+
+  if (pendingPeers.length > 0 && (candidate.userPrompts?.length ?? 0) > 0) {
+    const peerMatched = pendingPeers.some((peer) =>
+      matchRecentSessionPrompt(candidate.userPrompts, peer.recentPrompts, promptEvidenceSince(peer))
+    )
+    if (peerMatched) return true
+    const selfMatched = matchRecentSessionPrompt(
+      candidate.userPrompts,
+      self.recentPrompts,
+      promptEvidenceSince(self)
+    )
+    // Positive match to this node wins immediately; otherwise never steal a sibling's prompt.
+    return !selfMatched
+  }
+
+  if (pendingPeers.length > 0) {
+    // Multiple peers are waiting for an initial bind or /clear switch, and this candidate has
+    // no real user prompt yet (e.g. empty /clear transcript). Wait for prompt content or peer
+    // elimination instead of coin-flipping on mtime.
+    return true
+  }
+
+  if (
+    candidate.ambiguousBatch &&
+    !candidate.lineageMatch &&
+    (candidate.userPrompts?.length ?? 0) === 0
+  ) {
+    return true
+  }
+
   return false
 }
 
@@ -354,7 +422,13 @@ interface LiveNode {
   boundAt: number
   capturedSinceStart: boolean
   lastSessionSignalAt: number
+  pendingSwitchAt: number
+  lastPromptSubmitAt: number
+  expectedInitialSessionId: string | null
+  recentPrompts: RecentPromptRecord[]
+  promptDraft: string
   sessionFlushTimer: NodeJS.Timeout | null
+  promptProbeTimer: NodeJS.Timeout | null
   draftSlashCommand: boolean
   lastStatusWrite: number
   userDraftChars: number
@@ -406,6 +480,7 @@ export class PtyManager {
 
   private noteSessionSwitchSignal(entry: LiveNode) {
     entry.lastSessionSignalAt = Date.now()
+    entry.pendingSwitchAt = entry.lastSessionSignalAt
     if (entry.sessionFlushTimer) clearTimeout(entry.sessionFlushTimer)
     entry.sessionFlushTimer = setTimeout(() => {
       entry.sessionFlushTimer = null
@@ -413,6 +488,45 @@ export class PtyManager {
       entry.sessionCapture?.flushNow()
     }, SESSION_SIGNAL_FLUSH_MS)
     entry.sessionFlushTimer.unref?.()
+  }
+
+  private appendPromptDraft(entry: LiveNode, rawText: string) {
+    if (!rawText) return
+    const cleaned = stripTerminalInputControls(rawText.replace(/\r?\n+/g, ' '))
+    if (!cleaned) return
+    entry.promptDraft = (entry.promptDraft + cleaned).slice(-MAX_PROMPT_DRAFT_CHARS)
+  }
+
+  private trimPromptDraft(entry: LiveNode, count: number) {
+    if (!entry.promptDraft || count <= 0) return
+    const chars = [...entry.promptDraft]
+    entry.promptDraft = chars.slice(0, Math.max(0, chars.length - count)).join('')
+  }
+
+  // In-memory only: used to disambiguate concurrent same-cwd transcripts by first user prompt.
+  private recordSubmittedPrompt(entry: LiveNode, rawText: string) {
+    const now = Date.now()
+    entry.lastPromptSubmitAt = now
+    const normalized = normalizeSessionPromptText(rawText)
+    if (rawText.trimStart().startsWith('/') || normalized.startsWith('/')) {
+      this.noteSessionSwitchSignal(entry)
+    } else if (normalized.length >= 2) {
+      entry.recentPrompts.push({ text: normalized, submittedAt: now })
+      entry.recentPrompts = entry.recentPrompts
+        .filter((item) => now - item.submittedAt < SESSION_SWITCH_WINDOW_MS)
+        .slice(-RECENT_PROMPT_LIMIT)
+    }
+    if (!entry.capturedSinceStart || entry.pendingSwitchAt > 0) {
+      if (entry.promptProbeTimer) clearTimeout(entry.promptProbeTimer)
+      entry.promptProbeTimer = setTimeout(() => {
+        entry.promptProbeTimer = null
+        if (this.live.get(entry.nodeId) !== entry || entry.userStopped) return
+        if (!entry.capturedSinceStart || entry.pendingSwitchAt > 0) {
+          entry.sessionCapture?.flushNow()
+        }
+      }, 900)
+      entry.promptProbeTimer.unref?.()
+    }
   }
 
   private normalizeCwdKey(cwd: string): string {
@@ -468,6 +582,10 @@ export class PtyManager {
           boundAt: peer.boundAt,
           capturedSinceStart: peer.capturedSinceStart,
           lastSessionSignalAt: peer.lastSessionSignalAt,
+          pendingSwitchAt: peer.pendingSwitchAt,
+          lastPromptSubmitAt: peer.lastPromptSubmitAt,
+          expectedInitialSessionId: peer.expectedInitialSessionId,
+          recentPrompts: peer.recentPrompts,
         })
       }
     }
@@ -480,6 +598,10 @@ export class PtyManager {
         boundAt: self.boundAt,
         capturedSinceStart: self.capturedSinceStart,
         lastSessionSignalAt: self.lastSessionSignalAt,
+        pendingSwitchAt: self.pendingSwitchAt,
+        lastPromptSubmitAt: self.lastPromptSubmitAt,
+        expectedInitialSessionId: self.expectedInitialSessionId,
+        recentPrompts: self.recentPrompts,
       },
       peers,
       candidate
@@ -995,7 +1117,7 @@ export class PtyManager {
         kittyFlags
       )
       if (encoded.includes('\x0e') || encoded.includes('\x18')) {
-        entry.lastSessionSignalAt = Date.now()
+        this.noteSessionSwitchSignal(entry)
       }
       await writeStep(encoded, delayMs)
     }
@@ -1005,7 +1127,7 @@ export class PtyManager {
       if (input.submit !== false) {
         await writeStep(enterKey, delayMs)
         entry.lastSubmitAt = Date.now()
-        if (text.trimStart().startsWith('/')) this.noteSessionSwitchSignal(entry)
+        this.recordSubmittedPrompt(entry, text)
       }
     }
 
@@ -1096,6 +1218,7 @@ export class PtyManager {
     for (const [peerId, peer] of this.live) {
       if (peerId === nodeId || peer.taskId !== taskId) continue
       if (peer.userStopped || peer.disposed || !peer.capabilities?.resume_args) continue
+      if (peer.expectedInitialSessionId && !peer.boundSessionId) continue
       const peerBrand = peer.capabilities.brand ?? 'generic'
       if (peer.boundSessionId && RESUME_IN_PLACE_BRANDS.has(peerBrand)) continue
       if (peer.capturedSinceStart || now - peer.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) {
@@ -1141,7 +1264,7 @@ export class PtyManager {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
     const launch = buildNodeLaunch(this.db, node, { resume: true })
-    if (!launch.capabilities?.resume_args) {
+    if (!launch.capabilities?.resume_args || launch.freshSessionId) {
       return this.startNodeProcess(nodeId, launch, options)
     }
     return this.withSameCwdStartupLock(nodeId, node.task_id, node.cwd, () =>
@@ -1211,6 +1334,7 @@ export class PtyManager {
       cwd: node.cwd,
       startedAt,
       initialSessionId,
+      expectedInitialSessionId: launch.freshSessionId ?? null,
       getChildPid: () => entryRef?.proc.pid,
       getOutput: () => (entryRef ? this.getBufferText(entryRef) : ''),
       getOutputLength: () => entryRef?.totalChars ?? 0,
@@ -1223,9 +1347,11 @@ export class PtyManager {
         const currentEntry = this.live.get(nodeId)
         if (entryRef && (entryRef.disposed || (currentEntry && currentEntry !== entryRef))) return
         if (entryRef) {
+          const changed = entryRef.boundSessionId !== sessionId
           entryRef.boundSessionId = sessionId
           entryRef.boundAt = Date.now()
           entryRef.capturedSinceStart = true
+          if (changed) entryRef.pendingSwitchAt = 0
         }
         const current = this.db.getNode(nodeId)
         if (current && current.session_id !== sessionId) {
@@ -1356,7 +1482,13 @@ export class PtyManager {
       boundAt: startedAt,
       capturedSinceStart: false,
       lastSessionSignalAt: 0,
+      pendingSwitchAt: 0,
+      lastPromptSubmitAt: 0,
+      expectedInitialSessionId: launch.freshSessionId ?? null,
+      recentPrompts: [],
+      promptDraft: '',
       sessionFlushTimer: null,
+      promptProbeTimer: null,
       draftSlashCommand: false,
       lastStatusWrite: 0,
       userDraftChars: 0,
@@ -1478,6 +1610,10 @@ export class PtyManager {
           return extractHeadlessViewportText(entry.headless)
         },
         isBracketedPasteEnabled: () => entry.headless.modes.bracketedPasteMode,
+        onPromptSubmitted: (text) => {
+          if (this.live.get(nodeId) !== entry) return
+          this.recordSubmittedPrompt(entry, text)
+        },
       },
       launch.capabilities
     )
@@ -1682,6 +1818,10 @@ export class PtyManager {
     if (entry.sessionFlushTimer) {
       clearTimeout(entry.sessionFlushTimer)
       entry.sessionFlushTimer = null
+    }
+    if (entry.promptProbeTimer) {
+      clearTimeout(entry.promptProbeTimer)
+      entry.promptProbeTimer = null
     }
   }
 
@@ -1934,12 +2074,20 @@ export class PtyManager {
     return trailing ? isSubmitEnterSeq(trailing) : false
   }
 
+  private extractDirectSubmitText(data: string): string | null {
+    if (!this.isDirectSubmitInput(data)) return null
+    if (isSubmitEnterSeq(data)) return ''
+    if (TRAILING_CR_RE.test(data)) return data.slice(0, -1)
+    const trailing = data.match(TRAILING_KEY_SEQ_RE)?.[1]
+    return trailing ? data.slice(0, -trailing.length) : ''
+  }
+
   private trackUserTerminalInput(entry: LiveNode, data: string) {
     if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return
 
     // Ctrl+N / Ctrl+X (OpenCode leader, new-session shortcuts) may start a fresh session.
     if (data.includes('\x0e') || data.includes('\x18')) {
-      entry.lastSessionSignalAt = Date.now()
+      this.noteSessionSwitchSignal(entry)
     }
 
     const clearIdle = () => {
@@ -1956,9 +2104,16 @@ export class PtyManager {
     }
 
     // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
-    if (this.isDirectSubmitInput(data)) {
+    const submitPrefix = this.extractDirectSubmitText(data)
+    if (submitPrefix !== null) {
       clearIdle()
-      if (entry.draftSlashCommand || stripTerminalInputControls(data).trimStart().startsWith('/')) {
+      this.appendPromptDraft(entry, submitPrefix)
+      const wasSlash = entry.draftSlashCommand
+      const submittedDraft = entry.promptDraft
+      entry.promptDraft = ''
+      if (submittedDraft) {
+        this.recordSubmittedPrompt(entry, submittedDraft)
+      } else if (wasSlash) {
         this.noteSessionSwitchSignal(entry)
       }
       entry.draftSlashCommand = false
@@ -1976,6 +2131,7 @@ export class PtyManager {
     if (isDraftClearControlSeq(data)) {
       clearIdle()
       entry.draftSlashCommand = false
+      entry.promptDraft = ''
       entry.userDraftChars = 0
       entry.userTyping = false
       entry.userComposing = false
@@ -1990,6 +2146,7 @@ export class PtyManager {
     if (isModifiedNewlineSeq(data)) {
       clearIdle()
       clearFlush()
+      this.appendPromptDraft(entry, ' ')
       entry.userDraftChars = Math.max(1, entry.userDraftChars + 1)
       entry.userTyping = true
       entry.lastUserKeyAt = Date.now()
@@ -2000,6 +2157,7 @@ export class PtyManager {
     if (isBackspaceSeq(data) || isForwardDeleteSeq(data)) {
       clearFlush()
       const deletions = Math.max(1, (data.match(DELETE_KEYS_MATCH_RE) ?? []).length)
+      this.trimPromptDraft(entry, deletions)
       entry.userDraftChars = Math.max(0, entry.userDraftChars - deletions)
       if (entry.userDraftChars === 0) entry.draftSlashCommand = false
       entry.lastUserKeyAt = Date.now()
@@ -2025,6 +2183,7 @@ export class PtyManager {
 
     // Arrow/cursor navigation (Up arrow can recall shell/CLI history into the input box).
     if (CURSOR_NAV_RE.test(data)) {
+      entry.promptDraft = ''
       if (HISTORY_UP_RE.test(data)) {
         clearIdle()
         clearFlush()
@@ -2049,6 +2208,7 @@ export class PtyManager {
       if (entry.userDraftChars === 0) {
         entry.draftSlashCommand = stripped.trimStart().startsWith('/')
       }
+      this.appendPromptDraft(entry, hadBracketedPaste ? data.replace(/\r?\n+/g, ' ') : data)
       entry.userDraftChars += Math.max(1, printable)
       entry.userTyping = true
       entry.lastUserKeyAt = Date.now()

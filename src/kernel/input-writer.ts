@@ -73,6 +73,7 @@ export interface WriterTarget {
   getTail: () => string
   getScreen?: () => string
   isBracketedPasteEnabled?: () => boolean
+  onPromptSubmitted?: (text: string) => void
 }
 
 export interface WaitForPromptOptions {
@@ -838,6 +839,7 @@ export class NodeInputWriter {
         if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
         this.target.write('\r')
         submitted = true
+        this.target.onPromptSubmitted?.(singleLine)
         return { blockedBy: null }
       }
 
@@ -895,6 +897,7 @@ export class NodeInputWriter {
       beforeEnterLen = this.target.getOutputLength()
       this.target.write('\r')
       submitted = true
+      this.target.onPromptSubmitted?.(clean)
     } finally {
       this.releaseSubmitSection()
     }

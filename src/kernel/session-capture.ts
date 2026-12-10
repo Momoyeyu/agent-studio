@@ -12,6 +12,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { extractCommandSessionId } from '../shared/handoff-command.ts'
+import { extractSessionUserPrompts } from '../shared/session-prompts.ts'
 import type { CommandPreset, SessionCaptureSpec } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
@@ -353,6 +354,54 @@ const readChatSessionMeta = (file: string): SessionFileMeta => {
   }
 }
 
+const PROMPT_SAMPLE_HEAD_BYTES = 98304
+const PROMPT_SAMPLE_TAIL_BYTES = 65536
+const PROMPT_SAMPLE_MAX_FILE_BYTES = 4 * 1024 * 1024
+
+const readSessionPromptSample = (file: string, brand: string): string[] => {
+  if (brand === 'opencode' || brand === 'agy') return []
+  const isJsonDocument = file.endsWith('.json') && !file.endsWith('state.json')
+  let fd: number | null = null
+  try {
+    const size = statSync(file).size
+    if (size <= 0 || size > PROMPT_SAMPLE_MAX_FILE_BYTES) return []
+    fd = openSync(file, 'r')
+    if (isJsonDocument) {
+      const buf = Buffer.alloc(Math.min(size, 262144))
+      const bytesRead = readSync(fd, buf, 0, buf.length, 0)
+      return extractSessionUserPrompts(brand, buf.subarray(0, bytesRead).toString('utf8'), true)
+    }
+    const headLen = Math.min(size, PROMPT_SAMPLE_HEAD_BYTES)
+    const headBuf = Buffer.alloc(headLen)
+    const headRead = readSync(fd, headBuf, 0, headLen, 0)
+    const headPrompts = extractSessionUserPrompts(
+      brand,
+      headBuf.subarray(0, headRead).toString('utf8'),
+      false
+    )
+    if (headPrompts.length > 0 || size <= PROMPT_SAMPLE_HEAD_BYTES) return headPrompts
+
+    const tailLen = Math.min(size - PROMPT_SAMPLE_HEAD_BYTES, PROMPT_SAMPLE_TAIL_BYTES)
+    const tailBuf = Buffer.alloc(tailLen)
+    const tailRead = readSync(fd, tailBuf, 0, tailLen, size - tailLen)
+    const tailText = tailBuf.subarray(0, tailRead).toString('utf8')
+    const firstNewline = tailText.indexOf('\n')
+    return extractSessionUserPrompts(
+      brand,
+      firstNewline >= 0 ? tailText.slice(firstNewline + 1) : tailText,
+      false
+    )
+  } catch {
+    return []
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+}
+
 const sessionIdForBoundFile = (brand: string, file: string): string => {
   if (brand === 'kimi') return readKimiSessionDirAndCwd(file).id
   if (brand === 'codex') return readCodexSessionMeta(file).id ?? sessionIdFromFile(file)
@@ -686,6 +735,8 @@ export interface SessionCaptureCandidate {
   mtimeMs: number
   lineageMatch?: boolean
   parentId?: string | null
+  userPrompts?: string[]
+  ambiguousBatch?: boolean
 }
 
 export interface SessionCaptureInput {
@@ -695,6 +746,7 @@ export interface SessionCaptureInput {
   cwd: string
   startedAt: number
   initialSessionId?: string | null
+  expectedInitialSessionId?: string | null
   getChildPid?: () => number | null | undefined
   getOutput: () => string
   getOutputLength?: () => number
@@ -760,6 +812,24 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   let captured: string | null = input.initialSessionId?.trim() || null
+  const expectedInitialId = input.expectedInitialSessionId?.trim() || null
+  const promptSampleCache = new Map<string, { key: string; prompts: string[] }>()
+  const readCandidatePrompts = (file: string, mtimeMs: number): string[] => {
+    if (!input.shouldDeferNewSession) return []
+    let size = 0
+    try {
+      size = statSync(file).size
+    } catch {
+      return []
+    }
+    const key = `${mtimeMs}:${size}`
+    const cached = promptSampleCache.get(file)
+    if (cached && cached.key === key) return cached.prompts
+    const prompts = readSessionPromptSample(file, brand)
+    if (promptSampleCache.size > 128) promptSampleCache.clear()
+    promptSampleCache.set(file, { key, prompts })
+    return prompts
+  }
   let boundFile: string | null = null
   let boundFileMtimeMs = startedAt
   let boundAnchorFile: string | null = null
@@ -953,7 +1023,14 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
           boundFileMtimeMs = Math.max(boundFileMtimeMs, statSync(boundFile).mtimeMs)
         } catch {}
       }
-      let newest: { file: string; id: string; mtimeMs: number } | null = null
+      const accepted: Array<{
+        file: string
+        id: string
+        mtimeMs: number
+        lineageMatch: boolean
+        parentId: string | null
+        userPrompts?: string[]
+      }> = []
       let deferred = false
       for (const pat of globPatterns) {
         for (const file of listFilesMatching(pat)) {
@@ -1068,18 +1145,50 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             knownFileMtimes.set(file, mtimeMs)
             continue
           }
-          if (input.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch, parentId })) {
+          if (expectedInitialId && !captured && id === expectedInitialId) {
+            knownFileMtimes.set(file, mtimeMs)
+            const emitted = emit(id, file, mtimeMs)
+            if (emitted) return emitted
+            continue
+          }
+          if (
+            expectedInitialId &&
+            !captured &&
+            !input.shouldDeferNewSession &&
+            Date.now() - startedAt < 15_000
+          ) {
+            deferred = true
+            continue
+          }
+          const userPrompts = readCandidatePrompts(file, mtimeMs)
+          if (input.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch, parentId, userPrompts })) {
             deferred = true
             continue
           }
           knownFileMtimes.set(file, mtimeMs)
-          if (!newest || mtimeMs > newest.mtimeMs) {
-            newest = { file, id, mtimeMs }
-          }
+          accepted.push({ file, id, mtimeMs, lineageMatch, parentId, userPrompts })
         }
       }
-      if (newest) {
-        const picked = newest as { file: string; id: string; mtimeMs: number }
+      if (accepted.length > 0) {
+        let eligible = accepted
+        if (accepted.length > 1 && input.shouldDeferNewSession) {
+          const evidenced = accepted.filter(
+            (item) =>
+              item.lineageMatch || Boolean(item.parentId) || (item.userPrompts?.length ?? 0) > 0
+          )
+          if (evidenced.length > 0) {
+            eligible = evidenced
+          } else {
+            eligible = accepted.filter(
+              (item) => !input.shouldDeferNewSession?.({ ...item, ambiguousBatch: true })
+            )
+            if (eligible.length === 0) return null
+          }
+        }
+        let picked = eligible[0]!
+        for (const item of eligible) {
+          if (item.mtimeMs > picked.mtimeMs) picked = item
+        }
         const emitted = emit(picked.id, picked.file, picked.mtimeMs)
         if (emitted) return emitted
       } else if (deferred) {
