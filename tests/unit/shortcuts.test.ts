@@ -6,7 +6,7 @@ import {
 } from '../../src/kernel/input-writer.ts'
 import {
   advanceImeContext,
-  getTextareaContextChar,
+  getTextareaContextValue,
 } from '../../src/renderer/src/components/ime-context.ts'
 import {
   applyKittyKeyboardPop,
@@ -1038,14 +1038,14 @@ describe('ime-context: Kitty flags=5 / flags=7 punctuation context', () => {
     let ctx = advanceImeContext('', '\u001b[49;1u') ?? ''
     expect(ctx).toBe('1')
     ctx = advanceImeContext(ctx, '\u001b[46;1u') ?? ''
-    expect(getTextareaContextChar(ctx)).toBe('.')
+    expect(getTextareaContextValue(ctx)).toBe(' 1.')
 
     ctx = advanceImeContext('', '\u001b[49:33;2u') ?? ''
-    expect(getTextareaContextChar(ctx)).toBe('!')
+    expect(getTextareaContextValue(ctx)).toBe(' !')
 
     ctx = advanceImeContext('12', '\u001b[58:58;2u') ?? ''
     expect(ctx).toBe('12:')
-    expect(getTextareaContextChar(ctx)).toBe(':')
+    expect(getTextareaContextValue(ctx)).toBe(' 12:')
   })
 
   it('ignores flags=7 release events and protocol replies without polluting context', () => {
@@ -1053,7 +1053,7 @@ describe('ime-context: Kitty flags=5 / flags=7 punctuation context', () => {
     expect(advanceImeContext(base, '\u001b[58;1:3u')).toBeNull()
     expect(advanceImeContext(base, '\u001b[49:33;2:3u')).toBeNull()
     expect(advanceImeContext(base, '\u001b[?5u')).toBeNull()
-    expect(getTextareaContextChar(base)).toBe('2')
+    expect(getTextareaContextValue(base)).toBe(' 12')
   })
 
   it('clears or pops context appropriately for Kitty control, newline, and backspace sequences', () => {
