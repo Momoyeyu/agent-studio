@@ -453,13 +453,22 @@ describe('custom startup command & session import', () => {
         preset_id: 'my-codex',
         mode: 'full-access',
         model: 'ignored-when-custom',
-        session_id: 'should-not-append',
+        session_id: 'tracked-session-id',
         startup_command: 'wrapper codex resume 01a222c7',
       })
-      expect(launch.args.at(-1)).toBe('wrapper codex resume 01a222c7')
+      expect(launch.args.at(-1)).toBe('wrapper codex resume tracked-session-id')
       expect(launch.brand).toBe('codex')
       expect(launch.capabilities?.brand).toBe('codex')
       expect(launch.env).toEqual({ CUSTOM_FLAG: '1' })
+
+      const noSessionLaunch = buildNodeLaunch(db, {
+        preset_id: 'my-codex',
+        mode: 'full-access',
+        model: 'ignored-when-custom',
+        session_id: null,
+        startup_command: 'wrapper codex resume 01a222c7',
+      })
+      expect(noSessionLaunch.args.at(-1)).toBe('wrapper codex resume 01a222c7')
 
       const customShell = buildNodeLaunch(db, {
         preset_id: 'custom',
