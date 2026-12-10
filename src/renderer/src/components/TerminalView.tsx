@@ -100,7 +100,7 @@ const readCsiNumber = (param: number | number[] | undefined, fallback: number): 
   return fallback
 }
 
-const readTerminalTheme = (): ITheme => {
+export const readTerminalTheme = (): ITheme => {
   const styles = getComputedStyle(document.documentElement)
   const token = (name: string) => styles.getPropertyValue(name).trim() || undefined
   return {
@@ -109,21 +109,21 @@ const readTerminalTheme = (): ITheme => {
     cursor: token('--as-term-cursor'),
     selectionBackground: token('--as-term-selection'),
     black: token('--as-term-black'),
-    brightBlack: token('--as-term-bright-black'),
     red: token('--as-term-red'),
-    brightRed: token('--as-term-red'),
     green: token('--as-term-green'),
-    brightGreen: token('--as-term-green'),
     yellow: token('--as-term-yellow'),
-    brightYellow: token('--as-term-yellow'),
     blue: token('--as-term-blue'),
-    brightBlue: token('--as-term-blue'),
     magenta: token('--as-term-magenta'),
-    brightMagenta: token('--as-term-magenta'),
     cyan: token('--as-term-cyan'),
-    brightCyan: token('--as-term-cyan'),
     white: token('--as-term-white'),
-    brightWhite: token('--as-term-white'),
+    brightBlack: token('--as-term-bright-black'),
+    brightRed: token('--as-term-bright-red'),
+    brightGreen: token('--as-term-bright-green'),
+    brightYellow: token('--as-term-bright-yellow'),
+    brightBlue: token('--as-term-bright-blue'),
+    brightMagenta: token('--as-term-bright-magenta'),
+    brightCyan: token('--as-term-bright-cyan'),
+    brightWhite: token('--as-term-bright-white'),
   }
 }
 
