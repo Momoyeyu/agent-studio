@@ -501,26 +501,28 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
   if (ctx.handoffFilePath) {
     const lines: string[] = [
       '[Agent Studio 会话接力]',
-      `你正在接替节点「${ctx.nodeName}」（${ctx.nodeId} / ${ctx.nodeRole} / 任务: ${ctx.taskName}）继续工作。`,
-      `- 前序 CLI：${ctx.previousCliLabel} | 前序会话：${ctx.previousSessionId ?? '尚未捕获'}`,
+      `你正在接替节点「${ctx.nodeName}」（${ctx.nodeId} / ${ctx.nodeRole} / 任务: ${ctx.taskName}）的前序会话。`,
+      `- 前序 CLI：${ctx.previousCliLabel} | 前序 Session ID：${ctx.previousSessionId ?? '尚未捕获'}`,
     ]
     if (note) lines.push(`- 交接备注：${note}`)
     lines.push(`- 交接摘要：${ctx.handoffFilePath}`)
-    if (ctx.transcriptPaths.length > 0 && ctx.transcriptPaths[0]) {
+    const hasTranscript = Boolean(ctx.transcriptPaths[0])
+    if (hasTranscript) {
       lines.push(`- 原生记录（按需局部查询，勿整文件读入）：${ctx.transcriptPaths[0]}`)
     }
-    const teamStep = ctx.isTeamTask
-      ? '3. 运行 `studio whoami`、`studio tree`、`studio inbox` 同步团队；4. '
-      : '3. '
+    const teamHint = ctx.isTeamTask
+      ? '、通过 `studio whoami` / `studio tree` / `studio inbox` 了解团队状态'
+      : ''
     lines.push(
-      `步骤：1. 先读取交接摘要（含最近发送的 5 条指令与输出），不足再按需查原生记录/快照；2. 结合 git status/diff 核对现状并规避前序错误；${teamStep}先输出 2-3 行【接力确认】（目标、进度、下一步），再继续执行。`
+      `请先阅读交接摘要继承上下文，需要时再核对工作区现状${teamHint}${hasTranscript ? '或局部查询原生记录' : ''}。`,
+      '若交接时有未完成的工作或待响应的指令就继续完成；如果没有，只需简要确认已继承上下文并待命，不要自行编造「下一步」。'
     )
     return lines.join('\n')
   }
 
   const lines: string[] = [
     '[Agent Studio 会话接力]',
-    `你正在接替节点「${ctx.nodeName}」（ID: ${ctx.nodeId}，角色: ${ctx.nodeRole}，任务: ${ctx.taskName}）的前序会话继续工作。`,
+    `你正在接替节点「${ctx.nodeName}」（ID: ${ctx.nodeId}，角色: ${ctx.nodeRole}，任务: ${ctx.taskName}）的前序会话。`,
     '',
     '前序会话信息：',
     `- 前序 CLI：${ctx.previousCliLabel}`,
@@ -529,7 +531,7 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
   if (ctx.previousSessionId) {
     lines.push(`- 前序 Session ID：${ctx.previousSessionId}`)
   } else {
-    lines.push('- 前序 Session ID：尚未捕获（请优先参考下方接力摘要与终端快照）')
+    lines.push('- 前序 Session ID：尚未捕获（请结合下方记录与工作区现状了解上下文）')
   }
 
   if (note) {
@@ -541,7 +543,7 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
   }
 
   if (ctx.transcriptPaths.length > 0) {
-    lines.push('- 前序会话记录（若摘要不足再按需局部查询，切勿整文件读入）：')
+    lines.push('- 前序会话记录（若以上信息不足，请按需局部查询，勿整文件读入）：')
     for (const file of ctx.transcriptPaths) {
       lines.push(`  - ${file}`)
     }
@@ -558,24 +560,16 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
 
   lines.push(
     '',
-    '接力步骤（按需轻量读取，避免一次性加载过长上下文导致超限）：',
-    '1. 明确需求：优先查看前序会话中用户最近发送的 5 条指令/消息；若不足以还原完整背景再继续按需追溯。',
-    '2. 核对进度：核对前序最新输出与工作区现状（git status / diff 与相关文件）确认已完成与待办。',
-    note
-      ? '3. 规避风险：结合交接备注与前序迹象，避免重复触发同类错误或干扰其他运行中任务。'
-      : '3. 规避风险：结合前序迹象（报错、上下文过大或异常中断），避免重复触发同类错误或干扰其他任务。'
+    '请先根据以上信息继承前序上下文，需要时再核对工作区现状或局部查询会话记录（避免一次性读入过长文件）。'
   )
-
   if (ctx.isTeamTask) {
     lines.push(
-      '4. 同步团队：运行 `studio whoami`、`studio tree`、`studio inbox` 了解上下级关系与未读消息。',
-      '5. 确认并继续：先输出 2-3 行【接力确认】（目标、进度、下一步），再接续执行；有歧义先向用户/上级确认。'
-    )
-  } else {
-    lines.push(
-      '4. 确认并继续：先输出 2-3 行【接力确认】（目标、进度、下一步），再接续执行；有歧义先向用户确认。'
+      '如需了解团队上下级与未读消息，可运行 `studio whoami`、`studio tree`、`studio inbox`。'
     )
   }
+  lines.push(
+    '若交接时有未完成的工作或待响应的指令就继续完成；如果没有，只需简要确认已继承上下文并待命，不要自行编造「下一步」。'
+  )
 
   return lines.join('\n')
 }
