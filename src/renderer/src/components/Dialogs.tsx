@@ -30,7 +30,7 @@ import {
   Textarea,
   useToast,
 } from '@/ui'
-import { getHandoffBoundaryError, stripSessionResumeArgs } from '../../../shared/handoff-command.ts'
+import { stripSessionResumeArgs } from '../../../shared/handoff-command.ts'
 import {
   formatShortSessionId,
   PUBLIC_CLI_CAPABILITIES,
@@ -49,6 +49,14 @@ import type {
   SkillStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import {
+  buildSwitchHandoffSubmit,
+  getSwitchHandoffError,
+  hasSwitchHandoffHistory,
+  resolveSwitchSourceSessionId,
+  type SwitchHandoffHistoryInput,
+  type SwitchHandoffSubmitInput,
+} from '../switch-handoff.ts'
 import type { AppTheme } from '../theme.ts'
 import { BrandMark, CliIcon } from './icons.tsx'
 
@@ -412,6 +420,7 @@ const SessionIdField = ({
   value,
   onChange,
   disabled = false,
+  placeholder = '留空开启新会话',
 }: {
   id?: string
   label: string
@@ -419,6 +428,7 @@ const SessionIdField = ({
   value: string
   onChange: (value: string) => void
   disabled?: boolean
+  placeholder?: string
 }) => {
   const rootId = preset?.base_preset_id ?? preset?.id
   const caps = rootId ? PUBLIC_CLI_CAPABILITIES[rootId] : undefined
@@ -442,7 +452,7 @@ const SessionIdField = ({
         id={id}
         aria-label={label}
         spellCheck={false}
-        placeholder="留空开启新会话"
+        placeholder={placeholder}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
@@ -1265,24 +1275,13 @@ export const SwitchAgentDialog = ({
   node: AgentNode
   presets: CommandPreset[]
   onClose: () => void
-  onSubmit: (input: {
-    preset_id: string
-    model: string | null
-    mode: PermissionMode
-    startup_command: string | null
-    session_id: string | null
-    handoff: boolean
-    handoff_note: string | null
-    restart: boolean
-  }) => Promise<void>
+  onSubmit: (input: SwitchHandoffSubmitInput) => Promise<void>
 }) => {
   const formId = useId()
   const presetSelectId = useId()
   const modelId = useId()
   const sessionInputId = useId()
   const startupCmdId = useId()
-  const handoffSwitchId = useId()
-  const handoffNoteId = useId()
 
   const fallbackPreset = presets.some((p) => p.id === node.preset_id)
     ? node.preset_id
@@ -1291,9 +1290,7 @@ export const SwitchAgentDialog = ({
   const [mode, setMode] = useState<PermissionMode>(node.mode)
   const [model, setModel] = useState(node.model ?? '')
   const [startupCommand, setStartupCommand] = useState(node.startup_command ?? '')
-  const [sessionId, setSessionId] = useState(node.session_id ?? '')
-  const [handoff, setHandoff] = useState(false)
-  const [handoffNote, setHandoffNote] = useState('')
+  const [sessionId, setSessionId] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -1311,26 +1308,75 @@ export const SwitchAgentDialog = ({
     }
   }, [modeOptions, mode])
 
-  const currentSessionId = node.session_id?.trim() || null
+  const currentSessionId = resolveSwitchSourceSessionId(node.session_id, node.startup_command)
   const targetSessionId = sessionId.trim() || null
   const targetStartupCmd = startupCommand.trim() || null
 
+  const baseHistory = useMemo<SwitchHandoffHistoryInput>(
+    () => ({
+      sessionId: node.session_id,
+      startupCommand: node.startup_command,
+      status: node.status,
+      lastActiveAt: node.last_active_at,
+      exitCode: node.exit_code,
+      unreadCount: node.unread_count,
+    }),
+    [node]
+  )
+  const needsTerminalProbe = !hasSwitchHandoffHistory(baseHistory)
+  const [terminalSnapshot, setTerminalSnapshot] = useState<{
+    total_chars: number
+    data: string
+  } | null>(null)
+  const [checkingHistory, setCheckingHistory] = useState(needsTerminalProbe)
+
+  useEffect(() => {
+    if (!needsTerminalProbe) return
+    let cancelled = false
+    api
+      .terminalHistory(node.id)
+      .then((snapshot) => {
+        if (cancelled) return
+        setTerminalSnapshot(snapshot)
+        setCheckingHistory(false)
+      })
+      .catch(() => {
+        if (!cancelled) setCheckingHistory(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [needsTerminalProbe, node.id])
+
   const strippedHandoffCmd = useMemo(
-    () => (handoff && usingCustomCommand ? stripSessionResumeArgs(startupCommand) : null),
-    [handoff, usingCustomCommand, startupCommand]
+    () => (usingCustomCommand ? stripSessionResumeArgs(startupCommand) : null),
+    [usingCustomCommand, startupCommand]
   )
 
   const handoffBoundaryError = useMemo(() => {
-    if (!handoff) return ''
+    if (checkingHistory) return ''
     return (
-      getHandoffBoundaryError({
+      getSwitchHandoffError({
+        history: {
+          ...baseHistory,
+          terminalTotalChars: terminalSnapshot?.total_chars ?? null,
+          terminalData: terminalSnapshot?.data ?? null,
+        },
         usingCustomCommand,
-        previousSessionId: currentSessionId,
         nextSessionId: targetSessionId,
         nextStartupCommand: targetStartupCmd,
       }) ?? ''
     )
-  }, [handoff, usingCustomCommand, currentSessionId, targetSessionId, targetStartupCmd])
+  }, [
+    checkingHistory,
+    baseHistory,
+    terminalSnapshot,
+    usingCustomCommand,
+    targetSessionId,
+    targetStartupCmd,
+  ])
+
+  const submitDisabled = busy || checkingHistory || Boolean(handoffBoundaryError)
 
   const handlePresetChange = (nextId: string) => {
     setPresetId(nextId)
@@ -1341,29 +1387,20 @@ export const SwitchAgentDialog = ({
     }
   }
 
-  const handleHandoffChange = (next: boolean) => {
-    setHandoff(next)
-    setError('')
-    if (next && currentSessionId && sessionId.trim() === currentSessionId) {
-      setSessionId('')
-    }
-  }
-
-  const runSubmit = async (restart: boolean) => {
-    if (busy || handoffBoundaryError) return
+  const runSubmit = async () => {
+    if (submitDisabled) return
     setBusy(true)
     setError('')
     try {
-      await onSubmit({
-        preset_id: presetId,
-        model: usingCustomCommand ? null : model.trim() || null,
-        mode: usingCustomCommand ? 'default' : mode,
-        startup_command: targetStartupCmd,
-        session_id: usingCustomCommand ? null : targetSessionId,
-        handoff,
-        handoff_note: handoff ? handoffNote.trim() || null : null,
-        restart: handoff ? true : restart,
-      })
+      await onSubmit(
+        buildSwitchHandoffSubmit({
+          presetId,
+          model,
+          mode,
+          startupCommand,
+          sessionId,
+        })
+      )
       onClose()
     } catch (err) {
       setError(errorMessage(err))
@@ -1380,30 +1417,16 @@ export const SwitchAgentDialog = ({
       open
       onOpenChange={(v) => !v && !busy && onClose()}
       title={`切换 / 接力 · ${node.name}`}
+      description="切换后将继承当前节点上下文，开启新会话继续。"
       width="max-w-[560px]"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             取消
           </Button>
-          {!handoff && (
-            <Button
-              variant="secondary"
-              onClick={() => void runSubmit(false)}
-              loading={busy}
-              disabled={Boolean(handoffBoundaryError)}
-            >
-              仅保存
-            </Button>
-          )}
-          <Button
-            type="submit"
-            form={formId}
-            loading={busy}
-            disabled={Boolean(handoffBoundaryError)}
-          >
+          <Button type="submit" form={formId} loading={busy} disabled={submitDisabled}>
             <ArrowLeftRight />
-            {handoff ? '切换并接力' : '确认切换'}
+            切换并接力
           </Button>
         </>
       }
@@ -1412,7 +1435,7 @@ export const SwitchAgentDialog = ({
         id={formId}
         onSubmit={(e) => {
           e.preventDefault()
-          void runSubmit(true)
+          void runSubmit()
         }}
         className="space-y-4"
       >
@@ -1475,17 +1498,18 @@ export const SwitchAgentDialog = ({
               preset={selectedPreset}
               value={sessionId}
               disabled={usingCustomCommand}
+              placeholder="留空开启全新会话"
               onChange={(v) => {
                 setSessionId(v)
                 setError('')
               }}
             />
           </div>
-          {usingCustomCommand && (
-            <p className="text-[12px] text-muted">
-              使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定
-            </p>
-          )}
+          <p className="text-[12px] text-muted">
+            {usingCustomCommand
+              ? '使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定'
+              : 'Session ID 留空将开启全新会话并继承当前上下文；填写其他 Session ID 则切换到该会话'}
+          </p>
         </div>
 
         <StartupCommandSection
@@ -1507,36 +1531,6 @@ export const SwitchAgentDialog = ({
             )}
           </div>
         )}
-
-        <div
-          className={cn(
-            'space-y-3 rounded-[var(--as-radius-md)] border px-3.5 py-3 transition-colors',
-            handoff ? 'border-accent/45 bg-accent-soft/35' : 'border-line bg-fill-1/50'
-          )}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <label htmlFor={handoffSwitchId} className="min-w-0 flex-1 cursor-pointer select-none">
-              <p className="text-[13.5px] font-medium text-ink">接力交接</p>
-              <p className="mt-0.5 text-[12px] text-muted">
-                {handoff
-                  ? '启动后自动向新会话发送交接提示，引导其继承前序上下文，并在有未完成事项时继续。'
-                  : '直接切换为目标 CLI 或会话，不携带前序会话上下文。'}
-              </p>
-            </label>
-            <Switch id={handoffSwitchId} checked={handoff} onCheckedChange={handleHandoffChange} />
-          </div>
-
-          {handoff && (
-            <Field label="交接备注（可选）" htmlFor={handoffNoteId}>
-              <Input
-                id={handoffNoteId}
-                placeholder="例如：前序会话额度耗尽 / 触发 400 错误，需继续完成当前任务"
-                value={handoffNote}
-                onChange={(e) => setHandoffNote(e.target.value)}
-              />
-            </Field>
-          )}
-        </div>
 
         <FormError message={handoffBoundaryError || error} />
       </form>
