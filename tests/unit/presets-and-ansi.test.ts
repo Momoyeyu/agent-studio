@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -9,6 +9,7 @@ import {
   trimRingBuffer,
 } from '../../src/kernel/ansi.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { ensureCliShims, mergeEnvPath } from '../../src/kernel/paths.ts'
 import {
   buildNodeLaunch,
   createShellLaunch,
@@ -26,14 +27,124 @@ import {
 import type { PermissionMode } from '../../src/shared/types.ts'
 
 describe('splitCommandLine', () => {
-  it('splits commands with spaces, quotes and escapes', () => {
+  it('splits POSIX commands with quotes, escaped spaces, and empty arguments', () => {
     expect(splitCommandLine('wrapper codex --flag "hello world"')).toEqual([
       'wrapper',
       'codex',
       '--flag',
       'hello world',
     ])
-    expect(splitCommandLine(`mycodex 'a b' c\\ d`)).toEqual(['mycodex', 'a b', 'c d'])
+    expect(splitCommandLine("mycodex 'a b' c\\ d")).toEqual(['mycodex', 'a b', 'c d'])
+    expect(splitCommandLine('env GREETING=hello\\ world sh -c \'echo "hi there"\'')).toEqual([
+      'env',
+      'GREETING=hello world',
+      'sh',
+      '-c',
+      'echo "hi there"',
+    ])
+    expect(splitCommandLine('tool "" \'\'')).toEqual(['tool', '', ''])
+    expect(splitCommandLine('')).toEqual([])
+    expect(splitCommandLine('   ')).toEqual([])
+  })
+
+  it('preserves unquoted Windows backslash paths and trailing backslashes', () => {
+    expect(
+      splitCommandLine('C:\\Users\\dev\\bin\\tool.cmd --config C:\\Users\\dev\\config.json -v')
+    ).toEqual(['C:\\Users\\dev\\bin\\tool.cmd', '--config', 'C:\\Users\\dev\\config.json', '-v'])
+    expect(splitCommandLine('C:\\tools\\')).toEqual(['C:\\tools\\'])
+    expect(splitCommandLine('D:\\path\\with\\trailing\\')).toEqual(['D:\\path\\with\\trailing\\'])
+  })
+
+  it('handles quoted Windows paths with spaces, doubled trailing backslashes, and escaped quotes', () => {
+    expect(
+      splitCommandLine('"C:\\Program Files\\My CLI\\bin\\tool.exe" --out "D:\\My Builds\\\\"')
+    ).toEqual(['C:\\Program Files\\My CLI\\bin\\tool.exe', '--out', 'D:\\My Builds\\'])
+    expect(splitCommandLine('"C:\\Program Files\\Tool\\\\" --flag')).toEqual([
+      'C:\\Program Files\\Tool\\',
+      '--flag',
+    ])
+    expect(splitCommandLine('tool "say \\"hello\\""')).toEqual(['tool', 'say "hello"'])
+  })
+
+  it('preserves UNC and extended-length Windows paths inside and outside quotes', () => {
+    expect(splitCommandLine('\\\\server\\share\\tool.exe \\\\wsl$\\Ubuntu\\home\\dev')).toEqual([
+      '\\\\server\\share\\tool.exe',
+      '\\\\wsl$\\Ubuntu\\home\\dev',
+    ])
+    expect(splitCommandLine('\\\\?\\C:\\long\\path\\tool.exe')).toEqual([
+      '\\\\?\\C:\\long\\path\\tool.exe',
+    ])
+    expect(splitCommandLine('"\\\\server\\My Share\\tool.exe"')).toEqual([
+      '\\\\server\\My Share\\tool.exe',
+    ])
+  })
+})
+
+describe('mergeEnvPath', () => {
+  it('prepends and deduplicates POSIX PATH entries without mutating the input env', () => {
+    const original = { PATH: '/usr/bin:/opt/bin:/usr/bin', HOME: '/home/dev' }
+    const merged = mergeEnvPath(original, ['/shim/bin', '/opt/bin'], 'linux')
+    expect(merged.PATH).toBe('/shim/bin:/opt/bin:/usr/bin')
+    expect(original.PATH).toBe('/usr/bin:/opt/bin:/usr/bin')
+    expect(merged.HOME).toBe('/home/dev')
+  })
+
+  it('keeps POSIX paths case-sensitive and uses ":" delimiter', () => {
+    const merged = mergeEnvPath({ PATH: '/usr/Bin:/usr/bin' }, ['/usr/bin'], 'darwin')
+    expect(merged.PATH).toBe('/usr/bin:/usr/Bin')
+  })
+
+  it('reuses existing Windows Path casing, removes duplicate PATH keys, and deduplicates case-insensitively', () => {
+    const env = {
+      Path: 'C:\\Windows\\System32;C:\\Users\\Dev\\bin',
+      PATH: 'C:\\DuplicateKey\\bin',
+      USERPROFILE: 'C:\\Users\\Dev',
+    }
+    const merged = mergeEnvPath(
+      env,
+      ['C:\\Users\\Dev\\bin', 'C:\\users\\dev\\BIN', 'D:\\Studio\\bin'],
+      'win32'
+    )
+    expect(merged.Path).toBe(
+      'C:\\Users\\Dev\\bin;D:\\Studio\\bin;C:\\Windows\\System32;C:\\DuplicateKey\\bin'
+    )
+    expect('PATH' in merged).toBe(false)
+    expect(merged.USERPROFILE).toBe('C:\\Users\\Dev')
+  })
+
+  it('creates PATH when missing on Windows and drops empty entries', () => {
+    const merged = mergeEnvPath({ Path: ' ; ; ' }, [' C:\\Shim ', ''], 'win32')
+    expect(merged.Path).toBe('C:\\Shim')
+    const fresh = mergeEnvPath({}, ['C:\\Shim'], 'win32')
+    expect(fresh.PATH).toBe('C:\\Shim')
+  })
+})
+
+describe('ensureCliShims', () => {
+  it('generates POSIX executable shims and Windows .cmd/.ps1 shims with escaped quotes and %', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-shims-'))
+    const prevHome = process.env.AGENT_STUDIO_HOME
+    process.env.AGENT_STUDIO_HOME = fakeHome
+    try {
+      const posixDir = ensureCliShims("/opt/My App's/studio.js", 'linux')
+      const sh = readFileSync(join(posixDir, 'studio'), 'utf8')
+      expect(sh.startsWith('#!/bin/sh\n')).toBe(true)
+      expect(sh).toContain(`'/opt/My App'\\''s/studio.js' "$@"`)
+      if (process.platform !== 'win32') {
+        expect(statSync(join(posixDir, 'studio')).mode & 0o111).not.toBe(0)
+      }
+
+      const winDir = ensureCliShims("C:\\Users\\Dev's 100%\\studio.js", 'win32')
+      const cmd = readFileSync(join(winDir, 'studio.cmd'), 'utf8')
+      expect(cmd).toContain('"C:\\Users\\Dev\'s 100%%\\studio.js" %*')
+      expect(cmd).toContain('DisableDelayedExpansion')
+      const ps1 = readFileSync(join(winDir, 'studio.ps1'), 'utf8')
+      expect(ps1).toContain("'C:\\Users\\Dev''s 100%\\studio.js' @args")
+    } finally {
+      if (prevHome === undefined) delete process.env.AGENT_STUDIO_HOME
+      else process.env.AGENT_STUDIO_HOME = prevHome
+      rmSync(fakeHome, { recursive: true, force: true })
+    }
   })
 })
 
@@ -404,6 +515,23 @@ describe('terminal peek rendering', () => {
     expect(text).toBe('done!\nnext line')
     const capped = summarizeTerminalTail('a\nb\nc\nd', { lines: 2 })
     expect(capped).toBe('c\nd')
+  })
+
+  it('clamps out-of-range line and byte limits and renders CR+backspace edits', () => {
+    expect(summarizeTerminalTail('l1\nl2\nl3', { lines: 0 })).toBe('l3')
+    expect(summarizeTerminalTail('l1\nl2\nl3', { lines: -10 })).toBe('l3')
+    const manyLines = Array.from({ length: 600 }, (_, i) => `line-${i}`).join('\n')
+    const clampedLines = summarizeTerminalTail(manyLines, { lines: 10000, maxBytes: 100000 })
+    expect(clampedLines.split('\n')).toHaveLength(500)
+    expect(clampedLines.startsWith('line-100\n')).toBe(true)
+
+    const longLine = `head-${'x'.repeat(1000)}-tail`
+    const clampedBytes = summarizeTerminalTail(longLine, { maxBytes: 1 })
+    expect(clampedBytes.startsWith('…\n')).toBe(true)
+    expect(Buffer.byteLength(clampedBytes.slice(2), 'utf8')).toBeLessThanOrEqual(256)
+    expect(clampedBytes.endsWith('-tail')).toBe(true)
+
+    expect(summarizeTerminalTail('loading\rabcdef\b\bX')).toBe('abcdX')
   })
 
   it('slices truncated UTF-8 + ANSI tails cleanly without U+FFFD or orphan escape fragments', () => {
