@@ -114,8 +114,10 @@ export const resolvePresetHomeRoots = (
     return process.env[key]?.trim() || undefined
   }
 
+  const inheritedHome =
+    presetEnv.HOME?.trim() || presetEnv.USERPROFILE?.trim() ? undefined : process.env.HOME?.trim()
   const home = resolveFrom(
-    presetEnv.HOME ?? presetEnv.USERPROFILE ?? baseHome,
+    presetEnv.HOME ?? presetEnv.USERPROFILE ?? inheritedHome ?? baseHome,
     process.cwd(),
     baseHome
   )

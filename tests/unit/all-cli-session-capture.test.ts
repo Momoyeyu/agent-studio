@@ -253,6 +253,14 @@ describe('Gemini session capture', () => {
 
       const preset = makePreset('gemini', { GEMINI_CLI_HOME: geminiHome })
       expect(resolvePresetHomeRoots(preset, 'gemini').roots).toContain(geminiHome)
+      const prevHome = process.env.HOME
+      process.env.HOME = fakeHome
+      try {
+        expect(resolvePresetHomeRoots(makePreset('agy', {}), 'agy').roots).toContain(fakeHome)
+      } finally {
+        if (prevHome === undefined) delete process.env.HOME
+        else process.env.HOME = prevHome
+      }
       expect(
         locateSessionTranscripts({ brand: 'gemini', preset, cwd: workspace, sessionId: idClear })
       ).toContain(clearFile)
