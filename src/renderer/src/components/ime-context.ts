@@ -209,6 +209,87 @@ export const shouldDeferKeyToBeforeInput = (event: {
   return event.key.length === (code > 0xffff ? 2 : 1)
 }
 
+const KITTY_REPORT_EVENT_TYPES = 0b00010
+const KITTY_REPORT_ALTERNATE_KEYS = 0b00100
+const KITTY_REPORT_ALL_KEYS_AS_ESCAPE_CODES = 0b01000
+const KITTY_REPORT_ASSOCIATED_TEXT = 0b10000
+
+type KittyKeyEventType = 1 | 2 | 3
+
+const deferredKeyIdentity = (event: Pick<KeyboardEvent, 'code' | 'key' | 'keyCode'>): string => {
+  if (event.code) return `code:${event.code}`
+  if (event.keyCode) return `keyCode:${event.keyCode}`
+  return `key:${event.key}`
+}
+
+/**
+ * Encodes a deferred printable key using the same Kitty CSI-u rules as xterm's KittyKeyboard
+ * (unmodified or Shift-only printable keys), so bypassing xterm's `_keyDown`/`_keyUp` for IME
+ * pre-translated punctuation still produces paired CSI-u press/repeat/release events.
+ * Returns `null` when Kitty mode would emit raw text (or nothing, e.g. release without flag 2).
+ */
+export const encodeDeferredKittyKey = (
+  event: { key: string; code?: string; shiftKey?: boolean },
+  flags: number,
+  eventType: KittyKeyEventType
+): string | null => {
+  if (flags <= 0 || event.key.length !== 1) return null
+  const reportEventTypes = (flags & KITTY_REPORT_EVENT_TYPES) !== 0
+  if (eventType === 3 && !reportEventTypes) return null
+  const useCsiU =
+    (flags & KITTY_REPORT_ALL_KEYS_AS_ESCAPE_CODES) !== 0 || (reportEventTypes && eventType === 3)
+  if (!useCsiU) return eventType === 3 ? null : event.key
+
+  let keyCode: number | undefined
+  if (event.shiftKey && event.code) {
+    if (event.code.startsWith('Digit') && event.code.length === 6) {
+      const digit = event.code.charAt(5)
+      if (digit >= '0' && digit <= '9') keyCode = digit.charCodeAt(0)
+    } else if (event.code.startsWith('Key') && event.code.length === 4) {
+      keyCode = event.code.charAt(3).toLowerCase().charCodeAt(0)
+    }
+  }
+  const textCode = event.key.codePointAt(0) ?? 0
+  if (keyCode === undefined) {
+    keyCode = textCode >= 65 && textCode <= 90 ? textCode + 32 : textCode
+  }
+
+  let seq = `${ESC}[${keyCode}`
+  if ((flags & KITTY_REPORT_ALTERNATE_KEYS) !== 0 && event.shiftKey) {
+    seq += `:${textCode}`
+  }
+
+  const modifiers = event.shiftKey ? 2 : 0
+  const associatedText =
+    (flags & KITTY_REPORT_ASSOCIATED_TEXT) !== 0 && eventType !== 3 ? textCode : undefined
+  const needsEventType = reportEventTypes && eventType !== 1
+
+  if (modifiers > 0 || needsEventType || associatedText !== undefined) {
+    seq += ';'
+    if (modifiers > 0) {
+      seq += modifiers
+    } else if (needsEventType) {
+      seq += '1'
+    }
+    if (needsEventType) {
+      seq += `:${eventType}`
+    }
+  }
+  if (associatedText !== undefined) {
+    seq += `;${associatedText}`
+  }
+  return `${seq}u`
+}
+
+interface PendingDirectInsert {
+  identity: string
+  code: string
+  fallback: string
+  shiftKey: boolean
+  repeat: boolean
+  done: boolean
+}
+
 export interface TerminalImeContextHandle {
   handleKeyEvent: (event: KeyboardEvent) => boolean
   onTerminalData: (data: string) => void
@@ -218,7 +299,8 @@ export interface TerminalImeContextHandle {
 
 export const attachTerminalImeContext = (
   term: Terminal,
-  enabled = true
+  enabled = true,
+  getKittyFlags: () => number = () => 0
 ): TerminalImeContextHandle => {
   // Only enable the helper-textarea context patch on macOS (NSTextInputClient);
   // mutating textarea value/selection around composition disrupts Windows 11 TSF IMEs.
@@ -241,7 +323,8 @@ export const attachTerminalImeContext = (
   let syncTimer: number | null = null
   let settleTimer: number | null = null
   let pendingInsertTimer: number | null = null
-  let pendingDirectInsert: { fallback: string; done: boolean } | null = null
+  let pendingDirectInsert: PendingDirectInsert | null = null
+  const deferredKeyUps = new Map<string, { key: string; code: string; shiftKey: boolean }>()
 
   const clearSyncTimer = () => {
     if (syncTimer !== null) {
@@ -263,6 +346,23 @@ export const attachTerminalImeContext = (
       pendingInsertTimer = null
     }
     pendingDirectInsert = null
+  }
+
+  const commitDeferredKey = (pending: PendingDirectInsert, text: string) => {
+    pending.done = true
+    if (pendingDirectInsert === pending) clearPendingInsert()
+    deferredKeyUps.set(pending.identity, {
+      key: text,
+      code: pending.code,
+      shiftKey: pending.shiftKey,
+    })
+    if (!text) return
+    const encoded = encodeDeferredKittyKey(
+      { key: text, code: pending.code, shiftKey: pending.shiftKey },
+      getKittyFlags(),
+      pending.repeat ? 2 : 1
+    )
+    term.input(encoded ?? text, true)
   }
 
   const syncTextarea = () => {
@@ -311,23 +411,20 @@ export const attachTerminalImeContext = (
 
   const onBeforeInput = (e: Event) => {
     const pending = pendingDirectInsert
-    let directText: string | null = null
+    // Defer textarea writes until Blink finishes applying insertText / insertCompositionText.
+    nativeInputPending = true
+    clearSyncTimer()
     if (pending) {
-      pending.done = true
-      clearPendingInsert()
       const inputEvent = e as InputEvent
       if (!isComposing && (!inputEvent.inputType || inputEvent.inputType === 'insertText')) {
         e.preventDefault()
         e.stopPropagation()
-        directText = inputEvent.data || pending.fallback
+        commitDeferredKey(pending, inputEvent.data ?? pending.fallback)
+        clearSyncTimer()
+      } else {
+        pending.done = true
+        clearPendingInsert()
       }
-    }
-    // Defer textarea writes until Blink finishes applying insertText / insertCompositionText.
-    nativeInputPending = true
-    clearSyncTimer()
-    if (directText) {
-      term.input(directText, true)
-      clearSyncTimer()
     }
     syncTimer = window.setTimeout(() => {
       nativeInputPending = false
@@ -366,6 +463,7 @@ export const attachTerminalImeContext = (
     imeKeyPending = false
     nativeInputPending = false
     clearPendingInsert()
+    deferredKeyUps.clear()
     clearSyncTimer()
     clearSettleTimer()
   }
@@ -383,25 +481,53 @@ export const attachTerminalImeContext = (
       if (disposed) return true
       if (event.type === 'keydown') {
         if (!shouldDeferKeyToBeforeInput(event)) return true
-        const pending = { fallback: event.key, done: false }
+        const pending: PendingDirectInsert = {
+          identity: deferredKeyIdentity(event),
+          code: event.code ?? '',
+          fallback: event.key,
+          shiftKey: Boolean(event.shiftKey),
+          repeat: Boolean(event.repeat),
+          done: false,
+        }
         pendingDirectInsert = pending
         if (pendingInsertTimer !== null) window.clearTimeout(pendingInsertTimer)
         pendingInsertTimer = window.setTimeout(() => {
           pendingInsertTimer = null
           if (pendingDirectInsert === pending) pendingDirectInsert = null
-          if (!pending.done && !disposed) term.input(pending.fallback, true)
+          if (!pending.done && !disposed) commitDeferredKey(pending, pending.fallback)
         }, 0)
         // Do not preventDefault: Blink must run the keydown default action to emit beforeinput.
         return false
       }
       if (event.type === 'keypress' && pendingDirectInsert) {
+        if (pendingDirectInsert.fallback.length > 1 || event.charCode > 0xffff) {
+          // xterm's _keyPress truncates charCode via String.fromCharCode (U+1F600 -> U+F600);
+          // let beforeinput (or the 0ms fallback) emit the full code point instead.
+          event.preventDefault()
+          return false
+        }
         if (event.charCode) {
-          // Non-IME international layout: let xterm's _keyPress emit the character and skip beforeinput.
-          pendingDirectInsert.done = true
-          clearPendingInsert()
-          return true
+          // Skip xterm's raw _keyPress without canceling the event: Blink still dispatches
+          // beforeinput, where we intercept once and encode per the active Kitty flags.
+          return false
         }
         event.preventDefault()
+        return false
+      }
+      if (event.type === 'keyup') {
+        const identity = deferredKeyIdentity(event)
+        if (pendingDirectInsert && pendingDirectInsert.identity === identity) {
+          commitDeferredKey(pendingDirectInsert, pendingDirectInsert.fallback)
+        }
+        const released = deferredKeyUps.get(identity)
+        if (!released) return true
+        deferredKeyUps.delete(identity)
+        const release = encodeDeferredKittyKey(
+          { key: released.key, code: released.code, shiftKey: Boolean(event.shiftKey) },
+          getKittyFlags(),
+          3
+        )
+        if (release) term.input(release, true)
         return false
       }
       return true
@@ -432,6 +558,7 @@ export const attachTerminalImeContext = (
       imeKeyPending = false
       nativeInputPending = false
       clearPendingInsert()
+      deferredKeyUps.clear()
       clearSyncTimer()
       clearSettleTimer()
       if (!disposed && document.activeElement === textarea) {
@@ -442,6 +569,7 @@ export const attachTerminalImeContext = (
     dispose() {
       disposed = true
       clearPendingInsert()
+      deferredKeyUps.clear()
       clearSyncTimer()
       clearSettleTimer()
       textarea.removeEventListener('keydown', onKeyDown, true)
