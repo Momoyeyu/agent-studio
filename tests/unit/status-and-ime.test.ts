@@ -4,6 +4,7 @@ import {
   advanceImeContext,
   attachTerminalImeContext,
   getTextareaContextValue,
+  shouldDeferKeyToBeforeInput,
 } from '../../src/renderer/src/components/ime-context.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
@@ -335,6 +336,158 @@ describe('IME helper textarea synchronization timing', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(textarea.value).toBe(' 1好')
       expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 3])
+    } finally {
+      handle.dispose()
+    }
+  })
+})
+
+describe('IME direct-commit punctuation via beforeinput (macOS SCIM)', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const keyEvent = (overrides: Partial<KeyboardEvent> & { key: string }): KeyboardEvent => {
+    const ev: Record<string, unknown> = {
+      type: 'keydown',
+      keyCode: 0,
+      isComposing: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      ...overrides,
+    }
+    ev.preventDefault = () => {
+      ev.defaultPrevented = true
+    }
+    return ev as unknown as KeyboardEvent
+  }
+
+  const beforeInputEvent = (data: string, inputType = 'insertText') =>
+    Object.assign(new Event('beforeinput', { cancelable: true }), { data, inputType })
+
+  it('defers only unmodified single non-ASCII keydowns outside composition', () => {
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190 })).toBe(true)
+    expect(shouldDeferKeyToBeforeInput({ key: '？', keyCode: 191, shiftKey: true })).toBe(true)
+    expect(shouldDeferKeyToBeforeInput({ key: 'é', keyCode: 0 })).toBe(true)
+    expect(shouldDeferKeyToBeforeInput({ key: '😀', keyCode: 0 })).toBe(true)
+
+    expect(shouldDeferKeyToBeforeInput({ key: '.', keyCode: 190 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '1', keyCode: 49 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: 'Enter', keyCode: 13 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: 'Dead', keyCode: 0 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: 'Process', keyCode: 229 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 229 })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190, isComposing: true })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190, metaKey: true })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '。', keyCode: 190, ctrlKey: true })).toBe(false)
+    expect(shouldDeferKeyToBeforeInput({ key: '≥', keyCode: 190, altKey: true })).toBe(false)
+  })
+
+  it('uses the IME-committed beforeinput text instead of the pre-translated keydown.key', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      ownerDocument: { dispatchEvent: () => true },
+      setSelectionRange(start: number, end: number) {
+        textarea.selectionStart = start
+        textarea.selectionEnd = end
+      },
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const termStub = {
+      textarea,
+      input: (data: string) => handle.onTerminalData(data),
+    }
+    const handle = attachTerminalImeContext(
+      termStub as unknown as Parameters<typeof attachTerminalImeContext>[0]
+    )
+    const inputSpy = vi.spyOn(termStub, 'input')
+    try {
+      handle.onTerminalData('0.4')
+      expect(textarea.value).toBe(' 0.4')
+
+      // SCIM pre-translates NSEvent.characters to '。', so keydown.key is '。' even after a digit,
+      // while SCIM's TSM handler commits '.' via insertText -> beforeinput.
+      const down = keyEvent({ key: '。', keyCode: 190 })
+      expect(handle.handleKeyEvent(down)).toBe(false)
+      expect(down.defaultPrevented).toBe(false)
+      expect(inputSpy).not.toHaveBeenCalled()
+
+      const beforeInput = beforeInputEvent('.')
+      textarea.dispatchEvent(beforeInput)
+      expect(beforeInput.defaultPrevented).toBe(true)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(inputSpy).toHaveBeenCalledWith('.', true)
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(textarea.value).toBe(' 0.4.')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([5, 5])
+
+      // After Chinese text, SCIM commits '。' via insertText.
+      handle.onTerminalData(' ')
+      handle.onTerminalData('好')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(handle.handleKeyEvent(keyEvent({ key: '。', keyCode: 190 }))).toBe(false)
+      textarea.dispatchEvent(beforeInputEvent('。'))
+      expect(inputSpy).toHaveBeenCalledTimes(2)
+      expect(inputSpy).toHaveBeenLastCalledWith('。', true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(textarea.value).toBe(' 好。')
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('falls back to keydown.key when beforeinput never arrives, and avoids double-send on keypress layouts', async () => {
+    vi.useFakeTimers()
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange() {},
+    })
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const inputSpy = vi.fn()
+    const handle = attachTerminalImeContext({
+      textarea,
+      input: inputSpy,
+    } as unknown as Parameters<typeof attachTerminalImeContext>[0])
+    try {
+      // Fallback: keydown not followed by beforeinput or keypress.
+      expect(handle.handleKeyEvent(keyEvent({ key: '。', keyCode: 190 }))).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
+      expect(inputSpy).toHaveBeenCalledWith('。', true)
+
+      // International keyboard layout (e.g. Cyrillic): keypress carries charCode and xterm handles it.
+      expect(handle.handleKeyEvent(keyEvent({ key: 'й', keyCode: 81 }))).toBe(false)
+      const press = keyEvent({
+        type: 'keypress',
+        key: 'й',
+        charCode: 1081,
+      } as Partial<KeyboardEvent> & {
+        key: string
+      })
+      expect(handle.handleKeyEvent(press)).toBe(true)
+      expect(press.defaultPrevented).toBe(false)
+      const beforeInput = beforeInputEvent('й')
+      textarea.dispatchEvent(beforeInput)
+      expect(beforeInput.defaultPrevented).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(inputSpy).toHaveBeenCalledTimes(1)
     } finally {
       handle.dispose()
     }
