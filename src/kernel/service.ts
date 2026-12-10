@@ -937,12 +937,14 @@ export class StudioService {
 
     // Re-probe transcript paths after the predecessor process exits (CLIs like Kimi/Claude/Codex
     // may flush final session turns on SIGTERM/SIGHUP).
+    const finalPrevSessionId =
+      this.db.getNode(prevNode.id)?.session_id?.trim() || prevEffectiveSessionId
     const finalTranscriptPaths = handoff
       ? locateSessionTranscripts({
           brand: prevMeta.brand,
           preset: prevMeta.preset,
           cwd: prevNode.cwd,
-          sessionId: prevEffectiveSessionId,
+          sessionId: finalPrevSessionId,
         })
       : []
 
@@ -960,7 +962,7 @@ export class StudioService {
         nodeRole: prevNode.role,
         previousCliLabel: prevLabel,
         previousBrand: prevMeta.brand,
-        previousSessionId: prevEffectiveSessionId,
+        previousSessionId: finalPrevSessionId,
         nextCliLabel: nextLabel,
         transcriptPaths: finalTranscriptPaths.length > 0 ? finalTranscriptPaths : transcriptPaths,
         terminalRawHistory: prevTerminalHistory || this.pty.getHistory(prevNode),
@@ -998,11 +1000,11 @@ export class StudioService {
       this.pty.appendNotice(
         updatedNode,
         handoff
-          ? `已切换至 ${nextLabel}（接力交接 · 原会话 ${prevEffectiveSessionId ? formatShortSessionId(prevEffectiveSessionId) : '日志'}）`
+          ? `已切换至 ${nextLabel}（接力交接 · 原会话 ${finalPrevSessionId ? formatShortSessionId(finalPrevSessionId) : '日志'}）`
           : `已切换至 ${nextLabel}`
       )
       await this.pty.start(updatedNode.id, {
-        excludeSessionIds: prevEffectiveSessionId ? [prevEffectiveSessionId] : undefined,
+        excludeSessionIds: finalPrevSessionId ? [finalPrevSessionId] : undefined,
       })
     }
 

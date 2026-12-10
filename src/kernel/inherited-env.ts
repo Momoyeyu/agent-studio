@@ -1,9 +1,10 @@
 const HOST_CLI_SESSION_ENV_KEYS = new Set([
   'NO_COLOR',
-  'FORCE_COLOR',
-  'CLICOLOR_FORCE',
+  'NODE_DISABLE_COLORS',
   'CLAUDECODE',
   'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_STARTER_SAVES_NOTHING',
+  'CLAUDE_CODE_SKIP_PROMPT_HISTORY',
   'CLAUDE_CODE_ENTRYPOINT',
   'CLAUDE_CODE_SSE_PORT',
   'CLAUDE_CODE_SESSION_ID',
@@ -12,6 +13,7 @@ const HOST_CLI_SESSION_ENV_KEYS = new Set([
   'CLAUDE_CODE_CHILD_NOTES_DIR',
   'CLAUDE_CODE_MESSAGING_SOCKET',
   'CLAUDE_CODE_MESSAGING_TOKEN',
+  'CLAUDE_CODE_AUTO_MODE_SERVER',
   'CLAUDE_CODE_EXECPATH',
   'CLAUDE_AGENT_SDK_VERSION',
   'CLAUDE_AGENT_SDK_CLIENT_APP',
@@ -35,6 +37,13 @@ const HOST_CLI_SESSION_ENV_KEYS = new Set([
   'OPENCODE_PID',
 ])
 
+const isColorDisablingValue = (upperKey: string, value: string): boolean => {
+  const normalized = value.trim().toLowerCase()
+  if (upperKey === 'CLICOLOR' || upperKey === 'CLICOLOR_FORCE') return normalized === '0'
+  if (upperKey === 'FORCE_COLOR') return normalized === '0' || normalized === 'false'
+  return false
+}
+
 const AGENT_STUDIO_NODE_ENV_KEYS = new Set([
   'AGENT_STUDIO_NODE_ID',
   'AGENT_STUDIO_TASK_ID',
@@ -56,6 +65,7 @@ export const sanitizeInheritedEnv = (
     if (value === undefined) continue
     const upper = key.toUpperCase()
     if (HOST_CLI_SESSION_ENV_KEYS.has(upper)) continue
+    if (isColorDisablingValue(upper, value)) continue
     if (AGENT_STUDIO_NODE_ENV_KEYS.has(upper)) continue
     if (options.allAgentStudioKeys && upper.startsWith('AGENT_STUDIO_')) continue
     cleaned[key] = value
