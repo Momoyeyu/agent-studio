@@ -329,6 +329,11 @@ const main = async () => {
     }
 
     case 'report': {
+      if (flags.user === true && flags.to !== undefined) {
+        throw new Error(
+          "Cannot combine --user and --to: studio report --user always posts to the user's Reports panel. Remove --to, or omit --user to report to a node."
+        )
+      }
       const body = await requireMessage(positional, flags)
       if (flags.user === true) {
         const report = await rpc<UserReport>('report.create', {
