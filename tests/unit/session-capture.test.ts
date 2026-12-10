@@ -144,6 +144,14 @@ describe('session capture', () => {
       '01a222c7-51be-7a91-b69e-b7abaafd60bd'
     )
     expect(extractSessionIdFromCommand('kimi -r session_42')).toBe('session_42')
+    expect(extractSessionIdFromCommand(`claude "--resume" ${uuid}`)).toBe(uuid)
+    expect(extractSessionIdFromCommand(`claude --resume="${uuid}"`)).toBe(uuid)
+    expect(extractSessionIdFromCommand(`bash -lc "claude --resume ${uuid}"`)).toBe(uuid)
+    expect(
+      extractSessionIdFromCommand('claude --append-system-prompt "use --resume fake-id"')
+    ).toBeNull()
+    expect(extractSessionIdFromCommand('sh -c "claude --model sonnet"')).toBeNull()
+    expect(extractSessionIdFromCommand('codex exec resume "the deployment"')).toBeNull()
   })
 
   it('syncs global skill into existing wrapper-isolated harness skill dirs', () => {

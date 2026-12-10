@@ -30,10 +30,7 @@ import {
   Textarea,
   useToast,
 } from '@/ui'
-import {
-  findResidualSessionResume,
-  stripSessionResumeArgs,
-} from '../../../shared/handoff-command.ts'
+import { getHandoffBoundaryError, stripSessionResumeArgs } from '../../../shared/handoff-command.ts'
 import {
   formatShortSessionId,
   PUBLIC_CLI_CAPABILITIES,
@@ -1315,7 +1312,6 @@ export const SwitchAgentDialog = ({
   }, [modeOptions, mode])
 
   const currentSessionId = node.session_id?.trim() || null
-  const currentStartupCmd = node.startup_command?.trim() || null
   const targetSessionId = sessionId.trim() || null
   const targetStartupCmd = startupCommand.trim() || null
 
@@ -1326,37 +1322,15 @@ export const SwitchAgentDialog = ({
 
   const handoffBoundaryError = useMemo(() => {
     if (!handoff) return ''
-    if (!usingCustomCommand && currentSessionId && targetSessionId === currentSessionId) {
-      return '不能向同一个会话接力：目标 Session ID 与当前会话相同，请留空开启全新会话或填入其他会话。'
-    }
-    if (usingCustomCommand && targetStartupCmd) {
-      const cleaned = stripSessionResumeArgs(targetStartupCmd)
-      const residual = cleaned.command ? findResidualSessionResume(cleaned.command) : null
-      if (currentSessionId && residual?.sessionId === currentSessionId) {
-        return '不能向同一个会话接力：自定义启动指令仍包含指向前序会话的恢复参数，请移除该参数以开启全新会话。'
-      }
-      if (
-        cleaned.command &&
-        selectedPreset?.id === node.preset_id &&
-        /(?:^|\s)(?:--continue|-c|--last)(?=["']?(?:\s|$))/.test(cleaned.command)
-      ) {
-        return '自定义启动指令仍包含无法自动移除的 --continue / --last 参数，请移除该参数以开启全新会话。'
-      }
-      if (currentStartupCmd && targetStartupCmd === currentStartupCmd && residual) {
-        return `自定义启动指令中的 ${residual.flag} 参数无法安全自动移除，请手动移除会话恢复参数或改用预设开启全新会话。`
-      }
-    }
-    return ''
-  }, [
-    handoff,
-    usingCustomCommand,
-    currentSessionId,
-    targetSessionId,
-    currentStartupCmd,
-    targetStartupCmd,
-    selectedPreset?.id,
-    node.preset_id,
-  ])
+    return (
+      getHandoffBoundaryError({
+        usingCustomCommand,
+        previousSessionId: currentSessionId,
+        nextSessionId: targetSessionId,
+        nextStartupCommand: targetStartupCmd,
+      }) ?? ''
+    )
+  }, [handoff, usingCustomCommand, currentSessionId, targetSessionId, targetStartupCmd])
 
   const handlePresetChange = (nextId: string) => {
     setPresetId(nextId)
