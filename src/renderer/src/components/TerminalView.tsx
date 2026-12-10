@@ -4,9 +4,10 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { memo, useEffect, useRef } from 'react'
+import { resolveImagePaste } from '../../../shared/image-paste.ts'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
-import type { AgentNode } from '../../../shared/types.ts'
+import type { AgentNode, ClipboardImageResult, CommandPreset } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { attachTerminalImeContext, type TerminalImeContextHandle } from './ime-context.ts'
 import {
@@ -17,6 +18,7 @@ import {
   createHandledShortcutTracker,
   createKittyKeyboardState,
   type HandledShortcutTracker,
+  isKittyKeyboardActive,
   type KittyKeyboardState,
   markShortcutKeyHandled,
   resetHandledShortcutTracker,
@@ -69,10 +71,20 @@ const isNodeLive = (node: AgentNode | undefined): boolean =>
 const areTerminalNodesEqual = (prev: AgentNode[], next: AgentNode[]): boolean => {
   if (prev === next) return true
   if (prev.length !== next.length) return false
-  const liveById = new Map<string, boolean>()
-  for (const node of prev) liveById.set(node.id, isNodeLive(node))
+  const liveById = new Map<string, AgentNode>()
+  for (const node of prev) liveById.set(node.id, node)
   for (const node of next) {
-    if (liveById.get(node.id) !== isNodeLive(node)) return false
+    const before = liveById.get(node.id)
+    if (
+      !before ||
+      isNodeLive(before) !== isNodeLive(node) ||
+      before.preset_id !== node.preset_id ||
+      before.startup_command !== node.startup_command ||
+      before.cwd !== node.cwd ||
+      before.task_id !== node.task_id
+    ) {
+      return false
+    }
   }
   return true
 }
@@ -236,20 +248,32 @@ const evictLruSessions = (
 export interface TerminalViewProps {
   nodeId: string | null
   nodes: AgentNode[]
+  presets?: CommandPreset[]
+  projectRootDir?: string | null
   onTerminalData: (
     listener: (nodeId: string, data: string, endOffset: number) => void
   ) => () => void
 }
 
-const TerminalViewComponent = ({ nodeId, nodes, onTerminalData }: TerminalViewProps) => {
+const TerminalViewComponent = ({
+  nodeId,
+  nodes,
+  presets,
+  projectRootDir,
+  onTerminalData,
+}: TerminalViewProps) => {
   const containerRef = useRef<HTMLDivElement>(null)
   const sessionsRef = useRef(new Map<string, TerminalSession>())
   const activeIdRef = useRef<string | null>(null)
   const activeWebglSessionRef = useRef<TerminalSession | null>(null)
   const lruClockRef = useRef(0)
   const nodesRef = useRef(nodes)
+  const presetsRef = useRef(presets)
+  const projectRootDirRef = useRef(projectRootDir)
   const syncActiveSizeRef = useRef<(() => void) | null>(null)
   nodesRef.current = nodes
+  presetsRef.current = presets
+  projectRootDirRef.current = projectRootDir
 
   useEffect(() => {
     return () => {
@@ -477,24 +501,54 @@ const TerminalViewComponent = ({ nodeId, nodes, onTerminalData }: TerminalViewPr
         navigator.clipboard?.writeText(selection).catch(() => undefined)
         current.term.clearSelection()
       }
-      const pasteClipboard = (fallbackData?: string) => {
-        if (!navigator.clipboard?.readText) {
-          if (fallbackData) sendInput(fallbackData)
+      const pasteClipboard = async (fallbackData?: string) => {
+        // Image-only clipboards (e.g. Win+Shift+S / macOS screenshots) reject readText() on Chromium.
+        const text = navigator.clipboard?.readText
+          ? await navigator.clipboard.readText().catch(() => '')
+          : ''
+        if (sessionsRef.current.get(nodeId) !== current) return
+        if (text) {
+          current.term.paste(text)
           return
         }
-        navigator.clipboard
-          .readText()
-          // Image-only clipboards (e.g. Win+Shift+S) reject readText() on Chromium.
-          .catch(() => '')
-          .then((text) => {
-            if (sessionsRef.current.get(nodeId) !== current) return
-            if (text) {
-              current.term.paste(text)
-            } else if (fallbackData) {
-              sendInput(fallbackData)
-            }
+        const node = nodesRef.current.find((item) => item.id === nodeId)
+        const image = await api
+          .readClipboardImage({ taskId: node?.task_id ?? null })
+          .catch((): ClipboardImageResult => ({ hasImage: false }))
+        if (sessionsRef.current.get(nodeId) !== current) return
+        if (image.hasImage && image.filePath) {
+          const preset = node
+            ? presetsRef.current?.find((item) => item.id === node.preset_id)
+            : undefined
+          const rootDir = projectRootDirRef.current
+          const action = resolveImagePaste({
+            presetId: node?.preset_id ?? null,
+            basePresetId: preset?.base_preset_id ?? null,
+            command: node?.startup_command || preset?.command || null,
+            platform: api.platform,
+            kittyKeyboard: isKittyKeyboardActive(current.kitty.flags),
+            imagePath: image.filePath,
+            relativePath: image.relativePath,
+            preferRelativePath: !rootDir || !node?.cwd || node.cwd === rootDir,
           })
+          if (action.type === 'send') {
+            sendInput(action.data)
+            void api.releaseClipboardImage({ filePath: image.filePath }).catch(() => undefined)
+            return
+          }
+          if (action.type === 'paste-text') {
+            current.term.paste(action.text)
+            return
+          }
+        }
+        if (fallbackData) sendInput(fallbackData)
       }
+      current.host.addEventListener('contextmenu', (event) => {
+        if (current.term.modes.mouseTrackingMode !== 'none') return
+        event.preventDefault()
+        if (current.term.hasSelection()) copySelection()
+        else void pasteClipboard()
+      })
       current.term.textarea?.addEventListener('blur', () => {
         resetHandledShortcutTracker(current.handledKeys)
       })
@@ -516,9 +570,9 @@ const TerminalViewComponent = ({ nodeId, nodes, onTerminalData }: TerminalViewPr
         if (action.type === 'copy') {
           copySelection()
         } else if (action.type === 'paste') {
-          pasteClipboard()
+          void pasteClipboard()
         } else if (action.type === 'paste-or-ctrl-v') {
-          pasteClipboard(action.fallbackData)
+          void pasteClipboard(action.fallbackData)
         } else if (action.type === 'send') {
           sendInput(action.data)
         }
@@ -715,5 +769,7 @@ export const TerminalView = memo(
   (prev, next) =>
     prev.nodeId === next.nodeId &&
     prev.onTerminalData === next.onTerminalData &&
+    prev.presets === next.presets &&
+    prev.projectRootDir === next.projectRootDir &&
     areTerminalNodesEqual(prev.nodes, next.nodes)
 )
