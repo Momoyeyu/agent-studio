@@ -1,6 +1,8 @@
 import { fileURLToPath } from 'node:url'
 import {
+  app,
   type BaseWindow,
+  clipboard,
   dialog,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -8,7 +10,13 @@ import {
   shell,
 } from 'electron'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
-import type { CommandPresetInput, RecoverySettings } from '../shared/types.ts'
+import type {
+  ClipboardImageResult,
+  CommandPresetInput,
+  RecoverySettings,
+  StudioSnapshot,
+} from '../shared/types.ts'
+import { persistClipboardImage } from './clipboard-image.ts'
 import type { KernelClient } from './kernel-client.ts'
 
 export const WINDOWS_TITLE_BAR_OVERLAY: Record<'dark' | 'light', Electron.TitleBarOverlayOptions> =
@@ -217,4 +225,25 @@ export const registerIpcHandlers = (
   })
 
   guarded(IPC.SHELL_OPEN_EXTERNAL, (_e, input: { url: string }) => openExternalUrl(input?.url))
+
+  guarded(
+    IPC.CLIPBOARD_READ_IMAGE,
+    async (_e, input?: { taskId?: unknown }): Promise<ClipboardImageResult> => {
+      const image = clipboard.readImage()
+      if (image.isEmpty()) return { hasImage: false }
+      return persistClipboardImage({
+        png: image.toPNG(),
+        taskId: input?.taskId,
+        tempDir: app.getPath('temp'),
+        resolveProjectRoot: async (taskId) => {
+          const snapshot = await kernel.call<StudioSnapshot>('snapshot')
+          const task = snapshot.tasks.find((item) => item.id === taskId)
+          const project = task
+            ? snapshot.projects.find((item) => item.id === task.project_id)
+            : undefined
+          return project?.root_dir ?? null
+        },
+      })
+    }
+  )
 }
