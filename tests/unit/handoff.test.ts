@@ -742,7 +742,7 @@ describe('buildHandoffPrompt', () => {
       cwd,
       startedAt: Date.now(),
       getOutput: () =>
-        `Resuming from --conversation=${prevAgyUuid}\nCreated --conversation=${nextAgyUuid}\n`,
+        `Resuming from --conversation=${prevAgyUuid}\n\nResume with -c (or command below):\nagy --conversation=${nextAgyUuid}\n`,
       signal: ac2.signal,
       excludeSessionIds: [prevAgyUuid],
       onCapture: (id) => capturedAgy.push(id),
