@@ -3,6 +3,8 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -464,6 +466,265 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     await sleep(600)
     for (const node of nodes) {
       expect(k2.db.getNode(node.id)?.session_id).toBe(postRestoreIds.get(node.id))
+    }
+  }, 30000)
+
+  it('binds 3 fresh same-cwd nodes to their pre-assigned --session-id transcripts on concurrent first prompts (worker-2 writes first, root last) and keeps ownership after kernel restart', async () => {
+    const home = makeDir('studio-det-home-')
+    const rootDir = makeDir('studio-det-root-')
+    const configDir = makeDir('studio-det-claude-')
+    const barrierDir = makeDir('studio-det-barrier-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    const dbPath = join(home, 'studio.db')
+
+    const k1 = await bootKernel(dbPath, configDir)
+    k1.service.upsertPreset({
+      id: 'fake-claude-lazy',
+      base_preset_id: 'claude',
+      display_name: 'Fake Claude Lazy',
+      command: process.execPath,
+      args: [fixturePath],
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        FAKE_SESSION_LAZY_WRITE: '1',
+        FAKE_SESSION_PROMPT_BARRIER_DIR: barrierDir,
+        FAKE_SESSION_PROMPT_BARRIER_SIZE: '3',
+        FAKE_SESSION_ROUND_DELAYS: JSON.stringify({
+          '1': { 'lazy-w2': 20, 'lazy-w1': 150, 'lazy-root': 300 },
+        }),
+      },
+    })
+
+    const launchStartedAt = Date.now()
+    const project = k1.service.createProject({ name: 'det-p', root_dir: rootDir })
+    const { task, root } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'det-t',
+      preset_id: 'fake-claude-lazy',
+      root_name: 'lazy-root',
+    })
+    const worker1 = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'lazy-w1',
+      preset_id: 'fake-claude-lazy',
+    })
+    const worker2 = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'lazy-w2',
+      preset_id: 'fake-claude-lazy',
+    })
+    const nodes = [root, worker1, worker2]
+    for (const node of nodes) {
+      await waitFor(() => k1.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
+    }
+    // Deterministic --session-id launches must not serialize behind the 8s same-cwd startup lock.
+    expect(Date.now() - launchStartedAt).toBeLessThan(6000)
+
+    const expectedIds = new Map<string, string>()
+    for (const node of nodes) {
+      const argId = k1.pty
+        .getHistory(node)
+        .match(new RegExp(`SESSION_ID_ARG\\[${node.name}\\]=([0-9a-f-]{36})`))?.[1]
+      expect(argId).toBeTruthy()
+      expect(extractSessionId(k1, node, 'SESSION_READY')).toBe(argId)
+      expect(k1.pty.getHistory(node)).toContain(`RESUME_ARG[${node.name}]=<none>`)
+      expectedIds.set(node.id, argId!)
+    }
+    expect(new Set(expectedIds.values()).size).toBe(3)
+
+    const slug = realpathSync(rootDir).replace(/[^a-zA-Z0-9]/g, '-')
+    const transcriptDir = join(configDir, 'projects', slug)
+    for (const node of nodes) {
+      expect(k1.db.getNode(node.id)?.session_id).toBeNull()
+    }
+
+    const codewords = new Map<string, string>([
+      [root.id, 'root codeword NEBULA-8042'],
+      [worker1.id, 'worker one codeword QUARTZ-3197'],
+      [worker2.id, 'worker two codeword EMBER-6615'],
+    ])
+    for (const node of nodes) {
+      k1.pty.writeInput(node.id, `${codewords.get(node.id)}\r`)
+    }
+    for (const node of nodes) {
+      await waitFor(() =>
+        k1.pty.getHistory(node).includes(`ACK[${node.name}] ${codewords.get(node.id)}`)
+      )
+      await waitFor(() => k1.db.getNode(node.id)?.session_id === expectedIds.get(node.id))
+    }
+
+    const assertTranscriptOwnership = (boundIds: Map<string, string>) => {
+      for (const node of nodes) {
+        const id = boundIds.get(node.id)!
+        const content = readFileSync(join(transcriptDir, `${id}.jsonl`), 'utf8')
+        expect(content).toContain(codewords.get(node.id)!)
+        for (const [otherId, otherCodeword] of codewords) {
+          if (otherId !== node.id) expect(content).not.toContain(otherCodeword)
+        }
+      }
+    }
+    assertTranscriptOwnership(expectedIds)
+
+    await shutdownKernel(k1)
+
+    const k2 = await bootKernel(dbPath, configDir, { autoRestore: true })
+    k2.service.upsertPreset({
+      id: 'fake-claude-lazy',
+      base_preset_id: 'claude',
+      display_name: 'Fake Claude Lazy',
+      command: process.execPath,
+      args: [fixturePath],
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        FAKE_RESUME_INPLACE: '1',
+        FAKE_SESSION_LAZY_WRITE: '1',
+      },
+    })
+    await waitFor(
+      () => {
+        const phase = k2.recovery.getStatus().phase
+        return phase === 'completed' || phase === 'cancelled'
+      },
+      22000,
+      50,
+      () => JSON.stringify(k2.recovery.getStatus())
+    )
+    for (const node of nodes) {
+      await waitFor(() => k2.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
+      const restoredId = expectedIds.get(node.id)!
+      expect(k2.pty.getHistory(node)).toContain(`RESUME_ARG[${node.name}]=${restoredId}`)
+      expect(k2.pty.getHistory(node)).toContain(`SESSION_ID_ARG[${node.name}]=<none>`)
+      expect(k2.db.getNode(node.id)?.session_id).toBe(restoredId)
+    }
+    await sleep(500)
+    assertTranscriptOwnership(expectedIds)
+    for (const node of nodes) {
+      expect(k2.db.getNode(node.id)?.session_id).toBe(expectedIds.get(node.id))
+    }
+  }, 40000)
+
+  it('disambiguates 3 same-cwd nodes running concurrent /clear (same-ms lineage-less files) by matching each node to the transcript containing its own post-/clear prompt', async () => {
+    const home = makeDir('studio-clr-home-')
+    const rootDir = makeDir('studio-clr-root-')
+    const configDir = makeDir('studio-clr-claude-')
+    const barrierDir = makeDir('studio-clr-barrier-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    const dbPath = join(home, 'studio.db')
+
+    const k1 = await bootKernel(dbPath, configDir)
+    k1.service.upsertPreset({
+      id: 'fake-claude-clear',
+      base_preset_id: 'claude',
+      display_name: 'Fake Claude Clear',
+      command: process.execPath,
+      args: [fixturePath],
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        FAKE_SESSION_REALISTIC_CLEAR: '1',
+        FAKE_SESSION_PROMPT_BARRIER_DIR: barrierDir,
+        FAKE_SESSION_PROMPT_BARRIER_SIZE: '3',
+        FAKE_SESSION_ROUND_DELAYS: JSON.stringify({
+          '1': { 'clr-root': 10, 'clr-w1': 10, 'clr-w2': 10 },
+          '2': { 'clr-w2': 20, 'clr-w1': 60, 'clr-root': 100 },
+          '3': { 'clr-w2': 20, 'clr-w1': 150, 'clr-root': 300 },
+        }),
+      },
+    })
+
+    const project = k1.service.createProject({ name: 'clr-p', root_dir: rootDir })
+    const { task, root } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'clr-t',
+      preset_id: 'fake-claude-clear',
+      root_name: 'clr-root',
+    })
+    const worker1 = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'clr-w1',
+      preset_id: 'fake-claude-clear',
+    })
+    const worker2 = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'clr-w2',
+      preset_id: 'fake-claude-clear',
+    })
+    const nodes = [root, worker1, worker2]
+    for (const node of nodes) {
+      await waitFor(() => k1.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
+      const id = extractSessionId(k1, node, 'SESSION_READY')
+      await waitFor(() => k1.db.getNode(node.id)?.session_id === id)
+    }
+
+    writeFileSync(join(barrierDir, 'mtime'), String(Date.now()))
+    for (const node of nodes) {
+      k1.pty.writeInput(node.id, `seed turn for ${node.name}\r`)
+      await waitFor(() =>
+        k1.pty.getHistory(node).includes(`ACK[${node.name}] seed turn for ${node.name}`)
+      )
+    }
+    const preClearIds = new Map(nodes.map((n) => [n.id, k1.db.getNode(n.id)!.session_id!]))
+
+    // Round 2: all three /clear transcripts land with the exact same mtime and no lineage.
+    writeFileSync(join(barrierDir, 'mtime'), String(Date.now()))
+    for (const node of nodes) {
+      k1.pty.writeInput(node.id, '/clear\r')
+    }
+    const clearedIds = new Map<string, string>()
+    for (const node of nodes) {
+      await waitFor(() => k1.pty.getHistory(node).includes(`CLEARED[${node.name}]`))
+      clearedIds.set(node.id, extractSessionId(k1, node, 'CLEARED'))
+    }
+    expect(new Set(clearedIds.values()).size).toBe(3)
+
+    // Empty lineage-less /clear files must NOT be claimed by mtime coin-flip while peers wait.
+    await sleep(700)
+    for (const node of nodes) {
+      expect(k1.db.getNode(node.id)?.session_id).toBe(preClearIds.get(node.id))
+    }
+
+    // Round 3: concurrent distinct prompts land out of order (w2 first, root last).
+    writeFileSync(join(barrierDir, 'mtime'), String(Date.now()))
+    const postClearPrompts = new Map<string, string>([
+      [root.id, 'post clear alpha ORCHID-7741'],
+      [worker1.id, 'post clear bravo FALCON-2290'],
+      [worker2.id, 'post clear charlie MAPLE-5518'],
+    ])
+    for (const node of nodes) {
+      k1.pty.writeInput(node.id, `${postClearPrompts.get(node.id)}\r`)
+    }
+    for (const node of nodes) {
+      await waitFor(() =>
+        k1.pty.getHistory(node).includes(`ACK[${node.name}] ${postClearPrompts.get(node.id)}`)
+      )
+    }
+    await waitFor(
+      () => nodes.every((n) => k1.db.getNode(n.id)?.session_id === clearedIds.get(n.id)),
+      10000,
+      50,
+      () =>
+        nodes
+          .map(
+            (n) => `${n.name}: want=${clearedIds.get(n.id)} db=${k1.db.getNode(n.id)?.session_id}`
+          )
+          .join(' | ')
+    )
+
+    const slug = realpathSync(rootDir).replace(/[^a-zA-Z0-9]/g, '-')
+    const transcriptDir = join(configDir, 'projects', slug)
+    await sleep(400)
+    for (const node of nodes) {
+      expect(k1.db.getNode(node.id)?.session_id).toBe(clearedIds.get(node.id))
+      const content = readFileSync(join(transcriptDir, `${clearedIds.get(node.id)}.jsonl`), 'utf8')
+      expect(content).toContain(postClearPrompts.get(node.id)!)
+      for (const [otherId, otherPrompt] of postClearPrompts) {
+        if (otherId !== node.id) expect(content).not.toContain(otherPrompt)
+      }
     }
   }, 30000)
 
