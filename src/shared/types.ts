@@ -267,6 +267,7 @@ export interface RecruitInput {
   model?: string | null
   mode?: PermissionMode
   startup_command?: string | null
+  session_id?: string | null
   cwd?: string | null
   brief?: string | null
   start?: boolean
@@ -286,6 +287,7 @@ export interface CreateTaskInput {
   model?: string | null
   mode?: PermissionMode
   startup_command?: string | null
+  session_id?: string | null
 }
 
 export interface SendMessageInput {
