@@ -213,6 +213,86 @@ const TRAILING_KEY_SEQ_RE = new RegExp(`(${ESC}\\[[\\d;:]*[u~])$`, 'u')
 const TRAILING_CR_RE = new RegExp(`(?:^|[^${ESC}])\\r$`, 'u')
 const KITTY_STACK_LIMIT = 16
 
+export interface SessionPeerState {
+  nodeId: string
+  brand: string
+  startedAt: number
+  boundSessionId: string | null
+  boundAt: number
+  capturedSinceStart: boolean
+  lastSessionSignalAt: number
+}
+
+const RESUME_IN_PLACE_BRANDS = new Set(['agy', 'gemini', 'qwen', 'kimi', 'opencode'])
+
+export const shouldDeferSameCwdSessionCandidate = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[],
+  candidate: SessionCaptureCandidate,
+  now = Date.now()
+): boolean => {
+  if (peers.length === 0) return false
+  if (candidate.id === self.boundSessionId) return false
+
+  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
+  if (candidate.parentId) {
+    if (candidate.parentId === self.boundSessionId) return false
+    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
+  }
+
+  // Unbound nodes claim their initial session, yielding to an earlier-started unbound peer first.
+  if (!self.boundSessionId && !self.capturedSinceStart) {
+    for (const peer of peers) {
+      if (peer.boundSessionId || peer.capturedSinceStart) continue
+      if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
+      const earlier =
+        peer.startedAt < self.startedAt ||
+        (peer.startedAt === self.startedAt && peer.nodeId < self.nodeId)
+      if (earlier) return true
+    }
+    return false
+  }
+
+  // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
+  // node. agy/gemini/qwen/kimi/opencode resume the exact same session in place rather than
+  // forking on startup, so bound nodes on those brands never adopt a sibling's new session.
+  const inStartupResumeWindow =
+    !RESUME_IN_PLACE_BRANDS.has(self.brand) &&
+    !self.capturedSinceStart &&
+    candidate.mtimeMs < self.startedAt + 10000
+
+  if (!candidate.lineageMatch && !inStartupResumeWindow) {
+    const signalAt = self.lastSessionSignalAt
+    const hasSwitchSignal =
+      signalAt >= self.boundAt - 500 &&
+      candidate.mtimeMs >= signalAt - 1000 &&
+      candidate.mtimeMs <= signalAt + SESSION_SWITCH_WINDOW_MS
+    if (!hasSwitchSignal) return true
+    // If a bound peer issued a more recent switch signal that also covers this file,
+    // let that peer claim its own /clear or /resume session.
+    for (const peer of peers) {
+      if (!peer.boundSessionId || peer.lastSessionSignalAt <= signalAt) continue
+      if (
+        candidate.mtimeMs >= peer.lastSessionSignalAt - 1000 &&
+        candidate.mtimeMs <= peer.lastSessionSignalAt + SESSION_SWITCH_WINDOW_MS
+      ) {
+        return true
+      }
+    }
+  }
+
+  for (const peer of peers) {
+    if (peer.capturedSinceStart) continue
+    if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
+    const earlier =
+      peer.startedAt < self.startedAt ||
+      (peer.startedAt === self.startedAt && peer.nodeId < self.nodeId)
+    if (!self.capturedSinceStart && !earlier) continue
+    return true
+  }
+  return false
+}
+
 interface DeferredPrompt {
   text: string
   onDelivered?: () => void
@@ -353,8 +433,11 @@ export class PtyManager {
     }
     const node = this.db.getNode(nodeId)
     if (!node) return false
-    for (const sibling of this.db.listNodes(node.task_id)) {
-      if (sibling.id !== nodeId && sibling.session_id?.trim() === sessionId) return true
+    const cwdKey = this.normalizeCwdKey(node.cwd)
+    for (const other of this.db.listNodes()) {
+      if (other.id === nodeId) continue
+      if (other.task_id !== node.task_id && this.normalizeCwdKey(other.cwd) !== cwdKey) continue
+      if (other.session_id?.trim() === sessionId) return true
     }
     return false
   }
@@ -368,58 +451,38 @@ export class PtyManager {
     if (!self) return false
     const node = this.db.getNode(nodeId)
     if (!node) return false
+    const brand = self.capabilities?.brand ?? 'generic'
     const cwdKey = this.normalizeCwdKey(cwd)
-    const peers: LiveNode[] = []
+    const peers: SessionPeerState[] = []
     for (const [peerId, peer] of this.live) {
       if (peerId === nodeId || peer.userStopped || !peer.capabilities) continue
+      if ((peer.capabilities.brand ?? 'generic') !== brand) continue
       const peerNode = this.db.getNode(peerId)
-      if (
-        peerNode &&
-        peerNode.task_id === node.task_id &&
-        this.normalizeCwdKey(peerNode.cwd) === cwdKey
-      ) {
-        peers.push(peer)
+      if (peerNode && this.normalizeCwdKey(peerNode.cwd) === cwdKey) {
+        peers.push({
+          nodeId: peer.nodeId,
+          brand,
+          startedAt: peer.startedAt,
+          boundSessionId: peer.boundSessionId,
+          boundAt: peer.boundAt,
+          capturedSinceStart: peer.capturedSinceStart,
+          lastSessionSignalAt: peer.lastSessionSignalAt,
+        })
       }
     }
-    if (peers.length === 0) return false
-
-    // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
-    // node. For brand-new roots (/clear, /resume picker), require a local slash-command signal
-    // so a bound bystander never adopts a sibling's new session.
-    const hasActiveBinding = self.capturedSinceStart || Boolean(self.boundSessionId)
-    const inStartupResumeWindow =
-      !self.capturedSinceStart && candidate.mtimeMs < self.startedAt + 10000
-    if (hasActiveBinding && !candidate.lineageMatch && !inStartupResumeWindow) {
-      const signalAt = self.lastSessionSignalAt
-      const hasSwitchSignal =
-        signalAt >= self.boundAt - 500 &&
-        candidate.mtimeMs >= signalAt - 1000 &&
-        candidate.mtimeMs <= signalAt + SESSION_SWITCH_WINDOW_MS
-      if (!hasSwitchSignal) return true
-      // If a bound peer issued a more recent switch signal that also covers this file,
-      // let that peer claim its own /clear or /resume session.
-      for (const peer of peers) {
-        if (!peer.boundSessionId || peer.lastSessionSignalAt <= signalAt) continue
-        if (
-          candidate.mtimeMs >= peer.lastSessionSignalAt - 1000 &&
-          candidate.mtimeMs <= peer.lastSessionSignalAt + SESSION_SWITCH_WINDOW_MS
-        ) {
-          return true
-        }
-      }
-    }
-
-    const now = Date.now()
-    for (const peer of peers) {
-      if (peer.capturedSinceStart) continue
-      if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
-      const earlier =
-        peer.startedAt < self.startedAt ||
-        (peer.startedAt === self.startedAt && peer.nodeId < nodeId)
-      if (!self.capturedSinceStart && !earlier) continue
-      return true
-    }
-    return false
+    return shouldDeferSameCwdSessionCandidate(
+      {
+        nodeId,
+        brand,
+        startedAt: self.startedAt,
+        boundSessionId: self.boundSessionId,
+        boundAt: self.boundAt,
+        capturedSinceStart: self.capturedSinceStart,
+        lastSessionSignalAt: self.lastSessionSignalAt,
+      },
+      peers,
+      candidate
+    )
   }
 
   setFocusedNodes(ids: ReadonlySet<string>): void {
@@ -930,6 +993,9 @@ export class PtyManager {
         entry.headless.modes.applicationCursorKeysMode,
         kittyFlags
       )
+      if (encoded.includes('\x0e') || encoded.includes('\x18')) {
+        entry.lastSessionSignalAt = Date.now()
+      }
       await writeStep(encoded, delayMs)
     }
     if (text) {
@@ -1142,6 +1208,7 @@ export class PtyManager {
       cwd: node.cwd,
       startedAt,
       initialSessionId,
+      getChildPid: () => entryRef?.proc.pid,
       getOutput: () => (entryRef ? this.getBufferText(entryRef) : ''),
       getOutputLength: () => entryRef?.totalChars ?? 0,
       signal: abortCapture.signal,
@@ -1866,6 +1933,11 @@ export class PtyManager {
 
   private trackUserTerminalInput(entry: LiveNode, data: string) {
     if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return
+
+    // Ctrl+N / Ctrl+X (OpenCode leader, new-session shortcuts) may start a fresh session.
+    if (data.includes('\x0e') || data.includes('\x18')) {
+      entry.lastSessionSignalAt = Date.now()
+    }
 
     const clearIdle = () => {
       if (entry.userIdleTimer) {
