@@ -1042,6 +1042,8 @@ export const App = () => {
                 <TerminalView
                   nodeId={currentNode.id}
                   nodes={store.nodes}
+                  presets={store.presets}
+                  projectRootDir={currentProject?.root_dir ?? null}
                   onTerminalData={store.onTerminalData}
                 />
                 {!isNodeLive && (
