@@ -436,12 +436,12 @@ export const createHandoffArtifact = (
 
   md.push('', '## 按需进一步查询入口', '')
   if (frozenTerminalPath) {
-    md.push(`- 交接前终端纯文本快照（已去 ANSI）：\`${frozenTerminalPath}\``)
+    md.push(`- 交接前终端纯文本快照（已去 ANSI）：\`${toHandoffPromptPath(frozenTerminalPath)}\``)
   }
   if (input.transcriptPaths.length > 0) {
     md.push('- 前序原生会话记录（若以上摘要不足，请按需局部截取，切勿整文件读入）：')
     for (const file of input.transcriptPaths) {
-      md.push(`  - \`${file}\``)
+      md.push(`  - \`${toHandoffPromptPath(file)}\``)
     }
   }
   if (!frozenTerminalPath && input.transcriptPaths.length === 0) {
@@ -454,6 +454,11 @@ export const createHandoffArtifact = (
 
   return { handoffDir, handoffFilePath, handoffRelativePath, frozenTerminalPath, digest }
 }
+
+export const toHandoffPromptPath = (
+  filePath: string,
+  platform: NodeJS.Platform = process.platform
+): string => (platform === 'win32' ? filePath.replaceAll('\\', '/') : filePath)
 
 export interface HandoffPromptContext {
   nodeId: string
@@ -490,10 +495,10 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
       `- 前序 CLI：${ctx.previousCliLabel} | 前序 Session ID：${ctx.previousSessionId ?? '尚未捕获'}`,
     ]
     if (note) lines.push(`- 交接备注：${note}`)
-    lines.push(`- 交接摘要：${ctx.handoffFilePath}`)
+    lines.push(`- 交接摘要：\`${ctx.handoffFilePath}\``)
     const hasTranscript = Boolean(ctx.transcriptPaths[0])
     if (hasTranscript) {
-      lines.push(`- 原生记录（按需局部查询，勿整文件读入）：${ctx.transcriptPaths[0]}`)
+      lines.push(`- 原生记录（按需局部查询，勿整文件读入）：\`${ctx.transcriptPaths[0]}\``)
     }
     const teamHint = ctx.isTeamTask
       ? '、通过 `studio whoami` / `studio tree` / `studio inbox` 了解团队状态'
