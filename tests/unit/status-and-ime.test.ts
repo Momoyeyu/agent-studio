@@ -3,7 +3,7 @@ import { isAgentBusyScreen, isPromptReady } from '../../src/kernel/input-writer.
 import {
   advanceImeContext,
   attachTerminalImeContext,
-  getTextareaContextChar,
+  getTextareaContextValue,
 } from '../../src/renderer/src/components/ime-context.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
@@ -129,31 +129,37 @@ describe('IME textarea surrounding context tracking', () => {
     let ctx = ''
     ctx = advanceImeContext(ctx, '1') ?? ctx
     expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 1')
 
     ctx = advanceImeContext(ctx, '2') ?? ctx
     expect(ctx).toBe('12')
-    expect(getTextareaContextChar(ctx)).toBe('2')
+    expect(getTextareaContextValue(ctx)).toBe(' 12')
 
     // Deleting '2' restores '1' so typing '.' right after still has digit context.
     ctx = advanceImeContext(ctx, '\x7f') ?? ctx
     expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 1')
 
     ctx = advanceImeContext(ctx, '.') ?? ctx
     expect(ctx).toBe('1.')
-    expect(getTextareaContextChar(ctx)).toBe('.')
+    expect(getTextareaContextValue(ctx)).toBe(' 1.')
 
     // Deleting '.' then '1' leaves empty context.
     ctx = advanceImeContext(ctx, '\x7f\x7f') ?? ctx
     expect(ctx).toBe('')
-    expect(getTextareaContextChar(ctx)).toBe('')
+    expect(getTextareaContextValue(ctx)).toBe('')
 
-    // Chinese text followed by digit sets trailing context to the digit.
-    ctx = advanceImeContext(ctx, '你好') ?? ctx
-    expect(getTextareaContextChar(ctx)).toBe('好')
-    ctx = advanceImeContext(ctx, '1') ?? ctx
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    // Version numbers keep the full trailing token so macOS Pinyin sees numeric context.
+    ctx = advanceImeContext('', '0.4') ?? ctx
+    expect(getTextareaContextValue(ctx)).toBe(' 0.4')
+    ctx = advanceImeContext(ctx, '.1') ?? ctx
+    expect(getTextareaContextValue(ctx)).toBe(' 0.4.1')
+
+    // Chinese text followed by digit keeps both so following punctuation matches the last token.
+    ctx = advanceImeContext('', '你好') ?? ctx
+    expect(getTextareaContextValue(ctx)).toBe(' 你好')
+    ctx = advanceImeContext(ctx, '0.4.1') ?? ctx
+    expect(getTextareaContextValue(ctx)).toBe(' 你好0.4.1')
   })
 
   it('resets context on whitespace, enter, control keys, and cursor navigation', () => {
@@ -176,24 +182,24 @@ describe('IME textarea surrounding context tracking', () => {
 
     const pasted = advanceImeContext('', '\u001b[200~line1\nitem 42\u001b[201~')
     expect(pasted).toBe('42')
-    expect(getTextareaContextChar(pasted ?? '')).toBe('2')
+    expect(getTextareaContextValue(pasted ?? '')).toBe(' 42')
 
     const pastedTrailingSpace = advanceImeContext('1', '\u001b[200~42 \u001b[201~')
     expect(pastedTrailingSpace).toBe('')
 
     // Emoji surrogate pair pops cleanly as a single code point.
     const withEmoji = advanceImeContext('1', '😀') ?? ''
-    expect(getTextareaContextChar(withEmoji)).toBe('😀')
+    expect(getTextareaContextValue(withEmoji)).toBe(' 1😀')
     const afterBackspace = advanceImeContext(withEmoji, '\x7f') ?? ''
     expect(afterBackspace).toBe('1')
-    expect(getTextareaContextChar(afterBackspace)).toBe('1')
+    expect(getTextareaContextValue(afterBackspace)).toBe(' 1')
   })
 
   it('decodes Kitty CSI-u digits with associated text, shifted keys, and backspace', () => {
     // Flag 8|16 (REPORT_ALL_KEYS_AS_ESCAPE_CODES | REPORT_ASSOCIATED_TEXT) emits `\x1b[49;;49u`.
     let ctx = advanceImeContext('', '\u001b[49;;49u') ?? ''
     expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
+    expect(getTextareaContextValue(ctx)).toBe(' 1')
 
     // Key release must not clear or duplicate context.
     expect(advanceImeContext(ctx, '\u001b[49;1:3u')).toBeNull()
@@ -204,7 +210,7 @@ describe('IME textarea surrounding context tracking', () => {
     expect(ctx).toBe('12')
     ctx = advanceImeContext(ctx, '\u001b[49:33;2;33u') ?? ''
     expect(ctx).toBe('12!')
-    expect(getTextareaContextChar(ctx)).toBe('!')
+    expect(getTextareaContextValue(ctx)).toBe(' 12!')
 
     // Plain and CapsLock-modified Kitty backspace pop a single code point; Shift+Backspace resets.
     ctx = advanceImeContext('12', '\u001b[127u') ?? ''
@@ -227,6 +233,7 @@ describe('IME helper textarea synchronization timing', () => {
       value: '',
       selectionStart: 0,
       selectionEnd: 0,
+      ownerDocument: { dispatchEvent: () => true },
       setSelectionRange(start: number, end: number) {
         textarea.selectionStart = start
         textarea.selectionEnd = end
@@ -235,7 +242,7 @@ describe('IME helper textarea synchronization timing', () => {
     return textarea
   }
 
-  it('syncs digit context synchronously before an immediate following IME punctuation keydown', () => {
+  it('mirrors full trailing version context synchronously before an immediate IME punctuation key', () => {
     vi.useFakeTimers()
     const textarea = createTextareaStub()
     vi.stubGlobal('window', { setTimeout, clearTimeout })
@@ -245,15 +252,51 @@ describe('IME helper textarea synchronization timing', () => {
       typeof attachTerminalImeContext
     >[0])
     try {
-      // Plain keydown or Kitty CSI-u keydown delivers data synchronously inside keydown.
-      handle.onTerminalData('\u001b[49;;49u')
-      expect(textarea.value).toBe('1')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      for (const ch of ['\u001b[48;;48u', '\u001b[46;;46u', '\u001b[52;;52u']) {
+        handle.onTerminalData(ch)
+      }
+      expect(textarea.value).toBe(' 0.4')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])
 
       handle.onTerminalData('\x7f')
       handle.onTerminalData('2')
-      expect(textarea.value).toBe('2')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      expect(textarea.value).toBe(' 0.2')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])
+
+      // Whitespace clears surrounding context.
+      handle.onTerminalData(' ')
+      expect(textarea.value).toBe('')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([0, 0])
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('defers textarea sync during native insertText input and normalizes after the event', async () => {
+    vi.useFakeTimers()
+    const textarea = createTextareaStub()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const handle = attachTerminalImeContext({ textarea } as unknown as Parameters<
+      typeof attachTerminalImeContext
+    >[0])
+    try {
+      handle.onTerminalData('0')
+      expect(textarea.value).toBe(' 0')
+
+      // Simulate macOS IME direct insertText(".") at the caret (no composition events).
+      textarea.dispatchEvent(new Event('beforeinput'))
+      textarea.value = ' 0.'
+      textarea.setSelectionRange(3, 3)
+      // xterm's capture input listener fires onData synchronously before our own input listener.
+      handle.onTerminalData('.')
+      expect(textarea.value).toBe(' 0.')
+      textarea.dispatchEvent(new Event('input'))
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(textarea.value).toBe(' 0.')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 3])
     } finally {
       handle.dispose()
     }
@@ -272,6 +315,7 @@ describe('IME helper textarea synchronization timing', () => {
       textarea.dispatchEvent(new Event('compositionstart'))
       handle.onTerminalData('draft')
       expect(textarea.value).toBe('')
+      handle.reset()
 
       // Browser commits candidate "1" at compositionend; xterm reads it in a setTimeout(0).
       textarea.value = '1'
@@ -279,18 +323,18 @@ describe('IME helper textarea synchronization timing', () => {
       textarea.dispatchEvent(new Event('compositionend'))
       handle.onTerminalData('1')
       await vi.advanceTimersByTimeAsync(0)
-      expect(textarea.value).toBe('1')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      expect(textarea.value).toBe(' 1')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([2, 2])
 
       // Chinese candidate keeps the Chinese character so following `。` stays full-width.
       textarea.dispatchEvent(new Event('compositionstart'))
-      textarea.value = '好'
-      textarea.setSelectionRange(1, 1)
+      textarea.value = ' 1好'
+      textarea.setSelectionRange(3, 3)
       textarea.dispatchEvent(new Event('compositionend'))
       handle.onTerminalData('好')
       await vi.advanceTimersByTimeAsync(0)
-      expect(textarea.value).toBe('好')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      expect(textarea.value).toBe(' 1好')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 3])
     } finally {
       handle.dispose()
     }
