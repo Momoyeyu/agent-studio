@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isAgentBusyScreen, isPromptReady } from '../../src/kernel/input-writer.ts'
 import {
-  advanceImeContext,
   attachTerminalImeContext,
   encodeDeferredKittyKey,
-  getTextareaContextValue,
   shouldDeferKeyToBeforeInput,
 } from '../../src/renderer/src/components/ime-context.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
