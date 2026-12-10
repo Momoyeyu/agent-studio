@@ -52,15 +52,22 @@
   --as-term-fg: #e2e8f0;
   --as-term-cursor: #e2e8f0;
   --as-term-selection: rgba(59, 130, 246, 0.32);
-  --as-term-black: #17191d;
-  --as-term-bright-black: #64748b;
-  --as-term-red: #f87171;
-  --as-term-green: #4ade80;
-  --as-term-yellow: #fbbf24;
-  --as-term-blue: #60a5fa;
-  --as-term-magenta: #c084fc;
-  --as-term-cyan: #22d3ee;
-  --as-term-white: #e2e8f0;
+  --as-term-black: #434c5e;
+  --as-term-red: #ef4444;
+  --as-term-green: #22c55e;
+  --as-term-yellow: #f59e0b;
+  --as-term-blue: #3b82f6;
+  --as-term-magenta: #a855f7;
+  --as-term-cyan: #06b6d4;
+  --as-term-white: #cbd5e1;
+  --as-term-bright-black: #7d8ca3;
+  --as-term-bright-red: #fca5a5;
+  --as-term-bright-green: #86efac;
+  --as-term-bright-yellow: #fcd34d;
+  --as-term-bright-blue: #93c5fd;
+  --as-term-bright-magenta: #d8b4fe;
+  --as-term-bright-cyan: #67e8f9;
+  --as-term-bright-white: #f8fafc;
 }
 
 [data-theme="light"] {
@@ -106,15 +113,22 @@
   --as-term-fg: #1e293b;
   --as-term-cursor: #2563eb;
   --as-term-selection: rgba(37, 99, 235, 0.18);
-  --as-term-black: #1e293b;
-  --as-term-bright-black: #94a3b8;
-  --as-term-red: #dc2626;
-  --as-term-green: #16a34a;
-  --as-term-yellow: #b45309;
-  --as-term-blue: #2563eb;
-  --as-term-magenta: #9333ea;
-  --as-term-cyan: #0891b2;
-  --as-term-white: #f1f5f9;
+  --as-term-black: #0f172a;
+  --as-term-red: #991b1b;
+  --as-term-green: #14532d;
+  --as-term-yellow: #713f12;
+  --as-term-blue: #1e40af;
+  --as-term-magenta: #6b21a8;
+  --as-term-cyan: #164e63;
+  --as-term-white: #475569;
+  --as-term-bright-black: #64748b;
+  --as-term-bright-red: #dc2626;
+  --as-term-bright-green: #15803d;
+  --as-term-bright-yellow: #b45309;
+  --as-term-bright-blue: #2563eb;
+  --as-term-bright-magenta: #9333ea;
+  --as-term-bright-cyan: #0e7490;
+  --as-term-bright-white: #1e293b;
 }
 
 @theme inline {
