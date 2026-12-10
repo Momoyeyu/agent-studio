@@ -15,6 +15,7 @@ import {
   MessageSquareWarning,
   Moon,
   Network,
+  PanelRight,
   Pencil,
   Play,
   Plus,
@@ -27,7 +28,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Button,
   ConfirmDialog,
@@ -49,6 +50,7 @@ import {
   StatusDot,
   useToast,
 } from '@/ui'
+import { classifyExternalUrl } from '../../shared/ipc.ts'
 import { formatShortSessionId, permissionModesForPreset } from '../../shared/presets.ts'
 import type {
   AgentNode,
@@ -70,7 +72,17 @@ import {
 import { BrandMark, CliIcon, RoleBadge } from './components/icons.tsx'
 import { OrgTree } from './components/OrgTree.tsx'
 import { RecoveryBanner } from './components/RecoveryBanner.tsx'
+import { ReportsPanel } from './components/ReportsPanel.tsx'
 import { TerminalView } from './components/TerminalView.tsx'
+import {
+  clampReportsPanelWidth,
+  countUnreadReports,
+  parseReportsPanelOpen,
+  parseReportsPanelWidth,
+  REPORTS_PANEL_DEFAULT_WIDTH,
+  REPORTS_PANEL_OPEN_STORAGE_KEY,
+  REPORTS_PANEL_WIDTH_STORAGE_KEY,
+} from './reports-types.ts'
 import { useStudioStore } from './store.ts'
 import { useTheme } from './theme.ts'
 
@@ -104,6 +116,22 @@ const readStoredSidebarWidth = () => {
     return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : SIDEBAR_DEFAULT_WIDTH
   } catch {
     return SIDEBAR_DEFAULT_WIDTH
+  }
+}
+
+const readStoredReportsPanelWidth = () => {
+  try {
+    return parseReportsPanelWidth(window.localStorage.getItem(REPORTS_PANEL_WIDTH_STORAGE_KEY))
+  } catch {
+    return REPORTS_PANEL_DEFAULT_WIDTH
+  }
+}
+
+const readStoredReportsPanelOpen = () => {
+  try {
+    return parseReportsPanelOpen(window.localStorage.getItem(REPORTS_PANEL_OPEN_STORAGE_KEY))
+  } catch {
+    return true
   }
 }
 
@@ -353,7 +381,11 @@ export const App = () => {
   const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null)
   const [sidebarWidth, setSidebarWidth] = useState(readStoredSidebarWidth)
   const [resizingSidebar, setResizingSidebar] = useState(false)
+  const [reportsPanelWidth, setReportsPanelWidth] = useState(readStoredReportsPanelWidth)
+  const [reportsPanelOpen, setReportsPanelOpen] = useState(readStoredReportsPanelOpen)
+  const [resizingReportsPanel, setResizingReportsPanel] = useState(false)
   const stopResizeRef = useRef<(() => void) | null>(null)
+  const stopReportsResizeRef = useRef<(() => void) | null>(null)
   const notifiedHandoffsRef = useRef(new Set<string>())
   const allNodesRef = useRef(store.nodes)
   allNodesRef.current = store.nodes
@@ -425,7 +457,29 @@ export const App = () => {
     }
   }, [sidebarWidth])
 
-  useEffect(() => () => stopResizeRef.current?.(), [])
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORTS_PANEL_WIDTH_STORAGE_KEY, String(reportsPanelWidth))
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, [reportsPanelWidth])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORTS_PANEL_OPEN_STORAGE_KEY, reportsPanelOpen ? '1' : '0')
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, [reportsPanelOpen])
+
+  useEffect(
+    () => () => {
+      stopResizeRef.current?.()
+      stopReportsResizeRef.current?.()
+    },
+    []
+  )
 
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -456,9 +510,104 @@ export const App = () => {
     window.addEventListener('pointercancel', stop)
   }
 
+  const startReportsPanelResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    stopResizeRef.current?.()
+    stopReportsResizeRef.current?.()
+    const startX = e.clientX
+    const startWidth = reportsPanelWidth
+    const prevCursor = document.body.style.cursor
+    const prevUserSelect = document.body.style.userSelect
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    setResizingReportsPanel(true)
+
+    const onMove = (event: PointerEvent) => {
+      setReportsPanelWidth(clampReportsPanelWidth(startWidth - (event.clientX - startX)))
+    }
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevUserSelect
+      setResizingReportsPanel(false)
+      stopReportsResizeRef.current = null
+    }
+    stopReportsResizeRef.current = stop
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+
   const currentProject = store.projects.find((p) => p.id === store.selectedProjectId) ?? null
   const currentTask = store.tasks.find((t) => t.id === store.selectedTaskId) ?? null
   const currentNode = store.nodes.find((n) => n.id === store.selectedNodeId) ?? null
+  const currentTaskId = currentTask?.id ?? null
+  const unreadReportsCount = useMemo(
+    () => countUnreadReports(store.reports, store.reportsLastReadAt),
+    [store.reports, store.reportsLastReadAt]
+  )
+  const markReportsRead = store.markReportsRead
+
+  const markCurrentReportsRead = useCallback(() => {
+    if (!reportsPanelOpen || !currentTaskId) return
+    if (countUnreadReports(store.reports, store.reportsLastReadAt) === 0) return
+    void markReportsRead(currentTaskId)
+  }, [reportsPanelOpen, currentTaskId, store.reports, store.reportsLastReadAt, markReportsRead])
+
+  useEffect(() => {
+    if (!reportsPanelOpen || !currentTaskId) return
+    if (document.visibilityState === 'visible' && document.hasFocus()) {
+      markCurrentReportsRead()
+    }
+  }, [reportsPanelOpen, currentTaskId, markCurrentReportsRead])
+
+  useEffect(() => {
+    if (!reportsPanelOpen || !currentTaskId) return
+    const onWindowFocus = () => markCurrentReportsRead()
+    window.addEventListener('focus', onWindowFocus)
+    document.addEventListener('visibilitychange', onWindowFocus)
+    return () => {
+      window.removeEventListener('focus', onWindowFocus)
+      document.removeEventListener('visibilitychange', onWindowFocus)
+    }
+  }, [reportsPanelOpen, currentTaskId, markCurrentReportsRead])
+
+  const handleOpenReportLink = useCallback((url: string) => {
+    if (!classifyExternalUrl(url)) return
+    void api.openExternal(url).catch(() => undefined)
+  }, [])
+
+  const reportsToggle = currentTask ? (
+    <div className="relative shrink-0">
+      <IconButton
+        size="sm"
+        active={reportsPanelOpen}
+        tooltip={
+          reportsPanelOpen
+            ? '收起关键汇报'
+            : unreadReportsCount > 0
+              ? `展开关键汇报（${unreadReportsCount} 条未读）`
+              : '展开关键汇报'
+        }
+        aria-label={unreadReportsCount > 0 ? `关键汇报，${unreadReportsCount} 条未读` : '关键汇报'}
+        aria-expanded={reportsPanelOpen}
+        aria-controls="task-reports-panel"
+        onClick={() => setReportsPanelOpen((open) => !open)}
+      >
+        <PanelRight />
+      </IconButton>
+      {unreadReportsCount > 0 && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-accent-ink ring-2 ring-app"
+        >
+          {unreadReportsCount > 99 ? '99+' : unreadReportsCount}
+        </span>
+      )}
+    </div>
+  ) : null
   const rootNode = store.nodes.find((n) => n.id === currentTask?.root_node_id) ?? null
 
   const currentPreset = currentNode
@@ -660,18 +809,28 @@ export const App = () => {
                 </div>
                 <StatusDot status={currentNode.status} size="md" />
               </div>
-              <NodeActions
-                node={currentNode}
-                starting={startingNodeId === currentNode.id}
-                onSwitchAgent={setSwitchNode}
-                onStart={(node) => void startNodeWithFeedback(node)}
-                onDelete={setDeleteNode}
-              />
+              <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+                <NodeActions
+                  node={currentNode}
+                  starting={startingNodeId === currentNode.id}
+                  onSwitchAgent={setSwitchNode}
+                  onStart={(node) => void startNodeWithFeedback(node)}
+                  onDelete={setDeleteNode}
+                />
+                {reportsToggle}
+              </div>
             </>
           ) : (
-            <div className="min-w-0 truncate text-[13px] font-medium text-faint">
-              {currentProject ? currentProject.name : 'Agent Studio'}
-            </div>
+            <>
+              <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-faint">
+                {currentProject ? currentProject.name : 'Agent Studio'}
+              </div>
+              {reportsToggle && (
+                <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+                  {reportsToggle}
+                </div>
+              )}
+            </>
           )}
         </div>
       </header>
@@ -1138,6 +1297,24 @@ export const App = () => {
             )}
           </div>
         </main>
+
+        {currentTask && reportsPanelOpen && (
+          <ReportsPanel
+            taskId={currentTask.id}
+            reports={store.reports}
+            nodes={store.nodes}
+            presets={store.presets}
+            loading={store.reportsLoading && store.reports.length === 0}
+            width={reportsPanelWidth}
+            resizing={resizingReportsPanel}
+            onResizeStart={startReportsPanelResize}
+            onWidthChange={setReportsPanelWidth}
+            onResetWidth={() => setReportsPanelWidth(REPORTS_PANEL_DEFAULT_WIDTH)}
+            onCollapse={() => setReportsPanelOpen(false)}
+            onDeleteReport={store.deleteReport}
+            onOpenLink={handleOpenReportLink}
+          />
+        )}
       </div>
 
       <SkillSetupDialog
