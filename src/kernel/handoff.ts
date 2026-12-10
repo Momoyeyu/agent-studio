@@ -10,7 +10,7 @@ import {
 } from 'node:fs'
 import { join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { findResidualSessionResume, stripSessionResumeArgs } from '../shared/handoff-command.ts'
+import { getHandoffBoundaryError } from '../shared/handoff-command.ts'
 import type { NodeRole } from '../shared/types.ts'
 import { sliceSafeUtf8Tail, summarizeTerminalTail } from './ansi.ts'
 import { resolveTaskDir } from './paths.ts'
@@ -37,42 +37,17 @@ export const validateSwitchRequest = (input: SwitchValidationInput): void => {
   if (!input.handoff) return
 
   const prevSession = input.previousSessionId?.trim() || null
-  const nextSession = input.nextSessionId?.trim() || null
-  const prevCmd = input.previousStartupCommand?.trim() || null
-  const rawNextCmd = input.nextStartupCommand?.trim() || null
-  const strippedNext = rawNextCmd ? stripSessionResumeArgs(rawNextCmd) : null
-  const nextCmd = strippedNext?.command || null
-
   if (!prevSession && !input.previousHasLog && !input.previousHasMessages) {
     throw new Error('当前节点尚无历史会话或运行日志，无法接力交接；请关闭「接力交接」直接切换。')
   }
 
-  const residual = nextCmd ? findResidualSessionResume(nextCmd) : null
-  const referencedSession = residual?.sessionId ?? (strippedNext?.stripped ? null : nextSession)
-
-  if (prevSession && referencedSession && prevSession === referencedSession) {
-    throw new Error(
-      nextCmd
-        ? '不能向同一个会话接力：自定义启动指令仍包含指向前序会话的恢复参数，请移除该参数以开启全新会话。'
-        : '不能向同一个会话接力：目标 Session ID 与当前会话相同，请留空以开启全新会话或指定其他会话。'
-    )
-  }
-
-  if (
-    nextCmd &&
-    input.nextBrand === input.previousBrand &&
-    /(?:^|\s)(?:--continue|-c|--last)(?=["']?(?:\s|$))/.test(nextCmd)
-  ) {
-    throw new Error(
-      '自定义启动指令仍包含无法自动移除的 --continue / --last 参数，可能重新进入前序会话；请移除该参数以开启全新会话。'
-    )
-  }
-
-  if (prevCmd && rawNextCmd && prevCmd === rawNextCmd && residual && !strippedNext?.stripped) {
-    throw new Error(
-      `不能向同一个自定义启动指令接力：指令中的 ${residual.flag} 参数无法安全自动移除，请手动移除会话恢复参数或改用预设开启全新会话。`
-    )
-  }
+  const boundaryError = getHandoffBoundaryError({
+    usingCustomCommand: Boolean(input.nextStartupCommand?.trim()),
+    previousSessionId: input.previousSessionId,
+    nextSessionId: input.nextSessionId,
+    nextStartupCommand: input.nextStartupCommand,
+  })
+  if (boundaryError) throw new Error(boundaryError)
 }
 
 export interface TranscriptDigest {

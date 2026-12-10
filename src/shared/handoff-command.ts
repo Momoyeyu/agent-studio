@@ -15,30 +15,29 @@ export interface StripSessionResumeResult {
   stripped: boolean
 }
 
-const SHELL_COMMANDS = new Set([
-  'sh',
-  'bash',
-  'zsh',
-  'fish',
-  'dash',
-  'ksh',
-  'csh',
-  'tcsh',
-  'cmd',
-  'powershell',
-  'pwsh',
-  'python',
-  'python3',
-  'node',
-  'ruby',
-  'perl',
-  'osascript',
-  'env',
-])
+export interface HandoffBoundaryInput {
+  usingCustomCommand: boolean
+  previousSessionId: string | null
+  nextSessionId: string | null
+  nextStartupCommand: string | null
+}
+
+const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'])
+const WINDOWS_SHELLS = new Set(['cmd'])
+const POWERSHELLS = new Set(['powershell', 'pwsh'])
+const OTHER_INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'osascript'])
 
 const CONTINUE_FLAGS = new Set(['--continue', '-c', '--last'])
 const SESSION_VALUE_FLAGS = new Set(['--resume', '--conversation', '--session'])
+const PROMPT_VALUE_FLAGS = new Set([
+  '-p',
+  '--prompt',
+  '--message',
+  '--system-prompt',
+  '--append-system-prompt',
+])
 const COMMAND_SEPARATORS = new Set(['&&', '||', ';', '|'])
+const MAX_SCRIPT_DEPTH = 4
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const SESSION_PREFIX_RE = /^(?:session|ses|conv|conversation)[_-][A-Za-z0-9-]{8,}$/i
@@ -101,11 +100,11 @@ const tokenizePreservingQuotes = (input: string): CommandToken[] => {
   return tokens
 }
 
-const resolveCommandName = (tokens: CommandToken[]): string => {
+const findExecutableIndex = (tokens: CommandToken[]): number => {
   let idx = 0
   while (idx < tokens.length) {
     const val = tokens[idx]?.value ?? ''
-    if (COMMAND_SEPARATORS.has(val)) return ''
+    if (COMMAND_SEPARATORS.has(val)) return -1
     if (val === 'env') {
       idx++
       while (idx < tokens.length) {
@@ -130,100 +129,218 @@ const resolveCommandName = (tokens: CommandToken[]): string => {
       idx++
       continue
     }
-    const base = val.split(/[\\/]/).pop() ?? val
-    return base.replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase()
+    return idx
   }
-  return ''
+  return -1
+}
+
+const resolveCommandName = (tokens: CommandToken[]): { name: string; index: number } => {
+  const index = findExecutableIndex(tokens)
+  if (index < 0) return { name: '', index: -1 }
+  const val = tokens[index]?.value ?? ''
+  const base = val.split(/[\\/]/).pop() ?? val
+  return { name: base.replace(/\.(?:exe|cmd|bat|ps1)$/i, '').toLowerCase(), index }
 }
 
 const isOptionValue = (tok: CommandToken | undefined): tok is CommandToken =>
   tok !== undefined && !tok.value.startsWith('-') && !COMMAND_SEPARATORS.has(tok.value)
 
-const scanSessionResumeArgs = (command: string) => {
-  const tokens = tokenizePreservingQuotes(command)
-  const commandName = resolveCommandName(tokens)
-  const isShell = SHELL_COMMANDS.has(commandName)
-  const keep = new Array<boolean>(tokens.length).fill(true)
-  const found: SessionResumeArg[] = []
-
-  if (!isShell) {
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i]
-      if (!tok || tok.quoted) continue
-      const val = tok.value
-
-      if (COMMAND_SEPARATORS.has(val) || val === '--') break
-
-      const inlineMatch = /^(--resume|--conversation|--session|-r)=(.*)$/s.exec(val)
-      if (inlineMatch) {
-        const flag = inlineMatch[1] ?? ''
-        const argVal = inlineMatch[2] ?? ''
-        const strippable = flag === '-r' ? looksLikeSessionId(argVal) : true
-        found.push({ flag, sessionId: argVal || null, strippable })
-        if (strippable) keep[i] = false
-        continue
-      }
-
-      if (SESSION_VALUE_FLAGS.has(val)) {
-        const next = tokens[i + 1]
-        const hasValue = isOptionValue(next)
-        found.push({ flag: val, sessionId: hasValue ? next.value : null, strippable: true })
-        keep[i] = false
-        if (hasValue) {
-          keep[i + 1] = false
-          i++
-        }
-        continue
-      }
-
-      if (CONTINUE_FLAGS.has(val)) {
-        found.push({ flag: val, sessionId: null, strippable: true })
-        keep[i] = false
-        continue
-      }
-
-      if (val === '-r') {
-        const next = tokens[i + 1]
-        const hasValue = isOptionValue(next)
-        const strippable = hasValue && looksLikeSessionId(next.value)
-        found.push({ flag: '-r', sessionId: hasValue ? next.value : null, strippable })
-        if (strippable) {
-          keep[i] = false
-          keep[i + 1] = false
-        }
-        if (hasValue) i++
-        continue
-      }
-
-      if (val === 'resume') {
-        const next = tokens[i + 1]
-        if (next && !next.quoted && (next.value === '--last' || next.value === '-c')) {
-          found.push({ flag: 'resume', sessionId: null, strippable: true })
-          keep[i] = false
-          keep[i + 1] = false
-          i++
-          continue
-        }
-        const hasValue = isOptionValue(next)
-        if (commandName === 'codex') {
-          found.push({ flag: 'resume', sessionId: hasValue ? next.value : null, strippable: true })
-          keep[i] = false
-          if (hasValue) {
-            keep[i + 1] = false
-            i++
-          }
-        } else if (hasValue && looksLikeSessionId(next.value)) {
-          found.push({ flag: 'resume', sessionId: next.value, strippable: true })
-          keep[i] = false
-          keep[i + 1] = false
-          i++
-        } else if (hasValue) {
-          i++
-        }
+const extractShellScript = (
+  tokens: CommandToken[],
+  execIndex: number,
+  commandName: string
+): string | null => {
+  if (POSIX_SHELLS.has(commandName)) {
+    for (let i = execIndex + 1; i < tokens.length; i++) {
+      const val = tokens[i]?.value ?? ''
+      if (COMMAND_SEPARATORS.has(val) || val === '--' || !val.startsWith('-')) return null
+      if (val === '-c' || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(val)) {
+        return tokens[i + 1]?.value ?? null
       }
     }
+    return null
+  }
+  if (WINDOWS_SHELLS.has(commandName)) {
+    for (let i = execIndex + 1; i < tokens.length; i++) {
+      const val = tokens[i]?.value.toLowerCase() ?? ''
+      if (val === '/c' || val === '/k') {
+        return (
+          tokens
+            .slice(i + 1)
+            .map((t) => t.raw)
+            .join(' ') || null
+        )
+      }
+    }
+    return null
+  }
+  if (POWERSHELLS.has(commandName)) {
+    for (let i = execIndex + 1; i < tokens.length; i++) {
+      const val = tokens[i]?.value.toLowerCase() ?? ''
+      if (val === '-command' || val === '-c') {
+        return (
+          tokens
+            .slice(i + 1)
+            .map((t) => t.raw)
+            .join(' ') || null
+        )
+      }
+    }
+    return null
+  }
+  return null
+}
+
+const scanSegment = (
+  tokens: CommandToken[],
+  options: { allowStrip: boolean; inScript: boolean; depth: number },
+  found: SessionResumeArg[],
+  keep: boolean[]
+): void => {
+  const { name: commandName, index: execIndex } = resolveCommandName(tokens)
+  if (execIndex < 0) return
+
+  const isInterpreter =
+    POSIX_SHELLS.has(commandName) ||
+    WINDOWS_SHELLS.has(commandName) ||
+    POWERSHELLS.has(commandName) ||
+    OTHER_INTERPRETERS.has(commandName)
+
+  if (isInterpreter) {
+    if (options.depth >= MAX_SCRIPT_DEPTH) return
+    const script = extractShellScript(tokens, execIndex, commandName)
+    if (!script) return
+    const scriptTokens = tokenizePreservingQuotes(script)
+    let segmentStart = 0
+    for (let i = 0; i <= scriptTokens.length; i++) {
+      const tok = scriptTokens[i]
+      if (i === scriptTokens.length || (tok && COMMAND_SEPARATORS.has(tok.value))) {
+        const segment = scriptTokens.slice(segmentStart, i)
+        if (segment.length > 0) {
+          scanSegment(
+            segment,
+            { allowStrip: false, inScript: true, depth: options.depth + 1 },
+            found,
+            []
+          )
+        }
+        segmentStart = i + 1
+      }
+    }
+    return
   }
 
+  const strippableAllowed = options.allowStrip
+
+  for (let i = execIndex + 1; i < tokens.length; i++) {
+    const tok = tokens[i]
+    if (!tok) continue
+    const val = tok.value
+
+    if (COMMAND_SEPARATORS.has(val) || val === '--') break
+
+    // `codex exec ...` treats subsequent words as prompt/exec input, not the top-level `resume` subcommand.
+    if (commandName === 'codex' && val === 'exec') break
+
+    const inlineMatch = /^(--resume|--conversation|--session|-r|-S)=(.*)$/s.exec(val)
+    if (inlineMatch) {
+      const flag = inlineMatch[1] ?? ''
+      const argVal = inlineMatch[2] ?? ''
+      const isAmbiguousShort = flag === '-r' || (flag === '-S' && commandName !== 'kimi')
+      const strippable = strippableAllowed && (isAmbiguousShort ? looksLikeSessionId(argVal) : true)
+      found.push({ flag, sessionId: argVal || null, strippable })
+      if (strippable) keep[i] = false
+      continue
+    }
+
+    if (SESSION_VALUE_FLAGS.has(val) || (val === '-S' && commandName === 'kimi')) {
+      const next = tokens[i + 1]
+      const hasValue = isOptionValue(next)
+      found.push({
+        flag: val,
+        sessionId: hasValue ? next.value : null,
+        strippable: strippableAllowed,
+      })
+      if (strippableAllowed) {
+        keep[i] = false
+        if (hasValue) keep[i + 1] = false
+      }
+      if (hasValue) i++
+      continue
+    }
+
+    if (CONTINUE_FLAGS.has(val)) {
+      found.push({ flag: val, sessionId: null, strippable: strippableAllowed })
+      if (strippableAllowed) keep[i] = false
+      continue
+    }
+
+    if (val === '-r' || val === '-S') {
+      const next = tokens[i + 1]
+      const hasValue = isOptionValue(next)
+      const strippable = strippableAllowed && hasValue && looksLikeSessionId(next.value)
+      found.push({ flag: val, sessionId: hasValue ? next.value : null, strippable })
+      if (strippable) {
+        keep[i] = false
+        keep[i + 1] = false
+      }
+      if (hasValue) i++
+      continue
+    }
+
+    if (val === 'resume') {
+      const next = tokens[i + 1]
+      if (next && (next.value === '--last' || next.value === '-c')) {
+        found.push({ flag: 'resume', sessionId: null, strippable: strippableAllowed })
+        if (strippableAllowed) {
+          keep[i] = false
+          keep[i + 1] = false
+        }
+        i++
+        continue
+      }
+      const hasValue = isOptionValue(next)
+      if (commandName === 'codex') {
+        found.push({
+          flag: 'resume',
+          sessionId: hasValue ? next.value : null,
+          strippable: strippableAllowed,
+        })
+        if (strippableAllowed) {
+          keep[i] = false
+          if (hasValue) keep[i + 1] = false
+        }
+        if (hasValue) i++
+      } else if (hasValue && looksLikeSessionId(next.value)) {
+        found.push({ flag: 'resume', sessionId: next.value, strippable: strippableAllowed })
+        if (strippableAllowed) {
+          keep[i] = false
+          keep[i + 1] = false
+        }
+        i++
+      } else if (hasValue) {
+        i++
+      }
+      continue
+    }
+
+    if (PROMPT_VALUE_FLAGS.has(val)) {
+      const next = tokens[i + 1]
+      if (next && !COMMAND_SEPARATORS.has(next.value)) i++
+      continue
+    }
+    if (val.startsWith('-') && !val.includes('=')) {
+      const next = tokens[i + 1]
+      if (next?.quoted) i++
+    }
+  }
+}
+
+const scanSessionResumeArgs = (command: string) => {
+  const tokens = tokenizePreservingQuotes(command)
+  const keep = new Array<boolean>(tokens.length).fill(true)
+  const found: SessionResumeArg[] = []
+  scanSegment(tokens, { allowStrip: true, inScript: false, depth: 0 }, found, keep)
   return { tokens, keep, found }
 }
 
@@ -243,4 +360,44 @@ export const stripSessionResumeArgs = (command: string): StripSessionResumeResul
 export const findResidualSessionResume = (command: string): SessionResumeArg | null => {
   const { found } = scanSessionResumeArgs(command)
   return found.find((item) => !item.strippable) ?? null
+}
+
+export const extractCommandSessionId = (command: string | null | undefined): string | null => {
+  const trimmed = command?.trim()
+  if (!trimmed) return null
+  const { found } = scanSessionResumeArgs(trimmed)
+  for (const item of found) {
+    const id = item.sessionId?.trim()
+    if (id && !id.startsWith('-') && id !== '<session-id>' && id !== '<id>') return id
+  }
+  return null
+}
+
+export const getHandoffBoundaryError = (input: HandoffBoundaryInput): string | null => {
+  const prevSession = input.previousSessionId?.trim() || null
+  const rawCmd = input.usingCustomCommand ? input.nextStartupCommand?.trim() || null : null
+
+  if (!rawCmd) {
+    const nextSession = input.nextSessionId?.trim() || null
+    if (prevSession && nextSession && prevSession === nextSession) {
+      return '不能向同一个会话接力：目标 Session ID 与当前会话相同，请留空开启全新会话或填入其他会话。'
+    }
+    return null
+  }
+
+  const stripped = stripSessionResumeArgs(rawCmd)
+  const residual = stripped.command ? findResidualSessionResume(stripped.command) : null
+
+  if (!stripped.stripped && prevSession && residual?.sessionId === prevSession) {
+    return '不能向同一个会话接力：自定义启动指令仍包含指向前序会话的恢复参数，请移除该参数以开启全新会话。'
+  }
+
+  if (residual) {
+    if (CONTINUE_FLAGS.has(residual.flag) || (residual.flag === 'resume' && !residual.sessionId)) {
+      return `自定义启动指令仍包含无法自动移除的 ${residual.flag} 参数，可能重新进入前序会话；请移除该参数以开启全新会话。`
+    }
+    return `自定义启动指令中的 ${residual.flag} 参数无法安全自动移除，请手动移除会话恢复参数或改用预设开启全新会话。`
+  }
+
+  return null
 }
