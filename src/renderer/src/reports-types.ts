@@ -1,6 +1,11 @@
-import type { UserReport } from '../../shared/types.ts'
+import type { NodeRole, UserReport } from '../../shared/types.ts'
 
 export type { UserReport }
+
+export const resolveReportNodeRole = (
+  report: { node_role?: NodeRole | null },
+  fallbackRole?: NodeRole | null
+): NodeRole | null => report.node_role ?? fallbackRole ?? null
 
 export const REPORTS_PANEL_OPEN_STORAGE_KEY = 'agent-studio-reports-panel-open'
 export const REPORTS_PANEL_WIDTH_STORAGE_KEY = 'agent-studio-reports-panel-width'
@@ -22,7 +27,7 @@ export const parseReportsPanelWidth = (raw: string | null): number => {
 export const parseReportsPanelOpen = (raw: string | null): boolean => raw !== '0'
 
 export const sortReportsChronologically = (items: readonly UserReport[]): UserReport[] =>
-  [...items].sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id))
+  [...items].sort((a, b) => a.created_at - b.created_at)
 
 export const countUnreadReports = (
   items: readonly UserReport[],
@@ -80,10 +85,10 @@ export const formatReportTimestamp = (
   const absolute = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${timeText}:${pad2(date.getSeconds())}`
 
   const diffSeconds = Math.floor((now - timestamp) / 1000)
-  if (diffSeconds >= 0 && diffSeconds < 45 && isSameCalendarDay(date, current)) {
+  if (diffSeconds >= -60 && diffSeconds < 45) {
     return { relative: '刚刚', absolute }
   }
-  if (diffSeconds >= 0 && diffSeconds < 3600 && isSameCalendarDay(date, current)) {
+  if (diffSeconds >= 0 && diffSeconds < 3600) {
     return { relative: `${Math.max(1, Math.floor(diffSeconds / 60))} 分钟前`, absolute }
   }
   if (isSameCalendarDay(date, current)) {
