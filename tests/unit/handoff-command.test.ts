@@ -294,6 +294,27 @@ describe('stripSessionResumeArgs', () => {
       strippable: false,
     })
   })
+
+  it('strips resume flags from quoted Windows executable paths and detects .exe shell wrappers', () => {
+    expect(
+      stripSessionResumeArgs(`"C:\\Program Files\\Claude\\claude.cmd" --resume ${UUID}`)
+    ).toEqual({ command: '"C:\\Program Files\\Claude\\claude.cmd"', stripped: true })
+    expect(stripSessionResumeArgs(`C:\\Tools\\codex.exe resume ${UUID} --yolo`)).toEqual({
+      command: 'C:\\Tools\\codex.exe --yolo',
+      stripped: true,
+    })
+
+    for (const [wrapped, expectedSessionId] of [
+      [`cmd.exe /d /s /c "claude --resume ${UUID}"`, UUID],
+      [`"C:\\Windows\\System32\\cmd.exe" /c "claude --continue"`, null],
+      [`powershell.exe -NoProfile -Command "claude --resume ${UUID}"`, UUID],
+      [`pwsh.exe -c "codex resume ${UUID}"`, UUID],
+    ] as const) {
+      expect(stripSessionResumeArgs(wrapped).stripped, wrapped).toBe(false)
+      expect(findResidualSessionResume(wrapped), wrapped).not.toBeNull()
+      expect(extractCommandSessionId(wrapped), wrapped).toBe(expectedSessionId)
+    }
+  })
 })
 
 describe('findResidualSessionResume', () => {
@@ -396,5 +417,25 @@ describe('getHandoffBoundaryError', () => {
         nextStartupCommand: null,
       })
     ).toBeNull()
+  })
+
+  it('allows a fresh session with no previous session and trims session ID whitespace', () => {
+    expect(
+      getHandoffBoundaryError({
+        usingCustomCommand: true,
+        previousSessionId: null,
+        nextSessionId: null,
+        nextStartupCommand: `claude --resume ${UUID}`,
+      })
+    ).toBeNull()
+    expect(
+      getHandoffBoundaryError({
+        usingCustomCommand: false,
+        previousSessionId: `  ${UUID}  `,
+        nextSessionId: UUID,
+        nextStartupCommand: null,
+      })
+    ).toMatch(/同一个会话/)
+    expect(getHandoffBoundaryError({ ...base, nextStartupCommand: '   ' })).toBeNull()
   })
 })
