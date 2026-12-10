@@ -366,4 +366,5 @@ export interface UserReport {
   title: string | null
   body: string
   created_at: number
+  node_role: NodeRole
 }
