@@ -16,7 +16,7 @@ import type {
   RecoverySettings,
   StudioSnapshot,
 } from '../shared/types.ts'
-import { persistClipboardImage } from './clipboard-image.ts'
+import { persistClipboardImage, scheduleUnusedClipboardImageCleanup } from './clipboard-image.ts'
 import type { KernelClient } from './kernel-client.ts'
 
 export const WINDOWS_TITLE_BAR_OVERLAY: Record<'dark' | 'light', Electron.TitleBarOverlayOptions> =
@@ -245,5 +245,16 @@ export const registerIpcHandlers = (
         },
       })
     }
+  )
+
+  guarded(
+    IPC.CLIPBOARD_RELEASE_IMAGE,
+    (_e, input?: { filePath?: unknown }): Promise<boolean> =>
+      Promise.resolve(
+        scheduleUnusedClipboardImageCleanup({
+          filePath: input?.filePath,
+          tempDir: app.getPath('temp'),
+        })
+      )
   )
 }

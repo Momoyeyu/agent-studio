@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, unlink, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   buildClipboardImageFileName,
   buildClipboardImageRelativePath,
@@ -65,4 +65,40 @@ export const persistClipboardImage = async (
   const filePath = join(tempDir, fileName)
   writeFileSync(filePath, options.png)
   return { hasImage: true, filePath }
+}
+
+const MANAGED_PNG_NAME_RE = /^\d{8}-\d{6}-[a-z0-9]{4,16}\.png$/
+
+export const isManagedClipboardImagePath = (
+  filePath: unknown,
+  tempDir: string
+): filePath is string => {
+  if (typeof filePath !== 'string' || !isAbsolute(filePath)) return false
+  const resolved = resolve(filePath)
+  if (!MANAGED_PNG_NAME_RE.test(basename(resolved))) return false
+  const clipboardDir = dirname(resolved)
+  if (clipboardDir === resolve(tempDir, 'agent-studio-clipboard')) return true
+  if (basename(clipboardDir) !== 'clipboard') return false
+  const taskDir = dirname(clipboardDir)
+  if (!sanitizeClipboardTaskId(basename(taskDir))) return false
+  return (
+    basename(dirname(taskDir)) === 'tasks' &&
+    basename(dirname(dirname(taskDir))) === '.agent-studio'
+  )
+}
+
+export const scheduleUnusedClipboardImageCleanup = (options: {
+  filePath?: unknown
+  tempDir: string
+  delayMs?: number
+}): boolean => {
+  if (!isManagedClipboardImagePath(options.filePath, options.tempDir)) return false
+  const target = resolve(options.filePath)
+  // Shortcut-based CLIs read the OS clipboard directly; give them a grace period before unlinking
+  // the persisted copy that nothing references.
+  const timer = setTimeout(() => {
+    unlink(target, () => undefined)
+  }, options.delayMs ?? 5000)
+  timer.unref()
+  return true
 }
