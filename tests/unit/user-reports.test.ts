@@ -1,6 +1,7 @@
+import { execFile } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
@@ -67,10 +68,12 @@ describe('User reports persistence & contracts', () => {
       expect(r1.task_id).toBe(task.id)
       expect(r1.node_id).toBe(root.id)
       expect(r1.node_name).toBe('boss')
+      expect(r1.node_role).toBe('leader')
       expect(r1.title).toBe('Kickoff')
       expect(r1.body).toBe('## Plan\n\n- Ship reports panel')
       expect(r2.preset_id).toBe('codex')
       expect(r2.emoji).toBe('🛠️')
+      expect(r2.node_role).toBe('worker')
       expect(r2.title).toBeNull()
       expect(first.service.listUserReports(task.id)).toEqual({
         items: [r1, r2],
@@ -217,6 +220,150 @@ describe('User reports persistence & contracts', () => {
       expect(() => service.listUserReports('missing-task')).toThrow(/Task not found/)
     } finally {
       db.close()
+    }
+  })
+
+  it('snapshots node_role at report time and migrates legacy reports tables without node_role', async () => {
+    const dbDir = mkdtempSync(join(tmpdir(), 'studio-reports-migrate-'))
+    tempDirs.push(dbDir)
+    const dbFile = join(dbDir, 'studio.db')
+    const first = createHarness(dbFile)
+    let taskId = ''
+    try {
+      const project = first.service.createProject({ name: 'demo', root_dir: first.rootDir })
+      const { task, root } = await first.service.createTask({
+        project_id: project.id,
+        name: 'roles',
+        preset_id: 'claude',
+      })
+      taskId = task.id
+      const subLeader = await first.service.recruit({
+        task_id: task.id,
+        parent_id: root.id,
+        name: 'sub-lead',
+        role: 'leader',
+        preset_id: 'claude',
+        start: false,
+      })
+      const worker = await first.service.recruit({
+        task_id: task.id,
+        parent_id: root.id,
+        name: 'leaf-worker',
+        role: 'worker',
+        preset_id: 'claude',
+        start: false,
+      })
+
+      first.service.createUserReport({ node_id: root.id, body: 'Root report' })
+      first.service.createUserReport({ node_id: subLeader.id, body: 'Sub-leader report' })
+      first.service.createUserReport({ node_id: worker.id, body: 'Worker report' })
+
+      expect(first.service.listUserReports(task.id).items.map((r) => r.node_role)).toEqual([
+        'leader',
+        'leader',
+        'worker',
+      ])
+
+      await first.service.deleteNode(task.id, subLeader.id)
+      expect(first.service.listUserReports(task.id).items.map((r) => r.node_role)).toEqual([
+        'leader',
+        'leader',
+        'worker',
+      ])
+
+      first.db.db.exec('ALTER TABLE reports DROP COLUMN node_role')
+    } finally {
+      first.db.close()
+    }
+
+    const migrated = createHarness(dbFile)
+    try {
+      const items = migrated.service.listUserReports(taskId).items
+      expect(items.map((r) => [r.node_name, r.node_role])).toEqual([
+        ['boss', 'leader'],
+        ['sub-lead', 'worker'],
+        ['leaf-worker', 'worker'],
+      ])
+      const cols = migrated.db.db.prepare('PRAGMA table_info(reports)').all() as Array<{
+        name: string
+        dflt_value: string | null
+        notnull: number
+      }>
+      expect(cols.find((c) => c.name === 'node_role')).toMatchObject({
+        notnull: 1,
+        dflt_value: "'worker'",
+      })
+    } finally {
+      migrated.db.close()
+    }
+  })
+
+  it('normalizes title whitespace/newlines into single spaces before truncating to 200 code points', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { root } = await service.createTask({
+        project_id: project.id,
+        name: 'titles',
+        preset_id: 'claude',
+      })
+
+      const messy = service.createUserReport({
+        node_id: root.id,
+        title: '  Release\n\nv0.4.3 \t ready\r\nfor   review  ',
+        body: 'Body',
+      })
+      expect(messy.title).toBe('Release v0.4.3 ready for review')
+
+      const blank = service.createUserReport({
+        node_id: root.id,
+        title: ' \n\t\r\n ',
+        body: 'Body',
+      })
+      expect(blank.title).toBeNull()
+
+      const emojiTitle = `${'🚀'.repeat(195)}\n\n${'尾'.repeat(20)}`
+      const truncated = service.createUserReport({
+        node_id: root.id,
+        title: emojiTitle,
+        body: 'Body',
+      })
+      const codePoints = Array.from(truncated.title ?? '')
+      expect(codePoints).toHaveLength(MAX_USER_REPORT_TITLE_LENGTH)
+      expect(truncated.title).toBe(`${'🚀'.repeat(195)} 尾尾尾尾`)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('rejects combining --user and --to in studio report with exit code 1', async () => {
+    const cliPath = resolve(import.meta.dirname, '../../src/cli/studio.ts')
+    const runReport = (args: string[]) =>
+      new Promise<{ code: number | null; stderr: string }>((resolveRun) => {
+        const child = execFile(process.execPath, [cliPath, 'report', ...args], {
+          env: {
+            ...process.env,
+            AGENT_STUDIO_URL: 'http://127.0.0.1:1',
+            AGENT_STUDIO_TOKEN: 'unused-token',
+          },
+          timeout: 8000,
+        })
+        let stderr = ''
+        child.stderr?.on('data', (chunk) => {
+          stderr += String(chunk)
+        })
+        child.stdin?.end()
+        child.once('close', (code) => resolveRun({ code, stderr }))
+      })
+
+    for (const args of [
+      ['--user', '--to', '@boss', 'hello'],
+      ['--user', '--to=parent', 'hello'],
+    ]) {
+      const result = await runReport(args)
+      expect(result.code).toBe(1)
+      expect(result.stderr).toContain('Cannot combine --user and --to')
+      expect(result.stderr).toContain('Reports panel')
     }
   })
 })

@@ -1272,9 +1272,10 @@ export class StudioService {
         `Report body is too large (${bodyBytes} bytes; max ${MAX_USER_REPORT_BODY_BYTES} bytes). Summarize the key result instead of pasting raw logs.`
       )
     }
-    const rawTitle = typeof input.title === 'string' ? input.title.trim() : ''
-    const title = rawTitle
-      ? Array.from(rawTitle).slice(0, MAX_USER_REPORT_TITLE_LENGTH).join('')
+    const normalizedTitle =
+      typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : ''
+    const title = normalizedTitle
+      ? Array.from(normalizedTitle).slice(0, MAX_USER_REPORT_TITLE_LENGTH).join('')
       : null
     return this.db.insertUserReport({
       task_id: node.task_id,
@@ -1284,6 +1285,7 @@ export class StudioService {
       emoji: node.emoji,
       title,
       body,
+      node_role: node.role,
     })
   }
 
