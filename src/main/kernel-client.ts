@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
+import { sanitizeInheritedEnv } from '../kernel/inherited-env.ts'
 import type { RecoverySettings, RecoveryStatus, StudioEvent } from '../shared/types.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
@@ -247,7 +248,7 @@ export class KernelClient {
     process.env.no_proxy = env.no_proxy
     const child = spawn(nodePath, [kernelEntry], {
       env: {
-        ...env,
+        ...sanitizeInheritedEnv(env),
         AGENT_STUDIO_MASTER_TOKEN: token,
         AGENT_STUDIO_DB: this.dbPath,
       },
