@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   extractCommandSessionId,
+  extractFreshClaudeSessionId,
   findResidualSessionResume,
   getHandoffBoundaryError,
+  isClaudeResumeCommand,
   stripSessionResumeArgs,
+  withFreshClaudeSessionId,
 } from '../../src/shared/handoff-command.ts'
 
 const UUID = '11111111-2222-4333-8444-555555555555'
@@ -437,5 +440,57 @@ describe('getHandoffBoundaryError', () => {
       })
     ).toMatch(/同一个会话/)
     expect(getHandoffBoundaryError({ ...base, nextStartupCommand: '   ' })).toBeNull()
+  })
+})
+
+describe('withFreshClaudeSessionId', () => {
+  const FRESH = '99999999-8888-4777-8666-555555555555'
+
+  it('appends --session-id to fresh Claude / wrapper commands and detects existing flags', () => {
+    expect(withFreshClaudeSessionId('claude', FRESH)).toBe(`claude --session-id ${FRESH}`)
+    expect(withFreshClaudeSessionId('claude --model opus --effort high', FRESH)).toBe(
+      `claude --model opus --effort high --session-id ${FRESH}`
+    )
+    expect(withFreshClaudeSessionId('my-claude-wrapper --foo', FRESH)).toBe(
+      `my-claude-wrapper --foo --session-id ${FRESH}`
+    )
+    expect(withFreshClaudeSessionId(`claude --session-id ${UUID}`, FRESH)).toBe(
+      `claude --session-id ${UUID}`
+    )
+    expect(extractFreshClaudeSessionId(`claude --session-id ${UUID}`)).toBe(UUID)
+    expect(extractFreshClaudeSessionId(`claude --session-id=${UUID} --model opus`)).toBe(UUID)
+    expect(extractFreshClaudeSessionId(`claude --resume ${UUID}`)).toBeNull()
+  })
+
+  it('never injects --session-id into resume, continue, fork-session, shell-wrapped, or chained commands', () => {
+    for (const cmd of [
+      `claude --resume ${UUID}`,
+      `claude --resume=${UUID}`,
+      'claude --continue',
+      'claude -c',
+      'claude resume',
+      `claude resume ${UUID}`,
+      'claude --fork-session',
+      'claude --fork-session --resume',
+      'sh -c "claude"',
+      'bash -lc "exec claude"',
+      'zsh -c claude',
+      'cmd /c claude',
+      'cmd.exe /d /s /c "claude"',
+      'powershell -Command claude',
+      'pwsh -NoProfile -Command claude',
+      'node launcher.js',
+      'python run_claude.py',
+      'FOO=1 && claude',
+      'claude; echo done',
+      'claude | tee log.txt',
+      'claude > out.log',
+    ]) {
+      expect(withFreshClaudeSessionId(cmd, FRESH), cmd).toBe(cmd)
+    }
+    expect(isClaudeResumeCommand(`claude --resume ${UUID}`)).toBe(true)
+    expect(isClaudeResumeCommand('claude --continue')).toBe(true)
+    expect(isClaudeResumeCommand('claude --fork-session')).toBe(true)
+    expect(isClaudeResumeCommand('claude --model sonnet')).toBe(false)
   })
 })
