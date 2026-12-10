@@ -42,6 +42,7 @@ export const IPC = {
   THEME_CHANGE: 'studio:theme:change',
   EVENT: 'studio:event',
   CLIPBOARD_READ_IMAGE: 'studio:clipboard:read-image',
+  CLIPBOARD_RELEASE_IMAGE: 'studio:clipboard:release-image',
 } as const
 
 export type ExternalUrlTarget = { kind: 'external'; url: string } | { kind: 'file'; url: string }
