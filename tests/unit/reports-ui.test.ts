@@ -17,9 +17,11 @@ import {
   REPORTS_PANEL_DEFAULT_WIDTH,
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
+  resolveReportNodeRole,
   sortReportsChronologically,
   type UserReport,
 } from '../../src/renderer/src/reports-types.ts'
+import type { NodeRole } from '../../src/shared/types.ts'
 
 const collectLinks = (nodes: MarkdownInline[]): string[] => {
   const urls: string[] = []
@@ -258,6 +260,41 @@ describe('report feed helpers', () => {
     expect(input.map((r) => r.id)).toEqual(['b', 'a', 'c'])
   })
 
+  it('preserves server insertion order for reports sharing the same millisecond', () => {
+    const input = [
+      makeReport({ id: 'f00dbabe-0000-4000-8000-000000000003', created_at: 1000 }),
+      makeReport({ id: '9abcdef0-0000-4000-8000-000000000002', created_at: 1000 }),
+      makeReport({ id: '12345678-0000-4000-8000-000000000001', created_at: 1000 }),
+      makeReport({ id: '00000000-0000-4000-8000-000000000004', created_at: 999 }),
+    ]
+    const sorted = sortReportsChronologically(input)
+    expect(sorted.map((r) => r.id)).toEqual([
+      '00000000-0000-4000-8000-000000000004',
+      'f00dbabe-0000-4000-8000-000000000003',
+      '9abcdef0-0000-4000-8000-000000000002',
+      '12345678-0000-4000-8000-000000000001',
+    ])
+  })
+
+  it('prefers the report role snapshot so leader badges survive node changes or deletion', () => {
+    const leaderReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
+    leaderReport.node_role = 'leader'
+    expect(resolveReportNodeRole(leaderReport, 'worker')).toBe('leader')
+    expect(resolveReportNodeRole(leaderReport, undefined)).toBe('leader')
+
+    const workerReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
+    workerReport.node_role = 'worker'
+    expect(resolveReportNodeRole(workerReport, 'leader')).toBe('worker')
+
+    const legacyReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
+    expect(resolveReportNodeRole(legacyReport, 'leader')).toBe('leader')
+    expect(resolveReportNodeRole(legacyReport, undefined)).toBeNull()
+
+    const nullRoleReport = makeReport({}) as UserReport & { node_role?: NodeRole | null }
+    nullRoleReport.node_role = null
+    expect(resolveReportNodeRole(nullRoleReport, 'worker')).toBe('worker')
+  })
+
   it('counts unread reports relative to lastReadAt', () => {
     const items = [
       makeReport({ id: '1', created_at: 100 }),
@@ -306,6 +343,24 @@ describe('report feed helpers', () => {
       '2025-03-03 08:00'
     )
     expect(formatReportTimestamp(now, now).absolute).toBe('2026-12-10 15:30:00')
+  })
+
+  it('treats fresh reports with slight negative clock skew or midnight rollover as 刚刚', () => {
+    const now = new Date(2026, 11, 10, 15, 30, 0).getTime()
+    expect(formatReportTimestamp(now + 1, now).relative).toBe('刚刚')
+    expect(formatReportTimestamp(now + 1_500, now).relative).toBe('刚刚')
+    expect(formatReportTimestamp(now + 29_000, now).relative).toBe('刚刚')
+    expect(formatReportTimestamp(now + 59_000, now).relative).toBe('刚刚')
+    expect(formatReportTimestamp(now - 44_000, now).relative).toBe('刚刚')
+    expect(formatReportTimestamp(now - 60_000, now).relative).toBe('1 分钟前')
+    expect(formatReportTimestamp(now + 120_000, now).relative).not.toBe('刚刚')
+
+    const afterMidnight = new Date(2026, 11, 11, 0, 0, 10).getTime()
+    const beforeMidnight = new Date(2026, 11, 10, 23, 59, 50).getTime()
+    expect(formatReportTimestamp(beforeMidnight, afterMidnight).relative).toBe('刚刚')
+    expect(
+      formatReportTimestamp(new Date(2026, 11, 10, 23, 55, 10).getTime(), afterMidnight).relative
+    ).toBe('5 分钟前')
   })
 
   it('clamps and parses persisted panel width and open state', () => {

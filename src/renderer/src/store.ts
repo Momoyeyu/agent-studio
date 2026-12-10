@@ -32,7 +32,6 @@ import {
 type TerminalListener = (nodeId: string, data: string, endOffset: number) => void
 
 const EMPTY_REPORTS: UserReport[] = []
-const REPORTS_REFRESH_DEBOUNCE_MS = 120
 
 const readStoredSelectionMemory = (): SelectionMemory => {
   try {
@@ -87,7 +86,6 @@ export const useStudioStore = () => {
   const recoveryRevRef = useRef(0)
   const reportsByTaskRef = useRef<Record<string, UserReport[]>>({})
   const reportsRequestSeqRef = useRef(new Map<string, number>())
-  const reportsRefreshTimersRef = useRef(new Map<string, number>())
   const reportsLocalReadFloorRef = useRef<Record<string, number>>({})
 
   selectedProjectIdRef.current = selectedProjectId
@@ -101,11 +99,6 @@ export const useStudioStore = () => {
       if (taskId in nextReports) {
         delete nextReports[taskId]
         delete reportsLocalReadFloorRef.current[taskId]
-        const timer = reportsRefreshTimersRef.current.get(taskId)
-        if (timer !== undefined) {
-          window.clearTimeout(timer)
-          reportsRefreshTimersRef.current.delete(taskId)
-        }
         changed = true
       }
     }
@@ -154,36 +147,6 @@ export const useStudioStore = () => {
     }
   }, [])
 
-  const scheduleReportsRefresh = useCallback(
-    (taskId: string | null | undefined, immediate = false) => {
-      if (!taskId) return
-      const existing = reportsRefreshTimersRef.current.get(taskId)
-      if (existing !== undefined) {
-        if (!immediate) return
-        window.clearTimeout(existing)
-      }
-      if (immediate) {
-        reportsRefreshTimersRef.current.delete(taskId)
-        void refreshReports(taskId)
-        return
-      }
-      const timer = window.setTimeout(() => {
-        reportsRefreshTimersRef.current.delete(taskId)
-        void refreshReports(taskId)
-      }, REPORTS_REFRESH_DEBOUNCE_MS)
-      reportsRefreshTimersRef.current.set(taskId, timer)
-    },
-    [refreshReports]
-  )
-
-  useEffect(
-    () => () => {
-      for (const timer of reportsRefreshTimersRef.current.values()) window.clearTimeout(timer)
-      reportsRefreshTimersRef.current.clear()
-    },
-    []
-  )
-
   const commitMemory = useCallback((next: SelectionMemory) => {
     if (memoryRef.current === next) return
     memoryRef.current = next
@@ -226,7 +189,7 @@ export const useStudioStore = () => {
 
     const applyEvent = (event: StudioEvent) => {
       if (event.type === 'reports') {
-        scheduleReportsRefresh(event.task_id, true)
+        void refreshReports(event.task_id)
       }
       switch (event.type) {
         case 'projects': {
@@ -265,9 +228,6 @@ export const useStudioStore = () => {
             pruneInteractions((item) => removedTaskIds.has(item.task_id))
             pruneReportsForTasks(removedTaskIds)
           }
-          if (selectedTaskIdRef.current) {
-            scheduleReportsRefresh(selectedTaskIdRef.current)
-          }
           syncPrunedMemory(projectsRef.current, nextTasks, nodesRef.current)
           break
         }
@@ -281,7 +241,6 @@ export const useStudioStore = () => {
           setNodes(nextNodes)
           const nodeIds = new Set(event.nodes.map((n) => n.id))
           pruneInteractions((item) => item.task_id === event.task_id && !nodeIds.has(item.node_id))
-          scheduleReportsRefresh(event.task_id)
           syncPrunedMemory(projectsRef.current, tasksRef.current, nextNodes)
           break
         }
@@ -392,7 +351,7 @@ export const useStudioStore = () => {
       disposed = true
       unsubscribe()
     }
-  }, [syncPrunedMemory, pruneReportsForTasks, scheduleReportsRefresh])
+  }, [syncPrunedMemory, pruneReportsForTasks, refreshReports])
 
   useEffect(() => {
     if (!ready || !selectedTaskId) return
