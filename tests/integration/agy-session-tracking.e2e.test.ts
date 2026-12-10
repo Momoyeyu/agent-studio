@@ -181,7 +181,20 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
       [ppt, pptInitial],
       [threeD, threeDInitial],
     ] as const) {
-      await waitFor(() => k2.pty.getHistory(node).includes(`RESUME_ARG[${node.name}]=`))
+      await waitFor(
+        () => k2.pty.getHistory(node).includes(`RESUME_ARG[${node.name}]=`),
+        10000,
+        50,
+        () =>
+          `node=${node.name} recovery=${JSON.stringify(k2.recovery.getStatus())} nodes=${JSON.stringify(
+            k2.db.listNodes(task.id).map((n) => ({
+              name: n.name,
+              status: n.status,
+              sid: n.session_id,
+              hist: k2.pty.getHistory(n).slice(-300),
+            }))
+          )}`
+      )
       expect(k2.pty.getHistory(node)).toContain(`RESUME_ARG[${node.name}]=${expected}`)
       await waitFor(() => k2.db.getNode(node.id)?.session_id === expected)
     }

@@ -283,6 +283,7 @@ export const shouldDeferSameCwdSessionCandidate = (
 
   for (const peer of peers) {
     if (peer.capturedSinceStart) continue
+    if (peer.boundSessionId && RESUME_IN_PLACE_BRANDS.has(peer.brand)) continue
     if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
     const earlier =
       peer.startedAt < self.startedAt ||
@@ -1095,6 +1096,8 @@ export class PtyManager {
     for (const [peerId, peer] of this.live) {
       if (peerId === nodeId || peer.taskId !== taskId) continue
       if (peer.userStopped || peer.disposed || !peer.capabilities?.resume_args) continue
+      const peerBrand = peer.capabilities.brand ?? 'generic'
+      if (peer.boundSessionId && RESUME_IN_PLACE_BRANDS.has(peerBrand)) continue
       if (peer.capturedSinceStart || now - peer.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) {
         continue
       }
