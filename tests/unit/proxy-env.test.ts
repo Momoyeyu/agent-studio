@@ -102,10 +102,20 @@ describe('sanitizeStaleLoopbackProxyEnv', () => {
         HTTP_PROXY: `http://127.0.0.1:${port}`,
         https_proxy: `http://127.0.0.1:${port}`,
       },
-      new Set(['HTTP_PROXY', 'HTTPS_PROXY'])
+      new Set(['http_proxy', 'HTTPS_PROXY'])
     )
     expect(cleaned.HTTP_PROXY).toBe(`http://127.0.0.1:${port}`)
     expect(cleaned.https_proxy).toBe(`http://127.0.0.1:${port}`)
+  })
+
+  it('leaves out-of-range loopback ports (0, >65535, non-numeric) untouched', async () => {
+    const env = {
+      HTTP_PROXY: 'http://127.0.0.1:0',
+      HTTPS_PROXY: 'http://127.0.0.1:65536',
+      ALL_PROXY: 'http://localhost:notaport',
+    }
+    const cleaned = await sanitizeStaleLoopbackProxyEnv(env)
+    expect(cleaned).toEqual(env)
   })
 
   it('caches loopback reachability probes briefly to avoid repeated TCP dials under 30+ node spawns', async () => {

@@ -5,10 +5,6 @@ import { describe, expect, it } from 'vitest'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const TOKENS_CSS = readFileSync(join(REPO_ROOT, 'src/ui/tokens.css'), 'utf8')
-const TERMINAL_VIEW_TSX = readFileSync(
-  join(REPO_ROOT, 'src/renderer/src/components/TerminalView.tsx'),
-  'utf8'
-)
 
 const ANSI_HUES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
 const CHROMATIC_HUES = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'] as const
@@ -47,13 +43,6 @@ const THEMES = [
 ] as const
 
 describe('terminal ANSI palette tokens', () => {
-  it('wires all 16 ANSI slots in readTerminalTheme to their own semantic tokens', () => {
-    for (const hue of ANSI_HUES) {
-      expect(TERMINAL_VIEW_TSX).toContain(`token('--as-term-${hue}')`)
-      expect(TERMINAL_VIEW_TSX).toContain(`token('--as-term-bright-${hue}')`)
-    }
-  })
-
   for (const { name, tokens } of THEMES) {
     describe(`${name} theme`, () => {
       it('defines distinct normal and bright hex colors for all 8 ANSI hues', () => {

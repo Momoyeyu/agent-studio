@@ -188,6 +188,28 @@ describe('path paste formatting and fallbacks', () => {
     ).toEqual({ type: 'paste-text', text: '"C:\\Users\\Foo Bar\\AppData\\Local\\Temp\\img.png"' })
   })
 
+  it('doubles trailing backslashes before closing quotes on Windows and quotes @mentions with spaces', () => {
+    expect(
+      resolveImagePaste({
+        platform: 'win32',
+        imagePath: 'C:\\My Folder\\',
+      })
+    ).toEqual({ type: 'paste-text', text: '"C:\\My Folder\\\\"' })
+
+    expect(
+      resolveImagePaste({
+        presetId: 'opencode',
+        platform: 'win32',
+        imagePath: 'C:\\My Folder\\img.png',
+        relativePath: '.agent-studio/tasks/t-1/clipboard/my img.png',
+        preferFilePath: true,
+      })
+    ).toEqual({
+      type: 'paste-text',
+      text: '@".agent-studio/tasks/t-1/clipboard/my img.png" ',
+    })
+  })
+
   it('honors preferFilePath and preferRelativePath overrides', () => {
     expect(
       resolveImagePaste({
@@ -228,7 +250,22 @@ describe('clipboard path validation helpers', () => {
       '1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e'
     )
     expect(sanitizeClipboardTaskId(' t-abc_123 ')).toBe('t-abc_123')
-    for (const bad of ['', '..', '../etc', 'a/b', 'a\\b', 'a\u0000b', '-leading-dash', 42, null]) {
+    expect(sanitizeClipboardTaskId('a')).toBe('a')
+    expect(sanitizeClipboardTaskId('a'.repeat(80))).toBe('a'.repeat(80))
+    for (const bad of [
+      '',
+      '   ',
+      '..',
+      '../etc',
+      'a/b',
+      'a\\b',
+      'a\u0000b',
+      '-leading-dash',
+      '_leading_underscore',
+      'a.b',
+      42,
+      null,
+    ]) {
       expect(sanitizeClipboardTaskId(bad)).toBeNull()
     }
     expect(sanitizeClipboardTaskId('a'.repeat(81))).toBeNull()
