@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -123,6 +123,14 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     expect(handoffMd).toContain('context nearly full; finish unit tests next')
     expect(handoffMd).toContain('worker-a')
     expect(handoffMd).toContain('Fake CLI → Fake CLI B')
+
+    const summaryLine = result.handoff_state?.prompt
+      .split('\n')
+      .find((line) => line.startsWith('- 交接摘要：`'))
+    expect(summaryLine).toBeTruthy()
+    const summaryPath = summaryLine?.slice('- 交接摘要：`'.length, -1) ?? ''
+    expect(summaryPath).not.toContain('\\')
+    expect(realpathSync(resolve(rootDir, summaryPath))).toBe(realpathSync(handoffFile))
 
     await waitFor(() => {
       const screen = kernel.pty.peek(worker, 60)

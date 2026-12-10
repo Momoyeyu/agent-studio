@@ -29,7 +29,12 @@ import type {
   Task,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
-import { buildHandoffPrompt, createHandoffArtifact, validateSwitchRequest } from './handoff.ts'
+import {
+  buildHandoffPrompt,
+  createHandoffArtifact,
+  toHandoffPromptPath,
+  validateSwitchRequest,
+} from './handoff.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
@@ -965,10 +970,12 @@ export class StudioService {
       handoffFilePath = artifact.handoffFilePath
       // Use workspace-relative path in the prompt when the node runs in project root (shorter &
       // works naturally in sandboxed CLIs); fall back to absolute path for worktree/custom cwd.
-      handoffPromptFilePath =
+      // Forward slashes work in cmd, PowerShell, and POSIX shells (Git Bash) on Windows alike.
+      const promptPath =
         resolve(prevNode.cwd) === resolve(project.root_dir)
           ? artifact.handoffRelativePath
           : artifact.handoffFilePath
+      handoffPromptFilePath = toHandoffPromptPath(promptPath)
       frozenTerminalPath = artifact.frozenTerminalPath
     }
 
