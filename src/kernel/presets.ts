@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
+import { syncCommandSessionId } from '../shared/handoff-command.ts'
 import { PUBLIC_CLI_CAPABILITIES, splitCommandLine } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -292,10 +293,18 @@ const appendMissing = (base: string[], extra: string[]): string[] => {
 }
 
 const hasResumeArgs = (args: string[]): boolean =>
-  args.some((arg) =>
-    ['resume', '--resume', '-r', '--continue', '-c', '--session', '-S', '--conversation'].includes(
-      arg
-    )
+  args.some(
+    (arg) =>
+      [
+        'resume',
+        '--resume',
+        '-r',
+        '--continue',
+        '-c',
+        '--session',
+        '-S',
+        '--conversation',
+      ].includes(arg) || /^(?:--resume|--session|--conversation|-r|-S)=/.test(arg)
   )
 
 export const resolveSessionCapturePreset = (
@@ -382,7 +391,14 @@ export const buildNodeLaunch = (
     }
     return {
       command: shellLaunch.command,
-      args: shellLaunch.args,
+      args: shellLaunch.args.map((arg, idx) =>
+        idx === shellLaunch.args.length - 1 &&
+        options.resume !== false &&
+        node.session_id?.trim() &&
+        fallbackCaps?.resume_args
+          ? syncCommandSessionId(arg, node.session_id, fallbackCaps.resume_args)
+          : arg
+      ),
       env: fallbackPreset ? { ...fallbackPreset.env } : {},
       brand: fallbackCaps?.brand ?? inferred.brand,
       capabilities: fallbackCaps,

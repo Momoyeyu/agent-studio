@@ -1993,7 +1993,7 @@
     "paste_style": "plain",
     "model_flag": "--model <model>",
     "resume_example": "gemini --resume <session-id>",
-    "session_capture": { "kind": "glob-newest", "pattern": "~/.gemini/tmp/*/chats/*.json" },
+    "session_capture": { "kind": "glob-newest", "pattern": "~/.gemini/tmp/*/chats/*.{json,jsonl}" },
     "config_discovery": "~/.gemini/settings.json · builtin catalog + recent + free-text custom model",
     "permission_modes": [
       { "id": "default", "label": "Default", "args": [] },
@@ -2023,7 +2023,7 @@
     "paste_style": "bracketed",
     "model_flag": "--model <model>",
     "resume_example": "agy --conversation <session-id>",
-    "session_capture": { "kind": "stdout-regex", "pattern": "--conversation[=\\s]+([0-9a-fA-F-]{36})" },
+    "session_capture": { "kind": "stdout-regex", "pattern": "\\bResume with[^\\n]*?(?:\\r?\\n+\\s*|[\\s:]+)(?:\\S*agy\\s+)?--conversation[=:\\s]+([0-9a-fA-F-]{36})" },
     "config_discovery": "~/.gemini/antigravity/settings.json, ~/.gemini/antigravity-cli/settings.json, ~/.config/agy/settings.json · recent + custom",
     "permission_modes": [
       { "id": "default", "label": "Default", "args": [] },
@@ -2053,7 +2053,7 @@
     "paste_style": "plain",
     "model_flag": "--model <model>",
     "resume_example": "qwen --resume <session-id>",
-    "session_capture": { "kind": "glob-newest", "pattern": "~/.qwen/sessions/**/*.json" },
+    "session_capture": { "kind": "glob-newest", "pattern": "~/.qwen/projects/*/chats/*.jsonl" },
     "config_discovery": "~/.qwen/settings.json · builtin catalog + recent + free-text custom model",
     "permission_modes": [
       { "id": "default", "label": "Default", "args": [] },
