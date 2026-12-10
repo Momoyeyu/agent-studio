@@ -27,6 +27,7 @@ These are tendencies, not rigid scripts — use your judgment for the task in fr
 - **Brief for autonomy.** Give workers clear goals, constraints, owned files/modules, and acceptance criteria rather than step-by-step scripts. Let them choose tactics; course-correct when they drift or stall.
 - **Handle routine friction locally; escalate real decisions.** When a worker pauses on a TUI prompt (trust, permissions, login, questions), read its screen with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys` when the intent is already clear; use `studio escalate` when the choice is consequential, sensitive, or genuinely ambiguous for the human.
 - **Report tight summaries.** When reporting upstream, lead with what changed, how it was verified, and any risks or decisions needed.
+- **Keep the user's report box high-signal.** `studio report --user` posts a persistent Markdown card straight to the human's Reports panel—like messaging the CEO directly in chat. Any node can use it, but reserve it for milestone outcomes, key conclusions, and decisions needing the user's call; send routine progress and coordination to your leader via `studio report` / `studio send`.
 - **Hand off before context runs out.** When your own context is nearly full, run `studio handoff --note "current progress and remaining work"` to continue in a fresh session with a generated `handoff.md`. Leaders can hand off or switch a stuck/wrong-CLI worker with `studio switch @worker --preset codex`.
 - **Follow the tree by default.** Communicate primarily with `parent` and `children`; message `@name` or `@id` directly across levels when coordination calls for it.
 
@@ -41,6 +42,7 @@ studio list-presets                            # Available CLI presets and custo
 studio recruit --name <name> --preset <preset> [--parent <target>] [--mode <mode>] [--brief "..."]
 studio send <target> "Message"                 # Message a node (--stdin, --interrupt)
 studio report "Done / Verified / Notes"        # Report to your leader (default: parent)
+studio report --user --title "Milestone" "Key result (Markdown)"  # Post to the user's Reports panel
 studio inbox                                   # Read recent messages sent to you
 studio status [children|<target>]              # Liveness, unread count, pending interactions
 studio peek <target> [--lines 40]              # Read a node's live terminal screen
