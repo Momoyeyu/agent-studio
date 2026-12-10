@@ -145,6 +145,63 @@ const resolveCommandName = (tokens: CommandToken[]): { name: string; index: numb
 const isOptionValue = (tok: CommandToken | undefined): tok is CommandToken =>
   tok !== undefined && !tok.value.startsWith('-') && !COMMAND_SEPARATORS.has(tok.value)
 
+const isWrappedInOuterQuotes = (raw: string): boolean => {
+  if (raw.length < 2) return false
+  const quote = raw[0]
+  if ((quote !== '"' && quote !== "'") || raw[raw.length - 1] !== quote) return false
+  for (let i = 1; i < raw.length - 1; i++) {
+    const ch = raw[i]
+    if (quote === '"' && ch === '\\' && (raw[i + 1] === '"' || raw[i + 1] === '\\')) {
+      i++
+      continue
+    }
+    if (ch === quote) return false
+  }
+  return true
+}
+
+const hasBalancedQuotes = (input: string): boolean => {
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i] ?? ''
+    const next = input[i + 1]
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '\\' && (next === '"' || next === '\\')) {
+        i++
+        continue
+      }
+      if (ch === '"') quote = null
+      continue
+    }
+    if (
+      ch === '\\' &&
+      next !== undefined &&
+      (/\s/.test(next) || next === '"' || next === "'" || next === '\\')
+    ) {
+      i++
+      continue
+    }
+    if (ch === '"' || ch === "'") quote = ch
+  }
+  return quote === null
+}
+
+const unwrapScriptQuotes = (tokens: CommandToken[], isCmd: boolean): string | null => {
+  const rawScript = tokens.map((t) => t.raw).join(' ')
+  if (!rawScript) return null
+  if (isWrappedInOuterQuotes(rawScript)) return rawScript.slice(1, -1)
+  // `cmd /c ""C:\Program Files\...\claude.cmd" args"` wraps an already-quoted command line.
+  if (isCmd && rawScript.length >= 4 && rawScript.startsWith('""') && rawScript.endsWith('"')) {
+    const inner = rawScript.slice(1, -1)
+    if (hasBalancedQuotes(inner)) return inner
+  }
+  return rawScript
+}
+
 const extractShellScript = (
   tokens: CommandToken[],
   execIndex: number,
@@ -164,12 +221,7 @@ const extractShellScript = (
     for (let i = execIndex + 1; i < tokens.length; i++) {
       const val = tokens[i]?.value.toLowerCase() ?? ''
       if (val === '/c' || val === '/k') {
-        return (
-          tokens
-            .slice(i + 1)
-            .map((t) => t.raw)
-            .join(' ') || null
-        )
+        return unwrapScriptQuotes(tokens.slice(i + 1), true)
       }
     }
     return null
@@ -178,12 +230,7 @@ const extractShellScript = (
     for (let i = execIndex + 1; i < tokens.length; i++) {
       const val = tokens[i]?.value.toLowerCase() ?? ''
       if (val === '-command' || val === '-c') {
-        return (
-          tokens
-            .slice(i + 1)
-            .map((t) => t.raw)
-            .join(' ') || null
-        )
+        return unwrapScriptQuotes(tokens.slice(i + 1), false)
       }
     }
     return null
