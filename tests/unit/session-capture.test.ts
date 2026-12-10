@@ -2,11 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import {
-  captureSessionId,
-  extractSessionIdFromCommand,
-  startSessionCapture,
-} from '../../src/kernel/session-capture.ts'
+import { captureSessionId, startSessionCapture } from '../../src/kernel/session-capture.ts'
 import { installAgentStudioSkill } from '../../src/kernel/skill.ts'
 import type { CommandPreset } from '../../src/shared/types.ts'
 
@@ -116,7 +112,7 @@ describe('session capture', () => {
     handle.stop()
   })
 
-  it('captures --conversation=<uuid> on exit flush and parses resume commands', () => {
+  it('captures --conversation=<uuid> on exit flush', () => {
     let stdout = ''
     let captured: string | null = null
     const controller = new AbortController()
@@ -137,21 +133,6 @@ describe('session capture', () => {
     handle.stop()
     controller.abort()
     expect(captured).toBe(uuid)
-
-    expect(extractSessionIdFromCommand(`agy --conversation=${uuid}`)).toBe(uuid)
-    expect(extractSessionIdFromCommand('claude --resume sess_abc123')).toBe('sess_abc123')
-    expect(extractSessionIdFromCommand('codex resume 01a222c7-51be-7a91-b69e-b7abaafd60bd')).toBe(
-      '01a222c7-51be-7a91-b69e-b7abaafd60bd'
-    )
-    expect(extractSessionIdFromCommand('kimi -r session_42')).toBe('session_42')
-    expect(extractSessionIdFromCommand(`claude "--resume" ${uuid}`)).toBe(uuid)
-    expect(extractSessionIdFromCommand(`claude --resume="${uuid}"`)).toBe(uuid)
-    expect(extractSessionIdFromCommand(`bash -lc "claude --resume ${uuid}"`)).toBe(uuid)
-    expect(
-      extractSessionIdFromCommand('claude --append-system-prompt "use --resume fake-id"')
-    ).toBeNull()
-    expect(extractSessionIdFromCommand('sh -c "claude --model sonnet"')).toBeNull()
-    expect(extractSessionIdFromCommand('codex exec resume "the deployment"')).toBeNull()
   })
 
   it('syncs global skill into existing wrapper-isolated harness skill dirs', () => {

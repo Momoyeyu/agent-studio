@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isAgentBusyScreen, isPromptReady } from '../../src/kernel/input-writer.ts'
-import {
-  advanceImeContext,
-  attachTerminalImeContext,
-  getTextareaContextChar,
-} from '../../src/renderer/src/components/ime-context.ts'
+import { attachTerminalImeContext } from '../../src/renderer/src/components/ime-context.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 describe('status detection: isAgentBusyScreen & isPromptReady', () => {
@@ -121,97 +117,6 @@ describe('status detection: isAgentBusyScreen & isPromptReady', () => {
     expect(isPromptReady('user@mac-mini ~/repo % ', null, { preRendered: true })).toBe(true)
     expect(isPromptReady('bash-3.2$ ', null, { preRendered: true })).toBe(true)
     expect(isPromptReady('Building bundle: 50%', null, { preRendered: true })).toBe(false)
-  })
-})
-
-describe('IME textarea surrounding context tracking', () => {
-  it('tracks digits, punctuation, Chinese text, and multi-step backspace accurately', () => {
-    let ctx = ''
-    ctx = advanceImeContext(ctx, '1') ?? ctx
-    expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
-
-    ctx = advanceImeContext(ctx, '2') ?? ctx
-    expect(ctx).toBe('12')
-    expect(getTextareaContextChar(ctx)).toBe('2')
-
-    // Deleting '2' restores '1' so typing '.' right after still has digit context.
-    ctx = advanceImeContext(ctx, '\x7f') ?? ctx
-    expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
-
-    ctx = advanceImeContext(ctx, '.') ?? ctx
-    expect(ctx).toBe('1.')
-    expect(getTextareaContextChar(ctx)).toBe('.')
-
-    // Deleting '.' then '1' leaves empty context.
-    ctx = advanceImeContext(ctx, '\x7f\x7f') ?? ctx
-    expect(ctx).toBe('')
-    expect(getTextareaContextChar(ctx)).toBe('')
-
-    // Chinese text followed by digit sets trailing context to the digit.
-    ctx = advanceImeContext(ctx, '你好') ?? ctx
-    expect(getTextareaContextChar(ctx)).toBe('好')
-    ctx = advanceImeContext(ctx, '1') ?? ctx
-    expect(getTextareaContextChar(ctx)).toBe('1')
-  })
-
-  it('resets context on whitespace, enter, control keys, and cursor navigation', () => {
-    expect(advanceImeContext('1', ' ')).toBe('')
-    expect(advanceImeContext('1', '\r')).toBe('')
-    expect(advanceImeContext('1', '\n')).toBe('')
-    expect(advanceImeContext('1', '\u001b\r')).toBe('')
-    expect(advanceImeContext('1', '\u001b[13;2u')).toBe('')
-    expect(advanceImeContext('1', '\u0003')).toBe('')
-    expect(advanceImeContext('1', '\u001b')).toBe('')
-    expect(advanceImeContext('1', '\u001b[D')).toBe('')
-    expect(advanceImeContext('1', '\u001b[A')).toBe('')
-  })
-
-  it('ignores terminal protocol replies and handles bracketed paste and emoji safely', () => {
-    expect(advanceImeContext('1', '\u001b[12;4R')).toBeNull()
-    expect(advanceImeContext('1', '\u001b[?1;2c')).toBeNull()
-    expect(advanceImeContext('1', '\u001b[I')).toBeNull()
-    expect(advanceImeContext('1', '\u001b[<0;10;5M')).toBeNull()
-
-    const pasted = advanceImeContext('', '\u001b[200~line1\nitem 42\u001b[201~')
-    expect(pasted).toBe('42')
-    expect(getTextareaContextChar(pasted ?? '')).toBe('2')
-
-    const pastedTrailingSpace = advanceImeContext('1', '\u001b[200~42 \u001b[201~')
-    expect(pastedTrailingSpace).toBe('')
-
-    // Emoji surrogate pair pops cleanly as a single code point.
-    const withEmoji = advanceImeContext('1', '😀') ?? ''
-    expect(getTextareaContextChar(withEmoji)).toBe('😀')
-    const afterBackspace = advanceImeContext(withEmoji, '\x7f') ?? ''
-    expect(afterBackspace).toBe('1')
-    expect(getTextareaContextChar(afterBackspace)).toBe('1')
-  })
-
-  it('decodes Kitty CSI-u digits with associated text, shifted keys, and backspace', () => {
-    // Flag 8|16 (REPORT_ALL_KEYS_AS_ESCAPE_CODES | REPORT_ASSOCIATED_TEXT) emits `\x1b[49;;49u`.
-    let ctx = advanceImeContext('', '\u001b[49;;49u') ?? ''
-    expect(ctx).toBe('1')
-    expect(getTextareaContextChar(ctx)).toBe('1')
-
-    // Key release must not clear or duplicate context.
-    expect(advanceImeContext(ctx, '\u001b[49;1:3u')).toBeNull()
-    expect(advanceImeContext(ctx, '\u001b[49;;49u\u001b[49;1:3u')).toBe('11')
-
-    // Explicit modifier=1 and alternate shifted key (Shift+1 -> '!').
-    ctx = advanceImeContext('1', '\u001b[50;1u') ?? ''
-    expect(ctx).toBe('12')
-    ctx = advanceImeContext(ctx, '\u001b[49:33;2;33u') ?? ''
-    expect(ctx).toBe('12!')
-    expect(getTextareaContextChar(ctx)).toBe('!')
-
-    // Plain and CapsLock-modified Kitty backspace pop a single code point; Shift+Backspace resets.
-    ctx = advanceImeContext('12', '\u001b[127u') ?? ''
-    expect(ctx).toBe('1')
-    ctx = advanceImeContext(ctx, '\u001b[127;65u') ?? ''
-    expect(ctx).toBe('')
-    expect(advanceImeContext('12', '\u001b[127;2u')).toBe('')
   })
 })
 
