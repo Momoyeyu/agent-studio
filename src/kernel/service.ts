@@ -558,7 +558,7 @@ export class StudioService {
       startup_command: startupCommand,
       cwd: project.root_dir,
       status: 'stopped',
-      session_id: null,
+      session_id: startupCommand ? null : input.session_id?.trim() || null,
       sort_order: 0,
       unread_count: 0,
       last_active_at: null,
@@ -661,7 +661,7 @@ export class StudioService {
       startup_command: startupCommand,
       cwd,
       status: 'stopped',
-      session_id: null,
+      session_id: startupCommand ? null : input.session_id?.trim() || null,
       last_active_at: null,
       exit_code: null,
     })

@@ -218,6 +218,81 @@ describe('per-CLI permission_modes launch resolution', () => {
   })
 })
 
+describe('first-class session_id launch composition', () => {
+  const sessionId = '11111111-2222-4333-8444-555555555555'
+
+  it.each([
+    { presetId: 'claude', resumeFlag: '--resume', modeArgs: ['--permission-mode', 'acceptEdits'] },
+    {
+      presetId: 'codex',
+      resumeFlag: 'resume',
+      modeArgs: ['--ask-for-approval', 'never', '--sandbox', 'workspace-write'],
+    },
+    { presetId: 'gemini', resumeFlag: '--resume', modeArgs: ['--approval-mode', 'auto_edit'] },
+    { presetId: 'kimi', resumeFlag: '--session', modeArgs: ['-y'] },
+    { presetId: 'agy', resumeFlag: '--conversation', modeArgs: ['--mode', 'auto'] },
+    { presetId: 'opencode', resumeFlag: '--session', modeArgs: [] },
+    { presetId: 'qwen', resumeFlag: '--resume', modeArgs: ['--approval-mode', 'auto_edit'] },
+  ])('composes mode, model and $resumeFlag <session-id> for $presetId', ({
+    presetId,
+    resumeFlag,
+    modeArgs,
+  }) => {
+    const db = new StudioDb(':memory:')
+    try {
+      expect(PUBLIC_CLI_CAPABILITIES[presetId]?.resume_args?.(sessionId)).toEqual([
+        resumeFlag,
+        sessionId,
+      ])
+      const launch = buildNodeLaunch(db, {
+        preset_id: presetId,
+        mode: 'auto',
+        model: 'test-model',
+        session_id: sessionId,
+      })
+      expect(launch.command).toBe(presetId)
+      expect(launch.args).toEqual([...modeArgs, '--model', 'test-model', resumeFlag, sessionId])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('inherits resume_args through aliases and skips appending when resume is disabled', () => {
+    const db = new StudioDb(':memory:')
+    try {
+      db.upsertPreset({
+        id: 'team-claude',
+        base_preset_id: 'claude',
+        display_name: 'Team Claude',
+        command: 'wrapper-claude',
+        args: ['--effort', 'high'],
+      })
+
+      const aliasPreset = resolvePreset(db, 'team-claude').preset
+      const rootCaps = PUBLIC_CLI_CAPABILITIES[aliasPreset.base_preset_id ?? aliasPreset.id]
+      expect(rootCaps?.resume_args?.('<session-id>')).toEqual(['--resume', '<session-id>'])
+
+      const launch = buildNodeLaunch(db, {
+        preset_id: 'team-claude',
+        mode: 'default',
+        model: null,
+        session_id: sessionId,
+      })
+      expect(launch.command).toBe('wrapper-claude')
+      expect(launch.args).toEqual(['--effort', 'high', '--resume', sessionId])
+
+      const fresh = buildNodeLaunch(
+        db,
+        { preset_id: 'team-claude', mode: 'default', model: null, session_id: sessionId },
+        { resume: false }
+      )
+      expect(fresh.args).toEqual(['--effort', 'high'])
+    } finally {
+      db.close()
+    }
+  })
+})
+
 describe('custom startup command & session import', () => {
   it('wraps startup commands in login interactive shell on POSIX and cmd.exe on Windows', () => {
     const zsh = createShellLaunch('claude --resume abc-123', { SHELL: '/bin/zsh' }, 'darwin')
