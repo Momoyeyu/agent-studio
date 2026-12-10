@@ -558,6 +558,9 @@ const TerminalViewComponent = ({
           event.stopPropagation()
           return false
         }
+        if (current.imeContext && !current.imeContext.handleKeyEvent(event)) {
+          return false
+        }
         const action = resolveTerminalShortcut(event, {
           platform: api.platform,
           hasSelection: current.term.hasSelection(),
