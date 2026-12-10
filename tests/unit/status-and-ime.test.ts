@@ -132,6 +132,7 @@ describe('IME helper textarea synchronization timing', () => {
       value: '',
       selectionStart: 0,
       selectionEnd: 0,
+      ownerDocument: { dispatchEvent: () => true },
       setSelectionRange(start: number, end: number) {
         textarea.selectionStart = start
         textarea.selectionEnd = end
@@ -140,7 +141,7 @@ describe('IME helper textarea synchronization timing', () => {
     return textarea
   }
 
-  it('syncs digit context synchronously before an immediate following IME punctuation keydown', () => {
+  it('mirrors full trailing version context synchronously before an immediate IME punctuation key', () => {
     vi.useFakeTimers()
     const textarea = createTextareaStub()
     vi.stubGlobal('window', { setTimeout, clearTimeout })
@@ -150,15 +151,51 @@ describe('IME helper textarea synchronization timing', () => {
       typeof attachTerminalImeContext
     >[0])
     try {
-      // Plain keydown or Kitty CSI-u keydown delivers data synchronously inside keydown.
-      handle.onTerminalData('\u001b[49;;49u')
-      expect(textarea.value).toBe('1')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      for (const ch of ['\u001b[48;;48u', '\u001b[46;;46u', '\u001b[52;;52u']) {
+        handle.onTerminalData(ch)
+      }
+      expect(textarea.value).toBe(' 0.4')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])
 
       handle.onTerminalData('\x7f')
       handle.onTerminalData('2')
-      expect(textarea.value).toBe('2')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      expect(textarea.value).toBe(' 0.2')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([4, 4])
+
+      // Whitespace clears surrounding context.
+      handle.onTerminalData(' ')
+      expect(textarea.value).toBe('')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([0, 0])
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('defers textarea sync during native insertText input and normalizes after the event', async () => {
+    vi.useFakeTimers()
+    const textarea = createTextareaStub()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const handle = attachTerminalImeContext({ textarea } as unknown as Parameters<
+      typeof attachTerminalImeContext
+    >[0])
+    try {
+      handle.onTerminalData('0')
+      expect(textarea.value).toBe(' 0')
+
+      // Simulate macOS IME direct insertText(".") at the caret (no composition events).
+      textarea.dispatchEvent(new Event('beforeinput'))
+      textarea.value = ' 0.'
+      textarea.setSelectionRange(3, 3)
+      // xterm's capture input listener fires onData synchronously before our own input listener.
+      handle.onTerminalData('.')
+      expect(textarea.value).toBe(' 0.')
+      textarea.dispatchEvent(new Event('input'))
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(textarea.value).toBe(' 0.')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 3])
     } finally {
       handle.dispose()
     }
@@ -177,6 +214,7 @@ describe('IME helper textarea synchronization timing', () => {
       textarea.dispatchEvent(new Event('compositionstart'))
       handle.onTerminalData('draft')
       expect(textarea.value).toBe('')
+      handle.reset()
 
       // Browser commits candidate "1" at compositionend; xterm reads it in a setTimeout(0).
       textarea.value = '1'
@@ -184,18 +222,18 @@ describe('IME helper textarea synchronization timing', () => {
       textarea.dispatchEvent(new Event('compositionend'))
       handle.onTerminalData('1')
       await vi.advanceTimersByTimeAsync(0)
-      expect(textarea.value).toBe('1')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      expect(textarea.value).toBe(' 1')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([2, 2])
 
       // Chinese candidate keeps the Chinese character so following `。` stays full-width.
       textarea.dispatchEvent(new Event('compositionstart'))
-      textarea.value = '好'
-      textarea.setSelectionRange(1, 1)
+      textarea.value = ' 1好'
+      textarea.setSelectionRange(3, 3)
       textarea.dispatchEvent(new Event('compositionend'))
       handle.onTerminalData('好')
       await vi.advanceTimersByTimeAsync(0)
-      expect(textarea.value).toBe('好')
-      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+      expect(textarea.value).toBe(' 1好')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 3])
     } finally {
       handle.dispose()
     }
