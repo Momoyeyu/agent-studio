@@ -12,6 +12,12 @@ import type {
 } from '../../shared/types.ts'
 import { api } from './api.ts'
 import {
+  computeMarkReportsReadTimestamp,
+  mergeReportsLastReadAt,
+  sortReportsChronologically,
+  type UserReport,
+} from './reports-types.ts'
+import {
   parseSelectionMemory,
   pruneSelectionMemory,
   rememberNodeForTask,
@@ -24,6 +30,9 @@ import {
 } from './selection-memory.ts'
 
 type TerminalListener = (nodeId: string, data: string, endOffset: number) => void
+
+const EMPTY_REPORTS: UserReport[] = []
+const REPORTS_REFRESH_DEBOUNCE_MS = 120
 
 const readStoredSelectionMemory = (): SelectionMemory => {
   try {
@@ -43,6 +52,11 @@ export const useStudioStore = () => {
     Record<string, NodeInteractionState>
   >({})
   const [recoveryStatus, setRecoveryStatus] = useState<RecoveryStatus | null>(null)
+  const [reportsByTask, setReportsByTask] = useState<Record<string, UserReport[]>>({})
+  const [reportsLastReadByTask, setReportsLastReadByTask] = useState<Record<string, number | null>>(
+    {}
+  )
+  const [reportsLoadingByTask, setReportsLoadingByTask] = useState<Record<string, boolean>>({})
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -71,9 +85,104 @@ export const useStudioStore = () => {
   const memoryRef = useRef<SelectionMemory | null>(null)
   const interactionsRef = useRef<Record<string, NodeInteractionState>>({})
   const recoveryRevRef = useRef(0)
+  const reportsByTaskRef = useRef<Record<string, UserReport[]>>({})
+  const reportsRequestSeqRef = useRef(new Map<string, number>())
+  const reportsRefreshTimersRef = useRef(new Map<string, number>())
+  const reportsLocalReadFloorRef = useRef<Record<string, number>>({})
 
   selectedProjectIdRef.current = selectedProjectId
   selectedTaskIdRef.current = selectedTaskId
+
+  const pruneReportsForTasks = useCallback((removedTaskIds: Set<string>) => {
+    if (removedTaskIds.size === 0) return
+    let changed = false
+    const nextReports = { ...reportsByTaskRef.current }
+    for (const taskId of removedTaskIds) {
+      if (taskId in nextReports) {
+        delete nextReports[taskId]
+        delete reportsLocalReadFloorRef.current[taskId]
+        const timer = reportsRefreshTimersRef.current.get(taskId)
+        if (timer !== undefined) {
+          window.clearTimeout(timer)
+          reportsRefreshTimersRef.current.delete(taskId)
+        }
+        changed = true
+      }
+    }
+    if (!changed) return
+    reportsByTaskRef.current = nextReports
+    setReportsByTask(nextReports)
+    setReportsLastReadByTask((prev) => {
+      const next = { ...prev }
+      for (const taskId of removedTaskIds) delete next[taskId]
+      return next
+    })
+    setReportsLoadingByTask((prev) => {
+      const next = { ...prev }
+      for (const taskId of removedTaskIds) delete next[taskId]
+      return next
+    })
+  }, [])
+
+  const refreshReports = useCallback(async (taskId: string) => {
+    if (!taskId || !api.listReports) return
+    const seq = (reportsRequestSeqRef.current.get(taskId) ?? 0) + 1
+    reportsRequestSeqRef.current.set(taskId, seq)
+    setReportsLoadingByTask((prev) => (prev[taskId] ? prev : { ...prev, [taskId]: true }))
+    try {
+      const result = await api.listReports(taskId)
+      if (reportsRequestSeqRef.current.get(taskId) !== seq) return
+      const items = sortReportsChronologically(Array.isArray(result?.items) ? result.items : [])
+      reportsByTaskRef.current = { ...reportsByTaskRef.current, [taskId]: items }
+      setReportsByTask(reportsByTaskRef.current)
+      const lastReadAt = mergeReportsLastReadAt(
+        result?.lastReadAt,
+        reportsLocalReadFloorRef.current[taskId] ?? 0
+      )
+      setReportsLastReadByTask((prev) => ({ ...prev, [taskId]: lastReadAt }))
+    } catch {
+      // Non-fatal: reports may be unavailable before the kernel handler is ready.
+    } finally {
+      if (reportsRequestSeqRef.current.get(taskId) === seq) {
+        setReportsLoadingByTask((prev) => {
+          if (!prev[taskId]) return prev
+          const next = { ...prev }
+          delete next[taskId]
+          return next
+        })
+      }
+    }
+  }, [])
+
+  const scheduleReportsRefresh = useCallback(
+    (taskId: string | null | undefined, immediate = false) => {
+      if (!taskId) return
+      const existing = reportsRefreshTimersRef.current.get(taskId)
+      if (existing !== undefined) {
+        if (!immediate) return
+        window.clearTimeout(existing)
+      }
+      if (immediate) {
+        reportsRefreshTimersRef.current.delete(taskId)
+        void refreshReports(taskId)
+        return
+      }
+      const timer = window.setTimeout(() => {
+        reportsRefreshTimersRef.current.delete(taskId)
+        void refreshReports(taskId)
+      }, REPORTS_REFRESH_DEBOUNCE_MS)
+      reportsRefreshTimersRef.current.set(taskId, timer)
+    },
+    [refreshReports]
+  )
+
+  useEffect(
+    () => () => {
+      for (const timer of reportsRefreshTimersRef.current.values()) window.clearTimeout(timer)
+      reportsRefreshTimersRef.current.clear()
+    },
+    []
+  )
 
   const commitMemory = useCallback((next: SelectionMemory) => {
     if (memoryRef.current === next) return
@@ -116,6 +225,11 @@ export const useStudioStore = () => {
     }
 
     const applyEvent = (event: StudioEvent) => {
+      const eventType = (event as { type: string }).type
+      if (eventType === 'reports' || eventType === 'report') {
+        const taskId = (event as unknown as { task_id?: string }).task_id
+        scheduleReportsRefresh(taskId ?? selectedTaskIdRef.current, true)
+      }
       switch (event.type) {
         case 'projects': {
           revRef.current.projects += 1
@@ -130,6 +244,7 @@ export const useStudioStore = () => {
             tasksRef.current = nextTasks
             setTasks(nextTasks)
             pruneInteractions((item) => removedTaskIds.has(item.task_id))
+            pruneReportsForTasks(removedTaskIds)
           }
           syncPrunedMemory(event.projects, tasksRef.current, nodesRef.current)
           break
@@ -150,6 +265,10 @@ export const useStudioStore = () => {
           setTasks(nextTasks)
           if (removedTaskIds.size > 0) {
             pruneInteractions((item) => removedTaskIds.has(item.task_id))
+            pruneReportsForTasks(removedTaskIds)
+          }
+          if (selectedTaskIdRef.current) {
+            scheduleReportsRefresh(selectedTaskIdRef.current)
           }
           syncPrunedMemory(projectsRef.current, nextTasks, nodesRef.current)
           break
@@ -164,6 +283,7 @@ export const useStudioStore = () => {
           setNodes(nextNodes)
           const nodeIds = new Set(event.nodes.map((n) => n.id))
           pruneInteractions((item) => item.task_id === event.task_id && !nodeIds.has(item.node_id))
+          scheduleReportsRefresh(event.task_id)
           syncPrunedMemory(projectsRef.current, tasksRef.current, nextNodes)
           break
         }
@@ -274,7 +394,12 @@ export const useStudioStore = () => {
       disposed = true
       unsubscribe()
     }
-  }, [syncPrunedMemory])
+  }, [syncPrunedMemory, pruneReportsForTasks, scheduleReportsRefresh])
+
+  useEffect(() => {
+    if (!ready || !selectedTaskId) return
+    void refreshReports(selectedTaskId)
+  }, [ready, selectedTaskId, refreshReports])
 
   const projectTasks = useMemo(
     () => tasks.filter((t) => t.project_id === selectedProjectId),
@@ -457,6 +582,41 @@ export const useStudioStore = () => {
     applyRecoveryResult(await api.dismissRecovery())
   }, [applyRecoveryResult])
 
+  const markReportsRead = useCallback(async (taskId: string) => {
+    if (!taskId) return
+    const items = reportsByTaskRef.current[taskId] ?? EMPTY_REPORTS
+    const timestamp = computeMarkReportsReadTimestamp(items)
+    const floor = Math.max(reportsLocalReadFloorRef.current[taskId] ?? 0, timestamp)
+    reportsLocalReadFloorRef.current[taskId] = floor
+    setReportsLastReadByTask((prev) => ({
+      ...prev,
+      [taskId]: Math.max(prev[taskId] ?? 0, floor),
+    }))
+    try {
+      await api.markReportsRead(taskId)
+    } catch {
+      // Non-fatal: the local floor still clears the badge for this session.
+    }
+  }, [])
+
+  const deleteReport = useCallback(async (reportId: string) => {
+    await api.deleteReport(reportId)
+    let changed = false
+    const next: Record<string, UserReport[]> = {}
+    for (const [taskId, items] of Object.entries(reportsByTaskRef.current)) {
+      if (items.some((item) => item.id === reportId)) {
+        next[taskId] = items.filter((item) => item.id !== reportId)
+        changed = true
+      } else {
+        next[taskId] = items
+      }
+    }
+    if (changed) {
+      reportsByTaskRef.current = next
+      setReportsByTask(next)
+    }
+  }, [])
+
   const onTerminalData = useCallback((listener: TerminalListener) => {
     terminalListeners.current.add(listener)
     return () => {
@@ -491,6 +651,9 @@ export const useStudioStore = () => {
     handoffs,
     interactionsByNode,
     recoveryStatus,
+    reports: selectedTaskId ? (reportsByTask[selectedTaskId] ?? EMPTY_REPORTS) : EMPTY_REPORTS,
+    reportsLastReadAt: selectedTaskId ? (reportsLastReadByTask[selectedTaskId] ?? null) : null,
+    reportsLoading: selectedTaskId ? Boolean(reportsLoadingByTask[selectedTaskId]) : false,
     selectedProjectId,
     selectedTaskId,
     selectedNodeId,
@@ -503,6 +666,9 @@ export const useStudioStore = () => {
     cancelRecovery,
     retryFailedRecovery,
     dismissRecovery,
+    refreshReports,
+    markReportsRead,
+    deleteReport,
     onTerminalData,
     onHandoffEvent,
     onInteractionEscalated,
