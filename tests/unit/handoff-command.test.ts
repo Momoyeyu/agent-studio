@@ -227,6 +227,73 @@ describe('stripSessionResumeArgs', () => {
       stripped: false,
     })
   })
+
+  it('unwraps outer quotes around cmd /c and powershell -Command scripts before scanning', () => {
+    const cmdSimple = `cmd /c "claude --resume ${UUID}"`
+    expect(stripSessionResumeArgs(cmdSimple)).toEqual({ command: cmdSimple, stripped: false })
+    expect(findResidualSessionResume(cmdSimple)).toEqual({
+      flag: '--resume',
+      sessionId: UUID,
+      strippable: false,
+    })
+    expect(extractCommandSessionId(cmdSimple)).toBe(UUID)
+
+    const cmdQuotedExe = `cmd /c ""C:\\Program Files\\Claude\\claude.cmd" --resume ${UUID} --model sonnet"`
+    expect(stripSessionResumeArgs(cmdQuotedExe)).toEqual({
+      command: cmdQuotedExe,
+      stripped: false,
+    })
+    expect(findResidualSessionResume(cmdQuotedExe)).toEqual({
+      flag: '--resume',
+      sessionId: UUID,
+      strippable: false,
+    })
+    expect(extractCommandSessionId(cmdQuotedExe)).toBe(UUID)
+
+    const psCallOperator = `powershell -NoProfile -Command "& 'C:\\Program Files\\Claude\\claude.cmd' --resume ${UUID} -p 'keep me'"`
+    expect(stripSessionResumeArgs(psCallOperator)).toEqual({
+      command: psCallOperator,
+      stripped: false,
+    })
+    expect(findResidualSessionResume(psCallOperator)).toEqual({
+      flag: '--resume',
+      sessionId: UUID,
+      strippable: false,
+    })
+    expect(extractCommandSessionId(psCallOperator)).toBe(UUID)
+
+    const pwshContinue = 'pwsh -Command "claude --continue"'
+    expect(findResidualSessionResume(pwshContinue)).toEqual({
+      flag: '--continue',
+      sessionId: null,
+      strippable: false,
+    })
+
+    expect(findResidualSessionResume('cmd /k "claude --continue"')).toEqual({
+      flag: '--continue',
+      sessionId: null,
+      strippable: false,
+    })
+  })
+
+  it('does not strip quotes from individually quoted cmd / powershell arguments', () => {
+    for (const cmd of [
+      'powershell -Command "claude" "--model" "sonnet"',
+      'cmd /c "claude" "--model" "sonnet"',
+      `powershell -Command "claude --append-system-prompt 'use -c carefully'"`,
+    ]) {
+      expect(stripSessionResumeArgs(cmd)).toEqual({ command: cmd, stripped: false })
+      expect(findResidualSessionResume(cmd)).toBeNull()
+      expect(extractCommandSessionId(cmd)).toBeNull()
+    }
+
+    const perArgResume = `powershell -Command "claude" "--resume" "${UUID}"`
+    expect(findResidualSessionResume(perArgResume)).toEqual({
+      flag: '--resume',
+      sessionId: UUID,
+      strippable: false,
+    })
+  })
 })
 
 describe('findResidualSessionResume', () => {
@@ -282,6 +349,34 @@ describe('getHandoffBoundaryError', () => {
     ).toMatch(/--continue/)
 
     expect(getHandoffBoundaryError({ ...base, nextStartupCommand: 'kimi -r sess-1' })).toMatch(/-r/)
+  })
+
+  it('fails closed on quoted cmd /c and powershell -Command resume scripts while allowing per-arg quotes', () => {
+    for (const cmd of [
+      `cmd /c "claude --resume ${UUID}"`,
+      `cmd /c ""C:\\Program Files\\Claude\\claude.cmd" --resume ${UUID} --model sonnet"`,
+      `powershell -NoProfile -Command "& 'C:\\Program Files\\Claude\\claude.cmd' --resume ${UUID} -p 'keep me'"`,
+    ]) {
+      expect(getHandoffBoundaryError({ ...base, nextStartupCommand: cmd })).toMatch(/同一个会话/)
+      expect(
+        getHandoffBoundaryError({
+          ...base,
+          previousSessionId: 'another-session',
+          nextStartupCommand: cmd,
+        })
+      ).toMatch(/--resume/)
+    }
+
+    expect(
+      getHandoffBoundaryError({ ...base, nextStartupCommand: 'pwsh -Command "claude --continue"' })
+    ).toMatch(/--continue/)
+
+    for (const cmd of [
+      'powershell -Command "claude" "--model" "sonnet"',
+      'cmd /c "claude" "--model" "sonnet"',
+    ]) {
+      expect(getHandoffBoundaryError({ ...base, nextStartupCommand: cmd })).toBeNull()
+    }
   })
 
   it('rejects matching Session ID input when not using a custom startup command', () => {
