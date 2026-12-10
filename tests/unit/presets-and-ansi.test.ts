@@ -214,9 +214,21 @@ describe('preset & alias resolution', () => {
   })
 })
 
+const UUID_ARG_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const stripFreshSessionId = (args: string[]): { args: string[]; sessionId: string | null } => {
+  const idx = args.indexOf('--session-id')
+  if (idx < 0) return { args, sessionId: null }
+  const sessionId = args[idx + 1] ?? null
+  expect(sessionId).toMatch(UUID_ARG_RE)
+  return { args: [...args.slice(0, idx), ...args.slice(idx + 2)], sessionId }
+}
+
 describe('per-CLI permission_modes launch resolution', () => {
   const launchArgs = (db: StudioDb, presetId: string, mode: PermissionMode): string[] =>
-    buildNodeLaunch(db, { preset_id: presetId, mode, model: null, session_id: null }).args
+    stripFreshSessionId(
+      buildNodeLaunch(db, { preset_id: presetId, mode, model: null, session_id: null }).args
+    ).args
 
   it('resolves claude default, acceptEdits, plan and bypass modes', () => {
     const db = new StudioDb(':memory:')
@@ -391,13 +403,104 @@ describe('first-class session_id launch composition', () => {
       })
       expect(launch.command).toBe('wrapper-claude')
       expect(launch.args).toEqual(['--effort', 'high', '--resume', sessionId])
+      expect(launch.freshSessionId).toBeNull()
 
       const fresh = buildNodeLaunch(
         db,
         { preset_id: 'team-claude', mode: 'default', model: null, session_id: sessionId },
         { resume: false }
       )
-      expect(fresh.args).toEqual(['--effort', 'high'])
+      const stripped = stripFreshSessionId(fresh.args)
+      expect(stripped.args).toEqual(['--effort', 'high'])
+      expect(fresh.freshSessionId).toBe(stripped.sessionId)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('pins fresh Claude launches (presets, aliases, simple custom commands) to a pre-generated --session-id, never on resume/fork', () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const freshPreset = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+      })
+      const presetStripped = stripFreshSessionId(freshPreset.args)
+      expect(presetStripped.args).toEqual([])
+      expect(freshPreset.freshSessionId).toBe(presetStripped.sessionId)
+
+      const secondFresh = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+      })
+      expect(secondFresh.freshSessionId).not.toBe(freshPreset.freshSessionId)
+
+      const freshCustom = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'claude --model opus',
+      })
+      expect(freshCustom.args.at(-1)).toBe(
+        `claude --model opus --session-id ${freshCustom.freshSessionId}`
+      )
+      expect(freshCustom.freshSessionId).toMatch(UUID_ARG_RE)
+
+      const customResume = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'claude --continue',
+      })
+      expect(customResume.args.at(-1)).toBe('claude --continue')
+      expect(customResume.freshSessionId).toBeNull()
+
+      const customFork = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: sessionId,
+        startup_command: 'claude --fork-session',
+      })
+      expect(customFork.args.at(-1)).toBe(`claude --fork-session --resume ${sessionId}`)
+      expect(customFork.freshSessionId).toBeNull()
+
+      const shellWrapped = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'sh -c "exec claude"',
+      })
+      expect(shellWrapped.args.at(-1)).toBe('sh -c "exec claude"')
+      expect(shellWrapped.freshSessionId).toBeNull()
+
+      const chained = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'export FOO=1 && claude',
+      })
+      expect(chained.args.at(-1)).toBe('export FOO=1 && claude')
+      expect(chained.freshSessionId).toBeNull()
+
+      const explicitId = '22222222-3333-4444-8555-666666666666'
+      const withExisting = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: `claude --session-id ${explicitId}`,
+      })
+      expect(withExisting.args.at(-1)).toBe(`claude --session-id ${explicitId}`)
+      expect(withExisting.freshSessionId).toBe(explicitId)
     } finally {
       db.close()
     }
