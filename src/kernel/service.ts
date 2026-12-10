@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
+import { stripSessionResumeArgs } from '../shared/handoff-command.ts'
 import { formatShortSessionId } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -816,7 +817,11 @@ export class StudioService {
     const prevHasMessages = prevMessages.length > 0
     const prevTerminalHistory = handoff ? this.pty.getHistory(prevNode) : ''
 
-    const nextStartupCmd = input.startup_command?.trim() || null
+    const rawStartupCmd = input.startup_command?.trim() || null
+    const nextStartupCmd =
+      handoff && rawStartupCmd
+        ? stripSessionResumeArgs(rawStartupCmd).command.trim() || null
+        : rawStartupCmd
     let nextPresetId = prevNode.preset_id
     if (nextStartupCmd) {
       const inferred = inferPresetFromStartupCommand(this.db.listPresets(), nextStartupCmd)

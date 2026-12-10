@@ -174,12 +174,51 @@ describe('validateSwitchRequest', () => {
     ).not.toThrow()
   })
 
-  it('rejects identical custom startup commands and same-brand --continue / --last flags during handoff', () => {
+  it('allows identical custom startup commands once session resume args are stripped for a fresh session', () => {
+    const uuid = '11111111-2222-4333-8444-555555555555'
     expect(() =>
       validateSwitchRequest({
         ...base,
-        previousStartupCommand: 'claude --resume sess-1',
-        nextStartupCommand: 'claude --resume sess-1',
+        previousBrand: 'claude',
+        nextBrand: 'claude',
+        previousSessionId: uuid,
+        previousStartupCommand: `claude --resume ${uuid}`,
+        nextStartupCommand: `claude --resume ${uuid}`,
+        nextSessionId: null,
+      })
+    ).not.toThrow()
+
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        nextPresetId: 'agy',
+        nextBrand: 'agy',
+        previousSessionId: uuid,
+        previousStartupCommand: `agy --conversation=${uuid} --mode auto`,
+        nextStartupCommand: `agy --conversation=${uuid} --mode auto`,
+        nextSessionId: null,
+      })
+    ).not.toThrow()
+
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        previousBrand: 'claude',
+        nextBrand: 'claude',
+        nextStartupCommand: 'claude --continue',
+      })
+    ).not.toThrow()
+  })
+
+  it('rejects custom startup commands that still point back to the predecessor session after stripping', () => {
+    expect(() =>
+      validateSwitchRequest({
+        ...base,
+        previousBrand: 'kimi',
+        nextBrand: 'kimi',
+        previousSessionId: 'sess-1',
+        previousStartupCommand: 'kimi -r sess-1',
+        nextStartupCommand: 'kimi -r sess-1',
         nextSessionId: null,
       })
     ).toThrow(/自定义启动指令/)
@@ -189,7 +228,7 @@ describe('validateSwitchRequest', () => {
         ...base,
         previousBrand: 'claude',
         nextBrand: 'claude',
-        nextStartupCommand: 'claude --continue',
+        nextStartupCommand: 'bash -c "claude --continue"',
       })
     ).toThrow(/--continue/)
   })
