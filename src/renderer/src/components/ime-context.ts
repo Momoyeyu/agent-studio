@@ -174,17 +174,16 @@ export const advanceImeContext = (prev: string, data: string): string | null => 
 }
 
 /**
- * Returns the single Unicode code point immediately preceding the cursor for xterm's helper
- * `<textarea>`. Keeping exactly one character in the textarea gives macOS `NSTextInputClient`
- * (`selectedRange` / `attributedSubstringForProposedRange:`) accurate surrounding context for
- * context-aware IME punctuation (e.g. `1.` and `12:30` under Chinese Pinyin) while fitting inside
- * xterm's single-cell textarea box and avoiding multi-char replacement duplication.
+ * Returns the surrounding text mirrored into xterm's helper `<textarea>` (caret collapsed at end).
+ *
+ * macOS Simplified Pinyin (`SCIM`) classifies `.` as half-width or full-width `。` using the
+ * surrounding token via `NSTextInputClient` (`selectedRange` / `attributedSubstringForProposedRange:`).
+ * Mirroring only one character at document offset 0 (e.g. `4` after typing `0.4`) hides the numeric
+ * token and word boundary, causing version strings like `0.4.1` to become `0。4。1`. Prefixing a
+ * space keeps the caret off offset 0 and exposes the trailing token (` 0.4` vs ` 好`).
  */
-export const getTextareaContextChar = (contextBuffer: string): string => {
-  if (!contextBuffer) return ''
-  const chars = [...contextBuffer]
-  return chars[chars.length - 1] ?? ''
-}
+export const getTextareaContextValue = (contextBuffer: string): string =>
+  contextBuffer ? ` ${contextBuffer}` : ''
 
 export interface TerminalImeContextHandle {
   onTerminalData: (data: string) => void
@@ -212,6 +211,7 @@ export const attachTerminalImeContext = (
   let isComposing = false
   let imeSettling = false
   let imeKeyPending = false
+  let nativeInputPending = false
   let syncTimer: number | null = null
   let settleTimer: number | null = null
 
@@ -231,22 +231,25 @@ export const attachTerminalImeContext = (
 
   const syncTextarea = () => {
     syncTimer = null
-    if (disposed || isComposing || imeSettling || imeKeyPending) return
+    if (disposed || isComposing || imeSettling || imeKeyPending || nativeInputPending) return
     if (document.activeElement !== textarea) return
-    if (textarea.selectionStart !== textarea.selectionEnd) return
-    const expected = getTextareaContextChar(contextBuffer)
+    const expected = getTextareaContextValue(contextBuffer)
     if (
       textarea.value !== expected ||
       textarea.selectionStart !== expected.length ||
       textarea.selectionEnd !== expected.length
     ) {
-      textarea.value = expected
+      if (textarea.value !== expected) {
+        textarea.value = expected
+      }
       textarea.setSelectionRange(expected.length, expected.length)
+      textarea.dispatchEvent(new Event('select', { bubbles: true }))
+      textarea.ownerDocument?.dispatchEvent(new Event('selectionchange'))
     }
   }
 
   const scheduleSync = () => {
-    if (disposed || isComposing || imeSettling || imeKeyPending) return
+    if (disposed || isComposing || imeSettling || imeKeyPending || nativeInputPending) return
     clearSyncTimer()
     syncTimer = window.setTimeout(syncTextarea, 0)
   }
@@ -257,6 +260,7 @@ export const attachTerminalImeContext = (
       settleTimer = null
       imeSettling = false
       imeKeyPending = false
+      nativeInputPending = false
       scheduleSync()
     }, IME_SETTLE_FALLBACK_MS)
   }
@@ -267,6 +271,21 @@ export const attachTerminalImeContext = (
       clearSyncTimer()
       armSettleFallback()
     }
+  }
+
+  const onBeforeInput = () => {
+    // Defer textarea writes until Blink finishes applying insertText / insertCompositionText.
+    nativeInputPending = true
+    clearSyncTimer()
+    syncTimer = window.setTimeout(() => {
+      nativeInputPending = false
+      scheduleSync()
+    }, 0)
+  }
+
+  const onInput = () => {
+    nativeInputPending = false
+    if (!isComposing) scheduleSync()
   }
 
   const onCompositionStart = () => {
@@ -292,11 +311,14 @@ export const attachTerminalImeContext = (
     isComposing = false
     imeSettling = false
     imeKeyPending = false
+    nativeInputPending = false
     clearSyncTimer()
     clearSettleTimer()
   }
 
   textarea.addEventListener('keydown', onKeyDown, true)
+  textarea.addEventListener('beforeinput', onBeforeInput, true)
+  textarea.addEventListener('input', onInput, true)
   textarea.addEventListener('compositionstart', onCompositionStart, true)
   textarea.addEventListener('compositionend', onCompositionEnd, true)
   textarea.addEventListener('focus', onFocus)
@@ -308,20 +330,18 @@ export const attachTerminalImeContext = (
       const next = advanceImeContext(contextBuffer, data)
       if (next === null) return
       contextBuffer = next
-      if (!isComposing && !imeSettling && !imeKeyPending) {
-        // Non-IME keystrokes (including Kitty CSI-u, which preventDefaults native insertion) have
-        // already been read by xterm; sync immediately so a fast following IME punctuation key
-        // (e.g. `。` right after `1`) sees the preceding character before its keydown is handled.
-        syncTextarea()
-        // xterm's A-Z keypress path still inserts natively after keypress; normalize afterwards.
-        scheduleSync()
-        return
-      }
       if (imeSettling || imeKeyPending) {
         imeSettling = false
         imeKeyPending = false
         clearSettleTimer()
       }
+      if (!isComposing && !nativeInputPending) {
+        // Non-IME keystrokes (including Kitty CSI-u, which preventDefaults native insertion) have
+        // already been read by xterm; sync immediately so a fast following IME punctuation key
+        // sees the updated surrounding context before its NSEvent reaches the IME.
+        syncTextarea()
+      }
+      // Normalize after native keypress/insertText and xterm's composition/229 timers settle.
       scheduleSync()
     },
     reset() {
@@ -329,6 +349,7 @@ export const attachTerminalImeContext = (
       isComposing = false
       imeSettling = false
       imeKeyPending = false
+      nativeInputPending = false
       clearSyncTimer()
       clearSettleTimer()
       if (!disposed && document.activeElement === textarea) {
@@ -341,6 +362,8 @@ export const attachTerminalImeContext = (
       clearSyncTimer()
       clearSettleTimer()
       textarea.removeEventListener('keydown', onKeyDown, true)
+      textarea.removeEventListener('beforeinput', onBeforeInput, true)
+      textarea.removeEventListener('input', onInput, true)
       textarea.removeEventListener('compositionstart', onCompositionStart, true)
       textarea.removeEventListener('compositionend', onCompositionEnd, true)
       textarea.removeEventListener('focus', onFocus)
