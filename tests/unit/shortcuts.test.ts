@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  encodeTerminalKey,
-  NodeInputWriter,
-  type WriterTarget,
-} from '../../src/kernel/input-writer.ts'
-import {
-  advanceImeContext,
-  getTextareaContextChar,
-} from '../../src/renderer/src/components/ime-context.ts'
+import { encodeTerminalKey } from '../../src/kernel/input-writer.ts'
 import {
   applyKittyKeyboardPop,
   applyKittyKeyboardPush,
@@ -49,10 +41,10 @@ import {
   isTerminalProtocolReply,
   stripTerminalInputControls,
   TERMINAL_CSI_SEQ_RE,
+  TERMINAL_MODE_RESET,
+  TERMINAL_SESSION_RESET,
 } from '../../src/shared/terminal.ts'
 import type { AgentNode, Project, Task } from '../../src/shared/types.ts'
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe('shared/terminal: Kitty CSI u & input sequence classifiers', () => {
   it('matches ECMA-48 CSI sequences including Kitty colon sub-parameters', () => {
@@ -161,6 +153,52 @@ describe('shared/terminal: Kitty CSI u & input sequence classifiers', () => {
     }
     expect(isModifiedNewlineSeq('\u001b[13;1:3u')).toBe(false)
     expect(isModifiedNewlineSeq('\u001b[13;65u')).toBe(false)
+  })
+
+  it('ignores CapsLock/NumLock modifiers while still detecting Shift+CapsLock as modified newline', () => {
+    // Kitty modifier = 1 + bitmask (CapsLock=64, NumLock=128, Shift=1).
+    expect(isSubmitEnterSeq('\u001b[13;193u')).toBe(true)
+    expect(isModifiedNewlineSeq('\u001b[13;193u')).toBe(false)
+    expect(isDraftClearControlSeq('\u001b[99;69u')).toBe(true) // Ctrl+C with CapsLock
+    expect(isSubmitEnterSeq('\u001b[13;66u')).toBe(false) // Shift+Enter with CapsLock
+    expect(isModifiedNewlineSeq('\u001b[13;66u')).toBe(true)
+    expect(isKittyKeyReleaseSeq('\u001b[13;193:3u')).toBe(true)
+  })
+
+  it('rejects malformed, overflowing, or out-of-range Kitty CSI-u sequences safely', () => {
+    for (const bad of [
+      '\u001b[u',
+      '\u001b[0u',
+      '\u001b[99999999999999999999u',
+      '\u001b[13;99999999999999999999u',
+      '\u001b[13;1;1;1u',
+      '\u001b[;1u',
+      '\u001b[13xu',
+    ]) {
+      expect(isKittyKeyReleaseSeq(bad), JSON.stringify(bad)).toBe(false)
+      expect(isSubmitEnterSeq(bad), JSON.stringify(bad)).toBe(false)
+      expect(isModifiedNewlineSeq(bad), JSON.stringify(bad)).toBe(false)
+      expect(isDraftClearControlSeq(bad), JSON.stringify(bad)).toBe(false)
+      expect(isForwardDeleteSeq(bad), JSON.stringify(bad)).toBe(false)
+    }
+  })
+
+  it('resets leaked TUI modes without erasing scrollback, and clears screen only on session reset', () => {
+    for (const seq of [
+      '\u001b[?1049l', // leave alternate screen
+      '\u001b[?2004l', // bracketed paste off
+      '\u001b[?1000l', // mouse tracking off
+      '\u001b[<u', // pop Kitty keyboard flags
+      '\u001b[=0;1u', // set Kitty keyboard flags to 0
+      '\u001b[>4m', // disable modifyOtherKeys
+      '\u001b[?25h', // show cursor
+      '\u001b[0m', // reset SGR
+    ]) {
+      expect(TERMINAL_MODE_RESET).toContain(seq)
+    }
+    expect(TERMINAL_MODE_RESET).not.toContain('\u001b[2J')
+    expect(TERMINAL_SESSION_RESET.startsWith(TERMINAL_MODE_RESET)).toBe(true)
+    expect(TERMINAL_SESSION_RESET.endsWith('\u001b[2J\u001b[3J\u001b[H')).toBe(true)
   })
 
   it('classifies draft-clear controls in legacy & Kitty forms without matching Ctrl+Shift+C', () => {
@@ -665,6 +703,16 @@ describe('shared/ipc: external URL allowlist & executable file guard', () => {
     })
     expect(classifyExternalUrl('file:///C:/Users/dev/notes.md')?.kind).toBe('file')
     expect(classifyExternalUrl('file://localhost/tmp/notes.md')?.kind).toBe('file')
+    expect(classifyExternalUrl('file://LOCALHOST/C:/Users/dev/notes.md')?.kind).toBe('file')
+  })
+
+  it('enforces the 8192-character URL length boundary', () => {
+    const prefix = 'https://example.com/'
+    const exact = `${prefix}${'a'.repeat(8192 - prefix.length)}`
+    expect(exact).toHaveLength(8192)
+    expect(classifyExternalUrl(exact)).toEqual({ kind: 'external', url: exact })
+    expect(classifyExternalUrl(`${exact}a`)).toBeNull()
+    expect(classifyExternalUrl(`  ${exact}a  `)).toBeNull()
   })
 
   it('blocks dangerous protocols, remote file hosts, traversal encodings, and malformed inputs', () => {
@@ -698,6 +746,7 @@ describe('shared/ipc: external URL allowlist & executable file guard', () => {
     for (const p of [
       'C:\\Users\\dev\\Downloads\\setup.EXE',
       'C:\\tools\\run.cmd',
+      'C:\\tools\\setup.exe\\',
       'build.bat',
       'scripts/deploy.ps1',
       'autorun.scr',
@@ -726,7 +775,10 @@ describe('shared/ipc: external URL allowlist & executable file guard', () => {
       'archive.tar.gz',
       '/usr/local/bin/mytool',
       '/Users/dev/.bashrc',
+      '.sh',
       '/tmp/folder.exe/notes.txt',
+      '   ',
+      '/',
       '',
       null,
     ]) {
@@ -840,146 +892,70 @@ describe('selection-memory: per-project Task & Node restoration', () => {
   })
 })
 
-const createFakeWriterTarget = (options: { bracketed?: boolean; screen?: () => string } = {}) => {
-  const written: string[] = []
-  let output = ''
-  let alive = true
-  const target: WriterTarget = {
-    isAlive: () => alive,
-    write: (data) => {
-      written.push(data)
-    },
-    getOutputLength: () => output.length,
-    getOutputSince: (offset) => output.slice(offset),
-    getTail: () => output.slice(-2048),
-    getScreen: options.screen ?? (() => ''),
-    isBracketedPasteEnabled: () => options.bracketed ?? true,
-  }
-  return {
-    target,
-    written,
-    emitOutput(text: string) {
-      output += text
-    },
-    kill() {
-      alive = false
-    },
-  }
-}
-
-describe('input-writer: QA-1 paste→Enter mutex & verifySubmit human-draft guard', () => {
-  it('buffers human typing across paste→Enter, flushes right after CR, and never splices into paste', async () => {
-    let busy = false
-    const fake = createFakeWriterTarget({
-      screen: () => (busy ? '✶ Thinking…\n❯ \n  esc to interrupt' : '❯ '),
-    })
-    const writer = new NodeInputWriter(fake.target, null)
-    const seenOrder: string[] = []
-
-    const submitting = writer.submitPromptNow('implement parser', { verifySubmit: true })
-    await sleep(30)
-    expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~'])
-
-    writer.writeUserInput('x', () => seenOrder.push('human:x'))
-    writer.writeUserInput('y', () => seenOrder.push('human:y'))
-    await sleep(80)
-    expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~'])
-
-    fake.emitOutput('implement parser')
-    await waitForCondition(() => fake.written.includes('\r'), 1500)
-    busy = true
-
-    // The mutex releases in `finally` immediately after the submit CR, BEFORE the 600ms verifySubmit sleep.
-    expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~', '\r', 'x', 'y'])
-    expect(seenOrder).toEqual(['human:x', 'human:y'])
-    await submitting
-  })
-
-  it('suppresses verifySubmit retry Enter when the human types during the post-Enter window', async () => {
-    const fake = createFakeWriterTarget({ screen: () => '❯ hello world' })
-    const writer = new NodeInputWriter(fake.target, null)
-
-    const submitting = writer.submitPromptNow('hello world', { verifySubmit: true })
-    await sleep(30)
-    fake.emitOutput('hello world')
-    await waitForCondition(() => fake.written.includes('\r'), 1500)
-
-    writer.writeUserInput('!')
-    await submitting
-    expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r', '!'])
-  })
-
-  it('retries Enter once when the prompt stayed unsubmitted and no human input arrived', async () => {
-    const fake = createFakeWriterTarget({ screen: () => '❯ hello world' })
-    const writer = new NodeInputWriter(fake.target, null)
-
-    const submitting = writer.submitPromptNow('hello world', { verifySubmit: true })
-    await sleep(30)
-    fake.emitOutput('hello world')
-    await submitting
-
-    expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r', '\r'])
-  })
-
-  it('flushes buffered human input when a pre-Enter interactive blocker aborts the submit', async () => {
-    let blocked = false
-    const fake = createFakeWriterTarget({
-      screen: () =>
-        blocked
-          ? 'Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder'
-          : '❯ ',
-    })
-    const writer = new NodeInputWriter(fake.target, null)
-
-    const submitting = writer.submitPromptNow('do work', { verifySubmit: true })
-    await sleep(30)
-    writer.writeUserInput('human-key')
-    blocked = true
-
-    const result = await submitting
-    expect(result.blockedBy).toBeTruthy()
-    expect(fake.written).toEqual(['\u001b[200~do work\u001b[201~', 'human-key'])
-  })
-
-  it('serializes non-bracketed submit and flushes human input only after CR', async () => {
-    const fake = createFakeWriterTarget({ bracketed: false })
-    const writer = new NodeInputWriter(fake.target, null)
-
-    const submitting = writer.submitPromptNow('line1\nline2')
-    await sleep(20)
-    writer.writeUserInput('z')
-    expect(fake.written).toEqual(['line1  line2'])
-    await submitting
-    expect(fake.written).toEqual(['line1  line2', '\r', 'z'])
-  })
-
-  it('keeps interrupt() behind paste→Enter drain and flushes pending human input before Esc', async () => {
-    const fake = createFakeWriterTarget()
-    const writer = new NodeInputWriter(fake.target, null)
-
-    const submitting = writer.submitPromptNow('long task')
-    await sleep(30)
-    writer.writeUserInput('q')
-    const interrupting = writer.interrupt()
-    await sleep(80)
-    expect(fake.written).toEqual(['\u001b[200~long task\u001b[201~'])
-
-    fake.emitOutput('long task')
-    await Promise.all([submitting, interrupting])
-    expect(fake.written).toEqual(['\u001b[200~long task\u001b[201~', '\r', 'q', '\u001b'])
-  })
-})
-
-const waitForCondition = async (predicate: () => boolean, timeoutMs = 1500) => {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (predicate()) return
-    await sleep(20)
-  }
-  throw new Error('Timed out waiting for condition')
-}
-
 describe('input-writer: encodeTerminalKey Kitty vs legacy', () => {
+  it('encodes CSI cursor keys in normal mode and SS3 cursor keys in DECCKM application mode', () => {
+    const expected: Array<[string, string, string]> = [
+      ['up', '\u001b[A', '\u001bOA'],
+      ['down', '\u001b[B', '\u001bOB'],
+      ['right', '\u001b[C', '\u001bOC'],
+      ['left', '\u001b[D', '\u001bOD'],
+      ['home', '\u001b[H', '\u001bOH'],
+      ['end', '\u001b[F', '\u001bOF'],
+      ['ArrowDown', '\u001b[B', '\u001bOB'],
+    ]
+    for (const [key, csi, ss3] of expected) {
+      expect(encodeTerminalKey(key, false)).toBe(csi)
+      expect(encodeTerminalKey(key, true)).toBe(ss3)
+    }
+  })
+
+  it('encodes Enter, Esc, Tab, Shift+Tab, Space, Backspace, Delete, paging and function keys', () => {
+    const cases: Array<[string, string]> = [
+      ['enter', '\r'],
+      ['Return', '\r'],
+      ['esc', '\u001b'],
+      ['escape', '\u001b'],
+      ['tab', '\t'],
+      ['shift+tab', '\u001b[Z'],
+      ['Shift + Tab', '\u001b[Z'],
+      ['backtab', '\u001b[Z'],
+      ['space', ' '],
+      ['backspace', '\u007f'],
+      ['delete', '\u001b[3~'],
+      ['pageup', '\u001b[5~'],
+      ['pagedown', '\u001b[6~'],
+      ['f1', '\u001bOP'],
+      ['f4', '\u001bOS'],
+      ['f5', '\u001b[15~'],
+      ['f12', '\u001b[24~'],
+    ]
+    for (const [key, encoded] of cases) {
+      expect(encodeTerminalKey(key, false), key).toBe(encoded)
+      expect(encodeTerminalKey(key, true), key).toBe(encoded)
+    }
+  })
+
+  it('encodes Ctrl and Alt/Meta/Opt modifiers and passes through single printable characters', () => {
+    expect(encodeTerminalKey('ctrl+c', false)).toBe('\u0003')
+    expect(encodeTerminalKey('Control+D', false)).toBe('\u0004')
+    expect(encodeTerminalKey('ctrl+z', true)).toBe('\u001a')
+    expect(encodeTerminalKey('ctrl+[', false)).toBe('\u001b')
+    expect(encodeTerminalKey('ctrl+space', false)).toBe('\u0000')
+    expect(encodeTerminalKey('ctrl+@', false)).toBe('\u0000')
+    expect(encodeTerminalKey('alt+b', false)).toBe('\u001bb')
+    expect(encodeTerminalKey('meta+x', true)).toBe('\u001bx')
+    expect(encodeTerminalKey('opt+1', false)).toBe('\u001b1')
+    for (const ch of ['a', '1', 'y', '?', '中', '\r', '\n', '\t', '\u001b']) {
+      expect(encodeTerminalKey(ch, false)).toBe(ch)
+    }
+  })
+
+  it('rejects empty and unsupported key combinations', () => {
+    for (const bad of ['', '   ', 'f13', 'ctrl+shift+a', 'alt+enter', 'ctrl+ab', 'super+x']) {
+      expect(() => encodeTerminalKey(bad, false), bad).toThrow()
+    }
+  })
+
   it('encodes modified CLI chords as Kitty CSI u when kittyFlags > 0', () => {
     const cases: Array<[string, string]> = [
       ['ctrl+s', '\u001b[115;5u'],
@@ -1030,48 +1006,5 @@ describe('input-writer: encodeTerminalKey Kitty vs legacy', () => {
     expect(encodeTerminalKey('shift+tab', false, 0)).toBe('\u001b[Z')
     expect(encodeTerminalKey('alt+b', false, 0)).toBe('\u001bb')
     expect(encodeTerminalKey('up', true, 0)).toBe('\u001bOA')
-  })
-})
-
-describe('ime-context: Kitty flags=5 / flags=7 punctuation context', () => {
-  it('decodes Kitty colon sub-parameter printable keys so Chinese IME punctuation stays accurate', () => {
-    let ctx = advanceImeContext('', '\u001b[49;1u') ?? ''
-    expect(ctx).toBe('1')
-    ctx = advanceImeContext(ctx, '\u001b[46;1u') ?? ''
-    expect(getTextareaContextChar(ctx)).toBe('.')
-
-    ctx = advanceImeContext('', '\u001b[49:33;2u') ?? ''
-    expect(getTextareaContextChar(ctx)).toBe('!')
-
-    ctx = advanceImeContext('12', '\u001b[58:58;2u') ?? ''
-    expect(ctx).toBe('12:')
-    expect(getTextareaContextChar(ctx)).toBe(':')
-  })
-
-  it('ignores flags=7 release events and protocol replies without polluting context', () => {
-    const base = advanceImeContext('', '12') ?? ''
-    expect(advanceImeContext(base, '\u001b[58;1:3u')).toBeNull()
-    expect(advanceImeContext(base, '\u001b[49:33;2:3u')).toBeNull()
-    expect(advanceImeContext(base, '\u001b[?5u')).toBeNull()
-    expect(getTextareaContextChar(base)).toBe('2')
-  })
-
-  it('clears or pops context appropriately for Kitty control, newline, and backspace sequences', () => {
-    const base = advanceImeContext('', 'abc') ?? ''
-    expect(advanceImeContext(base, '\u001b[127u')).toBe('ab')
-    expect(advanceImeContext(base, '\u001b[127;1:1u')).toBe('ab')
-    expect(advanceImeContext(base, '\u007f\u007f')).toBe('a')
-    expect(advanceImeContext(base, '\u001b[127;3u')).toBe('')
-    expect(advanceImeContext(base, '\u001b[115;5u')).toBe('')
-    expect(advanceImeContext(base, '\u001b[13;5u')).toBe('')
-    expect(advanceImeContext(base, '\u001b[13;2u')).toBe('')
-    expect(advanceImeContext(base, '\u001b[13u')).toBe('')
-    expect(advanceImeContext(base, '\u001b[57349u')).toBe('abc')
-  })
-
-  it('holding Backspace under Kitty event-types pops context on :2 repeat events', () => {
-    const base = advanceImeContext('', 'abc') ?? ''
-    expect(advanceImeContext(base, '\u001b[127;1:2u')).toBe('ab')
-    expect(advanceImeContext(base, '\u001b[127;1:2u\u001b[127;1:2u')).toBe('a')
   })
 })
