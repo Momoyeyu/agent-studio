@@ -106,6 +106,8 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     setEnv('AGENT_STUDIO_HOME', home)
     setEnv('HOME', home)
     setEnv('CLAUDE_CODE_CHILD_SESSION', '1')
+    setEnv('CLAUDE_CODE_STARTER_SAVES_NOTHING', '1')
+    setEnv('CLAUDE_CODE_SKIP_PROMPT_HISTORY', '1')
     setEnv('CLAUDECODE', '1')
     setEnv('CLAUDE_CODE_ENTRYPOINT', 'cli')
     setEnv('CLAUDE_CODE_SSE_PORT', '41234')
@@ -129,6 +131,8 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(output).not.toContain('Transcript saving is off')
     expect(output).toContain(`ENV_CHECK[worker-main]`)
     expect(output).toMatch(/CLAUDE_CODE_CHILD_SESSION=<unset>/)
+    expect(output).toMatch(/CLAUDE_CODE_STARTER_SAVES_NOTHING=<unset>/)
+    expect(output).toMatch(/CLAUDE_CODE_SKIP_PROMPT_HISTORY=<unset>/)
     expect(output).toMatch(/CLAUDECODE=<unset>/)
     expect(output).toMatch(/CLAUDE_CODE_ENTRYPOINT=<unset>/)
     expect(output).toMatch(/CLAUDE_CODE_SSE_PORT=<unset>/)
@@ -244,6 +248,125 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(k1.db.getNode(root.id)?.session_id).toBe(rootSession)
     expect(k1.db.getNode(worker2.id)?.session_id).toBe(w2Session)
   }, 25000)
+
+  it('captures the new session after switchNode handoff and tracks /resume picker-style switches with same-cwd peers', async () => {
+    const home = makeDir('studio-handoff-home-')
+    const rootDir = makeDir('studio-handoff-root-')
+    const configDir = makeDir('studio-handoff-claude-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    const dbPath = join(home, 'studio.db')
+
+    const k1 = await bootKernel(dbPath, configDir)
+    const project = k1.service.createProject({ name: 'ho-p', root_dir: rootDir })
+    const { task, root } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'ho-t',
+      preset_id: 'fake-claude',
+      root_name: 'ho-root',
+    })
+    await waitFor(() => k1.pty.getHistory(root).includes('SESSION_READY[ho-root]'))
+    const rootSession = extractSessionId(k1, root, 'SESSION_READY')
+    await waitFor(() => k1.db.getNode(root.id)?.session_id === rootSession)
+
+    const worker = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'ho-w1',
+      preset_id: 'fake-claude',
+    })
+    await waitFor(() => k1.pty.getHistory(worker).includes('SESSION_READY[ho-w1]'))
+    const beforeSwitch = extractSessionId(k1, worker, 'SESSION_READY')
+    await waitFor(() => k1.db.getNode(worker.id)?.session_id === beforeSwitch)
+
+    // Give the startup session a real turn so the handoff artifact has transcript context.
+    k1.pty.writeInput(worker.id, 'implement feature A\r')
+    await waitFor(() => k1.pty.getHistory(worker).includes('ACK[ho-w1] implement feature A'))
+
+    const switched = await k1.service.switchNode({
+      task_id: task.id,
+      target: worker.id,
+      preset_id: 'fake-claude',
+      handoff: true,
+      handoff_note: 'context full; continue feature A',
+    })
+    expect(switched.handoff_queued).toBe(true)
+    expect(switched.transcript_paths.some((p) => p.includes(`${beforeSwitch}.jsonl`))).toBe(true)
+
+    await waitFor(() => {
+      const history = k1.pty.getHistory(worker)
+      const latest = [...history.matchAll(/SESSION_READY\[ho-w1\]\s+([0-9a-f-]{36})/g)].at(-1)?.[1]
+      return Boolean(
+        latest && latest !== beforeSwitch && k1.db.getNode(worker.id)?.session_id === latest
+      )
+    })
+    const afterSwitch = extractSessionId(k1, worker, 'SESSION_READY')
+    expect(afterSwitch).not.toBe(beforeSwitch)
+    expect(afterSwitch).not.toBe(rootSession)
+
+    // Switching to an older session via /resume (different rootUuid) still binds to this node,
+    // not to the same-cwd root peer.
+    k1.pty.writeInput(worker.id, `/resume ${beforeSwitch}\r`)
+    await waitFor(() => k1.pty.getHistory(worker).includes('RESUMED[ho-w1]'))
+    const resumedId = extractSessionId(k1, worker, 'RESUMED')
+    expect(resumedId).not.toBe(afterSwitch)
+    expect(resumedId).not.toBe(beforeSwitch)
+    await waitFor(() => k1.db.getNode(worker.id)?.session_id === resumedId)
+
+    await sleep(500)
+    expect(k1.db.getNode(root.id)?.session_id).toBe(rootSession)
+    expect(k1.db.getNode(worker.id)?.session_id).toBe(resumedId)
+  }, 25000)
+
+  it('does not let a restarted node that resumed in-place adopt a same-cwd sibling /clear', async () => {
+    const home = makeDir('studio-inplace-home-')
+    const rootDir = makeDir('studio-inplace-root-')
+    const configDir = makeDir('studio-inplace-claude-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    setEnv('FAKE_RESUME_INPLACE', '1')
+    const dbPath = join(home, 'studio.db')
+
+    const k1 = await bootKernel(dbPath, configDir)
+    const project = k1.service.createProject({ name: 'ip-p', root_dir: rootDir })
+    const { task, root } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'ip-t',
+      preset_id: 'fake-claude',
+      root_name: 'ip-root',
+    })
+    await waitFor(() => k1.pty.getHistory(root).includes('SESSION_READY[ip-root]'))
+    const rootSession = extractSessionId(k1, root, 'SESSION_READY')
+    await waitFor(() => k1.db.getNode(root.id)?.session_id === rootSession)
+
+    const worker = await k1.service.recruit({
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'ip-w1',
+      preset_id: 'fake-claude',
+    })
+    await waitFor(() => k1.pty.getHistory(worker).includes('SESSION_READY[ip-w1]'))
+    const w1Session = extractSessionId(k1, worker, 'SESSION_READY')
+    await waitFor(() => k1.db.getNode(worker.id)?.session_id === w1Session)
+
+    // Restart worker: it resumes in-place, so session_id never changes (capturedSinceStart stays false).
+    await k1.service.restartNode(task.id, worker.id)
+    await waitFor(() => k1.pty.getHistory(worker).includes(`RESUME_ARG[ip-w1]=${w1Session}`))
+    await waitFor(() => k1.db.getNode(worker.id)?.status === 'idle')
+    expect(k1.db.getNode(worker.id)?.session_id).toBe(w1Session)
+
+    // Wait past the 10s startup resume window so the restarted node is treated as bound.
+    await sleep(10500)
+
+    k1.pty.writeInput(root.id, '/clear\r')
+    await waitFor(() => k1.pty.getHistory(root).includes('CLEARED[ip-root]'))
+    const rootCleared = extractSessionId(k1, root, 'CLEARED')
+    await waitFor(() => k1.db.getNode(root.id)?.session_id === rootCleared)
+
+    await sleep(1800)
+    expect(k1.db.getNode(root.id)?.session_id).toBe(rootCleared)
+    expect(k1.db.getNode(worker.id)?.session_id).toBe(w1Session)
+  }, 30000)
 
   it.skipIf(process.platform === 'win32')(
     'discovers wrapper-isolated Claude homes when launching via a custom wrapper startup_command',

@@ -388,6 +388,164 @@ describe('session capture', () => {
     }
   })
 
+  const writeClaudeRecords = (
+    configDir: string,
+    workspace: string,
+    sessionId: string,
+    records: Array<Record<string, unknown>>,
+    mtimeMs: number
+  ): string => {
+    const slug = workspace.replace(/[^a-zA-Z0-9]/g, '-')
+    const dir = join(configDir, 'projects', slug)
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, `${sessionId}.jsonl`)
+    const lines = records.map((r) => JSON.stringify({ cwd: workspace, sessionId, ...r }))
+    writeFileSync(file, `${lines.join('\n')}\n`)
+    utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
+    return file
+  }
+
+  it('recognizes Claude --resume copy-forks by rootUuid lineage and tolerates outgoing-file flush skew', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-lineage-'))
+    tempDirs.push(fakeHome)
+    const configDir = join(fakeHome, 'claude-config')
+    const workspace = join(fakeHome, 'project')
+    mkdirSync(workspace, { recursive: true })
+
+    const startedAt = Date.now()
+    const prevId = '40000000-0000-4000-8000-000000000001'
+    const forkId = '40000000-0000-4000-8000-000000000002'
+    const rootUuid = 'aaaaaaaa-1111-4111-8111-111111111111'
+    const replyUuid = 'bbbbbbbb-2222-4111-8111-222222222222'
+
+    // Real Claude transcripts begin with uuid-less preamble records before the root user message.
+    writeClaudeRecords(
+      configDir,
+      workspace,
+      prevId,
+      [
+        { type: 'mode', mode: 'normal' },
+        { type: 'file-history-snapshot', messageId: rootUuid, snapshot: {} },
+        { type: 'user', uuid: rootUuid, parentUuid: null },
+        { type: 'assistant', uuid: replyUuid, parentUuid: rootUuid },
+      ],
+      startedAt - 20_000
+    )
+
+    const emitted: string[] = []
+    const seenCandidates: Array<{ id: string; lineageMatch?: boolean }> = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'claude',
+      preset: {
+        id: 'claude',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: [],
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      },
+      cwd: workspace,
+      startedAt,
+      initialSessionId: prevId,
+      getOutput: () => '',
+      signal: controller.signal,
+      shouldDeferNewSession: (candidate) => {
+        seenCandidates.push(candidate)
+        // Simulate a bound same-cwd peer: only accept lineage forks unless explicitly switched.
+        return !candidate.lineageMatch
+      },
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      // `claude --resume` copies the transcript (same rootUuid) into a new session file.
+      writeClaudeRecords(
+        configDir,
+        workspace,
+        forkId,
+        [
+          { type: 'mode', mode: 'normal' },
+          { type: 'file-history-snapshot', messageId: rootUuid, snapshot: {} },
+          { type: 'user', uuid: rootUuid, parentUuid: null },
+          { type: 'assistant', uuid: replyUuid, parentUuid: rootUuid },
+        ],
+        startedAt + 500
+      )
+      expect(handle.flushNow()).toBe(forkId)
+      expect(seenCandidates.some((c) => c.id === forkId && c.lineageMatch)).toBe(true)
+
+      // A compact fork starting with a compact_boundary links via logicalParentUuid to the tail.
+      const compactId = '40000000-0000-4000-8000-000000000004'
+      writeClaudeRecords(
+        configDir,
+        workspace,
+        compactId,
+        [
+          {
+            type: 'system',
+            subtype: 'compact_boundary',
+            uuid: 'cccccccc-3333-4111-8111-333333333333',
+            parentUuid: null,
+            logicalParentUuid: replyUuid,
+          },
+        ],
+        startedAt + 1200
+      )
+      expect(handle.flushNow()).toBe(compactId)
+      expect(seenCandidates.some((c) => c.id === compactId && c.lineageMatch)).toBe(true)
+      expect(emitted).toEqual([forkId, compactId])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('still captures a new Claude session when the outgoing transcript is flushed slightly after it', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-skew-'))
+    tempDirs.push(fakeHome)
+    const configDir = join(fakeHome, 'claude-config')
+    const workspace = join(fakeHome, 'project')
+    mkdirSync(workspace, { recursive: true })
+
+    const startedAt = Date.now()
+    const initialId = '50000000-0000-4000-8000-000000000001'
+    const clearId = '50000000-0000-4000-8000-000000000002'
+
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'claude',
+      preset: {
+        id: 'claude',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: [],
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      },
+      cwd: workspace,
+      startedAt,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      writeClaudeTranscript(configDir, workspace, initialId, startedAt + 100)
+      expect(handle.flushNow()).toBe(initialId)
+
+      // /clear creates the new file at +2000ms, then flushes the outgoing session at +2300ms.
+      writeClaudeTranscript(configDir, workspace, clearId, startedAt + 2000)
+      writeClaudeTranscript(configDir, workspace, initialId, startedAt + 2300)
+      expect(handle.flushNow()).toBe(clearId)
+      expect(emitted).toEqual([initialId, clearId])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
   it('resolves synthetic session-capture presets for wrapper executables and inline env assignments', () => {
     const db = new StudioDb(':memory:')
     try {
