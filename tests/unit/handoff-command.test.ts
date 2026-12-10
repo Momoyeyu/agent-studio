@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  extractCommandSessionId,
   findResidualSessionResume,
+  getHandoffBoundaryError,
   stripSessionResumeArgs,
 } from '../../src/shared/handoff-command.ts'
 
@@ -155,6 +157,76 @@ describe('stripSessionResumeArgs', () => {
     })
     expect(stripSessionResumeArgs('   ')).toEqual({ command: '', stripped: false })
   })
+
+  it('treats quoted flags and inline quoted values the same as unquoted shell words', () => {
+    expect(stripSessionResumeArgs(`claude "--resume" ${UUID}`)).toEqual({
+      command: 'claude',
+      stripped: true,
+    })
+    expect(stripSessionResumeArgs(`claude --resume="${UUID}" --model sonnet`)).toEqual({
+      command: 'claude --model sonnet',
+      stripped: true,
+    })
+    expect(stripSessionResumeArgs(`agy '--conversation=${UUID}'`)).toEqual({
+      command: 'agy',
+      stripped: true,
+    })
+    expect(stripSessionResumeArgs('claude "-c" --model sonnet')).toEqual({
+      command: 'claude --model sonnet',
+      stripped: true,
+    })
+    expect(extractCommandSessionId(`claude "--resume" ${UUID}`)).toBe(UUID)
+    expect(extractCommandSessionId(`claude --resume="${UUID}"`)).toBe(UUID)
+  })
+
+  it('ignores shell interpreter -c flags and prompt values while detecting resumes inside shell scripts', () => {
+    const benignShell = 'sh -c "claude --model sonnet"'
+    expect(stripSessionResumeArgs(benignShell)).toEqual({ command: benignShell, stripped: false })
+    expect(findResidualSessionResume(benignShell)).toBeNull()
+    expect(extractCommandSessionId(benignShell)).toBeNull()
+
+    const benignPrompt = 'claude --append-system-prompt "use -c carefully"'
+    expect(stripSessionResumeArgs(benignPrompt)).toEqual({
+      command: benignPrompt,
+      stripped: false,
+    })
+    expect(findResidualSessionResume(benignPrompt)).toBeNull()
+
+    const quotedFlagPrompt = 'claude --append-system-prompt "--continue"'
+    expect(findResidualSessionResume(quotedFlagPrompt)).toBeNull()
+    expect(extractCommandSessionId('claude -p "please --resume fake-id"')).toBeNull()
+
+    const wrappedResume = `bash -lc "claude --resume ${UUID}"`
+    expect(stripSessionResumeArgs(wrappedResume)).toEqual({
+      command: wrappedResume,
+      stripped: false,
+    })
+    expect(findResidualSessionResume(wrappedResume)).toEqual({
+      flag: '--resume',
+      sessionId: UUID,
+      strippable: false,
+    })
+    expect(extractCommandSessionId(wrappedResume)).toBe(UUID)
+
+    expect(findResidualSessionResume('bash -lc "cd /tmp && claude --continue"')).toEqual({
+      flag: '--continue',
+      sessionId: null,
+      strippable: false,
+    })
+    expect(findResidualSessionResume('python3 -c "print(1)"')).toBeNull()
+  })
+
+  it('does not treat codex exec prompt words as the top-level resume subcommand', () => {
+    const cmd = 'codex exec resume "the deployment"'
+    expect(stripSessionResumeArgs(cmd)).toEqual({ command: cmd, stripped: false })
+    expect(findResidualSessionResume(cmd)).toBeNull()
+    expect(extractCommandSessionId(cmd)).toBeNull()
+
+    expect(stripSessionResumeArgs(`codex --model gpt-5 exec resume "the deployment"`)).toEqual({
+      command: 'codex --model gpt-5 exec resume "the deployment"',
+      stripped: false,
+    })
+  })
 })
 
 describe('findResidualSessionResume', () => {
@@ -165,5 +237,69 @@ describe('findResidualSessionResume', () => {
       strippable: false,
     })
     expect(findResidualSessionResume('claude --model sonnet')).toBeNull()
+  })
+})
+
+describe('getHandoffBoundaryError', () => {
+  const base = {
+    usingCustomCommand: true,
+    previousSessionId: UUID,
+    nextSessionId: null,
+    nextStartupCommand: '',
+  }
+
+  it('allows commands whose resume flags can be stripped, even when quoted or identical to predecessor', () => {
+    for (const cmd of [
+      `claude --resume ${UUID}`,
+      `claude "--resume" ${UUID}`,
+      `claude --resume="${UUID}"`,
+      'claude --append-system-prompt "use -c carefully"',
+      'sh -c "claude --model sonnet"',
+      'codex exec resume "the deployment"',
+    ]) {
+      expect(getHandoffBoundaryError({ ...base, nextStartupCommand: cmd })).toBeNull()
+    }
+  })
+
+  it('fails closed on shell-wrapped or ambiguous resume args that cannot be stripped safely', () => {
+    expect(
+      getHandoffBoundaryError({
+        ...base,
+        nextStartupCommand: `bash -lc "claude --resume ${UUID}"`,
+      })
+    ).toMatch(/同一个会话/)
+
+    expect(
+      getHandoffBoundaryError({
+        ...base,
+        previousSessionId: 'another-session',
+        nextStartupCommand: `bash -lc "claude --resume ${UUID}"`,
+      })
+    ).toMatch(/--resume/)
+
+    expect(
+      getHandoffBoundaryError({ ...base, nextStartupCommand: 'bash -c "claude --continue"' })
+    ).toMatch(/--continue/)
+
+    expect(getHandoffBoundaryError({ ...base, nextStartupCommand: 'kimi -r sess-1' })).toMatch(/-r/)
+  })
+
+  it('rejects matching Session ID input when not using a custom startup command', () => {
+    expect(
+      getHandoffBoundaryError({
+        usingCustomCommand: false,
+        previousSessionId: UUID,
+        nextSessionId: UUID,
+        nextStartupCommand: null,
+      })
+    ).toMatch(/同一个会话/)
+    expect(
+      getHandoffBoundaryError({
+        usingCustomCommand: false,
+        previousSessionId: UUID,
+        nextSessionId: null,
+        nextStartupCommand: null,
+      })
+    ).toBeNull()
   })
 })
