@@ -225,10 +225,8 @@ export const useStudioStore = () => {
     }
 
     const applyEvent = (event: StudioEvent) => {
-      const eventType = (event as { type: string }).type
-      if (eventType === 'reports' || eventType === 'report') {
-        const taskId = (event as unknown as { task_id?: string }).task_id
-        scheduleReportsRefresh(taskId ?? selectedTaskIdRef.current, true)
+      if (event.type === 'reports') {
+        scheduleReportsRefresh(event.task_id, true)
       }
       switch (event.type) {
         case 'projects': {

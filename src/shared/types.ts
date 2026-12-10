@@ -257,6 +257,7 @@ export type StudioEvent =
   | { type: 'interaction'; interaction: NodeInteractionState }
   | { type: 'interaction_cleared'; node_id: string; task_id?: string }
   | { type: 'recovery'; status: RecoveryStatus }
+  | { type: 'reports'; task_id: string }
 
 export interface RecruitInput {
   task_id: string

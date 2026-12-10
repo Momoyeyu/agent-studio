@@ -19,7 +19,7 @@
     "check": "biome check .",
     "format": "biome format --write .",
     "test": "vitest run",
-    "test:ci": "vitest run tests/unit/presets-and-ansi.test.ts tests/unit/handoff-command.test.ts tests/unit/shortcuts.test.ts tests/unit/image-paste.test.ts tests/unit/terminal-theme.test.ts tests/unit/proxy-env.test.ts tests/unit/model-discovery.test.ts tests/unit/org-tree.test.ts tests/unit/ime-context.test.ts tests/unit/docs-sync.test.ts tests/unit/recovery.test.ts tests/unit/process-boundaries.test.ts tests/unit/switch-handoff.test.ts tests/integration/service.test.ts",
+    "test:ci": "vitest run tests/unit/presets-and-ansi.test.ts tests/unit/handoff-command.test.ts tests/unit/shortcuts.test.ts tests/unit/image-paste.test.ts tests/unit/terminal-theme.test.ts tests/unit/proxy-env.test.ts tests/unit/model-discovery.test.ts tests/unit/org-tree.test.ts tests/unit/ime-context.test.ts tests/unit/docs-sync.test.ts tests/unit/recovery.test.ts tests/unit/process-boundaries.test.ts tests/unit/switch-handoff.test.ts tests/unit/user-reports.test.ts tests/unit/reports-ui.test.ts tests/integration/service.test.ts",
     "audit:boundaries": "node tests/audit-process-boundaries.mjs",
     "package:mac:dir": "pnpm build && electron-builder --mac dir --config electron-builder.yml",
     "package:mac": "pnpm build && electron-builder --mac dmg --config electron-builder.yml",
