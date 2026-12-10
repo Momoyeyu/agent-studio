@@ -354,3 +354,15 @@ export interface ClipboardImageResult {
   filePath?: string
   relativePath?: string
 }
+
+export interface UserReport {
+  id: string
+  task_id: string
+  node_id: string
+  node_name: string
+  preset_id: string | null
+  emoji: string | null
+  title: string | null
+  body: string
+  created_at: number
+}

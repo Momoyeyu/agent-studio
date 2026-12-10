@@ -6,6 +6,7 @@ import type {
   NodeKeyResult,
   PermissionMode,
   SwitchNodeResult,
+  UserReport,
 } from '../shared/types.ts'
 
 const KNOWN_MODES = [
@@ -25,6 +26,7 @@ interface ParsedArgs {
 const BOOLEAN_FLAGS = new Set([
   'json',
   'stdin',
+  'user',
   'interrupt',
   'recursive',
   'no-start',
@@ -200,7 +202,8 @@ Usage:
   studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m>]
                  [--mode <mode>] [--command "<cmd>"] [--role leader|worker] [--cwd <dir>] [--brief <text>]
   studio send <target> [message...] [--stdin] [--interrupt]
-  studio report [message...] [--stdin]
+  studio report [--to <target>] [message...] [--stdin]
+  studio report --user [--title <title>] [markdown...] [--stdin]
   studio status [target]
   studio peek <target> [--lines 60]        (alias: tail)
   studio keys <target> <key...> [--delay 90] [--note "..."]
@@ -327,6 +330,16 @@ const main = async () => {
 
     case 'report': {
       const body = await requireMessage(positional, flags)
+      if (flags.user === true) {
+        const report = await rpc<UserReport>('report.create', {
+          title: typeof flags.title === 'string' ? flags.title : null,
+          body,
+        })
+        out(report, () => {
+          console.log(`Reported to user (${report.id})${report.title ? `: ${report.title}` : ''}`)
+        })
+        break
+      }
       const result = await rpc('message.send', {
         targets: [String(flags.to ?? 'parent')],
         body,

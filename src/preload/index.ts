@@ -20,6 +20,7 @@ import type {
   SwitchNodeResult,
   Task,
   TerminalSnapshot,
+  UserReport,
 } from '../shared/types.ts'
 
 const invoke = <T>(channel: string, payload?: unknown): Promise<T> =>
@@ -104,6 +105,10 @@ const api = {
     invoke<ClipboardImageResult>(IPC.CLIPBOARD_READ_IMAGE, input),
   releaseClipboardImage: (input: { filePath: string }) =>
     invoke<boolean>(IPC.CLIPBOARD_RELEASE_IMAGE, input),
+  listReports: (taskId: string) =>
+    invoke<{ items: UserReport[]; lastReadAt: number | null }>(IPC.REPORT_LIST, { taskId }),
+  deleteReport: (reportId: string) => invoke<void>(IPC.REPORT_DELETE, { reportId }),
+  markReportsRead: (taskId: string) => invoke<void>(IPC.REPORT_MARK_READ, { taskId }),
   onEvent: (callback: (event: StudioEvent) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, payload: StudioEvent) => callback(payload)
     ipcRenderer.on(IPC.EVENT, listener)

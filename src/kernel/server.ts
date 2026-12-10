@@ -54,10 +54,12 @@ const resolveTaskScope = (ctx: CallerContext, body: RpcBody): string => {
   return taskId
 }
 
+type ReportsRevisionEvent = { type: 'reports'; task_id: string }
+
 export interface ControlServerHandle {
   url: string
   port: number
-  broadcast: (event: StudioEvent) => void
+  broadcast: (event: StudioEvent | ReportsRevisionEvent) => void
   close: () => Promise<void>
 }
 
@@ -404,6 +406,35 @@ export const startControlServer = async (input: {
         return service.inbox(taskId, nodeId)
       }
 
+      case 'report.create': {
+        const nodeId = callerId ?? (ctx.isMaster ? String(body.node_id ?? '') : '')
+        if (!nodeId) throw new Error('report.create requires an agent caller (or node_id)')
+        const report = service.createUserReport({
+          node_id: nodeId,
+          title: typeof body.title === 'string' ? body.title : null,
+          body: typeof body.body === 'string' ? body.body : '',
+        })
+        broadcast({ type: 'reports', task_id: report.task_id })
+        return report
+      }
+      case 'report.list': {
+        assertMaster(ctx)
+        return service.listUserReports(String(body.taskId ?? body.task_id ?? ''))
+      }
+      case 'report.delete': {
+        assertMaster(ctx)
+        const deleted = service.deleteUserReport(String(body.reportId ?? body.id ?? ''))
+        if (deleted) broadcast({ type: 'reports', task_id: deleted.task_id })
+        return { ok: true }
+      }
+      case 'report.markRead': {
+        assertMaster(ctx)
+        const taskId = String(body.taskId ?? body.task_id ?? '')
+        service.markReportsRead(taskId)
+        broadcast({ type: 'reports', task_id: taskId })
+        return { ok: true }
+      }
+
       case 'terminal.input':
       case 'terminalInput':
         return service.terminalInput(String(body.node_id ?? ''), String(body.data ?? ''), callerId)
@@ -597,7 +628,7 @@ export const startControlServer = async (input: {
     }
   })
 
-  const broadcast = (event: StudioEvent) => {
+  const broadcast = (event: StudioEvent | ReportsRevisionEvent) => {
     const payload = JSON.stringify(event)
     for (const client of clients) {
       if (client.ws.readyState !== client.ws.OPEN) continue
@@ -613,6 +644,7 @@ export const startControlServer = async (input: {
         if (!caller) continue
         const taskId = caller.task_id
         if (event.type === 'nodes' && event.task_id !== taskId) continue
+        if (event.type === 'reports' && event.task_id !== taskId) continue
         if (event.type === 'terminal') {
           const node = service.db.getNode(event.node_id)
           if (!node || node.task_id !== taskId) continue

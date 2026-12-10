@@ -53,10 +53,15 @@ studio send children "Sync on the shared schema before editing."
 studio report "Done: ... | Verified: ... | Notes: ..."
 studio report --to @boss --stdin < summary.md
 
+studio report --user --title "Milestone reached" "All contract tests pass; ready for review."
+studio report --user --stdin < milestone.md
+
 studio inbox           # Recent messages sent to you; marks them read
 ```
 
 `studio report` sends a `report`-kind message to `parent` by default (`--to` overrides the target).
+
+`studio report --user` posts a persistent Markdown card (up to 64KB) directly to the user's Reports panel for the current task, attributed to your node. Think of it as messaging the CEO directly in chat: every leader and worker is allowed to post, but only report milestone outcomes, key conclusions, and decisions that need the human's sign-off. Keep routine progress, questions, and team coordination in `studio send` / plain `studio report` so the user's panel stays high-signal. Flags: `--title <text>`, `--stdin`, `--json`.
 
 ## Observe & interact with terminals
 
