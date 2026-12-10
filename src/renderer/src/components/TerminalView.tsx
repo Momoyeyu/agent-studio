@@ -475,7 +475,11 @@ const TerminalViewComponent = ({
     container.replaceChildren(current.host)
     if (newlyCreated) {
       current.term.open(current.host)
-      current.imeContext = attachTerminalImeContext(current.term, api.platform === 'darwin')
+      current.imeContext = attachTerminalImeContext(
+        current.term,
+        api.platform === 'darwin',
+        () => current.kitty.flags
+      )
       const screenElement = current.term.element?.querySelector('.xterm-screen')
       if (screenElement) {
         // Registered after term.open() so Linkifier's own mousedown on `.xterm-screen` runs first;
@@ -556,6 +560,9 @@ const TerminalViewComponent = ({
         if (shouldSuppressFollowUpKeyEvent(event, current.handledKeys)) {
           event.preventDefault()
           event.stopPropagation()
+          return false
+        }
+        if (current.imeContext && !current.imeContext.handleKeyEvent(event)) {
           return false
         }
         const action = resolveTerminalShortcut(event, {
