@@ -31,6 +31,10 @@ import {
   useToast,
 } from '@/ui'
 import {
+  findResidualSessionResume,
+  stripSessionResumeArgs,
+} from '../../../shared/handoff-command.ts'
+import {
   formatShortSessionId,
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
@@ -182,11 +186,13 @@ export const ModelCombobox = ({
   presetId,
   value,
   onChange,
+  disabled = false,
 }: {
   id?: string
   presetId: string
   value: string
   onChange: (model: string) => void
+  disabled?: boolean
 }) => {
   const [models, setModels] = useState<DiscoveredModel[]>([])
   const [defaultModel, setDefaultModel] = useState<string | null>(null)
@@ -226,6 +232,7 @@ export const ModelCombobox = ({
         value={value}
         onChange={onChange}
         options={options}
+        disabled={disabled}
         allowCustom
         customTag="custom"
         countLabel="models"
@@ -1211,13 +1218,32 @@ export const SwitchAgentDialog = ({
   const targetSessionId = sessionId.trim() || null
   const targetStartupCmd = startupCommand.trim() || null
 
+  const strippedHandoffCmd = useMemo(
+    () => (handoff && usingCustomCommand ? stripSessionResumeArgs(startupCommand) : null),
+    [handoff, usingCustomCommand, startupCommand]
+  )
+
   const handoffBoundaryError = useMemo(() => {
     if (!handoff) return ''
     if (!usingCustomCommand && currentSessionId && targetSessionId === currentSessionId) {
       return '不能向同一个会话接力：目标 Session ID 与当前会话相同，请留空开启全新会话或填入其他会话。'
     }
-    if (usingCustomCommand && currentStartupCmd && targetStartupCmd === currentStartupCmd) {
-      return '不能向同一个自定义启动指令接力，请更换目标指令或改用预设开启全新会话。'
+    if (usingCustomCommand && targetStartupCmd) {
+      const cleaned = stripSessionResumeArgs(targetStartupCmd)
+      const residual = cleaned.command ? findResidualSessionResume(cleaned.command) : null
+      if (currentSessionId && residual?.sessionId === currentSessionId) {
+        return '不能向同一个会话接力：自定义启动指令仍包含指向前序会话的恢复参数，请移除该参数以开启全新会话。'
+      }
+      if (
+        cleaned.command &&
+        selectedPreset?.id === node.preset_id &&
+        /(?:^|\s)(?:--continue|-c|--last)(?=["']?(?:\s|$))/.test(cleaned.command)
+      ) {
+        return '自定义启动指令仍包含无法自动移除的 --continue / --last 参数，请移除该参数以开启全新会话。'
+      }
+      if (currentStartupCmd && targetStartupCmd === currentStartupCmd && residual) {
+        return `自定义启动指令中的 ${residual.flag} 参数无法安全自动移除，请手动移除会话恢复参数或改用预设开启全新会话。`
+      }
     }
     return ''
   }, [
@@ -1227,6 +1253,8 @@ export const SwitchAgentDialog = ({
     targetSessionId,
     currentStartupCmd,
     targetStartupCmd,
+    selectedPreset?.id,
+    node.preset_id,
   ])
 
   const handlePresetChange = (nextId: string) => {
@@ -1241,13 +1269,8 @@ export const SwitchAgentDialog = ({
   const handleHandoffChange = (next: boolean) => {
     setHandoff(next)
     setError('')
-    if (next) {
-      if (currentSessionId && sessionId.trim() === currentSessionId) {
-        setSessionId('')
-      }
-      if (currentStartupCmd && startupCommand.trim() === currentStartupCmd) {
-        setStartupCommand('')
-      }
+    if (next && currentSessionId && sessionId.trim() === currentSessionId) {
+      setSessionId('')
     }
   }
 
@@ -1345,7 +1368,7 @@ export const SwitchAgentDialog = ({
           )}
         </div>
 
-        <div className={cn('space-y-3.5 transition-opacity', usingCustomCommand && 'opacity-50')}>
+        <div className="space-y-3.5">
           <Field label="目标 CLI" htmlFor={presetSelectId}>
             <PresetPicker
               id={presetSelectId}
@@ -1360,16 +1383,24 @@ export const SwitchAgentDialog = ({
               options={modeOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
               value={mode}
               onChange={setMode}
+              disabled={usingCustomCommand}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3.5">
-            <ModelCombobox id={modelId} presetId={presetId} value={model} onChange={setModel} />
+            <ModelCombobox
+              id={modelId}
+              presetId={presetId}
+              value={model}
+              onChange={setModel}
+              disabled={usingCustomCommand}
+            />
             <Field label="目标 Session ID" htmlFor={sessionInputId}>
               <Input
                 id={sessionInputId}
                 spellCheck={false}
                 placeholder="留空开启新会话"
                 value={sessionId}
+                disabled={usingCustomCommand}
                 onChange={(e) => {
                   setSessionId(e.target.value)
                   setError('')
@@ -1378,6 +1409,11 @@ export const SwitchAgentDialog = ({
               />
             </Field>
           </div>
+          {usingCustomCommand && (
+            <p className="text-[12px] text-muted">
+              使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定
+            </p>
+          )}
         </div>
 
         <StartupCommandSection
@@ -1389,6 +1425,16 @@ export const SwitchAgentDialog = ({
             setError('')
           }}
         />
+        {strippedHandoffCmd?.stripped && (
+          <div className="-mt-2 space-y-1 px-1 text-[12px] text-muted">
+            <p>接力启动时将自动移除会话恢复参数，以全新会话启动</p>
+            {strippedHandoffCmd.command && (
+              <p className="break-all font-mono text-[11.5px] text-faint">
+                实际执行：{strippedHandoffCmd.command}
+              </p>
+            )}
+          </div>
+        )}
 
         <div
           className={cn(
@@ -1401,7 +1447,7 @@ export const SwitchAgentDialog = ({
               <p className="text-[13.5px] font-medium text-ink">接力交接</p>
               <p className="mt-0.5 text-[12px] text-muted">
                 {handoff
-                  ? '启动后自动向新会话发送交接提示，引导其按需读取前序记录并继续任务。'
+                  ? '启动后自动向新会话发送交接提示，引导其继承前序上下文，并在有未完成事项时继续。'
                   : '直接切换为目标 CLI 或会话，不携带前序会话上下文。'}
               </p>
             </label>
