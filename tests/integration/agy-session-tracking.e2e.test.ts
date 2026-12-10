@@ -212,9 +212,15 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     mkdirSync(join(agyRoot, 'cache'), { recursive: true })
 
     const kernel = await bootKernel(dbPath, home)
-    const wrapperPath = join(rootDir, 'custom-agy-wrapper')
-    writeFileSync(wrapperPath, `#!/bin/sh\nexec "${process.execPath}" "${fixturePath}" "$@"\n`)
-    chmodSync(wrapperPath, 0o755)
+    const isWin = process.platform === 'win32'
+    const wrapperPath = join(rootDir, isWin ? 'custom-agy-wrapper.cmd' : 'custom-agy-wrapper')
+    writeFileSync(
+      wrapperPath,
+      isWin
+        ? `@echo off\r\n"${process.execPath}" "${fixturePath}" %*\r\n`
+        : `#!/bin/sh\nexec "${process.execPath}" "${fixturePath}" "$@"\n`
+    )
+    if (!isWin) chmodSync(wrapperPath, 0o755)
     const project = kernel.service.createProject({ name: 'cmd-p', root_dir: rootDir })
     const { root } = await kernel.service.createTask({
       project_id: project.id,
