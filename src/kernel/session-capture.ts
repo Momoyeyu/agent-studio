@@ -70,16 +70,16 @@ const sessionIdFromFile = (file: string): string => {
   return basename(dirname(file)) || basename(file, extname(file)) || file
 }
 
-const isQwenSidecarOrRegistry = (file: string): boolean => {
+const isQwenSidecar = (file: string): boolean => {
   const base = basename(file)
-  if (
+  return (
     base.endsWith('.ledger.jsonl') ||
     /\.(?:pr|artifacts|goal|runtime|title|prompt-time)\.json$/.test(base)
-  ) {
-    return true
-  }
-  return /(?:^|[\\/])sessions[\\/][^\\/]+\.json$/.test(file)
+  )
 }
+
+const isQwenSidecarOrRegistry = (file: string): boolean =>
+  isQwenSidecar(file) || /(?:^|[\\/])sessions[\\/][^\\/]+\.json$/.test(file)
 
 const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
   if (!existsSync(file)) return null
@@ -1271,6 +1271,7 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
       }
       case 'qwen': {
         for (const pattern of [
+          join(root, '.qwen', 'sessions', `*${sessionId}*.json`),
           join(root, '.qwen', 'projects', '*', 'chats', `*${sessionId}*.jsonl`),
           join(root, 'projects', '*', 'chats', `*${sessionId}*.jsonl`),
           join(root, '.qwen', 'tmp', '*', 'chats', `*${sessionId}*.jsonl`),
@@ -1279,7 +1280,7 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
           join(root, 'tmp', '*', 'chats', `*${sessionId}*.json`),
         ]) {
           for (const file of listFilesMatching(pattern)) {
-            if (!isQwenSidecarOrRegistry(file) && !found.includes(file)) found.push(file)
+            if (!isQwenSidecar(file) && !found.includes(file)) found.push(file)
           }
         }
         break
