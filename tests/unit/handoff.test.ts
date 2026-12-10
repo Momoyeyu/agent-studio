@@ -6,6 +6,7 @@ import {
   buildHandoffPrompt,
   createHandoffArtifact,
   extractTranscriptDigest,
+  toHandoffPromptPath,
   validateSwitchRequest,
 } from '../../src/kernel/handoff.ts'
 import { detectInteractiveBlocker, isPromptReady } from '../../src/kernel/input-writer.ts'
@@ -322,6 +323,26 @@ describe('validateSwitchRequest', () => {
   })
 })
 
+describe('toHandoffPromptPath', () => {
+  it('uses forward slashes on Windows so POSIX shells (Git Bash) do not swallow backslash escapes', () => {
+    expect(
+      toHandoffPromptPath('.agent-studio\\tasks\\t-1\\handoffs\\20261210-n-1\\handoff.md', 'win32')
+    ).toBe('.agent-studio/tasks/t-1/handoffs/20261210-n-1/handoff.md')
+    expect(toHandoffPromptPath('D:\\repo root\\.agent-studio\\handoff.md', 'win32')).toBe(
+      'D:/repo root/.agent-studio/handoff.md'
+    )
+  })
+
+  it('preserves POSIX paths untouched on macOS and Linux', () => {
+    expect(
+      toHandoffPromptPath('.agent-studio/tasks/t-1/handoffs/20261210-n-1/handoff.md', 'darwin')
+    ).toBe('.agent-studio/tasks/t-1/handoffs/20261210-n-1/handoff.md')
+    expect(toHandoffPromptPath('/tmp/dir\\with-backslash/handoff.md', 'linux')).toBe(
+      '/tmp/dir\\with-backslash/handoff.md'
+    )
+  })
+})
+
 describe('buildHandoffPrompt', () => {
   const assertMinimalistGuidance = (prompt: string) => {
     expect(prompt).toContain('若交接时有未完成的工作或待响应的指令就继续完成')
@@ -415,8 +436,10 @@ describe('buildHandoffPrompt', () => {
     expect(prompt).toContain('Claude Code')
     expect(prompt).toContain('sess-prev-1')
     expect(prompt).toContain('已完成联调，暂未安排新任务')
-    expect(prompt).toContain('.agent-studio/tasks/t3/handoffs/20261209-n-worker01/handoff.md')
-    expect(prompt).toContain('/Users/u/.claude/projects/p/sess-prev-1.jsonl')
+    expect(prompt).toContain(
+      '- 交接摘要：`.agent-studio/tasks/t3/handoffs/20261209-n-worker01/handoff.md`'
+    )
+    expect(prompt).toContain('`/Users/u/.claude/projects/p/sess-prev-1.jsonl`')
     expect(prompt).toContain('按需局部查询，勿整文件读入')
     expect(prompt).toContain('请先阅读交接摘要继承上下文')
     expect(prompt).toContain('studio whoami')
