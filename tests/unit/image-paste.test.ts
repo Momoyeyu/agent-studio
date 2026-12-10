@@ -2,7 +2,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { persistClipboardImage } from '../../src/main/clipboard-image.ts'
+import {
+  isManagedClipboardImagePath,
+  persistClipboardImage,
+  scheduleUnusedClipboardImageCleanup,
+} from '../../src/main/clipboard-image.ts'
 import {
   buildClipboardImageFileName,
   buildClipboardImageRelativePath,
@@ -333,5 +337,60 @@ describe('persistClipboardImage', () => {
       tempDir: osTemp,
     })
     expect(empty).toEqual({ hasImage: false })
+  })
+
+  it('schedules cleanup only for managed clipboard PNGs and leaves unrelated files intact', async () => {
+    const projectRoot = makeTempDir('studio-clip-proj-')
+    const osTemp = makeTempDir('studio-clip-tmp-')
+    const taskId = '1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e'
+
+    const taskImage = await persistClipboardImage({
+      png,
+      taskId,
+      resolveProjectRoot: () => projectRoot,
+      tempDir: osTemp,
+      now: fixedNow,
+      randomPart: 'abcd1234',
+    })
+    const tempImage = await persistClipboardImage({
+      png,
+      taskId: undefined,
+      resolveProjectRoot: () => null,
+      tempDir: osTemp,
+      now: fixedNow,
+      randomPart: 'ef567890',
+    })
+    const unrelated = join(projectRoot, '20261209-120000-abcd1234.png')
+    writeFileSync(unrelated, png)
+
+    expect(isManagedClipboardImagePath(taskImage.filePath, osTemp)).toBe(true)
+    expect(isManagedClipboardImagePath(tempImage.filePath, osTemp)).toBe(true)
+    expect(isManagedClipboardImagePath(unrelated, osTemp)).toBe(false)
+    expect(isManagedClipboardImagePath('/tmp/notes.txt', osTemp)).toBe(false)
+    expect(isManagedClipboardImagePath('relative/path.png', osTemp)).toBe(false)
+    expect(isManagedClipboardImagePath(null, osTemp)).toBe(false)
+
+    expect(
+      scheduleUnusedClipboardImageCleanup({
+        filePath: taskImage.filePath,
+        tempDir: osTemp,
+        delayMs: 5,
+      })
+    ).toBe(true)
+    expect(
+      scheduleUnusedClipboardImageCleanup({
+        filePath: tempImage.filePath,
+        tempDir: osTemp,
+        delayMs: 5,
+      })
+    ).toBe(true)
+    expect(
+      scheduleUnusedClipboardImageCleanup({ filePath: unrelated, tempDir: osTemp, delayMs: 5 })
+    ).toBe(false)
+
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(existsSync(taskImage.filePath ?? '')).toBe(false)
+    expect(existsSync(tempImage.filePath ?? '')).toBe(false)
+    expect(existsSync(unrelated)).toBe(true)
   })
 })
