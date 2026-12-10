@@ -11,6 +11,8 @@ const resumeArg = resumeIdx >= 0 ? (argv[resumeIdx + 1] ?? null) : null
 
 const envKeys = [
   'CLAUDE_CODE_CHILD_SESSION',
+  'CLAUDE_CODE_STARTER_SAVES_NOTHING',
+  'CLAUDE_CODE_SKIP_PROMPT_HISTORY',
   'CLAUDECODE',
   'CLAUDE_CODE_ENTRYPOINT',
   'CLAUDE_CODE_SSE_PORT',
@@ -33,17 +35,39 @@ const transcriptDir = () => {
   return dir
 }
 
+const rootById = new Map()
+const lastUuidById = new Map()
+
 const writeEntry = (id, event) => {
   if (transcriptOff) return
   const dir = transcriptDir()
   if (!dir) return
+  if (event === 'start') {
+    if (!rootById.has(id)) rootById.set(id, randomUUID())
+    appendFileSync(
+      join(dir, `${id}.jsonl`),
+      `${JSON.stringify({ sessionId: id, type: 'mode', mode: 'normal' })}\n`
+    )
+    return
+  }
+  const prevUuid = lastUuidById.get(id) ?? null
+  const uuid = prevUuid ? randomUUID() : (rootById.get(id) ?? randomUUID())
+  if (!rootById.has(id)) rootById.set(id, uuid)
+  lastUuidById.set(id, uuid)
   appendFileSync(
     join(dir, `${id}.jsonl`),
-    `${JSON.stringify({ sessionId: id, cwd: process.cwd(), event })}\n`
+    `${JSON.stringify({ sessionId: id, cwd: process.cwd(), type: 'user', uuid, parentUuid: prevUuid, event })}\n`
   )
 }
 
-const forkSession = (prevId) => {
+const forkSession = (prevId, { inPlace = false } = {}) => {
+  if (inPlace && prevId && !transcriptOff) {
+    const dir = transcriptDir()
+    if (dir && existsSync(join(dir, `${prevId}.jsonl`))) {
+      writeEntry(prevId, 'resumed-in-place')
+      return prevId
+    }
+  }
   const nextId = randomUUID()
   if (prevId && !transcriptOff) {
     const dir = transcriptDir()
@@ -54,7 +78,10 @@ const forkSession = (prevId) => {
         .filter(Boolean)
         .map((line) => {
           try {
-            return JSON.stringify({ ...JSON.parse(line), sessionId: nextId })
+            const parsed = JSON.parse(line)
+            if (parsed.uuid && parsed.parentUuid === null) rootById.set(nextId, parsed.uuid)
+            if (parsed.uuid) lastUuidById.set(nextId, parsed.uuid)
+            return JSON.stringify({ ...parsed, sessionId: nextId })
           } catch {
             return line
           }
@@ -71,7 +98,7 @@ if (transcriptOff) {
   console.log('Transcript saving is off - inherited CLAUDE_CODE_CHILD_SESSION marker')
 }
 
-let sessionId = forkSession(resumeArg)
+let sessionId = forkSession(resumeArg, { inPlace: Boolean(process.env.FAKE_RESUME_INPLACE) })
 process.stdout.write(`SESSION_READY[${name}] ${sessionId}\n❯ `)
 
 const rl = createInterface({ input: process.stdin, terminal: false })
@@ -80,6 +107,12 @@ rl.on('line', (line) => {
   if (cmd === '/clear' || cmd === 'FORK') {
     sessionId = forkSession(null)
     process.stdout.write(`${cmd === '/clear' ? 'CLEARED' : 'FORKED'}[${name}] ${sessionId}\n❯ `)
+    return
+  }
+  if (cmd.startsWith('/resume ')) {
+    const target = cmd.slice('/resume '.length).trim()
+    sessionId = forkSession(target)
+    process.stdout.write(`RESUMED[${name}] ${sessionId}\n❯ `)
     return
   }
   if (cmd === 'EXIT0') {
