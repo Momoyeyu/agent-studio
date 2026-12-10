@@ -102,6 +102,8 @@ const api = {
   openExternal: (url: string) => invoke<boolean>(IPC.SHELL_OPEN_EXTERNAL, { url }),
   readClipboardImage: (input?: { taskId?: string | null }) =>
     invoke<ClipboardImageResult>(IPC.CLIPBOARD_READ_IMAGE, input),
+  releaseClipboardImage: (input: { filePath: string }) =>
+    invoke<boolean>(IPC.CLIPBOARD_RELEASE_IMAGE, input),
   onEvent: (callback: (event: StudioEvent) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, payload: StudioEvent) => callback(payload)
     ipcRenderer.on(IPC.EVENT, listener)
