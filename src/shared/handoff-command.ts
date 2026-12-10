@@ -488,6 +488,82 @@ export const syncCommandSessionId = (
   return synced === trimmedCmd ? trimmedCmd : synced
 }
 
+const findSessionIdToken = (values: string[]): { present: boolean; sessionId: string | null } => {
+  for (let i = 0; i < values.length; i++) {
+    const val = values[i] ?? ''
+    if (val === '--session-id') {
+      const next = values[i + 1]?.trim() ?? ''
+      return {
+        present: true,
+        sessionId: UUID_RE.test(next) ? next : null,
+      }
+    }
+    if (val.startsWith('--session-id=')) {
+      const inline = val.slice('--session-id='.length).trim()
+      return {
+        present: true,
+        sessionId: UUID_RE.test(inline) ? inline : null,
+      }
+    }
+  }
+  return { present: false, sessionId: null }
+}
+
+export const findArgSessionId = (
+  args: readonly string[]
+): { present: boolean; sessionId: string | null } => findSessionIdToken([...args])
+
+export const isClaudeResumeCommand = (command: string): boolean => {
+  const tokens = tokenizePreservingQuotes(command)
+  if (tokens.some((tok) => !tok.quoted && tok.value === '--fork-session')) return true
+  if (scanSessionResumeArgs(command).found.length > 0) return true
+  const { name, index } = resolveCommandName(tokens)
+  if (name === 'claude') {
+    const sub = tokens.slice(index + 1).find((tok) => !tok.value.startsWith('-'))?.value
+    if (sub === 'resume') return true
+  }
+  return false
+}
+
+/**
+ * Pin a fresh interactive Claude custom command to a pre-generated session UUID so
+ * lazy transcript creation in a shared cwd cannot collide with sibling nodes.
+ * Shell-wrapped, chained, or resume/fork commands are left untouched.
+ */
+export const withFreshClaudeSessionId = (command: string, sessionId: string): string => {
+  const trimmedCmd = command.trim()
+  const targetId = sessionId.trim()
+  if (!trimmedCmd || !UUID_RE.test(targetId)) return trimmedCmd
+  if (isClaudeResumeCommand(trimmedCmd)) return trimmedCmd
+  const tokens = tokenizePreservingQuotes(trimmedCmd)
+  if (
+    !tokens.length ||
+    tokens.some(
+      (tok) => !tok.quoted && (COMMAND_SEPARATORS.has(tok.value) || /[;&|<>`]|\$\(/.test(tok.value))
+    )
+  ) {
+    return trimmedCmd
+  }
+  if (findSessionIdToken(tokens.map((tok) => tok.value)).present) return trimmedCmd
+  const { name: commandName, index: execIndex } = resolveCommandName(tokens)
+  if (execIndex < 0) return trimmedCmd
+  if (
+    POSIX_SHELLS.has(commandName) ||
+    WINDOWS_SHELLS.has(commandName) ||
+    POWERSHELLS.has(commandName) ||
+    OTHER_INTERPRETERS.has(commandName)
+  ) {
+    return trimmedCmd
+  }
+  return `${trimmedCmd} --session-id ${quoteCommandArg(targetId)}`
+}
+
+export const extractFreshClaudeSessionId = (command: string): string | null => {
+  const trimmedCmd = command.trim()
+  if (!trimmedCmd || isClaudeResumeCommand(trimmedCmd)) return null
+  return findSessionIdToken(tokenizePreservingQuotes(trimmedCmd).map((tok) => tok.value)).sessionId
+}
+
 export const getHandoffBoundaryError = (input: HandoffBoundaryInput): string | null => {
   const prevSession = input.previousSessionId?.trim() || null
   const rawCmd = input.usingCustomCommand ? input.nextStartupCommand?.trim() || null : null

@@ -328,6 +328,7 @@ export interface ResolvedLaunch {
   env: Record<string, string>
   brand: string
   capabilities: PresetCapabilities | null
+  freshSessionId?: string | null
 }
 
 export interface DiscoveredModel {
