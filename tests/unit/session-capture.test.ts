@@ -1,7 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { StudioDb } from '../../src/kernel/db.ts'
+import { resolveSessionCapturePreset } from '../../src/kernel/presets.ts'
 import { captureSessionId, startSessionCapture } from '../../src/kernel/session-capture.ts'
 import { installAgentStudioSkill } from '../../src/kernel/skill.ts'
 import type { CommandPreset } from '../../src/shared/types.ts'
@@ -159,5 +161,265 @@ describe('session capture', () => {
     expect(res.installed).toContain(
       join(agyHarness, '.gemini', 'skills', 'agent-studio', 'SKILL.md')
     )
+  })
+
+  const writeClaudeTranscript = (
+    configDir: string,
+    workspace: string,
+    sessionId: string,
+    mtimeMs: number
+  ): string => {
+    const slug = workspace.replace(/[^a-zA-Z0-9]/g, '-')
+    const dir = join(configDir, 'projects', slug)
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, `${sessionId}.jsonl`)
+    writeFileSync(file, `${JSON.stringify({ sessionId, cwd: workspace, type: 'summary' })}\n`)
+    utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
+    return file
+  }
+
+  it('tracks Claude session transitions across initial capture, --resume fork, and /clear', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-life-'))
+    tempDirs.push(fakeHome)
+    const configDir = join(fakeHome, 'claude-config')
+    const workspace = join(fakeHome, 'project')
+    mkdirSync(workspace, { recursive: true })
+
+    const startedAt = Date.now()
+    const oldId = '00000000-0000-4000-8000-000000000001'
+    const initialId = '00000000-0000-4000-8000-000000000002'
+    const forkId = '00000000-0000-4000-8000-000000000003'
+    const clearId = '00000000-0000-4000-8000-000000000004'
+
+    writeClaudeTranscript(configDir, workspace, oldId, startedAt - 60_000)
+    writeClaudeTranscript(configDir, workspace, initialId, startedAt - 30_000)
+
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'claude',
+      preset: {
+        id: 'claude',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: [],
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      },
+      cwd: workspace,
+      startedAt,
+      initialSessionId: oldId,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      // --resume forks a new session file
+      writeClaudeTranscript(configDir, workspace, forkId, startedAt + 500)
+      expect(handle.flushNow()).toBe(forkId)
+
+      // Appending to an older file must not move session_id backwards
+      writeClaudeTranscript(configDir, workspace, initialId, startedAt + 700)
+      expect(handle.flushNow()).toBe(forkId)
+
+      // /clear starts another new session file later in the same PTY lifetime
+      writeClaudeTranscript(configDir, workspace, clearId, startedAt + 5000)
+      expect(handle.flushNow()).toBe(clearId)
+      expect(handle.flushNow()).toBe(clearId)
+
+      expect(emitted).toEqual([forkId, clearId])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('rejects Claude transcripts from another cwd that collides on the same project slug', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-slug-'))
+    tempDirs.push(fakeHome)
+    const configDir = join(fakeHome, 'claude-config')
+    const myWorkspace = join(fakeHome, 'ws', 'moonshot-test')
+    const otherWorkspace = join(fakeHome, 'ws', 'moonshot', 'test')
+    mkdirSync(myWorkspace, { recursive: true })
+    mkdirSync(otherWorkspace, { recursive: true })
+
+    const startedAt = Date.now()
+    const foreignId = '10000000-0000-4000-8000-000000000001'
+    const ownId = '10000000-0000-4000-8000-000000000002'
+    writeClaudeTranscript(configDir, otherWorkspace, foreignId, startedAt + 100)
+
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'claude',
+      preset: {
+        id: 'claude',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: [],
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      },
+      cwd: myWorkspace,
+      startedAt,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      expect(handle.flushNow()).toBeNull()
+      expect(emitted).toEqual([])
+
+      writeClaudeTranscript(configDir, myWorkspace, ownId, startedAt + 200)
+      expect(handle.flushNow()).toBe(ownId)
+      expect(emitted).toEqual([ownId])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('skips stale pre-start files and session IDs already claimed by sibling nodes', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-claim-'))
+    tempDirs.push(fakeHome)
+    const configDir = join(fakeHome, 'claude-config')
+    const workspace = join(fakeHome, 'project')
+    mkdirSync(workspace, { recursive: true })
+
+    const startedAt = Date.now()
+    const staleId = '20000000-0000-4000-8000-000000000001'
+    const siblingId = '20000000-0000-4000-8000-000000000002'
+    const ownId = '20000000-0000-4000-8000-000000000003'
+    const claimed = new Set([siblingId])
+
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'claude',
+      preset: {
+        id: 'claude',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: [],
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      },
+      cwd: workspace,
+      startedAt,
+      getOutput: () => '',
+      signal: controller.signal,
+      isSessionClaimed: (id) => claimed.has(id),
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      writeClaudeTranscript(configDir, workspace, staleId, startedAt - 10_000)
+      writeClaudeTranscript(configDir, workspace, siblingId, startedAt + 300)
+      expect(handle.flushNow()).toBeNull()
+      expect(emitted).toEqual([])
+
+      writeClaudeTranscript(configDir, workspace, ownId, startedAt + 200)
+      expect(handle.flushNow()).toBe(ownId)
+      expect(emitted).toEqual([ownId])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('yields a newer startup transcript to an unbound same-cwd peer until the peer claims it', () => {
+    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-defer-'))
+    tempDirs.push(fakeHome)
+    const configDir = join(fakeHome, 'claude-config')
+    const workspace = join(fakeHome, 'project')
+    mkdirSync(workspace, { recursive: true })
+
+    const startedAt = Date.now()
+    const prevId = '30000000-0000-4000-8000-000000000001'
+    const peerId = '30000000-0000-4000-8000-000000000002'
+    const ownId = '30000000-0000-4000-8000-000000000003'
+    writeClaudeTranscript(configDir, workspace, prevId, startedAt - 60_000)
+
+    let peerUnbound = true
+    const claimed = new Set<string>()
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: undefined,
+      brand: 'claude',
+      preset: {
+        id: 'claude',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: [],
+        env: { CLAUDE_CONFIG_DIR: configDir },
+      },
+      cwd: workspace,
+      startedAt,
+      initialSessionId: prevId,
+      getOutput: () => '',
+      signal: controller.signal,
+      isSessionClaimed: (id) => claimed.has(id),
+      shouldDeferNewSession: ({ id }) => peerUnbound && id === peerId,
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      writeClaudeTranscript(configDir, workspace, peerId, startedAt + 500)
+      expect(handle.flushNow()).toBeNull()
+      expect(emitted).toEqual([])
+
+      // Peer captures its own transcript; our next poll must skip it even while peerUnbound is true.
+      claimed.add(peerId)
+      writeClaudeTranscript(configDir, workspace, ownId, startedAt + 400)
+      expect(handle.flushNow()).toBe(ownId)
+
+      // Later /clear should be picked up once the peer has bound its own session.
+      peerUnbound = false
+      const clearId = '30000000-0000-4000-8000-000000000004'
+      writeClaudeTranscript(configDir, workspace, clearId, startedAt + 2000)
+      expect(handle.flushNow()).toBe(clearId)
+      expect(emitted).toEqual([ownId, clearId])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('resolves synthetic session-capture presets for wrapper executables and inline env assignments', () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const wrapper = resolveSessionCapturePreset(
+        db,
+        { preset_id: 'claude', startup_command: 'recode -- claude --dangerously-skip-permissions' },
+        'claude'
+      )
+      expect(wrapper).toMatchObject({
+        command: 'recode',
+        args: ['--', 'claude', '--dangerously-skip-permissions'],
+        base_preset_id: 'claude',
+      })
+
+      const inline = resolveSessionCapturePreset(
+        db,
+        {
+          preset_id: 'claude',
+          startup_command: 'env CLAUDE_CONFIG_DIR=/tmp/custom-claude claude',
+        },
+        'claude'
+      )
+      expect(inline?.env.CLAUDE_CONFIG_DIR).toBe('/tmp/custom-claude')
+
+      const fromPreset = resolveSessionCapturePreset(
+        db,
+        { preset_id: 'codex', startup_command: null },
+        'codex'
+      )
+      expect(fromPreset?.id).toBe('codex')
+    } finally {
+      db.close()
+    }
   })
 })

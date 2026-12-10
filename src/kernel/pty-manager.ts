@@ -8,10 +8,11 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   statSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { delimiter, dirname, join } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import type { SerializeAddon as XtermSerializeAddon } from '@xterm/addon-serialize'
 import type {
@@ -46,6 +47,7 @@ import {
   trimRingBuffer,
 } from './ansi.ts'
 import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
+import { sanitizeInheritedEnv } from './inherited-env.ts'
 import {
   detectInteractiveBlocker,
   detectInteractivePrompt,
@@ -58,13 +60,13 @@ import {
 import { mergeEnvPath, resolveTaskDir, sanitizeStaleLoopbackProxyEnv } from './paths.ts'
 import {
   buildNodeLaunch,
-  inferPresetFromStartupCommand,
   resolveLaunchForPlatform,
-  resolvePreset,
+  resolveSessionCapturePreset,
   toPtySpawnArgs,
 } from './presets.ts'
 import {
   extractSessionIdFromCommand,
+  type SessionCaptureCandidate,
   type SessionCaptureHandle,
   startSessionCapture,
 } from './session-capture.ts'
@@ -263,6 +265,12 @@ interface LiveNode {
   lastSubmitAt: number
   abortCapture: AbortController
   sessionCapture: SessionCaptureHandle | null
+  startedAt: number
+  boundSessionId: string | null
+  boundAt: number
+  capturedSinceStart: boolean
+  lastSessionSignalAt: number
+  draftSlashCommand: boolean
   lastStatusWrite: number
   userDraftChars: number
   userTyping: boolean
@@ -308,6 +316,79 @@ export class PtyManager {
 
   flushSessionCapture(nodeId: string): string | null {
     return this.live.get(nodeId)?.sessionCapture?.flushNow() ?? null
+  }
+
+  private normalizeCwdKey(cwd: string): string {
+    const resolved = resolve(cwd)
+    let key: string
+    try {
+      key = realpathSync(resolved)
+    } catch {
+      key = resolved
+    }
+    const trimmed = key.replace(/[\\/]+$/, '')
+    key = trimmed || key
+    return process.platform === 'win32' ? key.replace(/^\\\\\?\\/, '').toLowerCase() : key
+  }
+
+  private isSessionClaimedByOther(nodeId: string, sessionId: string): boolean {
+    for (const [otherId, other] of this.live) {
+      if (otherId !== nodeId && other.boundSessionId === sessionId) return true
+    }
+    const node = this.db.getNode(nodeId)
+    if (!node) return false
+    for (const sibling of this.db.listNodes(node.task_id)) {
+      if (sibling.id !== nodeId && sibling.session_id?.trim() === sessionId) return true
+    }
+    return false
+  }
+
+  private shouldDeferSessionCandidate(
+    nodeId: string,
+    cwd: string,
+    candidate: SessionCaptureCandidate
+  ): boolean {
+    const self = this.live.get(nodeId)
+    if (!self) return false
+    const node = this.db.getNode(nodeId)
+    if (!node) return false
+    const cwdKey = this.normalizeCwdKey(cwd)
+    const peers: LiveNode[] = []
+    for (const [peerId, peer] of this.live) {
+      if (peerId === nodeId || peer.userStopped || !peer.capabilities) continue
+      const peerNode = this.db.getNode(peerId)
+      if (
+        peerNode &&
+        peerNode.task_id === node.task_id &&
+        this.normalizeCwdKey(peerNode.cwd) === cwdKey
+      ) {
+        peers.push(peer)
+      }
+    }
+    if (peers.length === 0) return false
+
+    // Sharing a cwd: once bound, only follow a newer transcript when this node itself
+    // initiated a session switch (/clear, /resume, etc.), never a sibling's fork.
+    if (self.capturedSinceStart) {
+      const signalAt = self.lastSessionSignalAt
+      const hasSwitchSignal =
+        signalAt >= self.boundAt - 500 &&
+        candidate.mtimeMs >= signalAt - 1000 &&
+        candidate.mtimeMs <= signalAt + 30000
+      if (!hasSwitchSignal) return true
+    }
+
+    const now = Date.now()
+    for (const peer of peers) {
+      if (peer.capturedSinceStart) continue
+      if (now - peer.startedAt >= 15000 || candidate.mtimeMs < peer.startedAt - 2000) continue
+      const earlier =
+        peer.startedAt < self.startedAt ||
+        (peer.startedAt === self.startedAt && peer.nodeId < nodeId)
+      if (!self.capturedSinceStart && !earlier) continue
+      return true
+    }
+    return false
   }
 
   setFocusedNodes(ids: ReadonlySet<string>): void {
@@ -826,6 +907,7 @@ export class PtyManager {
       if (input.submit !== false) {
         await writeStep(enterKey, delayMs)
         entry.lastSubmitAt = Date.now()
+        if (text.trimStart().startsWith('/')) entry.lastSessionSignalAt = Date.now()
       }
     }
 
@@ -947,51 +1029,56 @@ export class PtyManager {
     const logPath = this.logPathFor(node)
     mkdirSync(dirname(logPath), { recursive: true })
 
-    // Resolve preset object (if any) so session capture can discover wrapper-isolated homes
-    let resolvedPreset = null
-    if (node.startup_command?.trim()) {
-      resolvedPreset = inferPresetFromStartupCommand(
-        this.db.listPresets(),
-        node.startup_command
-      ).preset
-    }
-    if (!resolvedPreset && node.preset_id && node.preset_id !== 'custom') {
-      try {
-        resolvedPreset = resolvePreset(this.db, node.preset_id).preset
-      } catch {
-        resolvedPreset = null
-      }
-    }
+    // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
+    // discover wrapper-isolated homes such as harness config dirs.
+    const resolvedPreset = resolveSessionCapturePreset(this.db, node, launch.brand)
 
     const startedAt = Date.now()
     const abortCapture = new AbortController()
     let entryRef: LiveNode | null = null
-    let sessionCapture: SessionCaptureHandle | null = null
 
-    // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races.
+    // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
+    // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
     const initialFromCmd = extractSessionIdFromCommand(node.startup_command)
+    const initialSessionId = node.session_id?.trim() || initialFromCmd || null
     if (!node.session_id && initialFromCmd) {
       this.db.updateNode(nodeId, { session_id: initialFromCmd })
       this.events.onNodesChanged(node.task_id)
-    } else if (!node.session_id) {
-      sessionCapture = startSessionCapture({
-        spec: launch.capabilities?.session_capture,
-        brand: launch.brand,
-        preset: resolvedPreset,
-        cwd: node.cwd,
-        startedAt,
-        getOutput: () => (entryRef ? this.getBufferText(entryRef) : ''),
-        signal: abortCapture.signal,
-        excludeSessionIds: options?.excludeSessionIds,
-        onCapture: (sessionId) => {
-          this.db.updateNode(nodeId, { session_id: sessionId })
-          this.events.onNodesChanged(node.task_id)
-        },
-      })
     }
+    const sessionCapture = startSessionCapture({
+      spec: launch.capabilities?.session_capture,
+      brand: launch.brand,
+      preset: resolvedPreset,
+      cwd: node.cwd,
+      startedAt,
+      initialSessionId,
+      getOutput: () => (entryRef ? this.getBufferText(entryRef) : ''),
+      getOutputLength: () => entryRef?.totalChars ?? 0,
+      signal: abortCapture.signal,
+      excludeSessionIds: options?.excludeSessionIds,
+      isSessionClaimed: (sessionId) => this.isSessionClaimedByOther(nodeId, sessionId),
+      shouldDeferNewSession: (candidate) =>
+        this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),
+      onCapture: (sessionId) => {
+        const currentEntry = this.live.get(nodeId)
+        if (entryRef && (entryRef.disposed || (currentEntry && currentEntry !== entryRef))) return
+        if (entryRef) {
+          entryRef.boundSessionId = sessionId
+          entryRef.boundAt = Date.now()
+          entryRef.capturedSinceStart = true
+        }
+        const current = this.db.getNode(nodeId)
+        if (current && current.session_id !== sessionId) {
+          this.db.updateNode(nodeId, { session_id: sessionId })
+          this.events.onNodesChanged(current.task_id)
+        }
+      },
+    })
 
     const nodeEnv = this.getEnvForNode(node)
-    const baseEnv: NodeJS.ProcessEnv = { ...process.env }
+    const baseEnv: NodeJS.ProcessEnv = sanitizeInheritedEnv(process.env, {
+      allAgentStudioKeys: true,
+    })
     const explicitEnvKeys = new Set<string>()
     const prependPaths: string[] = []
     for (const source of [nodeEnv, launch.env]) {
@@ -1104,6 +1191,12 @@ export class PtyManager {
       lastSubmitAt: 0,
       abortCapture,
       sessionCapture,
+      startedAt,
+      boundSessionId: initialSessionId,
+      boundAt: startedAt,
+      capturedSinceStart: false,
+      lastSessionSignalAt: 0,
+      draftSlashCommand: false,
       lastStatusWrite: 0,
       userDraftChars: 0,
       userTyping: false,
@@ -1687,6 +1780,10 @@ export class PtyManager {
     // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
     if (this.isDirectSubmitInput(data)) {
       clearIdle()
+      if (entry.draftSlashCommand || stripTerminalInputControls(data).trimStart().startsWith('/')) {
+        entry.lastSessionSignalAt = Date.now()
+      }
+      entry.draftSlashCommand = false
       entry.userDraftChars = 0
       entry.userTyping = false
       entry.userComposing = false
@@ -1700,6 +1797,7 @@ export class PtyManager {
     // Ctrl+C / Ctrl+U / Ctrl+D / Ctrl+S / standalone Esc (legacy or Kitty CSI u) clears/stashes draft.
     if (isDraftClearControlSeq(data)) {
       clearIdle()
+      entry.draftSlashCommand = false
       entry.userDraftChars = 0
       entry.userTyping = false
       entry.userComposing = false
@@ -1725,6 +1823,7 @@ export class PtyManager {
       clearFlush()
       const deletions = Math.max(1, (data.match(DELETE_KEYS_MATCH_RE) ?? []).length)
       entry.userDraftChars = Math.max(0, entry.userDraftChars - deletions)
+      if (entry.userDraftChars === 0) entry.draftSlashCommand = false
       entry.lastUserKeyAt = Date.now()
       if (entry.userDraftChars > 0) {
         clearIdle()
@@ -1769,6 +1868,9 @@ export class PtyManager {
     if (printable > 0 || (hadBracketedPaste && /[\r\n]/.test(data))) {
       clearIdle()
       clearFlush()
+      if (entry.userDraftChars === 0) {
+        entry.draftSlashCommand = stripped.trimStart().startsWith('/')
+      }
       entry.userDraftChars += Math.max(1, printable)
       entry.userTyping = true
       entry.lastUserKeyAt = Date.now()
@@ -1842,9 +1944,10 @@ export class PtyManager {
       const task = this.db.getTask(node.task_id)
       if (!task) continue
 
+      entry.sessionCapture?.flushNow()
+      node = this.db.getNode(nodeId) ?? node
       if (!node.session_id) {
-        const captured =
-          entry.sessionCapture?.flushNow() ?? extractSessionIdFromCommand(node.startup_command)
+        const captured = extractSessionIdFromCommand(node.startup_command)
         if (captured) {
           this.db.updateNode(nodeId, { session_id: captured })
           node = this.db.getNode(nodeId) ?? { ...node, session_id: captured }
