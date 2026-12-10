@@ -103,4 +103,58 @@ describe('sanitizeInheritedEnv', () => {
       EMPTY_VALUE: '',
     })
   })
+
+  it('strips parent IDE, sandbox, and session markers across Codex, Gemini, Qwen, OpenCode, Kimi, and agy while keeping user config', () => {
+    const cleaned = sanitizeInheritedEnv({
+      CODEX_SANDBOX: 'read-only',
+      CODEX_SANDBOX_NETWORK_DISABLED: '1',
+      CODEX_NON_INTERACTIVE: '1',
+      CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'codex_cli_rs',
+      CODEX_THREAD_ID: 'parent-thread',
+      GEMINI_CLI_IDE_PID: '1234',
+      GEMINI_CLI_IDE_SERVER_STDIO_COMMAND: 'gemini',
+      GEMINI_CLI_SURFACE: 'ide',
+      GEMINI_PTY_INFO: '1',
+      GEMINI_SANDBOX: 'docker',
+      SANDBOX: 'sandbox-container',
+      SANDBOX_FLAGS: '--network=none',
+      SHPOOL_SESSION_NAME: 'parent-shpool',
+      QWEN_CODE_CLI: '1',
+      QWEN_CODE_AGENT_ID: 'agent-1',
+      QWEN_CODE_IDE_SERVER_PORT: '9999',
+      QWEN_CODE_ENTRYPOINT: 'ide',
+      QWEN_CODE_RELAUNCH_ARGS: '--resume old',
+      QWEN_SANDBOX: 'docker',
+      OPENCODE_CLIENT: 'tui',
+      OPENCODE_EDITOR_SSE_PORT: '4096',
+      OPENCODE_WORKSPACE_ID: 'wrk-1',
+      KIMI_SESSION_ID: 'session_parent',
+      KIMI_CODE_DEV_SERVER: 'http://127.0.0.1:8080',
+      KIMI_CODE_SESSION_LOCK: '/tmp/kimi.lock',
+      ANTIGRAVITY_CONVERSATION_ID: '22222222-2222-4222-8222-222222222222',
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:50051',
+      ANTIGRAVITY_CSRF_TOKEN: 'secret-csrf',
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: 'sidecar',
+      AGY_CLI_SWARM_BEE: '1',
+      CODEX_HOME: '/custom/codex',
+      GEMINI_CLI_HOME: '/custom/gemini',
+      QWEN_HOME: '/custom/qwen',
+      QWEN_RUNTIME_DIR: '/custom/qwen-runtime',
+      OPENCODE_DB: '/custom/opencode.db',
+      OPENAI_API_KEY: 'keep-openai',
+      GEMINI_API_KEY: 'keep-gemini',
+      PATH: '/usr/bin',
+    })
+
+    expect(cleaned).toEqual({
+      CODEX_HOME: '/custom/codex',
+      GEMINI_CLI_HOME: '/custom/gemini',
+      QWEN_HOME: '/custom/qwen',
+      QWEN_RUNTIME_DIR: '/custom/qwen-runtime',
+      OPENCODE_DB: '/custom/opencode.db',
+      OPENAI_API_KEY: 'keep-openai',
+      GEMINI_API_KEY: 'keep-gemini',
+      PATH: '/usr/bin',
+    })
+  })
 })
