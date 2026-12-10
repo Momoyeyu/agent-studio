@@ -346,3 +346,9 @@ export interface SkillStatus {
   missing_paths: string[]
   targets: string[]
 }
+
+export interface ClipboardImageResult {
+  hasImage: boolean
+  filePath?: string
+  relativePath?: string
+}

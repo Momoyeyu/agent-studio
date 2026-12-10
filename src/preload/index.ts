@@ -2,6 +2,7 @@ import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
 import { IPC } from '../shared/ipc.ts'
 import type {
   AgentNode,
+  ClipboardImageResult,
   CommandPreset,
   CommandPresetInput,
   CreateProjectInput,
@@ -99,6 +100,8 @@ const api = {
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),
   openPath: (path: string) => invoke<string>(IPC.SHELL_OPEN_PATH, { path }),
   openExternal: (url: string) => invoke<boolean>(IPC.SHELL_OPEN_EXTERNAL, { url }),
+  readClipboardImage: (input?: { taskId?: string | null }) =>
+    invoke<ClipboardImageResult>(IPC.CLIPBOARD_READ_IMAGE, input),
   onEvent: (callback: (event: StudioEvent) => void): (() => void) => {
     const listener = (_event: IpcRendererEvent, payload: StudioEvent) => callback(payload)
     ipcRenderer.on(IPC.EVENT, listener)

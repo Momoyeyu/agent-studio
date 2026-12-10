@@ -41,6 +41,7 @@ export const IPC = {
   RECOVERY_DISMISS: 'studio:recovery:dismiss',
   THEME_CHANGE: 'studio:theme:change',
   EVENT: 'studio:event',
+  CLIPBOARD_READ_IMAGE: 'studio:clipboard:read-image',
 } as const
 
 export type ExternalUrlTarget = { kind: 'external'; url: string } | { kind: 'file'; url: string }
