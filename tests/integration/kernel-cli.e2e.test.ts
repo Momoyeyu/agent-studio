@@ -91,6 +91,66 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     return stdout
   }
 
+  it('persists session_id passed through task.create and node.recruit RPC endpoints', async () => {
+    const rpc = async <T>(
+      method: string,
+      body: Record<string, unknown>,
+      token = 'master-test-token'
+    ): Promise<T> => {
+      const res = await fetch(`${kernel.server.url}/rpc/${method}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      })
+      const json = (await res.json()) as { ok: boolean; data?: T; error?: string }
+      if (!res.ok || !json.ok) throw new Error(json.error ?? `RPC ${method} failed`)
+      return json.data as T
+    }
+
+    const sessionId = '11111111-2222-4333-8444-555555555555'
+    const workerSessionId = 'session_9876543210abcdef'
+    const project = await rpc<{ id: string }>('project.create', {
+      name: 'rpc-session',
+      root_dir: rootDir,
+    })
+
+    const created = await rpc<{ task: { id: string }; root: AgentNode }>('task.create', {
+      project_id: project.id,
+      name: 'rpc-root-session',
+      preset_id: 'fake-cli',
+      session_id: sessionId,
+    })
+    expect(created.root.session_id).toBe(sessionId)
+    expect(kernel.db.getNode(created.root.id)?.session_id).toBe(sessionId)
+
+    const rootToken = kernel.db.getNodeAuthToken(created.root.id) ?? 'missing-token'
+    const worker = await rpc<AgentNode>(
+      'node.recruit',
+      {
+        name: 'rpc-worker',
+        preset_id: 'fake-cli',
+        session_id: workerSessionId,
+      },
+      rootToken
+    )
+    expect(worker.session_id).toBe(workerSessionId)
+    expect(kernel.db.getNode(worker.id)?.session_id).toBe(workerSessionId)
+
+    const masterRecruit = await rpc<AgentNode>('node.recruit', {
+      task_id: created.task.id,
+      parent_id: created.root.id,
+      name: 'rpc-master-worker',
+      preset_id: 'fake-cli',
+      session_id: sessionId,
+      start: false,
+    })
+    expect(masterRecruit.session_id).toBe(sessionId)
+    expect(kernel.db.getNode(masterRecruit.id)?.session_id).toBe(sessionId)
+  })
+
   it('orchestrates multi-level recruitment, messaging, reporting, peek and restart over real PTYs', async () => {
     const project = kernel.service.createProject({ name: 'e2e', root_dir: rootDir })
     const { task, root } = await kernel.service.createTask({
