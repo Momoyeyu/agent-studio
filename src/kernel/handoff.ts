@@ -38,7 +38,9 @@ export const validateSwitchRequest = (input: SwitchValidationInput): void => {
 
   const prevSession = input.previousSessionId?.trim() || null
   if (!prevSession && !input.previousHasLog && !input.previousHasMessages) {
-    throw new Error('当前节点尚无历史会话或运行日志，无法接力交接；请关闭「接力交接」直接切换。')
+    throw new Error(
+      '当前节点尚无历史会话、运行日志或消息，无法接力交接；请先启动节点产生上下文，或删除该节点后重新招聘。'
+    )
   }
 
   const boundaryError = getHandoffBoundaryError({
@@ -498,7 +500,7 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
       : ''
     lines.push(
       `请先阅读交接摘要继承上下文，需要时再核对工作区现状${teamHint}${hasTranscript ? '或局部查询原生记录' : ''}。`,
-      '若交接时有未完成的工作或待响应的指令就继续完成；如果没有，只需简要确认已继承上下文并待命，不要自行编造「下一步」。'
+      '若交接时有未完成的工作或待响应的指令就继续完成；如果没有，只需简要确认已继承上下文并待命，不要自行编造「下一步」。本次接力已完成，请直接在当前会话继续，无需再次发起 handoff。'
     )
     return lines.join('\n')
   }

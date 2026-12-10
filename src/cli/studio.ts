@@ -5,6 +5,7 @@ import type {
   NodeInteractionState,
   NodeKeyResult,
   PermissionMode,
+  SwitchNodeResult,
 } from '../shared/types.ts'
 
 const KNOWN_MODES = [
@@ -28,6 +29,7 @@ const BOOLEAN_FLAGS = new Set([
   'recursive',
   'no-start',
   'no-enter',
+  'no-handoff',
   'help',
   'h',
 ])
@@ -206,6 +208,9 @@ Usage:
   studio escalate <target> [reason...] [--stdin]
   studio interrupt <target> [--message "..."]
   studio inbox
+  studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]
+  studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>]
+                 [--note "..."] [--no-handoff]
   studio start <target> | stop <target>
   studio rename <target> <new-name>
   studio move <target> --parent <new-parent>
@@ -473,6 +478,46 @@ const main = async () => {
           console.log(
             `[${new Date(m.created_at).toISOString()}] ${m.kind} from=${m.from_node_id ?? 'user'} (${m.delivery})\n${m.body}\n`
           )
+        }
+      })
+      break
+    }
+
+    case 'handoff':
+    case 'switch': {
+      const isSelfHandoff = command === 'handoff'
+      const target = isSelfHandoff ? 'self' : positional[0]
+      if (!target) {
+        throw new Error(
+          'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]'
+        )
+      }
+      if (isSelfHandoff && flags['no-handoff'] === true) {
+        throw new Error('studio handoff always preserves context (--no-handoff is not supported)')
+      }
+      const mode = flags.mode ? String(flags.mode) : undefined
+      if (mode && !KNOWN_MODES.includes(mode)) {
+        throw new Error(`Invalid --mode "${mode}" (expected ${KNOWN_MODES.join(' | ')})`)
+      }
+      const handoff = isSelfHandoff || flags['no-handoff'] !== true
+      const result = await rpc<SwitchNodeResult>('node.switch', {
+        target,
+        preset: flags.preset,
+        model: flags.model,
+        mode: mode as PermissionMode | undefined,
+        startup_command: flags['startup-command'] ?? flags.command,
+        session_id: flags['session-id'] !== undefined ? String(flags['session-id']) : undefined,
+        handoff,
+        handoff_note: flags.note ? String(flags.note) : undefined,
+      })
+      out(result, () => {
+        const node = result.node
+        const config = `preset=${node.preset_id}${node.model ? ` model=${node.model}` : ''} mode=${node.mode}`
+        if (result.handoff_queued) {
+          console.log(`Handoff started for ${node.name} (${node.id}) -> ${config}`)
+          if (result.handoff_file) console.log(`handoff_file=${result.handoff_file}`)
+        } else {
+          console.log(`Switched ${node.name} (${node.id}) -> ${config} (no handoff)`)
         }
       })
       break
