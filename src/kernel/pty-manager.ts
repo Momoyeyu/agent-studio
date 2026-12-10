@@ -104,6 +104,7 @@ const HEADLESS_BG_IMMEDIATE_CHARS = 32 * 1024
 const ACTIVE_CHECK_BG_INTERVAL_MS = 800
 const SESSION_SWITCH_WINDOW_MS = 120000
 const SESSION_SIGNAL_FLUSH_MS = 350
+const STARTUP_SESSION_BIND_WINDOW_MS = 8000
 
 const killProcessTreeWindows = (pid: number): Promise<void> =>
   new Promise((resolveKill) => {
@@ -297,6 +298,7 @@ export interface PtyManagerEvents {
 export class PtyManager {
   private live = new Map<string, LiveNode>()
   private offsets = new Map<string, number>()
+  private cwdStartupChains = new Map<string, Promise<void>>()
   private pendingLogWrites = new Set<{ nodeId: string; done: Promise<void> }>()
   private hasFocusSubscriber = false
   private focusedNodeIds = new Set<string>()
@@ -1022,7 +1024,67 @@ export class PtyManager {
     }
   }
 
+  private hasUnsettledSameCwdPeer(nodeId: string, taskId: string, cwdKey: string): boolean {
+    const now = Date.now()
+    for (const [peerId, peer] of this.live) {
+      if (peerId === nodeId || peer.taskId !== taskId) continue
+      if (peer.userStopped || peer.disposed || !peer.capabilities?.resume_args) continue
+      if (peer.capturedSinceStart || now - peer.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) {
+        continue
+      }
+      const peerNode = this.db.getNode(peerId)
+      if (peerNode && this.normalizeCwdKey(peerNode.cwd) === cwdKey) return true
+    }
+    return false
+  }
+
+  // Same-cwd CLIs share one session directory; serialize their initial spawn until each peer
+  // binds its own startup transcript so concurrent crash recovery cannot swap session_ids.
+  private async withSameCwdStartupLock<T>(
+    nodeId: string,
+    taskId: string,
+    cwd: string,
+    run: () => Promise<T>
+  ): Promise<T> {
+    const cwdKey = this.normalizeCwdKey(cwd)
+    const key = `${taskId}\0${cwdKey}`
+    const previous = this.cwdStartupChains.get(key) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const tail = previous.then(() => current)
+    this.cwdStartupChains.set(key, tail)
+    await previous
+    try {
+      const deadline = Date.now() + STARTUP_SESSION_BIND_WINDOW_MS
+      while (Date.now() < deadline && this.hasUnsettledSameCwdPeer(nodeId, taskId, cwdKey)) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 60))
+      }
+      return await run()
+    } finally {
+      release()
+      if (this.cwdStartupChains.get(key) === tail) this.cwdStartupChains.delete(key)
+    }
+  }
+
   async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
+    const node = this.db.getNode(nodeId)
+    if (!node) throw new Error(`Node not found: ${nodeId}`)
+    const launch = buildNodeLaunch(this.db, node, { resume: true })
+    if (!launch.capabilities?.resume_args) {
+      return this.startNodeProcess(nodeId, launch, options)
+    }
+    return this.withSameCwdStartupLock(nodeId, node.task_id, node.cwd, () =>
+      this.startNodeProcess(nodeId, launch, options)
+    )
+  }
+
+  private async startNodeProcess(
+    nodeId: string,
+    launch: ReturnType<typeof buildNodeLaunch>,
+    options?: { excludeSessionIds?: string[] }
+  ): Promise<void> {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
 
@@ -1054,7 +1116,6 @@ export class PtyManager {
       throw new Error(`工作目录不存在：${node.cwd}`)
     }
 
-    const launch = buildNodeLaunch(this.db, node, { resume: true })
     const logPath = this.logPathFor(node)
     mkdirSync(dirname(logPath), { recursive: true })
 
