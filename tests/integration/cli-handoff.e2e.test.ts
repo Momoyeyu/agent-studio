@@ -1,0 +1,299 @@
+import { execFile } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { bootstrapKernel } from '../../src/kernel/index.ts'
+import type { AgentNode, SwitchNodeResult } from '../../src/shared/types.ts'
+
+const execFileAsync = promisify(execFile)
+const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
+const studioCliPath = resolve(import.meta.dirname, '../../src/cli/studio.ts')
+const tempDirs: string[] = []
+
+const waitFor = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 8000) => {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await predicate()) return
+    await new Promise((r) => setTimeout(r, 80))
+  }
+  throw new Error('Timed out waiting for condition')
+}
+
+describe('Agent-initiated handoff & switch (studio handoff / studio switch)', () => {
+  let kernel: Awaited<ReturnType<typeof bootstrapKernel>>
+  let rootDir: string
+  let prevHome: string | undefined
+
+  beforeEach(async () => {
+    const home = mkdtempSync(join(tmpdir(), 'studio-home-'))
+    rootDir = mkdtempSync(join(tmpdir(), 'studio-root-'))
+    tempDirs.push(home, rootDir)
+    prevHome = process.env.HOME
+    process.env.HOME = home
+    process.env.AGENT_STUDIO_HOME = home
+    kernel = await bootstrapKernel({ dbPath: ':memory:', masterToken: 'master-test-token' })
+    kernel.service.upsertPreset({
+      id: 'fake-cli',
+      display_name: 'Fake CLI',
+      command: process.execPath,
+      args: [fixturePath],
+    })
+    kernel.service.upsertPreset({
+      id: 'fake-cli-b',
+      display_name: 'Fake CLI B',
+      command: process.execPath,
+      args: [fixturePath],
+    })
+  })
+
+  afterEach(async () => {
+    await kernel.shutdown()
+    delete process.env.AGENT_STUDIO_HOME
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  const runCli = async (nodeId: string, args: string[]) => {
+    const token = kernel.db.getNodeAuthToken(nodeId) ?? 'missing-token'
+    const { stdout } = await execFileAsync(process.execPath, [studioCliPath, ...args], {
+      env: {
+        ...process.env,
+        AGENT_STUDIO_URL: kernel.server.url,
+        AGENT_STUDIO_TOKEN: token,
+        AGENT_STUDIO_NODE_ID: nodeId,
+      },
+      timeout: 8000,
+    })
+    return stdout
+  }
+
+  const createTeam = async () => {
+    const project = kernel.service.createProject({ name: 'handoff-e2e', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'agent-handoff',
+      preset_id: 'fake-cli',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+    return { task, root }
+  }
+
+  const readPid = async (node: AgentNode) => {
+    kernel.pty.writeInput(node.id, 'PIDINFO\r')
+    await waitFor(() => /PIDINFO \d+/.test(kernel.pty.peek(node, 30)))
+    const match = /PIDINFO (\d+)/.exec(kernel.pty.peek(node, 30))
+    expect(match).toBeTruthy()
+    return Number(match?.[1])
+  }
+
+  it('runs studio handoff on self: writes handoff.md, spawns a new PTY process, and delivers the handoff prompt', async () => {
+    const { task, root } = await createTeam()
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'worker-a', preset_id: 'fake-cli' },
+      root.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+    kernel.pty.writeInput(worker.id, 'continue\r')
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('CONTINUE[worker-a] 1'))
+    const oldPid = await readPid(worker)
+
+    const stdout = await runCli(worker.id, [
+      'handoff',
+      '--preset',
+      'fake-cli-b',
+      '--mode',
+      'default',
+      '--note',
+      'context nearly full; finish unit tests next',
+      '--json',
+    ])
+    const result = JSON.parse(stdout) as SwitchNodeResult
+    expect(result.handoff_queued).toBe(true)
+    expect(result.node.id).toBe(worker.id)
+    expect(result.node.preset_id).toBe('fake-cli-b')
+    const handoffFile = result.handoff_file ?? ''
+    expect(handoffFile).toBeTruthy()
+    expect(existsSync(handoffFile)).toBe(true)
+    expect(handoffFile).toContain(join('.agent-studio', 'tasks', task.id, 'handoffs'))
+    expect(handoffFile.endsWith('handoff.md')).toBe(true)
+    const handoffMd = readFileSync(handoffFile, 'utf8')
+    expect(handoffMd).toContain('context nearly full; finish unit tests next')
+    expect(handoffMd).toContain('worker-a')
+    expect(handoffMd).toContain('Fake CLI → Fake CLI B')
+
+    await waitFor(() => {
+      const screen = kernel.pty.peek(worker, 60)
+      return screen.includes('FAKE READY worker-a') && screen.includes('[Agent Studio 会话接力]')
+    }, 10000)
+    const screen = kernel.pty.peek(worker, 60)
+    expect(screen).toContain('handoff.md')
+    expect(screen).toContain('context nearly full; finish unit tests next')
+    expect(screen).toContain('无需再次发起 handoff')
+
+    const newPid = await readPid(worker)
+    expect(newPid).not.toBe(oldPid)
+
+    await waitFor(
+      () =>
+        kernel.service.snapshot().handoffs?.find((h) => h.node_id === worker.id)?.status ===
+        'delivered',
+      10000
+    )
+  })
+
+  it('lets a leader hand off a descendant via studio switch (default handoff) or bare-switch with --no-handoff', async () => {
+    const { task, root } = await createTeam()
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'worker-a', preset_id: 'fake-cli' },
+      root.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+    const oldPid = await readPid(worker)
+
+    const stdout = await runCli(root.id, [
+      'switch',
+      '@worker-a',
+      '--preset',
+      'fake-cli-b',
+      '--note',
+      'switching CLI to unblock you',
+    ])
+    expect(stdout).toContain(`Handoff started for worker-a (${worker.id}) -> preset=fake-cli-b`)
+    const handoffFile = /handoff_file=(.+)/.exec(stdout)?.[1]?.trim() ?? ''
+    expect(handoffFile).toBeTruthy()
+    expect(existsSync(handoffFile)).toBe(true)
+    expect(readFileSync(handoffFile, 'utf8')).toContain('switching CLI to unblock you')
+
+    await waitFor(
+      () =>
+        kernel.pty.peek(worker, 60).includes('FAKE READY worker-a') &&
+        kernel.pty.peek(worker, 60).includes('switching CLI to unblock you'),
+      10000
+    )
+    expect(kernel.db.getNode(worker.id)?.preset_id).toBe('fake-cli-b')
+    expect(await readPid(worker)).not.toBe(oldPid)
+
+    const bareStdout = await runCli(root.id, [
+      'switch',
+      '@worker-a',
+      '--preset',
+      'fake-cli',
+      '--no-handoff',
+      '--json',
+    ])
+    const bare = JSON.parse(bareStdout) as SwitchNodeResult
+    expect(bare.handoff_queued).toBe(false)
+    expect(bare.handoff_file).toBeNull()
+    expect(bare.node.preset_id).toBe('fake-cli')
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+    const handoffMessages = kernel.db
+      .listMessages(task.id, worker.id)
+      .filter((m) => m.body.includes('[Agent Studio 会话接力]'))
+    expect(handoffMessages).toHaveLength(1)
+  })
+
+  it('rejects subordinates switching ancestors, root, siblings, or bare-switching themselves', async () => {
+    const { task, root } = await createTeam()
+    const lead = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'sub-lead', preset_id: 'fake-cli' },
+      root.id
+    )
+    const sibling = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'sibling', preset_id: 'fake-cli' },
+      root.id
+    )
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: lead.id, name: 'leaf-worker', preset_id: 'fake-cli' },
+      lead.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY leaf-worker'))
+
+    await expect(runCli(worker.id, ['switch', '@sub-lead'])).rejects.toThrow(/Permission denied/)
+    await expect(runCli(worker.id, ['switch', 'parent'])).rejects.toThrow(/Permission denied/)
+    await expect(runCli(worker.id, ['switch', '@boss'])).rejects.toThrow(/Permission denied/)
+    await expect(runCli(worker.id, ['switch', '@sibling'])).rejects.toThrow(/Permission denied/)
+    await expect(runCli(lead.id, ['switch', '@sibling'])).rejects.toThrow(/Permission denied/)
+    await expect(runCli(worker.id, ['switch', 'self', '--no-handoff'])).rejects.toThrow(
+      /without handoff/
+    )
+    await expect(runCli(worker.id, ['handoff', '--no-handoff'])).rejects.toThrow(
+      /--no-handoff is not supported/
+    )
+
+    for (const node of [root, lead, sibling, worker]) {
+      expect(kernel.pty.isLive(node.id)).toBe(true)
+      expect(kernel.db.getNode(node.id)?.preset_id).toBe('fake-cli')
+    }
+  })
+
+  it('enforces a 30s cooldown on repeated agent-initiated handoffs for the same node while allowing master overrides', async () => {
+    const { task, root } = await createTeam()
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'worker-a', preset_id: 'fake-cli' },
+      root.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+
+    const first = JSON.parse(await runCli(worker.id, ['handoff', '--json'])) as SwitchNodeResult
+    expect(first.handoff_queued).toBe(true)
+    await waitFor(
+      () =>
+        kernel.service.snapshot().handoffs?.find((h) => h.node_id === worker.id)?.status ===
+        'delivered',
+      10000
+    )
+
+    await expect(runCli(worker.id, ['handoff'])).rejects.toThrow(/Handoff cooldown.*Retry in/i)
+    await expect(runCli(root.id, ['switch', '@worker-a'])).rejects.toThrow(/Handoff cooldown/i)
+
+    const res = await fetch(`${kernel.server.url}/rpc/node.switch`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer master-test-token',
+      },
+      body: JSON.stringify({
+        task_id: task.id,
+        target: worker.id,
+        preset_id: 'fake-cli-b',
+        handoff: true,
+      }),
+    })
+    const payload = (await res.json()) as { ok: boolean; data: SwitchNodeResult }
+    expect(res.ok).toBe(true)
+    expect(payload.ok).toBe(true)
+    expect(payload.data.handoff_queued).toBe(true)
+  })
+
+  it('politely rejects handoff on a brand-new node with no history without arming the cooldown', async () => {
+    const { root } = await createTeam()
+    await runCli(root.id, [
+      'recruit',
+      '--name',
+      'fresh-worker',
+      '--preset',
+      'fake-cli',
+      '--no-start',
+    ])
+    const fresh = kernel.db.listNodes(root.task_id).find((n) => n.name === 'fresh-worker')
+    expect(fresh?.status).toBe('stopped')
+    if (!fresh) throw new Error('fresh-worker was not recruited')
+
+    await expect(runCli(root.id, ['switch', '@fresh-worker'])).rejects.toThrow(
+      /尚无历史会话、运行日志或消息/
+    )
+    await expect(runCli(fresh.id, ['handoff'])).rejects.toThrow(/尚无历史会话、运行日志或消息/)
+    expect(kernel.db.getNode(fresh.id)?.status).toBe('stopped')
+    expect(kernel.pty.isLive(fresh.id)).toBe(false)
+
+    await runCli(root.id, ['start', '@fresh-worker'])
+    await waitFor(() => kernel.pty.peek(fresh, 20).includes('FAKE READY fresh-worker'))
+
+    const handedOff = JSON.parse(await runCli(fresh.id, ['handoff', '--json'])) as SwitchNodeResult
+    expect(handedOff.handoff_queued).toBe(true)
+    expect(existsSync(handedOff.handoff_file ?? '')).toBe(true)
+  })
+})

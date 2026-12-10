@@ -7,6 +7,7 @@ All commands run over the local Agent Studio control server using the session's 
 Commands taking `<target>` accept:
 - `<node-id>` or `@<node-id>` (e.g. `n-a1b2c3d4`, `@n-a1b2c3d4`)
 - `<name>` or `@<name>` (e.g. `ui-worker`, `@ui-worker`)
+- `self` — your own node (for `studio switch self`)
 - `parent` — your direct leader
 - `children` — all direct reports (broadcast)
 
@@ -104,6 +105,27 @@ studio interrupt @worker --message "Stop exploring X; implement Y first."
 ```
 
 Sends `Esc` to halt the current generation, optionally followed by a corrective message.
+
+## Handoff & CLI switching
+
+```bash
+# Hand off your own session (e.g. when context is nearly full or you want a fresh CLI)
+studio handoff
+studio handoff --note "Finished schema; next run pnpm test and report to parent"
+studio handoff --preset codex --model gpt-5 --mode full-access
+
+# Hand off or switch a descendant node (defaults to handoff)
+studio switch @worker --preset codex --note "Stuck on TUI prompt; continue in Codex"
+studio switch self --preset claude
+studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> descendant only)
+```
+
+- Both commands accept `--preset <id>`, `--model <m>`, `--mode <mode>`, `--session-id <id>`, and `--note "..."`. Omit `--preset` to keep the node's current CLI and start a fresh session.
+- Handoff writes `.agent-studio/tasks/<task-id>/handoffs/<ts>-<node-id>/handoff.md` (plus a terminal snapshot) and starts the new session with a short prompt pointing at that file. It refuses nodes that have no prior session, terminal log, or messages yet.
+- **Permissions & guardrails:**
+  - Agents can only target `self` or their own descendants — never ancestors, the root leader (unless you are the root leader targeting `self`), or siblings.
+  - `studio handoff` always hands off `self`. Bare self-switching (`studio switch self --no-handoff`) is rejected so an agent never silently drops its own context; only the desktop user or a leader targeting a descendant can use `--no-handoff`.
+  - Agent-initiated handoffs have a 30-second per-node cooldown to prevent a freshly handed-off session from immediately triggering another handoff on startup.
 
 ## Lifecycle & layout
 
