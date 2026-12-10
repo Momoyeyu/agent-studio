@@ -420,6 +420,74 @@ export const extractCommandSessionId = (command: string | null | undefined): str
   return null
 }
 
+const quoteCommandArg = (value: string): string =>
+  /[\s"']/.test(value) ? `"${value.replace(/(["\\])/g, '\\$1')}"` : value
+
+/**
+ * Point a simple custom startup command at the node's latest tracked session ID:
+ * replaces a stale embedded resume flag or appends resume args when missing.
+ * Leaves shell-wrapped (`sh -c ...`), chained (`&&`), or non-interactive (`codex exec`)
+ * commands untouched so extra arguments never land in the wrong process.
+ */
+export const syncCommandSessionId = (
+  command: string,
+  sessionId: string,
+  buildResumeArgs: (sessionId: string) => string[]
+): string => {
+  const trimmedCmd = command.trim()
+  const targetId = sessionId.trim()
+  if (!trimmedCmd || !targetId) return trimmedCmd
+
+  const { found } = scanSessionResumeArgs(trimmedCmd)
+  if (found.length > 0 && found.every((item) => item.sessionId === targetId)) {
+    return trimmedCmd
+  }
+
+  const { command: strippedCommand, stripped } = stripSessionResumeArgs(trimmedCmd)
+  if (!strippedCommand || findResidualSessionResume(strippedCommand)) return trimmedCmd
+
+  let baseTokens = tokenizePreservingQuotes(strippedCommand)
+  if (!stripped) {
+    // Wrapper commands (e.g. `mywrapper codex resume <short-id>`) hide the `codex` executable name,
+    // so strip an unquoted `resume <value>` subcommand pair before appending the tracked ID.
+    for (let i = 0; i < baseTokens.length; i++) {
+      const tok = baseTokens[i]
+      const next = baseTokens[i + 1]
+      if (tok?.value === 'resume' && !tok.quoted && next && isOptionValue(next)) {
+        baseTokens = [...baseTokens.slice(0, i), ...baseTokens.slice(i + 2)]
+        break
+      }
+    }
+  }
+  const baseCommand = baseTokens
+    .map((tok) => tok.raw)
+    .join(' ')
+    .trim()
+  if (!baseCommand) return trimmedCmd
+  const tokens = baseTokens
+  if (tokens.some((tok) => COMMAND_SEPARATORS.has(tok.value))) return trimmedCmd
+  const { name: commandName, index: execIndex } = resolveCommandName(tokens)
+  if (execIndex < 0) return trimmedCmd
+  if (
+    POSIX_SHELLS.has(commandName) ||
+    WINDOWS_SHELLS.has(commandName) ||
+    POWERSHELLS.has(commandName) ||
+    OTHER_INTERPRETERS.has(commandName)
+  ) {
+    return trimmedCmd
+  }
+  const firstArg = tokens
+    .slice(execIndex + 1)
+    .find((tok) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value))?.value
+  if (commandName === 'codex' && firstArg === 'exec') return trimmedCmd
+
+  const resumeArgs = buildResumeArgs(targetId).filter((tok) => tok.length > 0)
+  if (resumeArgs.length === 0) return trimmedCmd
+
+  const synced = [baseCommand, ...resumeArgs.map(quoteCommandArg)].join(' ')
+  return synced === trimmedCmd ? trimmedCmd : synced
+}
+
 export const getHandoffBoundaryError = (input: HandoffBoundaryInput): string | null => {
   const prevSession = input.previousSessionId?.trim() || null
   const rawCmd = input.usingCustomCommand ? input.nextStartupCommand?.trim() || null : null
