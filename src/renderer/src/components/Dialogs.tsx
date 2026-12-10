@@ -31,6 +31,10 @@ import {
   useToast,
 } from '@/ui'
 import {
+  findResidualSessionResume,
+  stripSessionResumeArgs,
+} from '../../../shared/handoff-command.ts'
+import {
   formatShortSessionId,
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
@@ -182,11 +186,13 @@ export const ModelCombobox = ({
   presetId,
   value,
   onChange,
+  disabled = false,
 }: {
   id?: string
   presetId: string
   value: string
   onChange: (model: string) => void
+  disabled?: boolean
 }) => {
   const [models, setModels] = useState<DiscoveredModel[]>([])
   const [defaultModel, setDefaultModel] = useState<string | null>(null)
@@ -226,6 +232,7 @@ export const ModelCombobox = ({
         value={value}
         onChange={onChange}
         options={options}
+        disabled={disabled}
         allowCustom
         customTag="custom"
         countLabel="models"
@@ -401,6 +408,53 @@ const StartupCommandSection = ({
   )
 }
 
+const SessionIdField = ({
+  id,
+  label,
+  preset,
+  value,
+  onChange,
+  disabled = false,
+}: {
+  id?: string
+  label: string
+  preset: CommandPreset | undefined
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+}) => {
+  const rootId = preset?.base_preset_id ?? preset?.id
+  const caps = rootId ? PUBLIC_CLI_CAPABILITIES[rootId] : undefined
+  const resumePreview = caps?.resume_args?.(value.trim() || '<session-id>').join(' ')
+
+  return (
+    <Field
+      label={label}
+      htmlFor={id}
+      hint={
+        resumePreview ? (
+          <span title={resumePreview} className="break-all font-mono text-[11.5px]">
+            启动参数：{resumePreview}
+          </span>
+        ) : (
+          '当前 CLI 未配置会话恢复参数'
+        )
+      }
+    >
+      <Input
+        id={id}
+        aria-label={label}
+        spellCheck={false}
+        placeholder="留空开启新会话"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className="font-mono text-[13px]"
+      />
+    </Field>
+  )
+}
+
 export const TaskDialog = ({
   open,
   onOpenChange,
@@ -417,6 +471,7 @@ export const TaskDialog = ({
     mode: PermissionMode
     model: string | null
     startup_command: string | null
+    session_id: string | null
   }) => Promise<void>
 }) => {
   const formId = useId()
@@ -424,6 +479,7 @@ export const TaskDialog = ({
   const rootNameId = useId()
   const presetSelectId = useId()
   const modelId = useId()
+  const sessionInputId = useId()
   const startupCmdId = useId()
   const defaultPreset = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
   const [name, setName] = useState('')
@@ -431,6 +487,7 @@ export const TaskDialog = ({
   const [presetId, setPresetId] = useState(defaultPreset)
   const [mode, setMode] = useState<PermissionMode>('auto')
   const [model, setModel] = useState('')
+  const [sessionId, setSessionId] = useState('')
   const [startupCommand, setStartupCommand] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -443,6 +500,7 @@ export const TaskDialog = ({
     if (open) {
       setPresetId(defaultPreset)
       setRootName('boss')
+      setSessionId('')
       setStartupCommand('')
       setError('')
     }
@@ -464,14 +522,16 @@ export const TaskDialog = ({
         name: name.trim(),
         root_name: rootName.trim() || 'boss',
         preset_id: presetId,
-        mode,
-        model: model.trim() || null,
+        mode: usingCustomCommand ? 'default' : mode,
+        model: usingCustomCommand ? null : model.trim() || null,
         startup_command: startupCommand.trim() || null,
+        session_id: usingCustomCommand ? null : sessionId.trim() || null,
       })
       onOpenChange(false)
       setName('')
       setRootName('boss')
       setModel('')
+      setSessionId('')
       setStartupCommand('')
     } catch (err) {
       setError(errorMessage(err))
@@ -517,7 +577,7 @@ export const TaskDialog = ({
             />
           </Field>
         </div>
-        <div className={cn('space-y-4 transition-opacity', usingCustomCommand && 'opacity-50')}>
+        <div className="space-y-4">
           <Field label="CLI" htmlFor={presetSelectId}>
             <PresetPicker
               id={presetSelectId}
@@ -535,9 +595,31 @@ export const TaskDialog = ({
               options={modeOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
               value={mode}
               onChange={setMode}
+              disabled={usingCustomCommand}
             />
           </Field>
-          <ModelCombobox id={modelId} presetId={presetId} value={model} onChange={setModel} />
+          <div className="grid grid-cols-2 gap-3.5">
+            <ModelCombobox
+              id={modelId}
+              presetId={presetId}
+              value={model}
+              onChange={setModel}
+              disabled={usingCustomCommand}
+            />
+            <SessionIdField
+              id={sessionInputId}
+              label="Session ID（可选）"
+              preset={selectedPreset}
+              value={sessionId}
+              onChange={setSessionId}
+              disabled={usingCustomCommand}
+            />
+          </div>
+          {usingCustomCommand && (
+            <p className="text-[12px] text-muted">
+              使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定
+            </p>
+          )}
         </div>
         <StartupCommandSection
           id={startupCmdId}
@@ -569,6 +651,7 @@ export const RecruitDialog = ({
     mode: PermissionMode
     model: string | null
     startup_command: string | null
+    session_id: string | null
     brief: string | null
   }) => Promise<void>
 }) => {
@@ -576,6 +659,7 @@ export const RecruitDialog = ({
   const nameId = useId()
   const presetSelectId = useId()
   const modelId = useId()
+  const sessionInputId = useId()
   const startupCmdId = useId()
   const briefId = useId()
   const [name, setName] = useState('')
@@ -583,6 +667,7 @@ export const RecruitDialog = ({
   const [role, setRole] = useState<NodeRole>('worker')
   const [mode, setMode] = useState<PermissionMode>('full-access')
   const [model, setModel] = useState('')
+  const [sessionId, setSessionId] = useState('')
   const [startupCommand, setStartupCommand] = useState('')
   const [brief, setBrief] = useState('')
   const [error, setError] = useState('')
@@ -612,9 +697,10 @@ export const RecruitDialog = ({
         name: name.trim(),
         preset_id: presetId,
         role,
-        mode,
-        model: model.trim() || null,
+        mode: usingCustomCommand ? 'default' : mode,
+        model: usingCustomCommand ? null : model.trim() || null,
         startup_command: startupCommand.trim() || null,
+        session_id: usingCustomCommand ? null : sessionId.trim() || null,
         brief: brief.trim() || null,
       })
       onClose()
@@ -664,7 +750,7 @@ export const RecruitDialog = ({
             />
           </Field>
         </div>
-        <div className={cn('space-y-4 transition-opacity', usingCustomCommand && 'opacity-50')}>
+        <div className="space-y-4">
           <Field label="CLI" htmlFor={presetSelectId}>
             <PresetPicker
               id={presetSelectId}
@@ -682,9 +768,31 @@ export const RecruitDialog = ({
               options={modeOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
               value={mode}
               onChange={setMode}
+              disabled={usingCustomCommand}
             />
           </Field>
-          <ModelCombobox id={modelId} presetId={presetId} value={model} onChange={setModel} />
+          <div className="grid grid-cols-2 gap-3.5">
+            <ModelCombobox
+              id={modelId}
+              presetId={presetId}
+              value={model}
+              onChange={setModel}
+              disabled={usingCustomCommand}
+            />
+            <SessionIdField
+              id={sessionInputId}
+              label="Session ID（可选）"
+              preset={selectedPreset}
+              value={sessionId}
+              onChange={setSessionId}
+              disabled={usingCustomCommand}
+            />
+          </div>
+          {usingCustomCommand && (
+            <p className="text-[12px] text-muted">
+              使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定
+            </p>
+          )}
         </div>
         <StartupCommandSection
           id={startupCmdId}
@@ -1211,13 +1319,32 @@ export const SwitchAgentDialog = ({
   const targetSessionId = sessionId.trim() || null
   const targetStartupCmd = startupCommand.trim() || null
 
+  const strippedHandoffCmd = useMemo(
+    () => (handoff && usingCustomCommand ? stripSessionResumeArgs(startupCommand) : null),
+    [handoff, usingCustomCommand, startupCommand]
+  )
+
   const handoffBoundaryError = useMemo(() => {
     if (!handoff) return ''
     if (!usingCustomCommand && currentSessionId && targetSessionId === currentSessionId) {
       return '不能向同一个会话接力：目标 Session ID 与当前会话相同，请留空开启全新会话或填入其他会话。'
     }
-    if (usingCustomCommand && currentStartupCmd && targetStartupCmd === currentStartupCmd) {
-      return '不能向同一个自定义启动指令接力，请更换目标指令或改用预设开启全新会话。'
+    if (usingCustomCommand && targetStartupCmd) {
+      const cleaned = stripSessionResumeArgs(targetStartupCmd)
+      const residual = cleaned.command ? findResidualSessionResume(cleaned.command) : null
+      if (currentSessionId && residual?.sessionId === currentSessionId) {
+        return '不能向同一个会话接力：自定义启动指令仍包含指向前序会话的恢复参数，请移除该参数以开启全新会话。'
+      }
+      if (
+        cleaned.command &&
+        selectedPreset?.id === node.preset_id &&
+        /(?:^|\s)(?:--continue|-c|--last)(?=["']?(?:\s|$))/.test(cleaned.command)
+      ) {
+        return '自定义启动指令仍包含无法自动移除的 --continue / --last 参数，请移除该参数以开启全新会话。'
+      }
+      if (currentStartupCmd && targetStartupCmd === currentStartupCmd && residual) {
+        return `自定义启动指令中的 ${residual.flag} 参数无法安全自动移除，请手动移除会话恢复参数或改用预设开启全新会话。`
+      }
     }
     return ''
   }, [
@@ -1227,6 +1354,8 @@ export const SwitchAgentDialog = ({
     targetSessionId,
     currentStartupCmd,
     targetStartupCmd,
+    selectedPreset?.id,
+    node.preset_id,
   ])
 
   const handlePresetChange = (nextId: string) => {
@@ -1241,13 +1370,8 @@ export const SwitchAgentDialog = ({
   const handleHandoffChange = (next: boolean) => {
     setHandoff(next)
     setError('')
-    if (next) {
-      if (currentSessionId && sessionId.trim() === currentSessionId) {
-        setSessionId('')
-      }
-      if (currentStartupCmd && startupCommand.trim() === currentStartupCmd) {
-        setStartupCommand('')
-      }
+    if (next && currentSessionId && sessionId.trim() === currentSessionId) {
+      setSessionId('')
     }
   }
 
@@ -1345,7 +1469,7 @@ export const SwitchAgentDialog = ({
           )}
         </div>
 
-        <div className={cn('space-y-3.5 transition-opacity', usingCustomCommand && 'opacity-50')}>
+        <div className="space-y-3.5">
           <Field label="目标 CLI" htmlFor={presetSelectId}>
             <PresetPicker
               id={presetSelectId}
@@ -1360,24 +1484,34 @@ export const SwitchAgentDialog = ({
               options={modeOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
               value={mode}
               onChange={setMode}
+              disabled={usingCustomCommand}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3.5">
-            <ModelCombobox id={modelId} presetId={presetId} value={model} onChange={setModel} />
-            <Field label="目标 Session ID" htmlFor={sessionInputId}>
-              <Input
-                id={sessionInputId}
-                spellCheck={false}
-                placeholder="留空开启新会话"
-                value={sessionId}
-                onChange={(e) => {
-                  setSessionId(e.target.value)
-                  setError('')
-                }}
-                className="font-mono text-[13px]"
-              />
-            </Field>
+            <ModelCombobox
+              id={modelId}
+              presetId={presetId}
+              value={model}
+              onChange={setModel}
+              disabled={usingCustomCommand}
+            />
+            <SessionIdField
+              id={sessionInputId}
+              label="目标 Session ID"
+              preset={selectedPreset}
+              value={sessionId}
+              disabled={usingCustomCommand}
+              onChange={(v) => {
+                setSessionId(v)
+                setError('')
+              }}
+            />
           </div>
+          {usingCustomCommand && (
+            <p className="text-[12px] text-muted">
+              使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定
+            </p>
+          )}
         </div>
 
         <StartupCommandSection
@@ -1389,6 +1523,16 @@ export const SwitchAgentDialog = ({
             setError('')
           }}
         />
+        {strippedHandoffCmd?.stripped && (
+          <div className="-mt-2 space-y-1 px-1 text-[12px] text-muted">
+            <p>接力启动时将自动移除会话恢复参数，以全新会话启动</p>
+            {strippedHandoffCmd.command && (
+              <p className="break-all font-mono text-[11.5px] text-faint">
+                实际执行：{strippedHandoffCmd.command}
+              </p>
+            )}
+          </div>
+        )}
 
         <div
           className={cn(
@@ -1401,7 +1545,7 @@ export const SwitchAgentDialog = ({
               <p className="text-[13.5px] font-medium text-ink">接力交接</p>
               <p className="mt-0.5 text-[12px] text-muted">
                 {handoff
-                  ? '启动后自动向新会话发送交接提示，引导其按需读取前序记录并继续任务。'
+                  ? '启动后自动向新会话发送交接提示，引导其继承前序上下文，并在有未完成事项时继续。'
                   : '直接切换为目标 CLI 或会话，不携带前序会话上下文。'}
               </p>
             </label>

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
+import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
@@ -83,6 +84,116 @@ describe('StudioService hierarchy & workspace isolation', () => {
         preset_id: 'claude',
       })
       expect(named.root.name).toBe('architect')
+    } finally {
+      db.close()
+    }
+  })
+
+  it('persists first-class session_id on createTask and recruit and composes launch resume args', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const sessionId = '11111111-2222-4333-8444-555555555555'
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      db.upsertPreset({
+        id: 'team-claude',
+        base_preset_id: 'claude',
+        display_name: 'Team Claude',
+        command: 'claude-wrapper',
+        args: [],
+      })
+
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'resume-root',
+        preset_id: 'team-claude',
+        mode: 'auto',
+        model: 'claude-sonnet-4-5',
+        session_id: `  ${sessionId}  `,
+      })
+      expect(root.session_id).toBe(sessionId)
+      expect(db.getNode(root.id)?.session_id).toBe(sessionId)
+      expect(buildNodeLaunch(db, root)).toMatchObject({
+        command: 'claude-wrapper',
+        args: [
+          '--permission-mode',
+          'acceptEdits',
+          '--model',
+          'claude-sonnet-4-5',
+          '--resume',
+          sessionId,
+        ],
+      })
+
+      const codexWorker = await service.recruit(
+        {
+          task_id: task.id,
+          parent_id: root.id,
+          name: 'codex-worker',
+          preset_id: 'codex',
+          mode: 'full-access',
+          session_id: sessionId,
+        },
+        root.id
+      )
+      expect(codexWorker.session_id).toBe(sessionId)
+      expect(buildNodeLaunch(db, codexWorker).args).toEqual([
+        '--dangerously-bypass-approvals-and-sandbox',
+        'resume',
+        sessionId,
+      ])
+
+      const kimiWorker = await service.recruit(
+        {
+          task_id: task.id,
+          parent_id: root.id,
+          name: 'kimi-worker',
+          preset_id: 'kimi',
+          mode: 'default',
+          session_id: 'session_9876543210abcdef',
+        },
+        root.id
+      )
+      expect(buildNodeLaunch(db, kimiWorker).args).toEqual([
+        '--session',
+        'session_9876543210abcdef',
+      ])
+
+      const blankSession = await service.recruit(
+        {
+          task_id: task.id,
+          parent_id: root.id,
+          name: 'fresh-worker',
+          preset_id: 'claude',
+          mode: 'default',
+          session_id: '   ',
+        },
+        root.id
+      )
+      expect(blankSession.session_id).toBeNull()
+      expect(buildNodeLaunch(db, blankSession).args).toEqual([])
+
+      const customCmdWorker = await service.recruit(
+        {
+          task_id: task.id,
+          parent_id: root.id,
+          name: 'custom-cmd-worker',
+          preset_id: 'claude',
+          startup_command: 'claude --model opus',
+          session_id: sessionId,
+        },
+        root.id
+      )
+      expect(customCmdWorker.session_id).toBeNull()
+      expect(customCmdWorker.model).toBeNull()
+
+      const customCmdTask = await service.createTask({
+        project_id: project.id,
+        name: 'custom-cmd-task',
+        preset_id: 'claude',
+        startup_command: 'claude --model opus',
+        session_id: sessionId,
+      })
+      expect(customCmdTask.root.session_id).toBeNull()
     } finally {
       db.close()
     }
