@@ -98,6 +98,15 @@ if (transcriptOff) {
   console.log('Transcript saving is off - inherited CLAUDE_CODE_CHILD_SESSION marker')
 }
 
+let startDelays = {}
+try {
+  startDelays = JSON.parse(process.env.FAKE_SESSION_START_DELAYS || '{}')
+} catch {}
+const startDelayMs = Number(startDelays[name] ?? 0)
+if (startDelayMs > 0) {
+  await new Promise((resolve) => setTimeout(resolve, startDelayMs))
+}
+
 let sessionId = forkSession(resumeArg, { inPlace: Boolean(process.env.FAKE_RESUME_INPLACE) })
 process.stdout.write(`SESSION_READY[${name}] ${sessionId}\n❯ `)
 
