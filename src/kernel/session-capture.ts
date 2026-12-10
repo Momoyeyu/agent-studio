@@ -1,4 +1,13 @@
-import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  globSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -70,10 +79,12 @@ const normalizePathKey = (p: string): string => {
   const resolved = resolve(p)
   let key: string
   try {
-    key = realpathSync(resolved).replace(/[\\/]+$/, '')
+    key = realpathSync(resolved)
   } catch {
-    key = resolved.replace(/[\\/]+$/, '')
+    key = resolved
   }
+  const trimmed = key.replace(/[\\/]+$/, '')
+  key = trimmed || key
   return process.platform === 'win32' ? key.replace(/^\\\\\?\\/, '').toLowerCase() : key
 }
 
@@ -133,17 +144,52 @@ const buildBrandGlobPatterns = (
   return patterns
 }
 
-const readCodexSessionCwd = (file: string): string | null => {
+const readHeadUtf8 = (file: string, maxBytes: number): string => {
+  let fd: number | null = null
   try {
-    const firstChunk = readFileSync(file, 'utf8').slice(0, 4096)
-    const firstLine = firstChunk.split('\n')[0]
-    if (!firstLine) return null
+    fd = openSync(file, 'r')
+    const buf = Buffer.alloc(maxBytes)
+    const bytesRead = readSync(fd, buf, 0, maxBytes, 0)
+    return buf.subarray(0, bytesRead).toString('utf8')
+  } catch {
+    return ''
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+}
+
+const readCodexSessionCwd = (file: string): string | null => {
+  const firstLine = readHeadUtf8(file, 4096).split('\n')[0]
+  if (!firstLine) return null
+  try {
     const parsed = JSON.parse(firstLine) as { payload?: { cwd?: string }; cwd?: string }
     const found = parsed.payload?.cwd ?? parsed.cwd
     return typeof found === 'string' && found.trim() ? normalizePathKey(found) : null
   } catch {
     return null
   }
+}
+
+const readClaudeSessionCwd = (file: string): string | null => {
+  for (const line of readHeadUtf8(file, 16384).split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('{')) continue
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        cwd?: string
+        attachment?: { snapshot?: { workingDirectory?: string } }
+      }
+      const found = parsed.cwd ?? parsed.attachment?.snapshot?.workingDirectory
+      if (typeof found === 'string' && found.trim()) return normalizePathKey(found)
+    } catch {
+      // Skip partial trailing line while the CLI is writing.
+    }
+  }
+  return null
 }
 
 const kimiCodeIndexFiles = (roots: string[]): string[] => {
@@ -353,17 +399,26 @@ const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined)
 export const extractSessionIdFromCommand = (command: string | null | undefined): string | null =>
   extractCommandSessionId(command)
 
+export interface SessionCaptureCandidate {
+  id: string
+  mtimeMs: number
+}
+
 export interface SessionCaptureInput {
   spec: SessionCaptureSpec | undefined
   brand?: string
   preset?: Pick<CommandPreset, 'id' | 'base_preset_id' | 'command' | 'args' | 'env'> | null
   cwd: string
   startedAt: number
+  initialSessionId?: string | null
   getOutput: () => string
+  getOutputLength?: () => number
   signal: AbortSignal
   onCapture: (sessionId: string) => void
   timeoutMs?: number
   excludeSessionIds?: Iterable<string>
+  isSessionClaimed?: (sessionId: string) => boolean
+  shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
 }
 
 export interface SessionCaptureHandle {
@@ -392,66 +447,100 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   // Snapshot pre-existing state synchronously BEFORE the child writes anything
-  const existingFiles = new Set<string>()
+  const knownFileMtimes = new Map<string, number>()
   for (const pat of globPatterns) {
-    for (const file of listFilesMatching(pat)) existingFiles.add(file)
+    for (const file of listFilesMatching(pat)) {
+      try {
+        knownFileMtimes.set(file, statSync(file).mtimeMs)
+      } catch {}
+    }
   }
-  const initialAgyLast = new Map<string, string | null>()
+  const lastAgyLast = new Map<string, string | null>()
   for (const file of agyLastFiles) {
-    initialAgyLast.set(file, readAgyLastConversationForCwd(file, normalizedCwd))
+    lastAgyLast.set(file, readAgyLastConversationForCwd(file, normalizedCwd))
   }
-  const initialKimiIds = brand === 'kimi' ? snapshotKimiCodeIds(kimiIndexFiles) : new Set<string>()
-  const initialOpenCodeIds = brand === 'opencode' ? snapshotOpenCodeIds(roots) : new Set<string>()
+  const seenKimiIds = brand === 'kimi' ? snapshotKimiCodeIds(kimiIndexFiles) : new Set<string>()
+  const seenOpenCodeIds = brand === 'opencode' ? snapshotOpenCodeIds(roots) : new Set<string>()
   for (const id of excludedIds) {
-    initialKimiIds.add(id)
-    initialOpenCodeIds.add(id)
+    seenKimiIds.add(id)
+    seenOpenCodeIds.add(id)
   }
 
-  let captured: string | null = null
+  let captured: string | null = input.initialSessionId?.trim() || null
+  let boundFile: string | null = null
+  let boundFileMtimeMs = startedAt
+  if (captured) {
+    for (const [file, mtimeMs] of knownFileMtimes) {
+      if (sessionIdFromFile(file) === captured) {
+        boundFile = file
+        boundFileMtimeMs = mtimeMs
+        break
+      }
+    }
+  }
+  let scannedStdoutOffset = 0
   let stopped = false
 
-  const emit = (sessionId: string): string | null => {
+  const isUnavailable = (sessionId: string): boolean =>
+    excludedIds.has(sessionId) ||
+    sessionId === captured ||
+    Boolean(input.isSessionClaimed?.(sessionId))
+
+  const emit = (sessionId: string, file?: string, mtimeMs?: number): string | null => {
     const trimmed = sessionId.trim()
-    if (!trimmed || excludedIds.has(trimmed)) return null
-    if (!captured) {
-      captured = trimmed
-      onCapture(trimmed)
+    if (!trimmed || isUnavailable(trimmed)) return null
+    captured = trimmed
+    if (file) {
+      boundFile = file
+      boundFileMtimeMs = mtimeMs ?? Date.now()
     }
-    return captured
+    onCapture(trimmed)
+    return trimmed
+  }
+
+  const scanStdout = (): string | null => {
+    const clean = stripAnsi(input.getOutput())
+    let slice = clean
+    const totalLength = input.getOutputLength?.()
+    if (totalLength !== undefined) {
+      const bufferStart = Math.max(0, totalLength - clean.length)
+      const from = Math.max(bufferStart, scannedStdoutOffset - 128)
+      slice = clean.slice(from - bufferStart)
+      scannedStdoutOffset = totalLength
+    }
+    if (!slice) return null
+    for (const regex of stdoutRegexes) {
+      const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
+      const globalRe = new RegExp(regex.source, flags)
+      let latest: string | null = null
+      for (const match of slice.matchAll(globalRe)) {
+        const candidate = match[1]?.trim()
+        if (candidate && !isUnavailable(candidate)) latest = candidate
+      }
+      if (latest) {
+        const emitted = emit(latest)
+        if (emitted) return emitted
+      }
+    }
+    return null
   }
 
   const probeOnce = (): string | null => {
-    if (captured) return captured
-
     // 1. Check stdout regexes (handles exit banners & startup banners; skips excluded predecessor IDs)
     if (stdoutRegexes.length > 0) {
-      const clean = stripAnsi(input.getOutput())
-      for (const regex of stdoutRegexes) {
-        const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
-        const globalRe = new RegExp(regex.source, flags)
-        for (const match of clean.matchAll(globalRe)) {
-          const candidate = match[1]?.trim()
-          if (candidate && !excludedIds.has(candidate)) {
-            const emitted = emit(candidate)
-            if (emitted) return emitted
-          }
-        }
-      }
+      const emitted = scanStdout()
+      if (emitted) return emitted
     }
 
     // 2. For AGY: check workspace-keyed cache/last_conversations.json first (exact cwd match!)
     if (brand === 'agy') {
       for (const file of agyLastFiles) {
         const current = readAgyLastConversationForCwd(file, normalizedCwd)
-        const before = initialAgyLast.get(file) ?? null
-        if (
-          current &&
-          current !== before &&
-          !excludedIds.has(current) &&
-          UUID_EXACT.test(current)
-        ) {
+        const before = lastAgyLast.get(file) ?? null
+        if (current && current !== before && !isUnavailable(current) && UUID_EXACT.test(current)) {
           try {
             if (statSync(file).mtimeMs >= startedAt - 2000) {
+              lastAgyLast.set(file, current)
               const emitted = emit(current)
               if (emitted) return emitted
             }
@@ -472,8 +561,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
         const entries = readKimiCodeIndexEntries(file)
         for (let i = entries.length - 1; i >= 0; i -= 1) {
           const entry = entries[i]
-          if (entry && !initialKimiIds.has(entry.sessionId) && entry.workDir === normalizedCwd) {
-            return emit(entry.sessionId)
+          if (entry && entry.workDir === normalizedCwd && !seenKimiIds.has(entry.sessionId)) {
+            seenKimiIds.add(entry.sessionId)
+            const emitted = emit(entry.sessionId)
+            if (emitted) return emitted
           }
         }
       }
@@ -481,53 +572,97 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
 
     // 3. For OpenCode: check SQLite session table
     if (brand === 'opencode') {
-      const found = queryNewestOpenCodeSession(roots, normalizedCwd, startedAt, initialOpenCodeIds)
-      if (found) return emit(found)
+      const found = queryNewestOpenCodeSession(roots, normalizedCwd, startedAt, seenOpenCodeIds)
+      if (found) {
+        seenOpenCodeIds.add(found)
+        const emitted = emit(found)
+        if (emitted) return emitted
+      }
     }
 
-    // 4. Glob-based new session file detection across all roots (including wrapper homes!)
+    // 4. Glob-based session file detection across all roots (including wrapper homes!)
     if (globPatterns.length > 0) {
+      if (boundFile) {
+        try {
+          boundFileMtimeMs = Math.max(boundFileMtimeMs, statSync(boundFile).mtimeMs)
+        } catch {}
+      }
       let newest: { file: string; id: string; mtimeMs: number } | null = null
+      let deferred = false
       for (const pat of globPatterns) {
         for (const file of listFilesMatching(pat)) {
-          if (existingFiles.has(file)) continue
+          if (knownFileMtimes.has(file)) continue
+          let mtimeMs: number
           try {
-            const stat = statSync(file)
-            if (stat.mtimeMs < startedAt - 2000) continue
-            let id = ''
-            if (brand === 'kimi') {
-              if (
-                file.endsWith('state.json') ||
-                file.endsWith('wire.jsonl') ||
-                file.endsWith('context.jsonl')
-              ) {
-                const parsed = readKimiSessionDirAndCwd(file)
-                if (parsed.cwd && parsed.cwd !== normalizedCwd) continue
-                id = parsed.id
-              } else {
-                id = sessionIdFromFile(file)
+            mtimeMs = statSync(file).mtimeMs
+          } catch {
+            continue
+          }
+          if (mtimeMs < startedAt - 2000) {
+            knownFileMtimes.set(file, mtimeMs)
+            continue
+          }
+          let id = ''
+          if (brand === 'kimi') {
+            if (
+              file.endsWith('state.json') ||
+              file.endsWith('wire.jsonl') ||
+              file.endsWith('context.jsonl')
+            ) {
+              const parsed = readKimiSessionDirAndCwd(file)
+              if (parsed.cwd && parsed.cwd !== normalizedCwd) {
+                knownFileMtimes.set(file, mtimeMs)
+                continue
               }
+              id = parsed.id
             } else {
               id = sessionIdFromFile(file)
             }
-            if (!id || excludedIds.has(id)) continue
-            if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
+          } else {
+            id = sessionIdFromFile(file)
+          }
+          if (!id || isUnavailable(id)) {
+            knownFileMtimes.set(file, mtimeMs)
+            continue
+          }
+          if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
+            knownFileMtimes.set(file, mtimeMs)
+            continue
+          }
+          if (brand === 'codex' || brand === 'claude') {
+            const metaCwd =
+              brand === 'codex' ? readCodexSessionCwd(file) : readClaudeSessionCwd(file)
+            if (metaCwd && metaCwd !== normalizedCwd) {
+              knownFileMtimes.set(file, mtimeMs)
               continue
             }
-            if (brand === 'codex') {
-              const metaCwd = readCodexSessionCwd(file)
-              if (metaCwd && metaCwd !== normalizedCwd) continue
-            }
-            if (!newest || stat.mtimeMs > newest.mtimeMs) {
-              newest = { file, id, mtimeMs: stat.mtimeMs }
-            }
-          } catch {}
+          }
+          // Once bound to a session, only follow newer activity (e.g. /clear or --resume forks)
+          // and yield startup-created files to unbound peers sharing the same cwd first.
+          if (captured && mtimeMs < boundFileMtimeMs) {
+            knownFileMtimes.set(file, mtimeMs)
+            continue
+          }
+          if (input.shouldDeferNewSession?.({ id, mtimeMs })) {
+            deferred = true
+            continue
+          }
+          knownFileMtimes.set(file, mtimeMs)
+          if (!newest || mtimeMs > newest.mtimeMs) {
+            newest = { file, id, mtimeMs }
+          }
         }
       }
-      if (newest) return emit(newest.id)
+      if (newest) {
+        const picked = newest as { file: string; id: string; mtimeMs: number }
+        const emitted = emit(picked.id, picked.file, picked.mtimeMs)
+        if (emitted) return emitted
+      } else if (deferred) {
+        return null
+      }
     }
 
-    return null
+    return captured
   }
 
   const hasAnyDetector =
@@ -541,8 +676,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     if (!hasAnyDetector) return
     const deadline = input.timeoutMs ? Date.now() + input.timeoutMs : Number.POSITIVE_INFINITY
     const fastUntil = Date.now() + 12000
-    while (!stopped && !signal.aborted && !captured && Date.now() < deadline) {
-      if (probeOnce()) return
+    while (!stopped && !signal.aborted && Date.now() < deadline) {
+      probeOnce()
       const interval = Date.now() < fastUntil ? 350 : 1500
       await new Promise<void>((r) => {
         const timer = setTimeout(r, interval)
@@ -566,11 +701,20 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
 }
 
 export const captureSessionId = async (input: SessionCaptureInput): Promise<void> => {
-  const handle = startSessionCapture({
-    ...input,
-    timeoutMs: input.timeoutMs ?? 25000,
+  let handle: SessionCaptureHandle | null = null
+  await new Promise<void>((resolveDone) => {
+    handle = startSessionCapture({
+      ...input,
+      timeoutMs: input.timeoutMs ?? 25000,
+      onCapture: (id) => {
+        input.onCapture(id)
+        queueMicrotask(() => handle?.stop())
+        resolveDone()
+      },
+    })
+    if (input.signal.aborted) resolveDone()
+    else void handle.done.then(resolveDone)
   })
-  await handle.done
 }
 
 const isExistingFile = (path: string): boolean => {
