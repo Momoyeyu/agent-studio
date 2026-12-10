@@ -466,7 +466,7 @@ setInterval(() => {}, 10000);
     const bossTail = kernel.pty.peek(root, 60)
     expect(bossTail).toContain('[Agent Studio 会话接力]')
     expect(bossTail).toContain('quota exhausted mid-task')
-    expect(bossTail).toContain('最近发送的 5 条')
+    expect(bossTail).toContain('请先阅读交接摘要继承上下文')
     expect(bossTail).toContain('studio whoami')
 
     const deliveredMsgs = kernel.db
