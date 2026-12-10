@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isAgentBusyScreen, isPromptReady } from '../../src/kernel/input-writer.ts'
 import {
   advanceImeContext,
+  attachTerminalImeContext,
   getTextareaContextChar,
 } from '../../src/renderer/src/components/ime-context.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
@@ -186,5 +187,112 @@ describe('IME textarea surrounding context tracking', () => {
     const afterBackspace = advanceImeContext(withEmoji, '\x7f') ?? ''
     expect(afterBackspace).toBe('1')
     expect(getTextareaContextChar(afterBackspace)).toBe('1')
+  })
+
+  it('decodes Kitty CSI-u digits with associated text, shifted keys, and backspace', () => {
+    // Flag 8|16 (REPORT_ALL_KEYS_AS_ESCAPE_CODES | REPORT_ASSOCIATED_TEXT) emits `\x1b[49;;49u`.
+    let ctx = advanceImeContext('', '\u001b[49;;49u') ?? ''
+    expect(ctx).toBe('1')
+    expect(getTextareaContextChar(ctx)).toBe('1')
+
+    // Key release must not clear or duplicate context.
+    expect(advanceImeContext(ctx, '\u001b[49;1:3u')).toBeNull()
+    expect(advanceImeContext(ctx, '\u001b[49;;49u\u001b[49;1:3u')).toBe('11')
+
+    // Explicit modifier=1 and alternate shifted key (Shift+1 -> '!').
+    ctx = advanceImeContext('1', '\u001b[50;1u') ?? ''
+    expect(ctx).toBe('12')
+    ctx = advanceImeContext(ctx, '\u001b[49:33;2;33u') ?? ''
+    expect(ctx).toBe('12!')
+    expect(getTextareaContextChar(ctx)).toBe('!')
+
+    // Plain and CapsLock-modified Kitty backspace pop a single code point; Shift+Backspace resets.
+    ctx = advanceImeContext('12', '\u001b[127u') ?? ''
+    expect(ctx).toBe('1')
+    ctx = advanceImeContext(ctx, '\u001b[127;65u') ?? ''
+    expect(ctx).toBe('')
+    expect(advanceImeContext('12', '\u001b[127;2u')).toBe('')
+  })
+})
+
+describe('IME helper textarea synchronization timing', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const createTextareaStub = () => {
+    const target = new EventTarget()
+    const textarea = Object.assign(target, {
+      value: '',
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange(start: number, end: number) {
+        textarea.selectionStart = start
+        textarea.selectionEnd = end
+      },
+    })
+    return textarea
+  }
+
+  it('syncs digit context synchronously before an immediate following IME punctuation keydown', () => {
+    vi.useFakeTimers()
+    const textarea = createTextareaStub()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const handle = attachTerminalImeContext({ textarea } as unknown as Parameters<
+      typeof attachTerminalImeContext
+    >[0])
+    try {
+      // Plain keydown or Kitty CSI-u keydown delivers data synchronously inside keydown.
+      handle.onTerminalData('\u001b[49;;49u')
+      expect(textarea.value).toBe('1')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+
+      handle.onTerminalData('\x7f')
+      handle.onTerminalData('2')
+      expect(textarea.value).toBe('2')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+    } finally {
+      handle.dispose()
+    }
+  })
+
+  it('does not clobber textarea while an IME composition or 229 key is being read by xterm', async () => {
+    vi.useFakeTimers()
+    const textarea = createTextareaStub()
+    vi.stubGlobal('window', { setTimeout, clearTimeout })
+    vi.stubGlobal('document', { activeElement: textarea })
+
+    const handle = attachTerminalImeContext({ textarea } as unknown as Parameters<
+      typeof attachTerminalImeContext
+    >[0])
+    try {
+      textarea.dispatchEvent(new Event('compositionstart'))
+      handle.onTerminalData('draft')
+      expect(textarea.value).toBe('')
+
+      // Browser commits candidate "1" at compositionend; xterm reads it in a setTimeout(0).
+      textarea.value = '1'
+      textarea.setSelectionRange(1, 1)
+      textarea.dispatchEvent(new Event('compositionend'))
+      handle.onTerminalData('1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(textarea.value).toBe('1')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+
+      // Chinese candidate keeps the Chinese character so following `。` stays full-width.
+      textarea.dispatchEvent(new Event('compositionstart'))
+      textarea.value = '好'
+      textarea.setSelectionRange(1, 1)
+      textarea.dispatchEvent(new Event('compositionend'))
+      handle.onTerminalData('好')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(textarea.value).toBe('好')
+      expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([1, 1])
+    } finally {
+      handle.dispose()
+    }
   })
 })
