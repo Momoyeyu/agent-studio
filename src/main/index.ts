@@ -23,6 +23,12 @@ const resolveAppIcon = (): string | undefined => {
   return undefined
 }
 
+const resolveTitleBarStyle = (): 'hiddenInset' | 'hidden' | 'default' => {
+  if (isMac) return 'hiddenInset'
+  if (isWindows) return 'hidden'
+  return 'default'
+}
+
 const installApplicationMenu = (getMainView: () => WebContentsView | null) => {
   if (!isMac) {
     Menu.setApplicationMenu(null)
@@ -96,7 +102,7 @@ if (!gotLock) {
       minHeight: 600,
       title: 'Agent Studio',
       ...(iconPath ? { icon: iconPath } : {}),
-      titleBarStyle: isMac ? 'hiddenInset' : isWindows ? 'hidden' : 'default',
+      titleBarStyle: resolveTitleBarStyle(),
       ...(isMac ? { trafficLightPosition: { x: 16, y: 17 } } : {}),
       ...(isWindows ? { titleBarOverlay: WINDOWS_TITLE_BAR_OVERLAY.dark } : {}),
       backgroundColor: '#111215',
