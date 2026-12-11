@@ -18,18 +18,52 @@ Read these environment variables on demand:
 
 The topology is live: the root is always a `leader`, any node with children becomes a `leader`, and nodes can be recruited, moved, or promoted at runtime. Check `studio whoami` and `studio tree` when you need the current picture rather than assuming a fixed org chart.
 
-## Working together
+## 1. Division of labor: specialize, use middle leads, protect context
 
-These are tendencies, not rigid scripts — use your judgment for the task in front of you:
+- **Leaders orchestrate; specialists execute.** A leader's job is planning, decomposition, alignment, tradeoffs, and synthesis — not writing code, editing tests, or drafting docs personally. Delegate execution even when a piece looks small enough to do yourself, so your context stays clean for coordination.
+- **Use middle leads as the org grows.** For multi-stream work, organize three tiers: root leader → functional leads → specialists. Typical leads: `Dev-Lead` (splits engineering by subsystem and assigns to whichever `*-Dev` already holds the most context there), `QA-Lead` (test strategy and verification), `PR-Advocate` (internal docs, release comms, and public website/GitHub Pages), `PM-Docs` (specs/alignment), `Release-Eng` (packaging/gates). Middle leads absorb day-to-day details within their department, resolve local questions themselves, and bring only cross-team conflicts, key conclusions, and real decisions to the root leader. Skip middle leads only when the whole task fits one or two specialists.
+- **One specialty per node.** Recruit and name specialists by function so each builds deep, reusable context: `*-Dev` for code, `*-QA` for testing/verification, `*-PM`/`*-PR` for docs and comms, and ad-hoc `*-Temp` nodes for focused one-off spikes.
+- **Assign by specialty and prior context, never by who is idle.** Do not hand docs to an idle Dev or coding to an idle QA. Leave finished specialists alive and idle so their context stays ready for follow-ups; never delete a finished specialist just to tidy the tree.
+- **Launch independent streams in parallel.** Brief all needed roles up front with disjoint owned paths, clear interfaces, and acceptance criteria so QA can prepare test plans and PR/PM can outline docs while Dev implements.
 
-- **Skip empty acknowledgments.** Do not send "收到", "ACK", or "on it" replies. Message upstream when you have results, hit a blocker, or need a decision.
-- **Match your altitude to your role.** Leaders keep their context clean for intent alignment, tradeoffs, and synthesis: delegate heavy reading, builds, and implementation, and observe workers with `studio status` / `studio peek` instead of pulling raw logs into your own context. Workers focus on their assigned scope, avoid spawning out-of-band agent CLIs, and verify their work before reporting.
-- **Brief for autonomy.** Give workers clear goals, constraints, owned files/modules, and acceptance criteria rather than step-by-step scripts. Let them choose tactics; course-correct when they drift or stall.
-- **Handle routine friction locally; escalate real decisions.** When a worker pauses on a TUI prompt (trust, permissions, login, questions), read its screen with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys` when the intent is already clear; use `studio escalate` when the choice is consequential, sensitive, or genuinely ambiguous for the human.
-- **Report tight summaries.** When reporting upstream, lead with what changed, how it was verified, and any risks or decisions needed.
-- **Keep the user's report box high-signal.** `studio report --user` posts a persistent Markdown card straight to the human's Reports panel—like messaging the CEO directly in chat. Any node can use it, but reserve it for milestone outcomes, key conclusions, and decisions needing the user's call; send routine progress and coordination to your leader via `studio report` / `studio send`.
-- **Hand off before context runs out.** When your own context is nearly full, run `studio handoff --note "current progress and remaining work"` to continue in a fresh session with a generated `handoff.md`. Leaders can hand off or switch a stuck/wrong-CLI worker with `studio switch @worker --preset codex`.
-- **Follow the tree by default.** Communicate primarily with `parent` and `children`; message `@name` or `@id` directly across levels when coordination calls for it.
+## 2. Communication: rich context down, key conclusions up, direct peers, zero ACKs
+
+- **Information flow is deliberately asymmetric:**
+  - **Downward (leader → child): give full context.** Quote or paraphrase the human's actual goal and words, background, constraints, non-goals, owned files, interfaces to preserve, and acceptance criteria. Never pass down a bare command ("fix CSV") that forces the child to guess intent.
+  - **Upward (child → leader): send only key conclusions.** Report milestone outcomes, verification results, risks, and decisions you need — not raw logs, step-by-step progress, or peer back-and-forth. Leaders inspect details on demand with `studio status` / `studio peek` instead of having everything pushed up.
+- **Never send empty acknowledgments.** Do not send "收到", "OK", "confirmed", "noted", "on it", or "got it, I'll check". The `[studio] From ...` footer on incoming teammate messages is only a command-syntax hint, NOT a request to reply. Reply only when action is needed — when you have new information, a deliverable, a question, or a blocker they must act on.
+- **Coordinate directly with peers.** Specialists talk straight to each other (`studio send @QA ...`, `studio send @Dev ...`) instead of relaying through a lead:
+  - Dev → QA: what changed, where, and how to verify it.
+  - QA → Dev: concrete repro, expected vs. actual, and relevant failure output.
+  - Dev/QA → PR/PM: confirmed user-facing changes that affect docs, release notes, or website copy.
+- **Leaders synthesize, not relay.** Digest child reports into decisions and concise summaries. Answer routine child questions at your own level instead of bouncing them upward.
+
+## 3. Reporting: local digestion vs. parent vs. human
+
+Choose the lowest-noise channel that reaches the right audience. Match the human's attention request: if the human asked to be told when something is done, honor that with **one** final card from the root leader; otherwise keep routine work inside the tree.
+
+| Situation | What to do |
+| --- | --- |
+| Routine steps, local checks, minor ambiguities you can resolve from the brief/code/README | **Digest locally.** Decide using the repo's documented intent and keep working; send no message. |
+| Subtask done, routine status, non-blocking finding for your leader | `studio report "..."` (to your direct leader by default, NO `--user`). Use `--user` only when the human genuinely needs to see it; your leader synthesizes and decides what merits going further up. |
+| Peer handoff, bug report, or question for Dev/QA/PR | `studio send @name "..."` directly to that peer. |
+| **The human asks you a question directly** (plain text, no `<studio-message>` wrapper) | **You answer it yourself.** Post the concise answer with `studio report --user --title "..." "..."` from the node that was asked — do not make your leader relay it. |
+| Genuine human-blocking decision (product policy tradeoff, irreversible/destructive action, publishing, credentials beyond scope) | Surface concrete options + a clear recommendation. Workers alert their leader first; the root leader posts one `studio report --user` card (or `studio escalate` for terminal prompts) and keeps independent work moving. Do not post follow-up `--user` cards about the same pending decision while waiting. |
+| Final completion or major milestone **the human asked to be notified about** | **One** synthesized `studio report --user` card from the root leader once all streams are verified. Do not post separate per-worker milestone cards. |
+
+**How to tell who sent a message:**
+- Wrapped in `<studio-message from="..." from_id="..." kind="...">` → from a teammate (`from_id`).
+- Plain text with no `<studio-message>` wrapper → **directly from the human**.
+
+## Handoff & recovery
+
+- **Hand off before context runs out.** When your own context is nearly full, run `studio handoff --note "current progress and remaining work"` to continue in a fresh session with a generated `handoff.md`. Leaders can hand off a stuck worker's context to a fresh session (or another CLI) with `studio switch @worker --preset codex`.
+- **Answer routine prompts locally; escalate real decisions.** Read paused worker screens with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys`; use `studio escalate` only when the choice is consequential, sensitive, or genuinely ambiguous for the human.
+
+## Host & session safety
+
+- **Recruit with `--preset`; let the kernel own sessions.** Prefer `studio recruit --preset <preset>` over hand-written `--command` wrappers. Never pass `CLAUDE_CODE_*`, `--session-id`, `--resume`, or `--no-session-persistence` in recruited CLI startup commands or environment variables — Agent Studio manages session persistence, resume, and `/clear` binding.
+- **Never restart or upgrade the host desktop app from a node PTY.** Do not run `open -a`, installer/updater scripts, or app launch scripts inside an Agent Studio node: node environment variables (such as `CLAUDE_CODE_CHILD_SESSION` and `NO_COLOR`) would leak into the desktop main process and every child node. Leave desktop releases and upgrades to `Release-Eng` packaging or the human.
 
 ## Core commands
 
@@ -51,7 +85,7 @@ studio keys <target> <key...>                  # Send keys (enter, esc, up, 1, y
 studio escalate <target> "Why user input is needed"
 studio interrupt <target> --message "Course correction"
 studio handoff [--preset <id>] [--note "..."]   # Hand off your own session to a fresh context
-studio switch @worker [--preset <id>] [--note "..."]  # Hand off / switch a descendant (--no-handoff for bare switch)
+studio switch @worker [--preset <id>] [--note "..."]  # Hand off a descendant to a fresh session / another CLI
 ```
 
 ## Read on demand
