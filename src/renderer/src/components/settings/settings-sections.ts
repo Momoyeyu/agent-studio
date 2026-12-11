@@ -1,5 +1,10 @@
 import { BUILTIN_PRESET_IDS, splitCommandLine } from '../../../../shared/presets.ts'
-import type { CommandPreset, CommandPresetInput } from '../../../../shared/types.ts'
+import type {
+  CommandPreset,
+  CommandPresetInput,
+  RuntimeSyncFailure,
+  SkillStatus,
+} from '../../../../shared/types.ts'
 
 export type SettingsSectionId =
   | 'general'
@@ -131,6 +136,50 @@ export const serializeSkillStartupPromptEnabled = (enabled: boolean): string =>
 
 export const shortenHomePath = (target: string): string =>
   target.replace(/^\/(?:Users|home)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')
+
+export const SKILL_INSTALL_COMMAND = 'studio skill install'
+
+export const hasSkillSyncFailure = (status: SkillStatus | null | undefined): boolean =>
+  Boolean(
+    status &&
+      (status.sync_errors.length > 0 ||
+        status.cli_shim.failures.length > 0 ||
+        !status.cli_shim.up_to_date)
+  )
+
+export const isSkillSyncHealthy = (status: SkillStatus | null | undefined): boolean =>
+  Boolean(
+    status?.up_to_date &&
+      status.cli_shim.up_to_date &&
+      status.sync_errors.length === 0 &&
+      status.cli_shim.failures.length === 0
+  )
+
+export const collectSkillSyncFailures = (
+  status: SkillStatus | null | undefined
+): RuntimeSyncFailure[] => {
+  if (!status) return []
+  const seen = new Set<string>()
+  const failures: RuntimeSyncFailure[] = []
+  for (const item of [...status.sync_errors, ...status.cli_shim.failures]) {
+    const key = `${item.path}\0${item.error}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    failures.push(item)
+  }
+  if (failures.length === 0 && !status.cli_shim.up_to_date) {
+    failures.push({
+      path: status.cli_shim.bin_dir,
+      error: 'CLI shim 尚未同步到最新版本',
+    })
+  }
+  return failures
+}
+
+export const formatSkillHashLabel = (hash: string | null | undefined): string => {
+  const trimmed = hash?.trim()
+  return trimmed ? `Skill hash: ${trimmed}` : 'Skill hash: 未知'
+}
 
 export const formatRecoveryPhaseLabel = (
   phase: 'idle' | 'running' | 'completed' | 'cancelled' | null | undefined
