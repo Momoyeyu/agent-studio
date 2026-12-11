@@ -212,7 +212,7 @@ export class RecoveryManager {
         return
       }
 
-      const readiness = await this.pty.waitForNodeReadyForContinue(nodeId, this.readyTimeoutMs)
+      const readiness = await this.pty.waitUntilReadyForRecovery(nodeId, this.readyTimeoutMs)
       if (this.disposed || this.cancelRequested || this.generation !== gen) return
       if (!readiness.ready) {
         if (readiness.reason === 'stopped') {
