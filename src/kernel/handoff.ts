@@ -126,8 +126,8 @@ const pushUniqueBounded = (list: string[], value: string, maxChars: number) => {
 const parseJsonlTranscript = (
   brand: string,
   raw: string,
-  userLimit = 5,
-  assistantLimit = 3
+  userLimit: number,
+  assistantLimit: number
 ): { users: string[]; assistants: string[] } => {
   const users: string[] = []
   const assistants: string[] = []
