@@ -70,6 +70,7 @@ import {
   isPromptReady,
   NodeInputWriter,
 } from './input-writer.ts'
+import { detectStaticNodeModel } from './model-discovery.ts'
 import { mergeEnvPath, resolveTaskDir, sanitizeStaleLoopbackProxyEnv } from './paths.ts'
 import {
   buildNodeLaunch,
@@ -1331,6 +1332,20 @@ export class PtyManager {
     // discover wrapper-isolated homes such as harness config dirs.
     const resolvedPreset = resolveSessionCapturePreset(this.db, node, launch.brand)
 
+    if (!node.model?.trim() && node.detected_model_source !== 'session') {
+      const staticModel = detectStaticNodeModel(this.db, node)
+      if (
+        staticModel !== (node.detected_model ?? null) ||
+        (staticModel && node.detected_model_source !== 'config')
+      ) {
+        this.db.updateNode(nodeId, {
+          detected_model: staticModel,
+          detected_model_source: staticModel ? 'config' : null,
+        })
+        this.events.onNodesChanged(node.task_id)
+      }
+    }
+
     const startedAt = Date.now()
     const abortCapture = new AbortController()
     let entryRef: LiveNode | null = null
@@ -1375,6 +1390,24 @@ export class PtyManager {
           this.events.onNodesChanged(current.task_id)
         }
       },
+      onModelDetected: node.model?.trim()
+        ? undefined
+        : (model) => {
+            const currentEntry = this.live.get(nodeId)
+            if (entryRef && (entryRef.disposed || (currentEntry && currentEntry !== entryRef))) {
+              return
+            }
+            const current = this.db.getNode(nodeId)
+            if (!current || current.model?.trim()) return
+            if (current.detected_model === model && current.detected_model_source === 'session') {
+              return
+            }
+            this.db.updateNode(nodeId, {
+              detected_model: model,
+              detected_model_source: 'session',
+            })
+            this.events.onNodesChanged(current.task_id)
+          },
     })
 
     const nodeEnv = this.getEnvForNode(node)
