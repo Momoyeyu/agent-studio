@@ -86,7 +86,7 @@ Agent Studio is built around one idea: keep leaders sharp, and leave the logs to
 
 The agents building Agent Studio already work inside Agent Studio.
 
-Shipping a new build no longer kills the agents running inside it—reopen and the team picks up where it left off. And when a context window fills up, `studio handoff` passes the torch to a fresh session, or a different CLI.
+Shipping a new build no longer kills the agents running inside it—reopen and the team picks up where it left off. Updates also keep the bundled `/agent-studio` skill and `studio` CLI in sync automatically—silently, unless a global directory isn't writable, where a banner offers retry and a copyable install command. And when a context window fills up, `studio handoff` passes the torch to a fresh session, or a different CLI.
 
 ```text
 Agent Studio
@@ -127,7 +127,7 @@ Agent Studio never injects hidden startup prompts, so install the global skill o
 - **In-app**: press `Cmd+,` / `Ctrl+,` (or click the gear icon—a dot appears there if the Skill isn't installed yet) → **通用** → **`/agent-studio` Skill** → **一键全局安装** *(the desktop UI is currently in Chinese; labels above match the buttons on screen)*.
 - **Terminal**: run `studio skill install` inside any Agent Studio terminal.
 
-This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`).
+This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`); both the skill and the `studio` CLI update automatically with the app.
 
 <p align="center">
   <img src="./assets/readme/settings-fullpage.png" alt="Full-page Settings with six sidebar sections, search, and editable CLI aliases" width="880" /><br/>
