@@ -1,4 +1,19 @@
+import {
+  normalizeExecutableName,
+  skipCommandEnvPrefix,
+  splitCommandLine,
+  truncateAtSeparator,
+  unwrapShellCommand,
+} from './command-line.ts'
 import type { CommandPreset, PermissionModeOption, PresetCapabilities } from './types.ts'
+
+export {
+  normalizeExecutableName,
+  skipCommandEnvPrefix,
+  splitCommandLine,
+  truncateAtSeparator,
+  unwrapShellCommand,
+} from './command-line.ts'
 
 const FALLBACK_PERMISSION_MODE: PermissionModeOption = { id: 'default', label: 'Default', args: [] }
 
@@ -174,80 +189,6 @@ export const formatShortSessionId = (sessionId: string, length = 8): string => {
   return (stripped || trimmed).slice(0, length)
 }
 
-export const splitCommandLine = (input: string): string[] => {
-  const tokens: string[] = []
-  let current = ''
-  let hasToken = false
-  let quote: '"' | "'" | null = null
-  const text = input.trim()
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i] ?? ''
-    const next = text[i + 1]
-
-    if (quote === "'") {
-      if (ch === "'") quote = null
-      else current += ch
-      continue
-    }
-
-    if (ch === '\\') {
-      const afterNext = text[i + 2]
-      // Preserve Windows UNC prefixes (\\server\share, \\wsl$\...). Outside quotes, only escape
-      // whitespace, quotes, and backslashes so unquoted paths like C:\Users\foo keep backslashes.
-      if (current === '' && next === '\\' && afterNext && !/[\s\\]/.test(afterNext)) {
-        current += '\\\\'
-        hasToken = true
-        i++
-      } else if (
-        next !== undefined &&
-        (quote === '"'
-          ? next === '"' || next === '\\'
-          : /\s/.test(next) || next === '"' || next === "'" || next === '\\')
-      ) {
-        current += next
-        hasToken = true
-        i++
-      } else {
-        current += ch
-        hasToken = true
-      }
-      continue
-    }
-
-    if (quote === '"') {
-      if (ch === '"') quote = null
-      else current += ch
-      continue
-    }
-
-    if (ch === '"' || ch === "'") {
-      quote = ch
-      hasToken = true
-      continue
-    }
-    if (/\s/.test(ch)) {
-      if (hasToken) {
-        tokens.push(current)
-        current = ''
-        hasToken = false
-      }
-      continue
-    }
-    current += ch
-    hasToken = true
-  }
-  if (hasToken) tokens.push(current)
-  return tokens
-}
-
-export const normalizeExecutableName = (token: string | undefined): string | null => {
-  if (!token) return null
-  const segment = token.replace(/^.*[\\/]/, '')
-  if (!segment) return null
-  return segment.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/u, '')
-}
-
 export const matchesExecutableToken = (
   actual: string | undefined,
   expected: string | undefined
@@ -288,60 +229,16 @@ const stripPackageToBrand = (token: string): string | null => {
   return PACKAGE_FAMILY_BRAND[norm] ?? norm
 }
 
-// Skip leading `env` options (`-u NAME`, `-i`, `-0`, ...) and `KEY=VALUE` assignments so
-// `env -u FOO BAR=2 <wrapper> claude` resolves `<wrapper>` instead of treating `-u` as the executable.
-export const skipCommandEnvPrefix = (
-  tokens: string[],
-  inlineEnv?: Record<string, string>
-): number => {
-  let start = 0
-  let inEnvCommand = false
-  while (start < tokens.length) {
-    const tok = tokens[start] ?? ''
-    if (tok === 'env' || normalizeExecutableName(tok) === 'env') {
-      inEnvCommand = true
-      start++
-      continue
-    }
-    const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(tok)
-    if (eq?.[1]) {
-      if (inlineEnv) inlineEnv[eq[1]] = eq[2] ?? ''
-      start++
-      continue
-    }
-    if (!inEnvCommand) break
-    if (tok === '--') {
-      start++
-      break
-    }
-    if (tok === '-u' || tok === '--unset') {
-      const name = tokens[start + 1]
-      if (inlineEnv && name) delete inlineEnv[name]
-      start += 2
-      continue
-    }
-    if (tok.startsWith('--unset=')) {
-      if (inlineEnv) delete inlineEnv[tok.slice('--unset='.length)]
-      start++
-      continue
-    }
-    if (/^(?:-[i0]+|--ignore-environment|--null)$/.test(tok)) {
-      start++
-      continue
-    }
-    break
-  }
-  return start
-}
-
 const isShellExecutable = (name: string | null): boolean =>
   name !== null && /^(?:sh|bash|zsh|dash|ksh|login|cmd|powershell|pwsh)$/.test(name)
 
 export const inferPresetFromStartupCommand = (
   presets: CommandPreset[],
   startupCommand: string
-): { preset: CommandPreset | null; capabilities: PresetCapabilities | null; brand: string } =>
-  inferPresetFromTokens(presets, splitCommandLine(startupCommand.trim()))
+): { preset: CommandPreset | null; capabilities: PresetCapabilities | null; brand: string } => {
+  const tokens = truncateAtSeparator(unwrapShellCommand(splitCommandLine(startupCommand.trim())))
+  return inferPresetFromTokens(presets, tokens)
+}
 
 export const inferPresetFromTokens = (
   presets: CommandPreset[],
