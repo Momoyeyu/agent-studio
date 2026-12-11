@@ -197,11 +197,14 @@ describe('CLI & skill documentation accuracy', () => {
   })
 })
 
+const BINARY_DOC_EXTENSIONS = /\.(?:png|jpe?g|webp|gif|avif|ico|woff2?)$/i
+
 describe('public docs clean-room hygiene', () => {
   it('contains zero local file paths or private network addresses across docs/', () => {
     const files = listDocsFiles(DOCS_DIR)
     expect(files.length).toBeGreaterThan(0)
     for (const file of files) {
+      if (BINARY_DOC_EXTENSIONS.test(file)) continue
       const text = readFileSync(file, 'utf8')
       const rel = relative(REPO_ROOT, file)
       for (const pattern of forbiddenPatterns) {

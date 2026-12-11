@@ -56,13 +56,13 @@
         'tree-ui': ['IDE Org Tree', 'Right-click · Copy ID · F2'],
         xterm: ['Live xterm.js', 'Single-WebGL · headless snap'],
         skill: ['/agent-studio Skill', 'Zero startup injection'],
-        'alias-ui': ['CLI Alias Settings', 'base_preset_id inherit'],
+        'alias-ui': ['Full-page Settings', 'Cmd/Ctrl+, · aliases & keys'],
         rpc: ['Control HTTP / WS', 'Master & per-node tokens'],
         svc: ['Orchestration Service', '@id/@name · auto-leader'],
         preset: ['Preset & Alias Resolver', 'Model · mode · UUID resume'],
         sql: ['SQLite + Task Store', 'studio.db · tasks/<id>'],
         pty: ['PTY Manager', 'node-pty · lifecycle guard'],
-        writer: ['TUI Input Writer', 'Ready wait · bracketed paste'],
+        writer: ['TUI Input Writer', 'Ready wait · native chords'],
         peek: ['ANSI Stripper & Ring', '256KB ring · 60-line cap'],
         shim: ['studio CLI Shim', 'PATH + AGENT_STUDIO_*'],
         root: { title: 'leader', sub: 'n-root01 · claude (auto)' },
@@ -126,17 +126,17 @@
             'ui-leader calls `studio recruit --name reviewer --parent @ui --preset my-codex --model gpt-5.2-codex --mode full-access`.',
             'Preset Resolver inherits base `codex` flags (`--ask-for-approval never`, `--model`, UUID session capture) and spawns `reviewer`.',
             'Reviewer inspects the diff with a fresh, unpolluted context (18%) and reports two edge cases concisely to `ui`.',
-            'ui-leader coordinates the quick fix and rolls up a crisp executive summary to Root `leader` — Human sees signal, not noise.',
+            'ui-leader coordinates the quick fix, rolls up a summary to Root, and runs `studio report --user` to post a Markdown milestone card directly to your Key Reports panel.',
           ],
         },
         cross: {
           name: 'Cross-Level & Alias',
           steps: [
-            'Need a custom wrapper CLI? Add an alias (`my-codex` -> `wrapper codex`) inheriting `codex` capabilities in Settings or CLI.',
-            'Right-click any node in the IDE Org Tree to copy its immutable Node ID (`n-wui1`) or `@name` mention.',
+            'Need a custom wrapper CLI? Open full-page Settings (`Cmd/Ctrl+,`) or use the CLI to add an alias (`my-codex` -> `wrapper codex`) inheriting `codex` capabilities.',
+            'Right-click any node in the Org Tree to copy its immutable Node ID (`n-wui1`), or choose Handoff to pass its context to another CLI.',
             'Default communication stays parent <-> child, yet Root (or Human) can message any tier directly via `studio send @n-wui1 "..."`.',
             'Orchestration Service routes the cross-level envelope directly into `ui-worker` with a direct reply hint back to `n-root01`.',
-            'Click Restart on any node: atomic `node.restart` resumes the captured CLI UUID while monotonic offsets prevent dropped output.',
+            'Relaunch the app or click Restart: captured session IDs resume automatically (with `continue` for interrupted nodes), while monotonic offsets prevent dropped output.',
           ],
         },
       },
@@ -175,13 +175,13 @@
         'tree-ui': ['IDE 风格组织树', '右键复制 ID · F2 重命名'],
         xterm: ['保活 xterm.js', '单实例 WebGL · 状态快照'],
         skill: ['/agent-studio Skill', '零启动注入 · 按需加载'],
-        'alias-ui': ['CLI Alias 配置', 'base_preset_id 能力继承'],
+        'alias-ui': ['全页设置', 'Cmd/Ctrl+, · 别名与快捷键'],
         rpc: ['Control HTTP / WS', '主令牌 + 节点令牌隔离'],
         svc: ['编排领域服务', '@id/@name · 自动升 Leader'],
         preset: ['Preset / Alias 解析', '模型 · 权限 · UUID 续接'],
         sql: ['SQLite + 任务隔离', 'studio.db · tasks/<id>'],
         pty: ['PTY 进程管理', 'node-pty · 竞态守卫'],
-        writer: ['TUI 输入分发器', '就绪检测 · 括号粘贴 · Esc'],
+        writer: ['TUI 输入分发器', '就绪检测 · 原生组合键 · Esc'],
         peek: ['ANSI 清洗与环形日志', '256KB 缓冲 · 60 行封顶'],
         shim: ['studio CLI Shim', 'PATH + AGENT_STUDIO_*'],
         root: { title: 'leader', sub: 'n-root01 · claude (auto)' },
@@ -245,17 +245,17 @@
             'ui-leader 执行 `studio recruit --name reviewer --parent @ui --preset my-codex --model gpt-5.2-codex --mode full-access`。',
             'Preset 解析器从基础 `codex` 继承权限参数、模型参数与 UUID 捕获规则，拉起全新干净上下文的 `reviewer`。',
             'Reviewer 以 18% 干净上下文审查 diff，将两个边界问题精炼汇报给 `ui-leader`。',
-            'ui-leader 收口修复后向根 Leader 汇总结论——人类看到的永远是高信噪比决策摘要。',
+            'ui-leader 收口修复并向根 Leader 汇报，同时执行 `studio report --user` 将里程碑 Markdown 卡片直接推到右侧「关键汇报」栏。',
           ],
         },
         cross: {
           name: '跨层直连与自定义 Alias',
           steps: [
-            '需要自定义包装命令（如 wrapper codex）？在设置或 CLI 注册 Alias，通过 `base_preset_id` 自动继承原生 CLI 全部能力。',
-            '在 IDE 组织树右键任意节点，一键复制不可变 Node ID（如 `n-wui1`）或 `@name`，重命名也不失效。',
+            '需要自定义包装命令（如 wrapper codex）？按 `Cmd/Ctrl+,` 打开全页设置（或用 CLI）注册 Alias，通过 `base_preset_id` 自动继承原生 CLI 全部能力。',
+            '在组织树右键任意节点可复制不可变 Node ID（如 `n-wui1`），或选择「接力」将上下文交给另一家 CLI 继续。',
             '默认仅与直属上下级沟通；需要急调时，根 Leader 可直接 `studio send @n-wui1 "..."` 跨层直达任意孙节点。',
             '编排服务将跨层消息直接投递进 `ui-worker` 终端，并在信封内附带 `studio send n-root01` 直回提示。',
-            '点击节点「重启」：原子 `node.restart` 按捕获的原生 UUID 恢复会话，跨重启单调水位确保新输出绝不丢失。',
+            '重启 App 或点击节点「重启」：自动按捕获的 Session ID 恢复会话，对中断节点精准续跑 `continue`，跨重启单调水位确保新输出不丢失。',
           ],
         },
       },
@@ -643,9 +643,9 @@
           ctx: { root: 19 },
           log: 'report',
           fsm: 'synthesize',
-          fr: F('leader → human', [
-            ['summary', 'UI module merged · 2 review fixes verified · 16/16 tests pass'],
-            ['root_ctx', '19% total — ready for next milestone'],
+          fr: F('leader → Key Reports', [
+            ['cmd', 'studio report --user --title "Checkout UI shipped" "Merged · 2 review fixes verified · 16/16 tests pass"'],
+            ['root_ctx', '19% total — milestone card lands in Key Reports, not scrollback'],
           ]),
         },
       ],
@@ -664,6 +664,7 @@
           chip: [['cli-box', 'inherits codex ✓', 'ok']],
           fsm: 'recruit',
           fr: F('alias inheritance', [
+            ['open', 'Cmd/Ctrl+, → Full-page Settings (agents keep running)'],
             ['alias_id', 'my-codex'],
             ['command', 'my-wrapper codex'],
             ['inherits', 'base_preset_id = codex (auto/full-access, --model, UUID resume)'],
@@ -675,7 +676,7 @@
           chip: [['tree-ui', 'Copied n-wui1', 'cross'], ['w-3d', 'id: n-wui1', 'cross']],
           fsm: 'align',
           fr: F('desktop right-click', [
-            ['menu', 'Recruit · Rename · Copy @mention · Copy Node ID · Restart · Stop · Delete'],
+            ['menu', 'Recruit · Rename · Handoff · Copy @mention · Copy Session ID · Restart · Stop · Delete'],
             ['immutable', 'Node ID (n-wui1) stays valid even after inline F2 rename'],
           ]),
         },
@@ -706,9 +707,9 @@
           chip: [['pty', 'UUID resume ✓', 'ok'], ['xterm', '0 dropped bytes', 'ok']],
           log: 'restart',
           fsm: 'synthesize',
-          fr: F('atomic restart', [
-            ['rpc', 'POST /rpc/node.restart (stop + start)'],
-            ['resume', 'Extracted Codex rollout trailing UUID → codex resume <uuid>'],
+          fr: F('restart & resume', [
+            ['resume', 'App relaunch auto-resumes captured session IDs + sends continue to interrupted nodes'],
+            ['handoff', 'studio handoff --preset codex → handoff.md + fresh CLI session'],
             ['watermark', 'PtyManager.offsets monotonic → xterm never drops new output'],
           ]),
         },
@@ -930,17 +931,17 @@
 
       if (k === 'clibox') {
         mk('rect', { class: 'box', x: n.x, y: n.y, width: n.w, height: n.h, rx: 10 }, g)
-        const titleEl = tx(g, n.x + 14, n.y + 24, '', 'nt')
-        const subEl = tx(g, n.x + 14, n.y + 42, '', 'ns')
-        const clis = ['claude', 'codex', 'agy', 'kimi', 'gemini', 'my-codex*']
+        const titleEl = tx(g, n.x + 14, n.y + 22, '', 'nt')
+        const subEl = tx(g, n.x + 14, n.y + 38, '', 'ns')
+        const clis = ['claude', 'codex', 'gemini', 'kimi', 'agy', 'opencode', 'qwen', 'my-codex*']
         clis.forEach((cli, idx) => {
           const col = idx % 3
           const row = Math.floor(idx / 3)
           const bx = n.x + 14 + col * 93
-          const by = n.y + 56 + row * 34
+          const by = n.y + 48 + row * 27
           const cg = mk('g', { class: 'k-chip' }, g)
-          mk('rect', { class: 'box', x: bx, y: by, width: 86, height: 26, rx: 6 }, cg)
-          tx(cg, bx + 43, by + 16.5, cli, 'nt', 'middle')
+          mk('rect', { class: 'box', x: bx, y: by, width: 86, height: 22, rx: 6 }, cg)
+          tx(cg, bx + 43, by + 14.5, cli, 'nt', 'middle')
         })
         nodeLabels[id] = { titleEl, subEl }
         continue
