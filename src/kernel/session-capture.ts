@@ -1354,28 +1354,47 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     return captured
   }
 
+  let lastModelSession: string | null = null
   let lastModelFile: string | null = null
   let lastModelFileKey = ''
   let lastReportedModel: string | null = null
+  let transcriptFile: string | null = null
 
   const probeBoundModel = () => {
     const onModel = input.onModelDetected
-    if (!onModel || !boundFile || !captured) return
-    if (boundFile !== lastModelFile) {
-      lastModelFile = boundFile
+    if (!onModel || !captured) return
+    if (captured !== lastModelSession) {
+      lastModelSession = captured
+      lastModelFile = null
       lastModelFileKey = ''
       lastReportedModel = null
+      transcriptFile = null
+    }
+    // Qwen binds sessions/<pid>.json first; sample the session's chats/*.jsonl for the model.
+    const usableBound =
+      boundFile && !(brand === 'qwen' && isQwenSidecarOrRegistry(boundFile)) ? boundFile : null
+    if (!usableBound && !transcriptFile) {
+      transcriptFile =
+        locateSessionTranscripts({ brand, preset: input.preset, cwd, sessionId: captured })[0] ??
+        null
+    }
+    const file = usableBound ?? transcriptFile
+    if (!file) return
+    if (file !== lastModelFile) {
+      lastModelFile = file
+      lastModelFileKey = ''
     }
     let fileStat: { mtimeMs: number; size: number }
     try {
-      fileStat = statSync(boundFile)
+      fileStat = statSync(file)
     } catch {
+      if (file === transcriptFile) transcriptFile = null
       return
     }
     const fileKey = `${fileStat.mtimeMs}:${fileStat.size}`
     if (fileKey === lastModelFileKey) return
     lastModelFileKey = fileKey
-    const model = extractTranscriptModel(boundFile, brand)
+    const model = extractTranscriptModel(file, brand)
     if (model && model !== lastReportedModel) {
       lastReportedModel = model
       onModel(model)

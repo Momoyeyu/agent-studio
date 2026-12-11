@@ -497,6 +497,106 @@ describe('Qwen session capture', () => {
       handle.stop()
     }
   })
+
+  it('detects Qwen models from chats/<sid>.jsonl after binding sessions/<pid>.json sidecar', () => {
+    const fakeHome = makeDir('studio-qwen-model-home-')
+    const qwenHome = join(fakeHome, 'qwen-home')
+    const qwenRuntime = join(fakeHome, 'qwen-runtime')
+    const workspace = makeDir('studio-qwen-model-ws-')
+    const registryDir = join(qwenHome, 'sessions')
+    const chatsDir = join(qwenRuntime, 'projects', 'proj-1', 'chats')
+    mkdirSync(registryDir, { recursive: true })
+    mkdirSync(chatsDir, { recursive: true })
+
+    const startedAt = Date.now()
+    const sessionId = '44444444-dddd-4111-8111-444444444444'
+    const ownRegistry = join(registryDir, '43211.json')
+
+    const captured: string[] = []
+    const models: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: PUBLIC_CLI_CAPABILITIES.qwen?.session_capture,
+      brand: 'qwen',
+      preset: makePreset('qwen', { QWEN_HOME: qwenHome, QWEN_RUNTIME_DIR: qwenRuntime }),
+      cwd: workspace,
+      startedAt,
+      getChildPid: () => 43211,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: (id) => captured.push(id),
+      onModelDetected: (model) => models.push(model),
+    })
+
+    try {
+      writeFileSync(
+        ownRegistry,
+        JSON.stringify({ schemaVersion: 1, pid: 43211, sessionId, cwd: workspace })
+      )
+      touchAt(ownRegistry, startedAt + 100)
+      expect(handle.flushNow()).toBe(sessionId)
+      expect(captured).toEqual([sessionId])
+      expect(models).toEqual([])
+
+      const chat = join(chatsDir, `${sessionId}.jsonl`)
+      writeFileSync(chat, `${JSON.stringify({ type: 'user', content: 'hi' })}\n`)
+      touchAt(chat, startedAt + 200)
+      handle.flushNow()
+      expect(models).toEqual([])
+
+      appendFileSync(chat, `${JSON.stringify({ type: 'assistant', model: 'qwen3.7-max' })}\n`)
+      touchAt(chat, startedAt + 300)
+      handle.flushNow()
+      expect(models).toEqual(['qwen3.7-max'])
+
+      appendFileSync(chat, `${JSON.stringify({ type: 'assistant', model: 'qwen3-coder-plus' })}\n`)
+      touchAt(chat, startedAt + 400)
+      handle.flushNow()
+      expect(models).toEqual(['qwen3.7-max', 'qwen3-coder-plus'])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('falls back to located transcripts for models when sessionId came without a bound file', () => {
+    const geminiHome = makeDir('studio-gemini-model-')
+    const workspace = makeDir('studio-gemini-model-ws-')
+    const chatsDir = join(geminiHome, 'tmp', 'proj-1', 'chats')
+    mkdirSync(chatsDir, { recursive: true })
+    const sessionId = '55555555-eeee-4111-8111-555555555555'
+    const chat = join(chatsDir, `session-1700000000000-${sessionId.slice(0, 8)}.json`)
+    writeFileSync(
+      chat,
+      JSON.stringify({
+        sessionId,
+        messages: [{ type: 'gemini', model: 'gemini-2.5-pro', content: 'hello' }],
+      })
+    )
+    touchAt(chat, Date.now())
+
+    const models: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: PUBLIC_CLI_CAPABILITIES.gemini?.session_capture,
+      brand: 'gemini',
+      preset: makePreset('gemini', { GEMINI_CLI_HOME: geminiHome }),
+      cwd: workspace,
+      startedAt: Date.now(),
+      initialSessionId: sessionId,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: () => {},
+      onModelDetected: (model) => models.push(model),
+    })
+    try {
+      handle.flushNow()
+      expect(models).toEqual(['gemini-2.5-pro'])
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
 })
 
 describe('Kimi session capture', () => {
