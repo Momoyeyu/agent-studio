@@ -851,7 +851,7 @@ describe('selection-memory: per-project Task & Node restoration', () => {
 
     mem = rememberTaskForProject(mem, 'projA', 'a-task3')
     mem = rememberNodeForTask(mem, 'a-task3', 'a-root3')
-    expect(mem.lastTaskByProject['projA']).toBe('a-task3')
+    expect(mem.lastTaskByProject.projA).toBe('a-task3')
     expect(mem.lastNodeByTask['a-task3']).toBe('a-root3')
 
     const cleared = rememberNodeForTask(mem, 'a-task3', null)
@@ -872,7 +872,7 @@ describe('selection-memory: per-project Task & Node restoration', () => {
     const parsed = parseSelectionMemory(hostile)
     expect(parsed.lastTaskByProject).toEqual({ projA: 'a-task2' })
     expect(parsed.lastNodeByTask).toEqual({ 'a-task2': 'a-worker' })
-    expect(({} as Record<string, unknown>)['projA']).toBeUndefined()
+    expect(({} as Record<string, unknown>).projA).toBeUndefined()
     expect(resolveProjectSelection('__proto__', tasks, nodes, parsed)).toEqual({
       projectId: '__proto__',
       taskId: null,
@@ -886,9 +886,9 @@ describe('selection-memory: per-project Task & Node restoration', () => {
       serializeSelectionMemory({ lastTaskByProject: many, lastNodeByTask: {} })
     )
     expect(Object.keys(capped.lastTaskByProject)).toHaveLength(200)
-    expect(capped.lastTaskByProject['p59']).toBeUndefined()
-    expect(capped.lastTaskByProject['p60']).toBe('t60')
-    expect(capped.lastTaskByProject['p259']).toBe('t259')
+    expect(capped.lastTaskByProject.p59).toBeUndefined()
+    expect(capped.lastTaskByProject.p60).toBe('t60')
+    expect(capped.lastTaskByProject.p259).toBe('t259')
   })
 })
 
