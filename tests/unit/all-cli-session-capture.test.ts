@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,6 +12,7 @@ import {
 } from '../../src/kernel/pty-manager.ts'
 import {
   locateSessionTranscripts,
+  readFirstJsonLine,
   type SessionCaptureCandidate,
   startSessionCapture,
 } from '../../src/kernel/session-capture.ts'
@@ -188,6 +189,112 @@ describe('Codex session capture', () => {
     controller.abort()
     expect(captured).toBe(uuid)
   })
+
+  it('reads >21KB Codex 0.177 session_meta headers, waits for the first newline on partial writes, and filters by cwd', () => {
+    const home = makeDir('studio-codex-large-meta-')
+    const codexHome = join(home, 'codex-home')
+    const workspace = makeDir('studio-codex-large-ws-')
+    const otherWorkspace = makeDir('studio-codex-other-ws-')
+    const sessionsDir = join(codexHome, 'sessions', '2026', '12', '11')
+    mkdirSync(sessionsDir, { recursive: true })
+
+    const startedAt = Date.now()
+    const threadId = '01a263a3-86f7-7312-bab1-773d33bdc212'
+    const foreignThreadId = '11b374b4-97f8-4323-9ab2-884e44ced323'
+    const largeInstructions = { text: 'Base instructions block. '.repeat(900) }
+    const buildHeader = (id: string, cwd: string) =>
+      `${JSON.stringify({
+        timestamp: '2026-12-11T13:46:31.000Z',
+        type: 'session_meta',
+        payload: {
+          cli_version: '0.177.0',
+          originator: 'codex_cli_rs',
+          source: 'cli',
+          base_instructions: largeInstructions,
+          id,
+          session_id: id,
+          cwd,
+        },
+      })}\n`
+
+    const header = buildHeader(threadId, workspace)
+    expect(Buffer.byteLength(header)).toBeGreaterThan(21_000)
+    // id and cwd sit past the old 8 KiB window.
+    expect(header.slice(0, 8192)).not.toContain(threadId)
+    expect(header.slice(0, 8192)).not.toContain(workspace)
+
+    const foreignFile = join(sessionsDir, `rollout-2026-12-11T13-46-30-${foreignThreadId}.jsonl`)
+    const targetFile = join(sessionsDir, `rollout-2026-12-11T13-46-31-${threadId}.jsonl`)
+    const splitAt = 20_000
+
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: PUBLIC_CLI_CAPABILITIES.codex?.session_capture,
+      brand: 'codex',
+      preset: makePreset('codex', { CODEX_HOME: codexHome }),
+      cwd: workspace,
+      startedAt,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: (id) => emitted.push(id),
+    })
+
+    try {
+      writeFileSync(foreignFile, buildHeader(foreignThreadId, otherWorkspace))
+      touchAt(foreignFile, startedAt + 100)
+      writeFileSync(targetFile, header.slice(0, splitAt))
+      touchAt(targetFile, startedAt + 200)
+
+      // Mid-write without a trailing newline: report pending and keep polling.
+      const partial = readFirstJsonLine(targetFile)
+      expect(partial.pending).toBe(true)
+      expect(partial.value).toBeNull()
+
+      expect(handle.flushNow()).toBeNull()
+      expect(emitted).toEqual([])
+
+      appendFileSync(targetFile, `${header.slice(splitAt)}{"type":"turn_context"}\n`)
+      touchAt(targetFile, startedAt + 400)
+
+      const complete = readFirstJsonLine(targetFile)
+      expect(complete.pending).toBe(false)
+      expect((complete.value?.payload as Record<string, unknown> | undefined)?.id).toBe(threadId)
+
+      expect(handle.flushNow()).toBe(threadId)
+      expect(emitted).toEqual([threadId])
+      expect(
+        locateSessionTranscripts({
+          brand: 'codex',
+          preset: makePreset('codex', { CODEX_HOME: codexHome }),
+          cwd: workspace,
+          sessionId: threadId,
+        })
+      ).toContain(targetFile)
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('caps first-line reads at 1 MiB and still parses a large first line without reading the rest of the file', () => {
+    const dir = makeDir('studio-first-line-cap-')
+
+    const oversized = join(dir, 'no-newline.jsonl')
+    writeFileSync(oversized, `{"padding":"${'x'.repeat(1100 * 1024)}`)
+    const capped = readFirstJsonLine(oversized)
+    expect(capped.pending).toBe(false)
+    expect(capped.value).toBeNull()
+    expect(Buffer.byteLength(capped.head)).toBe(1024 * 1024)
+
+    const multiLine = join(dir, 'large-first-line.jsonl')
+    const firstLine = JSON.stringify({ id: 'abc', blob: 'y'.repeat(40 * 1024) })
+    writeFileSync(multiLine, `${firstLine}\n${'z'.repeat(2 * 1024 * 1024)}`)
+    const parsed = readFirstJsonLine(multiLine)
+    expect(parsed.pending).toBe(false)
+    expect(parsed.value?.id).toBe('abc')
+    expect(Buffer.byteLength(parsed.head)).toBe(Buffer.byteLength(firstLine))
+  })
 })
 
 describe('Gemini session capture', () => {
@@ -267,6 +374,43 @@ describe('Gemini session capture', () => {
       expect(
         locateSessionTranscripts({ brand: 'gemini', preset, cwd: workspace, sessionId: legacyId })
       ).toContain(legacyFile)
+    } finally {
+      controller.abort()
+      handle.stop()
+    }
+  })
+
+  it('captures Gemini sessionId from .jsonl files whose first line exceeds 16 KiB', () => {
+    const fakeHome = makeDir('studio-gemini-large-line-')
+    const geminiHome = join(fakeHome, 'gemini-cli-home')
+    const workspace = makeDir('studio-gemini-large-ws-')
+    const chatsDir = join(geminiHome, 'tmp', 'project-hash-large', 'chats')
+    mkdirSync(chatsDir, { recursive: true })
+
+    const sessionId = 'eeeeeeee-5555-4111-8111-555555555555'
+    const chatFile = join(chatsDir, `session-1765000090000-${sessionId.slice(0, 8)}.jsonl`)
+    const startedAt = Date.now()
+
+    const emitted: string[] = []
+    const controller = new AbortController()
+    const handle = startSessionCapture({
+      spec: PUBLIC_CLI_CAPABILITIES.gemini?.session_capture,
+      brand: 'gemini',
+      preset: makePreset('gemini', { GEMINI_CLI_HOME: geminiHome }),
+      cwd: workspace,
+      startedAt,
+      getOutput: () => '',
+      signal: controller.signal,
+      onCapture: (id) => emitted.push(id),
+    })
+    try {
+      writeFileSync(
+        chatFile,
+        `${JSON.stringify({ systemContext: 'm'.repeat(20 * 1024), sessionId, cwd: workspace })}\n`
+      )
+      touchAt(chatFile, startedAt + 100)
+      expect(handle.flushNow()).toBe(sessionId)
+      expect(emitted).toEqual([sessionId])
     } finally {
       controller.abort()
       handle.stop()
