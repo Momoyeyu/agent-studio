@@ -13,6 +13,8 @@ import {
   PUBLIC_CLI_CAPABILITIES,
   skipCommandEnvPrefix,
   splitCommandLine,
+  truncateAtSeparator,
+  unwrapShellCommand,
 } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -227,7 +229,7 @@ export const resolveSessionCapturePreset = (
   let resolvedPreset: CommandPreset | null = null
   const customCommand = node.startup_command?.trim()
   if (customCommand) {
-    const tokens = splitCommandLine(customCommand)
+    const tokens = truncateAtSeparator(unwrapShellCommand(splitCommandLine(customCommand)))
     const inlineEnv: Record<string, string> = {}
     const effective = tokens.slice(skipCommandEnvPrefix(tokens, inlineEnv))
     resolvedPreset = inferPresetFromStartupCommand(db.listPresets(), customCommand).preset
