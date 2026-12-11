@@ -1,11 +1,14 @@
 import { extractCommandSessionId, extractFreshClaudeSessionId } from './handoff-command.ts'
 import {
   inferPresetFromStartupCommand,
+  matchesExecutableToken,
   normalizeExecutableName,
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
   skipCommandEnvPrefix,
   splitCommandLine,
+  truncateAtSeparator,
+  unwrapShellCommand,
 } from './presets.ts'
 import type { AgentNode, CommandPreset, PermissionMode } from './types.ts'
 
@@ -30,10 +33,6 @@ export interface ParsedCliOptions {
   args: string[]
 }
 
-const COMMAND_SEPARATORS = new Set(['&&', '||', ';', '|', '\n'])
-const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'login'])
-const WINDOWS_SHELLS = new Set(['cmd'])
-const POWERSHELLS = new Set(['powershell', 'pwsh'])
 const RUNNERS = new Set(['npx', 'npm', 'pnpm', 'yarn', 'bunx', 'uvx', 'node', 'exec'])
 const RUNNER_FLAGS_WITH_VALUE = new Set([
   '-p',
@@ -59,59 +58,6 @@ const stripOuterQuotes = (value: string): string => {
     return value.slice(1, -1)
   }
   return value
-}
-
-const truncateAtSeparator = (tokens: string[]): string[] => {
-  const out: string[] = []
-  for (const tok of tokens) {
-    if (COMMAND_SEPARATORS.has(tok)) break
-    if (tok === '|&') break
-    out.push(tok)
-  }
-  return out
-}
-
-const unwrapShellCommand = (tokens: string[], depth: number): string[] => {
-  if (depth > 3 || tokens.length === 0) return []
-  const inlineEnv: Record<string, string> = {}
-  const envEnd = skipCommandEnvPrefix(tokens, inlineEnv)
-  const rest = tokens.slice(envEnd)
-  const shell = normalizeExecutableName(rest[0]) ?? ''
-  let script: string | null = null
-
-  if (POSIX_SHELLS.has(shell)) {
-    for (let i = 1; i < rest.length; i++) {
-      const tok = rest[i] ?? ''
-      if (tok === '--' || !tok.startsWith('-')) break
-      if (tok === '-c' || /^-[a-zA-Z]*c[a-zA-Z]*$/.test(tok)) {
-        script = rest[i + 1] ?? null
-        break
-      }
-    }
-  } else if (WINDOWS_SHELLS.has(shell)) {
-    for (let i = 1; i < rest.length; i++) {
-      const tok = (rest[i] ?? '').toLowerCase()
-      if (tok === '/c' || tok === '/k') {
-        const raw = rest.slice(i + 1).join(' ')
-        script =
-          raw.startsWith('""') && raw.endsWith('"') && raw.length >= 4 ? raw.slice(1, -1) : raw
-        break
-      }
-    }
-  } else if (POWERSHELLS.has(shell)) {
-    for (let i = 1; i < rest.length; i++) {
-      const tok = (rest[i] ?? '').toLowerCase()
-      if (tok === '-command' || tok === '-c') {
-        script = rest.slice(i + 1).join(' ')
-        break
-      }
-    }
-  }
-
-  const envTokens = Object.entries(inlineEnv).map(([k, v]) => `${k}=${v}`)
-  if (script === null) return [...envTokens, ...truncateAtSeparator(rest)]
-  const inner = unwrapShellCommand(splitCommandLine(script), depth + 1)
-  return [...envTokens, ...inner]
 }
 
 const normalizeShortFlag = (flag: string, brand: string): string => {
@@ -275,10 +221,7 @@ const sliceAfterExecutable = (
     if (
       tokens.length >= prefix.length &&
       prefix.every((tok, idx) =>
-        idx === 0
-          ? tokens[idx] === tok ||
-            normalizeExecutableName(tokens[idx]) === normalizeExecutableName(tok)
-          : tokens[idx] === tok
+        idx === 0 ? matchesExecutableToken(tokens[idx], tok) : tokens[idx] === tok
       )
     ) {
       return [...matchedPreset.args, ...tokens.slice(prefix.length)]
@@ -345,38 +288,42 @@ export const resolveNodeBrand = (
   presets: readonly CommandPreset[] = []
 ): { brand: string; preset: CommandPreset | null; matchedPreset: CommandPreset | null } => {
   const resolvedInput = preset ?? presets.find((p) => p.id === node.preset_id) ?? null
+  const ownRootId = resolvedInput?.base_preset_id ?? resolvedInput?.id ?? node.preset_id
+  const ownBrand = PUBLIC_CLI_CAPABILITIES[ownRootId]?.brand ?? null
   const startup = node.startup_command?.trim()
-  if (startup) {
-    const allPresets =
-      resolvedInput && !presets.some((p) => p.id === resolvedInput.id)
-        ? [resolvedInput, ...presets]
-        : presets
-    const inferred = inferPresetFromStartupCommand([...allPresets], startup)
-    if (inferred.preset) {
-      const rootId = inferred.preset.base_preset_id ?? inferred.preset.id
-      return {
-        brand: PUBLIC_CLI_CAPABILITIES[rootId]?.brand ?? inferred.brand,
-        preset: inferred.preset,
-        matchedPreset: inferred.preset,
-      }
-    }
-    const rootId = resolvedInput?.base_preset_id ?? resolvedInput?.id
-    const fallbackBrand =
-      inferred.brand !== 'custom'
-        ? inferred.brand
-        : (PUBLIC_CLI_CAPABILITIES[rootId ?? '']?.brand ?? inferred.brand)
-    return {
-      brand: fallbackBrand,
-      preset: resolvedInput,
-      matchedPreset: inferred.preset,
-    }
+  if (!startup) {
+    return { brand: ownBrand ?? ownRootId, preset: resolvedInput, matchedPreset: null }
   }
-  const rootId = resolvedInput?.base_preset_id ?? resolvedInput?.id ?? node.preset_id
-  return {
-    brand: PUBLIC_CLI_CAPABILITIES[rootId]?.brand ?? rootId,
-    preset: resolvedInput,
-    matchedPreset: null,
+
+  const allPresets =
+    resolvedInput && !presets.some((p) => p.id === resolvedInput.id)
+      ? [resolvedInput, ...presets]
+      : presets
+  const unwrapped = truncateAtSeparator(unwrapShellCommand(splitCommandLine(startup)))
+  const first = unwrapped[skipCommandEnvPrefix(unwrapped)]
+  const inferred = inferPresetFromStartupCommand([...allPresets], startup)
+
+  if (inferred.preset) {
+    const inferredRootId = inferred.preset.base_preset_id ?? inferred.preset.id
+    const inferredBrand = PUBLIC_CLI_CAPABILITIES[inferredRootId]?.brand ?? inferred.brand
+    if (
+      resolvedInput &&
+      ownBrand &&
+      inferred.preset.is_builtin &&
+      inferredBrand === ownBrand &&
+      (first === ownBrand || matchesExecutableToken(first, resolvedInput.command))
+    ) {
+      return { brand: ownBrand, preset: resolvedInput, matchedPreset: resolvedInput }
+    }
+    return { brand: inferredBrand, preset: inferred.preset, matchedPreset: inferred.preset }
   }
+
+  const knownBrand = PUBLIC_CLI_CAPABILITIES[inferred.brand] ? inferred.brand : null
+  const brand =
+    ownBrand && (!knownBrand || knownBrand === ownBrand)
+      ? ownBrand
+      : (knownBrand ?? ownBrand ?? inferred.brand)
+  return { brand, preset: resolvedInput, matchedPreset: null }
 }
 
 export const resolveNodeDisplayConfig = (
@@ -420,7 +367,7 @@ export const resolveNodeDisplayConfig = (
   const caps = PUBLIC_CLI_CAPABILITIES[brand]
   let executableLabel: string | null = null
   if (startupCommand) {
-    const tokens = splitCommandLine(startupCommand)
+    const tokens = truncateAtSeparator(unwrapShellCommand(splitCommandLine(startupCommand), 0))
     executableLabel = normalizeExecutableName(tokens[skipCommandEnvPrefix(tokens)])
   }
   const cliLabel =

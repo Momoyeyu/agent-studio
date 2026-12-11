@@ -583,6 +583,65 @@ describe('custom startup command & session import', () => {
       expect(customShell.args.at(-1)).toBe('python3 my-agent.py --interactive')
       expect(customShell.brand).toBe('python3')
       expect(customShell.capabilities).toBeNull()
+
+      db.upsertPreset({
+        id: 'claude-static',
+        base_preset_id: 'claude',
+        display_name: 'claude-static',
+        command: 'D:\\_qa\\bin\\claude.cmd',
+        env: { STATIC_ALIAS_ONLY: '1' },
+      })
+      const allPresets = db.listPresets()
+      expect(
+        inferPresetFromStartupCommand(allPresets, 'claude --model claude-opus-4-6').preset?.id
+      ).toBe('claude')
+      const bareClaudeLaunch = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'claude --model claude-opus-4-6 --permission-mode plan',
+      })
+      expect(bareClaudeLaunch.brand).toBe('claude')
+      expect(bareClaudeLaunch.env.STATIC_ALIAS_ONLY).toBeUndefined()
+
+      const cmdInferred = inferPresetFromStartupCommand(
+        allPresets,
+        'cmd /d /s /c "claude --permission-mode plan"'
+      )
+      expect(cmdInferred.preset?.id).toBe('claude')
+      expect(cmdInferred.brand).toBe('claude')
+      expect(cmdInferred.capabilities?.brand).toBe('claude')
+
+      const psInferred = inferPresetFromStartupCommand(
+        allPresets,
+        'powershell -NoProfile -Command "codex --full-auto"'
+      )
+      expect(psInferred.preset?.id).toBe('codex')
+      expect(psInferred.brand).toBe('codex')
+      expect(psInferred.capabilities?.brand).toBe('codex')
+
+      const resumeId = '11111111-2222-4333-8444-555555555555'
+      const wrappedResume = buildNodeLaunch(db, {
+        preset_id: 'custom',
+        mode: 'default',
+        model: null,
+        session_id: resumeId,
+        startup_command: 'cmd /d /s /c "claude --permission-mode plan"',
+      })
+      expect(wrappedResume.brand).toBe('claude')
+      expect(wrappedResume.capabilities?.brand).toBe('claude')
+      expect(wrappedResume.capabilities?.resume_args?.(resumeId)).toEqual(['--resume', resumeId])
+
+      const directResume = buildNodeLaunch(db, {
+        preset_id: 'custom',
+        mode: 'default',
+        model: null,
+        session_id: resumeId,
+        startup_command: '"D:\\_qa\\bin\\claude.cmd" --permission-mode plan',
+      })
+      expect(directResume.brand).toBe('claude')
+      expect(directResume.args.at(-1)).toContain(`--resume ${resumeId}`)
     } finally {
       db.close()
     }
