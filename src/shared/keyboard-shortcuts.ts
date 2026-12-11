@@ -84,7 +84,7 @@ export const SHORTCUT_REFERENCE_GROUPS: ShortcutReferenceGroup[] = [
       },
       {
         id: 'clear-screen',
-        description: '清屏（Claude Code 中 Windows 的 Ctrl + L 为清空输入）',
+        description: '清屏（Claude Code 中 Ctrl + L 为清空输入草稿）',
         keys: { darwin: '⌘ K', win32: 'Ctrl + L' },
       },
     ],
