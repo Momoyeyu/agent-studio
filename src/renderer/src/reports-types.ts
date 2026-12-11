@@ -3,9 +3,9 @@ import type { NodeRole, UserReport } from '../../shared/types.ts'
 export type { UserReport }
 
 export const resolveReportNodeRole = (
-  report: { node_role?: NodeRole | null },
+  userReport: { node_role?: NodeRole | null },
   fallbackRole?: NodeRole | null
-): NodeRole | null => report.node_role ?? fallbackRole ?? null
+): NodeRole | null => userReport.node_role ?? fallbackRole ?? null
 
 export const REPORTS_PANEL_OPEN_STORAGE_KEY = 'agent-studio-reports-panel-open'
 export const REPORTS_PANEL_WIDTH_STORAGE_KEY = 'agent-studio-reports-panel-width'
@@ -26,18 +26,18 @@ export const parseReportsPanelWidth = (raw: string | null): number => {
 
 export const parseReportsPanelOpen = (raw: string | null): boolean => raw !== '0'
 
-export const sortReportsChronologically = (items: readonly UserReport[]): UserReport[] =>
-  [...items].sort((a, b) => a.created_at - b.created_at)
+export const sortReportsChronologically = (userReports: readonly UserReport[]): UserReport[] =>
+  [...userReports].sort((a, b) => a.created_at - b.created_at)
 
 export const countUnreadReports = (
-  items: readonly UserReport[],
+  userReports: readonly UserReport[],
   lastReadAt: number | null | undefined
 ): number => {
-  if (items.length === 0) return 0
+  if (userReports.length === 0) return 0
   const threshold = lastReadAt ?? 0
   let count = 0
-  for (const item of items) {
-    if (item.created_at > threshold) count += 1
+  for (const userReport of userReports) {
+    if (userReport.created_at > threshold) count += 1
   }
   return count
 }
@@ -51,19 +51,19 @@ export const mergeReportsLastReadAt = (
 }
 
 export const computeMarkReportsReadTimestamp = (
-  items: readonly UserReport[],
+  userReports: readonly UserReport[],
   now = Date.now()
 ): number => {
   let latest = now
-  for (const item of items) {
-    if (item.created_at > latest) latest = item.created_at
+  for (const userReport of userReports) {
+    if (userReport.created_at > latest) latest = userReport.created_at
   }
   return latest
 }
 
-export const formatReportMarkdown = (report: Pick<UserReport, 'title' | 'body'>): string => {
-  const title = report.title?.trim()
-  return title ? `# ${title}\n\n${report.body}` : report.body
+export const formatReportMarkdown = (userReport: Pick<UserReport, 'title' | 'body'>): string => {
+  const title = userReport.title?.trim()
+  return title ? `# ${title}\n\n${userReport.body}` : userReport.body
 }
 
 const pad2 = (value: number): string => String(value).padStart(2, '0')

@@ -13,21 +13,21 @@ import type { NodeHandoffState, NodeInteractionState } from '../../../shared/typ
 import { api } from '../api.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
 
-const handoffSurfaceClass = (status: NodeHandoffState['status']): string => {
-  if (status === 'delivered') return 'bg-success-soft/70 text-ink'
-  if (status === 'failed') return 'bg-danger-soft/80 text-ink'
-  if (status === 'waiting_user') return 'bg-panel text-ink'
+const handoffSurfaceClass = (handoffStatus: NodeHandoffState['status']): string => {
+  if (handoffStatus === 'delivered') return 'bg-success-soft/70 text-ink'
+  if (handoffStatus === 'failed') return 'bg-danger-soft/80 text-ink'
+  if (handoffStatus === 'waiting_user') return 'bg-panel text-ink'
   return 'bg-accent-soft/45 text-ink'
 }
 
-const HandoffStatusIcon = ({ status }: { status: NodeHandoffState['status'] }) => {
-  if (status === 'starting' || status === 'sending') {
+const HandoffStatusIcon = ({ handoffStatus }: { handoffStatus: NodeHandoffState['status'] }) => {
+  if (handoffStatus === 'starting' || handoffStatus === 'sending') {
     return <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
   }
-  if (status === 'waiting_user') {
+  if (handoffStatus === 'waiting_user') {
     return <AlertCircle size={14} className="shrink-0 text-warning" />
   }
-  if (status === 'delivered') {
+  if (handoffStatus === 'delivered') {
     return <CheckCircle2 size={14} className="shrink-0 text-success" />
   }
   return <AlertCircle size={14} className="shrink-0 text-danger" />
@@ -64,7 +64,7 @@ export const HandoffBanner = ({
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <HandoffStatusIcon status={handoff.status} />
+        <HandoffStatusIcon handoffStatus={handoff.status} />
         <span className="shrink-0 font-medium text-ink">
           {handoff.from_label} → {handoff.to_label}
         </span>

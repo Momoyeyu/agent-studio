@@ -44,55 +44,55 @@ export const createKittyKeyboardState = (): KittyKeyboardState => ({
   altStack: [],
 })
 
-export const resetKittyKeyboardState = (state: KittyKeyboardState) => {
-  state.flags = 0
-  state.mainFlags = 0
-  state.altFlags = 0
-  state.mainStack.length = 0
-  state.altStack.length = 0
+export const resetKittyKeyboardState = (kittyState: KittyKeyboardState) => {
+  kittyState.flags = 0
+  kittyState.mainFlags = 0
+  kittyState.altFlags = 0
+  kittyState.mainStack.length = 0
+  kittyState.altStack.length = 0
 }
 
 export const swapKittyKeyboardBuffer = (
-  state: KittyKeyboardState,
+  kittyState: KittyKeyboardState,
   toAltBuffer: boolean,
   currentAltActive?: boolean
 ) => {
   if (currentAltActive !== undefined && currentAltActive === toAltBuffer) return
   if (toAltBuffer) {
-    state.mainFlags = state.flags
-    state.flags = state.altFlags
+    kittyState.mainFlags = kittyState.flags
+    kittyState.flags = kittyState.altFlags
   } else {
-    state.altFlags = state.flags
-    state.flags = state.mainFlags
+    kittyState.altFlags = kittyState.flags
+    kittyState.flags = kittyState.mainFlags
   }
 }
 
 export const isKittyKeyboardActive = (kittyFlags: number): boolean => kittyFlags > 0
 
 export const applyKittyKeyboardPush = (
-  state: KittyKeyboardState,
+  kittyState: KittyKeyboardState,
   flags: number,
   isAltBuffer: boolean
 ) => {
-  const stack = isAltBuffer ? state.altStack : state.mainStack
+  const stack = isAltBuffer ? kittyState.altStack : kittyState.mainStack
   if (stack.length >= KITTY_STACK_LIMIT) stack.shift()
-  stack.push(state.flags)
-  state.flags = flags || 0
+  stack.push(kittyState.flags)
+  kittyState.flags = flags || 0
 }
 
 export const applyKittyKeyboardPop = (
-  state: KittyKeyboardState,
+  kittyState: KittyKeyboardState,
   count: number,
   isAltBuffer: boolean
 ) => {
-  const stack = isAltBuffer ? state.altStack : state.mainStack
+  const stack = isAltBuffer ? kittyState.altStack : kittyState.mainStack
   const pops = Math.max(1, count || 1)
   for (let i = 0; i < pops; i += 1) {
     if (stack.length === 0) {
-      state.flags = 0
+      kittyState.flags = 0
       break
     }
-    state.flags = stack.pop() ?? 0
+    kittyState.flags = stack.pop() ?? 0
   }
 }
 
@@ -103,14 +103,14 @@ const sanitizeKittyStack = (value: unknown): number[] =>
   Array.isArray(value) ? value.slice(-KITTY_STACK_LIMIT).map(sanitizeKittyFlags) : []
 
 export const restoreKittyKeyboardState = (
-  state: KittyKeyboardState,
-  snapshot: TerminalKittyState
+  kittyState: KittyKeyboardState,
+  kittySnapshot: TerminalKittyState
 ): void => {
-  state.mainFlags = sanitizeKittyFlags(snapshot.main_flags)
-  state.mainStack = sanitizeKittyStack(snapshot.main_stack)
-  state.altFlags = sanitizeKittyFlags(snapshot.alt_flags)
-  state.altStack = sanitizeKittyStack(snapshot.alt_stack)
-  state.flags = snapshot.alt_active ? state.altFlags : state.mainFlags
+  kittyState.mainFlags = sanitizeKittyFlags(kittySnapshot.main_flags)
+  kittyState.mainStack = sanitizeKittyStack(kittySnapshot.main_stack)
+  kittyState.altFlags = sanitizeKittyFlags(kittySnapshot.alt_flags)
+  kittyState.altStack = sanitizeKittyStack(kittySnapshot.alt_stack)
+  kittyState.flags = kittySnapshot.alt_active ? kittyState.altFlags : kittyState.mainFlags
 }
 
 // Rebuild both the active flags and the push-stack for whichever buffer xterm currently has
@@ -129,14 +129,18 @@ export const buildKittyBufferRestoreSeq = (flags: number, stack: readonly number
   return `${seq}\u001b[>${safeFlags}u`
 }
 
-export const applyKittyKeyboardSet = (state: KittyKeyboardState, flags: number, mode: number) => {
+export const applyKittyKeyboardSet = (
+  kittyState: KittyKeyboardState,
+  flags: number,
+  setMode: number
+) => {
   const value = flags || 0
-  if (mode === 2) {
-    state.flags |= value
-  } else if (mode === 3) {
-    state.flags &= ~value
+  if (setMode === 2) {
+    kittyState.flags |= value
+  } else if (setMode === 3) {
+    kittyState.flags &= ~value
   } else {
-    state.flags = value
+    kittyState.flags = value
   }
 }
 
@@ -160,7 +164,7 @@ export const resolveTerminalShortcut = (
   }
 
   const { platform, hasSelection, kittyFlags } = context
-  const kittyActive = isKittyKeyboardActive(kittyFlags)
+  const isKittyActive = isKittyKeyboardActive(kittyFlags)
   const { ctrlKey, shiftKey, altKey, metaKey, key } = event
 
   if (platform === 'darwin') {
@@ -174,13 +178,13 @@ export const resolveTerminalShortcut = (
       if (isLetterKey(event, 'k')) {
         // Legacy Ctrl+L (\x0c) clears the Claude input draft; modifyOtherKeys Super+k maps to
         // Claude's clearScreen even when Kitty negotiation was unavailable (e.g. inside tmux).
-        return { type: 'send', data: kittyActive ? '\u001b[107;9u' : '\u001b[27;9;107~' }
+        return { type: 'send', data: isKittyActive ? '\u001b[107;9u' : '\u001b[27;9;107~' }
       }
       if (key === 'ArrowLeft') return { type: 'send', data: '\u0001' }
       if (key === 'ArrowRight') return { type: 'send', data: '\u0005' }
       if (key === 'Backspace') return { type: 'send', data: '\u0015' }
     }
-    if (altKey && !metaKey && !ctrlKey && !shiftKey && !kittyActive) {
+    if (altKey && !metaKey && !ctrlKey && !shiftKey && !isKittyActive) {
       if (key === 'ArrowLeft') return { type: 'send', data: '\u001bb' }
       if (key === 'ArrowRight') return { type: 'send', data: '\u001bf' }
       if (key === 'Backspace') return { type: 'send', data: '\u001b\u007f' }
@@ -198,7 +202,7 @@ export const resolveTerminalShortcut = (
       if (isLetterKey(event, 'v')) {
         return {
           type: 'paste-or-ctrl-v',
-          fallbackData: kittyActive ? '\u001b[118;5u' : '\u0016',
+          fallbackData: isKittyActive ? '\u001b[118;5u' : '\u0016',
         }
       }
     }
@@ -207,7 +211,7 @@ export const resolveTerminalShortcut = (
     }
   }
 
-  if (key === 'Enter' && shiftKey && !ctrlKey && !altKey && !metaKey && !kittyActive) {
+  if (key === 'Enter' && shiftKey && !ctrlKey && !altKey && !metaKey && !isKittyActive) {
     return { type: 'send', data: '\u001b\r' }
   }
 

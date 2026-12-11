@@ -26,7 +26,7 @@ const CLI_LOGOS: Record<string, CliLogoSpec> = {
   qwen: { src: qwenIcon, surface: '#f4f8ff', label: 'Qwen Code' },
 }
 
-const inferBrandFromCommand = (command: string | null | undefined): string | null => {
+const inferCliFamilyFromCommand = (command: string | null | undefined): string | null => {
   if (!command?.trim()) return null
   const tokens = command
     .trim()
@@ -49,20 +49,20 @@ const inferBrandFromCommand = (command: string | null | undefined): string | nul
   return null
 }
 
-export const resolvePresetBrand = (
+export const resolveCliFamily = (
   preset: CommandPreset | undefined,
   presets: CommandPreset[],
   startupCommand?: string | null
 ): string => {
-  const fromStartup = inferBrandFromCommand(startupCommand)
-  if (fromStartup) return fromStartup
+  const startupFamily = inferCliFamilyFromCommand(startupCommand)
+  if (startupFamily) return startupFamily
   if (!preset) return 'generic'
   if (preset.base_preset_id) {
-    const base = presets.find((p) => p.id === preset.base_preset_id)
-    if (base) return resolvePresetBrand(base, presets)
+    const basePreset = presets.find((candidate) => candidate.id === preset.base_preset_id)
+    if (basePreset) return resolveCliFamily(basePreset, presets)
     return preset.base_preset_id
   }
-  return CLI_LOGOS[preset.id] ? preset.id : (inferBrandFromCommand(preset.command) ?? 'generic')
+  return CLI_LOGOS[preset.id] ? preset.id : (inferCliFamilyFromCommand(preset.command) ?? 'generic')
 }
 
 export const CliIcon = ({
@@ -78,9 +78,9 @@ export const CliIcon = ({
   size?: number
   className?: string
 }) => {
-  const preset = presets.find((p) => p.id === presetId)
-  const brand = resolvePresetBrand(preset, presets, startupCommand)
-  const logo = CLI_LOGOS[brand]
+  const preset = presets.find((candidate) => candidate.id === presetId)
+  const cliFamily = resolveCliFamily(preset, presets, startupCommand)
+  const logo = CLI_LOGOS[cliFamily]
   const isAlias = Boolean(preset?.base_preset_id)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
@@ -104,7 +104,7 @@ export const CliIcon = ({
 
   return (
     <span
-      data-cli-brand={brand}
+      data-cli-brand={cliFamily}
       data-cli-alias={isAlias || undefined}
       aria-hidden="true"
       className={cn(

@@ -12,9 +12,10 @@ import { Badge, Button, cn, formatErrorMessage, Modal, useCopy, useToast } from 
 import type { NodeHandoffState } from '../../../../shared/types.ts'
 import { HANDOFF_STATUS_META } from '../handoff-status.ts'
 
-const HandoffBadgeIcon = ({ status }: { status: NodeHandoffState['status'] }) => {
-  if (status === 'delivered') return <CheckCircle2 size={12} />
-  if (status === 'failed' || status === 'waiting_user') return <AlertCircle size={12} />
+const HandoffBadgeIcon = ({ handoffStatus }: { handoffStatus: NodeHandoffState['status'] }) => {
+  if (handoffStatus === 'delivered') return <CheckCircle2 size={12} />
+  if (handoffStatus === 'failed' || handoffStatus === 'waiting_user')
+    return <AlertCircle size={12} />
   return <Loader2 size={12} className="animate-spin" />
 }
 
@@ -79,7 +80,7 @@ export const HandoffDetailDialog = ({
             </span>
           </div>
           <Badge tone={meta.tone} className="gap-1.5 px-2.5 text-[11.5px]">
-            <HandoffBadgeIcon status={handoff.status} />
+            <HandoffBadgeIcon handoffStatus={handoff.status} />
             {meta.label}
           </Badge>
         </div>

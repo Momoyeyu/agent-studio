@@ -14,7 +14,7 @@ import type { RecoveryEntry, RecoveryStatus } from '../../../shared/types.ts'
 
 const AUTO_DISMISS_MS = 8000
 
-const RECOVERY_ITEM_STATE_LABEL: Record<RecoveryEntry['state'], string> = {
+const RECOVERY_ENTRY_STATE_LABEL: Record<RecoveryEntry['state'], string> = {
   pending: '等待恢复',
   starting: '正在启动',
   restored: '已启动',
@@ -171,12 +171,12 @@ export const RecoveryBanner = ({
     )
   }
 
-  const failedItems = recoveryStatus.items.filter((item) => item.state === 'failed')
-  const detailItems =
-    failedItems.length > 0
-      ? failedItems
+  const failedEntries = recoveryStatus.items.filter((entry) => entry.state === 'failed')
+  const detailEntries =
+    failedEntries.length > 0
+      ? failedEntries
       : recoveryStatus.items.filter(
-          (item) => item.state === 'cancelled' || item.state === 'skipped'
+          (entry) => entry.state === 'cancelled' || entry.state === 'skipped'
         )
   const headline =
     phase === 'cancelled'
@@ -210,7 +210,7 @@ export const RecoveryBanner = ({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {detailItems.length > 0 && (
+          {detailEntries.length > 0 && (
             <Button
               variant="ghost"
               size="sm"
@@ -247,16 +247,17 @@ export const RecoveryBanner = ({
           </IconButton>
         </div>
       </div>
-      {expanded && detailItems.length > 0 && (
+      {expanded && detailEntries.length > 0 && (
         <ul
           data-testid="recovery-details-list"
           className="as-scroll mt-2 max-h-36 space-y-1 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px]"
         >
-          {detailItems.map((item) => {
-            const reason = item.error?.trim() || RECOVERY_ITEM_STATE_LABEL[item.state]
+          {detailEntries.map((recoveryEntry) => {
+            const reason =
+              recoveryEntry.error?.trim() || RECOVERY_ENTRY_STATE_LABEL[recoveryEntry.state]
             return (
-              <li key={item.node_id} className="flex items-baseline gap-2.5">
-                <span className="shrink-0 font-medium text-ink">{item.node_name}</span>
+              <li key={recoveryEntry.node_id} className="flex items-baseline gap-2.5">
+                <span className="shrink-0 font-medium text-ink">{recoveryEntry.node_name}</span>
                 <span className="min-w-0 flex-1 truncate text-muted" title={reason}>
                   {reason}
                 </span>
