@@ -28,7 +28,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const waitFor = async (
   predicate: () => boolean | Promise<boolean>,
   timeoutMs = 10000,
-  intervalMs = 50
+  intervalMs = 25
 ) => {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
@@ -520,14 +520,20 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     const s2 = await waitRecoveryFinished(k2)
     expect(s2.skipped).toBe(1)
     expect(k2.pty.isLive(task.root_node_id)).toBe(false)
-    expect(k2.db.getNode(task.root_node_id)?.status).toBe('stopped')
+    const stoppedNode = k2.db.getNode(task.root_node_id)
+    expect(stoppedNode?.status).toBe('stopped')
+    if (!stoppedNode) throw new Error('Missing stopped root node')
+    // Fresh PtyManager hydrates stopped offsets from disk logs; post-restart output must advance past it (AGENTS.md #4).
+    const hydratedOffset = k2.pty.getSnapshotWithOffset(stoppedNode).total_chars
+    expect(hydratedOffset).toBeGreaterThan(0)
 
     k2.db.updateRecoverySettings({
       auto_restore_on_startup: true,
       auto_continue_interrupted: false,
     })
     await k2.service.startNode(task.id, task.root_node_id)
-    await waitFor(() => k2.pty.peek(k2.db.getNode(task.root_node_id)!, 20).includes('FAKE READY'))
+    await waitFor(() => k2.pty.peek(stoppedNode, 20).includes('FAKE READY'))
+    expect(k2.pty.getSnapshotWithOffset(stoppedNode).total_chars).toBeGreaterThan(hydratedOffset)
     k2.pty.writeInput(task.root_node_id, 'BUSY\r')
     await waitFor(() => k2.db.getNode(task.root_node_id)?.status === 'running')
     await shutdownKernel(k2)
@@ -789,7 +795,7 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     })
 
     ws.send(JSON.stringify({ type: 'subscribe_terminal', node_id: root.id }))
-    await sleep(600)
+    await waitFor(() => (frameCounts.get(root.id) ?? 0) > 0, 5000, 20)
     frameCounts.clear()
     accumulated = ''
 
