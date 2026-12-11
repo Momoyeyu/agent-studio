@@ -133,8 +133,16 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
 
   it('answers background-node Kitty/DA/XTVERSION/CPR queries exactly once without renderer duplicates', async () => {
     for (const cfg of [
-      { id: 'main-5', flags: '5', alt: false, nested: '', queries: 2, active: 5 },
-      { id: 'alt-7-nested-1', flags: '7', alt: true, nested: '1', queries: 3, active: 1 },
+      { id: 'main-5', flags: '5', alt: false, nested: '', queries: 2, cprQueries: 2, active: 5 },
+      {
+        id: 'alt-7-nested-1',
+        flags: '7',
+        alt: true,
+        nested: '1',
+        queries: 3,
+        cprQueries: 2,
+        active: 1,
+      },
     ]) {
       const rxLog = join(studioHome, `rx-${cfg.id}.jsonl`)
       kernel.service.upsertPreset({
@@ -171,7 +179,7 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
       expect(kittyReplies.at(-1), cfg.id).toBe(`\u001b[?${cfg.active}u`)
       expect(daReplies, cfg.id).toHaveLength(1)
       expect(xtReplies, cfg.id).toHaveLength(1)
-      expect(cprReplies, cfg.id).toHaveLength(cfg.queries)
+      expect(cprReplies, cfg.id).toHaveLength(cfg.cprQueries)
       expect(
         view.forwarded.filter((data) => isKernelAnsweredTerminalReply(data)),
         cfg.id
