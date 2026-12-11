@@ -23,6 +23,7 @@ import {
 } from '@/ui'
 import type { AgentNode, CommandPreset, Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
 import { BrandMark, CliIcon, RoleBadge } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
@@ -31,6 +32,11 @@ export const RAIL_WIDTH = 56
 export const SETTINGS_SIDEBAR_WIDTH = 224
 const IS_MAC = api.platform === 'darwin'
 export const IS_WINDOWS = api.platform === 'win32'
+
+const reportsToggleTooltip = (open: boolean, unreadCount: number): string => {
+  if (open) return '收起关键汇报'
+  return unreadCount > 0 ? `展开关键汇报（${unreadCount} 条未读）` : '展开关键汇报'
+}
 
 const ReportsToggle = ({
   open,
@@ -45,13 +51,7 @@ const ReportsToggle = ({
     <IconButton
       size="sm"
       active={open}
-      tooltip={
-        open
-          ? '收起关键汇报'
-          : unreadCount > 0
-            ? `展开关键汇报（${unreadCount} 条未读）`
-            : '展开关键汇报'
-      }
+      tooltip={reportsToggleTooltip(open, unreadCount)}
       aria-label={unreadCount > 0 ? `关键汇报，${unreadCount} 条未读` : '关键汇报'}
       aria-expanded={open}
       aria-controls="task-reports-panel"
@@ -116,6 +116,8 @@ export const AppHeader = ({
   onDeleteNode,
 }: AppHeaderProps) => {
   const { copy } = useCopy()
+  const titlebarInset = useTitlebarInset()
+  const rightInsetStyle = titlebarInset > 0 ? { paddingRight: titlebarInset } : undefined
   const reportsToggle = task ? (
     <ReportsToggle
       open={reportsPanelOpen}
@@ -146,10 +148,8 @@ export const AppHeader = ({
             </Button>
           </div>
           <div
-            className={cn(
-              'flex h-full min-w-0 flex-1 items-center justify-end gap-3 bg-app pl-4',
-              IS_WINDOWS ? 'pr-[140px]' : 'pr-4'
-            )}
+            className="flex h-full min-w-0 flex-1 items-center justify-end gap-3 bg-app pr-4 pl-4"
+            style={rightInsetStyle}
           >
             <Button
               variant="secondary"
@@ -248,25 +248,23 @@ export const AppHeader = ({
           </div>
 
           <div
-            className={cn(
-              'flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pl-4',
-              IS_WINDOWS ? 'pr-[140px]' : 'pr-4'
-            )}
+            className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pr-4 pl-4"
+            style={rightInsetStyle}
           >
             {node ? (
               <>
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2 @[600px]:gap-2.5">
                   <CliIcon
                     presetId={node.preset_id}
                     presets={presets}
                     startupCommand={node.startup_command}
                     size={20}
                   />
-                  <span className="max-w-[220px] truncate text-[14.5px] font-semibold tracking-tight text-ink">
+                  <span className="min-w-0 max-w-[140px] truncate text-[14.5px] font-semibold tracking-tight text-ink @[600px]:max-w-[180px] @[896px]:max-w-[220px]">
                     {node.name}
                   </span>
                   <RoleBadge role={node.role} size={14} />
-                  <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <NodeConfigBadges
                       node={node}
                       preset={preset}
