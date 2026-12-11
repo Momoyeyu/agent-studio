@@ -304,7 +304,7 @@ export interface SendMessageInput {
   interrupt?: boolean
 }
 
-export interface SwitchNodeInput {
+export interface HandoffNodeInput {
   task_id: string
   target: string
   preset_id?: string
@@ -317,7 +317,7 @@ export interface SwitchNodeInput {
   restart?: boolean
 }
 
-export interface SwitchNodeResult {
+export interface HandoffNodeResult {
   node: AgentNode
   handoff_queued: boolean
   previous_session_id: string | null

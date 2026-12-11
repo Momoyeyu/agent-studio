@@ -19,7 +19,7 @@ const TRANSCRIPT_TAIL_LIMIT_BYTES = 2 * 1024 * 1024
 const MAX_PROMPT_ITEM_CHARS = 700
 const MAX_ASSISTANT_ITEM_CHARS = 900
 
-export interface SwitchValidationInput {
+export interface HandoffRequestValidationInput {
   handoff: boolean
   previousPresetId: string
   previousBrand: string
@@ -33,7 +33,7 @@ export interface SwitchValidationInput {
   nextSessionId: string | null
 }
 
-export const validateSwitchRequest = (input: SwitchValidationInput): void => {
+export const validateHandoffRequest = (input: HandoffRequestValidationInput): void => {
   if (!input.handoff) return
 
   const prevSession = input.previousSessionId?.trim() || null

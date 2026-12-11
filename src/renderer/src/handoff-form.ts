@@ -1,7 +1,7 @@
 import { extractCommandSessionId, getHandoffBoundaryError } from '../../shared/handoff-command.ts'
 import type { NodeStatus, PermissionMode } from '../../shared/types.ts'
 
-export interface SwitchHandoffHistoryInput {
+export interface HandoffHistoryInput {
   sessionId: string | null
   startupCommand: string | null
   status: NodeStatus
@@ -12,14 +12,14 @@ export interface SwitchHandoffHistoryInput {
   terminalData?: string | null
 }
 
-export interface SwitchHandoffValidationInput {
-  history: SwitchHandoffHistoryInput
+export interface HandoffFormValidationInput {
+  history: HandoffHistoryInput
   usingCustomCommand: boolean
   nextSessionId: string | null
   nextStartupCommand: string | null
 }
 
-export interface SwitchHandoffSubmitInput {
+export interface HandoffSubmitInput {
   preset_id: string
   model: string | null
   mode: PermissionMode
@@ -30,26 +30,26 @@ export interface SwitchHandoffSubmitInput {
   restart: true
 }
 
-export const SWITCH_HANDOFF_NO_HISTORY_MESSAGE =
+export const HANDOFF_NO_HISTORY_MESSAGE =
   '当前节点尚无历史会话、运行日志或消息，无法接力交接。请先启动节点产生上下文，或删除该节点后重新招聘。'
 
-export const resolveSwitchSourceSessionId = (
+export const resolveHandoffSourceSessionId = (
   sessionId: string | null | undefined,
   startupCommand: string | null | undefined
 ): string | null => sessionId?.trim() || extractCommandSessionId(startupCommand)
 
-export const hasSwitchHandoffHistory = (input: SwitchHandoffHistoryInput): boolean => {
-  if (resolveSwitchSourceSessionId(input.sessionId, input.startupCommand)) return true
+export const hasHandoffHistory = (input: HandoffHistoryInput): boolean => {
+  if (resolveHandoffSourceSessionId(input.sessionId, input.startupCommand)) return true
   if ((input.terminalTotalChars ?? 0) > 0 || Boolean(input.terminalData?.trim())) return true
   if (input.lastActiveAt !== null || input.exitCode !== null || input.unreadCount > 0) return true
   return input.status === 'starting' || input.status === 'running' || input.status === 'idle'
 }
 
-export const getSwitchHandoffError = (input: SwitchHandoffValidationInput): string | null => {
-  if (!hasSwitchHandoffHistory(input.history)) return SWITCH_HANDOFF_NO_HISTORY_MESSAGE
+export const getHandoffFormError = (input: HandoffFormValidationInput): string | null => {
+  if (!hasHandoffHistory(input.history)) return HANDOFF_NO_HISTORY_MESSAGE
   return getHandoffBoundaryError({
     usingCustomCommand: input.usingCustomCommand,
-    previousSessionId: resolveSwitchSourceSessionId(
+    previousSessionId: resolveHandoffSourceSessionId(
       input.history.sessionId,
       input.history.startupCommand
     ),
@@ -58,13 +58,13 @@ export const getSwitchHandoffError = (input: SwitchHandoffValidationInput): stri
   })
 }
 
-export const buildSwitchHandoffSubmit = (input: {
+export const buildHandoffSubmit = (input: {
   presetId: string
   model: string
   mode: PermissionMode
   startupCommand: string
   sessionId: string
-}): SwitchHandoffSubmitInput => {
+}): HandoffSubmitInput => {
   const startupCommand = input.startupCommand.trim() || null
   const usingCustomCommand = Boolean(startupCommand)
   return {

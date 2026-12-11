@@ -1,7 +1,7 @@
 import { installAgentStudioSkill } from '../../kernel/skill.ts'
 import { detectManualSessionOverrides } from '../../shared/handoff-command.ts'
 import { splitCommandLine } from '../../shared/presets.ts'
-import type { AgentNode, SwitchNodeResult } from '../../shared/types.ts'
+import type { AgentNode, HandoffNodeResult } from '../../shared/types.ts'
 import { type CommandHandler, parseMode, rpc } from '../args.ts'
 
 interface MoveResult {
@@ -54,7 +54,7 @@ const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out
   }
   const mode = parseMode(flags)
   const handoff = isSelfHandoff || flags['no-handoff'] !== true
-  const result = await rpc<SwitchNodeResult>('node.switch', {
+  const result = await rpc<HandoffNodeResult>('node.switch', {
     target,
     preset: flags.preset,
     model: flags.model,

@@ -489,7 +489,7 @@ setInterval(() => {}, 10000);
 
     // 1. Boundary check: self-handoff to the exact same session ID must fail without stopping boss
     await expect(
-      kernel.service.switchNode({
+      kernel.service.handoffNode({
         task_id: task.id,
         target: root.id,
         preset_id: 'fake-cli',
@@ -501,7 +501,7 @@ setInterval(() => {}, 10000);
     expect(kernel.db.getNode(root.id)?.preset_id).toBe('fake-cli')
 
     // 2. Cross-CLI switch WITH handoff on boss -> preserves id/role/root/children and injects handoff prompt
-    const res = await kernel.service.switchNode({
+    const res = await kernel.service.handoffNode({
       task_id: task.id,
       target: root.id,
       preset_id: 'fake-cli-b',
@@ -549,7 +549,7 @@ setInterval(() => {}, 10000);
     })
 
     // 3. Same-CLI fresh-session handoff (allowed when session_id is cleared!)
-    const sameCliRelay = await kernel.service.switchNode({
+    const sameCliRelay = await kernel.service.handoffNode({
       task_id: task.id,
       target: root.id,
       preset_id: 'fake-cli-b',
@@ -566,7 +566,7 @@ setInterval(() => {}, 10000);
     )
 
     // 4. Direct switch WITHOUT handoff on worker -> replaces CLI & session cleanly without injecting prompt
-    const direct = await kernel.service.switchNode({
+    const direct = await kernel.service.handoffNode({
       task_id: task.id,
       target: worker.id,
       preset_id: 'fake-cli-b',
@@ -725,7 +725,7 @@ process.stdin.on('data', (chunk) => {
     await waitFor(() => kernel.pty.getHistory(root).includes('OLD_CLI_ALT_GARBAGE'))
 
     // Switch with handoff from dirty alt-screen CLI A -> Trust-gated Kimi-like CLI B
-    const switched = await kernel.service.switchNode({
+    const switched = await kernel.service.handoffNode({
       task_id: task.id,
       target: root.id,
       preset_id: 'fake-trust-kimi',

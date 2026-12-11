@@ -7,6 +7,8 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
+  HandoffNodeInput,
+  HandoffNodeResult,
   NodeHandoffState,
   NodeMovePosition,
   PresetModelsResult,
@@ -16,8 +18,6 @@ import type {
   SkillStatus,
   StudioEvent,
   StudioSnapshot,
-  SwitchNodeInput,
-  SwitchNodeResult,
   Task,
   TerminalSnapshot,
   UserReport,
@@ -64,7 +64,7 @@ const api = {
     invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, { task_id, target, recursive }),
   setNodeSession: (task_id: string, target: string, session_id: string | null, restart = false) =>
     invoke<AgentNode>(IPC.NODE_SET_SESSION, { task_id, target, session_id, restart }),
-  switchNode: (input: SwitchNodeInput) => invoke<SwitchNodeResult>(IPC.NODE_SWITCH, input),
+  handoffNode: (input: HandoffNodeInput) => invoke<HandoffNodeResult>(IPC.NODE_SWITCH, input),
   retryHandoff: (task_id: string, target: string) =>
     invoke<NodeHandoffState>(IPC.NODE_RETRY_HANDOFF, { task_id, target }),
   dismissHandoff: (node_id: string) => invoke<void>(IPC.NODE_DISMISS_HANDOFF, { node_id }),
