@@ -64,6 +64,48 @@ interface DropIndicator {
 
 const DRAG_MIME = 'application/x-agent-studio-node'
 
+const renderInteractionBadge = (interaction: NodeInteractionState | undefined) => {
+  if (!interaction) return null
+  const title = interaction.escalated_to_user
+    ? `需要你决策：${interaction.escalation_note?.trim() || interaction.label}`
+    : `等待交互：${interaction.label}`
+  if (!interaction.escalated_to_user) {
+    return (
+      <span
+        data-node-interaction={interaction.kind}
+        data-interaction-escalated="false"
+        title={title}
+        className="inline-flex shrink-0 items-center text-muted"
+      >
+        <MessageCircleQuestion
+          size={13}
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className="shrink-0"
+        />
+        <span className="sr-only">{title}</span>
+      </span>
+    )
+  }
+  return (
+    <span
+      data-node-interaction={interaction.kind}
+      data-interaction-escalated="true"
+      title={title}
+      className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-warning/15 px-1.5 text-[10.5px] leading-none font-medium text-ink ring-1 ring-inset ring-warning/30"
+    >
+      <MessageSquareWarning
+        size={11}
+        strokeWidth={2}
+        aria-hidden="true"
+        className="shrink-0 text-warning"
+      />
+      <span aria-hidden="true">需决策</span>
+      <span className="sr-only">{title}</span>
+    </span>
+  )
+}
+
 export const OrgTree = ({
   nodes,
   presets,
@@ -105,7 +147,7 @@ export const OrgTree = ({
 
   useEffect(() => clearHoverExpand, [clearHoverExpand])
 
-  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
+  const nodesById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, AgentNode[]>()
@@ -129,22 +171,22 @@ export const OrgTree = ({
   const isDescendant = useCallback(
     (ancestorId: string, candidateId: string): boolean => {
       const seen = new Set<string>()
-      let cursor: AgentNode | undefined = nodeById.get(candidateId)
+      let cursor: AgentNode | undefined = nodesById.get(candidateId)
       while (cursor && !seen.has(cursor.id)) {
         if (cursor.id === ancestorId) return true
         seen.add(cursor.id)
-        cursor = cursor.parent_id ? nodeById.get(cursor.parent_id) : undefined
+        cursor = cursor.parent_id ? nodesById.get(cursor.parent_id) : undefined
       }
       return false
     },
-    [nodeById]
+    [nodesById]
   )
 
   const canDrop = useCallback(
     (sourceId: string | null, targetId: string, position: NodeMovePosition): boolean => {
       if (!sourceId || sourceId === targetId) return false
-      const source = nodeById.get(sourceId)
-      const target = nodeById.get(targetId)
+      const source = nodesById.get(sourceId)
+      const target = nodesById.get(targetId)
       if (!source || !target) return false
 
       if (position === 'inside') {
@@ -168,7 +210,7 @@ export const OrgTree = ({
       }
       return true
     },
-    [nodeById, childrenByParent, isDescendant]
+    [nodesById, childrenByParent, isDescendant]
   )
 
   const resolveDropPosition = useCallback(
@@ -179,7 +221,7 @@ export const OrgTree = ({
       rect: DOMRect
     ): NodeMovePosition | null => {
       if (!sourceId || sourceId === target.id) return null
-      const source = nodeById.get(sourceId)
+      const source = nodesById.get(sourceId)
       if (!source) return null
 
       // Dragging root Boss or hovering root Boss always means reparent/promote (`inside`).
@@ -197,7 +239,7 @@ export const OrgTree = ({
       if (preferred !== 'inside' && canDrop(sourceId, target.id, 'inside')) return 'inside'
       return null
     },
-    [nodeById, canDrop]
+    [nodesById, canDrop]
   )
 
   const toggleCollapse = (id: string) => {
@@ -268,7 +310,7 @@ export const OrgTree = ({
     setDropIndicator(null)
   }, [clearHoverExpand])
 
-  const draggingNode = draggingId ? (nodeById.get(draggingId) ?? null) : null
+  const draggingNode = draggingId ? (nodesById.get(draggingId) ?? null) : null
 
   const renderNode = (node: AgentNode, depth: number, visited: Set<string>): React.ReactNode => {
     if (visited.has(node.id)) return null
@@ -287,52 +329,20 @@ export const OrgTree = ({
     const activeDrop = dropIndicator?.targetId === node.id ? dropIndicator.position : null
     const isDropInside = activeDrop === 'inside'
     const dropLabel = draggingNode?.parent_id === null ? '设为顶层 Boss' : '移至其下'
-    const interaction = interactionsByNode[node.id]
-    const interactionTitle = interaction
-      ? interaction.escalated_to_user
-        ? `需要你决策：${interaction.escalation_note?.trim() || interaction.label}`
-        : `等待交互：${interaction.label}`
-      : undefined
-    const interactionBadge = interaction ? (
-      interaction.escalated_to_user ? (
-        <span
-          data-node-interaction={interaction.kind}
-          data-interaction-escalated="true"
-          title={interactionTitle}
-          className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-warning/15 px-1.5 text-[10.5px] leading-none font-medium text-ink ring-1 ring-inset ring-warning/30"
-        >
-          <MessageSquareWarning
-            size={11}
-            strokeWidth={2}
-            aria-hidden="true"
-            className="shrink-0 text-warning"
-          />
-          <span aria-hidden="true">需决策</span>
-          <span className="sr-only">{interactionTitle}</span>
-        </span>
-      ) : (
-        <span
-          data-node-interaction={interaction.kind}
-          data-interaction-escalated="false"
-          title={interactionTitle}
-          className="inline-flex shrink-0 items-center text-muted"
-        >
-          <MessageCircleQuestion
-            size={13}
-            strokeWidth={1.75}
-            aria-hidden="true"
-            className="shrink-0"
-          />
-          <span className="sr-only">{interactionTitle}</span>
-        </span>
-      )
-    ) : null
+    const interactionBadge = renderInteractionBadge(interactionsByNode[node.id])
     const unreadBadge =
       !isDropInside && node.unread_count > 0 ? (
         <Badge size="xs" tone="accent">
           {node.unread_count}
         </Badge>
       ) : null
+    const statusBadges =
+      interactionBadge || unreadBadge ? (
+        <span className="flex shrink-0 items-center gap-1.5">
+          {interactionBadge}
+          {unreadBadge}
+        </span>
+      ) : undefined
 
     return (
       <div key={node.id}>
@@ -408,7 +418,7 @@ export const OrgTree = ({
                     : null) ?? resolveDropPosition(sourceId, node, e.clientY, rect)
                 resetDragState()
                 if (!sourceId || !position || !canDrop(sourceId, node.id, position)) return
-                const sourceNode = nodeById.get(sourceId)
+                const sourceNode = nodesById.get(sourceId)
                 if (!sourceNode) return
                 if (position === 'inside') {
                   setCollapsed((prev) => {
@@ -494,12 +504,9 @@ export const OrgTree = ({
                   <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-accent-ink">
                     {dropLabel}
                   </span>
-                ) : interactionBadge || unreadBadge ? (
-                  <span className="flex shrink-0 items-center gap-1.5">
-                    {interactionBadge}
-                    {unreadBadge}
-                  </span>
-                ) : undefined
+                ) : (
+                  statusBadges
+                )
               }
               trailing={<StatusDot status={node.status} size="sm" />}
             />

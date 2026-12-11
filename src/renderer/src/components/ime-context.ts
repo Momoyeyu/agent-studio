@@ -314,12 +314,12 @@ export const attachTerminalImeContext = (
     }
   }
 
-  let disposed = false
+  let isDisposed = false
   let contextBuffer = ''
   let isComposing = false
-  let imeSettling = false
-  let imeKeyPending = false
-  let nativeInputPending = false
+  let isImeSettling = false
+  let isImeKeyPending = false
+  let isNativeInputPending = false
   let syncTimer: number | null = null
   let settleTimer: number | null = null
   let pendingInsertTimer: number | null = null
@@ -348,26 +348,27 @@ export const attachTerminalImeContext = (
     pendingDirectInsert = null
   }
 
-  const commitDeferredKey = (pending: PendingDirectInsert, text: string) => {
-    pending.done = true
-    if (pendingDirectInsert === pending) clearPendingInsert()
-    deferredKeyUps.set(pending.identity, {
+  const commitDeferredKey = (pendingInsert: PendingDirectInsert, text: string) => {
+    pendingInsert.done = true
+    if (pendingDirectInsert === pendingInsert) clearPendingInsert()
+    deferredKeyUps.set(pendingInsert.identity, {
       key: text,
-      code: pending.code,
-      shiftKey: pending.shiftKey,
+      code: pendingInsert.code,
+      shiftKey: pendingInsert.shiftKey,
     })
     if (!text) return
     const encoded = encodeDeferredKittyKey(
-      { key: text, code: pending.code, shiftKey: pending.shiftKey },
+      { key: text, code: pendingInsert.code, shiftKey: pendingInsert.shiftKey },
       getKittyFlags(),
-      pending.repeat ? 2 : 1
+      pendingInsert.repeat ? 2 : 1
     )
     term.input(encoded ?? text, true)
   }
 
   const syncTextarea = () => {
     syncTimer = null
-    if (disposed || isComposing || imeSettling || imeKeyPending || nativeInputPending) return
+    if (isDisposed || isComposing || isImeSettling || isImeKeyPending || isNativeInputPending)
+      return
     if (document.activeElement !== textarea) return
     const expected = getTextareaContextValue(contextBuffer)
     if (
@@ -385,7 +386,8 @@ export const attachTerminalImeContext = (
   }
 
   const scheduleSync = () => {
-    if (disposed || isComposing || imeSettling || imeKeyPending || nativeInputPending) return
+    if (isDisposed || isComposing || isImeSettling || isImeKeyPending || isNativeInputPending)
+      return
     clearSyncTimer()
     syncTimer = window.setTimeout(syncTextarea, 0)
   }
@@ -394,52 +396,52 @@ export const attachTerminalImeContext = (
     clearSettleTimer()
     settleTimer = window.setTimeout(() => {
       settleTimer = null
-      imeSettling = false
-      imeKeyPending = false
-      nativeInputPending = false
+      isImeSettling = false
+      isImeKeyPending = false
+      isNativeInputPending = false
       scheduleSync()
     }, IME_SETTLE_FALLBACK_MS)
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229) {
-      imeKeyPending = true
+      isImeKeyPending = true
       clearSyncTimer()
       armSettleFallback()
     }
   }
 
   const onBeforeInput = (e: Event) => {
-    const pending = pendingDirectInsert
+    const pendingInsert = pendingDirectInsert
     // Defer textarea writes until Blink finishes applying insertText / insertCompositionText.
-    nativeInputPending = true
+    isNativeInputPending = true
     clearSyncTimer()
-    if (pending) {
+    if (pendingInsert) {
       const inputEvent = e as InputEvent
       if (!isComposing && (!inputEvent.inputType || inputEvent.inputType === 'insertText')) {
         e.preventDefault()
         e.stopPropagation()
-        commitDeferredKey(pending, inputEvent.data ?? pending.fallback)
+        commitDeferredKey(pendingInsert, inputEvent.data ?? pendingInsert.fallback)
         clearSyncTimer()
       } else {
-        pending.done = true
+        pendingInsert.done = true
         clearPendingInsert()
       }
     }
     syncTimer = window.setTimeout(() => {
-      nativeInputPending = false
+      isNativeInputPending = false
       syncTextarea()
     }, 0)
   }
 
   const onInput = () => {
-    nativeInputPending = false
+    isNativeInputPending = false
     if (!isComposing) scheduleSync()
   }
 
   const onCompositionStart = () => {
     isComposing = true
-    imeSettling = false
+    isImeSettling = false
     clearPendingInsert()
     clearSyncTimer()
     clearSettleTimer()
@@ -447,21 +449,21 @@ export const attachTerminalImeContext = (
 
   const onCompositionEnd = () => {
     isComposing = false
-    imeSettling = true
+    isImeSettling = true
     clearSyncTimer()
     armSettleFallback()
   }
 
   const onFocus = () => {
-    if (!isComposing && !imeSettling && !imeKeyPending) syncTextarea()
+    if (!isComposing && !isImeSettling && !isImeKeyPending) syncTextarea()
   }
 
   const onBlur = () => {
     contextBuffer = ''
     isComposing = false
-    imeSettling = false
-    imeKeyPending = false
-    nativeInputPending = false
+    isImeSettling = false
+    isImeKeyPending = false
+    isNativeInputPending = false
     clearPendingInsert()
     deferredKeyUps.clear()
     clearSyncTimer()
@@ -478,10 +480,10 @@ export const attachTerminalImeContext = (
 
   return {
     handleKeyEvent(event: KeyboardEvent) {
-      if (disposed) return true
+      if (isDisposed) return true
       if (event.type === 'keydown') {
         if (!shouldDeferKeyToBeforeInput(event)) return true
-        const pending: PendingDirectInsert = {
+        const pendingInsert: PendingDirectInsert = {
           identity: deferredKeyIdentity(event),
           code: event.code ?? '',
           fallback: event.key,
@@ -489,12 +491,13 @@ export const attachTerminalImeContext = (
           repeat: Boolean(event.repeat),
           done: false,
         }
-        pendingDirectInsert = pending
+        pendingDirectInsert = pendingInsert
         if (pendingInsertTimer !== null) window.clearTimeout(pendingInsertTimer)
         pendingInsertTimer = window.setTimeout(() => {
           pendingInsertTimer = null
-          if (pendingDirectInsert === pending) pendingDirectInsert = null
-          if (!pending.done && !disposed) commitDeferredKey(pending, pending.fallback)
+          if (pendingDirectInsert === pendingInsert) pendingDirectInsert = null
+          if (!pendingInsert.done && !isDisposed)
+            commitDeferredKey(pendingInsert, pendingInsert.fallback)
         }, 0)
         // Do not preventDefault: Blink must run the keydown default action to emit beforeinput.
         return false
@@ -533,16 +536,16 @@ export const attachTerminalImeContext = (
       return true
     },
     onTerminalData(data: string) {
-      if (disposed) return
+      if (isDisposed) return
       const next = advanceImeContext(contextBuffer, data)
       if (next === null) return
       contextBuffer = next
-      if (imeSettling || imeKeyPending) {
-        imeSettling = false
-        imeKeyPending = false
+      if (isImeSettling || isImeKeyPending) {
+        isImeSettling = false
+        isImeKeyPending = false
         clearSettleTimer()
       }
-      if (!isComposing && !nativeInputPending) {
+      if (!isComposing && !isNativeInputPending) {
         // Non-IME keystrokes (including Kitty CSI-u, which preventDefaults native insertion) have
         // already been read by xterm; sync immediately so a fast following IME punctuation key
         // sees the updated surrounding context before its NSEvent reaches the IME.
@@ -554,20 +557,20 @@ export const attachTerminalImeContext = (
     reset() {
       contextBuffer = ''
       isComposing = false
-      imeSettling = false
-      imeKeyPending = false
-      nativeInputPending = false
+      isImeSettling = false
+      isImeKeyPending = false
+      isNativeInputPending = false
       clearPendingInsert()
       deferredKeyUps.clear()
       clearSyncTimer()
       clearSettleTimer()
-      if (!disposed && document.activeElement === textarea) {
+      if (!isDisposed && document.activeElement === textarea) {
         textarea.value = ''
         textarea.setSelectionRange(0, 0)
       }
     },
     dispose() {
-      disposed = true
+      isDisposed = true
       clearPendingInsert()
       deferredKeyUps.clear()
       clearSyncTimer()

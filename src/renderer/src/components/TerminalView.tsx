@@ -38,7 +38,7 @@ import {
 
 interface PendingChunk {
   data: string
-  endOffset: number
+  endCharOffset: number
 }
 
 interface WebglBinding {
@@ -59,8 +59,8 @@ interface TerminalSession {
   hydrating: boolean
   stale: boolean
   lastAccess: number
-  baseOffset: number
-  pending: PendingChunk[]
+  consumedCharOffset: number
+  pendingChunks: PendingChunk[]
   lastSentCols: number
   lastSentRows: number
   wasLive: boolean
@@ -76,10 +76,10 @@ const isNodeLive = (node: AgentNode | undefined): boolean =>
 const areTerminalNodesEqual = (prev: AgentNode[], next: AgentNode[]): boolean => {
   if (prev === next) return true
   if (prev.length !== next.length) return false
-  const liveById = new Map<string, AgentNode>()
-  for (const node of prev) liveById.set(node.id, node)
+  const prevNodesById = new Map<string, AgentNode>()
+  for (const node of prev) prevNodesById.set(node.id, node)
   for (const node of next) {
-    const before = liveById.get(node.id)
+    const before = prevNodesById.get(node.id)
     if (
       !before ||
       isNodeLive(before) !== isNodeLive(node) ||
@@ -133,12 +133,12 @@ export const readTerminalTheme = (): ITheme => {
 }
 
 const writeWithDedup = (session: TerminalSession, chunk: PendingChunk) => {
-  if (chunk.endOffset <= session.baseOffset) return
-  const startOffset = chunk.endOffset - chunk.data.length
-  const skip = Math.max(0, session.baseOffset - startOffset)
-  const slice = chunk.data.slice(skip)
-  const resetIdx = slice.lastIndexOf(TERMINAL_SESSION_RESET)
-  if (resetIdx !== -1) {
+  if (chunk.endCharOffset <= session.consumedCharOffset) return
+  const startCharOffset = chunk.endCharOffset - chunk.data.length
+  const skipChars = Math.max(0, session.consumedCharOffset - startCharOffset)
+  const remaining = chunk.data.slice(skipChars)
+  const resetIndex = remaining.lastIndexOf(TERMINAL_SESSION_RESET)
+  if (resetIndex !== -1) {
     session.term.reset()
     session.imeContext?.reset()
     resetKittyKeyboardState(session.kitty)
@@ -147,12 +147,12 @@ const writeWithDedup = (session: TerminalSession, chunk: PendingChunk) => {
     session.lastSentRows = 0
     session.wasAtBottom = true
     session.savedViewportY = 0
-    const after = slice.slice(resetIdx + TERMINAL_SESSION_RESET.length)
-    if (after) session.term.write(after)
-  } else if (slice) {
-    session.term.write(slice)
+    const afterReset = remaining.slice(resetIndex + TERMINAL_SESSION_RESET.length)
+    if (afterReset) session.term.write(afterReset)
+  } else if (remaining) {
+    session.term.write(remaining)
   }
-  session.baseOffset = chunk.endOffset
+  session.consumedCharOffset = chunk.endCharOffset
 }
 
 const detachWebgl = (
@@ -258,7 +258,7 @@ export interface TerminalViewProps {
   presets?: CommandPreset[]
   projectRootDir?: string | null
   onTerminalData: (
-    listener: (nodeId: string, data: string, endOffset: number) => void
+    listener: (nodeId: string, data: string, endCharOffset: number) => void
   ) => () => void
 }
 
@@ -295,7 +295,7 @@ const TerminalViewComponent = ({
   }, [])
 
   useEffect(() => {
-    return onTerminalData((id, data, endOffset) => {
+    return onTerminalData((id, data, endCharOffset) => {
       if (id !== activeIdRef.current) {
         const hidden = sessionsRef.current.get(id)
         if (hidden?.hydrated) hidden.stale = true
@@ -304,10 +304,10 @@ const TerminalViewComponent = ({
       const session = sessionsRef.current.get(id)
       if (!session) return
       if (!session.hydrated) {
-        session.pending.push({ data, endOffset })
+        session.pendingChunks.push({ data, endCharOffset })
         return
       }
-      writeWithDedup(session, { data, endOffset })
+      writeWithDedup(session, { data, endCharOffset })
     })
   }, [onTerminalData])
 
@@ -328,9 +328,9 @@ const TerminalViewComponent = ({
   }, [])
 
   useEffect(() => {
-    const byId = new Map(nodes.map((n) => [n.id, n]))
+    const nodesById = new Map(nodes.map((node) => [node.id, node]))
     for (const [id, session] of sessionsRef.current) {
-      const node = byId.get(id)
+      const node = nodesById.get(id)
       if (!node) {
         disposeSession(session, activeWebglSessionRef)
         sessionsRef.current.delete(id)
@@ -404,11 +404,11 @@ const TerminalViewComponent = ({
         hydrating: false,
         stale: false,
         lastAccess: 0,
-        baseOffset: 0,
-        pending: [],
+        consumedCharOffset: 0,
+        pendingChunks: [],
         lastSentCols: 0,
         lastSentRows: 0,
-        wasLive: isNodeLive(nodesRef.current.find((n) => n.id === nodeId)),
+        wasLive: isNodeLive(nodesRef.current.find((node) => node.id === nodeId)),
         wasAtBottom: true,
         savedViewportY: 0,
       }
@@ -442,8 +442,8 @@ const TerminalViewComponent = ({
       const onAltBufferSwitch = (toAlt: boolean) => (params: (number | number[])[]) => {
         const isAlt = term.buffer.active.type === 'alternate'
         for (const param of params) {
-          const mode = readCsiNumber(param, 0)
-          if (mode === 47 || mode === 1047 || mode === 1049) {
+          const decPrivateMode = readCsiNumber(param, 0)
+          if (decPrivateMode === 47 || decPrivateMode === 1047 || decPrivateMode === 1049) {
             swapKittyKeyboardBuffer(created.kitty, toAlt, isAlt)
             break
           }
@@ -463,7 +463,7 @@ const TerminalViewComponent = ({
     if (current.stale && !current.hydrating) {
       current.stale = false
       current.hydrated = false
-      current.pending = []
+      current.pendingChunks = []
       current.term.reset()
       current.imeContext?.reset()
       resetKittyKeyboardState(current.kitty)
@@ -525,16 +525,16 @@ const TerminalViewComponent = ({
           current.term.paste(text)
           return
         }
-        const node = nodesRef.current.find((item) => item.id === nodeId)
+        const node = nodesRef.current.find((candidate) => candidate.id === nodeId)
         const image = await api
           .readClipboardImage({ taskId: node?.task_id ?? null })
           .catch((): ClipboardImageResult => ({ hasImage: false }))
         if (sessionsRef.current.get(nodeId) !== current) return
         if (image.hasImage && image.filePath) {
           const preset = node
-            ? presetsRef.current?.find((item) => item.id === node.preset_id)
+            ? presetsRef.current?.find((candidate) => candidate.id === node.preset_id)
             : undefined
-          const rootDir = projectRootDirRef.current
+          const projectRootDir = projectRootDirRef.current
           const action = resolveImagePaste({
             presetId: node?.preset_id ?? null,
             basePresetId: preset?.base_preset_id ?? null,
@@ -543,7 +543,7 @@ const TerminalViewComponent = ({
             kittyKeyboard: isKittyKeyboardActive(current.kitty.flags),
             imagePath: image.filePath,
             relativePath: image.relativePath,
-            preferRelativePath: !rootDir || !node?.cwd || node.cwd === rootDir,
+            preferRelativePath: !projectRootDir || !node?.cwd || node.cwd === projectRootDir,
           })
           if (action.type === 'send') {
             sendInput(action.data)
@@ -624,10 +624,10 @@ const TerminalViewComponent = ({
     const syncHandle = () => resizeSync.schedule(true)
     syncActiveSizeRef.current = syncHandle
 
-    const drainPending = () => {
-      const queued = current.pending
-      current.pending = []
-      for (const chunk of queued) {
+    const drainPendingChunks = () => {
+      const pendingChunks = current.pendingChunks
+      current.pendingChunks = []
+      for (const chunk of pendingChunks) {
         writeWithDedup(current, chunk)
       }
     }
@@ -636,18 +636,23 @@ const TerminalViewComponent = ({
       current.hydrating = true
       void api
         .terminalHistory(nodeId)
-        .then((snapshot) => {
+        .then((terminalSnapshot) => {
           if (sessionsRef.current.get(nodeId) !== current) return
-          current.baseOffset = snapshot.total_chars
-          if (snapshot.cols && snapshot.rows && snapshot.cols >= 2 && snapshot.rows >= 2) {
+          current.consumedCharOffset = terminalSnapshot.total_chars
+          if (
+            terminalSnapshot.cols &&
+            terminalSnapshot.rows &&
+            terminalSnapshot.cols >= 2 &&
+            terminalSnapshot.rows >= 2
+          ) {
             // Hydrate serialized snapshots at the exact dimensions they were serialized for,
             // then fit & sync to the live viewport after pending chunks drain.
-            current.term.resize(snapshot.cols, snapshot.rows)
+            current.term.resize(terminalSnapshot.cols, terminalSnapshot.rows)
           } else if (activeIdRef.current === nodeId) {
             syncTerminalSize({ container, term: current.term, fit: current.fit })
           }
 
-          const kittyState = snapshot.kitty_state
+          const kittyState = terminalSnapshot.kitty_state
           const finishHydration = () => {
             if (sessionsRef.current.get(nodeId) !== current) return
             if (kittyState) {
@@ -664,14 +669,14 @@ const TerminalViewComponent = ({
                 }
               })
             } else if (
-              typeof snapshot.kitty_flags === 'number' &&
-              current.kitty.flags !== snapshot.kitty_flags
+              typeof terminalSnapshot.kitty_flags === 'number' &&
+              current.kitty.flags !== terminalSnapshot.kitty_flags
             ) {
-              current.term.write(`\u001b[=${snapshot.kitty_flags};1u`)
+              current.term.write(`\u001b[=${terminalSnapshot.kitty_flags};1u`)
             }
             current.hydrated = true
             current.hydrating = false
-            drainPending()
+            drainPendingChunks()
             if (activeIdRef.current === nodeId) {
               requestAnimationFrame(() => {
                 if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) {
@@ -689,8 +694,8 @@ const TerminalViewComponent = ({
           const mainSeed = kittyState
             ? buildKittyBufferRestoreSeq(kittyState.main_flags, kittyState.main_stack)
             : ''
-          if (snapshot.data || mainSeed) {
-            current.term.write(`${mainSeed}${snapshot.data}`, finishHydration)
+          if (terminalSnapshot.data || mainSeed) {
+            current.term.write(`${mainSeed}${terminalSnapshot.data}`, finishHydration)
           } else {
             finishHydration()
           }
@@ -699,7 +704,7 @@ const TerminalViewComponent = ({
           if (sessionsRef.current.get(nodeId) !== current) return
           current.hydrated = true
           current.hydrating = false
-          drainPending()
+          drainPendingChunks()
           if (activeIdRef.current === nodeId) {
             requestAnimationFrame(() => {
               if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) {
