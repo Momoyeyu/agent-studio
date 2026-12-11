@@ -133,7 +133,7 @@
           name: 'Cross-Level & Alias',
           steps: [
             'Need a custom wrapper CLI? Add an alias (`my-codex` -> `wrapper codex`) inheriting `codex` capabilities in Settings or CLI.',
-            'Right-click any node in the Org Tree to copy its immutable Node ID (`n-wui1`), or choose Switch / Handoff to pass its context to another CLI.',
+            'Right-click any node in the Org Tree to copy its immutable Node ID (`n-wui1`), or choose Handoff to pass its context to another CLI.',
             'Default communication stays parent <-> child, yet Root (or Human) can message any tier directly via `studio send @n-wui1 "..."`.',
             'Orchestration Service routes the cross-level envelope directly into `ui-worker` with a direct reply hint back to `n-root01`.',
             'Relaunch the app or click Restart: captured session IDs resume automatically (with `continue` for interrupted nodes), while monotonic offsets prevent dropped output.',
@@ -252,7 +252,7 @@
           name: '跨层直连与自定义 Alias',
           steps: [
             '需要自定义包装命令（如 wrapper codex）？在设置或 CLI 注册 Alias，通过 `base_preset_id` 自动继承原生 CLI 全部能力。',
-            '在组织树右键任意节点可复制不可变 Node ID（如 `n-wui1`），或选择「切换 / 接力」将上下文交给另一家 CLI 继续。',
+            '在组织树右键任意节点可复制不可变 Node ID（如 `n-wui1`），或选择「接力」将上下文交给另一家 CLI 继续。',
             '默认仅与直属上下级沟通；需要急调时，根 Leader 可直接 `studio send @n-wui1 "..."` 跨层直达任意孙节点。',
             '编排服务将跨层消息直接投递进 `ui-worker` 终端，并在信封内附带 `studio send n-root01` 直回提示。',
             '重启 App 或点击节点「重启」：自动按捕获的 Session ID 恢复会话，对中断节点精准续跑 `continue`，跨重启单调水位确保新输出不丢失。',
@@ -675,7 +675,7 @@
           chip: [['tree-ui', 'Copied n-wui1', 'cross'], ['w-3d', 'id: n-wui1', 'cross']],
           fsm: 'align',
           fr: F('desktop right-click', [
-            ['menu', 'Recruit · Rename · Switch / Handoff · Copy @mention · Copy Session ID · Restart · Stop · Delete'],
+            ['menu', 'Recruit · Rename · Handoff · Copy @mention · Copy Session ID · Restart · Stop · Delete'],
             ['immutable', 'Node ID (n-wui1) stays valid even after inline F2 rename'],
           ]),
         },
