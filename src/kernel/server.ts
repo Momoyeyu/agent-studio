@@ -83,7 +83,7 @@ export const startControlServer = async (input: {
   const authenticate = (token: string | null): CallerContext => {
     if (!token) throw new Error('Missing bearer token')
     if (token === masterToken) return { isMaster: true, node: null }
-    const row = service.db.db.prepare('SELECT id FROM nodes WHERE auth_token = ?').get(token) as
+    const row = service.db.prepare('SELECT id FROM nodes WHERE auth_token = ?').get(token) as
       | { id: string }
       | undefined
     if (!row) throw new Error('Invalid token')

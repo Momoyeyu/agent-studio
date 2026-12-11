@@ -151,8 +151,13 @@ export class StudioService {
     return { ok: true }
   }
 
-  private staticModelFields(node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>) {
-    const detected = node.model?.trim() ? null : detectStaticNodeModel(this.db, node)
+  private staticModelFields(
+    node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>,
+    presets?: CommandPreset[]
+  ) {
+    const detected = node.model?.trim()
+      ? null
+      : detectStaticNodeModel(this.db, node, presets ?? this.db.listPresets())
     return {
       detected_model: detected,
       detected_model_source: detected ? ('config' as const) : null,
@@ -195,20 +200,20 @@ export class StudioService {
   }
 
   private clearInteractionState(nodeId: string) {
-    const taskId = this.interactions.get(nodeId)?.task_id ?? this.db.getNode(nodeId)?.task_id
     this.activeInteractionKeys.delete(nodeId)
     this.dismissedInteractionKeys.delete(nodeId)
-    if (this.interactions.delete(nodeId)) {
-      this.emit.interactionCleared?.(nodeId, taskId)
+    const existing = this.interactions.get(nodeId)
+    if (existing && this.interactions.delete(nodeId)) {
+      this.emit.interactionCleared?.(nodeId, existing.task_id)
     }
   }
 
   dismissInteraction(nodeId: string) {
     const activeKey = this.activeInteractionKeys.get(nodeId)
     if (activeKey) this.dismissedInteractionKeys.set(nodeId, activeKey)
-    const taskId = this.interactions.get(nodeId)?.task_id ?? this.db.getNode(nodeId)?.task_id
-    if (this.interactions.delete(nodeId)) {
-      this.emit.interactionCleared?.(nodeId, taskId)
+    const existing = this.interactions.get(nodeId)
+    if (existing && this.interactions.delete(nodeId)) {
+      this.emit.interactionCleared?.(nodeId, existing.task_id)
     }
   }
 
@@ -1157,8 +1162,11 @@ export class StudioService {
       this.clearInteractionState(item.id)
       this.db.deleteNode(item.id)
     }
-    const remainingChildren = this.db.listNodes(taskId).some((n) => n.parent_id === node.parent_id)
-    if (node.parent_id && !remainingChildren && node.parent_id !== task.root_node_id) {
+    if (
+      node.parent_id &&
+      node.parent_id !== task.root_node_id &&
+      this.db.countChildren(node.parent_id) === 0
+    ) {
       this.db.updateNode(node.parent_id, { role: 'worker' })
     }
     this.syncTaskManifest(taskId)
@@ -1172,16 +1180,19 @@ export class StudioService {
       : callerId
         ? [this.requireNode(callerId)]
         : null
-    const all = this.db.listNodes(taskId)
-    const childCounts = new Map<string, number>()
-    for (const node of all) {
-      if (node.parent_id) {
-        childCounts.set(node.parent_id, (childCounts.get(node.parent_id) ?? 0) + 1)
+    const nodes = selected ?? this.db.listNodes(taskId)
+    let childCounts: Map<string, number> | null = null
+    if (!selected) {
+      childCounts = new Map<string, number>()
+      for (const node of nodes) {
+        if (node.parent_id) {
+          childCounts.set(node.parent_id, (childCounts.get(node.parent_id) ?? 0) + 1)
+        }
       }
     }
-    return (selected ?? all).map((n) => ({
+    return nodes.map((n) => ({
       ...n,
-      children_count: childCounts.get(n.id) ?? 0,
+      children_count: childCounts ? (childCounts.get(n.id) ?? 0) : this.db.countChildren(n.id),
       live: this.pty.isLive(n.id),
       pending_interaction: this.interactions.get(n.id) ?? null,
     }))

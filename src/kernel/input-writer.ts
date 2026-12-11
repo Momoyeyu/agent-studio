@@ -94,9 +94,8 @@ const normalizeScreenLines = (
         lines: options.lines ?? 30,
         maxBytes: options.maxBytes ?? 8192,
       })
-  const normalized = rendered.includes('\r') ? rendered.replaceAll('\r\n', '\n') : rendered
   const lines: string[] = []
-  for (const raw of normalized.split('\n')) {
+  for (const raw of rendered.split('\n')) {
     const line = raw.trimEnd()
     if (line.length > 0) lines.push(line)
   }
@@ -245,8 +244,8 @@ const detectInteractivePromptLines = (
         sawStrongDialogCue = true
       }
     } else if (
-      BOX_BORDER_RE.test(line) &&
       sawStrongDialogCue &&
+      BOX_BORDER_RE.test(line) &&
       !TIP_OR_TOOL_SUBLINE_RE.test(line)
     ) {
       if (depth <= 14) sawDialogCue = true
@@ -279,10 +278,10 @@ const detectInteractivePromptLines = (
       (sawDialogCue && sawSiblingOption) ||
       (sawSiblingOption && shortNumberedOptions >= 2)
 
-    if (TRUST_BLOCKER_RE.test(line) && hasMenuContext) {
+    if (hasMenuContext && TRUST_BLOCKER_RE.test(line)) {
       consider('trust', 6, i)
     }
-    if (MIGRATION_BLOCKER_RE.test(line) && hasMenuContext) {
+    if (hasMenuContext && MIGRATION_BLOCKER_RE.test(line)) {
       consider('migration', 5, i)
     }
     if (QUESTION_STRONG_RE.test(line)) {
@@ -291,22 +290,23 @@ const detectInteractivePromptLines = (
       consider('question', 3.5, i)
     }
     if (
+      (hasMenuContext || (depth <= 6 && sawSiblingOption)) &&
       LOGIN_BLOCKER_RE.test(line) &&
-      (hasMenuContext || (depth <= 6 && sawSiblingOption && !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line)))
+      (hasMenuContext || !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line))
     ) {
       consider('login', 4, i)
     }
-    if (PERMISSION_BLOCKER_RE.test(line) && hasMenuContext) {
+    if (hasMenuContext && PERMISSION_BLOCKER_RE.test(line)) {
       consider('permission', 3, i)
     }
-    if (QUESTION_CUE_RE.test(line) && sawDialogCue) {
+    if (sawDialogCue && QUESTION_CUE_RE.test(line)) {
       sawPickerCue = true
       consider('question', 2.5, i)
     }
-    if (QUESTION_HEADER_RE.test(line) && sawDialogCue) {
+    if (sawDialogCue && QUESTION_HEADER_RE.test(line)) {
       consider('question', 2.5, i)
     }
-    if (YES_NO_PROMPT_RE.test(line) && depth <= 5) {
+    if (depth <= 5 && YES_NO_PROMPT_RE.test(line)) {
       const kind = /allow|proceed|run|execute|delete|overwrite|install|continue/i.test(line)
         ? 'permission'
         : 'question'
@@ -344,15 +344,15 @@ const detectInteractivePromptLines = (
       sawStrongDialogCue = true
       sawPickerCue = true
       if (menuCursorIndex < 0) menuCursorIndex = i
-    } else if (PRIMARY_OPTION_CURSOR_RE.test(line) && (sawSiblingOption || sawDialogCue)) {
+    } else if ((sawSiblingOption || sawDialogCue) && PRIMARY_OPTION_CURSOR_RE.test(line)) {
       sawDialogCue = true
       if (sawSiblingOption) sawStrongDialogCue = true
       if (menuCursorIndex < 0) menuCursorIndex = i
     } else if (
-      BULLET_OPTION_CURSOR_RE.test(line) &&
-      !TOOL_ACTIVITY_LINE_RE.test(line) &&
       sawPickerCue &&
-      (sawSiblingOption || sawDialogCue)
+      (sawSiblingOption || sawDialogCue) &&
+      BULLET_OPTION_CURSOR_RE.test(line) &&
+      !TOOL_ACTIVITY_LINE_RE.test(line)
     ) {
       sawDialogCue = true
     }
@@ -730,14 +730,13 @@ export const isAgentBusyScreen = (
   )
 
 const isAgentBusyLines = (nonEmpty: string[]): boolean => {
-  const bottom = nonEmpty.slice(-12)
-  if (bottom.some(isBusyActivityLine) || bottom.some((line) => ESC_INTERRUPT_RE.test(line))) {
-    return true
+  let sawInterruptHint = false
+  for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
+    const line = nonEmpty[i] ?? ''
+    if (isBusyActivityLine(line) || ESC_INTERRUPT_RE.test(line)) return true
+    if (!sawInterruptHint && INTERRUPT_HINT_RE.test(line)) sawInterruptHint = true
   }
-  if (bottom.some((line) => INTERRUPT_HINT_RE.test(line))) {
-    return !isInteractiveDialogWithCancelFooter(nonEmpty)
-  }
-  return false
+  return sawInterruptHint ? !isInteractiveDialogWithCancelFooter(nonEmpty) : false
 }
 
 export const isPromptReady = (

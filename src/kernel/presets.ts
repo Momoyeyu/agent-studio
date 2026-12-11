@@ -158,19 +158,26 @@ export const toPtySpawnArgs = (
   return launch.args
 }
 
+const matchPreset = (presets: readonly CommandPreset[], ref: string): CommandPreset | undefined => {
+  const lower = ref.trim().toLowerCase()
+  return (
+    presets.find((p) => p.id.toLowerCase() === lower) ??
+    presets.find((p) => p.display_name.toLowerCase() === lower) ??
+    presets.find((p) => presetLaunchString(p).toLowerCase() === lower)
+  )
+}
+
 export const resolvePreset = (
   db: StudioDb,
   ref: string
 ): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
   const needle = ref.trim()
-  const lower = needle.toLowerCase()
-  const presets = db.listPresets()
-  const preset =
-    presets.find((p) => p.id.toLowerCase() === lower) ??
-    presets.find((p) => p.display_name.toLowerCase() === lower) ??
-    presets.find((p) => presetLaunchString(p).toLowerCase() === lower)
+  const preset = db.getPreset(needle) ?? matchPreset(db.listPresets(), needle)
   if (!preset) {
-    const available = presets.map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
+    const available = db
+      .listPresets()
+      .map((p) => `${p.id} (${presetLaunchString(p)})`)
+      .join(', ')
     throw new Error(`Unknown preset "${ref}". Available presets: ${available}`)
   }
   const capabilityRootId = preset.base_preset_id ?? preset.id
@@ -222,7 +229,8 @@ const hasResumeArgs = (args: string[]): boolean =>
 export const resolveSessionCapturePreset = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
-  brand: string
+  brand: string,
+  presets: CommandPreset[] = db.listPresets()
 ): CommandPreset | null => {
   let resolvedPreset: CommandPreset | null = null
   const customCommand = node.startup_command?.trim()
@@ -230,7 +238,7 @@ export const resolveSessionCapturePreset = (
     const tokens = splitCommandLine(customCommand)
     const inlineEnv: Record<string, string> = {}
     const effective = tokens.slice(skipCommandEnvPrefix(tokens, inlineEnv))
-    resolvedPreset = inferPresetFromStartupCommand(db.listPresets(), customCommand).preset
+    resolvedPreset = inferPresetFromStartupCommand(presets, customCommand).preset
     const cmd = effective[0]
     if (cmd) {
       const resolvedNorm = normalizeExecutable(resolvedPreset?.command)
@@ -254,11 +262,7 @@ export const resolveSessionCapturePreset = (
     }
   }
   if (!resolvedPreset && node.preset_id && node.preset_id !== 'custom') {
-    try {
-      resolvedPreset = resolvePreset(db, node.preset_id).preset
-    } catch {
-      resolvedPreset = null
-    }
+    resolvedPreset = matchPreset(presets, node.preset_id) ?? null
   }
   return resolvedPreset
 }
