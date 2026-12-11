@@ -192,22 +192,56 @@ interface SessionFileMeta {
   pending: boolean
 }
 
-const parseFirstJsonLine = (
-  head: string,
-  maxBytes: number
-): { value: Record<string, unknown> | null; pending: boolean } => {
-  const newlineIdx = head.indexOf('\n')
-  const firstLine = (newlineIdx >= 0 ? head.slice(0, newlineIdx) : head).trim()
-  if (!firstLine) return { value: null, pending: newlineIdx < 0 && head.length < maxBytes }
+const FIRST_LINE_CHUNK_BYTES = 16384
+const FIRST_LINE_MAX_BYTES = 1024 * 1024
+
+export const readFirstJsonLine = (
+  file: string
+): { head: string; value: Record<string, unknown> | null; pending: boolean } => {
+  let fd: number | null = null
   try {
-    const parsed = JSON.parse(firstLine) as unknown
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { value: parsed as Record<string, unknown>, pending: false }
+    fd = openSync(file, 'r')
+    const chunks: Buffer[] = []
+    let total = 0
+    let hasNewline = false
+    while (total < FIRST_LINE_MAX_BYTES) {
+      const toRead = Math.min(FIRST_LINE_CHUNK_BYTES, FIRST_LINE_MAX_BYTES - total)
+      const buf = Buffer.alloc(toRead)
+      const bytesRead = readSync(fd, buf, 0, toRead, total)
+      if (bytesRead <= 0) break
+      const chunk = buf.subarray(0, bytesRead)
+      const newlineIdx = chunk.indexOf(0x0a)
+      if (newlineIdx >= 0) {
+        chunks.push(chunk.subarray(0, newlineIdx))
+        hasNewline = true
+        break
+      }
+      chunks.push(chunk)
+      total += bytesRead
     }
-    return { value: null, pending: false }
+    const head = Buffer.concat(chunks).toString('utf8')
+    const firstLine = head.trim()
+    if (firstLine) {
+      try {
+        const parsed = JSON.parse(firstLine) as unknown
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return { head, value: parsed as Record<string, unknown>, pending: false }
+        }
+      } catch {
+        // Truncated mid-write without a newline yet; retry on the next poll unless capped.
+      }
+    }
+    // Wait only when EOF was reached before any newline and we are still under the 1 MiB cap.
+    const pending = !hasNewline && total < FIRST_LINE_MAX_BYTES
+    return { head, value: null, pending }
   } catch {
-    // First line was truncated mid-write; wait for the newline on the next poll.
-    return { value: null, pending: newlineIdx < 0 && head.length < maxBytes }
+    return { head: '', value: null, pending: false }
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
   }
 }
 
@@ -285,8 +319,7 @@ const readClaudeSessionHead = (file: string): ClaudeSessionHead => {
 }
 
 const readCodexSessionMeta = (file: string): SessionFileMeta => {
-  const head = readHeadUtf8(file, 8192)
-  const { value, pending } = parseFirstJsonLine(head, 8192)
+  const { value, pending } = readFirstJsonLine(file)
   const payload = (
     value?.payload && typeof value.payload === 'object' ? value.payload : value
   ) as Record<string, unknown> | null
@@ -318,10 +351,11 @@ const readCodexSessionMeta = (file: string): SessionFileMeta => {
 }
 
 const readChatSessionMeta = (file: string): SessionFileMeta => {
-  const head = readHeadUtf8(file, 16384)
+  let head = ''
   let value: Record<string, unknown> | null = null
   let pending = false
   if (file.endsWith('.json')) {
+    head = readHeadUtf8(file, 16384)
     try {
       const parsed = JSON.parse(head) as unknown
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -332,7 +366,8 @@ const readChatSessionMeta = (file: string): SessionFileMeta => {
       if (head.length < 16384) pending = true
     }
   } else {
-    const parsed = parseFirstJsonLine(head, 16384)
+    const parsed = readFirstJsonLine(file)
+    head = parsed.head
     value = parsed.value
     pending = parsed.pending
   }
