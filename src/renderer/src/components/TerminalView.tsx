@@ -6,7 +6,11 @@ import { type ITheme, Terminal } from '@xterm/xterm'
 import { memo, useEffect, useRef } from 'react'
 import { resolveImagePaste } from '../../../shared/image-paste.ts'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
-import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
+import {
+  isKernelAnsweredTerminalReply,
+  TERMINAL_MODE_RESET,
+  TERMINAL_SESSION_RESET,
+} from '../../../shared/terminal.ts'
 import type { AgentNode, ClipboardImageResult, CommandPreset } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { attachTerminalImeContext, type TerminalImeContextHandle } from './ime-context.ts'
@@ -466,6 +470,9 @@ const TerminalViewComponent = ({
     }
     const sendInput = (data: string) => {
       if (current.hydrating || sessionsRef.current.get(nodeId) !== current) return
+      // Kernel headless already answered Kitty/DA/XTVERSION/CPR directly at the PTY; forwarding
+      // renderer replies would send conflicting flags or cursor positions twice.
+      if (isKernelAnsweredTerminalReply(data)) return
       current.imeContext?.onTerminalData(data)
       void api.terminalInput(nodeId, data).catch(() => undefined)
     }
