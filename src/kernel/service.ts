@@ -1000,7 +1000,7 @@ export class StudioService {
       this.pty.appendNotice(
         updatedNode,
         handoff
-          ? `已切换至 ${nextLabel}（接力交接 · 原会话 ${finalPrevSessionId ? formatShortSessionId(finalPrevSessionId) : '日志'}）`
+          ? `已接力至 ${nextLabel}（原会话 ${finalPrevSessionId ? formatShortSessionId(finalPrevSessionId) : '日志'}）`
           : `已切换至 ${nextLabel}`
       )
       await this.pty.start(updatedNode.id, {
@@ -1162,17 +1162,18 @@ export class StudioService {
   private formatEnvelope(fromNode: AgentNode | null, kind: MessageKind, body: string): string {
     if (!fromNode) return body
     const safeBody = body.replaceAll('</studio-message>', '<\\/studio-message>')
+    const replyCmd = fromNode.parent_id
+      ? `studio send ${fromNode.id} "..." | Report to leader: studio report "..."`
+      : `studio send ${fromNode.id} "..."`
     const hint =
       kind === 'report'
-        ? `Reply to ${fromNode.name}: studio send ${fromNode.id} "..."`
-        : fromNode.parent_id
-          ? `Reply: studio send ${fromNode.id} "..." | Report to leader: studio report "..."`
-          : `Reply: studio send ${fromNode.id} "..."`
+        ? `From ${fromNode.name} (${fromNode.id}). No reply needed unless action is required.`
+        : `From ${fromNode.name} (${fromNode.id}). Reply only if action is needed (no ACKs): ${replyCmd} (load /agent-studio skill for team commands)`
     return [
       `<studio-message from="${fromNode.name}" from_id="${fromNode.id}" kind="${kind}">`,
       safeBody,
       `</studio-message>`,
-      `[studio] ${hint} (load /agent-studio skill for team commands)`,
+      `[studio] ${hint}`,
     ].join('\n')
   }
 
