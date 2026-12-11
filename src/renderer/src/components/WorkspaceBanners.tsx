@@ -13,6 +13,32 @@ import type { NodeHandoffState, NodeInteractionState } from '../../../shared/typ
 import { api } from '../api.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
 
+const handoffSurfaceClass = (status: NodeHandoffState['status']): string => {
+  if (status === 'delivered') return 'bg-success-soft/70 text-ink'
+  if (status === 'failed') return 'bg-danger-soft/80 text-ink'
+  if (status === 'waiting_user') return 'bg-panel text-ink'
+  return 'bg-accent-soft/45 text-ink'
+}
+
+const HandoffStatusIcon = ({ status }: { status: NodeHandoffState['status'] }) => {
+  if (status === 'starting' || status === 'sending') {
+    return <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
+  }
+  if (status === 'waiting_user') {
+    return <AlertCircle size={14} className="shrink-0 text-warning" />
+  }
+  if (status === 'delivered') {
+    return <CheckCircle2 size={14} className="shrink-0 text-success" />
+  }
+  return <AlertCircle size={14} className="shrink-0 text-danger" />
+}
+
+const interactionDetailText = (escalated: boolean, note?: string): string => {
+  if (!escalated) return '（上级可代为处理，也可直接在终端操作）'
+  const prompt = '请直接在下方终端确认/回答，或回复上级'
+  return note ? `${note}（${prompt}）` : prompt
+}
+
 export const HandoffBanner = ({
   handoff,
   retrying,
@@ -24,7 +50,6 @@ export const HandoffBanner = ({
   onShowDetail: () => void
   onRetry: () => void
 }) => {
-  const isWorking = handoff.status === 'starting' || handoff.status === 'sending'
   const isWaiting = handoff.status === 'waiting_user'
   const isDelivered = handoff.status === 'delivered'
   const isFailed = handoff.status === 'failed'
@@ -35,25 +60,11 @@ export const HandoffBanner = ({
       data-handoff-banner={handoff.status}
       className={cn(
         'flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2 text-[12.5px]',
-        isDelivered
-          ? 'bg-success-soft/70 text-ink'
-          : isFailed
-            ? 'bg-danger-soft/80 text-ink'
-            : isWaiting
-              ? 'bg-panel text-ink'
-              : 'bg-accent-soft/45 text-ink'
+        handoffSurfaceClass(handoff.status)
       )}
     >
       <div className="flex min-w-0 items-center gap-2">
-        {isWorking ? (
-          <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
-        ) : isWaiting ? (
-          <AlertCircle size={14} className="shrink-0 text-warning" />
-        ) : isDelivered ? (
-          <CheckCircle2 size={14} className="shrink-0 text-success" />
-        ) : (
-          <AlertCircle size={14} className="shrink-0 text-danger" />
-        )}
+        <HandoffStatusIcon status={handoff.status} />
         <span className="shrink-0 font-medium text-ink">
           {handoff.from_label} → {handoff.to_label}
         </span>
@@ -104,11 +115,7 @@ export const InteractionBanner = ({
   const titleText = escalated
     ? `需要你决策 · ${interaction.label}`
     : `等待交互 · ${interaction.label}`
-  const detailText = escalated
-    ? note
-      ? `${note}（请直接在下方终端确认/回答，或回复上级）`
-      : '请直接在下方终端确认/回答，或回复上级'
-    : '（上级可代为处理，也可直接在终端操作）'
+  const detailText = interactionDetailText(escalated, note)
 
   return (
     <div
