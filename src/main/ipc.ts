@@ -182,6 +182,7 @@ export const registerIpcHandlers = (
   guarded(IPC.SKILL_INSTALL, () => kernel.call('skill.install'))
 
   guarded(IPC.SETTINGS_GET, () => kernel.getSettings())
+  guarded(IPC.APP_INFO, async () => ({ version: app.getVersion(), platform: process.platform }))
   guarded(IPC.SETTINGS_UPDATE, (_e, input: Partial<RecoverySettings>) =>
     kernel.updateSettings({
       ...(typeof input?.auto_restore_on_startup === 'boolean'

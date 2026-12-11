@@ -9,10 +9,8 @@ import {
   FolderOpen,
   Link2,
   Loader2,
-  Plus,
   RotateCw,
   Sparkles,
-  Trash2,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -21,12 +19,9 @@ import {
   type ComboboxOption,
   cn,
   Field,
-  IconButton,
   Input,
   Modal,
   SegmentedControl,
-  Select,
-  Switch,
   Textarea,
   useToast,
 } from '@/ui'
@@ -36,7 +31,6 @@ import {
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
   preferredPermissionMode,
-  splitCommandLine,
 } from '../../../shared/presets.ts'
 import type {
   AgentNode,
@@ -45,7 +39,6 @@ import type {
   NodeHandoffState,
   NodeRole,
   PermissionMode,
-  RecoverySettings,
   SkillStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
@@ -57,7 +50,6 @@ import {
   type SwitchHandoffHistoryInput,
   type SwitchHandoffSubmitInput,
 } from '../switch-handoff.ts'
-import type { AppTheme } from '../theme.ts'
 import { BrandMark, CliIcon } from './icons.tsx'
 
 export { ConfirmDialog, Modal } from '@/ui'
@@ -829,12 +821,14 @@ export const SkillSetupDialog = ({
   onOpenChange,
   onInstalled,
   onDismissForever,
+  onOpenSettings,
 }: {
   open: boolean
   status: SkillStatus | null
   onOpenChange: (v: boolean) => void
   onInstalled: (next: SkillStatus) => void
   onDismissForever: () => void
+  onOpenSettings?: () => void
 }) => {
   const toast = useToast()
   const [installing, setInstalling] = useState(false)
@@ -869,13 +863,27 @@ export const SkillSetupDialog = ({
       width="max-w-[540px]"
       footer={
         <div className="flex w-full items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onDismissForever}
-            className="cursor-pointer text-[12.5px] text-faint transition-colors hover:text-muted"
-          >
-            不再提示
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onDismissForever}
+              className="cursor-pointer text-[12.5px] text-faint transition-colors hover:text-muted"
+            >
+              不再提示
+            </button>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChange(false)
+                  onOpenSettings()
+                }}
+                className="cursor-pointer text-[12.5px] text-muted transition-colors hover:text-ink"
+              >
+                在设置中管理
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-2.5">
             <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={installing}>
               稍后安装
@@ -924,342 +932,6 @@ export const SkillSetupDialog = ({
           </div>
         )}
 
-        <FormError message={error} />
-      </div>
-    </Modal>
-  )
-}
-
-export const SettingsDialog = ({
-  open,
-  onOpenChange,
-  presets,
-  theme,
-  onThemeChange,
-  skillStatus,
-  onSkillStatusChange,
-}: {
-  open: boolean
-  onOpenChange: (v: boolean) => void
-  presets: CommandPreset[]
-  theme: AppTheme
-  onThemeChange: (theme: AppTheme) => void
-  skillStatus: SkillStatus | null
-  onSkillStatusChange: (status: SkillStatus) => void
-}) => {
-  const toast = useToast()
-  const formId = useId()
-  const aliasIdField = useId()
-  const displayNameField = useId()
-  const basePresetField = useId()
-  const commandField = useId()
-  const [id, setId] = useState('')
-  const [displayName, setDisplayName] = useState('')
-  const [baseId, setBaseId] = useState('codex')
-  const [command, setCommand] = useState('')
-  const [error, setError] = useState('')
-  const [installingSkill, setInstallingSkill] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [recoverySettings, setRecoverySettings] = useState<RecoverySettings>({
-    auto_restore_on_startup: true,
-    auto_continue_interrupted: true,
-  })
-  const [savingRecoveryKey, setSavingRecoveryKey] = useState<keyof RecoverySettings | null>(null)
-
-  const skillInstalled = Boolean(skillStatus?.installed)
-
-  useEffect(() => {
-    if (!open) return
-    void api
-      .getSkillStatus()
-      .then(onSkillStatusChange)
-      .catch(() => {})
-  }, [open, onSkillStatusChange])
-
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    void api
-      .getSettings()
-      .then((settings) => {
-        if (!cancelled && settings) setRecoverySettings(settings)
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [open])
-
-  const updateRecoverySetting = async (key: keyof RecoverySettings, checked: boolean) => {
-    if (savingRecoveryKey) return
-    const previous = recoverySettings
-    setRecoverySettings({ ...previous, [key]: checked })
-    setSavingRecoveryKey(key)
-    try {
-      const saved = await api.updateSettings({ [key]: checked })
-      if (saved && typeof saved.auto_restore_on_startup === 'boolean') {
-        setRecoverySettings(saved)
-      }
-      toast.success('启动与恢复设置已保存')
-    } catch (err) {
-      setRecoverySettings(previous)
-      toast.error(`保存失败：${errorMessage(err)}`)
-    } finally {
-      setSavingRecoveryKey(null)
-    }
-  }
-
-  const saveAlias = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const [cmd, ...args] = splitCommandLine(command)
-    if (!id.trim() || !cmd || busy) return
-    setBusy(true)
-    setError('')
-    try {
-      await api.upsertPreset({
-        id: id.trim(),
-        display_name: displayName.trim() || id.trim(),
-        base_preset_id: baseId || null,
-        command: cmd,
-        args,
-      })
-      setId('')
-      setDisplayName('')
-      setCommand('')
-      toast.success('CLI Alias 已保存')
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const installSkill = async () => {
-    if (installingSkill) return
-    setInstallingSkill(true)
-    try {
-      await api.installSkill()
-      const refreshed = await api.getSkillStatus()
-      onSkillStatusChange(refreshed)
-      toast.success('/agent-studio Skill 已全局安装到各 CLI')
-    } catch (err) {
-      toast.error(errorMessage(err))
-    } finally {
-      setInstallingSkill(false)
-    }
-  }
-
-  const removePreset = async (presetId: string) => {
-    try {
-      await api.deletePreset(presetId)
-      toast.success(`已删除 Alias ${presetId}`)
-    } catch (err) {
-      toast.error(errorMessage(err))
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onOpenChange={onOpenChange}
-      title="设置"
-      description="管理外观、启动恢复、全局协作 Skill 与自定义 CLI Alias。"
-      width="max-w-[620px]"
-    >
-      <div className="space-y-6">
-        <section className="space-y-2.5">
-          <h3 className="text-[12px] font-medium tracking-wider text-muted uppercase">通用</h3>
-          <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-app px-4 py-3.5">
-            <div className="min-w-0">
-              <p className="text-[14px] font-medium text-ink">外观</p>
-              <p className="mt-0.5 text-[13px] text-muted">在深色与浅色主题之间切换</p>
-            </div>
-            <Switch
-              checked={theme === 'light'}
-              onCheckedChange={(light) => onThemeChange(light ? 'light' : 'dark')}
-              label="浅色模式"
-              className="shrink-0 gap-3"
-            />
-          </div>
-          <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-app px-4 py-3.5">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="text-[14px] font-medium text-ink">/agent-studio 全局 Skill</p>
-                <span
-                  className={cn(
-                    'rounded-full px-2 py-0.5 text-[11px] font-medium',
-                    skillInstalled ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'
-                  )}
-                >
-                  {skillInstalled
-                    ? skillStatus?.up_to_date
-                      ? '已全局安装'
-                      : '可更新'
-                    : '未完整安装'}
-                </span>
-              </div>
-              <p className="mt-0.5 text-[13px] text-muted">
-                安装到 ~/.agents、~/.claude、~/.codex、~/.gemini 全局目录
-              </p>
-            </div>
-            <Button
-              variant={skillInstalled ? 'secondary' : 'primary'}
-              size="sm"
-              loading={installingSkill}
-              className="shrink-0"
-              onClick={() => void installSkill()}
-            >
-              {skillInstalled ? <Check /> : <Sparkles />}
-              {skillInstalled ? '重新安装' : '一键全局安装'}
-            </Button>
-          </div>
-        </section>
-
-        <section className="space-y-2.5">
-          <h3 className="text-[12px] font-medium tracking-wider text-muted uppercase">
-            启动与恢复
-          </h3>
-          <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-app px-4 py-3.5">
-            <div className="min-w-0">
-              <label
-                htmlFor="setting-auto-restore"
-                className="block cursor-default text-[14px] font-medium text-ink"
-              >
-                应用启动时自动恢复上次运行中的 Agent
-              </label>
-              <p className="mt-0.5 text-[13px] text-muted">
-                重新打开应用时自动拉起上次退出前仍在运行的 Agent 会话
-              </p>
-            </div>
-            <Switch
-              id="setting-auto-restore"
-              data-testid="setting-auto-restore"
-              checked={recoverySettings.auto_restore_on_startup}
-              disabled={savingRecoveryKey !== null}
-              onCheckedChange={(checked) =>
-                void updateRecoverySetting('auto_restore_on_startup', checked)
-              }
-            />
-          </div>
-          <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-app px-4 py-3.5">
-            <div className="min-w-0">
-              <label
-                htmlFor="setting-auto-continue"
-                className="block cursor-default text-[14px] font-medium text-ink"
-              >
-                对中断时正在执行任务的 Agent 自动发送 continue 续跑
-              </label>
-              <p className="mt-0.5 text-[13px] text-muted">
-                启动自动恢复或手动重试失败项时生效，向中断前正在工作的 Agent 发送 continue
-                接续未完成的回复
-              </p>
-            </div>
-            <Switch
-              id="setting-auto-continue"
-              data-testid="setting-auto-continue"
-              checked={recoverySettings.auto_continue_interrupted}
-              disabled={savingRecoveryKey !== null}
-              onCheckedChange={(checked) =>
-                void updateRecoverySetting('auto_continue_interrupted', checked)
-              }
-            />
-          </div>
-        </section>
-
-        <section className="space-y-3">
-          <h3 className="text-[12px] font-medium tracking-wider text-muted uppercase">CLI Alias</h3>
-          <div className="as-scroll max-h-[216px] space-y-1.5 overflow-y-auto pr-0.5">
-            {presets.map((p) => (
-              <div
-                key={p.id}
-                className="group flex min-h-[44px] items-center justify-between gap-3 rounded-[var(--as-radius-sm)] border border-line bg-app px-3.5 py-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <CliIcon presetId={p.id} presets={presets} size={20} />
-                  <span className="shrink-0 text-[14px] font-medium text-ink">
-                    {p.display_name}
-                  </span>
-                  <span className="truncate font-mono text-[12px] text-muted">
-                    {[p.command, ...p.args].join(' ')}
-                  </span>
-                  {p.base_preset_id && (
-                    <span className="shrink-0 rounded-full bg-fill-2 px-2 py-0.5 text-[11px] text-muted">
-                      继承 {p.base_preset_id}
-                    </span>
-                  )}
-                </div>
-                {!p.is_builtin && (
-                  <IconButton
-                    size="sm"
-                    tooltip={`删除 ${p.id}`}
-                    onClick={() => void removePreset(p.id)}
-                    className="-my-1 shrink-0 hover:text-danger"
-                  >
-                    <Trash2 />
-                  </IconButton>
-                )}
-              </div>
-            ))}
-          </div>
-
-          <form
-            id={formId}
-            onSubmit={saveAlias}
-            className="grid grid-cols-2 gap-3.5 rounded-[var(--as-radius-md)] border border-line bg-fill-1 p-4"
-          >
-            <Field label="Alias ID" htmlFor={aliasIdField} required>
-              <Input
-                id={aliasIdField}
-                placeholder="Alias ID"
-                value={id}
-                onChange={(e) => setId(e.target.value)}
-              />
-            </Field>
-            <Field label="显示名称" htmlFor={displayNameField}>
-              <Input
-                id={displayNameField}
-                placeholder="显示名称"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-              />
-            </Field>
-            <Field label="继承预设" htmlFor={basePresetField}>
-              <Select
-                id={basePresetField}
-                value={baseId}
-                onChange={(e) => setBaseId(e.target.value)}
-              >
-                <option value="">不继承（纯命令）</option>
-                {presets
-                  .filter((p) => !p.base_preset_id)
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      继承：{p.display_name}
-                    </option>
-                  ))}
-              </Select>
-            </Field>
-            <Field label="启动命令" htmlFor={commandField} required>
-              <Input
-                id={commandField}
-                placeholder="启动命令"
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-              />
-            </Field>
-            <div className="col-span-2 flex justify-end pt-1">
-              <Button
-                type="submit"
-                variant="secondary"
-                size="sm"
-                loading={busy}
-                disabled={!id.trim() || !command.trim()}
-              >
-                <Plus /> 保存 Alias
-              </Button>
-            </div>
-          </form>
-        </section>
         <FormError message={error} />
       </div>
     </Modal>
