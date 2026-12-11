@@ -253,6 +253,78 @@ describe('same-cwd contested session arbitration', () => {
       shouldDeferSameCwdSessionCandidate(root, [w1, w2], emptyCandidate('new-3'), clearAt + 700)
     ).toBe(false)
   })
+
+  it('honors the 10s startup resume window on candidate mtime for forking vs in-place brands', () => {
+    const t0 = 2_000_000
+    const peers = [makePeer({ nodeId: 'n-peer', boundSessionId: ID_C })]
+    const restarted = makePeer({
+      nodeId: 'n-restarted',
+      startedAt: t0,
+      boundSessionId: ID_A,
+      capturedSinceStart: false,
+    })
+    const defersAt = (self: SessionPeerState, offsetMs: number) =>
+      shouldDeferSameCwdSessionCandidate(
+        self,
+        peers,
+        { id: ID_B, mtimeMs: t0 + offsetMs },
+        t0 + offsetMs
+      )
+
+    // Inside 10s a restarted Claude node may accept its own copy-fork; first capture closes it.
+    expect(defersAt(restarted, 9_999)).toBe(false)
+    expect(defersAt(restarted, 10_000)).toBe(true)
+    expect(defersAt({ ...restarted, capturedSinceStart: true }, 1_000)).toBe(true)
+    // In-place brands (agy/gemini/kimi) never enter a startup resume window for new files.
+    expect(defersAt({ ...restarted, brand: 'agy' }, 1_000)).toBe(true)
+  })
+
+  it('pins expected --session-id launches for 15s and holds empty /clear claims while a peer is within its 8s startup resume window', () => {
+    const t0 = 3_000_000
+    const settled = makePeer({ nodeId: 'n-peer', boundSessionId: ID_C })
+    const fresh = makePeer({
+      nodeId: 'n-fresh',
+      startedAt: t0,
+      boundSessionId: null,
+      boundAt: 0,
+      capturedSinceStart: false,
+      expectedInitialSessionId: ID_A,
+    })
+    const defersForeignAt = (offsetMs: number) =>
+      shouldDeferSameCwdSessionCandidate(
+        fresh,
+        [settled],
+        { id: ID_B, mtimeMs: t0 + offsetMs },
+        t0 + offsetMs
+      )
+    expect(defersForeignAt(14_999)).toBe(true)
+    expect(defersForeignAt(15_000)).toBe(false)
+
+    const restartedPeer = makePeer({
+      nodeId: 'n-restarted',
+      startedAt: t0,
+      boundSessionId: ID_A,
+      capturedSinceStart: false,
+      lastSessionSignalAt: 0,
+    })
+    const switching = makePeer({
+      nodeId: 'n-switching',
+      boundSessionId: ID_C,
+      pendingSwitchAt: t0 + 7_900,
+      lastSessionSignalAt: t0 + 7_900,
+      recentPrompts: [{ text: 'post-clear prompt', submittedAt: t0 + 7_950 }],
+    })
+    const defersClearAt = (offsetMs: number, userPrompts: string[] = []) =>
+      shouldDeferSameCwdSessionCandidate(
+        switching,
+        [restartedPeer],
+        { id: ID_B, mtimeMs: t0 + 7_990, userPrompts },
+        t0 + offsetMs
+      )
+    expect(defersClearAt(7_999)).toBe(true)
+    expect(defersClearAt(8_000)).toBe(false)
+    expect(defersClearAt(7_999, ['post-clear prompt'])).toBe(false)
+  })
 })
 
 describe('startSessionCapture with expectedInitialSessionId', () => {
