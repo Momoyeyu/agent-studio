@@ -42,7 +42,7 @@ export const NodeConfigBadges = ({
       <span
         title={config.startupCommand ? `启动指令：${config.startupCommand}` : config.cliLabel}
         className={cn(
-          'max-w-[180px] shrink-0 truncate rounded-full px-2.5 py-0.5 text-[12px] font-medium text-muted',
+          'max-w-[130px] shrink-0 truncate rounded-full px-2.5 py-0.5 text-[12px] font-medium text-muted @[896px]:max-w-[180px]',
           pillSurface
         )}
       >
@@ -51,7 +51,7 @@ export const NodeConfigBadges = ({
       <span
         title={modelTooltip(config.model, config.modelSource)}
         className={cn(
-          'max-w-[180px] truncate rounded-full px-2.5 py-0.5 text-[11.5px] text-muted',
+          'min-w-[88px] max-w-[160px] truncate rounded-full px-2.5 py-0.5 text-[11.5px] text-muted @[896px]:max-w-[180px]',
           config.model ? 'font-mono' : 'text-faint',
           pillSurface
         )}
@@ -59,7 +59,10 @@ export const NodeConfigBadges = ({
         {config.model ?? '默认模型'}
       </span>
       <span
-        className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-[12px] text-muted', pillSurface)}
+        className={cn(
+          'shrink-0 rounded-full px-2.5 py-0.5 text-[12px] whitespace-nowrap text-muted',
+          pillSurface
+        )}
       >
         {config.modeLabel}
       </span>
@@ -69,13 +72,13 @@ export const NodeConfigBadges = ({
             type="button"
             title={`已绑定会话 ${sessionId}（重启自动接续，点击复制）`}
             onClick={() => onCopySessionId(sessionId)}
-            className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85"
+            className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85 @max-[896px]:hidden"
           >
             <Link2 size={11} strokeWidth={2} />
             <span>{formatShortSessionId(sessionId)}</span>
           </button>
         ) : (
-          <Badge tone="accent" mono title={sessionId}>
+          <Badge tone="accent" mono title={sessionId} className="@max-[896px]:hidden">
             <Link2 size={11} strokeWidth={2} />
             {formatShortSessionId(sessionId)}
           </Badge>
