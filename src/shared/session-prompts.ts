@@ -104,8 +104,8 @@ const extractFromJsonLine = (brand: string, obj: Record<string, unknown>, out: s
   }
 
   const msg = obj.message as Record<string, unknown> | undefined
-  const role =
-    typeof obj.role === 'string' ? obj.role : typeof msg?.role === 'string' ? msg.role : type
+  const rawRole = typeof obj.role === 'string' ? obj.role : msg?.role
+  const role = typeof rawRole === 'string' ? rawRole : type
   if (role === 'user' || role === 'human') {
     if (type === 'user' && brand === 'gemini' && obj.kind === 'subagent') return
     pushPrompt(out, extractTextParts(obj.content ?? msg?.content ?? obj.parts ?? obj.text))
@@ -127,13 +127,11 @@ export const extractSessionUserPrompts = (
   if (isJsonDocument) {
     try {
       const parsed = JSON.parse(raw) as unknown
-      const messages = Array.isArray(parsed)
-        ? parsed
-        : parsed &&
-            typeof parsed === 'object' &&
-            Array.isArray((parsed as { messages?: unknown[] }).messages)
-          ? (parsed as { messages: unknown[] }).messages
-          : []
+      const container =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as { messages?: unknown }).messages
+          : parsed
+      const messages = Array.isArray(container) ? container : []
       for (const item of messages) {
         if (item && typeof item === 'object') {
           extractFromJsonLine(brand, item as Record<string, unknown>, out)
