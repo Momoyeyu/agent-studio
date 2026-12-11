@@ -61,12 +61,11 @@ import { CodexNoDaemonProbe } from './codex-daemon.ts'
 import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
 import { sanitizeInheritedEnv } from './inherited-env.ts'
 import {
-  detectInteractiveBlocker,
+  analyzeRenderedScreen,
   detectInteractivePrompt,
   encodeTerminalKey,
   encodeTerminalKeySteps,
   type InteractivePromptMatch,
-  isAgentBusyScreen,
   isPromptReady,
   NodeInputWriter,
 } from './input-writer.ts'
@@ -1798,12 +1797,7 @@ export class PtyManager {
         if (this.live.get(nodeId) !== entry || entry.userStopped) return
         const currentStatus = entry.status
         const screen = extractHeadlessViewportText(entry.headless)
-        const detectedPrompt = detectInteractivePrompt(screen, { preRendered: true })
-        const busy = isAgentBusyScreen(screen, { preRendered: true }) && !detectedPrompt
-        const ready =
-          !busy &&
-          !detectedPrompt &&
-          isPromptReady(screen, entry.capabilities, { preRendered: true })
+        const { busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
         const now = Date.now()
 
         if (mode === 'active') {
@@ -2385,12 +2379,12 @@ export class PtyManager {
 
       this.flushHeadlessWrite(entry)
       const screen = extractHeadlessViewportText(entry.headless)
-      const busyScreen = isAgentBusyScreen(screen, { preRendered: true })
-      const readyPrompt =
-        !busyScreen && isPromptReady(screen, entry.capabilities, { preRendered: true })
-      const hadInteraction =
-        Boolean(entry.activeInteraction) ||
-        Boolean(detectInteractiveBlocker(screen, { preRendered: true }))
+      const {
+        prompt,
+        busy: busyScreen,
+        ready: readyPrompt,
+      } = analyzeRenderedScreen(screen, entry.capabilities)
+      const hadInteraction = Boolean(entry.activeInteraction) || Boolean(prompt)
       const resumable = hasResumableSession(node)
       const needsContinue = shouldAutoContinueNode({
         status: node.status,
@@ -2468,19 +2462,17 @@ export class PtyManager {
       return { ready: false, reason: 'stopped' }
     }
     const screen = extractHeadlessViewportText(entry.headless)
-    if (
-      entry.activeInteraction ||
-      Boolean(detectInteractiveBlocker(screen, { preRendered: true }))
-    ) {
+    const { prompt, busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
+    if (entry.activeInteraction || prompt) {
       return { ready: false, reason: 'interaction' }
     }
     if (entry.userInputSeq > baselineSeq || entry.lastUserKeyAt > startedAt) {
       return { ready: false, reason: 'user_input' }
     }
-    if (isAgentBusyScreen(screen, { preRendered: true })) {
+    if (busy) {
       return { ready: false, reason: 'already_busy' }
     }
-    if (!isPromptReady(screen, entry.capabilities, { preRendered: true })) {
+    if (!ready) {
       return { ready: false, reason: 'timeout' }
     }
     return { ready: true }
