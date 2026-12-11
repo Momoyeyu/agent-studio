@@ -630,7 +630,6 @@ export class StudioService {
     }
     ensureTaskWorkspace(project.root_dir, task, [root])
     this.db.insertTaskWithRoot(task, root, randomUUID() + randomUUID())
-    this.syncTaskManifest(task.id)
     this.emit.tasks(project.id)
     await this.pty.start(root.id)
     return { task, root: this.requireNode(rootId) }
@@ -678,11 +677,10 @@ export class StudioService {
   async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
     const task = this.requireTask(input.task_id)
     const project = this.requireProject(task.project_id)
-    const parentId =
+    const parent =
       input.parent_id !== undefined && input.parent_id !== null
-        ? this.resolveNode(task.id, input.parent_id, callerId).id
-        : (callerId ?? task.root_node_id)
-    const parent = this.requireNode(parentId)
+        ? this.resolveNode(task.id, input.parent_id, callerId)
+        : this.requireNode(callerId ?? task.root_node_id)
     if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
 
     const startupCommand = input.startup_command?.trim() || null

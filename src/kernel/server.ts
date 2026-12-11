@@ -83,12 +83,8 @@ export const startControlServer = async (input: {
   const authenticate = (token: string | null): CallerContext => {
     if (!token) throw new Error('Missing bearer token')
     if (token === masterToken) return { isMaster: true, node: null }
-    const row = service.db.prepare('SELECT id FROM nodes WHERE auth_token = ?').get(token) as
-      | { id: string }
-      | undefined
-    if (!row) throw new Error('Invalid token')
-    const node = service.db.getNode(row.id)
-    if (!node) throw new Error('Node no longer exists')
+    const node = service.db.getNodeByAuthToken(token)
+    if (!node) throw new Error('Invalid token')
     return { isMaster: false, node }
   }
 
@@ -498,8 +494,15 @@ export const startControlServer = async (input: {
   const server: Server = createServer((req, res) => {
     void (async () => {
       try {
-        const url = new URL(req.url ?? '/', `http://${host}`)
-        if (req.method === 'GET' && url.pathname === '/healthz') {
+        const rawUrl = req.url ?? '/'
+        const qIdx = rawUrl.indexOf('?')
+        const pathname =
+          rawUrl.charCodeAt(0) === 47
+            ? qIdx < 0
+              ? rawUrl
+              : rawUrl.slice(0, qIdx)
+            : new URL(rawUrl, `http://${host}`).pathname
+        if (req.method === 'GET' && pathname === '/healthz') {
           sendJson(res, 200, { ok: true })
           return
         }
@@ -507,14 +510,18 @@ export const startControlServer = async (input: {
           sendJson(res, 404, { ok: false, error: 'Not found' })
           return
         }
-        const apiMatch = /^\/api\/nodes\/([^/]+)\/(keys|escalate)$/.exec(url.pathname)
-        const isRpc = url.pathname.startsWith('/rpc/')
+        const apiMatch = /^\/api\/nodes\/([^/]+)\/(keys|escalate)$/.exec(pathname)
+        const isRpc = pathname.startsWith('/rpc/')
         if (!apiMatch && !isRpc) {
           sendJson(res, 404, { ok: false, error: 'Not found' })
           return
         }
         const auth = req.headers.authorization ?? ''
-        const token = auth.startsWith('Bearer ') ? auth.slice(7) : url.searchParams.get('token')
+        const token = auth.startsWith('Bearer ')
+          ? auth.slice(7)
+          : qIdx >= 0
+            ? new URLSearchParams(rawUrl.slice(qIdx + 1)).get('token')
+            : null
         const ctx = authenticate(token)
         const body = await readBody(req)
         if (apiMatch) {
@@ -525,7 +532,7 @@ export const startControlServer = async (input: {
           sendJson(res, 200, { ok: true, data })
           return
         }
-        const method = decodeURIComponent(url.pathname.slice('/rpc/'.length))
+        const method = decodeURIComponent(pathname.slice('/rpc/'.length))
         const data = await dispatch(method, body, ctx)
         sendJson(res, 200, { ok: true, data })
       } catch (error) {
@@ -635,6 +642,7 @@ export const startControlServer = async (input: {
 
   const broadcast = (event: StudioEvent | ReportsRevisionEvent) => {
     const payload = JSON.stringify(event)
+    let terminalTaskId: string | null | undefined
     for (const client of clients) {
       if (client.ws.readyState !== client.ws.OPEN) continue
       if (
@@ -651,8 +659,10 @@ export const startControlServer = async (input: {
         if (event.type === 'nodes' && event.task_id !== taskId) continue
         if (event.type === 'reports' && event.task_id !== taskId) continue
         if (event.type === 'terminal') {
-          const node = service.db.getNode(event.node_id)
-          if (!node || node.task_id !== taskId) continue
+          if (terminalTaskId === undefined) {
+            terminalTaskId = service.db.getNodeTaskId(event.node_id) ?? null
+          }
+          if (!terminalTaskId || terminalTaskId !== taskId) continue
         }
         if (event.type === 'interaction' && event.interaction.task_id !== taskId) continue
         if (event.type === 'interaction_cleared' && (!event.task_id || event.task_id !== taskId)) {
