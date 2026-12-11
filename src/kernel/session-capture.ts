@@ -2,12 +2,14 @@ import {
   closeSync,
   type Dirent,
   existsSync,
+  fstatSync,
   globSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
   realpathSync,
+  type Stats,
   statSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -878,9 +880,9 @@ export const extractTranscriptModel = (file: string, brand: string): string | nu
   if (brand === 'agy' || brand === 'opencode') return null
   let fd: number | null = null
   try {
-    const size = statSync(file).size
-    if (size <= 0) return null
     fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    if (size <= 0) return null
 
     if (file.endsWith('.json')) {
       if (size > MODEL_JSON_MAX_BYTES) return null
@@ -1131,7 +1133,15 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     return null
   }
 
-  const probeSessions = (): string | null => {
+  const statOrNull = (file: string): Stats | null => {
+    try {
+      return statSync(file)
+    } catch {
+      return null
+    }
+  }
+
+  const probeSessions = (boundStat: Stats | null): string | null => {
     // 1. Check stdout regexes (handles exit banners & startup banners; skips excluded predecessor IDs)
     if (stdoutRegexes.length > 0) {
       const emitted = scanStdout()
@@ -1245,9 +1255,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     // 4. Glob-based session file detection across all roots (including wrapper homes!)
     if (globPatterns.length > 0) {
       if (boundFile) {
-        try {
-          boundFileMtimeMs = Math.max(boundFileMtimeMs, statSync(boundFile).mtimeMs)
-        } catch {}
+        const st = boundStat ?? statOrNull(boundFile)
+        if (st) boundFileMtimeMs = Math.max(boundFileMtimeMs, st.mtimeMs)
       }
       const accepted: Array<{
         file: string
@@ -1429,7 +1438,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   let lastModelFileKey = ''
   let lastReportedModel: string | null = null
 
-  const probeBoundModel = () => {
+  const probeBoundModel = (boundStat: Stats | null) => {
     const onModel = input.onModelDetected
     if (!onModel || !boundFile || !captured) return
     if (boundFile !== lastModelFile) {
@@ -1437,12 +1446,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
       lastModelFileKey = ''
       lastReportedModel = null
     }
-    let fileStat: { mtimeMs: number; size: number }
-    try {
-      fileStat = statSync(boundFile)
-    } catch {
-      return
-    }
+    const fileStat = boundStat ?? statOrNull(boundFile)
+    if (!fileStat) return
     const fileKey = `${fileStat.mtimeMs}:${fileStat.size}`
     if (fileKey === lastModelFileKey) return
     lastModelFileKey = fileKey
@@ -1454,8 +1459,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   const probeOnce = (): string | null => {
-    const result = probeSessions()
-    probeBoundModel()
+    const initialBound = boundFile
+    const boundStat = initialBound ? statOrNull(initialBound) : null
+    const result = probeSessions(boundFile === initialBound ? boundStat : null)
+    probeBoundModel(boundFile === initialBound ? boundStat : null)
     return result
   }
 

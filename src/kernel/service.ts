@@ -84,7 +84,7 @@ export class StudioService {
     private readonly emit: {
       projects: () => void
       tasks: (projectId: string) => void
-      nodes: (taskId: string) => void
+      nodes: (taskId: string, nodes?: AgentNode[] | null) => void
       presets: () => void
       handoff?: (state: NodeHandoffState) => void
       handoffCleared?: (nodeId: string) => void
@@ -642,14 +642,16 @@ export class StudioService {
     return { task, root: this.requireNode(rootId) }
   }
 
-  private syncTaskManifest(task: Task) {
+  private syncTaskManifest(task: Task): AgentNode[] | null {
     const rootDir = this.db.getTaskRootDir(task.id)
-    if (!rootDir) return
+    if (!rootDir) return null
+    const nodes = this.db.listNodes(task.id)
     try {
-      writeTaskManifest(rootDir, task, this.db.listNodes(task.id))
+      writeTaskManifest(rootDir, task, nodes)
     } catch {
       // Best-effort workspace metadata sync; SQLite remains source of truth.
     }
+    return nodes
   }
 
   renameTask(id: string, name: string) {
@@ -730,8 +732,7 @@ export class StudioService {
       last_active_at: null,
       exit_code: null,
     })
-    this.syncTaskManifest(task)
-    this.emit.nodes(task.id)
+    this.emit.nodes(task.id, this.syncTaskManifest(task))
 
     if (input.start !== false) {
       await this.pty.start(node.id)
@@ -765,8 +766,7 @@ export class StudioService {
     }
     this.db.updateNode(node.id, { name: trimmed })
     const task = this.db.getTask(taskId)
-    if (task) this.syncTaskManifest(task)
-    this.emit.nodes(taskId)
+    this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
     return this.requireNode(node.id)
   }
 
@@ -785,9 +785,8 @@ export class StudioService {
       dest.id,
       position
     )
-    this.syncTaskManifest(task)
+    this.emit.nodes(taskId, this.syncTaskManifest(task))
     if (promotedRoot) this.emit.tasks(task.project_id)
-    this.emit.nodes(taskId)
     return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
   }
 
@@ -822,8 +821,7 @@ export class StudioService {
     const node = this.resolveNode(taskId, target)
     this.db.updateNode(node.id, { session_id: sessionId?.trim() || null })
     const task = this.db.getTask(taskId)
-    if (task) this.syncTaskManifest(task)
-    this.emit.nodes(taskId)
+    this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
     if (restart) {
       await this.pty.stop(node.id)
       await this.pty.start(node.id)
@@ -1044,8 +1042,7 @@ export class StudioService {
       startup_command: nextStartupCmd,
       session_id: nextSessionId,
     })
-    this.syncTaskManifest(task)
-    this.emit.nodes(task.id)
+    this.emit.nodes(task.id, this.syncTaskManifest(task))
 
     const updatedNode = this.requireNode(prevNode.id)
     if (shouldStart) {
@@ -1170,8 +1167,7 @@ export class StudioService {
     ) {
       this.db.updateNode(node.parent_id, { role: 'worker' })
     }
-    this.syncTaskManifest(task)
-    this.emit.nodes(taskId)
+    this.emit.nodes(taskId, this.syncTaskManifest(task))
     return { deleted_ids: orderedIds }
   }
 
@@ -1200,11 +1196,13 @@ export class StudioService {
   }
 
   peek(taskId: string, target: string, lines = 60, callerId?: string | null) {
-    return this.resolveTargets(taskId, target, callerId).map((node) => ({
+    const nodes = this.resolveTargets(taskId, target, callerId)
+    const rootDir = nodes.length > 0 ? this.db.getTaskRootDir(taskId) : null
+    return nodes.map((node) => ({
       node_id: node.id,
       name: node.name,
       status: node.status,
-      output: this.pty.peek(node, lines),
+      output: this.pty.peek(node, lines, rootDir),
     }))
   }
 

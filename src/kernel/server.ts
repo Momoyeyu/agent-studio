@@ -60,6 +60,7 @@ export interface ControlServerHandle {
   url: string
   port: number
   broadcast: (event: StudioEvent | ReportsRevisionEvent) => void
+  hasClients?: () => boolean
   close: () => Promise<void>
 }
 
@@ -627,7 +628,7 @@ export const startControlServer = async (input: {
   })
 
   const broadcast = (event: StudioEvent | ReportsRevisionEvent) => {
-    const payload = JSON.stringify(event)
+    let payload: string | undefined
     let terminalTaskId: string | null | undefined
     for (const client of clients) {
       if (client.ws.readyState !== client.ws.OPEN) continue
@@ -658,6 +659,7 @@ export const startControlServer = async (input: {
           continue
         }
       }
+      payload ??= JSON.stringify(event)
       client.ws.send(payload)
     }
   }
@@ -673,6 +675,7 @@ export const startControlServer = async (input: {
     url: `http://${host}:${address.port}`,
     port: address.port,
     broadcast,
+    hasClients: () => clients.size > 0,
     close: () =>
       new Promise<void>((resolveClose) => {
         for (const client of clients) client.ws.terminate()
