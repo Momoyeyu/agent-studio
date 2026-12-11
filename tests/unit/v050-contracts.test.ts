@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SHORTCUT_REFERENCE_GROUPS } from '../../src/shared/keyboard-shortcuts.ts'
-import { isKernelAnsweredTerminalReply } from '../../src/shared/terminal.ts'
+import { isCtrlXSubmitSeq, isKernelAnsweredTerminalReply } from '../../src/shared/terminal.ts'
 
 describe('v0.5.0 shared contracts: kernel-answered terminal replies', () => {
   it('matches Kitty flags, XTVERSION, DA, and CPR replies (including batched replies)', () => {
@@ -39,6 +39,18 @@ describe('v0.5.0 shared contracts: kernel-answered terminal replies', () => {
       expect(isKernelAnsweredTerminalReply('\x1b[1;5R')).toBe(false)
       expect(isKernelAnsweredTerminalReply('\x1b[24;80R')).toBe(true)
     }
+  })
+
+  it('recognizes coalesced Ctrl+X Ctrl+S / Ctrl+X Enter chunks', () => {
+    expect(isCtrlXSubmitSeq('\x18\x13')).toBe(true)
+    expect(isCtrlXSubmitSeq('\x18\r')).toBe(true)
+    expect(isCtrlXSubmitSeq('\x1b[120;5u\x1b[115;5u')).toBe(true)
+    expect(isCtrlXSubmitSeq('\x1b[120;5u\x1b[13u')).toBe(true)
+    expect(isCtrlXSubmitSeq('\x18')).toBe(false)
+    expect(isCtrlXSubmitSeq('\x13')).toBe(false)
+    expect(isCtrlXSubmitSeq('\x18a')).toBe(false)
+    expect(isCtrlXSubmitSeq('\x1b[120;5u\x1b[115;5:3u')).toBe(false)
+    expect(isCtrlXSubmitSeq('\x1b[120;5u\x1b[97u')).toBe(false)
   })
 })
 

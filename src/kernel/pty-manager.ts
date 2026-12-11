@@ -30,6 +30,7 @@ import {
   isCtrlNSeq,
   isCtrlSSeq,
   isCtrlXSeq,
+  isCtrlXSubmitSeq,
   isDraftClearControlSeq,
   isForwardDeleteSeq,
   isKernelAnsweredTerminalReply,
@@ -2159,7 +2160,11 @@ export class PtyManager {
 
     // Ctrl+Enter, Ctrl+X Ctrl+S, or Ctrl+X Enter submits/flushes the CLI queue immediately
     // rather than stashing the draft like standalone Ctrl+S.
-    if (isCtrlEnterSeq(data) || (inCtrlXChord && (isCtrlSSeq(data) || isSubmitEnterSeq(data)))) {
+    if (
+      isCtrlEnterSeq(data) ||
+      isCtrlXSubmitSeq(data) ||
+      (inCtrlXChord && (isCtrlSSeq(data) || isSubmitEnterSeq(data)))
+    ) {
       finishDraftSubmit()
       return 'submit'
     }

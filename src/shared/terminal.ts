@@ -172,6 +172,37 @@ export const isCtrlSSeq = (data: string): boolean => matchesCtrlKey(data, '\u001
 // Matches Kitty CSI-u (`\x1b[13;5u`) and modifyOtherKeys (`\x1b[27;5;13~`) Ctrl+Enter.
 export const isCtrlEnterSeq = (data: string): boolean => matchesCtrlKey(data, '', 13)
 
+// Rapid Ctrl+X Ctrl+S / Ctrl+X Enter may arrive coalesced in one chunk (e.g. `\x18\x13`).
+export const isCtrlXSubmitSeq = (data: string): boolean => {
+  if (!data) return false
+  if (!data.startsWith(ESC)) {
+    for (let i = 0; i < data.length - 1; i++) {
+      if (data.charCodeAt(i) === 0x18) {
+        const next = data.charCodeAt(i + 1)
+        if (next === 0x13 || next === 0x0d) return true
+      }
+    }
+    return false
+  }
+  const seqs = parseKeySeqList(data)
+  if (!seqs || seqs.length < 2) return false
+  const isCtrl = (seq: ParsedKeySeq, key: number) =>
+    seq.key === key && seq.event !== 3 && effectiveMods(seq.mods) === 4
+  for (let i = 0; i < seqs.length - 1; i++) {
+    const prev = seqs[i]
+    const next = seqs[i + 1]
+    if (
+      prev &&
+      next &&
+      isCtrl(prev, 120) &&
+      (isCtrl(next, 115) || (next.key === 13 && next.event !== 3 && effectiveMods(next.mods) === 0))
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 export const isSubmitEnterSeq = (data: string): boolean => {
   if (!data) return false
   if (PLAIN_ENTER_RE.test(data)) return true
