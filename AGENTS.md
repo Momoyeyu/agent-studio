@@ -45,7 +45,7 @@ Run before handing off changes:
 
 ```bash
 pnpm check
-node scripts/check-code-standards.mjs
+pnpm check:standards
 pnpm typecheck
 pnpm test
 pnpm build
