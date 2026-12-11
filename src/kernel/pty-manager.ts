@@ -898,8 +898,8 @@ export class PtyManager {
     }
   }
 
-  private logPathFor(node: AgentNode): string {
-    const rootDir = this.db.getTaskRootDir(node.task_id)
+  private logPathFor(node: AgentNode, knownRootDir?: string | null): string {
+    const rootDir = knownRootDir !== undefined ? knownRootDir : this.db.getTaskRootDir(node.task_id)
     if (!rootDir) throw new Error(`Task not found: ${node.task_id}`)
     return join(resolveTaskDir(rootDir, node.task_id), 'logs', `${node.id}.log`)
   }
@@ -1105,10 +1105,10 @@ export class PtyManager {
     return summarizeTerminalTail(this.getBufferTail(entry, 32768), { lines, maxBytes: 4096 })
   }
 
-  peek(node: AgentNode, lines: number): string {
+  peek(node: AgentNode, lines: number, rootDir?: string | null): string {
     if (this.live.has(node.id)) return this.getRenderedScreen(node.id, lines)
     const maxLines = Math.max(1, Math.min(lines ?? 60, 500))
-    const logPath = this.logPathFor(node)
+    const logPath = this.logPathFor(node, rootDir)
     let tail = this.readLogTail(logPath, Math.min(LOG_READ_LIMIT, Math.max(32768, maxLines * 256)))
     let start = tail ? findTailLineStart(tail.buf, maxLines) : 0
     if (tail?.truncated && start === 0) {
