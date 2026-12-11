@@ -539,7 +539,7 @@ export class StudioService {
     const key = stripMentionPrefix(target)
     if (key === 'children') {
       if (!callerId) throw new Error('"children" requires a caller node')
-      return this.db.listNodes(taskId).filter((n) => n.parent_id === callerId)
+      return this.db.listChildren(callerId)
     }
     if (key === 'all' || target.trim() === '*') {
       return this.db.listNodes(taskId).filter((n) => n.id !== callerId)
@@ -1138,10 +1138,17 @@ export class StudioService {
       throw new Error('Cannot delete the root leader; delete the task instead')
     }
     const all = this.db.listNodes(taskId)
+    const childrenByParent = new Map<string, AgentNode[]>()
+    for (const n of all) {
+      if (!n.parent_id) continue
+      const siblings = childrenByParent.get(n.parent_id)
+      if (siblings) siblings.push(n)
+      else childrenByParent.set(n.parent_id, [n])
+    }
     const toDelete: AgentNode[] = []
     const collect = (current: AgentNode) => {
       toDelete.push(current)
-      for (const child of all.filter((n) => n.parent_id === current.id)) collect(child)
+      for (const child of childrenByParent.get(current.id) ?? []) collect(child)
     }
     collect(node)
     if (toDelete.length > 1 && !options.recursive) {
@@ -1153,23 +1160,26 @@ export class StudioService {
         `Node "${node.name}" has child nodes (${children}); pass --recursive to delete the subtree`
       )
     }
-    for (const item of toDelete.reverse()) {
+    const deletedIds = new Set<string>()
+    for (const item of toDelete) {
       await this.pty.stop(item.id)
       this.dismissHandoff(item.id)
       this.agentHandoffCooldowns.delete(item.id)
       this.clearInteractionState(item.id)
-      this.db.deleteNode(item.id)
+      deletedIds.add(item.id)
     }
+    const orderedIds = toDelete.map((n) => n.id).reverse()
+    this.db.deleteNodes(taskId, orderedIds)
     if (
       node.parent_id &&
       node.parent_id !== task.root_node_id &&
-      this.db.countChildren(node.parent_id) === 0
+      !all.some((n) => n.parent_id === node.parent_id && !deletedIds.has(n.id))
     ) {
       this.db.updateNode(node.parent_id, { role: 'worker' })
     }
     this.syncTaskManifest(taskId)
     this.emit.nodes(taskId)
-    return { deleted_ids: toDelete.map((n) => n.id) }
+    return { deleted_ids: orderedIds }
   }
 
   status(taskId: string, target?: string, callerId?: string | null) {
