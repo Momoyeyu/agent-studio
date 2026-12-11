@@ -739,24 +739,25 @@ const snapshotOpenCodeIds = (roots: string[], presetEnv?: Record<string, string>
 const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined): RegExp[] => {
   const list: RegExp[] = []
   if (spec?.kind === 'stdout-regex') {
-    list.push(new RegExp(spec.pattern))
+    const re = new RegExp(spec.pattern)
+    list.push(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))
   }
   if (brand === 'agy') {
     list.push(
-      /\bResume with[^\n]*?(?:\r?\n+\s*|[\s:]+)(?:\S*agy\s+)?--conversation[=:\s]+([0-9a-fA-F-]{36})/
+      /\bResume with[^\n]*?(?:\r?\n+\s*|[\s:]+)(?:\S*agy\s+)?--conversation[=:\s]+([0-9a-fA-F-]{36})/g
     )
-    list.push(/^\s*Conversation ID:\s*([0-9a-fA-F-]{36})\b/m)
-    list.push(/^\s*Resuming conversation\s+([0-9a-fA-F-]{36})\b/m)
+    list.push(/^\s*Conversation ID:\s*([0-9a-fA-F-]{36})\b/gm)
+    list.push(/^\s*Resuming conversation\s+([0-9a-fA-F-]{36})\b/gm)
   } else if (brand === 'codex') {
     list.push(
-      /\bTo continue this session, run:?(?:\r?\n+\s*|\s+)(?:\S*codex\s+)?resume\s+([0-9a-fA-F-]{36})\b/
+      /\bTo continue this session, run:?(?:\r?\n+\s*|\s+)(?:\S*codex\s+)?resume\s+([0-9a-fA-F-]{36})\b/g
     )
   } else if (brand === 'kimi') {
-    list.push(/│\s+Session:\s+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})/)
-    list.push(/\bSession:\s+(session_[0-9a-fA-F-]{36})\b/)
-    list.push(/^\s*Session(?:\s+ID)?:\s*(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/m)
+    list.push(/│\s+Session:\s+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})/g)
+    list.push(/\bSession:\s+(session_[0-9a-fA-F-]{36})\b/g)
+    list.push(/^\s*Session(?:\s+ID)?:\s*(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/gm)
     list.push(
-      /\b(?:To resume[^\n]*?(?:\r?\n+\s*|[\s:]+))?(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/
+      /\b(?:To resume[^\n]*?(?:\r?\n+\s*|[\s:]+))?(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/g
     )
   }
   return list
@@ -1034,19 +1035,19 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   const scanStdout = (): string | null => {
-    const clean = stripAnsi(input.getOutput())
-    let slice = clean
+    const raw = input.getOutput()
+    let rawSlice = raw
     const totalLength = input.getOutputLength?.()
     if (totalLength !== undefined) {
-      const bufferStart = Math.max(0, totalLength - clean.length)
-      const from = Math.max(bufferStart, scannedStdoutOffset - 128)
-      slice = clean.slice(from - bufferStart)
+      const bufferStart = Math.max(0, totalLength - raw.length)
+      // Overlap 512 raw chars (>= 128 stripped chars in typical TUI output) across probes.
+      const from = Math.max(bufferStart, scannedStdoutOffset - 512)
+      rawSlice = raw.slice(from - bufferStart)
       scannedStdoutOffset = totalLength
     }
+    const slice = stripAnsi(rawSlice)
     if (!slice) return null
-    for (const regex of stdoutRegexes) {
-      const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
-      const globalRe = new RegExp(regex.source, flags)
+    for (const globalRe of stdoutRegexes) {
       let latest: string | null = null
       for (const match of slice.matchAll(globalRe)) {
         const candidate = match[1]?.trim()
