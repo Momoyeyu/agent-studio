@@ -5,13 +5,13 @@ import { stripSessionResumeArgs } from '../../../../shared/handoff-command.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import {
-  buildSwitchHandoffSubmit,
-  getSwitchHandoffError,
-  hasSwitchHandoffHistory,
-  resolveSwitchSourceSessionId,
-  type SwitchHandoffHistoryInput,
-  type SwitchHandoffSubmitInput,
-} from '../../switch-handoff.ts'
+  buildHandoffSubmit,
+  getHandoffFormError,
+  type HandoffHistoryInput,
+  type HandoffSubmitInput,
+  hasHandoffHistory,
+  resolveHandoffSourceSessionId,
+} from '../../handoff-form.ts'
 import { CliIcon } from '../icons.tsx'
 import { NodeConfigBadges } from '../NodeConfigBadges.tsx'
 import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
@@ -26,7 +26,7 @@ export const HandoffDialog = ({
   node: AgentNode
   presets: CommandPreset[]
   onClose: () => void
-  onSubmit: (input: SwitchHandoffSubmitInput) => Promise<void>
+  onSubmit: (input: HandoffSubmitInput) => Promise<void>
 }) => {
   const formId = useId()
   const startupCmdId = useId()
@@ -43,11 +43,11 @@ export const HandoffDialog = ({
   const [busy, setBusy] = useState(false)
 
   const { presetId, permissionMode, model, sessionId, startupCommand, usingCustomCommand } = config
-  const currentSessionId = resolveSwitchSourceSessionId(node.session_id, node.startup_command)
+  const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
   const targetSessionId = sessionId.trim() || null
   const targetStartupCmd = startupCommand.trim() || null
 
-  const baseHistory = useMemo<SwitchHandoffHistoryInput>(
+  const baseHistory = useMemo<HandoffHistoryInput>(
     () => ({
       sessionId: node.session_id,
       startupCommand: node.startup_command,
@@ -58,7 +58,7 @@ export const HandoffDialog = ({
     }),
     [node]
   )
-  const needsTerminalProbe = !hasSwitchHandoffHistory(baseHistory)
+  const needsTerminalProbe = !hasHandoffHistory(baseHistory)
   const [terminalSnapshot, setTerminalSnapshot] = useState<{
     total_chars: number
     data: string
@@ -91,7 +91,7 @@ export const HandoffDialog = ({
   const handoffBoundaryError = useMemo(() => {
     if (checkingHistory) return ''
     return (
-      getSwitchHandoffError({
+      getHandoffFormError({
         history: {
           ...baseHistory,
           terminalTotalChars: terminalSnapshot?.total_chars ?? null,
@@ -119,7 +119,7 @@ export const HandoffDialog = ({
     setError('')
     try {
       await onSubmit(
-        buildSwitchHandoffSubmit({
+        buildHandoffSubmit({
           presetId,
           model,
           mode: permissionMode,

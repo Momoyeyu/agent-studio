@@ -9,6 +9,8 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
+  HandoffNodeInput,
+  HandoffNodeResult,
   MessageKind,
   NodeHandoffState,
   NodeInteractionState,
@@ -24,8 +26,6 @@ import type {
   SendMessageInput,
   StudioMessage,
   StudioSnapshot,
-  SwitchNodeInput,
-  SwitchNodeResult,
   Task,
   UserReport,
 } from '../shared/types.ts'
@@ -34,7 +34,7 @@ import {
   buildHandoffPrompt,
   createHandoffArtifact,
   toHandoffPromptPath,
-  validateSwitchRequest,
+  validateHandoffRequest,
 } from './handoff.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
 import { detectStaticNodeModel } from './model-discovery.ts'
@@ -863,7 +863,7 @@ export class StudioService {
     return { preset: null, brand: presetId || 'custom', label: presetId || 'custom' }
   }
 
-  async switchNode(input: SwitchNodeInput, callerId?: string | null): Promise<SwitchNodeResult> {
+  async handoffNode(input: HandoffNodeInput, callerId?: string | null): Promise<HandoffNodeResult> {
     const task = this.requireTask(input.task_id)
     if (callerId) {
       const caller = this.requireNode(callerId)
@@ -941,7 +941,7 @@ export class StudioService {
         ? input.session_id?.trim() || null
         : null
 
-    validateSwitchRequest({
+    validateHandoffRequest({
       handoff,
       previousPresetId: prevNode.preset_id,
       previousBrand: prevMeta.brand,

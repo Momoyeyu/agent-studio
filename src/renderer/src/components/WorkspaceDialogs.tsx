@@ -108,7 +108,7 @@ export const WorkspaceDialogs = ({
           presets={store.presets}
           onClose={() => setHandoffNode(null)}
           onSubmit={async (input) => {
-            const result = await api.switchNode({
+            const result = await api.handoffNode({
               task_id: handoffNode.task_id,
               target: handoffNode.id,
               ...input,
@@ -121,12 +121,6 @@ export const WorkspaceDialogs = ({
             if (result.handoff_queued) {
               toast.info(
                 `已将 ${handoffNode.name} 接力至 ${targetLabel}，正在等待新会话就绪后发送交接说明`
-              )
-            } else {
-              toast.success(
-                input.restart
-                  ? `已将 ${handoffNode.name} 切换至 ${targetLabel}`
-                  : `已保存 ${handoffNode.name} 的配置`
               )
             }
           }}

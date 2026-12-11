@@ -250,7 +250,7 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(k1.db.getNode(worker2.id)?.session_id).toBe(w2Session)
   }, 25000)
 
-  it('captures the new session after switchNode handoff and tracks /resume picker-style switches with same-cwd peers', async () => {
+  it('captures the new session after handoffNode handoff and tracks /resume picker-style switches with same-cwd peers', async () => {
     const home = makeDir('studio-handoff-home-')
     const rootDir = makeDir('studio-handoff-root-')
     const configDir = makeDir('studio-handoff-claude-')
@@ -284,7 +284,7 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     k1.pty.writeInput(worker.id, 'implement feature A\r')
     await waitFor(() => k1.pty.getHistory(worker).includes('ACK[ho-w1] implement feature A'))
 
-    const switched = await k1.service.switchNode({
+    const switched = await k1.service.handoffNode({
       task_id: task.id,
       target: worker.id,
       preset_id: 'fake-claude',

@@ -283,7 +283,7 @@ export const startControlServer = async (input: {
           body.restart === true
         )
       case 'node.switch':
-        return service.switchNode(
+        return service.handoffNode(
           {
             task_id: resolveTaskScope(ctx, body),
             target: String(body.target ?? body.node_id ?? ''),

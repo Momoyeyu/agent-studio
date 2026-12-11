@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildSwitchHandoffSubmit,
-  getSwitchHandoffError,
-  hasSwitchHandoffHistory,
-  resolveSwitchSourceSessionId,
-  SWITCH_HANDOFF_NO_HISTORY_MESSAGE,
-  type SwitchHandoffHistoryInput,
-} from '../../src/renderer/src/switch-handoff.ts'
+  buildHandoffSubmit,
+  getHandoffFormError,
+  HANDOFF_NO_HISTORY_MESSAGE,
+  type HandoffHistoryInput,
+  hasHandoffHistory,
+  resolveHandoffSourceSessionId,
+} from '../../src/renderer/src/handoff-form.ts'
 import { stripSessionResumeArgs } from '../../src/shared/handoff-command.ts'
 
 const UUID = '11111111-2222-4333-8444-555555555555'
 const OTHER_UUID = '99999999-8888-4777-8666-555555555555'
 
-const emptyHistory: SwitchHandoffHistoryInput = {
+const emptyHistory: HandoffHistoryInput = {
   sessionId: null,
   startupCommand: null,
   status: 'stopped',
@@ -23,21 +23,21 @@ const emptyHistory: SwitchHandoffHistoryInput = {
   terminalData: '',
 }
 
-describe('resolveSwitchSourceSessionId', () => {
+describe('resolveHandoffSourceSessionId', () => {
   it('prefers the stored session_id and falls back to the startup command like the kernel', () => {
-    expect(resolveSwitchSourceSessionId(`  ${UUID}  `, `claude --resume ${OTHER_UUID}`)).toBe(UUID)
-    expect(resolveSwitchSourceSessionId('   ', `claude --resume ${UUID}`)).toBe(UUID)
-    expect(resolveSwitchSourceSessionId(null, `bash -lc "claude --resume ${UUID}"`)).toBe(UUID)
-    expect(resolveSwitchSourceSessionId(null, 'claude --model sonnet')).toBeNull()
-    expect(resolveSwitchSourceSessionId(null, null)).toBeNull()
+    expect(resolveHandoffSourceSessionId(`  ${UUID}  `, `claude --resume ${OTHER_UUID}`)).toBe(UUID)
+    expect(resolveHandoffSourceSessionId('   ', `claude --resume ${UUID}`)).toBe(UUID)
+    expect(resolveHandoffSourceSessionId(null, `bash -lc "claude --resume ${UUID}"`)).toBe(UUID)
+    expect(resolveHandoffSourceSessionId(null, 'claude --model sonnet')).toBeNull()
+    expect(resolveHandoffSourceSessionId(null, null)).toBeNull()
   })
 })
 
-describe('hasSwitchHandoffHistory', () => {
+describe('hasHandoffHistory', () => {
   it('treats a never-started stopped node without session, logs, or messages as ineligible', () => {
-    expect(hasSwitchHandoffHistory(emptyHistory)).toBe(false)
+    expect(hasHandoffHistory(emptyHistory)).toBe(false)
     expect(
-      hasSwitchHandoffHistory({
+      hasHandoffHistory({
         ...emptyHistory,
         sessionId: '   ',
         startupCommand: 'claude --model sonnet',
@@ -48,23 +48,23 @@ describe('hasSwitchHandoffHistory', () => {
   })
 
   it('accepts any session, terminal output, persisted activity, exit code, unread message, or live status', () => {
-    expect(hasSwitchHandoffHistory({ ...emptyHistory, sessionId: UUID })).toBe(true)
-    expect(
-      hasSwitchHandoffHistory({ ...emptyHistory, startupCommand: `codex resume ${UUID}` })
-    ).toBe(true)
-    expect(hasSwitchHandoffHistory({ ...emptyHistory, terminalTotalChars: 128 })).toBe(true)
-    expect(hasSwitchHandoffHistory({ ...emptyHistory, terminalData: 'FAKE READY' })).toBe(true)
-    expect(hasSwitchHandoffHistory({ ...emptyHistory, lastActiveAt: 1700000000000 })).toBe(true)
-    expect(hasSwitchHandoffHistory({ ...emptyHistory, status: 'exited', exitCode: 0 })).toBe(true)
-    expect(hasSwitchHandoffHistory({ ...emptyHistory, unreadCount: 2 })).toBe(true)
+    expect(hasHandoffHistory({ ...emptyHistory, sessionId: UUID })).toBe(true)
+    expect(hasHandoffHistory({ ...emptyHistory, startupCommand: `codex resume ${UUID}` })).toBe(
+      true
+    )
+    expect(hasHandoffHistory({ ...emptyHistory, terminalTotalChars: 128 })).toBe(true)
+    expect(hasHandoffHistory({ ...emptyHistory, terminalData: 'FAKE READY' })).toBe(true)
+    expect(hasHandoffHistory({ ...emptyHistory, lastActiveAt: 1700000000000 })).toBe(true)
+    expect(hasHandoffHistory({ ...emptyHistory, status: 'exited', exitCode: 0 })).toBe(true)
+    expect(hasHandoffHistory({ ...emptyHistory, unreadCount: 2 })).toBe(true)
     for (const status of ['starting', 'running', 'idle'] as const) {
-      expect(hasSwitchHandoffHistory({ ...emptyHistory, status })).toBe(true)
+      expect(hasHandoffHistory({ ...emptyHistory, status })).toBe(true)
     }
   })
 })
 
-describe('getSwitchHandoffError', () => {
-  const activeHistory: SwitchHandoffHistoryInput = {
+describe('getHandoffFormError', () => {
+  const activeHistory: HandoffHistoryInput = {
     ...emptyHistory,
     sessionId: UUID,
     lastActiveAt: 1700000000000,
@@ -77,12 +77,10 @@ describe('getSwitchHandoffError', () => {
     nextStartupCommand: null,
   }
 
-  it('reports missing predecessor history before checking target fields, matching validateSwitchRequest', () => {
-    expect(getSwitchHandoffError({ ...base, history: emptyHistory })).toBe(
-      SWITCH_HANDOFF_NO_HISTORY_MESSAGE
-    )
+  it('reports missing predecessor history before checking target fields, matching validateHandoffRequest', () => {
+    expect(getHandoffFormError({ ...base, history: emptyHistory })).toBe(HANDOFF_NO_HISTORY_MESSAGE)
     expect(
-      getSwitchHandoffError({
+      getHandoffFormError({
         ...base,
         history: { ...emptyHistory, terminalTotalChars: 42 },
       })
@@ -90,12 +88,12 @@ describe('getSwitchHandoffError', () => {
   })
 
   it('allows a blank Session ID for a fresh session or a different Session ID, and rejects the same one', () => {
-    expect(getSwitchHandoffError(base)).toBeNull()
-    expect(getSwitchHandoffError({ ...base, nextSessionId: OTHER_UUID })).toBeNull()
-    expect(getSwitchHandoffError({ ...base, nextSessionId: ` ${UUID} ` })).toMatch(/同一个会话/)
+    expect(getHandoffFormError(base)).toBeNull()
+    expect(getHandoffFormError({ ...base, nextSessionId: OTHER_UUID })).toBeNull()
+    expect(getHandoffFormError({ ...base, nextSessionId: ` ${UUID} ` })).toMatch(/同一个会话/)
 
     expect(
-      getSwitchHandoffError({
+      getHandoffFormError({
         ...base,
         history: { ...emptyHistory, startupCommand: `claude --resume ${UUID}`, lastActiveAt: 1 },
         nextSessionId: UUID,
@@ -106,7 +104,7 @@ describe('getSwitchHandoffError', () => {
   it('keeps custom-command stripping previews and boundary guards active by default', () => {
     const resumable = `claude --resume ${UUID} --model sonnet`
     expect(
-      getSwitchHandoffError({
+      getHandoffFormError({
         ...base,
         usingCustomCommand: true,
         nextStartupCommand: resumable,
@@ -124,7 +122,7 @@ describe('getSwitchHandoffError', () => {
       'powershell -Command "claude" "--model" "sonnet"',
     ]) {
       expect(
-        getSwitchHandoffError({
+        getHandoffFormError({
           ...base,
           usingCustomCommand: true,
           nextStartupCommand: benign,
@@ -138,7 +136,7 @@ describe('getSwitchHandoffError', () => {
       'pwsh -Command "claude --continue"',
     ]) {
       expect(
-        getSwitchHandoffError({
+        getHandoffFormError({
           ...base,
           usingCustomCommand: true,
           nextStartupCommand: blocked,
@@ -148,10 +146,10 @@ describe('getSwitchHandoffError', () => {
   })
 })
 
-describe('buildSwitchHandoffSubmit', () => {
+describe('buildHandoffSubmit', () => {
   it('always submits handoff mode with no manual note and restarts into the target session', () => {
     expect(
-      buildSwitchHandoffSubmit({
+      buildHandoffSubmit({
         presetId: 'claude',
         model: '  claude-sonnet-4-6  ',
         mode: 'auto',
@@ -170,7 +168,7 @@ describe('buildSwitchHandoffSubmit', () => {
     })
 
     expect(
-      buildSwitchHandoffSubmit({
+      buildHandoffSubmit({
         presetId: 'codex',
         model: '   ',
         mode: 'plan',
@@ -191,7 +189,7 @@ describe('buildSwitchHandoffSubmit', () => {
 
   it('lets a custom startup command own model, mode, and session arguments', () => {
     expect(
-      buildSwitchHandoffSubmit({
+      buildHandoffSubmit({
         presetId: 'claude',
         model: 'ignored-model',
         mode: 'auto',
