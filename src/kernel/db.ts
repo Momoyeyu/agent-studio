@@ -374,6 +374,8 @@ export class StudioDb {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL;')
+    // WAL + NORMAL stays crash-consistent and survives process kill; only OS power loss may roll back the last few ms of workspace metadata.
+    this.db.exec('PRAGMA synchronous = NORMAL;')
     this.db.exec('PRAGMA foreign_keys = ON;')
     this.db.exec(SCHEMA)
     this.migrateParentCascade()
