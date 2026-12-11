@@ -88,7 +88,7 @@ const api = {
   deletePreset: (id: string) => invoke<void>(IPC.PRESET_DELETE, { id }),
   listModels: (id: string) => invoke<PresetModelsResult>(IPC.PRESET_MODELS, { id }),
   getSkillStatus: () => invoke<SkillStatus>(IPC.SKILL_STATUS),
-  installSkill: () => invoke<{ installed: string[] }>(IPC.SKILL_INSTALL),
+  installSkill: () => invoke<SkillStatus>(IPC.SKILL_INSTALL),
   getSettings: () => invoke<RecoverySettings>(IPC.SETTINGS_GET),
   updateSettings: (settings: Partial<RecoverySettings>) =>
     invoke<RecoverySettings>(IPC.SETTINGS_UPDATE, settings),

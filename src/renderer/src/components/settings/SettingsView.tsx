@@ -26,6 +26,8 @@ export interface SettingsViewProps {
   onThemeChange: (theme: AppTheme) => void
   skillStatus: SkillStatus | null
   onSkillStatusChange: (status: SkillStatus) => void
+  skillReminderEnabled: boolean
+  onSkillReminderEnabledChange: (enabled: boolean) => void
   reportsPanelOpen: boolean
   onReportsPanelOpenChange: (open: boolean) => void
   onResetLayout: () => void
@@ -43,6 +45,8 @@ export const SettingsView = ({
   onThemeChange,
   skillStatus,
   onSkillStatusChange,
+  skillReminderEnabled,
+  onSkillReminderEnabledChange,
   reportsPanelOpen,
   onReportsPanelOpenChange,
   onResetLayout,
@@ -188,7 +192,12 @@ export const SettingsView = ({
 
           <div className="space-y-6 pb-8">
             {section === 'general' && (
-              <GeneralSection skillStatus={skillStatus} onSkillStatusChange={onSkillStatusChange} />
+              <GeneralSection
+                skillStatus={skillStatus}
+                onSkillStatusChange={onSkillStatusChange}
+                reminderEnabled={skillReminderEnabled}
+                onReminderEnabledChange={onSkillReminderEnabledChange}
+              />
             )}
             {section === 'appearance' && (
               <AppearanceSection
