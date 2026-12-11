@@ -86,7 +86,7 @@ Agent Studio 就干一件事：让带队的 Leader 保持清醒，把日志和�
 
 现在负责开发 Agent Studio 的 Agent 团队，就跑在 Agent Studio 里。
 
-重启应用发新版不会再把团队的上下文弄丢；谁的上下文快满了，也能接力到新会话、甚至换家 CLI 接着干。
+重启应用发新版不会再把团队的上下文弄丢。每次升级还会自动把 `/agent-studio` Skill 和 `studio` CLI 同步到最新版（默认静默安装，只有全局目录无写权限时才会弹横幅提示重试或复制命令手动装）。谁的上下文快满了，也能接力到新会话、甚至换家 CLI 接着干。
 
 ```text
 Agent Studio
@@ -127,7 +127,7 @@ Agent Studio 不向 Agent 注入隐藏启动提示词，全局安装一次 Skill
 - **应用内**：按 `Cmd+,` / `Ctrl+,` 打开设置（或点击左下角齿轮，未安装时齿轮会有提示点）→ **通用** → **`/agent-studio` Skill** → **一键全局安装**。
 - **命令行**：在任意 Agent Studio 终端执行 `studio skill install`。
 
-会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）。
+会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）；之后 Skill 和 `studio` CLI 会随 App 升级自动更新。
 
 <p align="center">
   <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="880" /><br/>
