@@ -253,6 +253,12 @@ export class StudioService {
     const now = Date.now()
     const shouldNotifyParent =
       Boolean(node.parent_id) && !(samePrompt && existing?.notified_parent_at)
+    let notifiedParentAt: number | null = null
+    if (samePrompt && existing) {
+      notifiedParentAt = existing.notified_parent_at
+    } else if (shouldNotifyParent) {
+      notifiedParentAt = now
+    }
     const next: NodeInteractionState = {
       id: samePrompt && existing ? existing.id : randomUUID(),
       task_id: node.task_id,
@@ -262,8 +268,7 @@ export class StudioService {
       excerpt: detected.excerpt,
       detected_at: samePrompt && existing ? existing.detected_at : now,
       updated_at: now,
-      notified_parent_at:
-        samePrompt && existing ? existing.notified_parent_at : shouldNotifyParent ? now : null,
+      notified_parent_at: notifiedParentAt,
       escalated_to_user: samePrompt && existing ? existing.escalated_to_user : false,
       escalation_note: samePrompt && existing ? existing.escalation_note : null,
     }
@@ -447,12 +452,8 @@ export class StudioService {
       } catch {
         // Ignore teardown DB errors.
       }
-      const message =
-        error instanceof Error
-          ? error.message
-          : typeof error === 'string'
-            ? error
-            : '接力提示发送失败'
+      const rawMessage = error instanceof Error ? error.message : error
+      const message = typeof rawMessage === 'string' ? rawMessage : '接力提示发送失败'
       updateIfCurrent({ status: 'failed', reason: message })
     }
 
@@ -922,21 +923,18 @@ export class StudioService {
     }
 
     const nextMeta = this.resolvePresetMetadata(presets, nextPresetId, nextStartupCmd)
-    const nextModel = nextStartupCmd
-      ? null
-      : input.model !== undefined
-        ? input.model?.trim() || null
-        : prevNode.preset_id === nextPresetId
-          ? prevNode.model
-          : null
+    const presetChanged = prevNode.preset_id !== nextPresetId
+    const fallbackModel = presetChanged ? null : prevNode.model
+    const requestedModel = input.model !== undefined ? input.model?.trim() || null : fallbackModel
+    const nextModel = nextStartupCmd ? null : requestedModel
     const nextMode: PermissionMode = nextStartupCmd
       ? 'default'
       : (input.mode ?? prevNode.mode ?? 'default')
+    const requestedSessionId =
+      input.session_id !== undefined ? input.session_id?.trim() || null : null
     const nextSessionId = nextStartupCmd
-      ? (extractSessionIdFromCommand(nextStartupCmd) ?? (input.session_id?.trim() || null))
-      : input.session_id !== undefined
-        ? input.session_id?.trim() || null
-        : null
+      ? (extractSessionIdFromCommand(nextStartupCmd) ?? requestedSessionId)
+      : requestedSessionId
 
     validateHandoffRequest({
       handoff,
@@ -1172,11 +1170,8 @@ export class StudioService {
   }
 
   status(taskId: string, target?: string, callerId?: string | null) {
-    const selected = target
-      ? this.resolveTargets(taskId, target, callerId)
-      : callerId
-        ? [this.requireNode(callerId)]
-        : null
+    const callerNode = !target && callerId ? [this.requireNode(callerId)] : null
+    const selected = target ? this.resolveTargets(taskId, target, callerId) : callerNode
     const nodes = selected ?? this.db.listNodes(taskId)
     let childCounts: Map<string, number> | null = null
     if (!selected) {

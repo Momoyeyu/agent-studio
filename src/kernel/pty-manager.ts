@@ -251,7 +251,7 @@ export interface SessionPeerState {
   startedAt: number
   boundSessionId: string | null
   boundAt: number
-  capturedSinceStart: boolean
+  hasCapturedSessionSinceStart: boolean
   lastSessionSignalAt: number
   pendingSwitchAt?: number
   lastPromptSubmitAt?: number
@@ -279,7 +279,7 @@ const isPeerInitialPending = (
   candidateMtimeMs: number,
   now: number
 ): boolean => {
-  if (peer.boundSessionId || peer.capturedSinceStart) return false
+  if (peer.boundSessionId || peer.hasCapturedSessionSinceStart) return false
   if (now - peer.startedAt >= SESSION_SWITCH_WINDOW_MS) return false
   if (candidateMtimeMs < peer.startedAt - SESSION_CLOCK_SKEW_MS) return false
   if (peer.expectedInitialSessionId && now - peer.startedAt < EXPECTED_SESSION_GRACE_MS) {
@@ -293,7 +293,7 @@ const isPeerInitialPending = (
 
 const isPeerStartupResumePending = (peer: SessionPeerState, now: number): boolean =>
   Boolean(peer.boundSessionId) &&
-  !peer.capturedSinceStart &&
+  !peer.hasCapturedSessionSinceStart &&
   !RESUME_IN_PLACE_BRANDS.has(peer.brand) &&
   peer.lastSessionSignalAt < peer.startedAt &&
   now - peer.startedAt < STARTUP_SESSION_BIND_WINDOW_MS
@@ -309,7 +309,7 @@ export const shouldDeferSameCwdSessionCandidate = (
 
   // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
   // waiting for the initial bind; if a wrapper dropped the flag, fall back to content matching.
-  if (self.expectedInitialSessionId && !self.boundSessionId && !self.capturedSinceStart) {
+  if (self.expectedInitialSessionId && !self.boundSessionId && !self.hasCapturedSessionSinceStart) {
     if (candidate.id === self.expectedInitialSessionId) return false
     if (now - self.startedAt < EXPECTED_SESSION_GRACE_MS) return true
   }
@@ -321,7 +321,7 @@ export const shouldDeferSameCwdSessionCandidate = (
   }
   if (candidate.lineageMatch && self.boundSessionId) return false
 
-  const selfInitial = !self.boundSessionId && !self.capturedSinceStart
+  const selfInitial = !self.boundSessionId && !self.hasCapturedSessionSinceStart
   const selfSwitch = isPeerSwitchPending(self, now)
   // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
   // node. agy/gemini/qwen/kimi/opencode resume the exact same session in place rather than
@@ -329,7 +329,7 @@ export const shouldDeferSameCwdSessionCandidate = (
   const selfResumeWindow =
     Boolean(self.boundSessionId) &&
     !RESUME_IN_PLACE_BRANDS.has(self.brand) &&
-    !self.capturedSinceStart &&
+    !self.hasCapturedSessionSinceStart &&
     !selfSwitch &&
     candidate.mtimeMs >= self.startedAt - SESSION_CLOCK_SKEW_MS &&
     candidate.mtimeMs < self.startedAt + 10000
@@ -416,7 +416,7 @@ interface LiveNode {
   status: NodeStatus
   bufferChunks: string[]
   bufferChars: number
-  totalChars: number
+  totalCharOffset: number
   terminalChunks: string[]
   terminalChars: number
   terminalFlushTimer: NodeJS.Timeout | null
@@ -445,7 +445,7 @@ interface LiveNode {
   startedAt: number
   boundSessionId: string | null
   boundAt: number
-  capturedSinceStart: boolean
+  hasCapturedSessionSinceStart: boolean
   lastSessionSignalAt: number
   pendingSwitchAt: number
   lastPromptSubmitAt: number
@@ -477,8 +477,8 @@ export interface PtyManagerEvents {
 }
 
 export class PtyManager {
-  private live = new Map<string, LiveNode>()
-  private offsets = new Map<string, number>()
+  private liveNodes = new Map<string, LiveNode>()
+  private charOffsetsByNodeId = new Map<string, number>()
   private cwdStartupChains = new Map<string, Promise<void>>()
   private pendingLogWrites = new Set<{ nodeId: string; done: Promise<void> }>()
   private readonly codexNoDaemonProbe = new CodexNoDaemonProbe()
@@ -497,62 +497,62 @@ export class PtyManager {
   ) {}
 
   isLive(nodeId: string): boolean {
-    const entry = this.live.get(nodeId)
-    return Boolean(entry && !entry.userStopped)
+    const liveNode = this.liveNodes.get(nodeId)
+    return Boolean(liveNode && !liveNode.userStopped)
   }
 
   flushSessionCapture(nodeId: string): string | null {
-    return this.live.get(nodeId)?.sessionCapture?.flushNow() ?? null
+    return this.liveNodes.get(nodeId)?.sessionCapture?.flushNow() ?? null
   }
 
-  private noteSessionSwitchSignal(entry: LiveNode) {
-    entry.lastSessionSignalAt = Date.now()
-    entry.pendingSwitchAt = entry.lastSessionSignalAt
-    if (entry.sessionFlushTimer) clearTimeout(entry.sessionFlushTimer)
-    entry.sessionFlushTimer = setTimeout(() => {
-      entry.sessionFlushTimer = null
-      if (this.live.get(entry.nodeId) !== entry || entry.userStopped) return
-      entry.sessionCapture?.flushNow()
+  private noteSessionSwitchSignal(liveNode: LiveNode) {
+    liveNode.lastSessionSignalAt = Date.now()
+    liveNode.pendingSwitchAt = liveNode.lastSessionSignalAt
+    if (liveNode.sessionFlushTimer) clearTimeout(liveNode.sessionFlushTimer)
+    liveNode.sessionFlushTimer = setTimeout(() => {
+      liveNode.sessionFlushTimer = null
+      if (this.liveNodes.get(liveNode.nodeId) !== liveNode || liveNode.userStopped) return
+      liveNode.sessionCapture?.flushNow()
     }, SESSION_SIGNAL_FLUSH_MS)
-    entry.sessionFlushTimer.unref?.()
+    liveNode.sessionFlushTimer.unref?.()
   }
 
-  private appendPromptDraft(entry: LiveNode, rawText: string) {
+  private appendPromptDraft(liveNode: LiveNode, rawText: string) {
     if (!rawText) return
     const cleaned = stripTerminalInputControls(rawText.replace(/\r?\n+/g, ' '))
     if (!cleaned) return
-    entry.promptDraft = (entry.promptDraft + cleaned).slice(-MAX_PROMPT_DRAFT_CHARS)
+    liveNode.promptDraft = (liveNode.promptDraft + cleaned).slice(-MAX_PROMPT_DRAFT_CHARS)
   }
 
-  private trimPromptDraft(entry: LiveNode, count: number) {
-    if (!entry.promptDraft || count <= 0) return
-    const chars = [...entry.promptDraft]
-    entry.promptDraft = chars.slice(0, Math.max(0, chars.length - count)).join('')
+  private trimPromptDraft(liveNode: LiveNode, count: number) {
+    if (!liveNode.promptDraft || count <= 0) return
+    const chars = [...liveNode.promptDraft]
+    liveNode.promptDraft = chars.slice(0, Math.max(0, chars.length - count)).join('')
   }
 
   // In-memory only: used to disambiguate concurrent same-cwd transcripts by first user prompt.
-  private recordSubmittedPrompt(entry: LiveNode, rawText: string) {
+  private recordSubmittedPrompt(liveNode: LiveNode, rawText: string) {
     const now = Date.now()
-    entry.lastPromptSubmitAt = now
+    liveNode.lastPromptSubmitAt = now
     const normalized = normalizeSessionPromptText(rawText)
     if (rawText.trimStart().startsWith('/') || normalized.startsWith('/')) {
-      this.noteSessionSwitchSignal(entry)
+      this.noteSessionSwitchSignal(liveNode)
     } else if (normalized.length >= 2) {
-      entry.recentPrompts.push({ text: normalized, submittedAt: now })
-      entry.recentPrompts = entry.recentPrompts
+      liveNode.recentPrompts.push({ text: normalized, submittedAt: now })
+      liveNode.recentPrompts = liveNode.recentPrompts
         .filter((item) => now - item.submittedAt < SESSION_SWITCH_WINDOW_MS)
         .slice(-RECENT_PROMPT_LIMIT)
     }
-    if (!entry.capturedSinceStart || entry.pendingSwitchAt > 0) {
-      if (entry.promptProbeTimer) clearTimeout(entry.promptProbeTimer)
-      entry.promptProbeTimer = setTimeout(() => {
-        entry.promptProbeTimer = null
-        if (this.live.get(entry.nodeId) !== entry || entry.userStopped) return
-        if (!entry.capturedSinceStart || entry.pendingSwitchAt > 0) {
-          entry.sessionCapture?.flushNow()
+    if (!liveNode.hasCapturedSessionSinceStart || liveNode.pendingSwitchAt > 0) {
+      if (liveNode.promptProbeTimer) clearTimeout(liveNode.promptProbeTimer)
+      liveNode.promptProbeTimer = setTimeout(() => {
+        liveNode.promptProbeTimer = null
+        if (this.liveNodes.get(liveNode.nodeId) !== liveNode || liveNode.userStopped) return
+        if (!liveNode.hasCapturedSessionSinceStart || liveNode.pendingSwitchAt > 0) {
+          liveNode.sessionCapture?.flushNow()
         }
       }, 900)
-      entry.promptProbeTimer.unref?.()
+      liveNode.promptProbeTimer.unref?.()
     }
   }
 
@@ -570,7 +570,7 @@ export class PtyManager {
   }
 
   private isSessionClaimedByOther(nodeId: string, sessionId: string): boolean {
-    for (const [otherId, other] of this.live) {
+    for (const [otherId, other] of this.liveNodes) {
       if (otherId !== nodeId && other.boundSessionId === sessionId) return true
     }
     const node = this.db.getNode(nodeId)
@@ -589,14 +589,14 @@ export class PtyManager {
     cwd: string,
     candidate: SessionCaptureCandidate
   ): boolean {
-    const self = this.live.get(nodeId)
+    const self = this.liveNodes.get(nodeId)
     if (!self) return false
     const node = this.db.getNode(nodeId)
     if (!node) return false
     const brand = self.capabilities?.brand ?? 'generic'
     const cwdKey = this.normalizeCwdKey(cwd)
     const peers: SessionPeerState[] = []
-    for (const [peerId, peer] of this.live) {
+    for (const [peerId, peer] of this.liveNodes) {
       if (peerId === nodeId || peer.userStopped || !peer.capabilities) continue
       if ((peer.capabilities.brand ?? 'generic') !== brand) continue
       const peerNode = this.db.getNode(peerId)
@@ -607,7 +607,7 @@ export class PtyManager {
           startedAt: peer.startedAt,
           boundSessionId: peer.boundSessionId,
           boundAt: peer.boundAt,
-          capturedSinceStart: peer.capturedSinceStart,
+          hasCapturedSessionSinceStart: peer.hasCapturedSessionSinceStart,
           lastSessionSignalAt: peer.lastSessionSignalAt,
           pendingSwitchAt: peer.pendingSwitchAt,
           lastPromptSubmitAt: peer.lastPromptSubmitAt,
@@ -623,7 +623,7 @@ export class PtyManager {
         startedAt: self.startedAt,
         boundSessionId: self.boundSessionId,
         boundAt: self.boundAt,
-        capturedSinceStart: self.capturedSinceStart,
+        hasCapturedSessionSinceStart: self.hasCapturedSessionSinceStart,
         lastSessionSignalAt: self.lastSessionSignalAt,
         pendingSwitchAt: self.pendingSwitchAt,
         lastPromptSubmitAt: self.lastPromptSubmitAt,
@@ -639,20 +639,20 @@ export class PtyManager {
     this.hasFocusSubscriber = true
     this.focusedNodeIds = new Set(ids)
     for (const id of this.focusedNodeIds) {
-      const entry = this.live.get(id)
-      if (entry) this.flushHeadlessWrite(entry)
+      const liveNode = this.liveNodes.get(id)
+      if (liveNode) this.flushHeadlessWrite(liveNode)
     }
   }
 
   clearFocusedNode(): void {
     this.hasFocusSubscriber = false
     this.focusedNodeIds.clear()
-    for (const entry of this.live.values()) this.flushHeadlessWrite(entry)
+    for (const liveNode of this.liveNodes.values()) this.flushHeadlessWrite(liveNode)
   }
 
-  private isBackgroundNode(entry: LiveNode): boolean {
-    if (!this.hasFocusSubscriber || this.focusedNodeIds.has(entry.nodeId)) return false
-    return Date.now() - entry.lastUserKeyAt >= TERMINAL_ECHO_IMMEDIATE_MS
+  private isBackgroundNode(liveNode: LiveNode): boolean {
+    if (!this.hasFocusSubscriber || this.focusedNodeIds.has(liveNode.nodeId)) return false
+    return Date.now() - liveNode.lastUserKeyAt >= TERMINAL_ECHO_IMMEDIATE_MS
   }
 
   private activeCheckIntervalFor(nodeId: string): number {
@@ -661,85 +661,85 @@ export class PtyManager {
       : ACTIVE_CHECK_INTERVAL_MS
   }
 
-  private queueHeadlessWrite(entry: LiveNode, data: string) {
+  private queueHeadlessWrite(liveNode: LiveNode, data: string) {
     if (!data) return
-    if (!this.isBackgroundNode(entry)) {
-      if (entry.headlessChunks.length > 0) {
-        entry.headlessChunks.push(data)
-        this.flushHeadlessWrite(entry)
+    if (!this.isBackgroundNode(liveNode)) {
+      if (liveNode.headlessChunks.length > 0) {
+        liveNode.headlessChunks.push(data)
+        this.flushHeadlessWrite(liveNode)
       } else {
-        entry.headless.write(data)
+        liveNode.headless.write(data)
       }
       return
     }
-    entry.headlessChunks.push(data)
-    entry.headlessChars += data.length
-    if (entry.headlessChars >= HEADLESS_BG_IMMEDIATE_CHARS) {
-      this.flushHeadlessWrite(entry)
+    liveNode.headlessChunks.push(data)
+    liveNode.headlessChars += data.length
+    if (liveNode.headlessChars >= HEADLESS_BG_IMMEDIATE_CHARS) {
+      this.flushHeadlessWrite(liveNode)
       return
     }
-    if (!entry.headlessTimer) {
-      entry.headlessTimer = setTimeout(() => {
-        entry.headlessTimer = null
-        if (this.live.get(entry.nodeId) !== entry) return
-        this.flushHeadlessWrite(entry)
+    if (!liveNode.headlessTimer) {
+      liveNode.headlessTimer = setTimeout(() => {
+        liveNode.headlessTimer = null
+        if (this.liveNodes.get(liveNode.nodeId) !== liveNode) return
+        this.flushHeadlessWrite(liveNode)
       }, HEADLESS_BG_BATCH_MS)
-      entry.headlessTimer.unref?.()
+      liveNode.headlessTimer.unref?.()
     }
   }
 
-  private flushHeadlessWrite(entry: LiveNode) {
-    if (entry.headlessTimer) {
-      clearTimeout(entry.headlessTimer)
-      entry.headlessTimer = null
+  private flushHeadlessWrite(liveNode: LiveNode) {
+    if (liveNode.headlessTimer) {
+      clearTimeout(liveNode.headlessTimer)
+      liveNode.headlessTimer = null
     }
-    if (entry.headlessChunks.length === 0) return
+    if (liveNode.headlessChunks.length === 0) return
     const data =
-      entry.headlessChunks.length === 1
-        ? (entry.headlessChunks[0] ?? '')
-        : entry.headlessChunks.join('')
-    entry.headlessChunks = []
-    entry.headlessChars = 0
+      liveNode.headlessChunks.length === 1
+        ? (liveNode.headlessChunks[0] ?? '')
+        : liveNode.headlessChunks.join('')
+    liveNode.headlessChunks = []
+    liveNode.headlessChars = 0
     try {
-      entry.headless.write(data)
+      liveNode.headless.write(data)
     } catch {
       // Headless terminal may already be disposing.
     }
   }
 
-  private appendBufferChunk(entry: LiveNode, chunk: string) {
+  private appendBufferChunk(liveNode: LiveNode, chunk: string) {
     if (!chunk) return
-    entry.bufferChunks.push(chunk)
-    entry.bufferChars += chunk.length
-    if (entry.bufferChars <= BUFFER_LIMIT) return
+    liveNode.bufferChunks.push(chunk)
+    liveNode.bufferChars += chunk.length
+    if (liveNode.bufferChars <= BUFFER_LIMIT) return
     const target = Math.floor(BUFFER_LIMIT / 2)
     while (
-      entry.bufferChunks.length > 1 &&
-      entry.bufferChars - (entry.bufferChunks[0]?.length ?? 0) >= target
+      liveNode.bufferChunks.length > 1 &&
+      liveNode.bufferChars - (liveNode.bufferChunks[0]?.length ?? 0) >= target
     ) {
-      const dropped = entry.bufferChunks.shift()
-      if (dropped) entry.bufferChars -= dropped.length
+      const dropped = liveNode.bufferChunks.shift()
+      if (dropped) liveNode.bufferChars -= dropped.length
     }
-    if (entry.bufferChars > BUFFER_LIMIT) {
-      const trimmed = trimRingBuffer(this.getBufferText(entry), target)
-      entry.bufferChunks = trimmed ? [trimmed] : []
-      entry.bufferChars = trimmed.length
+    if (liveNode.bufferChars > BUFFER_LIMIT) {
+      const trimmed = trimRingBuffer(this.getBufferText(liveNode), target)
+      liveNode.bufferChunks = trimmed ? [trimmed] : []
+      liveNode.bufferChars = trimmed.length
     }
   }
 
-  private getBufferText(entry: LiveNode): string {
-    if (entry.bufferChunks.length === 0) return ''
-    return entry.bufferChunks.length === 1
-      ? (entry.bufferChunks[0] ?? '')
-      : entry.bufferChunks.join('')
+  private getBufferText(liveNode: LiveNode): string {
+    if (liveNode.bufferChunks.length === 0) return ''
+    return liveNode.bufferChunks.length === 1
+      ? (liveNode.bufferChunks[0] ?? '')
+      : liveNode.bufferChunks.join('')
   }
 
-  private getBufferTail(entry: LiveNode, maxChars: number): string {
-    if (entry.bufferChars <= maxChars) return this.getBufferText(entry)
+  private getBufferTail(liveNode: LiveNode, maxChars: number): string {
+    if (liveNode.bufferChars <= maxChars) return this.getBufferText(liveNode)
     let remaining = maxChars
     const parts: string[] = []
-    for (let i = entry.bufferChunks.length - 1; i >= 0 && remaining > 0; i -= 1) {
-      const chunk = entry.bufferChunks[i] ?? ''
+    for (let i = liveNode.bufferChunks.length - 1; i >= 0 && remaining > 0; i -= 1) {
+      const chunk = liveNode.bufferChunks[i] ?? ''
       if (chunk.length <= remaining) {
         parts.push(chunk)
         remaining -= chunk.length
@@ -752,108 +752,108 @@ export class PtyManager {
     return parts.length === 1 ? (parts[0] ?? '') : parts.join('')
   }
 
-  private queueTerminalEmit(entry: LiveNode, data: string) {
+  private queueTerminalEmit(liveNode: LiveNode, data: string) {
     if (!data) return
-    entry.terminalChunks.push(data)
-    entry.terminalChars += data.length
-    const userTypingNow = Date.now() - entry.lastUserKeyAt < TERMINAL_ECHO_IMMEDIATE_MS
-    if (userTypingNow || entry.terminalChars >= TERMINAL_IMMEDIATE_CHARS) {
-      this.flushTerminalEmit(entry)
+    liveNode.terminalChunks.push(data)
+    liveNode.terminalChars += data.length
+    const userTypingNow = Date.now() - liveNode.lastUserKeyAt < TERMINAL_ECHO_IMMEDIATE_MS
+    if (userTypingNow || liveNode.terminalChars >= TERMINAL_IMMEDIATE_CHARS) {
+      this.flushTerminalEmit(liveNode)
       return
     }
-    if (!entry.terminalFlushTimer) {
-      entry.terminalFlushTimer = setTimeout(() => {
-        entry.terminalFlushTimer = null
-        this.flushTerminalEmit(entry)
+    if (!liveNode.terminalFlushTimer) {
+      liveNode.terminalFlushTimer = setTimeout(() => {
+        liveNode.terminalFlushTimer = null
+        this.flushTerminalEmit(liveNode)
       }, TERMINAL_COALESCE_MS)
-      entry.terminalFlushTimer.unref?.()
+      liveNode.terminalFlushTimer.unref?.()
     }
   }
 
-  private flushTerminalEmit(entry: LiveNode) {
-    if (entry.terminalFlushTimer) {
-      clearTimeout(entry.terminalFlushTimer)
-      entry.terminalFlushTimer = null
+  private flushTerminalEmit(liveNode: LiveNode) {
+    if (liveNode.terminalFlushTimer) {
+      clearTimeout(liveNode.terminalFlushTimer)
+      liveNode.terminalFlushTimer = null
     }
-    if (entry.terminalChunks.length === 0) return
+    if (liveNode.terminalChunks.length === 0) return
     const data =
-      entry.terminalChunks.length === 1
-        ? (entry.terminalChunks[0] ?? '')
-        : entry.terminalChunks.join('')
-    entry.terminalChunks = []
-    entry.terminalChars = 0
-    this.events.onTerminal(entry.nodeId, data, entry.totalChars)
+      liveNode.terminalChunks.length === 1
+        ? (liveNode.terminalChunks[0] ?? '')
+        : liveNode.terminalChunks.join('')
+    liveNode.terminalChunks = []
+    liveNode.terminalChars = 0
+    this.events.onTerminal(liveNode.nodeId, data, liveNode.totalCharOffset)
   }
 
-  private queueLogWrite(entry: LiveNode, data: string) {
+  private queueLogWrite(liveNode: LiveNode, data: string) {
     if (!data) return
-    entry.logChunks.push(data)
-    entry.logBytes += Buffer.byteLength(data, 'utf8')
-    if (entry.logBytes >= LOG_FLUSH_BYTES) {
-      this.flushLogAsync(entry)
+    liveNode.logChunks.push(data)
+    liveNode.logBytes += Buffer.byteLength(data, 'utf8')
+    if (liveNode.logBytes >= LOG_FLUSH_BYTES) {
+      this.flushLogAsync(liveNode)
       return
     }
-    if (!entry.logTimer) {
-      entry.logTimer = setTimeout(() => {
-        entry.logTimer = null
-        this.flushLogAsync(entry)
+    if (!liveNode.logTimer) {
+      liveNode.logTimer = setTimeout(() => {
+        liveNode.logTimer = null
+        this.flushLogAsync(liveNode)
       }, LOG_FLUSH_INTERVAL_MS)
-      entry.logTimer.unref?.()
+      liveNode.logTimer.unref?.()
     }
   }
 
-  private writeLogWithRetry(entry: LiveNode, payload: string, retried: boolean): Promise<void> {
+  private writeLogWithRetry(liveNode: LiveNode, payload: string, retried: boolean): Promise<void> {
     return new Promise<void>((resolve) => {
-      appendFile(entry.logPath, payload, (error) => {
+      appendFile(liveNode.logPath, payload, (error) => {
         const code = (error as NodeJS.ErrnoException | null)?.code
         if (error && !retried && (code === 'EBUSY' || code === 'EPERM')) {
           console.warn(
-            `[pty-manager] transient log write error (${code}) for ${entry.nodeId}; retrying once`
+            `[pty-manager] transient log write error (${code}) for ${liveNode.nodeId}; retrying once`
           )
           const timer = setTimeout(() => {
-            void this.writeLogWithRetry(entry, payload, true).then(resolve)
+            void this.writeLogWithRetry(liveNode, payload, true).then(resolve)
           }, 80)
           timer.unref?.()
           return
         }
         if (error) {
-          console.warn(`[pty-manager] log write failed for ${entry.nodeId}: ${error.message}`)
+          console.warn(`[pty-manager] log write failed for ${liveNode.nodeId}: ${error.message}`)
         }
         resolve()
       })
     })
   }
 
-  private flushLogAsync(entry: LiveNode) {
-    if (entry.logTimer) {
-      clearTimeout(entry.logTimer)
-      entry.logTimer = null
+  private flushLogAsync(liveNode: LiveNode) {
+    if (liveNode.logTimer) {
+      clearTimeout(liveNode.logTimer)
+      liveNode.logTimer = null
     }
-    if (entry.logWriting) {
-      entry.logDirty = true
+    if (liveNode.logWriting) {
+      liveNode.logDirty = true
       return
     }
-    if (entry.logChunks.length === 0) return
+    if (liveNode.logChunks.length === 0) return
     const payload =
-      entry.logChunks.length === 1 ? (entry.logChunks[0] ?? '') : entry.logChunks.join('')
-    entry.logChunks = []
-    entry.logBytes = 0
-    entry.logDirty = false
-    entry.logWriting = true
-    const record = { nodeId: entry.nodeId, done: Promise.resolve() }
-    record.done = this.writeLogWithRetry(entry, payload, false).finally(() => {
-      entry.logWriting = false
+      liveNode.logChunks.length === 1 ? (liveNode.logChunks[0] ?? '') : liveNode.logChunks.join('')
+    liveNode.logChunks = []
+    liveNode.logBytes = 0
+    liveNode.logDirty = false
+    liveNode.logWriting = true
+    const record = { nodeId: liveNode.nodeId, done: Promise.resolve() }
+    record.done = this.writeLogWithRetry(liveNode, payload, false).finally(() => {
+      liveNode.logWriting = false
       this.pendingLogWrites.delete(record)
-      if (entry.logDirty || entry.logChunks.length > 0) {
-        this.flushLogAsync(entry)
+      if (liveNode.logDirty || liveNode.logChunks.length > 0) {
+        this.flushLogAsync(liveNode)
       }
     })
     this.pendingLogWrites.add(record)
   }
 
   async flushPendingLogs(nodeId?: string): Promise<void> {
-    for (const entry of this.live.values()) {
-      if (!nodeId || entry.nodeId === nodeId) this.flushLogAsync(entry)
+    for (const liveNode of this.liveNodes.values()) {
+      if (!nodeId || liveNode.nodeId === nodeId) this.flushLogAsync(liveNode)
     }
     const waitAll = (async () => {
       while (true) {
@@ -923,32 +923,32 @@ export class PtyManager {
   }
 
   getHistory(node: AgentNode): string {
-    const entry = this.live.get(node.id)
-    if (entry) return this.getBufferText(entry)
+    const liveNode = this.liveNodes.get(node.id)
+    if (liveNode) return this.getBufferText(liveNode)
     const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
     return tail ? sliceSafeUtf8Tail(tail.buf, tail.truncated) : ''
   }
 
   getSnapshotWithOffset(node: AgentNode): { data: string; total_chars: number } {
-    const entry = this.live.get(node.id)
-    if (entry) {
-      this.flushTerminalEmit(entry)
-      return { data: this.getBufferText(entry), total_chars: entry.totalChars }
+    const liveNode = this.liveNodes.get(node.id)
+    if (liveNode) {
+      this.flushTerminalEmit(liveNode)
+      return { data: this.getBufferText(liveNode), total_chars: liveNode.totalCharOffset }
     }
     const data = this.getHistory(node)
-    const base = Math.max(this.offsets.get(node.id) ?? 0, data.length)
-    this.offsets.set(node.id, base)
+    const base = Math.max(this.charOffsetsByNodeId.get(node.id) ?? 0, data.length)
+    this.charOffsetsByNodeId.set(node.id, base)
     return { data, total_chars: base }
   }
 
   async getSnapshotAsync(node: AgentNode): Promise<TerminalSnapshot> {
-    const entry = this.live.get(node.id)
-    if (entry) {
+    const liveNode = this.liveNodes.get(node.id)
+    if (liveNode) {
       // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
       // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
-      this.flushTerminalEmit(entry)
-      this.flushHeadlessWrite(entry)
-      const snapOffset = entry.totalChars
+      this.flushTerminalEmit(liveNode)
+      this.flushHeadlessWrite(liveNode)
+      const snapOffset = liveNode.totalCharOffset
       const serialized = await new Promise<{
         ok: boolean
         data: string
@@ -970,75 +970,75 @@ export class PtyManager {
           if (settled) return
           settled = true
           if (timer) clearTimeout(timer)
-          entry.pendingSnapshots.delete(onTeardown)
+          liveNode.pendingSnapshots.delete(onTeardown)
           resolve(result)
         }
         const onTeardown = () =>
           finish({
             ok: false,
             data: '',
-            cols: entry.cols,
-            rows: entry.rows,
+            cols: liveNode.cols,
+            rows: liveNode.rows,
             kittyFlags: 0,
-            kittyState: this.snapshotKittyState(entry),
+            kittyState: this.snapshotKittyState(liveNode),
           })
-        entry.pendingSnapshots.add(onTeardown)
+        liveNode.pendingSnapshots.add(onTeardown)
         timer = setTimeout(() => {
           finish({
-            ok: this.live.get(node.id) === entry,
-            data: stripTerminalQueries(this.getBufferText(entry)),
-            cols: entry.cols,
-            rows: entry.rows,
-            kittyFlags: this.currentKittyFlags(entry),
-            kittyState: this.snapshotKittyState(entry),
+            ok: this.liveNodes.get(node.id) === liveNode,
+            data: stripTerminalQueries(this.getBufferText(liveNode)),
+            cols: liveNode.cols,
+            rows: liveNode.rows,
+            kittyFlags: this.currentKittyFlags(liveNode),
+            kittyState: this.snapshotKittyState(liveNode),
           })
         }, SNAPSHOT_FLUSH_TIMEOUT_MS)
         timer.unref()
         try {
-          entry.headless.write('', () => {
-            if (this.live.get(node.id) !== entry) {
+          liveNode.headless.write('', () => {
+            if (this.liveNodes.get(node.id) !== liveNode) {
               finish({
                 ok: false,
                 data: '',
-                cols: entry.cols,
-                rows: entry.rows,
+                cols: liveNode.cols,
+                rows: liveNode.rows,
                 kittyFlags: 0,
-                kittyState: this.snapshotKittyState(entry),
+                kittyState: this.snapshotKittyState(liveNode),
               })
               return
             }
-            let text = entry.serialize.serialize({
+            let text = liveNode.serialize.serialize({
               scrollback: HEADLESS_SCROLLBACK,
               excludeModes: false,
             })
-            if (entry.headless.modes.mouseTrackingMode !== 'none') {
-              if (entry.sgrMouse) text += '\u001b[?1006h'
-              if (entry.sgrPixelsMouse) text += '\u001b[?1016h'
+            if (liveNode.headless.modes.mouseTrackingMode !== 'none') {
+              if (liveNode.sgrMouse) text += '\u001b[?1006h'
+              if (liveNode.sgrPixelsMouse) text += '\u001b[?1016h'
             }
-            if (!entry.cursorVisible) {
+            if (!liveNode.cursorVisible) {
               text += '\u001b[?25l'
             }
-            const kittyFlags = this.currentKittyFlags(entry)
+            const kittyFlags = this.currentKittyFlags(liveNode)
             if (kittyFlags > 0) {
               text += `\u001b[=${kittyFlags};1u`
             }
             finish({
               ok: true,
               data: text,
-              cols: entry.headless.cols,
-              rows: entry.headless.rows,
+              cols: liveNode.headless.cols,
+              rows: liveNode.headless.rows,
               kittyFlags,
-              kittyState: this.snapshotKittyState(entry),
+              kittyState: this.snapshotKittyState(liveNode),
             })
           })
         } catch {
           finish({
-            ok: this.live.get(node.id) === entry,
-            data: stripTerminalQueries(this.getBufferText(entry)),
-            cols: entry.cols,
-            rows: entry.rows,
-            kittyFlags: this.currentKittyFlags(entry),
-            kittyState: this.snapshotKittyState(entry),
+            ok: this.liveNodes.get(node.id) === liveNode,
+            data: stripTerminalQueries(this.getBufferText(liveNode)),
+            cols: liveNode.cols,
+            rows: liveNode.rows,
+            kittyFlags: this.currentKittyFlags(liveNode),
+            kittyState: this.snapshotKittyState(liveNode),
           })
         }
       })
@@ -1059,8 +1059,8 @@ export class PtyManager {
     const raw = this.getHistory(node)
     const cleaned = stripTerminalQueries(raw)
     const data = cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : ''
-    const base = Math.max(this.offsets.get(node.id) ?? 0, raw.length)
-    this.offsets.set(node.id, base)
+    const base = Math.max(this.charOffsetsByNodeId.get(node.id) ?? 0, raw.length)
+    this.charOffsetsByNodeId.set(node.id, base)
     return {
       data,
       total_chars: base,
@@ -1076,37 +1076,38 @@ export class PtyManager {
     }
   }
 
-  private currentKittyFlags(entry: LiveNode): number {
-    return entry.kittyFlags & 0x1f
+  private currentKittyFlags(liveNode: LiveNode): number {
+    return liveNode.kittyFlags & 0x1f
   }
 
-  private snapshotKittyState(entry: LiveNode): TerminalKittyState {
+  private snapshotKittyState(liveNode: LiveNode): TerminalKittyState {
     const altActive =
-      this.live.get(entry.nodeId) === entry && entry.headless.buffer.active.type === 'alternate'
+      this.liveNodes.get(liveNode.nodeId) === liveNode &&
+      liveNode.headless.buffer.active.type === 'alternate'
     return {
-      main_flags: (altActive ? entry.kittyMainFlags : entry.kittyFlags) & 0x1f,
-      main_stack: [...entry.kittyStackMain],
-      alt_flags: (altActive ? entry.kittyFlags : entry.kittyAltFlags) & 0x1f,
-      alt_stack: [...entry.kittyStackAlt],
+      main_flags: (altActive ? liveNode.kittyMainFlags : liveNode.kittyFlags) & 0x1f,
+      main_stack: [...liveNode.kittyStackMain],
+      alt_flags: (altActive ? liveNode.kittyFlags : liveNode.kittyAltFlags) & 0x1f,
+      alt_stack: [...liveNode.kittyStackAlt],
       alt_active: altActive,
     }
   }
 
   getRenderedScreen(nodeId: string, lines = 32): string {
-    const entry = this.live.get(nodeId)
-    if (!entry) {
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) {
       const node = this.db.getNode(nodeId)
       if (!node) return ''
       return summarizeTerminalTail(this.getHistory(node), { lines, maxBytes: 4096 })
     }
-    this.flushHeadlessWrite(entry)
-    const rendered = extractHeadlessLines(entry.headless, lines)
+    this.flushHeadlessWrite(liveNode)
+    const rendered = extractHeadlessLines(liveNode.headless, lines)
     if (rendered.trim()) return rendered
-    return summarizeTerminalTail(this.getBufferTail(entry, 32768), { lines, maxBytes: 4096 })
+    return summarizeTerminalTail(this.getBufferTail(liveNode, 32768), { lines, maxBytes: 4096 })
   }
 
   peek(node: AgentNode, lines: number, rootDir?: string | null): string {
-    if (this.live.has(node.id)) return this.getRenderedScreen(node.id, lines)
+    if (this.liveNodes.has(node.id)) return this.getRenderedScreen(node.id, lines)
     const maxLines = Math.max(1, Math.min(lines ?? 60, 500))
     const logPath = this.logPathFor(node, rootDir)
     let tail = this.readLogTail(logPath, Math.min(LOG_READ_LIMIT, Math.max(32768, maxLines * 256)))
@@ -1127,12 +1128,12 @@ export class PtyManager {
     nodeId: string,
     input: { keys?: string[]; text?: string; submit?: boolean; delayMs?: number }
   ): Promise<{ sent_steps: number; screen_after: string }> {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) throw new Error('Agent is not running; start it first')
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running; start it first')
     if (
-      entry.userTyping ||
-      entry.userComposing ||
-      (entry.userDraftChars > 0 && Date.now() - entry.lastUserKeyAt < 1200)
+      liveNode.userTyping ||
+      liveNode.userComposing ||
+      (liveNode.userDraftChars > 0 && Date.now() - liveNode.lastUserKeyAt < 1200)
     ) {
       throw new Error('用户正在该节点终端输入中，已取消代为按键，请稍后重试')
     }
@@ -1140,48 +1141,48 @@ export class PtyManager {
     const text = input.text ?? ''
     if (keys.length === 0 && !text) throw new Error('No keys or text provided')
     const delayMs = Math.max(20, Math.min(1000, Math.round(input.delayMs ?? 90)))
-    const kittyFlags = this.currentKittyFlags(entry)
+    const kittyFlags = this.currentKittyFlags(liveNode)
     const enterKey = encodeTerminalKey('enter', false, kittyFlags)
     let sentSteps = 0
 
     const writeStep = async (data: string, waitMs: number) => {
-      if (this.live.get(nodeId) !== entry) throw new Error('Agent is not running')
-      entry.proc.write(data)
+      if (this.liveNodes.get(nodeId) !== liveNode) throw new Error('Agent is not running')
+      liveNode.proc.write(data)
       sentSteps += 1
       if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
     }
 
     const steps = encodeTerminalKeySteps(
       keys,
-      entry.headless.modes.applicationCursorKeysMode,
+      liveNode.headless.modes.applicationCursorKeysMode,
       kittyFlags
     )
     for (const encoded of steps) {
       if (isCtrlNSeq(encoded) || isCtrlXSeq(encoded)) {
-        this.noteSessionSwitchSignal(entry)
+        this.noteSessionSwitchSignal(liveNode)
       }
       if (isCtrlXSeq(encoded)) {
-        entry.pendingCtrlXAt = Date.now()
+        liveNode.pendingCtrlXAt = Date.now()
       } else if (isCtrlSSeq(encoded) || isCtrlEnterSeq(encoded) || isSubmitEnterSeq(encoded)) {
-        entry.pendingCtrlXAt = 0
+        liveNode.pendingCtrlXAt = 0
       }
       await writeStep(encoded, delayMs)
     }
     if (text) {
-      const bracketed = text.includes('\n') && entry.headless.modes.bracketedPasteMode
+      const bracketed = text.includes('\n') && liveNode.headless.modes.bracketedPasteMode
       await writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text, 120)
       if (input.submit !== false) {
         await writeStep(enterKey, delayMs)
-        entry.lastSubmitAt = Date.now()
-        this.recordSubmittedPrompt(entry, text)
+        liveNode.lastSubmitAt = Date.now()
+        this.recordSubmittedPrompt(liveNode, text)
       }
     }
 
     await new Promise((resolve) => setTimeout(resolve, 450))
-    if (this.live.get(nodeId) !== entry) {
+    if (this.liveNodes.get(nodeId) !== liveNode) {
       return { sent_steps: sentSteps, screen_after: '' }
     }
-    this.flushHeadlessWrite(entry)
+    this.flushHeadlessWrite(liveNode)
     const screenAfter = await new Promise<string>((resolve) => {
       let settled = false
       const finish = (value: string) => {
@@ -1189,23 +1190,23 @@ export class PtyManager {
         settled = true
         resolve(value)
       }
-      const timer = setTimeout(() => finish(extractHeadlessLines(entry.headless, 40)), 1500)
+      const timer = setTimeout(() => finish(extractHeadlessLines(liveNode.headless, 40)), 1500)
       timer.unref()
       try {
-        entry.headless.write('', () => {
+        liveNode.headless.write('', () => {
           clearTimeout(timer)
-          finish(extractHeadlessLines(entry.headless, 40))
+          finish(extractHeadlessLines(liveNode.headless, 40))
         })
       } catch {
         clearTimeout(timer)
         finish('')
       }
     })
-    if (this.live.get(nodeId) === entry) {
-      entry.activeOutputChars = 0
-      this.detectInteraction(nodeId, entry, screenAfter)
-      this.evaluateScreenStatus(nodeId, entry, 'quiet')
-      if (entry.deferredPrompts.length > 0 && !this.isUserTyping(nodeId)) {
+    if (this.liveNodes.get(nodeId) === liveNode) {
+      liveNode.activeOutputChars = 0
+      this.detectInteraction(nodeId, liveNode, screenAfter)
+      this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
+      if (liveNode.deferredPrompts.length > 0 && !this.isUserTyping(nodeId)) {
         this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
       }
     }
@@ -1214,42 +1215,42 @@ export class PtyManager {
 
   private detectInteraction(
     nodeId: string,
-    entry: LiveNode,
+    liveNode: LiveNode,
     screen: string
   ): InteractivePromptMatch | null {
-    if (this.live.get(nodeId) !== entry || entry.userStopped) return null
+    if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) return null
     return this.setInteraction(
       nodeId,
-      entry,
+      liveNode,
       detectInteractivePrompt(screen, { preRendered: true })
     )
   }
 
   private setInteraction(
     nodeId: string,
-    entry: LiveNode,
+    liveNode: LiveNode,
     detected: InteractivePromptMatch | null
   ): InteractivePromptMatch | null {
-    entry.activeInteraction = detected
+    liveNode.activeInteraction = detected
     const key = detected ? `${detected.kind}\n${detected.label}\n${detected.excerpt}` : null
-    if (key !== entry.lastInteractionKey) {
-      entry.lastInteractionKey = key
+    if (key !== liveNode.lastInteractionKey) {
+      liveNode.lastInteractionKey = key
       this.events.onInteractionChange?.(nodeId, detected)
     }
     return detected
   }
 
-  private clearInteraction(nodeId: string, entry: LiveNode) {
-    entry.activeInteraction = null
-    if (entry.lastInteractionKey !== null) {
-      entry.lastInteractionKey = null
+  private clearInteraction(nodeId: string, liveNode: LiveNode) {
+    liveNode.activeInteraction = null
+    if (liveNode.lastInteractionKey !== null) {
+      liveNode.lastInteractionKey = null
       this.events.onInteractionChange?.(nodeId, null)
     }
   }
 
   private setStatus(nodeId: string, status: AgentNode['status'], exitCode?: number | null) {
-    const entry = this.live.get(nodeId)
-    if (entry) entry.status = status
+    const liveNode = this.liveNodes.get(nodeId)
+    if (liveNode) liveNode.status = status
     const node = this.db.getNodeStatus(nodeId)
     if (
       !node ||
@@ -1277,13 +1278,16 @@ export class PtyManager {
 
   private hasUnsettledSameCwdPeer(nodeId: string, taskId: string, cwdKey: string): boolean {
     const now = Date.now()
-    for (const [peerId, peer] of this.live) {
+    for (const [peerId, peer] of this.liveNodes) {
       if (peerId === nodeId || peer.taskId !== taskId) continue
       if (peer.userStopped || peer.disposed || !peer.capabilities?.resume_args) continue
       if (peer.expectedInitialSessionId && !peer.boundSessionId) continue
       const peerBrand = peer.capabilities.brand ?? 'generic'
       if (peer.boundSessionId && RESUME_IN_PLACE_BRANDS.has(peerBrand)) continue
-      if (peer.capturedSinceStart || now - peer.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) {
+      if (
+        peer.hasCapturedSessionSinceStart ||
+        now - peer.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS
+      ) {
         continue
       }
       const peerNode = this.db.getNode(peerId)
@@ -1342,7 +1346,7 @@ export class PtyManager {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
 
-    const existing = this.live.get(nodeId)
+    const existing = this.liveNodes.get(nodeId)
     if (existing) {
       if (!existing.userStopped && this.isPidAlive(existing.proc.pid)) {
         const liveStatus = isPromptReady(this.getBufferTail(existing, 16384), existing.capabilities)
@@ -1357,8 +1361,8 @@ export class PtyManager {
         this.events.onNodesChanged(node.task_id)
         return
       }
-      // Take over from a stale or user-stopping entry; its live.get(nodeId) === entry guard is now void.
-      if (this.live.get(nodeId) === existing) this.live.delete(nodeId)
+      // Take over from a stale or user-stopping liveNode; its liveNodes.get(nodeId) === liveNode guard is now void.
+      if (this.liveNodes.get(nodeId) === existing) this.liveNodes.delete(nodeId)
       this.clearInteraction(nodeId, existing)
       this.cleanupEntryTimers(existing)
       this.failDeferredPrompts(existing, new Error('Agent process exited'))
@@ -1394,7 +1398,7 @@ export class PtyManager {
 
     const startedAt = Date.now()
     const abortCapture = new AbortController()
-    let entryRef: LiveNode | null = null
+    let liveNodeRef: LiveNode | null = null
 
     // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
     // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
@@ -1412,23 +1416,27 @@ export class PtyManager {
       startedAt,
       initialSessionId,
       expectedInitialSessionId: launch.freshSessionId ?? null,
-      getChildPid: () => entryRef?.proc.pid,
-      getOutput: () => (entryRef ? this.getBufferText(entryRef) : ''),
-      getOutputLength: () => entryRef?.totalChars ?? 0,
+      getChildPid: () => liveNodeRef?.proc.pid,
+      getOutput: () => (liveNodeRef ? this.getBufferText(liveNodeRef) : ''),
+      getOutputLength: () => liveNodeRef?.totalCharOffset ?? 0,
       signal: abortCapture.signal,
       excludeSessionIds: options?.excludeSessionIds,
       isSessionClaimed: (sessionId) => this.isSessionClaimedByOther(nodeId, sessionId),
       shouldDeferNewSession: (candidate) =>
         this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),
       onCapture: (sessionId) => {
-        const currentEntry = this.live.get(nodeId)
-        if (entryRef && (entryRef.disposed || (currentEntry && currentEntry !== entryRef))) return
-        if (entryRef) {
-          const changed = entryRef.boundSessionId !== sessionId
-          entryRef.boundSessionId = sessionId
-          entryRef.boundAt = Date.now()
-          entryRef.capturedSinceStart = true
-          if (changed) entryRef.pendingSwitchAt = 0
+        const currentLiveNode = this.liveNodes.get(nodeId)
+        if (
+          liveNodeRef &&
+          (liveNodeRef.disposed || (currentLiveNode && currentLiveNode !== liveNodeRef))
+        )
+          return
+        if (liveNodeRef) {
+          const changed = liveNodeRef.boundSessionId !== sessionId
+          liveNodeRef.boundSessionId = sessionId
+          liveNodeRef.boundAt = Date.now()
+          liveNodeRef.hasCapturedSessionSinceStart = true
+          if (changed) liveNodeRef.pendingSwitchAt = 0
         }
         const current = this.db.getNode(nodeId)
         if (current && current.session_id !== sessionId) {
@@ -1439,8 +1447,11 @@ export class PtyManager {
       onModelDetected: node.model?.trim()
         ? undefined
         : (model) => {
-            const currentEntry = this.live.get(nodeId)
-            if (entryRef && (entryRef.disposed || (currentEntry && currentEntry !== entryRef))) {
+            const currentLiveNode = this.liveNodes.get(nodeId)
+            if (
+              liveNodeRef &&
+              (liveNodeRef.disposed || (currentLiveNode && currentLiveNode !== liveNodeRef))
+            ) {
               return
             }
             const current = this.db.getNode(nodeId)
@@ -1532,7 +1543,7 @@ export class PtyManager {
       resolveExit = resolve
     })
 
-    const entry: LiveNode = {
+    const liveNode: LiveNode = {
       nodeId,
       taskId: node.task_id,
       proc,
@@ -1554,7 +1565,7 @@ export class PtyManager {
       status: 'starting',
       bufferChunks: [],
       bufferChars: 0,
-      totalChars: this.offsets.get(nodeId) ?? 0,
+      totalCharOffset: this.charOffsetsByNodeId.get(nodeId) ?? 0,
       terminalChunks: [],
       terminalChars: 0,
       terminalFlushTimer: null,
@@ -1583,7 +1594,7 @@ export class PtyManager {
       startedAt,
       boundSessionId: initialSessionId,
       boundAt: startedAt,
-      capturedSinceStart: false,
+      hasCapturedSessionSinceStart: false,
       lastSessionSignalAt: 0,
       pendingSwitchAt: 0,
       lastPromptSubmitAt: 0,
@@ -1608,16 +1619,16 @@ export class PtyManager {
       activeInteraction: null,
       writer: null as unknown as NodeInputWriter,
     }
-    entryRef = entry
+    liveNodeRef = liveNode
 
     // Answer identity/keyboard/cursor queries (Kitty CSI ? u, XTVERSION, DA, CPR) directly
     // from the kernel's headless terminal so background or not-yet-hydrated nodes negotiate
     // extended keys within the CLI's startup probe window. OSC theme queries stay with the renderer.
     headless.onData((reply) => {
-      if (this.live.get(nodeId) !== entry || entry.userStopped) return
+      if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) return
       if (!isKernelAnsweredTerminalReply(reply)) return
       try {
-        entry.proc.write(reply)
+        liveNode.proc.write(reply)
       } catch {
         // Process may have exited between liveness check and reply.
       }
@@ -1626,30 +1637,30 @@ export class PtyManager {
     // Track DEC private modes that @xterm/addon-serialize@0.14 does not serialize yet.
     headless.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
       for (const p of params) {
-        if (p === 1006) entry.sgrMouse = true
-        else if (p === 1016) entry.sgrPixelsMouse = true
-        else if (p === 25) entry.cursorVisible = true
+        if (p === 1006) liveNode.sgrMouse = true
+        else if (p === 1016) liveNode.sgrPixelsMouse = true
+        else if (p === 25) liveNode.cursorVisible = true
         else if (
           (p === 47 || p === 1047 || p === 1049) &&
           headless.buffer.active.type !== 'alternate'
         ) {
-          entry.kittyMainFlags = entry.kittyFlags
-          entry.kittyFlags = entry.kittyAltFlags
+          liveNode.kittyMainFlags = liveNode.kittyFlags
+          liveNode.kittyFlags = liveNode.kittyAltFlags
         }
       }
       return false
     })
     headless.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
       for (const p of params) {
-        if (p === 1006) entry.sgrMouse = false
-        else if (p === 1016) entry.sgrPixelsMouse = false
-        else if (p === 25) entry.cursorVisible = false
+        if (p === 1006) liveNode.sgrMouse = false
+        else if (p === 1016) liveNode.sgrPixelsMouse = false
+        else if (p === 25) liveNode.cursorVisible = false
         else if (
           (p === 47 || p === 1047 || p === 1049) &&
           headless.buffer.active.type === 'alternate'
         ) {
-          entry.kittyAltFlags = entry.kittyFlags
-          entry.kittyFlags = entry.kittyMainFlags
+          liveNode.kittyAltFlags = liveNode.kittyFlags
+          liveNode.kittyFlags = liveNode.kittyMainFlags
         }
       }
       return false
@@ -1657,230 +1668,230 @@ export class PtyManager {
     headless.parser.registerCsiHandler({ prefix: '>', final: 'u' }, (params) => {
       const flags = firstParamNumber(params[0], 0) || 0
       const stack =
-        entry.headless.buffer.active.type === 'alternate'
-          ? entry.kittyStackAlt
-          : entry.kittyStackMain
+        liveNode.headless.buffer.active.type === 'alternate'
+          ? liveNode.kittyStackAlt
+          : liveNode.kittyStackMain
       if (stack.length >= KITTY_STACK_LIMIT) stack.shift()
-      stack.push(entry.kittyFlags)
-      entry.kittyFlags = flags
+      stack.push(liveNode.kittyFlags)
+      liveNode.kittyFlags = flags
       return false
     })
     headless.parser.registerCsiHandler({ prefix: '<', final: 'u' }, (params) => {
       const count = Math.max(1, firstParamNumber(params[0], 1) || 1)
       const stack =
-        entry.headless.buffer.active.type === 'alternate'
-          ? entry.kittyStackAlt
-          : entry.kittyStackMain
+        liveNode.headless.buffer.active.type === 'alternate'
+          ? liveNode.kittyStackAlt
+          : liveNode.kittyStackMain
       for (let i = 0; i < count; i += 1) {
         if (stack.length === 0) {
-          entry.kittyFlags = 0
+          liveNode.kittyFlags = 0
           break
         }
-        entry.kittyFlags = stack.pop() ?? 0
+        liveNode.kittyFlags = stack.pop() ?? 0
       }
       return false
     })
     headless.parser.registerCsiHandler({ prefix: '=', final: 'u' }, (params) => {
       const flags = firstParamNumber(params[0], 0) || 0
       const mode = params.length > 1 ? firstParamNumber(params[1], 1) || 1 : 1
-      if (mode === 1) entry.kittyFlags = flags
-      else if (mode === 2) entry.kittyFlags |= flags
-      else if (mode === 3) entry.kittyFlags &= ~flags
+      if (mode === 1) liveNode.kittyFlags = flags
+      else if (mode === 2) liveNode.kittyFlags |= flags
+      else if (mode === 3) liveNode.kittyFlags &= ~flags
       return false
     })
     const resetKittyKeyboard = () => {
-      entry.kittyFlags = 0
-      entry.kittyMainFlags = 0
-      entry.kittyAltFlags = 0
-      entry.kittyStackMain.length = 0
-      entry.kittyStackAlt.length = 0
+      liveNode.kittyFlags = 0
+      liveNode.kittyMainFlags = 0
+      liveNode.kittyAltFlags = 0
+      liveNode.kittyStackMain.length = 0
+      liveNode.kittyStackAlt.length = 0
     }
     headless.parser.registerCsiHandler({ intermediates: '!', final: 'p' }, () => {
-      entry.sgrMouse = false
-      entry.sgrPixelsMouse = false
-      entry.cursorVisible = true
+      liveNode.sgrMouse = false
+      liveNode.sgrPixelsMouse = false
+      liveNode.cursorVisible = true
       resetKittyKeyboard()
       return false
     })
     headless.parser.registerEscHandler({ final: 'c' }, () => {
-      entry.sgrMouse = false
-      entry.sgrPixelsMouse = false
-      entry.cursorVisible = true
+      liveNode.sgrMouse = false
+      liveNode.sgrPixelsMouse = false
+      liveNode.cursorVisible = true
       resetKittyKeyboard()
       return false
     })
 
-    entry.writer = new NodeInputWriter(
+    liveNode.writer = new NodeInputWriter(
       {
-        isAlive: () => this.live.get(nodeId) === entry,
+        isAlive: () => this.liveNodes.get(nodeId) === liveNode,
         write: (data) => proc.write(data),
-        getOutputLength: () => entry.totalChars,
+        getOutputLength: () => liveNode.totalCharOffset,
         getOutputSince: (offset) => {
-          const retained = entry.bufferChars
-          const start = Math.max(0, offset - (entry.totalChars - retained))
-          if (start === 0) return this.getBufferText(entry)
-          return this.getBufferTail(entry, Math.max(0, retained - start))
+          const retained = liveNode.bufferChars
+          const start = Math.max(0, offset - (liveNode.totalCharOffset - retained))
+          if (start === 0) return this.getBufferText(liveNode)
+          return this.getBufferTail(liveNode, Math.max(0, retained - start))
         },
-        getTail: () => this.getBufferTail(entry, 16384),
+        getTail: () => this.getBufferTail(liveNode, 16384),
         getScreen: () => {
-          this.flushHeadlessWrite(entry)
-          return extractHeadlessViewportText(entry.headless)
+          this.flushHeadlessWrite(liveNode)
+          return extractHeadlessViewportText(liveNode.headless)
         },
-        isBracketedPasteEnabled: () => entry.headless.modes.bracketedPasteMode,
+        isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
         onPromptSubmitted: (text) => {
-          if (this.live.get(nodeId) !== entry) return
-          this.recordSubmittedPrompt(entry, text)
+          if (this.liveNodes.get(nodeId) !== liveNode) return
+          this.recordSubmittedPrompt(liveNode, text)
         },
       },
       launch.capabilities
     )
 
-    this.live.set(nodeId, entry)
+    this.liveNodes.set(nodeId, liveNode)
     appendFileSync(
       logPath,
       `\r\n\x1b[2m── agent-studio started ${new Date(startedAt).toISOString()} ──\x1b[0m\r\n`
     )
-    entry.emittedReset = true
-    entry.headless.write(TERMINAL_SESSION_RESET)
-    this.appendBufferChunk(entry, TERMINAL_SESSION_RESET)
-    entry.totalChars += TERMINAL_SESSION_RESET.length
-    this.offsets.set(nodeId, entry.totalChars)
-    this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, entry.totalChars)
+    liveNode.emittedReset = true
+    liveNode.headless.write(TERMINAL_SESSION_RESET)
+    this.appendBufferChunk(liveNode, TERMINAL_SESSION_RESET)
+    liveNode.totalCharOffset += TERMINAL_SESSION_RESET.length
+    this.charOffsetsByNodeId.set(nodeId, liveNode.totalCharOffset)
+    this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, liveNode.totalCharOffset)
     this.setStatus(nodeId, 'starting', null)
 
     proc.onData((data) => {
-      if (this.live.get(nodeId) !== entry) return
-      const out = entry.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
-      entry.emittedReset = true
-      this.queueHeadlessWrite(entry, out)
-      this.appendBufferChunk(entry, out)
-      entry.totalChars += out.length
-      this.offsets.set(nodeId, entry.totalChars)
-      this.queueLogWrite(entry, data)
-      this.queueTerminalEmit(entry, out)
-      if (entry.userStopped) return
+      if (this.liveNodes.get(nodeId) !== liveNode) return
+      const out = liveNode.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
+      liveNode.emittedReset = true
+      this.queueHeadlessWrite(liveNode, out)
+      this.appendBufferChunk(liveNode, out)
+      liveNode.totalCharOffset += out.length
+      this.charOffsetsByNodeId.set(nodeId, liveNode.totalCharOffset)
+      this.queueLogWrite(liveNode, data)
+      this.queueTerminalEmit(liveNode, out)
+      if (liveNode.userStopped) return
 
       const now = Date.now()
-      const liveStatus = entry.status
+      const liveStatus = liveNode.status
       if (liveStatus === 'stopped' || liveStatus === 'exited') {
         this.setStatus(nodeId, 'running', null)
-      } else if (now - entry.lastStatusWrite > LAST_ACTIVE_WRITE_THROTTLE_MS) {
-        entry.lastStatusWrite = now
+      } else if (now - liveNode.lastStatusWrite > LAST_ACTIVE_WRITE_THROTTLE_MS) {
+        liveNode.lastStatusWrite = now
         this.db.updateNode(nodeId, { last_active_at: now })
       }
 
       if (liveStatus === 'idle') {
         const isEchoOrResize =
-          entry.userComposing ||
-          now - entry.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
-          now - entry.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
+          liveNode.userComposing ||
+          now - liveNode.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
+          now - liveNode.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
         if (!isEchoOrResize) {
-          entry.activeOutputChars += stripAnsi(data).replace(/\s+/g, '').length
+          liveNode.activeOutputChars += stripAnsi(data).replace(/\s+/g, '').length
         }
-        if (!entry.activeCheckTimer) {
-          entry.activeCheckTimer = setTimeout(() => {
-            entry.activeCheckTimer = null
-            this.evaluateScreenStatus(nodeId, entry, 'active')
+        if (!liveNode.activeCheckTimer) {
+          liveNode.activeCheckTimer = setTimeout(() => {
+            liveNode.activeCheckTimer = null
+            this.evaluateScreenStatus(nodeId, liveNode, 'active')
           }, this.activeCheckIntervalFor(nodeId))
-          entry.activeCheckTimer.unref?.()
+          liveNode.activeCheckTimer.unref?.()
         }
       } else if (liveStatus === 'starting') {
-        if (!entry.activeCheckTimer) {
-          entry.activeCheckTimer = setTimeout(() => {
-            entry.activeCheckTimer = null
-            this.evaluateScreenStatus(nodeId, entry, 'active')
+        if (!liveNode.activeCheckTimer) {
+          liveNode.activeCheckTimer = setTimeout(() => {
+            liveNode.activeCheckTimer = null
+            this.evaluateScreenStatus(nodeId, liveNode, 'active')
           }, this.activeCheckIntervalFor(nodeId))
-          entry.activeCheckTimer.unref?.()
+          liveNode.activeCheckTimer.unref?.()
         }
       }
 
-      if (entry.quietTimer) clearTimeout(entry.quietTimer)
-      entry.quietTimer = setTimeout(() => {
-        entry.quietTimer = null
-        this.evaluateScreenStatus(nodeId, entry, 'quiet')
+      if (liveNode.quietTimer) clearTimeout(liveNode.quietTimer)
+      liveNode.quietTimer = setTimeout(() => {
+        liveNode.quietTimer = null
+        this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
       }, QUIET_SETTLE_MS)
-      entry.quietTimer.unref?.()
+      liveNode.quietTimer.unref?.()
     })
 
     proc.onExit(({ exitCode }) => {
-      entry.exitCode = exitCode
-      entry.resolveExit()
-      this.flushTerminalEmit(entry)
-      if (this.live.get(nodeId) !== entry) {
-        if (entry.userStopped && !this.live.has(nodeId)) {
+      liveNode.exitCode = exitCode
+      liveNode.resolveExit()
+      this.flushTerminalEmit(liveNode)
+      if (this.liveNodes.get(nodeId) !== liveNode) {
+        if (liveNode.userStopped && !this.liveNodes.has(nodeId)) {
           const current = this.db.getNode(nodeId)
           if (current?.status === 'stopped' && current.exit_code === null) {
             this.db.updateNode(nodeId, { exit_code: exitCode })
           }
         }
-        this.cleanupEntryTimers(entry)
+        this.cleanupEntryTimers(liveNode)
         return
       }
-      if (entry.userStopped) {
+      if (liveNode.userStopped) {
         this.queueLogWrite(
-          entry,
+          liveNode,
           `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
         )
-        if (!entry.stopPromise) this.finalizeStoppedEntry(nodeId, entry)
+        if (!liveNode.stopPromise) this.finalizeStoppedEntry(nodeId, liveNode)
         return
       }
-      this.live.delete(nodeId)
-      this.clearInteraction(nodeId, entry)
+      this.liveNodes.delete(nodeId)
+      this.clearInteraction(nodeId, liveNode)
       this.queueLogWrite(
-        entry,
+        liveNode,
         `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
       )
-      this.cleanupEntryTimers(entry)
-      this.failDeferredPrompts(entry, new Error(`Agent exited (${exitCode})`))
+      this.cleanupEntryTimers(liveNode)
+      this.failDeferredPrompts(liveNode, new Error(`Agent exited (${exitCode})`))
       this.setStatus(nodeId, 'exited', exitCode)
     })
   }
 
-  private evaluateScreenStatus(nodeId: string, entry: LiveNode, mode: 'active' | 'quiet') {
-    if (this.live.get(nodeId) !== entry || entry.userStopped) return
-    this.flushHeadlessWrite(entry)
+  private evaluateScreenStatus(nodeId: string, liveNode: LiveNode, mode: 'active' | 'quiet') {
+    if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) return
+    this.flushHeadlessWrite(liveNode)
     try {
-      entry.headless.write('', () => {
-        if (this.live.get(nodeId) !== entry || entry.userStopped) return
-        const currentStatus = entry.status
-        const screen = extractHeadlessViewportText(entry.headless)
-        const { prompt, busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
+      liveNode.headless.write('', () => {
+        if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) return
+        const currentStatus = liveNode.status
+        const screen = extractHeadlessViewportText(liveNode.headless)
+        const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
         const now = Date.now()
 
         if (busy) {
-          this.clearInteraction(nodeId, entry)
-          entry.activeOutputChars = 0
+          this.clearInteraction(nodeId, liveNode)
+          liveNode.activeOutputChars = 0
           this.setStatus(nodeId, 'running', null)
           return
         }
 
         if (mode === 'active') {
           const isEchoOrResize =
-            entry.userComposing ||
-            now - entry.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
-            now - entry.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
+            liveNode.userComposing ||
+            now - liveNode.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
+            now - liveNode.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
           if (
             currentStatus === 'idle' &&
             !ready &&
             !isEchoOrResize &&
-            entry.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
+            liveNode.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
           ) {
-            entry.activeOutputChars = 0
+            liveNode.activeOutputChars = 0
             this.setStatus(nodeId, 'running', null)
           }
           return
         }
 
         if (ready) {
-          this.clearInteraction(nodeId, entry)
-          entry.activeOutputChars = 0
+          this.clearInteraction(nodeId, liveNode)
+          liveNode.activeOutputChars = 0
           if (
             currentStatus === 'starting' ||
-            !entry.capturedSinceStart ||
-            (entry.lastSessionSignalAt > 0 &&
-              now - entry.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
+            !liveNode.hasCapturedSessionSinceStart ||
+            (liveNode.lastSessionSignalAt > 0 &&
+              now - liveNode.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
           ) {
-            entry.sessionCapture?.flushNow()
+            liveNode.sessionCapture?.flushNow()
           }
           const clearExitCode =
             currentStatus === 'starting' ||
@@ -1890,7 +1901,7 @@ export class PtyManager {
           return
         }
 
-        this.setInteraction(nodeId, entry, prompt)
+        this.setInteraction(nodeId, liveNode, prompt)
         if (
           currentStatus === 'starting' ||
           currentStatus === 'stopped' ||
@@ -1904,64 +1915,64 @@ export class PtyManager {
     }
   }
 
-  private clearActivityTimers(entry: LiveNode) {
-    if (entry.quietTimer) {
-      clearTimeout(entry.quietTimer)
-      entry.quietTimer = null
+  private clearActivityTimers(liveNode: LiveNode) {
+    if (liveNode.quietTimer) {
+      clearTimeout(liveNode.quietTimer)
+      liveNode.quietTimer = null
     }
-    if (entry.activeCheckTimer) {
-      clearTimeout(entry.activeCheckTimer)
-      entry.activeCheckTimer = null
+    if (liveNode.activeCheckTimer) {
+      clearTimeout(liveNode.activeCheckTimer)
+      liveNode.activeCheckTimer = null
     }
-    if (entry.userIdleTimer) {
-      clearTimeout(entry.userIdleTimer)
-      entry.userIdleTimer = null
+    if (liveNode.userIdleTimer) {
+      clearTimeout(liveNode.userIdleTimer)
+      liveNode.userIdleTimer = null
     }
-    if (entry.flushTimer) {
-      clearTimeout(entry.flushTimer)
-      entry.flushTimer = null
+    if (liveNode.flushTimer) {
+      clearTimeout(liveNode.flushTimer)
+      liveNode.flushTimer = null
     }
-    if (entry.sessionFlushTimer) {
-      clearTimeout(entry.sessionFlushTimer)
-      entry.sessionFlushTimer = null
+    if (liveNode.sessionFlushTimer) {
+      clearTimeout(liveNode.sessionFlushTimer)
+      liveNode.sessionFlushTimer = null
     }
-    if (entry.promptProbeTimer) {
-      clearTimeout(entry.promptProbeTimer)
-      entry.promptProbeTimer = null
+    if (liveNode.promptProbeTimer) {
+      clearTimeout(liveNode.promptProbeTimer)
+      liveNode.promptProbeTimer = null
     }
   }
 
-  private cleanupEntryTimers(entry: LiveNode) {
-    this.flushTerminalEmit(entry)
-    this.flushLogAsync(entry)
-    this.flushHeadlessWrite(entry)
-    this.clearActivityTimers(entry)
-    entry.sessionCapture?.stop()
-    entry.abortCapture.abort()
-    for (const release of [...entry.pendingSnapshots]) {
+  private cleanupEntryTimers(liveNode: LiveNode) {
+    this.flushTerminalEmit(liveNode)
+    this.flushLogAsync(liveNode)
+    this.flushHeadlessWrite(liveNode)
+    this.clearActivityTimers(liveNode)
+    liveNode.sessionCapture?.stop()
+    liveNode.abortCapture.abort()
+    for (const release of [...liveNode.pendingSnapshots]) {
       try {
         release()
       } catch {
         // Ignore snapshot release errors during teardown.
       }
     }
-    entry.pendingSnapshots.clear()
-    if (entry.disposed) return
-    entry.disposed = true
+    liveNode.pendingSnapshots.clear()
+    if (liveNode.disposed) return
+    liveNode.disposed = true
     try {
-      entry.serialize.dispose()
+      liveNode.serialize.dispose()
     } catch {
       // Ignore already-disposed addon.
     }
     try {
-      entry.headless.dispose()
+      liveNode.headless.dispose()
     } catch {
       // Ignore already-disposed headless terminal.
     }
   }
 
-  private failDeferredPrompts(entry: LiveNode, error: Error) {
-    for (const item of entry.deferredPrompts.splice(0)) {
+  private failDeferredPrompts(liveNode: LiveNode, error: Error) {
+    for (const item of liveNode.deferredPrompts.splice(0)) {
       try {
         item.onFailed?.(error)
       } catch {
@@ -1971,78 +1982,78 @@ export class PtyManager {
   }
 
   isUserTyping(nodeId: string): boolean {
-    const entry = this.live.get(nodeId)
-    if (!entry) return false
-    return entry.userComposing || entry.userTyping
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) return false
+    return liveNode.userComposing || liveNode.userTyping
   }
 
   getDeferredPromptCount(nodeId: string): number {
-    return this.live.get(nodeId)?.deferredPrompts.length ?? 0
+    return this.liveNodes.get(nodeId)?.deferredPrompts.length ?? 0
   }
 
   setUserComposing(nodeId: string, composing: boolean) {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) return
-    entry.userComposing = composing
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return
+    liveNode.userComposing = composing
     if (composing) {
-      entry.lastUserKeyAt = Date.now()
-      if (entry.flushTimer) {
-        clearTimeout(entry.flushTimer)
-        entry.flushTimer = null
+      liveNode.lastUserKeyAt = Date.now()
+      if (liveNode.flushTimer) {
+        clearTimeout(liveNode.flushTimer)
+        liveNode.flushTimer = null
       }
-      if (entry.userIdleTimer) {
-        clearTimeout(entry.userIdleTimer)
-        entry.userIdleTimer = null
+      if (liveNode.userIdleTimer) {
+        clearTimeout(liveNode.userIdleTimer)
+        liveNode.userIdleTimer = null
       }
-    } else if (!entry.userTyping && entry.deferredPrompts.length > 0) {
+    } else if (!liveNode.userTyping && liveNode.deferredPrompts.length > 0) {
       this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_CLEAR_MS)
     }
   }
 
   private scheduleDeferredFlush(nodeId: string, delayMs: number) {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.deferredPrompts.length === 0) return
-    if (entry.flushTimer) clearTimeout(entry.flushTimer)
-    entry.flushTimer = setTimeout(() => {
-      entry.flushTimer = null
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.deferredPrompts.length === 0) return
+    if (liveNode.flushTimer) clearTimeout(liveNode.flushTimer)
+    liveNode.flushTimer = setTimeout(() => {
+      liveNode.flushTimer = null
       void this.flushDeferredPrompts(nodeId)
     }, delayMs)
   }
 
   private async flushDeferredPrompts(nodeId: string) {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.flushingDeferred) return
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.flushingDeferred) return
     if (this.isUserTyping(nodeId)) return
-    entry.flushingDeferred = true
+    liveNode.flushingDeferred = true
     try {
       while (
-        this.live.get(nodeId) === entry &&
-        !entry.userStopped &&
-        entry.deferredPrompts.length > 0
+        this.liveNodes.get(nodeId) === liveNode &&
+        !liveNode.userStopped &&
+        liveNode.deferredPrompts.length > 0
       ) {
         if (this.isUserTyping(nodeId)) break
-        const next = entry.deferredPrompts.shift()
+        const next = liveNode.deferredPrompts.shift()
         if (!next) break
         let deferredAgain = false
         try {
-          await entry.writer.enqueue(async () => {
-            if (this.live.get(nodeId) !== entry) {
+          await liveNode.writer.enqueue(async () => {
+            if (this.liveNodes.get(nodeId) !== liveNode) {
               throw new Error('Agent is not running')
             }
             if (this.isUserTyping(nodeId)) {
-              entry.deferredPrompts.unshift(next)
+              liveNode.deferredPrompts.unshift(next)
               deferredAgain = true
               return
             }
-            await entry.writer.waitForPrompt(8000)
+            await liveNode.writer.waitForPrompt(8000)
             if (this.isUserTyping(nodeId)) {
-              entry.deferredPrompts.unshift(next)
+              liveNode.deferredPrompts.unshift(next)
               deferredAgain = true
               return
             }
-            await entry.writer.submitPromptNow(next.text)
-            entry.lastSubmitAt = Date.now()
-            entry.activeOutputChars = 0
+            await liveNode.writer.submitPromptNow(next.text)
+            liveNode.lastSubmitAt = Date.now()
+            liveNode.activeOutputChars = 0
             this.setStatus(nodeId, 'running')
           })
           if (deferredAgain) break
@@ -2062,14 +2073,14 @@ export class PtyManager {
         }
       }
     } finally {
-      entry.flushingDeferred = false
+      liveNode.flushingDeferred = false
     }
   }
 
   async waitUntilReady(nodeId: string, timeoutMs = 10000): Promise<void> {
-    const entry = this.live.get(nodeId)
-    if (!entry) throw new Error('Agent is not running; start it first')
-    await entry.writer.waitForPrompt(timeoutMs)
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) throw new Error('Agent is not running; start it first')
+    await liveNode.writer.waitForPrompt(timeoutMs)
   }
 
   async submitPrompt(
@@ -2087,11 +2098,11 @@ export class PtyManager {
       onFailed?: (error: unknown) => void
     } = {}
   ): Promise<'delivered' | 'queued'> {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) throw new Error('Agent is not running; start it first')
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running; start it first')
 
-    if (!options.interrupt && (this.isUserTyping(nodeId) || entry.deferredPrompts.length > 0)) {
-      entry.deferredPrompts.push({
+    if (!options.interrupt && (this.isUserTyping(nodeId) || liveNode.deferredPrompts.length > 0)) {
+      liveNode.deferredPrompts.push({
         text,
         onDelivered: options.onDelivered,
         onFailed: options.onFailed,
@@ -2103,30 +2114,31 @@ export class PtyManager {
     }
 
     if (options.interrupt) {
-      entry.userDraftChars = 0
-      entry.userTyping = false
-      entry.userComposing = false
+      liveNode.userDraftChars = 0
+      liveNode.userTyping = false
+      liveNode.userComposing = false
     }
 
     let result: 'delivered' | 'queued' = 'delivered'
-    await entry.writer.enqueue(async () => {
-      if (this.live.get(nodeId) !== entry) throw new Error('Agent is not running; start it first')
+    await liveNode.writer.enqueue(async () => {
+      if (this.liveNodes.get(nodeId) !== liveNode)
+        throw new Error('Agent is not running; start it first')
       if (options.interrupt) {
-        entry.writer.writeRaw('\u001b')
+        liveNode.writer.writeRaw('\u001b')
         await new Promise((r) => setTimeout(r, 300))
       }
       const deadline = Date.now() + (options.readyTimeoutMs ?? 8000)
       const maxAttempts = options.verifySubmit ? 3 : 1
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const remaining = Math.max(1000, deadline - Date.now())
-        await entry.writer.waitForPrompt({
+        await liveNode.writer.waitForPrompt({
           timeoutMs: remaining,
           strictReady: options.strictReady,
           settleMs: options.settleMs,
           onBlockerChange: options.onBlockerChange,
         })
         if (!options.interrupt && this.isUserTyping(nodeId)) {
-          entry.deferredPrompts.push({
+          liveNode.deferredPrompts.push({
             text,
             onDelivered: options.onDelivered,
             onFailed: options.onFailed,
@@ -2135,12 +2147,12 @@ export class PtyManager {
           return
         }
         options.onSending?.()
-        const submitResult = await entry.writer.submitPromptNow(text, {
+        const submitResult = await liveNode.writer.submitPromptNow(text, {
           verifySubmit: options.verifySubmit,
         })
         if (!submitResult.blockedBy) {
-          entry.lastSubmitAt = Date.now()
-          entry.activeOutputChars = 0
+          liveNode.lastSubmitAt = Date.now()
+          liveNode.activeOutputChars = 0
           this.setStatus(nodeId, 'running')
           return
         }
@@ -2156,18 +2168,18 @@ export class PtyManager {
   }
 
   async interrupt(nodeId: string) {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) return
-    entry.userDraftChars = 0
-    entry.userTyping = false
-    entry.userComposing = false
-    await entry.writer.interrupt()
-    if (this.live.get(nodeId) !== entry) return
-    this.evaluateScreenStatus(nodeId, entry, 'quiet')
-    if (entry.quietTimer) clearTimeout(entry.quietTimer)
-    entry.quietTimer = setTimeout(() => {
-      entry.quietTimer = null
-      this.evaluateScreenStatus(nodeId, entry, 'quiet')
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return
+    liveNode.userDraftChars = 0
+    liveNode.userTyping = false
+    liveNode.userComposing = false
+    await liveNode.writer.interrupt()
+    if (this.liveNodes.get(nodeId) !== liveNode) return
+    this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
+    if (liveNode.quietTimer) clearTimeout(liveNode.quietTimer)
+    liveNode.quietTimer = setTimeout(() => {
+      liveNode.quietTimer = null
+      this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
     }, INTERRUPT_RECHECK_MS)
   }
 
@@ -2188,48 +2200,48 @@ export class PtyManager {
     return trailing ? data.slice(0, -trailing.length) : ''
   }
 
-  private trackUserTerminalInput(entry: LiveNode, data: string): 'submit' | 'clear' | null {
+  private trackUserTerminalInput(liveNode: LiveNode, data: string): 'submit' | 'clear' | null {
     if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
 
     // Ctrl+N / Ctrl+X (OpenCode leader, new-session shortcuts) may start a fresh session.
     if (data.includes('\x0e') || data.includes('\x18') || isCtrlNSeq(data) || isCtrlXSeq(data)) {
-      this.noteSessionSwitchSignal(entry)
+      this.noteSessionSwitchSignal(liveNode)
     }
 
     const now = Date.now()
     const inCtrlXChord =
-      entry.pendingCtrlXAt > 0 && now - entry.pendingCtrlXAt <= CTRL_X_CHORD_WINDOW_MS
-    entry.pendingCtrlXAt = isCtrlXSeq(data) ? now : 0
+      liveNode.pendingCtrlXAt > 0 && now - liveNode.pendingCtrlXAt <= CTRL_X_CHORD_WINDOW_MS
+    liveNode.pendingCtrlXAt = isCtrlXSeq(data) ? now : 0
 
     const clearIdle = () => {
-      if (entry.userIdleTimer) {
-        clearTimeout(entry.userIdleTimer)
-        entry.userIdleTimer = null
+      if (liveNode.userIdleTimer) {
+        clearTimeout(liveNode.userIdleTimer)
+        liveNode.userIdleTimer = null
       }
     }
     const clearFlush = () => {
-      if (entry.flushTimer) {
-        clearTimeout(entry.flushTimer)
-        entry.flushTimer = null
+      if (liveNode.flushTimer) {
+        clearTimeout(liveNode.flushTimer)
+        liveNode.flushTimer = null
       }
     }
     const finishDraftSubmit = () => {
       clearIdle()
-      const wasSlash = entry.draftSlashCommand
-      const submittedDraft = entry.promptDraft
-      entry.promptDraft = ''
+      const wasSlash = liveNode.draftSlashCommand
+      const submittedDraft = liveNode.promptDraft
+      liveNode.promptDraft = ''
       if (submittedDraft) {
-        this.recordSubmittedPrompt(entry, submittedDraft)
+        this.recordSubmittedPrompt(liveNode, submittedDraft)
       } else if (wasSlash) {
-        this.noteSessionSwitchSignal(entry)
+        this.noteSessionSwitchSignal(liveNode)
       }
-      entry.draftSlashCommand = false
-      entry.userDraftChars = 0
-      entry.userTyping = false
-      entry.userComposing = false
-      entry.lastUserKeyAt = Date.now()
-      if (entry.deferredPrompts.length > 0) {
-        this.scheduleDeferredFlush(entry.nodeId, FLUSH_AFTER_SUBMIT_MS)
+      liveNode.draftSlashCommand = false
+      liveNode.userDraftChars = 0
+      liveNode.userTyping = false
+      liveNode.userComposing = false
+      liveNode.lastUserKeyAt = Date.now()
+      if (liveNode.deferredPrompts.length > 0) {
+        this.scheduleDeferredFlush(liveNode.nodeId, FLUSH_AFTER_SUBMIT_MS)
       }
     }
 
@@ -2247,7 +2259,7 @@ export class PtyManager {
     // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
     const submitPrefix = this.extractDirectSubmitText(data)
     if (submitPrefix !== null) {
-      this.appendPromptDraft(entry, submitPrefix)
+      this.appendPromptDraft(liveNode, submitPrefix)
       finishDraftSubmit()
       return 'submit'
     }
@@ -2255,14 +2267,14 @@ export class PtyManager {
     // Ctrl+C / Ctrl+U / Ctrl+D / Ctrl+S / standalone Esc (legacy or Kitty CSI u) clears/stashes draft.
     if (isDraftClearControlSeq(data)) {
       clearIdle()
-      entry.draftSlashCommand = false
-      entry.promptDraft = ''
-      entry.userDraftChars = 0
-      entry.userTyping = false
-      entry.userComposing = false
-      entry.lastUserKeyAt = Date.now()
-      if (entry.deferredPrompts.length > 0) {
-        this.scheduleDeferredFlush(entry.nodeId, FLUSH_AFTER_CLEAR_MS)
+      liveNode.draftSlashCommand = false
+      liveNode.promptDraft = ''
+      liveNode.userDraftChars = 0
+      liveNode.userTyping = false
+      liveNode.userComposing = false
+      liveNode.lastUserKeyAt = Date.now()
+      if (liveNode.deferredPrompts.length > 0) {
+        this.scheduleDeferredFlush(liveNode.nodeId, FLUSH_AFTER_CLEAR_MS)
       }
       return 'clear'
     }
@@ -2271,10 +2283,10 @@ export class PtyManager {
     if (isModifiedNewlineSeq(data)) {
       clearIdle()
       clearFlush()
-      this.appendPromptDraft(entry, ' ')
-      entry.userDraftChars = Math.max(1, entry.userDraftChars + 1)
-      entry.userTyping = true
-      entry.lastUserKeyAt = Date.now()
+      this.appendPromptDraft(liveNode, ' ')
+      liveNode.userDraftChars = Math.max(1, liveNode.userDraftChars + 1)
+      liveNode.userTyping = true
+      liveNode.lastUserKeyAt = Date.now()
       return null
     }
 
@@ -2282,23 +2294,23 @@ export class PtyManager {
     if (isBackspaceSeq(data) || isForwardDeleteSeq(data)) {
       clearFlush()
       const deletions = Math.max(1, (data.match(DELETE_KEYS_MATCH_RE) ?? []).length)
-      this.trimPromptDraft(entry, deletions)
-      entry.userDraftChars = Math.max(0, entry.userDraftChars - deletions)
-      if (entry.userDraftChars === 0) entry.draftSlashCommand = false
-      entry.lastUserKeyAt = Date.now()
-      if (entry.userDraftChars > 0) {
+      this.trimPromptDraft(liveNode, deletions)
+      liveNode.userDraftChars = Math.max(0, liveNode.userDraftChars - deletions)
+      if (liveNode.userDraftChars === 0) liveNode.draftSlashCommand = false
+      liveNode.lastUserKeyAt = Date.now()
+      if (liveNode.userDraftChars > 0) {
         clearIdle()
-        entry.userTyping = true
+        liveNode.userTyping = true
       } else {
-        entry.userTyping = true
+        liveNode.userTyping = true
         clearIdle()
-        entry.userIdleTimer = setTimeout(() => {
-          entry.userIdleTimer = null
-          if (this.live.get(entry.nodeId) !== entry) return
-          if (entry.userDraftChars === 0 && !entry.userComposing) {
-            entry.userTyping = false
-            if (entry.deferredPrompts.length > 0) {
-              this.scheduleDeferredFlush(entry.nodeId, 120)
+        liveNode.userIdleTimer = setTimeout(() => {
+          liveNode.userIdleTimer = null
+          if (this.liveNodes.get(liveNode.nodeId) !== liveNode) return
+          if (liveNode.userDraftChars === 0 && !liveNode.userComposing) {
+            liveNode.userTyping = false
+            if (liveNode.deferredPrompts.length > 0) {
+              this.scheduleDeferredFlush(liveNode.nodeId, 120)
             }
           }
         }, USER_EMPTY_GRACE_MS)
@@ -2308,16 +2320,16 @@ export class PtyManager {
 
     // Arrow/cursor navigation (Up arrow can recall shell/CLI history into the input box).
     if (CURSOR_NAV_RE.test(data)) {
-      entry.promptDraft = ''
+      liveNode.promptDraft = ''
       if (HISTORY_UP_RE.test(data)) {
         clearIdle()
         clearFlush()
-        entry.userDraftChars = Math.max(1, entry.userDraftChars)
-        entry.userTyping = true
-        entry.lastUserKeyAt = Date.now()
-      } else if (entry.userTyping) {
+        liveNode.userDraftChars = Math.max(1, liveNode.userDraftChars)
+        liveNode.userTyping = true
+        liveNode.lastUserKeyAt = Date.now()
+      } else if (liveNode.userTyping) {
         clearFlush()
-        entry.lastUserKeyAt = Date.now()
+        liveNode.lastUserKeyAt = Date.now()
       }
       return null
     }
@@ -2330,44 +2342,44 @@ export class PtyManager {
     if (printable > 0 || (hadBracketedPaste && /[\r\n]/.test(data))) {
       clearIdle()
       clearFlush()
-      if (entry.userDraftChars === 0) {
-        entry.draftSlashCommand = stripped.trimStart().startsWith('/')
+      if (liveNode.userDraftChars === 0) {
+        liveNode.draftSlashCommand = stripped.trimStart().startsWith('/')
       }
-      this.appendPromptDraft(entry, hadBracketedPaste ? data.replace(/\r?\n+/g, ' ') : data)
-      entry.userDraftChars += Math.max(1, printable)
-      entry.userTyping = true
-      entry.lastUserKeyAt = Date.now()
+      this.appendPromptDraft(liveNode, hadBracketedPaste ? data.replace(/\r?\n+/g, ' ') : data)
+      liveNode.userDraftChars += Math.max(1, printable)
+      liveNode.userTyping = true
+      liveNode.lastUserKeyAt = Date.now()
     }
     return null
   }
 
   writeInput(nodeId: string, data: string) {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) throw new Error('Agent is not running')
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running')
     if (data && !isTerminalProtocolReply(data) && !isKittyKeyReleaseSeq(data)) {
-      entry.userInputSeq += 1
+      liveNode.userInputSeq += 1
     }
-    entry.writer.writeUserInput(data, () => {
-      if (this.live.get(nodeId) !== entry) return
-      const tracked = this.trackUserTerminalInput(entry, data)
+    liveNode.writer.writeUserInput(data, () => {
+      if (this.liveNodes.get(nodeId) !== liveNode) return
+      const tracked = this.trackUserTerminalInput(liveNode, data)
       if (tracked === 'submit' || this.isDirectSubmitInput(data)) {
-        entry.lastSubmitAt = Date.now()
-        entry.lastUserKeyAt = 0
-        entry.activeOutputChars = 0
+        liveNode.lastSubmitAt = Date.now()
+        liveNode.lastUserKeyAt = 0
+        liveNode.activeOutputChars = 0
         this.setStatus(nodeId, 'running')
         // Ensure pressing Enter on an empty prompt (which may emit zero PTY bytes) settles back to idle.
-        if (entry.quietTimer) clearTimeout(entry.quietTimer)
-        entry.quietTimer = setTimeout(() => {
-          entry.quietTimer = null
-          if (this.live.get(nodeId) !== entry) return
-          this.evaluateScreenStatus(nodeId, entry, 'quiet')
+        if (liveNode.quietTimer) clearTimeout(liveNode.quietTimer)
+        liveNode.quietTimer = setTimeout(() => {
+          liveNode.quietTimer = null
+          if (this.liveNodes.get(nodeId) !== liveNode) return
+          this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
         }, QUIET_SETTLE_MS)
       } else if (tracked === 'clear' || isDraftClearControlSeq(data)) {
-        if (entry.quietTimer) clearTimeout(entry.quietTimer)
-        entry.quietTimer = setTimeout(() => {
-          entry.quietTimer = null
-          if (this.live.get(nodeId) !== entry) return
-          this.evaluateScreenStatus(nodeId, entry, 'quiet')
+        if (liveNode.quietTimer) clearTimeout(liveNode.quietTimer)
+        liveNode.quietTimer = setTimeout(() => {
+          liveNode.quietTimer = null
+          if (this.liveNodes.get(nodeId) !== liveNode) return
+          this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
         }, INTERRUPT_RECHECK_MS)
       }
     })
@@ -2379,20 +2391,20 @@ export class PtyManager {
     const nextRows = Math.floor(rows)
     this.nodeSizes.set(nodeId, { cols: nextCols, rows: nextRows })
     this.lastKnownSize = { cols: nextCols, rows: nextRows }
-    const entry = this.live.get(nodeId)
-    if (!entry) return
-    if (entry.cols === nextCols && entry.rows === nextRows) return
-    entry.cols = nextCols
-    entry.rows = nextRows
-    entry.lastResizeAt = Date.now()
-    this.flushHeadlessWrite(entry)
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) return
+    if (liveNode.cols === nextCols && liveNode.rows === nextRows) return
+    liveNode.cols = nextCols
+    liveNode.rows = nextRows
+    liveNode.lastResizeAt = Date.now()
+    this.flushHeadlessWrite(liveNode)
     try {
-      entry.headless.resize(nextCols, nextRows)
+      liveNode.headless.resize(nextCols, nextRows)
     } catch {
       // Headless terminal may already be disposing.
     }
     try {
-      entry.proc.resize(nextCols, nextRows)
+      liveNode.proc.resize(nextCols, nextRows)
     } catch {
       // Process may have exited between isLive and resize.
     }
@@ -2401,14 +2413,14 @@ export class PtyManager {
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {
     const now = Date.now()
     const entries: RecoveryEntry[] = []
-    for (const [nodeId, entry] of this.live) {
-      if (entry.userStopped) continue
+    for (const [nodeId, liveNode] of this.liveNodes) {
+      if (liveNode.userStopped) continue
       let node = this.db.getNode(nodeId)
       if (!node) continue
       const task = this.db.getTask(node.task_id)
       if (!task) continue
 
-      entry.sessionCapture?.flushNow()
+      liveNode.sessionCapture?.flushNow()
       node = this.db.getNode(nodeId) ?? node
       if (!node.session_id) {
         const captured = extractSessionIdFromCommand(node.startup_command)
@@ -2418,14 +2430,14 @@ export class PtyManager {
         }
       }
 
-      this.flushHeadlessWrite(entry)
-      const screen = extractHeadlessViewportText(entry.headless)
+      this.flushHeadlessWrite(liveNode)
+      const screen = extractHeadlessViewportText(liveNode.headless)
       const {
         prompt,
         busy: busyScreen,
         ready: readyPrompt,
-      } = analyzeRenderedScreen(screen, entry.capabilities)
-      const hadInteraction = Boolean(entry.activeInteraction) || Boolean(prompt)
+      } = analyzeRenderedScreen(screen, liveNode.capabilities)
+      const hadInteraction = Boolean(liveNode.activeInteraction) || Boolean(prompt)
       const resumable = hasResumableSession(node)
       const needsContinue = shouldAutoContinueNode({
         status: node.status,
@@ -2456,30 +2468,30 @@ export class PtyManager {
     return entries
   }
 
-  async waitForNodeReadyForContinue(
+  async waitUntilReadyForRecovery(
     nodeId: string,
     timeoutMs = 25000
   ): Promise<{
     ready: boolean
     reason?: 'stopped' | 'interaction' | 'user_input' | 'already_busy' | 'timeout'
   }> {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) return { ready: false, reason: 'stopped' }
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return { ready: false, reason: 'stopped' }
     const startedAt = Date.now()
-    const baselineSeq = entry.userInputSeq
+    const baselineSeq = liveNode.userInputSeq
 
     try {
-      await entry.writer.waitForPrompt({ timeoutMs, settleMs: 900 })
+      await liveNode.writer.waitForPrompt({ timeoutMs, settleMs: 900 })
     } catch {
-      if (this.live.get(nodeId) !== entry || entry.userStopped) {
+      if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) {
         return { ready: false, reason: 'stopped' }
       }
     }
-    if (this.live.get(nodeId) !== entry || entry.userStopped) {
+    if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) {
       return { ready: false, reason: 'stopped' }
     }
 
-    this.flushHeadlessWrite(entry)
+    this.flushHeadlessWrite(liveNode)
     await new Promise<void>((resolve) => {
       let settled = false
       const finish = () => {
@@ -2490,7 +2502,7 @@ export class PtyManager {
       const timer = setTimeout(finish, 1000)
       timer.unref?.()
       try {
-        entry.headless.write('', () => {
+        liveNode.headless.write('', () => {
           clearTimeout(timer)
           finish()
         })
@@ -2499,15 +2511,15 @@ export class PtyManager {
         finish()
       }
     })
-    if (this.live.get(nodeId) !== entry || entry.userStopped) {
+    if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) {
       return { ready: false, reason: 'stopped' }
     }
-    const screen = extractHeadlessViewportText(entry.headless)
-    const { prompt, busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
-    if (entry.activeInteraction || prompt) {
+    const screen = extractHeadlessViewportText(liveNode.headless)
+    const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+    if (liveNode.activeInteraction || prompt) {
       return { ready: false, reason: 'interaction' }
     }
-    if (entry.userInputSeq > baselineSeq || entry.lastUserKeyAt > startedAt) {
+    if (liveNode.userInputSeq > baselineSeq || liveNode.lastUserKeyAt > startedAt) {
       return { ready: false, reason: 'user_input' }
     }
     if (busy) {
@@ -2520,38 +2532,41 @@ export class PtyManager {
   }
 
   async sendRecoveryContinue(nodeId: string): Promise<boolean> {
-    const entry = this.live.get(nodeId)
-    if (!entry || entry.userStopped) return false
-    return entry.writer.enqueue(async () => {
-      if (this.live.get(nodeId) !== entry || entry.userStopped) return false
-      const result = await entry.writer.submitPromptNow('continue', { verifySubmit: true })
-      if (result.blockedBy || this.live.get(nodeId) !== entry || entry.userStopped) return false
-      entry.lastSubmitAt = Date.now()
-      entry.activeOutputChars = 0
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return false
+    return liveNode.writer.enqueue(async () => {
+      if (this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped) return false
+      const result = await liveNode.writer.submitPromptNow('continue', { verifySubmit: true })
+      if (result.blockedBy || this.liveNodes.get(nodeId) !== liveNode || liveNode.userStopped)
+        return false
+      liveNode.lastSubmitAt = Date.now()
+      liveNode.activeOutputChars = 0
       this.setStatus(nodeId, 'running')
       return true
     })
   }
 
-  private finalizeStoppedEntry(nodeId: string, entry: LiveNode) {
-    this.flushTerminalEmit(entry)
-    this.flushHeadlessWrite(entry)
-    if (this.live.get(nodeId) !== entry) {
-      this.cleanupEntryTimers(entry)
+  private finalizeStoppedEntry(nodeId: string, liveNode: LiveNode) {
+    this.flushTerminalEmit(liveNode)
+    this.flushHeadlessWrite(liveNode)
+    if (this.liveNodes.get(nodeId) !== liveNode) {
+      this.cleanupEntryTimers(liveNode)
       return
     }
-    this.live.delete(nodeId)
-    this.clearInteraction(nodeId, entry)
-    this.cleanupEntryTimers(entry)
-    const resetOffset = (this.offsets.get(nodeId) ?? entry.totalChars) + TERMINAL_MODE_RESET.length
-    this.offsets.set(nodeId, resetOffset)
+    this.liveNodes.delete(nodeId)
+    this.clearInteraction(nodeId, liveNode)
+    this.cleanupEntryTimers(liveNode)
+    const resetOffset =
+      (this.charOffsetsByNodeId.get(nodeId) ?? liveNode.totalCharOffset) +
+      TERMINAL_MODE_RESET.length
+    this.charOffsetsByNodeId.set(nodeId, resetOffset)
     this.events.onTerminal(nodeId, TERMINAL_MODE_RESET, resetOffset)
-    this.setStatus(nodeId, 'stopped', entry.exitCode ?? null)
+    this.setStatus(nodeId, 'stopped', liveNode.exitCode ?? null)
   }
 
   async stop(nodeId: string, options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
-    const entry = this.live.get(nodeId)
-    if (!entry) {
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) {
       const node = this.db.getNode(nodeId)
       if (node && node.status !== 'stopped') {
         this.db.updateNode(nodeId, { status: 'stopped' })
@@ -2559,54 +2574,54 @@ export class PtyManager {
       }
       return
     }
-    if (entry.stopPromise) return entry.stopPromise
-    entry.userStopped = true
-    this.clearActivityTimers(entry)
-    this.clearInteraction(nodeId, entry)
-    this.failDeferredPrompts(entry, new Error('Agent stopped'))
-    entry.sessionCapture?.flushNow()
-    const run = this.runStop(nodeId, entry, options).finally(() => {
-      entry.stopPromise = null
+    if (liveNode.stopPromise) return liveNode.stopPromise
+    liveNode.userStopped = true
+    this.clearActivityTimers(liveNode)
+    this.clearInteraction(nodeId, liveNode)
+    this.failDeferredPrompts(liveNode, new Error('Agent stopped'))
+    liveNode.sessionCapture?.flushNow()
+    const run = this.runStop(nodeId, liveNode, options).finally(() => {
+      liveNode.stopPromise = null
     })
-    entry.stopPromise = run
+    liveNode.stopPromise = run
     return run
   }
 
   private async runStop(
     nodeId: string,
-    entry: LiveNode,
+    liveNode: LiveNode,
     options?: { graceful?: boolean; waitMs?: number }
   ): Promise<void> {
     const isWindows = process.platform === 'win32'
-    const pid = entry.proc.pid
+    const pid = liveNode.proc.pid
 
     if (options?.graceful) {
       const waitMs = options.waitMs ?? (isWindows ? 1500 : 3000)
       if (isWindows) {
         try {
-          entry.proc.write('\x03')
+          liveNode.proc.write('\x03')
         } catch {
           // Already gone.
         }
         const secondCtrlC = setTimeout(() => {
           if (!this.isPidAlive(pid)) return
           try {
-            entry.proc.write('\x03')
+            liveNode.proc.write('\x03')
           } catch {
             // Already gone.
           }
         }, 250)
         secondCtrlC.unref?.()
-        await Promise.race([entry.exitPromise, sleep(waitMs)])
+        await Promise.race([liveNode.exitPromise, sleep(waitMs)])
         clearTimeout(secondCtrlC)
         if (this.isPidAlive(pid)) {
           try {
-            entry.proc.kill()
+            liveNode.proc.kill()
           } catch {
             // Already gone.
           }
           await killProcessTreeWindows(pid)
-          await Promise.race([entry.exitPromise, sleep(250)])
+          await Promise.race([liveNode.exitPromise, sleep(250)])
         }
       } else {
         try {
@@ -2614,29 +2629,29 @@ export class PtyManager {
             try {
               process.kill(-pid, 'SIGTERM')
             } catch {
-              entry.proc.kill('SIGTERM')
+              liveNode.proc.kill('SIGTERM')
             }
           } else {
-            entry.proc.kill('SIGTERM')
+            liveNode.proc.kill('SIGTERM')
           }
         } catch {
           // Already gone.
         }
-        await Promise.race([entry.exitPromise, sleep(waitMs)])
+        await Promise.race([liveNode.exitPromise, sleep(waitMs)])
         if (this.isPidAlive(pid)) {
           try {
             process.kill(-pid, 'SIGKILL')
           } catch {
             try {
-              entry.proc.kill('SIGKILL')
+              liveNode.proc.kill('SIGKILL')
             } catch {
               // Already reaped.
             }
           }
-          await Promise.race([entry.exitPromise, sleep(250)])
+          await Promise.race([liveNode.exitPromise, sleep(250)])
         }
       }
-      this.finalizeStoppedEntry(nodeId, entry)
+      this.finalizeStoppedEntry(nodeId, liveNode)
       return
     }
 
@@ -2645,10 +2660,10 @@ export class PtyManager {
         try {
           process.kill(-pid, 'SIGHUP')
         } catch {
-          entry.proc.kill()
+          liveNode.proc.kill()
         }
       } else {
-        entry.proc.kill()
+        liveNode.proc.kill()
       }
     } catch {
       // Already gone.
@@ -2658,14 +2673,14 @@ export class PtyManager {
         if (this.isPidAlive(pid)) void killProcessTreeWindows(pid)
       } else {
         try {
-          entry.proc.kill('SIGKILL')
+          liveNode.proc.kill('SIGKILL')
         } catch {
           // Already reaped.
         }
       }
     }, 1500).unref()
     await Promise.race([
-      entry.exitPromise,
+      liveNode.exitPromise,
       new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, 450)
         timer.unref?.()
@@ -2674,11 +2689,11 @@ export class PtyManager {
     if (isWindows && this.isPidAlive(pid)) {
       await killProcessTreeWindows(pid)
     }
-    this.finalizeStoppedEntry(nodeId, entry)
+    this.finalizeStoppedEntry(nodeId, liveNode)
   }
 
   async stopAll(options?: { graceful?: boolean; waitMs?: number }) {
-    await Promise.all([...this.live.keys()].map((id) => this.stop(id, options)))
+    await Promise.all([...this.liveNodes.keys()].map((id) => this.stop(id, options)))
     await this.flushPendingLogs()
   }
 }

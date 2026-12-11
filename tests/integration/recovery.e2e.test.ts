@@ -611,7 +611,7 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       },
     ])
 
-    // Human takeover: type while waitForNodeReadyForContinue is pending on the first item.
+    // Human takeover: type while waitUntilReadyForRecovery is pending on the first item.
     const firstItem = k2.db.listRecoveryEntries()[0]!
     const runPromise = k2.recovery.start()
     await waitFor(() => k2.db.getRecoveryEntry(firstItem.node_id)?.state === 'restored', 5000, 5)

@@ -218,15 +218,10 @@ const parseJsonlTranscript = (
     }
 
     // Generic JSONL fallback
-    const role =
-      typeof obj.role === 'string'
-        ? obj.role
-        : typeof (obj.message as Record<string, unknown> | undefined)?.role === 'string'
-          ? String((obj.message as Record<string, unknown>).role)
-          : ''
-    const text = extractTextFromContent(
-      obj.content ?? (obj.message as Record<string, unknown> | undefined)?.content
-    )
+    const msg = obj.message as Record<string, unknown> | undefined
+    const rawRole = typeof obj.role === 'string' ? obj.role : msg?.role
+    const role = typeof rawRole === 'string' ? rawRole : ''
+    const text = extractTextFromContent(obj.content ?? msg?.content)
     if (role === 'user' && !isBoilerplateUserContext(text)) {
       pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
     } else if (role === 'assistant' && text) {
@@ -245,11 +240,8 @@ const parseJsonChatTranscript = (raw: string): { users: string[]; assistants: st
     const parsed = JSON.parse(raw) as
       | { messages?: Array<Record<string, unknown>> }
       | Array<Record<string, unknown>>
-    const messages = Array.isArray(parsed)
-      ? parsed
-      : Array.isArray(parsed?.messages)
-        ? parsed.messages
-        : []
+    const container = Array.isArray(parsed) ? parsed : parsed?.messages
+    const messages = Array.isArray(container) ? container : []
     for (const item of messages) {
       const role = String(item.type ?? item.role ?? '').toLowerCase()
       const text = extractTextFromContent(item.content ?? item.parts ?? item.text)

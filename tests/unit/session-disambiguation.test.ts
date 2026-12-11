@@ -58,7 +58,7 @@ const makePeer = (overrides: Partial<SessionPeerState>): SessionPeerState => ({
   startedAt: 1_000_000,
   boundSessionId: ID_A,
   boundAt: 1_000_000,
-  capturedSinceStart: true,
+  hasCapturedSessionSinceStart: true,
   lastSessionSignalAt: 0,
   ...overrides,
 })
@@ -166,7 +166,7 @@ describe('same-cwd contested session arbitration', () => {
       startedAt: now - 1000,
       boundSessionId: null,
       boundAt: 0,
-      capturedSinceStart: false,
+      hasCapturedSessionSinceStart: false,
       expectedInitialSessionId: ID_A,
     })
     const peer = makePeer({
@@ -174,7 +174,7 @@ describe('same-cwd contested session arbitration', () => {
       startedAt: now - 1000,
       boundSessionId: null,
       boundAt: 0,
-      capturedSinceStart: false,
+      hasCapturedSessionSinceStart: false,
       expectedInitialSessionId: ID_B,
     })
     expect(shouldDeferSameCwdSessionCandidate(self, [peer], { id: ID_B, mtimeMs: now }, now)).toBe(
@@ -261,7 +261,7 @@ describe('same-cwd contested session arbitration', () => {
       nodeId: 'n-restarted',
       startedAt: t0,
       boundSessionId: ID_A,
-      capturedSinceStart: false,
+      hasCapturedSessionSinceStart: false,
     })
     const defersAt = (self: SessionPeerState, offsetMs: number) =>
       shouldDeferSameCwdSessionCandidate(
@@ -274,7 +274,7 @@ describe('same-cwd contested session arbitration', () => {
     // Inside 10s a restarted Claude node may accept its own copy-fork; first capture closes it.
     expect(defersAt(restarted, 9_999)).toBe(false)
     expect(defersAt(restarted, 10_000)).toBe(true)
-    expect(defersAt({ ...restarted, capturedSinceStart: true }, 1_000)).toBe(true)
+    expect(defersAt({ ...restarted, hasCapturedSessionSinceStart: true }, 1_000)).toBe(true)
     // In-place brands (agy/gemini/kimi) never enter a startup resume window for new files.
     expect(defersAt({ ...restarted, brand: 'agy' }, 1_000)).toBe(true)
   })
@@ -287,7 +287,7 @@ describe('same-cwd contested session arbitration', () => {
       startedAt: t0,
       boundSessionId: null,
       boundAt: 0,
-      capturedSinceStart: false,
+      hasCapturedSessionSinceStart: false,
       expectedInitialSessionId: ID_A,
     })
     const defersForeignAt = (offsetMs: number) =>
@@ -304,7 +304,7 @@ describe('same-cwd contested session arbitration', () => {
       nodeId: 'n-restarted',
       startedAt: t0,
       boundSessionId: ID_A,
-      capturedSinceStart: false,
+      hasCapturedSessionSinceStart: false,
       lastSessionSignalAt: 0,
     })
     const switching = makePeer({

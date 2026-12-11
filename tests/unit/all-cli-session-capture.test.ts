@@ -809,7 +809,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
     writeFileSync(lastConvFile, JSON.stringify({ [workspace]: uuid3d }))
     touchAt(lastConvFile, startedAt - 60_000)
 
-    // Simulate both long-running nodes AND freshly restarted nodes (capturedSinceStart=false).
+    // Simulate both long-running nodes AND freshly restarted nodes (hasCapturedSessionSinceStart=false).
     const peers: Record<'pdf' | 'ppt' | '3d', SessionPeerState> = {
       pdf: {
         nodeId: 'n-pdf',
@@ -817,7 +817,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
         startedAt: startedAt - 3600_000,
         boundSessionId: uuidPdf,
         boundAt: startedAt - 3600_000,
-        capturedSinceStart: true,
+        hasCapturedSessionSinceStart: true,
         lastSessionSignalAt: 0,
       },
       ppt: {
@@ -826,7 +826,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
         startedAt,
         boundSessionId: uuidPpt,
         boundAt: startedAt,
-        capturedSinceStart: false,
+        hasCapturedSessionSinceStart: false,
         lastSessionSignalAt: 0,
       },
       '3d': {
@@ -835,7 +835,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
         startedAt,
         boundSessionId: uuid3d,
         boundAt: startedAt,
-        capturedSinceStart: false,
+        hasCapturedSessionSinceStart: false,
         lastSessionSignalAt: 0,
       },
     }
@@ -872,7 +872,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
         onCapture: (id) => {
           me.boundSessionId = id
           me.boundAt = Date.now()
-          me.capturedSinceStart = true
+          me.hasCapturedSessionSinceStart = true
           emitted[name].push(id)
         },
       })
@@ -925,7 +925,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
       startedAt: now - 100_000,
       boundSessionId: uuidPdf,
       boundAt: now - 100_000,
-      capturedSinceStart: true,
+      hasCapturedSessionSinceStart: true,
       lastSessionSignalAt: 0,
     }
     const nodeB: SessionPeerState = {
