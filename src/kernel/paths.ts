@@ -445,16 +445,14 @@ const parseLoopbackEndpoint = (raw: string): { host: string; port: number } | nu
   if (!trimmed) return null
   try {
     const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`)
-    const hostname = url.hostname.toLowerCase()
-    const isLoopback =
-      hostname === 'localhost' ||
-      hostname === '::1' ||
-      hostname === '[::1]' ||
-      /^127(?:\.\d{1,3}){3}$/.test(hostname)
+    const rawHost = url.hostname.toLowerCase()
+    const host = rawHost === '[::1]' ? '::1' : rawHost
+    const isLoopback = host === 'localhost' || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host)
     if (!isLoopback) return null
-    const port = url.port ? Number(url.port) : url.protocol === 'https:' ? 443 : 80
+    const defaultPort = url.protocol === 'https:' ? 443 : 80
+    const port = url.port ? Number(url.port) : defaultPort
     if (!Number.isInteger(port) || port <= 0 || port > 65535) return null
-    return { host: hostname === '[::1]' ? '::1' : hostname, port }
+    return { host, port }
   } catch {
     return null
   }
