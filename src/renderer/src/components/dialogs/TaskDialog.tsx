@@ -1,0 +1,135 @@
+import { useEffect, useId, useState } from 'react'
+import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal } from '@/ui'
+import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
+import { StartupCommandSection } from './StartupCommandSection.tsx'
+
+export const TaskDialog = ({
+  open,
+  onOpenChange,
+  presets,
+  onCreate,
+}: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  presets: CommandPreset[]
+  onCreate: (input: {
+    name: string
+    root_name: string
+    preset_id: string
+    mode: PermissionMode
+    model: string | null
+    startup_command: string | null
+    session_id: string | null
+  }) => Promise<void>
+}) => {
+  const formId = useId()
+  const nameId = useId()
+  const rootNameId = useId()
+  const startupCmdId = useId()
+  const defaultPreset = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
+  const [name, setName] = useState('')
+  const [rootName, setRootName] = useState('boss')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const config = useLaunchConfig(presets, { presetId: defaultPreset, permissionMode: 'auto' })
+  const {
+    presetId,
+    permissionMode,
+    model,
+    sessionId,
+    startupCommand,
+    usingCustomCommand,
+    setPresetId,
+    setModel,
+    setSessionId,
+    setStartupCommand,
+  } = config
+
+  useEffect(() => {
+    if (open) {
+      setPresetId(defaultPreset)
+      setRootName('boss')
+      setSessionId('')
+      setStartupCommand('')
+      setError('')
+    }
+  }, [open, defaultPreset, setPresetId, setSessionId, setStartupCommand])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim() || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await onCreate({
+        name: name.trim(),
+        root_name: rootName.trim() || 'boss',
+        preset_id: presetId,
+        mode: usingCustomCommand ? 'default' : permissionMode,
+        model: usingCustomCommand ? null : model.trim() || null,
+        startup_command: startupCommand.trim() || null,
+        session_id: usingCustomCommand ? null : sessionId.trim() || null,
+      })
+      onOpenChange(false)
+      setName('')
+      setRootName('boss')
+      setModel('')
+      setSessionId('')
+      setStartupCommand('')
+    } catch (err) {
+      setError(formatErrorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onOpenChange={onOpenChange}
+      title="新建任务"
+      description="创建一个独立工作区，并由顶层 Boss（Leader）领导执行。"
+      width="max-w-[540px]"
+      footer={
+        <>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button type="submit" form={formId} loading={busy} disabled={!name.trim()}>
+            创建任务
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} onSubmit={submit} className="space-y-4">
+        <div className="grid grid-cols-2 gap-3.5">
+          <Field label="任务名称" htmlFor={nameId} required>
+            <Input
+              id={nameId}
+              placeholder="任务名称"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </Field>
+          <Field label="顶层 Boss" htmlFor={rootNameId}>
+            <Input
+              id={rootNameId}
+              placeholder="boss"
+              value={rootName}
+              onChange={(e) => setRootName(e.target.value)}
+            />
+          </Field>
+        </div>
+        <LaunchConfigFields presets={presets} config={config} />
+        <StartupCommandSection
+          id={startupCmdId}
+          preset={config.selectedPreset}
+          value={startupCommand}
+          onChange={setStartupCommand}
+        />
+        <ErrorAlert message={error} />
+      </form>
+    </Modal>
+  )
+}

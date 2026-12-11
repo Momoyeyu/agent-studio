@@ -1,0 +1,45 @@
+import { useCallback, useState } from 'react'
+import type { AgentNode, Project } from '../../../shared/types.ts'
+
+export const useWorkspaceDialogs = () => {
+  const [showProject, setShowProject] = useState(false)
+  const [showTask, setShowTask] = useState(false)
+  const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
+  const [handoffNode, setHandoffNode] = useState<AgentNode | null>(null)
+  const [handoffDetailNodeId, setHandoffDetailNodeId] = useState<string | null>(null)
+  const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
+  const [renameProject, setRenameProject] = useState<Project | null>(null)
+  const [deleteProject, setDeleteProject] = useState<Project | null>(null)
+  const [renameTaskId, setRenameTaskId] = useState<string | null>(null)
+  const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null)
+
+  const openProject = useCallback(() => setShowProject(true), [])
+  const openTask = useCallback(() => setShowTask(true), [])
+
+  return {
+    showProject,
+    setShowProject,
+    openProject,
+    showTask,
+    setShowTask,
+    openTask,
+    recruitParent,
+    setRecruitParent,
+    handoffNode,
+    setHandoffNode,
+    handoffDetailNodeId,
+    setHandoffDetailNodeId,
+    deleteNode,
+    setDeleteNode,
+    renameProject,
+    setRenameProject,
+    deleteProject,
+    setDeleteProject,
+    renameTaskId,
+    setRenameTaskId,
+    deleteTaskId,
+    setDeleteTaskId,
+  }
+}
+
+export type WorkspaceDialogsState = ReturnType<typeof useWorkspaceDialogs>
