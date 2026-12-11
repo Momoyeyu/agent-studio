@@ -557,7 +557,7 @@ export const OrgTree = ({
               </ContextMenuItem>
             )}
             <ContextMenuItem icon={<ArrowLeftRight />} onSelect={() => onSwitchAgent(node)}>
-              切换 / 接力
+              接力
             </ContextMenuItem>
             <ContextMenuSeparator />
             {isRunning ? (

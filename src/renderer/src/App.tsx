@@ -280,7 +280,7 @@ const NodeActions = ({
       >
         <FolderOpen />
       </IconButton>
-      <IconButton size="md" tooltip="切换 / 接力" onClick={() => onSwitchAgent(node)}>
+      <IconButton size="md" tooltip="接力" onClick={() => onSwitchAgent(node)}>
         <ArrowLeftRight />
       </IconButton>
       {isLive ? (
@@ -1583,7 +1583,7 @@ export const App = () => {
               : (targetPreset?.display_name ?? result.node.preset_id)
             if (result.handoff_queued) {
               toast.info(
-                `已将 ${switchNode.name} 切换至 ${targetLabel}，正在等待新会话就绪后发送接力`
+                `已将 ${switchNode.name} 接力至 ${targetLabel}，正在等待新会话就绪后发送交接说明`
               )
             } else {
               toast.success(
