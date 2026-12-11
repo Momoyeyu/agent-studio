@@ -1,11 +1,10 @@
 import { AlertCircle, ChevronDown, ChevronUp, Copy, RotateCw, Settings2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, IconButton, useToast } from '@/ui'
+import { Button, formatErrorMessage, IconButton, useCopy, useToast } from '@/ui'
 import type { SkillStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import {
   collectSkillSyncFailures,
-  formatSettingsError,
   hasSkillSyncFailure,
   isSkillSyncHealthy,
   SKILL_INSTALL_COMMAND,
@@ -13,29 +12,30 @@ import {
 } from './settings/settings-sections.ts'
 
 export interface SkillSyncBannerProps {
-  status: SkillStatus | null
-  onStatusChange: (status: SkillStatus) => void
+  skillStatus: SkillStatus | null
+  onSkillStatusChange: (status: SkillStatus) => void
   onOpenSettings: () => void
 }
 
 export const SkillSyncBanner = ({
-  status,
-  onStatusChange,
+  skillStatus,
+  onSkillStatusChange,
   onOpenSettings,
 }: SkillSyncBannerProps) => {
   const toast = useToast()
+  const { copy } = useCopy()
   const [expanded, setExpanded] = useState(false)
   const [retrying, setRetrying] = useState(false)
 
-  const visible = hasSkillSyncFailure(status)
+  const visible = hasSkillSyncFailure(skillStatus)
 
   useEffect(() => {
     if (!visible) setExpanded(false)
   }, [visible])
 
-  if (!status || !visible) return null
+  if (!skillStatus || !visible) return null
 
-  const failures = collectSkillSyncFailures(status)
+  const failures = collectSkillSyncFailures(skillStatus)
   const first = failures[0]
   const firstSummary = first
     ? `${shortenHomePath(first.path)}：${first.error}`
@@ -46,27 +46,21 @@ export const SkillSyncBanner = ({
     setRetrying(true)
     try {
       const next = await api.installSkill()
-      onStatusChange(next)
+      onSkillStatusChange(next)
       if (isSkillSyncHealthy(next)) {
         toast.success('Skill 与 CLI 已同步到最新版本')
       } else {
         toast.error('自动安装仍未完成，请查看失败原因或手动执行 studio skill install')
       }
     } catch (err) {
-      toast.error(formatSettingsError(err))
+      toast.error(formatErrorMessage(err))
     } finally {
       setRetrying(false)
     }
   }
 
-  const copyInstallCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(SKILL_INSTALL_COMMAND)
-      toast.success(`已复制安装命令：${SKILL_INSTALL_COMMAND}`)
-    } catch (err) {
-      toast.error(formatSettingsError(err))
-    }
-  }
+  const copyInstallCommand = () =>
+    copy(SKILL_INSTALL_COMMAND, `已复制安装命令：${SKILL_INSTALL_COMMAND}`)
 
   return (
     <div

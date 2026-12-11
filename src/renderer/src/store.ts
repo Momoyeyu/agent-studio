@@ -631,3 +631,5 @@ export const useStudioStore = () => {
     onInteractionEscalated,
   }
 }
+
+export type StudioStore = ReturnType<typeof useStudioStore>

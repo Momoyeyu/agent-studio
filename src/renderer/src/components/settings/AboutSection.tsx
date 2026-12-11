@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { cn } from '@/ui'
+import { Badge, cn } from '@/ui'
 import { classifyExternalUrl } from '../../../../shared/ipc.ts'
 import { api } from '../../api.ts'
 import { BrandMark } from '../icons.tsx'
@@ -51,12 +51,10 @@ export const AboutSection = ({ kernelReady }: AboutSectionProps) => {
               <span className="text-[16px] font-semibold tracking-tight text-ink">
                 Agent Studio
               </span>
-              <span className="rounded-full bg-fill-2 px-2 py-0.5 font-mono text-[11.5px] text-muted">
+              <Badge mono className="text-[11.5px]">
                 {version ? `v${version}` : '…'}
-              </span>
-              <span className="rounded-full bg-fill-1 px-2 py-0.5 text-[11px] text-muted">
-                MIT License
-              </span>
+              </Badge>
+              <Badge surface="fill-1">MIT License</Badge>
             </div>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
               面向多 CLI Agent 团队的本地桌面工作台。零启动 Prompt

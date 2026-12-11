@@ -13,15 +13,18 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Badge,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
   cn,
+  formatErrorMessage,
   IconButton,
   StatusDot,
   TreeItem,
+  useCopy,
   useToast,
 } from '@/ui'
 import type {
@@ -45,7 +48,7 @@ interface OrgTreeProps {
   selectedNodeId: string | null
   onSelect: (id: string) => void
   onRecruit: (node: AgentNode) => void
-  onSwitchAgent: (node: AgentNode) => void
+  onHandoffNode: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
   onMove: (node: AgentNode, target: AgentNode, position: NodeMovePosition) => Promise<void>
   onStart: (node: AgentNode) => void
@@ -61,11 +64,6 @@ interface DropIndicator {
 
 const DRAG_MIME = 'application/x-agent-studio-node'
 
-const errorMessage = (err: unknown) => {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').trim()
-}
-
 export const OrgTree = ({
   nodes,
   presets,
@@ -74,7 +72,7 @@ export const OrgTree = ({
   selectedNodeId,
   onSelect,
   onRecruit,
-  onSwitchAgent,
+  onHandoffNode,
   onRename,
   onMove,
   onStart,
@@ -83,6 +81,7 @@ export const OrgTree = ({
   onDelete,
 }: OrgTreeProps) => {
   const toast = useToast()
+  const { copy } = useCopy()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
@@ -247,18 +246,9 @@ export const OrgTree = ({
     try {
       await onRename(node, next)
     } catch (err) {
-      toast.error(errorMessage(err))
+      toast.error(formatErrorMessage(err))
     } finally {
       if (renameSubmittingIdRef.current === node.id) renameSubmittingIdRef.current = null
-    }
-  }
-
-  const copyText = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      toast.success(`已复制 ${label}`)
-    } catch (err) {
-      toast.error(errorMessage(err))
     }
   }
 
@@ -339,9 +329,9 @@ export const OrgTree = ({
     ) : null
     const unreadBadge =
       !isDropInside && node.unread_count > 0 ? (
-        <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-[11px] leading-none font-medium text-accent">
+        <Badge size="xs" tone="accent">
           {node.unread_count}
-        </span>
+        </Badge>
       ) : null
 
     return (
@@ -429,7 +419,7 @@ export const OrgTree = ({
                   })
                 }
                 void onMove(sourceNode, node, position).catch((err) =>
-                  toast.error(errorMessage(err))
+                  toast.error(formatErrorMessage(err))
                 )
               }}
               onDragEnd={resetDragState}
@@ -541,22 +531,22 @@ export const OrgTree = ({
             <ContextMenuSeparator />
             <ContextMenuItem
               icon={<AtSign />}
-              onSelect={() => void copyText(`@${node.name}`, `@${node.name}`)}
+              onSelect={() => void copy(`@${node.name}`, `已复制 @${node.name}`)}
             >
               复制 @mention
             </ContextMenuItem>
-            <ContextMenuItem icon={<Copy />} onSelect={() => void copyText(node.id, 'Node ID')}>
+            <ContextMenuItem icon={<Copy />} onSelect={() => void copy(node.id, '已复制 Node ID')}>
               复制 Node ID
             </ContextMenuItem>
             {node.session_id && (
               <ContextMenuItem
                 icon={<Copy />}
-                onSelect={() => void copyText(node.session_id ?? '', 'Session ID')}
+                onSelect={() => void copy(node.session_id ?? '', '已复制 Session ID')}
               >
                 复制 Session ID
               </ContextMenuItem>
             )}
-            <ContextMenuItem icon={<ArrowLeftRight />} onSelect={() => onSwitchAgent(node)}>
+            <ContextMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
               接力
             </ContextMenuItem>
             <ContextMenuSeparator />

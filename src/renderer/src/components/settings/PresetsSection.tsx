@@ -1,7 +1,18 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import type * as React from 'react'
 import { useEffect, useId, useState } from 'react'
-import { Button, ConfirmDialog, Field, IconButton, Input, Select, useToast } from '@/ui'
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  ErrorAlert,
+  Field,
+  formatErrorMessage,
+  IconButton,
+  Input,
+  Select,
+  useToast,
+} from '@/ui'
 import { permissionModesForPreset } from '../../../../shared/presets.ts'
 import type { CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
@@ -12,7 +23,6 @@ import {
   type AliasFormState,
   aliasFormFromPreset,
   createEmptyAliasForm,
-  formatSettingsError,
   isAliasFormDirty,
   validateAliasForm,
 } from './settings-sections.ts'
@@ -98,7 +108,7 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
         form.editingId ? `已更新别名 ${validation.input.id}` : `已创建别名 ${validation.input.id}`
       )
     } catch (err) {
-      setError(formatSettingsError(err))
+      setError(formatErrorMessage(err))
     } finally {
       setBusy(false)
     }
@@ -165,13 +175,9 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
               }
               badge={
                 <>
-                  <code className="rounded-full bg-fill-2 px-2 py-0.5 font-mono text-[11px] text-muted">
-                    {preset.id}
-                  </code>
+                  <Badge mono>{preset.id}</Badge>
                   {preset.base_preset_id && (
-                    <span className="rounded-full bg-fill-1 px-2 py-0.5 text-[11px] text-muted">
-                      继承 {preset.base_preset_id}
-                    </span>
+                    <Badge surface="fill-1">继承 {preset.base_preset_id}</Badge>
                   )}
                 </>
               }
@@ -257,14 +263,7 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
                 onChange={(e) => setForm((prev) => ({ ...prev, command: e.target.value }))}
               />
             </Field>
-            {error && (
-              <p
-                role="alert"
-                className="rounded-as-sm bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger sm:col-span-2"
-              >
-                {error}
-              </p>
-            )}
+            <ErrorAlert message={error} className="sm:col-span-2" />
             <div className="flex items-center justify-end gap-2.5 sm:col-span-2">
               <Button variant="ghost" size="sm" onClick={closeForm} disabled={busy}>
                 取消
