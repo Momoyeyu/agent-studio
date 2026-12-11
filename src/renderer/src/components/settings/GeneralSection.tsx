@@ -16,7 +16,7 @@ import {
 
 export interface GeneralSectionProps {
   skillStatus: SkillStatus | null
-  onSkillStatusChange: (status: SkillStatus) => void
+  onSkillStatusChange: (skillStatus: SkillStatus) => void
   reminderEnabled: boolean
   onReminderEnabledChange: (enabled: boolean) => void
 }
@@ -123,12 +123,12 @@ export const GeneralSection = ({
                 data-testid="skill-sync-failure-list"
                 className="mt-2.5 space-y-2 rounded-[var(--as-radius-sm)] border border-danger/25 bg-danger-soft/50 px-3 py-2.5 text-[12px]"
               >
-                {failures.map((item) => (
-                  <li key={`${item.path}:${item.error}`} className="space-y-0.5">
+                {failures.map((failure) => (
+                  <li key={`${failure.path}:${failure.error}`} className="space-y-0.5">
                     <code className="block font-mono break-all text-ink/90">
-                      {shortenHomePath(item.path)}
+                      {shortenHomePath(failure.path)}
                     </code>
-                    <p className="text-danger">{item.error}</p>
+                    <p className="text-danger">{failure.error}</p>
                   </li>
                 ))}
                 <li className="pt-0.5 text-muted">

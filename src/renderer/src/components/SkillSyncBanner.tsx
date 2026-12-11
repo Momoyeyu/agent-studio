@@ -13,7 +13,7 @@ import {
 
 export interface SkillSyncBannerProps {
   skillStatus: SkillStatus | null
-  onSkillStatusChange: (status: SkillStatus) => void
+  onSkillStatusChange: (skillStatus: SkillStatus) => void
   onOpenSettings: () => void
 }
 

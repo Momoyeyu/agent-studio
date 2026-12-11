@@ -18,12 +18,12 @@ export const RenameDialog = ({
   const [value, setValue] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const composingRef = useRef(false)
+  const isComposingRef = useRef(false)
   const lastCompositionEndRef = useRef(0)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (composingRef.current || Date.now() - lastCompositionEndRef.current < 100) return
+    if (isComposingRef.current || Date.now() - lastCompositionEndRef.current < 100) return
     if (!value.trim() || busy) return
     setBusy(true)
     setError('')
@@ -63,17 +63,17 @@ export const RenameDialog = ({
             onFocus={(e) => e.currentTarget.select()}
             onChange={(e) => setValue(e.target.value)}
             onCompositionStart={() => {
-              composingRef.current = true
+              isComposingRef.current = true
             }}
             onCompositionEnd={() => {
-              composingRef.current = false
+              isComposingRef.current = false
               lastCompositionEndRef.current = Date.now()
             }}
             onKeyDown={(e) => {
               if (
                 e.key === 'Enter' &&
                 (e.nativeEvent.isComposing ||
-                  composingRef.current ||
+                  isComposingRef.current ||
                   e.keyCode === 229 ||
                   Date.now() - lastCompositionEndRef.current < 100)
               ) {
