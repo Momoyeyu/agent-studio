@@ -638,10 +638,10 @@ export class StudioService {
   private syncTaskManifest(taskId: string) {
     const task = this.db.getTask(taskId)
     if (!task) return
-    const project = this.db.getProject(task.project_id)
-    if (!project) return
+    const rootDir = this.db.getTaskRootDir(taskId)
+    if (!rootDir) return
     try {
-      writeTaskManifest(project.root_dir, task, this.db.listNodes(taskId))
+      writeTaskManifest(rootDir, task, this.db.listNodes(taskId))
     } catch {
       // Best-effort workspace metadata sync; SQLite remains source of truth.
     }
