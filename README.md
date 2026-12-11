@@ -71,8 +71,8 @@ Agent Studio is built around one idea: keep leaders sharp, and leave the logs to
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./assets/readme/switch-handoff.png" alt="Switch / Handoff dialog: carry the current node's context into a fresh session or another CLI" /><br/>
-      <sub><strong>Switch / Handoff</strong> — carry context into a new session, or hand the task to a different CLI.</sub>
+      <img src="./assets/readme/handoff.png" alt="Handoff dialog: carry the current node context into a fresh session or another CLI" /><br/>
+      <sub><strong>Handoff</strong> — carry context into a new session, or hand the task to a different CLI.</sub>
     </td>
     <td width="50%" align="center">
       <img src="./assets/readme/new-task-modal.png" alt="New Task dialog with 7 CLI presets, permission modes, and an optional Session ID field" /><br/>
@@ -164,7 +164,7 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio escalate <target> [reason...] [--stdin]` | Hand a node's pending prompt to the desktop user with a reason |
 | `studio interrupt <target> [--message "..."]` | Send `Esc` to stop drift, optionally followed by a course correction |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
-| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | Hand off or switch a descendant's CLI/session |
+| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
 | `studio move <target> --parent <new-parent> \| --before <sibling> \| --after <sibling>` | Reparent a node/subtree or reorder siblings |
 | `studio start <t>` / `stop <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | Manage node lifecycle |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a custom wrapper alias inheriting a base CLI |
