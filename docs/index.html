@@ -647,6 +647,22 @@
       font-weight: 500;
       font-size: 11.5px;
     }
+    .keys-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .kbd-group { display: inline-flex; align-items: center; gap: 4px; }
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.4;
+    }
+    .keys-note { font-size: 12px; color: var(--muted); }
 
     /* ---------- RSI / Handoff ---------- */
     .rsi-grid {
@@ -757,6 +773,10 @@
     .try-note { margin-top: 20px; font-size: 12px; line-height: 1.6; color: var(--faint); }
     .try-note code { font-size: 11px; }
     .try-right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .try-shot { margin: 0; }
+    .try-shot .shot-frame { border-radius: 10px; }
+    .try-shot figcaption { margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .try-shot figcaption code { font-size: 11px; background: var(--inset); padding: 1px 4px; border-radius: 4px; color: var(--ink); }
     .try-label {
       display: flex;
       justify-content: space-between;
@@ -1319,7 +1339,7 @@
 
             <div class="how-card">
               <h3>Leaders don't eat logs</h3>
-              <p>Leaders spot-check a bounded tail with <code>studio peek</code> and send Esc with <code>studio interrupt</code> when a worker drifts. Routine TUI prompts get answered via <code>studio respond</code>; only logins or destructive choices <code>escalate</code> to you.</p>
+              <p>Leaders spot-check a bounded tail with <code>studio peek</code> and send Esc with <code>studio interrupt</code> when a worker drifts. Specialists talk directly; routine progress stays with their lead — only decisions and milestones reach Key Reports.</p>
               <div class="how-visual" aria-label="Terminal example of peeking and interrupting a worker">
                 <div><span class="p">$ </span>studio peek @frontend-dev --lines 40</div>
                 <div> FAIL  Checkout.test.tsx › renders discount badge</div>
@@ -1332,7 +1352,7 @@
 
             <div class="how-card">
               <h3>Conclusions land in the sidebar</h3>
-              <p>Routine status goes to the parent. Milestones and decisions go straight to your Key Reports panel with <code>studio report --user</code>, so you read outcomes instead of scrollback.</p>
+              <p>Milestones and decisions go straight to your Key Reports panel with <code>studio report --user</code>, so you read outcomes instead of scrollback. Routine TUI prompts get answered by leads via <code>studio respond</code>; only logins or destructive choices <code>escalate</code> to you.</p>
               <div class="how-visual light">
                 <div class="report-mock-head"><span>Key Reports</span><span class="unread">1 unread</span></div>
                 <div class="report-card">
@@ -1350,10 +1370,17 @@
 
             <div class="how-card">
               <h3>Bring your own CLIs</h3>
-              <p>Seven presets work out of the box with their native permission modes and resume flags. Have your own wrapper? <code>studio alias add</code> inherits a base CLI in one line.</p>
+              <p>Seven presets work out of the box with native permission modes, or inherit one with <code>studio alias add</code>. <strong style="color:var(--ink);font-weight:600">Native keys, everywhere:</strong> <code>Ctrl+X Ctrl+S</code> (or <code>Ctrl+Enter</code>) flushes Claude Code's queue right away — even in nodes recruited in the background.</p>
               <div class="how-visual light" style="display:flex;flex-direction:column;justify-content:space-between;gap:16px">
                 <div class="cli-chips" id="hero-cli-chips"></div>
-                <div class="report-cmd">$ studio alias add --id my-codex --base codex --command "my-wrapper codex"</div>
+                <div>
+                  <div class="keys-row">
+                    <span class="kbd-group"><kbd>Ctrl</kbd><kbd>X</kbd><kbd>Ctrl</kbd><kbd>S</kbd></span>
+                    <span class="keys-note">flush queue · paste screenshots straight in</span>
+                  </div>
+                  <div class="report-cmd">$ studio keys @frontend-dev "ctrl+x ctrl+s"</div>
+                </div>
+                <div class="report-cmd" style="margin-top:0">$ studio alias add --id my-codex --base codex --command "my-wrapper codex"</div>
               </div>
             </div>
           </div>
@@ -1400,13 +1427,20 @@
               </div>
               <ol class="try-steps">
                 <li><strong>Install the app.</strong> Grab the latest <code>.dmg</code> or <code>Setup.exe</code> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>.</li>
-                <li><strong>Install the skill.</strong> Follow the first-launch prompt, or click the gear icon → <strong>通用 → /agent-studio 全局 Skill → 一键全局安装</strong> <span style="color:var(--faint)">(desktop UI is currently in Chinese)</span>.</li>
+                <li><strong>Install the skill.</strong> Follow the first-launch prompt, or open full-page Settings — click the gear icon (badged when setup is needed) or press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 一键全局安装</strong> <span style="color:var(--faint)">(desktop UI is currently in Chinese)</span>.</li>
                 <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to the root leader:</li>
               </ol>
               <p class="try-note">Preview builds are unsigned. If macOS Gatekeeper blocks first launch, run <code>xattr -cr "/Applications/Agent Studio.app"</code>. On Windows SmartScreen, choose <strong>More info → Run anyway</strong>.<br>Prefer source? <code>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span> &amp;&amp; cd agent-studio &amp;&amp; pnpm install &amp;&amp; pnpm dev</code> (Node.js 24+, pnpm 10+).</p>
             </div>
 
             <div class="try-right">
+              <figure class="try-shot">
+                <div class="shot-frame">
+                  <img src="./assets/settings-fullpage.webp" alt="Full-page Settings in Agent Studio with a sidebar for general preferences, CLI aliases, terminal shortcuts, and Skill installation" width="2880" height="1840" loading="lazy" decoding="async" />
+                </div>
+                <figcaption>Full-page Settings (<code>Cmd/Ctrl+,</code>) — aliases, shortcuts, and Skill in one place. Agents keep running underneath.</figcaption>
+              </figure>
+
               <div>
                 <div class="try-label">
                   <span>First prompt to your root leader</span>
@@ -1443,7 +1477,7 @@
     <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli" hidden>
       <div class="container tab-intro">
         <h1>One small CLI for the whole org tree.</h1>
-        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, answer routine worker prompts (<code class="mono" style="font-size:14px">respond</code> / <code class="mono" style="font-size:14px">keys</code>), escalate decisions to you (<code class="mono" style="font-size:14px">escalate</code>), post milestone cards (<code class="mono" style="font-size:14px">report --user</code>), or pass its context to a fresh CLI (<code class="mono" style="font-size:14px">handoff</code> / <code class="mono" style="font-size:14px">switch</code>). The skill uses progressive disclosure: a lean <code class="mono" style="font-size:14px">SKILL.md</code> covers core workflows, while <code class="mono" style="font-size:14px">references/cli.md</code> and <code class="mono" style="font-size:14px">references/supervision.md</code> are read on demand.</p>
+        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, answer routine worker prompts (<code class="mono" style="font-size:14px">respond</code> / <code class="mono" style="font-size:14px">keys</code>), escalate decisions to you (<code class="mono" style="font-size:14px">escalate</code>), post milestone cards (<code class="mono" style="font-size:14px">report --user</code>), or pass its context to a fresh CLI (<code class="mono" style="font-size:14px">handoff</code>). The skill uses progressive disclosure: a lean <code class="mono" style="font-size:14px">SKILL.md</code> covers core workflows, while <code class="mono" style="font-size:14px">references/cli.md</code> and <code class="mono" style="font-size:14px">references/supervision.md</code> are read on demand.</p>
       </div>
       <div class="container cli-layout">
         <div>
@@ -2034,7 +2068,7 @@
         { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text using the preset\'s paste style (bracketed or plain). Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children (broadcast). Add --stdin (or pipe non-TTY stdin) to send a file, or --interrupt to send Esc first.' },
         { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary upstream or post a key result to the user', syntax: 'studio report --user --title "Milestone" "Key result in Markdown"', long: 'Without flags, sends kind="report" to your parent by default (override with --to <target>) for routine Done / Verified / Notes summaries. With --user [--title <text>], posts a persistent Markdown card (max 64KB) directly to the user\'s Reports panel—like messaging the CEO directly: any leader or worker may post, but reserve it for milestone outcomes, key conclusions, and decisions needing the user. Supports --stdin and --json.' },
         { id: 'respond', cat: 'messaging', catLabel: 'Messaging', desc: 'Answer a node\'s TUI prompt or clarification question', syntax: 'studio respond @ui-worker --keys "down,enter" "Proceed with option 2"', long: 'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]. Built-in parent-handled interaction: inspect the pending prompt with studio peek, then send optional navigation --keys followed by response text (submitted with Enter unless --no-enter is set). Reads piped stdin when neither text nor --keys is given; --delay <ms> sets spacing between steps (default 90ms). Prints the resulting screen and interaction state so the parent model can verify the outcome.' },
-        { id: 'keys', cat: 'messaging', catLabel: 'Messaging', desc: 'Send discrete keystrokes to operate TUI menus and dialogs', syntax: 'studio keys @ui-worker down enter', long: 'Usage: studio keys <target> <key...> [--delay 90] [--note "..."]. Accepts space- or comma-separated key names, or --keys "down,enter". Supported names: enter/return, esc/escape, tab, shift+tab/backtab, space, backspace, up/down/left/right, ctrl+c/ctrl+d/ctrl+u/ctrl+y, and single printable characters (y, n, 1-9). Lets a leader handle routine TUI prompts without taking over the worker\'s terminal.' },
+        { id: 'keys', cat: 'messaging', catLabel: 'Messaging', desc: 'Send discrete keystrokes or native chords to operate TUI menus and dialogs', syntax: 'studio keys @ui-worker down enter', long: 'Usage: studio keys <target> <key...> [--delay 90] [--note "..."]. Accepts space- or comma-separated key names, or --keys "down,enter", plus modifiers (ctrl/alt/shift/cmd) and chords such as "ctrl+x ctrl+s" or "ctrl+enter". Supported names include enter/return, esc/escape, tab, shift+tab/backtab, space, backspace, up/down/left/right, ctrl+c/ctrl+d/ctrl+u/ctrl+y, and single printable characters (y, n, 1-9). Lets a leader handle routine TUI prompts without taking over the worker\'s terminal.' },
         { id: 'escalate', cat: 'messaging', catLabel: 'Messaging', desc: 'Escalate a node\'s pending prompt to the human user', syntax: 'studio escalate @ui-worker "CLI requests login credentials; user authentication needed"', long: 'Usage: studio escalate <target> [reason...] [--stdin]. Marks the target\'s pending interaction as escalated_to_user with your reason. The desktop app surfaces a toast, an org-tree decision badge, and an interaction banner so you step in only for sensitive or genuinely ambiguous choices while parent leaders handle routine prompts themselves.' },
         { id: 'inbox', cat: 'messaging', catLabel: 'Messaging', desc: 'Read recent messages sent to you and mark them read', syntax: 'studio inbox', long: 'Lists messages addressed to the current node with ISO timestamp, kind (user / send / report / system), sender node ID (or user), delivery state, and body, then clears the unread badge. Supports --json.' },
         { id: 'status', cat: 'audit', catLabel: 'Supervision', desc: 'Check status, unread count, preset, model, mode, and cwd', syntax: 'studio status children --json', long: 'Usage: studio status [target]. With no target, shows the current node. Pass a target (e.g. @ui-worker or children) to inspect role, status, unread_count, children_count, preset, model, permission mode, ISO last_active timestamp, and cwd without reading terminal output.' },
@@ -2051,7 +2085,7 @@
         { id: 'switch', cat: 'team', catLabel: 'Team', desc: 'Hand off or switch yourself or a descendant to another CLI', syntax: 'studio switch @ui-worker --preset codex --note "Continue in Codex"', long: 'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]. Defaults to handoff (writes handoff.md and carries context forward). Agents may target self or their own descendants only; --no-handoff (bare switch without context transfer) is restricted to the desktop user or a leader targeting a descendant.' },
         { id: 'list-presets', cat: 'setup', catLabel: 'Setup', desc: 'List built-in CLI presets and custom aliases', syntax: 'studio list-presets', long: 'Alias: studio presets. Prints every preset ID, launch command, and inherited base preset (e.g. "my-codex my-wrapper codex (inherits codex)"). Supports --json.' },
         { id: 'alias add', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Flags: --id, --base <preset>, --command "<cmd...>", --name "<display>" (defaults to --id). Creates a preset with base_preset_id set to --base, inheriting its exact permission_modes, --model flag, session capture/resume args, prompt-ready regex, and paste style.' },
-        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Installs the progressive-disclosure skill tree (SKILL.md plus on-demand references/cli.md and references/supervision.md) to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, ~/.codex/skills/agent-studio/, and ~/.gemini/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in Settings → Install Skill.' },
+        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Installs the progressive-disclosure skill tree (SKILL.md plus on-demand references/cli.md and references/supervision.md) to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, ~/.codex/skills/agent-studio/, and ~/.gemini/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in full-page Settings (Cmd/Ctrl+,) → 通用 → /agent-studio Skill.' },
       ];
       let cliFilter = 'all';
       let selectedCmd = COMMANDS[0];
