@@ -1,8 +1,10 @@
 import {
   closeSync,
+  type Dirent,
   existsSync,
   globSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   realpathSync,
@@ -32,17 +34,69 @@ const expandPatternForRoot = (pattern: string, cwd: string, root: string): strin
   return expanded
 }
 
+// Simple leaf globs like "*.jsonl" or "*<uuid>*.jsonl" -> substring + suffix matcher.
+const simpleLeafMatcher = (leaf: string): ((name: string) => boolean) | null => {
+  if (!leaf.startsWith('*') || /[?[\]{}]/.test(leaf)) return null
+  const suffixIdx = leaf.lastIndexOf('*')
+  if (suffixIdx === 0) {
+    const suffix = leaf.slice(1)
+    return (name) => name.endsWith(suffix)
+  }
+  if (suffixIdx !== leaf.indexOf('*', 1)) return null
+  const needle = leaf.slice(1, suffixIdx)
+  const suffix = leaf.slice(suffixIdx + 1)
+  return (name) => {
+    const end = name.length - suffix.length
+    return end >= needle.length && name.endsWith(suffix) && name.slice(0, end).includes(needle)
+  }
+}
+
+const collectLeafMatches = (
+  dir: string,
+  recursive: boolean,
+  matchLeaf: (name: string) => boolean,
+  out: string[]
+) => {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const d of entries) {
+    if (d.name.startsWith('.')) continue
+    const full = join(dir, d.name)
+    if (recursive && d.isDirectory()) {
+      collectLeafMatches(full, true, matchLeaf, out)
+    } else if (matchLeaf(d.name) && (d.isFile() || (d.isSymbolicLink() && isExistingFile(full)))) {
+      out.push(full)
+    }
+  }
+}
+
 const listFilesMatching = (expanded: string): string[] => {
   const segments = expanded.split(/[\\/]/)
   const wildcardIndex = segments.findIndex((seg) => /[*?[\]]/.test(seg))
+  if (wildcardIndex < 0) return isExistingFile(expanded) ? [expanded] : []
   const staticRoot =
-    wildcardIndex < 0
-      ? expanded
-      : wildcardIndex === 0
-        ? sep
-        : wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')
-          ? `${segments[0]}${sep}`
-          : segments.slice(0, wildcardIndex).join(sep) || sep
+    wildcardIndex === 0
+      ? sep
+      : wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')
+        ? `${segments[0]}${sep}`
+        : segments.slice(0, wildcardIndex).join(sep) || sep
+  const leaf = segments[segments.length - 1] ?? ''
+  const recursive = wildcardIndex === segments.length - 2 && segments[wildcardIndex] === '**'
+  if (
+    wildcardIndex >= segments.length - 2 &&
+    (recursive || wildcardIndex === segments.length - 1)
+  ) {
+    const matchLeaf = simpleLeafMatcher(leaf)
+    if (matchLeaf) {
+      const out: string[] = []
+      collectLeafMatches(staticRoot, recursive, matchLeaf, out)
+      return out
+    }
+  }
   if (!existsSync(staticRoot)) return []
   const pattern = process.platform === 'win32' ? expanded.replaceAll('\\', '/') : expanded
   try {
@@ -58,12 +112,14 @@ const listFilesMatching = (expanded: string): string[] => {
   }
 }
 
+const DUAL_TRAILING_UUID = new RegExp(`(${UUID_EXACT.source})_${UUID_EXACT.source}$`)
+
 const sessionIdFromFile = (file: string): string => {
   if (file.endsWith('.jsonl') || file.endsWith('.json') || file.endsWith('.db')) {
     const stem = basename(file, extname(file))
     // Codex 0.170+ names active rollouts `rollout-<ts>-<thread_uuid>_<rollout_uuid>.jsonl`;
     // the thread UUID (used by `codex resume`) is the first one.
-    const dual = new RegExp(`(${UUID_EXACT.source})_${UUID_EXACT.source}$`).exec(stem)
+    const dual = DUAL_TRAILING_UUID.exec(stem)
     if (dual?.[1]) return dual[1]
     const uuid = TRAILING_UUID.exec(stem)?.[0]
     return uuid ?? stem
@@ -993,12 +1049,24 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   let boundTailKey = ''
   let boundTailUuids = new Set<string>()
   if (captured) {
+    // Standard rollout filenames already carry the session UUID; only read file headers
+    // when no filename matches (e.g. wrapper/custom names).
     for (const [file, mtimeMs] of knownFileMtimes) {
       if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
-      if (sessionIdForBoundFile(brand, file) === captured) {
+      if (sessionIdFromFile(file) === captured) {
         boundFile = file
         boundFileMtimeMs = mtimeMs
         break
+      }
+    }
+    if (!boundFile) {
+      for (const [file, mtimeMs] of knownFileMtimes) {
+        if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
+        if (sessionIdForBoundFile(brand, file) === captured) {
+          boundFile = file
+          boundFileMtimeMs = mtimeMs
+          break
+        }
       }
     }
   }
