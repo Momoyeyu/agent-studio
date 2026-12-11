@@ -54,7 +54,7 @@ export const TreeItem = ({
   ...props
 }: TreeItemProps) => {
   const inputRef = useRef<HTMLInputElement>(null)
-  const composingRef = useRef(false)
+  const isComposingRef = useRef(false)
   const lastCompositionEndRef = useRef(0)
   const settledRef = useRef(false)
   const openedAtRef = useRef(0)
@@ -72,7 +72,7 @@ export const TreeItem = ({
       return
     }
     settledRef.current = false
-    composingRef.current = false
+    isComposingRef.current = false
     lastCompositionEndRef.current = 0
     openedAtRef.current = Date.now()
     focusInput()
@@ -100,7 +100,7 @@ export const TreeItem = ({
 
   const isImeKey = (e: React.KeyboardEvent<HTMLInputElement>) =>
     e.nativeEvent.isComposing ||
-    composingRef.current ||
+    isComposingRef.current ||
     e.keyCode === 229 ||
     Date.now() - lastCompositionEndRef.current < 100
 
@@ -200,14 +200,14 @@ export const TreeItem = ({
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
           onCompositionStart={() => {
-            composingRef.current = true
+            isComposingRef.current = true
           }}
           onCompositionEnd={() => {
-            composingRef.current = false
+            isComposingRef.current = false
             lastCompositionEndRef.current = Date.now()
           }}
           onBlur={() => {
-            if (settledRef.current || composingRef.current) return
+            if (settledRef.current || isComposingRef.current) return
             if (Date.now() - openedAtRef.current < 180) {
               requestAnimationFrame(focusInput)
               return

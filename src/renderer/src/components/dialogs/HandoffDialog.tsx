@@ -70,9 +70,9 @@ export const HandoffDialog = ({
     let cancelled = false
     api
       .terminalHistory(node.id)
-      .then((snapshot) => {
+      .then((terminalSnapshot) => {
         if (cancelled) return
-        setTerminalSnapshot(snapshot)
+        setTerminalSnapshot(terminalSnapshot)
         setCheckingHistory(false)
       })
       .catch(() => {

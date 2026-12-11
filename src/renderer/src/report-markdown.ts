@@ -260,7 +260,9 @@ export const parseInline = (text: string, depth = 0): MarkdownInline[] => {
     }
 
     if (ch === '*' || ch === '_' || (ch === '~' && nextChar === '~')) {
-      const markerLen = ch === '~' ? 2 : nextChar === ch ? (text[i + 2] === ch ? 3 : 2) : 1
+      let markerLen = 1
+      if (ch === '~') markerLen = 2
+      else if (nextChar === ch) markerLen = text[i + 2] === ch ? 3 : 2
       const marker = ch.repeat(markerLen)
       const prev = text[i - 1] ?? ''
       const next = text[i + markerLen] ?? ''
@@ -345,7 +347,10 @@ const parseTableDelimiter = (line: string): MarkdownTableAlign[] | null => {
     if (!/^:?-+:?$/.test(cell)) return null
     const left = cell.startsWith(':')
     const right = cell.endsWith(':')
-    align.push(left && right ? 'center' : left ? 'left' : right ? 'right' : null)
+    if (left && right) align.push('center')
+    else if (left) align.push('left')
+    else if (right) align.push('right')
+    else align.push(null)
   }
   return align
 }
