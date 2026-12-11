@@ -33,9 +33,6 @@ const FILE_LINE_BASELINE = {
   'src/renderer/src/components/OrgTree.tsx': 605,
   'src/renderer/src/components/ReportsPanel.tsx': 528,
   'src/renderer/src/components/TerminalView.tsx': 787,
-  'src/renderer/src/report-markdown.ts': 585,
-  'src/renderer/src/store.ts': 637,
-  'src/shared/handoff-command.ts': 632,
   'src/shared/node-config.ts': 401,
 }
 // BASELINE_END

@@ -152,6 +152,106 @@ const isLetterKey = (event: TerminalKeyEventLike, letter: string): boolean => {
   return false
 }
 
+const hasOnlyModifiers = (
+  event: TerminalKeyEventLike,
+  modifiers: { ctrl?: boolean; shift?: boolean; alt?: boolean; meta?: boolean }
+): boolean =>
+  event.ctrlKey === Boolean(modifiers.ctrl) &&
+  event.shiftKey === Boolean(modifiers.shift) &&
+  event.altKey === Boolean(modifiers.alt) &&
+  event.metaKey === Boolean(modifiers.meta)
+
+const MAC_META_SEND_KEYS = new Map<string, string>([
+  ['ArrowLeft', '\u0001'],
+  ['ArrowRight', '\u0005'],
+  ['Backspace', '\u0015'],
+])
+
+const MAC_ALT_SEND_KEYS = new Map<string, string>([
+  ['ArrowLeft', '\u001bb'],
+  ['ArrowRight', '\u001bf'],
+  ['Backspace', '\u001b\u007f'],
+])
+
+const sendMappedKey = (map: Map<string, string>, key: string): TerminalShortcutAction | null => {
+  const data = map.get(key)
+  return data ? { type: 'send', data } : null
+}
+
+const resolveMacMetaShortcut = (
+  event: TerminalKeyEventLike,
+  hasSelection: boolean,
+  isKittyActive: boolean
+): TerminalShortcutAction | null => {
+  if (!hasOnlyModifiers(event, { meta: true })) return null
+  if (isLetterKey(event, 'c')) return hasSelection ? { type: 'copy' } : { type: 'ignore' }
+  if (isLetterKey(event, 'v')) return { type: 'paste' }
+  if (isLetterKey(event, 'k')) {
+    // Legacy Ctrl+L (\x0c) clears the Claude input draft; modifyOtherKeys Super+k maps to
+    // Claude's clearScreen even when Kitty negotiation was unavailable (e.g. inside tmux).
+    return { type: 'send', data: isKittyActive ? '\u001b[107;9u' : '\u001b[27;9;107~' }
+  }
+  return sendMappedKey(MAC_META_SEND_KEYS, event.key)
+}
+
+const resolveMacAltShortcut = (
+  event: TerminalKeyEventLike,
+  isKittyActive: boolean
+): TerminalShortcutAction | null => {
+  if (isKittyActive || !hasOnlyModifiers(event, { alt: true })) return null
+  return sendMappedKey(MAC_ALT_SEND_KEYS, event.key)
+}
+
+const resolvePcCtrlShiftShortcut = (event: TerminalKeyEventLike): TerminalShortcutAction | null => {
+  if (!hasOnlyModifiers(event, { ctrl: true, shift: true })) return null
+  if (isLetterKey(event, 'c')) return { type: 'copy' }
+  if (isLetterKey(event, 'v')) return { type: 'paste' }
+  return null
+}
+
+const resolvePcCtrlShortcut = (
+  event: TerminalKeyEventLike,
+  hasSelection: boolean,
+  isKittyActive: boolean
+): TerminalShortcutAction | null => {
+  if (!hasOnlyModifiers(event, { ctrl: true })) return null
+  if (event.key === 'Insert') return { type: 'copy' }
+  if (isLetterKey(event, 'c')) {
+    return hasSelection ? { type: 'copy' } : { type: 'passthrough' }
+  }
+  if (isLetterKey(event, 'v')) {
+    return {
+      type: 'paste-or-ctrl-v',
+      fallbackData: isKittyActive ? '\u001b[118;5u' : '\u0016',
+    }
+  }
+  return null
+}
+
+const resolvePcShortcut = (
+  event: TerminalKeyEventLike,
+  hasSelection: boolean,
+  isKittyActive: boolean
+): TerminalShortcutAction | null => {
+  const chord =
+    resolvePcCtrlShiftShortcut(event) ?? resolvePcCtrlShortcut(event, hasSelection, isKittyActive)
+  if (chord) return chord
+  if (hasOnlyModifiers(event, { shift: true }) && event.key === 'Insert') {
+    return { type: 'paste' }
+  }
+  return null
+}
+
+const resolveShiftEnterShortcut = (
+  event: TerminalKeyEventLike,
+  isKittyActive: boolean
+): TerminalShortcutAction | null => {
+  if (event.key === 'Enter' && !isKittyActive && hasOnlyModifiers(event, { shift: true })) {
+    return { type: 'send', data: '\u001b\r' }
+  }
+  return null
+}
+
 export const resolveTerminalShortcut = (
   event: TerminalKeyEventLike,
   context: TerminalShortcutContext
@@ -165,57 +265,15 @@ export const resolveTerminalShortcut = (
 
   const { platform, hasSelection, kittyFlags } = context
   const isKittyActive = isKittyKeyboardActive(kittyFlags)
-  const { ctrlKey, shiftKey, altKey, metaKey, key } = event
+  const platformAction =
+    platform === 'darwin'
+      ? (resolveMacMetaShortcut(event, hasSelection, isKittyActive) ??
+        resolveMacAltShortcut(event, isKittyActive))
+      : resolvePcShortcut(event, hasSelection, isKittyActive)
 
-  if (platform === 'darwin') {
-    if (metaKey && !ctrlKey && !altKey && !shiftKey) {
-      if (isLetterKey(event, 'c')) {
-        return hasSelection ? { type: 'copy' } : { type: 'ignore' }
-      }
-      if (isLetterKey(event, 'v')) {
-        return { type: 'paste' }
-      }
-      if (isLetterKey(event, 'k')) {
-        // Legacy Ctrl+L (\x0c) clears the Claude input draft; modifyOtherKeys Super+k maps to
-        // Claude's clearScreen even when Kitty negotiation was unavailable (e.g. inside tmux).
-        return { type: 'send', data: isKittyActive ? '\u001b[107;9u' : '\u001b[27;9;107~' }
-      }
-      if (key === 'ArrowLeft') return { type: 'send', data: '\u0001' }
-      if (key === 'ArrowRight') return { type: 'send', data: '\u0005' }
-      if (key === 'Backspace') return { type: 'send', data: '\u0015' }
-    }
-    if (altKey && !metaKey && !ctrlKey && !shiftKey && !isKittyActive) {
-      if (key === 'ArrowLeft') return { type: 'send', data: '\u001bb' }
-      if (key === 'ArrowRight') return { type: 'send', data: '\u001bf' }
-      if (key === 'Backspace') return { type: 'send', data: '\u001b\u007f' }
-    }
-  } else {
-    if (ctrlKey && shiftKey && !altKey && !metaKey) {
-      if (isLetterKey(event, 'c')) return { type: 'copy' }
-      if (isLetterKey(event, 'v')) return { type: 'paste' }
-    }
-    if (ctrlKey && !shiftKey && !altKey && !metaKey) {
-      if (key === 'Insert') return { type: 'copy' }
-      if (isLetterKey(event, 'c')) {
-        return hasSelection ? { type: 'copy' } : { type: 'passthrough' }
-      }
-      if (isLetterKey(event, 'v')) {
-        return {
-          type: 'paste-or-ctrl-v',
-          fallbackData: isKittyActive ? '\u001b[118;5u' : '\u0016',
-        }
-      }
-    }
-    if (!ctrlKey && shiftKey && !altKey && !metaKey && key === 'Insert') {
-      return { type: 'paste' }
-    }
-  }
-
-  if (key === 'Enter' && shiftKey && !ctrlKey && !altKey && !metaKey && !isKittyActive) {
-    return { type: 'send', data: '\u001b\r' }
-  }
-
-  return { type: 'passthrough' }
+  return (
+    platformAction ?? resolveShiftEnterShortcut(event, isKittyActive) ?? { type: 'passthrough' }
+  )
 }
 
 export interface HandledShortcutTracker {
