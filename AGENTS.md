@@ -52,7 +52,7 @@ pnpm build
 pnpm audit:boundaries
 ```
 
-- `pnpm test:ci` runs the fixed, deterministic contract suite (pure parsers, protocol/security boundaries, cross-platform CLI argument assembly, SQLite/service invariants) on macOS and Windows in `.github/workflows/ci.yml`. Keep volatile full-screen TUI heuristics, real-timer input-mutex tests, and real-PTY E2E suites out of `test:ci`; run them locally or before releases via `pnpm test`.
+- `pnpm test:ci` runs all of `tests/unit/` plus the SQLite service/recovery suites (`tests/integration/service.test.ts`, `tests/integration/recovery-manager.test.ts`) on macOS and Windows in `.github/workflows/ci.yml`. Prefer deterministic fake-timer unit tests over wall-clock sleeps, and put new long-lived behavior contracts in `tests/unit/` so they run automatically. Keep volatile full-screen TUI heuristics and real-PTY E2E suites out of `test:ci`; run them via `pnpm test`.
 - `pnpm audit:boundaries` verifies `out/main/kernel/index.js`, `out/main/cli/studio.js`, and `out/main/chunks/*.js` contain zero `electron` imports.
 
 Integration tests use real SQLite, real PTYs (`tests/fixtures/fake-cli.mjs`), and the real `studio` CLI—do not mock PTYs in end-to-end orchestration tests.
