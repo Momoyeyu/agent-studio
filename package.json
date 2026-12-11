@@ -17,6 +17,7 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "check": "biome check .",
+    "check:standards": "node scripts/check-code-standards.mjs",
     "format": "biome format --write .",
     "test": "vitest run",
     "test:ci": "vitest run tests/unit/presets-and-ansi.test.ts tests/unit/handoff-command.test.ts tests/unit/shortcuts.test.ts tests/unit/image-paste.test.ts tests/unit/terminal-theme.test.ts tests/unit/proxy-env.test.ts tests/unit/model-discovery.test.ts tests/unit/org-tree.test.ts tests/unit/ime-context.test.ts tests/unit/docs-sync.test.ts tests/unit/recovery.test.ts tests/unit/process-boundaries.test.ts tests/unit/switch-handoff.test.ts tests/unit/user-reports.test.ts tests/unit/reports-ui.test.ts tests/unit/inherited-env.test.ts tests/unit/v050-contracts.test.ts tests/unit/settings-sections.test.ts tests/unit/settings-nav.test.ts tests/unit/node-config.test.ts tests/unit/kernel-input-v050.test.ts tests/unit/shortcut-reference.test.ts tests/unit/skill-autoupdate.test.ts tests/unit/all-cli-session-capture.test.ts tests/unit/codex-no-daemon.test.ts tests/integration/service.test.ts",
