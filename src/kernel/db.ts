@@ -162,6 +162,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, crea
 CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
 CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
 CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_command_presets_order ON command_presets(is_builtin DESC, created_at ASC);
 `
 
 const parseJson = <T>(raw: unknown, fallback: T): T => {
@@ -865,6 +866,23 @@ export class StudioDb {
       toNode,
       taskId,
       name
+    )
+  }
+
+  hasNodeByName(taskId: string, name: string, excludeId?: string): boolean {
+    const row = excludeId
+      ? this.prepare(
+          'SELECT 1 FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE AND id != ? LIMIT 1'
+        ).get(taskId, name, excludeId)
+      : this.prepare(
+          'SELECT 1 FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE LIMIT 1'
+        ).get(taskId, name)
+    return row !== undefined
+  }
+
+  hasPendingRecoveryEntries(): boolean {
+    return Boolean(
+      this.prepare("SELECT 1 FROM recovery_entries WHERE state = 'pending' LIMIT 1").get()
     )
   }
 

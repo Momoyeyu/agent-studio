@@ -666,17 +666,16 @@ export class StudioService {
 
   private uniqueNodeName(taskId: string, desired: string): string {
     const base = desired.trim().replace(/\s+/g, '-') || 'worker'
-    if (!this.db.getNodeByName(taskId, base)) return base
+    if (!this.db.hasNodeByName(taskId, base)) return base
     for (let i = 2; i < 1000; i++) {
       const candidate = `${base}-${i}`
-      if (!this.db.getNodeByName(taskId, candidate)) return candidate
+      if (!this.db.hasNodeByName(taskId, candidate)) return candidate
     }
     throw new Error(`Cannot allocate unique node name for ${base}`)
   }
 
   async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
     const task = this.requireTask(input.task_id)
-    const project = this.requireProject(task.project_id)
     const parent =
       input.parent_id !== undefined && input.parent_id !== null
         ? this.resolveNode(task.id, input.parent_id, callerId)
@@ -699,7 +698,11 @@ export class StudioService {
     }
     const cwd = input.cwd?.trim()
       ? realpathSync(
-          resolve(isAbsolute(input.cwd) ? input.cwd : resolve(project.root_dir, input.cwd))
+          resolve(
+            isAbsolute(input.cwd)
+              ? input.cwd
+              : resolve(this.requireProject(task.project_id).root_dir, input.cwd)
+          )
         )
       : parent.cwd
 
@@ -749,7 +752,7 @@ export class StudioService {
         { autoStart: true }
       )
     }
-    return this.requireNode(node.id)
+    return input.start === false && !input.brief?.trim() ? node : this.requireNode(node.id)
   }
 
   renameNode(
@@ -761,8 +764,7 @@ export class StudioService {
     const node = this.resolveNode(taskId, target, callerId)
     const trimmed = nextName.trim()
     if (!trimmed) throw new Error('Node name cannot be empty')
-    const conflict = this.db.getNodeByName(taskId, trimmed)
-    if (conflict && conflict.id !== node.id) {
+    if (this.db.hasNodeByName(taskId, trimmed, node.id)) {
       throw new Error(`Node name "${trimmed}" already exists in this task`)
     }
     this.db.updateNode(node.id, { name: trimmed })
