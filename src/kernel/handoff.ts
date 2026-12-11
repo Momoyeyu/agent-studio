@@ -125,16 +125,22 @@ const pushUniqueBounded = (list: string[], value: string, maxChars: number) => {
 
 const parseJsonlTranscript = (
   brand: string,
-  raw: string
+  raw: string,
+  userLimit = 5,
+  assistantLimit = 3
 ): { users: string[]; assistants: string[] } => {
   const users: string[] = []
   const assistants: string[] = []
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('{')) continue
+  let end = raw.length
+  while (end > 0 && (users.length < userLimit || assistants.length < assistantLimit)) {
+    const nl = raw.lastIndexOf('\n', end - 1)
+    const line = raw.slice(nl + 1, end)
+    end = nl
+    const start = line.charCodeAt(0) === 123 ? 0 : line.search(/\S/)
+    if (start < 0 || line.charCodeAt(start) !== 123) continue
     let obj: Record<string, unknown>
     try {
-      obj = JSON.parse(trimmed) as Record<string, unknown>
+      obj = JSON.parse(line) as Record<string, unknown>
     } catch {
       continue
     }
@@ -235,6 +241,8 @@ const parseJsonlTranscript = (
       pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
     }
   }
+  users.reverse()
+  assistants.reverse()
   return { users, assistants }
 }
 
@@ -322,7 +330,12 @@ export const extractTranscriptDigest = (input: {
     try {
       let extracted: { users: string[]; assistants: string[] } = { users: [], assistants: [] }
       if (file.endsWith('.jsonl')) {
-        extracted = parseJsonlTranscript(input.brand, readTailUtf8(file))
+        extracted = parseJsonlTranscript(
+          input.brand,
+          readTailUtf8(file),
+          maxUsers > 0 ? maxUsers : Number.POSITIVE_INFINITY,
+          maxAssistants > 0 ? maxAssistants : Number.POSITIVE_INFINITY
+        )
       } else if (file.endsWith('.json')) {
         extracted = parseJsonChatTranscript(readTailUtf8(file))
       } else if (input.brand === 'opencode' && file.endsWith('.db')) {
