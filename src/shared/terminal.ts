@@ -58,11 +58,11 @@ const KERNEL_REPLY_TOKEN = [
   `${ESC}\\[\\?\\d+u`, // Kitty keyboard flags query reply
   `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`, // XTVERSION
   `${ESC}\\[\\d+;\\d+R`, // CPR (legacy modified-F3 excluded below)
-  `${ESC}\\[\\?\\d+;\\d+;\\d+R`, // DECXCPR (row;col;page)
+  `${ESC}\\[\\?\\d+;\\d+(?:;\\d+)?R`, // DECXCPR (row;col[;page])
 ].join('|')
 const KERNEL_REPLY_RE = new RegExp(`^(?:${KERNEL_REPLY_TOKEN})+$`, 'u')
 const CPR_ONLY_RE = new RegExp(`^(?:${ESC}\\[\\d+;\\d+R)+$`, 'u')
-const LEGACY_MODIFIED_F3_RE = new RegExp(`^(?:${ESC}\\[1;(?:[2-9]|[1-9]\\d+)R)+$`, 'u')
+const LEGACY_MODIFIED_F3_RE = new RegExp(`^(?:${ESC}\\[1;(?:[2-9]|1[0-6])R)+$`, 'u')
 
 export const isKernelAnsweredTerminalReply = (data: string): boolean => {
   if (!data || !KERNEL_REPLY_RE.test(data)) return false
@@ -152,6 +152,25 @@ export const isKittyKeyReleaseSeq = (data: string): boolean => {
   const seqs = parseKeySeqList(data)
   return seqs?.every((seq) => seq.event === 3) ?? false
 }
+
+const matchesCtrlKey = (data: string, c0: string, codePoint: number): boolean => {
+  if (!data) return false
+  if (c0 && data === c0) return true
+  const seqs = parseKeySeqList(data)
+  if (!seqs || seqs.length !== 1) return false
+  const seq = seqs[0]
+  if (!seq) return false
+  return seq.key === codePoint && seq.event !== 3 && effectiveMods(seq.mods) === 4
+}
+
+export const isCtrlXSeq = (data: string): boolean => matchesCtrlKey(data, '\u0018', 120)
+
+export const isCtrlNSeq = (data: string): boolean => matchesCtrlKey(data, '\u000e', 110)
+
+export const isCtrlSSeq = (data: string): boolean => matchesCtrlKey(data, '\u0013', 115)
+
+// Matches Kitty CSI-u (`\x1b[13;5u`) and modifyOtherKeys (`\x1b[27;5;13~`) Ctrl+Enter.
+export const isCtrlEnterSeq = (data: string): boolean => matchesCtrlKey(data, '', 13)
 
 export const isSubmitEnterSeq = (data: string): boolean => {
   if (!data) return false

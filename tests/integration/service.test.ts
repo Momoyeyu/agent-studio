@@ -667,3 +667,64 @@ describe('StudioService interaction escalation state', () => {
     }
   })
 })
+
+describe('StudioService message envelope noise reduction (v0.5.0)', () => {
+  it('keeps the <studio-message> header while dropping reply prompts on reports and discouraging ACKs on sends', async () => {
+    const { rootDir, db, service, pty } = createHarness()
+    const delivered: string[] = []
+    pty.isLive = () => true
+    pty.submitPrompt = async (_nodeId, payload) => {
+      delivered.push(payload)
+      return 'delivered'
+    }
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'envelope',
+        preset_id: 'claude',
+      })
+      const lead = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'dev-lead', preset_id: 'claude' },
+        root.id
+      )
+      const worker = await service.recruit(
+        { task_id: task.id, parent_id: lead.id, name: 'worker', preset_id: 'claude' },
+        root.id
+      )
+
+      await service.send({
+        task_id: task.id,
+        from_node_id: worker.id,
+        targets: [lead.id],
+        kind: 'report',
+        body: 'Done: kernel input ready.',
+      })
+      await service.send({
+        task_id: task.id,
+        from_node_id: lead.id,
+        targets: [worker.id],
+        kind: 'send',
+        body: 'Please run the gates.',
+      })
+
+      expect(delivered).toHaveLength(2)
+      expect(delivered[0]).toContain(
+        `<studio-message from="worker" from_id="${worker.id}" kind="report">`
+      )
+      expect(delivered[0]).toContain('Done: kernel input ready.')
+      expect(delivered[0]).toContain('No reply needed unless action is required.')
+      expect(delivered[0]).not.toContain('Reply to')
+      expect(delivered[0]).not.toContain('studio send')
+
+      expect(delivered[1]).toContain(
+        `<studio-message from="dev-lead" from_id="${lead.id}" kind="send">`
+      )
+      expect(delivered[1]).toContain('no ACKs')
+      expect(delivered[1]).toContain(`studio send ${lead.id} "..."`)
+      expect(delivered[1]).not.toContain('Reply to')
+    } finally {
+      db.close()
+    }
+  })
+})
