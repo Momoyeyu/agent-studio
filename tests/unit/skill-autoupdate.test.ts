@@ -72,6 +72,7 @@ describe('Skill & CLI shim automatic runtime sync', () => {
   let home = ''
   let binDir = ''
   let cliEntry = ''
+  let waitDelays: number[] = []
   const prevStudioHome = process.env.AGENT_STUDIO_HOME
 
   beforeEach(() => {
@@ -85,9 +86,15 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     process.env.AGENT_STUDIO_HOME = join(root, 'studio-home')
     fsMockState.renameHook = null
     fsMockState.renameCalls = []
+    waitDelays = []
+    vi.spyOn(Atomics, 'wait').mockImplementation((_array, _index, _value, timeout) => {
+      waitDelays.push(Number(timeout))
+      return 'timed-out'
+    })
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     fsMockState.renameHook = null
     if (prevStudioHome === undefined) delete process.env.AGENT_STUDIO_HOME
     else process.env.AGENT_STUDIO_HOME = prevStudioHome
@@ -238,6 +245,7 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     const status = syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
 
     expect(attempts).toBe(3)
+    expect(waitDelays).toEqual([50, 100])
     expect(status.up_to_date).toBe(true)
     expect(status.sync_errors).toEqual([])
     expect(readFileSync(lockedShim, 'utf8')).toContain(cliEntry)
@@ -268,6 +276,7 @@ describe('Skill & CLI shim automatic runtime sync', () => {
         expect.objectContaining({ path: lockedShim, error: expect.stringContaining('EPERM') }),
       ])
     )
+    expect(waitDelays).toEqual([50, 100, 200, 400, 50, 100, 200, 400])
     expect(listTempFiles(binDir)).toEqual([])
     expect(listTempFiles(home)).toEqual([])
 
@@ -314,6 +323,7 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     }
     const failed = syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
     expect(failed.sync_errors).toHaveLength(1)
+    expect(waitDelays).toEqual([50, 100, 200, 400])
 
     fsMockState.renameHook = null
     installAgentStudioSkill(home)

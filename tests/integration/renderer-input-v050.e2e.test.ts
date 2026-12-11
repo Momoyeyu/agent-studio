@@ -25,7 +25,7 @@ const waitFor = async (predicate: () => boolean, timeoutMs = 10000): Promise<boo
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (predicate()) return true
-    await sleep(80)
+    await sleep(20)
   }
   return false
 }
@@ -163,10 +163,12 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
         preset_id: cfg.id,
       })
       expect(await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE_TUI_READY'))).toBe(true)
-      // Leave the node unopened in the background, then open (hydrate) it.
-      await sleep(1200)
+      // Leave the node unopened in the background until the kernel answers its queries, then hydrate.
+      expect(
+        await waitFor(() => readRxTexts(rxLog).join('').includes(`\u001b[?${cfg.active}u`))
+      ).toBe(true)
       const view = await attachSimulatedRenderer(root)
-      await sleep(300)
+      await sleep(100)
 
       const allRx = readRxTexts(rxLog).join('')
       const ESC = '\u001b'

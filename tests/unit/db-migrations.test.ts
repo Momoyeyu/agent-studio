@@ -1,0 +1,118 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, describe, expect, it } from 'vitest'
+import { StudioDb } from '../../src/kernel/db.ts'
+
+const tempDirs: string[] = []
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const seedLegacyDb = (dbPath: string) => {
+  const raw = new DatabaseSync(dbPath)
+  raw.exec(`
+    CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, root_dir TEXT NOT NULL, emoji TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE tasks (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, name TEXT NOT NULL, root_node_id TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+    CREATE TABLE nodes (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      parent_id TEXT REFERENCES nodes(id),
+      name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('leader', 'worker')),
+      emoji TEXT,
+      preset_id TEXT NOT NULL,
+      model TEXT,
+      mode TEXT NOT NULL DEFAULT 'default',
+      cwd TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'stopped',
+      session_id TEXT,
+      unread_count INTEGER NOT NULL DEFAULT 0,
+      last_active_at INTEGER,
+      exit_code INTEGER,
+      auth_token TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE(task_id, name)
+    );
+    CREATE TABLE reports (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      node_id TEXT NOT NULL,
+      node_name TEXT NOT NULL,
+      preset_id TEXT,
+      emoji TEXT,
+      title TEXT,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    INSERT INTO projects VALUES ('p1', 'legacy', '/tmp/legacy', NULL, 1, 1);
+    INSERT INTO tasks VALUES ('t1', 'p1', 'legacy-task', 'root', 1, 1);
+    INSERT INTO nodes (id, task_id, parent_id, name, role, preset_id, cwd, auth_token, created_at, updated_at) VALUES
+      ('root',  't1', NULL,   'boss',   'leader', 'claude', '/tmp/legacy', 'tok', 100, 100),
+      ('child-b', 't1', 'root', 'beta', 'worker', 'claude', '/tmp/legacy', 'tok', 300, 300),
+      ('child-a', 't1', 'root', 'alpha', 'worker', 'codex', '/tmp/legacy', 'tok', 200, 200),
+      ('grand', 't1', 'child-a', 'leaf', 'worker', 'codex', '/tmp/legacy', 'tok', 400, 400);
+    INSERT INTO reports (id, task_id, node_id, node_name, body, created_at) VALUES
+      ('r1', 't1', 'root', 'boss', 'leader report', 1),
+      ('r2', 't1', 'gone', 'deleted-worker', 'orphan report', 2);
+  `)
+  raw.close()
+}
+
+describe('StudioDb legacy schema migrations', () => {
+  it('upgrades pre-cascade databases, backfills sort_order and report roles, cascades parent deletes, and is idempotent on reopen', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-migrate-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'legacy.db')
+    seedLegacyDb(dbPath)
+
+    for (const pass of [1, 2]) {
+      const db = new StudioDb(dbPath)
+      try {
+        expect(db.db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+        expect(db.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+
+        const fks = db.db.prepare('PRAGMA foreign_key_list(nodes)').all() as Array<{
+          from: string
+          on_delete: string
+        }>
+        expect(fks.find((fk) => fk.from === 'parent_id')?.on_delete).toBe('CASCADE')
+
+        const cols = (
+          db.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+        ).map((c) => c.name)
+        expect(cols).toEqual(
+          expect.arrayContaining([
+            'startup_command',
+            'detected_model',
+            'detected_model_source',
+            'sort_order',
+          ])
+        )
+
+        const byId = new Map(db.listNodes('t1').map((n) => [n.id, n]))
+        expect(byId.get('child-a')?.sort_order).toBe(0)
+        expect(byId.get('child-b')?.sort_order).toBe(1)
+        expect(byId.get('grand')?.sort_order).toBe(0)
+
+        const reports = db.listUserReports('t1')
+        expect(reports.find((r) => r.id === 'r1')?.node_role).toBe('leader')
+        expect(reports.find((r) => r.id === 'r2')?.node_role).toBe('worker')
+      } finally {
+        db.close()
+      }
+      if (pass === 2) break
+    }
+
+    const db = new StudioDb(dbPath)
+    try {
+      db.db.prepare('DELETE FROM nodes WHERE id = ?').run('root')
+      expect(db.listNodes('t1')).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+})
