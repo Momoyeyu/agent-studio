@@ -31,10 +31,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { StudioDb } from '../../src/kernel/db.ts'
+import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { ensureCliShims } from '../../src/kernel/paths.ts'
 import {
   computeBundledSkillHash,
   getAgentStudioSkillStatus,
+  installAgentStudioSkill,
   readSkillMarkdown,
   syncAgentStudioRuntime,
 } from '../../src/kernel/skill.ts'
@@ -286,5 +289,112 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     expect(recovered.cli_shim.up_to_date).toBe(true)
     expect(readFileSync(lockedSkill, 'utf8')).toBe(readSkillMarkdown())
     expect(readFileSync(lockedShim, 'utf8')).toContain(cliEntry)
+  })
+
+  it('preserves user notes in the skill root while pruning stale references, and honors force on manual reinstall', () => {
+    const claudeSkill = join(home, '.claude', 'skills', 'agent-studio')
+    mkdirSync(join(claudeSkill, 'references'), { recursive: true })
+    writeFileSync(join(claudeSkill, 'NOTES.md'), 'my personal notes', 'utf8')
+    writeFileSync(join(claudeSkill, 'references', 'legacy.md'), 'stale ref', 'utf8')
+
+    syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
+    expect(readFileSync(join(claudeSkill, 'NOTES.md'), 'utf8')).toBe('my personal notes')
+    expect(existsSync(join(claudeSkill, 'references', 'legacy.md'))).toBe(false)
+
+    fsMockState.renameCalls = []
+    const forced = syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry, force: true })
+    expect(forced.auto_updated).toBe(true)
+    expect(fsMockState.renameCalls.length).toBeGreaterThan(0)
+  })
+
+  it('clears reported file sync errors after the user repairs files externally via studio skill install', () => {
+    const lockedSkill = join(home, '.claude', 'skills', 'agent-studio', 'SKILL.md')
+    fsMockState.renameHook = (_oldPath, newPath) => {
+      if (newPath === lockedSkill) throw makeErrno('EACCES', 'permission denied, rename')
+    }
+    const failed = syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
+    expect(failed.sync_errors).toHaveLength(1)
+
+    fsMockState.renameHook = null
+    installAgentStudioSkill(home)
+
+    const reported = getAgentStudioSkillStatus(home, [], cliEntry, binDir)
+    expect(reported.up_to_date).toBe(true)
+    expect(reported.sync_errors).toEqual([])
+  })
+
+  it('bootstrap syncs Skill and CLI without altering node session_ids or spawning stopped nodes', async () => {
+    const dbPath = join(root, 'studio.db')
+    const seedDb = new StudioDb(dbPath)
+    const project = seedDb.createProject({ name: 'p', root_dir: root })
+    const now = Date.now()
+    seedDb.insertTaskWithRoot(
+      {
+        id: 't-1',
+        project_id: project.id,
+        name: 't',
+        root_node_id: 'n-root',
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: 'n-root',
+        task_id: 't-1',
+        parent_id: null,
+        name: 'root',
+        role: 'leader',
+        emoji: null,
+        preset_id: 'claude',
+        model: null,
+        mode: 'default',
+        startup_command: null,
+        cwd: root,
+        status: 'running',
+        session_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        sort_order: 0,
+        unread_count: 0,
+        last_active_at: now,
+        exit_code: null,
+        created_at: now,
+        updated_at: now,
+      },
+      'seed-root-token'
+    )
+    seedDb.createNode({
+      id: 'n-stopped',
+      task_id: 't-1',
+      parent_id: 'n-root',
+      name: 'stopped',
+      role: 'worker',
+      emoji: null,
+      preset_id: 'claude',
+      model: null,
+      mode: 'default',
+      startup_command: null,
+      cwd: root,
+      status: 'stopped',
+      session_id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      last_active_at: now,
+      exit_code: null,
+    })
+    seedDb.close()
+
+    const prevSkillHome = process.env.AGENT_STUDIO_SKILL_HOME
+    process.env.AGENT_STUDIO_SKILL_HOME = home
+    const kernel = await bootstrapKernel({ dbPath, masterToken: 'test-token', autoRestore: false })
+    try {
+      const status = getAgentStudioSkillStatus(home, kernel.db.listPresets(), cliEntry, binDir)
+      expect(status.installed).toBe(true)
+      expect(status.skill_hash).toBe(computeBundledSkillHash())
+      expect(kernel.db.getNode('n-root')?.session_id).toBe('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+      const stopped = kernel.db.getNode('n-stopped')
+      expect(stopped?.session_id).toBe('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+      expect(stopped?.status).toBe('stopped')
+      expect(kernel.pty.isLive('n-stopped')).toBe(false)
+    } finally {
+      await kernel.shutdown()
+      if (prevSkillHome === undefined) delete process.env.AGENT_STUDIO_SKILL_HOME
+      else process.env.AGENT_STUDIO_SKILL_HOME = prevSkillHome
+    }
   })
 })
