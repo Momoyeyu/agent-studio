@@ -84,7 +84,7 @@ export class StudioService {
     private readonly emit: {
       projects: () => void
       tasks: (projectId: string) => void
-      nodes: (taskId: string) => void
+      nodes: (taskId: string, nodes?: AgentNode[] | null) => void
       presets: () => void
       handoff?: (state: NodeHandoffState) => void
       handoffCleared?: (nodeId: string) => void
@@ -151,16 +151,40 @@ export class StudioService {
     return { ok: true }
   }
 
-  private staticModelFields(node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>) {
-    const detected = node.model?.trim() ? null : detectStaticNodeModel(this.db, node)
+  private resolvePresetId(
+    presets: CommandPreset[],
+    presetRef: string | null | undefined,
+    startupCommand: string | null,
+    fallbackRef = ''
+  ): string {
+    if (startupCommand) {
+      const inferred = inferPresetFromStartupCommand(presets, startupCommand).preset
+      if (inferred) return inferred.id
+      return presetRef?.trim() ? resolvePreset(this.db, presetRef, presets).preset.id : 'custom'
+    }
+    return resolvePreset(this.db, presetRef?.trim() || fallbackRef, presets).preset.id
+  }
+
+  private staticModelFields(
+    presetId: string,
+    model: string | null,
+    startupCommand: string | null,
+    presets: CommandPreset[]
+  ) {
+    const detected = model?.trim()
+      ? null
+      : detectStaticNodeModel(
+          this.db,
+          { preset_id: presetId, startup_command: startupCommand },
+          presets
+        )
     return {
       detected_model: detected,
       detected_model_source: detected ? ('config' as const) : null,
     }
   }
 
-  private backfillStaticModels(nodes: AgentNode[]) {
-    const presets = this.db.listPresets()
+  private backfillStaticModels(nodes: AgentNode[], presets: CommandPreset[]) {
     for (const node of nodes) {
       if (this.staticModelProbed.has(node.id)) continue
       this.staticModelProbed.add(node.id)
@@ -178,13 +202,14 @@ export class StudioService {
   }
 
   snapshot(): StudioSnapshot {
+    const presets = this.db.listPresets()
     const nodes = this.db.listNodes()
-    this.backfillStaticModels(nodes)
+    this.backfillStaticModels(nodes, presets)
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
       nodes,
-      presets: this.db.listPresets(),
+      presets,
       handoffs: [...this.handoffs.values()],
       interactions: [...this.interactions.values()],
     }
@@ -195,20 +220,20 @@ export class StudioService {
   }
 
   private clearInteractionState(nodeId: string) {
-    const taskId = this.interactions.get(nodeId)?.task_id ?? this.db.getNode(nodeId)?.task_id
     this.activeInteractionKeys.delete(nodeId)
     this.dismissedInteractionKeys.delete(nodeId)
-    if (this.interactions.delete(nodeId)) {
-      this.emit.interactionCleared?.(nodeId, taskId)
+    const existing = this.interactions.get(nodeId)
+    if (existing && this.interactions.delete(nodeId)) {
+      this.emit.interactionCleared?.(nodeId, existing.task_id)
     }
   }
 
   dismissInteraction(nodeId: string) {
     const activeKey = this.activeInteractionKeys.get(nodeId)
     if (activeKey) this.dismissedInteractionKeys.set(nodeId, activeKey)
-    const taskId = this.interactions.get(nodeId)?.task_id ?? this.db.getNode(nodeId)?.task_id
-    if (this.interactions.delete(nodeId)) {
-      this.emit.interactionCleared?.(nodeId, taskId)
+    const existing = this.interactions.get(nodeId)
+    if (existing && this.interactions.delete(nodeId)) {
+      this.emit.interactionCleared?.(nodeId, existing.task_id)
     }
   }
 
@@ -534,7 +559,7 @@ export class StudioService {
     const key = stripMentionPrefix(target)
     if (key === 'children') {
       if (!callerId) throw new Error('"children" requires a caller node')
-      return this.db.listNodes(taskId).filter((n) => n.parent_id === callerId)
+      return this.db.listChildren(callerId)
     }
     if (key === 'all' || target.trim() === '*') {
       return this.db.listNodes(taskId).filter((n) => n.id !== callerId)
@@ -575,17 +600,8 @@ export class StudioService {
   async createTask(input: CreateTaskInput): Promise<{ task: Task; root: AgentNode }> {
     const project = this.requireProject(input.project_id)
     const startupCommand = input.startup_command?.trim() || null
-    let presetId = 'custom'
-    if (startupCommand) {
-      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), startupCommand)
-      if (inferred.preset) {
-        presetId = inferred.preset.id
-      } else if (input.preset_id?.trim()) {
-        presetId = resolvePreset(this.db, input.preset_id).preset.id
-      }
-    } else {
-      presetId = resolvePreset(this.db, input.preset_id ?? '').preset.id
-    }
+    const presets = this.db.listPresets()
+    const presetId = this.resolvePresetId(presets, input.preset_id, startupCommand)
     const now = Date.now()
     const rootId = shortNodeId()
     const task: Task = {
@@ -606,11 +622,7 @@ export class StudioService {
       emoji: null,
       preset_id: presetId,
       model: rootModel,
-      ...this.staticModelFields({
-        preset_id: presetId,
-        model: rootModel,
-        startup_command: startupCommand,
-      }),
+      ...this.staticModelFields(presetId, rootModel, startupCommand, presets),
       mode: startupCommand ? 'default' : (input.mode ?? 'default'),
       startup_command: startupCommand,
       cwd: project.root_dir,
@@ -625,29 +637,29 @@ export class StudioService {
     }
     ensureTaskWorkspace(project.root_dir, task, [root])
     this.db.insertTaskWithRoot(task, root, randomUUID() + randomUUID())
-    this.syncTaskManifest(task.id)
     this.emit.tasks(project.id)
     await this.pty.start(root.id)
     return { task, root: this.requireNode(rootId) }
   }
 
-  private syncTaskManifest(taskId: string) {
-    const task = this.db.getTask(taskId)
-    if (!task) return
-    const project = this.db.getProject(task.project_id)
-    if (!project) return
+  private syncTaskManifest(task: Task): AgentNode[] | null {
+    const rootDir = this.db.getTaskRootDir(task.id)
+    if (!rootDir) return null
+    const nodes = this.db.listNodes(task.id)
     try {
-      writeTaskManifest(project.root_dir, task, this.db.listNodes(taskId))
+      writeTaskManifest(rootDir, task, nodes)
     } catch {
       // Best-effort workspace metadata sync; SQLite remains source of truth.
     }
+    return nodes
   }
 
   renameTask(id: string, name: string) {
     const task = this.requireTask(id)
     if (!name.trim()) throw new Error('Task name cannot be empty')
     this.db.renameTask(id, name)
-    this.syncTaskManifest(id)
+    const updated = this.db.getTask(id)
+    if (updated) this.syncTaskManifest(updated)
     this.emit.tasks(task.project_id)
   }
 
@@ -662,41 +674,37 @@ export class StudioService {
 
   private uniqueNodeName(taskId: string, desired: string): string {
     const base = desired.trim().replace(/\s+/g, '-') || 'worker'
-    if (!this.db.getNodeByName(taskId, base)) return base
+    if (!this.db.hasNodeByName(taskId, base)) return base
     for (let i = 2; i < 1000; i++) {
       const candidate = `${base}-${i}`
-      if (!this.db.getNodeByName(taskId, candidate)) return candidate
+      if (!this.db.hasNodeByName(taskId, candidate)) return candidate
     }
     throw new Error(`Cannot allocate unique node name for ${base}`)
   }
 
   async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
     const task = this.requireTask(input.task_id)
-    const project = this.requireProject(task.project_id)
-    const parentId =
+    const parent =
       input.parent_id !== undefined && input.parent_id !== null
-        ? this.resolveNode(task.id, input.parent_id, callerId).id
-        : (callerId ?? task.root_node_id)
-    const parent = this.requireNode(parentId)
+        ? this.resolveNode(task.id, input.parent_id, callerId)
+        : this.requireNode(callerId ?? task.root_node_id)
     if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
 
     const startupCommand = input.startup_command?.trim() || null
-    let presetId = 'custom'
-    if (startupCommand) {
-      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), startupCommand)
-      if (inferred.preset) {
-        presetId = inferred.preset.id
-      } else if (input.preset_id?.trim()) {
-        presetId = resolvePreset(this.db, input.preset_id).preset.id
-      }
-    } else {
-      const fallbackRef =
-        input.preset_id?.trim() || (parent.preset_id !== 'custom' ? parent.preset_id : '')
-      presetId = resolvePreset(this.db, fallbackRef).preset.id
-    }
+    const presets = this.db.listPresets()
+    const presetId = this.resolvePresetId(
+      presets,
+      input.preset_id,
+      startupCommand,
+      parent.preset_id !== 'custom' ? parent.preset_id : ''
+    )
     const cwd = input.cwd?.trim()
       ? realpathSync(
-          resolve(isAbsolute(input.cwd) ? input.cwd : resolve(project.root_dir, input.cwd))
+          resolve(
+            isAbsolute(input.cwd)
+              ? input.cwd
+              : resolve(this.requireProject(task.project_id).root_dir, input.cwd)
+          )
         )
       : parent.cwd
 
@@ -715,11 +723,7 @@ export class StudioService {
       emoji: null,
       preset_id: presetId,
       model: nodeModel,
-      ...this.staticModelFields({
-        preset_id: presetId,
-        model: nodeModel,
-        startup_command: startupCommand,
-      }),
+      ...this.staticModelFields(presetId, nodeModel, startupCommand, presets),
       mode,
       startup_command: startupCommand,
       cwd,
@@ -728,8 +732,7 @@ export class StudioService {
       last_active_at: null,
       exit_code: null,
     })
-    this.syncTaskManifest(task.id)
-    this.emit.nodes(task.id)
+    this.emit.nodes(task.id, this.syncTaskManifest(task))
 
     if (input.start !== false) {
       await this.pty.start(node.id)
@@ -746,7 +749,7 @@ export class StudioService {
         { autoStart: true }
       )
     }
-    return this.requireNode(node.id)
+    return input.start === false && !input.brief?.trim() ? node : this.requireNode(node.id)
   }
 
   renameNode(
@@ -758,13 +761,12 @@ export class StudioService {
     const node = this.resolveNode(taskId, target, callerId)
     const trimmed = nextName.trim()
     if (!trimmed) throw new Error('Node name cannot be empty')
-    const conflict = this.db.getNodeByName(taskId, trimmed)
-    if (conflict && conflict.id !== node.id) {
+    if (this.db.hasNodeByName(taskId, trimmed, node.id)) {
       throw new Error(`Node name "${trimmed}" already exists in this task`)
     }
     this.db.updateNode(node.id, { name: trimmed })
-    this.syncTaskManifest(taskId)
-    this.emit.nodes(taskId)
+    const task = this.db.getTask(taskId)
+    this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
     return this.requireNode(node.id)
   }
 
@@ -783,9 +785,8 @@ export class StudioService {
       dest.id,
       position
     )
-    this.syncTaskManifest(taskId)
+    this.emit.nodes(taskId, this.syncTaskManifest(task))
     if (promotedRoot) this.emit.tasks(task.project_id)
-    this.emit.nodes(taskId)
     return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
   }
 
@@ -819,8 +820,8 @@ export class StudioService {
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target)
     this.db.updateNode(node.id, { session_id: sessionId?.trim() || null })
-    this.syncTaskManifest(taskId)
-    this.emit.nodes(taskId)
+    const task = this.db.getTask(taskId)
+    this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
     if (restart) {
       await this.pty.stop(node.id)
       await this.pty.start(node.id)
@@ -829,10 +830,10 @@ export class StudioService {
   }
 
   private resolvePresetMetadata(
+    presets: CommandPreset[],
     presetId: string,
     startupCommand: string | null
   ): { preset: CommandPreset | null; brand: string; label: string } {
-    const presets = this.db.listPresets()
     if (startupCommand?.trim()) {
       const inferred = inferPresetFromStartupCommand(presets, startupCommand)
       if (inferred.preset) {
@@ -850,7 +851,7 @@ export class StudioService {
     }
     if (presetId && presetId !== 'custom') {
       try {
-        const resolved = resolvePreset(this.db, presetId)
+        const resolved = resolvePreset(this.db, presetId, presets)
         return {
           preset: resolved.preset,
           brand: resolved.capabilities?.brand ?? resolved.preset.id,
@@ -895,7 +896,12 @@ export class StudioService {
     this.pty.flushSessionCapture(initialNode.id)
     const prevNode = this.requireNode(initialNode.id)
 
-    const prevMeta = this.resolvePresetMetadata(prevNode.preset_id, prevNode.startup_command)
+    const presets = this.db.listPresets()
+    const prevMeta = this.resolvePresetMetadata(
+      presets,
+      prevNode.preset_id,
+      prevNode.startup_command
+    )
     const prevEffectiveSessionId =
       prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
     const prevLog = this.pty.getLogFileInfo(prevNode)
@@ -909,22 +915,13 @@ export class StudioService {
         ? stripSessionResumeArgs(rawStartupCmd).command.trim() || null
         : rawStartupCmd
     let nextPresetId = prevNode.preset_id
-    if (nextStartupCmd) {
-      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), nextStartupCmd)
-      if (inferred.preset) {
-        nextPresetId = inferred.preset.id
-      } else if (input.preset_id?.trim()) {
-        nextPresetId = resolvePreset(this.db, input.preset_id).preset.id
-      } else {
-        nextPresetId = 'custom'
-      }
-    } else if (input.preset_id?.trim()) {
-      nextPresetId = resolvePreset(this.db, input.preset_id).preset.id
-    } else if (prevNode.preset_id === 'custom') {
+    if (nextStartupCmd || input.preset_id?.trim()) {
+      nextPresetId = this.resolvePresetId(presets, input.preset_id, nextStartupCmd)
+    } else if (nextPresetId === 'custom') {
       throw new Error('请选择目标 CLI 预设或填写自定义启动指令')
     }
 
-    const nextMeta = this.resolvePresetMetadata(nextPresetId, nextStartupCmd)
+    const nextMeta = this.resolvePresetMetadata(presets, nextPresetId, nextStartupCmd)
     const nextModel = nextStartupCmd
       ? null
       : input.model !== undefined
@@ -1035,11 +1032,7 @@ export class StudioService {
             detected_model: prevNode.detected_model ?? null,
             detected_model_source: prevNode.detected_model_source,
           }
-        : this.staticModelFields({
-            preset_id: nextPresetId,
-            model: nextModel,
-            startup_command: nextStartupCmd,
-          })
+        : this.staticModelFields(nextPresetId, nextModel, nextStartupCmd, presets)
 
     this.db.updateNode(prevNode.id, {
       preset_id: nextPresetId,
@@ -1049,8 +1042,7 @@ export class StudioService {
       startup_command: nextStartupCmd,
       session_id: nextSessionId,
     })
-    this.syncTaskManifest(task.id)
-    this.emit.nodes(task.id)
+    this.emit.nodes(task.id, this.syncTaskManifest(task))
 
     const updatedNode = this.requireNode(prevNode.id)
     if (shouldStart) {
@@ -1135,10 +1127,17 @@ export class StudioService {
       throw new Error('Cannot delete the root leader; delete the task instead')
     }
     const all = this.db.listNodes(taskId)
+    const childrenByParent = new Map<string, AgentNode[]>()
+    for (const n of all) {
+      if (!n.parent_id) continue
+      const siblings = childrenByParent.get(n.parent_id)
+      if (siblings) siblings.push(n)
+      else childrenByParent.set(n.parent_id, [n])
+    }
     const toDelete: AgentNode[] = []
     const collect = (current: AgentNode) => {
       toDelete.push(current)
-      for (const child of all.filter((n) => n.parent_id === current.id)) collect(child)
+      for (const child of childrenByParent.get(current.id) ?? []) collect(child)
     }
     collect(node)
     if (toDelete.length > 1 && !options.recursive) {
@@ -1150,43 +1149,60 @@ export class StudioService {
         `Node "${node.name}" has child nodes (${children}); pass --recursive to delete the subtree`
       )
     }
-    for (const item of toDelete.reverse()) {
+    const deletedIds = new Set<string>()
+    for (const item of toDelete) {
       await this.pty.stop(item.id)
       this.dismissHandoff(item.id)
       this.agentHandoffCooldowns.delete(item.id)
+      this.staticModelProbed.delete(item.id)
       this.clearInteractionState(item.id)
-      this.db.deleteNode(item.id)
+      deletedIds.add(item.id)
     }
-    const remainingChildren = this.db.listNodes(taskId).some((n) => n.parent_id === node.parent_id)
-    if (node.parent_id && !remainingChildren && node.parent_id !== task.root_node_id) {
+    const orderedIds = toDelete.map((n) => n.id).reverse()
+    this.db.deleteNodes(taskId, orderedIds)
+    if (
+      node.parent_id &&
+      node.parent_id !== task.root_node_id &&
+      (childrenByParent.get(node.parent_id) ?? []).every((n) => deletedIds.has(n.id))
+    ) {
       this.db.updateNode(node.parent_id, { role: 'worker' })
     }
-    this.syncTaskManifest(taskId)
-    this.emit.nodes(taskId)
-    return { deleted_ids: toDelete.map((n) => n.id) }
+    this.emit.nodes(taskId, this.syncTaskManifest(task))
+    return { deleted_ids: orderedIds }
   }
 
   status(taskId: string, target?: string, callerId?: string | null) {
-    const nodes = target
+    const selected = target
       ? this.resolveTargets(taskId, target, callerId)
       : callerId
         ? [this.requireNode(callerId)]
-        : this.db.listNodes(taskId)
-    const all = this.db.listNodes(taskId)
+        : null
+    const nodes = selected ?? this.db.listNodes(taskId)
+    let childCounts: Map<string, number> | null = null
+    if (!selected) {
+      childCounts = new Map<string, number>()
+      for (const node of nodes) {
+        if (node.parent_id) {
+          childCounts.set(node.parent_id, (childCounts.get(node.parent_id) ?? 0) + 1)
+        }
+      }
+    }
     return nodes.map((n) => ({
       ...n,
-      children_count: all.filter((c) => c.parent_id === n.id).length,
+      children_count: childCounts ? (childCounts.get(n.id) ?? 0) : this.db.countChildren(n.id),
       live: this.pty.isLive(n.id),
       pending_interaction: this.interactions.get(n.id) ?? null,
     }))
   }
 
   peek(taskId: string, target: string, lines = 60, callerId?: string | null) {
-    return this.resolveTargets(taskId, target, callerId).map((node) => ({
+    const nodes = this.resolveTargets(taskId, target, callerId)
+    const rootDir = nodes.length > 0 ? this.db.getTaskRootDir(taskId) : null
+    return nodes.map((node) => ({
       node_id: node.id,
       name: node.name,
       status: node.status,
-      output: this.pty.peek(node, lines),
+      output: this.pty.peek(node, lines, rootDir),
     }))
   }
 

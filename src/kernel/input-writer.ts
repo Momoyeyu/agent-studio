@@ -94,11 +94,12 @@ const normalizeScreenLines = (
         lines: options.lines ?? 30,
         maxBytes: options.maxBytes ?? 8192,
       })
-  return rendered
-    .replaceAll('\r\n', '\n')
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0)
+  const lines: string[] = []
+  for (const raw of rendered.split('\n')) {
+    const line = raw.trimEnd()
+    if (line.length > 0) lines.push(line)
+  }
+  return lines
 }
 
 const isBusyActivityLine = (line: string): boolean =>
@@ -184,20 +185,20 @@ export interface InteractivePromptMatch {
 export const detectInteractivePrompt = (
   screenOrRaw: string,
   options: { preRendered?: boolean } = {}
+): InteractivePromptMatch | null =>
+  detectInteractivePromptLines(
+    normalizeScreenLines(screenOrRaw, {
+      preRendered: options.preRendered,
+      lines: 32,
+      maxBytes: 8192,
+    })
+  )
+
+const detectInteractivePromptLines = (
+  nonEmpty: string[],
+  busyScreen = isAgentBusyLines(nonEmpty)
 ): InteractivePromptMatch | null => {
-  const nonEmpty = normalizeScreenLines(screenOrRaw, {
-    preRendered: options.preRendered,
-    lines: 32,
-    maxBytes: 8192,
-  })
-  if (nonEmpty.length === 0) return null
-  const bottomWindow = nonEmpty.slice(-12)
-  if (
-    bottomWindow.some(isBusyActivityLine) ||
-    (isAgentBusyScreen(screenOrRaw, options) && !isInteractiveDialogWithCancelFooter(nonEmpty))
-  ) {
-    return null
-  }
+  if (nonEmpty.length === 0 || busyScreen) return null
   const recent = nonEmpty.slice(-28)
   const lastIndex = recent.length - 1
   if (lastIndex < 0) return null
@@ -240,8 +241,8 @@ export const detectInteractivePrompt = (
         sawStrongDialogCue = true
       }
     } else if (
-      BOX_BORDER_RE.test(line) &&
       sawStrongDialogCue &&
+      BOX_BORDER_RE.test(line) &&
       !TIP_OR_TOOL_SUBLINE_RE.test(line)
     ) {
       if (depth <= 14) sawDialogCue = true
@@ -274,10 +275,10 @@ export const detectInteractivePrompt = (
       (sawDialogCue && sawSiblingOption) ||
       (sawSiblingOption && shortNumberedOptions >= 2)
 
-    if (TRUST_BLOCKER_RE.test(line) && hasMenuContext) {
+    if (hasMenuContext && TRUST_BLOCKER_RE.test(line)) {
       consider('trust', 6, i)
     }
-    if (MIGRATION_BLOCKER_RE.test(line) && hasMenuContext) {
+    if (hasMenuContext && MIGRATION_BLOCKER_RE.test(line)) {
       consider('migration', 5, i)
     }
     if (QUESTION_STRONG_RE.test(line)) {
@@ -286,22 +287,23 @@ export const detectInteractivePrompt = (
       consider('question', 3.5, i)
     }
     if (
+      (hasMenuContext || (depth <= 6 && sawSiblingOption)) &&
       LOGIN_BLOCKER_RE.test(line) &&
-      (hasMenuContext || (depth <= 6 && sawSiblingOption && !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line)))
+      (hasMenuContext || !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line))
     ) {
       consider('login', 4, i)
     }
-    if (PERMISSION_BLOCKER_RE.test(line) && hasMenuContext) {
+    if (hasMenuContext && PERMISSION_BLOCKER_RE.test(line)) {
       consider('permission', 3, i)
     }
-    if (QUESTION_CUE_RE.test(line) && sawDialogCue) {
+    if (sawDialogCue && QUESTION_CUE_RE.test(line)) {
       sawPickerCue = true
       consider('question', 2.5, i)
     }
-    if (QUESTION_HEADER_RE.test(line) && sawDialogCue) {
+    if (sawDialogCue && QUESTION_HEADER_RE.test(line)) {
       consider('question', 2.5, i)
     }
-    if (YES_NO_PROMPT_RE.test(line) && depth <= 5) {
+    if (depth <= 5 && YES_NO_PROMPT_RE.test(line)) {
       const kind = /allow|proceed|run|execute|delete|overwrite|install|continue/i.test(line)
         ? 'permission'
         : 'question'
@@ -339,15 +341,15 @@ export const detectInteractivePrompt = (
       sawStrongDialogCue = true
       sawPickerCue = true
       if (menuCursorIndex < 0) menuCursorIndex = i
-    } else if (PRIMARY_OPTION_CURSOR_RE.test(line) && (sawSiblingOption || sawDialogCue)) {
+    } else if ((sawSiblingOption || sawDialogCue) && PRIMARY_OPTION_CURSOR_RE.test(line)) {
       sawDialogCue = true
       if (sawSiblingOption) sawStrongDialogCue = true
       if (menuCursorIndex < 0) menuCursorIndex = i
     } else if (
-      BULLET_OPTION_CURSOR_RE.test(line) &&
-      !TOOL_ACTIVITY_LINE_RE.test(line) &&
       sawPickerCue &&
-      (sawSiblingOption || sawDialogCue)
+      (sawSiblingOption || sawDialogCue) &&
+      BULLET_OPTION_CURSOR_RE.test(line) &&
+      !TOOL_ACTIVITY_LINE_RE.test(line)
     ) {
       sawDialogCue = true
     }
@@ -715,44 +717,45 @@ export const encodeTerminalKeySteps = (
 export const isAgentBusyScreen = (
   screenOrRaw: string,
   options: { preRendered?: boolean } = {}
-): boolean => {
-  const nonEmpty = normalizeScreenLines(screenOrRaw, {
-    preRendered: options.preRendered,
-    lines: 30,
-    maxBytes: 8192,
-  })
-  const bottom = nonEmpty.slice(-12)
-  if (bottom.some(isBusyActivityLine) || bottom.some((line) => ESC_INTERRUPT_RE.test(line))) {
-    return true
+): boolean =>
+  isAgentBusyLines(
+    normalizeScreenLines(screenOrRaw, {
+      preRendered: options.preRendered,
+      lines: 30,
+      maxBytes: 8192,
+    })
+  )
+
+const isAgentBusyLines = (nonEmpty: string[]): boolean => {
+  let sawInterruptHint = false
+  for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
+    const line = nonEmpty[i] ?? ''
+    if (isBusyActivityLine(line) || ESC_INTERRUPT_RE.test(line)) return true
+    if (!sawInterruptHint && INTERRUPT_HINT_RE.test(line)) sawInterruptHint = true
   }
-  if (bottom.some((line) => INTERRUPT_HINT_RE.test(line))) {
-    return !isInteractiveDialogWithCancelFooter(nonEmpty)
-  }
-  return false
+  return sawInterruptHint ? !isInteractiveDialogWithCancelFooter(nonEmpty) : false
 }
 
 export const isPromptReady = (
   tailRaw: string,
   capabilities: PresetCapabilities | null | undefined,
   options: { preRendered?: boolean } = {}
+): boolean =>
+  isPromptReadyLines(
+    normalizeScreenLines(tailRaw, {
+      preRendered: options.preRendered,
+      lines: 30,
+      maxBytes: 8192,
+    }),
+    capabilities
+  )
+
+const matchesPromptRegion = (
+  nonEmpty: string[],
+  capabilities: PresetCapabilities | null | undefined
 ): boolean => {
-  const nonEmpty = normalizeScreenLines(tailRaw, {
-    preRendered: options.preRendered,
-    lines: 30,
-    maxBytes: 8192,
-  })
-  if (nonEmpty.length === 0) return false
-  const fullTail = nonEmpty.join('\n')
-  if (detectInteractiveBlocker(fullTail, { preRendered: true })) return false
-  const bottom = nonEmpty.slice(-12)
-  for (const line of bottom) {
-    if (INTERRUPT_HINT_RE.test(line)) return false
-    if (BRAILLE_SPINNER_LINE_RE.test(line)) return false
-    if (ACTIVE_PROGRESS_LINE_RE.test(line)) return false
-  }
-  const promptRegion = nonEmpty.slice(-15).join('\n')
   if (capabilities?.prompt_ready) {
-    return capabilities.prompt_ready.test(promptRegion)
+    return capabilities.prompt_ready.test(nonEmpty.slice(-15).join('\n'))
   }
   const lastThree = nonEmpty.slice(-3).join('\n')
   if (GENERIC_CLI_PROMPT_RE.test(lastThree)) return true
@@ -760,6 +763,32 @@ export const isPromptReady = (
   if (POSIX_SHELL_PROMPT_RE.test(lastLine)) return true
   if (ZSH_PERCENT_PROMPT_RE.test(lastLine) && !/\d%\s*$/.test(lastLine)) return true
   return false
+}
+
+const isPromptReadyLines = (
+  nonEmpty: string[],
+  capabilities: PresetCapabilities | null | undefined
+): boolean => {
+  if (nonEmpty.length === 0 || !matchesPromptRegion(nonEmpty, capabilities)) return false
+  const bottom = nonEmpty.slice(-12)
+  for (const line of bottom) {
+    if (INTERRUPT_HINT_RE.test(line)) return false
+    if (BRAILLE_SPINNER_LINE_RE.test(line)) return false
+    if (ACTIVE_PROGRESS_LINE_RE.test(line)) return false
+  }
+  return !detectInteractivePromptLines(nonEmpty)
+}
+
+export const analyzeRenderedScreen = (
+  screen: string,
+  capabilities: PresetCapabilities | null | undefined
+): { prompt: InteractivePromptMatch | null; busy: boolean; ready: boolean } => {
+  const nonEmpty = normalizeScreenLines(screen, { preRendered: true })
+  const busyScreen = isAgentBusyLines(nonEmpty)
+  const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
+  const busy = busyScreen && !prompt
+  const ready = !busy && !prompt && isPromptReadyLines(nonEmpty, capabilities)
+  return { prompt, busy, ready }
 }
 
 const hasUnsubmittedPasteInInputBox = (screen: string, firstLineSnippet: string): boolean => {
