@@ -58,10 +58,11 @@ const KERNEL_REPLY_TOKEN = [
   `${ESC}\\[\\?\\d+u`, // Kitty keyboard flags query reply
   `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`, // XTVERSION
   `${ESC}\\[\\d+;\\d+R`, // CPR (legacy modified-F3 excluded below)
+  `${ESC}\\[\\?\\d+;\\d+;\\d+R`, // DECXCPR (row;col;page)
 ].join('|')
 const KERNEL_REPLY_RE = new RegExp(`^(?:${KERNEL_REPLY_TOKEN})+$`, 'u')
 const CPR_ONLY_RE = new RegExp(`^(?:${ESC}\\[\\d+;\\d+R)+$`, 'u')
-const LEGACY_MODIFIED_F3_RE = new RegExp(`^(?:${ESC}\\[1;\\d+R)+$`, 'u')
+const LEGACY_MODIFIED_F3_RE = new RegExp(`^(?:${ESC}\\[1;(?:[2-9]|[1-9]\\d+)R)+$`, 'u')
 
 export const isKernelAnsweredTerminalReply = (data: string): boolean => {
   if (!data || !KERNEL_REPLY_RE.test(data)) return false

@@ -10,7 +10,9 @@ describe('v0.5.0 shared contracts: kernel-answered terminal replies', () => {
     expect(isKernelAnsweredTerminalReply('\x1bP>|xterm.js(6.0.0)\x1b\\')).toBe(true)
     expect(isKernelAnsweredTerminalReply('\x1b[?1;2c')).toBe(true)
     expect(isKernelAnsweredTerminalReply('\x1b[?62;22c')).toBe(true)
+    expect(isKernelAnsweredTerminalReply('\x1b[1;1R')).toBe(true) // CPR at home position
     expect(isKernelAnsweredTerminalReply('\x1b[12;40R')).toBe(true)
+    expect(isKernelAnsweredTerminalReply('\x1b[?1;1;1R')).toBe(true) // DECXCPR
     expect(isKernelAnsweredTerminalReply('\x1bP>|xterm.js(6.0.0)\x1b\\\x1b[?0u\x1b[?1;2c')).toBe(
       true
     )
@@ -25,6 +27,8 @@ describe('v0.5.0 shared contracts: kernel-answered terminal replies', () => {
     expect(isKernelAnsweredTerminalReply('\x1b[27;9;107~')).toBe(false) // Cmd+K (modifyOtherKeys)
     expect(isKernelAnsweredTerminalReply('\x1b[1;5R')).toBe(false) // Ctrl+F3 (legacy)
     expect(isKernelAnsweredTerminalReply('\x1b[1;2R')).toBe(false) // Shift+F3 (legacy)
+    expect(isKernelAnsweredTerminalReply('\x1b[1;16R')).toBe(false) // modified F3 (legacy)
+    expect(isKernelAnsweredTerminalReply('\x1b[?1;2$y')).toBe(false) // DECRPM (renderer-owned)
     expect(isKernelAnsweredTerminalReply('\x1b]11;rgb:1a1a/1a1a/1a1a\x1b\\')).toBe(false) // OSC bg
     expect(isKernelAnsweredTerminalReply('\x1b[I')).toBe(false) // Focus in
     expect(isKernelAnsweredTerminalReply('\x18\x13')).toBe(false) // C0 Ctrl+X Ctrl+S
