@@ -895,12 +895,16 @@ export class StudioDb {
       >
     >
   ) {
-    const entries = Object.entries(patch).filter(([, v]) => v !== undefined)
-    if (entries.length === 0) return
-    const sets = entries.map(([k]) => `${k} = ?`).join(', ')
-    const values = entries.map(([, v]) => v)
-    this.prepare(`UPDATE nodes SET ${sets}, updated_at = ? WHERE id = ?`).run(
-      ...(values as (string | number | null)[]),
+    const sets: string[] = []
+    const values: (string | number | null)[] = []
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) continue
+      sets.push(`${k} = ?`)
+      values.push(v)
+    }
+    if (sets.length === 0) return
+    this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
+      ...values,
       Date.now(),
       id
     )
