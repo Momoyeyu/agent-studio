@@ -1088,8 +1088,8 @@ export const SwitchAgentDialog = ({
     <Modal
       open
       onOpenChange={(v) => !v && !busy && onClose()}
-      title={`切换 / 接力 · ${node.name}`}
-      description="切换后将继承当前节点上下文，开启新会话继续。"
+      title={`接力 · ${node.name}`}
+      description="继承当前节点上下文，开启新会话或换用其他 CLI 继续。"
       width="max-w-[560px]"
       footer={
         <>
@@ -1098,7 +1098,7 @@ export const SwitchAgentDialog = ({
           </Button>
           <Button type="submit" form={formId} loading={busy} disabled={submitDisabled}>
             <ArrowLeftRight />
-            切换并接力
+            开始接力
           </Button>
         </>
       }
