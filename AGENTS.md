@@ -23,8 +23,8 @@ Agent Studio is an MIT-licensed, AI-native desktop workspace for hierarchical `l
 1. **Zero startup prompt injection**: Starting a node injects only `AGENT_STUDIO_*` env vars and prepends the `studio` shim directory to `PATH`. Orchestration behavior lives in `skills/agent-studio/SKILL.md`.
 2. **Hierarchy & roles**: Root is always `leader`. Any node with children is a `leader`. Non-recursive delete refuses nodes with children; root can only be removed by deleting the task.
 3. **Git cleanliness**: Every task lives in `<root>/.agent-studio/tasks/<task-id>/`, and `<root>/.agent-studio/.gitignore` contains `*`.
-4. **Monotonic terminal offsets**: `PtyManager.offsets` keeps `totalChars` strictly increasing across restarts and disk-log hydration so renderer `baseOffset` deduplication never drops post-restart output.
-5. **PTY lifecycle guards**: Async PTY callbacks (`onData`, quiet timers, `onExit`) must verify `this.live.get(nodeId) === entry` before mutating state.
+4. **Monotonic terminal offsets**: `PtyManager.charOffsetsByNodeId` keeps `totalCharOffset` strictly increasing across restarts and disk-log hydration so renderer `consumedCharOffset` deduplication never drops post-restart output.
+5. **PTY lifecycle guards**: Async PTY callbacks (`onData`, quiet timers, `onExit`) must verify `this.liveNodes.get(nodeId) === liveNode` before mutating state.
 6. **Snapshot hydration**: Renderer state reconciliation tracks per-collection revisions; high-frequency `terminal` events never invalidate metadata snapshots.
 
 ## Code Standards
