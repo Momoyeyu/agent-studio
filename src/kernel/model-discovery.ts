@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseCliCommand, resolveNodeBrand } from '../shared/node-config.ts'
@@ -159,6 +159,7 @@ const uniquePaths = (paths: Array<string | null | undefined>): string[] => {
 }
 
 const safeReadText = (path: string): string | null => {
+  if (!existsSync(path)) return null
   try {
     return readFileSync(path, 'utf8')
   } catch {
@@ -205,9 +206,13 @@ const safeReadJsonValue = (path: string): unknown => {
   const raw = safeReadText(path)
   if (!raw) return null
   try {
-    return JSON.parse(stripJsonComments(raw)) as unknown
+    return JSON.parse(raw) as unknown
   } catch {
-    return null
+    try {
+      return JSON.parse(stripJsonComments(raw)) as unknown
+    } catch {
+      return null
+    }
   }
 }
 
