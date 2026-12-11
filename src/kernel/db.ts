@@ -192,36 +192,80 @@ const toTask = (r: Row): Task => ({
   updated_at: Number(r.updated_at),
 })
 
-const toNode = (r: Row): AgentNode => ({
-  id: String(r.id),
-  task_id: String(r.task_id),
-  parent_id: r.parent_id === null || r.parent_id === undefined ? null : String(r.parent_id),
-  name: String(r.name),
-  role: String(r.role) as NodeRole,
-  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
-  preset_id: String(r.preset_id),
-  model: r.model === null || r.model === undefined ? null : String(r.model),
-  detected_model:
-    r.detected_model === null || r.detected_model === undefined ? null : String(r.detected_model),
+const NODE_COLUMNS = `id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
+  mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code, created_at, updated_at`
+
+type NodeRow = [
+  id: string,
+  task_id: string,
+  parent_id: string | null,
+  name: string,
+  role: NodeRole,
+  emoji: string | null,
+  preset_id: string,
+  model: string | null,
+  detected_model: string | null,
+  detected_model_source: string | null,
+  mode: PermissionMode,
+  startup_command: string | null,
+  cwd: string,
+  status: NodeStatus,
+  session_id: string | null,
+  sort_order: number,
+  unread_count: number,
+  last_active_at: number | null,
+  exit_code: number | null,
+  created_at: number,
+  updated_at: number,
+]
+
+const toNode = ([
+  id,
+  task_id,
+  parent_id,
+  name,
+  role,
+  emoji,
+  preset_id,
+  model,
+  detected_model,
+  detected_model_source,
+  mode,
+  startup_command,
+  cwd,
+  status,
+  session_id,
+  sort_order,
+  unread_count,
+  last_active_at,
+  exit_code,
+  created_at,
+  updated_at,
+]: NodeRow): AgentNode => ({
+  id,
+  task_id,
+  parent_id: parent_id ?? null,
+  name,
+  role,
+  emoji: emoji ?? null,
+  preset_id,
+  model: model ?? null,
+  detected_model: detected_model ?? null,
   detected_model_source:
-    r.detected_model_source === 'config' || r.detected_model_source === 'session'
-      ? r.detected_model_source
+    detected_model_source === 'config' || detected_model_source === 'session'
+      ? detected_model_source
       : null,
-  mode: String(r.mode) as PermissionMode,
-  startup_command:
-    r.startup_command === null || r.startup_command === undefined
-      ? null
-      : String(r.startup_command),
-  cwd: String(r.cwd),
-  status: String(r.status) as NodeStatus,
-  session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
-  sort_order: Number(r.sort_order ?? 0),
-  unread_count: Number(r.unread_count ?? 0),
-  last_active_at:
-    r.last_active_at === null || r.last_active_at === undefined ? null : Number(r.last_active_at),
-  exit_code: r.exit_code === null || r.exit_code === undefined ? null : Number(r.exit_code),
-  created_at: Number(r.created_at),
-  updated_at: Number(r.updated_at),
+  mode,
+  startup_command: startup_command ?? null,
+  cwd,
+  status,
+  session_id: session_id ?? null,
+  sort_order: sort_order ?? 0,
+  unread_count: unread_count ?? 0,
+  last_active_at: last_active_at ?? null,
+  exit_code: exit_code ?? null,
+  created_at,
+  updated_at,
 })
 
 const toPreset = (r: Row): CommandPreset => ({
@@ -251,23 +295,59 @@ const toMessage = (r: Row): StudioMessage => ({
     r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),
 })
 
-const toRecoveryEntry = (r: Row): RecoveryEntry => ({
-  node_id: String(r.node_id),
-  task_id: String(r.task_id),
-  project_id: String(r.project_id),
-  node_name: String(r.node_name),
-  source: (r.source === 'crash' ? 'crash' : 'shutdown') as RecoverySource,
-  was_status: String(r.was_status) as NodeStatus,
-  needs_continue: Number(r.needs_continue) === 1,
-  had_interaction: Number(r.had_interaction) === 1,
-  session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
-  priority: Number(r.priority ?? 0),
-  state: String(r.state) as RecoveryItemState,
-  error: r.error === null || r.error === undefined ? null : String(r.error),
-  captured_at: Number(r.captured_at),
-  continued_at:
-    r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at),
-  updated_at: Number(r.updated_at),
+const RECOVERY_COLUMNS = `node_id, task_id, project_id, node_name, source, was_status, needs_continue, had_interaction,
+  session_id, priority, state, error, captured_at, continued_at, updated_at`
+
+type RecoveryRow = [
+  node_id: string,
+  task_id: string,
+  project_id: string,
+  node_name: string,
+  source: RecoverySource,
+  was_status: NodeStatus,
+  needs_continue: number,
+  had_interaction: number,
+  session_id: string | null,
+  priority: number,
+  state: RecoveryItemState,
+  error: string | null,
+  captured_at: number,
+  continued_at: number | null,
+  updated_at: number,
+]
+
+const toRecoveryEntry = ([
+  node_id,
+  task_id,
+  project_id,
+  node_name,
+  source,
+  was_status,
+  needs_continue,
+  had_interaction,
+  session_id,
+  priority,
+  state,
+  error,
+  captured_at,
+  continued_at,
+  updated_at,
+]: RecoveryRow): RecoveryEntry => ({
+  node_id,
+  task_id,
+  project_id,
+  node_name,
+  source: source === 'crash' ? 'crash' : 'shutdown',
+  was_status,
+  needs_continue: needs_continue === 1,
+  had_interaction: had_interaction === 1,
+  session_id: session_id ?? null,
+  priority: priority ?? 0,
+  state,
+  error: error ?? null,
+  captured_at,
+  continued_at: continued_at ?? null,
+  updated_at,
 })
 
 const toUserReport = (r: Row): UserReport => ({
@@ -314,12 +394,16 @@ export class StudioDb {
     ).get()
     if (hasPendingShutdown) return
 
-    const rows = this.prepare(
-      `SELECT n.*, t.project_id AS project_id
+    const nodeCols = NODE_COLUMNS.split(',')
+      .map((c) => `n.${c.trim()}`)
+      .join(', ')
+    const rows = this.rows(
+      `SELECT ${nodeCols}, t.project_id AS project_id
          FROM nodes n JOIN tasks t ON t.id = n.task_id
          WHERE n.status IN ('starting', 'running', 'idle')
-         ORDER BY n.created_at ASC`
-    ).all() as Row[]
+         ORDER BY n.created_at ASC`,
+      (r) => ({ node: toNode(r.slice(0, 21) as NodeRow), project_id: String(r[21]) })
+    )
     if (rows.length === 0) return
 
     const now = Date.now()
@@ -333,8 +417,7 @@ export class StudioDb {
         r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at)
       )
     }
-    const entries: RecoveryEntry[] = rows.map((r) => {
-      const node = toNode(r)
+    const entries: RecoveryEntry[] = rows.map(({ node, project_id }) => {
       const prevContinuedAt = previousContinues.get(node.id) ?? null
       const continuedRecently =
         prevContinuedAt !== null &&
@@ -344,8 +427,8 @@ export class StudioDb {
         node.status === 'running' && hasResumableSession(node) && !continuedRecently
       return {
         node_id: node.id,
-        task_id: String(r.task_id),
-        project_id: String(r.project_id),
+        task_id: node.task_id,
+        project_id,
         node_name: node.name,
         source: 'crash',
         was_status: node.status,
@@ -470,6 +553,31 @@ export class StudioDb {
       this.statements.set(sql, stmt)
     }
     return stmt
+  }
+
+  // node:sqlite returns null-prototype dictionary rows by default; array rows avoid per-cell hash lookups.
+  private row<T, A extends unknown[]>(
+    sql: string,
+    map: (row: A) => T,
+    ...params: (string | number | null)[]
+  ): T | undefined {
+    const stmt = this.prepare(sql)
+    stmt.setReturnArrays(true)
+    const r = stmt.get(...params) as unknown as A | undefined
+    return r ? map(r) : undefined
+  }
+
+  private rows<T, A extends unknown[]>(
+    sql: string,
+    map: (row: A) => T,
+    ...params: (string | number | null)[]
+  ): T[] {
+    const stmt = this.prepare(sql)
+    stmt.setReturnArrays(true)
+    const rows = stmt.all(...params) as unknown as A[]
+    const out = new Array<T>(rows.length)
+    for (let i = 0; i < rows.length; i++) out[i] = map(rows[i] as A)
+    return out
   }
 
   close() {
@@ -703,26 +811,29 @@ export class StudioDb {
   }
 
   listNodes(taskId?: string): AgentNode[] {
-    const rows = (
-      taskId
-        ? this.prepare(
-            'SELECT * FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC'
-          ).all(taskId)
-        : this.prepare('SELECT * FROM nodes ORDER BY sort_order ASC, created_at ASC').all()
-    ) as Row[]
-    return rows.map(toNode)
+    return taskId
+      ? this.rows(
+          `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC`,
+          toNode,
+          taskId
+        )
+      : this.rows(
+          `SELECT ${NODE_COLUMNS} FROM nodes ORDER BY sort_order ASC, created_at ASC`,
+          toNode
+        )
   }
 
   getNode(id: string): AgentNode | undefined {
-    const row = this.prepare('SELECT * FROM nodes WHERE id = ?').get(id) as Row | undefined
-    return row ? toNode(row) : undefined
+    return this.row(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`, toNode, id)
   }
 
   getNodeByName(taskId: string, name: string): AgentNode | undefined {
-    const row = this.prepare(
-      'SELECT * FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE'
-    ).get(taskId, name) as Row | undefined
-    return row ? toNode(row) : undefined
+    return this.row(
+      `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE`,
+      toNode,
+      taskId,
+      name
+    )
   }
 
   getNodeAuthToken(id: string): string | undefined {
@@ -1239,18 +1350,18 @@ export class StudioDb {
   }
 
   listRecoveryEntries(): RecoveryEntry[] {
-    return (
-      this.prepare(
-        'SELECT * FROM recovery_entries ORDER BY priority DESC, captured_at ASC, rowid ASC'
-      ).all() as Row[]
-    ).map(toRecoveryEntry)
+    return this.rows(
+      `SELECT ${RECOVERY_COLUMNS} FROM recovery_entries ORDER BY priority DESC, captured_at ASC, rowid ASC`,
+      toRecoveryEntry
+    )
   }
 
   getRecoveryEntry(nodeId: string): RecoveryEntry | undefined {
-    const row = this.prepare('SELECT * FROM recovery_entries WHERE node_id = ?').get(nodeId) as
-      | Row
-      | undefined
-    return row ? toRecoveryEntry(row) : undefined
+    return this.row(
+      `SELECT ${RECOVERY_COLUMNS} FROM recovery_entries WHERE node_id = ?`,
+      toRecoveryEntry,
+      nodeId
+    )
   }
 
   updateRecoveryEntry(
