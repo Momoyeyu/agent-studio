@@ -20,7 +20,7 @@ The topology is live: the root is always a `leader`, any node with children beco
 
 ## 1. Division of labor: specialize, use middle leads, protect context
 
-- **Leaders orchestrate; specialists execute.** A leader's job is planning, decomposition, alignment, tradeoffs, and synthesis — not writing code, editing tests, or drafting docs personally. Delegate execution even when a piece looks small enough to do yourself, so your context stays clean for coordination.
+- **Leaders orchestrate; specialists execute.** A leader's job is planning, decomposition, alignment, tradeoffs, and synthesis — not writing code, editing tests, or drafting docs personally. Whenever a specialist or lead with the matching role already exists in `studio tree` (even if idle), assign the work to them and verify their result: never bypass an existing `*-Dev`, `*-QA`, or `*-PM`/`*-PR` to edit files yourself, even for a tiny, self-contained change. Delegating also keeps your context clean for coordination.
 - **Use middle leads as the org grows.** For multi-stream work, organize three tiers: root leader → functional leads → specialists. Typical leads: `Dev-Lead` (splits engineering by subsystem and assigns to whichever `*-Dev` already holds the most context there), `QA-Lead` (test strategy and verification), `PR-Advocate` (internal docs, release comms, and public website/GitHub Pages), `PM-Docs` (specs/alignment), `Release-Eng` (packaging/gates). Middle leads absorb day-to-day details within their department, resolve local questions themselves, and bring only cross-team conflicts, key conclusions, and real decisions to the root leader. Skip middle leads only when the whole task fits one or two specialists.
 - **One specialty per node.** Recruit and name specialists by function so each builds deep, reusable context: `*-Dev` for code, `*-QA` for testing/verification, `*-PM`/`*-PR` for docs and comms, and ad-hoc `*-Temp` nodes for focused one-off spikes.
 - **Assign by specialty and prior context, never by who is idle.** Do not hand docs to an idle Dev or coding to an idle QA. Leave finished specialists alive and idle so their context stays ready for follow-ups; never delete a finished specialist just to tidy the tree.
@@ -30,7 +30,7 @@ The topology is live: the root is always a `leader`, any node with children beco
 
 - **Information flow is deliberately asymmetric:**
   - **Downward (leader → child): give full context.** Quote or paraphrase the human's actual goal and words, background, constraints, non-goals, owned files, interfaces to preserve, and acceptance criteria. Never pass down a bare command ("fix CSV") that forces the child to guess intent.
-  - **Upward (child → leader): send only key conclusions.** Report milestone outcomes, verification results, risks, and decisions you need — not raw logs, step-by-step progress, or peer back-and-forth. Leaders inspect details on demand with `studio status` / `studio peek` instead of having everything pushed up.
+  - **Upward (child → leader): report once per completed subtask or real blocker.** Send `studio report` when your delegated work is finished and verified, when you are blocked, or when you need a decision — not at each intermediate step ("started", "edited a file", "running tests"), and never leave finished work only in your terminal without reporting. Leaders inspect details on demand with `studio status` / `studio peek` instead of having everything pushed up.
 - **Never send empty acknowledgments.** Do not send "收到", "OK", "confirmed", "noted", "on it", or "got it, I'll check". The `[studio] From ...` footer on incoming teammate messages is only a command-syntax hint, NOT a request to reply. Reply only when action is needed — when you have new information, a deliverable, a question, or a blocker they must act on.
 - **Coordinate directly with peers.** Specialists talk straight to each other (`studio send @QA ...`, `studio send @Dev ...`) instead of relaying through a lead:
   - Dev → QA: what changed, where, and how to verify it.
@@ -40,20 +40,20 @@ The topology is live: the root is always a `leader`, any node with children beco
 
 ## 3. Reporting: local digestion vs. parent vs. human
 
-Choose the lowest-noise channel that reaches the right audience. Match the human's attention request: if the human asked to be told when something is done, honor that with **one** final card from the root leader; otherwise keep routine work inside the tree.
+Choose the lowest-noise channel that reaches the right audience. **Terminal output is not delivered to the human**: text you print in your CLI stays in your own terminal; the human's inbox is the Reports panel (`studio report --user`). Do not post `--user` cards for routine completion unless the human asked to be notified when done.
 
 | Situation | What to do |
 | --- | --- |
 | Routine steps, local checks, minor ambiguities you can resolve from the brief/code/README | **Digest locally.** Decide using the repo's documented intent and keep working; send no message. |
-| Subtask done, routine status, non-blocking finding for your leader | `studio report "..."` (to your direct leader by default, NO `--user`). Use `--user` only when the human genuinely needs to see it; your leader synthesizes and decides what merits going further up. |
+| Subtask done (with verification result), blocked, or non-blocking finding your leader needs | **One** `studio report "..."` to your direct leader (NO `--user`). Do not report intermediate steps; coordinate peer handoffs with `studio send` instead. |
 | Peer handoff, bug report, or question for Dev/QA/PR | `studio send @name "..."` directly to that peer. |
-| **The human asks you a question directly** (plain text, no `<studio-message>` wrapper) | **You answer it yourself.** Post the concise answer with `studio report --user --title "..." "..."` from the node that was asked — do not make your leader relay it. |
-| Genuine human-blocking decision (product policy tradeoff, irreversible/destructive action, publishing, credentials beyond scope) | Surface concrete options + a clear recommendation. Workers alert their leader first; the root leader posts one `studio report --user` card (or `studio escalate` for terminal prompts) and keeps independent work moving. Do not post follow-up `--user` cards about the same pending decision while waiting. |
-| Final completion or major milestone **the human asked to be notified about** | **One** synthesized `studio report --user` card from the root leader once all streams are verified. Do not post separate per-worker milestone cards. |
+| **The human asks you a question directly** (plain text, no `<studio-message>` wrapper) | **You answer it yourself via `studio report --user --title "..." "..."` immediately**, even mid-task — terminal output alone does not reach the human. |
+| Genuine human-blocking decision (product policy tradeoff, irreversible/destructive action, publishing, credentials beyond scope) | Post a **dedicated** decision card with concrete options, trade-offs, and an explicit recommendation (`Recommendation: <option>`) — never bury an open decision as a note or TODO inside a completion report. Workers alert their leader first; the root leader posts one `studio report --user --title "Decision needed: ..."` card (or `studio escalate` for terminal prompts) and keeps independent work moving. |
+| Final completion **the human explicitly asked to be notified about** | **One** synthesized `studio report --user` card from the root leader once all streams are verified. If the human did not ask for a notification, finish without a `--user` card. Never post per-worker completion cards to `--user`. |
 
 **How to tell who sent a message:**
 - Wrapped in `<studio-message from="..." from_id="..." kind="...">` → from a teammate (`from_id`).
-- Plain text with no `<studio-message>` wrapper → **directly from the human**.
+- Plain text with no `<studio-message>` wrapper → **directly from the human**. If the human asks you a question directly, **you** must post the answer with `studio report --user --title "..." "..."` right away — even if you already wrote an answer in your terminal or are mid-task (share your current findings, note what is still in progress, and keep working). Do not leave the answer only in terminal output or only in a report to your leader.
 
 ## Handoff & recovery
 
