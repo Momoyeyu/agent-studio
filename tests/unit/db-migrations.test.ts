@@ -93,6 +93,21 @@ describe('StudioDb legacy schema migrations', () => {
           ])
         )
 
+        const indexes = (
+          db.db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes'")
+            .all() as Array<{ name: string }>
+        ).map((idx) => idx.name)
+        expect(indexes).toEqual(
+          expect.arrayContaining([
+            'idx_nodes_task_order',
+            'idx_nodes_order',
+            'idx_nodes_task_name',
+            'idx_nodes_parent',
+            'idx_nodes_auth_token',
+          ])
+        )
+
         const byId = new Map(db.listNodes('t1').map((n) => [n.id, n]))
         expect(byId.get('child-a')?.sort_order).toBe(0)
         expect(byId.get('child-b')?.sort_order).toBe(1)
