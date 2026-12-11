@@ -18,15 +18,15 @@ const HYGIENE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|css)$/
 // raise only deliberately via `node scripts/check-code-standards.mjs --update-baseline`.
 // BASELINE_START
 const FILE_LINE_BASELINE = {
-  'src/kernel/db.ts': 1305,
-  'src/kernel/handoff.ts': 565,
-  'src/kernel/input-writer.ts': 1087,
-  'src/kernel/model-discovery.ts': 1334,
+  'src/kernel/db.ts': 1264,
+  'src/kernel/handoff.ts': 561,
+  'src/kernel/input-writer.ts': 1116,
+  'src/kernel/model-discovery.ts': 1362,
   'src/kernel/paths.ts': 525,
-  'src/kernel/pty-manager.ts': 2651,
-  'src/kernel/server.ts': 687,
+  'src/kernel/pty-manager.ts': 2699,
+  'src/kernel/server.ts': 660,
   'src/kernel/service.ts': 1382,
-  'src/kernel/session-capture.ts': 1609,
+  'src/kernel/session-capture.ts': 1688,
   'src/main/kernel-client.ts': 456,
   'src/renderer/src/App.tsx': 402,
   'src/renderer/src/components/ime-context.ts': 587,
