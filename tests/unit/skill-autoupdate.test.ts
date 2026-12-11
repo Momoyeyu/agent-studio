@@ -192,7 +192,7 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     expect(existsSync(join(isolatedHome, '.gemini', 'commands', 'agent-studio.toml'))).toBe(true)
     expect(
       readFileSync(join(isolatedClaudeConfig, 'commands', 'agent-studio.md'), 'utf8')
-    ).toContain(isolatedClaudeConfig)
+    ).toContain(isolatedClaudeConfig.replaceAll('\\', '/'))
   })
 
   it('performs zero disk writes when a second sync finds identical content', () => {
