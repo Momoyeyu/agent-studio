@@ -564,6 +564,44 @@ export const extractFreshClaudeSessionId = (command: string): string | null => {
   return findSessionIdToken(tokenizePreservingQuotes(trimmedCmd).map((tok) => tok.value)).sessionId
 }
 
+const MANAGED_SESSION_ENV_KEY_RE =
+  /^(?:CLAUDECODE|CLAUDE_CODE_(?:\w*SESSION\w*|SKIP_PROMPT_HISTORY|STARTER_SAVES_NOTHING|ENTRYPOINT|SSE_PORT))$/i
+
+export const isManagedSessionEnvKey = (key: string): boolean => MANAGED_SESSION_ENV_KEY_RE.test(key)
+
+const MANAGED_SESSION_FLAG_RE =
+  /^(?:--session-id(?:=.*)?|--fork-session|--no-session-persistence)$/i
+
+// Detect session persistence/resume knobs hand-written into `studio recruit --command`
+// so the CLI can warn that Agent Studio manages session lifecycle automatically.
+export const detectManualSessionOverrides = (command: string): string[] => {
+  const trimmed = command.trim()
+  if (!trimmed) return []
+  const hits = new Set<string>()
+  const tokens = tokenizePreservingQuotes(trimmed)
+  for (let i = 0; i < tokens.length; i++) {
+    const val = tokens[i]?.value ?? ''
+    const envMatch = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(val)
+    if (envMatch?.[1] && isManagedSessionEnvKey(envMatch[1])) {
+      hits.add(envMatch[1])
+    }
+    if ((val === '-u' || val === '--unset') && tokens[i + 1]) {
+      const name = tokens[i + 1]?.value ?? ''
+      if (isManagedSessionEnvKey(name)) hits.add(name)
+    } else if (val.startsWith('--unset=')) {
+      const name = val.slice('--unset='.length)
+      if (isManagedSessionEnvKey(name)) hits.add(name)
+    }
+    if (!tokens[i]?.quoted && MANAGED_SESSION_FLAG_RE.test(val)) {
+      hits.add(val.split('=')[0] ?? val)
+    }
+  }
+  for (const item of scanSessionResumeArgs(trimmed).found) {
+    hits.add(item.flag)
+  }
+  return [...hits]
+}
+
 export const getHandoffBoundaryError = (input: HandoffBoundaryInput): string | null => {
   const prevSession = input.previousSessionId?.trim() || null
   const rawCmd = input.usingCustomCommand ? input.nextStartupCommand?.trim() || null : null
