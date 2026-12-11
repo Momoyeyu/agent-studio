@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>Organize CLI coding agents into a hierarchical <code>boss / leader / worker</code> desktop workspace.</strong>
+  <strong>Turn the CLI agents on your machine into an engineering team—without becoming their full-time messenger.</strong>
 </p>
 
 <p align="center">
@@ -16,10 +16,9 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> &nbsp;·&nbsp;
+  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>Download for macOS &amp; Windows 11</strong></a> &nbsp;·&nbsp;
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> &nbsp;·&nbsp;
   <a href="https://momoyeyu.github.io/agent-studio/"><strong>Website</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>Download</strong></a> &nbsp;·&nbsp;
   <a href="#quick-start"><strong>Quick Start</strong></a> &nbsp;·&nbsp;
   <a href="#studio-cli"><strong>CLI</strong></a>
 </p>
@@ -27,9 +26,13 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio Desktop Workspace" width="920" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: org tree on the left, boss terminal in the center, Key Reports panel on the right" width="960" />
   </picture>
 </p>
+
+Agent Studio is a local desktop workspace that organizes coding CLI agents into a `boss / leader / worker` tree. You set the goal and make the calls; they split the work, write the code, review each other, and watch their own terminals.
+
+If you like tools like orca or t3code, you'll probably enjoy Agent Studio.
 
 <table align="center">
   <tr>
@@ -43,57 +46,72 @@
   </tr>
 </table>
 
-<p align="center"><sub>Mix any built-in CLI, register custom wrapper aliases, or launch arbitrary shell commands directly.</sub></p>
+<p align="center"><sub>Seven built-in presets, your own wrapper aliases, or any shell command.</sub></p>
 
 ---
 
-## Core Capabilities
+## Why not terminal?
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/architecture-dark.svg" />
-    <img src="./assets/readme/architecture-light.svg" alt="Agent Studio Hierarchy and Local Runtime Architecture" width="920" />
-  </picture>
-</p>
+It works—until you're the bottleneck.
 
-- **Hierarchical Org Tree & Drag-to-Organize** — Structure tasks as `boss` → `leader` → `worker`. Drag nodes in the sidebar to reparent subtrees, promote a new top-level `boss`, or freely reorder siblings; roles, SQLite state, and `.agent-studio/tasks/<id>/task.json` sync automatically.
-- **Clean Leader Context** — High-level leaders stay aligned with your original intent, delegate heavy builds and logs to workers, audit via bounded ANSI-stripped `studio status` / `studio peek`, and steer drift early with `studio interrupt`.
-- **Parent-Handled Prompts & User Escalation** — Interaction handling is built in: when a worker pauses on a TUI prompt or question, its parent leader inspects the screen (`studio peek`) and uses its own judgment to answer routine prompts (`studio respond` / `studio keys`) or surface sensitive, ambiguous choices to you (`studio escalate` → org-tree badge + desktop banner).
-- **Session Capture, Auto-Resume & Import** — Captures CLI session IDs automatically so restarting a node resumes where it left off. Right-click to bind/change a Session ID, or expand **Advanced → Custom startup command** to import any existing session (`claude --resume <id>`, `codex resume <id>`, etc.).
-- **Non-Interrupting Terminal Queue** — Incoming `studio send` / `studio report` messages automatically defer while you are typing or composing CJK IME input, then flush cleanly in order after you submit.
-- **Native macOS & Windows 11 Desktop** — Officially supported on macOS (Apple Silicon) and Windows 11 (x64), with theme-aware native titlebars, CJK IME-friendly terminals, and clean process-tree shutdown.
-- **Per-CLI Permissions, BYOK Models & Aliases** — Exposes each CLI's native permission modes, discovers local config/env BYOK models, and lets custom aliases inherit a base CLI's flags, resume, and TUI behavior. MIT-licensed and vendor-neutral: built-in presets target generic public CLIs only.
-- **Zero Startup Prompt Injection & Progressive-Disclosure Skill** — Agents boot as clean native PTYs inside an isolated Node 24 kernel. The `/agent-studio` skill uses progressive disclosure: a compact `SKILL.md` covers core team commands, while `references/cli.md` and `references/supervision.md` are read on demand only when deeper detail is needed.
+One agent runs a 30-minute build and reads ten screens of stack traces; your original request falls out of its context window, and the edits start drifting.
+
+Open five tabs in parallel and you become the full-time messenger. One is stuck on a permission prompt, another just touched the file you're editing, and the one question that actually needs your call gets buried in scrollback.
+
+Agent Studio is built around one idea: keep leaders sharp, and leave the logs to workers.
+
+## How it works
+
+- **Recruit a team in one sentence.** Tell `boss` who you need and it runs `studio recruit` to spin up leaders and workers, with per-node `--cwd` ready for separate `git worktree`s. Agents boot as clean native PTYs and load the `/agent-studio` skill on demand—no hidden startup prompts.
+- **Leaders don't eat logs.** Leaders glance at a screen with `studio peek`, stop drift with `studio interrupt`, and clear routine prompts with `studio respond`. Only logins or risky choices get escalated to you.
+- **Quieter coordination.** The `/agent-studio` skill assigns work by specialty and lets peers message each other directly instead of relaying through leaders. Only milestones and real decisions land in your Key Reports panel via `studio report --user`.
+- **Hand off to a fresh brain.** `studio handoff` carries your context into a fresh session; `studio switch @worker --preset codex` hands a stuck worker to a different CLI.
+- **Native keys, every CLI.** Foreground or freshly recruited, every node gets its CLI's native shortcuts—messages queue while you type (even mid-IME), and `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue right away. Paste screenshots with `Cmd+V` / `Ctrl+V`, or send chords from agents via `studio keys @worker "ctrl+x ctrl+s"`.
+- **Your CLIs, your setup.** Every preset supports native permission modes and local BYOK models, plus `studio alias add` for custom wrappers. Press `Cmd/Ctrl+,` for a searchable six-section Settings page to edit aliases and check shortcuts while agents keep running.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./assets/readme/new-task-modal.png" alt="New Task Modal with 7 CLIs and Custom Startup Command" /><br/>
-      <sub><strong>7 CLI Presets & Custom Startup Command</strong> — per-CLI permissions, BYOK model picker, and session import.</sub>
+      <img src="./assets/readme/handoff.png" alt="Handoff dialog: carry the current node context into a fresh session or another CLI" /><br/>
+      <sub><strong>Handoff</strong> — carry context into a new session, or hand the task to a different CLI.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./assets/readme/workspace-light.png" alt="Agent Studio Light Mode Workspace" /><br/>
-      <sub><strong>Native macOS &amp; Windows 11 Workspace</strong> — theme-aware titlebars, live status &amp; escalation indicators, and instant PTY switching.</sub>
+      <img src="./assets/readme/new-task-modal.png" alt="New Task dialog with 7 CLI presets, permission modes, and an optional Session ID field" /><br/>
+      <sub><strong>New Task</strong> — 7 CLI presets, native permission modes, and one-field session import.</sub>
     </td>
   </tr>
 </table>
+
+## RSI?
+
+The agents building Agent Studio already work inside Agent Studio.
+
+Shipping a new build no longer kills the agents running inside it—reopen and the team picks up where it left off. And when a context window fills up, `studio handoff` passes the torch to a fresh session, or a different CLI.
+
+```text
+Agent Studio
+└─ ◆ boss                  # aligns on goals, reviews diffs, stays out of raw logs
+   ├─ ◆ dev-leader         # splits work across isolated worktrees
+   │  ├─ ○ kernel-dev      # PTY runtime & studio CLI
+   │  └─ ○ desktop-ui-dev  # org tree, terminal, reports panel
+   └─ ○ qa-reviewer        # independent review & real-machine tests
+```
 
 ---
 
 ## Quick Start
 
-### 1. Download or Run from Source
+### 1. Download (or run from source)
 
-**macOS & Windows 11** — download the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
+Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon)**: open the `.dmg` and drag **Agent Studio** to **Applications**.
+- **macOS (Apple Silicon)**: open `Agent-Studio-*-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run:
   ```bash
-  # If macOS Gatekeeper blocks the unsigned preview build on first launch:
   xattr -cr "/Applications/Agent Studio.app"
   ```
-- **Windows 11 (x64)**: run the `.exe` NSIS installer (or launch the portable `.exe` directly). If SmartScreen prompts on an unsigned build, choose **More info → Run anyway**.
+- **Windows 11 (x64)**: run `Agent-Studio-Setup-*-x64.exe`. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
-**Or build & run locally** (requires **Node.js 24+** and **pnpm 10+**):
+**From source** (requires **Node.js 24+** and **pnpm 10+**):
 
 ```bash
 git clone https://github.com/Momoyeyu/agent-studio.git
@@ -102,67 +120,75 @@ pnpm install
 pnpm dev
 ```
 
-### 2. Install Global `/agent-studio` Skill (Required)
+### 2. Install the `/agent-studio` skill (once)
 
-Because Agent Studio never injects hidden startup prompts, install the global skill once so CLI agents can discover `studio` commands:
+Agent Studio never injects hidden startup prompts, so install the global skill once to teach your CLIs the `studio` commands:
 
-- **In-app (recommended)**: Auto-prompted on first launch, or **Settings → /agent-studio Skill → Install**.
-- **CLI**: Run `studio skill install` inside any Agent Studio terminal.
+- **In-app**: press `Cmd+,` / `Ctrl+,` (or click the gear icon—a dot appears there if the Skill isn't installed yet) → **通用** → **`/agent-studio` Skill** → **一键全局安装** *(the desktop UI is currently in Chinese; labels above match the buttons on screen)*.
+- **Terminal**: run `studio skill install` inside any Agent Studio terminal.
 
-Writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/cli.md` and `references/supervision.md`) and syncs CLI-specific skill/command paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`). This progressive-disclosure layout keeps agent context light: core team rules load with `/agent-studio`, and detailed CLI flags or supervision guidance are read only when needed.
+This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`).
 
-### 3. Run Your First Team
+<p align="center">
+  <img src="./assets/readme/settings-fullpage.png" alt="Full-page Settings with six sidebar sections, search, and editable CLI aliases" width="880" /><br/>
+  <sub><strong>Full-page Settings</strong> (<code>Cmd/Ctrl+,</code>) — six sections, search, and editable CLI aliases, without pausing running agents.</sub>
+</p>
 
-Send a prompt to `boss`:
+### 3. Give `boss` its first brief
+
+Create a task and send this to `boss`:
 
 ```text
-/agent-studio Recruit a dev-leader (codex, full-access) with two workers (frontend-dev, backend-dev) and an independent reviewer (claude). Keep boss focused on alignment and final review.
+/agent-studio Recruit a dev-leader (codex, full-access) with two workers (frontend, backend) working in separate git worktrees, plus an independent reviewer (claude). Keep boss focused on alignment and final review; post milestones or decisions to me with studio report --user.
 ```
 
-Or import an existing session via **Advanced → Custom startup command** (or `studio recruit --command`):
+Already have a session you want to bring in? Paste its ID into **Session ID（可选）** when creating a task or recruiting a member, or expand **高级 → 自定义启动指令** (`claude --resume <id>`, `codex resume <id>`, `kimi --session <id>`, `agy --conversation <id>`).
 
-```bash
-claude --resume <session-id>
-codex resume <session-id>
-agy --conversation=<conversation-id>
-kimi -r <session-id>
-```
+## When not to use it
+
+Changing two lines of config? Just open a CLI—it's faster. Reach for Agent Studio when you catch yourself thinking, "I could split this into three parallel pieces, and have someone else review the diff."
+
+Local-first · No account required · MIT licensed.
 
 ---
 
 ## `studio` CLI
 
-Available on `PATH` inside every Agent Studio terminal (supports `--json`; targets accept `<id>`, `@<id>`, `<name>`, `@<name>`, `parent`, `children`):
+Available on `PATH` inside every Agent Studio terminal. Every command accepts `--json`; `<target>` accepts `<id>`, `@<id>`, `<name>`, `@<name>`, `self`, `parent`, or `children`.
 
 | Command | Action |
 | --- | --- |
-| `studio whoami` / `studio tree` / `studio list-presets` | Inspect node identity, full org tree, and available CLI presets |
-| `studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m>] [--mode <mode>] [--command "<cmd>"] [--role leader\|worker] [--cwd <dir>] [--brief <text>]` | Spawn a child node under yourself or `--parent` |
-| `studio send <target> [message...] [--stdin] [--interrupt]` | Deliver a message to any node (queued while user is typing) |
-| `studio report [message...] [--stdin]` | Report a concise completion summary to your parent |
+| `studio whoami` / `tree` / `list-presets` | Inspect your identity, the live org tree, and available CLI presets |
+| `studio recruit --name <n> [--parent <t>] [--preset <p>] [--model <m>] [--mode <mode>] [--role leader\|worker] [--cwd <dir>] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | Spawn a child node under yourself or `--parent` |
+| `studio send <target> [message...] [--stdin] [--interrupt]` | Deliver a message to any node (queued while the user is typing) |
+| `studio report [--to <target>] [message...] [--stdin]` | Report a concise summary to your leader (default: `parent`) |
+| `studio report --user [--title <title>] [markdown...] [--stdin]` | Pin a milestone or decision card to the user's Key Reports panel |
 | `studio inbox` | Read recent messages sent to you and mark them read |
-| `studio status [target]` / `studio peek <target> [--lines 60]` | Audit status, pending interactions, or bounded ANSI-stripped output (`peek` alias: `tail`) |
-| `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | Answer a node's TUI prompt or clarification question from its parent |
-| `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send discrete keystrokes (`enter`, `esc`, `up`, `y`, `ctrl+c`, ...) |
-| `studio escalate <target> [reason...] [--stdin]` | Escalate a node's pending prompt to the user with a reason |
-| `studio interrupt <target> [--message "..."]` | Send `Esc` to stop drift and deliver a correction |
-| `studio move <target> --parent <new-parent>` | Reparent a node/subtree (roles and task metadata sync automatically) |
-| `studio start <target>` / `stop <target>` / `rename <target> <new-name>` / `delete <target> [--recursive]` | Manage node lifecycle |
-| `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a wrapper/profile alias inheriting a base CLI |
-| `studio skill install` | Sync the global `/agent-studio` skill (`SKILL.md` + `references/`) |
+| `studio status [target]` / `peek <target> [--lines 60]` | Check status & pending prompts, or read a bounded terminal screen (`peek` alias: `tail`) |
+| `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | Answer a node's TUI prompt or clarification question |
+| `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send keystrokes or chords (`enter`, `esc`, `ctrl+c`, `"ctrl+x ctrl+s"`, ...) |
+| `studio escalate <target> [reason...] [--stdin]` | Hand a node's pending prompt to the desktop user with a reason |
+| `studio interrupt <target> [--message "..."]` | Send `Esc` to stop drift, optionally followed by a course correction |
+| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
+| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
+| `studio move <target> --parent <new-parent> \| --before <sibling> \| --after <sibling>` | Reparent a node/subtree or reorder siblings |
+| `studio start <t>` / `stop <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | Manage node lifecycle |
+| `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a custom wrapper alias inheriting a base CLI |
+| `studio skill install` | Install or sync the global `/agent-studio` skill |
 
 ---
 
-## Links & Development
+## Development & Links
 
 ```bash
 pnpm build       # Production build (out/)
 pnpm test        # Unit + real PTY/CLI integration tests (Vitest)
+pnpm test:ci     # Deterministic cross-platform contract suite
 pnpm typecheck   # TypeScript checks (Node + Renderer)
 pnpm check       # Biome lint & format check
 ```
 
 - **Website & Interactive Workflow**: [momoyeyu.github.io/agent-studio](https://momoyeyu.github.io/agent-studio/)
-- **UI Kit (`@agent-studio/ui`)**: [momoyeyu.github.io/agent-studio/ui](https://momoyeyu.github.io/agent-studio/ui/)
-- **Open Discussion**: [Task-based vs Role-based multi-agent team structure (Issue #1)](https://github.com/Momoyeyu/agent-studio/issues/1)
+- **UI Component Gallery**: [momoyeyu.github.io/agent-studio/ui](https://momoyeyu.github.io/agent-studio/ui/)
+- **Open Discussion**: [Task-based vs role-based multi-agent team structure (Issue #1)](https://github.com/Momoyeyu/agent-studio/issues/1)
 - **License**: [MIT](./LICENSE)
