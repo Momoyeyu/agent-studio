@@ -169,15 +169,15 @@ const matchPreset = (presets: readonly CommandPreset[], ref: string): CommandPre
 
 export const resolvePreset = (
   db: StudioDb,
-  ref: string
+  ref: string,
+  presets?: readonly CommandPreset[]
 ): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
   const needle = ref.trim()
-  const preset = db.getPreset(needle) ?? matchPreset(db.listPresets(), needle)
+  const direct = presets ? presets.find((p) => p.id === needle) : db.getPreset(needle)
+  const list = direct ? presets : (presets ?? db.listPresets())
+  const preset = direct ?? (list ? matchPreset(list, needle) : undefined)
   if (!preset) {
-    const available = db
-      .listPresets()
-      .map((p) => `${p.id} (${presetLaunchString(p)})`)
-      .join(', ')
+    const available = (list ?? []).map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
     throw new Error(`Unknown preset "${ref}". Available presets: ${available}`)
   }
   const capabilityRootId = preset.base_preset_id ?? preset.id
@@ -277,12 +277,13 @@ export const buildNodeLaunch = (
   const customCommand = node.startup_command?.trim()
   if (customCommand) {
     const shellLaunch = createShellLaunch(customCommand)
-    const inferred = inferPresetFromStartupCommand(db.listPresets(), customCommand)
+    const presets = db.listPresets()
+    const inferred = inferPresetFromStartupCommand(presets, customCommand)
     let fallbackPreset: CommandPreset | null = inferred.preset
     let fallbackCaps: PresetCapabilities | null = inferred.capabilities
     if (!fallbackPreset && node.preset_id && node.preset_id !== 'custom') {
       try {
-        const resolved = resolvePreset(db, node.preset_id)
+        const resolved = resolvePreset(db, node.preset_id, presets)
         fallbackPreset = resolved.preset
         fallbackCaps = fallbackCaps ?? resolved.capabilities
       } catch {

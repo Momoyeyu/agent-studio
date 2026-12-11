@@ -151,13 +151,33 @@ export class StudioService {
     return { ok: true }
   }
 
+  private resolvePresetId(
+    presets: CommandPreset[],
+    presetRef: string | null | undefined,
+    startupCommand: string | null,
+    fallbackRef = ''
+  ): string {
+    if (startupCommand) {
+      const inferred = inferPresetFromStartupCommand(presets, startupCommand).preset
+      if (inferred) return inferred.id
+      return presetRef?.trim() ? resolvePreset(this.db, presetRef, presets).preset.id : 'custom'
+    }
+    return resolvePreset(this.db, presetRef?.trim() || fallbackRef, presets).preset.id
+  }
+
   private staticModelFields(
-    node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>,
-    presets?: CommandPreset[]
+    presetId: string,
+    model: string | null,
+    startupCommand: string | null,
+    presets: CommandPreset[]
   ) {
-    const detected = node.model?.trim()
+    const detected = model?.trim()
       ? null
-      : detectStaticNodeModel(this.db, node, presets ?? this.db.listPresets())
+      : detectStaticNodeModel(
+          this.db,
+          { preset_id: presetId, startup_command: startupCommand },
+          presets
+        )
     return {
       detected_model: detected,
       detected_model_source: detected ? ('config' as const) : null,
@@ -580,17 +600,8 @@ export class StudioService {
   async createTask(input: CreateTaskInput): Promise<{ task: Task; root: AgentNode }> {
     const project = this.requireProject(input.project_id)
     const startupCommand = input.startup_command?.trim() || null
-    let presetId = 'custom'
-    if (startupCommand) {
-      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), startupCommand)
-      if (inferred.preset) {
-        presetId = inferred.preset.id
-      } else if (input.preset_id?.trim()) {
-        presetId = resolvePreset(this.db, input.preset_id).preset.id
-      }
-    } else {
-      presetId = resolvePreset(this.db, input.preset_id ?? '').preset.id
-    }
+    const presets = this.db.listPresets()
+    const presetId = this.resolvePresetId(presets, input.preset_id, startupCommand)
     const now = Date.now()
     const rootId = shortNodeId()
     const task: Task = {
@@ -611,11 +622,7 @@ export class StudioService {
       emoji: null,
       preset_id: presetId,
       model: rootModel,
-      ...this.staticModelFields({
-        preset_id: presetId,
-        model: rootModel,
-        startup_command: startupCommand,
-      }),
+      ...this.staticModelFields(presetId, rootModel, startupCommand, presets),
       mode: startupCommand ? 'default' : (input.mode ?? 'default'),
       startup_command: startupCommand,
       cwd: project.root_dir,
@@ -682,19 +689,13 @@ export class StudioService {
     if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
 
     const startupCommand = input.startup_command?.trim() || null
-    let presetId = 'custom'
-    if (startupCommand) {
-      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), startupCommand)
-      if (inferred.preset) {
-        presetId = inferred.preset.id
-      } else if (input.preset_id?.trim()) {
-        presetId = resolvePreset(this.db, input.preset_id).preset.id
-      }
-    } else {
-      const fallbackRef =
-        input.preset_id?.trim() || (parent.preset_id !== 'custom' ? parent.preset_id : '')
-      presetId = resolvePreset(this.db, fallbackRef).preset.id
-    }
+    const presets = this.db.listPresets()
+    const presetId = this.resolvePresetId(
+      presets,
+      input.preset_id,
+      startupCommand,
+      parent.preset_id !== 'custom' ? parent.preset_id : ''
+    )
     const cwd = input.cwd?.trim()
       ? realpathSync(
           resolve(
@@ -720,11 +721,7 @@ export class StudioService {
       emoji: null,
       preset_id: presetId,
       model: nodeModel,
-      ...this.staticModelFields({
-        preset_id: presetId,
-        model: nodeModel,
-        startup_command: startupCommand,
-      }),
+      ...this.staticModelFields(presetId, nodeModel, startupCommand, presets),
       mode,
       startup_command: startupCommand,
       cwd,
@@ -835,10 +832,10 @@ export class StudioService {
   }
 
   private resolvePresetMetadata(
+    presets: CommandPreset[],
     presetId: string,
     startupCommand: string | null
   ): { preset: CommandPreset | null; brand: string; label: string } {
-    const presets = this.db.listPresets()
     if (startupCommand?.trim()) {
       const inferred = inferPresetFromStartupCommand(presets, startupCommand)
       if (inferred.preset) {
@@ -856,7 +853,7 @@ export class StudioService {
     }
     if (presetId && presetId !== 'custom') {
       try {
-        const resolved = resolvePreset(this.db, presetId)
+        const resolved = resolvePreset(this.db, presetId, presets)
         return {
           preset: resolved.preset,
           brand: resolved.capabilities?.brand ?? resolved.preset.id,
@@ -901,7 +898,12 @@ export class StudioService {
     this.pty.flushSessionCapture(initialNode.id)
     const prevNode = this.requireNode(initialNode.id)
 
-    const prevMeta = this.resolvePresetMetadata(prevNode.preset_id, prevNode.startup_command)
+    const presets = this.db.listPresets()
+    const prevMeta = this.resolvePresetMetadata(
+      presets,
+      prevNode.preset_id,
+      prevNode.startup_command
+    )
     const prevEffectiveSessionId =
       prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
     const prevLog = this.pty.getLogFileInfo(prevNode)
@@ -915,22 +917,13 @@ export class StudioService {
         ? stripSessionResumeArgs(rawStartupCmd).command.trim() || null
         : rawStartupCmd
     let nextPresetId = prevNode.preset_id
-    if (nextStartupCmd) {
-      const inferred = inferPresetFromStartupCommand(this.db.listPresets(), nextStartupCmd)
-      if (inferred.preset) {
-        nextPresetId = inferred.preset.id
-      } else if (input.preset_id?.trim()) {
-        nextPresetId = resolvePreset(this.db, input.preset_id).preset.id
-      } else {
-        nextPresetId = 'custom'
-      }
-    } else if (input.preset_id?.trim()) {
-      nextPresetId = resolvePreset(this.db, input.preset_id).preset.id
-    } else if (prevNode.preset_id === 'custom') {
+    if (nextStartupCmd || input.preset_id?.trim()) {
+      nextPresetId = this.resolvePresetId(presets, input.preset_id, nextStartupCmd)
+    } else if (nextPresetId === 'custom') {
       throw new Error('请选择目标 CLI 预设或填写自定义启动指令')
     }
 
-    const nextMeta = this.resolvePresetMetadata(nextPresetId, nextStartupCmd)
+    const nextMeta = this.resolvePresetMetadata(presets, nextPresetId, nextStartupCmd)
     const nextModel = nextStartupCmd
       ? null
       : input.model !== undefined
@@ -1041,11 +1034,7 @@ export class StudioService {
             detected_model: prevNode.detected_model ?? null,
             detected_model_source: prevNode.detected_model_source,
           }
-        : this.staticModelFields({
-            preset_id: nextPresetId,
-            model: nextModel,
-            startup_command: nextStartupCmd,
-          })
+        : this.staticModelFields(nextPresetId, nextModel, nextStartupCmd, presets)
 
     this.db.updateNode(prevNode.id, {
       preset_id: nextPresetId,
