@@ -11,7 +11,14 @@
  *   across `--iters` measured iterations after `--warmup` warmup iterations.
  *     speedup_i = baseline_median_i / current_median_i
  *     score     = (1 / N) * sum_i(speedup_i)        [10.0 == 10x average speedup]
- *   A candidate is kept only when score > best_score + delta (and all gates pass).
+ *   A candidate is kept only when score > best_score * (1 + delta), delta = 0.06
+ *   (7 identical-baseline passes on build-host had composite score spread 4.02%), and all gates pass.
+ *
+ * Frozen baseline medians (ms) — build-host arm64, Node v24.15.0, `--warmup 3 --iters 15`,
+ * median of 7 passes of commit 3489b7f (workload SHA256 eb23edec1cbe2d991e7ade247bf8b7e690dabd5842f2ce9e0a2c281182754fdf):
+ *   db.crud=6.037  service.snapshot=6.568  service.lifecycle=6.903  service.status=10.670
+ *   server.control=33.567  pty.output=2.274  pty.screen=30.063  input.writer=2.157
+ *   ansi.text=3.835  session.capture=3.224  model.discovery=1.407  handoff.recovery=9.026
  *
  * Covered kernel paths (equal weight 1/12):
  *   1. db.crud            File-backed SQLite WAL CRUD: getNode, listNodes, getNodeByName,
