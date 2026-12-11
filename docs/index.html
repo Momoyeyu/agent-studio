@@ -215,374 +215,123 @@
 
     /* ---------- Hero ---------- */
     .hero {
-      padding-top: 64px;
-      padding-bottom: 72px;
+      padding-top: 68px;
+      padding-bottom: 56px;
     }
-    .hero-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-      gap: 56px;
+    .hero-head {
+      max-width: 820px;
+      margin: 0 auto;
+      text-align: center;
+    }
+    .hero-kicker {
+      display: inline-flex;
       align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 22px;
     }
-    .hero-copy h1 {
-      font-size: clamp(42px, 4.55vw, 64px);
-      line-height: 1.05;
+    .hero-kicker i {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--worker);
+    }
+    .hero-head h1 {
+      font-size: clamp(38px, 5vw, 62px);
+      line-height: 1.06;
       font-weight: 700;
       letter-spacing: -0.035em;
-      max-width: 12ch;
     }
-    .hero-copy .lede {
-      margin-top: 24px;
+    .hero-head .lede {
+      margin: 22px auto 0;
       font-size: 17.5px;
       line-height: 1.6;
       color: var(--muted);
-      max-width: 47ch;
+      max-width: 58ch;
       letter-spacing: -0.01em;
     }
+    .hero-peer {
+      margin-top: 12px;
+      font-size: 14px;
+      color: var(--faint);
+    }
     .hero-actions {
-      margin-top: 32px;
+      margin-top: 28px;
       display: flex;
+      justify-content: center;
       flex-wrap: wrap;
       gap: 12px;
     }
     .hero-specs {
-      margin-top: 32px;
-      padding-top: 20px;
-      border-top: 1px solid var(--line);
+      margin-top: 18px;
       display: flex;
+      justify-content: center;
       flex-wrap: wrap;
-      gap: 8px 24px;
-      font-size: 13px;
-      font-weight: 500;
-      color: var(--muted);
-    }
-    .hero-specs span { display: inline-flex; align-items: center; gap: 7px; }
-    .hero-specs svg { width: 14px; height: 14px; color: var(--worker); flex-shrink: 0; }
-
-    /* ---------- Desktop Preview Instrument ---------- */
-    .preview-wrap {
-      min-width: 0;
-    }
-    .preview-hint {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      gap: 6px 18px;
       font-size: 12.5px;
-      color: var(--muted);
-      margin-bottom: 10px;
-      padding: 0 2px;
+      font-weight: 500;
+      color: var(--faint);
     }
-    .preview-hint strong { color: var(--ink); font-weight: 600; }
-    .desktop-window {
-      background: var(--app-bg);
-      color: var(--app-ink);
+    .hero-specs span { display: inline-flex; align-items: center; gap: 6px; }
+    .hero-shot { margin-top: 44px; }
+    .shot-frame {
+      background: #111215;
+      border: 1px solid #0B0D12;
       border-radius: 14px;
-      border: 1px solid #08090C;
+      overflow: hidden;
       box-shadow:
         0 0 0 1px rgba(255, 255, 255, 0.05) inset,
-        0 24px 48px -24px rgba(15, 23, 42, 0.32),
-        0 2px 6px rgba(15, 23, 42, 0.08);
-      overflow: hidden;
-      font-size: 12px;
-      position: relative;
-      user-select: none;
+        0 28px 60px -28px rgba(15, 23, 42, 0.35),
+        0 2px 8px rgba(15, 23, 42, 0.08);
     }
-    .desktop-window[data-preview-theme="light"] {
-      --app-bg: #FFFFFF;
-      --app-panel: #F7F8FA;
-      --app-elevated: #FFFFFF;
-      --app-selected: #EEF2F6;
-      --app-line: rgba(15, 23, 42, 0.10);
-      --app-line-strong: rgba(15, 23, 42, 0.18);
-      --app-fill-1: rgba(15, 23, 42, 0.03);
-      --app-fill-2: rgba(15, 23, 42, 0.06);
-      --app-ink: rgba(15, 23, 42, 0.92);
-      --app-muted: rgba(15, 23, 42, 0.62);
-      --app-faint: rgba(15, 23, 42, 0.42);
-      --app-terminal: #FAFBFC;
-      --app-term-fg: #334155;
-      --app-term-bright: #0F172A;
-      --app-accent: #2563EB;
-      --app-accent-soft: rgba(37, 99, 235, 0.10);
-      --app-success: #16A34A;
-      --app-warning: #D97706;
-      --app-danger: #DC2626;
-      border-color: #CBD5E1;
-      box-shadow:
-        0 0 0 1px rgba(255, 255, 255, 0.8) inset,
-        0 24px 48px -24px rgba(15, 23, 42, 0.22),
-        0 2px 6px rgba(15, 23, 42, 0.06);
-    }
-    .desktop-window.theme-changing,
-    .desktop-window.theme-changing *,
-    .desktop-window.theme-changing *::before,
-    .desktop-window.theme-changing *::after {
-      transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease, box-shadow 180ms ease !important;
-    }
-    .win-titlebar {
-      height: 38px;
+    .shot-bar {
+      height: 34px;
       display: flex;
       align-items: center;
-      border-bottom: 1px solid var(--app-line);
-      padding-left: 14px;
       gap: 12px;
+      padding: 0 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.5);
+      font-size: 12px;
     }
-    .traffic { display: flex; gap: 7px; align-items: center; flex-shrink: 0; width: 54px; }
+    .shot-bar .traffic { width: auto; }
+    .shot-bar .traffic i { width: 10px; height: 10px; }
+    .shot-frame img {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #111215;
+    }
+    .shot-captions {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .shot-cap {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .shot-cap strong {
+      display: block;
+      color: var(--ink);
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+    .shot-cap code { font-size: 11.5px; color: var(--leader); }
+
+    .traffic { display: flex; gap: 7px; align-items: center; flex-shrink: 0; }
     .traffic i { width: 11px; height: 11px; border-radius: 50%; display: block; }
     .traffic i:nth-child(1) { background: #FF5F57; }
     .traffic i:nth-child(2) { background: #FEBC2E; }
     .traffic i:nth-child(3) { background: #28C840; }
-    .win-crumb {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      width: 212px;
-      flex-shrink: 0;
-      min-width: 0;
-      font-size: 12px;
-      font-weight: 500;
-    }
-    .win-crumb .proj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .win-crumb .slash { color: var(--app-muted); font-weight: 400; }
-    .win-crumb .task { color: var(--app-muted); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .win-nodebar {
-      flex: 1;
-      min-width: 0;
-      height: 100%;
-      border-left: 1px solid var(--app-line);
-      padding: 0 10px 0 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .win-node-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
-    .win-node-meta .tree-cli svg { width: 15px; height: 15px; }
-    .win-node-meta svg.tree-crown { width: 12px; height: 12px; }
-    .win-node-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
-    .win-node-badges { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-    .win-node-badge {
-      max-width: 120px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      border-radius: 999px;
-      background: var(--app-fill-1);
-      padding: 2px 8px;
-      font-size: 10.5px;
-      font-weight: 500;
-      color: var(--app-muted);
-    }
-    .win-node-badge.mode { font-weight: 400; }
-    .win-actions { display: flex; gap: 2px; color: var(--app-muted); flex-shrink: 0; }
-    .win-action-btn {
-      width: 26px; height: 26px;
-      display: grid; place-items: center;
-      border: 0; border-radius: 7px;
-      background: transparent; color: var(--app-muted);
-      transition: background 0.14s ease, color 0.14s ease;
-    }
-    .win-action-btn:hover { background: var(--app-fill-2); color: var(--app-ink); }
-    .win-action-btn.danger:hover { color: var(--app-danger); }
-    .win-action-btn svg { width: 13.5px; height: 13.5px; }
-
-    .win-body {
-      display: grid;
-      grid-template-columns: 44px 212px minmax(0, 1fr);
-      height: 368px;
-    }
-    .win-rail {
-      background: var(--app-bg);
-      border-right: 1px solid var(--app-line);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: space-between;
-      padding: 9px 0;
-      color: var(--app-muted);
-    }
-    .rail-top, .rail-bottom { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-    .rail-divider { width: 22px; height: 1px; background: var(--app-line); margin: 2px 0; }
-    .rail-item {
-      width: 32px; height: 32px;
-      display: grid; place-items: center;
-      border: 0;
-      border-radius: 9px;
-      background: transparent;
-      color: var(--app-muted);
-      font-size: 12.5px; font-weight: 600;
-    }
-    .rail-item.muted-tile { background: var(--app-fill-1); }
-    .rail-item.on { background: var(--app-selected); color: var(--app-ink); position: relative; }
-    .rail-item.on::before {
-      content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 2.5px;
-      border-radius: 2px; background: var(--app-accent);
-    }
-    .rail-btn { cursor: pointer; transition: background 0.14s ease, color 0.14s ease, transform 0.18s var(--ease); }
-    .rail-btn:hover { background: var(--app-fill-2); color: var(--app-ink); }
-    .rail-btn:active svg { transform: rotate(24deg) scale(0.92); }
-    .rail-btn svg { transition: transform 0.25s var(--ease); }
-    .rail-item svg { width: 14.5px; height: 14.5px; }
-
-    .win-tree {
-      background: var(--app-panel);
-      border-right: 1px solid var(--app-line);
-      padding: 0 4px 8px;
-      overflow-y: auto;
-    }
-    .win-tree-head {
-      height: 40px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 4px 8px 2px 10px;
-      color: var(--app-muted);
-    }
-    .win-tree-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      font-weight: 500;
-    }
-    .win-tree-title svg { width: 13px; height: 13px; color: var(--app-faint); }
-    .win-tree-count {
-      display: inline-flex;
-      align-items: center;
-      border-radius: 999px;
-      background: var(--app-fill-2);
-      padding: 2px 6px;
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      line-height: 1.1;
-      font-weight: 400;
-      color: var(--app-muted);
-    }
-    .win-tree-add { display: grid; place-items: center; width: 22px; height: 22px; color: var(--app-muted); }
-    .win-tree-add svg { width: 13px; height: 13px; }
-    .tree-row {
-      position: relative;
-      height: 36px;
-      display: flex;
-      align-items: center;
-      width: 100%;
-      border: 0;
-      background: transparent;
-      color: var(--app-ink);
-      font-size: 12.5px;
-      font-family: var(--font-sans);
-      text-align: left;
-      padding: 0 6px 0 calc(6px + var(--depth, 0) * 13px);
-      border-radius: 6px;
-      gap: 6px;
-      transition: background 0.12s ease;
-    }
-    .tree-row:hover { background: var(--app-fill-1); }
-    .tree-row[aria-selected="true"] { background: var(--app-selected); }
-    .tree-row:focus-visible { outline: 1px solid var(--app-accent); outline-offset: -1px; }
-    .tree-chev {
-      width: 13px; height: 13px; flex-shrink: 0;
-      color: var(--app-muted);
-      display: grid; place-items: center;
-    }
-    .tree-chev svg { width: 11px; height: 11px; }
-    .tree-chev.leaf { visibility: hidden; }
-    .tree-cli { width: 15px; height: 15px; flex-shrink: 0; display: grid; place-items: center; color: var(--app-muted); }
-    .tree-row[aria-selected="true"] .tree-cli, .win-node-meta .tree-cli { color: var(--app-ink); }
-    .tree-cli svg { width: 14px; height: 14px; }
-    .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .tree-crown { width: 11px; height: 11px; color: var(--app-warning); flex-shrink: 0; }
-    .tree-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
-    .dot-idle { background: var(--app-success); }
-    .dot-running { background: var(--app-accent); animation: pulse-dot 1.6s ease-in-out infinite; }
-    .dot-warn { background: var(--app-warning); }
-    .dot-stopped { background: var(--app-faint); }
-    @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-
-    .win-term {
-      background: var(--app-terminal);
-      padding: 12px 14px;
-      overflow: auto;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.65;
-      user-select: text;
-    }
-    .term-line { white-space: pre-wrap; word-break: break-word; color: var(--app-term-fg); }
-    .term-line.dim { color: var(--app-muted); }
-    .term-line.blue { color: var(--app-accent); }
-    .term-line.green { color: var(--app-success); }
-    .term-line.amber { color: var(--app-warning); }
-    .term-line.red { color: var(--app-danger); }
-    .term-line.bright { color: var(--app-term-bright); font-weight: 500; }
-    .term-caret {
-      display: inline-block; width: 6px; height: 12px;
-      background: var(--app-muted); vertical-align: -2px; margin-left: 2px;
-    }
-
-    .ctx-menu {
-      position: absolute;
-      z-index: 20;
-      min-width: 172px;
-      background: var(--app-elevated);
-      border: 1px solid var(--app-line-strong);
-      border-radius: 10px;
-      padding: 5px;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
-      font-size: 12px;
-    }
-    .ctx-menu button {
-      display: flex; width: 100%; align-items: center; justify-content: space-between;
-      background: transparent; border: 0; color: var(--app-ink);
-      padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px;
-    }
-    .ctx-menu button:hover { background: var(--app-selected); }
-    .ctx-menu button span:last-child { color: var(--app-muted); font-size: 11px; }
-    .ctx-menu button.danger { color: var(--app-danger); }
-    .ctx-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
-
-    /* Context Purity Strip beneath Desktop Window */
-    .purity-strip {
-      margin-top: 12px;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 13px 16px;
-      display: grid;
-      grid-template-columns: auto minmax(120px, 1fr) auto;
-      align-items: center;
-      gap: 14px;
-    }
-    .purity-label { min-width: 0; }
-    .purity-label .k { font-size: 12px; font-weight: 600; color: var(--muted); display: block; }
-    .purity-label .v { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; margin-top: 1px; }
-    .purity-label .v code { font-size: 11.5px; font-weight: 500; color: var(--muted); }
-    .purity-meter {
-      height: 10px;
-      border-radius: 999px;
-      background: var(--inset);
-      border: 1px solid var(--line);
-      overflow: hidden;
-      display: flex;
-    }
-    .purity-signal { background: var(--leader); height: 100%; transition: width 0.45s var(--ease); }
-    .purity-noise { background: var(--warn); height: 100%; transition: width 0.45s var(--ease); }
-    .purity-readout { text-align: right; min-width: 110px; }
-    .purity-readout .num { font-size: 17px; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1.15; }
-    .purity-readout .cap { font-size: 11.5px; color: var(--muted); }
-    .purity-note {
-      grid-column: 1 / -1;
-      font-size: 12.5px;
-      color: var(--muted);
-      border-top: 1px solid var(--line);
-      padding-top: 9px;
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .purity-legend { display: inline-flex; gap: 14px; font-size: 11.5px; flex-shrink: 0; }
-    .purity-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
 
     /* ---------- Signature Context Comparison ---------- */
     .section-pad { padding: 72px 0; }
@@ -772,58 +521,183 @@
       color: var(--ink);
     }
 
-    /* ---------- Editorial Chapters ---------- */
-    .chapters { border-top: 1px solid var(--line); }
-    .chapter {
-      padding: 88px 0;
-      border-bottom: 1px solid var(--line);
+    /* ---------- Hook Sections ---------- */
+    .hook-section {
+      padding: 72px 0;
+      border-top: 1px solid var(--line);
     }
-    .chapter-grid {
+    .hook-head {
       display: grid;
       grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-      gap: 64px;
-      align-items: center;
+      gap: 48px;
+      align-items: start;
+      margin-bottom: 36px;
     }
-    .chapter.flip .chapter-copy { order: 2; }
-    .chapter.flip .chapter-visual { order: 1; }
-    .chapter-index {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--leader);
-      margin-bottom: 18px;
-    }
-    .chapter-index::before { content: ""; width: 22px; height: 1.5px; background: var(--leader); }
-    .chapter-copy h3 {
-      font-size: clamp(28px, 3vw, 40px);
-      line-height: 1.14;
+    .hook-head h2 {
+      font-size: clamp(30px, 3.4vw, 44px);
+      line-height: 1.1;
       letter-spacing: -0.03em;
       font-weight: 700;
-      max-width: 15ch;
     }
-    .chapter-copy p {
-      margin-top: 18px;
-      color: var(--muted);
-      font-size: 16px;
-      line-height: 1.65;
-      max-width: 44ch;
-    }
-    .chapter-points {
-      margin: 24px 0 0;
-      padding: 0;
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 11px;
-      font-size: 14px;
+    .hook-sub {
+      margin-top: 10px;
+      font-size: 17px;
+      font-weight: 500;
       color: var(--ink);
     }
-    .chapter-points li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.5; }
-    .chapter-points svg { width: 16px; height: 16px; color: var(--worker); flex-shrink: 0; margin-top: 2px; }
-    .chapter-points code { font-size: 12.5px; background: var(--inset); padding: 1px 5px; border-radius: 4px; }
-    .chapter-copy .btn { margin-top: 26px; }
+    .hook-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 15.5px;
+      line-height: 1.65;
+    }
+    .hook-copy strong { color: var(--ink); font-weight: 600; }
+    .hook-copy code { font-size: 13px; background: var(--inset); padding: 1px 5px; border-radius: 4px; color: var(--ink); }
+
+    .how-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+    .how-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 24px 24px 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .how-card h3 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; }
+    .how-card > p { margin-top: 8px; font-size: 14.5px; line-height: 1.6; color: var(--muted); }
+    .how-card > p code { font-size: 12.5px; color: var(--ink); background: var(--inset); padding: 1px 5px; border-radius: 4px; }
+    .how-visual {
+      margin: 20px -24px 0;
+      border-top: 1px solid var(--line);
+      background: #121620;
+      color: #CBD5E1;
+      padding: 16px 20px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.75;
+      flex: 1;
+      overflow-x: auto;
+    }
+    .how-visual div { white-space: pre-wrap; word-break: break-word; }
+    .how-visual .p { color: #7DB3FF; }
+    .how-visual .ok { color: #34D399; }
+    .how-visual .dim { color: #7C879B; }
+    .how-visual .warn { color: #FBBF24; }
+    .how-visual.light {
+      background: var(--inset-soft);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .report-mock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    .report-mock-head .unread {
+      background: var(--leader-soft);
+      color: var(--leader);
+      border-radius: 999px;
+      padding: 1px 7px;
+      font-size: 11px;
+    }
+    .report-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--leader);
+      border-radius: 10px;
+      padding: 12px 14px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .report-card .rc-meta { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--faint); }
+    .report-card .rc-title { font-weight: 700; font-size: 13.5px; margin-top: 4px; color: var(--ink); }
+    .report-card .rc-body { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.55; }
+    .report-card .rc-body code { font-family: var(--font-mono); font-size: 11px; color: var(--ink); }
+    .report-cmd { margin-top: 10px; font-family: var(--font-mono); font-size: 11px; color: var(--faint); }
+    .cli-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .cli-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .cli-chip svg { width: 13px; height: 13px; color: var(--muted); }
+    .cli-chip.alias {
+      border-style: dashed;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-weight: 500;
+      font-size: 11.5px;
+    }
+    .keys-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+    .kbd-group { display: inline-flex; align-items: center; gap: 4px; }
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      border-bottom-width: 2px;
+      border-radius: 5px;
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.4;
+    }
+    .keys-note { font-size: 12px; color: var(--muted); }
+
+    /* ---------- RSI / Handoff ---------- */
+    .rsi-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 6fr) minmax(0, 6fr);
+      gap: 48px;
+      align-items: center;
+    }
+    .rsi-copy h2 {
+      font-size: clamp(30px, 3.4vw, 44px);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      font-weight: 700;
+    }
+    .rsi-copy p { margin-top: 16px; color: var(--muted); font-size: 15.5px; line-height: 1.65; }
+    .rsi-copy p strong { color: var(--ink); font-weight: 600; }
+    .rsi-copy code { font-size: 13px; background: var(--inset); padding: 1px 5px; border-radius: 4px; color: var(--ink); }
+    .term-block {
+      margin-top: 22px;
+      background: #121620;
+      color: #CBD5E1;
+      border-radius: 12px;
+      padding: 16px 18px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.75;
+      overflow-x: auto;
+    }
+    .term-block div { white-space: pre; }
+    .term-block .dim { color: #7C879B; }
+    .term-block .crown { color: #FBBF24; }
+    .term-block .p { color: #7DB3FF; }
+    .rsi-shot { margin: 0 auto; width: 100%; max-width: 420px; }
+    .rsi-shot .shot-frame { border-radius: 12px; }
+    .rsi-shot figcaption { margin-top: 10px; font-size: 12.5px; color: var(--muted); text-align: center; }
 
     .panel {
       background: var(--surface);
@@ -845,176 +719,96 @@
       background: var(--inset-soft);
     }
 
-    /* Chapter 1: Prompt -> Org Builder */
-    .prompt-box {
-      padding: 16px 18px;
-      border-bottom: 1px solid var(--line);
-      display: flex;
-      align-items: flex-start;
-      gap: 12px;
-      font-size: 13.5px;
-      line-height: 1.55;
+    /* ---------- Give it a try ---------- */
+    .try-section {
+      padding: 72px 0 56px;
+      border-top: 1px solid var(--line);
     }
-    .prompt-tag {
-      font-family: var(--font-mono);
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--leader);
-      background: var(--leader-soft);
-      border: 1px solid var(--leader-line);
-      padding: 2px 7px;
-      border-radius: 6px;
-      white-space: nowrap;
-      margin-top: 1px;
-    }
-    .org-sim {
+    .try-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-      min-height: 260px;
-    }
-    .org-cli {
-      background: #121620;
-      color: #D5DCE8;
-      padding: 14px 16px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.7;
-      overflow-x: auto;
-    }
-    .org-cli div { white-space: pre-wrap; word-break: break-word; }
-    .org-cli .p { color: #7DB3FF; }
-    .org-cli .ok { color: #34D399; }
-    .org-cli .dim { color: #7C879B; }
-    .org-diagram {
-      padding: 18px 12px;
-      display: grid;
-      place-items: center;
-      background-image: radial-gradient(#DFE6EF 1px, transparent 1.1px);
-      background-size: 16px 16px;
-    }
-    .org-diagram svg { width: 100%; max-width: 250px; height: auto; overflow: visible; }
-    .org-edge { stroke: #B8C4D6; stroke-width: 1.5; fill: none; transition: opacity 0.3s ease; }
-    .org-node { transition: opacity 0.3s var(--ease), transform 0.3s var(--ease); transform-origin: center; }
-    .org-node.is-hidden, .org-edge.is-hidden { opacity: 0; }
-    .org-node rect { fill: var(--surface); stroke: var(--line); stroke-width: 1.2; }
-    .org-node.leader rect { stroke: var(--leader); fill: var(--leader-soft); }
-    .org-node.worker rect { stroke: var(--worker-line); fill: var(--surface); }
-    .org-node text { font-family: var(--font-sans); font-size: 11px; font-weight: 600; fill: var(--ink); text-anchor: middle; }
-    .org-node .sub { font-family: var(--font-mono); font-size: 9px; font-weight: 400; fill: var(--muted); }
-
-    /* Chapter 2: Audit Console */
-    .audit-controls {
-      display: flex;
-      gap: 8px;
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--line);
-      flex-wrap: wrap;
-    }
-    .audit-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-      min-height: 256px;
-    }
-    .audit-out {
-      background: #121620;
-      color: #CBD5E1;
-      padding: 14px 16px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      line-height: 1.65;
-      border-right: 1px solid var(--line);
-    }
-    .audit-side { padding: 16px; display: flex; flex-direction: column; gap: 14px; background: var(--inset-soft); }
-    .audit-stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
-    .audit-stat .lbl { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
-    .audit-stat .val { font-size: 13px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .audit-stat .track { margin-top: 8px; height: 6px; border-radius: 99px; background: var(--inset); overflow: hidden; }
-    .audit-stat .fill { height: 100%; background: var(--leader); border-radius: 99px; transition: width 0.4s var(--ease), background 0.25s ease; }
-
-    /* Chapter 3: CLI Matrix & Isolation */
-    .preset-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    .preset-table th {
-      text-align: left; font-weight: 600; color: var(--muted); font-size: 12px;
-      padding: 10px 16px; background: var(--inset-soft); border-bottom: 1px solid var(--line);
-    }
-    .preset-table td { padding: 9px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-    .preset-table tr:last-child td { border-bottom: 0; }
-    .preset-table .cli-cell { font-weight: 600; display: flex; align-items: center; gap: 8px; }
-    .preset-table .cli-cell svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--muted); }
-    .preset-table code { font-size: 11.5px; color: var(--muted); }
-    .alias-band {
-      padding: 14px 16px;
-      background: var(--leader-soft);
-      border-top: 1px solid var(--leader-line);
-      border-bottom: 1px solid var(--line);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-      font-size: 13px;
-    }
-    .alias-band code { font-size: 11.5px; background: var(--surface); padding: 3px 7px; border-radius: 5px; border: 1px solid var(--leader-line); }
-    .fs-tree {
-      padding: 14px 16px;
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      line-height: 1.7;
-      color: var(--ink);
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      gap: 2px 16px;
-      align-items: baseline;
-    }
-    .fs-tree .note { color: var(--faint); font-size: 11px; text-align: right; }
-    .fs-tree .hl { color: var(--worker); font-weight: 500; }
-
-    /* ---------- Quick Start Footer Band ---------- */
-    .quickstart {
-      padding: 72px 0 64px;
-    }
-    .qs-band {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: 40px;
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: 16px;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-      overflow: hidden;
+      padding: 40px;
     }
-    .qs-copy { padding: 40px; }
-    .qs-copy h2 { font-size: clamp(26px, 2.8vw, 36px); line-height: 1.15; letter-spacing: -0.03em; font-weight: 700; }
-    .qs-copy p { margin-top: 14px; color: var(--muted); font-size: 15px; max-width: 40ch; }
-    .qs-badges { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 8px; }
-    .badge {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 12px; font-weight: 600; color: var(--muted);
-      border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px;
-      background: var(--inset-soft);
-    }
-    .badge svg { width: 13px; height: 13px; }
-    .qs-code {
-      background: var(--inset);
-      border-left: 1px solid var(--line);
-      padding: 32px 36px;
+    .try-copy h2 { font-size: clamp(28px, 3vw, 38px); line-height: 1.12; letter-spacing: -0.03em; font-weight: 700; }
+    .dl-buttons { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 10px; }
+    .try-steps {
+      margin: 24px 0 0;
+      padding: 0;
+      list-style: none;
       display: flex;
       flex-direction: column;
-      justify-content: center;
       gap: 14px;
+      counter-reset: step;
     }
-    .qs-code-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    .try-steps li {
+      position: relative;
+      padding-left: 30px;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .try-steps li::before {
+      counter-increment: step;
+      content: counter(step);
+      position: absolute;
+      left: 0;
+      top: 1px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--inset);
+      border: 1px solid var(--line);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink);
+      display: grid;
+      place-items: center;
+    }
+    .try-steps strong { color: var(--ink); font-weight: 600; }
+    .try-steps code { font-size: 12px; background: var(--inset); padding: 1px 5px; border-radius: 4px; color: var(--ink); }
+    .try-note { margin-top: 20px; font-size: 12px; line-height: 1.6; color: var(--faint); }
+    .try-note code { font-size: 11px; }
+    .try-right { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+    .try-shot { margin: 0; }
+    .try-shot .shot-frame { border-radius: 10px; }
+    .try-shot figcaption { margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .try-shot figcaption code { font-size: 11px; background: var(--inset); padding: 1px 4px; border-radius: 4px; color: var(--ink); }
+    .try-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
     .code-well {
-      background: var(--surface);
+      background: var(--inset-soft);
       border: 1px solid var(--line);
       border-radius: 10px;
-      padding: 16px 18px;
+      padding: 14px 16px;
       font-family: var(--font-mono);
-      font-size: 12.5px;
-      line-height: 1.85;
+      font-size: 12px;
+      line-height: 1.75;
       overflow-x: auto;
       color: var(--ink);
     }
+    .code-well.prompt-well { white-space: pre-wrap; line-height: 1.7; }
     .code-well .cm { color: var(--faint); }
     .code-well .pr { color: var(--leader); user-select: none; }
+    .not-for {
+      border-top: 1px solid var(--line);
+      padding-top: 16px;
+      font-size: 13.5px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+    .not-for strong { color: var(--ink); font-weight: 600; }
+    .try-foot { margin-top: 20px; text-align: center; font-size: 13px; color: var(--faint); }
 
     .site-footer {
       border-top: 1px solid var(--line);
@@ -1260,17 +1054,10 @@
     }
 
     @media (max-width: 1100px) {
-      .hero-grid { grid-template-columns: 1fr; gap: 44px; }
-      .hero-copy h1 { max-width: 15ch; }
-      .hero-copy .lede { max-width: 58ch; }
       .inst-body { grid-template-columns: 1fr; }
       .inst-readout { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; flex-wrap: wrap; }
-      .chapter-grid { grid-template-columns: 1fr; gap: 36px; }
-      .chapter.flip .chapter-copy { order: 1; }
-      .chapter.flip .chapter-visual { order: 2; }
-      .chapter-copy h3, .chapter-copy p { max-width: 56ch; }
-      .qs-band { grid-template-columns: 1fr; }
-      .qs-code { border-left: 0; border-top: 1px solid var(--line); }
+      .hook-head, .rsi-grid, .try-grid { grid-template-columns: 1fr; gap: 28px; }
+      .how-grid { grid-template-columns: 1fr; }
       .cli-layout { grid-template-columns: 1fr; }
       .alias-builder { position: static; }
     }
@@ -1288,44 +1075,21 @@
       .header-right { gap: 4px; }
       .header-right .btn-ghost { padding: 8px 10px; }
       .header-right .btn-ink { padding: 7px 12px; }
-      .hero { padding-top: 36px; padding-bottom: 48px; }
-      .hero-actions .btn { flex: 1; }
-      .preview-hint span:last-child { display: none; }
-      .win-body { grid-template-columns: 132px minmax(0, 1fr); height: 320px; }
-      .win-rail { display: none; }
-      .win-crumb { width: 118px; }
-      .win-tree { padding: 6px 4px; }
-      .tree-row { font-size: 11px; padding-left: calc(2px + var(--depth, 0) * 10px); gap: 4px; }
-      .tree-crown { display: none; }
-      .win-term { font-size: 10px; padding: 8px 10px; }
-      .purity-strip { grid-template-columns: 1fr auto; gap: 10px; }
-      .purity-meter { grid-column: 1 / -1; grid-row: 2; }
+      .hero { padding-top: 36px; padding-bottom: 40px; }
+      .hero-actions { flex-direction: column; align-items: stretch; }
+      .shot-captions { grid-template-columns: 1fr; gap: 10px; }
       .section-pad { padding: 48px 0; }
       .inst-head, .inst-readout, .inst-viz { padding: 22px 20px; }
       .seg-control { width: 100%; }
       .seg-control button { flex: 1; padding: 9px 10px; }
       .scrubber-ticks { font-size: 10.5px; }
-      .chapter { padding: 56px 0; }
-      .org-sim, .audit-grid { grid-template-columns: 1fr; }
-      .org-diagram { padding: 20px 16px 24px; }
-      .audit-out { border-right: 0; border-bottom: 1px solid var(--line); min-height: 200px; }
-      .fs-tree { grid-template-columns: 1fr; }
-      .fs-tree .note { text-align: left; margin-bottom: 6px; }
-      .qs-copy, .qs-code { padding: 26px 20px; }
+      .hook-section, .try-section { padding: 52px 0; }
+      .try-grid { padding: 26px 20px; gap: 28px; }
       .cmd-item { grid-template-columns: 1fr; padding: 12px 14px; gap: 4px; }
       .cmd-item .cmd-cat { display: none; }
       .cmd-item .cmd-desc { font-size: 13px; }
       .base-grid { grid-template-columns: repeat(4, 1fr); }
       .alias-builder { scroll-margin-top: 140px; }
-    }
-
-    @media (max-width: 460px) {
-      .win-crumb { width: auto; flex: 1; padding-right: 8px; }
-      .win-crumb .slash, .win-crumb .task { display: none; }
-      .win-nodebar { flex: 0 0 auto; padding-left: 10px; }
-      .win-node-badges { display: none; }
-      .win-body { grid-template-columns: 128px minmax(0, 1fr); height: 344px; }
-      .tree-row { height: 34px; font-size: 11.5px; }
     }
 
     /* ---------- Tab Panel Entrance & UI Kit Host Shell ---------- */
@@ -1446,383 +1210,256 @@
     <!-- ==================== TAB 1: PRODUCT ==================== -->
     <section id="panel-product" role="tabpanel" aria-labelledby="tab-product">
       <div class="container hero">
-        <div class="hero-grid">
-          <div class="hero-copy">
-            <h1>Keep your lead agent sharp. Let workers carry the noise.</h1>
-            <p class="lede">Coding agents lose track of your goal once build logs, stack traces, and trial edits fill their context. Agent Studio organizes CLI agents into a leader and worker org tree, so leaders stay aligned while workers handle the messy execution in isolated terminals.</p>
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="#quick-start" data-download>Get started free</a>
-              <button class="btn btn-outline" type="button" data-goto-tab="workflow">
-                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5 3.5v9l7.5-4.5L5 3.5Z" fill="currentColor"/></svg>
-                Watch live workflow
-              </button>
-            </div>
-            <div class="hero-specs">
-              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>MIT open source</span>
-              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Zero startup prompt injection</span>
-              <span><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Runs locally on macOS &amp; Windows 11</span>
-            </div>
+        <div class="hero-head">
+          <div class="hero-kicker"><i></i>Local desktop workspace · MIT</div>
+          <h1>Harness → Agent Swarm.</h1>
+          <p class="lede"><strong>Keep your lead agent sharp.</strong> Agent Studio organizes the coding CLIs on your machine into a leader / worker org tree. You set the goal and make the calls; they split the work, write the code, review each other, and watch their own terminals.</p>
+          <p class="hero-peer">If you like tools like orca or t3code, you'll probably enjoy Agent Studio.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS &amp; Windows</a>
+            <a class="btn btn-outline" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:16px;height:16px"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.75 2.69 1.25 3.35.95.1-.74.4-1.25.72-1.53-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.35.78 1.05.78 2.12 0 1.53-.01 2.76-.01 3.14 0 .3.2.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+              Star on GitHub
+            </a>
           </div>
+          <div class="hero-specs">
+            <span>No account · runs locally</span>
+            <span>macOS (Apple Silicon) &amp; Windows 11 (x64)</span>
+            <span>Zero startup prompt injection</span>
+          </div>
+        </div>
 
-          <div class="preview-wrap">
-            <div class="preview-hint">
-              <span><strong>Interactive desktop preview</strong></span>
-              <span>Click a node to switch terminals, right-click for actions, or toggle theme in the rail</span>
+        <div class="hero-shot">
+          <div class="shot-frame">
+            <div class="shot-bar">
+              <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+              <span>Workspace polish — boss</span>
             </div>
-            <div class="desktop-window" id="desktop-window" data-preview-theme="dark">
-              <div class="win-titlebar">
-                <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-                <div class="win-crumb"><span class="proj">acme-app</span><span class="slash">/</span><span class="task">v2-launch</span></div>
-                <div class="win-nodebar">
-                  <div class="win-node-meta" id="win-node-meta"></div>
-                  <div class="win-actions">
-                    <button class="win-action-btn" type="button" id="win-copy-id" aria-label="Copy node ID" title="Copy ID">
-                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 5.5v-2A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2" stroke="currentColor" stroke-width="1.4"/></svg>
-                    </button>
-                    <button class="win-action-btn" type="button" id="win-open-folder" aria-label="Open node directory" title="Open in Finder">
-                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h4.5A1.5 1.5 0 0 1 14 6.5v5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
-                    </button>
-                    <button class="win-action-btn" type="button" id="win-restart" aria-label="Restart node" title="Restart">
-                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M12.5 6A5 5 0 1 0 13 9.5M12.5 2.5V6H9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <button class="win-action-btn danger" type="button" id="win-stop" aria-label="Stop node" title="Stop">
-                      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4"/></svg>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div class="win-body">
-                <div class="win-rail" aria-label="Projects and appearance">
-                  <div class="rail-top" aria-hidden="true">
-                    <div class="rail-item on">A</div>
-                    <div class="rail-item muted-tile">D</div>
-                  </div>
-                  <div class="rail-bottom">
-                    <div class="rail-item" aria-hidden="true" title="New project"><svg viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></div>
-                    <div class="rail-divider" aria-hidden="true"></div>
-                    <button class="rail-item rail-btn" type="button" id="preview-theme-toggle" aria-label="Switch preview to light theme" title="Switch to light mode" aria-pressed="false">
-                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.75"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
-                    </button>
-                    <div class="rail-item" aria-hidden="true" title="Settings &amp; Skill"><svg viewBox="0 0 24 24" fill="none"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-                  </div>
-                </div>
-                <div class="win-tree">
-                  <div class="win-tree-head">
-                    <span class="win-tree-title"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.75"/><rect x="2" y="16" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.75"/><rect x="16" y="16" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.75"/><path d="M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" stroke="currentColor" stroke-width="1.75"/></svg>Agents <span class="win-tree-count">6</span></span>
-                    <span class="win-tree-add" aria-hidden="true" title="Recruit child"><svg viewBox="0 0 24 24" fill="none"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="9" cy="7" r="4" stroke="currentColor" stroke-width="1.75"/><path d="M19 8v6M22 11h-6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></span>
-                  </div>
-                  <div role="tree" aria-label="Agent org tree" id="win-tree"></div>
-                </div>
-                <div class="win-term" id="win-term" aria-live="polite"></div>
-              </div>
-              <div class="ctx-menu" id="ctx-menu" hidden></div>
-            </div>
-
-            <div class="purity-strip">
-              <div class="purity-label">
-                <span class="k">Context purity</span>
-                <span class="v"><span id="purity-node">leader</span> <code id="purity-id">n-root01</code></span>
-              </div>
-              <div class="purity-meter" role="meter" aria-label="Context window usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="14" id="purity-meter">
-                <div class="purity-signal" id="purity-signal" style="width: 10%"></div>
-                <div class="purity-noise" id="purity-noise" style="width: 4%"></div>
-              </div>
-              <div class="purity-readout">
-                <div class="num" id="purity-num">86% clean</div>
-                <div class="cap" id="purity-cap">14% context used</div>
-              </div>
-              <div class="purity-note">
-                <span id="purity-desc">Holds your original spec and reviews concise summaries. Never reads raw build logs.</span>
-                <span class="purity-legend">
-                  <span><i style="background:var(--leader)"></i>Goal &amp; decisions</span>
-                  <span><i style="background:var(--warn)"></i>Logs &amp; trial edits</span>
-                </span>
-              </div>
-            </div>
+            <picture>
+              <source srcset="./assets/hero-workspace-dark.webp" media="(prefers-color-scheme: dark)" />
+              <img src="./assets/hero-workspace-light.webp" alt="Agent Studio workspace with a hierarchical agent tree on the left, a live CLI terminal in the center, and Markdown milestone cards in the Key Reports panel on the right" width="2880" height="1840" decoding="async" fetchpriority="high" />
+            </picture>
+          </div>
+          <div class="shot-captions">
+            <div class="shot-cap"><strong>Org tree</strong>Drag to reparent. Mix Claude Code, Codex, Gemini CLI, and four more CLIs in one team.</div>
+            <div class="shot-cap"><strong>Real terminals</strong>Every node is its own PTY. Paste screenshots directly; messages queue while you type or compose in an IME.</div>
+            <div class="shot-cap"><strong>Key Reports</strong>Milestones arrive as Markdown cards via <code>studio report --user</code> instead of burying you in scrollback.</div>
           </div>
         </div>
       </div>
 
-      <!-- Signature Bold Moment: Context Pollution Comparison -->
-      <div class="container section-pad" style="padding-top: 12px;">
-        <div class="instrument" id="comparison">
-          <div class="inst-head">
+      <!-- Hook 1: Why not just a terminal? -->
+      <section class="hook-section">
+        <div class="container">
+          <div class="hook-head">
             <div>
-              <h2>One context window fills up. An org tree keeps it clean.</h2>
-              <p>Scrub through a 45-minute feature build to see where build logs and trial edits end up.</p>
+              <h2>Why not just a terminal?</h2>
+              <p class="hook-sub">Sure — until you become the full-time messenger.</p>
             </div>
-            <div class="seg-control" role="group" aria-label="Architecture mode">
-              <button type="button" data-mode="flat" aria-pressed="false">Flat single agent</button>
-              <button type="button" data-mode="tree" aria-pressed="true">Agent Studio org tree</button>
+            <div class="hook-copy">
+              <p>A single agent running 30 minutes of builds and stack traces pushes your original spec out of its context and starts drifting. Open five terminals in parallel and you spend the afternoon relaying permission prompts, untangling file collisions, and digging for the one conclusion that actually needed your call.</p>
+              <p><strong>Agent Studio does one thing:</strong> keeps the leader clear-headed, and leaves the logs and trial-and-error to workers.</p>
             </div>
           </div>
 
-          <div class="inst-body">
-            <div class="inst-readout">
+          <div class="instrument" id="comparison">
+            <div class="inst-head">
               <div>
-                <div class="readout-kicker" id="cmp-kicker">Root leader context used</div>
-                <div class="readout-big is-clean" id="cmp-big">14%</div>
-                <p class="readout-desc" id="cmp-desc">Your lead agent holds the spec, acceptance criteria, and two crisp worker summaries. Nothing else enters its context.</p>
+                <h2>One context window fills up. An org tree keeps it clean.</h2>
+                <p>Scrub through a 45-minute feature build to see where build logs and trial edits end up.</p>
               </div>
-              <div class="readout-status ok" id="cmp-status"><i></i><span>Original goal intact</span></div>
+              <div class="seg-control" role="group" aria-label="Architecture mode">
+                <button type="button" data-mode="flat" aria-pressed="false">Flat single agent</button>
+                <button type="button" data-mode="tree" aria-pressed="true">Agent Studio org tree</button>
+              </div>
             </div>
 
-            <div class="inst-viz">
-              <div class="scrubber-box">
-                <div class="scrubber-top">
-                  <span>Session timeline</span>
-                  <span id="cmp-time">45 min</span>
+            <div class="inst-body">
+              <div class="inst-readout">
+                <div>
+                  <div class="readout-kicker" id="cmp-kicker">Root leader context used</div>
+                  <div class="readout-big is-clean" id="cmp-big">14%</div>
+                  <p class="readout-desc" id="cmp-desc">Your lead agent holds the spec, acceptance criteria, and two crisp worker summaries. Nothing else enters its context.</p>
                 </div>
-                <input type="range" class="scrubber" id="cmp-range" min="0" max="4" step="1" value="4" aria-label="Session progress" />
-                <div class="scrubber-ticks" id="cmp-ticks">
-                  <button type="button" data-step="0">Brief</button>
-                  <button type="button" data-step="1">First build</button>
-                  <button type="button" data-step="2">Test failures</button>
-                  <button type="button" data-step="3">Trial edits</button>
-                  <button type="button" data-step="4" class="on">45 min in</button>
-                </div>
+                <div class="readout-status ok" id="cmp-status"><i></i><span>Original goal intact</span></div>
               </div>
 
-              <div class="budget-rows" id="cmp-rows"></div>
+              <div class="inst-viz">
+                <div class="scrubber-box">
+                  <div class="scrubber-top">
+                    <span>Session timeline</span>
+                    <span id="cmp-time">45 min</span>
+                  </div>
+                  <input type="range" class="scrubber" id="cmp-range" min="0" max="4" step="1" value="4" aria-label="Session progress" />
+                  <div class="scrubber-ticks" id="cmp-ticks">
+                    <button type="button" data-step="0">Brief</button>
+                    <button type="button" data-step="1">First build</button>
+                    <button type="button" data-step="2">Test failures</button>
+                    <button type="button" data-step="3">Trial edits</button>
+                    <button type="button" data-step="4" class="on">45 min in</button>
+                  </div>
+                </div>
 
-              <div class="inst-foot" id="cmp-foot"></div>
+                <div class="budget-rows" id="cmp-rows"></div>
+
+                <div class="inst-foot" id="cmp-foot"></div>
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- Editorial Chapters -->
-      <div class="chapters">
-        <!-- Chapter 01 -->
-        <section class="chapter">
-          <div class="container chapter-grid">
-            <div class="chapter-copy">
-              <span class="chapter-index">Chapter 01</span>
-              <h3>One prompt builds an org chart.</h3>
-              <p>Agents boot with zero injected prompts. When you type <code class="mono" style="font-size:14px">/agent-studio</code>, the node loads the team skill on demand and recruits a multi-level hierarchy with the <code class="mono" style="font-size:14px">studio</code> CLI.</p>
-              <ul class="chapter-points">
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Any node with children automatically becomes a <code>leader</code>.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Mix models and CLIs per node. Give leaders stronger models and workers fast ones.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Progressive-disclosure skill: a compact <code>SKILL.md</code> teaches core commands, while <code>references/cli.md</code> and <code>references/supervision.md</code> load only when needed.</span></li>
-              </ul>
-              <button class="btn btn-outline btn-sm" type="button" id="org-replay">Replay team setup</button>
+      <!-- Hook 2: How it works -->
+      <section class="hook-section">
+        <div class="container">
+          <div class="hook-head">
+            <div>
+              <h2>How it works</h2>
+              <p class="hook-sub">No hidden prompts. A small CLI and an on-demand skill.</p>
             </div>
-            <div class="chapter-visual">
-              <div class="panel">
-                <div class="panel-bar">
-                  <span>Root leader terminal</span>
-                  <span id="org-step-label">4 of 4 commands complete</span>
-                </div>
-                <div class="prompt-box">
-                  <span class="prompt-tag">/agent-studio</span>
-                  <span>Create <strong>ui</strong> and <strong>api</strong> leaders using Claude in auto mode, each with one Codex worker in full-access mode.</span>
-                </div>
-                <div class="org-sim">
-                  <div class="org-cli" id="org-cli" aria-live="polite"></div>
-                  <div class="org-diagram">
-                    <svg viewBox="0 0 240 200" role="img" aria-label="Generated org chart">
-                      <path class="org-edge is-hidden" data-vis="1" d="M120 42V64M60 64H180M60 64V82M180 64V82" />
-                      <path class="org-edge is-hidden" data-vis="3" d="M60 118V148" />
-                      <path class="org-edge is-hidden" data-vis="4" d="M180 118V148" />
+            <div class="hook-copy">
+              <p>Every node boots clean — no injected orchestration prompts. Invoke <code>/agent-studio</code> and the root leader loads the skill, recruits a team with the <code>studio</code> CLI over loopback, and supervises it from your desktop.</p>
+            </div>
+          </div>
 
-                      <g class="org-node leader" data-vis="0">
-                        <rect x="72" y="10" width="96" height="32" rx="7" />
-                        <text x="120" y="24">leader</text>
-                        <text x="120" y="36" class="sub">claude (auto)</text>
-                      </g>
-                      <g class="org-node leader is-hidden" data-vis="1">
-                        <rect x="18" y="82" width="84" height="36" rx="7" />
-                        <text x="60" y="97">ui</text>
-                        <text x="60" y="110" class="sub">claude (auto)</text>
-                      </g>
-                      <g class="org-node leader is-hidden" data-vis="2">
-                        <rect x="138" y="82" width="84" height="36" rx="7" />
-                        <text x="180" y="97">api</text>
-                        <text x="180" y="110" class="sub">claude (auto)</text>
-                      </g>
-                      <g class="org-node worker is-hidden" data-vis="3">
-                        <rect x="8" y="148" width="104" height="38" rx="7" />
-                        <text x="60" y="164">ui-worker</text>
-                        <text x="60" y="178" class="sub">codex (full-access)</text>
-                      </g>
-                      <g class="org-node worker is-hidden" data-vis="4">
-                        <rect x="128" y="148" width="104" height="38" rx="7" />
-                        <text x="180" y="164">api-worker</text>
-                        <text x="180" y="178" class="sub">codex (full-access)</text>
-                      </g>
-                    </svg>
-                  </div>
-                </div>
+          <div class="how-grid">
+            <div class="how-card">
+              <h3>One prompt builds the team</h3>
+              <p>Tell the boss what you need. It recruits leaders and workers into a hierarchy; any node with children automatically becomes a leader.</p>
+              <div class="how-visual" aria-label="Terminal example of recruiting a team">
+                <div><span class="p">$ </span>studio recruit --name dev-leader --preset codex --mode full-access</div>
+                <div><span class="p">$ </span>studio recruit --name frontend-dev --parent @dev-leader --preset gemini</div>
+                <div><span class="p">$ </span>studio tree</div>
+                <div>Workspace polish</div>
+                <div>└─ <span class="warn">◆</span> boss [n-31909e01] ● running</div>
+                <div>   └─ <span class="warn">◆</span> dev-leader [n-2cb6661d] ○ idle</div>
+                <div>      └─ ○ frontend-dev [n-c10f8043] ● running</div>
               </div>
             </div>
-          </div>
-        </section>
 
-        <!-- Chapter 02 -->
-        <section class="chapter">
-          <div class="container chapter-grid flip">
-            <div class="chapter-copy">
-              <span class="chapter-index">Chapter 02</span>
-              <h3>Supervise without drowning in logs.</h3>
-              <p>Spot-check a busy worker with a bounded, ANSI-stripped tail. When it drifts off spec, send Esc and a one-line correction while your leader's context barely moves.</p>
-              <ul class="chapter-points">
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span><code>studio peek</code> caps output at 60 lines and 4KB of clean plain text.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span><code>studio interrupt</code> sends Esc, waits for the prompt, then delivers your redirect.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Built-in prompt triage: parent leaders answer routine worker prompts with <code>studio respond</code> / <code>studio keys</code>, or escalate real decisions to you with <code>studio escalate</code>.</span></li>
-              </ul>
-            </div>
-            <div class="chapter-visual">
-              <div class="panel">
-                <div class="panel-bar">
-                  <span>Leader audit console: <code class="mono">@ui-worker</code></span>
-                  <span id="audit-badge">Drifting off spec</span>
-                </div>
-                <div class="audit-controls">
-                  <button class="btn btn-outline btn-sm" type="button" id="btn-peek">Peek last 40 lines</button>
-                  <button class="btn btn-ink btn-sm" type="button" id="btn-interrupt">Interrupt &amp; redirect</button>
-                </div>
-                <div class="audit-grid">
-                  <div class="audit-out" id="audit-out" aria-live="polite"></div>
-                  <div class="audit-side">
-                    <div class="audit-stat">
-                      <div class="lbl"><span>ui-leader context</span><span id="audit-leader-pct">21%</span></div>
-                      <div class="track"><div class="fill" id="audit-leader-fill" style="width:21%"></div></div>
-                      <div style="font-size:11.5px;color:var(--muted);margin-top:6px" id="audit-leader-note">Clean module spec only</div>
-                    </div>
-                    <div class="audit-stat">
-                      <div class="lbl"><span>ui-worker status</span></div>
-                      <div class="val" id="audit-worker-state" style="color:var(--warn)">Refactoring theme tokens</div>
-                      <div style="font-size:11.5px;color:var(--muted);margin-top:6px" id="audit-worker-note">84% context filled with CSS trial diffs</div>
-                    </div>
-                  </div>
-                </div>
+            <div class="how-card">
+              <h3>Leaders don't eat logs</h3>
+              <p>Leaders spot-check a bounded tail with <code>studio peek</code> and send Esc with <code>studio interrupt</code> when a worker drifts. Specialists talk directly; routine progress stays with their lead — only decisions and milestones reach Key Reports.</p>
+              <div class="how-visual" aria-label="Terminal example of peeking and interrupting a worker">
+                <div><span class="p">$ </span>studio peek @frontend-dev --lines 40</div>
+                <div> FAIL  Checkout.test.tsx › renders discount badge</div>
+                <div> Expected: "$10 off"   Received: undefined</div>
+                <div>+ editing src/theme/tokens.css <span class="warn">(off spec)</span></div>
+                <div><span class="p">$ </span>studio interrupt @frontend-dev --message "Revert theme tokens; finish checkout"</div>
+                <div>Interrupted @frontend-dev</div>
               </div>
             </div>
-          </div>
-        </section>
 
-        <!-- Chapter 03 -->
-        <section class="chapter">
-          <div class="container chapter-grid">
-            <div class="chapter-copy">
-              <span class="chapter-index">Chapter 03</span>
-              <h3>Every CLI, zero lock-in.</h3>
-              <p>Seven built-in presets expose their real per-CLI permission modes instead of a lowest-common-denominator toggle. Every new task starts with a root <code class="mono" style="font-size:14px">leader</code> (customizable name, default <code class="mono" style="font-size:14px">leader</code>) in an isolated shared workspace.</p>
-              <ul class="chapter-points">
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Exact per-CLI modes: <code>claude</code> 4 (incl. <code>plan</code>), <code>agy</code> 5 (incl. <code>accept-edits</code>), <code>opencode</code> Default-only.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Automatic local &amp; BYOK model discovery from TOML/JSON configs + built-in catalogs, plus free-text custom model input.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Wrapper aliases inherit base modes, <code>--model</code>, and resume; automatic <code>.gitignore</code> keeps <code>git status</code> clean.</span></li>
-              </ul>
-              <button class="btn btn-outline btn-sm" type="button" data-goto-tab="cli">Try the alias builder</button>
-            </div>
-            <div class="chapter-visual">
-              <div class="panel">
-                <table class="preset-table">
-                  <thead>
-                    <tr><th>Built-in preset</th><th>Preset ID</th><th>Permission modes</th></tr>
-                  </thead>
-                  <tbody>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>Claude Code</span></td><td><code>claude</code></td><td><code>4 modes · --permission-mode acceptEdits</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8 20 7.4v9.2l-8 4.6-8-4.6V7.4l8-4.6Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M12 7.4 16 9.7v4.6L12 16.6l-4-2.3V9.7l4-2.3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>Codex</span></td><td><code>codex</code></td><td><code>3 modes · --sandbox workspace-write</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3h12l4 6-10 13L2 9l4-6Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M11 3 8 9l4 13 4-13-3-6M2 9h20" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>Gemini CLI</span></td><td><code>gemini</code></td><td><code>3 modes · --approval-mode auto_edit</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.75"/><circle cx="19" cy="5" r="2" stroke="currentColor" stroke-width="1.75"/><circle cx="5" cy="19" r="2" stroke="currentColor" stroke-width="1.75"/><path d="m9.9 9.9 7.8-3.6M14.1 14.1l-7.8 3.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>Kimi Code</span></td><td><code>kimi</code></td><td><code>3 modes · -y / --auto</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m12 2 9.4 4.3a1 1 0 0 1 0 1.8L12 12.5 2.6 8.1a1 1 0 0 1 0-1.8L12 2Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="m22 12.5-10 4.6L2 12.5M22 17.5l-10 4.6L2 17.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>Antigravity CLI</span></td><td><code>agy</code></td><td><code>5 modes · --mode auto</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>OpenCode</span></td><td><code>opencode</code></td><td><code>Default only · native TUI approvals</code></td></tr>
-                    <tr><td><span class="cli-cell"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.75"/><rect x="9" y="9" width="6" height="6" stroke="currentColor" stroke-width="1.75"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>Qwen Code</span></td><td><code>qwen</code></td><td><code>3 modes · --approval-mode auto_edit</code></td></tr>
-                  </tbody>
-                </table>
-                <div class="alias-band">
-                  <span><strong>Custom wrapper alias</strong> inherits base modes, discovery &amp; resume</span>
-                  <code>base_preset_id: "codex"</code>
+            <div class="how-card">
+              <h3>Conclusions land in the sidebar</h3>
+              <p>Milestones and decisions go straight to your Key Reports panel with <code>studio report --user</code>, so you read outcomes instead of scrollback. Routine TUI prompts get answered by leads via <code>studio respond</code>; only logins or destructive choices <code>escalate</code> to you.</p>
+              <div class="how-visual light">
+                <div class="report-mock-head"><span>Key Reports</span><span class="unread">1 unread</span></div>
+                <div class="report-card">
+                  <div class="rc-meta"><span>api-worker · worker</span><span>2m ago</span></div>
+                  <div class="rc-title">Idempotent billing webhook shipped</div>
+                  <div class="rc-body">
+                    • Unique constraint on <code>(provider, event_id)</code><br>
+                    • Verified: 9/9 integration tests pass<br>
+                    • Decision needed: retry backoff on 429s?
+                  </div>
                 </div>
-                <div class="fs-tree">
-                  <span>~/Projects/acme-app</span><span class="note">shared working directory</span>
-                  <span>├── .agent-studio/</span><span class="note"></span>
-                  <span>│   ├── .gitignore <span class="hl">"*"</span></span><span class="note hl">git status stays clean</span>
-                  <span>│   └── tasks/</span><span class="note"></span>
-                  <span>│       ├── v2-launch/</span><span class="note">studio.db, logs/, worktrees/</span>
-                  <span>│       └── hotfix-auth/</span><span class="note">isolated parallel task</span>
-                  <span>└── src/</span><span class="note">your code, untouched</span>
-                </div>
+                <div class="report-cmd">$ studio report --user --title "Idempotent billing webhook shipped" "..."</div>
               </div>
             </div>
-          </div>
-        </section>
 
-        <!-- Chapter 04 -->
-        <section class="chapter">
-          <div class="container chapter-grid flip">
-            <div class="chapter-copy">
-              <span class="chapter-index">Chapter 04</span>
-              <h3>Native on macOS &amp; Windows 11.</h3>
-              <p>Run the same hierarchical agent workspace on macOS (Apple Silicon) and Windows 11 (x64). Parent leaders unblock routine worker prompts on their own and bring you in only when a decision genuinely needs a human.</p>
-              <ul class="chapter-points">
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Official macOS (Apple Silicon) &amp; Windows 11 (x64) desktop support with theme-aware native titlebars, CJK IME-friendly terminals, and full process-tree shutdown.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Escalated prompts surface once as a desktop banner and org-tree badge, so you never have to poll every terminal.</span></li>
-                <li><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>MIT-licensed clean-room implementation with zero vendor lock-in: built-in presets are generic public CLIs, and company wrappers stay in your own aliases.</span></li>
-              </ul>
-            </div>
-            <div class="chapter-visual">
-              <div class="panel">
-                <div class="panel-bar">
-                  <span>Parent-handled interaction triage</span>
-                  <span>Built-in capability · model judgment</span>
-                </div>
-                <div class="prompt-box">
-                  <span class="prompt-tag">@ui-worker</span>
-                  <span>Paused on a TUI prompt: <strong>Allow editing files in ./src?</strong> (or requesting login credentials)</span>
-                </div>
-                <div style="padding:16px 18px;display:grid;gap:12px;font-size:13px;line-height:1.55">
-                  <div>
-                    <div style="font-weight:600;margin-bottom:3px">1. Routine &amp; reversible → leader answers</div>
-                    <code class="mono" style="font-size:12px;color:var(--muted)">studio respond @ui-worker --keys "down,enter"</code>
+            <div class="how-card">
+              <h3>Bring your own CLIs</h3>
+              <p>Seven presets work out of the box with native permission modes, or inherit one with <code>studio alias add</code>. <strong style="color:var(--ink);font-weight:600">Native keys, everywhere:</strong> <code>Ctrl+X Ctrl+S</code> (or <code>Ctrl+Enter</code>) flushes Claude Code's queue right away — even in nodes recruited in the background.</p>
+              <div class="how-visual light" style="display:flex;flex-direction:column;justify-content:space-between;gap:16px">
+                <div class="cli-chips" id="hero-cli-chips"></div>
+                <div>
+                  <div class="keys-row">
+                    <span class="kbd-group"><kbd>Ctrl</kbd><kbd>X</kbd><kbd>Ctrl</kbd><kbd>S</kbd></span>
+                    <span class="keys-note">flush queue · paste screenshots straight in</span>
                   </div>
-                  <div>
-                    <div style="font-weight:600;margin-bottom:3px">2. Sensitive or ambiguous → escalate to you</div>
-                    <code class="mono" style="font-size:12px;color:var(--muted)">studio escalate @ui-worker "Login required; please authenticate"</code>
-                  </div>
-                  <div class="fs-tree" style="margin-top:4px">
-                    <span>~/.agents/skills/agent-studio/</span><span class="note">progressive disclosure</span>
-                    <span>├── SKILL.md</span><span class="note">core workflow &amp; commands</span>
-                    <span>└── references/</span><span class="note">read on demand</span>
-                    <span>    ├── cli.md</span><span class="note">flags, keys, aliases</span>
-                    <span>    └── supervision.md</span><span class="note">prompt triage &amp; delegation</span>
-                  </div>
+                  <div class="report-cmd">$ studio keys @frontend-dev "ctrl+x ctrl+s"</div>
                 </div>
+                <div class="report-cmd" style="margin-top:0">$ studio alias add --id my-codex --base codex --command "my-wrapper codex"</div>
               </div>
             </div>
-          </div>
-        </section>
-      </div>
-
-      <!-- Quick Start Footer Band -->
-      <div class="container quickstart" id="quick-start">
-        <div class="qs-band">
-          <div class="qs-copy">
-            <h2>Run it locally on macOS &amp; Windows 11.</h2>
-            <p>Download the latest <code class="mono" style="font-size:12px">.dmg</code> (macOS, Apple Silicon) or <code class="mono" style="font-size:12px">.exe</code> installer / portable build (Windows 11, x64) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>, or clone the repo and launch with hot reload. No cloud account, no telemetry, no API middleman.</p>
-            <div class="qs-badges">
-              <span class="badge"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2v12M3 5l5-3 5 3M3 5v5l3 2 2-1.5M13 5v5l-3 2-2-1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>MIT License</span>
-              <span class="badge">macOS &amp; Windows 11</span>
-              <span class="badge">Node.js 24+</span>
-              <span class="badge">pnpm 10+</span>
-            </div>
-          </div>
-          <div class="qs-code">
-            <div class="qs-code-head">
-              <span>Terminal</span>
-              <button class="copy-btn" type="button" data-copy-target="qs-commands">
-                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
-                <span>Copy</span>
-              </button>
-            </div>
-            <pre class="code-well" id="qs-commands" style="margin:0"><span class="pr">$ </span>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span>
-<span class="pr">$ </span>cd agent-studio
-<span class="pr">$ </span>pnpm install &amp;&amp; pnpm dev</pre>
-            <div style="font-size:12.5px;color:var(--muted)">Then open <strong>Settings → Install Skill</strong> to install the progressive-disclosure <code class="mono" style="font-size:11.5px">/agent-studio</code> skill (<code class="mono" style="font-size:11.5px">SKILL.md</code> + on-demand <code class="mono" style="font-size:11.5px">references/</code>).</div>
           </div>
         </div>
-      </div>
+      </section>
+
+      <!-- Hook 3: RSI? -->
+      <section class="hook-section">
+        <div class="container rsi-grid">
+          <div class="rsi-copy">
+            <h2>RSI?</h2>
+            <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong></p>
+            <p>Restarting or replacing the app no longer kills the team's train of thought: sessions resume automatically on launch, and workers caught mid-task get a precise <code>continue</code>. Agents updating their own host don't lose their place.</p>
+            <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI.</p>
+            <div class="term-block" aria-label="Example team tree and handoff command">
+              <div><span class="crown">◆</span> boss                  <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
+              <div>├─ <span class="crown">◆</span> dev-leader            <span class="dim"># coordinates engineering, delegates coding</span></div>
+              <div>│  ├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
+              <div>│  └─ ○ desktop-ui-dev     <span class="dim"># terminal, IME, image paste</span></div>
+              <div>└─ ○ qa-reviewer           <span class="dim"># independent code review &amp; testing</span></div>
+              <div> </div>
+              <div><span class="p">$ </span>studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
+              <div><span class="dim"># writes handoff.md + terminal snapshot, then resumes in a fresh Codex session</span></div>
+            </div>
+          </div>
+          <figure class="rsi-shot">
+            <div class="shot-frame">
+              <img src="./assets/handoff.webp" alt="Handoff dialog transferring the current agent context from Claude Code to Codex" width="2336" height="2796" loading="lazy" decoding="async" />
+            </div>
+            <figcaption>Handoff carries the current node context into a fresh session or another CLI.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <!-- Hook 4: Give it a try -->
+      <section class="try-section" id="quick-start">
+        <div class="container">
+          <div class="try-grid">
+            <div class="try-copy">
+              <h2>Give it a try.</h2>
+              <div class="dl-buttons">
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon)</a>
+                <a class="btn btn-outline btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">Windows 11 (Setup.exe · x64)</a>
+              </div>
+              <ol class="try-steps">
+                <li><strong>Install the app.</strong> Grab the latest <code>.dmg</code> or <code>Setup.exe</code> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>.</li>
+                <li><strong>Install the skill.</strong> Follow the first-launch prompt, or open full-page Settings — click the gear icon (badged when setup is needed) or press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 一键全局安装</strong> <span style="color:var(--faint)">(desktop UI is currently in Chinese)</span>.</li>
+                <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to the root leader:</li>
+              </ol>
+              <p class="try-note">Preview builds are unsigned. If macOS Gatekeeper blocks first launch, run <code>xattr -cr "/Applications/Agent Studio.app"</code>. On Windows SmartScreen, choose <strong>More info → Run anyway</strong>.<br>Prefer source? <code>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span> &amp;&amp; cd agent-studio &amp;&amp; pnpm install &amp;&amp; pnpm dev</code> (Node.js 24+, pnpm 10+).</p>
+            </div>
+
+            <div class="try-right">
+              <figure class="try-shot">
+                <div class="shot-frame">
+                  <img src="./assets/settings-fullpage.webp" alt="Full-page Settings in Agent Studio with a sidebar for general preferences, CLI aliases, terminal shortcuts, and Skill installation" width="2880" height="1840" loading="lazy" decoding="async" />
+                </div>
+                <figcaption>Full-page Settings (<code>Cmd/Ctrl+,</code>) — aliases, shortcuts, and Skill in one place. Agents keep running underneath.</figcaption>
+              </figure>
+
+              <div>
+                <div class="try-label">
+                  <span>First prompt to your root leader</span>
+                  <button class="copy-btn" type="button" data-copy-target="try-prompt">
+                    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
+                    <span>Copy</span>
+                  </button>
+                </div>
+                <pre class="code-well prompt-well" id="try-prompt" style="margin:0">/agent-studio Recruit a dev-leader (codex, full-access) with frontend and backend workers. Give each worker its own git worktree (git worktree add + --cwd) so they never touch the same files. Add an independent reviewer (claude). Stay aligned on the goal, review the final diff yourself, and send milestone conclusions or decisions to me with studio report --user.</pre>
+              </div>
+
+              <div class="not-for">
+                <strong>When not to use it:</strong> changing two lines of config? Just open a CLI. Reach for Agent Studio when you catch yourself thinking, <em>"I wish I could split this into three parallel pieces and have someone review it."</em>
+              </div>
+            </div>
+          </div>
+          <p class="try-foot">Runs locally · No account · MIT licensed.</p>
+        </div>
+      </section>
     </section>
 
     <!-- ==================== TAB 2: WORKFLOW ==================== -->
@@ -1840,7 +1477,7 @@
     <section id="panel-cli" role="tabpanel" aria-labelledby="tab-cli" hidden>
       <div class="container tab-intro">
         <h1>One small CLI for the whole org tree.</h1>
-        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, answer routine worker prompts (<code class="mono" style="font-size:14px">respond</code> / <code class="mono" style="font-size:14px">keys</code>), or escalate decisions to you (<code class="mono" style="font-size:14px">escalate</code>). The skill uses progressive disclosure: a lean <code class="mono" style="font-size:14px">SKILL.md</code> covers core workflows, while <code class="mono" style="font-size:14px">references/cli.md</code> and <code class="mono" style="font-size:14px">references/supervision.md</code> are read on demand.</p>
+        <p><code class="mono" style="font-size:14px">studio</code> is already on <code class="mono" style="font-size:14px">PATH</code> inside every node. Install the skill once, and any supported CLI learns how to recruit, delegate, audit, answer routine worker prompts (<code class="mono" style="font-size:14px">respond</code> / <code class="mono" style="font-size:14px">keys</code>), escalate decisions to you (<code class="mono" style="font-size:14px">escalate</code>), post milestone cards (<code class="mono" style="font-size:14px">report --user</code>), or pass its context to a fresh CLI (<code class="mono" style="font-size:14px">handoff</code>). The skill uses progressive disclosure: a lean <code class="mono" style="font-size:14px">SKILL.md</code> covers core workflows, while <code class="mono" style="font-size:14px">references/cli.md</code> and <code class="mono" style="font-size:14px">references/supervision.md</code> are read on demand.</p>
       </div>
       <div class="container cli-layout">
         <div>
@@ -2321,277 +1958,7 @@
         qwen: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.75"/><rect x="9" y="9" width="6" height="6" stroke="currentColor" stroke-width="1.75"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
         generic: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="7" width="16" height="12" rx="3" stroke="currentColor" stroke-width="1.75"/><path d="M12 3v4M8.5 12v1.5M15.5 12v1.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
       };
-      const SUN_ICON = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.75"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>';
-      const MOON_ICON = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8 8.5 8.5 0 1 0 20.2 15.2Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></svg>';
       const cliGlyph = (id) => CLI_ICONS[id] || CLI_ICONS.generic;
-      const CROWN = '<svg class="tree-crown" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 5.5 5 8l3-4 3 4 2.5-2.5-1 6h-9l-1-6Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-      const CHEV = '<svg viewBox="0 0 16 16" fill="none"><path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" transform="rotate(90 8 8)"/></svg>';
-
-      /* ---------- Hero Desktop Preview ---------- */
-      const DEMO_NODES = [
-        {
-          id: 'n-root01', name: 'boss', depth: 0, role: 'leader', isRoot: true, preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'idle', children: true,
-          signal: 10, noise: 4,
-          desc: 'Holds your original spec and reviews concise summaries. Never reads raw build logs.',
-          term: [
-            ['dim', '❯ /agent-studio Ship checkout UI and billing API in parallel'],
-            ['bright', 'Plan: recruit ui & api leaders, delegate implementation, keep spec aligned.'],
-            ['blue', '$ studio recruit --name ui --role leader --preset claude --mode auto'],
-            ['dim', '  Recruited ui (n-ui8a) role=leader parent=n-root01 preset=claude status=idle'],
-            ['blue', '$ studio recruit --name api --role leader --preset claude --mode auto'],
-            ['dim', '  Recruited api (n-api2) role=leader parent=n-root01 preset=claude status=running'],
-            ['blue', '$ studio send @ui "Own checkout layout; delegate coding to a worker"'],
-            ['blue', '$ studio send @api "Own idempotent billing endpoints; delegate to a worker"'],
-            ['green', '✓ @ui reported: Checkout layout merged | Verified: 16/16 tests pass, 2 review fixes verified'],
-            ['dim', '❯ '],
-          ],
-        },
-        {
-          id: 'n-ui8a', name: 'ui', depth: 1, role: 'leader', preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'idle', children: true,
-          signal: 16, noise: 5,
-          desc: 'Coordinates UI work and audits workers with bounded 4KB peeks instead of reading build logs.',
-          term: [
-            ['dim', '❯ studio status children'],
-            ['bright', 'ui-worker (n-wui1) worker status=running unread=0 children=0'],
-            ['dim', '  preset=codex model=default mode=full-access cwd=~/Projects/acme-app'],
-            ['bright', 'reviewer (n-rev7) worker status=idle unread=0 children=0'],
-            ['blue', '$ studio peek @ui-worker --lines 40'],
-            ['amber', '  [4KB tail] editing src/theme/tokens.css (off spec!)'],
-            ['blue', '$ studio interrupt @ui-worker --message "Revert theme edits; finish checkout layout per spec"'],
-            ['green', 'Interrupted @ui-worker'],
-            ['green', '✓ @ui-worker reported: Done: checkout layout | Verified: pnpm test (16 pass)'],
-            ['dim', '❯ '],
-          ],
-        },
-        {
-          id: 'n-wui1', name: 'ui-worker', depth: 2, role: 'worker', preset: 'codex', presetName: 'Codex', mode: 'full-access', modeLabel: 'Full access', status: 'running', children: false,
-          signal: 12, noise: 66,
-          desc: 'Absorbs Vite builds, Vitest stack traces, and trial edits safely inside its own isolated PTY.',
-          term: [
-            ['dim', '$ pnpm test --filter checkout'],
-            ['red', ' FAIL  src/checkout/Checkout.test.tsx > submits empty cart'],
-            ['red', ' AssertionError: expected 400, received 200'],
-            ['dim', '  ❯ src/api/cart.ts:42:11'],
-            ['amber', ' editing src/theme/tokens.css (exploring spacing scale...)'],
-            ['amber', ' editing src/theme/tokens.css (retry 3...)'],
-            ['bright', '\u001b[Esc] generation halted by @ui'],
-            ['blue', '› Revert theme edits; finish checkout layout per spec'],
-            ['green', ' PASS  src/checkout/Checkout.test.tsx (16 tests) 412ms'],
-            ['blue', '$ studio report "Done: checkout UI | Verified: 16 tests pass"'],
-          ],
-        },
-        {
-          id: 'n-rev7', name: 'reviewer', depth: 2, role: 'worker', preset: 'codex', presetLabel: 'my-codex', presetName: 'My Codex', mode: 'full-access', modeLabel: 'Full access', status: 'idle', children: false,
-          signal: 15, noise: 3,
-          desc: 'Fresh reviewer spawned via a custom alias with zero author bias and an unpolluted context.',
-          term: [
-            ['dim', 'codex (alias: my-codex, inherits codex, mode: full-access)'],
-            ['blue', '› Review the checkout diff against spec; report bugs concisely'],
-            ['bright', 'Found 2 edge cases:'],
-            ['bright', ' 1. Focus trap missing when discount dialog opens'],
-            ['bright', ' 2. Empty cart response not guarded in Checkout.tsx:88'],
-            ['blue', '$ studio report "2 findings: fix keyboard focus trap; guard empty cart"'],
-            ['green', '✓ report delivered to @ui'],
-            ['dim', '? for shortcuts'],
-          ],
-        },
-        {
-          id: 'n-api2', name: 'api', depth: 1, role: 'leader', preset: 'claude', presetName: 'Claude Code', mode: 'auto', modeLabel: 'Accept edits', status: 'running', children: true,
-          signal: 14, noise: 5,
-          desc: 'Owns the billing module spec and waits on api-worker while staying under 20% context.',
-          term: [
-            ['dim', '❯ studio whoami'],
-            ['dim', 'api (n-api2) role=leader status=running'],
-            ['dim', 'parent=leader (n-root01) children=api-worker(n-wapi)'],
-            ['blue', '$ studio send @api-worker "Add POST /billing/webhook with idempotency key + OpenAPI spec"'],
-            ['green', '✓ delivered to n-wapi'],
-            ['blue', '$ studio peek @api-worker --lines 20'],
-            ['dim', '  webhook handler implemented; running integration tests...'],
-            ['dim', '❯ '],
-          ],
-        },
-        {
-          id: 'n-wapi', name: 'api-worker', depth: 2, role: 'worker', preset: 'codex', presetName: 'Codex', mode: 'full-access', modeLabel: 'Full access', status: 'running', children: false,
-          signal: 10, noise: 54,
-          desc: 'Runs database migrations and webhook retries without waking the root leader.',
-          term: [
-            ['dim', '$ pnpm test src/billing'],
-            ['red', ' FAIL  webhook duplicate delivery retried twice'],
-            ['dim', ' adding unique constraint on (provider, event_id)...'],
-            ['dim', '$ pnpm db:migrate'],
-            ['green', '✓ migration 0042_billing_idempotency applied'],
-            ['green', ' PASS  src/billing/webhook.test.ts (9 tests)'],
-            ['blue', '$ studio report "Done: idempotent webhook + OpenAPI | Verified: 9 tests pass"'],
-          ],
-        },
-      ];
-
-      const desktopWin = $('#desktop-window');
-      const previewThemeBtn = $('#preview-theme-toggle');
-      const treeEl = $('#win-tree');
-      const termEl = $('#win-term');
-      const nodeMetaEl = $('#win-node-meta');
-      const ctxMenu = $('#ctx-menu');
-      let selectedNode = DEMO_NODES[0];
-      const stoppedNodes = new Set();
-
-      function effectiveStatus(node) {
-        return stoppedNodes.has(node.id) ? 'stopped' : node.status;
-      }
-
-      function dotClass(status) {
-        if (status === 'stopped') return 'dot-stopped';
-        return status === 'running' ? 'dot-running' : status === 'starting' ? 'dot-warn' : 'dot-idle';
-      }
-
-      previewThemeBtn.addEventListener('click', () => {
-        const next = desktopWin.dataset.previewTheme === 'light' ? 'dark' : 'light';
-        desktopWin.classList.add('theme-changing');
-        desktopWin.dataset.previewTheme = next;
-        const isDark = next === 'dark';
-        previewThemeBtn.innerHTML = isDark ? SUN_ICON : MOON_ICON;
-        previewThemeBtn.setAttribute('aria-pressed', String(!isDark));
-        previewThemeBtn.setAttribute('aria-label', `Switch preview to ${isDark ? 'light' : 'dark'} theme`);
-        previewThemeBtn.title = `Switch to ${isDark ? 'light' : 'dark'} mode`;
-        clearTimeout(previewThemeBtn._t);
-        previewThemeBtn._t = setTimeout(() => desktopWin.classList.remove('theme-changing'), 200);
-      });
-
-      function renderTree() {
-        treeEl.innerHTML = DEMO_NODES.map((n) => `
-          <button class="tree-row" type="button" role="treeitem" data-node="${n.id}" style="--depth:${n.depth}"
-            aria-selected="${n.id === selectedNode.id}" ${n.children ? 'aria-expanded="true"' : ''}>
-            <span class="tree-chev ${n.children ? '' : 'leaf'}">${CHEV}</span>
-            <span class="tree-cli">${cliGlyph(n.preset)}</span>
-            <span class="tree-name">${n.name}</span>
-            ${n.role === 'leader' && !n.isRoot ? CROWN : ''}
-            <span class="tree-dot ${dotClass(effectiveStatus(n))}"></span>
-          </button>`).join('');
-      }
-
-      function renderTerm(node) {
-        const status = effectiveStatus(node);
-        termEl.innerHTML = node.term.map(([cls, txt]) => `<div class="term-line ${cls}">${esc(txt)}</div>`).join('') + (status !== 'running' ? '<span class="term-caret"></span>' : '');
-      }
-
-      function selectNode(id) {
-        const node = DEMO_NODES.find((n) => n.id === id);
-        if (!node) return;
-        selectedNode = node;
-        const status = effectiveStatus(node);
-        $$('.tree-row', treeEl).forEach((r) => {
-          const active = r.dataset.node === id;
-          r.setAttribute('aria-selected', String(active));
-          const dot = $('.tree-dot', r);
-          if (dot) dot.className = `tree-dot ${dotClass(effectiveStatus(DEMO_NODES.find((n) => n.id === r.dataset.node)))}`;
-        });
-        const presetName = node.presetName || node.presetLabel || node.preset;
-        nodeMetaEl.innerHTML = `<span class="tree-cli">${cliGlyph(node.preset)}</span><span class="win-node-name">${node.name}</span>${node.role === 'leader' ? CROWN : ''}<span class="win-node-badges" title="${esc(node.preset)} · ${esc(node.mode)}"><span class="win-node-badge">${esc(presetName)}</span><span class="win-node-badge mode">${esc(node.modeLabel || node.mode)}</span></span><span class="tree-dot ${dotClass(status)}"></span>`;
-        const stopBtn = $('#win-stop');
-        const isStopped = status === 'stopped';
-        stopBtn.setAttribute('aria-label', isStopped ? 'Start node' : 'Stop node');
-        stopBtn.title = isStopped ? 'Start' : 'Stop';
-        renderTerm(node);
-
-        const used = node.signal + node.noise;
-        $('#purity-node').textContent = node.name;
-        $('#purity-id').textContent = node.id;
-        $('#purity-signal').style.width = `${node.signal}%`;
-        $('#purity-noise').style.width = `${node.noise}%`;
-        $('#purity-meter').setAttribute('aria-valuenow', String(used));
-        $('#purity-num').textContent = `${100 - used}% clean`;
-        $('#purity-num').style.color = used >= 60 ? 'var(--warn)' : 'var(--ink)';
-        $('#purity-cap').textContent = `${used}% context used`;
-        $('#purity-desc').textContent = node.desc;
-      }
-
-      function appendTermLine(cls, text) {
-        const caret = $('.term-caret', termEl);
-        if (caret) caret.remove();
-        const line = document.createElement('div');
-        line.className = `term-line ${cls}`;
-        line.textContent = text;
-        termEl.appendChild(line);
-        termEl.scrollTop = termEl.scrollHeight;
-      }
-
-      $('#win-copy-id').addEventListener('click', (e) => {
-        const btn = e.currentTarget;
-        copyText(selectedNode.id, null);
-        btn.title = `Copied ${selectedNode.id}`;
-        clearTimeout(btn._t);
-        btn._t = setTimeout(() => { btn.title = 'Copy ID'; }, 1600);
-      });
-      $('#win-open-folder').addEventListener('click', () => {
-        appendTermLine('dim', `↗ openPath(~/Projects/acme-app) — ${selectedNode.id}`);
-      });
-      $('#win-restart').addEventListener('click', () => {
-        stoppedNodes.delete(selectedNode.id);
-        selectNode(selectedNode.id);
-        appendTermLine('green', `✓ session resumed (${selectedNode.id}); monotonic offset preserved`);
-      });
-      $('#win-stop').addEventListener('click', () => {
-        if (stoppedNodes.has(selectedNode.id)) {
-          stoppedNodes.delete(selectedNode.id);
-          selectNode(selectedNode.id);
-          appendTermLine('blue', `● PTY started (${selectedNode.id})`);
-        } else {
-          stoppedNodes.add(selectedNode.id);
-          selectNode(selectedNode.id);
-          appendTermLine('amber', `■ PTY stopped (${selectedNode.id}); session & disk log preserved`);
-        }
-      });
-
-      treeEl.addEventListener('click', (e) => {
-        const row = e.target.closest('.tree-row');
-        if (row) selectNode(row.dataset.node);
-      });
-
-      function hideCtxMenu() { ctxMenu.hidden = true; }
-      document.addEventListener('click', hideCtxMenu);
-      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtxMenu(); });
-      window.addEventListener('scroll', hideCtxMenu, { passive: true });
-
-      treeEl.addEventListener('contextmenu', (e) => {
-        const row = e.target.closest('.tree-row');
-        if (!row) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const node = DEMO_NODES.find((n) => n.id === row.dataset.node);
-        selectNode(node.id);
-        const isStopped = stoppedNodes.has(node.id);
-        ctxMenu.innerHTML = `
-          <button type="button" data-act="recruit">Recruit child <span>+</span></button>
-          <button type="button" data-act="rename">Rename <span>F2</span></button>
-          <button type="button" data-act="mention">Copy @mention <span>@${node.name}</span></button>
-          <button type="button" data-act="id">Copy Node ID <span>${node.id}</span></button>
-          <button type="button" data-act="restart">Restart <span>↻</span></button>
-          <button type="button" data-act="stop">${isStopped ? 'Start' : 'Stop'} <span>${isStopped ? '▶' : '■'}</span></button>
-          <button type="button" data-act="delete" class="danger" ${node.isRoot ? 'disabled title="Root leader can only be removed by deleting the task"' : ''}>Delete <span>⌫</span></button>`;
-        const winRect = $('#desktop-window').getBoundingClientRect();
-        ctxMenu.hidden = false;
-        const mw = ctxMenu.offsetWidth;
-        const mh = ctxMenu.offsetHeight;
-        const x = Math.min(e.clientX - winRect.left, winRect.width - mw - 8);
-        const y = Math.min(e.clientY - winRect.top, winRect.height - mh - 8);
-        ctxMenu.style.left = `${Math.max(8, x)}px`;
-        ctxMenu.style.top = `${Math.max(8, y)}px`;
-      });
-
-      ctxMenu.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const btn = e.target.closest('button');
-        if (!btn || btn.disabled) return;
-        const act = btn.dataset.act;
-        if (act === 'mention') copyText(`@${selectedNode.name}`, btn);
-        else if (act === 'id') copyText(selectedNode.id, btn);
-        else if (act === 'restart') $('#win-restart').click();
-        else if (act === 'stop') $('#win-stop').click();
-        if (act !== 'mention' && act !== 'id') hideCtxMenu();
-      });
-
-      renderTree();
-      selectNode(selectedNode.id);
 
       /* ---------- Signature Context Pollution Comparison ---------- */
       const CMP_TIMES = ['0 min', '10 min', '22 min', '34 min', '45 min'];
@@ -2695,114 +2062,13 @@
       $$('#cmp-ticks button').forEach((b) => b.addEventListener('click', () => { cmpStep = Number(b.dataset.step); renderComparison(); }));
       renderComparison();
 
-      /* ---------- Chapter 01: Org Builder Simulation ---------- */
-      const ORG_CMDS = [
-        { cmd: 'studio recruit --name ui --role leader --preset claude --mode auto', out: '✓ n-ui8a ready (role: leader)' },
-        { cmd: 'studio recruit --name api --role leader --preset claude --mode auto', out: '✓ n-api2 ready (role: leader)' },
-        { cmd: 'studio recruit --name ui-worker --parent ui --preset codex --mode full-access', out: '✓ n-wui1 ready (parent ui confirmed leader)' },
-        { cmd: 'studio recruit --name api-worker --parent api --preset codex --mode full-access', out: '✓ n-wapi ready (parent api confirmed leader)' },
-      ];
-      const orgCli = $('#org-cli');
-      let orgTimers = [];
-
-      function setOrgProgress(step) {
-        $$('.org-diagram [data-vis]').forEach((el) => el.classList.toggle('is-hidden', Number(el.dataset.vis) > step));
-        $('#org-step-label').textContent = `${step} of 4 commands complete`;
-      }
-
-      function renderOrgStep(step) {
-        let html = '<div class="dim"># Zero startup prompt injected. Skill loaded on demand.</div>';
-        for (let i = 0; i < step; i++) {
-          html += `<div><span class="p">$ </span>${esc(ORG_CMDS[i].cmd)}</div><div class="ok">${esc(ORG_CMDS[i].out)}</div>`;
-        }
-        orgCli.innerHTML = html;
-        setOrgProgress(step);
-      }
-
-      function playOrg() {
-        orgTimers.forEach(clearTimeout);
-        orgTimers = [];
-        if (reducedMotion) { renderOrgStep(4); return; }
-        renderOrgStep(0);
-        for (let i = 1; i <= 4; i++) {
-          orgTimers.push(setTimeout(() => renderOrgStep(i), i * 850));
-        }
-      }
-      $('#org-replay').addEventListener('click', playOrg);
-      renderOrgStep(4);
-      if ('IntersectionObserver' in window && !reducedMotion) {
-        const io = new IntersectionObserver((entries) => {
-          if (entries.some((en) => en.isIntersecting)) { playOrg(); io.disconnect(); }
-        }, { threshold: 0.35 });
-        io.observe(orgCli);
-      } else {
-        renderOrgStep(4);
-      }
-
-      /* ---------- Chapter 02: Audit Console ---------- */
-      const auditOut = $('#audit-out');
-      let auditState = 'idle';
-      let auditTimers = [];
-      const AUDIT_IDLE = [
-        ['p', '$ studio status children'],
-        ['', 'ui-worker  n-wui1  running  active 6m  ctx 84%'],
-        ['', 'reviewer   n-rev7  idle     active 1m  ctx 18%'],
-        ['dim', ''],
-        ['dim', '# ui-worker has been active 6m without reporting.'],
-        ['dim', '# Click "Peek last 40 lines" to inspect its recent tail'],
-        ['dim', '# without pulling raw build logs into this context.'],
-      ].map(([c, t]) => `<div class="${c}">${esc(t)}</div>`).join('');
-      auditOut.innerHTML = AUDIT_IDLE;
-
-      $('#btn-peek').addEventListener('click', () => {
-        auditTimers.forEach(clearTimeout);
-        auditOut.innerHTML = [
-          '<div class="p">$ studio peek @ui-worker --lines 40</div>',
-          '<div class="dim">── 40 lines | 3.8 KB | ANSI stripped ──</div>',
-          '<div> FAIL  Checkout.test.tsx › renders discount badge</div>',
-          '<div> Expected: "$10 off"   Received: undefined</div>',
-          '<div class="ok">+ editing src/theme/tokens.css (line 84)</div>',
-          '<div class="ok">+ editing src/theme/tokens.css (line 112)</div>',
-          '<div class="dim">── end of tail (worker still running) ──</div>',
-        ].join('');
-        $('#audit-leader-pct').textContent = '23%';
-        $('#audit-leader-fill').style.width = '23%';
-        $('#audit-leader-note').textContent = '+2% only. Raw ANSI and scrollback stayed in the kernel.';
-      });
-
-      $('#btn-interrupt').addEventListener('click', () => {
-        auditTimers.forEach(clearTimeout);
-        $('#audit-leader-pct').textContent = '23%';
-        $('#audit-leader-fill').style.width = '23%';
-        const steps = [
-          '<div class="p">$ studio interrupt @ui-worker --message "Stop theme refactor; finish checkout layout per spec"</div>',
-          '<div class="dim">1. Sending Esc (\\x1b) to halt generation...</div>',
-        ];
-        auditOut.innerHTML = steps.join('');
-        $('#audit-worker-state').textContent = 'Halting generation…';
-        const finish = () => {
-          steps.push('<div class="dim">2. Prompt-ready marker matched (codex TUI)</div>');
-          steps.push('<div class="ok">3. Corrective brief delivered via bracketed paste</div>');
-          steps.push('<div class="ok">✓ ui-worker reverted tokens.css; running checkout tests</div>');
-          auditOut.innerHTML = steps.join('');
-          auditState = 'realigned';
-          $('#audit-badge').textContent = 'Realigned on spec';
-          $('#audit-worker-state').textContent = 'Back on checkout layout';
-          $('#audit-worker-state').style.color = 'var(--worker)';
-          $('#audit-worker-note').textContent = 'Off-spec edits dropped. Leader context untouched at 23%.';
-          $('#audit-leader-note').textContent = 'Held at 23%. Caught and fixed drift in one turn.';
-        };
-        if (reducedMotion) finish();
-        else auditTimers.push(setTimeout(finish, 550));
-      });
-
       /* ---------- Tab 3: CLI Reference (audited against src/cli/studio.ts) ---------- */
       const COMMANDS = [
         { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Create and start a child leader or worker under any parent', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --brief "Implement checkout layout + tests"', long: 'Flags: --name/-n (or positional name), --parent/-p (defaults to caller, else root leader), --preset (ID, display name, or alias command; defaults to parent preset), --model/-m, --mode, --role leader|worker (default worker), --cwd, --brief, --no-start, --json. --mode accepts default | auto | plan | accept-edits | full-access; each CLI supports its own subset and falls back to default when unsupported. Any node with children becomes a leader; a task\'s custom root leader defaults to "leader".' },
         { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text using the preset\'s paste style (bracketed or plain). Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children (broadcast). Add --stdin (or pipe non-TTY stdin) to send a file, or --interrupt to send Esc first.' },
         { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary upstream or post a key result to the user', syntax: 'studio report --user --title "Milestone" "Key result in Markdown"', long: 'Without flags, sends kind="report" to your parent by default (override with --to <target>) for routine Done / Verified / Notes summaries. With --user [--title <text>], posts a persistent Markdown card (max 64KB) directly to the user\'s Reports panel—like messaging the CEO directly: any leader or worker may post, but reserve it for milestone outcomes, key conclusions, and decisions needing the user. Supports --stdin and --json.' },
         { id: 'respond', cat: 'messaging', catLabel: 'Messaging', desc: 'Answer a node\'s TUI prompt or clarification question', syntax: 'studio respond @ui-worker --keys "down,enter" "Proceed with option 2"', long: 'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]. Built-in parent-handled interaction: inspect the pending prompt with studio peek, then send optional navigation --keys followed by response text (submitted with Enter unless --no-enter is set). Reads piped stdin when neither text nor --keys is given; --delay <ms> sets spacing between steps (default 90ms). Prints the resulting screen and interaction state so the parent model can verify the outcome.' },
-        { id: 'keys', cat: 'messaging', catLabel: 'Messaging', desc: 'Send discrete keystrokes to operate TUI menus and dialogs', syntax: 'studio keys @ui-worker down enter', long: 'Usage: studio keys <target> <key...> [--delay 90] [--note "..."]. Accepts space- or comma-separated key names, or --keys "down,enter". Supported names: enter/return, esc/escape, tab, shift+tab/backtab, space, backspace, up/down/left/right, ctrl+c/ctrl+d/ctrl+u/ctrl+y, and single printable characters (y, n, 1-9). Lets a leader handle routine TUI prompts without taking over the worker\'s terminal.' },
+        { id: 'keys', cat: 'messaging', catLabel: 'Messaging', desc: 'Send discrete keystrokes or native chords to operate TUI menus and dialogs', syntax: 'studio keys @ui-worker down enter', long: 'Usage: studio keys <target> <key...> [--delay 90] [--note "..."]. Accepts space- or comma-separated key names, or --keys "down,enter", plus modifiers (ctrl/alt/shift/cmd) and chords such as "ctrl+x ctrl+s" or "ctrl+enter". Supported names include enter/return, esc/escape, tab, shift+tab/backtab, space, backspace, up/down/left/right, ctrl+c/ctrl+d/ctrl+u/ctrl+y, and single printable characters (y, n, 1-9). Lets a leader handle routine TUI prompts without taking over the worker\'s terminal.' },
         { id: 'escalate', cat: 'messaging', catLabel: 'Messaging', desc: 'Escalate a node\'s pending prompt to the human user', syntax: 'studio escalate @ui-worker "CLI requests login credentials; user authentication needed"', long: 'Usage: studio escalate <target> [reason...] [--stdin]. Marks the target\'s pending interaction as escalated_to_user with your reason. The desktop app surfaces a toast, an org-tree decision badge, and an interaction banner so you step in only for sensitive or genuinely ambiguous choices while parent leaders handle routine prompts themselves.' },
         { id: 'inbox', cat: 'messaging', catLabel: 'Messaging', desc: 'Read recent messages sent to you and mark them read', syntax: 'studio inbox', long: 'Lists messages addressed to the current node with ISO timestamp, kind (user / send / report / system), sender node ID (or user), delivery state, and body, then clears the unread badge. Supports --json.' },
         { id: 'status', cat: 'audit', catLabel: 'Supervision', desc: 'Check status, unread count, preset, model, mode, and cwd', syntax: 'studio status children --json', long: 'Usage: studio status [target]. With no target, shows the current node. Pass a target (e.g. @ui-worker or children) to inspect role, status, unread_count, children_count, preset, model, permission mode, ISO last_active timestamp, and cwd without reading terminal output.' },
@@ -2819,7 +2085,7 @@
         { id: 'switch', cat: 'team', catLabel: 'Team', desc: 'Hand off or switch yourself or a descendant to another CLI', syntax: 'studio switch @ui-worker --preset codex --note "Continue in Codex"', long: 'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]. Defaults to handoff (writes handoff.md and carries context forward). Agents may target self or their own descendants only; --no-handoff (bare switch without context transfer) is restricted to the desktop user or a leader targeting a descendant.' },
         { id: 'list-presets', cat: 'setup', catLabel: 'Setup', desc: 'List built-in CLI presets and custom aliases', syntax: 'studio list-presets', long: 'Alias: studio presets. Prints every preset ID, launch command, and inherited base preset (e.g. "my-codex my-wrapper codex (inherits codex)"). Supports --json.' },
         { id: 'alias add', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Flags: --id, --base <preset>, --command "<cmd...>", --name "<display>" (defaults to --id). Creates a preset with base_preset_id set to --base, inheriting its exact permission_modes, --model flag, session capture/resume args, prompt-ready regex, and paste style.' },
-        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Installs the progressive-disclosure skill tree (SKILL.md plus on-demand references/cli.md and references/supervision.md) to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, ~/.codex/skills/agent-studio/, and ~/.gemini/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in Settings → Install Skill.' },
+        { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Installs the progressive-disclosure skill tree (SKILL.md plus on-demand references/cli.md and references/supervision.md) to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, ~/.codex/skills/agent-studio/, and ~/.gemini/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in full-page Settings (Cmd/Ctrl+,) → 通用 → /agent-studio Skill.' },
       ];
       let cliFilter = 'all';
       let selectedCmd = COMMANDS[0];
@@ -2862,6 +2128,11 @@
       /* ---------- Tab 3: Canonical Preset Catalog & Per-CLI Capability Matrix ---------- */
       const PRESETS = JSON.parse($('#preset-catalog-data').textContent);
       const PRESET_IDS = Object.keys(PRESETS);
+      const heroChips = $('#hero-cli-chips');
+      if (heroChips) {
+        heroChips.innerHTML = PRESET_IDS.map((id) => `<span class="cli-chip">${cliGlyph(id)}${esc(PRESETS[id].display_name)}</span>`).join('')
+          + '<span class="cli-chip alias">+ your alias</span>';
+      }
       const preferredPermissionMode = (modes) => modes.find((m) => m.id === 'auto') ?? modes[0] ?? { id: 'default', label: 'Default', args: [] };
       const formatCapture = (capture) => {
         if (!capture) return 'Native session store';
