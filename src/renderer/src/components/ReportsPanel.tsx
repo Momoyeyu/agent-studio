@@ -220,37 +220,37 @@ const BlockContent = ({
 )
 
 const ReportCard = memo(function ReportCard({
-  report,
+  userReport,
   node,
   presets,
   now,
   onOpenLink,
   onDelete,
 }: {
-  report: UserReport
+  userReport: UserReport
   node: AgentNode | undefined
   presets: CommandPreset[]
   now: number
   onOpenLink: (url: string) => void
-  onDelete: (report: UserReport) => void
+  onDelete: (userReport: UserReport) => void
 }) {
   const { copied, copy } = useCopy()
-  const blocks = useMemo(() => parseMarkdown(report.body), [report.body])
+  const blocks = useMemo(() => parseMarkdown(userReport.body), [userReport.body])
   const time = useMemo(
-    () => formatReportTimestamp(report.created_at, now),
-    [report.created_at, now]
+    () => formatReportTimestamp(userReport.created_at, now),
+    [userReport.created_at, now]
   )
-  const title = report.title?.trim()
-  const emoji = report.emoji?.trim()
-  const presetId = report.preset_id ?? node?.preset_id ?? 'custom'
-  const senderName = report.node_name.trim() || node?.name || 'Agent'
+  const title = userReport.title?.trim()
+  const emoji = userReport.emoji?.trim()
+  const presetId = userReport.preset_id ?? node?.preset_id ?? 'custom'
+  const senderName = userReport.node_name.trim() || node?.name || 'Agent'
   const senderRole = resolveReportNodeRole(
-    report as UserReport & { node_role?: NodeRole | null },
+    userReport as UserReport & { node_role?: NodeRole | null },
     node?.role
   )
-  const isoTime = Number.isNaN(new Date(report.created_at).getTime())
+  const isoTime = Number.isNaN(new Date(userReport.created_at).getTime())
     ? undefined
-    : new Date(report.created_at).toISOString()
+    : new Date(userReport.created_at).toISOString()
 
   return (
     <article className="group rounded-[var(--as-radius-md)] border border-line bg-elevated/70 p-3 transition-colors hover:border-line-strong">
@@ -285,7 +285,7 @@ const ReportCard = memo(function ReportCard({
           <IconButton
             size="xs"
             tooltip={copied ? '已复制' : '复制 Markdown'}
-            onClick={() => void copy(formatReportMarkdown(report), '已复制 Markdown')}
+            onClick={() => void copy(formatReportMarkdown(userReport), '已复制 Markdown')}
           >
             {copied ? <Check className="text-success" /> : <Copy />}
           </IconButton>
@@ -293,7 +293,7 @@ const ReportCard = memo(function ReportCard({
             size="xs"
             tooltip="删除汇报"
             className="hover:text-danger"
-            onClick={() => onDelete(report)}
+            onClick={() => onDelete(userReport)}
           >
             <Trash2 />
           </IconButton>
@@ -349,7 +349,7 @@ export const ReportsPanel = ({
   const prevLastKeyRef = useRef<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [syncedReports, setSyncedReports] = useState(reports)
-  const [pendingDelete, setPendingDelete] = useState<UserReport | null>(null)
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<UserReport | null>(null)
   const [hasNewBelow, setHasNewBelow] = useState(false)
 
   if (syncedReports !== reports) {
@@ -357,7 +357,7 @@ export const ReportsPanel = ({
     setNow(Date.now())
   }
 
-  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
+  const nodesById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
   const lastReport = reports[reports.length - 1]
   const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
 
@@ -394,13 +394,13 @@ export const ReportsPanel = ({
     if (loading) return
 
     const isInitialPaint = prevLastKeyRef.current === null
-    const reportChanged = prevLastKeyRef.current !== lastReportKey
+    const hasReportChanged = prevLastKeyRef.current !== lastReportKey
     prevLastKeyRef.current = lastReportKey
     if (!lastReportKey) return
 
     if (taskChanged || stickToBottomRef.current) {
       scrollToBottom(taskChanged || isInitialPaint ? 'auto' : 'smooth')
-    } else if (reportChanged) {
+    } else if (hasReportChanged) {
       setHasNewBelow(true)
     }
   }, [taskId, loading, lastReportKey, scrollToBottom])
@@ -471,15 +471,15 @@ export const ReportsPanel = ({
               className="as-scroll h-full overflow-y-auto px-3 py-3"
             >
               <div className="space-y-2.5">
-                {reports.map((report) => (
+                {reports.map((userReport) => (
                   <ReportCard
-                    key={report.id}
-                    report={report}
-                    node={nodeById.get(report.node_id)}
+                    key={userReport.id}
+                    userReport={userReport}
+                    node={nodesById.get(userReport.node_id)}
                     presets={presets}
                     now={now}
                     onOpenLink={onOpenLink}
-                    onDelete={setPendingDelete}
+                    onDelete={setPendingDeleteReport}
                   />
                 ))}
               </div>
@@ -513,14 +513,14 @@ export const ReportsPanel = ({
         onReset={onResetWidth}
       />
 
-      {pendingDelete && (
+      {pendingDeleteReport && (
         <ConfirmDialog
           title="删除汇报"
-          description={`确定删除来自 ${pendingDelete.node_name || 'Agent'} 的这条汇报吗？删除后不可恢复。`}
+          description={`确定删除来自 ${pendingDeleteReport.node_name || 'Agent'} 的这条汇报吗？删除后不可恢复。`}
           confirmLabel="删除"
           cancelLabel="取消"
-          onClose={() => setPendingDelete(null)}
-          onConfirm={() => onDeleteReport(pendingDelete.id)}
+          onClose={() => setPendingDeleteReport(null)}
+          onConfirm={() => onDeleteReport(pendingDeleteReport.id)}
         />
       )}
     </aside>

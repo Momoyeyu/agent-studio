@@ -305,41 +305,43 @@ export const useStudioStore = () => {
     const startRecoveryRev = recoveryRevRef.current
     void api
       .getRecoveryStatus()
-      .then((status) => {
-        if (disposed || recoveryRevRef.current !== startRecoveryRev || !status) return
-        setRecoveryStatus(status)
+      .then((recoveryStatus) => {
+        if (disposed || recoveryRevRef.current !== startRecoveryRev || !recoveryStatus) return
+        setRecoveryStatus(recoveryStatus)
       })
       .catch(() => undefined)
     const startRev = { ...revRef.current }
     api
       .getSnapshot()
-      .then((snapshot: StudioSnapshot) => {
+      .then((studioSnapshot: StudioSnapshot) => {
         if (disposed) return
         const rev = revRef.current
         if (rev.projects === startRev.projects) {
-          projectsRef.current = snapshot.projects
-          setProjects(snapshot.projects)
+          projectsRef.current = studioSnapshot.projects
+          setProjects(studioSnapshot.projects)
         }
         if (rev.tasks === startRev.tasks) {
-          tasksRef.current = snapshot.tasks
-          setTasks(snapshot.tasks)
+          tasksRef.current = studioSnapshot.tasks
+          setTasks(studioSnapshot.tasks)
         }
         if (rev.nodes === startRev.nodes) {
-          nodesRef.current = snapshot.nodes
-          setNodes(snapshot.nodes)
+          nodesRef.current = studioSnapshot.nodes
+          setNodes(studioSnapshot.nodes)
         }
         syncPrunedMemory(projectsRef.current, tasksRef.current, nodesRef.current)
-        if (rev.presets === startRev.presets) setPresets(snapshot.presets)
-        if (rev.handoffs === startRev.handoffs && snapshot.handoffs) {
-          const map: Record<string, NodeHandoffState> = {}
-          for (const item of snapshot.handoffs) map[item.node_id] = item
-          setHandoffs(map)
+        if (rev.presets === startRev.presets) setPresets(studioSnapshot.presets)
+        if (rev.handoffs === startRev.handoffs && studioSnapshot.handoffs) {
+          const handoffsByNode: Record<string, NodeHandoffState> = {}
+          for (const handoff of studioSnapshot.handoffs) handoffsByNode[handoff.node_id] = handoff
+          setHandoffs(handoffsByNode)
         }
         if (rev.interactions === startRev.interactions) {
-          const map: Record<string, NodeInteractionState> = {}
-          for (const item of snapshot.interactions ?? []) map[item.node_id] = item
-          interactionsRef.current = map
-          setInteractionsByNode(map)
+          const interactionsByNode: Record<string, NodeInteractionState> = {}
+          for (const interaction of studioSnapshot.interactions ?? []) {
+            interactionsByNode[interaction.node_id] = interaction
+          }
+          interactionsRef.current = interactionsByNode
+          setInteractionsByNode(interactionsByNode)
         }
         setReady(true)
       })
@@ -520,10 +522,10 @@ export const useStudioStore = () => {
     setNodes(next)
   }, [])
 
-  const applyRecoveryResult = useCallback((status: RecoveryStatus | undefined) => {
-    if (status && typeof status.phase === 'string') {
+  const applyRecoveryResult = useCallback((recoveryStatus: RecoveryStatus | undefined) => {
+    if (recoveryStatus && typeof recoveryStatus.phase === 'string') {
       recoveryRevRef.current += 1
-      setRecoveryStatus(status)
+      setRecoveryStatus(recoveryStatus)
     }
   }, [])
 

@@ -26,7 +26,7 @@ export interface SettingsViewProps {
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
   skillStatus: SkillStatus | null
-  onSkillStatusChange: (status: SkillStatus) => void
+  onSkillStatusChange: (skillStatus: SkillStatus) => void
   skillReminderEnabled: boolean
   onSkillReminderEnabledChange: (enabled: boolean) => void
   reportsPanelOpen: boolean
