@@ -159,8 +159,7 @@ export class StudioService {
     }
   }
 
-  private backfillStaticModels(nodes: AgentNode[]) {
-    const presets = this.db.listPresets()
+  private backfillStaticModels(nodes: AgentNode[], presets: CommandPreset[]) {
     for (const node of nodes) {
       if (this.staticModelProbed.has(node.id)) continue
       this.staticModelProbed.add(node.id)
@@ -178,13 +177,14 @@ export class StudioService {
   }
 
   snapshot(): StudioSnapshot {
+    const presets = this.db.listPresets()
     const nodes = this.db.listNodes()
-    this.backfillStaticModels(nodes)
+    this.backfillStaticModels(nodes, presets)
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
       nodes,
-      presets: this.db.listPresets(),
+      presets,
       handoffs: [...this.handoffs.values()],
       interactions: [...this.interactions.values()],
     }
@@ -1167,15 +1167,21 @@ export class StudioService {
   }
 
   status(taskId: string, target?: string, callerId?: string | null) {
-    const nodes = target
+    const selected = target
       ? this.resolveTargets(taskId, target, callerId)
       : callerId
         ? [this.requireNode(callerId)]
-        : this.db.listNodes(taskId)
+        : null
     const all = this.db.listNodes(taskId)
-    return nodes.map((n) => ({
+    const childCounts = new Map<string, number>()
+    for (const node of all) {
+      if (node.parent_id) {
+        childCounts.set(node.parent_id, (childCounts.get(node.parent_id) ?? 0) + 1)
+      }
+    }
+    return (selected ?? all).map((n) => ({
       ...n,
-      children_count: all.filter((c) => c.parent_id === n.id).length,
+      children_count: childCounts.get(n.id) ?? 0,
       live: this.pty.isLive(n.id),
       pending_interaction: this.interactions.get(n.id) ?? null,
     }))
