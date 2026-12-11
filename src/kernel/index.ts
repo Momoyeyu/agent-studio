@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { StudioEvent } from '../shared/types.ts'
+import type { AgentNode, StudioEvent } from '../shared/types.ts'
 import { StudioDb } from './db.ts'
 import {
   cliBinDir,
@@ -46,9 +46,12 @@ export const bootstrapKernel = async (
   }
   syncRuntime()
 
+  let hasClients = () => false
   let broadcast: (event: StudioEvent) => void = () => {}
-  const emitNodes = (taskId: string) =>
-    broadcast({ type: 'nodes', task_id: taskId, nodes: db.listNodes(taskId) })
+  const emitNodes = (taskId: string, nodes?: AgentNode[] | null) => {
+    if (!hasClients()) return
+    broadcast({ type: 'nodes', task_id: taskId, nodes: nodes ?? db.listNodes(taskId) })
+  }
 
   let service!: StudioService
   const pty = new PtyManager(
@@ -84,13 +87,18 @@ export const bootstrapKernel = async (
     db,
     pty,
     {
-      projects: () => broadcast({ type: 'projects', projects: db.listProjects() }),
-      tasks: (projectId) =>
-        broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
+      projects: () => {
+        if (hasClients()) broadcast({ type: 'projects', projects: db.listProjects() })
+      },
+      tasks: (projectId) => {
+        if (hasClients()) {
+          broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) })
+        }
+      },
       nodes: emitNodes,
       presets: () => {
         syncRuntime()
-        broadcast({ type: 'presets', presets: db.listPresets() })
+        if (hasClients()) broadcast({ type: 'presets', presets: db.listPresets() })
       },
       handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
       handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
@@ -109,6 +117,7 @@ export const bootstrapKernel = async (
   })
   serverUrl = server.url
   broadcast = server.broadcast
+  hasClients = () => server.hasClients?.() ?? false
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {
