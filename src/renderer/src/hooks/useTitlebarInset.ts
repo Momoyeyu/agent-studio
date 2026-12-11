@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { api } from '../api.ts'
+import { resolveTitlebarInset } from '../components/header-layout.ts'
 
 interface WindowControlsOverlay extends EventTarget {
   visible: boolean
@@ -8,20 +10,18 @@ interface WindowControlsOverlay extends EventTarget {
 const getOverlay = (): WindowControlsOverlay | undefined =>
   (navigator as Navigator & { windowControlsOverlay?: WindowControlsOverlay }).windowControlsOverlay
 
-const readTitlebarInset = (): number => {
-  const overlay = getOverlay()
+const readWcoInset = (overlay: WindowControlsOverlay | undefined): number => {
   if (!overlay?.visible) return 0
   return Math.max(0, Math.round(window.innerWidth - overlay.getTitlebarAreaRect().right))
 }
 
-// Windows draws native caption buttons only while unmaximized; WCO reports their exact width.
 export const useTitlebarInset = (): number => {
-  const [inset, setInset] = useState(readTitlebarInset)
+  const [wcoInset, setWcoInset] = useState(() => readWcoInset(getOverlay()))
 
   useEffect(() => {
     const overlay = getOverlay()
     if (!overlay) return
-    const update = () => setInset(readTitlebarInset())
+    const update = () => setWcoInset(readWcoInset(overlay))
     update()
     overlay.addEventListener('geometrychange', update)
     window.addEventListener('resize', update)
@@ -31,5 +31,5 @@ export const useTitlebarInset = (): number => {
     }
   }, [])
 
-  return inset
+  return resolveTitlebarInset(api.platform, wcoInset)
 }
