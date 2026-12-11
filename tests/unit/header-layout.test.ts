@@ -7,6 +7,8 @@ import {
   HEADER_NODE_CLUSTER_CLASSES,
   isCompactHeaderWidth,
   resolveRestartPlacement,
+  resolveTitlebarInset,
+  WINDOWS_CAPTION_INSET_PX,
 } from '../../src/renderer/src/components/header-layout.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -74,6 +76,19 @@ describe('resolveRestartPlacement', () => {
   it('drives NodeActions restart from measured state instead of Portal-broken 600px queries', () => {
     expect(NODE_ACTIONS_TSX).not.toContain('@[600px]')
     expect(NODE_ACTIONS_TSX).toContain('resolveRestartPlacement')
+  })
+})
+
+describe('resolveTitlebarInset', () => {
+  it('reserves the Windows caption-button strip when WCO geometry is unavailable', () => {
+    expect(resolveTitlebarInset('win32', 0)).toBe(WINDOWS_CAPTION_INSET_PX)
+    expect(resolveTitlebarInset('darwin', 0)).toBe(0)
+    expect(resolveTitlebarInset('linux', 0)).toBe(0)
+  })
+
+  it('prefers exact WCO geometry whenever the overlay reports it', () => {
+    expect(resolveTitlebarInset('win32', 138)).toBe(138)
+    expect(resolveTitlebarInset('linux', 96)).toBe(96)
   })
 })
 
