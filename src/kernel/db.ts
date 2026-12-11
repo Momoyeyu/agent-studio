@@ -89,7 +89,9 @@ CREATE TABLE IF NOT EXISTS nodes (
   updated_at INTEGER NOT NULL,
   UNIQUE(task_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_nodes_task ON nodes(task_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_task_order ON nodes(task_id, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_order ON nodes(sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_task_name ON nodes(task_id, name COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
@@ -137,6 +139,7 @@ CREATE TABLE IF NOT EXISTS recovery_entries (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
+CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
