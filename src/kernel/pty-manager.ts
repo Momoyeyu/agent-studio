@@ -899,11 +899,9 @@ export class PtyManager {
   }
 
   private logPathFor(node: AgentNode): string {
-    const task = this.db.getTask(node.task_id)
-    if (!task) throw new Error(`Task not found: ${node.task_id}`)
-    const project = this.db.getProject(task.project_id)
-    if (!project) throw new Error(`Project not found: ${task.project_id}`)
-    return join(resolveTaskDir(project.root_dir, task.id), 'logs', `${node.id}.log`)
+    const rootDir = this.db.getTaskRootDir(node.task_id)
+    if (!rootDir) throw new Error(`Task not found: ${node.task_id}`)
+    return join(resolveTaskDir(rootDir, node.task_id), 'logs', `${node.id}.log`)
   }
 
   private readLogTail(logPath: string, limit: number): { buf: Buffer; truncated: boolean } | null {
@@ -1220,7 +1218,18 @@ export class PtyManager {
     screen: string
   ): InteractivePromptMatch | null {
     if (this.live.get(nodeId) !== entry || entry.userStopped) return null
-    const detected = detectInteractivePrompt(screen, { preRendered: true })
+    return this.setInteraction(
+      nodeId,
+      entry,
+      detectInteractivePrompt(screen, { preRendered: true })
+    )
+  }
+
+  private setInteraction(
+    nodeId: string,
+    entry: LiveNode,
+    detected: InteractivePromptMatch | null
+  ): InteractivePromptMatch | null {
     entry.activeInteraction = detected
     const key = detected ? `${detected.kind}\n${detected.label}\n${detected.excerpt}` : null
     if (key !== entry.lastInteractionKey) {
@@ -1241,7 +1250,7 @@ export class PtyManager {
   private setStatus(nodeId: string, status: AgentNode['status'], exitCode?: number | null) {
     const entry = this.live.get(nodeId)
     if (entry) entry.status = status
-    const node = this.db.getNode(nodeId)
+    const node = this.db.getNodeStatus(nodeId)
     if (!node || (node.status === status && exitCode === undefined)) return
     this.db.updateNode(nodeId, {
       status,
@@ -1829,7 +1838,7 @@ export class PtyManager {
         if (this.live.get(nodeId) !== entry || entry.userStopped) return
         const currentStatus = entry.status
         const screen = extractHeadlessViewportText(entry.headless)
-        const { busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
+        const { prompt, busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
         const now = Date.now()
 
         if (mode === 'active') {
@@ -1881,7 +1890,7 @@ export class PtyManager {
           return
         }
 
-        this.detectInteraction(nodeId, entry, screen)
+        this.setInteraction(nodeId, entry, prompt)
         if (
           currentStatus === 'starting' ||
           currentStatus === 'stopped' ||
