@@ -8,12 +8,17 @@ const readSrc = (rel: string) =>
 
 const MAIN_TO_RENDERER = new Set(['EVENT', 'SETTINGS_OPEN'])
 
+const matchGroups = (text: string, pattern: RegExp): [string, string][] =>
+  [...text.matchAll(pattern)].map((m) => [m[1] ?? '', m[2] ?? ''])
+
 describe('IPC wiring contracts', () => {
   it('registers a main-process handler for every renderer-to-main preload channel', () => {
-    const preload = readSrc('preload/index.ts')
-    const mainIpc = readSrc('main/ipc.ts')
-    const preloadChannels = new Set([...preload.matchAll(/\bIPC\.([A-Z_]+)\b/g)].map((m) => m[1]))
-    const registered = new Set([...mainIpc.matchAll(/\bIPC\.([A-Z_]+)\b/g)].map((m) => m[1]))
+    const preloadChannels = new Set(
+      matchGroups(readSrc('preload/index.ts'), /\bIPC\.([A-Z_]+)\b/g).map(([key]) => key)
+    )
+    const registered = new Set(
+      matchGroups(readSrc('main/ipc.ts'), /\bIPC\.([A-Z_]+)\b/g).map(([key]) => key)
+    )
 
     for (const key of preloadChannels) {
       if (!MAIN_TO_RENDERER.has(key)) {
@@ -24,14 +29,15 @@ describe('IPC wiring contracts', () => {
 
   it('maps every forwarded IPC channel to an existing IPC key and kernel RPC method', () => {
     const mainIpc = readSrc('main/ipc.ts')
-    const server = readSrc('kernel/server.ts')
-    const rpcMethods = new Set([...server.matchAll(/case '([^']+)':/g)].map((m) => m[1]))
+    const rpcMethods = new Set(
+      matchGroups(readSrc('kernel/server.ts'), /case '([^']+)':/g).map(([method]) => method)
+    )
     const tableBody =
       mainIpc.match(/const RPC_FORWARD_CHANNELS = \[([\s\S]*?)\] as const/)?.[1] ?? ''
-    const rows = [...tableBody.matchAll(/\[IPC\.([A-Z_]+), '([^']+)'\]/g)]
+    const rows = matchGroups(tableBody, /\[IPC\.([A-Z_]+), '([^']+)'\]/g)
 
     expect(rows.length).toBeGreaterThan(20)
-    for (const [, ipcKey, method] of rows) {
+    for (const [ipcKey, method] of rows) {
       expect(Object.hasOwn(IPC, ipcKey), `unknown IPC.${ipcKey}`).toBe(true)
       expect(rpcMethods.has(method), `kernel server.ts has no case '${method}'`).toBe(true)
     }
