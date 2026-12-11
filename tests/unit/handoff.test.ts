@@ -7,7 +7,7 @@ import {
   createHandoffArtifact,
   extractTranscriptDigest,
   toHandoffPromptPath,
-  validateSwitchRequest,
+  validateHandoffRequest,
 } from '../../src/kernel/handoff.ts'
 import { detectInteractiveBlocker, isPromptReady } from '../../src/kernel/input-writer.ts'
 import { locateSessionTranscripts, startSessionCapture } from '../../src/kernel/session-capture.ts'
@@ -129,7 +129,7 @@ describe('locateSessionTranscripts', () => {
   })
 })
 
-describe('validateSwitchRequest', () => {
+describe('validateHandoffRequest', () => {
   const base = {
     handoff: true,
     previousPresetId: 'agy',
@@ -146,7 +146,7 @@ describe('validateSwitchRequest', () => {
 
   it('rejects self-handoff to the exact same session ID even across aliases or same CLI', () => {
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         nextPresetId: 'agy',
         nextBrand: 'agy',
@@ -157,7 +157,7 @@ describe('validateSwitchRequest', () => {
 
   it('allows same-CLI handoff when starting a fresh session or targeting a different session', () => {
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         nextPresetId: 'agy',
         nextBrand: 'agy',
@@ -166,7 +166,7 @@ describe('validateSwitchRequest', () => {
     ).not.toThrow()
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         nextPresetId: 'agy',
         nextBrand: 'agy',
@@ -178,7 +178,7 @@ describe('validateSwitchRequest', () => {
   it('allows identical custom startup commands once session resume args are stripped for a fresh session', () => {
     const uuid = '11111111-2222-4333-8444-555555555555'
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'claude',
@@ -190,7 +190,7 @@ describe('validateSwitchRequest', () => {
     ).not.toThrow()
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         nextPresetId: 'agy',
         nextBrand: 'agy',
@@ -202,7 +202,7 @@ describe('validateSwitchRequest', () => {
     ).not.toThrow()
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'claude',
@@ -211,7 +211,7 @@ describe('validateSwitchRequest', () => {
     ).not.toThrow()
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'claude',
@@ -222,7 +222,7 @@ describe('validateSwitchRequest', () => {
     ).not.toThrow()
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'claude',
@@ -240,7 +240,7 @@ describe('validateSwitchRequest', () => {
       'codex exec resume "the deployment"',
     ]) {
       expect(() =>
-        validateSwitchRequest({
+        validateHandoffRequest({
           ...base,
           previousBrand: 'claude',
           nextBrand: 'bash',
@@ -253,7 +253,7 @@ describe('validateSwitchRequest', () => {
   it('rejects shell-wrapped resume commands consistently even when brand inference differs', () => {
     const uuid = '11111111-2222-4333-8444-555555555555'
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'bash',
@@ -263,7 +263,7 @@ describe('validateSwitchRequest', () => {
     ).toThrow(/同一个会话/)
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'bash',
@@ -275,7 +275,7 @@ describe('validateSwitchRequest', () => {
 
   it('rejects custom startup commands that still point back to the predecessor session after stripping', () => {
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'kimi',
         nextBrand: 'kimi',
@@ -287,7 +287,7 @@ describe('validateSwitchRequest', () => {
     ).toThrow(/自定义启动指令/)
 
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousBrand: 'claude',
         nextBrand: 'claude',
@@ -298,7 +298,7 @@ describe('validateSwitchRequest', () => {
 
   it('rejects handoff when the node has no historical session, log, or messages', () => {
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         previousSessionId: null,
         previousHasLog: false,
@@ -309,7 +309,7 @@ describe('validateSwitchRequest', () => {
 
   it('skips handoff boundary restrictions when handoff is disabled', () => {
     expect(() =>
-      validateSwitchRequest({
+      validateHandoffRequest({
         ...base,
         handoff: false,
         previousSessionId: null,
