@@ -30,17 +30,16 @@ const readBody = async (req: IncomingMessage): Promise<RpcBody> => {
     chunks.push(buf)
   }
   if (chunks.length === 0) return {}
-  const text = Buffer.concat(chunks).toString('utf8').trim()
+  const text = (chunks.length === 1 ? chunks[0] : Buffer.concat(chunks))?.toString('utf8').trim()
   return text ? (JSON.parse(text) as RpcBody) : {}
 }
 
 const sendJson = (res: ServerResponse, status: number, payload: unknown) => {
-  const body = JSON.stringify(payload)
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(body),
-    'cache-control': 'no-store',
-  })
+  const body = Buffer.from(JSON.stringify(payload))
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('content-length', body.length)
+  res.setHeader('cache-control', 'no-store')
   res.end(body)
 }
 
@@ -61,6 +60,7 @@ export interface ControlServerHandle {
   url: string
   port: number
   broadcast: (event: StudioEvent | ReportsRevisionEvent) => void
+  hasClients?: () => boolean
   close: () => Promise<void>
 }
 
@@ -83,12 +83,8 @@ export const startControlServer = async (input: {
   const authenticate = (token: string | null): CallerContext => {
     if (!token) throw new Error('Missing bearer token')
     if (token === masterToken) return { isMaster: true, node: null }
-    const row = service.db.db.prepare('SELECT id FROM nodes WHERE auth_token = ?').get(token) as
-      | { id: string }
-      | undefined
-    if (!row) throw new Error('Invalid token')
-    const node = service.db.getNode(row.id)
-    if (!node) throw new Error('Node no longer exists')
+    const node = service.db.getNodeByAuthToken(token)
+    if (!node) throw new Error('Invalid token')
     return { isMaster: false, node }
   }
 
@@ -179,9 +175,7 @@ export const startControlServer = async (input: {
         const project = service.db.getProject(task.project_id)
         if (!project) throw new Error(`Project not found: ${task.project_id}`)
         const parent = caller.parent_id ? service.db.getNode(caller.parent_id) : null
-        const children = service.db
-          .listNodes(caller.task_id)
-          .filter((n) => n.parent_id === caller.id)
+        const children = service.db.listChildren(caller.id)
         return { node: caller, parent, children, task, project }
       }
 
@@ -634,7 +628,8 @@ export const startControlServer = async (input: {
   })
 
   const broadcast = (event: StudioEvent | ReportsRevisionEvent) => {
-    const payload = JSON.stringify(event)
+    let payload: string | undefined
+    let terminalTaskId: string | null | undefined
     for (const client of clients) {
       if (client.ws.readyState !== client.ws.OPEN) continue
       if (
@@ -651,8 +646,10 @@ export const startControlServer = async (input: {
         if (event.type === 'nodes' && event.task_id !== taskId) continue
         if (event.type === 'reports' && event.task_id !== taskId) continue
         if (event.type === 'terminal') {
-          const node = service.db.getNode(event.node_id)
-          if (!node || node.task_id !== taskId) continue
+          if (terminalTaskId === undefined) {
+            terminalTaskId = service.db.getNodeTaskId(event.node_id) ?? null
+          }
+          if (!terminalTaskId || terminalTaskId !== taskId) continue
         }
         if (event.type === 'interaction' && event.interaction.task_id !== taskId) continue
         if (event.type === 'interaction_cleared' && (!event.task_id || event.task_id !== taskId)) {
@@ -662,6 +659,7 @@ export const startControlServer = async (input: {
           continue
         }
       }
+      payload ??= JSON.stringify(event)
       client.ws.send(payload)
     }
   }
@@ -677,6 +675,7 @@ export const startControlServer = async (input: {
     url: `http://${host}:${address.port}`,
     port: address.port,
     broadcast,
+    hasClients: () => clients.size > 0,
     close: () =>
       new Promise<void>((resolveClose) => {
         for (const client of clients) client.ws.terminate()

@@ -160,19 +160,26 @@ export const toPtySpawnArgs = (
   return launch.args
 }
 
-export const resolvePreset = (
-  db: StudioDb,
-  ref: string
-): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
-  const needle = ref.trim()
-  const lower = needle.toLowerCase()
-  const presets = db.listPresets()
-  const preset =
+const matchPreset = (presets: readonly CommandPreset[], ref: string): CommandPreset | undefined => {
+  const lower = ref.trim().toLowerCase()
+  return (
     presets.find((p) => p.id.toLowerCase() === lower) ??
     presets.find((p) => p.display_name.toLowerCase() === lower) ??
     presets.find((p) => presetLaunchString(p).toLowerCase() === lower)
+  )
+}
+
+export const resolvePreset = (
+  db: StudioDb,
+  ref: string,
+  presets?: readonly CommandPreset[]
+): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
+  const needle = ref.trim()
+  const direct = presets ? presets.find((p) => p.id === needle) : db.getPreset(needle)
+  const list = direct ? presets : (presets ?? db.listPresets())
+  const preset = direct ?? (list ? matchPreset(list, needle) : undefined)
   if (!preset) {
-    const available = presets.map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
+    const available = (list ?? []).map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
     throw new Error(`Unknown preset "${ref}". Available presets: ${available}`)
   }
   const capabilityRootId = preset.base_preset_id ?? preset.id
@@ -224,7 +231,8 @@ const hasResumeArgs = (args: string[]): boolean =>
 export const resolveSessionCapturePreset = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
-  brand: string
+  brand: string,
+  presets: CommandPreset[] = db.listPresets()
 ): CommandPreset | null => {
   let resolvedPreset: CommandPreset | null = null
   const customCommand = node.startup_command?.trim()
@@ -232,7 +240,7 @@ export const resolveSessionCapturePreset = (
     const tokens = truncateAtSeparator(unwrapShellCommand(splitCommandLine(customCommand)))
     const inlineEnv: Record<string, string> = {}
     const effective = tokens.slice(skipCommandEnvPrefix(tokens, inlineEnv))
-    resolvedPreset = inferPresetFromStartupCommand(db.listPresets(), customCommand).preset
+    resolvedPreset = inferPresetFromStartupCommand(presets, customCommand).preset
     const cmd = effective[0]
     if (cmd) {
       const resolvedNorm = normalizeExecutable(resolvedPreset?.command)
@@ -256,11 +264,7 @@ export const resolveSessionCapturePreset = (
     }
   }
   if (!resolvedPreset && node.preset_id && node.preset_id !== 'custom') {
-    try {
-      resolvedPreset = resolvePreset(db, node.preset_id).preset
-    } catch {
-      resolvedPreset = null
-    }
+    resolvedPreset = matchPreset(presets, node.preset_id) ?? null
   }
   return resolvedPreset
 }
@@ -275,12 +279,13 @@ export const buildNodeLaunch = (
   const customCommand = node.startup_command?.trim()
   if (customCommand) {
     const shellLaunch = createShellLaunch(customCommand)
-    const inferred = inferPresetFromStartupCommand(db.listPresets(), customCommand)
+    const presets = db.listPresets()
+    const inferred = inferPresetFromStartupCommand(presets, customCommand)
     let fallbackPreset: CommandPreset | null = inferred.preset
     let fallbackCaps: PresetCapabilities | null = inferred.capabilities
     if (!fallbackPreset && node.preset_id && node.preset_id !== 'custom') {
       try {
-        const resolved = resolvePreset(db, node.preset_id)
+        const resolved = resolvePreset(db, node.preset_id, presets)
         fallbackPreset = resolved.preset
         fallbackCaps = fallbackCaps ?? resolved.capabilities
       } catch {

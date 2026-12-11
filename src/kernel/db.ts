@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -63,7 +63,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE TABLE IF NOT EXISTS nodes (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -89,8 +88,6 @@ CREATE TABLE IF NOT EXISTS nodes (
   updated_at INTEGER NOT NULL,
   UNIQUE(task_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_nodes_task ON nodes(task_id);
-CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -102,7 +99,6 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL,
   delivered_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
 CREATE TABLE IF NOT EXISTS command_presets (
   id TEXT PRIMARY KEY,
   base_preset_id TEXT,
@@ -136,7 +132,6 @@ CREATE TABLE IF NOT EXISTS recovery_entries (
   continued_at INTEGER,
   updated_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -149,11 +144,25 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at INTEGER NOT NULL,
   node_role TEXT NOT NULL DEFAULT 'worker'
 );
-CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
 CREATE TABLE IF NOT EXISTS report_read_states (
   task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
   last_read_at INTEGER NOT NULL
 );
+`
+
+// Applied after table migrations so legacy table rebuilds (e.g. DROP TABLE nodes) never lose indexes.
+const SCHEMA_INDEXES = `
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_task_order ON nodes(task_id, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_order ON nodes(sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_task_name ON nodes(task_id, name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_auth_token ON nodes(auth_token);
+CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
+CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
+CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_command_presets_order ON command_presets(is_builtin DESC, created_at ASC);
 `
 
 const parseJson = <T>(raw: unknown, fallback: T): T => {
@@ -185,36 +194,80 @@ const toTask = (r: Row): Task => ({
   updated_at: Number(r.updated_at),
 })
 
-const toNode = (r: Row): AgentNode => ({
-  id: String(r.id),
-  task_id: String(r.task_id),
-  parent_id: r.parent_id === null || r.parent_id === undefined ? null : String(r.parent_id),
-  name: String(r.name),
-  role: String(r.role) as NodeRole,
-  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
-  preset_id: String(r.preset_id),
-  model: r.model === null || r.model === undefined ? null : String(r.model),
-  detected_model:
-    r.detected_model === null || r.detected_model === undefined ? null : String(r.detected_model),
+const NODE_COLUMNS = `id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
+  mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code, created_at, updated_at`
+
+type NodeRow = [
+  id: string,
+  task_id: string,
+  parent_id: string | null,
+  name: string,
+  role: NodeRole,
+  emoji: string | null,
+  preset_id: string,
+  model: string | null,
+  detected_model: string | null,
+  detected_model_source: string | null,
+  mode: PermissionMode,
+  startup_command: string | null,
+  cwd: string,
+  status: NodeStatus,
+  session_id: string | null,
+  sort_order: number,
+  unread_count: number,
+  last_active_at: number | null,
+  exit_code: number | null,
+  created_at: number,
+  updated_at: number,
+]
+
+const toNode = ([
+  id,
+  task_id,
+  parent_id,
+  name,
+  role,
+  emoji,
+  preset_id,
+  model,
+  detected_model,
+  detected_model_source,
+  mode,
+  startup_command,
+  cwd,
+  status,
+  session_id,
+  sort_order,
+  unread_count,
+  last_active_at,
+  exit_code,
+  created_at,
+  updated_at,
+]: NodeRow): AgentNode => ({
+  id,
+  task_id,
+  parent_id: parent_id ?? null,
+  name,
+  role,
+  emoji: emoji ?? null,
+  preset_id,
+  model: model ?? null,
+  detected_model: detected_model ?? null,
   detected_model_source:
-    r.detected_model_source === 'config' || r.detected_model_source === 'session'
-      ? r.detected_model_source
+    detected_model_source === 'config' || detected_model_source === 'session'
+      ? detected_model_source
       : null,
-  mode: String(r.mode) as PermissionMode,
-  startup_command:
-    r.startup_command === null || r.startup_command === undefined
-      ? null
-      : String(r.startup_command),
-  cwd: String(r.cwd),
-  status: String(r.status) as NodeStatus,
-  session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
-  sort_order: Number(r.sort_order ?? 0),
-  unread_count: Number(r.unread_count ?? 0),
-  last_active_at:
-    r.last_active_at === null || r.last_active_at === undefined ? null : Number(r.last_active_at),
-  exit_code: r.exit_code === null || r.exit_code === undefined ? null : Number(r.exit_code),
-  created_at: Number(r.created_at),
-  updated_at: Number(r.updated_at),
+  mode,
+  startup_command: startup_command ?? null,
+  cwd,
+  status,
+  session_id: session_id ?? null,
+  sort_order: sort_order ?? 0,
+  unread_count: unread_count ?? 0,
+  last_active_at: last_active_at ?? null,
+  exit_code: exit_code ?? null,
+  created_at,
+  updated_at,
 })
 
 const toPreset = (r: Row): CommandPreset => ({
@@ -244,23 +297,59 @@ const toMessage = (r: Row): StudioMessage => ({
     r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),
 })
 
-const toRecoveryEntry = (r: Row): RecoveryEntry => ({
-  node_id: String(r.node_id),
-  task_id: String(r.task_id),
-  project_id: String(r.project_id),
-  node_name: String(r.node_name),
-  source: (r.source === 'crash' ? 'crash' : 'shutdown') as RecoverySource,
-  was_status: String(r.was_status) as NodeStatus,
-  needs_continue: Number(r.needs_continue) === 1,
-  had_interaction: Number(r.had_interaction) === 1,
-  session_id: r.session_id === null || r.session_id === undefined ? null : String(r.session_id),
-  priority: Number(r.priority ?? 0),
-  state: String(r.state) as RecoveryItemState,
-  error: r.error === null || r.error === undefined ? null : String(r.error),
-  captured_at: Number(r.captured_at),
-  continued_at:
-    r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at),
-  updated_at: Number(r.updated_at),
+const RECOVERY_COLUMNS = `node_id, task_id, project_id, node_name, source, was_status, needs_continue, had_interaction,
+  session_id, priority, state, error, captured_at, continued_at, updated_at`
+
+type RecoveryRow = [
+  node_id: string,
+  task_id: string,
+  project_id: string,
+  node_name: string,
+  source: RecoverySource,
+  was_status: NodeStatus,
+  needs_continue: number,
+  had_interaction: number,
+  session_id: string | null,
+  priority: number,
+  state: RecoveryItemState,
+  error: string | null,
+  captured_at: number,
+  continued_at: number | null,
+  updated_at: number,
+]
+
+const toRecoveryEntry = ([
+  node_id,
+  task_id,
+  project_id,
+  node_name,
+  source,
+  was_status,
+  needs_continue,
+  had_interaction,
+  session_id,
+  priority,
+  state,
+  error,
+  captured_at,
+  continued_at,
+  updated_at,
+]: RecoveryRow): RecoveryEntry => ({
+  node_id,
+  task_id,
+  project_id,
+  node_name,
+  source: source === 'crash' ? 'crash' : 'shutdown',
+  was_status,
+  needs_continue: needs_continue === 1,
+  had_interaction: had_interaction === 1,
+  session_id: session_id ?? null,
+  priority: priority ?? 0,
+  state,
+  error: error ?? null,
+  captured_at,
+  continued_at: continued_at ?? null,
+  updated_at,
 })
 
 const toUserReport = (r: Row): UserReport => ({
@@ -279,12 +368,16 @@ const toUserReport = (r: Row): UserReport => ({
 export class StudioDb {
   readonly db: DatabaseSync
   private readonly isMemory: boolean
+  private readonly statements = new Map<string, StatementSync>()
+  private readonly arrayStatements = new WeakSet<StatementSync>()
 
   constructor(path: string, options: { resetActiveStatuses?: boolean } = {}) {
     this.isMemory = path === ':memory:'
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
     this.db = new DatabaseSync(path)
     this.db.exec('PRAGMA journal_mode = WAL;')
+    // WAL + NORMAL stays crash-consistent and survives process kill; only OS power loss may roll back the last few ms of workspace metadata.
+    this.db.exec('PRAGMA synchronous = NORMAL;')
     this.db.exec('PRAGMA foreign_keys = ON;')
     this.db.exec(SCHEMA)
     this.migrateParentCascade()
@@ -292,6 +385,7 @@ export class StudioDb {
     this.migrateDetectedModel()
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
+    this.db.exec(SCHEMA_INDEXES)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
       this.captureCrashRecoverySnapshot()
@@ -300,36 +394,38 @@ export class StudioDb {
   }
 
   private captureCrashRecoverySnapshot() {
-    const hasPendingShutdown = this.db
-      .prepare(
-        "SELECT 1 AS found FROM recovery_entries WHERE state = 'pending' AND source = 'shutdown' LIMIT 1"
-      )
-      .get()
+    const hasPendingShutdown = this.prepare(
+      "SELECT 1 AS found FROM recovery_entries WHERE state = 'pending' AND source = 'shutdown' LIMIT 1"
+    ).get()
     if (hasPendingShutdown) return
 
-    const rows = this.db
-      .prepare(
-        `SELECT n.*, t.project_id AS project_id
+    const nodeCols = NODE_COLUMNS.split(',')
+      .map((c) => `n.${c.trim()}`)
+      .join(', ')
+    const rows = this.rows(
+      `SELECT t.project_id AS project_id, ${nodeCols}
          FROM nodes n JOIN tasks t ON t.id = n.task_id
          WHERE n.status IN ('starting', 'running', 'idle')
-         ORDER BY n.created_at ASC`
-      )
-      .all() as Row[]
+         ORDER BY n.created_at ASC`,
+      ([project_id, ...nodeRow]: [project_id: string, ...nodeRow: NodeRow]) => ({
+        project_id,
+        node: toNode(nodeRow),
+      })
+    )
     if (rows.length === 0) return
 
     const now = Date.now()
     const continueGuardMs = 5 * 60 * 1000
     const previousContinues = new Map<string, number | null>()
-    for (const r of this.db
-      .prepare('SELECT node_id, continued_at FROM recovery_entries')
-      .all() as Row[]) {
+    for (const r of this.prepare(
+      'SELECT node_id, continued_at FROM recovery_entries'
+    ).all() as Row[]) {
       previousContinues.set(
         String(r.node_id),
         r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at)
       )
     }
-    const entries: RecoveryEntry[] = rows.map((r) => {
-      const node = toNode(r)
+    const entries: RecoveryEntry[] = rows.map(({ node, project_id }) => {
       const prevContinuedAt = previousContinues.get(node.id) ?? null
       const continuedRecently =
         prevContinuedAt !== null &&
@@ -339,8 +435,8 @@ export class StudioDb {
         node.status === 'running' && hasResumableSession(node) && !continuedRecently
       return {
         node_id: node.id,
-        task_id: String(r.task_id),
-        project_id: String(r.project_id),
+        task_id: node.task_id,
+        project_id,
         node_name: node.name,
         source: 'crash',
         was_status: node.status,
@@ -365,7 +461,7 @@ export class StudioDb {
   }
 
   private migrateParentCascade() {
-    const fks = this.db.prepare('PRAGMA foreign_key_list(nodes)').all() as Array<{
+    const fks = this.prepare('PRAGMA foreign_key_list(nodes)').all() as Array<{
       from: string
       on_delete: string
     }>
@@ -399,8 +495,6 @@ export class StudioDb {
           INSERT INTO nodes_cascade SELECT * FROM nodes;
           DROP TABLE nodes;
           ALTER TABLE nodes_cascade RENAME TO nodes;
-          CREATE INDEX IF NOT EXISTS idx_nodes_task ON nodes(task_id);
-          CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
         `)
       })
     } finally {
@@ -409,14 +503,14 @@ export class StudioDb {
   }
 
   private migrateStartupCommand() {
-    const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+    const cols = this.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
     if (!cols.some((col) => col.name === 'startup_command')) {
       this.db.exec('ALTER TABLE nodes ADD COLUMN startup_command TEXT')
     }
   }
 
   private migrateDetectedModel() {
-    const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+    const cols = this.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
     if (!cols.some((col) => col.name === 'detected_model')) {
       this.db.exec('ALTER TABLE nodes ADD COLUMN detected_model TEXT')
     }
@@ -426,17 +520,15 @@ export class StudioDb {
   }
 
   private migrateSortOrder() {
-    const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+    const cols = this.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
     if (cols.some((col) => col.name === 'sort_order')) return
     this.transaction(() => {
       this.db.exec('ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
-      const rows = this.db
-        .prepare(
-          'SELECT id, task_id, parent_id FROM nodes ORDER BY task_id ASC, created_at ASC, rowid ASC'
-        )
-        .all() as Array<{ id: string; task_id: string; parent_id: string | null }>
+      const rows = this.prepare(
+        'SELECT id, task_id, parent_id FROM nodes ORDER BY task_id ASC, created_at ASC, rowid ASC'
+      ).all() as Array<{ id: string; task_id: string; parent_id: string | null }>
       const counters = new Map<string, number>()
-      const stmt = this.db.prepare('UPDATE nodes SET sort_order = ? WHERE id = ?')
+      const stmt = this.prepare('UPDATE nodes SET sort_order = ? WHERE id = ?')
       for (const row of rows) {
         const key = `${row.task_id}::${row.parent_id ?? ''}`
         const order = counters.get(key) ?? 0
@@ -447,7 +539,7 @@ export class StudioDb {
   }
 
   private migrateReportsNodeRole() {
-    const cols = this.db.prepare('PRAGMA table_info(reports)').all() as Array<{ name: string }>
+    const cols = this.prepare('PRAGMA table_info(reports)').all() as Array<{ name: string }>
     if (cols.some((col) => col.name === 'node_role')) return
     this.transaction(() => {
       this.db.exec("ALTER TABLE reports ADD COLUMN node_role TEXT NOT NULL DEFAULT 'worker'")
@@ -461,6 +553,43 @@ export class StudioDb {
     })
   }
 
+  // Statements are cached per StudioDb instance after constructor migrations complete.
+  prepare(sql: string): StatementSync {
+    let stmt = this.statements.get(sql)
+    if (!stmt) {
+      stmt = this.db.prepare(sql)
+      this.statements.set(sql, stmt)
+    }
+    return stmt
+  }
+
+  // node:sqlite returns null-prototype dictionary rows by default; array rows avoid per-cell hash lookups.
+  private prepareArray(sql: string): StatementSync {
+    const stmt = this.prepare(sql)
+    if (!this.arrayStatements.has(stmt)) {
+      stmt.setReturnArrays(true)
+      this.arrayStatements.add(stmt)
+    }
+    return stmt
+  }
+
+  private row<T, A extends unknown[]>(
+    sql: string,
+    map: (row: A) => T,
+    ...params: (string | number | null)[]
+  ): T | undefined {
+    const r = this.prepareArray(sql).get(...params) as unknown as A | undefined
+    return r ? map(r) : undefined
+  }
+
+  private rows<T, A extends unknown[]>(
+    sql: string,
+    map: (row: A) => T,
+    ...params: (string | number | null)[]
+  ): T[] {
+    return (this.prepareArray(sql).all(...params) as unknown as A[]).map(map)
+  }
+
   close() {
     if (!this.isMemory) {
       try {
@@ -469,24 +598,25 @@ export class StudioDb {
         // Best-effort WAL checkpoint; never block shutdown.
       }
     }
+    this.statements.clear()
     this.db.close()
   }
 
   transaction<T>(fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
+    this.prepare('BEGIN IMMEDIATE').run()
     try {
       const result = fn()
-      this.db.exec('COMMIT')
+      this.prepare('COMMIT').run()
       return result
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      this.prepare('ROLLBACK').run()
       throw error
     }
   }
 
   private seedBuiltinPresets() {
     const now = Date.now()
-    const stmt = this.db.prepare(
+    const stmt = this.prepare(
       `INSERT OR IGNORE INTO command_presets
        (id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at)
        VALUES (?, NULL, ?, ?, '[]', '{}', 1, ?, ?)`
@@ -497,13 +627,13 @@ export class StudioDb {
   }
 
   listProjects(): Project[] {
-    return (this.db.prepare('SELECT * FROM projects ORDER BY created_at ASC').all() as Row[]).map(
+    return (this.prepare('SELECT * FROM projects ORDER BY created_at ASC').all() as Row[]).map(
       toProject
     )
   }
 
   getProject(id: string): Project | undefined {
-    const row = this.db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined
+    const row = this.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined
     return row ? toProject(row) : undefined
   }
 
@@ -517,156 +647,140 @@ export class StudioDb {
       created_at: now,
       updated_at: now,
     }
-    this.db
-      .prepare(
-        'INSERT INTO projects (id, name, root_dir, emoji, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-      )
-      .run(project.id, project.name, project.root_dir, project.emoji, now, now)
+    this.prepare(
+      'INSERT INTO projects (id, name, root_dir, emoji, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(project.id, project.name, project.root_dir, project.emoji, now, now)
     return project
   }
 
   renameProject(id: string, name: string) {
-    this.db
-      .prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?')
-      .run(name.trim(), Date.now(), id)
+    this.prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?').run(
+      name.trim(),
+      Date.now(),
+      id
+    )
   }
 
   deleteProject(id: string) {
-    this.db.prepare('DELETE FROM projects WHERE id = ?').run(id)
+    this.prepare('DELETE FROM projects WHERE id = ?').run(id)
   }
 
   listTasks(projectId?: string): Task[] {
     const rows = (
       projectId
-        ? this.db
-            .prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at ASC')
-            .all(projectId)
-        : this.db.prepare('SELECT * FROM tasks ORDER BY created_at ASC').all()
+        ? this.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at ASC').all(
+            projectId
+          )
+        : this.prepare('SELECT * FROM tasks ORDER BY created_at ASC').all()
     ) as Row[]
     return rows.map(toTask)
   }
 
   getTask(id: string): Task | undefined {
-    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
+    const row = this.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
     return row ? toTask(row) : undefined
   }
 
+  getTaskRootDir(taskId: string): string | undefined {
+    const row = this.prepare(
+      'SELECT p.root_dir FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?'
+    ).get(taskId) as Row | undefined
+    return row ? String(row.root_dir) : undefined
+  }
+
   renameTask(id: string, name: string) {
-    this.db
-      .prepare('UPDATE tasks SET name = ?, updated_at = ? WHERE id = ?')
-      .run(name.trim(), Date.now(), id)
+    this.prepare('UPDATE tasks SET name = ?, updated_at = ? WHERE id = ?').run(
+      name.trim(),
+      Date.now(),
+      id
+    )
   }
 
   deleteTask(id: string) {
-    this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id)
+    this.prepare('DELETE FROM tasks WHERE id = ?').run(id)
   }
 
   insertTaskWithRoot(task: Task, node: AgentNode, authToken: string) {
     this.transaction(() => {
-      this.db
-        .prepare(
-          'INSERT INTO tasks (id, project_id, name, root_node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-        )
-        .run(
-          task.id,
-          task.project_id,
-          task.name,
-          task.root_node_id,
-          task.created_at,
-          task.updated_at
-        )
+      this.prepare(
+        'INSERT INTO tasks (id, project_id, name, root_node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(
+        task.id,
+        task.project_id,
+        task.name,
+        task.root_node_id,
+        task.created_at,
+        task.updated_at
+      )
       this.insertNodeRow(node, authToken)
     })
   }
 
   private insertNodeRow(node: AgentNode, authToken: string) {
-    this.db
-      .prepare(
-        `INSERT INTO nodes (
+    this.prepare(
+      `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
           mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code,
           auth_token, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        node.id,
-        node.task_id,
-        node.parent_id,
-        node.name,
-        node.role,
-        node.emoji,
-        node.preset_id,
-        node.model,
-        node.detected_model ?? null,
-        node.detected_model_source ?? null,
-        node.mode,
-        node.startup_command ?? null,
-        node.cwd,
-        node.status,
-        node.session_id,
-        node.sort_order,
-        node.unread_count,
-        node.last_active_at,
-        node.exit_code,
-        authToken,
-        node.created_at,
-        node.updated_at
-      )
+    ).run(
+      node.id,
+      node.task_id,
+      node.parent_id,
+      node.name,
+      node.role,
+      node.emoji,
+      node.preset_id,
+      node.model,
+      node.detected_model ?? null,
+      node.detected_model_source ?? null,
+      node.mode,
+      node.startup_command ?? null,
+      node.cwd,
+      node.status,
+      node.session_id,
+      node.sort_order,
+      node.unread_count,
+      node.last_active_at,
+      node.exit_code,
+      authToken,
+      node.created_at,
+      node.updated_at
+    )
   }
 
   private nextSiblingOrder(taskId: string, parentId: string | null): number {
     const row = (
       parentId === null
-        ? this.db
-            .prepare(
-              'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id IS NULL'
-            )
-            .get(taskId)
-        : this.db
-            .prepare(
-              'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id = ?'
-            )
-            .get(taskId, parentId)
+        ? this.prepare(
+            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id IS NULL'
+          ).get(taskId)
+        : this.prepare(
+            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id = ?'
+          ).get(taskId, parentId)
     ) as { max_order: number } | undefined
     return Number(row?.max_order ?? -1) + 1
   }
 
-  private reindexSiblings(
-    taskId: string,
-    parentId: string | null,
-    orderedIds: string[],
-    now: number
-  ) {
-    const stmt = this.db.prepare('UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ?')
+  private reindexSiblings(orderedIds: string[], now: number) {
+    const stmt = this.prepare(
+      'UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order != ?'
+    )
     for (let i = 0; i < orderedIds.length; i++) {
       const id = orderedIds[i]
-      if (id) stmt.run(i, now, id)
-    }
-    if (parentId !== null) {
-      // Ensure any remaining siblings not in orderedIds stay compactly ordered after.
-      const existing = this.listChildrenIds(taskId, parentId)
-      let cursor = orderedIds.length
-      for (const id of existing) {
-        if (!orderedIds.includes(id)) {
-          stmt.run(cursor++, now, id)
-        }
-      }
+      if (id) stmt.run(i, now, id, i)
     }
   }
 
   private listChildrenIds(taskId: string, parentId: string | null): string[] {
     const rows = (
       parentId === null
-        ? this.db
-            .prepare(
-              'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY sort_order ASC, created_at ASC'
-            )
-            .all(taskId)
-        : this.db
-            .prepare(
-              'SELECT id FROM nodes WHERE task_id = ? AND parent_id = ? ORDER BY sort_order ASC, created_at ASC'
-            )
-            .all(taskId, parentId)
+        ? this.prepare(
+            'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY sort_order ASC, created_at ASC'
+          ).all(taskId)
+        : this.prepare(
+            'SELECT id FROM nodes WHERE task_id = ? AND parent_id = ? ORDER BY sort_order ASC, created_at ASC'
+          ).all(taskId, parentId)
     ) as Array<{ id: string }>
     return rows.map((r) => String(r.id))
   }
@@ -691,43 +805,91 @@ export class StudioDb {
       }
       this.insertNodeRow(node, authToken)
       if (node.parent_id) {
-        this.db
-          .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
-          .run(now, node.parent_id)
+        this.prepare(
+          "UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ? AND role != 'leader'"
+        ).run(now, node.parent_id)
       }
       return { node, authToken }
     })
   }
 
   listNodes(taskId?: string): AgentNode[] {
-    const rows = (
-      taskId
-        ? this.db
-            .prepare(
-              'SELECT * FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC'
-            )
-            .all(taskId)
-        : this.db.prepare('SELECT * FROM nodes ORDER BY sort_order ASC, created_at ASC').all()
-    ) as Row[]
-    return rows.map(toNode)
+    return taskId
+      ? this.rows(
+          `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC`,
+          toNode,
+          taskId
+        )
+      : this.rows(
+          `SELECT ${NODE_COLUMNS} FROM nodes ORDER BY sort_order ASC, created_at ASC`,
+          toNode
+        )
+  }
+
+  listChildren(parentId: string): AgentNode[] {
+    return this.rows(
+      `SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ? ORDER BY sort_order ASC, created_at ASC`,
+      toNode,
+      parentId
+    )
   }
 
   getNode(id: string): AgentNode | undefined {
-    const row = this.db.prepare('SELECT * FROM nodes WHERE id = ?').get(id) as Row | undefined
-    return row ? toNode(row) : undefined
+    return this.row(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`, toNode, id)
+  }
+
+  getNodeStatus(
+    id: string
+  ): { status: NodeStatus; task_id: string; exit_code: number | null } | undefined {
+    return this.prepare('SELECT status, task_id, exit_code FROM nodes WHERE id = ?').get(id) as
+      | { status: NodeStatus; task_id: string; exit_code: number | null }
+      | undefined
+  }
+
+  getNodeTaskId(id: string): string | undefined {
+    const row = this.prepare('SELECT task_id FROM nodes WHERE id = ?').get(id) as Row | undefined
+    return row ? String(row.task_id) : undefined
+  }
+
+  getNodeByAuthToken(token: string): AgentNode | undefined {
+    return this.row(`SELECT ${NODE_COLUMNS} FROM nodes WHERE auth_token = ?`, toNode, token)
+  }
+
+  countChildren(nodeId: string): number {
+    const row = this.prepare('SELECT COUNT(*) AS count FROM nodes WHERE parent_id = ?').get(
+      nodeId
+    ) as { count: number } | undefined
+    return Number(row?.count ?? 0)
   }
 
   getNodeByName(taskId: string, name: string): AgentNode | undefined {
-    const row = this.db
-      .prepare('SELECT * FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE')
-      .get(taskId, name) as Row | undefined
-    return row ? toNode(row) : undefined
+    return this.row(
+      `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE`,
+      toNode,
+      taskId,
+      name
+    )
+  }
+
+  hasNodeByName(taskId: string, name: string, excludeId?: string): boolean {
+    const row = excludeId
+      ? this.prepare(
+          'SELECT 1 FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE AND id != ? LIMIT 1'
+        ).get(taskId, name, excludeId)
+      : this.prepare(
+          'SELECT 1 FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE LIMIT 1'
+        ).get(taskId, name)
+    return row !== undefined
+  }
+
+  hasPendingRecoveryEntries(): boolean {
+    return Boolean(
+      this.prepare("SELECT 1 FROM recovery_entries WHERE state = 'pending' LIMIT 1").get()
+    )
   }
 
   getNodeAuthToken(id: string): string | undefined {
-    const row = this.db.prepare('SELECT auth_token FROM nodes WHERE id = ?').get(id) as
-      | Row
-      | undefined
+    const row = this.prepare('SELECT auth_token FROM nodes WHERE id = ?').get(id) as Row | undefined
     return row ? String(row.auth_token) : undefined
   }
 
@@ -753,30 +915,50 @@ export class StudioDb {
       >
     >
   ) {
-    const entries = Object.entries(patch).filter(([, v]) => v !== undefined)
-    if (entries.length === 0) return
-    const sets = entries.map(([k]) => `${k} = ?`).join(', ')
-    const values = entries.map(([, v]) => v)
-    this.db
-      .prepare(`UPDATE nodes SET ${sets}, updated_at = ? WHERE id = ?`)
-      .run(...(values as (string | number | null)[]), Date.now(), id)
+    const sets: string[] = []
+    const values: (string | number | null)[] = []
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined) continue
+      sets.push(`${k} = ?`)
+      values.push(v)
+    }
+    if (sets.length === 0) return
+    this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
+      ...values,
+      Date.now(),
+      id
+    )
   }
 
   incrementUnread(id: string, delta: number) {
-    this.db
-      .prepare(
-        'UPDATE nodes SET unread_count = MAX(0, unread_count + ?), updated_at = ? WHERE id = ?'
-      )
-      .run(delta, Date.now(), id)
+    this.prepare(
+      'UPDATE nodes SET unread_count = MAX(0, unread_count + ?), updated_at = ? WHERE id = ?'
+    ).run(delta, Date.now(), id)
   }
 
   markNodeRead(id: string) {
-    this.db.prepare('UPDATE nodes SET unread_count = 0 WHERE id = ?').run(id)
+    this.prepare('UPDATE nodes SET unread_count = 0 WHERE id = ?').run(id)
   }
 
   deleteNode(id: string) {
-    this.db.prepare('DELETE FROM messages WHERE to_node_id = ? OR from_node_id = ?').run(id, id)
-    this.db.prepare('DELETE FROM nodes WHERE id = ?').run(id)
+    this.transaction(() => {
+      this.prepare('DELETE FROM messages WHERE to_node_id = ? OR from_node_id = ?').run(id, id)
+      this.prepare('DELETE FROM nodes WHERE id = ?').run(id)
+    })
+  }
+
+  deleteNodes(taskId: string, ids: readonly string[]) {
+    if (ids.length === 0) return
+    this.transaction(() => {
+      const delMessages = this.prepare(
+        'DELETE FROM messages WHERE task_id = ? AND (to_node_id = ? OR from_node_id = ?)'
+      )
+      const delNode = this.prepare('DELETE FROM nodes WHERE id = ?')
+      for (const id of ids) {
+        delMessages.run(taskId, id, id)
+        delNode.run(id)
+      }
+    })
   }
 
   reparentNode(
@@ -799,23 +981,31 @@ export class StudioDb {
       }
 
       const now = Date.now()
-      const all = this.listNodes(taskId)
-      const byId = new Map(all.map((n) => [n.id, n]))
       const hasRemainingChildren = (parentId: string) =>
         Boolean(
-          this.db
-            .prepare('SELECT 1 FROM nodes WHERE task_id = ? AND parent_id = ? LIMIT 1')
-            .get(taskId, parentId)
+          this.prepare('SELECT 1 FROM nodes WHERE task_id = ? AND parent_id = ? LIMIT 1').get(
+            taskId,
+            parentId
+          )
+        )
+      const setRole = (id: string, role: NodeRole) =>
+        this.prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ? AND role != ?').run(
+          role,
+          now,
+          id,
+          role
         )
       const assertNoCycle = (destParentId: string) => {
-        let cursor: AgentNode | undefined = byId.get(destParentId)
+        const stmt = this.prepare('SELECT parent_id FROM nodes WHERE id = ?')
         const seen = new Set<string>()
-        while (cursor && !seen.has(cursor.id)) {
-          if (cursor.id === node.id) {
+        let cursor: string | null = destParentId
+        while (cursor && !seen.has(cursor)) {
+          if (cursor === node.id) {
             throw new Error(`Cannot move "${node.name}" under its own descendant "${target.name}"`)
           }
-          seen.add(cursor.id)
-          cursor = cursor.parent_id ? byId.get(cursor.parent_id) : undefined
+          seen.add(cursor)
+          const row = stmt.get(cursor) as Row | undefined
+          cursor = row?.parent_id ? String(row.parent_id) : null
         }
       }
 
@@ -842,70 +1032,50 @@ export class StudioDb {
         siblings.splice(insertIdx, 0, node.id)
 
         if (destParentId !== oldParentId) {
-          this.db
-            .prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?')
-            .run(destParentId, now, node.id)
-          this.db
-            .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
-            .run(now, destParentId)
+          this.prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?').run(
+            destParentId,
+            now,
+            node.id
+          )
+          setRole(destParentId, 'leader')
           if (
             oldParentId &&
             oldParentId !== task.root_node_id &&
             !hasRemainingChildren(oldParentId)
           ) {
-            this.db
-              .prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?")
-              .run(now, oldParentId)
+            setRole(oldParentId, 'worker')
           }
           if (oldParentId) {
-            this.reindexSiblings(
-              taskId,
-              oldParentId,
-              this.listChildrenIds(taskId, oldParentId),
-              now
-            )
+            this.reindexSiblings(this.listChildrenIds(taskId, oldParentId), now)
           }
         } else {
           reorderedOnly = true
         }
-        this.reindexSiblings(taskId, destParentId, siblings, now)
-        this.db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
+        this.reindexSiblings(siblings, now)
+        this.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
       } else if (node.id === task.root_node_id) {
         // Dragging top-level boss onto another node promotes target to new root and moves old root under it.
         const oldTargetParentId = target.parent_id
-        this.db
-          .prepare(
-            "UPDATE nodes SET parent_id = NULL, role = 'leader', sort_order = 0, updated_at = ? WHERE id = ?"
-          )
-          .run(now, target.id)
+        this.prepare(
+          "UPDATE nodes SET parent_id = NULL, role = 'leader', sort_order = 0, updated_at = ? WHERE id = ?"
+        ).run(now, target.id)
         const nextOrder = this.nextSiblingOrder(taskId, target.id)
-        this.db
-          .prepare('UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?')
-          .run(target.id, nextOrder, now, node.id)
-        this.db
-          .prepare('UPDATE tasks SET root_node_id = ?, updated_at = ? WHERE id = ?')
-          .run(target.id, now, taskId)
+        this.prepare(
+          'UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?'
+        ).run(target.id, nextOrder, now, node.id)
+        this.prepare('UPDATE tasks SET root_node_id = ?, updated_at = ? WHERE id = ?').run(
+          target.id,
+          now,
+          taskId
+        )
 
-        const oldRootRole: NodeRole = hasRemainingChildren(node.id) ? 'leader' : 'worker'
-        this.db
-          .prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?')
-          .run(oldRootRole, now, node.id)
+        setRole(node.id, hasRemainingChildren(node.id) ? 'leader' : 'worker')
 
         if (oldTargetParentId && oldTargetParentId !== target.id && oldTargetParentId !== node.id) {
-          const oldParentRole: NodeRole = hasRemainingChildren(oldTargetParentId)
-            ? 'leader'
-            : 'worker'
-          this.db
-            .prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?')
-            .run(oldParentRole, now, oldTargetParentId)
-          this.reindexSiblings(
-            taskId,
-            oldTargetParentId,
-            this.listChildrenIds(taskId, oldTargetParentId),
-            now
-          )
+          setRole(oldTargetParentId, hasRemainingChildren(oldTargetParentId) ? 'leader' : 'worker')
+          this.reindexSiblings(this.listChildrenIds(taskId, oldTargetParentId), now)
         }
-        this.reindexSiblings(taskId, target.id, this.listChildrenIds(taskId, target.id), now)
+        this.reindexSiblings(this.listChildrenIds(taskId, target.id), now)
         promotedRoot = true
       } else {
         if (node.parent_id === target.id) {
@@ -915,27 +1085,23 @@ export class StudioDb {
 
         const oldParentId = node.parent_id
         const nextOrder = this.nextSiblingOrder(taskId, target.id)
-        this.db
-          .prepare('UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?')
-          .run(target.id, nextOrder, now, node.id)
-        this.db
-          .prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?")
-          .run(now, target.id)
+        this.prepare(
+          'UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?'
+        ).run(target.id, nextOrder, now, node.id)
+        setRole(target.id, 'leader')
 
         if (
           oldParentId &&
           oldParentId !== task.root_node_id &&
           !hasRemainingChildren(oldParentId)
         ) {
-          this.db
-            .prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?")
-            .run(now, oldParentId)
+          setRole(oldParentId, 'worker')
         }
         if (oldParentId) {
-          this.reindexSiblings(taskId, oldParentId, this.listChildrenIds(taskId, oldParentId), now)
+          this.reindexSiblings(this.listChildrenIds(taskId, oldParentId), now)
         }
-        this.reindexSiblings(taskId, target.id, this.listChildrenIds(taskId, target.id), now)
-        this.db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
+        this.reindexSiblings(this.listChildrenIds(taskId, target.id), now)
+        this.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
       }
 
       const updatedTask = this.getTask(taskId)
@@ -947,27 +1113,25 @@ export class StudioDb {
 
   listPresets(): CommandPreset[] {
     return (
-      this.db
-        .prepare('SELECT * FROM command_presets ORDER BY is_builtin DESC, created_at ASC')
-        .all() as Row[]
+      this.prepare(
+        'SELECT * FROM command_presets ORDER BY is_builtin DESC, created_at ASC'
+      ).all() as Row[]
     ).map(toPreset)
   }
 
   getPreset(id: string): CommandPreset | undefined {
-    const row = this.db.prepare('SELECT * FROM command_presets WHERE id = ?').get(id) as
+    const row = this.prepare('SELECT * FROM command_presets WHERE id = ?').get(id) as
       | Row
       | undefined
     return row ? toPreset(row) : undefined
   }
 
   listRecentModels(presetId: string, limit = 20): string[] {
-    const rows = this.db
-      .prepare(
-        `SELECT model FROM nodes
+    const rows = this.prepare(
+      `SELECT model FROM nodes
          WHERE preset_id = ? AND model IS NOT NULL AND trim(model) != ''
          GROUP BY model ORDER BY MAX(updated_at) DESC LIMIT ?`
-      )
-      .all(presetId, limit) as Row[]
+    ).all(presetId, limit) as Row[]
     return rows.map((r) => String(r.model).trim()).filter(Boolean)
   }
 
@@ -988,9 +1152,8 @@ export class StudioDb {
       }
     }
     const now = Date.now()
-    this.db
-      .prepare(
-        `INSERT INTO command_presets (id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at)
+    this.prepare(
+      `INSERT INTO command_presets (id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            base_preset_id = excluded.base_preset_id,
@@ -999,17 +1162,16 @@ export class StudioDb {
            args = excluded.args,
            env = excluded.env,
            updated_at = excluded.updated_at`
-      )
-      .run(
-        input.id,
-        input.base_preset_id ?? null,
-        input.display_name.trim(),
-        input.command.trim(),
-        JSON.stringify(input.args ?? []),
-        JSON.stringify(input.env ?? {}),
-        existing?.created_at ?? now,
-        now
-      )
+    ).run(
+      input.id,
+      input.base_preset_id ?? null,
+      input.display_name.trim(),
+      input.command.trim(),
+      JSON.stringify(input.args ?? []),
+      JSON.stringify(input.env ?? {}),
+      existing?.created_at ?? now,
+      now
+    )
     const preset = this.getPreset(input.id)
     if (!preset) throw new Error(`Failed to load preset: ${input.id}`)
     return preset
@@ -1021,7 +1183,7 @@ export class StudioDb {
     if (preset.is_builtin) throw new Error(`Cannot delete builtin preset: ${id}`)
     const usedByAlias = this.listPresets().some((p) => p.base_preset_id === id)
     if (usedByAlias) throw new Error(`Preset "${id}" is used as a base by an alias`)
-    this.db.prepare('DELETE FROM command_presets WHERE id = ?').run(id)
+    this.prepare('DELETE FROM command_presets WHERE id = ?').run(id)
   }
 
   insertMessage(input: {
@@ -1043,36 +1205,34 @@ export class StudioDb {
       created_at: now,
       delivered_at: null,
     }
-    this.db
-      .prepare(
-        `INSERT INTO messages (id, task_id, from_node_id, to_node_id, kind, body, delivery, created_at, delivered_at)
+    this.prepare(
+      `INSERT INTO messages (id, task_id, from_node_id, to_node_id, kind, body, delivery, created_at, delivered_at)
          VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)`
-      )
-      .run(
-        message.id,
-        message.task_id,
-        message.from_node_id,
-        message.to_node_id,
-        message.kind,
-        message.body,
-        now
-      )
+    ).run(
+      message.id,
+      message.task_id,
+      message.from_node_id,
+      message.to_node_id,
+      message.kind,
+      message.body,
+      now
+    )
     return message
   }
 
   setMessageDelivery(id: string, delivery: MessageDelivery) {
-    this.db
-      .prepare('UPDATE messages SET delivery = ?, delivered_at = ? WHERE id = ?')
-      .run(delivery, delivery === 'delivered' ? Date.now() : null, id)
+    this.prepare('UPDATE messages SET delivery = ?, delivered_at = ? WHERE id = ?').run(
+      delivery,
+      delivery === 'delivered' ? Date.now() : null,
+      id
+    )
   }
 
   listMessages(taskId: string, nodeId: string): StudioMessage[] {
     return (
-      this.db
-        .prepare(
-          'SELECT * FROM messages WHERE task_id = ? AND to_node_id = ? ORDER BY created_at DESC LIMIT 50'
-        )
-        .all(taskId, nodeId) as Row[]
+      this.prepare(
+        'SELECT * FROM messages WHERE task_id = ? AND to_node_id = ? ORDER BY created_at DESC LIMIT 50'
+      ).all(taskId, nodeId) as Row[]
     )
       .map(toMessage)
       .reverse()
@@ -1101,64 +1261,60 @@ export class StudioDb {
       created_at: now,
       node_role: input.node_role,
     }
-    this.db
-      .prepare(
-        `INSERT INTO reports (id, task_id, node_id, node_name, preset_id, emoji, title, body, created_at, node_role)
+    this.prepare(
+      `INSERT INTO reports (id, task_id, node_id, node_name, preset_id, emoji, title, body, created_at, node_role)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        report.id,
-        report.task_id,
-        report.node_id,
-        report.node_name,
-        report.preset_id,
-        report.emoji,
-        report.title,
-        report.body,
-        now,
-        report.node_role
-      )
+    ).run(
+      report.id,
+      report.task_id,
+      report.node_id,
+      report.node_name,
+      report.preset_id,
+      report.emoji,
+      report.title,
+      report.body,
+      now,
+      report.node_role
+    )
     return report
   }
 
   listUserReports(taskId: string): UserReport[] {
     return (
-      this.db
-        .prepare('SELECT * FROM reports WHERE task_id = ? ORDER BY created_at ASC, rowid ASC')
-        .all(taskId) as Row[]
+      this.prepare(
+        'SELECT * FROM reports WHERE task_id = ? ORDER BY created_at ASC, rowid ASC'
+      ).all(taskId) as Row[]
     ).map(toUserReport)
   }
 
   getUserReport(id: string): UserReport | undefined {
-    const row = this.db.prepare('SELECT * FROM reports WHERE id = ?').get(id) as Row | undefined
+    const row = this.prepare('SELECT * FROM reports WHERE id = ?').get(id) as Row | undefined
     return row ? toUserReport(row) : undefined
   }
 
   deleteUserReport(id: string): boolean {
-    const result = this.db.prepare('DELETE FROM reports WHERE id = ?').run(id)
+    const result = this.prepare('DELETE FROM reports WHERE id = ?').run(id)
     return Number(result.changes) > 0
   }
 
   getReportsLastReadAt(taskId: string): number | null {
-    const row = this.db
-      .prepare('SELECT last_read_at FROM report_read_states WHERE task_id = ?')
-      .get(taskId) as Row | undefined
+    const row = this.prepare('SELECT last_read_at FROM report_read_states WHERE task_id = ?').get(
+      taskId
+    ) as Row | undefined
     return row?.last_read_at === null || row?.last_read_at === undefined
       ? null
       : Number(row.last_read_at)
   }
 
   markReportsRead(taskId: string, readAt = Date.now()): void {
-    this.db
-      .prepare(
-        `INSERT INTO report_read_states (task_id, last_read_at) VALUES (?, ?)
+    this.prepare(
+      `INSERT INTO report_read_states (task_id, last_read_at) VALUES (?, ?)
          ON CONFLICT(task_id) DO UPDATE SET last_read_at = MAX(last_read_at, excluded.last_read_at)`
-      )
-      .run(taskId, readAt)
+    ).run(taskId, readAt)
   }
 
   getRecoverySettings(): RecoverySettings {
-    const row = this.db.prepare('SELECT value FROM app_settings WHERE key = ?').get('recovery') as
+    const row = this.prepare('SELECT value FROM app_settings WHERE key = ?').get('recovery') as
       | Row
       | undefined
     const parsed = parseJson<Partial<RecoverySettings>>(row?.value, {})
@@ -1186,12 +1342,10 @@ export class StudioDb {
           ? patch.auto_continue_interrupted
           : current.auto_continue_interrupted,
     }
-    this.db
-      .prepare(
-        `INSERT INTO app_settings (key, value, updated_at) VALUES ('recovery', ?, ?)
+    this.prepare(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES ('recovery', ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-      )
-      .run(JSON.stringify(next), Date.now())
+    ).run(JSON.stringify(next), Date.now())
     return next
   }
 
@@ -1203,18 +1357,16 @@ export class StudioDb {
       if (options.preserveUnresolvedFailed) {
         const ids = entries.map((e) => e.node_id)
         const placeholders = ids.map(() => '?').join(', ')
-        this.db
-          .prepare(
-            `DELETE FROM recovery_entries
+        this.prepare(
+          `DELETE FROM recovery_entries
              WHERE NOT (state = 'failed'${
                ids.length > 0 ? ` AND node_id NOT IN (${placeholders})` : ''
              })`
-          )
-          .run(...ids)
+        ).run(...ids)
       } else {
-        this.db.prepare('DELETE FROM recovery_entries').run()
+        this.prepare('DELETE FROM recovery_entries').run()
       }
-      const stmt = this.db.prepare(
+      const stmt = this.prepare(
         `INSERT OR REPLACE INTO recovery_entries (
           node_id, task_id, project_id, node_name, source, was_status, needs_continue,
           had_interaction, session_id, priority, state, error, captured_at, continued_at, updated_at
@@ -1243,20 +1395,18 @@ export class StudioDb {
   }
 
   listRecoveryEntries(): RecoveryEntry[] {
-    return (
-      this.db
-        .prepare(
-          'SELECT * FROM recovery_entries ORDER BY priority DESC, captured_at ASC, rowid ASC'
-        )
-        .all() as Row[]
-    ).map(toRecoveryEntry)
+    return this.rows(
+      `SELECT ${RECOVERY_COLUMNS} FROM recovery_entries ORDER BY priority DESC, captured_at ASC, rowid ASC`,
+      toRecoveryEntry
+    )
   }
 
   getRecoveryEntry(nodeId: string): RecoveryEntry | undefined {
-    const row = this.db.prepare('SELECT * FROM recovery_entries WHERE node_id = ?').get(nodeId) as
-      | Row
-      | undefined
-    return row ? toRecoveryEntry(row) : undefined
+    return this.row(
+      `SELECT ${RECOVERY_COLUMNS} FROM recovery_entries WHERE node_id = ?`,
+      toRecoveryEntry,
+      nodeId
+    )
   }
 
   updateRecoveryEntry(
@@ -1269,37 +1419,33 @@ export class StudioDb {
     const values = entries.map(([k, v]) =>
       k === 'needs_continue' ? (v ? 1 : 0) : (v as string | number | null)
     )
-    this.db
-      .prepare(`UPDATE recovery_entries SET ${sets}, updated_at = ? WHERE node_id = ?`)
-      .run(...values, Date.now(), nodeId)
+    this.prepare(`UPDATE recovery_entries SET ${sets}, updated_at = ? WHERE node_id = ?`).run(
+      ...values,
+      Date.now(),
+      nodeId
+    )
   }
 
   markRecoveryPendingWhere(states: RecoveryItemState[], target: RecoveryItemState) {
     if (states.length === 0) return
     const placeholders = states.map(() => '?').join(', ')
-    this.db
-      .prepare(
-        `UPDATE recovery_entries SET state = ?, updated_at = ? WHERE state IN (${placeholders})`
-      )
-      .run(target, Date.now(), ...states)
+    this.prepare(
+      `UPDATE recovery_entries SET state = ?, updated_at = ? WHERE state IN (${placeholders})`
+    ).run(target, Date.now(), ...states)
   }
 
   claimRecoveryContinue(nodeId: string, continuedAt = Date.now()): boolean {
-    const result = this.db
-      .prepare(
-        `UPDATE recovery_entries
+    const result = this.prepare(
+      `UPDATE recovery_entries
          SET continued_at = ?, state = 'continuing', updated_at = ?
          WHERE node_id = ? AND continued_at IS NULL`
-      )
-      .run(continuedAt, continuedAt, nodeId)
+    ).run(continuedAt, continuedAt, nodeId)
     return Number(result.changes) > 0
   }
 
   clearFinishedRecoveryEntries() {
-    this.db
-      .prepare(
-        "DELETE FROM recovery_entries WHERE state IN ('restored', 'continued', 'skipped', 'failed', 'cancelled')"
-      )
-      .run()
+    this.prepare(
+      "DELETE FROM recovery_entries WHERE state IN ('restored', 'continued', 'skipped', 'failed', 'cancelled')"
+    ).run()
   }
 }

@@ -1,13 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { getHandoffBoundaryError } from '../shared/handoff-command.ts'
@@ -59,13 +50,14 @@ export interface TranscriptDigest {
 }
 
 const readTailUtf8 = (file: string, maxBytes = TRANSCRIPT_TAIL_LIMIT_BYTES): string => {
-  const size = statSync(file).size
-  if (size <= maxBytes) return readFileSync(file, 'utf8')
   const fd = openSync(file, 'r')
   try {
-    const buf = Buffer.alloc(maxBytes)
-    const read = readSync(fd, buf, 0, maxBytes, size - maxBytes)
-    return sliceSafeUtf8Tail(buf.subarray(0, read), true)
+    const size = fstatSync(fd).size
+    if (size === 0) return ''
+    const length = Math.min(size, maxBytes)
+    const buf = Buffer.allocUnsafe(length)
+    const bytesRead = readSync(fd, buf, 0, length, size - length)
+    return sliceSafeUtf8Tail(buf.subarray(0, bytesRead), size > maxBytes)
   } finally {
     closeSync(fd)
   }
@@ -125,16 +117,22 @@ const pushUniqueBounded = (list: string[], value: string, maxChars: number) => {
 
 const parseJsonlTranscript = (
   brand: string,
-  raw: string
+  raw: string,
+  userLimit: number,
+  assistantLimit: number
 ): { users: string[]; assistants: string[] } => {
   const users: string[] = []
   const assistants: string[] = []
-  for (const line of raw.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('{')) continue
+  let end = raw.length
+  while (end > 0 && (users.length < userLimit || assistants.length < assistantLimit)) {
+    const nl = raw.lastIndexOf('\n', end - 1)
+    const line = raw.slice(nl + 1, end)
+    end = nl
+    const start = line.charCodeAt(0) === 123 ? 0 : line.search(/\S/)
+    if (start < 0 || line.charCodeAt(start) !== 123) continue
     let obj: Record<string, unknown>
     try {
-      obj = JSON.parse(trimmed) as Record<string, unknown>
+      obj = JSON.parse(line) as Record<string, unknown>
     } catch {
       continue
     }
@@ -235,6 +233,8 @@ const parseJsonlTranscript = (
       pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
     }
   }
+  users.reverse()
+  assistants.reverse()
   return { users, assistants }
 }
 
@@ -318,11 +318,15 @@ export const extractTranscriptDigest = (input: {
   const maxAssistants = input.maxAssistantOutputs ?? 3
 
   for (const file of input.transcriptPaths) {
-    if (!existsSync(file)) continue
     try {
       let extracted: { users: string[]; assistants: string[] } = { users: [], assistants: [] }
       if (file.endsWith('.jsonl')) {
-        extracted = parseJsonlTranscript(input.brand, readTailUtf8(file))
+        extracted = parseJsonlTranscript(
+          input.brand,
+          readTailUtf8(file),
+          maxUsers > 0 ? maxUsers : Number.POSITIVE_INFINITY,
+          maxAssistants > 0 ? maxAssistants : Number.POSITIVE_INFINITY
+        )
       } else if (file.endsWith('.json')) {
         extracted = parseJsonChatTranscript(readTailUtf8(file))
       } else if (input.brand === 'opencode' && file.endsWith('.db')) {
