@@ -64,9 +64,10 @@ Agent Studio 就干一件事：让带队的 Leader 保持清醒，把日志和�
 
 - **一句话拉起队伍**：跟 `boss` 说要什么人，它自己 `studio recruit` 招 leader 和 worker；每个节点可指定独立 `--cwd`，配合 `git worktree` 互不踩文件。Agent 以原生 PTY 启动，按需加载 `/agent-studio` Skill，零隐藏提示词注入。
 - **Leader 不吞日志**：Leader 用 `studio peek` 瞄一眼屏幕，`studio interrupt` 纠偏，`studio respond` 点掉常规确认框。只有登录或高风险操作才上报给你。
-- **结论直接送到右边栏**：里程碑和待拍板的事通过 `studio report --user` 推成「关键汇报」栏里的 Markdown 卡片。你打字或用中文输入法组词时，消息自动排队，不抢光标。
-- **上下文快满就接力**：`studio handoff` 带着当前上下文开新会话接着干；`studio switch @worker --preset codex` 能给卡住的 Worker 换家 CLI。
-- **谁家顺手用谁家**：各预设均支持原生权限模式、本地 BYOK 模型发现，自定义封装命令用 `studio alias add` 接入。终端里按 `Cmd+V` / `Ctrl+V` 直贴截图，自动按各家 CLI 的原生方式发送。
+- **更安静的协作**：`/agent-studio` Skill 按专长分工、同级直接沟通，不用层层找上级传话。只有里程碑结论和待拍板事项才用 `studio report --user` 推到右侧「关键汇报」栏。
+- **上下文快满就接力**：`studio handoff` 带着当前上下文开新会话接着干；`studio switch @worker --preset codex` 能把卡住的 Worker 接力给另一家 CLI。
+- **原生快捷键，各家 CLI 都跟手**：前台或刚招进来的后台节点，都能直接用 CLI 原生快捷键——你打字或用中文输入法组词时消息自动排队，Claude Code 按 `Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出。按 `Cmd+V` / `Ctrl+V` 直贴截图，Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发组合键。
+- **谁家顺手用谁家**：各预设均支持原生权限模式与本地 BYOK 模型发现，自定义封装命令用 `studio alias add` 接入。按 `Cmd/Ctrl+,` 打开可搜索的六分栏设置页，直接编辑别名、查快捷键，后台 Agent 照常干活。
 
 <table>
   <tr>
@@ -123,7 +124,7 @@ pnpm dev
 
 Agent Studio 不向 Agent 注入隐藏启动提示词，全局安装一次 Skill 即可让各 CLI 认识 `studio` 团队命令：
 
-- **应用内**：首次启动按弹窗引导一键安装，或点击左下角齿轮 → **通用** → **`/agent-studio` 全局 Skill** → **一键全局安装**。
+- **应用内**：按 `Cmd+,` / `Ctrl+,` 打开设置（或点击左下角齿轮，未安装时齿轮会有提示点）→ **通用** → **`/agent-studio` Skill** → **一键全局安装**。
 - **命令行**：在任意 Agent Studio 终端执行 `studio skill install`。
 
 会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）。
@@ -160,7 +161,7 @@ Agent Studio 不向 Agent 注入隐藏启动提示词，全局安装一次 Skill
 | `studio inbox` | 读取最近发给自己的消息并标记已读 |
 | `studio status [target]` / `peek <target> [--lines 60]` | 查看节点状态与待处理交互，或拉取有限行数的终端画面（`peek` 别名：`tail`） |
 | `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | 代替子节点回答 TUI 提示框或澄清问题 |
-| `studio keys <target> <key...> [--delay 90] [--note "..."]` | 发送离散按键（`enter`、`esc`、`up`、`y`、`ctrl+c` 等） |
+| `studio keys <target> <key...> [--delay 90] [--note "..."]` | 发送按键或组合键（`enter`、`esc`、`ctrl+c`、`"ctrl+x ctrl+s"` 等） |
 | `studio escalate <target> [reason...] [--stdin]` | 将节点当前等待的交互连同原因上报给桌面用户 |
 | `studio interrupt <target> [--message "..."]` | 发送 `Esc` 中断跑偏，可附带纠偏指令 |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
