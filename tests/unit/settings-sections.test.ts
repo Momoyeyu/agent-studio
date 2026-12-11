@@ -1,0 +1,167 @@
+import { describe, expect, it } from 'vitest'
+import {
+  type AliasFormState,
+  aliasFormFromPreset,
+  createEmptyAliasForm,
+  filterSettingsSections,
+  formatRecoveryPhaseLabel,
+  getSettingsSection,
+  isAliasFormDirty,
+  isSettingsSectionId,
+  isSkillStartupPromptEnabled,
+  SETTINGS_SECTION_IDS,
+  SETTINGS_SECTIONS,
+  serializeSkillStartupPromptEnabled,
+  shortenHomePath,
+  validateAliasForm,
+} from '../../src/renderer/src/components/settings/settings-sections.ts'
+import { splitCommandLine } from '../../src/shared/presets.ts'
+
+const SAMPLE_PRESETS = [
+  { id: 'claude', is_builtin: true, base_preset_id: null },
+  { id: 'codex', is_builtin: true, base_preset_id: null },
+  { id: 'team-lead', is_builtin: false, base_preset_id: 'claude' },
+]
+
+describe('settings section registry', () => {
+  it('exposes the six P0 sections in stable order with unique IDs and metadata', () => {
+    expect(SETTINGS_SECTION_IDS).toEqual([
+      'general',
+      'appearance',
+      'terminal',
+      'presets',
+      'recovery',
+      'about',
+    ])
+    expect(new Set(SETTINGS_SECTION_IDS).size).toBe(6)
+    for (const section of SETTINGS_SECTIONS) {
+      expect(section.label.length).toBeGreaterThan(0)
+      expect(section.subtitle.length).toBeGreaterThan(0)
+      expect(section.keywords.length).toBeGreaterThan(0)
+    }
+    expect(SETTINGS_SECTIONS.filter((s) => s.group === null).map((s) => s.id)).toEqual(['about'])
+  })
+
+  it('validates section IDs and falls back to general for unknown IDs', () => {
+    expect(isSettingsSectionId('presets')).toBe(true)
+    expect(isSettingsSectionId('notifications')).toBe(false)
+    expect(isSettingsSectionId(null)).toBe(false)
+    expect(getSettingsSection('recovery').label).toBe('启动与恢复')
+  })
+})
+
+describe('settings search filtering', () => {
+  it('returns all sections for empty or whitespace-only queries', () => {
+    expect(filterSettingsSections('')).toHaveLength(6)
+    expect(filterSettingsSections('   ')).toHaveLength(6)
+  })
+
+  it('matches Chinese labels and case-insensitive keywords', () => {
+    expect(filterSettingsSections('别名').map((s) => s.id)).toEqual(['presets'])
+    expect(filterSettingsSections('快捷键').map((s) => s.id)).toEqual(['terminal'])
+    expect(filterSettingsSections('THEME').map((s) => s.id)).toEqual(['appearance'])
+    expect(filterSettingsSections('不存在的设置').length).toBe(0)
+  })
+})
+
+describe('skill startup prompt preference', () => {
+  it('defaults to enabled unless explicitly dismissed and round-trips cleanly', () => {
+    expect(isSkillStartupPromptEnabled(null)).toBe(true)
+    expect(isSkillStartupPromptEnabled('1')).toBe(false)
+    expect(isSkillStartupPromptEnabled('0')).toBe(true)
+    expect(isSkillStartupPromptEnabled(serializeSkillStartupPromptEnabled(true))).toBe(true)
+    expect(isSkillStartupPromptEnabled(serializeSkillStartupPromptEnabled(false))).toBe(false)
+  })
+})
+
+describe('path and recovery phase formatting', () => {
+  it('shortens POSIX and Windows home directories while leaving other paths intact', () => {
+    expect(shortenHomePath('/Users/alice/.claude/skills/agent-studio')).toBe(
+      '~/.claude/skills/agent-studio'
+    )
+    expect(shortenHomePath('/home/bob/.agents/skills')).toBe('~/.agents/skills')
+    expect(shortenHomePath('C:\\Users\\carol\\.claude\\skills')).toBe('~\\.claude\\skills')
+    expect(shortenHomePath('/opt/shared/skill')).toBe('/opt/shared/skill')
+  })
+
+  it('labels every recovery phase', () => {
+    expect(formatRecoveryPhaseLabel('idle')).toBe('空闲')
+    expect(formatRecoveryPhaseLabel('running')).toBe('正在恢复')
+    expect(formatRecoveryPhaseLabel('completed')).toBe('已完成')
+    expect(formatRecoveryPhaseLabel('cancelled')).toBe('已取消')
+    expect(formatRecoveryPhaseLabel(null)).toBe('空闲')
+  })
+})
+
+describe('alias form state and validation', () => {
+  it('tracks dirty state for create and edit forms, ignoring surrounding whitespace', () => {
+    const empty = createEmptyAliasForm()
+    expect(isAliasFormDirty(empty, empty)).toBe(false)
+    expect(isAliasFormDirty({ ...empty, command: '  claude  ' }, empty)).toBe(true)
+    expect(isAliasFormDirty(null, empty)).toBe(false)
+
+    const existing = aliasFormFromPreset({
+      id: 'team-lead',
+      display_name: 'Team Lead',
+      base_preset_id: 'claude',
+      command: 'claude',
+      args: ['--model', 'claude sonnet'],
+    })
+    expect(isAliasFormDirty(existing, existing)).toBe(false)
+    const edited: AliasFormState = { ...existing, displayName: 'Lead Agent' }
+    expect(isAliasFormDirty(edited, existing)).toBe(true)
+    expect(isAliasFormDirty({ ...edited, displayName: '  Team Lead  ' }, existing)).toBe(false)
+  })
+
+  it('round-trips quoted command arguments through the edit form', () => {
+    const form = aliasFormFromPreset({
+      id: 'my-alias',
+      display_name: 'My Alias',
+      base_preset_id: 'codex',
+      command: 'codex',
+      args: ['--config', 'profile="my profile"'],
+    })
+    const tokens = splitCommandLine(form.command)
+    expect(tokens).toEqual(['codex', '--config', 'profile="my profile"'])
+  })
+
+  it('rejects invalid, builtin, or duplicate IDs and empty commands', () => {
+    const base = { ...createEmptyAliasForm(), command: 'claude --model sonnet' }
+    expect(validateAliasForm({ ...base, id: '' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, id: '-bad' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, id: 'bad id' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, id: 'claude' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, id: 'team-lead' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, id: 'ok-id', command: '   ' }, SAMPLE_PRESETS).ok).toBe(
+      false
+    )
+  })
+
+  it('rejects self-inheritance, unknown bases, and nested alias bases', () => {
+    const base = { ...createEmptyAliasForm(), id: 'worker-1', command: 'claude' }
+    expect(validateAliasForm({ ...base, basePresetId: 'worker-1' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, basePresetId: 'missing' }, SAMPLE_PRESETS).ok).toBe(false)
+    expect(validateAliasForm({ ...base, basePresetId: 'team-lead' }, SAMPLE_PRESETS).ok).toBe(false)
+  })
+
+  it('builds a valid upsert payload and permits keeping the same ID while editing', () => {
+    const form: AliasFormState = {
+      editingId: 'team-lead',
+      id: 'team-lead',
+      displayName: '   ',
+      basePresetId: 'claude',
+      command: 'claude --model "sonnet 4"',
+    }
+    const result = validateAliasForm(form, SAMPLE_PRESETS)
+    expect(result).toEqual({
+      ok: true,
+      input: {
+        id: 'team-lead',
+        display_name: 'team-lead',
+        base_preset_id: 'claude',
+        command: 'claude',
+        args: ['--model', 'sonnet 4'],
+      },
+    })
+  })
+})
