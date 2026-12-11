@@ -129,6 +129,11 @@ Agent Studio never injects hidden startup prompts, so install the global skill o
 
 This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`).
 
+<p align="center">
+  <img src="./assets/readme/settings-fullpage.png" alt="Full-page Settings with six sidebar sections, search, and editable CLI aliases" width="880" /><br/>
+  <sub><strong>Full-page Settings</strong> (<code>Cmd/Ctrl+,</code>) — six sections, search, and editable CLI aliases, without pausing running agents.</sub>
+</p>
+
 ### 3. Give `boss` its first brief
 
 Create a task and send this to `boss`:

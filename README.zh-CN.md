@@ -129,6 +129,11 @@ Agent Studio 不向 Agent 注入隐藏启动提示词，全局安装一次 Skill
 
 会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）。
 
+<p align="center">
+  <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="880" /><br/>
+  <sub><strong>全页分栏设置</strong>（<code>Cmd/Ctrl+,</code>）— 六个分栏、支持搜索，可直接编辑 CLI 别名，后台 Agent 照常运行。</sub>
+</p>
+
 ### 3. 给 `boss` 发第一句话
 
 新建一个任务，在 `boss` 终端直接发：
