@@ -63,7 +63,6 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
 CREATE TABLE IF NOT EXISTS nodes (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -89,10 +88,6 @@ CREATE TABLE IF NOT EXISTS nodes (
   updated_at INTEGER NOT NULL,
   UNIQUE(task_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_nodes_task_order ON nodes(task_id, sort_order, created_at);
-CREATE INDEX IF NOT EXISTS idx_nodes_order ON nodes(sort_order, created_at);
-CREATE INDEX IF NOT EXISTS idx_nodes_task_name ON nodes(task_id, name COLLATE NOCASE);
-CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -104,7 +99,6 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL,
   delivered_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
 CREATE TABLE IF NOT EXISTS command_presets (
   id TEXT PRIMARY KEY,
   base_preset_id TEXT,
@@ -138,8 +132,6 @@ CREATE TABLE IF NOT EXISTS recovery_entries (
   continued_at INTEGER,
   updated_at INTEGER NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
-CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -152,11 +144,23 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at INTEGER NOT NULL,
   node_role TEXT NOT NULL DEFAULT 'worker'
 );
-CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
 CREATE TABLE IF NOT EXISTS report_read_states (
   task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
   last_read_at INTEGER NOT NULL
 );
+`
+
+// Applied after table migrations so legacy table rebuilds (e.g. DROP TABLE nodes) never lose indexes.
+const SCHEMA_INDEXES = `
+CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_nodes_task_order ON nodes(task_id, sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_order ON nodes(sort_order, created_at);
+CREATE INDEX IF NOT EXISTS idx_nodes_task_name ON nodes(task_id, name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
+CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
+CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
+CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
 `
 
 const parseJson = <T>(raw: unknown, fallback: T): T => {
@@ -296,6 +300,7 @@ export class StudioDb {
     this.migrateDetectedModel()
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
+    this.db.exec(SCHEMA_INDEXES)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
       this.captureCrashRecoverySnapshot()
@@ -399,8 +404,6 @@ export class StudioDb {
           INSERT INTO nodes_cascade SELECT * FROM nodes;
           DROP TABLE nodes;
           ALTER TABLE nodes_cascade RENAME TO nodes;
-          CREATE INDEX IF NOT EXISTS idx_nodes_task ON nodes(task_id);
-          CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
         `)
       })
     } finally {
