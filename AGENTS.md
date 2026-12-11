@@ -27,12 +27,25 @@ Agent Studio is an MIT-licensed, AI-native desktop workspace for hierarchical `l
 5. **PTY lifecycle guards**: Async PTY callbacks (`onData`, quiet timers, `onExit`) must verify `this.live.get(nodeId) === entry` before mutating state.
 6. **Snapshot hydration**: Renderer state reconciliation tracks per-collection revisions; high-frequency `terminal` events never invalidate metadata snapshots.
 
+## Code Standards
+
+Principle: **大道至简** — fewer lines for the same behavior, clear names, explicit boundaries. Full rules, coupling metrics, and the naming unification table live in `docs/engineering-standards.md`; UI component rules live in `src/ui/AGENTS.md`.
+
+- **Formatting & control flow**: Biome enforces 2-space indent, single quotes, LF, no extra semicolons, and sorted imports (`pnpm format`). Zero unused imports/variables, `const` by default, `===`, no `any`, no parameter reassignment. Prefer early `return`; never put `else` after `return`/`throw`; avoid nested ternaries and non-null `!` in `src/**` (allowed in `tests/**`).
+- **Naming**:
+  - Internal TS: `camelCase` variables/functions, `PascalCase` types/components, `SCREAMING_SNAKE_CASE` constants. Booleans use `is`/`has`/`can`/`should`; handlers use `handle<Verb>`, callback props `on<Verb>`; input DTOs use `*Input`.
+  - Wire/DB boundary: `src/shared/types.ts` DTO fields stay `snake_case` to match SQLite columns and IPC/HTTP JSON directly — do not add a key-conversion layer.
+  - One concept, one name: `handoff` (never "switch handoff" / 切换), `*CharOffset` for terminal cursors, `permissionMode` vs. `decPrivateMode`, `message` (parent) vs. `userReport` (`--user` card). Avoid bare `entry`, `state`, `mode`, `status` when the domain noun is known.
+- **File & function size**: New files ≤400 lines; >500 lines is a warning; >800 lines is on the split backlog with a ratchet ceiling (existing oversized files may not grow >25 lines beyond baseline). Target functions ≤60 lines and cognitive complexity ≤25 (Biome warns >80 lines / >50 complexity). Split by single responsibility and process boundary.
+- **Coupling & cohesion**: Zero runtime import cycles. Dependencies point toward stability (`shared` has zero cross-area/runtime deps; `renderer` accesses capabilities only via `src/renderer/src/api.ts` and UI primitives via `@/ui`). `node scripts/check-code-standards.mjs` enforces boundaries, cycles, and size budgets and reports per-module `Ca`/`Ce`/instability.
+
 ## Verification
 
 Run before handing off changes:
 
 ```bash
 pnpm check
+pnpm check:standards
 pnpm typecheck
 pnpm test
 pnpm build
