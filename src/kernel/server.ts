@@ -30,7 +30,7 @@ const readBody = async (req: IncomingMessage): Promise<RpcBody> => {
     chunks.push(buf)
   }
   if (chunks.length === 0) return {}
-  const text = Buffer.concat(chunks).toString('utf8').trim()
+  const text = (chunks.length === 1 ? chunks[0] : Buffer.concat(chunks))?.toString('utf8').trim()
   return text ? (JSON.parse(text) as RpcBody) : {}
 }
 

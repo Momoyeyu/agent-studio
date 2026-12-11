@@ -141,7 +141,6 @@ const isQwenSidecarOrRegistry = (file: string): boolean =>
   isQwenSidecar(file) || /(?:^|[\\/])sessions[\\/][^\\/]+\.json$/.test(file)
 
 const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
-  if (!existsSync(file)) return null
   try {
     return JSON.parse(readFileSync(file, 'utf8')) as T
   } catch {
@@ -456,9 +455,9 @@ const readSessionPromptSample = (file: string, brand: string): string[] => {
   const isJsonDocument = file.endsWith('.json') && !file.endsWith('state.json')
   let fd: number | null = null
   try {
-    const size = statSync(file).size
-    if (size <= 0 || size > PROMPT_SAMPLE_MAX_FILE_BYTES) return []
     fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    if (size <= 0 || size > PROMPT_SAMPLE_MAX_FILE_BYTES) return []
     if (isJsonDocument) {
       const buf = Buffer.alloc(Math.min(size, 262144))
       const bytesRead = readSync(fd, buf, 0, buf.length, 0)
@@ -512,8 +511,8 @@ const readTailUuidSet = (file: string, maxBytes = 65536): Set<string> => {
   const uuids = new Set<string>()
   let fd: number | null = null
   try {
-    const size = statSync(file).size
     fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
     const buf = Buffer.alloc(Math.min(size, maxBytes))
     const bytesRead = readSync(fd, buf, 0, buf.length, Math.max(0, size - buf.length))
     for (const match of buf.subarray(0, bytesRead).toString('utf8').matchAll(TAIL_UUID_RE)) {
@@ -546,7 +545,6 @@ const kimiCodeIndexFiles = (roots: string[]): string[] => {
 const readKimiCodeIndexEntries = (
   file: string
 ): Array<{ sessionId: string; sessionDir: string; workDir: string }> => {
-  if (!existsSync(file)) return []
   try {
     const raw = readFileSync(file, 'utf8')
     const out: Array<{ sessionId: string; sessionDir: string; workDir: string }> = []
@@ -1209,7 +1207,6 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     // 2.5 For Kimi Code 2.9+: check session_index.jsonl (exact workDir match!)
     if (brand === 'kimi') {
       for (const file of kimiIndexFiles) {
-        if (!existsSync(file)) continue
         let mtimeMs: number
         try {
           mtimeMs = statSync(file).mtimeMs
@@ -1520,7 +1517,7 @@ export const captureSessionId = async (input: SessionCaptureInput): Promise<void
 
 const isExistingFile = (path: string): boolean => {
   try {
-    return existsSync(path) && statSync(path).isFile()
+    return statSync(path).isFile()
   } catch {
     return false
   }

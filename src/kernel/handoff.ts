@@ -1,13 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { getHandoffBoundaryError } from '../shared/handoff-command.ts'
@@ -59,13 +50,14 @@ export interface TranscriptDigest {
 }
 
 const readTailUtf8 = (file: string, maxBytes = TRANSCRIPT_TAIL_LIMIT_BYTES): string => {
-  const size = statSync(file).size
-  if (size <= maxBytes) return readFileSync(file, 'utf8')
   const fd = openSync(file, 'r')
   try {
-    const buf = Buffer.alloc(maxBytes)
-    const read = readSync(fd, buf, 0, maxBytes, size - maxBytes)
-    return sliceSafeUtf8Tail(buf.subarray(0, read), true)
+    const size = fstatSync(fd).size
+    if (size === 0) return ''
+    const length = Math.min(size, maxBytes)
+    const buf = Buffer.allocUnsafe(length)
+    const bytesRead = readSync(fd, buf, 0, length, size - length)
+    return sliceSafeUtf8Tail(buf.subarray(0, bytesRead), size > maxBytes)
   } finally {
     closeSync(fd)
   }
@@ -326,7 +318,6 @@ export const extractTranscriptDigest = (input: {
   const maxAssistants = input.maxAssistantOutputs ?? 3
 
   for (const file of input.transcriptPaths) {
-    if (!existsSync(file)) continue
     try {
       let extracted: { users: string[]; assistants: string[] } = { users: [], assistants: [] }
       if (file.endsWith('.jsonl')) {
