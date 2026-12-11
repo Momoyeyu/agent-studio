@@ -436,7 +436,7 @@ describe('terminal-shortcuts: macOS & Windows shortcut matrix', () => {
     })
     expect(resolveTerminalShortcut(keyEvent({ key: 'k', metaKey: true }), macCtx(0))).toEqual({
       type: 'send',
-      data: '\u000c',
+      data: '\u001b[27;9;107~',
     })
     expect(resolveTerminalShortcut(keyEvent({ key: 'k', metaKey: true }), macCtx(5))).toEqual({
       type: 'send',
