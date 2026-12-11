@@ -26,7 +26,7 @@ const RECOVERY_ITEM_STATE_LABEL: Record<RecoveryEntry['state'], string> = {
 }
 
 export interface RecoveryBannerProps {
-  status: RecoveryStatus | null
+  recoveryStatus: RecoveryStatus | null
   onCancel: () => Promise<void> | void
   onRetryFailed: () => Promise<void> | void
   onDismiss: () => Promise<void> | void
@@ -34,7 +34,7 @@ export interface RecoveryBannerProps {
 }
 
 export const RecoveryBanner = ({
-  status,
+  recoveryStatus,
   onCancel,
   onRetryFailed,
   onDismiss,
@@ -44,10 +44,10 @@ export const RecoveryBanner = ({
   const [busyAction, setBusyAction] = useState<'cancel' | 'retry' | null>(null)
   const [autoDismissedRun, setAutoDismissedRun] = useState<number | null>(null)
 
-  const phase = status?.phase ?? 'idle'
-  const failed = status?.failed ?? 0
-  const startedAt = status?.started_at ?? null
-  const finishedAt = status?.finished_at ?? null
+  const phase = recoveryStatus?.phase ?? 'idle'
+  const failed = recoveryStatus?.failed ?? 0
+  const startedAt = recoveryStatus?.started_at ?? null
+  const finishedAt = recoveryStatus?.finished_at ?? null
   const isSuccess = phase === 'completed' && failed === 0
 
   useEffect(() => {
@@ -69,7 +69,7 @@ export const RecoveryBanner = ({
     return () => window.clearTimeout(timer)
   }, [isSuccess, startedAt, finishedAt, onDismiss, onError])
 
-  if (!status || phase === 'idle' || status.total === 0) return null
+  if (!recoveryStatus || phase === 'idle' || recoveryStatus.total === 0) return null
   if (isSuccess && startedAt !== null && autoDismissedRun === startedAt) return null
 
   const runAction = (kind: 'cancel' | 'retry', action: () => Promise<void> | void) => {
@@ -85,18 +85,18 @@ export const RecoveryBanner = ({
   }
 
   if (phase === 'running') {
-    const totalSteps = Math.max(1, status.total + status.continue_targets)
-    const doneSteps = Math.min(totalSteps, status.restored + status.continued)
+    const totalSteps = Math.max(1, recoveryStatus.total + recoveryStatus.continue_targets)
+    const doneSteps = Math.min(totalSteps, recoveryStatus.restored + recoveryStatus.continued)
     const progressPct = Math.round((doneSteps / totalSteps) * 100)
     const headline =
-      status.source === 'crash'
+      recoveryStatus.source === 'crash'
         ? '检测到异常退出，正在恢复上次会话…'
         : '正在恢复上次运行中的 Agent…'
 
     return (
       <div
         data-testid="recovery-banner"
-        data-phase={status.phase}
+        data-phase={recoveryStatus.phase}
         className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-accent-soft/45 px-4 py-2 text-[12.5px] text-ink"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
@@ -116,11 +116,11 @@ export const RecoveryBanner = ({
             />
           </div>
           <span className="shrink-0 text-muted tabular-nums">
-            已启动 {status.restored}/{status.total}
+            已启动 {recoveryStatus.restored}/{recoveryStatus.total}
           </span>
-          {status.continue_targets > 0 && (
+          {recoveryStatus.continue_targets > 0 && (
             <span className="shrink-0 text-muted tabular-nums">
-              · 续跑 {status.continued}/{status.continue_targets}
+              · 续跑 {recoveryStatus.continued}/{recoveryStatus.continue_targets}
             </span>
           )}
         </div>
@@ -141,14 +141,14 @@ export const RecoveryBanner = ({
 
   if (isSuccess) {
     const summary =
-      status.continue_targets > 0
-        ? `已恢复 ${status.restored} 个 Agent，其中 ${status.continued} 个已自动发送 continue 续跑`
-        : `已恢复 ${status.restored} 个 Agent`
+      recoveryStatus.continue_targets > 0
+        ? `已恢复 ${recoveryStatus.restored} 个 Agent，其中 ${recoveryStatus.continued} 个已自动发送 continue 续跑`
+        : `已恢复 ${recoveryStatus.restored} 个 Agent`
 
     return (
       <div
         data-testid="recovery-banner"
-        data-phase={status.phase}
+        data-phase={recoveryStatus.phase}
         className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-success-soft/70 px-4 py-2 text-[12.5px] text-ink"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -171,22 +171,24 @@ export const RecoveryBanner = ({
     )
   }
 
-  const failedItems = status.items.filter((item) => item.state === 'failed')
+  const failedItems = recoveryStatus.items.filter((item) => item.state === 'failed')
   const detailItems =
     failedItems.length > 0
       ? failedItems
-      : status.items.filter((item) => item.state === 'cancelled' || item.state === 'skipped')
+      : recoveryStatus.items.filter(
+          (item) => item.state === 'cancelled' || item.state === 'skipped'
+        )
   const headline =
     phase === 'cancelled'
-      ? `已停止恢复：已启动 ${status.restored}/${status.total} 个 Agent${
+      ? `已停止恢复：已启动 ${recoveryStatus.restored}/${recoveryStatus.total} 个 Agent${
           failed > 0 ? `，${failed} 个失败` : ''
         }`
-      : `已恢复 ${status.restored}/${status.total} 个 Agent，${failed} 个恢复失败`
+      : `已恢复 ${recoveryStatus.restored}/${recoveryStatus.total} 个 Agent，${failed} 个恢复失败`
 
   return (
     <div
       data-testid="recovery-banner"
-      data-phase={status.phase}
+      data-phase={recoveryStatus.phase}
       className={cn(
         'shrink-0 border-b border-line px-4 py-2 text-[12.5px] text-ink',
         failed > 0 ? 'bg-danger-soft/80' : 'bg-panel'
@@ -201,9 +203,9 @@ export const RecoveryBanner = ({
           <span className="truncate font-medium text-ink" title={headline}>
             {headline}
           </span>
-          {status.continue_targets > 0 && (
+          {recoveryStatus.continue_targets > 0 && (
             <span className="shrink-0 text-muted tabular-nums">
-              · 续跑 {status.continued}/{status.continue_targets}
+              · 续跑 {recoveryStatus.continued}/{recoveryStatus.continue_targets}
             </span>
           )}
         </div>

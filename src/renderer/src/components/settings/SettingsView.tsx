@@ -219,7 +219,10 @@ export const SettingsView = ({
               />
             </div>
             {section === 'recovery' && (
-              <RecoverySection status={recoveryStatus} onRetryFailed={onRetryFailedRecovery} />
+              <RecoverySection
+                recoveryStatus={recoveryStatus}
+                onRetryFailed={onRetryFailedRecovery}
+              />
             )}
             {section === 'about' && <AboutSection kernelReady={kernelReady} />}
           </div>

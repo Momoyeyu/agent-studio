@@ -1,13 +1,12 @@
 import { Check, Copy, RotateCw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
-import { Button, cn, Switch, useToast } from '@/ui'
+import { Badge, Button, formatErrorMessage, Switch, useCopy, useToast } from '@/ui'
 import type { SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
 import {
   collectSkillSyncFailures,
-  formatSettingsError,
   formatSkillHashLabel,
   hasSkillSyncFailure,
   isSkillSyncHealthy,
@@ -29,6 +28,7 @@ export const GeneralSection = ({
   onReminderEnabledChange,
 }: GeneralSectionProps) => {
   const toast = useToast()
+  const { copy } = useCopy()
   const [installing, setInstalling] = useState(false)
 
   const installed = Boolean(skillStatus?.installed)
@@ -51,41 +51,25 @@ export const GeneralSection = ({
         toast.error('自动安装未完成，请查看失败路径或手动执行 studio skill install')
       }
     } catch (err) {
-      toast.error(formatSettingsError(err))
+      toast.error(formatErrorMessage(err))
     } finally {
       setInstalling(false)
     }
   }
 
-  const copyInstallCommand = async () => {
-    try {
-      await navigator.clipboard.writeText(SKILL_INSTALL_COMMAND)
-      toast.success(`已复制安装命令：${SKILL_INSTALL_COMMAND}`)
-    } catch (err) {
-      toast.error(formatSettingsError(err))
-    }
-  }
+  const copyInstallCommand = () =>
+    copy(SKILL_INSTALL_COMMAND, `已复制安装命令：${SKILL_INSTALL_COMMAND}`)
 
   const statusBadge = !skillStatus ? (
-    <span className="rounded-full bg-fill-2 px-2 py-0.5 text-[11px] font-medium text-muted">
-      检测中…
-    </span>
+    <Badge>检测中…</Badge>
   ) : syncFailed ? (
-    <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11px] font-medium text-danger">
-      自动安装失败，需处理
-    </span>
+    <Badge tone="danger">自动安装失败，需处理</Badge>
   ) : healthy ? (
-    <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">
-      已是最新
-    </span>
+    <Badge tone="success">已是最新</Badge>
   ) : installed ? (
-    <span className="rounded-full bg-fill-2 px-2 py-0.5 text-[11px] font-medium text-ink">
-      可更新
-    </span>
+    <Badge className="text-ink">可更新</Badge>
   ) : (
-    <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[11px] font-medium text-danger">
-      未完整安装
-    </span>
+    <Badge tone="danger">未完整安装</Badge>
   )
 
   const hashLabel = formatSkillHashLabel(skillStatus?.skill_hash)
@@ -174,14 +158,7 @@ export const GeneralSection = ({
                     <code className="truncate font-mono text-[12px] text-ink/85" title={target}>
                       {shortenHomePath(target)}
                     </code>
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                        ok ? 'bg-success-soft text-success' : 'bg-fill-2 text-muted'
-                      )}
-                    >
-                      {ok ? '已安装' : '待安装'}
-                    </span>
+                    <Badge tone={ok ? 'success' : 'neutral'}>{ok ? '已安装' : '待安装'}</Badge>
                   </li>
                 )
               })}
@@ -193,16 +170,9 @@ export const GeneralSection = ({
                   >
                     {shortenHomePath(cliShim.bin_dir)}（CLI shim）
                   </code>
-                  <span
-                    className={cn(
-                      'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium',
-                      cliShim.up_to_date
-                        ? 'bg-success-soft text-success'
-                        : 'bg-danger-soft text-danger'
-                    )}
-                  >
+                  <Badge tone={cliShim.up_to_date ? 'success' : 'danger'}>
                     {cliShim.up_to_date ? '已同步' : '同步失败'}
-                  </span>
+                  </Badge>
                 </li>
               )}
             </ul>
