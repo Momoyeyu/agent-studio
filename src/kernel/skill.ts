@@ -223,13 +223,15 @@ const pruneStaleSkillFiles = (
     if (!existsSync(skillDir)) continue
     try {
       if (!statSync(skillDir).isDirectory()) continue
-      for (const rel of listRelativeFiles(skillDir)) {
-        const fullPath = join(skillDir, rel)
+      const refsDir = join(skillDir, 'references')
+      if (!existsSync(refsDir) || !statSync(refsDir).isDirectory()) continue
+      for (const rel of listRelativeFiles(refsDir)) {
+        const fullPath = join(refsDir, rel)
         if (expectedPaths.has(fullPath)) continue
         rmSync(fullPath, { force: true })
         changed = true
       }
-      pruneEmptyDirs(skillDir)
+      pruneEmptyDirs(refsDir)
     } catch (err) {
       errors.push({ path: skillDir, error: formatSyncError(err) })
     }
@@ -239,11 +241,12 @@ const pruneStaleSkillFiles = (
 
 const syncArtifacts = (
   artifacts: Array<{ path: string; content: Buffer; executable?: boolean }>,
-  errors: RuntimeSyncFailure[]
+  errors: RuntimeSyncFailure[],
+  force = false
 ): boolean => {
   let changed = false
   for (const item of artifacts) {
-    if (isFileUpToDate(item.path, item.content, item.executable ?? false)) continue
+    if (!force && isFileUpToDate(item.path, item.content, item.executable ?? false)) continue
     try {
       writeFileAtomicSync(item.path, item.content, item.executable ?? false)
       changed = true
@@ -278,7 +281,25 @@ const buildRuntimeStatus = (
 
   const effectiveCliEntry = cliEntryPath ?? resolveCliEntry()
   const effectiveBinDir = binDir ?? cliBinDir()
-  const cliShim = getCliShimStatus(effectiveCliEntry, effectiveBinDir, process.platform, syncErrors)
+  const knownArtifacts = new Map<string, { path: string; content: Buffer; executable?: boolean }>(
+    artifacts.map((item) => [item.path, item])
+  )
+  for (const item of buildCliShimArtifacts(effectiveCliEntry, process.platform, effectiveBinDir)) {
+    knownArtifacts.set(item.path, item)
+  }
+  // Clear per-file sync errors once the file on disk matches again (e.g. the user repaired it
+  // via `studio skill install` in a terminal); keep directory-level errors until the next sync.
+  const activeSyncErrors = syncErrors.filter((failure) => {
+    const artifact = knownArtifacts.get(failure.path)
+    if (!artifact) return true
+    return !isFileUpToDate(artifact.path, artifact.content, artifact.executable ?? false)
+  })
+  const cliShim = getCliShimStatus(
+    effectiveCliEntry,
+    effectiveBinDir,
+    process.platform,
+    activeSyncErrors
+  )
   const includeCliShim = Boolean(cliEntryPath)
 
   return {
@@ -286,7 +307,7 @@ const buildRuntimeStatus = (
     up_to_date:
       skillUpToDate &&
       missingPaths.length === 0 &&
-      syncErrors.length === 0 &&
+      activeSyncErrors.length === 0 &&
       (!includeCliShim || cliShim.up_to_date),
     installed_paths: installedPaths,
     missing_paths: missingPaths,
@@ -294,7 +315,7 @@ const buildRuntimeStatus = (
     skill_hash: computeBundledSkillHash(),
     auto_updated: lastSyncState.auto_updated,
     last_sync_at: lastSyncState.last_sync_at,
-    sync_errors: [...syncErrors],
+    sync_errors: activeSyncErrors,
     cli_shim: cliShim,
   }
 }
@@ -308,7 +329,7 @@ export const syncAgentStudioRuntime = (options: SyncRuntimeOptions = {}): SkillS
 
   try {
     const { artifacts, skillDirs } = buildSkillArtifacts(resolvedHome, presets)
-    if (syncArtifacts(artifacts, syncErrors)) changed = true
+    if (syncArtifacts(artifacts, syncErrors, options.force)) changed = true
     if (pruneStaleSkillFiles(skillDirs, new Set(artifacts.map((a) => a.path)), syncErrors)) {
       changed = true
     }
@@ -319,7 +340,7 @@ export const syncAgentStudioRuntime = (options: SyncRuntimeOptions = {}): SkillS
   if (options.cliEntryPath) {
     try {
       const shimArtifacts = buildCliShimArtifacts(options.cliEntryPath, process.platform, binDir)
-      if (syncArtifacts(shimArtifacts, syncErrors)) changed = true
+      if (syncArtifacts(shimArtifacts, syncErrors, options.force)) changed = true
     } catch (err) {
       syncErrors.push({ path: binDir, error: formatSyncError(err) })
     }
