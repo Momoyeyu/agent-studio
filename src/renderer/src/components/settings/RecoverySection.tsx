@@ -67,6 +67,9 @@ export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySecti
   const phase = recoveryStatus?.phase ?? 'idle'
   const hasHistory = Boolean(recoveryStatus && recoveryStatus.total > 0)
   const failed = recoveryStatus?.failed ?? 0
+  let phaseTone: 'danger' | 'accent' | 'neutral' = 'neutral'
+  if (failed > 0) phaseTone = 'danger'
+  else if (phase === 'running') phaseTone = 'accent'
   const summary = !hasHistory
     ? '本次启动没有需要恢复的 Agent 会话。'
     : `共 ${recoveryStatus?.total ?? 0} 个会话 · 已启动 ${recoveryStatus?.restored ?? 0} · 已续跑 ${recoveryStatus?.continued ?? 0}${
@@ -111,11 +114,7 @@ export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySecti
       <SettingGroup caption="本次恢复状态">
         <SettingRow
           title="恢复进度"
-          badge={
-            <Badge tone={failed > 0 ? 'danger' : phase === 'running' ? 'accent' : 'neutral'}>
-              {formatRecoveryPhaseLabel(phase)}
-            </Badge>
-          }
+          badge={<Badge tone={phaseTone}>{formatRecoveryPhaseLabel(phase)}</Badge>}
           description={summary}
           control={
             failed > 0 && phase !== 'running' ? (

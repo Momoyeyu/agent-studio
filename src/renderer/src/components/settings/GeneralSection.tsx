@@ -60,17 +60,23 @@ export const GeneralSection = ({
   const copyInstallCommand = () =>
     copy(SKILL_INSTALL_COMMAND, `已复制安装命令：${SKILL_INSTALL_COMMAND}`)
 
-  const statusBadge = !skillStatus ? (
-    <Badge>检测中…</Badge>
-  ) : syncFailed ? (
-    <Badge tone="danger">自动安装失败，需处理</Badge>
-  ) : healthy ? (
-    <Badge tone="success">已是最新</Badge>
-  ) : installed ? (
-    <Badge className="text-ink">可更新</Badge>
-  ) : (
-    <Badge tone="danger">未完整安装</Badge>
-  )
+  const renderStatusBadge = () => {
+    if (!skillStatus) return <Badge>检测中…</Badge>
+    if (syncFailed) return <Badge tone="danger">自动安装失败，需处理</Badge>
+    if (healthy) return <Badge tone="success">已是最新</Badge>
+    if (installed) return <Badge className="text-ink">可更新</Badge>
+    return <Badge tone="danger">未完整安装</Badge>
+  }
+
+  const renderInstallIcon = () => {
+    if (healthy) return <Check />
+    return syncFailed ? <RotateCw /> : <Sparkles />
+  }
+  const installLabel = (): string => {
+    if (syncFailed) return '重试自动安装'
+    if (healthy) return '重新安装'
+    return installed ? '更新 Skill' : '立即安装'
+  }
 
   const hashLabel = formatSkillHashLabel(skillStatus?.skill_hash)
   const statusDescription = healthy
@@ -84,7 +90,7 @@ export const GeneralSection = ({
           <SettingRow
             className={failures.length > 0 ? 'items-start' : undefined}
             title="/agent-studio Skill"
-            badge={statusBadge}
+            badge={renderStatusBadge()}
             description={statusDescription}
             control={
               <>
@@ -106,14 +112,8 @@ export const GeneralSection = ({
                   data-testid="skill-settings-install"
                   onClick={() => void installSkill()}
                 >
-                  {healthy ? <Check /> : syncFailed ? <RotateCw /> : <Sparkles />}
-                  {syncFailed
-                    ? '重试自动安装'
-                    : healthy
-                      ? '重新安装'
-                      : installed
-                        ? '更新 Skill'
-                        : '立即安装'}
+                  {renderInstallIcon()}
+                  {installLabel()}
                 </Button>
               </>
             }

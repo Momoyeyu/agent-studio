@@ -3,8 +3,10 @@ import { Badge, Button, IconButton, ResizeHandle, useToast } from '@/ui'
 import type { AgentNode, NodeMovePosition, Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { usePanelWidth } from '../hooks/usePanelWidth.ts'
-import type { StudioStore } from '../store.ts'
+import type { useStudioStore } from '../store.ts'
 import { OrgTree } from './OrgTree.tsx'
+
+type StudioStore = ReturnType<typeof useStudioStore>
 
 export const AgentSidebar = ({
   store,
