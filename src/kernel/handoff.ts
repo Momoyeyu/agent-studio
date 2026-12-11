@@ -1,10 +1,11 @@
 import {
   closeSync,
   existsSync,
-  fstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -58,13 +59,13 @@ export interface TranscriptDigest {
 }
 
 const readTailUtf8 = (file: string, maxBytes = TRANSCRIPT_TAIL_LIMIT_BYTES): string => {
+  const size = statSync(file).size
+  if (size <= maxBytes) return readFileSync(file, 'utf8')
   const fd = openSync(file, 'r')
   try {
-    const size = fstatSync(fd).size
-    const length = Math.min(size, maxBytes)
-    const buf = Buffer.alloc(length)
-    const read = readSync(fd, buf, 0, length, size - length)
-    return sliceSafeUtf8Tail(buf.subarray(0, read), size > maxBytes)
+    const buf = Buffer.alloc(maxBytes)
+    const read = readSync(fd, buf, 0, maxBytes, size - maxBytes)
+    return sliceSafeUtf8Tail(buf.subarray(0, read), true)
   } finally {
     closeSync(fd)
   }

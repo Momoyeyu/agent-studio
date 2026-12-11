@@ -36,11 +36,10 @@ const readBody = async (req: IncomingMessage): Promise<RpcBody> => {
 
 const sendJson = (res: ServerResponse, status: number, payload: unknown) => {
   const body = Buffer.from(JSON.stringify(payload))
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': body.length,
-    'cache-control': 'no-store',
-  })
+  res.statusCode = status
+  res.setHeader('content-type', 'application/json; charset=utf-8')
+  res.setHeader('content-length', body.length)
+  res.setHeader('cache-control', 'no-store')
   res.end(body)
 }
 
