@@ -1393,7 +1393,7 @@
           <div class="rsi-copy">
             <h2>RSI?</h2>
             <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong></p>
-            <p>Restarting or replacing the app no longer kills the team's train of thought: sessions resume automatically on launch, and workers caught mid-task get a precise <code>continue</code>. Agents updating their own host don't lose their place.</p>
+            <p>Restarting or replacing the app no longer kills the team's train of thought: sessions resume automatically on launch, and workers caught mid-task get a precise <code>continue</code>. Agents updating their own host don't lose their place. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently; if a global directory isn't writable, a banner offers retry and a copyable <code>studio skill install</code> command.</p>
             <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI.</p>
             <div class="term-block" aria-label="Example team tree and handoff command">
               <div><span class="crown">◆</span> boss                  <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
@@ -1427,7 +1427,7 @@
               </div>
               <ol class="try-steps">
                 <li><strong>Install the app.</strong> Grab the latest <code>.dmg</code> or <code>Setup.exe</code> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>.</li>
-                <li><strong>Install the skill.</strong> Follow the first-launch prompt, or open full-page Settings — click the gear icon (badged when setup is needed) or press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 一键全局安装</strong> <span style="color:var(--faint)">(desktop UI is currently in Chinese)</span>.</li>
+                <li><strong>Install the skill.</strong> Follow the first-launch prompt, or open full-page Settings — click the gear icon (badged when setup is needed) or press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 一键全局安装</strong> <span style="color:var(--faint)">(desktop UI is currently in Chinese)</span>. Updates install automatically with each app update.</li>
                 <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to the root leader:</li>
               </ol>
               <p class="try-note">Preview builds are unsigned. If macOS Gatekeeper blocks first launch, run <code>xattr -cr "/Applications/Agent Studio.app"</code>. On Windows SmartScreen, choose <strong>More info → Run anyway</strong>.<br>Prefer source? <code>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span> &amp;&amp; cd agent-studio &amp;&amp; pnpm install &amp;&amp; pnpm dev</code> (Node.js 24+, pnpm 10+).</p>
