@@ -664,18 +664,26 @@ export const App = () => {
   }, [toggleSettings])
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
       if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === ','
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        (event.key !== ',' && event.code !== 'Comma')
       ) {
-        if (!settingsOpen && hasOpenOverlayLayer()) return
-        event.preventDefault()
-        toggleSettings()
         return
       }
+      if (!settingsOpen && hasOpenOverlayLayer()) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) toggleSettings()
+    }
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
+  }, [settingsOpen, toggleSettings])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
       if (!settingsOpen || event.key !== 'Escape' || event.defaultPrevented) return
       if (hasOpenOverlayLayer()) return
       event.preventDefault()
@@ -683,7 +691,7 @@ export const App = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [settingsOpen, toggleSettings, requestCloseSettings])
+  }, [settingsOpen, requestCloseSettings])
 
   useEffect(() => {
     if (wasSettingsOpenRef.current && !settingsOpen) {
