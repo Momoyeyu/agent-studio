@@ -1,4 +1,5 @@
 import { ClipboardAddon } from '@xterm/addon-clipboard'
+import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
@@ -47,6 +48,7 @@ interface WebglBinding {
 
 interface TerminalSession {
   term: Terminal
+  fit: FitAddon
   host: HTMLDivElement
   webgl: WebglBinding | null
   webglRetries: number
@@ -379,6 +381,8 @@ const TerminalViewComponent = ({
         },
         theme: readTerminalTheme(),
       })
+      const fit = new FitAddon()
+      term.loadAddon(fit)
       term.loadAddon(new ClipboardAddon())
       term.loadAddon(
         new WebLinksAddon((_event, uri) => openLink(uri), { urlRegex: TERMINAL_LINK_URL_RE })
@@ -389,6 +393,7 @@ const TerminalViewComponent = ({
 
       const created: TerminalSession = {
         term,
+        fit,
         host,
         webgl: null,
         webglRetries: 0,
@@ -594,6 +599,7 @@ const TerminalViewComponent = ({
     const resizeSync = createTerminalResizeSync({
       container,
       term: current.term,
+      fit: current.fit,
       isActive: () =>
         !disposed &&
         current.hydrated &&
@@ -638,7 +644,7 @@ const TerminalViewComponent = ({
             // then fit & sync to the live viewport after pending chunks drain.
             current.term.resize(snapshot.cols, snapshot.rows)
           } else if (activeIdRef.current === nodeId) {
-            syncTerminalSize({ container, term: current.term })
+            syncTerminalSize({ container, term: current.term, fit: current.fit })
           }
 
           const kittyState = snapshot.kitty_state
