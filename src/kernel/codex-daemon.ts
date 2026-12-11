@@ -44,6 +44,7 @@ export type ExecFileProbe = (
     timeout: number
     windowsHide: boolean
     maxBuffer: number
+    windowsVerbatimArguments?: boolean
   },
   callback: (error: Error | null, stdout: string, stderr: string) => void
 ) => void
@@ -183,8 +184,16 @@ export class CodexNoDaemonProbe {
         const ext = extname(execPath).toLowerCase()
         if (this.platform === 'win32' && (ext === '.cmd' || ext === '.bat')) {
           const comspec = env.ComSpec || 'cmd.exe'
-          const commandLine = `"${execPath.replaceAll('"', '')}" --help`
-          this.execFile(comspec, ['/d', '/s', '/c', commandLine], probeOptions, done)
+          // libuv CRT-escapes inner quotes in string[] args, leaving literal \" under `cmd /s /c`.
+          // Verbatim args with an outer quote pair let cmd /s strip only the outer quotes, keeping
+          // the executable path quoted even when it contains spaces or shell metacharacters.
+          const commandLine = `""${execPath.replaceAll('"', '')}" --help"`
+          this.execFile(
+            comspec,
+            ['/d', '/s', '/c', commandLine],
+            { ...probeOptions, windowsVerbatimArguments: true },
+            done
+          )
         } else {
           this.execFile(execPath, ['--help'], probeOptions, done)
         }

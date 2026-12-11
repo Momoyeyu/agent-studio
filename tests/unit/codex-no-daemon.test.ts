@@ -260,11 +260,15 @@ describe('CodexNoDaemonProbe', () => {
     expect(calls).toBe(1)
   })
 
-  it('invokes .cmd shims through cmd.exe on Windows', async () => {
-    const calls: Array<{ file: string; args: string[] }> = []
+  it('invokes .cmd shims through cmd.exe with verbatim outer quotes on Windows', async () => {
+    const calls: Array<{
+      file: string
+      args: string[]
+      verbatim: boolean | undefined
+    }> = []
     const probe = new CodexNoDaemonProbe({
-      execFile: (file, args, _options, callback) => {
-        calls.push({ file, args })
+      execFile: (file, args, options, callback) => {
+        calls.push({ file, args, verbatim: options.windowsVerbatimArguments })
         callback(null, CODEX_0177_HELP, '')
       },
       resolveBinary: () => ({
@@ -280,10 +284,37 @@ describe('CodexNoDaemonProbe', () => {
     expect(calls).toEqual([
       {
         file: 'C:\\Windows\\System32\\cmd.exe',
-        args: ['/d', '/s', '/c', '"C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd" --help'],
+        args: ['/d', '/s', '/c', '""C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd" --help"'],
+        verbatim: true,
       },
     ])
   })
+
+  it.runIf(process.platform === 'win32')(
+    'executes real .cmd shims on Windows across plain, spaced, and metacharacter paths',
+    async () => {
+      const root = makeTempDir()
+      for (const sub of ['plain', 'with spaces', 'with (x64) & spaces']) {
+        const dir = join(root, sub)
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(
+          join(dir, 'codex.cmd'),
+          '@echo off\r\necho Usage: codex [OPTIONS]\r\necho   --no-daemon  Run without daemon\r\n'
+        )
+        const probe = new CodexNoDaemonProbe()
+        const env = {
+          PATH: dir,
+          ComSpec: process.env.ComSpec || 'cmd.exe',
+          SystemRoot: process.env.SystemRoot,
+          PATHEXT: process.env.PATHEXT,
+        }
+        expect(await probe.supportsNoDaemon('codex', env, root)).toBe(true)
+        expect(
+          await probe.resolveLaunchArgs({ brand: 'codex', command: 'codex', args: [] }, { env })
+        ).toEqual(['--no-daemon'])
+      }
+    }
+  )
 
   it.runIf(process.platform !== 'win32')(
     'resolves bare commands through PATH, follows symlinks, and executes real --help scripts',
