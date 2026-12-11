@@ -138,11 +138,6 @@ export const filterSettingsSections = (query: string): SettingsSectionMeta[] => 
 
 export const SKILL_PROMPT_DISMISSED_KEY = 'agent-studio-skill-prompt-dismissed'
 
-export const formatSettingsError = (err: unknown): string => {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '').trim()
-}
-
 export const isSkillStartupPromptEnabled = (raw: string | null): boolean => raw !== '1'
 
 export const serializeSkillStartupPromptEnabled = (enabled: boolean): string =>

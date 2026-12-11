@@ -1,5 +1,5 @@
 import { Link2 } from 'lucide-react'
-import { cn } from '@/ui'
+import { Badge, cn } from '@/ui'
 import { type NodeModelSource, resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
@@ -75,13 +75,10 @@ export const NodeConfigBadges = ({
             <span>{formatShortSessionId(sessionId)}</span>
           </button>
         ) : (
-          <span
-            title={sessionId}
-            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent"
-          >
+          <Badge tone="accent" mono title={sessionId}>
             <Link2 size={11} strokeWidth={2} />
             {formatShortSessionId(sessionId)}
-          </span>
+          </Badge>
         ))}
     </>
   )

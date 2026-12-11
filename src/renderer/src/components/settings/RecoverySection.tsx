@@ -1,18 +1,18 @@
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, cn, Switch, useToast } from '@/ui'
+import { Badge, Button, formatErrorMessage, Switch, useToast } from '@/ui'
 import type { RecoverySettings, RecoveryStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
-import { formatRecoveryPhaseLabel, formatSettingsError } from './settings-sections.ts'
+import { formatRecoveryPhaseLabel } from './settings-sections.ts'
 
 export interface RecoverySectionProps {
-  status: RecoveryStatus | null
+  recoveryStatus: RecoveryStatus | null
   onRetryFailed: () => Promise<void> | void
 }
 
-export const RecoverySection = ({ status, onRetryFailed }: RecoverySectionProps) => {
+export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySectionProps) => {
   const toast = useToast()
   const [settings, setSettings] = useState<RecoverySettings>({
     auto_restore_on_startup: true,
@@ -46,7 +46,7 @@ export const RecoverySection = ({ status, onRetryFailed }: RecoverySectionProps)
       }
     } catch (err) {
       setSettings(previous)
-      toast.error(`保存失败：${formatSettingsError(err)}`)
+      toast.error(`保存失败：${formatErrorMessage(err)}`)
     } finally {
       setSavingKey(null)
     }
@@ -58,20 +58,20 @@ export const RecoverySection = ({ status, onRetryFailed }: RecoverySectionProps)
     try {
       await onRetryFailed()
     } catch (err) {
-      toast.error(formatSettingsError(err))
+      toast.error(formatErrorMessage(err))
     } finally {
       setRetrying(false)
     }
   }
 
-  const phase = status?.phase ?? 'idle'
-  const hasHistory = Boolean(status && status.total > 0)
-  const failed = status?.failed ?? 0
+  const phase = recoveryStatus?.phase ?? 'idle'
+  const hasHistory = Boolean(recoveryStatus && recoveryStatus.total > 0)
+  const failed = recoveryStatus?.failed ?? 0
   const summary = !hasHistory
     ? '本次启动没有需要恢复的 Agent 会话。'
-    : `共 ${status?.total ?? 0} 个会话 · 已启动 ${status?.restored ?? 0} · 已续跑 ${status?.continued ?? 0}${
+    : `共 ${recoveryStatus?.total ?? 0} 个会话 · 已启动 ${recoveryStatus?.restored ?? 0} · 已续跑 ${recoveryStatus?.continued ?? 0}${
         failed > 0 ? ` · 失败 ${failed}` : ''
-      }${(status?.skipped ?? 0) > 0 ? ` · 已跳过 ${status?.skipped ?? 0}` : ''}`
+      }${(recoveryStatus?.skipped ?? 0) > 0 ? ` · 已跳过 ${recoveryStatus?.skipped ?? 0}` : ''}`
 
   return (
     <>
@@ -112,18 +112,9 @@ export const RecoverySection = ({ status, onRetryFailed }: RecoverySectionProps)
         <SettingRow
           title="恢复进度"
           badge={
-            <span
-              className={cn(
-                'rounded-full px-2 py-0.5 text-[11px] font-medium',
-                failed > 0
-                  ? 'bg-danger-soft text-danger'
-                  : phase === 'running'
-                    ? 'bg-accent-soft text-accent'
-                    : 'bg-fill-2 text-muted'
-              )}
-            >
+            <Badge tone={failed > 0 ? 'danger' : phase === 'running' ? 'accent' : 'neutral'}>
               {formatRecoveryPhaseLabel(phase)}
-            </span>
+            </Badge>
           }
           description={summary}
           control={
