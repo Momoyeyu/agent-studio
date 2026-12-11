@@ -94,11 +94,13 @@ const normalizeScreenLines = (
         lines: options.lines ?? 30,
         maxBytes: options.maxBytes ?? 8192,
       })
-  return rendered
-    .replaceAll('\r\n', '\n')
-    .split('\n')
-    .map((line) => line.trimEnd())
-    .filter((line) => line.trim().length > 0)
+  const normalized = rendered.includes('\r') ? rendered.replaceAll('\r\n', '\n') : rendered
+  const lines: string[] = []
+  for (const raw of normalized.split('\n')) {
+    const line = raw.trimEnd()
+    if (line.length > 0) lines.push(line)
+  }
+  return lines
 }
 
 const isBusyActivityLine = (line: string): boolean =>
@@ -184,18 +186,21 @@ export interface InteractivePromptMatch {
 export const detectInteractivePrompt = (
   screenOrRaw: string,
   options: { preRendered?: boolean } = {}
+): InteractivePromptMatch | null =>
+  detectInteractivePromptLines(
+    normalizeScreenLines(screenOrRaw, {
+      preRendered: options.preRendered,
+      lines: 32,
+      maxBytes: 8192,
+    })
+  )
+
+const detectInteractivePromptLines = (
+  nonEmpty: string[],
+  busyScreen = isAgentBusyLines(nonEmpty)
 ): InteractivePromptMatch | null => {
-  const nonEmpty = normalizeScreenLines(screenOrRaw, {
-    preRendered: options.preRendered,
-    lines: 32,
-    maxBytes: 8192,
-  })
   if (nonEmpty.length === 0) return null
-  const bottomWindow = nonEmpty.slice(-12)
-  if (
-    bottomWindow.some(isBusyActivityLine) ||
-    (isAgentBusyScreen(screenOrRaw, options) && !isInteractiveDialogWithCancelFooter(nonEmpty))
-  ) {
+  if (busyScreen && !isInteractiveDialogWithCancelFooter(nonEmpty)) {
     return null
   }
   const recent = nonEmpty.slice(-28)
@@ -715,12 +720,16 @@ export const encodeTerminalKeySteps = (
 export const isAgentBusyScreen = (
   screenOrRaw: string,
   options: { preRendered?: boolean } = {}
-): boolean => {
-  const nonEmpty = normalizeScreenLines(screenOrRaw, {
-    preRendered: options.preRendered,
-    lines: 30,
-    maxBytes: 8192,
-  })
+): boolean =>
+  isAgentBusyLines(
+    normalizeScreenLines(screenOrRaw, {
+      preRendered: options.preRendered,
+      lines: 30,
+      maxBytes: 8192,
+    })
+  )
+
+const isAgentBusyLines = (nonEmpty: string[]): boolean => {
   const bottom = nonEmpty.slice(-12)
   if (bottom.some(isBusyActivityLine) || bottom.some((line) => ESC_INTERRUPT_RE.test(line))) {
     return true
@@ -735,24 +744,22 @@ export const isPromptReady = (
   tailRaw: string,
   capabilities: PresetCapabilities | null | undefined,
   options: { preRendered?: boolean } = {}
+): boolean =>
+  isPromptReadyLines(
+    normalizeScreenLines(tailRaw, {
+      preRendered: options.preRendered,
+      lines: 30,
+      maxBytes: 8192,
+    }),
+    capabilities
+  )
+
+const matchesPromptRegion = (
+  nonEmpty: string[],
+  capabilities: PresetCapabilities | null | undefined
 ): boolean => {
-  const nonEmpty = normalizeScreenLines(tailRaw, {
-    preRendered: options.preRendered,
-    lines: 30,
-    maxBytes: 8192,
-  })
-  if (nonEmpty.length === 0) return false
-  const fullTail = nonEmpty.join('\n')
-  if (detectInteractiveBlocker(fullTail, { preRendered: true })) return false
-  const bottom = nonEmpty.slice(-12)
-  for (const line of bottom) {
-    if (INTERRUPT_HINT_RE.test(line)) return false
-    if (BRAILLE_SPINNER_LINE_RE.test(line)) return false
-    if (ACTIVE_PROGRESS_LINE_RE.test(line)) return false
-  }
-  const promptRegion = nonEmpty.slice(-15).join('\n')
   if (capabilities?.prompt_ready) {
-    return capabilities.prompt_ready.test(promptRegion)
+    return capabilities.prompt_ready.test(nonEmpty.slice(-15).join('\n'))
   }
   const lastThree = nonEmpty.slice(-3).join('\n')
   if (GENERIC_CLI_PROMPT_RE.test(lastThree)) return true
@@ -760,6 +767,32 @@ export const isPromptReady = (
   if (POSIX_SHELL_PROMPT_RE.test(lastLine)) return true
   if (ZSH_PERCENT_PROMPT_RE.test(lastLine) && !/\d%\s*$/.test(lastLine)) return true
   return false
+}
+
+const isPromptReadyLines = (
+  nonEmpty: string[],
+  capabilities: PresetCapabilities | null | undefined
+): boolean => {
+  if (nonEmpty.length === 0 || !matchesPromptRegion(nonEmpty, capabilities)) return false
+  const bottom = nonEmpty.slice(-12)
+  for (const line of bottom) {
+    if (INTERRUPT_HINT_RE.test(line)) return false
+    if (BRAILLE_SPINNER_LINE_RE.test(line)) return false
+    if (ACTIVE_PROGRESS_LINE_RE.test(line)) return false
+  }
+  return !detectInteractivePromptLines(nonEmpty)
+}
+
+export const analyzeRenderedScreen = (
+  screen: string,
+  capabilities: PresetCapabilities | null | undefined
+): { prompt: InteractivePromptMatch | null; busy: boolean; ready: boolean } => {
+  const nonEmpty = normalizeScreenLines(screen, { preRendered: true })
+  const busyScreen = isAgentBusyLines(nonEmpty)
+  const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
+  const busy = busyScreen && !prompt
+  const ready = !busy && !prompt && isPromptReadyLines(nonEmpty, capabilities)
+  return { prompt, busy, ready }
 }
 
 const hasUnsubmittedPasteInInputBox = (screen: string, firstLineSnippet: string): boolean => {
