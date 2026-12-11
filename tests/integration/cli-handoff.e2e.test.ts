@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
-import type { AgentNode, SwitchNodeResult } from '../../src/shared/types.ts'
+import type { AgentNode, HandoffNodeResult } from '../../src/shared/types.ts'
 
 const execFileAsync = promisify(execFile)
 const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
@@ -110,7 +110,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
       'context nearly full; finish unit tests next',
       '--json',
     ])
-    const result = JSON.parse(stdout) as SwitchNodeResult
+    const result = JSON.parse(stdout) as HandoffNodeResult
     expect(result.handoff_queued).toBe(true)
     expect(result.node.id).toBe(worker.id)
     expect(result.node.preset_id).toBe('fake-cli-b')
@@ -192,7 +192,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
       '--no-handoff',
       '--json',
     ])
-    const bare = JSON.parse(bareStdout) as SwitchNodeResult
+    const bare = JSON.parse(bareStdout) as HandoffNodeResult
     expect(bare.handoff_queued).toBe(false)
     expect(bare.handoff_file).toBeNull()
     expect(bare.node.preset_id).toBe('fake-cli')
@@ -245,7 +245,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     )
     await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
 
-    const first = JSON.parse(await runCli(worker.id, ['handoff', '--json'])) as SwitchNodeResult
+    const first = JSON.parse(await runCli(worker.id, ['handoff', '--json'])) as HandoffNodeResult
     expect(first.handoff_queued).toBe(true)
     await waitFor(
       () =>
@@ -270,7 +270,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
         handoff: true,
       }),
     })
-    const payload = (await res.json()) as { ok: boolean; data: SwitchNodeResult }
+    const payload = (await res.json()) as { ok: boolean; data: HandoffNodeResult }
     expect(res.ok).toBe(true)
     expect(payload.ok).toBe(true)
     expect(payload.data.handoff_queued).toBe(true)
@@ -300,7 +300,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     await runCli(root.id, ['start', '@fresh-worker'])
     await waitFor(() => kernel.pty.peek(fresh, 20).includes('FAKE READY fresh-worker'))
 
-    const handedOff = JSON.parse(await runCli(fresh.id, ['handoff', '--json'])) as SwitchNodeResult
+    const handedOff = JSON.parse(await runCli(fresh.id, ['handoff', '--json'])) as HandoffNodeResult
     expect(handedOff.handoff_queued).toBe(true)
     expect(existsSync(handedOff.handoff_file ?? '')).toBe(true)
   })
