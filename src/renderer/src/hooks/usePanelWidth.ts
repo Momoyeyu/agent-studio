@@ -1,0 +1,85 @@
+import type * as React from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+export interface UsePanelWidthOptions {
+  storageKey: string
+  defaultWidth: number
+  min: number
+  max: number
+  side: 'left' | 'right'
+  parse?: (raw: string | null) => number
+}
+
+export const usePanelWidth = ({
+  storageKey,
+  defaultWidth,
+  min,
+  max,
+  side,
+  parse,
+}: UsePanelWidthOptions) => {
+  const clamp = useCallback(
+    (value: number) =>
+      Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : defaultWidth,
+    [min, max, defaultWidth]
+  )
+
+  const [width, setWidth] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey)
+      if (parse) return parse(raw)
+      return raw ? clamp(Number(raw)) : defaultWidth
+    } catch {
+      return defaultWidth
+    }
+  })
+  const [resizing, setResizing] = useState(false)
+  const stopRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storageKey, String(width))
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, [storageKey, width])
+
+  useEffect(() => () => stopRef.current?.(), [])
+
+  const resetWidth = useCallback(() => setWidth(defaultWidth), [defaultWidth])
+
+  const startResize = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault()
+      stopRef.current?.()
+      const startX = event.clientX
+      const startWidth = width
+      const prevCursor = document.body.style.cursor
+      const prevUserSelect = document.body.style.userSelect
+      document.body.style.cursor = 'col-resize'
+      document.body.style.userSelect = 'none'
+      setResizing(true)
+
+      const onMove = (moveEvent: PointerEvent) => {
+        const delta = side === 'right' ? moveEvent.clientX - startX : startX - moveEvent.clientX
+        setWidth(clamp(startWidth + delta))
+      }
+      const stop = () => {
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', stop)
+        window.removeEventListener('pointercancel', stop)
+        document.body.style.cursor = prevCursor
+        document.body.style.userSelect = prevUserSelect
+        setResizing(false)
+        stopRef.current = null
+      }
+      stopRef.current = stop
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', stop)
+      window.addEventListener('pointercancel', stop)
+    },
+    [width, clamp, side]
+  )
+
+  return { width, setWidth, resizing, startResize, resetWidth }
+}

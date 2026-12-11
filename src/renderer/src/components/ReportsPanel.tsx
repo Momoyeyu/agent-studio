@@ -1,10 +1,9 @@
 import { ArrowDown, Check, Copy, MessageSquareText, PanelRightClose, Trash2 } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Button, ConfirmDialog, cn, IconButton, Tooltip, useToast } from '@/ui'
+import { Badge, Button, ConfirmDialog, cn, IconButton, ResizeHandle, Tooltip, useCopy } from '@/ui'
 import type { AgentNode, CommandPreset, NodeRole } from '../../../shared/types.ts'
 import { type MarkdownBlock, type MarkdownInline, parseMarkdown } from '../report-markdown.ts'
 import {
-  clampReportsPanelWidth,
   formatReportMarkdown,
   formatReportTimestamp,
   REPORTS_PANEL_MAX_WIDTH,
@@ -226,7 +225,6 @@ const ReportCard = memo(function ReportCard({
   presets,
   now,
   onOpenLink,
-  onCopy,
   onDelete,
 }: {
   report: UserReport
@@ -234,10 +232,9 @@ const ReportCard = memo(function ReportCard({
   presets: CommandPreset[]
   now: number
   onOpenLink: (url: string) => void
-  onCopy: (report: UserReport) => void
   onDelete: (report: UserReport) => void
 }) {
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopy()
   const blocks = useMemo(() => parseMarkdown(report.body), [report.body])
   const time = useMemo(
     () => formatReportTimestamp(report.created_at, now),
@@ -254,12 +251,6 @@ const ReportCard = memo(function ReportCard({
   const isoTime = Number.isNaN(new Date(report.created_at).getTime())
     ? undefined
     : new Date(report.created_at).toISOString()
-
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 1600)
-    return () => window.clearTimeout(timer)
-  }, [copied])
 
   return (
     <article className="group rounded-[var(--as-radius-md)] border border-line bg-elevated/70 p-3 transition-colors hover:border-line-strong">
@@ -294,10 +285,7 @@ const ReportCard = memo(function ReportCard({
           <IconButton
             size="xs"
             tooltip={copied ? '已复制' : '复制 Markdown'}
-            onClick={() => {
-              onCopy(report)
-              setCopied(true)
-            }}
+            onClick={() => void copy(formatReportMarkdown(report), '已复制 Markdown')}
           >
             {copied ? <Check className="text-success" /> : <Copy />}
           </IconButton>
@@ -354,7 +342,7 @@ export const ReportsPanel = ({
   onDeleteReport,
   onOpenLink,
 }: ReportsPanelProps) => {
-  const toast = useToast()
+  const { copy } = useCopy()
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const prevTaskIdRef = useRef(taskId)
@@ -425,23 +413,6 @@ export const ReportsPanel = ({
     if (nearBottom) setHasNewBelow(false)
   }
 
-  const handleCopy = useCallback(
-    (report: UserReport) => {
-      void navigator.clipboard
-        .writeText(formatReportMarkdown(report))
-        .then(() => toast.success('已复制 Markdown'))
-        .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
-    },
-    [toast]
-  )
-
-  const handleCopySnippet = () => {
-    void navigator.clipboard
-      .writeText(REPORT_USAGE_SNIPPET)
-      .then(() => toast.success('已复制命令示例'))
-      .catch((err) => toast.error(err instanceof Error ? err.message : String(err)))
-  }
-
   return (
     <aside
       id="task-reports-panel"
@@ -453,9 +424,9 @@ export const ReportsPanel = ({
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-[13px] font-semibold text-ink">关键汇报</span>
           {reports.length > 0 && (
-            <span className="shrink-0 rounded-full bg-fill-2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+            <Badge size="sm" className="px-1.5">
               {reports.length}
-            </span>
+            </Badge>
           )}
         </div>
         <IconButton
@@ -484,7 +455,7 @@ export const ReportsPanel = ({
             <Tooltip content="点击复制命令示例" side="bottom">
               <button
                 type="button"
-                onClick={handleCopySnippet}
+                onClick={() => void copy(REPORT_USAGE_SNIPPET, '已复制命令示例')}
                 className="mt-4 flex max-w-full cursor-pointer items-center gap-2 rounded-[var(--as-radius-xs)] border border-line bg-fill-1 px-2.5 py-1.5 text-left font-mono text-[11.5px] text-muted transition-colors outline-none hover:bg-fill-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus-ring"
               >
                 <span className="truncate">{REPORT_USAGE_SNIPPET}</span>
@@ -508,7 +479,6 @@ export const ReportsPanel = ({
                     presets={presets}
                     now={now}
                     onOpenLink={onOpenLink}
-                    onCopy={handleCopy}
                     onDelete={setPendingDelete}
                   />
                 ))}
@@ -531,38 +501,16 @@ export const ReportsPanel = ({
         )}
       </div>
 
-      {/* biome-ignore lint/a11y/useSemanticElements: WAI-ARIA window splitter requires a focusable vertical separator */}
-      <div
-        role="separator"
-        aria-label="调整汇报面板宽度"
-        aria-orientation="vertical"
-        aria-valuemin={REPORTS_PANEL_MIN_WIDTH}
-        aria-valuemax={REPORTS_PANEL_MAX_WIDTH}
-        aria-valuenow={width}
-        tabIndex={0}
-        onPointerDown={onResizeStart}
-        onDoubleClick={onResetWidth}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowLeft') {
-            event.preventDefault()
-            onWidthChange(clampReportsPanelWidth(width + 16))
-          } else if (event.key === 'ArrowRight') {
-            event.preventDefault()
-            onWidthChange(clampReportsPanelWidth(width - 16))
-          } else if (event.key === 'Home') {
-            event.preventDefault()
-            onWidthChange(REPORTS_PANEL_MIN_WIDTH)
-          } else if (event.key === 'End') {
-            event.preventDefault()
-            onWidthChange(REPORTS_PANEL_MAX_WIDTH)
-          }
-        }}
-        className={cn(
-          'absolute top-0 -left-0.5 z-30 h-full w-1 cursor-col-resize touch-none outline-none',
-          'after:absolute after:inset-y-0 after:left-0.5 after:w-0.5 after:bg-transparent after:transition-colors',
-          'hover:after:bg-accent/60 focus-visible:after:bg-accent',
-          resizing && 'after:bg-accent'
-        )}
+      <ResizeHandle
+        side="left"
+        label="调整汇报面板宽度"
+        value={width}
+        min={REPORTS_PANEL_MIN_WIDTH}
+        max={REPORTS_PANEL_MAX_WIDTH}
+        resizing={resizing}
+        onResizeStart={onResizeStart}
+        onChange={onWidthChange}
+        onReset={onResetWidth}
       />
 
       {pendingDelete && (
