@@ -1,8 +1,21 @@
 import { readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
-import type { CommandPreset, DiscoveredModel, PresetModelsResult } from '../shared/types.ts'
+import { parseCliCommand, resolveNodeBrand } from '../shared/node-config.ts'
+import {
+  normalizeExecutableName,
+  PUBLIC_CLI_CAPABILITIES,
+  skipCommandEnvPrefix,
+  splitCommandLine,
+} from '../shared/presets.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  DiscoveredModel,
+  PresetModelsResult,
+} from '../shared/types.ts'
+import type { StudioDb } from './db.ts'
+import { resolveSessionCapturePreset } from './presets.ts'
 
 export interface DiscoverPresetModelsOptions {
   recentModels?: string[]
@@ -559,6 +572,7 @@ interface DiscoveryContext {
   env: EnvLookup
   roots: string[]
   explicitFiles: string[]
+  profile: string | null
   collector: ModelCollector
   setDefault: (id: string | null | undefined) => void
 }
@@ -584,6 +598,8 @@ const discoverCodex = (ctx: DiscoveryContext) => {
     const configDir = dirname(configPath)
     const referencedCatalogs: string[] = []
     const entries = parseTomlEntries(raw)
+    let profileModel: string | null = null
+    let rootModel: string | null = null
     for (const entry of entries) {
       const fullPath = [...entry.section, ...entry.keyPath]
       if (fullPath.length === 1 && fullPath[0] === 'model_catalog_json') {
@@ -595,13 +611,15 @@ const discoverCodex = (ctx: DiscoveryContext) => {
       if (fullPath.length === 1 && fullPath[0] === 'model') {
         const model = asNonEmptyString(entry.value)
         if (model) {
-          ctx.setDefault(model)
+          rootModel = model
           collector.add({ id: model })
         }
         continue
       }
       if (fullPath[0] === 'profiles' && fullPath.length >= 3 && fullPath.at(-1) === 'model') {
-        collector.add({ id: asNonEmptyString(entry.value) })
+        const model = asNonEmptyString(entry.value)
+        if (ctx.profile && fullPath[1] === ctx.profile && model) profileModel = model
+        collector.add({ id: model })
         continue
       }
       if (fullPath[0] !== 'model_providers' || fullPath.length < 3) continue
@@ -641,6 +659,7 @@ const discoverCodex = (ctx: DiscoveryContext) => {
       }
     }
 
+    ctx.setDefault(profileModel ?? rootModel)
     for (const catalogPath of referencedCatalogs) parseCatalog(catalogPath)
   }
 
@@ -1019,12 +1038,14 @@ const discoverQwen = (ctx: DiscoveryContext) => {
 interface ParsedPresetArgs {
   configPaths: Array<{ path: string; isDir: boolean }>
   model: string | null
+  profile: string | null
   subcommand: string | null
 }
 
 const parsePresetArgs = (args: string[]): ParsedPresetArgs => {
   const configPaths: Array<{ path: string; isDir: boolean }> = []
   let model: string | null = null
+  let profile: string | null = null
   let subcommand: string | null = null
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? ''
@@ -1045,13 +1066,15 @@ const parsePresetArgs = (args: string[]): ParsedPresetArgs => {
           configPaths.push({ path: trimmed, isDir: flag === '--config-dir' })
         } else if (MODEL_ARG_FLAGS.has(flag) && !model) {
           model = trimmed
+        } else if (flag === '--profile' && !profile) {
+          profile = trimmed
         }
       }
       continue
     }
     if (!subcommand) subcommand = arg
   }
-  return { configPaths, model, subcommand }
+  return { configPaths, model, profile, subcommand }
 }
 
 const looksLikeConfigFile = (path: string): boolean => /\.(?:toml|json|jsonc|yaml|yml)$/i.test(path)
@@ -1124,6 +1147,7 @@ const buildDiscoveryContext = (
       env,
       roots: uniquePaths(roots),
       explicitFiles: uniquePaths(explicitFiles),
+      profile: parsedArgs.profile,
       collector,
       setDefault,
     },
@@ -1201,5 +1225,110 @@ export const discoverPresetModels = (
   return {
     models: collector.list(),
     default_model: cliModel ?? envDefault ?? configDefault,
+  }
+}
+
+const BRAND_MODEL_ENV_KEYS: Record<string, readonly string[]> = {
+  claude: ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL'],
+  codex: ['CODEX_MODEL', 'OPENAI_MODEL'],
+  gemini: ['GEMINI_MODEL'],
+  qwen: ['QWEN_MODEL', 'OPENAI_MODEL'],
+  kimi: ['KIMI_MODEL'],
+  opencode: ['OPENCODE_MODEL'],
+  agy: ['GEMINI_MODEL', 'ANTIGRAVITY_MODEL'],
+}
+
+// Only forward config-location variables from the inherited process env; model env vars are
+// matched per-brand above so a generic shell `MODEL=...` never leaks into unrelated CLIs.
+const FORWARDED_DISCOVERY_ENV_KEYS = new Set<string>([
+  ...EXPLICIT_DIR_ENV_KEYS,
+  'XDG_CONFIG_HOME',
+  'OPENCODE_CONFIG',
+  'HOME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+])
+
+export interface DiscoverNodeDefaultModelInput {
+  node: Pick<AgentNode, 'preset_id' | 'startup_command'>
+  preset?: CommandPreset | null
+  presets?: readonly CommandPreset[]
+  baseHome?: string
+  processEnv?: NodeJS.ProcessEnv
+}
+
+export const discoverNodeDefaultModel = (input: DiscoverNodeDefaultModelInput): string | null => {
+  const procEnv = input.processEnv ?? process.env
+  const presets = input.presets ?? []
+  const {
+    brand,
+    preset: resolvedPreset,
+    matchedPreset,
+  } = resolveNodeBrand(input.node, input.preset, presets)
+  const startup = input.node.startup_command?.trim()
+  const parsed = startup ? parseCliCommand(startup, brand, matchedPreset) : null
+  const presetEnv = resolvedPreset?.env ?? {}
+  const inlineEnv = parsed?.inlineEnv ?? {}
+
+  const lookupEnv = (key: string): string | undefined =>
+    inlineEnv[key]?.trim() || presetEnv[key]?.trim() || procEnv[key]?.trim() || undefined
+
+  for (const key of BRAND_MODEL_ENV_KEYS[brand] ?? GENERIC_MODEL_ENV_KEYS) {
+    const value = lookupEnv(key)
+    if (value) return value
+  }
+
+  const mergedEnv: Record<string, string> = {}
+  for (const key of FORWARDED_DISCOVERY_ENV_KEYS) {
+    const value = procEnv[key]?.trim()
+    if (value) mergedEnv[key] = value
+  }
+  if (input.baseHome) {
+    mergedEnv.HOME = input.baseHome
+    mergedEnv.USERPROFILE = input.baseHome
+  }
+  Object.assign(mergedEnv, presetEnv, inlineEnv)
+
+  const args = parsed && startup ? parsed.args : (resolvedPreset?.args ?? [])
+
+  let command =
+    matchedPreset && !matchedPreset.is_builtin
+      ? matchedPreset.command
+      : (input.preset?.command ?? resolvedPreset?.command ?? brand)
+  if (startup && normalizeExecutableName(command) === brand) {
+    const tokens = splitCommandLine(startup)
+    const firstExecutable = tokens[skipCommandEnvPrefix(tokens)]
+    if (firstExecutable && normalizeExecutableName(firstExecutable) !== brand) {
+      command = firstExecutable
+    }
+  }
+
+  const effectivePreset: CommandPreset = {
+    id: resolvedPreset?.base_preset_id ?? resolvedPreset?.id ?? brand,
+    base_preset_id: brand,
+    display_name: resolvedPreset?.display_name ?? brand,
+    command,
+    args,
+    env: mergedEnv,
+    is_builtin: resolvedPreset?.is_builtin ?? true,
+    created_at: 0,
+    updated_at: 0,
+  }
+
+  return discoverPresetModels(effectivePreset).default_model
+}
+
+export const detectStaticNodeModel = (
+  db: StudioDb,
+  node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
+  presets: CommandPreset[] = db.listPresets()
+): string | null => {
+  try {
+    const { brand } = resolveNodeBrand(node, null, presets)
+    const preset = resolveSessionCapturePreset(db, node, brand)
+    return discoverNodeDefaultModel({ node, preset, presets })
+  } catch {
+    return null
   }
 }

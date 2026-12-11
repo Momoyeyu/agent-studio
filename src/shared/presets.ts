@@ -253,3 +253,143 @@ export const splitCommandLine = (input: string): string[] => {
   if (hasToken) tokens.push(current)
   return tokens
 }
+
+export const normalizeExecutableName = (token: string | undefined): string | null => {
+  if (!token) return null
+  const segment = token.replace(/^.*[\\/]/, '')
+  if (!segment) return null
+  return segment.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/u, '')
+}
+
+const PACKAGE_FAMILY_BRAND: Record<string, string> = {
+  'claude-code': 'claude',
+  'gemini-cli': 'gemini',
+  'qwen-code': 'qwen',
+  'opencode-ai': 'opencode',
+  'kimi-cli': 'kimi',
+}
+
+const stripPackageToBrand = (token: string): string | null => {
+  let clean = token.trim()
+  if (!clean) return null
+  if (clean.startsWith('@')) {
+    const slash = clean.indexOf('/')
+    clean = slash === -1 ? clean.slice(1) : clean.slice(slash + 1)
+  }
+  const ver = clean.lastIndexOf('@')
+  if (ver > 0) clean = clean.slice(0, ver)
+  const norm = normalizeExecutableName(clean)
+  if (!norm) return null
+  return PACKAGE_FAMILY_BRAND[norm] ?? norm
+}
+
+// Skip leading `env` options (`-u NAME`, `-i`, `-0`, ...) and `KEY=VALUE` assignments so
+// `env -u FOO BAR=2 <wrapper> claude` resolves `<wrapper>` instead of treating `-u` as the executable.
+export const skipCommandEnvPrefix = (
+  tokens: string[],
+  inlineEnv?: Record<string, string>
+): number => {
+  let start = 0
+  let inEnvCommand = false
+  while (start < tokens.length) {
+    const tok = tokens[start] ?? ''
+    if (tok === 'env' || normalizeExecutableName(tok) === 'env') {
+      inEnvCommand = true
+      start++
+      continue
+    }
+    const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(tok)
+    if (eq?.[1]) {
+      if (inlineEnv) inlineEnv[eq[1]] = eq[2] ?? ''
+      start++
+      continue
+    }
+    if (!inEnvCommand) break
+    if (tok === '--') {
+      start++
+      break
+    }
+    if (tok === '-u' || tok === '--unset') {
+      const name = tokens[start + 1]
+      if (inlineEnv && name) delete inlineEnv[name]
+      start += 2
+      continue
+    }
+    if (tok.startsWith('--unset=')) {
+      if (inlineEnv) delete inlineEnv[tok.slice('--unset='.length)]
+      start++
+      continue
+    }
+    if (
+      tok === '-i' ||
+      tok === '--ignore-environment' ||
+      tok === '-0' ||
+      tok === '--null' ||
+      /^-[i0]+$/.test(tok)
+    ) {
+      start++
+      continue
+    }
+    break
+  }
+  return start
+}
+
+export const inferPresetFromStartupCommand = (
+  presets: CommandPreset[],
+  startupCommand: string
+): { preset: CommandPreset | null; capabilities: PresetCapabilities | null; brand: string } => {
+  const trimmed = startupCommand.trim()
+  if (!trimmed) return { preset: null, capabilities: null, brand: 'custom' }
+  const tokens = splitCommandLine(trimmed)
+  if (tokens.length === 0) return { preset: null, capabilities: null, brand: 'custom' }
+
+  const effective = tokens.slice(skipCommandEnvPrefix(tokens))
+
+  // 1. Check longest-prefix match against registered custom presets / aliases first
+  const customPresets = [...presets]
+    .filter((p) => !p.is_builtin)
+    .sort((a, b) => 1 + b.args.length - (1 + a.args.length))
+  for (const preset of customPresets) {
+    const prefix = [preset.command, ...preset.args]
+    if (
+      prefix.length > 0 &&
+      effective.length >= prefix.length &&
+      prefix.every((tok, idx) => {
+        const actual = effective[idx]
+        if (idx === 0) {
+          return actual === tok || normalizeExecutableName(actual) === normalizeExecutableName(tok)
+        }
+        return actual === tok
+      })
+    ) {
+      const rootId = preset.base_preset_id ?? preset.id
+      const caps = PUBLIC_CLI_CAPABILITIES[rootId] ?? null
+      return { preset, capabilities: caps, brand: caps?.brand ?? preset.id }
+    }
+  }
+
+  // 2. Check executable or package/wrapper tokens against built-in CLIs
+  const runners = new Set(['npx', 'npm', 'pnpm', 'yarn', 'bunx', 'uvx', 'node', 'exec'])
+  const firstNorm = normalizeExecutableName(effective[0])
+  if (firstNorm && PUBLIC_CLI_CAPABILITIES[firstNorm]) {
+    const caps = PUBLIC_CLI_CAPABILITIES[firstNorm]
+    const matched = presets.find((p) => p.id === caps.brand) ?? null
+    return { preset: matched, capabilities: caps, brand: caps.brand }
+  }
+
+  // Scan up to the first few non-flag tokens (handles `npx @anthropic-ai/claude-code`, `wrapper codex ...`)
+  const scanLimit = firstNorm && runners.has(firstNorm) ? 5 : 3
+  for (let i = 1; i < Math.min(effective.length, scanLimit); i++) {
+    const tok = effective[i] ?? ''
+    if (!tok || tok.startsWith('-')) continue
+    const candidate = stripPackageToBrand(tok)
+    if (candidate && PUBLIC_CLI_CAPABILITIES[candidate]) {
+      const caps = PUBLIC_CLI_CAPABILITIES[candidate]
+      const matched = presets.find((p) => p.id === caps.brand) ?? null
+      return { preset: matched, capabilities: caps, brand: caps.brand }
+    }
+  }
+
+  return { preset: null, capabilities: null, brand: firstNorm ?? 'custom' }
+}
