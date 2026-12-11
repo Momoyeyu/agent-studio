@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS nodes (
   emoji TEXT,
   preset_id TEXT NOT NULL,
   model TEXT,
+  detected_model TEXT,
+  detected_model_source TEXT,
   mode TEXT NOT NULL DEFAULT 'default',
   startup_command TEXT,
   cwd TEXT NOT NULL,
@@ -192,6 +194,12 @@ const toNode = (r: Row): AgentNode => ({
   emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
   preset_id: String(r.preset_id),
   model: r.model === null || r.model === undefined ? null : String(r.model),
+  detected_model:
+    r.detected_model === null || r.detected_model === undefined ? null : String(r.detected_model),
+  detected_model_source:
+    r.detected_model_source === 'config' || r.detected_model_source === 'session'
+      ? r.detected_model_source
+      : null,
   mode: String(r.mode) as PermissionMode,
   startup_command:
     r.startup_command === null || r.startup_command === undefined
@@ -281,6 +289,7 @@ export class StudioDb {
     this.db.exec(SCHEMA)
     this.migrateParentCascade()
     this.migrateStartupCommand()
+    this.migrateDetectedModel()
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
     this.seedBuiltinPresets()
@@ -403,6 +412,16 @@ export class StudioDb {
     const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
     if (!cols.some((col) => col.name === 'startup_command')) {
       this.db.exec('ALTER TABLE nodes ADD COLUMN startup_command TEXT')
+    }
+  }
+
+  private migrateDetectedModel() {
+    const cols = this.db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+    if (!cols.some((col) => col.name === 'detected_model')) {
+      this.db.exec('ALTER TABLE nodes ADD COLUMN detected_model TEXT')
+    }
+    if (!cols.some((col) => col.name === 'detected_model_source')) {
+      this.db.exec('ALTER TABLE nodes ADD COLUMN detected_model_source TEXT')
     }
   }
 
@@ -564,9 +583,10 @@ export class StudioDb {
     this.db
       .prepare(
         `INSERT INTO nodes (
-          id, task_id, parent_id, name, role, emoji, preset_id, model, mode, startup_command, cwd,
-          status, session_id, sort_order, unread_count, last_active_at, exit_code, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
+          mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code,
+          auth_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         node.id,
@@ -577,6 +597,8 @@ export class StudioDb {
         node.emoji,
         node.preset_id,
         node.model,
+        node.detected_model ?? null,
+        node.detected_model_source ?? null,
         node.mode,
         node.startup_command ?? null,
         node.cwd,
@@ -724,6 +746,8 @@ export class StudioDb {
         | 'exit_code'
         | 'cwd'
         | 'model'
+        | 'detected_model'
+        | 'detected_model_source'
         | 'mode'
         | 'startup_command'
       >

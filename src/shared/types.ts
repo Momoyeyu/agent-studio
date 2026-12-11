@@ -3,6 +3,8 @@ export type NodeMovePosition = 'inside' | 'before' | 'after'
 
 export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
 
+export type DetectedModelSource = 'config' | 'session'
+
 export type PermissionMode =
   | 'default'
   | 'auto'
@@ -85,6 +87,8 @@ export interface AgentNode {
   emoji: string | null
   preset_id: string
   model: string | null
+  detected_model?: string | null
+  detected_model_source?: DetectedModelSource | null
   mode: PermissionMode
   startup_command: string | null
   cwd: string

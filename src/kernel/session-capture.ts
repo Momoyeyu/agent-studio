@@ -765,6 +765,125 @@ const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined)
 export const extractSessionIdFromCommand = (command: string | null | undefined): string | null =>
   extractCommandSessionId(command)
 
+const MODEL_TAIL_BYTES = 131072
+const MODEL_JSON_MAX_BYTES = 2 * 1024 * 1024
+
+const cleanTranscriptModel = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.startsWith('<') || trimmed.length > 200 || /[\r\n]/.test(trimmed)) {
+    return null
+  }
+  return trimmed
+}
+
+const asObj = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+
+const modelFromRecord = (brand: string, obj: Record<string, unknown>): string | null => {
+  if (obj.isSidechain === true) return null
+  const type = typeof obj.type === 'string' ? obj.type : ''
+  const message = asObj(obj.message)
+  const payload = asObj(obj.payload)
+
+  if (brand === 'claude') {
+    return type === 'assistant' ? cleanTranscriptModel(message?.model) : null
+  }
+  if (brand === 'codex') {
+    if (type === 'turn_context' || type === 'session_meta') {
+      return cleanTranscriptModel(payload?.model)
+    }
+    return null
+  }
+
+  const role =
+    (typeof obj.role === 'string' ? obj.role : null) ??
+    (typeof message?.role === 'string' ? message.role : null)
+  const isAssistantRecord =
+    role === 'assistant' ||
+    role === 'model' ||
+    type === 'assistant' ||
+    type === 'gemini' ||
+    type === 'model' ||
+    type === 'turn_context' ||
+    type === 'session_meta'
+  if (!isAssistantRecord) return null
+  return (
+    cleanTranscriptModel(message?.model) ??
+    cleanTranscriptModel(payload?.model) ??
+    cleanTranscriptModel(obj.model)
+  )
+}
+
+export const extractTranscriptModel = (file: string, brand: string): string | null => {
+  if (brand === 'agy' || brand === 'opencode') return null
+  let fd: number | null = null
+  try {
+    const size = statSync(file).size
+    if (size <= 0) return null
+    fd = openSync(file, 'r')
+
+    if (file.endsWith('.json')) {
+      if (size > MODEL_JSON_MAX_BYTES) return null
+      const buf = Buffer.alloc(size)
+      const bytesRead = readSync(fd, buf, 0, size, 0)
+      const parsed = JSON.parse(buf.subarray(0, bytesRead).toString('utf8')) as unknown
+      const doc = asObj(parsed)
+      if (!doc) return null
+      if (Array.isArray(doc.messages)) {
+        for (let i = doc.messages.length - 1; i >= 0; i--) {
+          const item = asObj(doc.messages[i])
+          if (!item) continue
+          const model = modelFromRecord(brand, item)
+          if (model) return model
+        }
+      }
+      return cleanTranscriptModel(doc.model)
+    }
+
+    const tailLen = Math.min(size, MODEL_TAIL_BYTES)
+    const tailBuf = Buffer.alloc(tailLen)
+    const tailRead = readSync(fd, tailBuf, 0, tailLen, size - tailLen)
+    let tailText = tailBuf.subarray(0, tailRead).toString('utf8')
+    if (size > tailLen) {
+      const firstNewline = tailText.indexOf('\n')
+      tailText = firstNewline >= 0 ? tailText.slice(firstNewline + 1) : ''
+    }
+    const lines = tailText.split('\n')
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = (lines[i] ?? '').trim()
+      if (!line.startsWith('{')) continue
+      try {
+        const obj = JSON.parse(line) as unknown
+        const record = asObj(obj)
+        if (!record) continue
+        const model = modelFromRecord(brand, record)
+        if (model) return model
+      } catch {
+        // Skip partially flushed trailing line.
+      }
+    }
+
+    if (brand === 'codex') {
+      const { value } = readFirstJsonLine(file)
+      if (value?.type === 'session_meta') {
+        return cleanTranscriptModel(asObj(value.payload)?.model)
+      }
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+}
+
 export interface SessionCaptureCandidate {
   id: string
   mtimeMs: number
@@ -791,6 +910,7 @@ export interface SessionCaptureInput {
   excludeSessionIds?: Iterable<string>
   isSessionClaimed?: (sessionId: string) => boolean
   shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
+  onModelDetected?: (model: string) => void
 }
 
 export interface SessionCaptureHandle {
@@ -940,7 +1060,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     return null
   }
 
-  const probeOnce = (): string | null => {
+  const probeSessions = (): string | null => {
     // 1. Check stdout regexes (handles exit banners & startup banners; skips excluded predecessor IDs)
     if (stdoutRegexes.length > 0) {
       const emitted = scanStdout()
@@ -1232,6 +1352,40 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     }
 
     return captured
+  }
+
+  let lastModelFile: string | null = null
+  let lastModelFileKey = ''
+  let lastReportedModel: string | null = null
+
+  const probeBoundModel = () => {
+    const onModel = input.onModelDetected
+    if (!onModel || !boundFile || !captured) return
+    if (boundFile !== lastModelFile) {
+      lastModelFile = boundFile
+      lastModelFileKey = ''
+      lastReportedModel = null
+    }
+    let fileStat: { mtimeMs: number; size: number }
+    try {
+      fileStat = statSync(boundFile)
+    } catch {
+      return
+    }
+    const fileKey = `${fileStat.mtimeMs}:${fileStat.size}`
+    if (fileKey === lastModelFileKey) return
+    lastModelFileKey = fileKey
+    const model = extractTranscriptModel(boundFile, brand)
+    if (model && model !== lastReportedModel) {
+      lastReportedModel = model
+      onModel(model)
+    }
+  }
+
+  const probeOnce = (): string | null => {
+    const result = probeSessions()
+    probeBoundModel()
+    return result
   }
 
   const hasAnyDetector =

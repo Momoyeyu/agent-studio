@@ -10,7 +10,6 @@ import {
   FileText,
   FolderClosed,
   FolderOpen,
-  Link2,
   Loader2,
   MessageCircleQuestion,
   MessageSquareWarning,
@@ -24,7 +23,6 @@ import {
   Settings2,
   Square,
   Sun,
-  Terminal,
   Trash2,
   UserPlus,
   X,
@@ -52,7 +50,6 @@ import {
   useToast,
 } from '@/ui'
 import { classifyExternalUrl } from '../../shared/ipc.ts'
-import { formatShortSessionId, permissionModesForPreset } from '../../shared/presets.ts'
 import type {
   AgentNode,
   NodeHandoffState,
@@ -69,6 +66,7 @@ import {
   TaskDialog,
 } from './components/Dialogs.tsx'
 import { BrandMark, CliIcon, RoleBadge } from './components/icons.tsx'
+import { NodeConfigBadges } from './components/NodeConfigBadges.tsx'
 import { OrgTree } from './components/OrgTree.tsx'
 import { RecoveryBanner } from './components/RecoveryBanner.tsx'
 import { ReportsPanel } from './components/ReportsPanel.tsx'
@@ -734,10 +732,6 @@ export const App = () => {
   const currentPreset = currentNode
     ? store.presets.find((p) => p.id === currentNode.preset_id)
     : undefined
-  const currentModeLabel = currentNode
-    ? (permissionModesForPreset(currentPreset).find((m) => m.id === currentNode.mode)?.label ??
-      currentNode.mode)
-    : ''
 
   const isNodeLive =
     currentNode &&
@@ -928,46 +922,18 @@ export const App = () => {
                       {currentNode.name}
                     </span>
                     <RoleBadge role={currentNode.role} size={14} />
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      {currentNode.startup_command ? (
-                        <span
-                          title={currentNode.startup_command}
-                          className="inline-flex max-w-[300px] items-center gap-1.5 truncate rounded-full bg-fill-1 px-2.5 py-0.5 font-mono text-[11.5px] text-muted"
-                        >
-                          <Terminal size={12} strokeWidth={1.85} className="shrink-0 text-accent" />
-                          <span className="truncate">{currentNode.startup_command}</span>
-                        </span>
-                      ) : (
-                        <>
-                          <span className="shrink-0 rounded-full bg-fill-1 px-2.5 py-0.5 text-[12px] font-medium text-muted">
-                            {currentPreset?.display_name ?? currentNode.preset_id}
-                          </span>
-                          {currentNode.model && (
-                            <span className="max-w-[180px] truncate rounded-full bg-fill-1 px-2.5 py-0.5 font-mono text-[11.5px] text-muted">
-                              {currentNode.model}
-                            </span>
-                          )}
-                          <span className="shrink-0 rounded-full bg-fill-1 px-2.5 py-0.5 text-[12px] text-muted">
-                            {currentModeLabel}
-                          </span>
-                        </>
-                      )}
-                      {currentNode.session_id && (
-                        <button
-                          type="button"
-                          title={`已绑定会话 ${currentNode.session_id}（重启自动接续，点击复制）`}
-                          onClick={() => {
-                            void navigator.clipboard
-                              .writeText(currentNode.session_id ?? '')
-                              .then(() => toast.success('已复制 Session ID'))
-                              .catch(reportError)
-                          }}
-                          className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85"
-                        >
-                          <Link2 size={11} strokeWidth={2} />
-                          <span>{formatShortSessionId(currentNode.session_id)}</span>
-                        </button>
-                      )}
+                    <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+                      <NodeConfigBadges
+                        node={currentNode}
+                        preset={currentPreset}
+                        presets={store.presets}
+                        onCopySessionId={(sessionId) => {
+                          void navigator.clipboard
+                            .writeText(sessionId)
+                            .then(() => toast.success('已复制 Session ID'))
+                            .catch(reportError)
+                        }}
+                      />
                     </div>
                     <StatusDot status={currentNode.status} size="md" />
                   </div>

@@ -37,6 +37,7 @@ import {
   validateSwitchRequest,
 } from './handoff.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
+import { detectStaticNodeModel } from './model-discovery.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -74,6 +75,7 @@ export class StudioService {
   private readonly interactions = new Map<string, NodeInteractionState>()
   private readonly activeInteractionKeys = new Map<string, string>()
   private readonly dismissedInteractionKeys = new Map<string, string>()
+  private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
 
   constructor(
@@ -149,11 +151,39 @@ export class StudioService {
     return { ok: true }
   }
 
+  private staticModelFields(node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>) {
+    const detected = node.model?.trim() ? null : detectStaticNodeModel(this.db, node)
+    return {
+      detected_model: detected,
+      detected_model_source: detected ? ('config' as const) : null,
+    }
+  }
+
+  private backfillStaticModels(nodes: AgentNode[]) {
+    const presets = this.db.listPresets()
+    for (const node of nodes) {
+      if (this.staticModelProbed.has(node.id)) continue
+      this.staticModelProbed.add(node.id)
+      if (node.model?.trim() || node.detected_model || node.detected_model_source) continue
+      const detected = detectStaticNodeModel(this.db, node, presets)
+      if (detected) {
+        this.db.updateNode(node.id, {
+          detected_model: detected,
+          detected_model_source: 'config',
+        })
+        node.detected_model = detected
+        node.detected_model_source = 'config'
+      }
+    }
+  }
+
   snapshot(): StudioSnapshot {
+    const nodes = this.db.listNodes()
+    this.backfillStaticModels(nodes)
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
-      nodes: this.db.listNodes(),
+      nodes,
       presets: this.db.listPresets(),
       handoffs: [...this.handoffs.values()],
       interactions: [...this.interactions.values()],
@@ -566,6 +596,7 @@ export class StudioService {
       created_at: now,
       updated_at: now,
     }
+    const rootModel = startupCommand ? null : input.model?.trim() || null
     const root: AgentNode = {
       id: rootId,
       task_id: task.id,
@@ -574,7 +605,12 @@ export class StudioService {
       role: 'leader',
       emoji: null,
       preset_id: presetId,
-      model: startupCommand ? null : input.model?.trim() || null,
+      model: rootModel,
+      ...this.staticModelFields({
+        preset_id: presetId,
+        model: rootModel,
+        startup_command: startupCommand,
+      }),
       mode: startupCommand ? 'default' : (input.mode ?? 'default'),
       startup_command: startupCommand,
       cwd: project.root_dir,
@@ -669,6 +705,7 @@ export class StudioService {
       ? 'default'
       : (input.mode ?? parent.mode ?? 'default')
     const name = this.uniqueNodeName(task.id, input.name)
+    const nodeModel = startupCommand ? null : input.model?.trim() || null
 
     const { node } = this.db.createNode({
       task_id: task.id,
@@ -677,7 +714,12 @@ export class StudioService {
       role,
       emoji: null,
       preset_id: presetId,
-      model: startupCommand ? null : input.model?.trim() || null,
+      model: nodeModel,
+      ...this.staticModelFields({
+        preset_id: presetId,
+        model: nodeModel,
+        startup_command: startupCommand,
+      }),
       mode,
       startup_command: startupCommand,
       cwd,
@@ -985,9 +1027,24 @@ export class StudioService {
       frozenTerminalPath = artifact.frozenTerminalPath
     }
 
+    const sameLaunchTarget =
+      prevNode.preset_id === nextPresetId && (prevNode.startup_command ?? null) === nextStartupCmd
+    const nextDetected =
+      !nextModel && sameLaunchTarget && prevNode.detected_model_source === 'session'
+        ? {
+            detected_model: prevNode.detected_model ?? null,
+            detected_model_source: prevNode.detected_model_source,
+          }
+        : this.staticModelFields({
+            preset_id: nextPresetId,
+            model: nextModel,
+            startup_command: nextStartupCmd,
+          })
+
     this.db.updateNode(prevNode.id, {
       preset_id: nextPresetId,
       model: nextModel,
+      ...nextDetected,
       mode: nextMode,
       startup_command: nextStartupCmd,
       session_id: nextSessionId,

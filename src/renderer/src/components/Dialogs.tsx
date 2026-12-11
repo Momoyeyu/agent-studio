@@ -7,7 +7,6 @@ import {
   Copy,
   FileText,
   FolderOpen,
-  Link2,
   Loader2,
   RotateCw,
 } from 'lucide-react'
@@ -26,7 +25,6 @@ import {
 } from '@/ui'
 import { stripSessionResumeArgs } from '../../../shared/handoff-command.ts'
 import {
-  formatShortSessionId,
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
   preferredPermissionMode,
@@ -49,6 +47,7 @@ import {
   type SwitchHandoffSubmitInput,
 } from '../switch-handoff.ts'
 import { CliIcon } from './icons.tsx'
+import { NodeConfigBadges } from './NodeConfigBadges.tsx'
 
 export { ConfirmDialog, Modal } from '@/ui'
 
@@ -841,10 +840,6 @@ export const SwitchAgentDialog = ({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const currentPreset = useMemo(
-    () => presets.find((p) => p.id === node.preset_id),
-    [presets, node.preset_id]
-  )
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
   const modeOptions = useMemo(() => permissionModesForPreset(selectedPreset), [selectedPreset])
   const usingCustomCommand = Boolean(startupCommand.trim())
@@ -955,10 +950,6 @@ export const SwitchAgentDialog = ({
     }
   }
 
-  const currentCliTitle = node.startup_command
-    ? node.startup_command
-    : (currentPreset?.display_name ?? node.preset_id)
-
   return (
     <Modal
       open
@@ -994,23 +985,7 @@ export const SwitchAgentDialog = ({
             startupCommand={node.startup_command}
             size={16}
           />
-          <span className="max-w-[260px] truncate font-medium text-ink" title={currentCliTitle}>
-            {currentCliTitle}
-          </span>
-          {!node.startup_command && node.model && (
-            <span className="max-w-[160px] truncate rounded-full bg-fill-2 px-2 py-0.5 font-mono text-[11.5px] text-muted">
-              {node.model}
-            </span>
-          )}
-          {currentSessionId && (
-            <span
-              title={currentSessionId}
-              className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent"
-            >
-              <Link2 size={11} strokeWidth={2} />
-              {formatShortSessionId(currentSessionId)}
-            </span>
-          )}
+          <NodeConfigBadges node={node} presets={presets} surface="fill-2" />
         </div>
 
         <div className="space-y-3.5">
