@@ -2,6 +2,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { COMMANDS } from '../../src/cli/commands/index.ts'
+import { USAGE } from '../../src/cli/format.ts'
 import {
   BUILTIN_PRESET_IDS,
   PUBLIC_CLI_CAPABILITIES,
@@ -151,22 +153,19 @@ describe('GitHub Pages preset catalog sync', () => {
 })
 
 describe('CLI & skill documentation accuracy', () => {
-  const cliSource = readFileSync(join(REPO_ROOT, 'src', 'cli', 'studio.ts'), 'utf8')
-
-  it('keeps studio.ts USAGE, switch cases, docs/index.html COMMANDS, and references/cli.md in sync', () => {
-    const usage = cliSource.match(/const USAGE = `([\s\S]*?)`/)?.[1] ?? ''
-    expect(usage).not.toBe('')
-    const usageCommands = extractUsageCommands(usage)
+  it('keeps CLI USAGE, command registry, docs/index.html COMMANDS, and references/cli.md in sync', () => {
+    expect(USAGE).not.toBe('')
+    const usageCommands = extractUsageCommands(USAGE)
     expect(usageCommands.length).toBeGreaterThanOrEqual(19)
     expect(usageCommands).toEqual(expect.arrayContaining(['move', 'keys', 'respond', 'escalate']))
 
-    const implementedHeads = new Set([...cliSource.matchAll(/case '([a-z-]+)':/g)].map((m) => m[1]))
+    const implementedHeads = new Set(Object.keys(COMMANDS))
     const docsCommands = extractDocsCommandIds(INDEX_HTML)
     for (const cmd of usageCommands) {
       const head = cmd.split(' ')[0]
       expect(
         implementedHeads.has(head ?? ''),
-        `USAGE command "${cmd}" must have a switch case in studio.ts`
+        `USAGE command "${cmd}" must have a CLI command handler`
       ).toBe(true)
       expect(docsCommands, `docs/index.html COMMANDS must document "${cmd}"`).toContain(cmd)
       expect(
