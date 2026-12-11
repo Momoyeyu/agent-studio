@@ -198,10 +198,7 @@ const detectInteractivePromptLines = (
   nonEmpty: string[],
   busyScreen = isAgentBusyLines(nonEmpty)
 ): InteractivePromptMatch | null => {
-  if (nonEmpty.length === 0) return null
-  if (busyScreen && !isInteractiveDialogWithCancelFooter(nonEmpty)) {
-    return null
-  }
+  if (nonEmpty.length === 0 || busyScreen) return null
   const recent = nonEmpty.slice(-28)
   const lastIndex = recent.length - 1
   if (lastIndex < 0) return null
