@@ -27,7 +27,7 @@ const waitFor = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (await predicate()) return
-    await new Promise((r) => setTimeout(r, 60))
+    await new Promise((r) => setTimeout(r, 20))
   }
   throw new Error('Timed out waiting for condition')
 }
@@ -158,14 +158,12 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
 
   const startProbe = async (presetId: string, name: string): Promise<AgentNode> => {
     const project = kernel.service.createProject({ name: `p-${name}`, root_dir: rootDir })
-    const { task, root } = await kernel.service.createTask({
+    const { root } = await kernel.service.createTask({
       project_id: project.id,
       name: `t-${name}`,
       preset_id: presetId,
+      root_name: name,
     })
-    await kernel.service.renameNode(task.id, root.id, name)
-    await kernel.pty.stop(root.id)
-    await kernel.pty.start(root.id)
     await waitFor(() => kernel.pty.peek(root, 20).includes(`KEYPROBE READY ${name}`))
     const node = kernel.db.getNode(root.id)
     if (!node) throw new Error(`Missing root node ${root.id}`)
@@ -173,10 +171,11 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
   }
 
   const runProbeCommand = async (node: AgentNode, command: string) => {
+    const marker = `PROBE_OK ${command}`
+    const before = kernel.pty.getHistory(node).split(marker).length
     kernel.pty.writeInput(node.id, `PROBE:${command}\r`)
-    await waitFor(() => kernel.pty.peek(node, 30).includes(`PROBE_OK ${command}`))
-    // Let the emitted escape sequence fully flush through PtyManager's headless parser.
-    await new Promise((r) => setTimeout(r, 80))
+    // fake-cli emits the escape sequence before PROBE_OK; peek/getSnapshotAsync flush headless writes.
+    await waitFor(() => kernel.pty.getHistory(node).split(marker).length > before)
   }
 
   it('QA-1: concurrent human keystrokes during paste→Enter never splice into the pasted payload', async () => {
@@ -185,7 +184,10 @@ describe('Shortcuts + QA-1 + Kitty snapshot real PTY integration', () => {
 
     const submitting = kernel.pty.submitPrompt(node.id, prompt, { verifySubmit: true })
     await waitFor(
-      () => kernel.pty.peek(node, 30).includes(`HEX[${hexOf(`\u001b[200~${prompt}\u001b[201~`)}]`),
+      () =>
+        extractHexChunks(kernel.pty.peek(node, 40))
+          .join('')
+          .includes(hexOf(`\u001b[200~${prompt}\u001b[201~`)),
       4000
     )
     kernel.pty.writeInput(node.id, 'X')

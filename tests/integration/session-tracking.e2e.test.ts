@@ -28,7 +28,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const waitFor = async (
   predicate: () => boolean | Promise<boolean>,
   timeoutMs = 10000,
-  intervalMs = 50,
+  intervalMs = 25,
   describeState?: () => string
 ) => {
   const deadline = Date.now() + timeoutMs
@@ -197,7 +197,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const rootSession = extractSessionId(k1, root, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(root.id)?.session_id === rootSession)
 
-    await sleep(300)
     const worker1 = await k1.service.recruit({
       task_id: task.id,
       parent_id: root.id,
@@ -208,7 +207,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const w1Session = extractSessionId(k1, worker1, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(worker1.id)?.session_id === w1Session)
 
-    await sleep(300)
     const worker2 = await k1.service.recruit({
       task_id: task.id,
       parent_id: root.id,
@@ -219,7 +217,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const w2Session = extractSessionId(k1, worker2, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(worker2.id)?.session_id === w2Session)
 
-    await sleep(800)
     expect(new Set([rootSession, w1Session, w2Session]).size).toBe(3)
     expect(k1.db.getNode(root.id)?.session_id).toBe(rootSession)
     expect(k1.db.getNode(worker1.id)?.session_id).toBe(w1Session)
@@ -246,7 +243,9 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
       }
     )
 
-    await sleep(600)
+    await sleep(400)
+    k1.pty.flushSessionCapture(root.id)
+    k1.pty.flushSessionCapture(worker2.id)
     expect(k1.db.getNode(root.id)?.session_id).toBe(rootSession)
     expect(k1.db.getNode(worker2.id)?.session_id).toBe(w2Session)
   }, 25000)
@@ -315,7 +314,8 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(resumedId).not.toBe(beforeSwitch)
     await waitFor(() => k1.db.getNode(worker.id)?.session_id === resumedId)
 
-    await sleep(500)
+    k1.pty.flushSessionCapture(root.id)
+    k1.pty.flushSessionCapture(worker.id)
     expect(k1.db.getNode(root.id)?.session_id).toBe(rootSession)
     expect(k1.db.getNode(worker.id)?.session_id).toBe(resumedId)
   }, 25000)
@@ -357,15 +357,17 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     await waitFor(() => k1.db.getNode(worker.id)?.status === 'idle')
     expect(k1.db.getNode(worker.id)?.session_id).toBe(w1Session)
 
-    // Wait past the 10s startup resume window so the restarted node is treated as bound.
-    await sleep(10500)
-
+    // Root /clears while the restarted worker is still inside its startup resume window.
+    // Exact 10s resume-window boundaries are covered deterministically in session-disambiguation.test.ts.
     k1.pty.writeInput(root.id, '/clear\r')
     await waitFor(() => k1.pty.getHistory(root).includes('CLEARED[ip-root]'))
     const rootCleared = extractSessionId(k1, root, 'CLEARED')
+    k1.pty.writeInput(root.id, 'root after clear\r')
+    await waitFor(() => k1.pty.getHistory(root).includes('ACK[ip-root] root after clear'))
     await waitFor(() => k1.db.getNode(root.id)?.session_id === rootCleared)
 
-    await sleep(1800)
+    await sleep(400)
+    k1.pty.flushSessionCapture(worker.id)
     expect(k1.db.getNode(root.id)?.session_id).toBe(rootCleared)
     expect(k1.db.getNode(worker.id)?.session_id).toBe(w1Session)
   }, 30000)
@@ -463,8 +465,8 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
           )
           .join(' | ')
     )
-    await sleep(600)
     for (const node of nodes) {
+      k2.pty.flushSessionCapture(node.id)
       expect(k2.db.getNode(node.id)?.session_id).toBe(postRestoreIds.get(node.id))
     }
   }, 30000)
@@ -579,7 +581,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
       args: [fixturePath],
       env: {
         CLAUDE_CONFIG_DIR: configDir,
-        FAKE_RESUME_INPLACE: '1',
         FAKE_SESSION_LAZY_WRITE: '1',
       },
     })
@@ -588,21 +589,28 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
         const phase = k2.recovery.getStatus().phase
         return phase === 'completed' || phase === 'cancelled'
       },
-      22000,
+      15000,
       50,
       () => JSON.stringify(k2.recovery.getStatus())
     )
+    const restoredIds = new Map<string, string>()
     for (const node of nodes) {
       await waitFor(() => k2.pty.getHistory(node).includes(`SESSION_READY[${node.name}]`))
-      const restoredId = expectedIds.get(node.id)!
-      expect(k2.pty.getHistory(node)).toContain(`RESUME_ARG[${node.name}]=${restoredId}`)
+      const preRestartId = expectedIds.get(node.id)!
+      const forkedId = extractSessionId(k2, node, 'SESSION_READY')
+      expect(k2.pty.getHistory(node)).toContain(`RESUME_ARG[${node.name}]=${preRestartId}`)
       expect(k2.pty.getHistory(node)).toContain(`SESSION_ID_ARG[${node.name}]=<none>`)
-      expect(k2.db.getNode(node.id)?.session_id).toBe(restoredId)
+      expect(forkedId).not.toBe(preRestartId)
+      restoredIds.set(node.id, forkedId)
     }
-    await sleep(500)
-    assertTranscriptOwnership(expectedIds)
+    expect(new Set(restoredIds.values()).size).toBe(3)
+    await waitFor(() =>
+      nodes.every((node) => k2.db.getNode(node.id)?.session_id === restoredIds.get(node.id))
+    )
+    assertTranscriptOwnership(restoredIds)
     for (const node of nodes) {
-      expect(k2.db.getNode(node.id)?.session_id).toBe(expectedIds.get(node.id))
+      k2.pty.flushSessionCapture(node.id)
+      expect(k2.db.getNode(node.id)?.session_id).toBe(restoredIds.get(node.id))
     }
   }, 40000)
 
@@ -664,6 +672,8 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     writeFileSync(join(barrierDir, 'mtime'), String(Date.now()))
     for (const node of nodes) {
       k1.pty.writeInput(node.id, `seed turn for ${node.name}\r`)
+    }
+    for (const node of nodes) {
       await waitFor(() =>
         k1.pty.getHistory(node).includes(`ACK[${node.name}] seed turn for ${node.name}`)
       )
@@ -683,8 +693,9 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     expect(new Set(clearedIds.values()).size).toBe(3)
 
     // Empty lineage-less /clear files must NOT be claimed by mtime coin-flip while peers wait.
-    await sleep(700)
+    await sleep(400)
     for (const node of nodes) {
+      k1.pty.flushSessionCapture(node.id)
       expect(k1.db.getNode(node.id)?.session_id).toBe(preClearIds.get(node.id))
     }
 
@@ -717,7 +728,6 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
 
     const slug = realpathSync(rootDir).replace(/[^a-zA-Z0-9]/g, '-')
     const transcriptDir = join(configDir, 'projects', slug)
-    await sleep(400)
     for (const node of nodes) {
       expect(k1.db.getNode(node.id)?.session_id).toBe(clearedIds.get(node.id))
       const content = readFileSync(join(transcriptDir, `${clearedIds.get(node.id)}.jsonl`), 'utf8')
@@ -738,9 +748,9 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
       setEnv('HOME', home)
       const dbPath = join(home, 'studio.db')
 
-      const wrapperHome = join(home, '.recode', 'harnesses', 'claude', 'home', '.claude')
+      const wrapperHome = join(home, '.custom-harness', 'harnesses', 'claude', 'home', '.claude')
       mkdirSync(wrapperHome, { recursive: true })
-      const wrapperPath = join(binDir, 'recode')
+      const wrapperPath = join(binDir, 'custom-harness')
       writeFileSync(
         wrapperPath,
         `#!/bin/sh\nexport CLAUDE_CONFIG_DIR="${wrapperHome}"\nexec "${process.execPath}" "${fixturePath}" "$@"\n`
