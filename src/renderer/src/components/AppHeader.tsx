@@ -8,6 +8,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react'
+import { useState } from 'react'
 import {
   Button,
   cn,
@@ -23,7 +24,9 @@ import {
 } from '@/ui'
 import type { AgentNode, CommandPreset, Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
+import { isCompactHeaderWidth } from './header-layout.ts'
 import { BrandMark, CliIcon, RoleBadge } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
@@ -117,6 +120,9 @@ export const AppHeader = ({
 }: AppHeaderProps) => {
   const { copy } = useCopy()
   const titlebarInset = useTitlebarInset()
+  const [headerElement, setHeaderElement] = useState<HTMLDivElement | null>(null)
+  const headerWidth = useElementWidth(headerElement)
+  const isCompactHeader = isCompactHeaderWidth(headerWidth)
   const rightInsetStyle = titlebarInset > 0 ? { paddingRight: titlebarInset } : undefined
   const reportsToggle = task ? (
     <ReportsToggle
@@ -248,6 +254,7 @@ export const AppHeader = ({
           </div>
 
           <div
+            ref={setHeaderElement}
             className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pr-4 pl-4"
             style={rightInsetStyle}
           >
@@ -278,6 +285,7 @@ export const AppHeader = ({
                   <NodeActions
                     node={node}
                     starting={startingNode}
+                    isCompactHeader={isCompactHeader}
                     onHandoffNode={onHandoffNode}
                     onStart={onStartNode}
                     onDelete={onDeleteNode}
