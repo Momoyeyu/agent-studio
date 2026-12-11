@@ -343,12 +343,30 @@ export interface PresetModelsResult {
   default_model: string | null
 }
 
+export interface RuntimeSyncFailure {
+  path: string
+  error: string
+}
+
+export interface CliShimStatus {
+  bin_dir: string
+  up_to_date: boolean
+  installed_paths: string[]
+  targets: string[]
+  failures: RuntimeSyncFailure[]
+}
+
 export interface SkillStatus {
   installed: boolean
   up_to_date: boolean
   installed_paths: string[]
   missing_paths: string[]
   targets: string[]
+  skill_hash: string
+  auto_updated: boolean
+  last_sync_at: string | null
+  sync_errors: RuntimeSyncFailure[]
+  cli_shim: CliShimStatus
 }
 
 export interface ClipboardImageResult {
