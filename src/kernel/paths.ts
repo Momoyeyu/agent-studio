@@ -1,11 +1,25 @@
 import { execFile } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
-import { delimiter, join, resolve } from 'node:path'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import type { CliShimStatus, RuntimeSyncFailure } from '../shared/types.ts'
 
 const execFileAsync = promisify(execFile)
+const moduleDir = dirname(fileURLToPath(import.meta.url))
 
 export const studioHome = (): string =>
   process.env.AGENT_STUDIO_HOME?.trim() || join(homedir(), '.agent-studio')
@@ -14,6 +28,14 @@ export const defaultDbPath = (): string =>
   process.env.AGENT_STUDIO_DB?.trim() || join(studioHome(), 'studio.db')
 
 export const cliBinDir = (): string => join(studioHome(), 'bin')
+
+export const resolveCliEntry = (): string => {
+  const override = process.env.AGENT_STUDIO_CLI_ENTRY?.trim()
+  if (override) return override
+  const compiled = resolve(moduleDir, '../cli/studio.js')
+  if (existsSync(compiled)) return compiled
+  return resolve(moduleDir, '../cli/studio.ts')
+}
 
 export const resolveTaskDir = (projectRootDir: string, taskId: string): string =>
   join(projectRootDir, '.agent-studio', 'tasks', taskId)
@@ -137,26 +159,166 @@ export const mergeEnvPath = (
 const quoteCmd = (value: string): string => `"${value.replaceAll('%', '%%')}"`
 const quotePs1 = (value: string): string => `'${value.replaceAll("'", "''")}'`
 
-export const ensureCliShims = (
+const ATOMIC_RENAME_BACKOFF_MS = [50, 100, 200, 400] as const
+const waitArray = new Int32Array(new SharedArrayBuffer(4))
+let tempFileSeq = 0
+
+export const formatSyncError = (err: unknown): string => {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  const message = err instanceof Error ? err.message : String(err)
+  return code && !message.includes(code) ? `${code}: ${message}` : message
+}
+
+const isRetryableReplaceError = (err: unknown): boolean => {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+}
+
+const hasExecutableBit = (mode: number): boolean => (mode & 0o111) !== 0
+
+export const isFileUpToDate = (
+  targetPath: string,
+  content: Buffer,
+  executable = false
+): boolean => {
+  try {
+    const stat = statSync(targetPath)
+    if (!stat.isFile()) return false
+    if (executable && process.platform !== 'win32' && !hasExecutableBit(stat.mode)) return false
+    return readFileSync(targetPath).equals(content)
+  } catch {
+    return false
+  }
+}
+
+export const writeFileAtomicSync = (
+  targetPath: string,
+  content: Buffer | string,
+  executable = false
+): void => {
+  const dir = dirname(targetPath)
+  mkdirSync(dir, { recursive: true })
+  tempFileSeq += 1
+  const tmpPath = join(
+    dir,
+    `.${basename(targetPath)}.${process.pid}.${tempFileSeq.toString(36)}-${randomBytes(4).toString('hex')}.tmp`
+  )
+  try {
+    writeFileSync(tmpPath, content)
+    if (executable && process.platform !== 'win32') chmodSync(tmpPath, 0o755)
+    for (let attempt = 0; ; attempt++) {
+      try {
+        renameSync(tmpPath, targetPath)
+        return
+      } catch (err) {
+        const delay = ATOMIC_RENAME_BACKOFF_MS[attempt]
+        if (delay === undefined || !isRetryableReplaceError(err)) throw err
+        Atomics.wait(waitArray, 0, 0, delay)
+      }
+    }
+  } finally {
+    try {
+      rmSync(tmpPath, { force: true })
+    } catch {
+      // best-effort cleanup of temporary file
+    }
+  }
+}
+
+export interface CliShimArtifact {
+  path: string
+  content: Buffer
+  executable: boolean
+}
+
+export const buildCliShimArtifacts = (
   cliEntryPath: string,
-  platform: NodeJS.Platform = process.platform
-): string => {
-  const binDir = cliBinDir()
-  mkdirSync(binDir, { recursive: true })
+  platform: NodeJS.Platform = process.platform,
+  binDir: string = cliBinDir()
+): CliShimArtifact[] => {
   const nodePath = process.execPath
   const isWindows = platform === 'win32'
   const quoteSh = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
   const shScript = `#!/bin/sh\nexec ${quoteSh(nodePath)} ${quoteSh(cliEntryPath)} "$@"\n`
   const cmdScript = `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${quoteCmd(nodePath)} ${quoteCmd(cliEntryPath)} %*\r\nexit /b %ERRORLEVEL%\r\n`
   const ps1Script = `& ${quotePs1(nodePath)} ${quotePs1(cliEntryPath)} @args\r\nexit $LASTEXITCODE\r\n`
+  const artifacts: CliShimArtifact[] = []
   for (const name of ['studio', 'agent-studio']) {
     if (isWindows) {
-      writeFileSync(join(binDir, `${name}.cmd`), cmdScript, 'utf8')
-      writeFileSync(join(binDir, `${name}.ps1`), ps1Script, 'utf8')
+      artifacts.push(
+        {
+          path: join(binDir, `${name}.cmd`),
+          content: Buffer.from(cmdScript, 'utf8'),
+          executable: false,
+        },
+        {
+          path: join(binDir, `${name}.ps1`),
+          content: Buffer.from(ps1Script, 'utf8'),
+          executable: false,
+        }
+      )
     }
-    const shimPath = join(binDir, name)
-    writeFileSync(shimPath, shScript, 'utf8')
-    if (!isWindows) chmodSync(shimPath, 0o755)
+    artifacts.push({
+      path: join(binDir, name),
+      content: Buffer.from(shScript, 'utf8'),
+      executable: !isWindows,
+    })
+  }
+  return artifacts
+}
+
+export const getCliShimStatus = (
+  cliEntryPath: string,
+  binDir: string = cliBinDir(),
+  platform: NodeJS.Platform = process.platform,
+  syncFailures: RuntimeSyncFailure[] = []
+): CliShimStatus => {
+  const artifacts = buildCliShimArtifacts(cliEntryPath, platform, binDir)
+  const installedPaths: string[] = []
+  const failures: RuntimeSyncFailure[] = []
+  for (const item of artifacts) {
+    if (!existsSync(item.path)) {
+      failures.push({ path: item.path, error: 'missing' })
+      continue
+    }
+    installedPaths.push(item.path)
+    if (!isFileUpToDate(item.path, item.content, item.executable)) {
+      failures.push({ path: item.path, error: 'outdated' })
+    }
+  }
+  for (const failure of syncFailures) {
+    const existing = failures.find((f) => f.path === failure.path)
+    if (existing) existing.error = failure.error
+    else if (artifacts.some((a) => a.path === failure.path)) failures.push(failure)
+  }
+  return {
+    bin_dir: binDir,
+    up_to_date: failures.length === 0,
+    installed_paths: installedPaths,
+    targets: artifacts.map((item) => item.path),
+    failures,
+  }
+}
+
+export const ensureCliShims = (
+  cliEntryPath: string,
+  platform: NodeJS.Platform = process.platform,
+  failures: RuntimeSyncFailure[] = []
+): string => {
+  const binDir = cliBinDir()
+  try {
+    mkdirSync(binDir, { recursive: true })
+  } catch (err) {
+    failures.push({ path: binDir, error: formatSyncError(err) })
+    return binDir
+  }
+  for (const item of buildCliShimArtifacts(cliEntryPath, platform, binDir)) {
+    if (isFileUpToDate(item.path, item.content, item.executable)) continue
+    try {
+      writeFileAtomicSync(item.path, item.content, item.executable)
+    } catch (err) {
+      failures.push({ path: item.path, error: formatSyncError(err) })
+    }
   }
   return binDir
 }
