@@ -10,12 +10,7 @@ import {
   shell,
 } from 'electron'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
-import type {
-  ClipboardImageResult,
-  CommandPresetInput,
-  RecoverySettings,
-  StudioSnapshot,
-} from '../shared/types.ts'
+import type { ClipboardImageResult, RecoverySettings, StudioSnapshot } from '../shared/types.ts'
 import { persistClipboardImage, scheduleUnusedClipboardImageCleanup } from './clipboard-image.ts'
 import type { KernelClient } from './kernel-client.ts'
 
@@ -73,86 +68,47 @@ export const openExternalUrl = async (rawUrl: unknown): Promise<boolean> => {
   }
 }
 
+const RPC_FORWARD_CHANNELS = [
+  [IPC.SNAPSHOT, 'snapshot'],
+  [IPC.PROJECT_CREATE, 'project.create'],
+  [IPC.PROJECT_RENAME, 'project.rename'],
+  [IPC.PROJECT_DELETE, 'project.delete'],
+  [IPC.TASK_CREATE, 'task.create'],
+  [IPC.TASK_RENAME, 'task.rename'],
+  [IPC.TASK_DELETE, 'task.delete'],
+  [IPC.NODE_RECRUIT, 'node.recruit'],
+  [IPC.NODE_RENAME, 'node.rename'],
+  [IPC.NODE_MOVE, 'node.move'],
+  [IPC.NODE_START, 'node.start'],
+  [IPC.NODE_RESTART, 'node.restart'],
+  [IPC.NODE_STOP, 'node.stop'],
+  [IPC.NODE_DELETE, 'node.delete'],
+  [IPC.NODE_SET_SESSION, 'node.setSession'],
+  [IPC.NODE_SWITCH, 'node.switch'],
+  [IPC.NODE_RETRY_HANDOFF, 'node.retryHandoff'],
+  [IPC.NODE_DISMISS_HANDOFF, 'node.dismissHandoff'],
+  [IPC.NODE_DISMISS_INTERACTION, 'node.dismissInteraction'],
+  [IPC.NODE_MARK_READ, 'node.markRead'],
+  [IPC.MESSAGE_SEND, 'message.send'],
+  [IPC.TERMINAL_RESIZE, 'terminal.resize'],
+  [IPC.TERMINAL_HISTORY, 'terminal.history'],
+  [IPC.PRESET_UPSERT, 'preset.upsert'],
+  [IPC.PRESET_DELETE, 'preset.delete'],
+  [IPC.PRESET_MODELS, 'preset.models'],
+  [IPC.SKILL_STATUS, 'skill.status'],
+  [IPC.SKILL_INSTALL, 'skill.install'],
+  [IPC.REPORT_LIST, 'report.list'],
+  [IPC.REPORT_DELETE, 'report.delete'],
+  [IPC.REPORT_MARK_READ, 'report.markRead'],
+] as const
+
 export const registerIpcHandlers = (
   kernel: KernelClient,
   getMainWindow: () => BaseWindow | null
 ) => {
-  guarded(IPC.SNAPSHOT, () => kernel.call('snapshot'))
-
-  guarded(
-    IPC.PROJECT_CREATE,
-    (_e, input: { name: string; root_dir: string; emoji?: string | null }) =>
-      kernel.call('project.create', input)
-  )
-  guarded(IPC.PROJECT_RENAME, (_e, input: { id: string; name: string }) =>
-    kernel.call('project.rename', input)
-  )
-  guarded(IPC.PROJECT_DELETE, (_e, input: { id: string }) => kernel.call('project.delete', input))
-
-  guarded(IPC.TASK_CREATE, (_e, input: Record<string, unknown>) =>
-    kernel.call('task.create', input)
-  )
-  guarded(IPC.TASK_RENAME, (_e, input: { id: string; name: string }) =>
-    kernel.call('task.rename', input)
-  )
-  guarded(IPC.TASK_DELETE, (_e, input: { id: string }) => kernel.call('task.delete', input))
-
-  guarded(IPC.NODE_RECRUIT, (_e, input: Record<string, unknown>) =>
-    kernel.call('node.recruit', input)
-  )
-  guarded(IPC.NODE_RENAME, (_e, input: { task_id: string; target: string; name: string }) =>
-    kernel.call('node.rename', input)
-  )
-  guarded(
-    IPC.NODE_MOVE,
-    (
-      _e,
-      input: {
-        task_id: string
-        target: string
-        parent: string
-        position?: 'inside' | 'before' | 'after'
-      }
-    ) => kernel.call('node.move', input)
-  )
-  guarded(IPC.NODE_START, (_e, input: { task_id: string; target: string }) =>
-    kernel.call('node.start', input)
-  )
-  guarded(IPC.NODE_RESTART, (_e, input: { task_id: string; target: string }) =>
-    kernel.call('node.restart', input)
-  )
-  guarded(IPC.NODE_STOP, (_e, input: { task_id: string; target: string }) =>
-    kernel.call('node.stop', input)
-  )
-  guarded(IPC.NODE_DELETE, (_e, input: { task_id: string; target: string; recursive?: boolean }) =>
-    kernel.call('node.delete', input)
-  )
-  guarded(
-    IPC.NODE_SET_SESSION,
-    (
-      _e,
-      input: { task_id: string; target: string; session_id: string | null; restart?: boolean }
-    ) => kernel.call('node.setSession', input)
-  )
-  guarded(IPC.NODE_SWITCH, (_e, input: Record<string, unknown>) =>
-    kernel.call('node.switch', input)
-  )
-  guarded(IPC.NODE_RETRY_HANDOFF, (_e, input: { task_id: string; target: string }) =>
-    kernel.call('node.retryHandoff', input)
-  )
-  guarded(IPC.NODE_DISMISS_HANDOFF, (_e, input: { node_id: string }) =>
-    kernel.call('node.dismissHandoff', input)
-  )
-  guarded(IPC.NODE_DISMISS_INTERACTION, (_e, input: { node_id: string }) =>
-    kernel.call('node.dismissInteraction', input)
-  )
-  guarded(IPC.NODE_MARK_READ, (_e, input: { task_id: string; node_id: string }) =>
-    kernel.call('node.markRead', input)
-  )
-
-  guarded(IPC.MESSAGE_SEND, (_e, input: Record<string, unknown>) =>
-    kernel.call('message.send', input)
-  )
+  for (const [channel, method] of RPC_FORWARD_CHANNELS) {
+    guarded(channel, (_e, input?: Record<string, unknown>) => kernel.call(method, input))
+  }
 
   onGuarded(IPC.TERMINAL_INPUT, (_e, input: { node_id?: unknown; data?: unknown }) => {
     if (typeof input?.node_id !== 'string' || typeof input?.data !== 'string') return
@@ -162,24 +118,9 @@ export const registerIpcHandlers = (
     if (typeof input?.node_id !== 'string') return
     void kernel.setTerminalComposing(input.node_id, input.composing === true).catch(() => undefined)
   })
-  guarded(IPC.TERMINAL_RESIZE, (_e, input: { node_id: string; cols: number; rows: number }) =>
-    kernel.call('terminal.resize', input)
-  )
-  guarded(IPC.TERMINAL_HISTORY, (_e, input: { node_id: string }) =>
-    kernel.call('terminal.history', input)
-  )
   guarded(IPC.TERMINAL_SUBSCRIBE, async (_e, input: { node_id?: unknown }) => {
     kernel.setActiveTerminal(typeof input?.node_id === 'string' ? input.node_id : null)
   })
-
-  guarded(IPC.PRESET_UPSERT, (_e, input: CommandPresetInput) =>
-    kernel.call('preset.upsert', input as unknown as Record<string, unknown>)
-  )
-  guarded(IPC.PRESET_DELETE, (_e, input: { id: string }) => kernel.call('preset.delete', input))
-  guarded(IPC.PRESET_MODELS, (_e, input: { id: string }) => kernel.call('preset.models', input))
-
-  guarded(IPC.SKILL_STATUS, () => kernel.call('skill.status'))
-  guarded(IPC.SKILL_INSTALL, () => kernel.call('skill.install'))
 
   guarded(IPC.SETTINGS_GET, () => kernel.getSettings())
   guarded(IPC.APP_INFO, async () => ({ version: app.getVersion(), platform: process.platform }))
@@ -257,13 +198,5 @@ export const registerIpcHandlers = (
           tempDir: app.getPath('temp'),
         })
       )
-  )
-
-  guarded(IPC.REPORT_LIST, (_e, input: { taskId: string }) => kernel.call('report.list', input))
-  guarded(IPC.REPORT_DELETE, (_e, input: { reportId: string }) =>
-    kernel.call('report.delete', input)
-  )
-  guarded(IPC.REPORT_MARK_READ, (_e, input: { taskId: string }) =>
-    kernel.call('report.markRead', input)
   )
 }
