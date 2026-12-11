@@ -2,7 +2,7 @@ import { ConfirmDialog, useToast } from '@/ui'
 import type { Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { WorkspaceDialogsState } from '../hooks/useWorkspaceDialogs.ts'
-import type { StudioStore } from '../store.ts'
+import type { useStudioStore } from '../store.ts'
 import {
   HandoffDetailDialog,
   HandoffDialog,
@@ -11,6 +11,8 @@ import {
   RenameDialog,
   TaskDialog,
 } from './Dialogs.tsx'
+
+type StudioStore = ReturnType<typeof useStudioStore>
 
 export const WorkspaceDialogs = ({
   store,

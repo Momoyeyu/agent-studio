@@ -15,6 +15,11 @@ import { RAIL_WIDTH } from './AppHeader.tsx'
 
 const IS_MAC = api.platform === 'darwin'
 
+const settingsTooltip = (showSkillDot: boolean): string => {
+  if (showSkillDot) return '设置（Skill / CLI 自动更新需处理）'
+  return IS_MAC ? '设置（⌘,）' : '设置（Ctrl+,）'
+}
+
 const ProjectRailItem = ({
   project,
   active,
@@ -127,13 +132,7 @@ export const ProjectRail = ({
           size="lg"
           active={settingsOpen}
           aria-expanded={settingsOpen}
-          tooltip={
-            showSkillDot
-              ? '设置（Skill / CLI 自动更新需处理）'
-              : IS_MAC
-                ? '设置（⌘,）'
-                : '设置（Ctrl+,）'
-          }
+          tooltip={settingsTooltip(showSkillDot)}
           tooltipSide="right"
           onClick={onToggleSettings}
         >
