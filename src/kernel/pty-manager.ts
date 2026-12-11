@@ -26,8 +26,13 @@ import {
 } from '../shared/session-prompts.ts'
 import {
   isBackspaceSeq,
+  isCtrlEnterSeq,
+  isCtrlNSeq,
+  isCtrlSSeq,
+  isCtrlXSeq,
   isDraftClearControlSeq,
   isForwardDeleteSeq,
+  isKernelAnsweredTerminalReply,
   isKittyKeyReleaseSeq,
   isModifiedNewlineSeq,
   isSubmitEnterSeq,
@@ -57,6 +62,7 @@ import {
   detectInteractiveBlocker,
   detectInteractivePrompt,
   encodeTerminalKey,
+  encodeTerminalKeySteps,
   type InteractivePromptMatch,
   isAgentBusyScreen,
   isPromptReady,
@@ -92,6 +98,7 @@ const SNAPSHOT_FLUSH_TIMEOUT_MS = 2000
 const USER_EMPTY_GRACE_MS = 1500
 const FLUSH_AFTER_SUBMIT_MS = 800
 const FLUSH_AFTER_CLEAR_MS = 450
+const CTRL_X_CHORD_WINDOW_MS = 3000
 const ACTIVE_CHECK_INTERVAL_MS = 300
 const QUIET_SETTLE_MS = 1100
 const INTERRUPT_RECHECK_MS = 350
@@ -435,6 +442,7 @@ interface LiveNode {
   userTyping: boolean
   userComposing: boolean
   lastUserKeyAt: number
+  pendingCtrlXAt: number
   userInputSeq: number
   userIdleTimer: NodeJS.Timeout | null
   flushTimer: NodeJS.Timeout | null
@@ -1110,14 +1118,19 @@ export class PtyManager {
       if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
     }
 
-    for (const key of keys) {
-      const encoded = encodeTerminalKey(
-        key,
-        entry.headless.modes.applicationCursorKeysMode,
-        kittyFlags
-      )
-      if (encoded.includes('\x0e') || encoded.includes('\x18')) {
+    const steps = encodeTerminalKeySteps(
+      keys,
+      entry.headless.modes.applicationCursorKeysMode,
+      kittyFlags
+    )
+    for (const encoded of steps) {
+      if (isCtrlNSeq(encoded) || isCtrlXSeq(encoded)) {
         this.noteSessionSwitchSignal(entry)
+      }
+      if (isCtrlXSeq(encoded)) {
+        entry.pendingCtrlXAt = Date.now()
+      } else if (isCtrlSSeq(encoded) || isCtrlEnterSeq(encoded) || isSubmitEnterSeq(encoded)) {
+        entry.pendingCtrlXAt = 0
       }
       await writeStep(encoded, delayMs)
     }
@@ -1420,6 +1433,9 @@ export class PtyManager {
       rows: initialSize.rows,
       scrollback: HEADLESS_SCROLLBACK,
       allowProposedApi: true,
+      vtExtensions: {
+        kittyKeyboard: true,
+      },
     })
     const serialize = new SerializeAddonCtor()
     headless.loadAddon(serialize as unknown as HeadlessTerminalAddon)
@@ -1495,6 +1511,7 @@ export class PtyManager {
       userTyping: false,
       userComposing: false,
       lastUserKeyAt: 0,
+      pendingCtrlXAt: 0,
       userInputSeq: 0,
       userIdleTimer: null,
       flushTimer: null,
@@ -1505,6 +1522,19 @@ export class PtyManager {
       writer: null as unknown as NodeInputWriter,
     }
     entryRef = entry
+
+    // Answer identity/keyboard/cursor queries (Kitty CSI ? u, XTVERSION, DA, CPR) directly
+    // from the kernel's headless terminal so background or not-yet-hydrated nodes negotiate
+    // extended keys within the CLI's startup probe window. OSC theme queries stay with the renderer.
+    headless.onData((reply) => {
+      if (this.live.get(nodeId) !== entry || entry.userStopped) return
+      if (!isKernelAnsweredTerminalReply(reply)) return
+      try {
+        entry.proc.write(reply)
+      } catch {
+        // Process may have exited between liveness check and reply.
+      }
+    })
 
     // Track DEC private modes that @xterm/addon-serialize@0.14 does not serialize yet.
     headless.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
@@ -2082,13 +2112,18 @@ export class PtyManager {
     return trailing ? data.slice(0, -trailing.length) : ''
   }
 
-  private trackUserTerminalInput(entry: LiveNode, data: string) {
-    if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return
+  private trackUserTerminalInput(entry: LiveNode, data: string): 'submit' | 'clear' | null {
+    if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
 
     // Ctrl+N / Ctrl+X (OpenCode leader, new-session shortcuts) may start a fresh session.
-    if (data.includes('\x0e') || data.includes('\x18')) {
+    if (data.includes('\x0e') || data.includes('\x18') || isCtrlNSeq(data) || isCtrlXSeq(data)) {
       this.noteSessionSwitchSignal(entry)
     }
+
+    const now = Date.now()
+    const inCtrlXChord =
+      entry.pendingCtrlXAt > 0 && now - entry.pendingCtrlXAt <= CTRL_X_CHORD_WINDOW_MS
+    entry.pendingCtrlXAt = isCtrlXSeq(data) ? now : 0
 
     const clearIdle = () => {
       if (entry.userIdleTimer) {
@@ -2102,12 +2137,8 @@ export class PtyManager {
         entry.flushTimer = null
       }
     }
-
-    // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
-    const submitPrefix = this.extractDirectSubmitText(data)
-    if (submitPrefix !== null) {
+    const finishDraftSubmit = () => {
       clearIdle()
-      this.appendPromptDraft(entry, submitPrefix)
       const wasSlash = entry.draftSlashCommand
       const submittedDraft = entry.promptDraft
       entry.promptDraft = ''
@@ -2124,7 +2155,21 @@ export class PtyManager {
       if (entry.deferredPrompts.length > 0) {
         this.scheduleDeferredFlush(entry.nodeId, FLUSH_AFTER_SUBMIT_MS)
       }
-      return
+    }
+
+    // Ctrl+Enter, Ctrl+X Ctrl+S, or Ctrl+X Enter submits/flushes the CLI queue immediately
+    // rather than stashing the draft like standalone Ctrl+S.
+    if (isCtrlEnterSeq(data) || (inCtrlXChord && (isCtrlSSeq(data) || isSubmitEnterSeq(data)))) {
+      finishDraftSubmit()
+      return 'submit'
+    }
+
+    // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
+    const submitPrefix = this.extractDirectSubmitText(data)
+    if (submitPrefix !== null) {
+      this.appendPromptDraft(entry, submitPrefix)
+      finishDraftSubmit()
+      return 'submit'
     }
 
     // Ctrl+C / Ctrl+U / Ctrl+D / Ctrl+S / standalone Esc (legacy or Kitty CSI u) clears/stashes draft.
@@ -2139,7 +2184,7 @@ export class PtyManager {
       if (entry.deferredPrompts.length > 0) {
         this.scheduleDeferredFlush(entry.nodeId, FLUSH_AFTER_CLEAR_MS)
       }
-      return
+      return 'clear'
     }
 
     // Shift+Enter / Alt+Enter / Ctrl+J adds a newline inside the active draft.
@@ -2150,7 +2195,7 @@ export class PtyManager {
       entry.userDraftChars = Math.max(1, entry.userDraftChars + 1)
       entry.userTyping = true
       entry.lastUserKeyAt = Date.now()
-      return
+      return null
     }
 
     // Backspace / Forward Delete
@@ -2178,7 +2223,7 @@ export class PtyManager {
           }
         }, USER_EMPTY_GRACE_MS)
       }
-      return
+      return null
     }
 
     // Arrow/cursor navigation (Up arrow can recall shell/CLI history into the input box).
@@ -2194,7 +2239,7 @@ export class PtyManager {
         clearFlush()
         entry.lastUserKeyAt = Date.now()
       }
-      return
+      return null
     }
 
     // Bracketed paste or normal printable text (ASCII / Unicode / CJK).
@@ -2213,6 +2258,7 @@ export class PtyManager {
       entry.userTyping = true
       entry.lastUserKeyAt = Date.now()
     }
+    return null
   }
 
   writeInput(nodeId: string, data: string) {
@@ -2223,8 +2269,8 @@ export class PtyManager {
     }
     entry.writer.writeUserInput(data, () => {
       if (this.live.get(nodeId) !== entry) return
-      this.trackUserTerminalInput(entry, data)
-      if (this.isDirectSubmitInput(data)) {
+      const tracked = this.trackUserTerminalInput(entry, data)
+      if (tracked === 'submit' || this.isDirectSubmitInput(data)) {
         entry.lastSubmitAt = Date.now()
         entry.lastUserKeyAt = 0
         entry.activeOutputChars = 0
@@ -2236,7 +2282,7 @@ export class PtyManager {
           if (this.live.get(nodeId) !== entry) return
           this.evaluateScreenStatus(nodeId, entry, 'quiet')
         }, QUIET_SETTLE_MS)
-      } else if (isDraftClearControlSeq(data)) {
+      } else if (tracked === 'clear' || isDraftClearControlSeq(data)) {
         if (entry.quietTimer) clearTimeout(entry.quietTimer)
         entry.quietTimer = setTimeout(() => {
           entry.quietTimer = null

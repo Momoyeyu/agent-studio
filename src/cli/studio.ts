@@ -1,4 +1,5 @@
 import { installAgentStudioSkill } from '../kernel/skill.ts'
+import { detectManualSessionOverrides } from '../shared/handoff-command.ts'
 import { PUBLIC_CLI_CAPABILITIES, splitCommandLine } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -202,11 +203,11 @@ Usage:
   studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m>]
                  [--mode <mode>] [--command "<cmd>"] [--role leader|worker] [--cwd <dir>] [--brief <text>]
   studio send <target> [message...] [--stdin] [--interrupt]
-  studio report [--to <target>] [message...] [--stdin]
-  studio report --user [--title <title>] [markdown...] [--stdin]
+  studio report [--to <target>] [message...] [--stdin]   (to your leader; routine results)
+  studio report --user [--title <title>] [markdown...] [--stdin]   (only when human attention is needed)
   studio status [target]
   studio peek <target> [--lines 60]        (alias: tail)
-  studio keys <target> <key...> [--delay 90] [--note "..."]
+  studio keys <target> <key...> [--delay 90] [--note "..."]   (chords: "ctrl+x ctrl+s")
   studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]
   studio escalate <target> [reason...] [--stdin]
   studio interrupt <target> [--message "..."]
@@ -222,6 +223,8 @@ Usage:
   studio skill install
 
 Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children.
+studio report defaults to your direct leader; use --user only for human-relevant outcomes or direct answers to the human.
+studio keys accepts modifiers (ctrl/alt/shift/cmd) and chords ("ctrl+x ctrl+s", "ctrl+enter", "ctrl+-").
 Pass --json to any command for JSON output.
 `
 
@@ -295,13 +298,22 @@ const main = async () => {
       if (mode && !KNOWN_MODES.includes(mode)) {
         throw new Error(`Invalid --mode "${mode}" (expected ${KNOWN_MODES.join(' | ')})`)
       }
+      const startupCommand = flags['startup-command'] ?? flags.command
+      if (typeof startupCommand === 'string' && startupCommand.trim()) {
+        const overrides = detectManualSessionOverrides(startupCommand)
+        if (overrides.length > 0) {
+          process.stderr.write(
+            `Warning: --command includes session persistence/resume settings (${overrides.join(', ')}). Agent Studio manages session IDs and resume automatically; prefer --preset and omit these settings.\n`
+          )
+        }
+      }
       const node = await rpc<AgentNode>('node.recruit', {
         name: flags.name ?? positional[0] ?? '',
         parent: flags.parent,
         preset: flags.preset,
         model: flags.model,
         mode: mode as PermissionMode | undefined,
-        startup_command: flags['startup-command'] ?? flags.command,
+        startup_command: startupCommand,
         role: flags.role,
         cwd: flags.cwd,
         brief: flags.brief,
