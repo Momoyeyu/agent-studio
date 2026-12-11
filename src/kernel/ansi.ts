@@ -74,43 +74,63 @@ export const trimRingBuffer = (buffer: string, keepChars: number): string => {
   return trimLeadingPartialSequence(buffer.slice(-keepChars), 4096)
 }
 
-export const stripAnsi = (input: string): string =>
-  input
-    .replace(ANSI_PATTERN, '')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips terminal bracketed-paste markers
-    .replace(/\u001b\[200~|\u001b\[201~/g, '')
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips non-printable C0/DEL control chars while keeping \b
-    .replace(/[\u0000-\u0007\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f]/g, '')
+// biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI escapes and non-printable C0/DEL controls while keeping \t \n \r \b
+const ANSI_OR_CONTROL_PATTERN = new RegExp(
+  `${ANSI_PATTERN.source}|[\\u0000-\\u0007\\u000b\\u000c\\u000e-\\u001a\\u001c-\\u001f\\u007f]`,
+  'g'
+)
+
+export const stripAnsi = (input: string): string => input.replace(ANSI_OR_CONTROL_PATTERN, '')
 
 export const renderCarriageReturns = (input: string): string[] => {
+  const parts = stripAnsi(input).split('\n')
   const lines: string[] = []
-  for (const rawLineWithCr of stripAnsi(input).replaceAll('\r\n', '\n').split('\n')) {
-    const rawLine = rawLineWithCr.replace(/\r$/, '')
-    if (!rawLine.includes('\r')) {
+  for (let i = 0; i < parts.length; i += 1) {
+    let rawLine = parts[i] ?? ''
+    if (i + 1 < parts.length && rawLine.endsWith('\r')) rawLine = rawLine.slice(0, -1)
+    if (rawLine.endsWith('\r')) rawLine = rawLine.slice(0, -1)
+    const lastCr = rawLine.lastIndexOf('\r')
+    if (lastCr < 0) {
       lines.push(rawLine.trimEnd())
       continue
     }
-    let buffer = ''
-    let cursor = 0
-    for (const ch of rawLine) {
-      if (ch === '\r') {
-        buffer = ''
-        cursor = 0
-      } else if (ch === '\b') {
-        cursor = Math.max(0, cursor - 1)
-        buffer = buffer.slice(0, cursor)
-      } else {
-        if (cursor < buffer.length) {
-          buffer = buffer.slice(0, cursor) + ch + buffer.slice(cursor + 1)
-        } else {
-          buffer = buffer.padEnd(cursor, ' ') + ch
-        }
-        cursor += ch.length
+    // Each '\r' clears the line buffer, so only the segment after the last '\r' survives.
+    let tail = rawLine.slice(lastCr + 1)
+    if (tail.includes('\b')) {
+      let out = ''
+      for (const ch of tail) {
+        out = ch === '\b' ? out.slice(0, -1) : out + ch
       }
+      tail = out
     }
-    lines.push(buffer.trimEnd())
+    lines.push(tail.trimEnd())
   }
   return lines
+}
+
+const utf8Tail = (text: string, maxBytes: number): string => {
+  let bytes = 0
+  let i = text.length
+  while (i > 0) {
+    const code = text.charCodeAt(i - 1)
+    let size = 1
+    if (code >= 0x800) {
+      size = 3
+      if (code >= 0xdc00 && code <= 0xdfff && i > 1) {
+        const hi = text.charCodeAt(i - 2)
+        if (hi >= 0xd800 && hi <= 0xdbff) {
+          size = 4
+          i -= 1
+        }
+      }
+    } else if (code >= 0x80) {
+      size = 2
+    }
+    if (bytes + size > maxBytes) break
+    bytes += size
+    i -= 1
+  }
+  return `…\n${text.slice(i)}`
 }
 
 export const summarizeTerminalTail = (
@@ -119,19 +139,36 @@ export const summarizeTerminalTail = (
 ): string => {
   const maxLines = Math.max(1, Math.min(options.lines ?? 60, 500))
   const maxBytes = Math.max(256, Math.min(options.maxBytes ?? 4096, 65536))
-  const slice = raw.slice(-131072)
-  const rendered = renderCarriageReturns(slice)
-  while (rendered.length > 0 && rendered[rendered.length - 1] === '') rendered.pop()
-  while (rendered.length > 0 && rendered[0] === '') rendered.shift()
-  const tail = rendered.slice(-maxLines).join('\n')
-  const bytes = Buffer.byteLength(tail, 'utf8')
-  if (bytes <= maxBytes) return tail
-  let lo = 0
-  let hi = tail.length
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2)
-    if (Buffer.byteLength(tail.slice(-mid), 'utf8') <= maxBytes) lo = mid
-    else hi = mid - 1
+  const bound = Math.max(0, raw.length - 131072)
+  let pos = raw.length
+  while (pos > bound) {
+    const c = raw.charCodeAt(pos - 1)
+    if (c !== 10 && c !== 13 && c !== 32 && c !== 9 && c !== 12 && c !== 11) break
+    pos -= 1
   }
-  return `…\n${tail.slice(-lo)}`
+  for (let seen = 0; seen < maxLines && pos > bound; seen += 1) {
+    const nl = raw.lastIndexOf('\n', pos - 1)
+    if (nl < bound) {
+      pos = bound
+      break
+    }
+    pos = nl
+  }
+  let start = pos < raw.length && raw.charCodeAt(pos) === 10 ? pos + 1 : pos
+  let rendered = renderCarriageReturns(raw.slice(start))
+  while (rendered.length > 0 && rendered[rendered.length - 1] === '') rendered.pop()
+  if (start > bound) {
+    let lead = 0
+    while (lead < rendered.length && rendered[lead] === '') lead += 1
+    if (rendered.length - lead < maxLines) {
+      start = bound
+      rendered = renderCarriageReturns(raw.slice(bound))
+      while (rendered.length > 0 && rendered[rendered.length - 1] === '') rendered.pop()
+    }
+  }
+  if (start === bound) {
+    while (rendered.length > 0 && rendered[0] === '') rendered.shift()
+  }
+  const tail = rendered.slice(-maxLines).join('\n')
+  return Buffer.byteLength(tail, 'utf8') <= maxBytes ? tail : utf8Tail(tail, maxBytes)
 }
