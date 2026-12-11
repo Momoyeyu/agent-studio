@@ -64,9 +64,10 @@ Agent Studio is built around one idea: keep leaders sharp, and leave the logs to
 
 - **Recruit a team in one sentence.** Tell `boss` who you need and it runs `studio recruit` to spin up leaders and workers, with per-node `--cwd` ready for separate `git worktree`s. Agents boot as clean native PTYs and load the `/agent-studio` skill on demand—no hidden startup prompts.
 - **Leaders don't eat logs.** Leaders glance at a screen with `studio peek`, stop drift with `studio interrupt`, and clear routine prompts with `studio respond`. Only logins or risky choices get escalated to you.
-- **Key results land in the sidebar.** Milestones and decisions arrive as Markdown cards in the Key Reports panel via `studio report --user`. Incoming messages queue quietly while you're typing—even mid-IME composition.
-- **Hand off to a fresh brain.** `studio handoff` carries your context into a fresh session; `studio switch @worker --preset codex` moves a stuck worker to a different CLI.
-- **Bring your own CLIs, models, and screenshots.** Every preset supports native permission modes and local BYOK model discovery, plus `studio alias add` for custom wrappers. Paste a screenshot with `Cmd+V` / `Ctrl+V` and it's delivered the way each CLI expects.
+- **Quieter coordination.** The `/agent-studio` skill assigns work by specialty and lets peers message each other directly instead of relaying through leaders. Only milestones and real decisions land in your Key Reports panel via `studio report --user`.
+- **Hand off to a fresh brain.** `studio handoff` carries your context into a fresh session; `studio switch @worker --preset codex` hands a stuck worker to a different CLI.
+- **Native keys, every CLI.** Foreground or freshly recruited, every node gets its CLI's native shortcuts—messages queue while you type (even mid-IME), and `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue right away. Paste screenshots with `Cmd+V` / `Ctrl+V`, or send chords from agents via `studio keys @worker "ctrl+x ctrl+s"`.
+- **Your CLIs, your setup.** Every preset supports native permission modes and local BYOK models, plus `studio alias add` for custom wrappers. Press `Cmd/Ctrl+,` for a searchable six-section Settings page to edit aliases and check shortcuts while agents keep running.
 
 <table>
   <tr>
@@ -123,7 +124,7 @@ pnpm dev
 
 Agent Studio never injects hidden startup prompts, so install the global skill once to teach your CLIs the `studio` commands:
 
-- **In-app**: accept the first-launch prompt, or click the gear icon → **通用** → **`/agent-studio` 全局 Skill** → **一键全局安装** *(the desktop UI is currently in Chinese; labels above match the buttons on screen)*.
+- **In-app**: press `Cmd+,` / `Ctrl+,` (or click the gear icon—a dot appears there if the Skill isn't installed yet) → **通用** → **`/agent-studio` Skill** → **一键全局安装** *(the desktop UI is currently in Chinese; labels above match the buttons on screen)*.
 - **Terminal**: run `studio skill install` inside any Agent Studio terminal.
 
 This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`).
@@ -160,7 +161,7 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio inbox` | Read recent messages sent to you and mark them read |
 | `studio status [target]` / `peek <target> [--lines 60]` | Check status & pending prompts, or read a bounded terminal screen (`peek` alias: `tail`) |
 | `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | Answer a node's TUI prompt or clarification question |
-| `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send discrete keystrokes (`enter`, `esc`, `up`, `y`, `ctrl+c`, ...) |
+| `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send keystrokes or chords (`enter`, `esc`, `ctrl+c`, `"ctrl+x ctrl+s"`, ...) |
 | `studio escalate <target> [reason...] [--stdin]` | Hand a node's pending prompt to the desktop user with a reason |
 | `studio interrupt <target> [--message "..."]` | Send `Esc` to stop drift, optionally followed by a course correction |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
