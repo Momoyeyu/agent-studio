@@ -62,11 +62,11 @@ Agent Studio 就干一件事：让带队的 Leader 保持清醒，把日志和�
 
 ## How it works
 
-- **一句话拉起队伍**：跟 `boss` 说要什么人，它自己 `studio recruit` 招 leader 和 worker。零隐藏提示词注入，Agent 以原生 PTY 启动，按需加载 `/agent-studio` Skill 就会协作。
-- **Leader 不吞日志**：每个节点都可以有独立工作目录（`--cwd`），配合 `git worktree` 让并行 Worker 互不踩文件。Leader 用 `studio peek` 瞄一眼屏幕，跑偏了 `studio interrupt` 纠偏；常规确认框自己 `studio respond` 点掉，只有登录或高风险操作才 `studio escalate` 找你。
-- **结论直接送到右边栏**：有里程碑或要你拍板时，Agent 用 `studio report --user` 推一张 Markdown 卡片到「关键汇报」栏。你打字或用中文输入法组词时，消息自动排队，不抢光标。
-- **上下文快满就接力**：`studio handoff` 写好交接摘要，开新会话接着干；`studio switch @worker --preset codex` 还能给卡住的 Worker 换家 CLI。中途关掉 App 或崩溃，重开自动恢复全队，只对刚才真正在干活的节点发 `continue` 续跑。
-- **谁家顺手用谁家**：7 个预设都支持原生权限模式和本地 BYOK 模型发现，自定义封装命令一行 `studio alias add` 接入。在终端按 `Cmd+V` / `Ctrl+V` 直贴截图，自动按各家 CLI 的原生方式发送。
+- **一句话拉起队伍**：跟 `boss` 说要什么人，它自己 `studio recruit` 招 leader 和 worker；每个节点可指定独立 `--cwd`，配合 `git worktree` 互不踩文件。Agent 以原生 PTY 启动，按需加载 `/agent-studio` Skill，零隐藏提示词注入。
+- **Leader 不吞日志**：Leader 用 `studio peek` 瞄一眼屏幕，`studio interrupt` 纠偏，`studio respond` 点掉常规确认框。只有登录或高风险操作才上报给你。
+- **结论直接送到右边栏**：里程碑和待拍板的事通过 `studio report --user` 推成「关键汇报」栏里的 Markdown 卡片。你打字或用中文输入法组词时，消息自动排队，不抢光标。
+- **上下文快满就接力**：`studio handoff` 带着当前上下文开新会话接着干；`studio switch @worker --preset codex` 能给卡住的 Worker 换家 CLI。
+- **谁家顺手用谁家**：各预设均支持原生权限模式、本地 BYOK 模型发现，自定义封装命令用 `studio alias add` 接入。终端里按 `Cmd+V` / `Ctrl+V` 直贴截图，自动按各家 CLI 的原生方式发送。
 
 <table>
   <tr>

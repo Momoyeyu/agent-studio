@@ -32,7 +32,7 @@
 
 Agent Studio is a local desktop workspace that organizes coding CLI agents into a `boss / leader / worker` tree. You set the goal and make the calls; they split the work, write the code, review each other, and watch their own terminals.
 
-If tools like orca or t3code are your thing, Agent Studio is worth a look.
+If you like tools like orca or t3code, you'll probably enjoy Agent Studio.
 
 <table align="center">
   <tr>
@@ -62,11 +62,11 @@ Agent Studio is built around one idea: keep leaders sharp, and leave the logs to
 
 ## How it works
 
-- **Recruit a team in one sentence.** Tell `boss` who you need and it runs `studio recruit` to spin up leaders and workers. No hidden startup prompts—agents boot as clean native PTYs and load the `/agent-studio` skill on demand.
-- **Leaders don't eat logs.** Each node gets its own working directory (`--cwd`), ready for separate `git worktree`s so parallel workers don't step on each other. Leaders glance at a screen with `studio peek`, stop drift with `studio interrupt`, clear routine TUI prompts with `studio respond`, and only `studio escalate` logins or risky choices to you.
-- **Key results land in the sidebar.** When a milestone ships or a decision is needed, an agent pins a Markdown card to the Key Reports panel with `studio report --user`. While you're typing—including mid-IME composition—incoming messages queue quietly instead of stealing your cursor.
-- **Hand off to a fresh brain.** Context nearly full? `studio handoff` writes a handoff note and continues in a fresh session; `studio switch @worker --preset codex` moves a stuck worker to a different CLI. Quit or crash mid-run, and reopening the app resumes the team—sending `continue` only to the agents that were actually working.
-- **Bring your own CLIs, models, and screenshots.** Native permission modes and local BYOK model discovery for every preset, plus `studio alias add` for your own wrappers. Paste a screenshot straight into the terminal with `Cmd+V` / `Ctrl+V` and it's delivered the way each CLI expects.
+- **Recruit a team in one sentence.** Tell `boss` who you need and it runs `studio recruit` to spin up leaders and workers, with per-node `--cwd` ready for separate `git worktree`s. Agents boot as clean native PTYs and load the `/agent-studio` skill on demand—no hidden startup prompts.
+- **Leaders don't eat logs.** Leaders glance at a screen with `studio peek`, stop drift with `studio interrupt`, and clear routine prompts with `studio respond`. Only logins or risky choices get escalated to you.
+- **Key results land in the sidebar.** Milestones and decisions arrive as Markdown cards in the Key Reports panel via `studio report --user`. Incoming messages queue quietly while you're typing—even mid-IME composition.
+- **Hand off to a fresh brain.** `studio handoff` carries your context into a fresh session; `studio switch @worker --preset codex` moves a stuck worker to a different CLI.
+- **Bring your own CLIs, models, and screenshots.** Every preset supports native permission modes and local BYOK model discovery, plus `studio alias add` for custom wrappers. Paste a screenshot with `Cmd+V` / `Ctrl+V` and it's delivered the way each CLI expects.
 
 <table>
   <tr>
@@ -85,7 +85,7 @@ Agent Studio is built around one idea: keep leaders sharp, and leave the logs to
 
 The agents building Agent Studio already work inside Agent Studio.
 
-Restarting to ship a new build no longer wipes the team's memory, and when a context window fills up, an agent can hand off to a fresh session—or a different CLI—and keep going.
+Shipping a new build no longer kills the agents running inside it—reopen and the team picks up where it left off. And when a context window fills up, `studio handoff` passes the torch to a fresh session, or a different CLI.
 
 ```text
 Agent Studio
