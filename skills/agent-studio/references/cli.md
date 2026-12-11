@@ -59,9 +59,9 @@ studio report --user --stdin < milestone.md
 studio inbox           # Recent messages sent to you; marks them read
 ```
 
-`studio report` sends a `report`-kind message to `parent` by default (`--to` overrides the target).
+`studio report` sends a `report`-kind message to your direct `parent` by default (`--to` overrides the target). Use it for routine deliverables, blockers, and milestone conclusions your leader needs; no ACK or reply is expected unless action is required.
 
-`studio report --user` posts a persistent Markdown card (up to 64KB) directly to the user's Reports panel for the current task, attributed to your node. Think of it as messaging the CEO directly in chat: every leader and worker is allowed to post, but only report milestone outcomes, key conclusions, and decisions that need the human's sign-off. Keep routine progress, questions, and team coordination in `studio send` / plain `studio report` so the user's panel stays high-signal. Flags: `--title <text>`, `--stdin`, `--json`.
+`studio report --user` posts a persistent Markdown card (up to 64KB) directly to the user's Reports panel for the current task, attributed to your node. Use `--user` only for human-relevant outcomes or direct answers to the human's questions—keep routine progress, questions, and team coordination in `studio send` / plain `studio report` so the user's panel stays high-signal. Flags: `--title <text>`, `--stdin`, `--json`.
 
 ## Observe & interact with terminals
 
@@ -90,6 +90,11 @@ studio respond @worker --stdin --no-enter < draft.txt
 studio keys @worker enter
 studio keys @worker up enter
 studio keys @worker "shift+tab"
+studio keys @worker "ctrl+x ctrl+s"     # Chord: flush Claude's queued messages immediately
+studio keys @worker "ctrl+enter"        # Claude: send queued / pending input
+studio keys @worker "ctrl+-"            # Claude: undo last edit / message
+studio keys @worker "ctrl+shift+b"      # Claude: background current task
+studio keys @worker "alt+enter"
 studio keys @worker y
 studio keys @worker --keys "down,down,enter" --delay 90 --note "Select third option"
 
@@ -98,8 +103,9 @@ studio escalate @worker "CLI requests login credentials; needs the user to authe
 ```
 
 - `respond` accepts `[text...]` and/or `--keys` (to navigate first), `--no-enter` to skip the trailing Enter, `--delay <ms>` between steps, and `--note` for audit context. If neither text nor `--keys` is given and stdin is piped, it reads stdin automatically.
-- `keys` accepts space- or comma-separated key names (`up enter` or `up,enter`), or `--keys`.
-  - Supported names: `enter`/`return`, `esc`/`escape`, `tab`, `shift+tab`/`backtab`, `space`, `backspace`, `up`/`down`/`left`/`right`, `ctrl+c`/`ctrl+d`/`ctrl+u`/`ctrl+y`, and single printable characters (`y`, `n`, `1`–`9`, etc.).
+- `keys` accepts space- or comma-separated key names (`up enter` or `up,enter`), or `--keys`. Quote chords or single-step combos so your shell passes them intact: `"ctrl+x ctrl+s"` sends `ctrl+x` then `ctrl+s` in one call.
+  - Supported names: `enter`/`return`, `esc`/`escape`, `tab`, `shift+tab`/`backtab`, `space`, `backspace`/`delete`, `up`/`down`/`left`/`right`, `home`/`end`, `pageup`/`pagedown`, `insert`, `f1`–`f12`, and single printable characters (`y`, `n`, `1`–`9`, `-`, etc.).
+  - Modifiers combine with `+`: `ctrl`, `alt` (`meta`/`option`), `shift`, and `cmd` (`super`/`win`, encoded via Kitty/modifyOtherKeys when the CLI negotiates them). Examples: `ctrl+c`/`ctrl+d`/`ctrl+u`/`ctrl+n`, `ctrl+enter`, `ctrl+-`, `ctrl+shift+b`, `alt+enter`, `alt+backspace`, `cmd+k`.
 - `escalate` marks the target's current interaction as escalated to the user (`escalated_to_user`) so it surfaces in the desktop UI with your reason (`[reason...]` or piped/`--stdin`).
 
 ### Interrupt generation
