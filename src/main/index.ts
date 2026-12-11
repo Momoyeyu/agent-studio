@@ -23,7 +23,7 @@ const resolveAppIcon = (): string | undefined => {
   return undefined
 }
 
-const installApplicationMenu = () => {
+const installApplicationMenu = (getMainView: () => WebContentsView | null) => {
   if (!isMac) {
     Menu.setApplicationMenu(null)
     return
@@ -33,7 +33,31 @@ const installApplicationMenu = () => {
     ? [{ role: 'toggleDevTools' }, { type: 'separator' }]
     : []
   const template: Electron.MenuItemConstructorOptions[] = [
-    { role: 'appMenu' },
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about' },
+        { type: 'separator' },
+        {
+          label: '设置…',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => {
+            const view = getMainView()
+            if (view && !view.webContents.isDestroyed()) {
+              view.webContents.send(IPC.SETTINGS_OPEN)
+            }
+          },
+        },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
     { role: 'editMenu' },
     {
       label: 'View',
@@ -156,7 +180,7 @@ if (!gotLock) {
   })
 
   app.whenReady().then(async () => {
-    installApplicationMenu()
+    installApplicationMenu(() => mainView)
     if (process.platform === 'darwin' && iconPath) {
       app.dock?.setIcon(iconPath)
     }

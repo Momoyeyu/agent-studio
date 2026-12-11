@@ -35,6 +35,8 @@ export const IPC = {
   SKILL_INSTALL: 'studio:skill:install',
   SETTINGS_GET: 'studio:settings:get',
   SETTINGS_UPDATE: 'studio:settings:update',
+  SETTINGS_OPEN: 'studio:settings:open',
+  APP_INFO: 'studio:app:info',
   RECOVERY_GET_STATUS: 'studio:recovery:status',
   RECOVERY_CANCEL: 'studio:recovery:cancel',
   RECOVERY_RETRY_FAILED: 'studio:recovery:retry',
