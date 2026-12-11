@@ -172,7 +172,9 @@ export const resolveTerminalShortcut = (
         return { type: 'paste' }
       }
       if (isLetterKey(event, 'k')) {
-        return { type: 'send', data: kittyActive ? '\u001b[107;9u' : '\u000c' }
+        // Legacy Ctrl+L (\x0c) clears the Claude input draft; modifyOtherKeys Super+k maps to
+        // Claude's clearScreen even when Kitty negotiation was unavailable (e.g. inside tmux).
+        return { type: 'send', data: kittyActive ? '\u001b[107;9u' : '\u001b[27;9;107~' }
       }
       if (key === 'ArrowLeft') return { type: 'send', data: '\u0001' }
       if (key === 'ArrowRight') return { type: 'send', data: '\u0005' }
