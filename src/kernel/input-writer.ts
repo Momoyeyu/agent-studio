@@ -770,7 +770,8 @@ const matchesPromptRegion = (
 
 const isPromptReadyLines = (
   nonEmpty: string[],
-  capabilities: PresetCapabilities | null | undefined
+  capabilities: PresetCapabilities | null | undefined,
+  promptChecked = false
 ): boolean => {
   if (nonEmpty.length === 0 || !matchesPromptRegion(nonEmpty, capabilities)) return false
   const bottom = nonEmpty.slice(-12)
@@ -779,7 +780,7 @@ const isPromptReadyLines = (
     if (BRAILLE_SPINNER_LINE_RE.test(line)) return false
     if (ACTIVE_PROGRESS_LINE_RE.test(line)) return false
   }
-  return !detectInteractivePromptLines(nonEmpty)
+  return promptChecked || !detectInteractivePromptLines(nonEmpty)
 }
 
 export const analyzeRenderedScreen = (
@@ -790,7 +791,7 @@ export const analyzeRenderedScreen = (
   const busyScreen = isAgentBusyLines(nonEmpty)
   const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
   const busy = busyScreen && !prompt
-  const ready = !busy && !prompt && isPromptReadyLines(nonEmpty, capabilities)
+  const ready = !busy && !prompt && isPromptReadyLines(nonEmpty, capabilities, true)
   return { prompt, busy, ready }
 }
 

@@ -635,13 +635,11 @@ export class StudioService {
     return { task, root: this.requireNode(rootId) }
   }
 
-  private syncTaskManifest(taskId: string) {
-    const task = this.db.getTask(taskId)
-    if (!task) return
-    const rootDir = this.db.getTaskRootDir(taskId)
+  private syncTaskManifest(task: Task) {
+    const rootDir = this.db.getTaskRootDir(task.id)
     if (!rootDir) return
     try {
-      writeTaskManifest(rootDir, task, this.db.listNodes(taskId))
+      writeTaskManifest(rootDir, task, this.db.listNodes(task.id))
     } catch {
       // Best-effort workspace metadata sync; SQLite remains source of truth.
     }
@@ -651,7 +649,8 @@ export class StudioService {
     const task = this.requireTask(id)
     if (!name.trim()) throw new Error('Task name cannot be empty')
     this.db.renameTask(id, name)
-    this.syncTaskManifest(id)
+    const updated = this.db.getTask(id)
+    if (updated) this.syncTaskManifest(updated)
     this.emit.tasks(task.project_id)
   }
 
@@ -734,7 +733,7 @@ export class StudioService {
       last_active_at: null,
       exit_code: null,
     })
-    this.syncTaskManifest(task.id)
+    this.syncTaskManifest(task)
     this.emit.nodes(task.id)
 
     if (input.start !== false) {
@@ -768,7 +767,8 @@ export class StudioService {
       throw new Error(`Node name "${trimmed}" already exists in this task`)
     }
     this.db.updateNode(node.id, { name: trimmed })
-    this.syncTaskManifest(taskId)
+    const task = this.db.getTask(taskId)
+    if (task) this.syncTaskManifest(task)
     this.emit.nodes(taskId)
     return this.requireNode(node.id)
   }
@@ -788,7 +788,7 @@ export class StudioService {
       dest.id,
       position
     )
-    this.syncTaskManifest(taskId)
+    this.syncTaskManifest(task)
     if (promotedRoot) this.emit.tasks(task.project_id)
     this.emit.nodes(taskId)
     return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
@@ -824,7 +824,8 @@ export class StudioService {
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target)
     this.db.updateNode(node.id, { session_id: sessionId?.trim() || null })
-    this.syncTaskManifest(taskId)
+    const task = this.db.getTask(taskId)
+    if (task) this.syncTaskManifest(task)
     this.emit.nodes(taskId)
     if (restart) {
       await this.pty.stop(node.id)
@@ -1054,7 +1055,7 @@ export class StudioService {
       startup_command: nextStartupCmd,
       session_id: nextSessionId,
     })
-    this.syncTaskManifest(task.id)
+    this.syncTaskManifest(task)
     this.emit.nodes(task.id)
 
     const updatedNode = this.requireNode(prevNode.id)
@@ -1167,6 +1168,7 @@ export class StudioService {
       await this.pty.stop(item.id)
       this.dismissHandoff(item.id)
       this.agentHandoffCooldowns.delete(item.id)
+      this.staticModelProbed.delete(item.id)
       this.clearInteractionState(item.id)
       deletedIds.add(item.id)
     }
@@ -1175,11 +1177,11 @@ export class StudioService {
     if (
       node.parent_id &&
       node.parent_id !== task.root_node_id &&
-      !all.some((n) => n.parent_id === node.parent_id && !deletedIds.has(n.id))
+      (childrenByParent.get(node.parent_id) ?? []).every((n) => deletedIds.has(n.id))
     ) {
       this.db.updateNode(node.parent_id, { role: 'worker' })
     }
-    this.syncTaskManifest(taskId)
+    this.syncTaskManifest(task)
     this.emit.nodes(taskId)
     return { deleted_ids: orderedIds }
   }
