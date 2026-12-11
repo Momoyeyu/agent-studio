@@ -12,8 +12,10 @@ import {
   extractModelFromArgs,
   inferModeFromArgs,
   parseCliCommand,
+  resolveNodeBrand,
   resolveNodeDisplayConfig,
 } from '../../src/shared/node-config.ts'
+import { inferPresetFromStartupCommand } from '../../src/shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../src/shared/types.ts'
 
 const ENV_KEYS = [
@@ -285,6 +287,254 @@ describe('resolveNodeDisplayConfig', () => {
     const resolved = resolveNodeDisplayConfig(node)
     expect(resolved.mode).toBe('full-access')
     expect(resolved.modeLabel).toBe('Bypass')
+  })
+
+  it('unwraps cmd /c and powershell -Command before inferring brand and permission mode', () => {
+    const presets = [
+      makePreset('claude', { display_name: 'Claude Code' }),
+      makePreset('codex', { display_name: 'Codex' }),
+    ]
+    const cmdNode = makeNode({
+      preset_id: 'claude',
+      startup_command:
+        'cmd /d /s /c ""D:\\_qa\\bin\\claude.cmd" --model claude-opus-4-6 --permission-mode plan"',
+    })
+    const cmdResolved = resolveNodeDisplayConfig(cmdNode, presets[0], presets)
+    expect(cmdResolved.brand).toBe('claude')
+    expect(cmdResolved.cliLabel).toBe('Claude Code')
+    expect(cmdResolved.model).toBe('claude-opus-4-6')
+    expect(cmdResolved.mode).toBe('plan')
+    expect(cmdResolved.modeLabel).toBe('Plan')
+
+    const psNode = makeNode({
+      preset_id: 'codex',
+      startup_command:
+        'powershell -NoProfile -Command "& \'D:\\_qa\\wrappers\\path with spaces\\qa-wrapper.ps1\' -m gpt-5.3-codex --full-auto"',
+    })
+    const psResolved = resolveNodeDisplayConfig(psNode, presets[1], presets)
+    expect(psResolved.brand).toBe('codex')
+    expect(psResolved.cliLabel).toBe('Codex')
+    expect(psResolved.model).toBe('gpt-5.3-codex')
+    expect(psResolved.mode).toBe('auto')
+    expect(psResolved.modeLabel).toBe('Workspace write')
+  })
+
+  it('keeps path-based custom aliases from hijacking bare built-in CLI commands', () => {
+    const presets = [
+      makePreset('claude', { display_name: 'Claude Code' }),
+      makePreset('codex', { display_name: 'Codex' }),
+      makePreset('opencode', { display_name: 'OpenCode' }),
+      makePreset('claude-static', {
+        base_preset_id: 'claude',
+        display_name: 'claude-static',
+        command: 'D:\\_qa\\bin\\claude.cmd',
+        env: { ANTHROPIC_BASE_URL: 'https://example.invalid' },
+        is_builtin: false,
+      }),
+      makePreset('codex-static', {
+        base_preset_id: 'codex',
+        display_name: 'codex-static',
+        command: 'D:\\_qa\\bin\\codex.cmd',
+        is_builtin: false,
+      }),
+      makePreset('opencode-static', {
+        base_preset_id: 'opencode',
+        display_name: 'opencode-static',
+        command: 'D:\\_qa\\bin\\opencode.cmd',
+        is_builtin: false,
+      }),
+      makePreset('bare-claude-cmd', {
+        base_preset_id: 'claude',
+        display_name: 'bare-claude-cmd',
+        command: 'claude.cmd',
+        is_builtin: false,
+      }),
+      makePreset('claude-alias', {
+        base_preset_id: 'claude',
+        display_name: 'claude-alias',
+        command: 'D:\\_qa\\wrappers\\path with spaces\\qa-wrapper.cmd',
+        is_builtin: false,
+      }),
+    ]
+
+    const cases: Array<{
+      presetId: string
+      command: string
+      label: string
+      presetMatch: string | null
+      model: string | null
+      mode: string
+      modeLabel: string
+    }> = [
+      {
+        presetId: 'claude',
+        command: 'claude --model claude-opus-4-6 --permission-mode plan',
+        label: 'Claude Code',
+        presetMatch: 'claude',
+        model: 'claude-opus-4-6',
+        mode: 'plan',
+        modeLabel: 'Plan',
+      },
+      {
+        presetId: 'claude',
+        command: 'claude --model=claude-haiku-4-5 --permission-mode=acceptEdits',
+        label: 'Claude Code',
+        presetMatch: 'claude',
+        model: 'claude-haiku-4-5',
+        mode: 'auto',
+        modeLabel: 'Accept edits',
+      },
+      {
+        presetId: 'claude',
+        command: 'claude -m claude-sonnet-4-6 --permission-mode bypassPermissions',
+        label: 'Claude Code',
+        presetMatch: 'claude',
+        model: 'claude-sonnet-4-6',
+        mode: 'full-access',
+        modeLabel: 'Bypass',
+      },
+      {
+        presetId: 'claude',
+        command: 'claude -m=claude-sonnet-4-6 --dangerously-skip-permissions',
+        label: 'Claude Code',
+        presetMatch: 'claude',
+        model: 'claude-sonnet-4-6',
+        mode: 'full-access',
+        modeLabel: 'Bypass',
+      },
+      {
+        presetId: 'codex',
+        command: 'codex -c model="gpt-5.2-codex" --full-auto',
+        label: 'Codex',
+        presetMatch: 'codex',
+        model: 'gpt-5.2-codex',
+        mode: 'auto',
+        modeLabel: 'Workspace write',
+      },
+      {
+        presetId: 'codex',
+        command: 'codex -a never -s workspace-write --model gpt-5.3-codex',
+        label: 'Codex',
+        presetMatch: 'codex',
+        model: 'gpt-5.3-codex',
+        mode: 'auto',
+        modeLabel: 'Workspace write',
+      },
+      {
+        presetId: 'codex',
+        command: 'codex --dangerously-bypass-approvals-and-sandbox -m gpt-5.3-codex',
+        label: 'Codex',
+        presetMatch: 'codex',
+        model: 'gpt-5.3-codex',
+        mode: 'full-access',
+        modeLabel: 'Full access',
+      },
+      {
+        presetId: 'opencode',
+        command: 'opencode --model anthropic/claude-sonnet-4-6',
+        label: 'OpenCode',
+        presetMatch: 'opencode',
+        model: 'anthropic/claude-sonnet-4-6',
+        mode: 'default',
+        modeLabel: 'Default',
+      },
+      {
+        presetId: 'claude',
+        command:
+          'npx.cmd -y @anthropic-ai/claude-code --model claude-haiku-4-5 --permission-mode acceptEdits',
+        label: 'Claude Code',
+        presetMatch: 'claude',
+        model: 'claude-haiku-4-5',
+        mode: 'auto',
+        modeLabel: 'Accept edits',
+      },
+      {
+        presetId: 'claude-alias',
+        command:
+          '"D:\\_qa\\wrappers\\path with spaces\\qa-wrapper.cmd" --model "claude-opus-4-6" --permission-mode plan',
+        label: 'claude-alias',
+        presetMatch: 'claude-alias',
+        model: 'claude-opus-4-6',
+        mode: 'plan',
+        modeLabel: 'Plan',
+      },
+      {
+        presetId: 'claude-static',
+        command: '"D:\\_qa\\bin\\claude.cmd" --model claude-haiku-4-5 --permission-mode plan',
+        label: 'claude-static',
+        presetMatch: 'claude-static',
+        model: 'claude-haiku-4-5',
+        mode: 'plan',
+        modeLabel: 'Plan',
+      },
+    ]
+
+    for (const c of cases) {
+      const nodePreset = presets.find((p) => p.id === c.presetId)
+      const node = makeNode({ preset_id: c.presetId, startup_command: c.command })
+      const resolved = resolveNodeDisplayConfig(node, nodePreset, presets)
+      expect([c.command, resolved.cliLabel]).toEqual([c.command, c.label])
+      expect([c.command, resolved.model]).toEqual([c.command, c.model])
+      expect([c.command, resolved.modeLabel]).toEqual([c.command, c.modeLabel])
+      const inferred = inferPresetFromStartupCommand(presets, c.command)
+      expect([c.command, inferred.preset?.id ?? null]).toEqual([c.command, c.presetMatch])
+    }
+  })
+
+  it('keeps the node own preset for same-family commands, switches on another CLI or wrapper', () => {
+    const teamClaude = makePreset('team-claude', {
+      base_preset_id: 'claude',
+      display_name: 'Team Claude',
+      command: 'claude',
+      args: [],
+      is_builtin: false,
+    })
+    const flagAlias = makePreset('claude-plan', {
+      base_preset_id: 'claude',
+      display_name: 'Claude Plan',
+      command: 'claude-alias',
+      args: ['--foo'],
+      is_builtin: false,
+    })
+    const claude = makePreset('claude', { display_name: 'Claude Code' })
+    const codex = makePreset('codex', { display_name: 'Codex' })
+    const builtinPresets = [flagAlias, claude, codex]
+    const presets = [teamClaude, ...builtinPresets]
+
+    expect(
+      resolveNodeBrand(
+        makeNode({ preset_id: 'team-claude', startup_command: 'claude --model claude-opus-4-6' }),
+        teamClaude,
+        presets
+      ).preset?.id
+    ).toBe('team-claude')
+    expect(
+      resolveNodeBrand(
+        makeNode({ preset_id: 'claude', startup_command: 'claude-alias --foo --model sonnet' }),
+        claude,
+        presets
+      ).preset?.id
+    ).toBe('claude-plan')
+    expect(
+      inferPresetFromStartupCommand(presets, 'claude-alias --foo --model sonnet').preset?.id
+    ).toBe('claude-plan')
+    expect(
+      resolveNodeDisplayConfig(
+        makeNode({ preset_id: 'claude', startup_command: 'codex -m gpt-5.3-codex --full-auto' }),
+        claude,
+        builtinPresets
+      )
+    ).toMatchObject({ brand: 'codex', cliLabel: 'Codex', model: 'gpt-5.3-codex', mode: 'auto' })
+    expect(
+      resolveNodeDisplayConfig(
+        makeNode({
+          preset_id: 'claude',
+          startup_command: 'bash -lc "claude --permission-mode plan"',
+        }),
+        claude,
+        builtinPresets
+      )
+    ).toMatchObject({ brand: 'claude', cliLabel: 'Claude Code', mode: 'plan' })
   })
 })
 
