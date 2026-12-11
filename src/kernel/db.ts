@@ -838,9 +838,11 @@ export class StudioDb {
     return this.row(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`, toNode, id)
   }
 
-  getNodeStatus(id: string): { status: NodeStatus; task_id: string } | undefined {
-    return this.prepare('SELECT status, task_id FROM nodes WHERE id = ?').get(id) as
-      | { status: NodeStatus; task_id: string }
+  getNodeStatus(
+    id: string
+  ): { status: NodeStatus; task_id: string; exit_code: number | null } | undefined {
+    return this.prepare('SELECT status, task_id, exit_code FROM nodes WHERE id = ?').get(id) as
+      | { status: NodeStatus; task_id: string; exit_code: number | null }
       | undefined
   }
 
