@@ -29,12 +29,6 @@ const makeDir = (prefix: string): string => {
   return dir
 }
 
-const setEnv = (key: string, value: string | undefined) => {
-  if (!savedEnv.has(key)) savedEnv.set(key, process.env[key])
-  if (value === undefined) delete process.env[key]
-  else process.env[key] = value
-}
-
 const touchAt = (file: string, mtimeMs: number) => {
   utimesSync(file, mtimeMs / 1000, mtimeMs / 1000)
 }
