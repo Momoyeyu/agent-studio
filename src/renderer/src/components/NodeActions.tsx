@@ -21,6 +21,7 @@ import {
 } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { resolveRestartPlacement } from './header-layout.ts'
 
 const openInFileManagerLabel = (): string => {
   if (api.platform === 'win32') return '在文件资源管理器中打开'
@@ -31,6 +32,7 @@ const openInFileManagerLabel = (): string => {
 export interface NodeActionsProps {
   node: AgentNode
   starting?: boolean
+  isCompactHeader: boolean
   onHandoffNode: (node: AgentNode) => void
   onStart: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
@@ -39,6 +41,7 @@ export interface NodeActionsProps {
 export const NodeActions = ({
   node,
   starting,
+  isCompactHeader,
   onHandoffNode,
   onStart,
   onDelete,
@@ -46,6 +49,10 @@ export const NodeActions = ({
   const toast = useToast()
   const { copy } = useCopy()
   const isLive = node.status === 'running' || node.status === 'idle' || node.status === 'starting'
+  const { isInlineRestartVisible, isMenuRestartVisible } = resolveRestartPlacement(
+    isLive,
+    isCompactHeader
+  )
   const canDelete = node.parent_id !== null
   const folderLabel = openInFileManagerLabel()
 
@@ -103,14 +110,15 @@ export const NodeActions = ({
 
       {isLive ? (
         <>
-          <IconButton
-            size="md"
-            tooltip="重启"
-            onClick={() => run(() => api.restartNode(node.task_id, node.id))}
-            className="hidden @[600px]:inline-flex"
-          >
-            <RotateCw />
-          </IconButton>
+          {isInlineRestartVisible && (
+            <IconButton
+              size="md"
+              tooltip="重启"
+              onClick={() => run(() => api.restartNode(node.task_id, node.id))}
+            >
+              <RotateCw />
+            </IconButton>
+          )}
           <IconButton
             size="md"
             tooltip="停止"
@@ -153,10 +161,9 @@ export const NodeActions = ({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          {isLive && (
+          {isMenuRestartVisible && (
             <DropdownMenuItem
               icon={<RotateCw />}
-              className="@[600px]:hidden"
               onSelect={() => run(() => api.restartNode(node.task_id, node.id))}
             >
               重启
