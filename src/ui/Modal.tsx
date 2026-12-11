@@ -2,8 +2,10 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import type * as React from 'react'
 import { useLayoutEffect, useRef, useState } from 'react'
+import { ErrorAlert } from './Alert.tsx'
 import { Button } from './Button.tsx'
 import { cn } from './cn.ts'
+import { formatErrorMessage } from './format-error.ts'
 import { IconButton } from './IconButton.tsx'
 
 export interface ModalProps {
@@ -138,7 +140,7 @@ export const ConfirmDialog = ({
       await onConfirm()
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setError(formatErrorMessage(err))
       setBusy(false)
     }
   }
@@ -166,14 +168,7 @@ export const ConfirmDialog = ({
         </>
       }
     >
-      {error && (
-        <p
-          role="alert"
-          className="rounded-as-sm bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger"
-        >
-          {error}
-        </p>
-      )}
+      <ErrorAlert message={error} />
     </Modal>
   )
 }
