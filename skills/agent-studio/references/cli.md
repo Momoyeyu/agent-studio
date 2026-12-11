@@ -29,7 +29,7 @@ studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m
 
 - `--preset` accepts a built-in preset ID, display name, or registered alias. Omit `--model` to use the CLI's default model.
 - `--mode` is CLI-specific: `default`, `auto`, `plan`, `accept-edits`, or `full-access`. Check `studio list-presets --json` for what each preset supports; unsupported modes fall back to the CLI's default behavior.
-- `--command` overrides the launch command (e.g. resuming an existing session: `"claude --resume <session-id>"`).
+- `--command` overrides the launch command (rarely needed; prefer `--preset` or a registered alias). Never pass manual session persistence or resume flags (`--session-id`, `--resume`, `--no-session-persistence`, `CLAUDE_CODE_*`) — the kernel manages sessions automatically.
 - `--brief` delivers an initial task brief once the node starts; `--no-start` creates the node without launching its PTY.
 - Recruiting a child automatically promotes a `worker` to `leader`.
 
@@ -111,7 +111,7 @@ studio interrupt @worker --message "Stop exploring X; implement Y first."
 
 Sends `Esc` to halt the current generation, optionally followed by a corrective message.
 
-## Handoff & CLI switching
+## Handoff (接力)
 
 ```bash
 # Hand off your own session (e.g. when context is nearly full or you want a fresh CLI)
