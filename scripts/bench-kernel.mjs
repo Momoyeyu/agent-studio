@@ -53,15 +53,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -138,12 +130,8 @@ const { PtyManager } = await import('../src/kernel/pty-manager.ts')
 const { StudioService } = await import('../src/kernel/service.ts')
 const { startControlServer } = await import('../src/kernel/server.ts')
 const { RecoveryManager } = await import('../src/kernel/recovery.ts')
-const {
-  detectInteractivePrompt,
-  encodeTerminalKeySteps,
-  isAgentBusyScreen,
-  isPromptReady,
-} = await import('../src/kernel/input-writer.ts')
+const { detectInteractivePrompt, encodeTerminalKeySteps, isAgentBusyScreen, isPromptReady } =
+  await import('../src/kernel/input-writer.ts')
 const {
   isCtrlXSeq,
   isKernelAnsweredTerminalReply,
@@ -160,11 +148,9 @@ const {
   summarizeTerminalTail,
   trimRingBuffer,
 } = await import('../src/kernel/ansi.ts')
-const {
-  extractTranscriptModel,
-  locateSessionTranscripts,
-  startSessionCapture,
-} = await import('../src/kernel/session-capture.ts')
+const { extractTranscriptModel, locateSessionTranscripts, startSessionCapture } = await import(
+  '../src/kernel/session-capture.ts'
+)
 const { detectStaticNodeModel, discoverPresetModels } = await import(
   '../src/kernel/model-discovery.ts'
 )
@@ -226,7 +212,7 @@ const SCREENS = {
     '│   pnpm test                                                          │',
     '│ Do you want to proceed?                                              │',
     '│ ❯ 1. Yes                                                             │',
-    '│   2. Yes, and don\'t ask again for pnpm test commands                 │',
+    "│   2. Yes, and don't ask again for pnpm test commands                 │",
     '│   3. No, and tell Claude what to do differently (esc)                │',
     '╰────────────────────────────────────────────────────────────────────────╯',
   ].join('\r\n'),
@@ -263,7 +249,10 @@ const makeClaudeLine = (sessionId, idx, kind) => {
     return JSON.stringify({
       ...base,
       type: 'user',
-      message: { role: 'user', content: `Please inspect module ${idx} and summarize the hot path.` },
+      message: {
+        role: 'user',
+        content: `Please inspect module ${idx} and summarize the hot path.`,
+      },
     })
   }
   return JSON.stringify({
@@ -300,7 +289,10 @@ writeFileSync(
   join(fixtureHome, '.codex', 'config.toml'),
   'model = "gpt-5-codex"\nmodel_reasoning_effort = "medium"\n'
 )
-writeFileSync(join(fixtureHome, '.gemini', 'settings.json'), JSON.stringify({ model: { name: 'gemini-2.5-pro' } }))
+writeFileSync(
+  join(fixtureHome, '.gemini', 'settings.json'),
+  JSON.stringify({ model: { name: 'gemini-2.5-pro' } })
+)
 writeFileSync(
   join(fixtureHome, '.config', 'opencode', 'opencode.json'),
   JSON.stringify({ model: 'anthropic/claude-sonnet-4-5' })
@@ -310,7 +302,8 @@ const claudeSessionId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 for (let i = 0; i < 36; i += 1) {
   const sid = i === 0 ? claudeSessionId : randomUUID()
   const lines = []
-  for (let j = 0; j < 30; j += 1) lines.push(makeClaudeLine(sid, j, j % 2 === 0 ? 'user' : 'assistant'))
+  for (let j = 0; j < 30; j += 1)
+    lines.push(makeClaudeLine(sid, j, j % 2 === 0 ? 'user' : 'assistant'))
   const file = join(claudeDir, `${sid}.jsonl`)
   writeFileSync(file, `${lines.join('\n')}\n`)
 }
@@ -644,10 +637,7 @@ const evalScreen = (screenText, mode) =>
     })
   })
 
-const stdoutFeed = Array.from(
-  { length: 160 },
-  (_, i) => `${makeAnsiChunk(i)}\n`
-).join('')
+const stdoutFeed = Array.from({ length: 160 }, (_, i) => `${makeAnsiChunk(i)}\n`).join('')
 
 const keyChords = [
   'enter',
@@ -718,9 +708,12 @@ const benches = [
         ids.push(msg.id)
       }
       for (let i = 0; i < 10; i += 1) acc += db.listMessages(bigTask.id, bigTaskNodes[i].id).length
-      for (let i = 0; i < 10; i += 1) acc += db.getRecoverySettings().auto_restore_on_startup ? 1 : 0
+      for (let i = 0; i < 10; i += 1)
+        acc += db.getRecoverySettings().auto_restore_on_startup ? 1 : 0
       if (ids.length > 0) {
-        db.db.prepare(`DELETE FROM messages WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids)
+        db.db
+          .prepare(`DELETE FROM messages WHERE id IN (${ids.map(() => '?').join(',')})`)
+          .run(...ids)
       }
       assertBench(acc > 200, 'db.crud accumulator')
     },
@@ -795,7 +788,11 @@ const benches = [
         await rpc('snapshot', {}, masterToken)
       }
       for (let i = 0; i < 16; i += 1) {
-        await rpc('node.status', { target: bigTaskNodes[i % bigTaskNodes.length].name }, callerToken)
+        await rpc(
+          'node.status',
+          { target: bigTaskNodes[i % bigTaskNodes.length].name },
+          callerToken
+        )
       }
       for (let i = 0; i < 8; i += 1) {
         await rpc('recovery.status', {}, masterToken)
