@@ -74,7 +74,6 @@ export const trimRingBuffer = (buffer: string, keepChars: number): string => {
   return trimLeadingPartialSequence(buffer.slice(-keepChars), 4096)
 }
 
-// biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI escapes and non-printable C0/DEL controls while keeping \t \n \r \b
 const ANSI_OR_CONTROL_PATTERN = new RegExp(
   `${ANSI_PATTERN.source}|[\\u0000-\\u0007\\u000b\\u000c\\u000e-\\u001a\\u001c-\\u001f\\u007f]`,
   'g'
