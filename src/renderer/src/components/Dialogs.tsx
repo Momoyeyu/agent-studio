@@ -10,7 +10,6 @@ import {
   Link2,
   Loader2,
   RotateCw,
-  Sparkles,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
@@ -39,7 +38,6 @@ import type {
   NodeHandoffState,
   NodeRole,
   PermissionMode,
-  SkillStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import {
@@ -50,7 +48,7 @@ import {
   type SwitchHandoffHistoryInput,
   type SwitchHandoffSubmitInput,
 } from '../switch-handoff.ts'
-import { BrandMark, CliIcon } from './icons.tsx'
+import { CliIcon } from './icons.tsx'
 
 export { ConfirmDialog, Modal } from '@/ui'
 
@@ -814,129 +812,6 @@ export const RecruitDialog = ({
 }
 
 export const HireDialog = RecruitDialog
-
-export const SkillSetupDialog = ({
-  open,
-  status,
-  onOpenChange,
-  onInstalled,
-  onDismissForever,
-  onOpenSettings,
-}: {
-  open: boolean
-  status: SkillStatus | null
-  onOpenChange: (v: boolean) => void
-  onInstalled: (next: SkillStatus) => void
-  onDismissForever: () => void
-  onOpenSettings?: () => void
-}) => {
-  const toast = useToast()
-  const [installing, setInstalling] = useState(false)
-  const [error, setError] = useState('')
-
-  const handleInstall = async () => {
-    if (installing) return
-    setInstalling(true)
-    setError('')
-    try {
-      await api.installSkill()
-      const refreshed = await api.getSkillStatus()
-      onInstalled(refreshed)
-      toast.success('已全局安装 /agent-studio Skill')
-      onOpenChange(false)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setInstalling(false)
-    }
-  }
-
-  const targets = status?.targets ?? []
-  const installedSet = new Set(status?.installed_paths ?? [])
-
-  return (
-    <Modal
-      open={open}
-      onOpenChange={onOpenChange}
-      title="全局安装 /agent-studio Skill"
-      description="检测到本机尚未完整安装全局 agent-studio Skill。安装后，各个 CLI Agent 才能自动识别团队协作命令与组织规范。"
-      width="max-w-[540px]"
-      footer={
-        <div className="flex w-full items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onDismissForever}
-              className="cursor-pointer text-[12.5px] text-faint transition-colors hover:text-muted"
-            >
-              不再提示
-            </button>
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenChange(false)
-                  onOpenSettings()
-                }}
-                className="cursor-pointer text-[12.5px] text-muted transition-colors hover:text-ink"
-              >
-                在设置中管理
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2.5">
-            <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={installing}>
-              稍后安装
-            </Button>
-            <Button onClick={() => void handleInstall()} loading={installing}>
-              <Sparkles />
-              一键全局安装 Skill
-            </Button>
-          </div>
-        </div>
-      }
-    >
-      <div className="space-y-4">
-        <div className="flex items-start gap-3.5 rounded-[var(--as-radius-md)] border border-line bg-fill-1 p-3.5">
-          <BrandMark size={34} className="mt-0.5" />
-          <p className="text-[13px] leading-relaxed text-muted">
-            Agent Studio 坚持零隐藏 Prompt 注入。将{' '}
-            <code className="font-mono text-ink">/agent-studio</code> Skill 安装到全局目录后，Claude
-            Code、Codex、Gemini、Kimi、Antigravity 等 CLI 均可在终端内直接使用{' '}
-            <code className="font-mono text-ink">studio</code> 招募、审查与汇报。
-          </p>
-        </div>
-
-        {targets.length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-[12px] font-medium text-muted">将同步写入以下全局路径</p>
-            <ul className="space-y-1 rounded-[var(--as-radius-sm)] border border-line bg-app p-2.5 font-mono text-[12px]">
-              {targets.map((target) => {
-                const ok = installedSet.has(target)
-                const short = target.replace(/^\/(?:Users|home)\/[^/]+/, '~')
-                return (
-                  <li key={target} className="flex items-center justify-between gap-2 px-1 py-0.5">
-                    <span className="truncate text-ink/85">{short}</span>
-                    <span
-                      className={cn(
-                        'shrink-0 rounded-full px-2 py-0.5 font-sans text-[11px] font-medium',
-                        ok ? 'bg-success-soft text-success' : 'bg-fill-2 text-muted'
-                      )}
-                    >
-                      {ok ? '已安装' : '待安装'}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
-        )}
-
-        <FormError message={error} />
-      </div>
-    </Modal>
-  )
-}
 
 export const SwitchAgentDialog = ({
   node,

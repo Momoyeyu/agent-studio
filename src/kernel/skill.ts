@@ -1,9 +1,19 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { CommandPreset, SkillStatus } from '../shared/types.ts'
+import type { CommandPreset, RuntimeSyncFailure, SkillStatus } from '../shared/types.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
+import {
+  buildCliShimArtifacts,
+  cliBinDir,
+  formatSyncError,
+  getCliShimStatus,
+  isFileUpToDate,
+  resolveCliEntry,
+  writeFileAtomicSync,
+} from './paths.ts'
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
 
@@ -51,11 +61,47 @@ const readBundledSkillFiles = (): Array<{ rel: string; content: Buffer }> => {
   })
 }
 
+let cachedSkillHash: string | null = null
+
+export const computeBundledSkillHash = (): string => {
+  if (cachedSkillHash) return cachedSkillHash
+  const hash = createHash('sha256')
+  const files = [...readBundledSkillFiles()].sort((a, b) =>
+    toPosixPath(a.rel).localeCompare(toPosixPath(b.rel))
+  )
+  for (const file of files) {
+    hash.update(toPosixPath(file.rel))
+    hash.update('\0')
+    hash.update(file.content)
+    hash.update('\0')
+  }
+  cachedSkillHash = hash.digest('hex').slice(0, 12)
+  return cachedSkillHash
+}
+
 export const readSkillMarkdown = (): string =>
   normalizeNewlines(readFileSync(join(resolveSkillSourceDir(), 'SKILL.md'), 'utf8'))
 
 export interface SkillInstallResult {
   installed: string[]
+}
+
+export interface SyncRuntimeOptions {
+  home?: string
+  presets?: CommandPreset[]
+  cliEntryPath?: string
+  binDir?: string
+  force?: boolean
+}
+
+const lastSyncState: {
+  auto_updated: boolean
+  last_sync_at: string | null
+  sync_errors: RuntimeSyncFailure[]
+} = {
+  auto_updated: false,
+  last_sync_at: null,
+  sync_errors: [],
 }
 
 const resolveSkillHome = (home?: string): string => {
@@ -71,7 +117,7 @@ const resolveSkillHome = (home?: string): string => {
 const buildSkillArtifacts = (
   home: string,
   presets: CommandPreset[] = []
-): Array<{ path: string; content: Buffer }> => {
+): { artifacts: Array<{ path: string; content: Buffer }>; skillDirs: string[] } => {
   const files = readBundledSkillFiles()
   const markdown =
     files.find((file) => file.rel === 'SKILL.md')?.content.toString('utf8') ?? readSkillMarkdown()
@@ -94,36 +140,44 @@ const buildSkillArtifacts = (
   }
 
   const map = new Map<string, Buffer>()
+  const skillDirSet = new Set<string>()
   const add = (targetPath: string, content: Buffer) => {
     if (!map.has(targetPath)) map.set(targetPath, content)
   }
   const addSkillTree = (targetDir: string) => {
+    skillDirSet.add(targetDir)
     for (const file of files) {
       add(join(targetDir, file.rel), file.content)
     }
   }
+  const addHomeTargets = (targetHome: string, includeAntigravity: boolean) => {
+    addSkillTree(join(targetHome, '.agents', 'skills', 'agent-studio'))
+    addSkillTree(join(targetHome, '.claude', 'skills', 'agent-studio'))
+    addSkillTree(join(targetHome, '.codex', 'skills', 'agent-studio'))
+    addSkillTree(join(targetHome, '.gemini', 'skills', 'agent-studio'))
+    if (includeAntigravity) {
+      addSkillTree(join(targetHome, '.gemini', 'antigravity-cli', 'skills', 'agent-studio'))
+    }
+    add(
+      join(targetHome, '.claude', 'commands', 'agent-studio.md'),
+      buildCommands(join(targetHome, '.claude', 'skills', 'agent-studio')).claudeCommand
+    )
+    add(
+      join(targetHome, '.gemini', 'commands', 'agent-studio.toml'),
+      buildCommands(join(targetHome, '.gemini', 'skills', 'agent-studio')).geminiCommand
+    )
+  }
 
-  const globalSkillDirs = [
-    join(home, '.agents', 'skills', 'agent-studio'),
-    join(home, '.claude', 'skills', 'agent-studio'),
-    join(home, '.codex', 'skills', 'agent-studio'),
-    join(home, '.gemini', 'skills', 'agent-studio'),
-    join(home, '.gemini', 'antigravity-cli', 'skills', 'agent-studio'),
-  ]
-  for (const dir of globalSkillDirs) addSkillTree(dir)
+  addHomeTargets(home, true)
 
-  const globalCommands = buildCommands(join(home, '.claude', 'skills', 'agent-studio'))
-  add(join(home, '.claude', 'commands', 'agent-studio.md'), globalCommands.claudeCommand)
-  add(
-    join(home, '.gemini', 'commands', 'agent-studio.toml'),
-    buildCommands(join(home, '.gemini', 'skills', 'agent-studio')).geminiCommand
-  )
-
-  // Also sync into existing isolated wrapper harness homes for registered custom presets
+  // Also sync into isolated wrapper harness homes (CLAUDE_CONFIG_DIR / custom HOME / harness dirs)
   for (const preset of presets) {
     if (preset.is_builtin) continue
     const brand = resolveBrandForPreset(preset)
-    const { wrapperRoots } = resolvePresetHomeRoots(preset, brand, home)
+    const { home: presetHome, wrapperRoots } = resolvePresetHomeRoots(preset, brand, home)
+    if (presetHome !== home) {
+      addHomeTargets(presetHome, existsSync(join(presetHome, '.gemini', 'antigravity-cli')))
+    }
     for (const root of wrapperRoots) {
       if (brand === 'agy' || brand === 'gemini') {
         if (existsSync(join(root, '.gemini', 'antigravity-cli'))) {
@@ -144,53 +198,175 @@ const buildSkillArtifacts = (
     }
   }
 
-  return [...map.entries()].map(([path, content]) => ({ path, content }))
+  return {
+    artifacts: [...map.entries()].map(([path, content]) => ({ path, content })),
+    skillDirs: [...skillDirSet],
+  }
 }
 
-export const getAgentStudioSkillStatus = (
-  home?: string,
-  presets: CommandPreset[] = []
+const pruneEmptyDirs = (rootDir: string, currentDir = rootDir): void => {
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    if (entry.isDirectory()) pruneEmptyDirs(rootDir, join(currentDir, entry.name))
+  }
+  if (currentDir !== rootDir && readdirSync(currentDir).length === 0) {
+    rmdirSync(currentDir)
+  }
+}
+
+const pruneStaleSkillFiles = (
+  skillDirs: string[],
+  expectedPaths: Set<string>,
+  errors: RuntimeSyncFailure[]
+): boolean => {
+  let changed = false
+  for (const skillDir of skillDirs) {
+    if (!existsSync(skillDir)) continue
+    try {
+      if (!statSync(skillDir).isDirectory()) continue
+      const refsDir = join(skillDir, 'references')
+      if (!existsSync(refsDir) || !statSync(refsDir).isDirectory()) continue
+      for (const rel of listRelativeFiles(refsDir)) {
+        const fullPath = join(refsDir, rel)
+        if (expectedPaths.has(fullPath)) continue
+        rmSync(fullPath, { force: true })
+        changed = true
+      }
+      pruneEmptyDirs(refsDir)
+    } catch (err) {
+      errors.push({ path: skillDir, error: formatSyncError(err) })
+    }
+  }
+  return changed
+}
+
+const syncArtifacts = (
+  artifacts: Array<{ path: string; content: Buffer; executable?: boolean }>,
+  errors: RuntimeSyncFailure[],
+  force = false
+): boolean => {
+  let changed = false
+  for (const item of artifacts) {
+    if (!force && isFileUpToDate(item.path, item.content, item.executable ?? false)) continue
+    try {
+      writeFileAtomicSync(item.path, item.content, item.executable ?? false)
+      changed = true
+    } catch (err) {
+      errors.push({ path: item.path, error: formatSyncError(err) })
+    }
+  }
+  return changed
+}
+
+const buildRuntimeStatus = (
+  resolvedHome: string,
+  presets: CommandPreset[],
+  cliEntryPath?: string,
+  binDir?: string,
+  syncErrors: RuntimeSyncFailure[] = lastSyncState.sync_errors
 ): SkillStatus => {
-  const artifacts = buildSkillArtifacts(resolveSkillHome(home), presets)
+  const { artifacts } = buildSkillArtifacts(resolvedHome, presets)
   const installedPaths: string[] = []
   const missingPaths: string[] = []
-  let upToDate = true
+  let skillUpToDate = true
 
   for (const item of artifacts) {
     if (existsSync(item.path)) {
       installedPaths.push(item.path)
-      try {
-        if (!readFileSync(item.path).equals(item.content)) upToDate = false
-      } catch {
-        upToDate = false
-      }
+      if (!isFileUpToDate(item.path, item.content)) skillUpToDate = false
     } else {
       missingPaths.push(item.path)
-      upToDate = false
+      skillUpToDate = false
     }
   }
 
+  const effectiveCliEntry = cliEntryPath ?? resolveCliEntry()
+  const effectiveBinDir = binDir ?? cliBinDir()
+  const knownArtifacts = new Map<string, { path: string; content: Buffer; executable?: boolean }>(
+    artifacts.map((item) => [item.path, item])
+  )
+  for (const item of buildCliShimArtifacts(effectiveCliEntry, process.platform, effectiveBinDir)) {
+    knownArtifacts.set(item.path, item)
+  }
+  // Clear per-file sync errors once the file on disk matches again (e.g. the user repaired it
+  // via `studio skill install` in a terminal); keep directory-level errors until the next sync.
+  const activeSyncErrors = syncErrors.filter((failure) => {
+    const artifact = knownArtifacts.get(failure.path)
+    if (!artifact) return true
+    return !isFileUpToDate(artifact.path, artifact.content, artifact.executable ?? false)
+  })
+  const cliShim = getCliShimStatus(
+    effectiveCliEntry,
+    effectiveBinDir,
+    process.platform,
+    activeSyncErrors
+  )
+  const includeCliShim = Boolean(cliEntryPath)
+
   return {
     installed: missingPaths.length === 0,
-    up_to_date: upToDate && missingPaths.length === 0,
+    up_to_date:
+      skillUpToDate &&
+      missingPaths.length === 0 &&
+      activeSyncErrors.length === 0 &&
+      (!includeCliShim || cliShim.up_to_date),
     installed_paths: installedPaths,
     missing_paths: missingPaths,
     targets: artifacts.map((item) => item.path),
+    skill_hash: computeBundledSkillHash(),
+    auto_updated: lastSyncState.auto_updated,
+    last_sync_at: lastSyncState.last_sync_at,
+    sync_errors: activeSyncErrors,
+    cli_shim: cliShim,
   }
 }
+
+export const syncAgentStudioRuntime = (options: SyncRuntimeOptions = {}): SkillStatus => {
+  const resolvedHome = resolveSkillHome(options.home)
+  const presets = options.presets ?? []
+  const binDir = options.binDir ?? cliBinDir()
+  const syncErrors: RuntimeSyncFailure[] = []
+  let changed = false
+
+  try {
+    const { artifacts, skillDirs } = buildSkillArtifacts(resolvedHome, presets)
+    if (syncArtifacts(artifacts, syncErrors, options.force)) changed = true
+    if (pruneStaleSkillFiles(skillDirs, new Set(artifacts.map((a) => a.path)), syncErrors)) {
+      changed = true
+    }
+  } catch (err) {
+    syncErrors.push({ path: resolvedHome, error: formatSyncError(err) })
+  }
+
+  if (options.cliEntryPath) {
+    try {
+      const shimArtifacts = buildCliShimArtifacts(options.cliEntryPath, process.platform, binDir)
+      if (syncArtifacts(shimArtifacts, syncErrors, options.force)) changed = true
+    } catch (err) {
+      syncErrors.push({ path: binDir, error: formatSyncError(err) })
+    }
+  }
+
+  lastSyncState.auto_updated = changed
+  lastSyncState.last_sync_at = new Date().toISOString()
+  lastSyncState.sync_errors = syncErrors
+
+  return buildRuntimeStatus(resolvedHome, presets, options.cliEntryPath, binDir, syncErrors)
+}
+
+export const getAgentStudioSkillStatus = (
+  home?: string,
+  presets: CommandPreset[] = [],
+  cliEntryPath?: string,
+  binDir?: string
+): SkillStatus => buildRuntimeStatus(resolveSkillHome(home), presets, cliEntryPath, binDir)
 
 export const installAgentStudioSkill = (
   home?: string,
   presets: CommandPreset[] = []
 ): SkillInstallResult => {
-  const artifacts = buildSkillArtifacts(resolveSkillHome(home), presets)
-  const installed: string[] = []
-
-  for (const item of artifacts) {
-    mkdirSync(dirname(item.path), { recursive: true })
-    writeFileSync(item.path, item.content)
-    installed.push(item.path)
-  }
-
-  return { installed }
+  const { artifacts, skillDirs } = buildSkillArtifacts(resolveSkillHome(home), presets)
+  const errors: RuntimeSyncFailure[] = []
+  syncArtifacts(artifacts, errors)
+  pruneStaleSkillFiles(skillDirs, new Set(artifacts.map((a) => a.path)), errors)
+  return { installed: artifacts.map((item) => item.path) }
 }
