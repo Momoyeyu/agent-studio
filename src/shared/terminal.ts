@@ -49,6 +49,26 @@ const PROTOCOL_REPLY_RE = new RegExp(`^(?:${PROTOCOL_REPLY_TOKEN})+$`, 'u')
 export const isTerminalProtocolReply = (data: string): boolean =>
   data.length > 0 && PROTOCOL_REPLY_RE.test(data)
 
+// Identity / keyboard / cursor-position queries answered authoritatively by the kernel's
+// per-PTY headless terminal (even for background or mid-hydration nodes). Renderer xterm
+// instances must NOT forward duplicate replies for these; OSC color/palette queries stay
+// with the renderer so CLIs see the live UI theme.
+const KERNEL_REPLY_TOKEN = [
+  `${ESC}\\[[?>=][\\d;]*c`, // DA1 / DA2 / DA3
+  `${ESC}\\[\\?\\d+u`, // Kitty keyboard flags query reply
+  `${ESC}P>\\|[^${ESC}${BEL}]*(?:${ST_PATTERN}|${BEL})`, // XTVERSION
+  `${ESC}\\[\\d+;\\d+R`, // CPR (legacy modified-F3 excluded below)
+].join('|')
+const KERNEL_REPLY_RE = new RegExp(`^(?:${KERNEL_REPLY_TOKEN})+$`, 'u')
+const CPR_ONLY_RE = new RegExp(`^(?:${ESC}\\[\\d+;\\d+R)+$`, 'u')
+const LEGACY_MODIFIED_F3_RE = new RegExp(`^(?:${ESC}\\[1;\\d+R)+$`, 'u')
+
+export const isKernelAnsweredTerminalReply = (data: string): boolean => {
+  if (!data || !KERNEL_REPLY_RE.test(data)) return false
+  if (CPR_ONLY_RE.test(data) && LEGACY_MODIFIED_F3_RE.test(data)) return false
+  return true
+}
+
 interface ParsedKeySeq {
   key: number
   mods: number
