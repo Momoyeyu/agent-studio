@@ -40,7 +40,7 @@ export class RecoveryManager {
     this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 3))
     this.staggerMs = Math.max(0, options.staggerMs ?? 250)
     this.readyTimeoutMs = Math.max(500, options.readyTimeoutMs ?? 25000)
-    if (this.db.listRecoveryEntries().some((item) => item.state === 'pending')) {
+    if (this.db.hasPendingRecoveryEntries()) {
       this.startedAt = Date.now()
     }
   }
