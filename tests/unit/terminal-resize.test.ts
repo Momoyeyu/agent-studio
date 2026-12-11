@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  computeTerminalGridSize,
   createTerminalResizeSync,
+  syncTerminalSize,
   type TerminalResizeTarget,
 } from '../../src/renderer/src/components/terminal-resize.ts'
 
@@ -11,23 +11,16 @@ const PADDING_X = 26
 const PADDING_Y = 22
 const SCROLLBAR_WIDTH = 14
 
-const readStyle = () => ({
-  paddingLeft: '16px',
-  paddingRight: '10px',
-  paddingTop: '12px',
-  paddingBottom: '10px',
-})
-
 const expectedCols = (width: number) =>
-  Math.floor((width - PADDING_X - SCROLLBAR_WIDTH) / CELL_WIDTH)
-const expectedRows = (height: number) => Math.floor((height - PADDING_Y) / CELL_HEIGHT)
+  Math.max(2, Math.floor((width - PADDING_X - SCROLLBAR_WIDTH) / CELL_WIDTH))
+const expectedRows = (height: number) => Math.max(1, Math.floor((height - PADDING_Y) / CELL_HEIGHT))
 
 const createHarness = (initialWidth = 1200, initialHeight = 700) => {
   const container = { clientWidth: initialWidth, clientHeight: initialHeight }
   const screen = { style: { width: '' } }
-  let cellWidth = CELL_WIDTH
-  let cellHeight = CELL_HEIGHT
-  let throwOnResize = false
+  let cellsMeasured = true
+  let throwOnFit = false
+  let fitCalls = 0
 
   const term = {
     cols: 80,
@@ -35,17 +28,30 @@ const createHarness = (initialWidth = 1200, initialHeight = 700) => {
     element: {
       querySelector: (selector: string) => (selector === '.xterm-screen' ? screen : null),
     },
-    options: { scrollback: 5000 },
     get dimensions() {
-      return { css: { cell: { width: cellWidth, height: cellHeight } } }
+      return cellsMeasured ? { css: { cell: { width: CELL_WIDTH } } } : undefined
     },
-    resize(cols: number, rows: number) {
-      if (throwOnResize) throw new Error('renderer not ready')
-      term.cols = cols
-      term.rows = rows
-      screen.style.width = `${Math.round(cols * cellWidth)}px`
+  }
+  const mutableTerm = term as { cols: number; rows: number }
+
+  const fit = {
+    proposeDimensions() {
+      if (!cellsMeasured) return undefined
+      return {
+        cols: expectedCols(container.clientWidth),
+        rows: expectedRows(container.clientHeight),
+      }
     },
-  } satisfies TerminalResizeTarget
+    fit() {
+      fitCalls += 1
+      if (throwOnFit) throw new Error('renderer not ready')
+      const target = fit.proposeDimensions()
+      if (!target) return
+      mutableTerm.cols = target.cols
+      mutableTerm.rows = target.rows
+      screen.style.width = `${Math.round(target.cols * CELL_WIDTH)}px`
+    },
+  }
 
   const frames = new Map<number, () => void>()
   let nextFrameId = 1
@@ -54,7 +60,8 @@ const createHarness = (initialWidth = 1200, initialHeight = 700) => {
 
   const sync = createTerminalResizeSync({
     container,
-    term,
+    term: term satisfies TerminalResizeTarget,
+    fit,
     isActive: () => active,
     onResize: (cols, rows, force) => resizeEvents.push({ cols, rows, force }),
     scheduleFrame: (callback) => {
@@ -65,7 +72,6 @@ const createHarness = (initialWidth = 1200, initialHeight = 700) => {
     cancelFrame: (id) => {
       frames.delete(id)
     },
-    readStyle,
   })
 
   const stepFrame = () => {
@@ -84,12 +90,12 @@ const createHarness = (initialWidth = 1200, initialHeight = 700) => {
     resizeEvents,
     sync,
     stepFrame,
-    setCellSize: (width: number, height: number) => {
-      cellWidth = width
-      cellHeight = height
+    fitCalls: () => fitCalls,
+    setCellsMeasured: (value: boolean) => {
+      cellsMeasured = value
     },
-    setThrowOnResize: (value: boolean) => {
-      throwOnResize = value
+    setThrowOnFit: (value: boolean) => {
+      throwOnFit = value
     },
     setActive: (value: boolean) => {
       active = value
@@ -97,46 +103,21 @@ const createHarness = (initialWidth = 1200, initialHeight = 700) => {
   }
 }
 
-describe('computeTerminalGridSize', () => {
-  it('computes cols and rows from container, padding, scrollbar, and cell metrics', () => {
+describe('syncTerminalSize', () => {
+  it('returns null until the container is visible and FitAddon can measure cells', () => {
+    const h = createHarness(0, 700)
     expect(
-      computeTerminalGridSize({
-        containerWidth: 1200,
-        containerHeight: 700,
-        cellWidth: CELL_WIDTH,
-        cellHeight: CELL_HEIGHT,
-        paddingX: PADDING_X,
-        paddingY: PADDING_Y,
-        scrollbarWidth: SCROLLBAR_WIDTH,
+      syncTerminalSize({
+        container: h.container,
+        term: h.term,
+        fit: { proposeDimensions: () => ({ cols: 80, rows: 24 }), fit: () => {} },
       })
-    ).toEqual({ cols: 138, rows: 33 })
-  })
+    ).toBeNull()
 
-  it('returns null until both container and cell dimensions are measurable', () => {
-    const base = {
-      containerWidth: 1200,
-      containerHeight: 700,
-      cellWidth: CELL_WIDTH,
-      cellHeight: CELL_HEIGHT,
-    }
-    expect(computeTerminalGridSize({ ...base, cellWidth: 0 })).toBeNull()
-    expect(computeTerminalGridSize({ ...base, cellHeight: 0 })).toBeNull()
-    expect(computeTerminalGridSize({ ...base, containerWidth: 0 })).toBeNull()
-    expect(computeTerminalGridSize({ ...base, containerHeight: 0 })).toBeNull()
-  })
-
-  it('clamps very small viewports to xterm minimum dimensions', () => {
-    expect(
-      computeTerminalGridSize({
-        containerWidth: 12,
-        containerHeight: 10,
-        cellWidth: CELL_WIDTH,
-        cellHeight: CELL_HEIGHT,
-        paddingX: PADDING_X,
-        paddingY: PADDING_Y,
-        scrollbarWidth: SCROLLBAR_WIDTH,
-      })
-    ).toEqual({ cols: 2, rows: 1 })
+    h.container.clientWidth = 1200
+    h.setCellsMeasured(false)
+    h.sync.run()
+    expect(h.resizeEvents).toEqual([])
   })
 })
 
@@ -144,31 +125,27 @@ describe('createTerminalResizeSync', () => {
   it('recovers full width after a side panel opens and closes while the first frames are not ready', () => {
     const h = createHarness(1200, 700)
 
-    // Panel opens: container narrows and fits on the first frame.
     h.container.clientWidth = 840
     h.sync.schedule()
     expect(h.stepFrame()).toBe(true)
     expect(h.term.cols).toBe(expectedCols(840))
     expect(h.frames.size).toBe(0)
 
-    // Panel closes: container is back to 1200px, but the renderer has not measured cells yet
-    // (FitAddon.proposeDimensions() would silently return undefined here).
     h.container.clientWidth = 1200
-    h.setCellSize(0, 0)
+    h.setCellsMeasured(false)
     h.sync.schedule()
     expect(h.stepFrame()).toBe(true)
     expect(h.term.cols).toBe(expectedCols(840))
     expect(h.frames.size).toBe(1)
 
-    // Next frame: cells measured, but renderer throws during resize.
-    h.setCellSize(CELL_WIDTH, CELL_HEIGHT)
-    h.setThrowOnResize(true)
+    h.setCellsMeasured(true)
+    h.setThrowOnFit(true)
     expect(h.stepFrame()).toBe(true)
     expect(h.term.cols).toBe(expectedCols(840))
+    expect(h.resizeEvents).toHaveLength(1)
     expect(h.frames.size).toBe(1)
 
-    // Retry frame: renderer ready, grid and screen width expand back to full width.
-    h.setThrowOnResize(false)
+    h.setThrowOnFit(false)
     expect(h.stepFrame()).toBe(true)
     expect(h.term.cols).toBe(expectedCols(1200))
     expect(h.term.rows).toBe(expectedRows(700))
@@ -192,26 +169,39 @@ describe('createTerminalResizeSync', () => {
     h.sync.schedule()
     expect(h.stepFrame()).toBe(true)
     expect(h.frames.size).toBe(1)
+    expect(h.resizeEvents).toEqual([])
 
-    // Renderer flushes its deferred dimension update.
     h.screen.style.width = `${Math.round(fullCols * CELL_WIDTH)}px`
     expect(h.stepFrame()).toBe(true)
     expect(h.frames.size).toBe(0)
+    expect(h.resizeEvents).toEqual([{ cols: fullCols, rows: expectedRows(700), force: false }])
+  })
+
+  it('runs fit() on forced sync even when grid dimensions are unchanged', () => {
+    const h = createHarness(1200, 700)
+    h.term.cols = expectedCols(1200)
+    h.term.rows = expectedRows(700)
+
+    h.sync.run(true)
+    expect(h.fitCalls()).toBe(1)
+    expect(h.resizeEvents).toEqual([
+      { cols: expectedCols(1200), rows: expectedRows(700), force: true },
+    ])
   })
 
   it('stops retrying after dispose and when the session is no longer active', () => {
     const h = createHarness(1200, 700)
-    h.setCellSize(0, 0)
+    h.setCellsMeasured(false)
     h.sync.schedule()
     h.sync.dispose()
     expect(h.frames.size).toBe(0)
-    h.setCellSize(CELL_WIDTH, CELL_HEIGHT)
+    h.setCellsMeasured(true)
     h.sync.schedule()
     expect(h.frames.size).toBe(0)
     expect(h.resizeEvents).toEqual([])
 
     const h2 = createHarness(1200, 700)
-    h2.setCellSize(0, 0)
+    h2.setCellsMeasured(false)
     h2.sync.schedule()
     h2.setActive(false)
     expect(h2.stepFrame()).toBe(true)
@@ -221,7 +211,7 @@ describe('createTerminalResizeSync', () => {
 
   it('bounds retries when the renderer never becomes measurable', () => {
     const h = createHarness(1200, 700)
-    h.setCellSize(0, 0)
+    h.setCellsMeasured(false)
     h.sync.schedule()
     let framesRun = 0
     while (h.stepFrame()) framesRun += 1
