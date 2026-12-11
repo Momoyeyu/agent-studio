@@ -951,9 +951,17 @@ describe('input-writer: encodeTerminalKey Kitty vs legacy', () => {
   })
 
   it('rejects empty and unsupported key combinations', () => {
-    for (const bad of ['', '   ', 'f13', 'ctrl+shift+a', 'alt+enter', 'ctrl+ab', 'super+x']) {
+    for (const bad of ['', '   ', 'f13', 'ctrl+ab', 'super+x']) {
       expect(() => encodeTerminalKey(bad, false), bad).toThrow()
     }
+  })
+
+  it('encodes Ctrl+Shift+<letter> and Alt+Enter across legacy and Kitty alternate-key flags', () => {
+    expect(encodeTerminalKey('ctrl+shift+a', false, 0)).toBe('\u0001')
+    expect(encodeTerminalKey('alt+enter', false, 0)).toBe('\u001b\r')
+    expect(encodeTerminalKey('ctrl+shift+b', false, 0)).toBe('\u0002')
+    expect(encodeTerminalKey('ctrl+shift+b', false, 1)).toBe('\u001b[98;6u')
+    expect(encodeTerminalKey('ctrl+shift+b', false, 5)).toBe('\u001b[98:66;6u')
   })
 
   it('encodes modified CLI chords as Kitty CSI u when kittyFlags > 0', () => {
@@ -970,7 +978,7 @@ describe('input-writer: encodeTerminalKey Kitty vs legacy', () => {
       ['alt+o', '\u001b[111;3u'],
       ['cmd+k', '\u001b[107;9u'],
       ['alt+backspace', '\u001b[127;3u'],
-      ['ctrl+shift+b', '\u001b[98;6u'],
+      ['ctrl+shift+b', '\u001b[98:66;6u'],
       ['delete', '\u001b[3~'],
       ['up', '\u001b[A'],
     ]
