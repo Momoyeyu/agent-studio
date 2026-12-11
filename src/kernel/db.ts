@@ -602,13 +602,13 @@ export class StudioDb {
   }
 
   transaction<T>(fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
+    this.prepare('BEGIN IMMEDIATE').run()
     try {
       const result = fn()
-      this.db.exec('COMMIT')
+      this.prepare('COMMIT').run()
       return result
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      this.prepare('ROLLBACK').run()
       throw error
     }
   }
@@ -678,6 +678,13 @@ export class StudioDb {
   getTask(id: string): Task | undefined {
     const row = this.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
     return row ? toTask(row) : undefined
+  }
+
+  getTaskRootDir(taskId: string): string | undefined {
+    const row = this.prepare(
+      'SELECT p.root_dir FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?'
+    ).get(taskId) as Row | undefined
+    return row ? String(row.root_dir) : undefined
   }
 
   renameTask(id: string, name: string) {
@@ -754,26 +761,13 @@ export class StudioDb {
     return Number(row?.max_order ?? -1) + 1
   }
 
-  private reindexSiblings(
-    taskId: string,
-    parentId: string | null,
-    orderedIds: string[],
-    now: number
-  ) {
-    const stmt = this.prepare('UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ?')
+  private reindexSiblings(orderedIds: string[], now: number) {
+    const stmt = this.prepare(
+      'UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order != ?'
+    )
     for (let i = 0; i < orderedIds.length; i++) {
       const id = orderedIds[i]
-      if (id) stmt.run(i, now, id)
-    }
-    if (parentId !== null) {
-      // Ensure any remaining siblings not in orderedIds stay compactly ordered after.
-      const existing = this.listChildrenIds(taskId, parentId)
-      let cursor = orderedIds.length
-      for (const id of existing) {
-        if (!orderedIds.includes(id)) {
-          stmt.run(cursor++, now, id)
-        }
-      }
+      if (id) stmt.run(i, now, id, i)
     }
   }
 
@@ -831,8 +825,22 @@ export class StudioDb {
         )
   }
 
+  listChildren(parentId: string): AgentNode[] {
+    return this.rows(
+      `SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ? ORDER BY sort_order ASC, created_at ASC`,
+      toNode,
+      parentId
+    )
+  }
+
   getNode(id: string): AgentNode | undefined {
     return this.row(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`, toNode, id)
+  }
+
+  getNodeStatus(id: string): { status: NodeStatus; task_id: string } | undefined {
+    return this.prepare('SELECT status, task_id FROM nodes WHERE id = ?').get(id) as
+      | { status: NodeStatus; task_id: string }
+      | undefined
   }
 
   getNodeTaskId(id: string): string | undefined {
@@ -915,6 +923,20 @@ export class StudioDb {
     })
   }
 
+  deleteNodes(taskId: string, ids: readonly string[]) {
+    if (ids.length === 0) return
+    this.transaction(() => {
+      const delMessages = this.prepare(
+        'DELETE FROM messages WHERE task_id = ? AND (to_node_id = ? OR from_node_id = ?)'
+      )
+      const delNode = this.prepare('DELETE FROM nodes WHERE id = ?')
+      for (const id of ids) {
+        delMessages.run(taskId, id, id)
+        delNode.run(id)
+      }
+    })
+  }
+
   reparentNode(
     taskId: string,
     nodeId: string,
@@ -935,8 +957,6 @@ export class StudioDb {
       }
 
       const now = Date.now()
-      const all = this.listNodes(taskId)
-      const byId = new Map(all.map((n) => [n.id, n]))
       const hasRemainingChildren = (parentId: string) =>
         Boolean(
           this.prepare('SELECT 1 FROM nodes WHERE task_id = ? AND parent_id = ? LIMIT 1').get(
@@ -944,15 +964,24 @@ export class StudioDb {
             parentId
           )
         )
+      const setRole = (id: string, role: NodeRole) =>
+        this.prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ? AND role != ?').run(
+          role,
+          now,
+          id,
+          role
+        )
       const assertNoCycle = (destParentId: string) => {
-        let cursor: AgentNode | undefined = byId.get(destParentId)
+        const stmt = this.prepare('SELECT parent_id FROM nodes WHERE id = ?')
         const seen = new Set<string>()
-        while (cursor && !seen.has(cursor.id)) {
-          if (cursor.id === node.id) {
+        let cursor: string | null = destParentId
+        while (cursor && !seen.has(cursor)) {
+          if (cursor === node.id) {
             throw new Error(`Cannot move "${node.name}" under its own descendant "${target.name}"`)
           }
-          seen.add(cursor.id)
-          cursor = cursor.parent_id ? byId.get(cursor.parent_id) : undefined
+          seen.add(cursor)
+          const row = stmt.get(cursor) as Row | undefined
+          cursor = row?.parent_id ? String(row.parent_id) : null
         }
       }
 
@@ -984,32 +1013,21 @@ export class StudioDb {
             now,
             node.id
           )
-          this.prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?").run(
-            now,
-            destParentId
-          )
+          setRole(destParentId, 'leader')
           if (
             oldParentId &&
             oldParentId !== task.root_node_id &&
             !hasRemainingChildren(oldParentId)
           ) {
-            this.prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?").run(
-              now,
-              oldParentId
-            )
+            setRole(oldParentId, 'worker')
           }
           if (oldParentId) {
-            this.reindexSiblings(
-              taskId,
-              oldParentId,
-              this.listChildrenIds(taskId, oldParentId),
-              now
-            )
+            this.reindexSiblings(this.listChildrenIds(taskId, oldParentId), now)
           }
         } else {
           reorderedOnly = true
         }
-        this.reindexSiblings(taskId, destParentId, siblings, now)
+        this.reindexSiblings(siblings, now)
         this.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
       } else if (node.id === task.root_node_id) {
         // Dragging top-level boss onto another node promotes target to new root and moves old root under it.
@@ -1027,30 +1045,13 @@ export class StudioDb {
           taskId
         )
 
-        const oldRootRole: NodeRole = hasRemainingChildren(node.id) ? 'leader' : 'worker'
-        this.prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?').run(
-          oldRootRole,
-          now,
-          node.id
-        )
+        setRole(node.id, hasRemainingChildren(node.id) ? 'leader' : 'worker')
 
         if (oldTargetParentId && oldTargetParentId !== target.id && oldTargetParentId !== node.id) {
-          const oldParentRole: NodeRole = hasRemainingChildren(oldTargetParentId)
-            ? 'leader'
-            : 'worker'
-          this.prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ?').run(
-            oldParentRole,
-            now,
-            oldTargetParentId
-          )
-          this.reindexSiblings(
-            taskId,
-            oldTargetParentId,
-            this.listChildrenIds(taskId, oldTargetParentId),
-            now
-          )
+          setRole(oldTargetParentId, hasRemainingChildren(oldTargetParentId) ? 'leader' : 'worker')
+          this.reindexSiblings(this.listChildrenIds(taskId, oldTargetParentId), now)
         }
-        this.reindexSiblings(taskId, target.id, this.listChildrenIds(taskId, target.id), now)
+        this.reindexSiblings(this.listChildrenIds(taskId, target.id), now)
         promotedRoot = true
       } else {
         if (node.parent_id === target.id) {
@@ -1063,25 +1064,19 @@ export class StudioDb {
         this.prepare(
           'UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?'
         ).run(target.id, nextOrder, now, node.id)
-        this.prepare("UPDATE nodes SET role = 'leader', updated_at = ? WHERE id = ?").run(
-          now,
-          target.id
-        )
+        setRole(target.id, 'leader')
 
         if (
           oldParentId &&
           oldParentId !== task.root_node_id &&
           !hasRemainingChildren(oldParentId)
         ) {
-          this.prepare("UPDATE nodes SET role = 'worker', updated_at = ? WHERE id = ?").run(
-            now,
-            oldParentId
-          )
+          setRole(oldParentId, 'worker')
         }
         if (oldParentId) {
-          this.reindexSiblings(taskId, oldParentId, this.listChildrenIds(taskId, oldParentId), now)
+          this.reindexSiblings(this.listChildrenIds(taskId, oldParentId), now)
         }
-        this.reindexSiblings(taskId, target.id, this.listChildrenIds(taskId, target.id), now)
+        this.reindexSiblings(this.listChildrenIds(taskId, target.id), now)
         this.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
       }
 

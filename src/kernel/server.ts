@@ -175,9 +175,7 @@ export const startControlServer = async (input: {
         const project = service.db.getProject(task.project_id)
         if (!project) throw new Error(`Project not found: ${task.project_id}`)
         const parent = caller.parent_id ? service.db.getNode(caller.parent_id) : null
-        const children = service.db
-          .listNodes(caller.task_id)
-          .filter((n) => n.parent_id === caller.id)
+        const children = service.db.listChildren(caller.id)
         return { node: caller, parent, children, task, project }
       }
 
