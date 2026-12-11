@@ -71,8 +71,8 @@ Agent Studio 就干一件事：让带队的 Leader 保持清醒，把日志和�
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./assets/readme/switch-handoff.png" alt="切换 / 接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" /><br/>
-      <sub><strong>切换 / 接力</strong> — 带着当前上下文开启新会话，或把任务交给另一家 CLI。</sub>
+      <img src="./assets/readme/handoff.png" alt="接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" /><br/>
+      <sub><strong>接力</strong> — 带着当前上下文开启新会话，或把任务交给另一家 CLI。</sub>
     </td>
     <td width="50%" align="center">
       <img src="./assets/readme/new-task-modal.png" alt="新建任务弹窗：7 大 CLI 预设、原生权限模式与可选 Session ID 输入框" /><br/>
@@ -164,7 +164,7 @@ Agent Studio 不向 Agent 注入隐藏启动提示词，全局安装一次 Skill
 | `studio escalate <target> [reason...] [--stdin]` | 将节点当前等待的交互连同原因上报给桌面用户 |
 | `studio interrupt <target> [--message "..."]` | 发送 `Esc` 中断跑偏，可附带纠偏指令 |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
-| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | 为下级节点接力或切换 CLI / 会话 |
+| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
 | `studio move <target> --parent <new-parent> \| --before <sibling> \| --after <sibling>` | 调整节点父子层级或同层排序 |
 | `studio start <t>` / `stop <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | 管理节点生命周期 |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | 注册继承基础 CLI 能力的自定义包装命令别名 |
