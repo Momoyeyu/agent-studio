@@ -1251,7 +1251,12 @@ export class PtyManager {
     const entry = this.live.get(nodeId)
     if (entry) entry.status = status
     const node = this.db.getNodeStatus(nodeId)
-    if (!node || (node.status === status && exitCode === undefined)) return
+    if (
+      !node ||
+      (node.status === status && (exitCode === undefined || node.exit_code === exitCode))
+    ) {
+      return
+    }
     this.db.updateNode(nodeId, {
       status,
       ...(exitCode !== undefined ? { exit_code: exitCode } : {}),
@@ -1842,13 +1847,14 @@ export class PtyManager {
         const { prompt, busy, ready } = analyzeRenderedScreen(screen, entry.capabilities)
         const now = Date.now()
 
+        if (busy) {
+          this.clearInteraction(nodeId, entry)
+          entry.activeOutputChars = 0
+          this.setStatus(nodeId, 'running', null)
+          return
+        }
+
         if (mode === 'active') {
-          if (busy) {
-            if (entry.activeInteraction) this.clearInteraction(nodeId, entry)
-            entry.activeOutputChars = 0
-            this.setStatus(nodeId, 'running', null)
-            return
-          }
           const isEchoOrResize =
             entry.userComposing ||
             now - entry.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
@@ -1862,13 +1868,6 @@ export class PtyManager {
             entry.activeOutputChars = 0
             this.setStatus(nodeId, 'running', null)
           }
-          return
-        }
-
-        if (busy) {
-          this.clearInteraction(nodeId, entry)
-          entry.activeOutputChars = 0
-          this.setStatus(nodeId, 'running', null)
           return
         }
 
