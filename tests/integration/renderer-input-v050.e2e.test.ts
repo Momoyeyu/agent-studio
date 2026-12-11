@@ -177,9 +177,15 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
 
       expect(kittyReplies, cfg.id).toHaveLength(cfg.queries)
       expect(kittyReplies.at(-1), cfg.id).toBe(`\u001b[?${cfg.active}u`)
-      expect(daReplies, cfg.id).toHaveLength(1)
+      // ConPTY interposes its own DA1/CPR replies between child and terminal; Kitty passes through.
+      if (process.platform === 'win32') {
+        expect(daReplies.length, cfg.id).toBeLessThanOrEqual(1)
+        expect(cprReplies.length, cfg.id).toBeGreaterThanOrEqual(cfg.cprQueries)
+      } else {
+        expect(daReplies, cfg.id).toHaveLength(1)
+        expect(cprReplies, cfg.id).toHaveLength(cfg.cprQueries)
+      }
       expect(xtReplies, cfg.id).toHaveLength(1)
-      expect(cprReplies, cfg.id).toHaveLength(cfg.cprQueries)
       expect(
         view.forwarded.filter((data) => isKernelAnsweredTerminalReply(data)),
         cfg.id
