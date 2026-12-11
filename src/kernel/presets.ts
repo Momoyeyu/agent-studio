@@ -326,13 +326,13 @@ export const buildNodeLaunch = (
   let args = [...preset.args]
   const mode: PermissionMode = node.mode ?? 'default'
   if (capabilities && mode !== 'default') {
+    const legacyModeArgs = new Map<string, string[] | undefined>([
+      ['full-access', capabilities.mode_args?.full_access],
+      ['auto', capabilities.mode_args?.auto],
+    ])
     const modeArgs =
       capabilities.permission_modes?.find((opt) => opt.id === mode)?.args ??
-      (mode === 'full-access'
-        ? capabilities.mode_args?.full_access
-        : mode === 'auto'
-          ? capabilities.mode_args?.auto
-          : undefined)
+      legacyModeArgs.get(mode)
     if (modeArgs?.length) args = appendMissing(args, modeArgs)
   }
   if (capabilities && node.model && capabilities.model_args) {
