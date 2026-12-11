@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { SETTINGS_SIDEBAR_CLASSES } from '../../src/renderer/src/components/settings/settings-sections.ts'
+import { cn } from '../../src/ui/cn.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const SETTINGS_VIEW_TSX = readFileSync(
@@ -102,11 +103,25 @@ describe('settings sidebar typography and visual hierarchy contract', () => {
     expect(inactiveWeight).toBe(400)
     expect(activeWeight).toBeGreaterThan(captionWeight)
     expect(SETTINGS_SIDEBAR_CLASSES.groupLabel).not.toMatch(/font-(medium|semibold|bold)/)
-    expect(SETTINGS_SIDEBAR_CLASSES.groupLabel).toContain('tracking-[0.04em]')
+    expect(SETTINGS_SIDEBAR_CLASSES.groupLabel).toContain('tracking-[0.08em]')
+  })
+
+  it('resolves active nav item font weight through cn() without conflicting classes', () => {
+    const activeClasses = cn(
+      SETTINGS_SIDEBAR_CLASSES.navItem,
+      SETTINGS_SIDEBAR_CLASSES.navItemActive
+    )
+    expect(activeClasses).not.toContain('font-normal')
+    expect(fontWeight(activeClasses)).toBe(500)
+    const inactiveClasses = cn(
+      SETTINGS_SIDEBAR_CLASSES.navItem,
+      SETTINGS_SIDEBAR_CLASSES.navItemInactive
+    )
+    expect(fontWeight(inactiveClasses)).toBe(400)
   })
 
   it('separates groups with clear top spacing and aligns the ungrouped footer block', () => {
-    expect(spacingRem(SETTINGS_SIDEBAR_CLASSES.group, 'mt')).toBeGreaterThanOrEqual(20)
+    expect(spacingRem(SETTINGS_SIDEBAR_CLASSES.group, 'mt')).toBeGreaterThanOrEqual(32)
     expect(SETTINGS_SIDEBAR_CLASSES.group).toContain('first:mt-2')
     expect(spacingRem(SETTINGS_SIDEBAR_CLASSES.groupLabel, 'pb')).toBeGreaterThanOrEqual(4)
     expect(spacingRem(SETTINGS_SIDEBAR_CLASSES.ungrouped, 'mt')).toBe(

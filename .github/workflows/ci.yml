@@ -45,6 +45,9 @@ jobs:
       - name: Lint & format (Biome)
         run: pnpm check
 
+      - name: Code standards (size, boundaries, cycles)
+        run: pnpm check:standards
+
       - name: Typecheck
         run: pnpm typecheck
 
