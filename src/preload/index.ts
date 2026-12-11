@@ -92,6 +92,14 @@ const api = {
   getSettings: () => invoke<RecoverySettings>(IPC.SETTINGS_GET),
   updateSettings: (settings: Partial<RecoverySettings>) =>
     invoke<RecoverySettings>(IPC.SETTINGS_UPDATE, settings),
+  getAppInfo: () => invoke<{ version: string; platform: string }>(IPC.APP_INFO),
+  onOpenSettings: (callback: () => void): (() => void) => {
+    const listener = () => callback()
+    ipcRenderer.on(IPC.SETTINGS_OPEN, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.SETTINGS_OPEN, listener)
+    }
+  },
   getRecoveryStatus: () => invoke<RecoveryStatus>(IPC.RECOVERY_GET_STATUS),
   cancelRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_CANCEL),
   retryFailedRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_RETRY_FAILED),
