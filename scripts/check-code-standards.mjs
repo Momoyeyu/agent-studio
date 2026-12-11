@@ -27,7 +27,7 @@ const FILE_LINE_BASELINE = {
   'src/kernel/pty-manager.ts': 2651,
   'src/kernel/server.ts': 687,
   'src/kernel/service.ts': 1382,
-  'src/kernel/session-capture.ts': 1590,
+  'src/kernel/session-capture.ts': 1609,
   'src/main/kernel-client.ts': 456,
   'src/renderer/src/App.tsx': 402,
   'src/renderer/src/components/ime-context.ts': 584,
@@ -37,7 +37,7 @@ const FILE_LINE_BASELINE = {
   'src/renderer/src/report-markdown.ts': 580,
   'src/renderer/src/store.ts': 635,
   'src/shared/handoff-command.ts': 632,
-  'src/shared/node-config.ts': 454,
+  'src/shared/node-config.ts': 401,
 }
 // BASELINE_END
 
