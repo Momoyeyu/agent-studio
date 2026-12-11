@@ -1370,10 +1370,11 @@ export class PtyManager {
 
     // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
     // discover wrapper-isolated homes such as harness config dirs.
-    const resolvedPreset = resolveSessionCapturePreset(this.db, node, launch.brand)
+    const presets = this.db.listPresets()
+    const resolvedPreset = resolveSessionCapturePreset(this.db, node, launch.brand, presets)
 
     if (!node.model?.trim() && node.detected_model_source !== 'session') {
-      const staticModel = detectStaticNodeModel(this.db, node)
+      const staticModel = detectStaticNodeModel(this.db, node, presets)
       if (
         staticModel !== (node.detected_model ?? null) ||
         (staticModel && node.detected_model_source !== 'config')
