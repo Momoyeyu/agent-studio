@@ -1416,9 +1416,10 @@ export class StudioDb {
     const entries = Object.entries(patch).filter(([, v]) => v !== undefined)
     if (entries.length === 0) return
     const sets = entries.map(([k]) => `${k} = ?`).join(', ')
-    const values = entries.map(([k, v]) =>
-      k === 'needs_continue' ? (v ? 1 : 0) : (v as string | number | null)
-    )
+    const values = entries.map(([k, v]) => {
+      if (k === 'needs_continue') return v ? 1 : 0
+      return v as string | number | null
+    })
     this.prepare(`UPDATE recovery_entries SET ${sets}, updated_at = ? WHERE node_id = ?`).run(
       ...values,
       Date.now(),

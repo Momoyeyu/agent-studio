@@ -129,7 +129,7 @@ Safe internal-only renames (zero protocol/DB impact; verify with `pnpm typecheck
 - [x] `switchNode` / `SwitchNodeInput` / `SwitchNodeResult` → `handoffNode` / `HandoffNodeInput` / `HandoffNodeResult`; `validateSwitchRequest` → `validateHandoffRequest`; `switch-handoff.ts` → `handoff-form.ts` (`IPC.NODE_SWITCH`, RPC `node.switch`, and `studio switch` CLI alias unchanged).
 - [x] `onSwitchAgent` → `onHandoffNode` in `OrgTree.tsx`.
 - [x] `TerminalView` `baseOffset` → `consumedCharOffset`; `composing` → `isComposing`.
-- [ ] `PtyManager.live` → `liveNodes`; local `entry` → `liveNode`; `capturedSinceStart` → `hasCapturedSessionSinceStart`; `totalChars` → `totalCharOffset`; `waitForNodeReadyForContinue` → `waitUntilReadyForRecovery` (pending kernel perf branch merge).
+- [x] `PtyManager.live` → `liveNodes`; `PtyManager.offsets` → `charOffsetsByNodeId`; local `entry` → `liveNode`; `capturedSinceStart` → `hasCapturedSessionSinceStart`; `totalChars` → `totalCharOffset`; `waitForNodeReadyForContinue` → `waitUntilReadyForRecovery` (wire `total_chars` / `end_offset` unchanged).
 
 **Do NOT rename without a wire/storage migration**: DTO fields in `src/shared/types.ts` (`root_dir`, `session_id`, `end_offset`, `base_preset_id`, `brand`, `escalated_to_user`), SQLite column names, IPC channel strings in `src/shared/ipc.ts`, HTTP routes, and CLI subcommands/flags in `src/cli/studio.ts`.
 

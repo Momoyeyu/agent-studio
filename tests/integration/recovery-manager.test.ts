@@ -51,7 +51,7 @@ const makeFakePty = (liveIds = new Set<string>()): FakePtyDriver => {
         activeStarts -= 1
       }
     },
-    waitForNodeReadyForContinue: async (id: string) => {
+    waitUntilReadyForRecovery: async (id: string) => {
       driver.calls.waitReady.push(id)
       const reason = driver.readyReasonByNode.get(id)
       return reason ? { ready: false, reason } : { ready: true }

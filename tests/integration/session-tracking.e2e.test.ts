@@ -351,7 +351,7 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const w1Session = extractSessionId(k1, worker, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(worker.id)?.session_id === w1Session)
 
-    // Restart worker: it resumes in-place, so session_id never changes (capturedSinceStart stays false).
+    // Restart worker: it resumes in-place, so session_id never changes (hasCapturedSessionSinceStart stays false).
     await k1.service.restartNode(task.id, worker.id)
     await waitFor(() => k1.pty.getHistory(worker).includes(`RESUME_ARG[ip-w1]=${w1Session}`))
     await waitFor(() => k1.db.getNode(worker.id)?.status === 'idle')
