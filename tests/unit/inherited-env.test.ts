@@ -157,4 +157,25 @@ describe('sanitizeInheritedEnv', () => {
       PATH: '/usr/bin',
     })
   })
+
+  it('strips outer terminal emulator and multiplexer markers while keeping TERM and COLORTERM', () => {
+    const cleaned = sanitizeInheritedEnv({
+      TMUX: '/tmp/tmux-1000/default,1234,0',
+      TMUX_PANE: '%3',
+      STY: '4321.screen',
+      TERM_PROGRAM: 'iTerm.app',
+      TERM_PROGRAM_VERSION: '3.5.0',
+      WT_SESSION: '11111111-2222-3333-4444-555555555555',
+      WT_PROFILE_ID: '{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}',
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      PATH: '/usr/bin',
+    })
+
+    expect(cleaned).toEqual({
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      PATH: '/usr/bin',
+    })
+  })
 })

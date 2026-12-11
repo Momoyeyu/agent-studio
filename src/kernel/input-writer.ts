@@ -1,3 +1,4 @@
+import { isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
 
@@ -487,6 +488,62 @@ const KITTY_KEY_CODES: Record<string, number> = {
   bs: 127,
 }
 
+// US-ASCII base keys for shifted punctuation so Kitty flag 4 (alternate keys) can report
+// `base:shifted` pairs such as `\x1b[45:95;6u` (Ctrl+Shift+-) and `\x1b[61:43;6u` (Ctrl+Shift+=).
+const SHIFTED_ASCII_TO_BASE: Record<string, string> = {
+  '~': '`',
+  '!': '1',
+  '@': '2',
+  '#': '3',
+  $: '4',
+  '%': '5',
+  '^': '6',
+  '&': '7',
+  '*': '8',
+  '(': '9',
+  ')': '0',
+  _: '-',
+  '+': '=',
+  '{': '[',
+  '}': ']',
+  '|': '\\',
+  ':': ';',
+  '"': "'",
+  '<': ',',
+  '>': '.',
+  '?': '/',
+}
+
+const BASE_ASCII_TO_SHIFTED: Record<string, string> = Object.fromEntries(
+  Object.entries(SHIFTED_ASCII_TO_BASE).map(([shifted, base]) => [base, shifted])
+)
+
+const splitKeyModifiers = (normalized: string): { mods: string[]; base: string } => {
+  // Preserve a literal `+` base key (`ctrl++` / `ctrl+shift++`).
+  if (normalized.endsWith('++')) {
+    const head = normalized.slice(0, -2)
+    return { mods: head ? head.split('+') : [], base: '+' }
+  }
+  const idx = normalized.lastIndexOf('+')
+  if (idx <= 0) return { mods: [], base: normalized }
+  return { mods: normalized.slice(0, idx).split('+'), base: normalized.slice(idx + 1) }
+}
+
+const kittyBaseCode = (base: string, shifted: boolean, reportAlternate: boolean): string | null => {
+  if (base.length !== 1) return null
+  const code = base.charCodeAt(0)
+  if (code < 0x20 || code > 0x7e) return null
+  const unshifted = /^[a-zA-Z]$/.test(base)
+    ? base.toLowerCase()
+    : (SHIFTED_ASCII_TO_BASE[base] ?? base)
+  const baseCode = unshifted.charCodeAt(0)
+  if (!shifted || !reportAlternate) return `${baseCode}`
+  const shiftedCode = /^[a-z]$/.test(unshifted)
+    ? unshifted.toUpperCase().charCodeAt(0)
+    : (BASE_ASCII_TO_SHIFTED[unshifted] ?? unshifted).charCodeAt(0)
+  return baseCode === shiftedCode ? `${baseCode}` : `${baseCode}:${shiftedCode}`
+}
+
 const encodeKittyKey = (normalized: string, kittyFlags: number): string | null => {
   const reportAll = (kittyFlags & 8) !== 0
   if (normalized === 'enter' || normalized === 'return') return reportAll ? `${ESC}[13u` : '\r'
@@ -499,11 +556,10 @@ const encodeKittyKey = (normalized: string, kittyFlags: number): string | null =
     return reportAll ? `${ESC}[127u` : DEL
   }
 
-  const parts = normalized.split('+')
-  if (parts.length < 2) return null
-  const base = parts[parts.length - 1] ?? ''
+  const { mods: modNames, base } = splitKeyModifiers(normalized)
+  if (modNames.length === 0) return null
   let mask = 0
-  for (const mod of parts.slice(0, -1)) {
+  for (const mod of modNames) {
     const bit = Object.hasOwn(KITTY_MOD_BITS, mod) ? KITTY_MOD_BITS[mod] : undefined
     if (!bit) return null
     mask |= bit
@@ -520,8 +576,99 @@ const encodeKittyKey = (normalized: string, kittyFlags: number): string | null =
 
   const namedCode = Object.hasOwn(KITTY_KEY_CODES, base) ? KITTY_KEY_CODES[base] : undefined
   if (namedCode !== undefined) return `${ESC}[${namedCode};${mods}u`
-  if (/^[a-z0-9]$/.test(base) || base === '[' || base === '@' || base === '-' || base === '=') {
-    return `${ESC}[${base.charCodeAt(0)};${mods}u`
+  const keyField = kittyBaseCode(base, (mask & 1) !== 0, (kittyFlags & 4) !== 0)
+  if (keyField) return `${ESC}[${keyField};${mods}u`
+  return null
+}
+
+const LEGACY_CTRL_C0: Record<string, string> = {
+  '@': '\u0000',
+  '`': '\u0000',
+  ' ': '\u0000',
+  '2': '\u0000',
+  '[': '\u001b',
+  '3': '\u001b',
+  '\\': '\u001c',
+  '4': '\u001c',
+  ']': '\u001d',
+  '5': '\u001d',
+  '^': '\u001e',
+  '6': '\u001e',
+  _: '\u001f',
+  '-': '\u001f',
+  '/': '\u001f',
+  '7': '\u001f',
+}
+
+const encodeLegacyModifiedKey = (
+  normalized: string,
+  applicationCursorKeys: boolean
+): string | null => {
+  const { mods: modNames, base } = splitKeyModifiers(normalized)
+  if (modNames.length === 0) return null
+  let hasCtrl = false
+  let hasAlt = false
+  let mask = 0
+  for (const mod of modNames) {
+    if (mod === 'ctrl' || mod === 'control') {
+      hasCtrl = true
+      mask |= 4
+    } else if (mod === 'alt' || mod === 'opt' || mod === 'option' || mod === 'meta') {
+      hasAlt = true
+      mask |= 2
+    } else if (mod === 'shift') {
+      mask |= 1
+    } else {
+      // Super/Cmd/Win has no legacy terminal encoding.
+      return null
+    }
+  }
+
+  const csiMods = mask + 1
+  const cursorFinal = CURSOR_KEYS[base]
+  if (cursorFinal) {
+    if (!hasAlt && csiMods === 2) {
+      return applicationCursorKeys ? `${ESC}O${cursorFinal}` : `${ESC}[${cursorFinal}`
+    }
+    return `${ESC}[1;${csiMods}${cursorFinal}`
+  }
+  const tildeNumber = Object.hasOwn(TILDE_KEYS, base) ? TILDE_KEYS[base] : undefined
+  if (tildeNumber !== undefined) return `${ESC}[${tildeNumber};${csiMods}~`
+  const ss3Final = Object.hasOwn(SS3_FUNCTION_KEYS, base) ? SS3_FUNCTION_KEYS[base] : undefined
+  if (ss3Final) return `${ESC}[1;${csiMods}${ss3Final}`
+
+  const prefix = hasAlt ? ESC : ''
+  if (base === 'enter' || base === 'return') {
+    if (hasCtrl) return `${ESC}[27;${csiMods};13~`
+    if (hasAlt) return `${ESC}\r`
+    return null
+  }
+  if (base === 'backspace' || base === 'bs') {
+    if (hasCtrl) return `${prefix}\b`
+    if (hasAlt) return `${ESC}${DEL}`
+    return null
+  }
+  if (base === 'tab') {
+    if (hasAlt) return `${ESC}\t`
+    return null
+  }
+  if (base === 'esc' || base === 'escape') {
+    if (hasAlt) return `${ESC}${ESC}`
+    return null
+  }
+  if (hasCtrl) {
+    const ch = base === 'space' || base === 'spacebar' ? ' ' : base
+    if (/^[a-z]$/.test(ch)) {
+      const c0 = String.fromCharCode(ch.charCodeAt(0) - 96)
+      return hasAlt ? `${ESC}${c0}` : c0
+    }
+    const mapped = Object.hasOwn(LEGACY_CTRL_C0, ch) ? LEGACY_CTRL_C0[ch] : undefined
+    if (mapped !== undefined) return `${prefix}${mapped}`
+    return null
+  }
+  if (hasAlt) {
+    const ch = base === 'space' || base === 'spacebar' ? ' ' : base
+    if ([...ch].length === 1 && (ch.codePointAt(0) ?? 0) >= 0x20) return `${ESC}${ch}`
   }
   return null
 }
@@ -548,22 +695,22 @@ export const encodeTerminalKey = (
   if (cursorFinal) {
     return applicationCursorKeys ? `${ESC}O${cursorFinal}` : `${ESC}[${cursorFinal}`
   }
-  if (normalized.startsWith('ctrl+') || normalized.startsWith('control+')) {
-    const ch = normalized.slice(normalized.indexOf('+') + 1)
-    if (/^[a-z]$/.test(ch)) return String.fromCharCode(ch.charCodeAt(0) - 96)
-    if (ch === '[') return ESC
-    if (ch === '@' || ch === 'space') return String.fromCharCode(0)
-  }
-  if (
-    normalized.startsWith('alt+') ||
-    normalized.startsWith('meta+') ||
-    normalized.startsWith('opt+')
-  ) {
-    const ch = normalized.slice(normalized.indexOf('+') + 1)
-    if (/^[a-z0-9]$/.test(ch)) return `${ESC}${ch}`
-  }
+  const legacy = encodeLegacyModifiedKey(normalized, applicationCursorKeys)
+  if (legacy) return legacy
   throw new Error(`Unsupported key "${key}"`)
 }
+
+export const splitTerminalKeyChord = (key: string): string[] =>
+  key.trim().split(/\s+/).filter(Boolean)
+
+export const encodeTerminalKeySteps = (
+  keys: readonly string[],
+  applicationCursorKeys: boolean,
+  kittyFlags = 0
+): string[] =>
+  keys
+    .flatMap((key) => splitTerminalKeyChord(key))
+    .map((step) => encodeTerminalKey(step, applicationCursorKeys, kittyFlags))
 
 export const isAgentBusyScreen = (
   screenOrRaw: string,
@@ -658,6 +805,10 @@ export class NodeInputWriter {
 
   writeUserInput(data: string, onWritten?: () => void) {
     if (!data) return
+    if (isTerminalProtocolReply(data)) {
+      this.writeUserInputNow(data, onWritten)
+      return
+    }
     this.userInputSeq += 1
     if (this.submitDepth > 0) {
       this.pendingUserInput.push({ data, onWritten })
