@@ -833,6 +833,13 @@ export class StudioDb {
     return this.row(`SELECT ${NODE_COLUMNS} FROM nodes WHERE id = ?`, toNode, id)
   }
 
+  countChildren(nodeId: string): number {
+    const row = this.prepare('SELECT COUNT(*) AS count FROM nodes WHERE parent_id = ?').get(
+      nodeId
+    ) as { count: number } | undefined
+    return Number(row?.count ?? 0)
+  }
+
   getNodeByName(taskId: string, name: string): AgentNode | undefined {
     return this.row(
       `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE`,
@@ -891,8 +898,10 @@ export class StudioDb {
   }
 
   deleteNode(id: string) {
-    this.prepare('DELETE FROM messages WHERE to_node_id = ? OR from_node_id = ?').run(id, id)
-    this.prepare('DELETE FROM nodes WHERE id = ?').run(id)
+    this.transaction(() => {
+      this.prepare('DELETE FROM messages WHERE to_node_id = ? OR from_node_id = ?').run(id, id)
+      this.prepare('DELETE FROM nodes WHERE id = ?').run(id)
+    })
   }
 
   reparentNode(
