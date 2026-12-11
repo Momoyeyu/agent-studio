@@ -34,7 +34,7 @@ const FILE_LINE_BASELINE = {
   'src/renderer/src/components/ime-context.ts': 584,
   'src/renderer/src/components/OrgTree.tsx': 608,
   'src/renderer/src/components/ReportsPanel.tsx': 580,
-  'src/renderer/src/components/TerminalView.tsx': 789,
+  'src/renderer/src/components/TerminalView.tsx': 782,
   'src/renderer/src/report-markdown.ts': 580,
   'src/renderer/src/store.ts': 633,
   'src/shared/handoff-command.ts': 632,
