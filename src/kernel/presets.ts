@@ -179,6 +179,55 @@ export const toPtySpawnArgs = (
   return launch.args
 }
 
+// Skip leading `env` options (`-u NAME`, `-i`, `-0`, ...) and `KEY=VALUE` assignments so
+// `env -u FOO BAR=2 <wrapper> claude` resolves `<wrapper>` instead of treating `-u` as the executable.
+const skipCommandEnvPrefix = (tokens: string[], inlineEnv?: Record<string, string>): number => {
+  let start = 0
+  let inEnvCommand = false
+  while (start < tokens.length) {
+    const tok = tokens[start] ?? ''
+    if (tok === 'env' || normalizeExecutable(tok) === 'env') {
+      inEnvCommand = true
+      start++
+      continue
+    }
+    const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(tok)
+    if (eq?.[1]) {
+      if (inlineEnv) inlineEnv[eq[1]] = eq[2] ?? ''
+      start++
+      continue
+    }
+    if (!inEnvCommand) break
+    if (tok === '--') {
+      start++
+      break
+    }
+    if (tok === '-u' || tok === '--unset') {
+      const name = tokens[start + 1]
+      if (inlineEnv && name) delete inlineEnv[name]
+      start += 2
+      continue
+    }
+    if (tok.startsWith('--unset=')) {
+      if (inlineEnv) delete inlineEnv[tok.slice('--unset='.length)]
+      start++
+      continue
+    }
+    if (
+      tok === '-i' ||
+      tok === '--ignore-environment' ||
+      tok === '-0' ||
+      tok === '--null' ||
+      /^-[i0]+$/.test(tok)
+    ) {
+      start++
+      continue
+    }
+    break
+  }
+  return start
+}
+
 export const inferPresetFromStartupCommand = (
   presets: CommandPreset[],
   startupCommand: string
@@ -188,21 +237,7 @@ export const inferPresetFromStartupCommand = (
   const tokens = splitCommandLine(trimmed)
   if (tokens.length === 0) return { preset: null, capabilities: null, brand: 'custom' }
 
-  // Skip leading env assignments / `env` command
-  let start = 0
-  while (start < tokens.length) {
-    const tok = tokens[start] ?? ''
-    if (tok === 'env') {
-      start++
-      continue
-    }
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
-      start++
-      continue
-    }
-    break
-  }
-  const effective = tokens.slice(start)
+  const effective = tokens.slice(skipCommandEnvPrefix(tokens))
 
   // 1. Check longest-prefix match against registered custom presets / aliases first
   const customPresets = [...presets]
@@ -323,23 +358,7 @@ export const resolveSessionCapturePreset = (
   if (customCommand) {
     const tokens = splitCommandLine(customCommand)
     const inlineEnv: Record<string, string> = {}
-    let start = 0
-    while (start < tokens.length) {
-      const tok = tokens[start] ?? ''
-      if (tok === 'env') {
-        start++
-        continue
-      }
-      const eq = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(tok)
-      const envKey = eq?.[1]
-      if (envKey) {
-        inlineEnv[envKey] = eq?.[2] ?? ''
-        start++
-        continue
-      }
-      break
-    }
-    const effective = tokens.slice(start)
+    const effective = tokens.slice(skipCommandEnvPrefix(tokens, inlineEnv))
     resolvedPreset = inferPresetFromStartupCommand(db.listPresets(), customCommand).preset
     const cmd = effective[0]
     if (cmd) {

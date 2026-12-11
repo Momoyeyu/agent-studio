@@ -98,6 +98,13 @@ const HOST_CLI_SESSION_ENV_KEYS = new Set([
   'ANTIGRAVITY_PERM_GRANTS',
   'ANTIGRAVITY_SOURCE_METADATA',
   'AGY_CLI_SWARM_BEE',
+  'TMUX',
+  'TMUX_PANE',
+  'STY',
+  'TERM_PROGRAM',
+  'TERM_PROGRAM_VERSION',
+  'WT_SESSION',
+  'WT_PROFILE_ID',
 ])
 
 const isColorDisablingValue = (upperKey: string, value: string): boolean => {
