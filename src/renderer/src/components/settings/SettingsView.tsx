@@ -14,6 +14,7 @@ import {
   filterSettingsSections,
   getSettingsSection,
   SETTINGS_SECTIONS,
+  SETTINGS_SIDEBAR_CLASSES,
   type SettingsSectionId,
 } from './settings-sections.ts'
 import { TerminalSection } from './TerminalSection.tsx'
@@ -113,9 +114,8 @@ export const SettingsView = ({
         onClick={() => selectSection(id)}
         onKeyDown={handleNavKeyDown}
         className={cn(
-          'flex h-8 w-full cursor-default items-center rounded-[var(--as-radius-sm)] px-2.5 text-left text-[13.5px] transition-colors outline-none select-none',
-          'focus-visible:ring-2 focus-visible:ring-focus-ring',
-          active ? 'bg-selected font-medium text-ink' : 'text-muted hover:bg-fill-1 hover:text-ink'
+          SETTINGS_SIDEBAR_CLASSES.navItem,
+          active ? SETTINGS_SIDEBAR_CLASSES.navItemActive : SETTINGS_SIDEBAR_CLASSES.navItemInactive
         )}
       >
         <span className="truncate">{label}</span>
@@ -127,11 +127,13 @@ export const SettingsView = ({
     const items = visibleSections.filter((s) => s.group === group)
     if (items.length === 0) return null
     return (
-      <div key={group} className="mt-4 first:mt-2">
-        <div className="px-2.5 pb-1.5 text-[11.5px] font-medium text-faint select-none">
+      <div key={group} className={SETTINGS_SIDEBAR_CLASSES.group}>
+        <div data-settings-nav-group={group} className={SETTINGS_SIDEBAR_CLASSES.groupLabel}>
           {group}
         </div>
-        <div className="space-y-0.5">{items.map((s) => renderNavItem(s.id))}</div>
+        <div className={SETTINGS_SIDEBAR_CLASSES.groupItems}>
+          {items.map((s) => renderNavItem(s.id))}
+        </div>
       </div>
     )
   }
@@ -174,7 +176,7 @@ export const SettingsView = ({
               {renderGroup('偏好')}
               {renderGroup('Agent 与 CLI')}
               {ungrouped.length > 0 && (
-                <div className="mt-4 space-y-0.5 border-t border-line pt-3">
+                <div className={SETTINGS_SIDEBAR_CLASSES.ungrouped}>
                   {ungrouped.map((s) => renderNavItem(s.id))}
                 </div>
               )}
