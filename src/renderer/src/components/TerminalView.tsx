@@ -1,5 +1,4 @@
 import { ClipboardAddon } from '@xterm/addon-clipboard'
-import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
@@ -14,6 +13,7 @@ import {
 import type { AgentNode, ClipboardImageResult, CommandPreset } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { attachTerminalImeContext, type TerminalImeContextHandle } from './ime-context.ts'
+import { createTerminalResizeSync, syncTerminalSize } from './terminal-resize.ts'
 import {
   applyKittyKeyboardPop,
   applyKittyKeyboardPush,
@@ -47,7 +47,6 @@ interface WebglBinding {
 
 interface TerminalSession {
   term: Terminal
-  fit: FitAddon
   host: HTMLDivElement
   webgl: WebglBinding | null
   webglRetries: number
@@ -183,7 +182,8 @@ const attachWebgl = (
     activeIdRef: { current: string | null }
     activeWebglSessionRef: { current: TerminalSession | null }
     sessionsRef: { current: Map<string, TerminalSession> }
-  }
+  },
+  onAttached: () => void
 ) => {
   if (session.webgl || !session.host.isConnected) return
   // Strictly keep at most 1 live WebGL2 context across the entire app so multi-agent
@@ -203,7 +203,7 @@ const attachWebgl = (
         session.webglRetries += 1
         requestAnimationFrame(() => {
           if (refs.activeIdRef.current === id && refs.sessionsRef.current.get(id) === session) {
-            attachWebgl(session, id, refs)
+            attachWebgl(session, id, refs, onAttached)
           }
         })
       }
@@ -211,6 +211,7 @@ const attachWebgl = (
     session.term.loadAddon(addon)
     session.webgl = { addon, lossSub }
     refs.activeWebglSessionRef.current = session
+    onAttached()
   } catch {
     // Fall back gracefully to xterm's built-in DOM renderer when WebGL2 is unavailable.
   }
@@ -378,8 +379,6 @@ const TerminalViewComponent = ({
         },
         theme: readTerminalTheme(),
       })
-      const fit = new FitAddon()
-      term.loadAddon(fit)
       term.loadAddon(new ClipboardAddon())
       term.loadAddon(
         new WebLinksAddon((_event, uri) => openLink(uri), { urlRegex: TERMINAL_LINK_URL_RE })
@@ -390,7 +389,6 @@ const TerminalViewComponent = ({
 
       const created: TerminalSession = {
         term,
-        fit,
         host,
         webgl: null,
         webglRetries: 0,
@@ -593,28 +591,31 @@ const TerminalViewComponent = ({
         return false
       })
     }
-    attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef })
-
-    const syncSize = (forceResize = false) => {
-      if (activeIdRef.current !== nodeId || !current.hydrated) return
-      if (container.clientWidth === 0 || container.clientHeight === 0) return
-      try {
-        current.fit.fit()
-        const { cols, rows } = current.term
+    const resizeSync = createTerminalResizeSync({
+      container,
+      term: current.term,
+      isActive: () =>
+        !disposed &&
+        current.hydrated &&
+        activeIdRef.current === nodeId &&
+        sessionsRef.current.get(nodeId) === current,
+      onResize: (cols, rows, force) => {
         if (
           cols > 1 &&
           rows > 1 &&
-          (forceResize || cols !== current.lastSentCols || rows !== current.lastSentRows)
+          (force || cols !== current.lastSentCols || rows !== current.lastSentRows)
         ) {
           current.lastSentCols = cols
           current.lastSentRows = rows
           void api.terminalResize(nodeId, cols, rows).catch(() => undefined)
         }
-      } catch {
-        // Host may be mid-layout.
-      }
-    }
-    const syncHandle = () => syncSize(true)
+      },
+    })
+    let disposed = false
+    attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef }, () =>
+      resizeSync.schedule()
+    )
+    const syncHandle = () => resizeSync.schedule(true)
     syncActiveSizeRef.current = syncHandle
 
     const drainPending = () => {
@@ -636,16 +637,8 @@ const TerminalViewComponent = ({
             // Hydrate serialized snapshots at the exact dimensions they were serialized for,
             // then fit & sync to the live viewport after pending chunks drain.
             current.term.resize(snapshot.cols, snapshot.rows)
-          } else if (
-            activeIdRef.current === nodeId &&
-            container.clientWidth > 0 &&
-            container.clientHeight > 0
-          ) {
-            try {
-              current.fit.fit()
-            } catch {
-              // Host may be mid-layout.
-            }
+          } else if (activeIdRef.current === nodeId) {
+            syncTerminalSize({ container, term: current.term })
           }
 
           const kittyState = snapshot.kitty_state
@@ -678,7 +671,7 @@ const TerminalViewComponent = ({
                 if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) {
                   return
                 }
-                syncSize(true)
+                resizeSync.run(true)
                 focusTerminal(current.term)
               })
             }
@@ -706,7 +699,7 @@ const TerminalViewComponent = ({
               if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) {
                 return
               }
-              syncSize(true)
+              resizeSync.run(true)
               focusTerminal(current.term)
             })
           }
@@ -731,7 +724,7 @@ const TerminalViewComponent = ({
       raf = requestAnimationFrame(() => {
         raf = null
         if (activeIdRef.current !== nodeId || sessionsRef.current.get(nodeId) !== current) return
-        syncSize()
+        resizeSync.run()
         if (current.wasAtBottom) {
           current.term.scrollToBottom()
         } else {
@@ -741,17 +734,12 @@ const TerminalViewComponent = ({
       })
     }
 
-    let resizeRaf: number | null = null
-    const observer = new ResizeObserver(() => {
-      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf)
-      resizeRaf = requestAnimationFrame(() => {
-        resizeRaf = null
-        syncSize()
-      })
-    })
+    const observer = new ResizeObserver(() => resizeSync.schedule())
     observer.observe(container)
 
     return () => {
+      disposed = true
+      resizeSync.dispose()
       const buf = current.term.buffer.active
       current.wasAtBottom = buf.viewportY >= buf.baseY
       current.savedViewportY = buf.viewportY
@@ -765,7 +753,6 @@ const TerminalViewComponent = ({
       container.removeEventListener('compositionend', onCompositionEnd, true)
       void api.terminalComposing(nodeId, false).catch(() => undefined)
       if (raf !== null) cancelAnimationFrame(raf)
-      if (resizeRaf !== null) cancelAnimationFrame(resizeRaf)
       observer.disconnect()
     }
   }, [nodeId])
