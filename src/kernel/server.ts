@@ -20,6 +20,13 @@ interface CallerContext {
 
 type RpcBody = Record<string, unknown>
 
+const optionalString = (...values: unknown[]): string | undefined => {
+  for (const value of values) {
+    if (typeof value === 'string') return value
+  }
+  return undefined
+}
+
 const readBody = async (req: IncomingMessage): Promise<RpcBody> => {
   const chunks: Buffer[] = []
   let size = 0
@@ -188,12 +195,7 @@ export const startControlServer = async (input: {
 
       case 'node.recruit': {
         const taskId = resolveTaskScope(ctx, body)
-        const parentRef =
-          typeof body.parent === 'string'
-            ? body.parent
-            : typeof body.parent_id === 'string'
-              ? body.parent_id
-              : undefined
+        const parentRef = optionalString(body.parent, body.parent_id)
         const parentId = parentRef ? service.resolveNode(taskId, parentRef, callerId).id : undefined
         return service.recruit(
           {
@@ -201,20 +203,10 @@ export const startControlServer = async (input: {
             parent_id: parentId,
             name: String(body.name ?? ''),
             role: body.role === 'leader' ? 'leader' : undefined,
-            preset_id:
-              typeof body.preset_id === 'string'
-                ? body.preset_id
-                : typeof body.preset === 'string'
-                  ? body.preset
-                  : undefined,
+            preset_id: optionalString(body.preset_id, body.preset),
             model: typeof body.model === 'string' ? body.model : null,
             mode: (body.mode as PermissionMode | undefined) ?? undefined,
-            startup_command:
-              typeof body.startup_command === 'string'
-                ? body.startup_command
-                : typeof body.command === 'string'
-                  ? body.command
-                  : null,
+            startup_command: optionalString(body.startup_command, body.command) ?? null,
             session_id: typeof body.session_id === 'string' ? body.session_id : null,
             cwd: typeof body.cwd === 'string' ? body.cwd : null,
             brief: typeof body.brief === 'string' ? body.brief : null,
@@ -281,29 +273,14 @@ export const startControlServer = async (input: {
           {
             task_id: resolveTaskScope(ctx, body),
             target: String(body.target ?? body.node_id ?? ''),
-            preset_id:
-              typeof body.preset_id === 'string'
-                ? body.preset_id
-                : typeof body.preset === 'string'
-                  ? body.preset
-                  : undefined,
-            model:
-              body.model === null ? null : typeof body.model === 'string' ? body.model : undefined,
+            preset_id: optionalString(body.preset_id, body.preset),
+            model: body.model === null ? null : optionalString(body.model),
             mode: (body.mode as PermissionMode | undefined) ?? undefined,
             startup_command:
               body.startup_command === null
                 ? null
-                : typeof body.startup_command === 'string'
-                  ? body.startup_command
-                  : typeof body.command === 'string'
-                    ? body.command
-                    : undefined,
-            session_id:
-              body.session_id === null
-                ? null
-                : typeof body.session_id === 'string'
-                  ? body.session_id
-                  : undefined,
+                : optionalString(body.startup_command, body.command),
+            session_id: body.session_id === null ? null : optionalString(body.session_id),
             handoff: typeof body.handoff === 'boolean' ? body.handoff : !ctx.isMaster,
             handoff_note: typeof body.handoff_note === 'string' ? body.handoff_note : null,
             restart: body.restart !== false,
@@ -581,11 +558,8 @@ export const startControlServer = async (input: {
         if (hasInitialSubscription) syncFocusedNodes()
         ws.on('message', (raw) => {
           try {
-            const text = Array.isArray(raw)
-              ? Buffer.concat(raw).toString('utf8')
-              : Buffer.isBuffer(raw)
-                ? raw.toString('utf8')
-                : String(raw)
+            const rawBuffer = Array.isArray(raw) ? Buffer.concat(raw) : raw
+            const text = Buffer.isBuffer(rawBuffer) ? rawBuffer.toString('utf8') : String(rawBuffer)
             if (text.length > 1024 * 1024) return
             const msg = JSON.parse(text) as Record<string, unknown>
             if (!msg || typeof msg !== 'object') return

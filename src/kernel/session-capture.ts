@@ -80,12 +80,12 @@ const listFilesMatching = (expanded: string): string[] => {
   const segments = expanded.split(/[\\/]/)
   const wildcardIndex = segments.findIndex((seg) => /[*?[\]]/.test(seg))
   if (wildcardIndex < 0) return isExistingFile(expanded) ? [expanded] : []
-  const staticRoot =
-    wildcardIndex === 0
-      ? sep
-      : wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')
-        ? `${segments[0]}${sep}`
-        : segments.slice(0, wildcardIndex).join(sep) || sep
+  let staticRoot: string = sep
+  if (wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')) {
+    staticRoot = `${segments[0]}${sep}`
+  } else if (wildcardIndex > 0) {
+    staticRoot = segments.slice(0, wildcardIndex).join(sep) || sep
+  }
   const leaf = segments[segments.length - 1] ?? ''
   const recursive = wildcardIndex === segments.length - 2 && segments[wildcardIndex] === '**'
   if (
@@ -1417,7 +1417,9 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             if (eligible.length === 0) return null
           }
         }
-        let picked = eligible[0]!
+        const first = eligible[0]
+        if (!first) return null
+        let picked = first
         for (const item of eligible) {
           if (item.mtimeMs > picked.mtimeMs) picked = item
         }
