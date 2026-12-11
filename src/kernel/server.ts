@@ -8,9 +8,10 @@ import type {
   StudioEvent,
 } from '../shared/types.ts'
 import { discoverPresetModels } from './model-discovery.ts'
+import { resolveCliEntry } from './paths.ts'
 import { resolvePreset } from './presets.ts'
 import type { StudioService } from './service.ts'
-import { getAgentStudioSkillStatus, installAgentStudioSkill } from './skill.ts'
+import { getAgentStudioSkillStatus, syncAgentStudioRuntime } from './skill.ts'
 
 interface CallerContext {
   isMaster: boolean
@@ -480,10 +481,14 @@ export const startControlServer = async (input: {
 
       case 'skill.status':
         assertMaster(ctx)
-        return getAgentStudioSkillStatus(undefined, service.db.listPresets())
+        return getAgentStudioSkillStatus(undefined, service.db.listPresets(), resolveCliEntry())
       case 'skill.install':
         assertMaster(ctx)
-        return installAgentStudioSkill(undefined, service.db.listPresets())
+        return syncAgentStudioRuntime({
+          presets: service.db.listPresets(),
+          cliEntryPath: resolveCliEntry(),
+          force: true,
+        })
 
       default:
         throw new Error(`Unknown RPC method: ${method}`)
