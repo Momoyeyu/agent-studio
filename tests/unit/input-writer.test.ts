@@ -1,13 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NodeInputWriter, type WriterTarget } from '../../src/kernel/input-writer.ts'
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-const waitForCondition = async (predicate: () => boolean, timeoutMs = 1500) => {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+const advanceUntil = async (predicate: () => boolean, maxMs = 3000, stepMs = 20) => {
+  for (let elapsed = 0; elapsed <= maxMs; elapsed += stepMs) {
     if (predicate()) return
-    await sleep(20)
+    await vi.advanceTimersByTimeAsync(stepMs)
   }
   throw new Error('Timed out waiting for condition')
 }
@@ -39,7 +36,15 @@ const createFakeWriterTarget = (options: { bracketed?: boolean; screen?: () => s
   }
 }
 
-describe('input-writer: QA-1 paste→Enter mutex & verifySubmit human-draft guard', () => {
+describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('buffers human typing across paste→Enter, flushes right after CR, and never splices into paste', async () => {
     let busy = false
     const fake = createFakeWriterTarget({
@@ -49,45 +54,69 @@ describe('input-writer: QA-1 paste→Enter mutex & verifySubmit human-draft guar
     const seenOrder: string[] = []
 
     const submitting = writer.submitPromptNow('implement parser', { verifySubmit: true })
-    await sleep(30)
+    await vi.advanceTimersByTimeAsync(30)
     expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~'])
 
     writer.writeUserInput('x', () => seenOrder.push('human:x'))
     writer.writeUserInput('y', () => seenOrder.push('human:y'))
-    await sleep(80)
+    await vi.advanceTimersByTimeAsync(80)
     expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~'])
 
     fake.emitOutput('implement parser')
-    await waitForCondition(() => fake.written.includes('\r'), 1500)
+    await advanceUntil(() => fake.written.includes('\r'))
     busy = true
 
     // The mutex releases in `finally` immediately after the submit CR, BEFORE the 600ms verifySubmit sleep.
     expect(fake.written).toEqual(['\u001b[200~implement parser\u001b[201~', '\r', 'x', 'y'])
     expect(seenOrder).toEqual(['human:x', 'human:y'])
+    await vi.advanceTimersByTimeAsync(1200)
     await submitting
   })
 
-  it('suppresses verifySubmit retry Enter when the human types during the post-Enter window', async () => {
+  it('acknowledges explicit paste-ACK markers and waits for the post-ACK guard before CR', async () => {
+    let busy = false
+    const fake = createFakeWriterTarget({
+      screen: () => (busy ? '✶ Thinking…\n❯ \n  esc to interrupt' : '❯ [Pasted text #1 +11 chars]'),
+    })
+    const writer = new NodeInputWriter(fake.target, null)
+
+    const submitting = writer.submitPromptNow('hello world')
+    fake.emitOutput('[Pasted text #1 +11 chars]')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~'])
+    busy = true
+    await vi.advanceTimersByTimeAsync(60)
+    expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r'])
+    await submitting
+  })
+
+  it('suppresses verifySubmit retry Enter when the human types just before the 600ms post-Enter cutoff', async () => {
     const fake = createFakeWriterTarget({ screen: () => '❯ hello world' })
     const writer = new NodeInputWriter(fake.target, null)
 
     const submitting = writer.submitPromptNow('hello world', { verifySubmit: true })
-    await sleep(30)
     fake.emitOutput('hello world')
-    await waitForCondition(() => fake.written.includes('\r'), 1500)
+    await advanceUntil(() => fake.written.includes('\r'))
 
+    await vi.advanceTimersByTimeAsync(590)
     writer.writeUserInput('!')
+    await vi.advanceTimersByTimeAsync(1100)
     await submitting
     expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r', '!'])
   })
 
-  it('retries Enter once when the prompt stayed unsubmitted and no human input arrived', async () => {
+  it('retries Enter once after 600ms when the prompt stayed unsubmitted and no human input arrived', async () => {
     const fake = createFakeWriterTarget({ screen: () => '❯ hello world' })
     const writer = new NodeInputWriter(fake.target, null)
 
     const submitting = writer.submitPromptNow('hello world', { verifySubmit: true })
-    await sleep(30)
     fake.emitOutput('hello world')
+    await advanceUntil(() => fake.written.includes('\r'))
+    expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r'])
+
+    await vi.advanceTimersByTimeAsync(590)
+    expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r'])
+    await vi.advanceTimersByTimeAsync(600)
     await submitting
 
     expect(fake.written).toEqual(['\u001b[200~hello world\u001b[201~', '\r', '\r'])
@@ -104,23 +133,26 @@ describe('input-writer: QA-1 paste→Enter mutex & verifySubmit human-draft guar
     const writer = new NodeInputWriter(fake.target, null)
 
     const submitting = writer.submitPromptNow('do work', { verifySubmit: true })
-    await sleep(30)
+    await vi.advanceTimersByTimeAsync(20)
     writer.writeUserInput('human-key')
     blocked = true
+    await vi.advanceTimersByTimeAsync(60)
 
     const result = await submitting
     expect(result.blockedBy).toBeTruthy()
     expect(fake.written).toEqual(['\u001b[200~do work\u001b[201~', 'human-key'])
   })
 
-  it('serializes non-bracketed submit and flushes human input only after CR', async () => {
+  it('serializes non-bracketed submit over 150ms and flushes human input only after CR', async () => {
     const fake = createFakeWriterTarget({ bracketed: false })
     const writer = new NodeInputWriter(fake.target, null)
 
     const submitting = writer.submitPromptNow('line1\nline2')
-    await sleep(20)
+    await vi.advanceTimersByTimeAsync(20)
     writer.writeUserInput('z')
+    await vi.advanceTimersByTimeAsync(120)
     expect(fake.written).toEqual(['line1  line2'])
+    await vi.advanceTimersByTimeAsync(20)
     await submitting
     expect(fake.written).toEqual(['line1  line2', '\r', 'z'])
   })
@@ -130,13 +162,15 @@ describe('input-writer: QA-1 paste→Enter mutex & verifySubmit human-draft guar
     const writer = new NodeInputWriter(fake.target, null)
 
     const submitting = writer.submitPromptNow('long task')
-    await sleep(30)
+    await vi.advanceTimersByTimeAsync(30)
     writer.writeUserInput('q')
     const interrupting = writer.interrupt()
-    await sleep(80)
+    await vi.advanceTimersByTimeAsync(80)
     expect(fake.written).toEqual(['\u001b[200~long task\u001b[201~'])
 
     fake.emitOutput('long task')
+    await advanceUntil(() => fake.written.includes('\u001b'))
+    await vi.advanceTimersByTimeAsync(300)
     await Promise.all([submitting, interrupting])
     expect(fake.written).toEqual(['\u001b[200~long task\u001b[201~', '\r', 'q', '\u001b'])
   })

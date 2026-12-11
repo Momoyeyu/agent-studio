@@ -25,7 +25,7 @@ const waitFor = async (predicate: () => boolean | Promise<boolean>, timeoutMs = 
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (await predicate()) return
-    await new Promise((r) => setTimeout(r, 80))
+    await new Promise((r) => setTimeout(r, 25))
   }
   throw new Error('Timed out waiting for condition')
 }
