@@ -1,16 +1,6 @@
-export interface TerminalGridMetrics {
-  containerWidth: number
-  containerHeight: number
-  cellWidth: number
-  cellHeight: number
-  paddingX?: number
-  paddingY?: number
-  scrollbarWidth?: number
-}
-
-export interface TerminalGridSize {
-  cols: number
-  rows: number
+export interface TerminalFitProvider {
+  proposeDimensions(): { cols: number; rows: number } | undefined
+  fit(): void
 }
 
 export interface TerminalResizeTarget {
@@ -19,117 +9,71 @@ export interface TerminalResizeTarget {
   readonly element?: {
     querySelector(selectors: string): { style: { width: string } } | null
   } | null
-  readonly options: {
-    scrollback?: number
-    scrollbar?: { showScrollbar?: boolean; width?: number }
-  }
   readonly dimensions?: {
     readonly css?: {
-      readonly cell?: { readonly width?: number; readonly height?: number }
+      readonly cell?: { readonly width?: number }
     }
   }
-  resize(cols: number, rows: number): void
 }
 
 export interface TerminalResizeSyncOptions {
   container: Pick<HTMLElement, 'clientWidth' | 'clientHeight'>
   term: TerminalResizeTarget
+  fit: TerminalFitProvider
   isActive: () => boolean
   onResize: (cols: number, rows: number, force: boolean) => void
   maxRetries?: number
   scheduleFrame?: (callback: () => void) => number
   cancelFrame?: (handle: number) => void
-  readStyle?: (element: NonNullable<TerminalResizeTarget['element']>) => {
-    paddingLeft: string
-    paddingRight: string
-    paddingTop: string
-    paddingBottom: string
-  }
 }
 
 const DEFAULT_MAX_RETRIES = 60
-const DEFAULT_SCROLLBAR_WIDTH = 14
-
-export const computeTerminalGridSize = ({
-  containerWidth,
-  containerHeight,
-  cellWidth,
-  cellHeight,
-  paddingX = 0,
-  paddingY = 0,
-  scrollbarWidth = 0,
-}: TerminalGridMetrics): TerminalGridSize | null => {
-  if (!(containerWidth > 0 && containerHeight > 0 && cellWidth > 0 && cellHeight > 0)) {
-    return null
-  }
-  const innerWidth = containerWidth - paddingX - scrollbarWidth
-  const innerHeight = containerHeight - paddingY
-  return {
-    cols: Math.max(2, Math.floor(innerWidth / cellWidth)),
-    rows: Math.max(1, Math.floor(innerHeight / cellHeight)),
-  }
-}
 
 export const syncTerminalSize = ({
   container,
   term,
-  readStyle = (el) => getComputedStyle(el as Element),
-}: Pick<TerminalResizeSyncOptions, 'container' | 'term' | 'readStyle'>): {
+  fit,
+  force = false,
+}: Pick<TerminalResizeSyncOptions, 'container' | 'term' | 'fit'> & { force?: boolean }): {
   cols: number
   rows: number
   matched: boolean
 } | null => {
-  const element = term.element
-  if (!element) return null
-  const cell = term.dimensions?.css?.cell
-  const scrollbar = term.options.scrollbar
-  const showScrollbar = scrollbar?.showScrollbar ?? true
-  const scrollbarWidth =
-    term.options.scrollback !== 0 && showScrollbar
-      ? (scrollbar?.width ?? DEFAULT_SCROLLBAR_WIDTH)
-      : 0
-  const style = readStyle(element)
-  const target = computeTerminalGridSize({
-    containerWidth: container.clientWidth,
-    containerHeight: container.clientHeight,
-    cellWidth: cell?.width ?? 0,
-    cellHeight: cell?.height ?? 0,
-    paddingX: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0),
-    paddingY: (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0),
-    scrollbarWidth,
-  })
-  if (!target) return null
+  if (container.clientWidth <= 0 || container.clientHeight <= 0) return null
 
   try {
-    if (term.cols !== target.cols || term.rows !== target.rows) {
-      term.resize(target.cols, target.rows)
+    const target = fit.proposeDimensions()
+    if (!target) return null
+    if (force || term.cols !== target.cols || term.rows !== target.rows) {
+      fit.fit()
+    }
+    const screen = term.element?.querySelector('.xterm-screen')
+    const screenWidth = screen ? Number.parseFloat(screen.style.width) : Number.NaN
+    const expectedScreenWidth = Math.round(target.cols * (term.dimensions?.css?.cell?.width ?? 0))
+    const screenMatched =
+      expectedScreenWidth === 0 ||
+      !screen?.style.width ||
+      Math.abs(screenWidth - expectedScreenWidth) <= 1
+
+    return {
+      cols: term.cols,
+      rows: term.rows,
+      matched: term.cols === target.cols && term.rows === target.rows && screenMatched,
     }
   } catch {
-    return { ...target, matched: false }
-  }
-
-  const screen = element.querySelector('.xterm-screen')
-  const screenWidth = screen ? Number.parseFloat(screen.style.width) : Number.NaN
-  const expectedScreenWidth = Math.round(
-    target.cols * (term.dimensions?.css?.cell?.width ?? cell?.width ?? 0)
-  )
-  const screenMatched = !screen?.style.width || Math.abs(screenWidth - expectedScreenWidth) <= 1
-
-  return {
-    ...target,
-    matched: term.cols === target.cols && term.rows === target.rows && screenMatched,
+    return null
   }
 }
 
 export const createTerminalResizeSync = ({
   container,
   term,
+  fit,
   isActive,
   onResize,
   maxRetries = DEFAULT_MAX_RETRIES,
   scheduleFrame = (callback) => requestAnimationFrame(callback),
   cancelFrame = (handle) => cancelAnimationFrame(handle),
-  readStyle,
 }: TerminalResizeSyncOptions) => {
   let frame: number | null = null
   let retries = 0
@@ -141,18 +85,16 @@ export const createTerminalResizeSync = ({
   const attempt = () => {
     frame = null
     if (disposed || !isActive()) return
-    const result = syncTerminalSize({ container, term, readStyle })
-    if (result) {
-      const force = pendingForce
+    const force = pendingForce
+    const result = syncTerminalSize({ container, term, fit, force })
+    if (result) pendingForce = false
+    if (result?.matched) {
       if (force || result.cols !== appliedCols || result.rows !== appliedRows) {
         appliedCols = result.cols
         appliedRows = result.rows
         onResize(result.cols, result.rows, force)
       }
-      if (result.matched) {
-        pendingForce = false
-        return
-      }
+      return
     }
     if (retries < maxRetries) {
       retries += 1
