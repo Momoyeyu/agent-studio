@@ -57,6 +57,7 @@ import {
   summarizeTerminalTail,
   trimRingBuffer,
 } from './ansi.ts'
+import { CodexNoDaemonProbe } from './codex-daemon.ts'
 import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
 import { sanitizeInheritedEnv } from './inherited-env.ts'
 import {
@@ -464,6 +465,7 @@ export class PtyManager {
   private offsets = new Map<string, number>()
   private cwdStartupChains = new Map<string, Promise<void>>()
   private pendingLogWrites = new Set<{ nodeId: string; done: Promise<void> }>()
+  private readonly codexNoDaemonProbe = new CodexNoDaemonProbe()
   private hasFocusSubscriber = false
   private focusedNodeIds = new Set<string>()
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
@@ -1409,7 +1411,12 @@ export class PtyManager {
     }
     const env = await sanitizeStaleLoopbackProxyEnv(mergedEnv, explicitEnvKeys)
 
-    const platformLaunch = resolveLaunchForPlatform(launch, env)
+    const launchArgs = await this.codexNoDaemonProbe.resolveLaunchArgs(launch, {
+      startupCommand: node.startup_command,
+      env,
+      cwd: node.cwd,
+    })
+    const platformLaunch = resolveLaunchForPlatform({ ...launch, args: launchArgs }, env)
     const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
     let proc: IPty
     try {

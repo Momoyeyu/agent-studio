@@ -92,7 +92,7 @@ const isRegularFile = (filePath: string): boolean => {
   }
 }
 
-const findExecutableOnWindows = (command: string, env: NodeJS.ProcessEnv): string | null => {
+export const findExecutableOnWindows = (command: string, env: NodeJS.ProcessEnv): string | null => {
   const pathext = (readEnvKey(env, 'PATHEXT') || '.COM;.EXE;.BAT;.CMD')
     .split(';')
     .map((ext) => ext.trim().toLowerCase())
