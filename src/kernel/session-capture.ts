@@ -1,11 +1,15 @@
 import {
   closeSync,
+  type Dirent,
   existsSync,
+  fstatSync,
   globSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   realpathSync,
+  type Stats,
   statSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
@@ -32,17 +36,69 @@ const expandPatternForRoot = (pattern: string, cwd: string, root: string): strin
   return expanded
 }
 
+// Simple leaf globs like "*.jsonl" or "*<uuid>*.jsonl" -> substring + suffix matcher.
+const simpleLeafMatcher = (leaf: string): ((name: string) => boolean) | null => {
+  if (!leaf.startsWith('*') || /[?[\]{}]/.test(leaf)) return null
+  const suffixIdx = leaf.lastIndexOf('*')
+  if (suffixIdx === 0) {
+    const suffix = leaf.slice(1)
+    return (name) => name.endsWith(suffix)
+  }
+  if (suffixIdx !== leaf.indexOf('*', 1)) return null
+  const needle = leaf.slice(1, suffixIdx)
+  const suffix = leaf.slice(suffixIdx + 1)
+  return (name) => {
+    const end = name.length - suffix.length
+    return end >= needle.length && name.endsWith(suffix) && name.slice(0, end).includes(needle)
+  }
+}
+
+const collectLeafMatches = (
+  dir: string,
+  recursive: boolean,
+  matchLeaf: (name: string) => boolean,
+  out: string[]
+) => {
+  let entries: Dirent[]
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const d of entries) {
+    if (d.name.startsWith('.')) continue
+    const full = join(dir, d.name)
+    if (recursive && d.isDirectory()) {
+      collectLeafMatches(full, true, matchLeaf, out)
+    } else if (matchLeaf(d.name) && (d.isFile() || (d.isSymbolicLink() && isExistingFile(full)))) {
+      out.push(full)
+    }
+  }
+}
+
 const listFilesMatching = (expanded: string): string[] => {
   const segments = expanded.split(/[\\/]/)
   const wildcardIndex = segments.findIndex((seg) => /[*?[\]]/.test(seg))
+  if (wildcardIndex < 0) return isExistingFile(expanded) ? [expanded] : []
   const staticRoot =
-    wildcardIndex < 0
-      ? expanded
-      : wildcardIndex === 0
-        ? sep
-        : wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')
-          ? `${segments[0]}${sep}`
-          : segments.slice(0, wildcardIndex).join(sep) || sep
+    wildcardIndex === 0
+      ? sep
+      : wildcardIndex === 1 && /^[a-zA-Z]:$/.test(segments[0] ?? '')
+        ? `${segments[0]}${sep}`
+        : segments.slice(0, wildcardIndex).join(sep) || sep
+  const leaf = segments[segments.length - 1] ?? ''
+  const recursive = wildcardIndex === segments.length - 2 && segments[wildcardIndex] === '**'
+  if (
+    wildcardIndex >= segments.length - 2 &&
+    (recursive || wildcardIndex === segments.length - 1)
+  ) {
+    const matchLeaf = simpleLeafMatcher(leaf)
+    if (matchLeaf) {
+      const out: string[] = []
+      collectLeafMatches(staticRoot, recursive, matchLeaf, out)
+      return out
+    }
+  }
   if (!existsSync(staticRoot)) return []
   const pattern = process.platform === 'win32' ? expanded.replaceAll('\\', '/') : expanded
   try {
@@ -58,12 +114,14 @@ const listFilesMatching = (expanded: string): string[] => {
   }
 }
 
+const DUAL_TRAILING_UUID = new RegExp(`(${UUID_EXACT.source})_${UUID_EXACT.source}$`)
+
 const sessionIdFromFile = (file: string): string => {
   if (file.endsWith('.jsonl') || file.endsWith('.json') || file.endsWith('.db')) {
     const stem = basename(file, extname(file))
     // Codex 0.170+ names active rollouts `rollout-<ts>-<thread_uuid>_<rollout_uuid>.jsonl`;
     // the thread UUID (used by `codex resume`) is the first one.
-    const dual = new RegExp(`(${UUID_EXACT.source})_${UUID_EXACT.source}$`).exec(stem)
+    const dual = DUAL_TRAILING_UUID.exec(stem)
     if (dual?.[1]) return dual[1]
     const uuid = TRAILING_UUID.exec(stem)?.[0]
     return uuid ?? stem
@@ -83,7 +141,6 @@ const isQwenSidecarOrRegistry = (file: string): boolean =>
   isQwenSidecar(file) || /(?:^|[\\/])sessions[\\/][^\\/]+\.json$/.test(file)
 
 const safeReadJson = <T = Record<string, unknown>>(file: string): T | null => {
-  if (!existsSync(file)) return null
   try {
     return JSON.parse(readFileSync(file, 'utf8')) as T
   } catch {
@@ -398,9 +455,9 @@ const readSessionPromptSample = (file: string, brand: string): string[] => {
   const isJsonDocument = file.endsWith('.json') && !file.endsWith('state.json')
   let fd: number | null = null
   try {
-    const size = statSync(file).size
-    if (size <= 0 || size > PROMPT_SAMPLE_MAX_FILE_BYTES) return []
     fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    if (size <= 0 || size > PROMPT_SAMPLE_MAX_FILE_BYTES) return []
     if (isJsonDocument) {
       const buf = Buffer.alloc(Math.min(size, 262144))
       const bytesRead = readSync(fd, buf, 0, buf.length, 0)
@@ -454,8 +511,8 @@ const readTailUuidSet = (file: string, maxBytes = 65536): Set<string> => {
   const uuids = new Set<string>()
   let fd: number | null = null
   try {
-    const size = statSync(file).size
     fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
     const buf = Buffer.alloc(Math.min(size, maxBytes))
     const bytesRead = readSync(fd, buf, 0, buf.length, Math.max(0, size - buf.length))
     for (const match of buf.subarray(0, bytesRead).toString('utf8').matchAll(TAIL_UUID_RE)) {
@@ -488,7 +545,6 @@ const kimiCodeIndexFiles = (roots: string[]): string[] => {
 const readKimiCodeIndexEntries = (
   file: string
 ): Array<{ sessionId: string; sessionDir: string; workDir: string }> => {
-  if (!existsSync(file)) return []
   try {
     const raw = readFileSync(file, 'utf8')
     const out: Array<{ sessionId: string; sessionDir: string; workDir: string }> = []
@@ -739,24 +795,25 @@ const snapshotOpenCodeIds = (roots: string[], presetEnv?: Record<string, string>
 const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined): RegExp[] => {
   const list: RegExp[] = []
   if (spec?.kind === 'stdout-regex') {
-    list.push(new RegExp(spec.pattern))
+    const re = new RegExp(spec.pattern)
+    list.push(new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`))
   }
   if (brand === 'agy') {
     list.push(
-      /\bResume with[^\n]*?(?:\r?\n+\s*|[\s:]+)(?:\S*agy\s+)?--conversation[=:\s]+([0-9a-fA-F-]{36})/
+      /\bResume with[^\n]*?(?:\r?\n+\s*|[\s:]+)(?:\S*agy\s+)?--conversation[=:\s]+([0-9a-fA-F-]{36})/g
     )
-    list.push(/^\s*Conversation ID:\s*([0-9a-fA-F-]{36})\b/m)
-    list.push(/^\s*Resuming conversation\s+([0-9a-fA-F-]{36})\b/m)
+    list.push(/^\s*Conversation ID:\s*([0-9a-fA-F-]{36})\b/gm)
+    list.push(/^\s*Resuming conversation\s+([0-9a-fA-F-]{36})\b/gm)
   } else if (brand === 'codex') {
     list.push(
-      /\bTo continue this session, run:?(?:\r?\n+\s*|\s+)(?:\S*codex\s+)?resume\s+([0-9a-fA-F-]{36})\b/
+      /\bTo continue this session, run:?(?:\r?\n+\s*|\s+)(?:\S*codex\s+)?resume\s+([0-9a-fA-F-]{36})\b/g
     )
   } else if (brand === 'kimi') {
-    list.push(/│\s+Session:\s+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})/)
-    list.push(/\bSession:\s+(session_[0-9a-fA-F-]{36})\b/)
-    list.push(/^\s*Session(?:\s+ID)?:\s*(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/m)
+    list.push(/│\s+Session:\s+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})/g)
+    list.push(/\bSession:\s+(session_[0-9a-fA-F-]{36})\b/g)
+    list.push(/^\s*Session(?:\s+ID)?:\s*(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/gm)
     list.push(
-      /\b(?:To resume[^\n]*?(?:\r?\n+\s*|[\s:]+))?(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/
+      /\b(?:To resume[^\n]*?(?:\r?\n+\s*|[\s:]+))?(?:kimi\s+(?:-r|-S|--session)|--session)[=\s]+(session_[0-9a-fA-F-]{36}|[0-9a-fA-F-]{36})\b/g
     )
   }
   return list
@@ -821,9 +878,9 @@ export const extractTranscriptModel = (file: string, brand: string): string | nu
   if (brand === 'agy' || brand === 'opencode') return null
   let fd: number | null = null
   try {
-    const size = statSync(file).size
-    if (size <= 0) return null
     fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    if (size <= 0) return null
 
     if (file.endsWith('.json')) {
       if (size > MODEL_JSON_MAX_BYTES) return null
@@ -851,13 +908,15 @@ export const extractTranscriptModel = (file: string, brand: string): string | nu
       const firstNewline = tailText.indexOf('\n')
       tailText = firstNewline >= 0 ? tailText.slice(firstNewline + 1) : ''
     }
-    const lines = tailText.split('\n')
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = (lines[i] ?? '').trim()
-      if (!line.startsWith('{')) continue
+    let end = tailText.length
+    while (end > 0) {
+      const nl = tailText.lastIndexOf('\n', end - 1)
+      const line = tailText.slice(nl + 1, end)
+      end = nl
+      const start = line.charCodeAt(0) === 123 ? 0 : line.search(/\S/)
+      if (start < 0 || line.charCodeAt(start) !== 123) continue
       try {
-        const obj = JSON.parse(line) as unknown
-        const record = asObj(obj)
+        const record = asObj(JSON.parse(line))
         if (!record) continue
         const model = modelFromRecord(brand, record)
         if (model) return model
@@ -992,12 +1051,24 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   let boundTailKey = ''
   let boundTailUuids = new Set<string>()
   if (captured) {
+    // Standard rollout filenames already carry the session UUID; only read file headers
+    // when no filename matches (e.g. wrapper/custom names).
     for (const [file, mtimeMs] of knownFileMtimes) {
       if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
-      if (sessionIdForBoundFile(brand, file) === captured) {
+      if (sessionIdFromFile(file) === captured) {
         boundFile = file
         boundFileMtimeMs = mtimeMs
         break
+      }
+    }
+    if (!boundFile) {
+      for (const [file, mtimeMs] of knownFileMtimes) {
+        if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
+        if (sessionIdForBoundFile(brand, file) === captured) {
+          boundFile = file
+          boundFileMtimeMs = mtimeMs
+          break
+        }
       }
     }
   }
@@ -1034,19 +1105,19 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   const scanStdout = (): string | null => {
-    const clean = stripAnsi(input.getOutput())
-    let slice = clean
+    const raw = input.getOutput()
+    let rawSlice = raw
     const totalLength = input.getOutputLength?.()
     if (totalLength !== undefined) {
-      const bufferStart = Math.max(0, totalLength - clean.length)
-      const from = Math.max(bufferStart, scannedStdoutOffset - 128)
-      slice = clean.slice(from - bufferStart)
+      const bufferStart = Math.max(0, totalLength - raw.length)
+      // Overlap 512 raw chars (>= 128 stripped chars in typical TUI output) across probes.
+      const from = Math.max(bufferStart, scannedStdoutOffset - 512)
+      rawSlice = raw.slice(from - bufferStart)
       scannedStdoutOffset = totalLength
     }
+    const slice = stripAnsi(rawSlice)
     if (!slice) return null
-    for (const regex of stdoutRegexes) {
-      const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
-      const globalRe = new RegExp(regex.source, flags)
+    for (const globalRe of stdoutRegexes) {
       let latest: string | null = null
       for (const match of slice.matchAll(globalRe)) {
         const candidate = match[1]?.trim()
@@ -1060,7 +1131,15 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     return null
   }
 
-  const probeSessions = (): string | null => {
+  const statOrNull = (file: string): Stats | null => {
+    try {
+      return statSync(file)
+    } catch {
+      return null
+    }
+  }
+
+  const probeSessions = (boundStat: Stats | null): string | null => {
     // 1. Check stdout regexes (handles exit banners & startup banners; skips excluded predecessor IDs)
     if (stdoutRegexes.length > 0) {
       const emitted = scanStdout()
@@ -1128,7 +1207,6 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     // 2.5 For Kimi Code 2.9+: check session_index.jsonl (exact workDir match!)
     if (brand === 'kimi') {
       for (const file of kimiIndexFiles) {
-        if (!existsSync(file)) continue
         let mtimeMs: number
         try {
           mtimeMs = statSync(file).mtimeMs
@@ -1174,9 +1252,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     // 4. Glob-based session file detection across all roots (including wrapper homes!)
     if (globPatterns.length > 0) {
       if (boundFile) {
-        try {
-          boundFileMtimeMs = Math.max(boundFileMtimeMs, statSync(boundFile).mtimeMs)
-        } catch {}
+        const st = boundStat ?? statOrNull(boundFile)
+        if (st) boundFileMtimeMs = Math.max(boundFileMtimeMs, st.mtimeMs)
       }
       const accepted: Array<{
         file: string
@@ -1360,7 +1437,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   let lastReportedModel: string | null = null
   let transcriptFile: string | null = null
 
-  const probeBoundModel = () => {
+  const probeBoundModel = (boundStat: Stats | null) => {
     const onModel = input.onModelDetected
     if (!onModel || !captured) return
     if (captured !== lastModelSession) {
@@ -1384,10 +1461,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
       lastModelFile = file
       lastModelFileKey = ''
     }
-    let fileStat: { mtimeMs: number; size: number }
-    try {
-      fileStat = statSync(file)
-    } catch {
+    const fileStat = (file === boundFile ? boundStat : null) ?? statOrNull(file)
+    if (!fileStat) {
       if (file === transcriptFile) transcriptFile = null
       return
     }
@@ -1402,8 +1477,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   const probeOnce = (): string | null => {
-    const result = probeSessions()
-    probeBoundModel()
+    const initialBound = boundFile
+    const boundStat = initialBound ? statOrNull(initialBound) : null
+    const result = probeSessions(boundFile === initialBound ? boundStat : null)
+    probeBoundModel(boundFile === initialBound ? boundStat : null)
     return result
   }
 
@@ -1461,7 +1538,7 @@ export const captureSessionId = async (input: SessionCaptureInput): Promise<void
 
 const isExistingFile = (path: string): boolean => {
   try {
-    return existsSync(path) && statSync(path).isFile()
+    return statSync(path).isFile()
   } catch {
     return false
   }
