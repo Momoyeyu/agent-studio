@@ -839,9 +839,8 @@ export const SkillSetupDialog = ({
     setInstalling(true)
     setError('')
     try {
-      await api.installSkill()
-      const refreshed = await api.getSkillStatus()
-      onInstalled(refreshed)
+      const next = await api.installSkill()
+      onInstalled(next)
       toast.success('已全局安装 /agent-studio Skill')
       onOpenChange(false)
     } catch (err) {

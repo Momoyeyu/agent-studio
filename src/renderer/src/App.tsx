@@ -65,7 +65,6 @@ import {
   HandoffDetailDialog,
   ProjectDialog,
   RecruitDialog,
-  SkillSetupDialog,
   SwitchAgentDialog,
   TaskDialog,
 } from './components/Dialogs.tsx'
@@ -73,10 +72,14 @@ import { BrandMark, CliIcon, RoleBadge } from './components/icons.tsx'
 import { OrgTree } from './components/OrgTree.tsx'
 import { RecoveryBanner } from './components/RecoveryBanner.tsx'
 import { ReportsPanel } from './components/ReportsPanel.tsx'
+import { SkillSyncBanner } from './components/SkillSyncBanner.tsx'
 import { SettingsView } from './components/settings/SettingsView.tsx'
 import {
+  isSkillStartupPromptEnabled,
+  isSkillSyncHealthy,
   type SettingsSectionId,
   SKILL_PROMPT_DISMISSED_KEY,
+  serializeSkillStartupPromptEnabled,
 } from './components/settings/settings-sections.ts'
 import { TerminalView } from './components/TerminalView.tsx'
 import {
@@ -389,8 +392,14 @@ export const App = () => {
   const [pendingSettingsExit, setPendingSettingsExit] = useState<(() => void) | null>(null)
   const settingsGearRef = useRef<HTMLButtonElement | null>(null)
   const wasSettingsOpenRef = useRef(false)
-  const [showSkillPrompt, setShowSkillPrompt] = useState(false)
   const [skillStatus, setSkillStatus] = useState<SkillStatus | null>(null)
+  const [skillReminderEnabled, setSkillReminderEnabled] = useState(() => {
+    try {
+      return isSkillStartupPromptEnabled(window.localStorage.getItem(SKILL_PROMPT_DISMISSED_KEY))
+    } catch {
+      return true
+    }
+  })
   const [startingNodeId, setStartingNodeId] = useState<string | null>(null)
   const skillCheckedRef = useRef(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
@@ -455,22 +464,23 @@ export const App = () => {
     skillCheckedRef.current = true
     void api
       .getSkillStatus()
-      .then((status) => {
-        setSkillStatus(status)
-        if (!status.installed) {
-          let dismissed = false
-          try {
-            dismissed = window.localStorage.getItem(SKILL_PROMPT_DISMISSED_KEY) === '1'
-          } catch {
-            dismissed = false
-          }
-          if (!dismissed) setShowSkillPrompt(true)
-        }
-      })
+      .then(setSkillStatus)
       .catch(() => {
         // Non-fatal: Settings still allows manual installation.
       })
   }, [store.ready])
+
+  const handleSkillReminderEnabledChange = useCallback((enabled: boolean) => {
+    setSkillReminderEnabled(enabled)
+    try {
+      window.localStorage.setItem(
+        SKILL_PROMPT_DISMISSED_KEY,
+        serializeSkillStartupPromptEnabled(enabled)
+      )
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, [])
 
   useEffect(() => {
     try {
@@ -756,7 +766,7 @@ export const App = () => {
       setStartingNodeId((prev) => (prev === node.id ? null : prev))
     }
   }
-  const showSkillDot = skillStatus !== null && !skillStatus.installed
+  const showSkillDot = skillStatus !== null && !isSkillSyncHealthy(skillStatus)
 
   return (
     <div className="flex h-full flex-col bg-app text-ink">
@@ -988,6 +998,11 @@ export const App = () => {
         onDismiss={store.dismissRecovery}
         onError={reportError}
       />
+      <SkillSyncBanner
+        status={skillReminderEnabled ? skillStatus : null}
+        onStatusChange={setSkillStatus}
+        onOpenSettings={() => openSettings('general')}
+      />
 
       <div className="flex min-h-0 flex-1">
         <nav
@@ -1039,7 +1054,7 @@ export const App = () => {
                 aria-expanded={settingsOpen}
                 tooltip={
                   showSkillDot
-                    ? '设置与 Skill（待全局安装）'
+                    ? '设置（Skill / CLI 自动更新需处理）'
                     : IS_MAC
                       ? '设置（⌘,）'
                       : '设置（Ctrl+,）'
@@ -1490,6 +1505,8 @@ export const App = () => {
             onThemeChange={setTheme}
             skillStatus={skillStatus}
             onSkillStatusChange={setSkillStatus}
+            skillReminderEnabled={skillReminderEnabled}
+            onSkillReminderEnabledChange={handleSkillReminderEnabledChange}
             reportsPanelOpen={reportsPanelOpen}
             onReportsPanelOpenChange={setReportsPanelOpen}
             onResetLayout={handleResetLayout}
@@ -1501,21 +1518,6 @@ export const App = () => {
         )}
       </div>
 
-      <SkillSetupDialog
-        open={showSkillPrompt}
-        status={skillStatus}
-        onOpenChange={setShowSkillPrompt}
-        onInstalled={setSkillStatus}
-        onOpenSettings={() => openSettings('general')}
-        onDismissForever={() => {
-          try {
-            window.localStorage.setItem(SKILL_PROMPT_DISMISSED_KEY, '1')
-          } catch {
-            // Ignore storage errors
-          }
-          setShowSkillPrompt(false)
-        }}
-      />
       <ProjectDialog open={showProject} onOpenChange={setShowProject} />
       <TaskDialog
         open={showTask}
