@@ -36,7 +36,7 @@ CLI agents frequently pause on terminal interactions: workspace trust dialogs, m
 - Hard-to-reverse or outward-facing actions (deleting data, force-pushing, publishing, purchasing).
 - Open product/design tradeoffs where reasonable people would choose differently.
 
-When escalating, include a **clear recommendation** so the user can confirm in one step. Keep independent workstreams moving while waiting.
+When escalating, include a **clear recommendation** so the user can confirm in one step. Keep independent workstreams moving while waiting. Never use native harness tools such as `AskUserQuestion`, `ScheduleWakeup`, or `CronCreate` to ask the human or wait — native dialogs block the node's PTY and prevent team `studio send` / `studio report` delivery; wait for pushed messages instead of polling.
 
 ### Safe interaction loop
 

@@ -59,6 +59,7 @@ Choose the lowest-noise channel that reaches the right audience. **Terminal outp
 
 - **Hand off before context runs out.** When your own context is nearly full, run `studio handoff --note "current progress and remaining work"` to continue in a fresh session with a generated `handoff.md`. Leaders can hand off a stuck worker's context to a fresh session (or another CLI) with `studio switch @worker --preset codex`.
 - **Answer routine prompts locally; escalate real decisions.** Read paused worker screens with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys`; use `studio escalate` only when the choice is consequential, sensitive, or genuinely ambiguous for the human.
+- **Never use native blocking dialogs or self-polling tools to ask or wait.** Do not call `AskUserQuestion`, `ScheduleWakeup`, `CronCreate`, or similar harness tools inside an Agent Studio node: native modals block your PTY so teammate `studio send` / `studio report` messages cannot get through. Ask via `studio report --user` (or `studio escalate` for terminal prompts), then keep other work moving or wait for incoming messages.
 
 ## Host & session safety
 
