@@ -581,6 +581,7 @@ interface DiscoveryContext {
   profile: string | null
   collector: ModelCollector
   setDefault: (id: string | null | undefined) => void
+  hasDefault: () => boolean
 }
 
 const discoverCodex = (ctx: DiscoveryContext, defaultOnly = false) => {
@@ -671,10 +672,15 @@ const discoverCodex = (ctx: DiscoveryContext, defaultOnly = false) => {
     }
   }
 
-  for (const explicitFile of explicitFiles) parseConfig(explicitFile)
+  for (const explicitFile of explicitFiles) {
+    if (ctx.hasDefault()) break
+    parseConfig(explicitFile)
+  }
 
   for (const root of roots) {
+    if (ctx.hasDefault()) break
     for (const dir of uniquePaths([root, join(root, '.codex')])) {
+      if (ctx.hasDefault()) break
       parseConfig(join(dir, 'config.toml'))
       if (!defaultOnly) {
         parseCatalog(join(dir, 'models_cache.json'))
@@ -702,6 +708,7 @@ const discoverClaude = (ctx: DiscoveryContext): boolean => {
   let replaceBuiltInOptions = false
 
   for (const path of settingsFiles) {
+    if (ctx.hasDefault()) break
     const settings = safeReadJson(path)
     if (!settings) continue
     const env = asRecord(settings.env)
@@ -762,6 +769,7 @@ const discoverAgy = (ctx: DiscoveryContext) => {
   ])
 
   for (const path of settingsFiles) {
+    if (ctx.hasDefault()) break
     const settings = safeReadJson(path)
     if (!settings) continue
     const model = extractModelCandidate(settings.model, undefined, {
@@ -801,6 +809,7 @@ const discoverKimi = (ctx: DiscoveryContext, defaultOnly = false) => {
   }
 
   for (const configPath of configFiles) {
+    if (ctx.hasDefault()) break
     const raw = safeReadText(configPath)
     if (!raw) continue
 
@@ -894,6 +903,7 @@ const discoverGemini = (ctx: DiscoveryContext) => {
   ])
 
   for (const path of settingsFiles) {
+    if (ctx.hasDefault()) break
     const settings = safeReadJson(path)
     if (!settings) continue
     const model = extractModelCandidate(settings.model, undefined, {
@@ -938,6 +948,7 @@ const discoverOpencode = (ctx: DiscoveryContext) => {
   ])
 
   for (const path of settingsFiles) {
+    if (ctx.hasDefault()) break
     const settings = safeReadJson(path)
     if (!settings) continue
     const model = extractModelCandidate(settings.model)
@@ -1028,6 +1039,7 @@ const discoverQwen = (ctx: DiscoveryContext) => {
   ])
 
   for (const path of settingsFiles) {
+    if (ctx.hasDefault()) break
     const settings = safeReadJson(path)
     if (!settings) continue
     const model = extractModelCandidate(settings.model, undefined, {
@@ -1095,7 +1107,8 @@ const buildDiscoveryContext = (
   preset: CommandPreset,
   brand: string,
   collector: ModelCollector,
-  setDefault: (id: string | null | undefined) => void
+  setDefault: (id: string | null | undefined) => void,
+  hasDefault: () => boolean
 ): { ctx: DiscoveryContext; cliModel: string | null } => {
   const presetEnv = preset.env ?? {}
   const env = makeEnvLookup(presetEnv)
@@ -1162,6 +1175,7 @@ const buildDiscoveryContext = (
       profile: parsedArgs.profile,
       collector,
       setDefault,
+      hasDefault,
     },
     cliModel: parsedArgs.model,
   }
@@ -1179,8 +1193,9 @@ export const discoverPresetModels = (
     if (!configDefault && id?.trim()) configDefault = id.trim()
   }
 
-  const { ctx, cliModel } = buildDiscoveryContext(preset, brand, collector, setDefault)
   const defaultOnly = options.defaultOnly === true
+  const hasDefault = () => defaultOnly && configDefault !== null
+  const { ctx, cliModel } = buildDiscoveryContext(preset, brand, collector, setDefault, hasDefault)
   let suppressBuiltins = false
 
   switch (brand) {

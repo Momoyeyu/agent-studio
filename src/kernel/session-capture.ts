@@ -908,13 +908,15 @@ export const extractTranscriptModel = (file: string, brand: string): string | nu
       const firstNewline = tailText.indexOf('\n')
       tailText = firstNewline >= 0 ? tailText.slice(firstNewline + 1) : ''
     }
-    const lines = tailText.split('\n')
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const line = (lines[i] ?? '').trim()
-      if (!line.startsWith('{')) continue
+    let end = tailText.length
+    while (end > 0) {
+      const nl = tailText.lastIndexOf('\n', end - 1)
+      const line = tailText.slice(nl + 1, end)
+      end = nl
+      const start = line.charCodeAt(0) === 123 ? 0 : line.search(/\S/)
+      if (start < 0 || line.charCodeAt(start) !== 123) continue
       try {
-        const obj = JSON.parse(line) as unknown
-        const record = asObj(obj)
+        const record = asObj(JSON.parse(line))
         if (!record) continue
         const model = modelFromRecord(brand, record)
         if (model) return model
