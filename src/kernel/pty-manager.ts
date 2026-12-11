@@ -4,9 +4,9 @@ import {
   appendFileSync,
   closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   readSync,
   realpathSync,
   statSync,
@@ -137,6 +137,22 @@ const killProcessTreeWindows = (pid: number): Promise<void> =>
 const firstParamNumber = (value: number | number[] | undefined, fallback: number): number => {
   if (Array.isArray(value)) return value[0] ?? fallback
   return value ?? fallback
+}
+
+const findTailLineStart = (buf: Buffer, maxLines: number): number => {
+  let pos = buf.length
+  while (pos > 0) {
+    const c = buf[pos - 1] ?? 0
+    if (c !== 10 && c !== 13 && c !== 32 && c !== 9 && c !== 12 && c !== 11) break
+    pos -= 1
+  }
+  // Extra line margin keeps blank-line runs inside the window so summarizeTerminalTail never needs earlier bytes.
+  for (let seen = 0; seen < maxLines + 32 && pos > 0; seen += 1) {
+    const nl = buf.lastIndexOf(10, pos - 1)
+    if (nl < 0) return 0
+    pos = nl
+  }
+  return pos > 0 || buf[0] === 10 ? pos + 1 : 0
 }
 
 export const shouldAutoContinueNode = (input: {
@@ -864,7 +880,6 @@ export class PtyManager {
 
   getLogFileInfo(node: AgentNode): { path: string; bytes: number } {
     const logPath = this.logPathFor(node)
-    if (!existsSync(logPath)) return { path: logPath, bytes: 0 }
     try {
       return { path: logPath, bytes: statSync(logPath).size }
     } catch {
@@ -891,25 +906,29 @@ export class PtyManager {
     return join(resolveTaskDir(project.root_dir, task.id), 'logs', `${node.id}.log`)
   }
 
-  getHistory(node: AgentNode): string {
-    const entry = this.live.get(node.id)
-    if (entry) return this.getBufferText(entry)
-    const logPath = this.logPathFor(node)
-    if (!existsSync(logPath)) return ''
+  private readLogTail(logPath: string, limit: number): { buf: Buffer; truncated: boolean } | null {
     try {
-      const size = statSync(logPath).size
-      if (size <= LOG_READ_LIMIT) return readFileSync(logPath, 'utf8')
       const fd = openSync(logPath, 'r')
       try {
-        const buf = Buffer.alloc(LOG_READ_LIMIT)
-        const bytesRead = readSync(fd, buf, 0, LOG_READ_LIMIT, size - LOG_READ_LIMIT)
-        return sliceSafeUtf8Tail(buf.subarray(0, bytesRead), true)
+        const size = fstatSync(fd).size
+        if (size === 0) return null
+        const length = Math.min(size, limit)
+        const buf = Buffer.allocUnsafe(length)
+        const bytesRead = readSync(fd, buf, 0, length, size - length)
+        return { buf: buf.subarray(0, bytesRead), truncated: size > length }
       } finally {
         closeSync(fd)
       }
     } catch {
-      return ''
+      return null
     }
+  }
+
+  getHistory(node: AgentNode): string {
+    const entry = this.live.get(node.id)
+    if (entry) return this.getBufferText(entry)
+    const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
+    return tail ? sliceSafeUtf8Tail(tail.buf, tail.truncated) : ''
   }
 
   getSnapshotWithOffset(node: AgentNode): { data: string; total_chars: number } {
@@ -1090,7 +1109,20 @@ export class PtyManager {
 
   peek(node: AgentNode, lines: number): string {
     if (this.live.has(node.id)) return this.getRenderedScreen(node.id, lines)
-    return summarizeTerminalTail(this.getHistory(node), { lines, maxBytes: 4096 })
+    const maxLines = Math.max(1, Math.min(lines ?? 60, 500))
+    const logPath = this.logPathFor(node)
+    let tail = this.readLogTail(logPath, Math.min(LOG_READ_LIMIT, Math.max(32768, maxLines * 256)))
+    let start = tail ? findTailLineStart(tail.buf, maxLines) : 0
+    if (tail?.truncated && start === 0) {
+      tail = this.readLogTail(logPath, LOG_READ_LIMIT)
+      start = tail ? findTailLineStart(tail.buf, maxLines) : 0
+    }
+    if (!tail) return ''
+    const raw =
+      tail.truncated && start === 0
+        ? sliceSafeUtf8Tail(tail.buf, true)
+        : tail.buf.subarray(start).toString('utf8')
+    return summarizeTerminalTail(raw, { lines: maxLines, maxBytes: 4096 })
   }
 
   async sendKeys(
