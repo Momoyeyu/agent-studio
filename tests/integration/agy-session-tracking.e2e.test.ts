@@ -18,7 +18,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const waitFor = async (
   predicate: () => boolean | Promise<boolean>,
   timeoutMs = 10000,
-  intervalMs = 50,
+  intervalMs = 25,
   describeState?: () => string
 ) => {
   const deadline = Date.now() + timeoutMs
@@ -112,7 +112,6 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     const pdfInitial = readyId(k1, pdf)
     await waitFor(() => k1.db.getNode(pdf.id)?.session_id === pdfInitial)
 
-    await sleep(300)
     const ppt = await k1.service.recruit({
       task_id: task.id,
       parent_id: pdf.id,
@@ -123,7 +122,6 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     const pptInitial = readyId(k1, ppt)
     await waitFor(() => k1.db.getNode(ppt.id)?.session_id === pptInitial)
 
-    await sleep(300)
     const threeD = await k1.service.recruit({
       task_id: task.id,
       parent_id: pdf.id,
@@ -139,7 +137,8 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     // Sibling chat output quoting another node's --conversation flag must not hijack session_id.
     k1.pty.writeInput(ppt.id, `QUOTE ${pdfInitial}\r`)
     await waitFor(() => k1.pty.getHistory(ppt).includes(`agy --conversation=${pdfInitial}`))
-    await sleep(400)
+    k1.pty.flushSessionCapture(ppt.id)
+    k1.pty.flushSessionCapture(threeD.id)
     expect(k1.db.getNode(ppt.id)?.session_id).toBe(pptInitial)
     expect(k1.db.getNode(threeD.id)?.session_id).toBe(threeDInitial)
 
@@ -165,7 +164,12 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     // Keep ppt and 3d actively writing to their own DBs; neither may adopt pdf's new conversation.
     k1.pty.writeInput(ppt.id, 'still on ppt\r')
     k1.pty.writeInput(threeD.id, 'still on 3d\r')
-    await sleep(600)
+    await waitFor(
+      () =>
+        k1.pty.getHistory(ppt).includes('ACK[ppt] still on ppt') &&
+        k1.pty.getHistory(threeD).includes('ACK[3d] still on 3d')
+    )
+    for (const n of [pdf, ppt, threeD]) k1.pty.flushSessionCapture(n.id)
     expect(k1.db.getNode(ppt.id)?.session_id).toBe(pptInitial)
     expect(k1.db.getNode(threeD.id)?.session_id).toBe(threeDInitial)
 
@@ -243,7 +247,7 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     expect(cleared).toBeTruthy()
 
     // Restart the single node; startup_command must now target the /clear session, not start fresh.
-    await sleep(500)
+    kernel.pty.flushSessionCapture(root.id)
     expect(kernel.db.getNode(root.id)?.session_id).toBe(cleared)
     await kernel.pty.stop(root.id)
     await kernel.pty.start(root.id)

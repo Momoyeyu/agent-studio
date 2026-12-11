@@ -36,9 +36,10 @@ const recordConversation = (id, event) => {
   writeFileSync(lastConvFile, JSON.stringify(map))
 }
 
+const PROMPT = '\n> \n? for shortcuts\n'
 let sessionId = resumeArg && existsSync(join(convDir, `${resumeArg}.db`)) ? resumeArg : randomUUID()
 recordConversation(sessionId, 'start')
-process.stdout.write(`AGY_READY[${name}] ${sessionId}\n> `)
+process.stdout.write(`AGY_READY[${name}] ${sessionId}${PROMPT}`)
 
 const rl = createInterface({ input: process.stdin, terminal: false })
 rl.on('line', (line) => {
@@ -47,12 +48,14 @@ rl.on('line', (line) => {
     // Real agy /clear does NOT print the new conversation UUID on stdout.
     sessionId = randomUUID()
     recordConversation(sessionId, 'clear')
-    process.stdout.write(`CLEARED[${name}]\n> `)
+    process.stdout.write(`CLEARED[${name}]${PROMPT}`)
     return
   }
   if (cmd.startsWith('QUOTE ')) {
     recordConversation(sessionId, 'message')
-    process.stdout.write(`You can run agy --conversation=${cmd.slice(6).trim()} to resume.\n> `)
+    process.stdout.write(
+      `You can run agy --conversation=${cmd.slice(6).trim()} to resume.${PROMPT}`
+    )
     return
   }
   if (cmd === 'EXIT0') {
@@ -60,5 +63,5 @@ rl.on('line', (line) => {
     process.exit(0)
   }
   recordConversation(sessionId, 'message')
-  process.stdout.write(`ACK[${name}] ${cmd}\n> `)
+  process.stdout.write(`ACK[${name}] ${cmd}${PROMPT}`)
 })
