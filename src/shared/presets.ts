@@ -193,38 +193,25 @@ export const splitCommandLine = (input: string): string[] => {
 
     if (ch === '\\') {
       const afterNext = text[i + 2]
-      if (quote === '"') {
-        if (current === '' && next === '\\' && afterNext && !/[\s\\]/.test(afterNext)) {
-          current += '\\\\'
-          i++
-        } else if (next === '"' || next === '\\') {
-          current += next
-          i++
-        } else {
-          current += ch
-        }
-        continue
-      }
-      // Preserve Windows UNC prefixes (\\server\share, \\wsl$\...).
+      // Preserve Windows UNC prefixes (\\server\share, \\wsl$\...). Outside quotes, only escape
+      // whitespace, quotes, and backslashes so unquoted paths like C:\Users\foo keep backslashes.
       if (current === '' && next === '\\' && afterNext && !/[\s\\]/.test(afterNext)) {
         current += '\\\\'
         hasToken = true
         i++
-        continue
-      }
-      // Outside quotes, only escape whitespace, quotes, and backslashes so
-      // unquoted Windows paths like C:\Users\foo\bar.exe keep their backslashes.
-      if (
+      } else if (
         next !== undefined &&
-        (/\s/.test(next) || next === '"' || next === "'" || next === '\\')
+        (quote === '"'
+          ? next === '"' || next === '\\'
+          : /\s/.test(next) || next === '"' || next === "'" || next === '\\')
       ) {
         current += next
         hasToken = true
         i++
-        continue
+      } else {
+        current += ch
+        hasToken = true
       }
-      current += ch
-      hasToken = true
       continue
     }
 
@@ -259,6 +246,24 @@ export const normalizeExecutableName = (token: string | undefined): string | nul
   const segment = token.replace(/^.*[\\/]/, '')
   if (!segment) return null
   return segment.toLowerCase().replace(/\.(cmd|bat|exe|ps1)$/u, '')
+}
+
+export const matchesExecutableToken = (
+  actual: string | undefined,
+  expected: string | undefined
+): boolean => {
+  if (!actual || !expected) return false
+  if (actual === expected) return true
+  const hasPath = (t: string) => /[\\/]/.test(t)
+  const normPath = (t: string) => {
+    const p = t.replace(/\\/g, '/').replace(/\/+$/, '')
+    return /^[A-Za-z]:\//.test(p) || p.startsWith('//') ? p.toLowerCase() : p
+  }
+  if (hasPath(expected)) return hasPath(actual) && normPath(actual) === normPath(expected)
+  const actualName = normalizeExecutableName(actual)
+  const expectedName = normalizeExecutableName(expected)
+  if (!actualName || actualName !== expectedName) return false
+  return PUBLIC_CLI_CAPABILITIES[expectedName] ? !hasPath(actual) && actual === expected : true
 }
 
 const PACKAGE_FAMILY_BRAND: Record<string, string> = {
@@ -320,13 +325,7 @@ export const skipCommandEnvPrefix = (
       start++
       continue
     }
-    if (
-      tok === '-i' ||
-      tok === '--ignore-environment' ||
-      tok === '-0' ||
-      tok === '--null' ||
-      /^-[i0]+$/.test(tok)
-    ) {
+    if (/^(?:-[i0]+|--ignore-environment|--null)$/.test(tok)) {
       start++
       continue
     }
@@ -335,16 +334,26 @@ export const skipCommandEnvPrefix = (
   return start
 }
 
+const isShellExecutable = (name: string | null): boolean =>
+  name !== null && /^(?:sh|bash|zsh|dash|ksh|login|cmd|powershell|pwsh)$/.test(name)
+
 export const inferPresetFromStartupCommand = (
   presets: CommandPreset[],
   startupCommand: string
-): { preset: CommandPreset | null; capabilities: PresetCapabilities | null; brand: string } => {
-  const trimmed = startupCommand.trim()
-  if (!trimmed) return { preset: null, capabilities: null, brand: 'custom' }
-  const tokens = splitCommandLine(trimmed)
-  if (tokens.length === 0) return { preset: null, capabilities: null, brand: 'custom' }
+): { preset: CommandPreset | null; capabilities: PresetCapabilities | null; brand: string } =>
+  inferPresetFromTokens(presets, splitCommandLine(startupCommand.trim()))
 
+export const inferPresetFromTokens = (
+  presets: CommandPreset[],
+  tokens: string[]
+): { preset: CommandPreset | null; capabilities: PresetCapabilities | null; brand: string } => {
   const effective = tokens.slice(skipCommandEnvPrefix(tokens))
+  if (effective.length === 0) return { preset: null, capabilities: null, brand: 'custom' }
+  const builtinMatch = (brand: string) => ({
+    preset: presets.find((p) => p.id === brand) ?? null,
+    capabilities: PUBLIC_CLI_CAPABILITIES[brand] ?? null,
+    brand,
+  })
 
   // 1. Check longest-prefix match against registered custom presets / aliases first
   const customPresets = [...presets]
@@ -355,13 +364,9 @@ export const inferPresetFromStartupCommand = (
     if (
       prefix.length > 0 &&
       effective.length >= prefix.length &&
-      prefix.every((tok, idx) => {
-        const actual = effective[idx]
-        if (idx === 0) {
-          return actual === tok || normalizeExecutableName(actual) === normalizeExecutableName(tok)
-        }
-        return actual === tok
-      })
+      prefix.every((tok, idx) =>
+        idx === 0 ? matchesExecutableToken(effective[idx], tok) : effective[idx] === tok
+      )
     ) {
       const rootId = preset.base_preset_id ?? preset.id
       const caps = PUBLIC_CLI_CAPABILITIES[rootId] ?? null
@@ -372,11 +377,7 @@ export const inferPresetFromStartupCommand = (
   // 2. Check executable or package/wrapper tokens against built-in CLIs
   const runners = new Set(['npx', 'npm', 'pnpm', 'yarn', 'bunx', 'uvx', 'node', 'exec'])
   const firstNorm = normalizeExecutableName(effective[0])
-  if (firstNorm && PUBLIC_CLI_CAPABILITIES[firstNorm]) {
-    const caps = PUBLIC_CLI_CAPABILITIES[firstNorm]
-    const matched = presets.find((p) => p.id === caps.brand) ?? null
-    return { preset: matched, capabilities: caps, brand: caps.brand }
-  }
+  if (firstNorm && PUBLIC_CLI_CAPABILITIES[firstNorm]) return builtinMatch(firstNorm)
 
   // Scan up to the first few non-flag tokens (handles `npx @anthropic-ai/claude-code`, `wrapper codex ...`)
   const scanLimit = firstNorm && runners.has(firstNorm) ? 5 : 3
@@ -384,12 +385,9 @@ export const inferPresetFromStartupCommand = (
     const tok = effective[i] ?? ''
     if (!tok || tok.startsWith('-')) continue
     const candidate = stripPackageToBrand(tok)
-    if (candidate && PUBLIC_CLI_CAPABILITIES[candidate]) {
-      const caps = PUBLIC_CLI_CAPABILITIES[candidate]
-      const matched = presets.find((p) => p.id === caps.brand) ?? null
-      return { preset: matched, capabilities: caps, brand: caps.brand }
-    }
+    if (candidate && PUBLIC_CLI_CAPABILITIES[candidate]) return builtinMatch(candidate)
   }
 
-  return { preset: null, capabilities: null, brand: firstNorm ?? 'custom' }
+  const fallbackBrand = isShellExecutable(firstNorm) ? 'custom' : (firstNorm ?? 'custom')
+  return { preset: null, capabilities: null, brand: fallbackBrand }
 }

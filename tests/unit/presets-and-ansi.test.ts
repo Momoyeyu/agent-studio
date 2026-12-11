@@ -583,6 +583,27 @@ describe('custom startup command & session import', () => {
       expect(customShell.args.at(-1)).toBe('python3 my-agent.py --interactive')
       expect(customShell.brand).toBe('python3')
       expect(customShell.capabilities).toBeNull()
+
+      db.upsertPreset({
+        id: 'claude-static',
+        base_preset_id: 'claude',
+        display_name: 'claude-static',
+        command: 'D:\\_qa\\bin\\claude.cmd',
+        env: { STATIC_ALIAS_ONLY: '1' },
+      })
+      const allPresets = db.listPresets()
+      expect(
+        inferPresetFromStartupCommand(allPresets, 'claude --model claude-opus-4-6').preset?.id
+      ).toBe('claude')
+      const bareClaudeLaunch = buildNodeLaunch(db, {
+        preset_id: 'claude',
+        mode: 'default',
+        model: null,
+        session_id: null,
+        startup_command: 'claude --model claude-opus-4-6 --permission-mode plan',
+      })
+      expect(bareClaudeLaunch.brand).toBe('claude')
+      expect(bareClaudeLaunch.env.STATIC_ALIAS_ONLY).toBeUndefined()
     } finally {
       db.close()
     }
