@@ -2,13 +2,17 @@ import { describe, expect, it } from 'vitest'
 import {
   type AliasFormState,
   aliasFormFromPreset,
+  collectSkillSyncFailures,
   createEmptyAliasForm,
   filterSettingsSections,
   formatRecoveryPhaseLabel,
+  formatSkillHashLabel,
   getSettingsSection,
+  hasSkillSyncFailure,
   isAliasFormDirty,
   isSettingsSectionId,
   isSkillStartupPromptEnabled,
+  isSkillSyncHealthy,
   SETTINGS_SECTION_IDS,
   SETTINGS_SECTIONS,
   serializeSkillStartupPromptEnabled,
@@ -16,6 +20,7 @@ import {
   validateAliasForm,
 } from '../../src/renderer/src/components/settings/settings-sections.ts'
 import { splitCommandLine } from '../../src/shared/presets.ts'
+import type { SkillStatus } from '../../src/shared/types.ts'
 
 const SAMPLE_PRESETS = [
   { id: 'claude', is_builtin: true, base_preset_id: null },
@@ -163,5 +168,90 @@ describe('alias form state and validation', () => {
         args: ['--model', 'sonnet 4'],
       },
     })
+  })
+})
+
+const HEALTHY_SKILL_STATUS: SkillStatus = {
+  installed: true,
+  up_to_date: true,
+  installed_paths: ['/Users/alice/.claude/skills/agent-studio'],
+  missing_paths: [],
+  targets: ['/Users/alice/.claude/skills/agent-studio'],
+  skill_hash: 'a1b2c3d4e5f6',
+  auto_updated: true,
+  last_sync_at: '2026-12-10T12:00:00.000Z',
+  sync_errors: [],
+  cli_shim: {
+    bin_dir: '/Users/alice/.local/bin',
+    up_to_date: true,
+    installed_paths: ['/Users/alice/.local/bin/studio'],
+    targets: ['/Users/alice/.local/bin/studio'],
+    failures: [],
+  },
+}
+
+describe('skill and CLI auto-sync status helpers', () => {
+  it('treats missing status and healthy status as non-failing', () => {
+    expect(hasSkillSyncFailure(null)).toBe(false)
+    expect(hasSkillSyncFailure(undefined)).toBe(false)
+    expect(hasSkillSyncFailure(HEALTHY_SKILL_STATUS)).toBe(false)
+    expect(isSkillSyncHealthy(null)).toBe(false)
+    expect(isSkillSyncHealthy(HEALTHY_SKILL_STATUS)).toBe(true)
+    expect(collectSkillSyncFailures(HEALTHY_SKILL_STATUS)).toEqual([])
+  })
+
+  it('flags Skill sync_errors even when Skill files appear up to date', () => {
+    const status: SkillStatus = {
+      ...HEALTHY_SKILL_STATUS,
+      sync_errors: [{ path: '/Users/alice/.codex/skills/agent-studio', error: 'EACCES: denied' }],
+    }
+    expect(hasSkillSyncFailure(status)).toBe(true)
+    expect(isSkillSyncHealthy(status)).toBe(false)
+    expect(collectSkillSyncFailures(status)).toEqual([
+      { path: '/Users/alice/.codex/skills/agent-studio', error: 'EACCES: denied' },
+    ])
+  })
+
+  it('flags outdated CLI shim and falls back to bin_dir when no explicit error is reported', () => {
+    const status: SkillStatus = {
+      ...HEALTHY_SKILL_STATUS,
+      cli_shim: { ...HEALTHY_SKILL_STATUS.cli_shim, up_to_date: false },
+    }
+    expect(hasSkillSyncFailure(status)).toBe(true)
+    expect(isSkillSyncHealthy(status)).toBe(false)
+    expect(collectSkillSyncFailures(status)).toEqual([
+      { path: '/Users/alice/.local/bin', error: 'CLI shim 尚未同步到最新版本' },
+    ])
+  })
+
+  it('merges and deduplicates Skill and CLI shim failures in stable order', () => {
+    const shared = { path: '/Users/alice/.local/bin/studio', error: 'EPERM' }
+    const status: SkillStatus = {
+      ...HEALTHY_SKILL_STATUS,
+      sync_errors: [{ path: '/Users/alice/.claude/skills/agent-studio', error: 'EACCES' }, shared],
+      cli_shim: {
+        ...HEALTHY_SKILL_STATUS.cli_shim,
+        up_to_date: false,
+        failures: [shared, { path: '/opt/homebrew/bin/studio', error: 'EACCES' }],
+      },
+    }
+    expect(collectSkillSyncFailures(status)).toEqual([
+      { path: '/Users/alice/.claude/skills/agent-studio', error: 'EACCES' },
+      shared,
+      { path: '/opt/homebrew/bin/studio', error: 'EACCES' },
+    ])
+  })
+
+  it('distinguishes an outdated Skill without sync errors from a hard sync failure', () => {
+    const outdated: SkillStatus = { ...HEALTHY_SKILL_STATUS, up_to_date: false }
+    expect(hasSkillSyncFailure(outdated)).toBe(false)
+    expect(isSkillSyncHealthy(outdated)).toBe(false)
+  })
+
+  it('formats the Skill hash label and handles blank hashes', () => {
+    expect(formatSkillHashLabel('a1b2c3d4')).toBe('Skill hash: a1b2c3d4')
+    expect(formatSkillHashLabel('  deadbeef  ')).toBe('Skill hash: deadbeef')
+    expect(formatSkillHashLabel('')).toBe('Skill hash: 未知')
+    expect(formatSkillHashLabel(null)).toBe('Skill hash: 未知')
   })
 })
