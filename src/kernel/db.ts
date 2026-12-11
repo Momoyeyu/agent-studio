@@ -176,30 +176,22 @@ const parseJson = <T>(raw: unknown, fallback: T): T => {
 
 type Row = Record<string, unknown>
 
-const PROJECT_COLUMNS = 'id, name, root_dir, emoji, created_at, updated_at'
-
-type ProjectRow = [string, string, string, string | null, number, number]
-
-const toProject = ([id, name, root_dir, emoji, created_at, updated_at]: ProjectRow): Project => ({
-  id,
-  name,
-  root_dir,
-  emoji: emoji ?? null,
-  created_at,
-  updated_at,
+const toProject = (r: Row): Project => ({
+  id: String(r.id),
+  name: String(r.name),
+  root_dir: String(r.root_dir),
+  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
 })
 
-const TASK_COLUMNS = 'id, project_id, name, root_node_id, created_at, updated_at'
-
-type TaskRow = [string, string, string, string, number, number]
-
-const toTask = ([id, project_id, name, root_node_id, created_at, updated_at]: TaskRow): Task => ({
-  id,
-  project_id,
-  name,
-  root_node_id,
-  created_at,
-  updated_at,
+const toTask = (r: Row): Task => ({
+  id: String(r.id),
+  project_id: String(r.project_id),
+  name: String(r.name),
+  root_node_id: String(r.root_node_id),
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
 })
 
 const NODE_COLUMNS = `id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
@@ -278,68 +270,31 @@ const toNode = ([
   updated_at,
 })
 
-const PRESET_COLUMNS =
-  'id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at'
-
-type PresetRow = [string, string | null, string, string, string, string, number, number, number]
-
-const toPreset = ([
-  id,
-  base_preset_id,
-  display_name,
-  command,
-  args,
-  env,
-  is_builtin,
-  created_at,
-  updated_at,
-]: PresetRow): CommandPreset => ({
-  id,
-  base_preset_id: base_preset_id ?? null,
-  display_name,
-  command,
-  args: parseJson<string[]>(args, []),
-  env: parseJson<Record<string, string>>(env, {}),
-  is_builtin: is_builtin === 1,
-  created_at,
-  updated_at,
+const toPreset = (r: Row): CommandPreset => ({
+  id: String(r.id),
+  base_preset_id:
+    r.base_preset_id === null || r.base_preset_id === undefined ? null : String(r.base_preset_id),
+  display_name: String(r.display_name),
+  command: String(r.command),
+  args: parseJson<string[]>(r.args, []),
+  env: parseJson<Record<string, string>>(r.env, {}),
+  is_builtin: Number(r.is_builtin) === 1,
+  created_at: Number(r.created_at),
+  updated_at: Number(r.updated_at),
 })
 
-const MESSAGE_COLUMNS =
-  'id, task_id, from_node_id, to_node_id, kind, body, delivery, created_at, delivered_at'
-
-type MessageRow = [
-  string,
-  string,
-  string | null,
-  string,
-  MessageKind,
-  string,
-  MessageDelivery,
-  number,
-  number | null,
-]
-
-const toMessage = ([
-  id,
-  task_id,
-  from_node_id,
-  to_node_id,
-  kind,
-  body,
-  delivery,
-  created_at,
-  delivered_at,
-]: MessageRow): StudioMessage => ({
-  id,
-  task_id,
-  from_node_id: from_node_id ?? null,
-  to_node_id,
-  kind,
-  body,
-  delivery,
-  created_at,
-  delivered_at: delivered_at ?? null,
+const toMessage = (r: Row): StudioMessage => ({
+  id: String(r.id),
+  task_id: String(r.task_id),
+  from_node_id:
+    r.from_node_id === null || r.from_node_id === undefined ? null : String(r.from_node_id),
+  to_node_id: String(r.to_node_id),
+  kind: String(r.kind) as MessageKind,
+  body: String(r.body),
+  delivery: String(r.delivery) as MessageDelivery,
+  created_at: Number(r.created_at),
+  delivered_at:
+    r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),
 })
 
 const RECOVERY_COLUMNS = `node_id, task_id, project_id, node_name, source, was_status, needs_continue, had_interaction,
@@ -672,11 +627,14 @@ export class StudioDb {
   }
 
   listProjects(): Project[] {
-    return this.rows(`SELECT ${PROJECT_COLUMNS} FROM projects ORDER BY created_at ASC`, toProject)
+    return (this.prepare('SELECT * FROM projects ORDER BY created_at ASC').all() as Row[]).map(
+      toProject
+    )
   }
 
   getProject(id: string): Project | undefined {
-    return this.row(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE id = ?`, toProject, id)
+    const row = this.prepare('SELECT * FROM projects WHERE id = ?').get(id) as Row | undefined
+    return row ? toProject(row) : undefined
   }
 
   createProject(input: { name: string; root_dir: string; emoji?: string | null }): Project {
@@ -708,17 +666,19 @@ export class StudioDb {
   }
 
   listTasks(projectId?: string): Task[] {
-    return projectId
-      ? this.rows(
-          `SELECT ${TASK_COLUMNS} FROM tasks WHERE project_id = ? ORDER BY created_at ASC`,
-          toTask,
-          projectId
-        )
-      : this.rows(`SELECT ${TASK_COLUMNS} FROM tasks ORDER BY created_at ASC`, toTask)
+    const rows = (
+      projectId
+        ? this.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at ASC').all(
+            projectId
+          )
+        : this.prepare('SELECT * FROM tasks ORDER BY created_at ASC').all()
+    ) as Row[]
+    return rows.map(toTask)
   }
 
   getTask(id: string): Task | undefined {
-    return this.row(`SELECT ${TASK_COLUMNS} FROM tasks WHERE id = ?`, toTask, id)
+    const row = this.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as Row | undefined
+    return row ? toTask(row) : undefined
   }
 
   getTaskRootDir(taskId: string): string | undefined {
@@ -1150,14 +1110,18 @@ export class StudioDb {
   }
 
   listPresets(): CommandPreset[] {
-    return this.rows(
-      `SELECT ${PRESET_COLUMNS} FROM command_presets ORDER BY is_builtin DESC, created_at ASC`,
-      toPreset
-    )
+    return (
+      this.prepare(
+        'SELECT * FROM command_presets ORDER BY is_builtin DESC, created_at ASC'
+      ).all() as Row[]
+    ).map(toPreset)
   }
 
   getPreset(id: string): CommandPreset | undefined {
-    return this.row(`SELECT ${PRESET_COLUMNS} FROM command_presets WHERE id = ?`, toPreset, id)
+    const row = this.prepare('SELECT * FROM command_presets WHERE id = ?').get(id) as
+      | Row
+      | undefined
+    return row ? toPreset(row) : undefined
   }
 
   listRecentModels(presetId: string, limit = 20): string[] {
@@ -1263,12 +1227,13 @@ export class StudioDb {
   }
 
   listMessages(taskId: string, nodeId: string): StudioMessage[] {
-    return this.rows(
-      `SELECT ${MESSAGE_COLUMNS} FROM messages WHERE task_id = ? AND to_node_id = ? ORDER BY created_at DESC LIMIT 50`,
-      toMessage,
-      taskId,
-      nodeId
-    ).reverse()
+    return (
+      this.prepare(
+        'SELECT * FROM messages WHERE task_id = ? AND to_node_id = ? ORDER BY created_at DESC LIMIT 50'
+      ).all(taskId, nodeId) as Row[]
+    )
+      .map(toMessage)
+      .reverse()
   }
 
   insertUserReport(input: {
