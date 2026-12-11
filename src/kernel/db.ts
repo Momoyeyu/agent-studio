@@ -367,6 +367,7 @@ export class StudioDb {
   readonly db: DatabaseSync
   private readonly isMemory: boolean
   private readonly statements = new Map<string, StatementSync>()
+  private readonly arrayStatements = new WeakSet<StatementSync>()
 
   constructor(path: string, options: { resetActiveStatuses?: boolean } = {}) {
     this.isMemory = path === ':memory:'
@@ -398,11 +399,14 @@ export class StudioDb {
       .map((c) => `n.${c.trim()}`)
       .join(', ')
     const rows = this.rows(
-      `SELECT ${nodeCols}, t.project_id AS project_id
+      `SELECT t.project_id AS project_id, ${nodeCols}
          FROM nodes n JOIN tasks t ON t.id = n.task_id
          WHERE n.status IN ('starting', 'running', 'idle')
          ORDER BY n.created_at ASC`,
-      (r) => ({ node: toNode(r.slice(0, 21) as NodeRow), project_id: String(r[21]) })
+      ([project_id, ...nodeRow]: [project_id: string, ...nodeRow: NodeRow]) => ({
+        project_id,
+        node: toNode(nodeRow),
+      })
     )
     if (rows.length === 0) return
 
@@ -556,14 +560,21 @@ export class StudioDb {
   }
 
   // node:sqlite returns null-prototype dictionary rows by default; array rows avoid per-cell hash lookups.
+  private prepareArray(sql: string): StatementSync {
+    const stmt = this.prepare(sql)
+    if (!this.arrayStatements.has(stmt)) {
+      stmt.setReturnArrays(true)
+      this.arrayStatements.add(stmt)
+    }
+    return stmt
+  }
+
   private row<T, A extends unknown[]>(
     sql: string,
     map: (row: A) => T,
     ...params: (string | number | null)[]
   ): T | undefined {
-    const stmt = this.prepare(sql)
-    stmt.setReturnArrays(true)
-    const r = stmt.get(...params) as unknown as A | undefined
+    const r = this.prepareArray(sql).get(...params) as unknown as A | undefined
     return r ? map(r) : undefined
   }
 
@@ -572,12 +583,7 @@ export class StudioDb {
     map: (row: A) => T,
     ...params: (string | number | null)[]
   ): T[] {
-    const stmt = this.prepare(sql)
-    stmt.setReturnArrays(true)
-    const rows = stmt.all(...params) as unknown as A[]
-    const out = new Array<T>(rows.length)
-    for (let i = 0; i < rows.length; i++) out[i] = map(rows[i] as A)
-    return out
+    return (this.prepareArray(sql).all(...params) as unknown as A[]).map(map)
   }
 
   close() {
