@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,24 +8,17 @@ import {
   cliBinDir,
   defaultDbPath,
   discoverUserPath,
-  ensureCliShims,
   mergeEnvPath,
+  resolveCliEntry,
   studioHome,
 } from './paths.ts'
 import { PtyManager } from './pty-manager.ts'
 import { RecoveryManager, type RecoveryManagerOptions } from './recovery.ts'
 import { startControlServer } from './server.ts'
 import { StudioService } from './service.ts'
+import { syncAgentStudioRuntime } from './skill.ts'
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
-
-const resolveCliEntry = (): string => {
-  const override = process.env.AGENT_STUDIO_CLI_ENTRY?.trim()
-  if (override) return override
-  const compiled = resolve(moduleDir, '../cli/studio.js')
-  if (existsSync(compiled)) return compiled
-  return resolve(moduleDir, '../cli/studio.ts')
-}
 
 export const bootstrapKernel = async (
   options: {
@@ -42,8 +34,17 @@ export const bootstrapKernel = async (
     options.masterToken ?? process.env.AGENT_STUDIO_MASTER_TOKEN ?? randomBytes(32).toString('hex')
 
   const userPath = await discoverUserPath()
-  const shimDir = ensureCliShims(resolveCliEntry())
+  const cliEntryPath = resolveCliEntry()
+  const shimDir = cliBinDir()
   const db = new StudioDb(dbPath, { resetActiveStatuses: true })
+  const syncRuntime = () => {
+    try {
+      syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
+    } catch {
+      // Never let Skill/CLI shim sync failures block kernel startup or preset updates.
+    }
+  }
+  syncRuntime()
 
   let broadcast: (event: StudioEvent) => void = () => {}
   const emitNodes = (taskId: string) =>
@@ -87,7 +88,10 @@ export const bootstrapKernel = async (
       tasks: (projectId) =>
         broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) }),
       nodes: emitNodes,
-      presets: () => broadcast({ type: 'presets', presets: db.listPresets() }),
+      presets: () => {
+        syncRuntime()
+        broadcast({ type: 'presets', presets: db.listPresets() })
+      },
       handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
       handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
       interaction: (interaction) => broadcast({ type: 'interaction', interaction }),
