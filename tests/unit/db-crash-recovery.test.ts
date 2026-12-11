@@ -74,11 +74,17 @@ describe('StudioDb WAL crash consistency', () => {
       expect(db.db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
       expect(db.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
 
-      const projects = db.listProjects()
-      expect(projects.length).toBeGreaterThanOrEqual(COMMITTED_BEFORE_KILL)
-      for (let i = 0; i < projects.length; i++) {
-        expect(projects[i]?.name).toBe(`project-${i}`)
-        expect(projects[i]?.root_dir).toBe(`/tmp/project-${i}`)
+      const names = db.listProjects().map((p) => p.name)
+      for (let i = 0; i < COMMITTED_BEFORE_KILL; i++) {
+        expect(names).toContain(`project-${i}`)
+      }
+      const rows = db.db
+        .prepare('SELECT name, root_dir FROM projects ORDER BY rowid ASC')
+        .all() as Array<{ name: string; root_dir: string }>
+      expect(rows.length).toBeGreaterThanOrEqual(COMMITTED_BEFORE_KILL)
+      for (let i = 0; i < rows.length; i++) {
+        expect(rows[i]?.name).toBe(`project-${i}`)
+        expect(rows[i]?.root_dir).toBe(`/tmp/project-${i}`)
       }
     } finally {
       db.close()
