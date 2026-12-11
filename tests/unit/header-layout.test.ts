@@ -4,11 +4,16 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   COMPACT_HEADER_BREAKPOINT_PX,
+  HEADER_NODE_CLUSTER_CLASSES,
   isCompactHeaderWidth,
   resolveRestartPlacement,
 } from '../../src/renderer/src/components/header-layout.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const APP_HEADER_TSX = readFileSync(
+  join(REPO_ROOT, 'src/renderer/src/components/AppHeader.tsx'),
+  'utf8'
+)
 const NODE_ACTIONS_TSX = readFileSync(
   join(REPO_ROOT, 'src/renderer/src/components/NodeActions.tsx'),
   'utf8'
@@ -69,5 +74,47 @@ describe('resolveRestartPlacement', () => {
   it('drives NodeActions restart from measured state instead of Portal-broken 600px queries', () => {
     expect(NODE_ACTIONS_TSX).not.toContain('@[600px]')
     expect(NODE_ACTIONS_TSX).toContain('resolveRestartPlacement')
+  })
+})
+
+describe('HEADER_NODE_CLUSTER_CLASSES', () => {
+  const classesOf = (value: string) => value.split(/\s+/)
+
+  it('makes the node name the only shrinkable item without stretching short names', () => {
+    const nameClasses = classesOf(HEADER_NODE_CLUSTER_CLASSES.nodeName)
+    expect(nameClasses).toEqual(
+      expect.arrayContaining([
+        'min-w-0',
+        'truncate',
+        'max-w-[140px]',
+        '@[600px]:max-w-[180px]',
+        '@[896px]:max-w-[220px]',
+      ])
+    )
+    expect(nameClasses).not.toContain('flex-1')
+    expect(nameClasses).not.toContain('shrink-0')
+  })
+
+  it('keeps the icon, role badge, config badges, and status dot non-shrinking', () => {
+    for (const fixedClasses of [
+      HEADER_NODE_CLUSTER_CLASSES.fixedItem,
+      HEADER_NODE_CLUSTER_CLASSES.badges,
+    ]) {
+      expect(classesOf(fixedClasses)).toContain('shrink-0')
+      expect(classesOf(fixedClasses)).not.toContain('min-w-0')
+    }
+  })
+
+  it('wires every AppHeader node-cluster sibling to the shared layout contract', () => {
+    const clusterStart = APP_HEADER_TSX.indexOf('{node ? (')
+    const clusterEnd = APP_HEADER_TSX.indexOf('<NodeActions')
+    expect(clusterStart).toBeGreaterThan(-1)
+    expect(clusterEnd).toBeGreaterThan(clusterStart)
+    const clusterTsx = APP_HEADER_TSX.slice(clusterStart, clusterEnd)
+
+    expect(clusterTsx).toContain('HEADER_NODE_CLUSTER_CLASSES.row')
+    expect(clusterTsx).toContain('HEADER_NODE_CLUSTER_CLASSES.nodeName')
+    expect(clusterTsx).toContain('HEADER_NODE_CLUSTER_CLASSES.badges')
+    expect(clusterTsx.match(/HEADER_NODE_CLUSTER_CLASSES\.fixedItem/g)).toHaveLength(3)
   })
 })

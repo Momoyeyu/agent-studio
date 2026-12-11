@@ -26,7 +26,7 @@ import type { AgentNode, CommandPreset, Project, Task } from '../../../shared/ty
 import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
-import { isCompactHeaderWidth } from './header-layout.ts'
+import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
 import { BrandMark, CliIcon, RoleBadge } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
@@ -260,18 +260,21 @@ export const AppHeader = ({
           >
             {node ? (
               <>
-                <div className="flex min-w-0 flex-1 items-center gap-2 @[600px]:gap-2.5">
+                <div className={HEADER_NODE_CLUSTER_CLASSES.row}>
                   <CliIcon
                     presetId={node.preset_id}
                     presets={presets}
                     startupCommand={node.startup_command}
                     size={20}
+                    className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
                   />
-                  <span className="min-w-0 max-w-[140px] truncate text-[14.5px] font-semibold tracking-tight text-ink @[600px]:max-w-[180px] @[896px]:max-w-[220px]">
-                    {node.name}
-                  </span>
-                  <RoleBadge role={node.role} size={14} />
-                  <div className="flex min-w-0 items-center gap-1.5">
+                  <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
+                  <RoleBadge
+                    role={node.role}
+                    size={14}
+                    className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
+                  />
+                  <div className={HEADER_NODE_CLUSTER_CLASSES.badges}>
                     <NodeConfigBadges
                       node={node}
                       preset={preset}
@@ -279,7 +282,11 @@ export const AppHeader = ({
                       onCopySessionId={(sessionId) => void copy(sessionId, '已复制 Session ID')}
                     />
                   </div>
-                  <StatusDot status={node.status} size="md" />
+                  <StatusDot
+                    status={node.status}
+                    size="md"
+                    className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
+                  />
                 </div>
                 <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
                   <NodeActions
