@@ -44,6 +44,38 @@ export interface CliContext extends ParsedArgs {
 
 export type CommandHandler = (ctx: CliContext) => Promise<void>
 
+const readLongFlag = (token: string, rest: string[], index: number, flags: Flags): number => {
+  const eq = token.indexOf('=')
+  if (eq !== -1) {
+    flags[token.slice(2, eq)] = token.slice(eq + 1)
+    return index
+  }
+  const name = token.slice(2)
+  const next = rest[index + 1]
+  if (!BOOLEAN_FLAGS.has(name) && next !== undefined && !next.startsWith('--')) {
+    flags[name] = next
+    return index + 1
+  }
+  flags[name] = true
+  return index
+}
+
+const readShortFlag = (
+  token: string,
+  rest: string[],
+  index: number,
+  flags: Flags
+): number | null => {
+  const name = token.length === 2 ? SHORT_FLAGS[token[1] ?? ''] : undefined
+  if (!name) return null
+  if (BOOLEAN_FLAGS.has(name)) {
+    flags[name] = true
+    return index
+  }
+  flags[name] = rest[index + 1] ?? ''
+  return index + 1
+}
+
 export const parseArgs = (argv: string[]): ParsedArgs => {
   const [rawFirst = 'help', ...rawRest] = argv
   const isFlagOnly = rawFirst.startsWith('-')
@@ -58,39 +90,25 @@ export const parseArgs = (argv: string[]): ParsedArgs => {
       break
     }
     if (token.startsWith('--')) {
-      const eq = token.indexOf('=')
-      if (eq !== -1) {
-        flags[token.slice(2, eq)] = token.slice(eq + 1)
-        continue
-      }
-      const name = token.slice(2)
-      if (BOOLEAN_FLAGS.has(name)) {
-        flags[name] = true
-        continue
-      }
-      const next = rest[i + 1]
-      if (next !== undefined && !next.startsWith('--')) {
-        flags[name] = next
-        i++
-      } else {
-        flags[name] = true
-      }
+      i = readLongFlag(token, rest, i, flags)
       continue
     }
-    const shortName =
-      token.startsWith('-') && token.length === 2 ? SHORT_FLAGS[token[1] ?? ''] : undefined
-    if (shortName) {
-      if (BOOLEAN_FLAGS.has(shortName)) {
-        flags[shortName] = true
-      } else {
-        i++
-        flags[shortName] = rest[i] ?? ''
+    if (token.startsWith('-')) {
+      const nextIndex = readShortFlag(token, rest, i, flags)
+      if (nextIndex !== null) {
+        i = nextIndex
+        continue
       }
-      continue
     }
     positional.push(token)
   }
   return { command, positional, flags }
+}
+
+export const requireTarget = (target: string | boolean | undefined, usage: string): string => {
+  const value = target === undefined || target === false ? '' : String(target)
+  if (!value) throw new Error(usage)
+  return value
 }
 
 export const readStdin = async (): Promise<string> => {
@@ -110,32 +128,6 @@ export const requireMessage = async (positional: string[], flags: Flags): Promis
     if (piped) return piped
   }
   throw new Error('Message body is required (pass text or use --stdin)')
-}
-
-export const rpc = async <T = unknown>(
-  method: string,
-  body: Record<string, unknown> = {}
-): Promise<T> => {
-  const baseUrl = process.env.AGENT_STUDIO_URL
-  const token = process.env.AGENT_STUDIO_TOKEN
-  if (!baseUrl || !token) {
-    throw new Error(
-      'Not inside an Agent Studio session (AGENT_STUDIO_URL / AGENT_STUDIO_TOKEN are unset)'
-    )
-  }
-  const res = await fetch(`${baseUrl}/rpc/${method}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
-  })
-  const payload = (await res.json()) as { ok: boolean; data?: T; error?: string }
-  if (!res.ok || !payload.ok) {
-    throw new Error(payload.error ?? `Request failed (${res.status})`)
-  }
-  return payload.data as T
 }
 
 export const parseMode = (flags: Flags): PermissionMode | undefined => {

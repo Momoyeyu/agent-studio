@@ -2,7 +2,9 @@ import { installAgentStudioSkill } from '../../kernel/skill.ts'
 import { detectManualSessionOverrides } from '../../shared/handoff-command.ts'
 import { splitCommandLine } from '../../shared/presets.ts'
 import type { AgentNode, HandoffNodeResult } from '../../shared/types.ts'
-import { type CommandHandler, parseMode, rpc } from '../args.ts'
+import { type CommandHandler, parseMode, requireTarget } from '../args.ts'
+import { rpc } from '../client.ts'
+import { printJson } from '../format.ts'
 
 interface MoveResult {
   task: { id: string; root_node_id: string }
@@ -43,12 +45,10 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
 
 const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out }) => {
   const isSelfHandoff = command === 'handoff'
-  const target = isSelfHandoff ? 'self' : positional[0]
-  if (!target) {
-    throw new Error(
-      'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]'
-    )
-  }
+  const target = requireTarget(
+    isSelfHandoff ? 'self' : positional[0],
+    'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]'
+  )
   if (isSelfHandoff && flags['no-handoff'] === true) {
     throw new Error('studio handoff always preserves context (--no-handoff is not supported)')
   }
@@ -77,15 +77,15 @@ const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out
 }
 
 const startOrStop: CommandHandler = async ({ command, positional, out }) => {
-  const target = positional[0]
-  if (!target) throw new Error(`Usage: studio ${command} <target>`)
+  const target = requireTarget(positional[0], `Usage: studio ${command} <target>`)
   const node = await rpc<AgentNode>(`node.${command}`, { target })
   out(node, () => console.log(`${node.name} (${node.id}) -> ${node.status}`))
 }
 
 const rename: CommandHandler = async ({ positional, out }) => {
-  const [target, name] = positional
-  if (!target || !name) throw new Error('Usage: studio rename <target> <new-name>')
+  const usage = 'Usage: studio rename <target> <new-name>'
+  const target = requireTarget(positional[0], usage)
+  const name = requireTarget(positional[1], usage)
   const node = await rpc<AgentNode>('node.rename', { target, name })
   out(node, () => console.log(`Renamed ${target} -> ${node.name} (${node.id})`))
 }
@@ -101,7 +101,9 @@ const formatMove = ({ task, node, promoted_root, reordered_only }: MoveResult): 
 }
 
 const move: CommandHandler = async ({ positional, flags, out }) => {
-  const target = positional[0] ?? (flags.target ? String(flags.target) : '')
+  const usage =
+    'Usage: studio move <target> --parent <new-parent> | --before <sibling> | --after <sibling>'
+  const target = requireTarget(positional[0] ?? flags.target, usage)
   const before = flags.before ? String(flags.before) : ''
   const after = flags.after ? String(flags.after) : ''
   const fallbackParent = before || after ? '' : (positional[1] ?? '')
@@ -109,21 +111,15 @@ const move: CommandHandler = async ({ positional, flags, out }) => {
   let position: 'before' | 'after' | 'inside' = 'inside'
   if (before) position = 'before'
   else if (after) position = 'after'
-  const destination = before || after || parent
-  if (!target || !destination) {
-    throw new Error(
-      'Usage: studio move <target> --parent <new-parent> | --before <sibling> | --after <sibling>'
-    )
-  }
+  const destination = requireTarget(before || after || parent, usage)
   const result = await rpc<MoveResult>('node.move', { target, parent: destination, position })
   out(result, () => console.log(formatMove(result)))
 }
 
 const deleteNode: CommandHandler = async ({ positional, flags, out }) => {
-  const target = positional[0]
-  if (!target) throw new Error('Usage: studio delete <target> [--recursive]')
+  const target = requireTarget(positional[0], 'Usage: studio delete <target> [--recursive]')
   const result = await rpc('node.delete', { target, recursive: flags.recursive === true })
-  out(result, () => console.log(JSON.stringify(result)))
+  out(result, () => printJson(result))
 }
 
 const alias: CommandHandler = async ({ positional, flags, out }) => {

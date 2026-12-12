@@ -4,21 +4,21 @@ import {
   parseDelayMs,
   readStdin,
   requireMessage,
-  rpc,
+  requireTarget,
   splitKeyList,
 } from '../args.ts'
-import { printKeyResult } from '../format.ts'
+import { rpc } from '../client.ts'
+import { printJson, printKeyResult } from '../format.ts'
 
 const send: CommandHandler = async ({ positional, flags, out }) => {
-  const [target, ...rest] = positional
-  if (!target) throw new Error('Usage: studio send <target> <message>')
-  const body = await requireMessage(rest, flags)
+  const target = requireTarget(positional[0], 'Usage: studio send <target> <message>')
+  const body = await requireMessage(positional.slice(1), flags)
   const result = await rpc('message.send', {
     targets: [target],
     body,
     interrupt: flags.interrupt === true,
   })
-  out(result, () => console.log(JSON.stringify(result)))
+  out(result, () => printJson(result))
 }
 
 const report: CommandHandler = async ({ positional, flags, out }) => {
@@ -43,15 +43,18 @@ const report: CommandHandler = async ({ positional, flags, out }) => {
     body,
     kind: 'report',
   })
-  out(result, () => console.log(JSON.stringify(result)))
+  out(result, () => printJson(result))
 }
 
 const keys: CommandHandler = async ({ positional, flags, out }) => {
-  const [target, ...rest] = positional
-  if (!target) {
-    throw new Error('Usage: studio keys <target> <key...> [--delay 90] [--note "..."]')
-  }
-  const keyList = splitKeyList([...(flags.keys ? [String(flags.keys)] : []), ...rest])
+  const target = requireTarget(
+    positional[0],
+    'Usage: studio keys <target> <key...> [--delay 90] [--note "..."]'
+  )
+  const keyList = splitKeyList([
+    ...(flags.keys ? [String(flags.keys)] : []),
+    ...positional.slice(1),
+  ])
   if (keyList.length === 0) {
     throw new Error('At least one key is required (e.g. studio keys @worker down enter)')
   }
@@ -65,13 +68,11 @@ const keys: CommandHandler = async ({ positional, flags, out }) => {
 }
 
 const respond: CommandHandler = async ({ positional, flags, out }) => {
-  const [target, ...rest] = positional
-  if (!target) {
-    throw new Error(
-      'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"]'
-    )
-  }
-  let text = rest.join(' ')
+  const target = requireTarget(
+    positional[0],
+    'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"]'
+  )
+  let text = positional.slice(1).join(' ')
   if (flags.stdin === true) {
     text = await readStdin()
   } else if (!text && !flags.keys && !process.stdin.isTTY) {
@@ -93,9 +94,11 @@ const respond: CommandHandler = async ({ positional, flags, out }) => {
 }
 
 const escalate: CommandHandler = async ({ positional, flags, out }) => {
-  const [target, ...rest] = positional
-  if (!target) throw new Error('Usage: studio escalate <target> [reason...] [--stdin]')
-  let reason = rest.join(' ').trim()
+  const target = requireTarget(
+    positional[0],
+    'Usage: studio escalate <target> [reason...] [--stdin]'
+  )
+  let reason = positional.slice(1).join(' ').trim()
   if (flags.stdin === true || (!reason && !process.stdin.isTTY)) {
     const piped = await readStdin()
     if (piped) reason = reason ? `${reason}\n${piped}` : piped
@@ -109,8 +112,7 @@ const escalate: CommandHandler = async ({ positional, flags, out }) => {
 }
 
 const interrupt: CommandHandler = async ({ positional, flags, out }) => {
-  const target = positional[0]
-  if (!target) throw new Error('Usage: studio interrupt <target> [--message "..."]')
+  const target = requireTarget(positional[0], 'Usage: studio interrupt <target> [--message "..."]')
   const result = await rpc('node.interrupt', {
     target,
     message: flags.message ? String(flags.message) : undefined,
