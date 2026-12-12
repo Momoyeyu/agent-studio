@@ -526,6 +526,7 @@ export class PtyManager {
       this.output.queueLogWrite(liveNode, data)
       this.output.queueTerminalEmit(liveNode, out)
       if (liveNode.userStopped) return
+      liveNode.sessionCapture?.noteOutput()
       this.readiness.noteOutput(nodeId, liveNode, data)
     })
 
