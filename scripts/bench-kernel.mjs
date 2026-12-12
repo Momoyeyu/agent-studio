@@ -632,7 +632,7 @@ const resetLiveEntry = () => {
 const evalScreen = (screenText, mode) =>
   new Promise((resolveEval) => {
     headless.write(`\x1b[2J\x1b[H${screenText}`, () => {
-      benchPty.evaluateScreenStatus(liveNode.id, liveEntry, mode)
+      benchPty.readiness.evaluateScreenStatus(liveNode.id, liveEntry, mode)
       headless.write('', () => resolveEval())
     })
   })
@@ -826,18 +826,18 @@ const benches = [
     run: async () => {
       resetLiveEntry()
       for (const chunk of streamChunks) {
-        benchPty.queueHeadlessWrite(liveEntry, chunk)
-        benchPty.appendBufferChunk(liveEntry, chunk)
+        benchPty.screen.queueWrite(liveEntry, chunk)
+        benchPty.output.appendBuffer(liveEntry, chunk)
         liveEntry.totalCharOffset += chunk.length
-        benchPty.charOffsetsByNodeId.set(liveNode.id, liveEntry.totalCharOffset)
-        benchPty.queueLogWrite(liveEntry, chunk)
-        benchPty.queueTerminalEmit(liveEntry, chunk)
+        benchPty.output.offsets.set(liveNode.id, liveEntry.totalCharOffset)
+        benchPty.output.queueLogWrite(liveEntry, chunk)
+        benchPty.output.queueTerminalEmit(liveEntry, chunk)
       }
-      benchPty.flushHeadlessWrite(liveEntry)
-      benchPty.flushTerminalEmit(liveEntry)
+      benchPty.screen.flushWrite(liveEntry)
+      benchPty.output.flushTerminalEmit(liveEntry)
       await benchPty.flushPendingLogs(liveNode.id)
       const hist = benchPty.getHistory(liveNode)
-      const tail = benchPty.getBufferTail(liveEntry, 16384)
+      const tail = benchPty.output.bufferTail(liveEntry, 16384)
       assertBench(hist.length > 100000 && hist.length <= 262144, 'pty.output ring buffer bound')
       assertBench(tail.length === 16384, 'pty.output tail length')
     },
