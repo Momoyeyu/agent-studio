@@ -55,6 +55,7 @@ export class SessionBindingArbiter {
   noteSessionSwitchSignal(liveNode: LiveNode): void {
     liveNode.lastSessionSignalAt = Date.now()
     liveNode.pendingSwitchAt = liveNode.lastSessionSignalAt
+    liveNode.sessionCapture?.noteSessionSignal()
     clearTimer(liveNode, 'sessionFlushTimer')
     liveNode.sessionFlushTimer = setTimeout(() => {
       liveNode.sessionFlushTimer = null
@@ -85,6 +86,7 @@ export class SessionBindingArbiter {
     if (rawText.trimStart().startsWith('/') || normalized.startsWith('/')) {
       this.noteSessionSwitchSignal(liveNode)
     } else if (normalized.length >= 2) {
+      liveNode.sessionCapture?.noteSessionSignal()
       liveNode.recentPrompts.push({ text: normalized, submittedAt: now })
       liveNode.recentPrompts = liveNode.recentPrompts
         .filter((item) => now - item.submittedAt < SESSION_SWITCH_WINDOW_MS)
