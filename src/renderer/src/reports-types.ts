@@ -29,6 +29,32 @@ export const parseReportsPanelOpen = (raw: string | null): boolean => raw !== '0
 export const sortReportsChronologically = (userReports: readonly UserReport[]): UserReport[] =>
   [...userReports].sort((a, b) => a.created_at - b.created_at)
 
+const isSameReport = (a: UserReport, b: UserReport): boolean => {
+  if (a === b) return true
+  const keys = Object.keys(a) as (keyof UserReport)[]
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+}
+
+// Keep existing report references stable across refreshes so memoized Markdown cards
+// don't re-parse or re-render when an unrelated report arrives.
+export const reuseUnchangedReports = (
+  previous: UserReport[],
+  incoming: readonly UserReport[]
+): UserReport[] => {
+  const prevById = new Map(previous.map((item) => [item.id, item]))
+  let unchanged = previous.length === incoming.length
+  const next = incoming.map((item, index) => {
+    const prev = prevById.get(item.id)
+    if (!prev || !isSameReport(prev, item)) {
+      unchanged = false
+      return item
+    }
+    if (previous[index] !== prev) unchanged = false
+    return prev
+  })
+  return unchanged ? previous : next
+}
+
 export const countUnreadReports = (
   userReports: readonly UserReport[],
   lastReadAt: number | null | undefined

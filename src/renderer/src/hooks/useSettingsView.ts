@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.ts'
 import type { SettingsSectionId } from '../components/settings/settings-sections.ts'
 
@@ -21,6 +21,47 @@ const isSettingsShortcut = (event: KeyboardEvent) =>
   !event.shiftKey &&
   (event.key === ',' || event.code === 'Comma')
 
+const useSettingsShortcuts = (
+  settingsOpen: boolean,
+  settingsGearRef: RefObject<HTMLButtonElement | null>,
+  toggleSettings: () => void,
+  requestCloseSettings: () => void
+) => {
+  const wasSettingsOpenRef = useRef(false)
+  useEffect(() => api.onOpenSettings(() => toggleSettings()), [toggleSettings])
+
+  // xterm's helper textarea stops keydown propagation in bubble phase; intercept Cmd/Ctrl+, in capture phase.
+  useEffect(() => {
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (!isSettingsShortcut(event)) return
+      if (!settingsOpen && hasOpenOverlayLayer()) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) toggleSettings()
+    }
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
+  }, [settingsOpen, toggleSettings])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!settingsOpen || event.key !== 'Escape' || event.defaultPrevented) return
+      if (hasOpenOverlayLayer()) return
+      event.preventDefault()
+      requestCloseSettings()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [settingsOpen, requestCloseSettings])
+
+  useEffect(() => {
+    if (wasSettingsOpenRef.current && !settingsOpen) {
+      focusWorkspaceTarget(settingsGearRef.current)
+    }
+    wasSettingsOpenRef.current = settingsOpen
+  }, [settingsOpen, settingsGearRef])
+}
+
 export const useSettingsView = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general')
@@ -28,7 +69,6 @@ export const useSettingsView = () => {
   const [pendingSettingsExit, setPendingSettingsExit] = useState<(() => void) | null>(null)
   const pendingSettingsExitRef = useRef<(() => void) | null>(null)
   const settingsGearRef = useRef<HTMLButtonElement | null>(null)
-  const wasSettingsOpenRef = useRef(false)
 
   const openSettings = useCallback((section: SettingsSectionId = 'general') => {
     pendingSettingsExitRef.current = null
@@ -76,50 +116,31 @@ export const useSettingsView = () => {
     setPendingSettingsExit(null)
   }, [])
 
-  useEffect(() => api.onOpenSettings(() => toggleSettings()), [toggleSettings])
+  useSettingsShortcuts(settingsOpen, settingsGearRef, toggleSettings, requestCloseSettings)
 
-  // xterm's helper textarea stops keydown propagation in bubble phase; intercept Cmd/Ctrl+, in capture phase.
-  useEffect(() => {
-    const onKeyDownCapture = (event: KeyboardEvent) => {
-      if (!isSettingsShortcut(event)) return
-      if (!settingsOpen && hasOpenOverlayLayer()) return
-      event.preventDefault()
-      event.stopPropagation()
-      if (!event.repeat) toggleSettings()
-    }
-    window.addEventListener('keydown', onKeyDownCapture, true)
-    return () => window.removeEventListener('keydown', onKeyDownCapture, true)
-  }, [settingsOpen, toggleSettings])
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!settingsOpen || event.key !== 'Escape' || event.defaultPrevented) return
-      if (hasOpenOverlayLayer()) return
-      event.preventDefault()
-      requestCloseSettings()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [settingsOpen, requestCloseSettings])
-
-  useEffect(() => {
-    if (wasSettingsOpenRef.current && !settingsOpen) {
-      focusWorkspaceTarget(settingsGearRef.current)
-    }
-    wasSettingsOpenRef.current = settingsOpen
-  }, [settingsOpen])
-
-  return {
-    settingsOpen,
-    settingsSection,
-    setSettingsSection,
-    setSettingsFormDirty,
-    hasPendingSettingsExit: pendingSettingsExit !== null,
-    settingsGearRef,
-    openSettings,
-    requestCloseSettings,
-    toggleSettings,
-    confirmSettingsExit,
-    cancelSettingsExit,
-  }
+  return useMemo(
+    () => ({
+      settingsOpen,
+      settingsSection,
+      setSettingsSection,
+      setSettingsFormDirty,
+      hasPendingSettingsExit: pendingSettingsExit !== null,
+      settingsGearRef,
+      openSettings,
+      requestCloseSettings,
+      toggleSettings,
+      confirmSettingsExit,
+      cancelSettingsExit,
+    }),
+    [
+      settingsOpen,
+      settingsSection,
+      pendingSettingsExit,
+      openSettings,
+      requestCloseSettings,
+      toggleSettings,
+      confirmSettingsExit,
+      cancelSettingsExit,
+    ]
+  )
 }
