@@ -1,29 +1,23 @@
-import { Play } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, formatErrorMessage, useToast } from '@/ui'
-import type { AgentNode, SkillStatus } from '../../shared/types.ts'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { formatErrorMessage, useToast } from '@/ui'
+import type { AgentNode, Project } from '../../shared/types.ts'
 import { api } from './api.ts'
-import { AgentSidebar } from './components/AgentSidebar.tsx'
 import { AppHeader, IS_WINDOWS } from './components/AppHeader.tsx'
 import { ProjectRail } from './components/ProjectRail.tsx'
 import { RecoveryBanner } from './components/RecoveryBanner.tsx'
-import { ReportsPanel } from './components/ReportsPanel.tsx'
 import { SkillSyncBanner } from './components/SkillSyncBanner.tsx'
-import { SettingsView } from './components/settings/SettingsView.tsx'
-import {
-  isSkillStartupPromptEnabled,
-  isSkillSyncHealthy,
-  SKILL_PROMPT_DISMISSED_KEY,
-  serializeSkillStartupPromptEnabled,
-} from './components/settings/settings-sections.ts'
-import { TerminalView } from './components/TerminalView.tsx'
-import { HandoffBanner, InteractionBanner } from './components/WorkspaceBanners.tsx'
-import { WorkspaceDialogs } from './components/WorkspaceDialogs.tsx'
-import { WorkspaceEmptyState } from './components/WorkspaceEmptyState.tsx'
+import { isSkillSyncHealthy } from './components/settings/settings-sections.ts'
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, WorkspaceBody } from './components/WorkspaceBody.tsx'
+import { loadSettingsView, WorkspaceSettings } from './components/WorkspaceSettings.tsx'
+import { loadTerminalView } from './components/WorkspaceStage.tsx'
+import { useIdlePreload } from './hooks/useIdlePreload.ts'
+import { useNodeLifecycleActions } from './hooks/useNodeLifecycleActions.ts'
 import { usePanelWidth } from './hooks/usePanelWidth.ts'
 import { useReportsSync } from './hooks/useReportsSync.ts'
 import { useSettingsView } from './hooks/useSettingsView.ts'
+import { useSkillSyncReminder } from './hooks/useSkillSyncReminder.ts'
 import { useWorkspaceDialogs } from './hooks/useWorkspaceDialogs.ts'
+import { useWorkspaceSelection } from './hooks/useWorkspaceSelection.ts'
 import { useWorkspaceToasts } from './hooks/useWorkspaceToasts.ts'
 import {
   parseReportsPanelOpen,
@@ -39,8 +33,13 @@ import { useTheme } from './theme.ts'
 
 const SIDEBAR_STORAGE_KEY = 'agent-studio-sidebar-width'
 const SIDEBAR_DEFAULT_WIDTH = 276
-const SIDEBAR_MIN_WIDTH = 220
-const SIDEBAR_MAX_WIDTH = 440
+
+const loadWorkspaceDialogs = () => import('./components/WorkspaceDialogs.tsx')
+const WorkspaceDialogs = lazy(() =>
+  loadWorkspaceDialogs().then((m) => ({ default: m.WorkspaceDialogs }))
+)
+
+const WORKSPACE_PRELOADERS = [loadTerminalView, loadSettingsView, loadWorkspaceDialogs]
 
 const readStoredReportsPanelOpen = () => {
   try {
@@ -50,36 +49,30 @@ const readStoredReportsPanelOpen = () => {
   }
 }
 
+const useReportsPanelOpen = () => {
+  const [reportsPanelOpen, setReportsPanelOpen] = useState(readStoredReportsPanelOpen)
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(REPORTS_PANEL_OPEN_STORAGE_KEY, reportsPanelOpen ? '1' : '0')
+    } catch {
+      // Storage may be unavailable in restricted contexts.
+    }
+  }, [reportsPanelOpen])
+  const toggleReportsPanel = useCallback(() => setReportsPanelOpen((open) => !open), [])
+  const collapseReportsPanel = useCallback(() => setReportsPanelOpen(false), [])
+  return { reportsPanelOpen, setReportsPanelOpen, toggleReportsPanel, collapseReportsPanel }
+}
+
 export const App = () => {
+  useIdlePreload(WORKSPACE_PRELOADERS)
   const store = useStudioStore()
   const toast = useToast()
   const dialogs = useWorkspaceDialogs()
   const { theme, setTheme, toggleTheme } = useTheme()
-  const {
-    settingsOpen,
-    settingsSection,
-    setSettingsSection,
-    setSettingsFormDirty,
-    hasPendingSettingsExit,
-    settingsGearRef,
-    openSettings,
-    requestCloseSettings,
-    toggleSettings,
-    confirmSettingsExit,
-    cancelSettingsExit,
-  } = useSettingsView()
-
-  const [skillStatus, setSkillStatus] = useState<SkillStatus | null>(null)
-  const [skillReminderEnabled, setSkillReminderEnabled] = useState(() => {
-    try {
-      return isSkillStartupPromptEnabled(window.localStorage.getItem(SKILL_PROMPT_DISMISSED_KEY))
-    } catch {
-      return true
-    }
-  })
-  const [startingNodeId, setStartingNodeId] = useState<string | null>(null)
-  const [retryingHandoffNodeId, setRetryingHandoffNodeId] = useState<string | null>(null)
-  const skillCheckedRef = useRef(false)
+  const settings = useSettingsView()
+  const { startingNodeId, retryingHandoffNodeId, startNode, retryHandoff } =
+    useNodeLifecycleActions(store.upsertNode)
+  const skillReminder = useSkillSyncReminder(store.ready)
 
   const sidebar = usePanelWidth({
     storageKey: SIDEBAR_STORAGE_KEY,
@@ -96,18 +89,14 @@ export const App = () => {
     side: 'left',
     parse: parseReportsPanelWidth,
   })
-  const [reportsPanelOpen, setReportsPanelOpen] = useState(readStoredReportsPanelOpen)
+  const { reportsPanelOpen, setReportsPanelOpen, toggleReportsPanel, collapseReportsPanel } =
+    useReportsPanelOpen()
 
-  const currentProject = store.projects.find((p) => p.id === store.selectedProjectId) ?? null
-  const currentTask = store.tasks.find((t) => t.id === store.selectedTaskId) ?? null
-  const currentNode = store.nodes.find((n) => n.id === store.selectedNodeId) ?? null
-  const rootNode = store.nodes.find((n) => n.id === currentTask?.root_node_id) ?? null
-  const currentPreset = currentNode
-    ? store.presets.find((p) => p.id === currentNode.preset_id)
-    : undefined
+  const selection = useWorkspaceSelection(store, dialogs.handoffDetailNodeId)
+  const { project, task, node, rootNode, preset } = selection
 
   const { unreadCount: unreadReportsCount, openReportLink } = useReportsSync({
-    taskId: currentTask?.id ?? null,
+    taskId: task?.id ?? null,
     panelOpen: reportsPanelOpen,
     reports: store.reports,
     reportsLastReadAt: store.reportsLastReadAt,
@@ -127,111 +116,62 @@ export const App = () => {
     void api.syncTheme(theme).catch(() => undefined)
   }, [theme])
 
-  useEffect(() => {
-    if (!store.ready || skillCheckedRef.current) return
-    skillCheckedRef.current = true
-    void api
-      .getSkillStatus()
-      .then(setSkillStatus)
-      .catch(() => {
-        // Non-fatal: Settings still allows manual installation.
-      })
-  }, [store.ready])
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(REPORTS_PANEL_OPEN_STORAGE_KEY, reportsPanelOpen ? '1' : '0')
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
-  }, [reportsPanelOpen])
-
-  const handleSkillReminderEnabledChange = useCallback((enabled: boolean) => {
-    setSkillReminderEnabled(enabled)
-    try {
-      window.localStorage.setItem(
-        SKILL_PROMPT_DISMISSED_KEY,
-        serializeSkillStartupPromptEnabled(enabled)
-      )
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
-  }, [])
-
   const { resetWidth: resetSidebarWidth } = sidebar
   const { resetWidth: resetReportsPanelWidth } = reportsPanel
+  const { requestCloseSettings, openSettings } = settings
+  const { setSelectedProjectId } = store
+
   const handleResetLayout = useCallback(() => {
     resetSidebarWidth()
     resetReportsPanelWidth()
     toast.success('已恢复默认面板宽度')
   }, [resetSidebarWidth, resetReportsPanelWidth, toast])
-
   const reportError = useCallback((err: unknown) => toast.error(formatErrorMessage(err)), [toast])
+  const handleCloseSettings = useCallback(() => requestCloseSettings(), [requestCloseSettings])
+  const handleOpenGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
+  const handleStartNode = useCallback(
+    (node: AgentNode) => {
+      void startNode(node)
+    },
+    [startNode]
+  )
+  const handleSelectProject = useCallback(
+    (project: Project) => {
+      const select = () => setSelectedProjectId(project.id)
+      if (settings.settingsOpen) requestCloseSettings(select)
+      else select()
+    },
+    [settings.settingsOpen, requestCloseSettings, setSelectedProjectId]
+  )
+  const handleRecruitRoot = useCallback(() => {
+    if (rootNode) dialogs.setRecruitParent(rootNode)
+  }, [rootNode, dialogs])
 
-  const startNodeWithFeedback = async (node: AgentNode) => {
-    if (startingNodeId === node.id) return
-    setStartingNodeId(node.id)
-    try {
-      const updated = await api.startNode(node.task_id, node.id)
-      store.upsertNode(updated)
-      const live =
-        updated.status === 'running' || updated.status === 'idle' || updated.status === 'starting'
-      if (!live) {
-        toast.error(
-          `启动失败：${updated.name} 当前状态为 ${updated.status}${
-            updated.exit_code !== null ? ` (code ${updated.exit_code})` : ''
-          }`
-        )
-      }
-    } catch (err) {
-      reportError(err)
-    } finally {
-      setStartingNodeId((prev) => (prev === node.id ? null : prev))
-    }
-  }
-
-  const retryHandoff = (node: AgentNode) => {
-    setRetryingHandoffNodeId(node.id)
-    void api
-      .retryHandoff(node.task_id, node.id)
-      .catch(reportError)
-      .finally(() => setRetryingHandoffNodeId((prev) => (prev === node.id ? null : prev)))
-  }
-
-  const isNodeLive =
-    currentNode &&
-    (currentNode.status === 'running' ||
-      currentNode.status === 'idle' ||
-      currentNode.status === 'starting')
-  const currentHandoff = currentNode ? store.handoffs[currentNode.id] : undefined
-  const currentInteraction = currentNode ? store.interactionsByNode[currentNode.id] : undefined
-  const showInteractionBanner =
-    Boolean(currentInteraction) &&
-    (currentInteraction?.escalated_to_user === true || currentHandoff?.status !== 'waiting_user')
-  const showSkillDot = skillStatus !== null && !isSkillSyncHealthy(skillStatus)
+  const showSkillDot =
+    skillReminder.skillStatus !== null && !isSkillSyncHealthy(skillReminder.skillStatus)
 
   return (
     <div className="flex h-full flex-col bg-app text-ink">
       <AppHeader
-        settingsOpen={settingsOpen}
+        settingsOpen={settings.settingsOpen}
         sidebarWidth={sidebar.width}
-        project={currentProject}
+        project={project}
         tasks={store.tasks}
-        task={currentTask}
-        node={currentNode}
-        preset={currentPreset}
+        task={task}
+        node={node}
+        preset={preset}
         presets={store.presets}
-        startingNode={currentNode ? startingNodeId === currentNode.id : false}
+        startingNode={node ? startingNodeId === node.id : false}
         reportsPanelOpen={reportsPanelOpen}
         unreadReportsCount={unreadReportsCount}
-        onCloseSettings={() => requestCloseSettings()}
+        onCloseSettings={handleCloseSettings}
         onSelectTask={store.setSelectedTaskId}
         onNewTask={dialogs.openTask}
         onRenameTask={dialogs.setRenameTaskId}
         onDeleteTask={dialogs.setDeleteTaskId}
-        onToggleReports={() => setReportsPanelOpen((open) => !open)}
+        onToggleReports={toggleReportsPanel}
         onHandoffNode={dialogs.setHandoffNode}
-        onStartNode={(node) => void startNodeWithFeedback(node)}
+        onStartNode={handleStartNode}
         onDeleteNode={dialogs.setDeleteNode}
       />
 
@@ -243,160 +183,100 @@ export const App = () => {
         onError={reportError}
       />
       <SkillSyncBanner
-        skillStatus={skillReminderEnabled ? skillStatus : null}
-        onSkillStatusChange={setSkillStatus}
-        onOpenSettings={() => openSettings('general')}
+        skillStatus={skillReminder.skillReminderEnabled ? skillReminder.skillStatus : null}
+        onSkillStatusChange={skillReminder.setSkillStatus}
+        onOpenSettings={handleOpenGeneralSettings}
       />
 
       <div className="flex min-h-0 flex-1">
         <ProjectRail
           projects={store.projects}
           selectedProjectId={store.selectedProjectId}
-          settingsOpen={settingsOpen}
-          settingsGearRef={settingsGearRef}
+          settingsOpen={settings.settingsOpen}
+          settingsGearRef={settings.settingsGearRef}
           theme={theme}
           showSkillDot={showSkillDot}
-          onSelectProject={(project) => {
-            if (settingsOpen) {
-              requestCloseSettings(() => store.setSelectedProjectId(project.id))
-            } else {
-              store.setSelectedProjectId(project.id)
-            }
-          }}
+          onSelectProject={handleSelectProject}
           onNewProject={dialogs.openProject}
           onRenameProject={dialogs.setRenameProject}
           onDeleteProject={dialogs.setDeleteProject}
           onToggleTheme={toggleTheme}
-          onToggleSettings={toggleSettings}
+          onToggleSettings={settings.toggleSettings}
         />
 
-        <div className="flex min-h-0 min-w-0 flex-1" hidden={settingsOpen} inert={settingsOpen}>
-          <AgentSidebar
-            store={store}
-            project={currentProject}
-            task={currentTask}
-            rootNode={rootNode}
-            panel={sidebar}
-            minWidth={SIDEBAR_MIN_WIDTH}
-            maxWidth={SIDEBAR_MAX_WIDTH}
-            onStartNode={(node) => void startNodeWithFeedback(node)}
-            onRecruitNode={dialogs.setRecruitParent}
-            onHandoffNode={dialogs.setHandoffNode}
-            onDeleteNode={dialogs.setDeleteNode}
-            onNewProject={dialogs.openProject}
-            onNewTask={dialogs.openTask}
-            onError={reportError}
-          />
+        <WorkspaceBody
+          settingsOpen={settings.settingsOpen}
+          sidebar={sidebar}
+          reportsPanel={reportsPanel}
+          reportsPanelOpen={reportsPanelOpen}
+          nodes={store.nodes}
+          presets={store.presets}
+          interactionsByNode={store.interactionsByNode}
+          selectedNodeId={store.selectedNodeId}
+          project={project}
+          task={task}
+          node={node}
+          rootNode={rootNode}
+          handoff={selection.handoff}
+          interaction={selection.interaction}
+          startingNodeId={startingNodeId}
+          retryingHandoffNodeId={retryingHandoffNodeId}
+          error={store.error}
+          ready={store.ready}
+          reports={store.reports}
+          reportsLoading={store.reportsLoading}
+          onSelectNode={store.selectNodeAndMarkRead}
+          onStartNode={handleStartNode}
+          onRetryHandoff={retryHandoff}
+          onRecruitNode={dialogs.setRecruitParent}
+          onRecruitRoot={handleRecruitRoot}
+          onHandoffNode={dialogs.setHandoffNode}
+          onDeleteNode={dialogs.setDeleteNode}
+          onShowHandoffDetail={dialogs.setHandoffDetailNodeId}
+          onNewProject={dialogs.openProject}
+          onNewTask={dialogs.openTask}
+          onError={reportError}
+          onCollapseReports={collapseReportsPanel}
+          onDeleteReport={store.deleteReport}
+          onOpenReportLink={openReportLink}
+          onTerminalData={store.onTerminalData}
+          onNodeLifecycle={store.onNodeLifecycle}
+        />
 
-          <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
-            {currentNode && currentHandoff && (
-              <HandoffBanner
-                handoff={currentHandoff}
-                retrying={retryingHandoffNodeId === currentNode.id}
-                onShowDetail={() => dialogs.setHandoffDetailNodeId(currentNode.id)}
-                onRetry={() => retryHandoff(currentNode)}
-              />
-            )}
-            {currentNode && currentInteraction && showInteractionBanner && (
-              <InteractionBanner
-                interaction={currentInteraction}
-                onDismiss={() => void api.dismissInteraction(currentNode.id).catch(reportError)}
-              />
-            )}
-            <div className="relative min-h-0 flex-1">
-              {currentNode ? (
-                <>
-                  <TerminalView
-                    nodeId={currentNode.id}
-                    nodes={store.nodes}
-                    presets={store.presets}
-                    projectRootDir={currentProject?.root_dir ?? null}
-                    onTerminalData={store.onTerminalData}
-                  />
-                  {!isNodeLive && (
-                    <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
-                      <div className="pointer-events-auto relative z-10 flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
-                        <p className="text-[13.5px] text-muted">
-                          {currentNode.status === 'exited'
-                            ? `进程已退出 (code ${currentNode.exit_code ?? 0})`
-                            : 'Agent 尚未运行'}
-                        </p>
-                        <Button
-                          variant="secondary"
-                          loading={startingNodeId === currentNode.id}
-                          onClick={() => void startNodeWithFeedback(currentNode)}
-                        >
-                          <Play />
-                          启动 Agent
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <WorkspaceEmptyState
-                  error={store.error}
-                  ready={store.ready}
-                  hasProject={Boolean(currentProject)}
-                  hasTask={Boolean(currentTask)}
-                  hasRootNode={Boolean(rootNode)}
-                  onNewProject={dialogs.openProject}
-                  onNewTask={dialogs.openTask}
-                  onRecruit={() => rootNode && dialogs.setRecruitParent(rootNode)}
-                />
-              )}
-            </div>
-          </main>
-
-          {currentTask && reportsPanelOpen && (
-            <ReportsPanel
-              taskId={currentTask.id}
-              reports={store.reports}
-              nodes={store.nodes}
-              presets={store.presets}
-              loading={store.reportsLoading && store.reports.length === 0}
-              width={reportsPanel.width}
-              resizing={reportsPanel.resizing}
-              onResizeStart={reportsPanel.startResize}
-              onWidthChange={reportsPanel.setWidth}
-              onResetWidth={reportsPanel.resetWidth}
-              onCollapse={() => setReportsPanelOpen(false)}
-              onDeleteReport={store.deleteReport}
-              onOpenLink={openReportLink}
-            />
-          )}
-        </div>
-
-        {settingsOpen && (
-          <SettingsView
-            section={settingsSection}
-            onSectionChange={setSettingsSection}
-            presets={store.presets}
-            theme={theme}
-            onThemeChange={setTheme}
-            skillStatus={skillStatus}
-            onSkillStatusChange={setSkillStatus}
-            skillReminderEnabled={skillReminderEnabled}
-            onSkillReminderEnabledChange={handleSkillReminderEnabledChange}
-            reportsPanelOpen={reportsPanelOpen}
-            onReportsPanelOpenChange={setReportsPanelOpen}
-            onResetLayout={handleResetLayout}
-            recoveryStatus={store.recoveryStatus}
-            onRetryFailedRecovery={store.retryFailedRecovery}
-            kernelReady={store.ready}
-            onDirtyChange={setSettingsFormDirty}
-          />
-        )}
+        <WorkspaceSettings
+          settings={settings}
+          presets={store.presets}
+          theme={theme}
+          onThemeChange={setTheme}
+          skillStatus={skillReminder.skillStatus}
+          onSkillStatusChange={skillReminder.setSkillStatus}
+          skillReminderEnabled={skillReminder.skillReminderEnabled}
+          onSkillReminderEnabledChange={skillReminder.handleSkillReminderEnabledChange}
+          reportsPanelOpen={reportsPanelOpen}
+          onReportsPanelOpenChange={setReportsPanelOpen}
+          onResetLayout={handleResetLayout}
+          recoveryStatus={store.recoveryStatus}
+          onRetryFailedRecovery={store.retryFailedRecovery}
+          kernelReady={store.ready}
+        />
       </div>
 
-      <WorkspaceDialogs
-        store={store}
-        currentTask={currentTask}
-        dialogs={dialogs}
-        settingsExitPending={hasPendingSettingsExit}
-        onConfirmSettingsExit={confirmSettingsExit}
-        onCancelSettingsExit={cancelSettingsExit}
-      />
+      <Suspense fallback={null}>
+        <WorkspaceDialogs
+          presets={store.presets}
+          selectedProjectId={store.selectedProjectId}
+          currentTaskName={task?.name ?? null}
+          handoffDetail={selection.handoffDetail}
+          handoffDetailNodeName={selection.handoffDetailNodeName}
+          dialogs={dialogs}
+          settingsExitPending={settings.hasPendingSettingsExit}
+          onSelectCreatedTask={store.selectCreatedTask}
+          onSelectNode={store.selectNode}
+          onUpsertNode={store.upsertNode}
+          onConfirmSettingsExit={settings.confirmSettingsExit}
+          onCancelSettingsExit={settings.cancelSettingsExit}
+        />
+      </Suspense>
     </div>
   )
 }

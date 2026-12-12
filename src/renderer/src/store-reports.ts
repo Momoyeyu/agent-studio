@@ -3,11 +3,32 @@ import { api } from './api.ts'
 import {
   computeMarkReportsReadTimestamp,
   mergeReportsLastReadAt,
+  reuseUnchangedReports,
   sortReportsChronologically,
   type UserReport,
 } from './reports-types.ts'
 
 const EMPTY_REPORTS: UserReport[] = []
+
+const omitTaskEntries = <T>(record: Record<string, T>, removedTaskIds: Set<string>) => {
+  const next = { ...record }
+  for (const taskId of removedTaskIds) delete next[taskId]
+  return next
+}
+
+const removeReportById = (reportsByTask: Record<string, UserReport[]>, reportId: string) => {
+  let changed = false
+  const next: Record<string, UserReport[]> = {}
+  for (const [taskId, items] of Object.entries(reportsByTask)) {
+    if (items.some((item) => item.id === reportId)) {
+      next[taskId] = items.filter((item) => item.id !== reportId)
+      changed = true
+    } else {
+      next[taskId] = items
+    }
+  }
+  return changed ? next : null
+}
 
 export const useReportsStore = (selectedTaskId: string | null) => {
   const [reportsByTask, setReportsByTask] = useState<Record<string, UserReport[]>>({})
@@ -21,28 +42,13 @@ export const useReportsStore = (selectedTaskId: string | null) => {
 
   const pruneReportsForTasks = useCallback((removedTaskIds: Set<string>) => {
     if (removedTaskIds.size === 0) return
-    let changed = false
-    const nextReports = { ...reportsByTaskRef.current }
-    for (const taskId of removedTaskIds) {
-      if (taskId in nextReports) {
-        delete nextReports[taskId]
-        delete reportsLocalReadFloorRef.current[taskId]
-        changed = true
-      }
-    }
-    if (!changed) return
+    const nextReports = omitTaskEntries(reportsByTaskRef.current, removedTaskIds)
+    if (Object.keys(nextReports).length === Object.keys(reportsByTaskRef.current).length) return
+    for (const taskId of removedTaskIds) delete reportsLocalReadFloorRef.current[taskId]
     reportsByTaskRef.current = nextReports
     setReportsByTask(nextReports)
-    setReportsLastReadByTask((prev) => {
-      const next = { ...prev }
-      for (const taskId of removedTaskIds) delete next[taskId]
-      return next
-    })
-    setReportsLoadingByTask((prev) => {
-      const next = { ...prev }
-      for (const taskId of removedTaskIds) delete next[taskId]
-      return next
-    })
+    setReportsLastReadByTask((prev) => omitTaskEntries(prev, removedTaskIds))
+    setReportsLoadingByTask((prev) => omitTaskEntries(prev, removedTaskIds))
   }, [])
 
   const refreshReports = useCallback(async (taskId: string) => {
@@ -54,13 +60,19 @@ export const useReportsStore = (selectedTaskId: string | null) => {
       const result = await api.listReports(taskId)
       if (reportsRequestSeqRef.current.get(taskId) !== seq) return
       const items = sortReportsChronologically(Array.isArray(result?.items) ? result.items : [])
-      reportsByTaskRef.current = { ...reportsByTaskRef.current, [taskId]: items }
-      setReportsByTask(reportsByTaskRef.current)
+      const previous = reportsByTaskRef.current[taskId] ?? EMPTY_REPORTS
+      const nextItems = reuseUnchangedReports(previous, items)
+      if (nextItems !== previous) {
+        reportsByTaskRef.current = { ...reportsByTaskRef.current, [taskId]: nextItems }
+        setReportsByTask(reportsByTaskRef.current)
+      }
       const lastReadAt = mergeReportsLastReadAt(
         result?.lastReadAt,
         reportsLocalReadFloorRef.current[taskId] ?? 0
       )
-      setReportsLastReadByTask((prev) => ({ ...prev, [taskId]: lastReadAt }))
+      setReportsLastReadByTask((prev) =>
+        (prev[taskId] ?? null) === lastReadAt ? prev : { ...prev, [taskId]: lastReadAt }
+      )
     } catch {
       // Non-fatal: reports may be unavailable before the kernel handler is ready.
     } finally {
@@ -94,17 +106,8 @@ export const useReportsStore = (selectedTaskId: string | null) => {
 
   const deleteReport = useCallback(async (reportId: string) => {
     await api.deleteReport(reportId)
-    let changed = false
-    const next: Record<string, UserReport[]> = {}
-    for (const [taskId, items] of Object.entries(reportsByTaskRef.current)) {
-      if (items.some((item) => item.id === reportId)) {
-        next[taskId] = items.filter((item) => item.id !== reportId)
-        changed = true
-      } else {
-        next[taskId] = items
-      }
-    }
-    if (changed) {
+    const next = removeReportById(reportsByTaskRef.current, reportId)
+    if (next) {
       reportsByTaskRef.current = next
       setReportsByTask(next)
     }

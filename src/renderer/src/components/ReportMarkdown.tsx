@@ -1,0 +1,225 @@
+import { cn } from '@/ui'
+import type { MarkdownBlock, MarkdownInline } from '../report-markdown.ts'
+
+interface InlineContentProps {
+  nodes: MarkdownInline[]
+  onOpenLink: (url: string) => void
+}
+
+const InlineContent = ({ nodes, onOpenLink }: InlineContentProps) => (
+  <>
+    {nodes.map((node, index) => {
+      const key = `${node.type}:${index}`
+      switch (node.type) {
+        case 'text':
+          return node.text
+        case 'code':
+          return (
+            <code
+              key={key}
+              className="rounded-[5px] border border-line/70 bg-fill-2 px-1 py-0.5 font-mono text-[0.88em] break-words text-ink"
+            >
+              {node.text}
+            </code>
+          )
+        case 'strong':
+          return (
+            <strong key={key} className="font-semibold text-ink">
+              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+            </strong>
+          )
+        case 'emphasis':
+          return (
+            <em key={key}>
+              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+            </em>
+          )
+        case 'strikethrough':
+          return (
+            <del key={key} className="text-muted line-through">
+              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+            </del>
+          )
+        case 'link':
+          return (
+            <a
+              key={key}
+              href={node.url}
+              onClick={(event) => {
+                event.preventDefault()
+                onOpenLink(node.url)
+              }}
+              className="cursor-pointer break-all text-accent underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent"
+            >
+              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+            </a>
+          )
+        default:
+          return null
+      }
+    })}
+  </>
+)
+
+const HEADING_CLASSES: Record<number, string> = {
+  1: 'text-[15px] font-semibold tracking-tight text-ink',
+  2: 'text-[14px] font-semibold tracking-tight text-ink',
+  3: 'text-[13.5px] font-semibold text-ink',
+  4: 'text-[13px] font-semibold text-ink',
+  5: 'text-[13px] font-semibold text-ink',
+  6: 'text-[12.5px] font-semibold text-muted',
+}
+
+const MarkdownTable = ({
+  block,
+  onOpenLink,
+}: {
+  block: Extract<MarkdownBlock, { type: 'table' }>
+  onOpenLink: (url: string) => void
+}) => (
+  <div className="as-scroll overflow-x-auto rounded-[var(--as-radius-xs)] border border-line">
+    <table className="w-full border-collapse text-left text-[12.5px] leading-snug">
+      <thead className="bg-fill-2 text-ink">
+        <tr>
+          {block.header.map((cell, cellIndex) => (
+            <th
+              // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table columns
+              key={cellIndex}
+              style={{ textAlign: block.align[cellIndex] ?? 'left' }}
+              className="border-b border-line px-2.5 py-1.5 font-semibold"
+            >
+              <InlineContent nodes={cell} onOpenLink={onOpenLink} />
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {block.rows.map((row, rowIndex) => (
+          <tr
+            // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table rows
+            key={rowIndex}
+            className="border-b border-line/60 last:border-b-0"
+          >
+            {row.map((cell, cellIndex) => (
+              <td
+                // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table columns
+                key={cellIndex}
+                style={{ textAlign: block.align[cellIndex] ?? 'left' }}
+                className="px-2.5 py-1.5 align-top text-ink"
+              >
+                <InlineContent nodes={cell} onOpenLink={onOpenLink} />
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+)
+
+const BlockRenderer = ({
+  block,
+  onOpenLink,
+  inListItem,
+  singleBlock,
+}: {
+  block: MarkdownBlock
+  onOpenLink: (url: string) => void
+  inListItem: boolean
+  singleBlock: boolean
+}) => {
+  switch (block.type) {
+    case 'heading': {
+      const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+      return (
+        <Tag className={cn('break-words', HEADING_CLASSES[block.level])}>
+          <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
+        </Tag>
+      )
+    }
+    case 'paragraph':
+      if (inListItem && singleBlock) {
+        return <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
+      }
+      return (
+        <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+          <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
+        </p>
+      )
+    case 'code':
+      return (
+        <div className="overflow-hidden rounded-[var(--as-radius-xs)] border border-line bg-app">
+          {block.language && (
+            <div className="border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint">
+              {block.language}
+            </div>
+          )}
+          <pre className="as-scroll overflow-x-auto p-2.5 font-mono text-[12px] leading-relaxed text-ink">
+            <code>{block.code}</code>
+          </pre>
+        </div>
+      )
+    case 'blockquote':
+      return (
+        <blockquote className="space-y-1.5 border-l-2 border-line-strong pl-3 text-muted">
+          <BlockContent blocks={block.children} onOpenLink={onOpenLink} />
+        </blockquote>
+      )
+    case 'list': {
+      const Tag = block.ordered ? 'ol' : 'ul'
+      return (
+        <Tag
+          start={block.ordered ? block.start : undefined}
+          className={cn(
+            'space-y-1 pl-5',
+            block.ordered ? 'list-decimal' : 'list-disc',
+            'marker:text-muted'
+          )}
+        >
+          {block.items.map((item, itemIndex) => (
+            <li
+              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed Markdown list items
+              key={itemIndex}
+              className="pl-0.5 break-words [&_p]:whitespace-pre-wrap"
+            >
+              <div className="space-y-1.5">
+                <BlockContent blocks={item} onOpenLink={onOpenLink} inListItem />
+              </div>
+            </li>
+          ))}
+        </Tag>
+      )
+    }
+    case 'table':
+      return <MarkdownTable block={block} onOpenLink={onOpenLink} />
+    case 'hr':
+      return <hr className="border-line" />
+    default:
+      return null
+  }
+}
+
+export const BlockContent = ({
+  blocks,
+  onOpenLink,
+  inListItem = false,
+}: {
+  blocks: MarkdownBlock[]
+  onOpenLink: (url: string) => void
+  inListItem?: boolean
+}) => (
+  <>
+    {blocks.map((block, index) => {
+      const key = `${block.type}:${index}`
+      return (
+        <BlockRenderer
+          key={key}
+          block={block}
+          onOpenLink={onOpenLink}
+          inListItem={inListItem}
+          singleBlock={blocks.length === 1}
+        />
+      )
+    })}
+  </>
+)

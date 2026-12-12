@@ -65,6 +65,7 @@ export interface StoreEventHandlers {
   notifyHandoff: (handoff: NodeHandoffState) => void
   notifyInteractionEscalated: (interaction: NodeInteractionState) => void
   notifyTerminal: (nodeId: string, data: string, endOffset: number) => void
+  notifyNodeLifecycle?: (nodeId: string, live: boolean | null) => void
   refreshReports: (taskId: string) => void
   pruneReportsForTasks: (removedTaskIds: Set<string>) => void
   syncPrunedMemory: (projects: Project[], tasks: Task[], nodes: AgentNode[]) => void
@@ -149,18 +150,87 @@ const applyTasksEvent = (
   handlers.syncPrunedMemory(collections.projects, nextTasks, collections.nodes)
 }
 
+export const isNodeLiveStatus = (node: Pick<AgentNode, 'status'> | undefined): boolean =>
+  node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
+
+const isSameNode = (a: AgentNode, b: AgentNode): boolean => {
+  if (a === b) return true
+  const keys = Object.keys(a) as (keyof AgentNode)[]
+  if (keys.length !== Object.keys(b).length) return false
+  return keys.every((key) => a[key] === b[key])
+}
+
+// Preserve per-node object identity across task broadcasts so memoized rows, headers, and
+// terminals skip the ~49 unchanged nodes whenever a single node's status or unread count flips.
+const reconcileNodesEvent = (
+  collections: StoreCollections,
+  taskId: string,
+  incoming: AgentNode[],
+  notifyLifecycle: StoreEventHandlers['notifyNodeLifecycle']
+): { nodes: AgentNode[]; membershipChanged: boolean } => {
+  const prevById = new Map<string, AgentNode>()
+  const otherNodes: AgentNode[] = []
+  let prevTaskCount = 0
+  for (const node of collections.nodes) {
+    if (node.task_id === taskId) {
+      prevById.set(node.id, node)
+      prevTaskCount += 1
+    } else {
+      otherNodes.push(node)
+    }
+  }
+
+  let membershipChanged = prevById.size !== incoming.length
+  const taskNodes = incoming.map((node) => {
+    const prev = prevById.get(node.id)
+    if (!prev) {
+      membershipChanged = true
+      if (isNodeLiveStatus(node)) notifyLifecycle?.(node.id, true)
+      return node
+    }
+    prevById.delete(node.id)
+    const live = isNodeLiveStatus(node)
+    if (live !== isNodeLiveStatus(prev)) notifyLifecycle?.(node.id, live)
+    return isSameNode(prev, node) ? prev : node
+  })
+
+  for (const removedId of prevById.keys()) {
+    notifyLifecycle?.(removedId, null)
+  }
+
+  let unchanged = prevTaskCount === incoming.length && prevById.size === 0
+  if (unchanged) {
+    let taskIndex = 0
+    for (const node of collections.nodes) {
+      if (node.task_id !== taskId) continue
+      if (taskNodes[taskIndex] !== node) {
+        unchanged = false
+        break
+      }
+      taskIndex += 1
+    }
+  }
+  if (unchanged) return { nodes: collections.nodes, membershipChanged }
+  return { nodes: [...otherNodes, ...taskNodes], membershipChanged }
+}
+
 const applyNodesEvent = (
   collections: StoreCollections,
   event: Extract<StudioEvent, { type: 'nodes' }>,
   handlers: StoreEventHandlers
 ) => {
   collections.revisions.nodes += 1
-  const nextNodes = [
-    ...collections.nodes.filter((n) => n.task_id !== event.task_id),
-    ...event.nodes,
-  ]
-  collections.nodes = nextNodes
-  handlers.setNodes(nextNodes)
+  const { nodes: nextNodes, membershipChanged } = reconcileNodesEvent(
+    collections,
+    event.task_id,
+    event.nodes,
+    handlers.notifyNodeLifecycle
+  )
+  if (nextNodes !== collections.nodes) {
+    collections.nodes = nextNodes
+    handlers.setNodes(nextNodes)
+  }
+  if (!membershipChanged) return
   const nodeIds = new Set(event.nodes.map((n) => n.id))
   pruneInteractions(
     collections,
@@ -273,9 +343,19 @@ export const insertCreatedTask = (
   return { tasks, nodes }
 }
 
-export const upsertNodeInCollections = (collections: StoreCollections, updated: AgentNode) => {
+export const upsertNodeInCollections = (
+  collections: StoreCollections,
+  updated: AgentNode,
+  notifyLifecycle?: StoreEventHandlers['notifyNodeLifecycle']
+) => {
   collections.revisions.nodes += 1
   const idx = collections.nodes.findIndex((n) => n.id === updated.id)
+  const prev = idx === -1 ? undefined : collections.nodes[idx]
+  if (prev) {
+    const live = isNodeLiveStatus(updated)
+    if (live !== isNodeLiveStatus(prev)) notifyLifecycle?.(updated.id, live)
+    if (isSameNode(prev, updated)) return collections.nodes
+  }
   const nodes = idx === -1 ? [...collections.nodes, updated] : collections.nodes.with(idx, updated)
   collections.nodes = nodes
   return nodes
