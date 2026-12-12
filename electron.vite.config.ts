@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
   const nodeEnv = mode === 'production' ? 'production' : 'development'
   return {
     main: {
-      plugins: [externalizeDepsPlugin()],
+      plugins: [externalizeDepsPlugin({ exclude: ['ws'] })],
       define: {
         'process.env.NODE_ENV': JSON.stringify(nodeEnv),
       },
