@@ -21,10 +21,9 @@ const FILE_LINE_BASELINE = {
   'src/kernel/db.ts': 1282,
   'src/kernel/handoff.ts': 549,
   'src/kernel/input-writer.ts': 831,
-  'src/kernel/paths.ts': 525,
-  'src/kernel/pty-manager.ts': 616,
-  'src/kernel/server.ts': 315,
-  'src/kernel/service.ts': 1382,
+  'src/kernel/paths.ts': 523,
+  'src/kernel/pty-manager.ts': 619,
+  'src/kernel/service.ts': 1010,
 }
 // BASELINE_END
 
