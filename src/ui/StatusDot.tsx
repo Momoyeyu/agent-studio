@@ -10,8 +10,8 @@ export interface StatusDotProps {
 }
 
 const statusColor: Record<NodeStatus, string> = {
-  running: 'bg-running motion-safe:animate-status-pulse',
-  starting: 'bg-starting motion-safe:animate-status-pulse',
+  running: 'bg-running will-change-opacity motion-safe:animate-status-pulse',
+  starting: 'bg-starting will-change-opacity motion-safe:animate-status-pulse',
   idle: 'bg-idle',
   exited: 'bg-exited',
   stopped: 'bg-stopped',

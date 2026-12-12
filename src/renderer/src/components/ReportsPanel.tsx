@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Badge, Button, ConfirmDialog, IconButton, ResizeHandle } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
 import {
+  formatReportTimestamp,
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
   type UserReport,
@@ -54,25 +55,37 @@ const useReportSenders = (nodes: AgentNode[]) => {
   }, [nodes])
 }
 
+const hasSameRelativeLabels = (reports: UserReport[], prevNow: number, nextNow: number) =>
+  reports.every(
+    (report) =>
+      formatReportTimestamp(report.created_at, prevNow).relative ===
+      formatReportTimestamp(report.created_at, nextNow).relative
+  )
+
 const useRelativeClock = (reports: UserReport[]) => {
   const [clock, setClock] = useState(() => ({ reports, now: Date.now() }))
   if (clock.reports !== reports) {
     setClock({ reports, now: Date.now() })
   }
+  const hasReports = reports.length > 0
   useEffect(() => {
-    const syncNow = () => setClock((prev) => ({ ...prev, now: Date.now() }))
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') syncNow()
+    if (!hasReports) return
+    const syncNow = () => {
+      if (document.visibilityState !== 'visible') return
+      const nextNow = Date.now()
+      setClock((prev) =>
+        hasSameRelativeLabels(prev.reports, prev.now, nextNow) ? prev : { ...prev, now: nextNow }
+      )
     }
     const timer = window.setInterval(syncNow, 30_000)
     window.addEventListener('focus', syncNow)
-    document.addEventListener('visibilitychange', onVisibilityChange)
+    document.addEventListener('visibilitychange', syncNow)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('focus', syncNow)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
+      document.removeEventListener('visibilitychange', syncNow)
     }
-  }, [])
+  }, [hasReports])
   return clock.now
 }
 
