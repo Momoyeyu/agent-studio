@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sanitizeInheritedEnv } from '../../src/kernel/inherited-env.ts'
+import { sanitizeInheritedEnv } from '../../src/shared/inherited-env.ts'
 
 describe('sanitizeInheritedEnv', () => {
   it('strips host Claude session markers that disable transcript persistence in spawned PTYs', () => {
