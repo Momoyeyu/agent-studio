@@ -79,7 +79,23 @@ const collectLeafMatches = (
   }
 }
 
-const listFilesMatching = (expanded: string): string[] => {
+const GLOB_CACHE_TTL_MS = 750
+const GLOB_CACHE_MAX = 128
+const globListCache = new Map<string, { at: number; files: string[] }>()
+
+// Nodes sharing a cwd probe the same session directories; a sub-second shared listing avoids
+// N-fold recursive readdirSync storms while explicit flushes/lookups pass fresh=true.
+const listFilesMatching = (expanded: string, fresh = false): string[] => {
+  const now = Date.now()
+  const cached = globListCache.get(expanded)
+  if (!fresh && cached && now - cached.at < GLOB_CACHE_TTL_MS) return cached.files
+  const files = scanFilesMatching(expanded)
+  if (globListCache.size >= GLOB_CACHE_MAX) globListCache.clear()
+  globListCache.set(expanded, { at: now, files })
+  return files
+}
+
+const scanFilesMatching = (expanded: string): string[] => {
   const segments = expanded.split(/[\\/]/)
   const wildcardIndex = segments.findIndex((seg) => /[*?[\]]/.test(seg))
   if (wildcardIndex < 0) return isExistingFile(expanded) ? [expanded] : []
@@ -639,14 +655,14 @@ const readAgyLastConversationForCwd = (file: string, normalizedCwd: string): str
   return null
 }
 
-const qwenRegistryFiles = (roots: string[]): string[] => {
+const qwenRegistryFiles = (roots: string[], fresh = false): string[] => {
   const files: string[] = []
   for (const root of roots) {
     for (const pattern of [
       join(root, '.qwen', 'sessions', '*.json'),
       join(root, 'sessions', '*.json'),
     ]) {
-      for (const file of listFilesMatching(pattern)) {
+      for (const file of listFilesMatching(pattern, fresh)) {
         if (!files.includes(file)) files.push(file)
       }
     }
@@ -698,7 +714,11 @@ const openCodeDataDirs = (roots: string[], presetEnv?: Record<string, string>): 
   return dirs
 }
 
-const openCodeDbCandidates = (roots: string[], presetEnv?: Record<string, string>): string[] => {
+const openCodeDbCandidates = (
+  roots: string[],
+  presetEnv?: Record<string, string>,
+  fresh = false
+): string[] => {
   const paths: string[] = []
   const add = (p: string) => {
     if (!paths.includes(p)) paths.push(p)
@@ -716,7 +736,7 @@ const openCodeDbCandidates = (roots: string[], presetEnv?: Record<string, string
   for (const dir of dataDirs) {
     add(join(dir, 'opencode.db'))
     if (existsSync(dir)) {
-      for (const match of listFilesMatching(join(dir, 'opencode-*.db'))) add(match)
+      for (const match of listFilesMatching(join(dir, 'opencode-*.db'), fresh)) add(match)
     }
   }
   return paths
@@ -727,10 +747,11 @@ const queryNewOpenCodeSessions = (
   normalizedCwd: string,
   startedAt: number,
   knownIds: Set<string>,
-  presetEnv?: Record<string, string>
+  presetEnv?: Record<string, string>,
+  fresh = false
 ): Array<{ id: string; mtimeMs: number }> => {
   const candidates: Array<{ id: string; mtimeMs: number }> = []
-  for (const dbPath of openCodeDbCandidates(roots, presetEnv)) {
+  for (const dbPath of openCodeDbCandidates(roots, presetEnv, fresh)) {
     if (!existsSync(dbPath)) continue
     let db: DatabaseSync | null = null
     try {
@@ -1003,14 +1024,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     }
   }
 
-  // Snapshot pre-existing state synchronously BEFORE the child writes anything
-  const knownFileMtimes = new Map<string, number>()
+  // Snapshot pre-existing filenames synchronously BEFORE the child writes anything.
+  const seenFiles = new Set<string>()
   for (const pat of globPatterns) {
-    for (const file of listFilesMatching(pat)) {
-      try {
-        knownFileMtimes.set(file, statSync(file).mtimeMs)
-      } catch {}
-    }
+    for (const file of listFilesMatching(pat, true)) seenFiles.add(file)
   }
   const lastAgyLast = new Map<string, string | null>()
   for (const file of agyLastFiles) {
@@ -1018,7 +1035,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
   const lastQwenRegistry = new Map<string, string | null>()
   if (brand === 'qwen') {
-    for (const file of qwenRegistryFiles(roots)) {
+    for (const file of qwenRegistryFiles(roots, true)) {
       lastQwenRegistry.set(file, readQwenRegistrySession(file, normalizedCwd)?.sessionId ?? null)
     }
   }
@@ -1058,23 +1075,17 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   if (captured) {
     // Standard rollout filenames already carry the session UUID; only read file headers
     // when no filename matches (e.g. wrapper/custom names).
-    for (const [file, mtimeMs] of knownFileMtimes) {
-      if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
-      if (sessionIdFromFile(file) === captured) {
-        boundFile = file
-        boundFileMtimeMs = mtimeMs
-        break
-      }
-    }
-    if (!boundFile) {
-      for (const [file, mtimeMs] of knownFileMtimes) {
-        if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
-        if (sessionIdForBoundFile(brand, file) === captured) {
-          boundFile = file
-          boundFileMtimeMs = mtimeMs
-          break
-        }
-      }
+    const candidates = [...seenFiles].filter(
+      (file) => !(brand === 'qwen' && isQwenSidecarOrRegistry(file))
+    )
+    const matched =
+      candidates.find((file) => sessionIdFromFile(file) === captured) ??
+      candidates.find((file) => sessionIdForBoundFile(brand, file) === captured)
+    if (matched) {
+      try {
+        boundFileMtimeMs = statSync(matched).mtimeMs
+        boundFile = matched
+      } catch {}
     }
   }
   let scannedStdoutOffset = 0
@@ -1109,9 +1120,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   const scanStdout = (): string | null => {
+    const totalLength = input.getOutputLength?.()
+    if (totalLength !== undefined && totalLength <= scannedStdoutOffset) return null
     const raw = input.getOutput()
     let rawSlice = raw
-    const totalLength = input.getOutputLength?.()
     if (totalLength !== undefined) {
       const bufferStart = Math.max(0, totalLength - raw.length)
       // Overlap 512 raw chars (>= 128 stripped chars in typical TUI output) across probes.
@@ -1143,7 +1155,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     }
   }
 
-  const probeSessions = (boundStat: Stats | null): string | null => {
+  const probeSessions = (boundStat: Stats | null, fresh = false): string | null => {
     // 1. Check stdout regexes (handles exit banners & startup banners; skips excluded predecessor IDs)
     if (stdoutRegexes.length > 0) {
       const emitted = scanStdout()
@@ -1174,7 +1186,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     // and is updated in place when the user runs /clear or switches sessions.
     if (brand === 'qwen') {
       let best: { id: string; mtimeMs: number; file: string } | null = null
-      for (const file of qwenRegistryFiles(roots)) {
+      for (const file of qwenRegistryFiles(roots, fresh)) {
         let mtimeMs: number
         try {
           mtimeMs = statSync(file).mtimeMs
@@ -1239,7 +1251,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
         normalizedCwd,
         startedAt,
         seenOpenCodeIds,
-        presetEnv
+        presetEnv,
+        fresh
       )
       for (const candidate of candidates) {
         if (isUnavailable(candidate.id)) {
@@ -1269,10 +1282,10 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
       }> = []
       let deferred = false
       for (const pat of globPatterns) {
-        for (const file of listFilesMatching(pat)) {
-          if (knownFileMtimes.has(file)) continue
+        for (const file of listFilesMatching(pat, fresh)) {
+          if (seenFiles.has(file)) continue
           if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) {
-            knownFileMtimes.set(file, startedAt)
+            seenFiles.add(file)
             continue
           }
           let mtimeMs: number
@@ -1282,7 +1295,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             continue
           }
           if (mtimeMs < startedAt - 2000) {
-            knownFileMtimes.set(file, mtimeMs)
+            seenFiles.add(file)
             continue
           }
           let id = ''
@@ -1295,7 +1308,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             ) {
               const parsed = readKimiSessionDirAndCwd(file)
               if (parsed.cwd && parsed.cwd !== normalizedCwd) {
-                knownFileMtimes.set(file, mtimeMs)
+                seenFiles.add(file)
                 continue
               }
               id = parsed.id
@@ -1306,7 +1319,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             const meta = readCodexSessionMeta(file)
             if (meta.pending && !meta.id) continue
             if (meta.isSubagent || (meta.cwd && meta.cwd !== normalizedCwd)) {
-              knownFileMtimes.set(file, mtimeMs)
+              seenFiles.add(file)
               continue
             }
             id = meta.id ?? sessionIdFromFile(file)
@@ -1315,7 +1328,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             const meta = readChatSessionMeta(file)
             if (meta.pending && !meta.id) continue
             if (meta.isSubagent || (meta.cwd && meta.cwd !== normalizedCwd)) {
-              knownFileMtimes.set(file, mtimeMs)
+              seenFiles.add(file)
               continue
             }
             id = meta.id ?? sessionIdFromFile(file)
@@ -1323,11 +1336,11 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             id = sessionIdFromFile(file)
           }
           if (!id || isUnavailable(id)) {
-            knownFileMtimes.set(file, mtimeMs)
+            seenFiles.add(file)
             continue
           }
           if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
-            knownFileMtimes.set(file, mtimeMs)
+            seenFiles.add(file)
             continue
           }
           let lineageMatch = false
@@ -1336,7 +1349,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
           } else if (brand === 'claude') {
             const head = readClaudeSessionHead(file)
             if (head.cwd && head.cwd !== normalizedCwd) {
-              knownFileMtimes.set(file, mtimeMs)
+              seenFiles.add(file)
               continue
             }
             if (captured && boundFile) {
@@ -1378,11 +1391,11 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
           // Allow a 2s skew because CLIs often flush the outgoing transcript right after
           // creating the new session file on /clear or /resume.
           if (isStaleCandidate(id, mtimeMs)) {
-            knownFileMtimes.set(file, mtimeMs)
+            seenFiles.add(file)
             continue
           }
           if (expectedInitialId && !captured && id === expectedInitialId) {
-            knownFileMtimes.set(file, mtimeMs)
+            seenFiles.add(file)
             const emitted = emit(id, file, mtimeMs)
             if (emitted) return emitted
             continue
@@ -1401,7 +1414,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
             deferred = true
             continue
           }
-          knownFileMtimes.set(file, mtimeMs)
+          seenFiles.add(file)
           accepted.push({ file, id, mtimeMs, lineageMatch, parentId, userPrompts })
         }
       }
@@ -1482,16 +1495,16 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     }
   }
 
-  const probeOnce = (): string | null => {
+  const probeOnce = (fresh = false): string | null => {
     const initialBound = boundFile
     const boundStat = initialBound ? statOrNull(initialBound) : null
-    const result = probeSessions(boundFile === initialBound ? boundStat : null)
+    const result = probeSessions(boundFile === initialBound ? boundStat : null, fresh)
     probeBoundModel(boundFile === initialBound ? boundStat : null)
     return result
   }
 
   const scheduler = createSessionProbeScheduler({
-    probe: probeOnce,
+    probe: () => probeOnce(),
     enabled:
       globPatterns.length > 0 ||
       stdoutRegexes.length > 0 ||
@@ -1503,11 +1516,11 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   })
 
   return {
-    flushNow: () => probeOnce(),
+    flushNow: () => probeOnce(true),
     noteOutput: scheduler.noteOutput,
     noteSessionSignal: scheduler.noteSessionSignal,
     stop: () => {
-      probeOnce()
+      probeOnce(true)
       scheduler.stop()
     },
     done: scheduler.done,
@@ -1566,12 +1579,12 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
     if (isExistingFile(path) && !found.includes(path)) found.push(path)
   }
   const addGlob = (pattern: string) => {
-    for (const file of listFilesMatching(pattern)) {
+    for (const file of listFilesMatching(pattern, true)) {
       if (!found.includes(file)) found.push(file)
     }
   }
   if (brand === 'opencode') {
-    for (const file of openCodeDbCandidates(roots, input.preset?.env)) addFile(file)
+    for (const file of openCodeDbCandidates(roots, input.preset?.env, true)) addFile(file)
   }
 
   for (const root of roots) {
@@ -1646,7 +1659,7 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
           join(root, 'tmp', '*', 'chats', `*${shortId}*.jsonl`),
           join(root, 'tmp', '*', 'chats', `*${shortId}*.json`),
         ]) {
-          for (const file of listFilesMatching(chatsGlob)) {
+          for (const file of listFilesMatching(chatsGlob, true)) {
             const metaId = readChatSessionMeta(file).id
             if (
               (metaId ? metaId === sessionId : file.includes(sessionId)) &&
@@ -1668,7 +1681,7 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
           join(root, 'tmp', '*', 'chats', `*${sessionId}*.jsonl`),
           join(root, 'tmp', '*', 'chats', `*${sessionId}*.json`),
         ]) {
-          for (const file of listFilesMatching(pattern)) {
+          for (const file of listFilesMatching(pattern, true)) {
             if (!isQwenSidecar(file) && !found.includes(file)) found.push(file)
           }
         }
