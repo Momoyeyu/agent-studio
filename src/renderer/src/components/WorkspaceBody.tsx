@@ -7,20 +7,15 @@ import type {
   Project,
   Task,
 } from '../../../shared/types.ts'
-import type { usePanelWidth } from '../hooks/usePanelWidth.ts'
-import type { UserReport } from '../reports-types.ts'
+import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, type UserReport } from '../reports-types.ts'
 import { AgentSidebar } from './AgentSidebar.tsx'
 import { ReportsPanel } from './ReportsPanel.tsx'
 import { WorkspaceStage } from './WorkspaceStage.tsx'
 
-export const SIDEBAR_MIN_WIDTH = 220
-export const SIDEBAR_MAX_WIDTH = 440
-
 interface WorkspaceBodyProps {
   settingsOpen: boolean
-  sidebar: ReturnType<typeof usePanelWidth>
-  reportsPanel: ReturnType<typeof usePanelWidth>
-  reportsPanelOpen: boolean
+  panels: ReturnType<typeof useWorkspacePanels>
   nodes: AgentNode[]
   presets: CommandPreset[]
   interactionsByNode: Record<string, NodeInteractionState>
@@ -48,7 +43,6 @@ interface WorkspaceBodyProps {
   onNewProject: () => void
   onNewTask: () => void
   onError: (err: unknown) => void
-  onCollapseReports: () => void
   onDeleteReport: (reportId: string) => Promise<void>
   onOpenReportLink: (url: string) => void
   onTerminalData: Parameters<typeof WorkspaceStage>[0]['onTerminalData']
@@ -57,9 +51,7 @@ interface WorkspaceBodyProps {
 
 export const WorkspaceBody = memo(function WorkspaceBody({
   settingsOpen,
-  sidebar,
-  reportsPanel,
-  reportsPanelOpen,
+  panels,
   nodes,
   presets,
   interactionsByNode,
@@ -87,12 +79,12 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   onNewProject,
   onNewTask,
   onError,
-  onCollapseReports,
   onDeleteReport,
   onOpenReportLink,
   onTerminalData,
   onNodeLifecycle,
 }: WorkspaceBodyProps) {
+  const { sidebar, reportsPanel, reportsPanelOpen, collapseReportsPanel } = panels
   return (
     <div className="flex min-h-0 min-w-0 flex-1" hidden={settingsOpen} inert={settingsOpen}>
       <AgentSidebar
@@ -152,7 +144,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
           onResizeStart={reportsPanel.startResize}
           onWidthChange={reportsPanel.setWidth}
           onResetWidth={reportsPanel.resetWidth}
-          onCollapse={onCollapseReports}
+          onCollapse={collapseReportsPanel}
           onDeleteReport={onDeleteReport}
           onOpenLink={onOpenReportLink}
         />

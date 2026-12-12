@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SkillStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import {
@@ -43,10 +43,13 @@ export const useSkillSyncReminder = (kernelReady: boolean) => {
     }
   }, [])
 
-  return {
-    skillStatus,
-    setSkillStatus,
-    skillReminderEnabled,
-    handleSkillReminderEnabledChange,
-  }
+  return useMemo(
+    () => ({
+      skillStatus,
+      setSkillStatus,
+      skillReminderEnabled,
+      handleSkillReminderEnabledChange,
+    }),
+    [skillStatus, skillReminderEnabled, handleSkillReminderEnabledChange]
+  )
 }
