@@ -1,5 +1,5 @@
 import { AlertCircle, ChevronDown, ChevronUp, Copy, RotateCw, Settings2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { Button, formatErrorMessage, IconButton, useCopy, useToast } from '@/ui'
 import type { SkillStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
@@ -17,11 +17,11 @@ export interface SkillSyncBannerProps {
   onOpenSettings: () => void
 }
 
-export const SkillSyncBanner = ({
+export const SkillSyncBanner = memo(function SkillSyncBanner({
   skillStatus,
   onSkillStatusChange,
   onOpenSettings,
-}: SkillSyncBannerProps) => {
+}: SkillSyncBannerProps) {
   const toast = useToast()
   const { copy } = useCopy()
   const [expanded, setExpanded] = useState(false)
@@ -141,4 +141,4 @@ export const SkillSyncBanner = ({
       )}
     </div>
   )
-}
+})

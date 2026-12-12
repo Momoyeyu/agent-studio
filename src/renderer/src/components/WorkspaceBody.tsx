@@ -1,0 +1,162 @@
+import { memo } from 'react'
+import type {
+  AgentNode,
+  CommandPreset,
+  NodeHandoffState,
+  NodeInteractionState,
+  Project,
+  Task,
+} from '../../../shared/types.ts'
+import type { usePanelWidth } from '../hooks/usePanelWidth.ts'
+import type { UserReport } from '../reports-types.ts'
+import { AgentSidebar } from './AgentSidebar.tsx'
+import { ReportsPanel } from './ReportsPanel.tsx'
+import { WorkspaceStage } from './WorkspaceStage.tsx'
+
+export const SIDEBAR_MIN_WIDTH = 220
+export const SIDEBAR_MAX_WIDTH = 440
+
+interface WorkspaceBodyProps {
+  settingsOpen: boolean
+  sidebar: ReturnType<typeof usePanelWidth>
+  reportsPanel: ReturnType<typeof usePanelWidth>
+  reportsPanelOpen: boolean
+  nodes: AgentNode[]
+  presets: CommandPreset[]
+  interactionsByNode: Record<string, NodeInteractionState>
+  selectedNodeId: string | null
+  project: Project | null
+  task: Task | null
+  node: AgentNode | null
+  rootNode: AgentNode | null
+  handoff: NodeHandoffState | undefined
+  interaction: NodeInteractionState | undefined
+  startingNodeId: string | null
+  retryingHandoffNodeId: string | null
+  error: string | null
+  ready: boolean
+  reports: UserReport[]
+  reportsLoading: boolean
+  onSelectNode: (nodeId: string) => void
+  onStartNode: (node: AgentNode) => void
+  onRetryHandoff: (node: AgentNode) => void
+  onRecruitNode: (node: AgentNode) => void
+  onRecruitRoot: () => void
+  onHandoffNode: (node: AgentNode) => void
+  onDeleteNode: (node: AgentNode) => void
+  onShowHandoffDetail: (nodeId: string) => void
+  onNewProject: () => void
+  onNewTask: () => void
+  onError: (err: unknown) => void
+  onCollapseReports: () => void
+  onDeleteReport: (reportId: string) => Promise<void>
+  onOpenReportLink: (url: string) => void
+  onTerminalData: Parameters<typeof WorkspaceStage>[0]['onTerminalData']
+  onNodeLifecycle: Parameters<typeof WorkspaceStage>[0]['onNodeLifecycle']
+}
+
+export const WorkspaceBody = memo(function WorkspaceBody({
+  settingsOpen,
+  sidebar,
+  reportsPanel,
+  reportsPanelOpen,
+  nodes,
+  presets,
+  interactionsByNode,
+  selectedNodeId,
+  project,
+  task,
+  node,
+  rootNode,
+  handoff,
+  interaction,
+  startingNodeId,
+  retryingHandoffNodeId,
+  error,
+  ready,
+  reports,
+  reportsLoading,
+  onSelectNode,
+  onStartNode,
+  onRetryHandoff,
+  onRecruitNode,
+  onRecruitRoot,
+  onHandoffNode,
+  onDeleteNode,
+  onShowHandoffDetail,
+  onNewProject,
+  onNewTask,
+  onError,
+  onCollapseReports,
+  onDeleteReport,
+  onOpenReportLink,
+  onTerminalData,
+  onNodeLifecycle,
+}: WorkspaceBodyProps) {
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1" hidden={settingsOpen} inert={settingsOpen}>
+      <AgentSidebar
+        nodes={nodes}
+        presets={presets}
+        interactionsByNode={interactionsByNode}
+        selectedNodeId={selectedNodeId}
+        project={project}
+        task={task}
+        rootNode={rootNode}
+        panel={sidebar}
+        minWidth={SIDEBAR_MIN_WIDTH}
+        maxWidth={SIDEBAR_MAX_WIDTH}
+        onSelectNode={onSelectNode}
+        onStartNode={onStartNode}
+        onRecruitNode={onRecruitNode}
+        onHandoffNode={onHandoffNode}
+        onDeleteNode={onDeleteNode}
+        onNewProject={onNewProject}
+        onNewTask={onNewTask}
+        onError={onError}
+      />
+
+      <WorkspaceStage
+        node={node}
+        handoff={handoff}
+        interaction={interaction}
+        presets={presets}
+        projectRootDir={project?.root_dir ?? null}
+        starting={node ? startingNodeId === node.id : false}
+        retryingHandoff={node ? retryingHandoffNodeId === node.id : false}
+        error={error}
+        ready={ready}
+        hasProject={Boolean(project)}
+        hasTask={Boolean(task)}
+        hasRootNode={Boolean(rootNode)}
+        onStartNode={onStartNode}
+        onShowHandoffDetail={onShowHandoffDetail}
+        onRetryHandoff={onRetryHandoff}
+        onError={onError}
+        onNewProject={onNewProject}
+        onNewTask={onNewTask}
+        onRecruitRoot={onRecruitRoot}
+        onTerminalData={onTerminalData}
+        onNodeLifecycle={onNodeLifecycle}
+      />
+
+      {task && reportsPanelOpen && (
+        <ReportsPanel
+          taskId={task.id}
+          reports={reports}
+          nodes={nodes}
+          presets={presets}
+          loading={reportsLoading && reports.length === 0}
+          width={reportsPanel.width}
+          resizing={reportsPanel.resizing}
+          onResizeStart={reportsPanel.startResize}
+          onWidthChange={reportsPanel.setWidth}
+          onResetWidth={reportsPanel.resetWidth}
+          onCollapse={onCollapseReports}
+          onDeleteReport={onDeleteReport}
+          onOpenLink={onOpenReportLink}
+        />
+      )}
+    </div>
+  )
+})

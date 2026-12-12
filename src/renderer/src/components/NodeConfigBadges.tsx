@@ -42,7 +42,7 @@ export const NodeConfigBadges = ({
       <span
         title={config.startupCommand ? `启动指令：${config.startupCommand}` : config.cliLabel}
         className={cn(
-          'max-w-[130px] shrink-0 truncate rounded-full px-2.5 py-0.5 text-[12px] font-medium text-muted @[896px]:max-w-[180px]',
+          'max-w-[130px] shrink-0 truncate rounded-full px-2.5 py-0.5 text-[12px] font-medium text-muted @max-[640px]:max-w-[96px] @max-[440px]:hidden @[896px]:max-w-[180px]',
           pillSurface
         )}
       >
@@ -51,7 +51,7 @@ export const NodeConfigBadges = ({
       <span
         title={modelTooltip(config.model, config.modelSource)}
         className={cn(
-          'min-w-[88px] max-w-[160px] truncate rounded-full px-2.5 py-0.5 text-[11.5px] text-muted @[896px]:max-w-[180px]',
+          'min-w-[88px] max-w-[160px] truncate rounded-full px-2.5 py-0.5 text-[11.5px] text-muted @max-[760px]:hidden @[896px]:max-w-[180px]',
           config.model ? 'font-mono' : 'text-faint',
           pillSurface
         )}

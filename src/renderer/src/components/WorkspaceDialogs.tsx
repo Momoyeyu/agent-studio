@@ -1,8 +1,8 @@
+import { memo } from 'react'
 import { ConfirmDialog, useToast } from '@/ui'
-import type { Task } from '../../../shared/types.ts'
+import type { AgentNode, CommandPreset, NodeHandoffState, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { WorkspaceDialogsState } from '../hooks/useWorkspaceDialogs.ts'
-import type { useStudioStore } from '../store.ts'
 import {
   HandoffDetailDialog,
   HandoffDialog,
@@ -12,29 +12,39 @@ import {
   TaskDialog,
 } from './Dialogs.tsx'
 
-type StudioStore = ReturnType<typeof useStudioStore>
-
-export const WorkspaceDialogs = ({
-  store,
-  currentTask,
-  dialogs,
-  settingsExitPending,
-  onConfirmSettingsExit,
-  onCancelSettingsExit,
-}: {
-  store: StudioStore
-  currentTask: Task | null
+interface WorkspaceDialogsProps {
+  presets: CommandPreset[]
+  selectedProjectId: string | null
+  currentTaskName: string | null
+  handoffDetail: NodeHandoffState | undefined
+  handoffDetailNodeName: string | undefined
   dialogs: WorkspaceDialogsState
   settingsExitPending: boolean
+  onSelectCreatedTask: (task: Task, root: AgentNode) => void
+  onSelectNode: (nodeId: string) => void
+  onUpsertNode: (node: AgentNode) => void
   onConfirmSettingsExit: () => void
   onCancelSettingsExit: () => void
-}) => {
+}
+
+const NodeDialogs = ({
+  presets,
+  dialogs,
+  handoffDetail,
+  handoffDetailNodeName,
+  onSelectNode,
+  onUpsertNode,
+}: Pick<
+  WorkspaceDialogsProps,
+  | 'presets'
+  | 'dialogs'
+  | 'handoffDetail'
+  | 'handoffDetailNodeName'
+  | 'onSelectNode'
+  | 'onUpsertNode'
+>) => {
   const toast = useToast()
   const {
-    showProject,
-    setShowProject,
-    showTask,
-    setShowTask,
     recruitParent,
     setRecruitParent,
     handoffNode,
@@ -43,51 +53,14 @@ export const WorkspaceDialogs = ({
     setHandoffDetailNodeId,
     deleteNode,
     setDeleteNode,
-    renameProject,
-    setRenameProject,
-    deleteProject,
-    setDeleteProject,
-    renameTaskId,
-    setRenameTaskId,
-    deleteTaskId,
-    setDeleteTaskId,
   } = dialogs
-
-  const handoffDetail = handoffDetailNodeId ? store.handoffs[handoffDetailNodeId] : undefined
 
   return (
     <>
-      <ProjectDialog open={showProject} onOpenChange={setShowProject} />
-      <TaskDialog
-        open={showTask}
-        onOpenChange={setShowTask}
-        presets={store.presets}
-        onCreate={async (input) => {
-          if (!store.selectedProjectId) return
-          const { task, root } = await api.createTask({
-            project_id: store.selectedProjectId,
-            ...input,
-          })
-          store.selectCreatedTask(task, root)
-          toast.success(`已创建任务 ${task.name}`)
-        }}
-      />
-      {settingsExitPending && (
-        <ConfirmDialog
-          title="放弃未保存的修改？"
-          description="当前别名表单中有尚未保存的修改，离开设置页将丢失这些内容。"
-          confirmLabel="放弃修改"
-          cancelLabel="继续编辑"
-          danger
-          onClose={onCancelSettingsExit}
-          onConfirm={onConfirmSettingsExit}
-        />
-      )}
-
       {recruitParent && (
         <RecruitDialog
           parentName={recruitParent.name}
-          presets={store.presets}
+          presets={presets}
           defaultPresetId={recruitParent.preset_id}
           onClose={() => setRecruitParent(null)}
           onSubmit={async (input) => {
@@ -96,7 +69,7 @@ export const WorkspaceDialogs = ({
               parent_id: recruitParent.id,
               ...input,
             })
-            store.selectNode(child.id)
+            onSelectNode(child.id)
             toast.success(`已招聘 ${child.name}`)
           }}
         />
@@ -105,7 +78,7 @@ export const WorkspaceDialogs = ({
       {handoffNode && (
         <HandoffDialog
           node={handoffNode}
-          presets={store.presets}
+          presets={presets}
           onClose={() => setHandoffNode(null)}
           onSubmit={async (input) => {
             const result = await api.handoffNode({
@@ -113,8 +86,8 @@ export const WorkspaceDialogs = ({
               target: handoffNode.id,
               ...input,
             })
-            store.upsertNode(result.node)
-            const targetPreset = store.presets.find((p) => p.id === result.node.preset_id)
+            onUpsertNode(result.node)
+            const targetPreset = presets.find((p) => p.id === result.node.preset_id)
             const targetLabel = result.node.startup_command
               ? '自定义指令'
               : (targetPreset?.display_name ?? result.node.preset_id)
@@ -129,9 +102,7 @@ export const WorkspaceDialogs = ({
 
       {handoffDetailNodeId && handoffDetail && (
         <HandoffDetailDialog
-          nodeName={
-            store.nodes.find((n) => n.id === handoffDetailNodeId)?.name ?? handoffDetailNodeId
-          }
+          nodeName={handoffDetailNodeName ?? handoffDetailNodeId}
           handoff={handoffDetail}
           onClose={() => setHandoffDetailNodeId(null)}
           onRetry={async () => {
@@ -153,7 +124,28 @@ export const WorkspaceDialogs = ({
           }}
         />
       )}
+    </>
+  )
+}
 
+const ProjectTaskDialogs = ({
+  dialogs,
+  currentTaskName,
+}: Pick<WorkspaceDialogsProps, 'dialogs' | 'currentTaskName'>) => {
+  const toast = useToast()
+  const {
+    renameProject,
+    setRenameProject,
+    deleteProject,
+    setDeleteProject,
+    renameTaskId,
+    setRenameTaskId,
+    deleteTaskId,
+    setDeleteTaskId,
+  } = dialogs
+
+  return (
+    <>
       {renameProject && (
         <RenameDialog
           title="重命名项目"
@@ -164,7 +156,6 @@ export const WorkspaceDialogs = ({
           }}
         />
       )}
-
       {deleteProject && (
         <ConfirmDialog
           title={`删除项目 ${deleteProject.name}`}
@@ -178,18 +169,16 @@ export const WorkspaceDialogs = ({
           }}
         />
       )}
-
-      {renameTaskId && currentTask && (
+      {renameTaskId && currentTaskName && (
         <RenameDialog
           title="重命名任务"
-          initial={currentTask.name}
+          initial={currentTaskName}
           onClose={() => setRenameTaskId(null)}
           onSubmit={async (name) => {
             await api.renameTask(renameTaskId, name)
           }}
         />
       )}
-
       {deleteTaskId && (
         <ConfirmDialog
           title="删除任务"
@@ -206,3 +195,61 @@ export const WorkspaceDialogs = ({
     </>
   )
 }
+
+export const WorkspaceDialogs = memo(function WorkspaceDialogs({
+  presets,
+  selectedProjectId,
+  currentTaskName,
+  handoffDetail,
+  handoffDetailNodeName,
+  dialogs,
+  settingsExitPending,
+  onSelectCreatedTask,
+  onSelectNode,
+  onUpsertNode,
+  onConfirmSettingsExit,
+  onCancelSettingsExit,
+}: WorkspaceDialogsProps) {
+  const toast = useToast()
+  const { showProject, setShowProject, showTask, setShowTask } = dialogs
+
+  return (
+    <>
+      <ProjectDialog open={showProject} onOpenChange={setShowProject} />
+      <TaskDialog
+        open={showTask}
+        onOpenChange={setShowTask}
+        presets={presets}
+        onCreate={async (input) => {
+          if (!selectedProjectId) return
+          const { task, root } = await api.createTask({
+            project_id: selectedProjectId,
+            ...input,
+          })
+          onSelectCreatedTask(task, root)
+          toast.success(`已创建任务 ${task.name}`)
+        }}
+      />
+      {settingsExitPending && (
+        <ConfirmDialog
+          title="放弃未保存的修改？"
+          description="当前别名表单中有尚未保存的修改，离开设置页将丢失这些内容。"
+          confirmLabel="放弃修改"
+          cancelLabel="继续编辑"
+          danger
+          onClose={onCancelSettingsExit}
+          onConfirm={onConfirmSettingsExit}
+        />
+      )}
+      <NodeDialogs
+        presets={presets}
+        dialogs={dialogs}
+        handoffDetail={handoffDetail}
+        handoffDetailNodeName={handoffDetailNodeName}
+        onSelectNode={onSelectNode}
+        onUpsertNode={onUpsertNode}
+      />
+      <ProjectTaskDialogs dialogs={dialogs} currentTaskName={currentTaskName} />
+    </>
+  )
+})
