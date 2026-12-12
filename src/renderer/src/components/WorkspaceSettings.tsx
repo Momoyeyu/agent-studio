@@ -1,6 +1,8 @@
 import { lazy, memo, Suspense } from 'react'
-import type { CommandPreset, RecoveryStatus, SkillStatus } from '../../../shared/types.ts'
+import type { CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
 import type { useSettingsView } from '../hooks/useSettingsView.ts'
+import type { useSkillSyncReminder } from '../hooks/useSkillSyncReminder.ts'
+import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
 import type { AppTheme } from '../theme.ts'
 
 export const loadSettingsView = () => import('./settings/SettingsView.tsx')
@@ -11,13 +13,8 @@ interface WorkspaceSettingsProps {
   presets: CommandPreset[]
   theme: AppTheme
   onThemeChange: (theme: AppTheme) => void
-  skillStatus: SkillStatus | null
-  onSkillStatusChange: (status: SkillStatus) => void
-  skillReminderEnabled: boolean
-  onSkillReminderEnabledChange: (enabled: boolean) => void
-  reportsPanelOpen: boolean
-  onReportsPanelOpenChange: (open: boolean) => void
-  onResetLayout: () => void
+  skillReminder: ReturnType<typeof useSkillSyncReminder>
+  panels: ReturnType<typeof useWorkspacePanels>
   recoveryStatus: RecoveryStatus | null
   onRetryFailedRecovery: () => Promise<void> | void
   kernelReady: boolean
@@ -28,13 +25,8 @@ export const WorkspaceSettings = memo(function WorkspaceSettings({
   presets,
   theme,
   onThemeChange,
-  skillStatus,
-  onSkillStatusChange,
-  skillReminderEnabled,
-  onSkillReminderEnabledChange,
-  reportsPanelOpen,
-  onReportsPanelOpenChange,
-  onResetLayout,
+  skillReminder,
+  panels,
   recoveryStatus,
   onRetryFailedRecovery,
   kernelReady,
@@ -48,13 +40,13 @@ export const WorkspaceSettings = memo(function WorkspaceSettings({
         presets={presets}
         theme={theme}
         onThemeChange={onThemeChange}
-        skillStatus={skillStatus}
-        onSkillStatusChange={onSkillStatusChange}
-        skillReminderEnabled={skillReminderEnabled}
-        onSkillReminderEnabledChange={onSkillReminderEnabledChange}
-        reportsPanelOpen={reportsPanelOpen}
-        onReportsPanelOpenChange={onReportsPanelOpenChange}
-        onResetLayout={onResetLayout}
+        skillStatus={skillReminder.skillStatus}
+        onSkillStatusChange={skillReminder.setSkillStatus}
+        skillReminderEnabled={skillReminder.skillReminderEnabled}
+        onSkillReminderEnabledChange={skillReminder.handleSkillReminderEnabledChange}
+        reportsPanelOpen={panels.reportsPanelOpen}
+        onReportsPanelOpenChange={panels.setReportsPanelOpen}
+        onResetLayout={panels.resetLayout}
         recoveryStatus={recoveryStatus}
         onRetryFailedRecovery={onRetryFailedRecovery}
         kernelReady={kernelReady}

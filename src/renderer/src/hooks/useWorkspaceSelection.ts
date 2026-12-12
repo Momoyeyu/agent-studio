@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import type { AgentNode, Project, Task } from '../../../shared/types.ts'
 import type { useStudioStore } from '../store.ts'
 
@@ -18,15 +19,28 @@ export const useWorkspaceSelection = (store: StoreSnapshot, handoffDetailNodeId:
   const handoffDetail = handoffDetailNodeId ? store.handoffs[handoffDetailNodeId] : undefined
   const handoffDetailNodeName = findHandoffTarget(store.nodes, handoffDetailNodeId)?.name
 
-  return {
-    project,
-    task,
-    node,
-    rootNode,
-    preset,
-    handoff,
-    interaction,
-    handoffDetail,
-    handoffDetailNodeName,
-  }
+  return useMemo(
+    () => ({
+      project,
+      task,
+      node,
+      rootNode,
+      preset,
+      handoff,
+      interaction,
+      handoffDetail,
+      handoffDetailNodeName,
+    }),
+    [
+      project,
+      task,
+      node,
+      rootNode,
+      preset,
+      handoff,
+      interaction,
+      handoffDetail,
+      handoffDetailNodeName,
+    ]
+  )
 }
