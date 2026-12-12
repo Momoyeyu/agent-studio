@@ -115,6 +115,87 @@ const pushUniqueBounded = (list: string[], value: string, maxChars: number) => {
   list.push(clipped)
 }
 
+type TranscriptTurn = { role: 'user' | 'assistant'; text: string }
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+
+const roleTurn = (role: unknown, content: unknown): TranscriptTurn | null =>
+  role === 'user' || role === 'assistant' ? { role, text: extractTextFromContent(content) } : null
+
+const classifyAgyRecord = (obj: Record<string, unknown>): TranscriptTurn | null => {
+  if (obj.type === 'USER_INPUT' && typeof obj.content === 'string') {
+    return { role: 'user', text: stripUserRequestTags(obj.content) }
+  }
+  if (obj.type === 'PLANNER_RESPONSE') {
+    const text =
+      (typeof obj.response === 'string' && obj.response) ||
+      (typeof obj.content === 'string' && obj.content) ||
+      extractTextFromContent(obj.parts)
+    return { role: 'assistant', text }
+  }
+  return null
+}
+
+const classifyClaudeRecord = (obj: Record<string, unknown>): TranscriptTurn | null => {
+  const msg = asRecord(obj.message)
+  if (obj.type !== msg?.role) return null
+  return roleTurn(msg?.role, msg?.content)
+}
+
+const classifyCodexRecord = (obj: Record<string, unknown>): TranscriptTurn | null => {
+  const payload = asRecord(obj.payload)
+  if (obj.type !== 'response_item' || payload?.type !== 'message') return null
+  return roleTurn(payload.role, payload.content)
+}
+
+const classifyKimiRecord = (obj: Record<string, unknown>): TranscriptTurn | null => {
+  if (obj.type === 'turn.prompt') return { role: 'user', text: extractTextFromContent(obj.input) }
+  if (obj.type === 'context.append_message') {
+    const msg = asRecord(obj.message)
+    return roleTurn(msg?.role, msg?.content)
+  }
+  if (obj.type === 'context.append_loop_event') {
+    const ev = asRecord(obj.event)
+    const part = asRecord(ev?.part)
+    if (ev?.type === 'content.part' && part?.type === 'text' && typeof part.text === 'string') {
+      return { role: 'assistant', text: part.text }
+    }
+    return null
+  }
+  // Legacy ~/.kimi context.jsonl format
+  return roleTurn(obj.role, obj.content)
+}
+
+const classifyGenericRecord = (obj: Record<string, unknown>): TranscriptTurn | null => {
+  const msg = asRecord(obj.message)
+  const role = typeof obj.role === 'string' ? obj.role : msg?.role
+  return roleTurn(role, obj.content ?? msg?.content)
+}
+
+const parseTranscriptLine = (brand: string, line: string): TranscriptTurn | null => {
+  const start = line.charCodeAt(0) === 123 ? 0 : line.search(/\S/)
+  if (start < 0 || line.charCodeAt(start) !== 123) return null
+  let obj: Record<string, unknown>
+  try {
+    obj = JSON.parse(line) as Record<string, unknown>
+  } catch {
+    return null
+  }
+  switch (brand) {
+    case 'agy':
+      return classifyAgyRecord(obj)
+    case 'claude':
+      return classifyClaudeRecord(obj)
+    case 'codex':
+      return classifyCodexRecord(obj)
+    case 'kimi':
+      return classifyKimiRecord(obj)
+    default:
+      return classifyGenericRecord(obj)
+  }
+}
+
 const parseJsonlTranscript = (
   brand: string,
   raw: string,
@@ -126,106 +207,13 @@ const parseJsonlTranscript = (
   let end = raw.length
   while (end > 0 && (users.length < userLimit || assistants.length < assistantLimit)) {
     const nl = raw.lastIndexOf('\n', end - 1)
-    const line = raw.slice(nl + 1, end)
+    const turn = parseTranscriptLine(brand, raw.slice(nl + 1, end))
     end = nl
-    const start = line.charCodeAt(0) === 123 ? 0 : line.search(/\S/)
-    if (start < 0 || line.charCodeAt(start) !== 123) continue
-    let obj: Record<string, unknown>
-    try {
-      obj = JSON.parse(line) as Record<string, unknown>
-    } catch {
-      continue
-    }
-    const type = typeof obj.type === 'string' ? obj.type : ''
-
-    if (brand === 'agy') {
-      if (type === 'USER_INPUT' && typeof obj.content === 'string') {
-        const cleaned = stripUserRequestTags(obj.content)
-        if (!isBoilerplateUserContext(cleaned)) {
-          pushUniqueBounded(users, cleaned, MAX_PROMPT_ITEM_CHARS)
-        }
-      } else if (type === 'PLANNER_RESPONSE') {
-        const out =
-          (typeof obj.response === 'string' && obj.response) ||
-          (typeof obj.content === 'string' && obj.content) ||
-          extractTextFromContent(obj.parts)
-        if (out) pushUniqueBounded(assistants, out, MAX_ASSISTANT_ITEM_CHARS)
-      }
-      continue
-    }
-
-    if (brand === 'claude') {
-      const msg = (obj.message as Record<string, unknown> | undefined) ?? undefined
-      if (type === 'user' && msg?.role === 'user') {
-        const text = extractTextFromContent(msg.content)
-        if (!isBoilerplateUserContext(text)) {
-          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
-        }
-      } else if (type === 'assistant' && msg?.role === 'assistant') {
-        const text = extractTextFromContent(msg.content)
-        if (text) pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
-      }
-      continue
-    }
-
-    if (brand === 'codex') {
-      const payload = (obj.payload as Record<string, unknown> | undefined) ?? undefined
-      if (type === 'response_item' && payload?.type === 'message') {
-        const role = payload.role
-        const text = extractTextFromContent(payload.content)
-        if (role === 'user' && !isBoilerplateUserContext(text)) {
-          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
-        } else if (role === 'assistant' && text) {
-          pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
-        }
-      }
-      continue
-    }
-
-    if (brand === 'kimi') {
-      if (type === 'turn.prompt') {
-        const text = extractTextFromContent(obj.input)
-        if (!isBoilerplateUserContext(text)) {
-          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
-        }
-      } else if (type === 'context.append_message') {
-        const msg = (obj.message as Record<string, unknown> | undefined) ?? undefined
-        if (msg?.role === 'user') {
-          const text = extractTextFromContent(msg.content)
-          if (!isBoilerplateUserContext(text)) {
-            pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
-          }
-        } else if (msg?.role === 'assistant') {
-          const text = extractTextFromContent(msg.content)
-          if (text) pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
-        }
-      } else if (type === 'context.append_loop_event') {
-        const ev = (obj.event as Record<string, unknown> | undefined) ?? undefined
-        const part = (ev?.part as Record<string, unknown> | undefined) ?? undefined
-        if (ev?.type === 'content.part' && part?.type === 'text' && typeof part.text === 'string') {
-          pushUniqueBounded(assistants, part.text, MAX_ASSISTANT_ITEM_CHARS)
-        }
-      } else if (obj.role === 'user' || obj.role === 'assistant') {
-        // Legacy ~/.kimi context.jsonl format
-        const text = extractTextFromContent(obj.content)
-        if (obj.role === 'user' && !isBoilerplateUserContext(text)) {
-          pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
-        } else if (obj.role === 'assistant' && text) {
-          pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
-        }
-      }
-      continue
-    }
-
-    // Generic JSONL fallback
-    const msg = obj.message as Record<string, unknown> | undefined
-    const rawRole = typeof obj.role === 'string' ? obj.role : msg?.role
-    const role = typeof rawRole === 'string' ? rawRole : ''
-    const text = extractTextFromContent(obj.content ?? msg?.content)
-    if (role === 'user' && !isBoilerplateUserContext(text)) {
-      pushUniqueBounded(users, text, MAX_PROMPT_ITEM_CHARS)
-    } else if (role === 'assistant' && text) {
-      pushUniqueBounded(assistants, text, MAX_ASSISTANT_ITEM_CHARS)
+    if (!turn) continue
+    if (turn.role === 'user' && !isBoilerplateUserContext(turn.text)) {
+      pushUniqueBounded(users, turn.text, MAX_PROMPT_ITEM_CHARS)
+    } else if (turn.role === 'assistant' && turn.text) {
+      pushUniqueBounded(assistants, turn.text, MAX_ASSISTANT_ITEM_CHARS)
     }
   }
   users.reverse()
