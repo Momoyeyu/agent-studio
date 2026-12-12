@@ -24,16 +24,14 @@ const FILE_LINE_BASELINE = {
   'src/kernel/model-discovery.ts': 1362,
   'src/kernel/paths.ts': 525,
   'src/kernel/pty-manager.ts': 616,
-  'src/kernel/server.ts': 660,
+  'src/kernel/server.ts': 315,
   'src/kernel/service.ts': 1382,
   'src/kernel/session-capture.ts': 1688,
-  'src/main/kernel-client.ts': 456,
   'src/renderer/src/App.tsx': 402,
   'src/renderer/src/components/ime-context.ts': 587,
   'src/renderer/src/components/OrgTree.tsx': 605,
   'src/renderer/src/components/ReportsPanel.tsx': 528,
   'src/renderer/src/components/TerminalView.tsx': 787,
-  'src/shared/node-config.ts': 401,
 }
 // BASELINE_END
 

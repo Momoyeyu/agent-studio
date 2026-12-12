@@ -100,7 +100,21 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.REPORT_LIST, 'report.list'],
   [IPC.REPORT_DELETE, 'report.delete'],
   [IPC.REPORT_MARK_READ, 'report.markRead'],
+  [IPC.SETTINGS_GET, 'settings.get'],
+  [IPC.RECOVERY_GET_STATUS, 'recovery.status'],
+  [IPC.RECOVERY_CANCEL, 'recovery.cancel'],
+  [IPC.RECOVERY_RETRY_FAILED, 'recovery.retryFailed'],
+  [IPC.RECOVERY_DISMISS, 'recovery.dismiss'],
 ] as const
+
+const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<RecoverySettings> => ({
+  ...(typeof input?.auto_restore_on_startup === 'boolean'
+    ? { auto_restore_on_startup: input.auto_restore_on_startup }
+    : {}),
+  ...(typeof input?.auto_continue_interrupted === 'boolean'
+    ? { auto_continue_interrupted: input.auto_continue_interrupted }
+    : {}),
+})
 
 export const registerIpcHandlers = (
   kernel: KernelClient,
@@ -122,22 +136,10 @@ export const registerIpcHandlers = (
     kernel.setActiveTerminal(typeof input?.node_id === 'string' ? input.node_id : null)
   })
 
-  guarded(IPC.SETTINGS_GET, () => kernel.getSettings())
   guarded(IPC.APP_INFO, async () => ({ version: app.getVersion(), platform: process.platform }))
   guarded(IPC.SETTINGS_UPDATE, (_e, input: Partial<RecoverySettings>) =>
-    kernel.updateSettings({
-      ...(typeof input?.auto_restore_on_startup === 'boolean'
-        ? { auto_restore_on_startup: input.auto_restore_on_startup }
-        : {}),
-      ...(typeof input?.auto_continue_interrupted === 'boolean'
-        ? { auto_continue_interrupted: input.auto_continue_interrupted }
-        : {}),
-    })
+    kernel.call('settings.update', pickRecoverySettings(input))
   )
-  guarded(IPC.RECOVERY_GET_STATUS, () => kernel.getRecoveryStatus())
-  guarded(IPC.RECOVERY_CANCEL, () => kernel.cancelRecovery())
-  guarded(IPC.RECOVERY_RETRY_FAILED, () => kernel.retryFailedRecovery())
-  guarded(IPC.RECOVERY_DISMISS, () => kernel.dismissRecovery())
 
   guarded(IPC.THEME_CHANGE, async (_e, input: { theme?: string }) => {
     if (process.platform !== 'win32') return

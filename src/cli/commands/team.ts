@@ -1,6 +1,7 @@
 import type { AgentNode, NodeInteractionState } from '../../shared/types.ts'
-import { type CommandHandler, rpc } from '../args.ts'
-import { printTree } from '../format.ts'
+import { type CommandHandler, requireTarget } from '../args.ts'
+import { rpc } from '../client.ts'
+import { formatInteraction, printTree } from '../format.ts'
 
 interface WhoamiResult {
   node: AgentNode
@@ -73,13 +74,7 @@ const status: CommandHandler = async ({ positional, out }) => {
       console.log(
         `${n.name} (${n.id}) ${n.role} status=${n.status} unread=${n.unread_count} children=${n.children_count}`
       )
-      if (n.pending_interaction) {
-        const tag = n.pending_interaction.escalated_to_user ? '已上报用户' : '等待交互'
-        const note = n.pending_interaction.escalation_note
-          ? ` — ${n.pending_interaction.escalation_note}`
-          : ''
-        console.log(`  [${tag}: ${n.pending_interaction.label}]${note}`)
-      }
+      if (n.pending_interaction) console.log(`  ${formatInteraction(n.pending_interaction)}`)
       console.log(
         `  preset=${n.preset_id} model=${n.model ?? 'default'} mode=${n.mode} last_active=${active} cwd=${n.cwd}`
       )
@@ -88,8 +83,10 @@ const status: CommandHandler = async ({ positional, out }) => {
 }
 
 const peek: CommandHandler = async ({ positional, flags, out }) => {
-  const target = positional[0] ?? String(flags.target ?? '')
-  if (!target) throw new Error('Usage: studio peek <target> [--lines 60]')
+  const target = requireTarget(
+    positional[0] ?? flags.target,
+    'Usage: studio peek <target> [--lines 60]'
+  )
   const lines = Number(flags.lines ?? 60)
   const rows = await rpc<Array<{ node_id: string; name: string; status: string; output: string }>>(
     'node.peek',
