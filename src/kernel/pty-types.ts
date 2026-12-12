@@ -1,0 +1,126 @@
+import type { IPty } from '@lydell/node-pty'
+import type { SerializeAddon as XtermSerializeAddon } from '@xterm/addon-serialize'
+import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import type { RecentPromptRecord } from '../shared/session-prompts.ts'
+import type { NodeStatus, PresetCapabilities } from '../shared/types.ts'
+import type { InteractivePromptMatch, NodeInputWriter } from './input-writer.ts'
+import type { SessionCaptureHandle } from './session-capture.ts'
+
+export const HEADLESS_SCROLLBACK = 5000
+export const DEFAULT_COLS = 120
+export const DEFAULT_ROWS = 32
+
+export const ACTIVE_CHECK_INTERVAL_MS = 300
+export const ACTIVE_CHECK_BG_INTERVAL_MS = 800
+export const ACTIVE_STREAM_CHARS_THRESHOLD = 80
+export const QUIET_SETTLE_MS = 1100
+export const INTERRUPT_RECHECK_MS = 350
+export const USER_ECHO_WINDOW_MS = 900
+export const RESIZE_REDRAW_WINDOW_MS = 900
+export const FLUSH_AFTER_SUBMIT_MS = 800
+export const FLUSH_AFTER_CLEAR_MS = 450
+export const SESSION_SWITCH_WINDOW_MS = 120000
+
+export interface DeferredPrompt {
+  text: string
+  onDelivered?: () => void
+  onFailed?: (error: unknown) => void
+}
+
+export interface LiveNode {
+  nodeId: string
+  taskId: string
+  proc: IPty
+  writer: NodeInputWriter
+  capabilities: PresetCapabilities | null
+  cols: number
+  rows: number
+  headless: HeadlessTerminal
+  serialize: XtermSerializeAddon
+  sgrMouse: boolean
+  sgrPixelsMouse: boolean
+  cursorVisible: boolean
+  kittyFlags: number
+  kittyMainFlags: number
+  kittyAltFlags: number
+  kittyStackMain: number[]
+  kittyStackAlt: number[]
+  emittedReset: boolean
+  pendingSnapshots: Set<() => void>
+  status: NodeStatus
+  bufferChunks: string[]
+  bufferChars: number
+  totalCharOffset: number
+  terminalChunks: string[]
+  terminalChars: number
+  terminalFlushTimer: NodeJS.Timeout | null
+  headlessChunks: string[]
+  headlessChars: number
+  headlessTimer: NodeJS.Timeout | null
+  logPath: string
+  logChunks: string[]
+  logBytes: number
+  logTimer: NodeJS.Timeout | null
+  logWriting: boolean
+  logDirty: boolean
+  userStopped: boolean
+  disposed: boolean
+  exitCode: number | null
+  exitPromise: Promise<void>
+  resolveExit: () => void
+  stopPromise: Promise<void> | null
+  quietTimer: NodeJS.Timeout | null
+  activeCheckTimer: NodeJS.Timeout | null
+  activeOutputChars: number
+  lastResizeAt: number
+  lastSubmitAt: number
+  abortCapture: AbortController
+  sessionCapture: SessionCaptureHandle | null
+  startedAt: number
+  boundSessionId: string | null
+  boundAt: number
+  hasCapturedSessionSinceStart: boolean
+  lastSessionSignalAt: number
+  pendingSwitchAt: number
+  lastPromptSubmitAt: number
+  expectedInitialSessionId: string | null
+  recentPrompts: RecentPromptRecord[]
+  promptDraft: string
+  sessionFlushTimer: NodeJS.Timeout | null
+  promptProbeTimer: NodeJS.Timeout | null
+  draftSlashCommand: boolean
+  lastStatusWrite: number
+  userDraftChars: number
+  userTyping: boolean
+  userComposing: boolean
+  lastUserKeyAt: number
+  pendingCtrlXAt: number
+  userInputSeq: number
+  userIdleTimer: NodeJS.Timeout | null
+  flushTimer: NodeJS.Timeout | null
+  flushingDeferred: boolean
+  deferredPrompts: DeferredPrompt[]
+  lastInteractionKey: string | null
+  activeInteraction: InteractivePromptMatch | null
+}
+
+export type LiveNodeLookup = Pick<Map<string, LiveNode>, 'get' | 'has' | 'values' | 'entries'>
+
+export interface PtyManagerEvents {
+  onTerminal: (nodeId: string, data: string, endOffset: number) => void
+  onNodesChanged: (taskId: string) => void
+  onInteractionChange?: (nodeId: string, detected: InteractivePromptMatch | null) => void
+}
+
+export const isCurrentLiveNode = (live: LiveNodeLookup, entry: LiveNode): boolean =>
+  live.get(entry.nodeId) === entry
+
+type LiveNodeTimerKey = {
+  [K in keyof LiveNode]: LiveNode[K] extends NodeJS.Timeout | null ? K : never
+}[keyof LiveNode]
+
+export const clearTimer = (entry: LiveNode, key: LiveNodeTimerKey): void => {
+  const timer = entry[key]
+  if (timer) clearTimeout(timer)
+  entry[key] = null
+}
