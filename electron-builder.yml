@@ -20,6 +20,8 @@ files:
   - "!docs/**"
   - "!tests/**"
   - "!src/**"
+  - "!**/*.map"
+  - "!node_modules/**/src/**"
 mac:
   category: public.app-category.developer-tools
   icon: resources/icon.icns
