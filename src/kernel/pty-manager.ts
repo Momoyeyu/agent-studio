@@ -46,7 +46,9 @@ export class PtyManager {
   constructor(
     private readonly db: StudioDb,
     private readonly events: PtyManagerEvents,
-    private readonly getEnvForNode: (node: AgentNode) => Record<string, string>
+    private readonly getEnvForNode: (
+      node: AgentNode
+    ) => Record<string, string> | Promise<Record<string, string>>
   ) {
     this.output = new PtyOutputPipeline(db, events.onTerminal, (id) => this.liveNodes.get(id))
     this.screen = new HeadlessScreenManager(
@@ -297,7 +299,7 @@ export class PtyManager {
       trackModel: !node.model?.trim(),
     })
 
-    const env = await buildSpawnEnv(this.getEnvForNode(node), launch.env)
+    const env = await buildSpawnEnv(await this.getEnvForNode(node), launch.env)
     const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
     let proc: IPty
     try {
