@@ -1,0 +1,125 @@
+import { lazy, Suspense } from 'react'
+import { ProjectRail } from './ProjectRail.tsx'
+import { isSkillSyncHealthy } from './settings/settings-sections.ts'
+import { WorkspaceBody } from './WorkspaceBody.tsx'
+import { WorkspaceSettings } from './WorkspaceSettings.tsx'
+import type { WorkspaceShellProps } from './workspace-types.ts'
+
+const loadWorkspaceDialogs = () => import('./WorkspaceDialogs.tsx')
+const WorkspaceDialogs = lazy(() =>
+  loadWorkspaceDialogs().then((m) => ({ default: m.WorkspaceDialogs }))
+)
+
+export const preloadWorkspaceDialogs = loadWorkspaceDialogs
+
+const WorkspacePanelsRow = ({
+  store,
+  selection,
+  settings,
+  panels,
+  dialogs,
+  skillReminder,
+  lifecycle,
+  theme,
+  actions,
+  onOpenReportLink,
+}: WorkspaceShellProps & { onOpenReportLink: (url: string) => void }) => {
+  const { project, task, node, rootNode, handoff, interaction } = selection
+  const showSkillDot =
+    skillReminder.skillStatus !== null && !isSkillSyncHealthy(skillReminder.skillStatus)
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <ProjectRail
+        projects={store.projects}
+        selectedProjectId={store.selectedProjectId}
+        settingsOpen={settings.settingsOpen}
+        settingsGearRef={settings.settingsGearRef}
+        theme={theme.theme}
+        showSkillDot={showSkillDot}
+        onSelectProject={actions.selectProject}
+        onNewProject={dialogs.openProject}
+        onRenameProject={dialogs.setRenameProject}
+        onDeleteProject={dialogs.setDeleteProject}
+        onToggleTheme={theme.toggleTheme}
+        onToggleSettings={settings.toggleSettings}
+      />
+
+      <WorkspaceBody
+        settingsOpen={settings.settingsOpen}
+        panels={panels}
+        nodes={store.nodes}
+        presets={store.presets}
+        interactionsByNode={store.interactionsByNode}
+        selectedNodeId={store.selectedNodeId}
+        project={project}
+        task={task}
+        node={node}
+        rootNode={rootNode}
+        handoff={handoff}
+        interaction={interaction}
+        startingNodeId={lifecycle.startingNodeId}
+        retryingHandoffNodeId={lifecycle.retryingHandoffNodeId}
+        error={store.error}
+        ready={store.ready}
+        reports={store.reports}
+        reportsLoading={store.reportsLoading}
+        onSelectNode={store.selectNodeAndMarkRead}
+        onStartNode={actions.startNode}
+        onRetryHandoff={lifecycle.retryHandoff}
+        onRecruitNode={dialogs.setRecruitParent}
+        onRecruitRoot={actions.recruitRoot}
+        onHandoffNode={dialogs.setHandoffNode}
+        onDeleteNode={dialogs.setDeleteNode}
+        onShowHandoffDetail={dialogs.setHandoffDetailNodeId}
+        onNewProject={dialogs.openProject}
+        onNewTask={dialogs.openTask}
+        onError={actions.reportError}
+        onDeleteReport={store.deleteReport}
+        onOpenReportLink={onOpenReportLink}
+        onTerminalData={store.onTerminalData}
+        onNodeLifecycle={store.onNodeLifecycle}
+      />
+
+      <WorkspaceSettings
+        settings={settings}
+        presets={store.presets}
+        theme={theme.theme}
+        onThemeChange={theme.setTheme}
+        skillReminder={skillReminder}
+        panels={panels}
+        recoveryStatus={store.recoveryStatus}
+        onRetryFailedRecovery={store.retryFailedRecovery}
+        kernelReady={store.ready}
+      />
+    </div>
+  )
+}
+
+const WorkspaceOverlays = ({ store, selection, settings, dialogs }: WorkspaceShellProps) => (
+  <Suspense fallback={null}>
+    <WorkspaceDialogs
+      presets={store.presets}
+      selectedProjectId={store.selectedProjectId}
+      currentTaskName={selection.task?.name ?? null}
+      handoffDetail={selection.handoffDetail}
+      handoffDetailNodeName={selection.handoffDetailNodeName}
+      dialogs={dialogs}
+      settingsExitPending={settings.hasPendingSettingsExit}
+      onSelectCreatedTask={store.selectCreatedTask}
+      onSelectNode={store.selectNode}
+      onUpsertNode={store.upsertNode}
+      onConfirmSettingsExit={settings.confirmSettingsExit}
+      onCancelSettingsExit={settings.cancelSettingsExit}
+    />
+  </Suspense>
+)
+
+export const WorkspaceContent = (
+  props: WorkspaceShellProps & { onOpenReportLink: (url: string) => void }
+) => (
+  <>
+    <WorkspacePanelsRow {...props} />
+    <WorkspaceOverlays {...props} />
+  </>
+)

@@ -1,24 +1,12 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import type * as React from 'react'
-import { useEffect, useId, useState } from 'react'
-import {
-  Badge,
-  Button,
-  ConfirmDialog,
-  ErrorAlert,
-  Field,
-  formatErrorMessage,
-  IconButton,
-  Input,
-  Select,
-  useToast,
-} from '@/ui'
-import { permissionModesForPreset } from '../../../../shared/presets.ts'
+import { useEffect, useState } from 'react'
+import { Button, ConfirmDialog, formatErrorMessage, useToast } from '@/ui'
 import type { CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import { CliIcon } from '../icons.tsx'
+import { PresetAliasForm } from './PresetAliasForm.tsx'
+import { BuiltinPresetRow, CustomPresetRow } from './PresetRows.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
-import { SettingRow } from './SettingRow.tsx'
 import {
   type AliasFormState,
   aliasFormFromPreset,
@@ -33,13 +21,22 @@ export interface PresetsSectionProps {
   onDirtyChange: (dirty: boolean) => void
 }
 
-export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsSectionProps) => {
-  const toast = useToast()
-  const aliasIdField = useId()
-  const displayNameField = useId()
-  const basePresetField = useId()
-  const commandField = useId()
+const submitAliasForm = async (
+  form: AliasFormState,
+  presets: CommandPreset[]
+): Promise<{ error: string } | { savedId: string; editing: boolean }> => {
+  const validation = validateAliasForm(form, presets)
+  if (!validation.ok) return { error: validation.error }
+  const existingEnv = form.editingId ? presets.find((p) => p.id === form.editingId)?.env : undefined
+  await api.upsertPreset({
+    ...validation.input,
+    ...(existingEnv ? { env: existingEnv } : {}),
+  })
+  return { savedId: validation.input.id, editing: Boolean(form.editingId) }
+}
 
+const usePresetAliasForm = ({ presets, resetSignal, onDirtyChange }: PresetsSectionProps) => {
+  const toast = useToast()
   const [formOpen, setFormOpen] = useState(false)
   const [form, setForm] = useState<AliasFormState>(() => createEmptyAliasForm())
   const [baseline, setBaseline] = useState<AliasFormState>(() => createEmptyAliasForm())
@@ -59,20 +56,10 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
     setError('')
   }, [resetSignal])
 
-  const builtinPresets = presets.filter((p) => p.is_builtin)
-  const customPresets = presets.filter((p) => !p.is_builtin)
-  const baseOptions = presets.filter((p) => !p.base_preset_id && p.id !== form.editingId)
-
-  const openCreate = () => {
-    const next = createEmptyAliasForm(builtinPresets[0]?.id ?? 'claude')
-    setForm(next)
-    setBaseline(next)
-    setError('')
-    setFormOpen(true)
-  }
-
-  const openEdit = (preset: CommandPreset) => {
-    const next = aliasFormFromPreset(preset)
+  const openForm = (preset?: CommandPreset) => {
+    const next = preset
+      ? aliasFormFromPreset(preset)
+      : createEmptyAliasForm(presets.find((p) => p.is_builtin)?.id ?? 'claude')
     setForm(next)
     setBaseline(next)
     setError('')
@@ -88,24 +75,17 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
   const saveAlias = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
-    const validation = validateAliasForm(form, presets)
-    if (!validation.ok) {
-      setError(validation.error)
-      return
-    }
-    const existingEnv = form.editingId
-      ? presets.find((p) => p.id === form.editingId)?.env
-      : undefined
     setBusy(true)
     setError('')
     try {
-      await api.upsertPreset({
-        ...validation.input,
-        ...(existingEnv ? { env: existingEnv } : {}),
-      })
+      const result = await submitAliasForm(form, presets)
+      if ('error' in result) {
+        setError(result.error)
+        return
+      }
       setFormOpen(false)
       toast.success(
-        form.editingId ? `已更新别名 ${validation.input.id}` : `已创建别名 ${validation.input.id}`
+        result.editing ? `已更新别名 ${result.savedId}` : `已创建别名 ${result.savedId}`
       )
     } catch (err) {
       setError(formatErrorMessage(err))
@@ -121,38 +101,41 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
     toast.success(`已删除别名 ${deleting.id}`)
   }
 
+  return {
+    formOpen,
+    form,
+    setForm,
+    error,
+    busy,
+    deleting,
+    setDeleting,
+    openForm,
+    closeForm,
+    saveAlias,
+    removePreset,
+  }
+}
+
+export const PresetsSection = (props: PresetsSectionProps) => {
+  const { presets } = props
+  const alias = usePresetAliasForm(props)
+  const builtinPresets = presets.filter((p) => p.is_builtin)
+  const customPresets = presets.filter((p) => !p.is_builtin)
+  const baseOptions = presets.filter((p) => !p.base_preset_id && p.id !== alias.form.editingId)
+
   return (
     <>
       <SettingGroup caption="内置 CLI 预设">
-        {builtinPresets.map((preset) => {
-          const modes = permissionModesForPreset(preset)
-            .map((m) => m.label)
-            .join(' · ')
-          return (
-            <SettingRow
-              key={preset.id}
-              title={
-                <span className="inline-flex items-center gap-2.5">
-                  <CliIcon presetId={preset.id} presets={presets} size={18} />
-                  {preset.display_name}
-                </span>
-              }
-              description={modes ? `权限模式：${modes}` : undefined}
-              control={
-                <code className="rounded-[var(--as-radius-xs)] border border-line bg-app px-2.5 py-1 font-mono text-[12px] text-muted">
-                  {preset.command}
-                </code>
-              }
-            />
-          )
-        })}
+        {builtinPresets.map((preset) => (
+          <BuiltinPresetRow key={preset.id} preset={preset} presets={presets} />
+        ))}
       </SettingGroup>
 
       <SettingGroup
         caption="自定义别名"
         action={
-          !formOpen ? (
-            <Button variant="secondary" size="sm" onClick={openCreate}>
+          !alias.formOpen ? (
+            <Button variant="secondary" size="sm" onClick={() => alias.openForm()}>
               <Plus />
               新建别名
             </Button>
@@ -165,126 +148,38 @@ export const PresetsSection = ({ presets, resetSignal, onDirtyChange }: PresetsS
           </div>
         ) : (
           customPresets.map((preset) => (
-            <SettingRow
+            <CustomPresetRow
               key={preset.id}
-              title={
-                <span className="inline-flex items-center gap-2.5">
-                  <CliIcon presetId={preset.id} presets={presets} size={18} />
-                  {preset.display_name}
-                </span>
-              }
-              badge={
-                <>
-                  <Badge mono>{preset.id}</Badge>
-                  {preset.base_preset_id && (
-                    <Badge surface="fill-1">继承 {preset.base_preset_id}</Badge>
-                  )}
-                </>
-              }
-              description={
-                <code className="font-mono text-[12px] break-all text-muted">
-                  {[preset.command, ...preset.args].join(' ')}
-                </code>
-              }
-              control={
-                <>
-                  <Button variant="ghost" size="sm" onClick={() => openEdit(preset)}>
-                    <Pencil />
-                    编辑
-                  </Button>
-                  <IconButton
-                    size="sm"
-                    tooltip={`删除 ${preset.id}`}
-                    aria-label={`删除 ${preset.id}`}
-                    onClick={() => setDeleting(preset)}
-                    className="hover:text-danger"
-                  >
-                    <Trash2 />
-                  </IconButton>
-                </>
-              }
+              preset={preset}
+              presets={presets}
+              onEdit={alias.openForm}
+              onDelete={alias.setDeleting}
             />
           ))
         )}
       </SettingGroup>
 
-      {formOpen && (
-        <SettingGroup caption={form.editingId ? `编辑别名 · ${form.editingId}` : '新建别名'}>
-          <form onSubmit={saveAlias} className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2">
-            <Field
-              label="Alias ID"
-              htmlFor={aliasIdField}
-              required
-              hint={
-                form.editingId ? 'Alias ID 为主键，编辑时不可修改' : '字母或数字开头，可包含 _ 或 -'
-              }
-            >
-              <Input
-                id={aliasIdField}
-                placeholder="例如 claude-fast"
-                value={form.id}
-                disabled={form.editingId !== null}
-                onChange={(e) => setForm((prev) => ({ ...prev, id: e.target.value }))}
-              />
-            </Field>
-            <Field label="显示名称" htmlFor={displayNameField} hint="留空则使用 Alias ID">
-              <Input
-                id={displayNameField}
-                placeholder="例如 Claude 快速模式"
-                value={form.displayName}
-                onChange={(e) => setForm((prev) => ({ ...prev, displayName: e.target.value }))}
-              />
-            </Field>
-            <Field label="继承预设" htmlFor={basePresetField} className="sm:col-span-2">
-              <Select
-                id={basePresetField}
-                value={form.basePresetId}
-                onChange={(e) => setForm((prev) => ({ ...prev, basePresetId: e.target.value }))}
-              >
-                <option value="">不继承（纯命令）</option>
-                {baseOptions.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    继承：{p.display_name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field
-              label="启动命令"
-              htmlFor={commandField}
-              required
-              hint="可附带启动参数，支持引号包裹带空格的路径"
-              className="sm:col-span-2"
-            >
-              <Input
-                id={commandField}
-                placeholder="例如 claude --model sonnet"
-                value={form.command}
-                onChange={(e) => setForm((prev) => ({ ...prev, command: e.target.value }))}
-              />
-            </Field>
-            <ErrorAlert message={error} className="sm:col-span-2" />
-            <div className="flex items-center justify-end gap-2.5 sm:col-span-2">
-              <Button variant="ghost" size="sm" onClick={closeForm} disabled={busy}>
-                取消
-              </Button>
-              <Button type="submit" size="sm" loading={busy}>
-                {form.editingId ? '保存修改' : '创建别名'}
-              </Button>
-            </div>
-          </form>
-        </SettingGroup>
+      {alias.formOpen && (
+        <PresetAliasForm
+          form={alias.form}
+          onFormChange={alias.setForm}
+          baseOptions={baseOptions}
+          error={alias.error}
+          busy={alias.busy}
+          onSubmit={(e) => void alias.saveAlias(e)}
+          onCancel={alias.closeForm}
+        />
       )}
 
-      {deleting && (
+      {alias.deleting && (
         <ConfirmDialog
-          title={`删除别名「${deleting.display_name}」？`}
-          description={`将移除自定义别名 ${deleting.id}。已在运行的 Agent 不受影响，但之后新建或切换 Agent 时将无法再选择该别名。`}
+          title={`删除别名「${alias.deleting.display_name}」？`}
+          description={`将移除自定义别名 ${alias.deleting.id}。已在运行的 Agent 不受影响，但之后新建或切换 Agent 时将无法再选择该别名。`}
           confirmLabel="删除"
           cancelLabel="取消"
           danger
-          onClose={() => setDeleting(null)}
-          onConfirm={removePreset}
+          onClose={() => alias.setDeleting(null)}
+          onConfirm={alias.removePreset}
         />
       )}
     </>
