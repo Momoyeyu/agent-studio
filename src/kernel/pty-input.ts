@@ -10,7 +10,6 @@ import {
 } from '../shared/terminal.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
-import { encodeTerminalKey, encodeTerminalKeySteps } from './input-writer.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
   clearTimer,
@@ -23,6 +22,7 @@ import {
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
+import { encodeTerminalKey, encodeTerminalKeySteps } from './terminal-keys.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
 const ESC = '\u001b'
