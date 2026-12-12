@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api } from './api.ts'
 
 export type AppTheme = 'dark' | 'light'
 
 const STORAGE_KEY = 'agent-studio-theme'
+const IS_WINDOWS = api.platform === 'win32'
 
 export const readStoredTheme = (): AppTheme => {
   try {
@@ -26,11 +28,12 @@ export const useTheme = () => {
     } catch {
       // Storage may be unavailable in restricted contexts.
     }
+    if (IS_WINDOWS) void api.syncTheme(theme).catch(() => undefined)
   }, [theme])
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
   }, [])
 
-  return { theme, setTheme, toggleTheme }
+  return useMemo(() => ({ theme, setTheme, toggleTheme }), [theme, toggleTheme])
 }

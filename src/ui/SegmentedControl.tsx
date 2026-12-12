@@ -19,6 +19,75 @@ export interface SegmentedControlProps {
   'aria-label'?: string
 }
 
+const handleSegmentKeyDown = (
+  event: React.KeyboardEvent<HTMLButtonElement>,
+  index: number,
+  enabledIndexes: number[],
+  options: SegmentedControlOption[],
+  itemRefs: React.RefObject<Array<HTMLButtonElement | null>>,
+  onChange: (value: string) => void
+) => {
+  const selectIndex = (target: number | undefined) => {
+    if (target === undefined) return
+    const opt = options[target]
+    if (!opt) return
+    onChange(opt.value)
+    itemRefs.current[target]?.focus()
+  }
+  const moveFocus = (delta: number) => {
+    if (enabledIndexes.length === 0) return
+    const currentPos = Math.max(0, enabledIndexes.indexOf(index))
+    const nextPos = (currentPos + delta + enabledIndexes.length) % enabledIndexes.length
+    selectIndex(enabledIndexes[nextPos])
+  }
+
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveFocus(1)
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveFocus(-1)
+  } else if (event.key === 'Home' && enabledIndexes.length > 0) {
+    event.preventDefault()
+    selectIndex(enabledIndexes[0])
+  } else if (event.key === 'End' && enabledIndexes.length > 0) {
+    event.preventDefault()
+    selectIndex(enabledIndexes.at(-1))
+  }
+}
+
+const SingleSegment = ({
+  option,
+  size,
+  className,
+  ariaLabel,
+}: {
+  option: SegmentedControlOption | undefined
+  size: 'sm' | 'md'
+  className?: string
+  ariaLabel?: string
+}) => (
+  <div
+    role="radiogroup"
+    aria-label={ariaLabel}
+    className={cn(
+      'flex rounded-[var(--as-radius-sm)] border border-line bg-app p-1 opacity-75',
+      size === 'sm' ? 'min-h-[32px]' : 'min-h-[38px]',
+      className
+    )}
+  >
+    <span
+      className={cn(
+        'flex flex-1 items-center justify-center rounded-[var(--as-radius-xs)] bg-fill-2 px-3 py-1.5 font-medium whitespace-nowrap text-muted select-none',
+        size === 'sm' ? 'text-[12.5px]' : 'text-[13px]'
+      )}
+      title={option?.title ?? option?.label}
+    >
+      {option?.label}
+    </span>
+  </div>
+)
+
 export const SegmentedControl = ({
   options,
   value,
@@ -31,75 +100,16 @@ export const SegmentedControl = ({
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   if (options.length === 0) return null
-
-  const wrap = options.length >= 4
-
   if (options.length === 1) {
-    const only = options[0]
     return (
-      <div
-        role="radiogroup"
-        aria-label={ariaLabel}
-        className={cn(
-          'flex rounded-[var(--as-radius-sm)] border border-line bg-app p-1 opacity-75',
-          size === 'sm' ? 'min-h-[32px]' : 'min-h-[38px]',
-          className
-        )}
-      >
-        <span
-          className={cn(
-            'flex flex-1 items-center justify-center rounded-[var(--as-radius-xs)] bg-fill-2 px-3 py-1.5 font-medium whitespace-nowrap text-muted select-none',
-            size === 'sm' ? 'text-[12.5px]' : 'text-[13px]'
-          )}
-          title={only?.title ?? only?.label}
-        >
-          {only?.label}
-        </span>
-      </div>
+      <SingleSegment option={options[0]} size={size} className={className} ariaLabel={ariaLabel} />
     )
   }
 
+  const wrap = options.length >= 4
   const enabledIndexes = options
     .map((opt, index) => (!disabled && !opt.disabled ? index : -1))
     .filter((index) => index >= 0)
-
-  const moveFocus = (fromIndex: number, delta: number) => {
-    if (enabledIndexes.length === 0) return
-    const currentPos = Math.max(0, enabledIndexes.indexOf(fromIndex))
-    const nextPos = (currentPos + delta + enabledIndexes.length) % enabledIndexes.length
-    const nextIndex = enabledIndexes[nextPos]
-    if (nextIndex === undefined) return
-    const nextOption = options[nextIndex]
-    if (!nextOption) return
-    onChange(nextOption.value)
-    itemRefs.current[nextIndex]?.focus()
-  }
-
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
-      event.preventDefault()
-      moveFocus(index, 1)
-    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      moveFocus(index, -1)
-    } else if (event.key === 'Home' && enabledIndexes.length > 0) {
-      event.preventDefault()
-      const first = enabledIndexes[0]
-      const opt = first !== undefined ? options[first] : undefined
-      if (first !== undefined && opt) {
-        onChange(opt.value)
-        itemRefs.current[first]?.focus()
-      }
-    } else if (event.key === 'End' && enabledIndexes.length > 0) {
-      event.preventDefault()
-      const last = enabledIndexes.at(-1)
-      const opt = last !== undefined ? options[last] : undefined
-      if (last !== undefined && opt) {
-        onChange(opt.value)
-        itemRefs.current[last]?.focus()
-      }
-    }
-  }
 
   return (
     <div
@@ -136,7 +146,9 @@ export const SegmentedControl = ({
             tabIndex={selected || (!options.some((o) => o.value === value) && index === 0) ? 0 : -1}
             title={opt.title ?? opt.label}
             onClick={() => onChange(opt.value)}
-            onKeyDown={(e) => handleKeyDown(e, index)}
+            onKeyDown={(e) =>
+              handleSegmentKeyDown(e, index, enabledIndexes, options, itemRefs, onChange)
+            }
             className={cn(
               'flex cursor-default items-center justify-center rounded-[var(--as-radius-xs)] px-3 py-1.5 font-medium whitespace-nowrap transition-colors select-none',
               'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring disabled:pointer-events-none disabled:opacity-40',

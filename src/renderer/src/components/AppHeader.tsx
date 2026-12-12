@@ -14,7 +14,6 @@ import { TaskSwitcher } from './TaskSwitcher.tsx'
 export const RAIL_WIDTH = 56
 export const SETTINGS_SIDEBAR_WIDTH = 224
 const IS_MAC = api.platform === 'darwin'
-export const IS_WINDOWS = api.platform === 'win32'
 
 const reportsToggleTooltip = (open: boolean, unreadCount: number): string => {
   if (open) return '收起关键汇报'

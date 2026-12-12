@@ -7,6 +7,8 @@ export const resolveReportNodeRole = (
   fallbackRole?: NodeRole | null
 ): NodeRole | null => userReport.node_role ?? fallbackRole ?? null
 
+export const SIDEBAR_MIN_WIDTH = 220
+export const SIDEBAR_MAX_WIDTH = 440
 export const REPORTS_PANEL_OPEN_STORAGE_KEY = 'agent-studio-reports-panel-open'
 export const REPORTS_PANEL_WIDTH_STORAGE_KEY = 'agent-studio-reports-panel-width'
 export const REPORTS_PANEL_DEFAULT_WIDTH = 360
