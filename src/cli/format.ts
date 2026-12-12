@@ -1,4 +1,4 @@
-import type { AgentNode, NodeKeyResult } from '../shared/types.ts'
+import type { AgentNode, NodeInteractionState, NodeKeyResult } from '../shared/types.ts'
 
 const STATUS_GLYPHS: Record<string, string> = {
   running: '●',
@@ -29,13 +29,20 @@ export const printTree = (taskName: string, nodes: AgentNode[]) => {
   walk(null, '')
 }
 
+export const formatInteraction = (interaction: NodeInteractionState): string => {
+  const tag = interaction.escalated_to_user ? '已上报用户' : '等待交互'
+  const note = interaction.escalation_note ? ` — ${interaction.escalation_note}` : ''
+  return `[${tag}: ${interaction.label}]${note}`
+}
+
 export const printKeyResult = (result: NodeKeyResult) => {
   console.log(`Sent ${result.sent_steps} step(s) to ${result.node_id}`)
-  if (result.interaction_after) {
-    const tag = result.interaction_after.escalated_to_user ? '已上报用户' : '等待交互'
-    console.log(`[${tag}: ${result.interaction_after.label}]`)
-  }
+  if (result.interaction_after) console.log(formatInteraction(result.interaction_after))
   if (result.screen_after) console.log(result.screen_after)
+}
+
+export const printJson = (data: unknown) => {
+  console.log(JSON.stringify(data))
 }
 
 export const USAGE = `studio — Agent Studio team CLI
