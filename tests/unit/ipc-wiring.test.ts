@@ -30,7 +30,9 @@ describe('IPC wiring contracts', () => {
   it('maps every forwarded IPC channel to an existing IPC key and kernel RPC method', () => {
     const mainIpc = readSrc('main/ipc.ts')
     const rpcMethods = new Set(
-      matchGroups(readSrc('kernel/server.ts'), /case '([^']+)':/g).map(([method]) => method)
+      matchGroups(readSrc('kernel/control-rpc.ts'), /^ {2}(?:case )?'?([a-zA-Z][\w.]*)'?:/gm).map(
+        ([method]) => method
+      )
     )
     const tableBody =
       mainIpc.match(/const RPC_FORWARD_CHANNELS = \[([\s\S]*?)\] as const/)?.[1] ?? ''
@@ -39,7 +41,7 @@ describe('IPC wiring contracts', () => {
     expect(rows.length).toBeGreaterThan(20)
     for (const [ipcKey, method] of rows) {
       expect(Object.hasOwn(IPC, ipcKey), `unknown IPC.${ipcKey}`).toBe(true)
-      expect(rpcMethods.has(method), `kernel server.ts has no case '${method}'`).toBe(true)
+      expect(rpcMethods.has(method), `kernel control-rpc.ts has no route '${method}'`).toBe(true)
     }
   })
 })
