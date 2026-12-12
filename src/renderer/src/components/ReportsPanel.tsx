@@ -1,315 +1,13 @@
-import { ArrowDown, Check, Copy, MessageSquareText, PanelRightClose, Trash2 } from 'lucide-react'
+import { ArrowDown, PanelRightClose } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, ConfirmDialog, cn, IconButton, ResizeHandle, Tooltip, useCopy } from '@/ui'
-import type { AgentNode, CommandPreset, NodeRole } from '../../../shared/types.ts'
-import { type MarkdownBlock, type MarkdownInline, parseMarkdown } from '../report-markdown.ts'
+import { Badge, Button, ConfirmDialog, IconButton, ResizeHandle } from '@/ui'
+import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
 import {
-  formatReportMarkdown,
-  formatReportTimestamp,
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
-  resolveReportNodeRole,
   type UserReport,
 } from '../reports-types.ts'
-import { CliIcon, RoleBadge } from './icons.tsx'
-
-const REPORT_USAGE_SNIPPET = 'studio report --user --title "结论标题" "关键结果..."'
-
-const InlineContent = ({
-  nodes,
-  onOpenLink,
-}: {
-  nodes: MarkdownInline[]
-  onOpenLink: (url: string) => void
-}) => (
-  <>
-    {nodes.map((node, index) => {
-      const key = `${node.type}:${index}`
-      switch (node.type) {
-        case 'text':
-          return node.text
-        case 'code':
-          return (
-            <code
-              key={key}
-              className="rounded-[5px] border border-line/70 bg-fill-2 px-1 py-0.5 font-mono text-[0.88em] break-words text-ink"
-            >
-              {node.text}
-            </code>
-          )
-        case 'strong':
-          return (
-            <strong key={key} className="font-semibold text-ink">
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
-            </strong>
-          )
-        case 'emphasis':
-          return (
-            <em key={key}>
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
-            </em>
-          )
-        case 'strikethrough':
-          return (
-            <del key={key} className="text-muted line-through">
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
-            </del>
-          )
-        case 'link':
-          return (
-            <a
-              key={key}
-              href={node.url}
-              onClick={(event) => {
-                event.preventDefault()
-                onOpenLink(node.url)
-              }}
-              className="cursor-pointer break-all text-accent underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent"
-            >
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
-            </a>
-          )
-        default:
-          return null
-      }
-    })}
-  </>
-)
-
-const HEADING_CLASSES: Record<number, string> = {
-  1: 'text-[15px] font-semibold tracking-tight text-ink',
-  2: 'text-[14px] font-semibold tracking-tight text-ink',
-  3: 'text-[13.5px] font-semibold text-ink',
-  4: 'text-[13px] font-semibold text-ink',
-  5: 'text-[13px] font-semibold text-ink',
-  6: 'text-[12.5px] font-semibold text-muted',
-}
-
-const BlockContent = ({
-  blocks,
-  onOpenLink,
-  inListItem = false,
-}: {
-  blocks: MarkdownBlock[]
-  onOpenLink: (url: string) => void
-  inListItem?: boolean
-}) => (
-  <>
-    {blocks.map((block, index) => {
-      const key = `${block.type}:${index}`
-      switch (block.type) {
-        case 'heading': {
-          const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
-          return (
-            <Tag key={key} className={cn('break-words', HEADING_CLASSES[block.level])}>
-              <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
-            </Tag>
-          )
-        }
-        case 'paragraph':
-          if (inListItem && blocks.length === 1) {
-            return <InlineContent key={key} nodes={block.children} onOpenLink={onOpenLink} />
-          }
-          return (
-            <p key={key} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
-            </p>
-          )
-        case 'code':
-          return (
-            <div
-              key={key}
-              className="overflow-hidden rounded-[var(--as-radius-xs)] border border-line bg-app"
-            >
-              {block.language && (
-                <div className="border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint">
-                  {block.language}
-                </div>
-              )}
-              <pre className="as-scroll overflow-x-auto p-2.5 font-mono text-[12px] leading-relaxed text-ink">
-                <code>{block.code}</code>
-              </pre>
-            </div>
-          )
-        case 'blockquote':
-          return (
-            <blockquote
-              key={key}
-              className="space-y-1.5 border-l-2 border-line-strong pl-3 text-muted"
-            >
-              <BlockContent blocks={block.children} onOpenLink={onOpenLink} />
-            </blockquote>
-          )
-        case 'list': {
-          const Tag = block.ordered ? 'ol' : 'ul'
-          return (
-            <Tag
-              key={key}
-              start={block.ordered ? block.start : undefined}
-              className={cn(
-                'space-y-1 pl-5',
-                block.ordered ? 'list-decimal' : 'list-disc',
-                'marker:text-muted'
-              )}
-            >
-              {block.items.map((item, itemIndex) => (
-                <li
-                  // biome-ignore lint/suspicious/noArrayIndexKey: static parsed Markdown list items
-                  key={itemIndex}
-                  className="pl-0.5 break-words [&_p]:whitespace-pre-wrap"
-                >
-                  <div className="space-y-1.5">
-                    <BlockContent blocks={item} onOpenLink={onOpenLink} inListItem />
-                  </div>
-                </li>
-              ))}
-            </Tag>
-          )
-        }
-        case 'table':
-          return (
-            <div
-              key={key}
-              className="as-scroll overflow-x-auto rounded-[var(--as-radius-xs)] border border-line"
-            >
-              <table className="w-full border-collapse text-left text-[12.5px] leading-snug">
-                <thead className="bg-fill-2 text-ink">
-                  <tr>
-                    {block.header.map((cell, cellIndex) => (
-                      <th
-                        // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table columns
-                        key={cellIndex}
-                        style={{ textAlign: block.align[cellIndex] ?? 'left' }}
-                        className="border-b border-line px-2.5 py-1.5 font-semibold"
-                      >
-                        <InlineContent nodes={cell} onOpenLink={onOpenLink} />
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, rowIndex) => (
-                    <tr
-                      // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table rows
-                      key={rowIndex}
-                      className="border-b border-line/60 last:border-b-0"
-                    >
-                      {row.map((cell, cellIndex) => (
-                        <td
-                          // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table columns
-                          key={cellIndex}
-                          style={{ textAlign: block.align[cellIndex] ?? 'left' }}
-                          className="px-2.5 py-1.5 align-top text-ink"
-                        >
-                          <InlineContent nodes={cell} onOpenLink={onOpenLink} />
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        case 'hr':
-          return <hr key={key} className="border-line" />
-        default:
-          return null
-      }
-    })}
-  </>
-)
-
-const ReportCard = memo(function ReportCard({
-  userReport,
-  node,
-  presets,
-  now,
-  onOpenLink,
-  onDelete,
-}: {
-  userReport: UserReport
-  node: AgentNode | undefined
-  presets: CommandPreset[]
-  now: number
-  onOpenLink: (url: string) => void
-  onDelete: (userReport: UserReport) => void
-}) {
-  const { copied, copy } = useCopy()
-  const blocks = useMemo(() => parseMarkdown(userReport.body), [userReport.body])
-  const time = useMemo(
-    () => formatReportTimestamp(userReport.created_at, now),
-    [userReport.created_at, now]
-  )
-  const title = userReport.title?.trim()
-  const emoji = userReport.emoji?.trim()
-  const presetId = userReport.preset_id ?? node?.preset_id ?? 'custom'
-  const senderName = userReport.node_name.trim() || node?.name || 'Agent'
-  const senderRole = resolveReportNodeRole(
-    userReport as UserReport & { node_role?: NodeRole | null },
-    node?.role
-  )
-  const isoTime = Number.isNaN(new Date(userReport.created_at).getTime())
-    ? undefined
-    : new Date(userReport.created_at).toISOString()
-
-  return (
-    <article className="group rounded-[var(--as-radius-md)] border border-line bg-elevated/70 p-3 transition-colors hover:border-line-strong">
-      <header className="mb-2 flex items-center gap-2">
-        {emoji ? (
-          <span
-            aria-hidden="true"
-            className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[6px] border border-line bg-fill-1 text-[13px]"
-          >
-            {emoji}
-          </span>
-        ) : (
-          <CliIcon
-            presetId={presetId}
-            presets={presets}
-            startupCommand={node?.startup_command}
-            size={22}
-          />
-        )}
-        <span className="min-w-0 truncate text-[13px] font-medium text-ink" title={senderName}>
-          {senderName}
-        </span>
-        {senderRole === 'leader' && <RoleBadge role={senderRole} size={12} />}
-        <time
-          dateTime={isoTime}
-          title={time.absolute}
-          className="ml-auto shrink-0 text-[11.5px] text-faint"
-        >
-          {time.relative}
-        </time>
-        <div className="flex shrink-0 items-center gap-0.5 opacity-75 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <IconButton
-            size="xs"
-            tooltip={copied ? '已复制' : '复制 Markdown'}
-            onClick={() => void copy(formatReportMarkdown(userReport), '已复制 Markdown')}
-          >
-            {copied ? <Check className="text-success" /> : <Copy />}
-          </IconButton>
-          <IconButton
-            size="xs"
-            tooltip="删除汇报"
-            className="hover:text-danger"
-            onClick={() => onDelete(userReport)}
-          >
-            <Trash2 />
-          </IconButton>
-        </div>
-      </header>
-      {title && (
-        <h3 className="mb-1.5 text-[13.5px] leading-snug font-semibold break-words text-ink">
-          {title}
-        </h3>
-      )}
-      <div className="space-y-2 text-[13px] leading-relaxed text-ink">
-        <BlockContent blocks={blocks} onOpenLink={onOpenLink} />
-      </div>
-    </article>
-  )
-})
+import { ReportCard, type ReportSender, ReportsEmptyState } from './ReportCard.tsx'
 
 export interface ReportsPanelProps {
   taskId: string
@@ -327,42 +25,42 @@ export interface ReportsPanelProps {
   onOpenLink: (url: string) => void
 }
 
-export const ReportsPanel = ({
-  taskId,
-  reports,
-  nodes,
-  presets,
-  loading,
-  width,
-  resizing,
-  onResizeStart,
-  onWidthChange,
-  onResetWidth,
-  onCollapse,
-  onDeleteReport,
-  onOpenLink,
-}: ReportsPanelProps) => {
-  const { copy } = useCopy()
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  const prevTaskIdRef = useRef(taskId)
-  const prevLastKeyRef = useRef<string | null>(null)
-  const [now, setNow] = useState(() => Date.now())
-  const [syncedReports, setSyncedReports] = useState(reports)
-  const [pendingDeleteReport, setPendingDeleteReport] = useState<UserReport | null>(null)
-  const [hasNewBelow, setHasNewBelow] = useState(false)
+const toSender = (node: AgentNode): ReportSender => ({
+  name: node.name,
+  role: node.role,
+  presetId: node.preset_id,
+  startupCommand: node.startup_command,
+})
 
-  if (syncedReports !== reports) {
-    setSyncedReports(reports)
-    setNow(Date.now())
+const isSameSender = (a: ReportSender, b: ReportSender) =>
+  a.name === b.name &&
+  a.role === b.role &&
+  a.presetId === b.presetId &&
+  a.startupCommand === b.startupCommand
+
+// Keep sender identities stable across status/unread flips so memoized ReportCards skip re-parsing.
+const useReportSenders = (nodes: AgentNode[]) => {
+  const cacheRef = useRef(new Map<string, ReportSender>())
+  return useMemo(() => {
+    const prev = cacheRef.current
+    const next = new Map<string, ReportSender>()
+    for (const node of nodes) {
+      const candidate = toSender(node)
+      const existing = prev.get(node.id)
+      next.set(node.id, existing && isSameSender(existing, candidate) ? existing : candidate)
+    }
+    cacheRef.current = next
+    return next
+  }, [nodes])
+}
+
+const useRelativeClock = (reports: UserReport[]) => {
+  const [clock, setClock] = useState(() => ({ reports, now: Date.now() }))
+  if (clock.reports !== reports) {
+    setClock({ reports, now: Date.now() })
   }
-
-  const nodesById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes])
-  const lastReport = reports[reports.length - 1]
-  const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
-
   useEffect(() => {
-    const syncNow = () => setNow(Date.now())
+    const syncNow = () => setClock((prev) => ({ ...prev, now: Date.now() }))
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') syncNow()
     }
@@ -375,6 +73,15 @@ export const ReportsPanel = ({
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])
+  return clock.now
+}
+
+const useReportsAutoScroll = (taskId: string, loading: boolean, lastReportKey: string | null) => {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+  const prevTaskIdRef = useRef(taskId)
+  const prevLastKeyRef = useRef<string | null>(null)
+  const [hasNewBelow, setHasNewBelow] = useState(false)
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
@@ -413,6 +120,35 @@ export const ReportsPanel = ({
     if (nearBottom) setHasNewBelow(false)
   }
 
+  return { scrollRef, hasNewBelow, scrollToBottom, handleScroll }
+}
+
+export const ReportsPanel = memo(function ReportsPanel({
+  taskId,
+  reports,
+  nodes,
+  presets,
+  loading,
+  width,
+  resizing,
+  onResizeStart,
+  onWidthChange,
+  onResetWidth,
+  onCollapse,
+  onDeleteReport,
+  onOpenLink,
+}: ReportsPanelProps) {
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<UserReport | null>(null)
+  const sendersById = useReportSenders(nodes)
+  const now = useRelativeClock(reports)
+  const lastReport = reports[reports.length - 1]
+  const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
+  const { scrollRef, hasNewBelow, scrollToBottom, handleScroll } = useReportsAutoScroll(
+    taskId,
+    loading,
+    lastReportKey
+  )
+
   return (
     <aside
       id="task-reports-panel"
@@ -442,27 +178,7 @@ export const ReportsPanel = ({
 
       <div className="relative min-h-0 flex-1">
         {reports.length === 0 ? (
-          <div className="as-scroll flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-8 text-center">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[var(--as-radius-md)] border border-line bg-fill-1 text-muted">
-              <MessageSquareText size={18} strokeWidth={1.75} />
-            </div>
-            <h2 className="text-[13.5px] font-semibold text-ink">
-              {loading ? '正在加载汇报…' : '暂无关键汇报'}
-            </h2>
-            <p className="mt-1.5 max-w-[260px] text-[12.5px] leading-relaxed text-muted">
-              当任务中的 Agent 得出重要结论、完成里程碑或需要你拍板时，会汇总展示在这里。
-            </p>
-            <Tooltip content="点击复制命令示例" side="bottom">
-              <button
-                type="button"
-                onClick={() => void copy(REPORT_USAGE_SNIPPET, '已复制命令示例')}
-                className="mt-4 flex max-w-full cursor-pointer items-center gap-2 rounded-[var(--as-radius-xs)] border border-line bg-fill-1 px-2.5 py-1.5 text-left font-mono text-[11.5px] text-muted transition-colors outline-none hover:bg-fill-2 hover:text-ink focus-visible:ring-2 focus-visible:ring-focus-ring"
-              >
-                <span className="truncate">{REPORT_USAGE_SNIPPET}</span>
-                <Copy size={12} strokeWidth={1.75} className="shrink-0" />
-              </button>
-            </Tooltip>
-          </div>
+          <ReportsEmptyState loading={loading} />
         ) : (
           <>
             <div
@@ -475,7 +191,7 @@ export const ReportsPanel = ({
                   <ReportCard
                     key={userReport.id}
                     userReport={userReport}
-                    node={nodesById.get(userReport.node_id)}
+                    sender={sendersById.get(userReport.node_id)}
                     presets={presets}
                     now={now}
                     onOpenLink={onOpenLink}
@@ -525,4 +241,4 @@ export const ReportsPanel = ({
       )}
     </aside>
   )
-}
+})

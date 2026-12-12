@@ -1,0 +1,174 @@
+import { resolveImagePaste } from '../../../shared/image-paste.ts'
+import { isKernelAnsweredTerminalReply } from '../../../shared/terminal.ts'
+import type { ClipboardImageResult, CommandPreset } from '../../../shared/types.ts'
+import { api } from '../api.ts'
+import { attachTerminalImeContext } from './ime-context.ts'
+import type { TerminalSession } from './terminal-session.ts'
+import {
+  isKittyKeyboardActive,
+  markShortcutKeyHandled,
+  resetHandledShortcutTracker,
+  resolveTerminalShortcut,
+  shouldSuppressFollowUpKeyEvent,
+  shouldSuppressTerminalMouseReport,
+} from './terminal-shortcuts.ts'
+
+export interface TerminalInputTarget {
+  taskId: string | null
+  cwd: string | null
+  presetId: string | null
+  startupCommand: string | null
+}
+
+export interface TerminalInputOptions {
+  session: TerminalSession
+  isCurrent: () => boolean
+  getTarget: () => TerminalInputTarget | null
+  getPresets: () => CommandPreset[] | undefined
+  getProjectRootDir: () => string | null | undefined
+  sendInput: (data: string) => void
+}
+
+export const focusTerminal = (session: TerminalSession) => {
+  if (document.querySelector('[role="dialog"][data-state="open"]')) return
+  session.term.focus()
+}
+
+export const sendTerminalInput = (
+  session: TerminalSession,
+  isCurrent: () => boolean,
+  data: string
+) => {
+  if (session.hydrating || !isCurrent()) return
+  // Kernel headless already answered Kitty/DA/XTVERSION/CPR directly at the PTY; forwarding
+  // renderer replies would send conflicting flags or cursor positions twice.
+  if (isKernelAnsweredTerminalReply(data)) return
+  session.imeContext?.onTerminalData(data)
+  void api.terminalInput(session.nodeId, data).catch(() => undefined)
+}
+
+const suppressLinkMouseReport = (session: TerminalSession) => {
+  const screenElement = session.term.element?.querySelector('.xterm-screen')
+  if (!screenElement) return
+  // Registered after term.open() so Linkifier's own mousedown on `.xterm-screen` runs first;
+  // stopping propagation here keeps `.xterm` MouseService from reporting link clicks to TUIs.
+  screenElement.addEventListener('mousedown', (event) => {
+    if (!(event instanceof MouseEvent)) return
+    if (
+      shouldSuppressTerminalMouseReport(event, {
+        platform: api.platform,
+        hoveringLink: screenElement.classList.contains('xterm-cursor-pointer'),
+        mouseTrackingActive: session.term.modes.mouseTrackingMode !== 'none',
+      })
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      focusTerminal(session)
+    }
+  })
+}
+
+const createPasteClipboard = (options: TerminalInputOptions) => {
+  const { session, isCurrent, getTarget, getPresets, getProjectRootDir, sendInput } = options
+  return async (fallbackData?: string) => {
+    // Image-only clipboards (e.g. Win+Shift+S / macOS screenshots) reject readText() on Chromium.
+    const text = navigator.clipboard?.readText
+      ? await navigator.clipboard.readText().catch(() => '')
+      : ''
+    if (!isCurrent()) return
+    if (text) {
+      session.term.paste(text)
+      return
+    }
+    const target = getTarget()
+    const image = await api
+      .readClipboardImage({ taskId: target?.taskId ?? null })
+      .catch((): ClipboardImageResult => ({ hasImage: false }))
+    if (!isCurrent()) return
+    if (image.hasImage && image.filePath) {
+      const preset = target
+        ? getPresets()?.find((candidate) => candidate.id === target.presetId)
+        : undefined
+      const projectRootDir = getProjectRootDir()
+      const action = resolveImagePaste({
+        presetId: target?.presetId ?? null,
+        basePresetId: preset?.base_preset_id ?? null,
+        command: target?.startupCommand || preset?.command || null,
+        platform: api.platform,
+        kittyKeyboard: isKittyKeyboardActive(session.kitty.flags),
+        imagePath: image.filePath,
+        relativePath: image.relativePath,
+        preferRelativePath: !projectRootDir || !target?.cwd || target.cwd === projectRootDir,
+      })
+      if (action.type === 'send') {
+        sendInput(action.data)
+        void api.releaseClipboardImage({ filePath: image.filePath }).catch(() => undefined)
+        return
+      }
+      if (action.type === 'paste-text') {
+        session.term.paste(action.text)
+        return
+      }
+    }
+    if (fallbackData) sendInput(fallbackData)
+  }
+}
+
+export const attachTerminalInput = (options: TerminalInputOptions) => {
+  const { session, sendInput } = options
+  const { term } = session
+  session.imeContext = attachTerminalImeContext(
+    term,
+    api.platform === 'darwin',
+    () => session.kitty.flags
+  )
+  suppressLinkMouseReport(session)
+
+  const copySelection = () => {
+    const selection = term.getSelection()
+    if (!selection) return
+    navigator.clipboard?.writeText(selection).catch(() => undefined)
+    term.clearSelection()
+  }
+  const pasteClipboard = createPasteClipboard(options)
+
+  session.host.addEventListener('contextmenu', (event) => {
+    if (term.modes.mouseTrackingMode !== 'none') return
+    event.preventDefault()
+    if (term.hasSelection()) copySelection()
+    else void pasteClipboard()
+  })
+  term.textarea?.addEventListener('blur', () => {
+    resetHandledShortcutTracker(session.handledKeys)
+  })
+
+  term.attachCustomKeyEventHandler((event) => {
+    if (shouldSuppressFollowUpKeyEvent(event, session.handledKeys)) {
+      event.preventDefault()
+      event.stopPropagation()
+      return false
+    }
+    if (session.imeContext && !session.imeContext.handleKeyEvent(event)) {
+      return false
+    }
+    const action = resolveTerminalShortcut(event, {
+      platform: api.platform,
+      hasSelection: term.hasSelection(),
+      kittyFlags: session.kitty.flags,
+    })
+    if (action.type === 'passthrough') return true
+    event.preventDefault()
+    event.stopPropagation()
+    markShortcutKeyHandled(event, session.handledKeys)
+    if (action.type === 'copy') {
+      copySelection()
+    } else if (action.type === 'paste') {
+      void pasteClipboard()
+    } else if (action.type === 'paste-or-ctrl-v') {
+      void pasteClipboard(action.fallbackData)
+    } else if (action.type === 'send') {
+      sendInput(action.data)
+    }
+    return false
+  })
+}
