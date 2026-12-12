@@ -1,36 +1,30 @@
 import { FolderClosed, Network, Plus, UserPlus } from 'lucide-react'
+import { memo, useCallback, useRef } from 'react'
 import { Badge, Button, IconButton, ResizeHandle, useToast } from '@/ui'
-import type { AgentNode, NodeMovePosition, Project, Task } from '../../../shared/types.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  NodeInteractionState,
+  NodeMovePosition,
+  Project,
+  Task,
+} from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { usePanelWidth } from '../hooks/usePanelWidth.ts'
-import type { useStudioStore } from '../store.ts'
 import { OrgTree } from './OrgTree.tsx'
 
-type StudioStore = ReturnType<typeof useStudioStore>
-
-export const AgentSidebar = ({
-  store,
-  project,
-  task,
-  rootNode,
-  panel,
-  minWidth,
-  maxWidth,
-  onStartNode,
-  onRecruitNode,
-  onHandoffNode,
-  onDeleteNode,
-  onNewProject,
-  onNewTask,
-  onError,
-}: {
-  store: StudioStore
+interface AgentSidebarProps {
+  nodes: AgentNode[]
+  presets: CommandPreset[]
+  interactionsByNode: Record<string, NodeInteractionState>
+  selectedNodeId: string | null
   project: Project | null
   task: Task | null
   rootNode: AgentNode | null
   panel: ReturnType<typeof usePanelWidth>
   minWidth: number
   maxWidth: number
+  onSelectNode: (nodeId: string) => void
   onStartNode: (node: AgentNode) => void
   onRecruitNode: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
@@ -38,23 +32,65 @@ export const AgentSidebar = ({
   onNewProject: () => void
   onNewTask: () => void
   onError: (err: unknown) => void
-}) => {
-  const toast = useToast()
+}
 
-  const handleMove = async (node: AgentNode, target: AgentNode, position: NodeMovePosition) => {
-    const result = await api.moveNode(node.task_id, node.id, target.id, position)
-    if (result.reordered_only) {
-      toast.success(`已调整 ${node.name} 的顺序`)
-    } else if (result.promoted_root) {
-      toast.success(`已将 ${target.name} 设为顶层 Boss，${node.name} 移至其下`)
-    } else {
-      const parentName =
-        position === 'inside'
-          ? target.name
-          : (store.nodes.find((n) => n.id === target.parent_id)?.name ?? target.name)
-      toast.success(`已将 ${node.name} 移至 ${parentName} 下`)
-    }
-  }
+export const AgentSidebar = memo(function AgentSidebar({
+  nodes,
+  presets,
+  interactionsByNode,
+  selectedNodeId,
+  project,
+  task,
+  rootNode,
+  panel,
+  minWidth,
+  maxWidth,
+  onSelectNode,
+  onStartNode,
+  onRecruitNode,
+  onHandoffNode,
+  onDeleteNode,
+  onNewProject,
+  onNewTask,
+  onError,
+}: AgentSidebarProps) {
+  const toast = useToast()
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
+
+  const handleMove = useCallback(
+    async (node: AgentNode, target: AgentNode, position: NodeMovePosition) => {
+      const result = await api.moveNode(node.task_id, node.id, target.id, position)
+      if (result.reordered_only) {
+        toast.success(`已调整 ${node.name} 的顺序`)
+      } else if (result.promoted_root) {
+        toast.success(`已将 ${target.name} 设为顶层 Boss，${node.name} 移至其下`)
+      } else {
+        const parentName =
+          position === 'inside'
+            ? target.name
+            : (nodesRef.current.find((n) => n.id === target.parent_id)?.name ?? target.name)
+        toast.success(`已将 ${node.name} 移至 ${parentName} 下`)
+      }
+    },
+    [toast]
+  )
+
+  const handleRename = useCallback(async (node: AgentNode, name: string) => {
+    await api.renameNode(node.task_id, node.id, name)
+  }, [])
+  const handleRestart = useCallback(
+    (node: AgentNode) => {
+      void api.restartNode(node.task_id, node.id).catch(onError)
+    },
+    [onError]
+  )
+  const handleStop = useCallback(
+    (node: AgentNode) => {
+      void api.stopNode(node.task_id, node.id).catch(onError)
+    },
+    [onError]
+  )
 
   return (
     <aside
@@ -69,7 +105,7 @@ export const AgentSidebar = ({
                 <Network size={14} strokeWidth={1.75} className="text-faint" />
                 Agents
                 <Badge size="xs" mono>
-                  {store.nodes.length}
+                  {nodes.length}
                 </Badge>
               </span>
               {rootNode && (
@@ -85,25 +121,19 @@ export const AgentSidebar = ({
               )}
             </div>
             <OrgTree
-              nodes={store.nodes}
-              presets={store.presets}
-              interactionsByNode={store.interactionsByNode}
+              nodes={nodes}
+              presets={presets}
+              interactionsByNode={interactionsByNode}
               rootNodeId={task.root_node_id}
-              selectedNodeId={store.selectedNodeId}
-              onSelect={store.selectNodeAndMarkRead}
+              selectedNodeId={selectedNodeId}
+              onSelect={onSelectNode}
               onRecruit={onRecruitNode}
               onHandoffNode={onHandoffNode}
-              onRename={async (node, name) => {
-                await api.renameNode(node.task_id, node.id, name)
-              }}
+              onRename={handleRename}
               onMove={handleMove}
               onStart={onStartNode}
-              onRestart={(node) => {
-                void api.restartNode(node.task_id, node.id).catch(onError)
-              }}
-              onStop={(node) => {
-                void api.stopNode(node.task_id, node.id).catch(onError)
-              }}
+              onRestart={handleRestart}
+              onStop={handleStop}
               onDelete={onDeleteNode}
             />
           </>
@@ -145,4 +175,4 @@ export const AgentSidebar = ({
       />
     </aside>
   )
-}
+})

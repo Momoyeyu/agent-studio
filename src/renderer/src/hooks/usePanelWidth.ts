@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 export interface UsePanelWidthOptions {
   storageKey: string
@@ -81,5 +81,8 @@ export const usePanelWidth = ({
     [width, clamp, side]
   )
 
-  return { width, setWidth, resizing, startResize, resetWidth }
+  return useMemo(
+    () => ({ width, setWidth, resizing, startResize, resetWidth }),
+    [width, resizing, startResize, resetWidth]
+  )
 }

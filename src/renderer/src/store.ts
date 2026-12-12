@@ -122,6 +122,7 @@ const useStudioSubscription = ({
     terminal: createListenerSet<[nodeId: string, data: string, endOffset: number]>(),
     handoff: createListenerSet<[handoff: NodeHandoffState]>(),
     escalated: createListenerSet<[interaction: NodeInteractionState]>(),
+    nodeLifecycle: createListenerSet<[nodeId: string, live: boolean | null]>(),
   }))
   const { recoveryStatus, setRecoveryStatus, ...recoveryActions } =
     useRecoveryActions(recoveryRevRef)
@@ -142,6 +143,7 @@ const useStudioSubscription = ({
       notifyInteractionEscalated: (interaction) => listeners.escalated.notify(interaction),
       notifyTerminal: (nodeId, data, endOffset) =>
         listeners.terminal.notify(nodeId, data, endOffset),
+      notifyNodeLifecycle: (nodeId, live) => listeners.nodeLifecycle.notify(nodeId, live),
       refreshReports: (taskId) => {
         void refreshReports(taskId)
       },
@@ -171,11 +173,38 @@ const useStudioSubscription = ({
     onTerminalData: listeners.terminal.subscribe,
     onHandoffEvent: listeners.handoff.subscribe,
     onInteractionEscalated: listeners.escalated.subscribe,
+    onNodeLifecycle: listeners.nodeLifecycle.subscribe,
+    notifyNodeLifecycle: listeners.nodeLifecycle.notify,
     collectionsRef,
     setTasks,
     setNodes,
   }
 }
+
+const useScopedCollection = <T>(
+  items: T[],
+  scopeId: string | null,
+  matches: (item: T, scopeId: string | null) => boolean
+): T[] => {
+  const cacheRef = useRef<{ scopeId: string | null; result: T[] } | null>(null)
+  return useMemo(() => {
+    const next = items.filter((item) => matches(item, scopeId))
+    const cache = cacheRef.current
+    if (
+      cache &&
+      cache.scopeId === scopeId &&
+      cache.result.length === next.length &&
+      cache.result.every((item, index) => item === next[index])
+    ) {
+      return cache.result
+    }
+    cacheRef.current = { scopeId, result: next }
+    return next
+  }, [items, scopeId, matches])
+}
+
+const matchesProject = (task: Task, projectId: string | null) => task.project_id === projectId
+const matchesTask = (node: AgentNode, taskId: string | null) => node.task_id === taskId
 
 export const useStudioStore = () => {
   const memory = useSelectionMemory()
@@ -188,11 +217,12 @@ export const useStudioStore = () => {
   selectedTaskIdRef.current = selectedTaskId
 
   const { pruneReportsForTasks, refreshReports, ...reports } = useReportsStore(selectedTaskId)
-  const { collectionsRef, setTasks, setNodes, ...studio } = useStudioSubscription({
-    syncPrunedMemory: memory.syncPrunedMemory,
-    pruneReportsForTasks,
-    refreshReports,
-  })
+  const { collectionsRef, setTasks, setNodes, notifyNodeLifecycle, ...studio } =
+    useStudioSubscription({
+      syncPrunedMemory: memory.syncPrunedMemory,
+      pruneReportsForTasks,
+      refreshReports,
+    })
   const { ready, projects, tasks, nodes } = studio
 
   useEffect(() => {
@@ -200,14 +230,8 @@ export const useStudioStore = () => {
     void refreshReports(selectedTaskId)
   }, [ready, selectedTaskId, refreshReports])
 
-  const projectTasks = useMemo(
-    () => tasks.filter((t) => t.project_id === selectedProjectId),
-    [tasks, selectedProjectId]
-  )
-  const taskNodes = useMemo(
-    () => nodes.filter((n) => n.task_id === selectedTaskId),
-    [nodes, selectedTaskId]
-  )
+  const projectTasks = useScopedCollection(tasks, selectedProjectId, matchesProject)
+  const taskNodes = useScopedCollection(nodes, selectedTaskId, matchesTask)
   const selection = {
     projectId: selectedProjectId,
     taskId: selectedTaskId,
@@ -237,9 +261,9 @@ export const useStudioStore = () => {
 
   const upsertNode = useCallback(
     (updated: AgentNode) => {
-      setNodes(upsertNodeInCollections(collectionsRef.current, updated))
+      setNodes(upsertNodeInCollections(collectionsRef.current, updated, notifyNodeLifecycle))
     },
-    [collectionsRef, setNodes]
+    [collectionsRef, setNodes, notifyNodeLifecycle]
   )
 
   return {
