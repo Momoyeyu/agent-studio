@@ -39,10 +39,16 @@ Suggested `package.json` script: `"check:standards": "node scripts/check-code-st
 | Function body | Target **≤ 60 lines**; warn **> 80** non-blank lines | Biome `noExcessiveLinesPerFunction` (`warn`) |
 | Cognitive complexity | Target **≤ 25**; warn **> 50** | Biome `noExcessiveCognitiveComplexity` (`warn`) |
 
-**How to split**: by **single responsibility** and **process boundary**, never by arbitrary line ranges.
-- `src/kernel/pty-manager.ts` (2651 lines) → PTY spawn/exit lifecycle, readiness/prompt detection, terminal offset & disk-log hydration, session-ID arbitration.
-- `src/renderer/src/App.tsx` (1655 lines) & `components/Dialogs.tsx` (1220 lines) → feature hooks + one dialog/panel per file, composing `@/ui` primitives.
-- `src/kernel/db.ts` (1305 lines) → schema/migrations vs. typed repository queries by aggregate (`nodes`, `messages`, `tasks`).
+**How to split**: by **single responsibility** and **process boundary**, never by arbitrary line ranges. Shipped examples (v0.6.2):
+- `src/kernel/pty-manager.ts` → a 616-line facade composing single-purpose collaborators: `pty-process.ts` (spawn/exit), `pty-output.ts` (offsets & disk-log hydration), `pty-input.ts` (input queuing), `pty-readiness.ts` (prompt/quiet detection), `pty-types.ts` (shared session types & guards), `session-binding.ts` / `session-arbitration.ts` (CLI session IDs), and `headless-screen.ts` / `headless-text.ts` (lazy xterm rendering).
+- `src/kernel/server.ts` (315 lines) → HTTP/WebSocket transport and bearer auth, delegating the RPC method table to `control-rpc.ts` (397 lines).
+- `src/main/` → `main-window.ts` (window, menu, navigation guards), `kernel-client.ts` (kernel child-process lifecycle & handshake), `node-runtime.ts` (Node 24 discovery), and `proxy-env.ts` (loopback proxy sanitization), leaving `index.ts` (86 lines) as pure app wiring.
+- `src/shared/cli-flags.ts` ← CLI flag/model/mode/brand inference extracted from `node-config.ts` (119 lines), re-exported from `node-config.ts` so kernel and renderer callers stay unchanged.
+
+Next split candidates:
+- `src/kernel/db.ts` (1282 lines; row mapping already in `db-rows.ts`) → schema/migrations vs. typed repository queries by aggregate (`nodes`, `messages`, `tasks`).
+- `src/kernel/session-capture.ts` (1688 lines), `service.ts` (1393 lines), `model-discovery.ts` (1362 lines), `input-writer.ts` (831 lines).
+- `src/renderer/src/App.tsx` & `components/Dialogs.tsx` → feature hooks + one dialog/panel per file, composing `@/ui` primitives.
 
 When you split a file, **lower or remove** its entry in `FILE_LINE_BASELINE` so the budget only ever shrinks.
 
@@ -50,21 +56,21 @@ When you split a file, **lower or remove** its entry in `FILE_LINE_BASELINE` so 
 
 `node scripts/check-code-standards.mjs` builds the internal import graph and computes per-module and per-area coupling:
 
-- **Ca (afferent coupling)**: how many modules import this module. High Ca = wide blast radius; keep high-Ca modules small, stable, and dependency-free (e.g. `src/shared/types.ts`, Ca=42).
+- **Ca (afferent coupling)**: how many modules import this module. High Ca = wide blast radius; keep high-Ca modules small, stable, and dependency-free (e.g. `src/shared/types.ts`, Ca=73).
 - **Ce (efferent coupling)**: how many modules this module imports. High Ce (>12) = orchestrator/god-module; split by feature.
 - **Instability `I = Ce / (Ca + Ce)`**: `0` = maximally stable, `1` = maximally unstable. Dependencies must point **toward stability** (`shared` → `kernel`/`ui`/`preload` → `main`/`renderer`/`cli`).
 
-Baseline snapshot (77 modules):
+Baseline snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-code-standards.mjs --metrics`):
 
 | Area | Modules | Ca | Ce | Avg I | Rule |
 | --- | ---: | ---: | ---: | ---: | --- |
-| `shared` | 9 | 80 | 5 | 0.11 | Pure TS/types. Zero `electron`, zero `node:*`, zero cross-area imports. |
-| `kernel` | 17 | 46 | 73 | 0.56 | Plain Node 24. Never import `electron`, `main`, `preload`, `renderer`, `ui`, `cli`. |
-| `cli` | 1 | 0 | 4 | 1.00 | Plain Node 24. Never import `electron` or UI/main layers. |
+| `shared` | 14 | 130 | 12 | 0.18 | Pure TS/types. Zero `electron`, zero `node:*`, zero cross-area imports. |
+| `kernel` | 29 | 87 | 131 | 0.57 | Plain Node 24. Never import `electron`, `main`, `preload`, `renderer`, `ui`, `cli`. |
+| `cli` | 8 | 16 | 25 | 0.60 | Plain Node 24. Never import `electron` or `main`/`preload`/`renderer`/`ui` (may reuse pure Node helpers like `kernel/skill.ts`). |
 | `preload` | 1 | 1 | 2 | 0.67 | Narrow CJS `contextBridge`; imports only `electron` and `shared`. |
-| `ui` | 14 | 46 | 30 | 0.47 | Renderer-only React primitives (see `src/ui/AGENTS.md`). |
-| `renderer` | 31 | 64 | 116 | 0.61 | Capabilities only via `src/renderer/src/api.ts`; UI primitives via `@/ui`. |
-| `main` | 4 | 4 | 11 | 0.74 | Electron Main orchestration. |
+| `ui` | 20 | 78 | 44 | 0.45 | Renderer-only React primitives (see `src/ui/AGENTS.md`). |
+| `renderer` | 64 | 135 | 225 | 0.59 | Capabilities only via `src/renderer/src/api.ts`; UI primitives via `@/ui`. |
+| `main` | 7 | 8 | 16 | 0.52 | Electron Main orchestration. Never import `kernel`, `preload`, `renderer`, `ui`, `cli`; talk to the kernel over loopback HTTP/WS. |
 
 **Hard architectural invariants (errors)**:
 1. **Zero runtime import cycles** (Biome `noImportCycles` + Tarjan SCC in `check-code-standards.mjs`).
@@ -72,6 +78,16 @@ Baseline snapshot (77 modules):
 3. **Single preload gateway**: `window.agentStudio` may only be referenced in `src/renderer/src/api.ts` (and ambient `.d.ts` types).
 
 **Cohesion heuristic**: one file owns one concept or aggregate. If a module mixes unrelated concerns (e.g. PTY lifecycle + HTTP routing + SQLite), it has low cohesion — extract cohesive modules and unit-test the pure logic in `src/shared/` or plain Node helpers.
+
+### 2.4 Packaging & Dependency Boundaries
+
+`electron-builder` ships `dependencies` into `Resources/app/node_modules` (with `asar: false`). Every unused package there adds megabytes and thousands of loose files, slowing installs, startup, and Windows antivirus scans.
+
+1. **Renderer packages belong in `devDependencies`**: Vite already bundles React, Radix, Tailwind, `lucide-react`, and `@xterm/xterm` into `out/renderer`. Keep `dependencies` limited to the 4 Node runtime packages: `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` (~0.64 MB / 38 files total in `Resources/app`).
+2. **Keep `asar: false`**: `out/main/kernel/index.js` and `out/main/cli/studio.js` are executed directly by system Node 24, which cannot read inside `app.asar`. `electron-builder.yml` strips `*.map` and `node_modules/**/src/**` instead.
+3. **Keep `ws` external (do not add it to `externalizeDepsPlugin({ exclude })`)**: when bundled, `electron-vite` replaces `ws`'s uninstalled optional peer `bufferutil` with `{}`, defeating `ws`'s `try/catch` fallback and crashing `bufferUtil.unmask` on WebSocket frames ≥ 32 bytes.
+4. **Keep `@xterm/headless` and `@xterm/addon-serialize` external**: `headless-screen.ts` lazily `require()`s them on the first PTY start, avoiding eager parsing during kernel cold start.
+5. **Never bundle `electron` into the kernel or CLI**: verify with `pnpm audit:boundaries` after changing `dependencies` or `electron.vite.config.ts`.
 
 ## 3. Naming Conventions
 
