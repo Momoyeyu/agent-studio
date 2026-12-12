@@ -1,27 +1,6 @@
-import {
-  ArrowLeft,
-  Check,
-  ChevronsUpDown,
-  Ellipsis,
-  PanelRight,
-  Pencil,
-  Plus,
-  Trash2,
-} from 'lucide-react'
-import { useState } from 'react'
-import {
-  Button,
-  cn,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  IconButton,
-  StatusDot,
-  useCopy,
-} from '@/ui'
+import { ArrowLeft, PanelRight } from 'lucide-react'
+import { memo, useState } from 'react'
+import { Button, cn, IconButton, StatusDot, useCopy } from '@/ui'
 import type { AgentNode, CommandPreset, Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
@@ -30,6 +9,7 @@ import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layo
 import { BrandMark, CliIcon, RoleBadge } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
+import { TaskSwitcher } from './TaskSwitcher.tsx'
 
 export const RAIL_WIDTH = 56
 export const SETTINGS_SIDEBAR_WIDTH = 224
@@ -73,6 +53,42 @@ const ReportsToggle = ({
   </div>
 )
 
+const SettingsHeader = ({
+  onCloseSettings,
+  rightInsetStyle,
+}: {
+  onCloseSettings: () => void
+  rightInsetStyle: React.CSSProperties | undefined
+}) => (
+  <>
+    <div
+      className={cn(
+        'flex h-full shrink-0 items-center border-r border-line pr-3',
+        IS_MAC ? 'pl-[86px]' : 'pl-3.5'
+      )}
+      style={{ width: RAIL_WIDTH + SETTINGS_SIDEBAR_WIDTH }}
+    >
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onCloseSettings}
+        className="titlebar-no-drag -ml-1.5 gap-1.5 px-2.5 text-[14px] font-semibold text-ink hover:bg-fill-2"
+      >
+        <ArrowLeft />
+        设置
+      </Button>
+    </div>
+    <div
+      className="flex h-full min-w-0 flex-1 items-center justify-end gap-3 bg-app pr-4 pl-4"
+      style={rightInsetStyle}
+    >
+      <Button variant="secondary" size="sm" onClick={onCloseSettings} className="titlebar-no-drag">
+        完成
+      </Button>
+    </div>
+  </>
+)
+
 export interface AppHeaderProps {
   settingsOpen: boolean
   sidebarWidth: number
@@ -96,7 +112,7 @@ export interface AppHeaderProps {
   onDeleteNode: (node: AgentNode) => void
 }
 
-export const AppHeader = ({
+export const AppHeader = memo(function AppHeader({
   settingsOpen,
   sidebarWidth,
   project,
@@ -117,7 +133,7 @@ export const AppHeader = ({
   onHandoffNode,
   onStartNode,
   onDeleteNode,
-}: AppHeaderProps) => {
+}: AppHeaderProps) {
   const { copy } = useCopy()
   const titlebarInset = useTitlebarInset()
   const [headerElement, setHeaderElement] = useState<HTMLDivElement | null>(null)
@@ -135,38 +151,7 @@ export const AppHeader = ({
   return (
     <header className="titlebar-drag flex h-[48px] shrink-0 items-center border-b border-line bg-panel">
       {settingsOpen ? (
-        <>
-          <div
-            className={cn(
-              'flex h-full shrink-0 items-center border-r border-line pr-3',
-              IS_MAC ? 'pl-[86px]' : 'pl-3.5'
-            )}
-            style={{ width: RAIL_WIDTH + SETTINGS_SIDEBAR_WIDTH }}
-          >
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onCloseSettings}
-              className="titlebar-no-drag -ml-1.5 gap-1.5 px-2.5 text-[14px] font-semibold text-ink hover:bg-fill-2"
-            >
-              <ArrowLeft />
-              设置
-            </Button>
-          </div>
-          <div
-            className="flex h-full min-w-0 flex-1 items-center justify-end gap-3 bg-app pr-4 pl-4"
-            style={rightInsetStyle}
-          >
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onCloseSettings}
-              className="titlebar-no-drag"
-            >
-              完成
-            </Button>
-          </div>
-        </>
+        <SettingsHeader onCloseSettings={onCloseSettings} rightInsetStyle={rightInsetStyle} />
       ) : (
         <>
           <div
@@ -177,74 +162,15 @@ export const AppHeader = ({
             style={{ width: RAIL_WIDTH + sidebarWidth }}
           >
             {project ? (
-              <>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label="切换任务"
-                      title={`${project.name} / ${task?.name ?? '选择任务'}`}
-                      className="titlebar-no-drag h-8 min-w-0 flex-1 justify-between gap-2 px-2.5 text-[13.5px] font-medium text-ink hover:bg-fill-2"
-                    >
-                      <span className="truncate">{task?.name ?? '选择任务'}</span>
-                      <ChevronsUpDown className="text-faint" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="start" className="w-[228px]">
-                    <DropdownMenuLabel className="truncate">{project.name}</DropdownMenuLabel>
-                    {tasks.length === 0 && <DropdownMenuItem disabled>无任务</DropdownMenuItem>}
-                    {tasks.map((t) => (
-                      <DropdownMenuItem key={t.id} onSelect={() => onSelectTask(t.id)}>
-                        <span className="flex w-full items-center justify-between gap-2">
-                          <span className="truncate">{t.name}</span>
-                          {t.id === task?.id && <Check className="h-4 w-4 shrink-0 text-accent" />}
-                        </span>
-                      </DropdownMenuItem>
-                    ))}
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem icon={<Plus />} onSelect={onNewTask}>
-                      新建任务
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-                <IconButton
-                  size="sm"
-                  tooltip="新建任务"
-                  tooltipSide="bottom"
-                  onClick={onNewTask}
-                  className="titlebar-no-drag shrink-0"
-                >
-                  <Plus />
-                </IconButton>
-                {task && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <IconButton
-                        aria-label="任务操作"
-                        size="sm"
-                        tooltip="任务操作"
-                        tooltipSide="bottom"
-                        className="titlebar-no-drag shrink-0"
-                      >
-                        <Ellipsis />
-                      </IconButton>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start">
-                      <DropdownMenuItem icon={<Pencil />} onSelect={() => onRenameTask(task.id)}>
-                        重命名任务
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        icon={<Trash2 />}
-                        danger
-                        onSelect={() => onDeleteTask(task.id)}
-                      >
-                        删除任务
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </>
+              <TaskSwitcher
+                project={project}
+                tasks={tasks}
+                task={task}
+                onSelectTask={onSelectTask}
+                onNewTask={onNewTask}
+                onRenameTask={onRenameTask}
+                onDeleteTask={onDeleteTask}
+              />
             ) : (
               <span className="flex min-w-0 items-center gap-2 truncate text-[14.5px] font-semibold tracking-tight text-ink">
                 <BrandMark size={20} />
@@ -317,4 +243,4 @@ export const AppHeader = ({
       )}
     </header>
   )
-}
+})
