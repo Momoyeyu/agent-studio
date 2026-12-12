@@ -27,12 +27,30 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { arch, cpus, hostname, platform, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
+const require = createRequire(import.meta.url)
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+const runPnpm = (args, cwd = REPO_ROOT) => {
+  if (platform() === 'win32') {
+    const appDataNpm = join(process.env.APPDATA ?? '', 'npm', 'node_modules', 'pnpm', 'bin')
+    const entry = [
+      join(REPO_ROOT, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
+      join(REPO_ROOT, 'node_modules', 'pnpm', 'bin', 'pnpm.mjs'),
+      join(appDataNpm, 'pnpm.cjs'),
+      join(appDataNpm, 'pnpm.mjs'),
+    ].find((p) => existsSync(p))
+    if (entry) return run(process.execPath, [entry, ...args], cwd)
+    const comSpec = process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe'
+    return run(comSpec, ['/d', '/s', '/c', 'pnpm.cmd', ...args], cwd)
+  }
+  return run('pnpm', args, cwd)
+}
 
 const parseArgs = (argv) => {
   const out = {
@@ -68,6 +86,7 @@ const run = (cmd, args, cwd = REPO_ROOT) =>
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
   })
 
 const walkFiles = (rootDir) => {
@@ -160,7 +179,7 @@ const collectPnpmProdPackages = (deps, seen) => {
 }
 
 const measureProdDependencies = () => {
-  const raw = run('pnpm', ['list', '--prod', '--json', '--depth', 'Infinity'])
+  const raw = runPnpm(['list', '--prod', '--json', '--depth', 'Infinity'])
   const parsed = JSON.parse(raw)
   const seen = new Map()
   for (const project of Array.isArray(parsed) ? parsed : [parsed]) {
@@ -209,10 +228,15 @@ const measurePackagedApp = () => {
   try {
     const targetFlag = { darwin: '--mac', win32: '--win' }[platform()] ?? '--linux'
     const archFlag = arch() === 'arm64' ? '--arm64' : '--x64'
+    const builderCli = existsSync(
+      join(REPO_ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js')
+    )
+      ? join(REPO_ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js')
+      : require.resolve('electron-builder/out/cli/cli.js')
     const result = spawnSync(
       process.execPath,
       [
-        join(REPO_ROOT, 'node_modules', 'electron-builder', 'out', 'cli', 'cli.js'),
+        builderCli,
         targetFlag,
         'dir',
         archFlag,
@@ -221,7 +245,12 @@ const measurePackagedApp = () => {
         `-c.directories.output=${distDir}`,
         '-c.mac.identity=null',
       ],
-      { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' },
+      }
     )
     if (result.status !== 0) {
       throw new Error(
@@ -285,9 +314,10 @@ const flattenMetrics = (obj, prefix = '', acc = {}) => {
 }
 
 const main = async () => {
+  if (platform() === 'win32' && process.cwd().startsWith('\\\\')) process.chdir(REPO_ROOT)
   const args = parseArgs(process.argv.slice(2))
   if (args.build || !existsSync(join(REPO_ROOT, 'out', 'main', 'index.js'))) {
-    run('pnpm', ['build'])
+    runPnpm(['build'])
   }
   const started = Date.now()
   const report = {
