@@ -99,7 +99,9 @@ export const bootstrapKernel = async (
   const masterToken =
     options.masterToken ?? process.env.AGENT_STUDIO_MASTER_TOKEN ?? randomBytes(32).toString('hex')
 
-  const userPath = await discoverUserPath()
+  // Login-shell PATH discovery takes hundreds of ms; overlap it with startup and only
+  // await it when the first PTY actually needs its environment.
+  const userPathPromise = discoverUserPath()
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
   const db = new StudioDb(dbPath, { resetActiveStatuses: true })
@@ -123,8 +125,8 @@ export const bootstrapKernel = async (
       onNodesChanged: bus.events.nodes,
       onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
     },
-    (node) => ({
-      ...mergeEnvPath({}, [shimDir, userPath]),
+    async (node) => ({
+      ...mergeEnvPath({}, [shimDir, await userPathPromise]),
       AGENT_STUDIO_URL: serverUrl,
       AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
       AGENT_STUDIO_NODE_ID: node.id,
