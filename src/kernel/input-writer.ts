@@ -2,6 +2,12 @@ import { isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
 
+export {
+  encodeTerminalKey,
+  encodeTerminalKeySteps,
+  splitTerminalKeyChord,
+} from './terminal-keys.ts'
+
 const PASTE_START = '\u001b[200~'
 const PASTE_END = '\u001b[201~'
 const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines pasted)/i
@@ -194,6 +200,173 @@ export const detectInteractivePrompt = (
     })
   )
 
+interface DialogScan {
+  sawDialogCue: boolean
+  sawStrongDialogCue: boolean
+  sawPickerCue: boolean
+  sawSiblingOption: boolean
+  shortNumberedOptions: number
+  menuCursorIndex: number
+  best: { kind: NodeInteractionKind; priority: number; index: number } | null
+}
+
+const considerPrompt = (
+  scan: DialogScan,
+  kind: NodeInteractionKind,
+  priority: number,
+  index: number
+) => {
+  if (!scan.best || priority > scan.best.priority) {
+    scan.best = { kind, priority, index }
+  }
+}
+
+const isHardScanBoundary = (line: string): boolean =>
+  STUDIO_MESSAGE_BOUNDARY_RE.test(line) ||
+  IDLE_HINT_RE.test(line) ||
+  ESC_INTERRUPT_RE.test(line) ||
+  ACTIVE_SPINNER_RE.test(line) ||
+  BARE_INPUT_PROMPT_RE.test(line)
+
+const noteBoxBorder = (line: string, depth: number, scan: DialogScan): void => {
+  if (HORIZONTAL_BOX_BORDER_RE.test(line)) {
+    if (depth <= 14) {
+      scan.sawDialogCue = true
+      scan.sawStrongDialogCue = true
+    }
+  } else if (
+    scan.sawStrongDialogCue &&
+    BOX_BORDER_RE.test(line) &&
+    !TIP_OR_TOOL_SUBLINE_RE.test(line)
+  ) {
+    if (depth <= 14) scan.sawDialogCue = true
+  }
+}
+
+const isComposerBoundary = (
+  recent: string[],
+  i: number,
+  depth: number,
+  scan: DialogScan
+): boolean => {
+  const line = recent[i] ?? ''
+  const below = recent[i + 1] ?? ''
+  const above = recent[i - 1] ?? ''
+  if (/^\s*>\s+\S/.test(line)) {
+    return HORIZONTAL_RULE_RE.test(below) || HORIZONTAL_RULE_RE.test(above) || depth <= 2
+  }
+  if (!COMPOSER_LINE_RE.test(line) || NUMBERED_CURSOR_RE.test(line)) return false
+  const optionText = line.replace(/^\s*(?:[│┃]\s*)?[❯›➤>]\s+/, '')
+  return (
+    HORIZONTAL_RULE_RE.test(below) ||
+    HORIZONTAL_RULE_RE.test(above) ||
+    (!scan.sawPickerCue &&
+      !scan.sawSiblingOption &&
+      (BOXED_GT_COMPOSER_RE.test(line) ||
+        BOX_BORDER_RE.test(below) ||
+        BOX_BORDER_RE.test(above))) ||
+    (!scan.sawDialogCue && !scan.sawSiblingOption && !OPTION_LIKE_LINE_RE.test(optionText))
+  )
+}
+
+const hasDialogContextAbove = (recent: string[], i: number): boolean =>
+  recent
+    .slice(Math.max(0, i - 14), i)
+    .some(
+      (l) =>
+        hasExplicitInteractiveCue(l) ||
+        TRUST_BLOCKER_RE.test(l) ||
+        PERMISSION_BLOCKER_RE.test(l) ||
+        QUESTION_CUE_RE.test(l) ||
+        YES_NO_PROMPT_RE.test(l)
+    )
+
+const matchDialogPrompt = (
+  recent: string[],
+  i: number,
+  depth: number,
+  scan: DialogScan
+): boolean => {
+  const line = recent[i] ?? ''
+  const hasMenuContext =
+    scan.sawStrongDialogCue ||
+    (scan.sawDialogCue && scan.sawSiblingOption) ||
+    (scan.sawSiblingOption && scan.shortNumberedOptions >= 2)
+
+  if (hasMenuContext && TRUST_BLOCKER_RE.test(line)) considerPrompt(scan, 'trust', 6, i)
+  if (hasMenuContext && MIGRATION_BLOCKER_RE.test(line)) considerPrompt(scan, 'migration', 5, i)
+  if (QUESTION_STRONG_RE.test(line)) {
+    scan.sawPickerCue = true
+    scan.sawStrongDialogCue = true
+    considerPrompt(scan, 'question', 3.5, i)
+  }
+  if (
+    (hasMenuContext || (depth <= 6 && scan.sawSiblingOption)) &&
+    LOGIN_BLOCKER_RE.test(line) &&
+    (hasMenuContext || !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line))
+  ) {
+    considerPrompt(scan, 'login', 4, i)
+  }
+  if (hasMenuContext && PERMISSION_BLOCKER_RE.test(line)) considerPrompt(scan, 'permission', 3, i)
+  if (scan.sawDialogCue && QUESTION_CUE_RE.test(line)) {
+    scan.sawPickerCue = true
+    considerPrompt(scan, 'question', 2.5, i)
+  }
+  if (scan.sawDialogCue && QUESTION_HEADER_RE.test(line)) considerPrompt(scan, 'question', 2.5, i)
+  if (depth <= 5 && YES_NO_PROMPT_RE.test(line)) {
+    const kind = /allow|proceed|run|execute|delete|overwrite|install|continue/i.test(line)
+      ? 'permission'
+      : 'question'
+    considerPrompt(scan, kind, 3, i)
+  }
+  if (PICKER_BLOCKER_RE.test(line)) {
+    scan.sawDialogCue = true
+    scan.sawStrongDialogCue = true
+    scan.sawPickerCue = true
+    considerPrompt(scan, 'modal', 1, i)
+  } else if (ESC_TO_CANCEL_RE.test(line)) {
+    const dialogAbove = hasDialogContextAbove(recent, i)
+    if (
+      !dialogAbove &&
+      (STATUS_MODEL_BAR_RE.test(line) ||
+        (!scan.sawStrongDialogCue && !scan.sawPickerCue && scan.menuCursorIndex < 0))
+    ) {
+      return true
+    }
+    scan.sawDialogCue = true
+    scan.sawPickerCue = true
+    if (dialogAbove) scan.sawStrongDialogCue = true
+    considerPrompt(scan, 'modal', 1, i)
+  }
+  return false
+}
+
+const noteOptionLine = (line: string, i: number, scan: DialogScan): void => {
+  if (NUMBERED_CURSOR_RE.test(line)) {
+    scan.sawDialogCue = true
+    scan.sawStrongDialogCue = true
+    scan.sawPickerCue = true
+    if (scan.menuCursorIndex < 0) scan.menuCursorIndex = i
+  } else if ((scan.sawSiblingOption || scan.sawDialogCue) && PRIMARY_OPTION_CURSOR_RE.test(line)) {
+    scan.sawDialogCue = true
+    if (scan.sawSiblingOption) scan.sawStrongDialogCue = true
+    if (scan.menuCursorIndex < 0) scan.menuCursorIndex = i
+  } else if (
+    scan.sawPickerCue &&
+    (scan.sawSiblingOption || scan.sawDialogCue) &&
+    BULLET_OPTION_CURSOR_RE.test(line) &&
+    !TOOL_ACTIVITY_LINE_RE.test(line)
+  ) {
+    scan.sawDialogCue = true
+  }
+  if (OPTION_LIKE_LINE_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
+    scan.sawSiblingOption = true
+    if (/^\s*(?:[│┃]\s*)?\d+[.)]\s+\S/.test(line) && line.trim().length < 60) {
+      scan.shortNumberedOptions += 1
+    }
+  }
+}
+
 const detectInteractivePromptLines = (
   nonEmpty: string[],
   busyScreen = isAgentBusyLines(nonEmpty)
@@ -210,509 +383,45 @@ const detectInteractivePromptLines = (
     return null
   }
 
-  let sawDialogCue = false
-  let sawStrongDialogCue = false
-  let sawPickerCue = false
-  let sawSiblingOption = false
-  let shortNumberedOptions = 0
-  let menuCursorIndex = -1
-  let best: { kind: NodeInteractionKind; priority: number; index: number } | null = null
-
-  const consider = (kind: NodeInteractionKind, priority: number, index: number) => {
-    if (!best || priority > best.priority) {
-      best = { kind, priority, index }
-    }
+  const scan: DialogScan = {
+    sawDialogCue: false,
+    sawStrongDialogCue: false,
+    sawPickerCue: false,
+    sawSiblingOption: false,
+    shortNumberedOptions: 0,
+    menuCursorIndex: -1,
+    best: null,
   }
 
   for (let i = lastIndex; i >= Math.max(0, lastIndex - 22); i -= 1) {
     const line = recent[i] ?? ''
     const depth = lastIndex - i
-
-    if (STUDIO_MESSAGE_BOUNDARY_RE.test(line)) break
-    if (IDLE_HINT_RE.test(line) || ESC_INTERRUPT_RE.test(line) || ACTIVE_SPINNER_RE.test(line)) {
-      break
-    }
-    if (BARE_INPUT_PROMPT_RE.test(line)) {
-      break
-    }
-    if (HORIZONTAL_BOX_BORDER_RE.test(line)) {
-      if (depth <= 14) {
-        sawDialogCue = true
-        sawStrongDialogCue = true
-      }
-    } else if (
-      sawStrongDialogCue &&
-      BOX_BORDER_RE.test(line) &&
-      !TIP_OR_TOOL_SUBLINE_RE.test(line)
-    ) {
-      if (depth <= 14) sawDialogCue = true
-    }
-    if (/^\s*>\s+\S/.test(line)) {
-      const below = recent[i + 1] ?? ''
-      const above = recent[i - 1] ?? ''
-      if (HORIZONTAL_RULE_RE.test(below) || HORIZONTAL_RULE_RE.test(above) || depth <= 2) {
-        break
-      }
-    }
-    if (COMPOSER_LINE_RE.test(line) && !NUMBERED_CURSOR_RE.test(line)) {
-      const below = recent[i + 1] ?? ''
-      const above = recent[i - 1] ?? ''
-      const optionText = line.replace(/^\s*(?:[│┃]\s*)?[❯›➤>]\s+/, '')
-      const isInputBox =
-        HORIZONTAL_RULE_RE.test(below) ||
-        HORIZONTAL_RULE_RE.test(above) ||
-        (!sawPickerCue &&
-          !sawSiblingOption &&
-          (BOXED_GT_COMPOSER_RE.test(line) ||
-            BOX_BORDER_RE.test(below) ||
-            BOX_BORDER_RE.test(above))) ||
-        (!sawDialogCue && !sawSiblingOption && !OPTION_LIKE_LINE_RE.test(optionText))
-      if (isInputBox) break
-    }
-
-    const hasMenuContext =
-      sawStrongDialogCue ||
-      (sawDialogCue && sawSiblingOption) ||
-      (sawSiblingOption && shortNumberedOptions >= 2)
-
-    if (hasMenuContext && TRUST_BLOCKER_RE.test(line)) {
-      consider('trust', 6, i)
-    }
-    if (hasMenuContext && MIGRATION_BLOCKER_RE.test(line)) {
-      consider('migration', 5, i)
-    }
-    if (QUESTION_STRONG_RE.test(line)) {
-      sawPickerCue = true
-      sawStrongDialogCue = true
-      consider('question', 3.5, i)
-    }
-    if (
-      (hasMenuContext || (depth <= 6 && sawSiblingOption)) &&
-      LOGIN_BLOCKER_RE.test(line) &&
-      (hasMenuContext || !/^\s*\d+[.)]\s+\S.*[.!?]$/.test(line))
-    ) {
-      consider('login', 4, i)
-    }
-    if (hasMenuContext && PERMISSION_BLOCKER_RE.test(line)) {
-      consider('permission', 3, i)
-    }
-    if (sawDialogCue && QUESTION_CUE_RE.test(line)) {
-      sawPickerCue = true
-      consider('question', 2.5, i)
-    }
-    if (sawDialogCue && QUESTION_HEADER_RE.test(line)) {
-      consider('question', 2.5, i)
-    }
-    if (depth <= 5 && YES_NO_PROMPT_RE.test(line)) {
-      const kind = /allow|proceed|run|execute|delete|overwrite|install|continue/i.test(line)
-        ? 'permission'
-        : 'question'
-      consider(kind, 3, i)
-    }
-    if (PICKER_BLOCKER_RE.test(line)) {
-      sawDialogCue = true
-      sawStrongDialogCue = true
-      sawPickerCue = true
-      consider('modal', 1, i)
-    } else if (ESC_TO_CANCEL_RE.test(line)) {
-      const above = recent.slice(Math.max(0, i - 14), i)
-      const dialogAbove = above.some(
-        (l) =>
-          hasExplicitInteractiveCue(l) ||
-          TRUST_BLOCKER_RE.test(l) ||
-          PERMISSION_BLOCKER_RE.test(l) ||
-          QUESTION_CUE_RE.test(l) ||
-          YES_NO_PROMPT_RE.test(l)
-      )
-      if (
-        !dialogAbove &&
-        (STATUS_MODEL_BAR_RE.test(line) ||
-          (!sawStrongDialogCue && !sawPickerCue && menuCursorIndex < 0))
-      ) {
-        break
-      }
-      sawDialogCue = true
-      sawPickerCue = true
-      if (dialogAbove) sawStrongDialogCue = true
-      consider('modal', 1, i)
-    }
-    if (NUMBERED_CURSOR_RE.test(line)) {
-      sawDialogCue = true
-      sawStrongDialogCue = true
-      sawPickerCue = true
-      if (menuCursorIndex < 0) menuCursorIndex = i
-    } else if ((sawSiblingOption || sawDialogCue) && PRIMARY_OPTION_CURSOR_RE.test(line)) {
-      sawDialogCue = true
-      if (sawSiblingOption) sawStrongDialogCue = true
-      if (menuCursorIndex < 0) menuCursorIndex = i
-    } else if (
-      sawPickerCue &&
-      (sawSiblingOption || sawDialogCue) &&
-      BULLET_OPTION_CURSOR_RE.test(line) &&
-      !TOOL_ACTIVITY_LINE_RE.test(line)
-    ) {
-      sawDialogCue = true
-    }
-    if (OPTION_LIKE_LINE_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
-      sawSiblingOption = true
-      if (/^\s*(?:[│┃]\s*)?\d+[.)]\s+\S/.test(line) && line.trim().length < 60) {
-        shortNumberedOptions += 1
-      }
-    }
+    if (isHardScanBoundary(line)) break
+    noteBoxBorder(line, depth, scan)
+    if (isComposerBoundary(recent, i, depth, scan)) break
+    if (matchDialogPrompt(recent, i, depth, scan)) break
+    noteOptionLine(line, i, scan)
   }
 
-  if (!best && menuCursorIndex >= 0) {
-    consider('modal', 1, menuCursorIndex)
-  }
-  const match = best as { kind: NodeInteractionKind; priority: number; index: number } | null
+  if (!scan.best && scan.menuCursorIndex >= 0)
+    considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)
+  const match = scan.best
   if (!match) return null
 
-  const start = Math.max(0, match.index - 6)
-  const end = Math.min(recent.length, match.index + 4)
   const excerpt = recent
-    .slice(start, end)
+    .slice(Math.max(0, match.index - 6), Math.min(recent.length, match.index + 4))
     .map((line) => line.trim())
     .filter(Boolean)
     .join('\n')
     .slice(0, 480)
 
-  return {
-    kind: match.kind,
-    label: INTERACTION_LABELS[match.kind],
-    excerpt,
-  }
+  return { kind: match.kind, label: INTERACTION_LABELS[match.kind], excerpt }
 }
 
 export const detectInteractiveBlocker = (
   screenOrRaw: string,
   options: { preRendered?: boolean } = {}
 ): string | null => detectInteractivePrompt(screenOrRaw, options)?.label ?? null
-
-const ESC = '\u001b'
-const DEL = '\u007f'
-
-const NAMED_KEYS: Record<string, string> = {
-  enter: '\r',
-  return: '\r',
-  esc: ESC,
-  escape: ESC,
-  tab: '\t',
-  'shift+tab': `${ESC}[Z`,
-  backtab: `${ESC}[Z`,
-  btab: `${ESC}[Z`,
-  space: ' ',
-  spacebar: ' ',
-  backspace: DEL,
-  bs: DEL,
-  insert: `${ESC}[2~`,
-  ins: `${ESC}[2~`,
-  delete: `${ESC}[3~`,
-  del: `${ESC}[3~`,
-  pageup: `${ESC}[5~`,
-  pgup: `${ESC}[5~`,
-  pagedown: `${ESC}[6~`,
-  pgdn: `${ESC}[6~`,
-  f1: `${ESC}OP`,
-  f2: `${ESC}OQ`,
-  f3: `${ESC}OR`,
-  f4: `${ESC}OS`,
-  f5: `${ESC}[15~`,
-  f6: `${ESC}[17~`,
-  f7: `${ESC}[18~`,
-  f8: `${ESC}[19~`,
-  f9: `${ESC}[20~`,
-  f10: `${ESC}[21~`,
-  f11: `${ESC}[23~`,
-  f12: `${ESC}[24~`,
-}
-
-const CURSOR_KEYS: Record<string, string> = {
-  up: 'A',
-  arrowup: 'A',
-  down: 'B',
-  arrowdown: 'B',
-  right: 'C',
-  arrowright: 'C',
-  left: 'D',
-  arrowleft: 'D',
-  home: 'H',
-  end: 'F',
-}
-
-const KITTY_MOD_BITS: Record<string, number> = {
-  shift: 1,
-  alt: 2,
-  opt: 2,
-  option: 2,
-  meta: 2,
-  ctrl: 4,
-  control: 4,
-  cmd: 8,
-  super: 8,
-  win: 8,
-}
-
-const TILDE_KEYS: Record<string, number> = {
-  insert: 2,
-  ins: 2,
-  delete: 3,
-  del: 3,
-  pageup: 5,
-  pgup: 5,
-  pagedown: 6,
-  pgdn: 6,
-  f5: 15,
-  f6: 17,
-  f7: 18,
-  f8: 19,
-  f9: 20,
-  f10: 21,
-  f11: 23,
-  f12: 24,
-}
-
-const SS3_FUNCTION_KEYS: Record<string, string> = {
-  f1: 'P',
-  f2: 'Q',
-  f3: 'R',
-  f4: 'S',
-}
-
-const KITTY_KEY_CODES: Record<string, number> = {
-  enter: 13,
-  return: 13,
-  esc: 27,
-  escape: 27,
-  tab: 9,
-  space: 32,
-  spacebar: 32,
-  backspace: 127,
-  bs: 127,
-}
-
-// US-ASCII base keys for shifted punctuation so Kitty flag 4 (alternate keys) can report
-// `base:shifted` pairs such as `\x1b[45:95;6u` (Ctrl+Shift+-) and `\x1b[61:43;6u` (Ctrl+Shift+=).
-const SHIFTED_ASCII_TO_BASE: Record<string, string> = {
-  '~': '`',
-  '!': '1',
-  '@': '2',
-  '#': '3',
-  $: '4',
-  '%': '5',
-  '^': '6',
-  '&': '7',
-  '*': '8',
-  '(': '9',
-  ')': '0',
-  _: '-',
-  '+': '=',
-  '{': '[',
-  '}': ']',
-  '|': '\\',
-  ':': ';',
-  '"': "'",
-  '<': ',',
-  '>': '.',
-  '?': '/',
-}
-
-const BASE_ASCII_TO_SHIFTED: Record<string, string> = Object.fromEntries(
-  Object.entries(SHIFTED_ASCII_TO_BASE).map(([shifted, base]) => [base, shifted])
-)
-
-const splitKeyModifiers = (normalized: string): { mods: string[]; base: string } => {
-  // Preserve a literal `+` base key (`ctrl++` / `ctrl+shift++`).
-  if (normalized.endsWith('++')) {
-    const head = normalized.slice(0, -2)
-    return { mods: head ? head.split('+') : [], base: '+' }
-  }
-  const idx = normalized.lastIndexOf('+')
-  if (idx <= 0) return { mods: [], base: normalized }
-  return { mods: normalized.slice(0, idx).split('+'), base: normalized.slice(idx + 1) }
-}
-
-const kittyBaseCode = (base: string, shifted: boolean, reportAlternate: boolean): string | null => {
-  if (base.length !== 1) return null
-  const code = base.charCodeAt(0)
-  if (code < 0x20 || code > 0x7e) return null
-  const unshifted = /^[a-zA-Z]$/.test(base)
-    ? base.toLowerCase()
-    : (SHIFTED_ASCII_TO_BASE[base] ?? base)
-  const baseCode = unshifted.charCodeAt(0)
-  if (!shifted || !reportAlternate) return `${baseCode}`
-  const shiftedCode = /^[a-z]$/.test(unshifted)
-    ? unshifted.toUpperCase().charCodeAt(0)
-    : (BASE_ASCII_TO_SHIFTED[unshifted] ?? unshifted).charCodeAt(0)
-  return baseCode === shiftedCode ? `${baseCode}` : `${baseCode}:${shiftedCode}`
-}
-
-const encodeKittyKey = (normalized: string, kittyFlags: number): string | null => {
-  const reportAll = (kittyFlags & 8) !== 0
-  if (normalized === 'enter' || normalized === 'return') return reportAll ? `${ESC}[13u` : '\r'
-  if (normalized === 'esc' || normalized === 'escape') return `${ESC}[27u`
-  if (normalized === 'tab') return reportAll ? `${ESC}[9u` : '\t'
-  if (normalized === 'shift+tab' || normalized === 'backtab' || normalized === 'btab') {
-    return `${ESC}[9;2u`
-  }
-  if (normalized === 'backspace' || normalized === 'bs') {
-    return reportAll ? `${ESC}[127u` : DEL
-  }
-
-  const { mods: modNames, base } = splitKeyModifiers(normalized)
-  if (modNames.length === 0) return null
-  let mask = 0
-  for (const mod of modNames) {
-    const bit = Object.hasOwn(KITTY_MOD_BITS, mod) ? KITTY_MOD_BITS[mod] : undefined
-    if (!bit) return null
-    mask |= bit
-  }
-  if (mask === 0) return null
-  const mods = mask + 1
-
-  const cursorFinal = CURSOR_KEYS[base]
-  if (cursorFinal) return `${ESC}[1;${mods}${cursorFinal}`
-  const ss3Final = Object.hasOwn(SS3_FUNCTION_KEYS, base) ? SS3_FUNCTION_KEYS[base] : undefined
-  if (ss3Final) return `${ESC}[1;${mods}${ss3Final}`
-  const tildeNumber = Object.hasOwn(TILDE_KEYS, base) ? TILDE_KEYS[base] : undefined
-  if (tildeNumber !== undefined) return `${ESC}[${tildeNumber};${mods}~`
-
-  const namedCode = Object.hasOwn(KITTY_KEY_CODES, base) ? KITTY_KEY_CODES[base] : undefined
-  if (namedCode !== undefined) return `${ESC}[${namedCode};${mods}u`
-  const keyField = kittyBaseCode(base, (mask & 1) !== 0, (kittyFlags & 4) !== 0)
-  if (keyField) return `${ESC}[${keyField};${mods}u`
-  return null
-}
-
-const LEGACY_CTRL_C0: Record<string, string> = {
-  '@': '\u0000',
-  '`': '\u0000',
-  ' ': '\u0000',
-  '2': '\u0000',
-  '[': '\u001b',
-  '3': '\u001b',
-  '\\': '\u001c',
-  '4': '\u001c',
-  ']': '\u001d',
-  '5': '\u001d',
-  '^': '\u001e',
-  '6': '\u001e',
-  _: '\u001f',
-  '-': '\u001f',
-  '/': '\u001f',
-  '7': '\u001f',
-}
-
-const encodeLegacyModifiedKey = (
-  normalized: string,
-  applicationCursorKeys: boolean
-): string | null => {
-  const { mods: modNames, base } = splitKeyModifiers(normalized)
-  if (modNames.length === 0) return null
-  let hasCtrl = false
-  let hasAlt = false
-  let mask = 0
-  for (const mod of modNames) {
-    if (mod === 'ctrl' || mod === 'control') {
-      hasCtrl = true
-      mask |= 4
-    } else if (mod === 'alt' || mod === 'opt' || mod === 'option' || mod === 'meta') {
-      hasAlt = true
-      mask |= 2
-    } else if (mod === 'shift') {
-      mask |= 1
-    } else {
-      // Super/Cmd/Win has no legacy terminal encoding.
-      return null
-    }
-  }
-
-  const csiMods = mask + 1
-  const cursorFinal = CURSOR_KEYS[base]
-  if (cursorFinal) {
-    if (!hasAlt && csiMods === 2) {
-      return applicationCursorKeys ? `${ESC}O${cursorFinal}` : `${ESC}[${cursorFinal}`
-    }
-    return `${ESC}[1;${csiMods}${cursorFinal}`
-  }
-  const tildeNumber = Object.hasOwn(TILDE_KEYS, base) ? TILDE_KEYS[base] : undefined
-  if (tildeNumber !== undefined) return `${ESC}[${tildeNumber};${csiMods}~`
-  const ss3Final = Object.hasOwn(SS3_FUNCTION_KEYS, base) ? SS3_FUNCTION_KEYS[base] : undefined
-  if (ss3Final) return `${ESC}[1;${csiMods}${ss3Final}`
-
-  const prefix = hasAlt ? ESC : ''
-  if (base === 'enter' || base === 'return') {
-    if (hasCtrl) return `${ESC}[27;${csiMods};13~`
-    if (hasAlt) return `${ESC}\r`
-    return null
-  }
-  if (base === 'backspace' || base === 'bs') {
-    if (hasCtrl) return `${prefix}\b`
-    if (hasAlt) return `${ESC}${DEL}`
-    return null
-  }
-  if (base === 'tab') {
-    if (hasAlt) return `${ESC}\t`
-    return null
-  }
-  if (base === 'esc' || base === 'escape') {
-    if (hasAlt) return `${ESC}${ESC}`
-    return null
-  }
-  if (hasCtrl) {
-    const ch = base === 'space' || base === 'spacebar' ? ' ' : base
-    if (/^[a-z]$/.test(ch)) {
-      const c0 = String.fromCharCode(ch.charCodeAt(0) - 96)
-      return hasAlt ? `${ESC}${c0}` : c0
-    }
-    const mapped = Object.hasOwn(LEGACY_CTRL_C0, ch) ? LEGACY_CTRL_C0[ch] : undefined
-    if (mapped !== undefined) return `${prefix}${mapped}`
-    return null
-  }
-  if (hasAlt) {
-    const ch = base === 'space' || base === 'spacebar' ? ' ' : base
-    if ([...ch].length === 1 && (ch.codePointAt(0) ?? 0) >= 0x20) return `${ESC}${ch}`
-  }
-  return null
-}
-
-export const encodeTerminalKey = (
-  key: string,
-  applicationCursorKeys: boolean,
-  kittyFlags = 0
-): string => {
-  if ([...key].length === 1) {
-    const code = key.codePointAt(0) ?? 0
-    if (code >= 0x20) return key
-    if (key === '\r' || key === '\n' || key === '\t' || key === ESC) return key
-  }
-  const normalized = key.trim().toLowerCase().replace(/\s+/g, '')
-  if (!normalized) throw new Error('Key cannot be empty')
-  if (kittyFlags > 0) {
-    const kitty = encodeKittyKey(normalized, kittyFlags)
-    if (kitty) return kitty
-  }
-  const named = Object.hasOwn(NAMED_KEYS, normalized) ? NAMED_KEYS[normalized] : undefined
-  if (named) return named
-  const cursorFinal = CURSOR_KEYS[normalized]
-  if (cursorFinal) {
-    return applicationCursorKeys ? `${ESC}O${cursorFinal}` : `${ESC}[${cursorFinal}`
-  }
-  const legacy = encodeLegacyModifiedKey(normalized, applicationCursorKeys)
-  if (legacy) return legacy
-  throw new Error(`Unsupported key "${key}"`)
-}
-
-export const splitTerminalKeyChord = (key: string): string[] =>
-  key.trim().split(/\s+/).filter(Boolean)
-
-export const encodeTerminalKeySteps = (
-  keys: readonly string[],
-  applicationCursorKeys: boolean,
-  kittyFlags = 0
-): string[] =>
-  keys
-    .flatMap((key) => splitTerminalKeyChord(key))
-    .map((step) => encodeTerminalKey(step, applicationCursorKeys, kittyFlags))
 
 export const isAgentBusyScreen = (
   screenOrRaw: string,
@@ -988,14 +697,79 @@ export class NodeInputWriter {
     await this.enqueue(() => this.submitPromptNow(text))
   }
 
+  private currentBlocker(): string | null {
+    const { text, preRendered } = this.readRendered()
+    return detectInteractiveBlocker(text, { preRendered })
+  }
+
+  private async waitForPasteAck(
+    clean: string,
+    baseline: number,
+    verifySubmit: boolean | undefined
+  ): Promise<{ blockedBy: string | null }> {
+    const minDelay = Math.min(1200, Math.max(220, Math.ceil(clean.length / 5)))
+    const startedAt = Date.now()
+    const ackDeadline = startedAt + 2400
+    let acknowledgedAt: number | null = null
+    let lastOutputLen = baseline
+    let lastChangeAt = startedAt
+
+    while (this.target.isAlive()) {
+      if (verifySubmit) {
+        const blockedBy = this.currentBlocker()
+        if (blockedBy) return { blockedBy }
+      }
+      const currentLen = this.target.getOutputLength()
+      if (currentLen !== lastOutputLen) {
+        lastOutputLen = currentLen
+        lastChangeAt = Date.now()
+      }
+      const delta = this.target.getOutputSince(baseline)
+      if (acknowledgedAt === null && PASTE_ACK.test(summarizeTerminalTail(delta, { lines: 20 }))) {
+        acknowledgedAt = Date.now()
+      }
+      const now = Date.now()
+      const elapsed = now - startedAt
+      if (acknowledgedAt !== null && now - acknowledgedAt >= 100 && elapsed >= minDelay) break
+      const outputSettled = lastOutputLen > baseline && now - lastChangeAt >= 140
+      if (
+        elapsed >= minDelay &&
+        (outputSettled || (clean.length < 1800 && elapsed >= minDelay + 120) || now >= ackDeadline)
+      ) {
+        break
+      }
+      await sleep(40)
+    }
+    return { blockedBy: null }
+  }
+
+  private async verifySubmittedPaste(
+    clean: string,
+    beforeEnterLen: number
+  ): Promise<{ blockedBy: string | null }> {
+    const seqAtEnter = this.userInputSeq
+    const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '').trim().slice(0, 24)
+    await sleep(600)
+    if (!this.target.isAlive()) return { blockedBy: null }
+    const screen = this.target.getScreen?.() ?? ''
+    const postBlocker = screen ? detectInteractiveBlocker(screen, { preRendered: true }) : null
+    if (postBlocker) return { blockedBy: postBlocker }
+    const busy = screen ? isAgentBusyScreen(screen, { preRendered: true }) : false
+    const unchanged = this.target.getOutputLength() === beforeEnterLen
+    if (!busy && (unchanged || (screen && hasUnsubmittedPasteInInputBox(screen, firstLine)))) {
+      if (this.userInputSeq === seqAtEnter) this.target.write('\r')
+      await sleep(500)
+    }
+    return { blockedBy: null }
+  }
+
   async submitPromptNow(
     text: string,
     options: { verifySubmit?: boolean } = {}
   ): Promise<{ blockedBy: string | null }> {
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
     if (options.verifySubmit) {
-      const pre = this.readRendered()
-      const preBlocker = detectInteractiveBlocker(pre.text, { preRendered: pre.preRendered })
+      const preBlocker = this.currentBlocker()
       if (preBlocker) return { blockedBy: preBlocker }
     }
     const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')
@@ -1024,54 +798,11 @@ export class NodeInputWriter {
       }
 
       this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
-      const minDelay = Math.min(1200, Math.max(220, Math.ceil(clean.length / 5)))
-      const ackDeadline = Date.now() + 2400
-      const startedAt = Date.now()
-      let acknowledgedAt: number | null = null
-      let lastOutputLen = baseline
-      let lastChangeAt = startedAt
-
-      while (this.target.isAlive()) {
-        if (options.verifySubmit) {
-          const mid = this.readRendered()
-          const midBlocker = detectInteractiveBlocker(mid.text, { preRendered: mid.preRendered })
-          if (midBlocker) return { blockedBy: midBlocker }
-        }
-        const currentLen = this.target.getOutputLength()
-        if (currentLen !== lastOutputLen) {
-          lastOutputLen = currentLen
-          lastChangeAt = Date.now()
-        }
-        const delta = this.target.getOutputSince(baseline)
-        if (
-          acknowledgedAt === null &&
-          PASTE_ACK.test(summarizeTerminalTail(delta, { lines: 20 }))
-        ) {
-          acknowledgedAt = Date.now()
-        }
-        const now = Date.now()
-        const elapsed = now - startedAt
-        if (acknowledgedAt !== null && now - acknowledgedAt >= 100 && elapsed >= minDelay) {
-          break
-        }
-        const outputSettled = lastOutputLen > baseline && now - lastChangeAt >= 140
-        if (
-          elapsed >= minDelay &&
-          (outputSettled ||
-            (clean.length < 1800 && elapsed >= minDelay + 120) ||
-            now >= ackDeadline)
-        ) {
-          break
-        }
-        await sleep(40)
-      }
-
+      const ack = await this.waitForPasteAck(clean, baseline, options.verifySubmit)
+      if (ack.blockedBy) return ack
       if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
       if (options.verifySubmit) {
-        const beforeCr = this.readRendered()
-        const beforeCrBlocker = detectInteractiveBlocker(beforeCr.text, {
-          preRendered: beforeCr.preRendered,
-        })
+        const beforeCrBlocker = this.currentBlocker()
         if (beforeCrBlocker) return { blockedBy: beforeCrBlocker }
       }
       beforeEnterLen = this.target.getOutputLength()
@@ -1083,23 +814,7 @@ export class NodeInputWriter {
     }
 
     if (submitted && bracketed && options.verifySubmit) {
-      const seqAtEnter = this.userInputSeq
-      const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '')
-        .trim()
-        .slice(0, 24)
-      await sleep(600)
-      if (!this.target.isAlive()) return { blockedBy: null }
-      const screen = this.target.getScreen?.() ?? ''
-      const postBlocker = screen ? detectInteractiveBlocker(screen, { preRendered: true }) : null
-      if (postBlocker) return { blockedBy: postBlocker }
-      const busy = screen ? isAgentBusyScreen(screen, { preRendered: true }) : false
-      const unchanged = this.target.getOutputLength() === beforeEnterLen
-      if (!busy && (unchanged || (screen && hasUnsubmittedPasteInInputBox(screen, firstLine)))) {
-        if (this.userInputSeq === seqAtEnter) {
-          this.target.write('\r')
-        }
-        await sleep(500)
-      }
+      return this.verifySubmittedPaste(clean, beforeEnterLen)
     }
     return { blockedBy: null }
   }
