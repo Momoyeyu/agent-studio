@@ -32,10 +32,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
-import { arch, cpus, loadavg, platform, tmpdir, totalmem } from 'node:os'
+import { arch, cpus, hostname, loadavg, platform, tmpdir, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
+import { acquireBenchLock, DEFAULT_LOCK_ROOT, releaseBenchLock } from './bench-lock.mjs'
 
 const require = createRequire(import.meta.url)
 const { WebSocket } = require('ws')
@@ -79,6 +80,7 @@ const parseArgs = (argv) => {
     commit: '',
     levels: [1, 20, 50],
     keepSandbox: false,
+    lockDir: DEFAULT_LOCK_ROOT,
   }
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i]
@@ -101,6 +103,11 @@ const parseArgs = (argv) => {
         .map((n) => Number(n.trim()))
         .filter((n) => n >= 1)
       i += 1
+    } else if (key === '--lock-dir') {
+      out.lockDir = val
+      i += 1
+    } else if (key === '--no-lock') {
+      out.lockDir = ''
     } else if (key === '--keep-sandbox') out.keepSandbox = true
   }
   return out
@@ -125,13 +132,34 @@ if (process.versions.electron && process.type === 'browser') {
   setImmediate(() => {
     try {
       const { app } = require('electron');
-      for (const name of ['userData', 'sessionData', 'cache', 'logs', 'crashDumps']) {
-        const target = path.join(SANDBOX, name);
-        fs.mkdirSync(target, { recursive: true });
-        app.setPath(name, target);
+      const pinPaths = () => {
+        for (const name of ['userData', 'sessionData', 'cache', 'logs', 'crashDumps']) {
+          const target = path.join(SANDBOX, name);
+          fs.mkdirSync(target, { recursive: true });
+          app.setPath(name, target);
+        }
+      };
+      pinPaths();
+      if (process.platform === 'win32') {
+        try {
+          const { BaseWindow } = require('electron');
+          const origShow = BaseWindow.prototype.show;
+          BaseWindow.prototype.show = function () {
+            try { this.setPosition(-32000, -32000); } catch {}
+            return origShow.call(this);
+          };
+        } catch {}
       }
+      // Registered before the app's own whenReady handler, so the kernel and PTYs
+      // spawned afterwards inherit the sandbox profile on Windows.
       app.whenReady().then(() => {
         try {
+          pinPaths();
+          if (process.platform === 'win32') {
+            process.env.USERPROFILE = path.join(SANDBOX, 'home');
+            process.env.APPDATA = path.join(SANDBOX, 'appdata');
+            process.env.LOCALAPPDATA = path.join(SANDBOX, 'localappdata');
+          }
           writeJson(path.join(SANDBOX, 'main-ready.json'), {
             pid: process.pid,
             readyAt: performance.timeOrigin + performance.now(),
@@ -145,6 +173,20 @@ if (process.versions.electron && process.type === 'browser') {
   const hist = monitorEventLoopDelay({ resolution: 10 });
   hist.enable();
   let eluBase = performance.eventLoopUtilization();
+  let ptyPipeBytes = 0;
+  let ptyPipeChunks = 0;
+  try {
+    const net = require('node:net');
+    const origEmit = net.Socket.prototype.emit;
+    net.Socket.prototype.emit = function (event, ...args) {
+      if (event === 'data' && !this.remoteAddress) {
+        const buf = args[0];
+        ptyPipeBytes += typeof buf === 'string' ? Buffer.byteLength(buf) : (buf?.length ?? 0);
+        ptyPipeChunks += 1;
+      }
+      return origEmit.call(this, event, ...args);
+    };
+  } catch {}
   const state = {
     pid: process.pid,
     timeOrigin: performance.timeOrigin,
@@ -179,6 +221,7 @@ if (process.versions.electron && process.type === 'browser') {
       now: performance.timeOrigin + performance.now(),
       rss_bytes: mem.rss,
       heap_used_bytes: mem.heapUsed,
+      heap_total_bytes: mem.heapTotal,
       array_buffers_bytes: mem.arrayBuffers,
       external_bytes: mem.external,
       cpu_user_us: cpu.user,
@@ -189,11 +232,15 @@ if (process.versions.electron && process.type === 'browser') {
       eld_p99_ms: hist.percentile(99) / 1e6,
       eld_max_ms: hist.max / 1e6,
       resources: process.getActiveResourcesInfo ? process.getActiveResourcesInfo().length : 0,
+      pty_pipe_bytes: ptyPipeBytes,
+      pty_pipe_chunks: ptyPipeChunks,
     };
     if (url.searchParams.get('reset') === '1') {
       hist.reset();
       process.cpuUsage();
       eluBase = performance.eventLoopUtilization(eluBase);
+      ptyPipeBytes = 0;
+      ptyPipeChunks = 0;
     }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify(payload));
@@ -261,8 +308,7 @@ const parsePsTime = (raw) => {
   return Number(dayPart) * 86400 + sec + Number(`0.${frac}`)
 }
 
-const readPsTable = () => {
-  if (platform() === 'win32') return []
+const readPosixProcessTable = () => {
   const res = spawnSync('ps', ['-eo', 'pid=,pgid=,rss=,time=,args='], {
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
@@ -274,6 +320,7 @@ const readPsTable = () => {
     if (!match) continue
     rows.push({
       pid: Number(match[1]),
+      ppid: 0,
       pgid: Number(match[2]),
       rssBytes: Number(match[3]) * 1024,
       cpuSec: parsePsTime(match[4]),
@@ -283,8 +330,59 @@ const readPsTable = () => {
   return rows
 }
 
+const readWindowsProcessTable = () => {
+  const psExe = join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  )
+  const res = spawnSync(
+    psExe,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,CommandLine | ConvertTo-Json -Compress',
+    ],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true }
+  )
+  if (res.status !== 0 || !res.stdout.trim()) return []
+  const parsed = JSON.parse(res.stdout)
+  const list = Array.isArray(parsed) ? parsed : [parsed]
+  return list.map((row) => ({
+    pid: Number(row.ProcessId),
+    ppid: Number(row.ParentProcessId),
+    pgid: 0,
+    rssBytes: Number(row.WorkingSetSize || 0),
+    // Win32_Process times are 100-ns ticks.
+    cpuSec: (Number(row.KernelModeTime || 0) + Number(row.UserModeTime || 0)) / 1e7,
+    args: row.CommandLine ?? '',
+  }))
+}
+
+const collectDescendants = (rows, roots) => {
+  const byParent = new Map()
+  for (const row of rows) {
+    const list = byParent.get(row.ppid) ?? []
+    list.push(row.pid)
+    byParent.set(row.ppid, list)
+  }
+  const found = new Set()
+  const stack = [...roots]
+  while (stack.length > 0) {
+    const pid = stack.pop()
+    if (found.has(pid)) continue
+    found.add(pid)
+    for (const childPid of byParent.get(pid) ?? []) stack.push(childPid)
+  }
+  return found
+}
+
 const sampleProcesses = (pgid, kernelPid, agentPids) => {
-  const rows = readPsTable()
+  const isWin = platform() === 'win32'
+  const rows = isWin ? readWindowsProcessTable() : readPosixProcessTable()
   const groups = {
     kernel: { rss: 0, cpu: 0 },
     electron_main: { rss: 0, cpu: 0 },
@@ -298,7 +396,27 @@ const sampleProcesses = (pgid, kernelPid, agentPids) => {
     bucket.cpu += row.cpuSec
   }
   const agentSet = new Set(agentPids)
+  const kernelTree = isWin ? collectDescendants(rows, [kernelPid]) : null
+  const electronTree = isWin ? collectDescendants(rows, [pgid]) : null
+  const ptyTree = isWin ? collectDescendants(rows, [...agentPids]) : null
   for (const row of rows) {
+    if (isWin) {
+      if (row.pid === kernelPid) {
+        add(groups.kernel, row)
+        continue
+      }
+      // Everything else under the kernel (PTY agents + conhost.exe) belongs to the agents.
+      if (ptyTree.has(row.pid) || kernelTree.has(row.pid)) {
+        add(groups.pty_agents, row)
+        continue
+      }
+      if (!electronTree.has(row.pid)) continue
+      if (row.pid === pgid) add(groups.electron_main, row)
+      else if (row.args.includes('--type=renderer')) add(groups.renderer, row)
+      else if (row.args.includes('--type=gpu-process')) add(groups.gpu, row)
+      else add(groups.helpers, row)
+      continue
+    }
     if (agentSet.has(row.pid)) add(groups.pty_agents, row)
     if (row.pgid !== pgid) continue
     if (row.pid === kernelPid) add(groups.kernel, row)
@@ -365,7 +483,7 @@ const createSandbox = () => {
   return dirs
 }
 
-const buildSandboxEnv = (sandbox, extra = {}) => {
+const buildSandboxEnv = (sandbox, extra = {}, { keepWindowsProfile = false } = {}) => {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
     if (
@@ -378,12 +496,15 @@ const buildSandboxEnv = (sandbox, extra = {}) => {
     }
   }
   const existingNodeOptions = env.NODE_OPTIONS ?? ''
+  // Chromium resolves appData via SHGetFolderPath, which fails if USERPROFILE is not a real profile.
+  const winProfile =
+    platform() === 'win32' && keepWindowsProfile
+      ? {}
+      : { USERPROFILE: sandbox.home, APPDATA: sandbox.appData, LOCALAPPDATA: sandbox.localAppData }
   return {
     ...env,
     HOME: sandbox.home,
-    USERPROFILE: sandbox.home,
-    APPDATA: sandbox.appData,
-    LOCALAPPDATA: sandbox.localAppData,
+    ...winProfile,
     TMPDIR: sandbox.tmp,
     TEMP: sandbox.tmp,
     TMP: sandbox.tmp,
@@ -655,7 +776,11 @@ const setupWorkspaceViaKernel = async (sandbox) => {
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       try {
-        process.kill(platform() === 'win32' ? child.pid : -child.pid, 'SIGKILL')
+        if (platform() === 'win32') {
+          spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+        } else {
+          process.kill(-child.pid, 'SIGKILL')
+        }
       } catch {}
     }
   }
@@ -673,8 +798,18 @@ const resolveElectronBinary = () => {
 
 const launchElectron = (sandbox) => {
   const electronBin = resolveElectronBinary()
-  const env = buildSandboxEnv(sandbox)
+  const env = buildSandboxEnv(sandbox, {}, { keepWindowsProfile: true })
   const spawnAt = nowEpoch()
+  const extraFlags =
+    platform() === 'win32'
+      ? [
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+          '--disable-background-timer-throttling',
+          // Session 0 has no interactive display compositor or hardware GPU.
+          '--disable-gpu',
+        ]
+      : []
   const child = spawn(
     electronBin,
     [
@@ -682,9 +817,10 @@ const launchElectron = (sandbox) => {
       `--user-data-dir=${sandbox.userData}`,
       '--disable-session-crashed-bubble',
       '--no-first-run',
+      ...extraFlags,
       REPO_ROOT,
     ],
-    { env, stdio: ['ignore', 'pipe', 'pipe'], detached: platform() !== 'win32' }
+    { env, stdio: ['ignore', 'pipe', 'pipe'], detached: platform() !== 'win32', windowsHide: true }
   )
   let stderrTail = ''
   child.stderr?.on('data', (chunk) => {
@@ -807,7 +943,14 @@ const measureBurstRender = async (cdp, observer, rootId, lines = 5000, lineBytes
   )
   const sendAt = nowEpoch()
   observer.sendInput(rootId, `BURST ${lines} ${lineBytes} ${tag}\r`)
-  await waitFor(async () => cdp.eval('window.__burst.paintAt !== null'), 30000, 25)
+  await waitFor(async () => cdp.eval('window.__burst.paintAt !== null'), 30000, 25).catch(
+    async (err) => {
+      const state = await cdp.eval(
+        '({ ...window.__burst, unsub: undefined, visibility: document.visibilityState, frames: window.__bench.frames.length })'
+      )
+      throw new Error(`${err.message} in burst render: ${JSON.stringify(state)}`)
+    }
+  )
   const c1 = await cdp.eval(
     '({ commits: window.__bench.commits.length, lt: window.__bench.longTasks.length, fr: window.__bench.frames.length })'
   )
@@ -981,7 +1124,26 @@ const scaleNodesTo = async (observer, taskId, parentId, targetCount) => {
     30000,
     100
   )
-  await sleep(400)
+  const recruited = created.slice(existing.length)
+  let lastPeekSample = null
+  await waitFor(
+    async () => {
+      const peeks = await Promise.all(
+        recruited.map((n) =>
+          observer.rpc('node.peek', { task_id: taskId, target: n.id, lines: 10 })
+        )
+      )
+      lastPeekSample = peeks.find((p) => !p?.[0]?.output?.includes('BENCH_CLI_READY')) ?? peeks[0]
+      return peeks.every((p) => p?.[0]?.output?.includes('BENCH_CLI_READY')) ? true : null
+    },
+    30000,
+    100
+  ).catch((err) => {
+    throw new Error(
+      `${err.message} waiting for BENCH_CLI_READY in node.peek; sample=${JSON.stringify(lastPeekSample)?.slice(0, 300)}`
+    )
+  })
+  await sleep(platform() === 'win32' ? 2000 : 400)
   return created
 }
 
@@ -998,6 +1160,8 @@ const measureWindow = async (pgid, kernelProbe, observer, agentPids, durationMs 
     rss_mb: proc.rss_mb,
     cpu_pct: proc.cpu_pct,
     kernel_heap_used_mb: round(post.heap_used_bytes / (1024 * 1024)),
+    kernel_heap_total_mb: round(post.heap_total_bytes / (1024 * 1024)),
+    kernel_external_mb: round(post.external_bytes / (1024 * 1024)),
     kernel_array_buffers_mb: round(post.array_buffers_bytes / (1024 * 1024)),
     kernel_elu_utilization: round(post.elu_utilization, 4),
     event_loop_delay_p50_ms: round(post.eld_p50_ms),
@@ -1006,6 +1170,8 @@ const measureWindow = async (pgid, kernelProbe, observer, agentPids, durationMs 
     event_loop_delay_max_ms: round(post.eld_max_ms),
     ws_broadcast_bytes_per_sec: round((observer.wsBytes - wsStart) / proc.wall_sec, 0),
     ws_broadcast_messages_per_sec: round((observer.wsMessages - msgStart) / proc.wall_sec, 1),
+    pty_read_bytes_per_sec: round((post.pty_pipe_bytes ?? 0) / proc.wall_sec, 0),
+    pty_read_chunks_per_sec: round((post.pty_pipe_chunks ?? 0) / proc.wall_sec, 1),
     cpu_sample_span_ms: round(post.now - pre.now, 0),
   }
 }
@@ -1145,12 +1311,38 @@ const marginalRssPerNode = (levels, key) => {
   return round((last.rss_mb[key] - first.rss_mb[key]) / (last.nodes - first.nodes))
 }
 
+const readHostCpuLoadPct = () => {
+  if (platform() !== 'win32') return null
+  const psExe = join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  )
+  const res = spawnSync(
+    psExe,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '(Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average',
+    ],
+    { encoding: 'utf8', windowsHide: true }
+  )
+  const val = Number(res.stdout.trim())
+  return Number.isFinite(val) ? round(val) : null
+}
+
 const measurePass = async (sandbox, boot, app, session) => {
+  const hostCpuLoadPct = readHostCpuLoadPct()
   const kernelProbe = await waitFor(() => {
     if (!existsSync(join(sandbox.root, 'kernel-probe.json'))) return null
     const parsed = JSON.parse(readFileSync(join(sandbox.root, 'kernel-probe.json'), 'utf8'))
     return parsed.controlPort ? parsed : null
-  }, 20000)
+  }, 20000).catch((err) => {
+    throw new Error(`${err.message} waiting for kernel probe\nElectron stderr:\n${app.getStderr()}`)
+  })
   await waitFor(() => existsSync(join(sandbox.root, 'main-ready.json')), 20000)
   const { cdp } = await waitForRendererCdp(sandbox, app.getStderr)
   session.cdp = cdp
@@ -1195,6 +1387,7 @@ const measurePass = async (sandbox, boot, app, session) => {
   const batchStatus = nodes.length >= 50 ? await measureBatchNodeStatus(cdp, observer, nodes) : null
   return {
     loadavg: loadavg().map((n) => round(n)),
+    host_cpu_load_pct: hostCpuLoadPct,
     startup: {
       kernel_bootstrap_ready_ms: boot.kernel_bootstrap_ready_ms,
       kernel_rpc_snapshot_p50_ms: boot.kernel_rpc_snapshot_p50_ms,
@@ -1310,26 +1503,35 @@ const summarizeRuns = (runs) => {
 
 const main = async () => {
   const args = parseArgs(process.argv.slice(2))
+  if (platform() === 'win32' && process.cwd().startsWith('\\\\')) {
+    process.chdir(REPO_ROOT)
+  }
   if (!existsSync(KERNEL_ENTRY) || !existsSync(join(REPO_ROOT, 'out', 'renderer', 'index.html'))) {
     throw new Error('Build output missing in out/. Run `pnpm build` first.')
   }
-  if (platform() === 'win32') {
-    console.warn('bench-runtime.mjs POSIX process sampling (ps/pgid) targets macOS/Linux hosts.')
-  }
+  const lock = await acquireBenchLock(
+    args.lockDir,
+    `bench-runtime runs=${args.runs} levels=${args.levels.join(',')}`
+  )
   const runs = []
-  for (let i = 0; i < args.runs; i += 1) {
-    const started = Date.now()
-    const result = await runSinglePass(args.levels, args.keepSandbox)
-    result.elapsed_ms = Date.now() - started
-    runs.push(result)
-    console.log(
-      `[run ${i + 1}/${args.runs}] kernel boot=${result.startup.kernel_bootstrap_ready_ms}ms, FCP=${result.startup.spawn_to_first_contentful_paint_ms}ms, burst=${result.render.burst_5000_lines.first_chunk_to_last_frame_paint_ms}ms, marginal RSS=${result.concurrency.marginal_rss_per_node_mb}MB/node (loadavg=${result.loadavg.join(' ')})`
-    )
+  try {
+    for (let i = 0; i < args.runs; i += 1) {
+      const started = Date.now()
+      const result = await runSinglePass(args.levels, args.keepSandbox)
+      result.elapsed_ms = Date.now() - started
+      runs.push(result)
+      console.log(
+        `[run ${i + 1}/${args.runs}] kernel boot=${result.startup.kernel_bootstrap_ready_ms}ms, FCP=${result.startup.spawn_to_first_contentful_paint_ms}ms, burst=${result.render.burst_5000_lines.first_chunk_to_last_frame_paint_ms}ms, marginal RSS=${result.concurrency.marginal_rss_per_node_mb}MB/node (loadavg=${result.loadavg.join(' ')})`
+      )
+    }
+  } finally {
+    releaseBenchLock(lock)
   }
   const medians = summarizeRuns(runs)
   const report = {
     measured_at: new Date().toISOString(),
     host: {
+      hostname: hostname(),
       platform: platform(),
       arch: arch(),
       cpu: cpus()[0]?.model ?? 'unknown',
