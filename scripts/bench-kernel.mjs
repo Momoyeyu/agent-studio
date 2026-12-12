@@ -46,7 +46,7 @@
  *                         plus locateSessionTranscripts.
  *  11. model.discovery    detectStaticNodeModel + discoverPresetModels across all 7 built-in CLIs
  *                         against an isolated fixture HOME with real JSON/TOML config files.
- *  12. handoff.recovery   validateSwitchRequest, extractTranscriptDigest (~1.2MB JSONL),
+ *  12. handoff.recovery   validateHandoffRequest, extractTranscriptDigest (~1.2MB JSONL),
  *                         createHandoffArtifact, buildHandoffPrompt, and RecoveryManager.getStatus()
  *                         + recovery entry updates over 120 entries.
  */
@@ -158,7 +158,7 @@ const {
   buildHandoffPrompt,
   createHandoffArtifact,
   extractTranscriptDigest,
-  validateSwitchRequest,
+  validateHandoffRequest,
 } = await import('../src/kernel/handoff.ts')
 
 const assertBench = (cond, msg) => {
@@ -589,7 +589,7 @@ const liveEntry = {
   startedAt: Date.now(),
   boundSessionId: null,
   boundAt: 0,
-  capturedSinceStart: true,
+  hasCapturedSessionSinceStart: true,
   lastSessionSignalAt: 0,
   pendingSwitchAt: 0,
   lastPromptSubmitAt: 0,
@@ -613,12 +613,12 @@ const liveEntry = {
   lastInteractionKey: null,
   activeInteraction: null,
 }
-benchPty.live.set(liveNode.id, liveEntry)
+benchPty.liveNodes.set(liveNode.id, liveEntry)
 
 const resetLiveEntry = () => {
   liveEntry.bufferChunks = []
   liveEntry.bufferChars = 0
-  liveEntry.totalChars = 0
+  liveEntry.totalCharOffset = 0
   liveEntry.terminalChunks = []
   liveEntry.terminalChars = 0
   liveEntry.headlessChunks = []
@@ -828,8 +828,8 @@ const benches = [
       for (const chunk of streamChunks) {
         benchPty.queueHeadlessWrite(liveEntry, chunk)
         benchPty.appendBufferChunk(liveEntry, chunk)
-        liveEntry.totalChars += chunk.length
-        benchPty.offsets.set(liveNode.id, liveEntry.totalChars)
+        liveEntry.totalCharOffset += chunk.length
+        benchPty.charOffsetsByNodeId.set(liveNode.id, liveEntry.totalCharOffset)
         benchPty.queueLogWrite(liveEntry, chunk)
         benchPty.queueTerminalEmit(liveEntry, chunk)
       }
@@ -975,7 +975,7 @@ const benches = [
   {
     id: 'handoff.recovery',
     run: () => {
-      validateSwitchRequest({
+      validateHandoffRequest({
         handoff: true,
         previousPresetId: 'claude',
         previousBrand: 'claude',
@@ -990,7 +990,7 @@ const benches = [
       })
       let threw = false
       try {
-        validateSwitchRequest({
+        validateHandoffRequest({
           handoff: true,
           previousPresetId: 'claude',
           previousBrand: 'claude',
@@ -1157,7 +1157,7 @@ try {
     } catch {}
   }
   await server.close().catch(() => {})
-  benchPty.live.delete(liveNode.id)
+  benchPty.liveNodes.delete(liveNode.id)
   try {
     headless.dispose()
   } catch {}
