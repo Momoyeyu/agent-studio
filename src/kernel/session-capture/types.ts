@@ -1,0 +1,70 @@
+import type { CommandPreset, SessionCaptureSpec } from '../../shared/types.ts'
+
+export interface SessionCaptureCandidate {
+  id: string
+  mtimeMs: number
+  lineageMatch?: boolean
+  parentId?: string | null
+  userPrompts?: string[]
+  ambiguousBatch?: boolean
+}
+
+export interface SessionCaptureInput {
+  spec: SessionCaptureSpec | undefined
+  brand?: string
+  preset?: Pick<CommandPreset, 'id' | 'base_preset_id' | 'command' | 'args' | 'env'> | null
+  cwd: string
+  startedAt: number
+  initialSessionId?: string | null
+  expectedInitialSessionId?: string | null
+  getChildPid?: () => number | null | undefined
+  getOutput: () => string
+  getOutputLength?: () => number
+  signal: AbortSignal
+  onCapture: (sessionId: string) => void
+  timeoutMs?: number
+  excludeSessionIds?: Iterable<string>
+  isSessionClaimed?: (sessionId: string) => boolean
+  shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
+  onModelDetected?: (model: string) => void
+}
+
+export interface SessionCaptureHandle {
+  flushNow: () => string | null
+  noteOutput: () => void
+  noteSessionSignal: () => void
+  stop: () => void
+  done: Promise<void>
+}
+
+export interface LocateSessionTranscriptsInput {
+  brand?: string
+  preset?: Pick<CommandPreset, 'id' | 'base_preset_id' | 'command' | 'args' | 'env'> | null
+  cwd: string
+  sessionId: string | null | undefined
+  baseHome?: string
+}
+
+export interface SessionFileMeta {
+  id: string | null
+  cwd: string | null
+  parentId: string | null
+  isSubagent: boolean
+  pending: boolean
+}
+
+export interface SessionProbeHooks {
+  startedAt: number
+  normalizedCwd: string
+  isUnavailable: (id: string) => boolean
+  isStaleCandidate: (id: string, mtimeMs: number) => boolean
+  shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
+  getChildPid?: () => number | null | undefined
+  emit: (id: string, file?: string, mtimeMs?: number) => string | null
+}
+
+export interface TranscriptSink {
+  found: string[]
+  addFile: (path: string) => void
+  addGlob: (pattern: string) => void
+}
