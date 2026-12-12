@@ -127,7 +127,7 @@ const AGENT_STUDIO_NODE_ENV_KEYS = new Set([
 // Launching the app from inside an agent PTY (e.g. `open -a`) leaks markers like
 // CLAUDE_CODE_CHILD_SESSION=1, which disables Claude Code transcript persistence in every child.
 export const sanitizeInheritedEnv = (
-  env: NodeJS.ProcessEnv,
+  env: Record<string, string | undefined>,
   options: { allAgentStudioKeys?: boolean } = {}
 ): Record<string, string> => {
   const cleaned: Record<string, string> = {}
