@@ -1,6 +1,7 @@
 import type * as React from 'react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComboboxOption, ResolvedItem } from './ComboboxListbox.tsx'
+import { nextComboboxActiveIndex } from './combobox-navigation.ts'
 
 const resolveComboboxItems = (
   options: ComboboxOption[],
@@ -100,7 +101,7 @@ const handleComboboxKeyDown = (
     }
     if (items.length === 0) return
     const delta = e.key === 'ArrowDown' ? 1 : -1
-    setActiveIndex((prev) => (prev + delta + items.length) % items.length)
+    setActiveIndex((prev) => nextComboboxActiveIndex(prev, delta, items.length))
   } else if (e.key === 'Enter' && open && activeIndex >= 0) {
     const item = items[activeIndex]
     if (item) {
