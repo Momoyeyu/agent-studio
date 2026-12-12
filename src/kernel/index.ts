@@ -101,7 +101,7 @@ export const bootstrapKernel = async (
 
   // Login-shell PATH discovery takes hundreds of ms; overlap it with startup and only
   // await it when the first PTY actually needs its environment.
-  const userPathPromise = discoverUserPath()
+  const userPathPromise = discoverUserPath().catch(() => '')
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
   const db = new StudioDb(dbPath, { resetActiveStatuses: true })
