@@ -167,6 +167,8 @@ const violatesBoundary = (fromArea, targetArea, ref) => {
       )
     case 'kernel':
       return isElectron(spec) || ['main', 'preload', 'renderer', 'ui', 'cli'].includes(targetArea)
+    case 'main':
+      return ['kernel', 'preload', 'renderer', 'ui', 'cli'].includes(targetArea)
     case 'cli':
       return isElectron(spec) || ['main', 'preload', 'renderer', 'ui'].includes(targetArea)
     case 'preload':
