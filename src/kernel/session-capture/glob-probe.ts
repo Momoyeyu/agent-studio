@@ -1,0 +1,283 @@
+import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
+import { extractSessionUserPrompts } from '../../shared/session-prompts.ts'
+import { isAgyConversationInternal } from './agy.ts'
+import type { ClaudeLineageTracker } from './claude.ts'
+import { readCodexSessionMeta } from './codex.ts'
+import { listFilesMatching, sessionIdFromFile } from './fs.ts'
+import { readChatSessionMeta } from './gemini.ts'
+import { readKimiSessionDirAndCwd } from './kimi.ts'
+import { isQwenSidecarOrRegistry } from './qwen.ts'
+import type { SessionCaptureCandidate, SessionFileMeta, SessionProbeHooks } from './types.ts'
+
+const PROMPT_SAMPLE_HEAD_BYTES = 98304
+const PROMPT_SAMPLE_TAIL_BYTES = 65536
+const PROMPT_SAMPLE_MAX_FILE_BYTES = 4 * 1024 * 1024
+
+const readSessionPromptSample = (file: string, brand: string): string[] => {
+  if (brand === 'opencode' || brand === 'agy') return []
+  const isJsonDocument = file.endsWith('.json') && !file.endsWith('state.json')
+  let fd: number | null = null
+  try {
+    fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    if (size <= 0 || size > PROMPT_SAMPLE_MAX_FILE_BYTES) return []
+    if (isJsonDocument) {
+      const buf = Buffer.alloc(Math.min(size, 262144))
+      const bytesRead = readSync(fd, buf, 0, buf.length, 0)
+      return extractSessionUserPrompts(brand, buf.subarray(0, bytesRead).toString('utf8'), true)
+    }
+    const headLen = Math.min(size, PROMPT_SAMPLE_HEAD_BYTES)
+    const headBuf = Buffer.alloc(headLen)
+    const headRead = readSync(fd, headBuf, 0, headLen, 0)
+    const headPrompts = extractSessionUserPrompts(
+      brand,
+      headBuf.subarray(0, headRead).toString('utf8'),
+      false
+    )
+    if (headPrompts.length > 0 || size <= PROMPT_SAMPLE_HEAD_BYTES) return headPrompts
+
+    const tailLen = Math.min(size - PROMPT_SAMPLE_HEAD_BYTES, PROMPT_SAMPLE_TAIL_BYTES)
+    const tailBuf = Buffer.alloc(tailLen)
+    const tailRead = readSync(fd, tailBuf, 0, tailLen, size - tailLen)
+    const tailText = tailBuf.subarray(0, tailRead).toString('utf8')
+    const firstNewline = tailText.indexOf('\n')
+    return extractSessionUserPrompts(
+      brand,
+      firstNewline >= 0 ? tailText.slice(firstNewline + 1) : tailText,
+      false
+    )
+  } catch {
+    return []
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+}
+
+export const sessionIdForBoundFile = (brand: string, file: string): string => {
+  if (brand === 'kimi') return readKimiSessionDirAndCwd(file).id
+  if (brand === 'codex') return readCodexSessionMeta(file).id ?? sessionIdFromFile(file)
+  if (brand === 'gemini' || brand === 'qwen') {
+    return readChatSessionMeta(file).id ?? sessionIdFromFile(file)
+  }
+  return sessionIdFromFile(file)
+}
+
+export const createPromptSampler = (brand: string, enabled: boolean) => {
+  const cache = new Map<string, { key: string; prompts: string[] }>()
+  return (file: string, mtimeMs: number): string[] => {
+    if (!enabled) return []
+    let size = 0
+    try {
+      size = statSync(file).size
+    } catch {
+      return []
+    }
+    const key = `${mtimeMs}:${size}`
+    const cached = cache.get(file)
+    if (cached && cached.key === key) return cached.prompts
+    const prompts = readSessionPromptSample(file, brand)
+    if (cache.size > 128) cache.clear()
+    cache.set(file, { key, prompts })
+    return prompts
+  }
+}
+
+type FileInspection =
+  | { kind: 'retry' }
+  | { kind: 'skip' }
+  | { kind: 'candidate'; id: string; parentId: string | null }
+
+const inspectChatMeta = (
+  meta: SessionFileMeta,
+  file: string,
+  normalizedCwd: string
+): FileInspection => {
+  if (meta.pending && !meta.id) return { kind: 'retry' }
+  if (meta.isSubagent || (meta.cwd && meta.cwd !== normalizedCwd)) return { kind: 'skip' }
+  return {
+    kind: 'candidate',
+    id: meta.id ?? sessionIdFromFile(file),
+    parentId: meta.parentId,
+  }
+}
+
+const inspectSessionFile = (brand: string, file: string, normalizedCwd: string): FileInspection => {
+  if (brand === 'kimi') {
+    if (
+      file.endsWith('state.json') ||
+      file.endsWith('wire.jsonl') ||
+      file.endsWith('context.jsonl')
+    ) {
+      const parsed = readKimiSessionDirAndCwd(file)
+      if (parsed.cwd && parsed.cwd !== normalizedCwd) return { kind: 'skip' }
+      return { kind: 'candidate', id: parsed.id, parentId: null }
+    }
+    return { kind: 'candidate', id: sessionIdFromFile(file), parentId: null }
+  }
+  if (brand === 'codex') {
+    return inspectChatMeta(readCodexSessionMeta(file), file, normalizedCwd)
+  }
+  if (brand === 'gemini' || brand === 'qwen') {
+    return inspectChatMeta(readChatSessionMeta(file), file, normalizedCwd)
+  }
+  return { kind: 'candidate', id: sessionIdFromFile(file), parentId: null }
+}
+
+interface AcceptedFile extends SessionCaptureCandidate {
+  file: string
+  id: string
+  mtimeMs: number
+  lineageMatch: boolean
+  parentId: string | null
+}
+
+const pickAcceptedCandidate = (
+  accepted: AcceptedFile[],
+  shouldDefer?: SessionProbeHooks['shouldDeferNewSession']
+): AcceptedFile | null => {
+  let eligible = accepted
+  if (accepted.length > 1 && shouldDefer) {
+    const evidenced = accepted.filter(
+      (item) => item.lineageMatch || Boolean(item.parentId) || (item.userPrompts?.length ?? 0) > 0
+    )
+    if (evidenced.length > 0) {
+      eligible = evidenced
+    } else {
+      eligible = accepted.filter((item) => !shouldDefer({ ...item, ambiguousBatch: true }))
+      if (eligible.length === 0) return null
+    }
+  }
+  const first = eligible[0]
+  if (!first) return null
+  let picked = first
+  for (const item of eligible) {
+    if (item.mtimeMs > picked.mtimeMs) picked = item
+  }
+  return picked
+}
+
+export interface GlobProbeContext {
+  brand: string
+  patterns: string[]
+  seenFiles: Set<string>
+  expectedInitialId: string | null
+  getCaptured: () => string | null
+  getBoundFile: () => string | null
+  claudeLineage: ClaudeLineageTracker
+  readPrompts: (file: string, mtimeMs: number) => string[]
+  hooks: SessionProbeHooks
+}
+
+// Returns 'deferred' when candidates were held back for same-cwd peers, 'emitted' on a new
+// capture, or 'none' when nothing new was accepted.
+export const scanGlobSessionFiles = (
+  ctx: GlobProbeContext,
+  fresh: boolean
+): { outcome: 'emitted' | 'deferred' | 'none'; sessionId: string | null } => {
+  const { accepted, deferred, expectedMatch } = collectAcceptedFiles(ctx, fresh)
+  if (expectedMatch) return { outcome: 'emitted', sessionId: expectedMatch }
+
+  if (accepted.length > 0) {
+    const picked = pickAcceptedCandidate(accepted, ctx.hooks.shouldDeferNewSession)
+    if (!picked) return { outcome: 'deferred', sessionId: null }
+    const emitted = ctx.hooks.emit(picked.id, picked.file, picked.mtimeMs)
+    if (emitted) return { outcome: 'emitted', sessionId: emitted }
+  } else if (deferred) {
+    return { outcome: 'deferred', sessionId: null }
+  }
+  return { outcome: 'none', sessionId: null }
+}
+
+const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
+  const { brand, hooks } = ctx
+  const accepted: AcceptedFile[] = []
+  let deferred = false
+  let expectedMatch: string | null = null
+
+  const visitFile = (file: string): boolean => {
+    if (ctx.seenFiles.has(file)) return false
+    if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) {
+      ctx.seenFiles.add(file)
+      return false
+    }
+    let mtimeMs: number
+    try {
+      mtimeMs = statSync(file).mtimeMs
+    } catch {
+      return false
+    }
+    if (mtimeMs < hooks.startedAt - 2000) {
+      ctx.seenFiles.add(file)
+      return false
+    }
+
+    const inspected = inspectSessionFile(brand, file, hooks.normalizedCwd)
+    if (inspected.kind === 'retry') return false
+    if (inspected.kind === 'skip') {
+      ctx.seenFiles.add(file)
+      return false
+    }
+    const { id, parentId } = inspected
+    if (!id || hooks.isUnavailable(id)) {
+      ctx.seenFiles.add(file)
+      return false
+    }
+    if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
+      ctx.seenFiles.add(file)
+      return false
+    }
+
+    const captured = ctx.getCaptured()
+    let lineageMatch = false
+    if (brand === 'codex') {
+      lineageMatch = Boolean(parentId && captured && parentId === captured)
+    } else if (brand === 'claude') {
+      const match = ctx.claudeLineage.matches(ctx.getBoundFile(), file, hooks.normalizedCwd)
+      if (match === null) {
+        ctx.seenFiles.add(file)
+        return false
+      }
+      lineageMatch = match
+    }
+
+    // Allow a 2s skew because CLIs often flush the outgoing transcript right after
+    // creating the new session file on /clear or /resume.
+    if (hooks.isStaleCandidate(id, mtimeMs)) {
+      ctx.seenFiles.add(file)
+      return false
+    }
+    if (ctx.expectedInitialId && !captured && id === ctx.expectedInitialId) {
+      ctx.seenFiles.add(file)
+      expectedMatch = hooks.emit(id, file, mtimeMs)
+      return expectedMatch !== null
+    }
+    if (
+      ctx.expectedInitialId &&
+      !captured &&
+      !hooks.shouldDeferNewSession &&
+      Date.now() - hooks.startedAt < 15_000
+    ) {
+      deferred = true
+      return false
+    }
+    const userPrompts = ctx.readPrompts(file, mtimeMs)
+    if (hooks.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch, parentId, userPrompts })) {
+      deferred = true
+      return false
+    }
+    ctx.seenFiles.add(file)
+    accepted.push({ file, id, mtimeMs, lineageMatch, parentId, userPrompts })
+    return false
+  }
+
+  for (const pat of ctx.patterns) {
+    for (const file of listFilesMatching(pat, fresh)) {
+      if (visitFile(file)) return { accepted, deferred, expectedMatch }
+    }
+  }
+  return { accepted, deferred, expectedMatch }
+}
