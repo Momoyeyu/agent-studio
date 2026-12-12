@@ -26,7 +26,7 @@ const LOG_READ_LIMIT = 96 * 1024
 const LOG_FLUSH_INTERVAL_MS = 50
 const LOG_FLUSH_BYTES = 32 * 1024
 const TERMINAL_COALESCE_MS = 16
-const TERMINAL_IMMEDIATE_CHARS = 16 * 1024
+const TERMINAL_IMMEDIATE_CHARS = 64 * 1024
 const TERMINAL_ECHO_IMMEDIATE_MS = 150
 
 export const findTailLineStart = (buf: Buffer, maxLines: number): number => {
