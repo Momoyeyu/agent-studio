@@ -20,6 +20,7 @@ import { extractSessionUserPrompts } from '../shared/session-prompts.ts'
 import type { CommandPreset, SessionCaptureSpec } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
+import { createSessionProbeScheduler } from './session-probe-scheduler.ts'
 
 const TRAILING_UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const UUID_EXACT = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
@@ -59,6 +60,8 @@ const collectLeafMatches = (
   matchLeaf: (name: string) => boolean,
   out: string[]
 ) => {
+  // Avoid constructing an ENOENT Error (with a full stack trace) on every probe of missing roots.
+  if (!existsSync(dir)) return
   let entries: Dirent[]
   try {
     entries = readdirSync(dir, { withFileTypes: true })
@@ -974,6 +977,8 @@ export interface SessionCaptureInput {
 
 export interface SessionCaptureHandle {
   flushNow: () => string | null
+  noteOutput: () => void
+  noteSessionSignal: () => void
   stop: () => void
   done: Promise<void>
 }
@@ -1073,7 +1078,6 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     }
   }
   let scannedStdoutOffset = 0
-  let stopped = false
   const abandonedIds = new Map<string, number>()
   if (captured) abandonedIds.set(captured, startedAt - 2000)
 
@@ -1486,38 +1490,27 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     return result
   }
 
-  const hasAnyDetector =
-    globPatterns.length > 0 ||
-    stdoutRegexes.length > 0 ||
-    agyLastFiles.length > 0 ||
-    kimiIndexFiles.length > 0 ||
-    brand === 'opencode'
-
-  const done = (async () => {
-    if (!hasAnyDetector) return
-    const deadline = input.timeoutMs ? Date.now() + input.timeoutMs : Number.POSITIVE_INFINITY
-    const fastUntil = Date.now() + 12000
-    while (!stopped && !signal.aborted && Date.now() < deadline) {
-      probeOnce()
-      const interval = Date.now() < fastUntil ? 350 : 1500
-      await new Promise<void>((r) => {
-        const timer = setTimeout(r, interval)
-        timer.unref?.()
-        if (signal.aborted) {
-          clearTimeout(timer)
-          r()
-        }
-      })
-    }
-  })()
+  const scheduler = createSessionProbeScheduler({
+    probe: probeOnce,
+    enabled:
+      globPatterns.length > 0 ||
+      stdoutRegexes.length > 0 ||
+      agyLastFiles.length > 0 ||
+      kimiIndexFiles.length > 0 ||
+      brand === 'opencode',
+    timeoutMs: input.timeoutMs,
+    signal,
+  })
 
   return {
     flushNow: () => probeOnce(),
+    noteOutput: scheduler.noteOutput,
+    noteSessionSignal: scheduler.noteSessionSignal,
     stop: () => {
       probeOnce()
-      stopped = true
+      scheduler.stop()
     },
-    done,
+    done: scheduler.done,
   }
 }
 
