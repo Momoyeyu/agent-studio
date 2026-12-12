@@ -1,0 +1,221 @@
+import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { delimiter } from 'node:path'
+import type { IPty } from '@lydell/node-pty'
+import { CodexNoDaemonProbe } from './codex-daemon.ts'
+import { sanitizeInheritedEnv } from './inherited-env.ts'
+import { mergeEnvPath, sanitizeStaleLoopbackProxyEnv } from './paths.ts'
+import { type buildNodeLaunch, resolveLaunchForPlatform, toPtySpawnArgs } from './presets.ts'
+import type { LiveNode } from './pty-types.ts'
+
+const require = createRequire(import.meta.url)
+const { spawn: ptySpawn } = require('@lydell/node-pty') as typeof import('@lydell/node-pty')
+
+type NodeLaunch = ReturnType<typeof buildNodeLaunch>
+
+export const isPidAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'EPERM'
+  }
+}
+
+const killProcessTreeWindows = (pid: number): Promise<void> =>
+  new Promise((resolveKill) => {
+    if (!Number.isInteger(pid) || pid <= 0) {
+      resolveKill()
+      return
+    }
+    execFile(
+      'taskkill',
+      ['/pid', String(pid), '/T', '/F'],
+      { windowsHide: true, timeout: 5000 },
+      () => resolveKill()
+    )
+  })
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+
+export const buildSpawnEnv = async (
+  nodeEnv: Record<string, string>,
+  launchEnv: Record<string, string> | undefined
+): Promise<Record<string, string>> => {
+  const baseEnv: NodeJS.ProcessEnv = sanitizeInheritedEnv(process.env, {
+    allAgentStudioKeys: true,
+  })
+  const explicitEnvKeys = new Set<string>()
+  const prependPaths: string[] = []
+  for (const source of [nodeEnv, launchEnv]) {
+    for (const [key, value] of Object.entries(source ?? {})) {
+      if (value === undefined) continue
+      if (key.toLowerCase() === 'path') {
+        prependPaths.push(...value.split(delimiter).filter(Boolean))
+      } else {
+        baseEnv[key] = value
+        explicitEnvKeys.add(key)
+      }
+    }
+  }
+  const mergedEnv = mergeEnvPath(baseEnv, prependPaths) as Record<string, string>
+  mergedEnv.TERM = 'xterm-256color'
+  mergedEnv.COLORTERM = 'truecolor'
+  delete mergedEnv.COLUMNS
+  delete mergedEnv.LINES
+  const locale = mergedEnv.LC_ALL || mergedEnv.LC_CTYPE || mergedEnv.LANG || ''
+  if (!/utf-?8/i.test(locale)) {
+    if (!mergedEnv.LANG || /^(?:C|POSIX)$/i.test(mergedEnv.LANG)) mergedEnv.LANG = 'en_US.UTF-8'
+    if (
+      process.platform === 'darwin' &&
+      (!mergedEnv.LC_CTYPE || /^(?:C|POSIX)$/i.test(mergedEnv.LC_CTYPE))
+    ) {
+      mergedEnv.LC_CTYPE = 'UTF-8'
+    }
+  }
+  return sanitizeStaleLoopbackProxyEnv(mergedEnv, explicitEnvKeys)
+}
+
+export class PtyProcessSupervisor {
+  private readonly codexNoDaemonProbe = new CodexNoDaemonProbe()
+
+  async spawn(input: {
+    launch: NodeLaunch
+    startupCommand: string | null
+    cwd: string
+    env: Record<string, string>
+    cols: number
+    rows: number
+  }): Promise<IPty> {
+    const launchArgs = await this.codexNoDaemonProbe.resolveLaunchArgs(input.launch, {
+      startupCommand: input.startupCommand,
+      env: input.env,
+      cwd: input.cwd,
+    })
+    const platformLaunch = resolveLaunchForPlatform(
+      { ...input.launch, args: launchArgs },
+      input.env
+    )
+    return ptySpawn(platformLaunch.command, toPtySpawnArgs(platformLaunch), {
+      name: 'xterm-256color',
+      cols: input.cols,
+      rows: input.rows,
+      cwd: input.cwd,
+      env: input.env,
+      ...(process.platform === 'win32' ? { useConpty: true } : {}),
+    })
+  }
+
+  async stop(liveNode: LiveNode, options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
+    if (options?.graceful) {
+      await this.stopGracefully(liveNode, options.waitMs)
+      return
+    }
+    await this.stopImmediately(liveNode)
+  }
+
+  private async stopGracefully(liveNode: LiveNode, waitMsOption?: number): Promise<void> {
+    const isWindows = process.platform === 'win32'
+    const pid = liveNode.proc.pid
+    const waitMs = waitMsOption ?? (isWindows ? 1500 : 3000)
+    if (isWindows) {
+      try {
+        liveNode.proc.write('\x03')
+      } catch {
+        // Already gone.
+      }
+      const secondCtrlC = setTimeout(() => {
+        if (!isPidAlive(pid)) return
+        try {
+          liveNode.proc.write('\x03')
+        } catch {
+          // Already gone.
+        }
+      }, 250)
+      secondCtrlC.unref?.()
+      await Promise.race([liveNode.exitPromise, sleep(waitMs)])
+      clearTimeout(secondCtrlC)
+      if (isPidAlive(pid)) {
+        try {
+          liveNode.proc.kill()
+        } catch {
+          // Already gone.
+        }
+        await killProcessTreeWindows(pid)
+        await Promise.race([liveNode.exitPromise, sleep(250)])
+      }
+      return
+    }
+
+    try {
+      if (pid > 0) {
+        try {
+          process.kill(-pid, 'SIGTERM')
+        } catch {
+          liveNode.proc.kill('SIGTERM')
+        }
+      } else {
+        liveNode.proc.kill('SIGTERM')
+      }
+    } catch {
+      // Already gone.
+    }
+    await Promise.race([liveNode.exitPromise, sleep(waitMs)])
+    if (isPidAlive(pid)) {
+      try {
+        process.kill(-pid, 'SIGKILL')
+      } catch {
+        try {
+          liveNode.proc.kill('SIGKILL')
+        } catch {
+          // Already reaped.
+        }
+      }
+      await Promise.race([liveNode.exitPromise, sleep(250)])
+    }
+  }
+
+  private async stopImmediately(liveNode: LiveNode): Promise<void> {
+    const isWindows = process.platform === 'win32'
+    const pid = liveNode.proc.pid
+    try {
+      if (!isWindows && pid > 0) {
+        try {
+          process.kill(-pid, 'SIGHUP')
+        } catch {
+          liveNode.proc.kill()
+        }
+      } else {
+        liveNode.proc.kill()
+      }
+    } catch {
+      // Already gone.
+    }
+    setTimeout(() => {
+      if (isWindows) {
+        if (isPidAlive(pid)) void killProcessTreeWindows(pid)
+      } else {
+        try {
+          liveNode.proc.kill('SIGKILL')
+        } catch {
+          // Already reaped.
+        }
+      }
+    }, 1500).unref()
+    await Promise.race([
+      liveNode.exitPromise,
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 450)
+        timer.unref?.()
+      }),
+    ])
+    if (isWindows && isPidAlive(pid)) {
+      await killProcessTreeWindows(pid)
+    }
+  }
+}

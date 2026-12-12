@@ -1,0 +1,308 @@
+import type { AgentNode, NodeStatus, RecoveryEntry } from '../shared/types.ts'
+import { stripAnsi } from './ansi.ts'
+import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
+import type { HeadlessScreenManager } from './headless-screen.ts'
+import { extractHeadlessViewportText } from './headless-text.ts'
+import {
+  analyzeRenderedScreen,
+  detectInteractivePrompt,
+  type InteractivePromptMatch,
+} from './input-writer.ts'
+import {
+  ACTIVE_STREAM_CHARS_THRESHOLD,
+  clearTimer,
+  isCurrentLiveNode,
+  type LiveNode,
+  type LiveNodeLookup,
+  type PtyManagerEvents,
+  QUIET_SETTLE_MS,
+  RESIZE_REDRAW_WINDOW_MS,
+  SESSION_SWITCH_WINDOW_MS,
+  USER_ECHO_WINDOW_MS,
+} from './pty-types.ts'
+import { extractSessionIdFromCommand } from './session-capture.ts'
+
+const LAST_ACTIVE_WRITE_THROTTLE_MS = 5000
+
+export const shouldAutoContinueNode = (input: {
+  status: NodeStatus
+  busyScreen: boolean
+  readyPrompt: boolean
+  hadInteraction: boolean
+  hasResumableSession: boolean
+}): boolean => {
+  if (input.hadInteraction) return false
+  if (!input.hasResumableSession) return false
+  if (input.busyScreen) return true
+  if (input.status === 'running' && !input.readyPrompt) return true
+  return false
+}
+
+const isEchoOrResize = (liveNode: LiveNode, now: number): boolean =>
+  liveNode.userComposing ||
+  now - liveNode.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
+  now - liveNode.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
+
+export class PtyReadinessMonitor {
+  constructor(
+    private readonly db: StudioDb,
+    private readonly live: LiveNodeLookup,
+    private readonly screen: HeadlessScreenManager,
+    private readonly events: PtyManagerEvents
+  ) {}
+
+  setStatus(nodeId: string, status: AgentNode['status'], exitCode?: number | null): void {
+    const liveNode = this.live.get(nodeId)
+    if (liveNode) liveNode.status = status
+    const node = this.db.getNodeStatus(nodeId)
+    if (
+      !node ||
+      (node.status === status && (exitCode === undefined || node.exit_code === exitCode))
+    ) {
+      return
+    }
+    this.db.updateNode(nodeId, {
+      status,
+      ...(exitCode !== undefined ? { exit_code: exitCode } : {}),
+      last_active_at: Date.now(),
+    })
+    this.events.onNodesChanged(node.task_id)
+  }
+
+  detectInteraction(
+    nodeId: string,
+    liveNode: LiveNode,
+    screen: string
+  ): InteractivePromptMatch | null {
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return null
+    return this.setInteraction(
+      nodeId,
+      liveNode,
+      detectInteractivePrompt(screen, { preRendered: true })
+    )
+  }
+
+  setInteraction(
+    nodeId: string,
+    liveNode: LiveNode,
+    detected: InteractivePromptMatch | null
+  ): InteractivePromptMatch | null {
+    liveNode.activeInteraction = detected
+    const key = detected ? `${detected.kind}\n${detected.label}\n${detected.excerpt}` : null
+    if (key !== liveNode.lastInteractionKey) {
+      liveNode.lastInteractionKey = key
+      this.events.onInteractionChange?.(nodeId, detected)
+    }
+    return detected
+  }
+
+  clearInteraction(nodeId: string, liveNode: LiveNode): void {
+    liveNode.activeInteraction = null
+    if (liveNode.lastInteractionKey !== null) {
+      liveNode.lastInteractionKey = null
+      this.events.onInteractionChange?.(nodeId, null)
+    }
+  }
+
+  noteOutput(nodeId: string, liveNode: LiveNode, data: string): void {
+    const now = Date.now()
+    const liveStatus = liveNode.status
+    if (liveStatus === 'stopped' || liveStatus === 'exited') {
+      this.setStatus(nodeId, 'running', null)
+    } else if (now - liveNode.lastStatusWrite > LAST_ACTIVE_WRITE_THROTTLE_MS) {
+      liveNode.lastStatusWrite = now
+      this.db.updateNode(nodeId, { last_active_at: now })
+    }
+
+    if (liveStatus === 'idle' && !isEchoOrResize(liveNode, now)) {
+      liveNode.activeOutputChars += stripAnsi(data).replace(/\s+/g, '').length
+    }
+    if ((liveStatus === 'idle' || liveStatus === 'starting') && !liveNode.activeCheckTimer) {
+      liveNode.activeCheckTimer = setTimeout(() => {
+        liveNode.activeCheckTimer = null
+        this.evaluateScreenStatus(nodeId, liveNode, 'active')
+      }, this.screen.activeCheckIntervalFor(nodeId))
+      liveNode.activeCheckTimer.unref?.()
+    }
+    this.scheduleQuietCheck(liveNode, QUIET_SETTLE_MS)
+  }
+
+  scheduleQuietCheck(liveNode: LiveNode, delayMs: number): void {
+    clearTimer(liveNode, 'quietTimer')
+    liveNode.quietTimer = setTimeout(() => {
+      liveNode.quietTimer = null
+      this.evaluateScreenStatus(liveNode.nodeId, liveNode, 'quiet')
+    }, delayMs)
+    liveNode.quietTimer.unref?.()
+  }
+
+  clearTimers(liveNode: LiveNode): void {
+    clearTimer(liveNode, 'quietTimer')
+    clearTimer(liveNode, 'activeCheckTimer')
+    clearTimer(liveNode, 'userIdleTimer')
+    clearTimer(liveNode, 'flushTimer')
+    clearTimer(liveNode, 'sessionFlushTimer')
+    clearTimer(liveNode, 'promptProbeTimer')
+  }
+
+  evaluateScreenStatus(nodeId: string, liveNode: LiveNode, mode: 'active' | 'quiet'): void {
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
+    this.screen.flushWrite(liveNode)
+    try {
+      liveNode.headless.write('', () => {
+        if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
+        const screen = extractHeadlessViewportText(liveNode.headless)
+        const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+        const now = Date.now()
+        const currentStatus = liveNode.status
+
+        if (busy) {
+          this.clearInteraction(nodeId, liveNode)
+          liveNode.activeOutputChars = 0
+          this.setStatus(nodeId, 'running', null)
+          return
+        }
+
+        if (mode === 'active') {
+          if (
+            currentStatus === 'idle' &&
+            !ready &&
+            !isEchoOrResize(liveNode, now) &&
+            liveNode.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
+          ) {
+            liveNode.activeOutputChars = 0
+            this.setStatus(nodeId, 'running', null)
+          }
+          return
+        }
+
+        if (ready) {
+          this.clearInteraction(nodeId, liveNode)
+          liveNode.activeOutputChars = 0
+          if (
+            currentStatus === 'starting' ||
+            !liveNode.hasCapturedSessionSinceStart ||
+            (liveNode.lastSessionSignalAt > 0 &&
+              now - liveNode.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
+          ) {
+            liveNode.sessionCapture?.flushNow()
+          }
+          const clearExitCode =
+            currentStatus === 'starting' ||
+            currentStatus === 'stopped' ||
+            currentStatus === 'exited'
+          this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined)
+          return
+        }
+
+        this.setInteraction(nodeId, liveNode, prompt)
+        if (
+          currentStatus === 'starting' ||
+          currentStatus === 'stopped' ||
+          currentStatus === 'exited'
+        ) {
+          this.setStatus(nodeId, 'running', null)
+        }
+      })
+    } catch {
+      // Headless terminal may already be disposing.
+    }
+  }
+
+  captureShutdownRecoverySnapshot(): RecoveryEntry[] {
+    const now = Date.now()
+    const entries: RecoveryEntry[] = []
+    for (const [nodeId, liveNode] of this.live.entries()) {
+      if (liveNode.userStopped) continue
+      let node = this.db.getNode(nodeId)
+      if (!node) continue
+      const task = this.db.getTask(node.task_id)
+      if (!task) continue
+
+      liveNode.sessionCapture?.flushNow()
+      node = this.db.getNode(nodeId) ?? node
+      if (!node.session_id) {
+        const captured = extractSessionIdFromCommand(node.startup_command)
+        if (captured) {
+          this.db.updateNode(nodeId, { session_id: captured })
+          node = this.db.getNode(nodeId) ?? { ...node, session_id: captured }
+        }
+      }
+
+      this.screen.flushWrite(liveNode)
+      const screen = extractHeadlessViewportText(liveNode.headless)
+      const {
+        prompt,
+        busy: busyScreen,
+        ready: readyPrompt,
+      } = analyzeRenderedScreen(screen, liveNode.capabilities)
+      const hadInteraction = Boolean(liveNode.activeInteraction) || Boolean(prompt)
+      const resumable = hasResumableSession(node)
+      const needsContinue = shouldAutoContinueNode({
+        status: node.status,
+        busyScreen,
+        readyPrompt,
+        hadInteraction,
+        hasResumableSession: resumable,
+      })
+
+      entries.push({
+        node_id: node.id,
+        task_id: node.task_id,
+        project_id: task.project_id,
+        node_name: node.name,
+        source: 'shutdown',
+        was_status: node.status,
+        needs_continue: needsContinue,
+        had_interaction: hadInteraction,
+        session_id: node.session_id,
+        priority: recoveryPriority(node, needsContinue),
+        state: 'pending',
+        error: null,
+        captured_at: now,
+        continued_at: null,
+        updated_at: now,
+      })
+    }
+    return entries
+  }
+
+  async waitUntilReadyForRecovery(
+    liveNode: LiveNode,
+    timeoutMs = 25000
+  ): Promise<{
+    ready: boolean
+    reason?: 'stopped' | 'interaction' | 'user_input' | 'already_busy' | 'timeout'
+  }> {
+    const startedAt = Date.now()
+    const baselineSeq = liveNode.userInputSeq
+
+    try {
+      await liveNode.writer.waitForPrompt({ timeoutMs, settleMs: 900 })
+    } catch {
+      if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) {
+        return { ready: false, reason: 'stopped' }
+      }
+    }
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) {
+      return { ready: false, reason: 'stopped' }
+    }
+
+    this.screen.flushWrite(liveNode)
+    await this.screen.waitForBarrier(liveNode, 1000)
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) {
+      return { ready: false, reason: 'stopped' }
+    }
+    const screen = extractHeadlessViewportText(liveNode.headless)
+    const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+    if (liveNode.activeInteraction || prompt) {
+      return { ready: false, reason: 'interaction' }
+    }
+    if (liveNode.userInputSeq > baselineSeq || liveNode.lastUserKeyAt > startedAt) {
+      return { ready: false, reason: 'user_input' }
+    }
+    if (busy) return { ready: false, reason: 'already_busy' }
+    if (!ready) return { ready: false, reason: 'timeout' }
+    return { ready: true }
+  }
+}
