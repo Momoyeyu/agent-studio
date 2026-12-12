@@ -78,7 +78,9 @@ export const AboutSection = ({ kernelReady }: AboutSectionProps) => {
                 aria-hidden="true"
                 className={cn(
                   'h-2 w-2 rounded-full',
-                  kernelReady ? 'bg-success' : 'bg-starting animate-status-pulse'
+                  kernelReady
+                    ? 'bg-success'
+                    : 'bg-starting will-change-opacity motion-safe:animate-status-pulse'
                 )}
               />
               {kernelReady ? '已同步' : '正在连接…'}
