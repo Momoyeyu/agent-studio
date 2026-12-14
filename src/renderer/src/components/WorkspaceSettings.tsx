@@ -1,6 +1,5 @@
 import { lazy, memo, Suspense } from 'react'
-import type { CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
-import type { DaemonStatus } from '../daemon-types.ts'
+import type { CommandPreset, DaemonStatus, RecoveryStatus } from '../../../shared/types.ts'
 import type { useSettingsView } from '../hooks/useSettingsView.ts'
 import type { useSkillSyncReminder } from '../hooks/useSkillSyncReminder.ts'
 import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
