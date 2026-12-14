@@ -61,6 +61,7 @@ export interface SessionFileMeta {
 
 export interface SessionProbeHooks {
   startedAt: number
+  cwd: string
   normalizedCwd: string
   isUnavailable: (id: string) => boolean
   isStaleCandidate: (id: string, mtimeMs: number) => boolean
