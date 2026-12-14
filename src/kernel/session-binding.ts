@@ -2,8 +2,9 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { normalizeSessionPromptText } from '../shared/session-prompts.ts'
 import { stripTerminalInputControls } from '../shared/terminal.ts'
-import type { AgentNode } from '../shared/types.ts'
+import type { AgentNode, CommandPreset, PresetCapabilities } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import {
   clearTimer,
   isCurrentLiveNode,
@@ -240,6 +241,74 @@ export class SessionBindingArbiter {
       if (peerNode && this.normalizeCwdKey(peerNode.cwd) === cwdKey) return true
     }
     return false
+  }
+
+  // Same-cwd peers that all hold distinct bound session_ids only fork via transcript lineage or
+  // explicit user prompts, so they can spawn in parallel without waiting on the 8s bind window.
+  needsSameCwdStartupLock(node: AgentNode): boolean {
+    const cwdKey = this.normalizeCwdKey(node.cwd)
+    const recoveryStates = new Map(
+      this.db.listRecoveryEntries().map((entry) => [entry.node_id, entry.state])
+    )
+    const peers = this.db.listNodes(node.task_id).filter((peer) => {
+      if (peer.id === node.id || this.normalizeCwdKey(peer.cwd) !== cwdKey) return false
+      const live = this.live.get(peer.id)
+      if (live) return !live.userStopped && !live.disposed
+      const recoveryState = recoveryStates.get(peer.id)
+      return (
+        peer.status === 'starting' ||
+        peer.status === 'running' ||
+        peer.status === 'idle' ||
+        recoveryState === 'pending' ||
+        recoveryState === 'starting'
+      )
+    })
+
+    const seen = new Set<string>()
+    const claim = (id: string | null | undefined): boolean => {
+      const trimmed = id?.trim() ?? ''
+      if (!trimmed || seen.has(trimmed)) return false
+      seen.add(trimmed)
+      return true
+    }
+    const selfSession =
+      this.live.get(node.id)?.boundSessionId ||
+      node.session_id ||
+      extractSessionIdFromCommand(node.startup_command)
+    if (!claim(selfSession)) return true
+
+    let presets: CommandPreset[] | null = null
+    for (const peer of peers) {
+      const live = this.live.get(peer.id)
+      let capabilities = live?.capabilities ?? null
+      if (!live) {
+        presets ??= this.db.listPresets()
+        capabilities = this.resolvePeerCapabilities(peer, presets)
+      }
+      if (capabilities && !capabilities.resume_args && !capabilities.session_capture) continue
+      const peerSession =
+        live?.boundSessionId ||
+        live?.expectedInitialSessionId ||
+        peer.session_id ||
+        extractSessionIdFromCommand(peer.startup_command)
+      if (!claim(peerSession)) return true
+    }
+    return false
+  }
+
+  private resolvePeerCapabilities(
+    peer: AgentNode,
+    presets: CommandPreset[]
+  ): PresetCapabilities | null {
+    try {
+      if (peer.startup_command?.trim()) {
+        const inferred = inferPresetFromStartupCommand(presets, peer.startup_command)
+        if (inferred.capabilities) return inferred.capabilities
+      }
+      return resolvePreset(this.db, peer.preset_id, presets).capabilities
+    } catch {
+      return null
+    }
   }
 
   // Same-cwd CLIs share one session directory; serialize their initial spawn until each peer
