@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os'
 import type {
   RecoveryPhase,
   RecoverySettings,
@@ -13,6 +14,15 @@ export interface RecoveryManagerOptions {
   readyTimeoutMs?: number
 }
 
+const defaultConcurrency = (): number => {
+  const cores = availableParallelism()
+  return process.platform === 'win32'
+    ? Math.min(8, Math.max(4, Math.floor(cores / 2)))
+    : Math.min(12, Math.max(4, cores))
+}
+
+const defaultStaggerMs = (): number => (process.platform === 'win32' ? 100 : 50)
+
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => {
     const timer = setTimeout(resolve, ms)
@@ -27,6 +37,9 @@ export class RecoveryManager {
   private cancelRequested = false
   private generation = 0
   private disposed = false
+  private abortRun: (() => void) | null = null
+  private runAborted: Promise<void> = Promise.resolve()
+  private readonly pendingContinues = new Set<Promise<void>>()
   private readonly concurrency: number
   private readonly staggerMs: number
   private readonly readyTimeoutMs: number
@@ -37,8 +50,8 @@ export class RecoveryManager {
     private readonly broadcast: (status: RecoveryStatus) => void,
     options: RecoveryManagerOptions = {}
   ) {
-    this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 3))
-    this.staggerMs = Math.max(0, options.staggerMs ?? 250)
+    this.concurrency = Math.max(1, Math.floor(options.concurrency ?? defaultConcurrency()))
+    this.staggerMs = Math.max(0, options.staggerMs ?? defaultStaggerMs())
     this.readyTimeoutMs = Math.max(500, options.readyTimeoutMs ?? 25000)
     if (this.db.hasPendingRecoveryEntries()) {
       this.startedAt = Date.now()
@@ -104,6 +117,9 @@ export class RecoveryManager {
     }
     const gen = ++this.generation
     this.cancelRequested = false
+    this.runAborted = new Promise<void>((resolve) => {
+      this.abortRun = resolve
+    })
     if (this.finishedAt !== null || !this.startedAt) this.startedAt = Date.now()
     this.finishedAt = null
     if (!options?.force && !settings.auto_restore_on_startup) {
@@ -150,9 +166,14 @@ export class RecoveryManager {
     await Promise.all(workers)
     if (this.generation !== gen || this.disposed) return
     this.db.markRecoveryPendingWhere(
-      ['pending', 'starting', 'continuing'],
+      ['pending', 'starting'],
       this.cancelRequested ? 'cancelled' : 'restored'
     )
+    await Promise.allSettled([...this.pendingContinues])
+    if (this.generation !== gen || this.disposed) return
+    if (this.cancelRequested) {
+      this.db.markRecoveryPendingWhere(['continuing'], 'cancelled')
+    }
     this.phase = this.cancelRequested ? 'cancelled' : 'completed'
     this.finishedAt = Date.now()
     this.emit()
@@ -212,8 +233,27 @@ export class RecoveryManager {
         return
       }
 
-      const readiness = await this.pty.waitUntilReadyForRecovery(nodeId, this.readyTimeoutMs)
-      if (this.disposed || this.cancelRequested || this.generation !== gen) return
+      const pending = this.continueAfterRestore(nodeId, gen).finally(() => {
+        this.pendingContinues.delete(pending)
+      })
+      this.pendingContinues.add(pending)
+    } catch (error) {
+      if (this.disposed) return
+      this.db.updateRecoveryEntry(nodeId, {
+        state: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      })
+      this.emit()
+    }
+  }
+
+  private async continueAfterRestore(nodeId: string, gen: number): Promise<void> {
+    try {
+      const readiness = await Promise.race([
+        this.pty.waitUntilReadyForRecovery(nodeId, this.readyTimeoutMs),
+        this.runAborted.then(() => null),
+      ])
+      if (!readiness || this.disposed || this.cancelRequested || this.generation !== gen) return
       if (!readiness.ready) {
         if (readiness.reason === 'stopped') {
           this.db.updateRecoveryEntry(nodeId, {
@@ -230,10 +270,10 @@ export class RecoveryManager {
         return
       }
 
-      if (!this.db.claimRecoveryContinue(nodeId)) return
+      if (this.cancelRequested || !this.db.claimRecoveryContinue(nodeId)) return
       this.emit()
       const sent = await this.pty.sendRecoveryContinue(nodeId)
-      if (this.disposed || this.generation !== gen) return
+      if (this.disposed || this.cancelRequested || this.generation !== gen) return
       this.db.updateRecoveryEntry(nodeId, {
         state: sent ? 'continued' : 'restored',
         error: sent ? null : 'continue 发送被终端状态阻塞，已跳过自动续跑',
@@ -251,6 +291,7 @@ export class RecoveryManager {
 
   cancel(): RecoveryStatus {
     this.cancelRequested = true
+    this.abortRun?.()
     if (this.disposed) return this.getStatus()
     this.db.markRecoveryPendingWhere(['pending'], 'cancelled')
     if (!this.runPromise) {
@@ -294,6 +335,7 @@ export class RecoveryManager {
     this.disposed = true
     this.cancelRequested = true
     this.generation += 1
+    this.abortRun?.()
   }
 
   private emit(): void {
