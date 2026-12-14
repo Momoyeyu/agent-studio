@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { recoveryPriority, StudioDb } from '../../src/kernel/db.ts'
 import type { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { RecoveryManager } from '../../src/kernel/recovery.ts'
@@ -356,5 +356,47 @@ describe('RecoveryManager', () => {
     expect(driver.calls.start).toHaveLength(0)
     expect(events).toHaveLength(0)
     expect(db.listRecoveryEntries().every((e) => e.state === 'pending')).toBe(true)
+  })
+
+  it('spawns the whole wave without waiting on readiness, then delivers continues in background', async () => {
+    const { nodes, driver, manager } = setupManager(4, { concurrency: 2, staggerMs: 0 })
+    let releaseReady!: () => void
+    const gate = new Promise<void>((resolve) => {
+      releaseReady = resolve
+    })
+    driver.pty.waitUntilReadyForRecovery = (async (id: string) => {
+      driver.calls.waitReady.push(id)
+      await gate
+      return { ready: true }
+    }) as PtyManager['waitUntilReadyForRecovery']
+
+    const running = manager.start()
+    await vi.waitFor(() => {
+      expect(driver.calls.start).toHaveLength(4)
+      expect(manager.getStatus().restored).toBe(4)
+    })
+    expect(manager.getStatus().phase).toBe('running')
+    expect(driver.calls.sendContinue).toHaveLength(0)
+
+    releaseReady()
+    await running
+    expect(manager.getStatus().phase).toBe('completed')
+    expect(manager.getStatus().continued).toBe(4)
+    expect(driver.calls.sendContinue.sort()).toEqual(nodes.map((n) => n.id).sort())
+  })
+
+  it('cancel() aborts pending background readiness waits without sending continue', async () => {
+    const { driver, manager } = setupManager(3, { concurrency: 2, staggerMs: 0 })
+    driver.pty.waitUntilReadyForRecovery = (() =>
+      new Promise(() => undefined)) as unknown as PtyManager['waitUntilReadyForRecovery']
+
+    const running = manager.start()
+    await vi.waitFor(() => {
+      expect(driver.calls.start).toHaveLength(3)
+    })
+    manager.cancel()
+    await running
+    expect(manager.getStatus().phase).toBe('cancelled')
+    expect(driver.calls.sendContinue).toHaveLength(0)
   })
 })
