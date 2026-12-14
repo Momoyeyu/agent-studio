@@ -3,9 +3,11 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { app } from 'electron'
 import WebSocket from 'ws'
 import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import type { StudioEvent } from '../shared/types.ts'
+import { discoverRunningDaemon, isPidAlive } from './daemon-discovery.ts'
 import { findNode24, killProcessTreeWindows } from './node-runtime.ts'
 import { sanitizeKernelProxyEnv } from './proxy-env.ts'
 
@@ -67,6 +69,7 @@ export class KernelClient {
   private ws: WebSocket | null = null
   private baseUrl = ''
   private token = randomBytes(32).toString('hex')
+  private daemonPid: number | null = null
   private stopping = false
   private readyPromise: Promise<void> | null = null
   private activeTerminalId: string | null = null
@@ -83,25 +86,44 @@ export class KernelClient {
   }
 
   private async boot(): Promise<void> {
-    const [nodePath, env] = await Promise.all([findNode24(), sanitizeKernelProxyEnv(process.env)])
-    const kernelEntry = resolveKernelEntry()
+    const [nodePath, env, existing] = await Promise.all([
+      findNode24(),
+      sanitizeKernelProxyEnv(process.env),
+      discoverRunningDaemon(this.dbPath),
+    ])
     process.env.NO_PROXY = env.NO_PROXY
     process.env.no_proxy = env.no_proxy
-    const child = spawn(nodePath, [kernelEntry], {
+    if (existing) {
+      this.baseUrl = existing.url
+      this.token = existing.token
+      this.daemonPid = existing.pid
+      this.connectWs()
+      await this.call('daemon.attach')
+      return
+    }
+
+    const kernelEntry = resolveKernelEntry()
+    const child = spawn(nodePath, [kernelEntry, '--daemon'], {
       env: {
         ...sanitizeInheritedEnv(env),
         AGENT_STUDIO_MASTER_TOKEN: this.token,
         AGENT_STUDIO_DB: this.dbPath,
+        AGENT_STUDIO_DAEMON: '1',
+        AGENT_STUDIO_APP_VERSION: app.getVersion(),
       },
+      detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
     this.child = child
+    this.daemonPid = child.pid ?? null
 
     this.baseUrl = await waitForKernelUrl(child, (code) => {
       if (!this.stopping) console.error(`[kernel] unexpected exit (code ${code})`)
     })
+    child.unref()
     this.connectWs()
+    await this.call('daemon.attach')
   }
 
   private connectWs() {
@@ -215,20 +237,81 @@ export class KernelClient {
     })
   }
 
-  async stop(): Promise<void> {
-    this.stopping = true
+  private terminatePid(pid: number): Promise<void> {
+    if (!isPidAlive(pid)) return Promise.resolve()
+    return new Promise<void>((resolveExit) => {
+      const deadline = Date.now() + 9000
+      const poll = setInterval(() => {
+        if (!isPidAlive(pid)) {
+          clearInterval(poll)
+          resolveExit()
+          return
+        }
+        if (Date.now() < deadline) return
+        clearInterval(poll)
+        if (process.platform === 'win32') {
+          void killProcessTreeWindows(pid).then(() => resolveExit())
+          return
+        }
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already gone.
+        }
+        resolveExit()
+      }, 100)
+    })
+  }
+
+  private closeWs(): void {
     if (this.wsReconnectTimer) {
       clearTimeout(this.wsReconnectTimer)
       this.wsReconnectTimer = null
     }
     this.ws?.close()
+  }
+
+  async detach(): Promise<void> {
+    this.stopping = true
+    try {
+      if (this.baseUrl) await this.call('daemon.detach')
+    } catch {
+      // Best-effort detach; a live daemon remains discoverable via its registration file.
+    }
+    this.closeWs()
     const child = this.child
+    this.child = null
     if (!child) return
+    child.unref()
     try {
       child.stdin?.end()
     } catch {
-      // Ignore stdin close errors during shutdown.
+      // Ignore stdin close errors while detaching.
     }
-    await this.terminateChild(child)
+    child.stdout?.destroy()
+    child.stderr?.destroy()
+  }
+
+  async stop(): Promise<void> {
+    this.stopping = true
+    this.closeWs()
+    const child = this.child
+    const pid = child?.pid ?? this.daemonPid
+    if (!child && !pid) return
+    try {
+      if (this.baseUrl) await this.call('shutdown')
+    } catch {
+      // Fall back to signal-based teardown if the daemon is already unreachable.
+    }
+    if (child) {
+      try {
+        child.stdin?.end()
+      } catch {
+        // Ignore stdin close errors during shutdown.
+      }
+      await this.terminateChild(child)
+    } else if (pid) {
+      await this.terminatePid(pid)
+    }
   }
 }

@@ -7,6 +7,7 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
+  DaemonStatus,
   HandoffNodeInput,
   HandoffNodeResult,
   NodeHandoffState,
@@ -104,6 +105,8 @@ const api = {
   cancelRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_CANCEL),
   retryFailedRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_RETRY_FAILED),
   dismissRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_DISMISS),
+  getDaemonStatus: () => invoke<DaemonStatus>(IPC.DAEMON_STATUS),
+  stopAllBackgroundAgents: () => invoke<{ stopped: number }>(IPC.DAEMON_STOP_ALL),
   syncTheme: (theme: 'dark' | 'light') => invoke<void>(IPC.THEME_CHANGE, { theme }),
   pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),
