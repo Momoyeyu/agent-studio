@@ -272,7 +272,7 @@ export class RecoveryManager {
 
       if (this.cancelRequested || !this.db.claimRecoveryContinue(nodeId)) return
       this.emit()
-      const sent = await this.pty.sendRecoveryContinue(nodeId)
+      const sent = await this.pty.sendRecoveryContinue(nodeId, readiness.incarnation)
       if (this.disposed || this.cancelRequested || this.generation !== gen) return
       this.db.updateRecoveryEntry(nodeId, {
         state: sent ? 'continued' : 'restored',

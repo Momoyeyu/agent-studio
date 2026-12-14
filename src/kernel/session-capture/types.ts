@@ -4,9 +4,11 @@ export interface SessionCaptureCandidate {
   id: string
   mtimeMs: number
   lineageMatch?: boolean
+  peerLineageMatch?: boolean
   parentId?: string | null
   userPrompts?: string[]
   ambiguousBatch?: boolean
+  source?: 'stdout' | 'file' | 'registry'
 }
 
 export interface SessionCaptureInput {
@@ -21,11 +23,14 @@ export interface SessionCaptureInput {
   getOutput: () => string
   getOutputLength?: () => number
   signal: AbortSignal
-  onCapture: (sessionId: string) => void
+  onCapture: (sessionId: string, file?: string) => void
   timeoutMs?: number
   excludeSessionIds?: Iterable<string>
   isSessionClaimed?: (sessionId: string) => boolean
   shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
+  checkPeerLineage?: (file: string, id: string, mtimeMs: number) => boolean
+  onClaimedCandidate?: (sessionId: string) => void
+  hasResumeSignal?: () => boolean
   onModelDetected?: (model: string) => void
 }
 
@@ -33,7 +38,7 @@ export interface SessionCaptureHandle {
   flushNow: () => string | null
   noteOutput: () => void
   noteSessionSignal: () => void
-  stop: () => void
+  stop: (finalFlush?: boolean) => void
   done: Promise<void>
 }
 
@@ -59,6 +64,10 @@ export interface SessionProbeHooks {
   isUnavailable: (id: string) => boolean
   isStaleCandidate: (id: string, mtimeMs: number) => boolean
   shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
+  checkPeerLineage?: (file: string, id: string, mtimeMs: number) => boolean
+  onClaimedCandidate?: (sessionId: string) => void
+  hasResumeSignal?: () => boolean
+  noteBoundFile?: (file: string, mtimeMs: number) => void
   getChildPid?: () => number | null | undefined
   emit: (id: string, file?: string, mtimeMs?: number) => string | null
 }

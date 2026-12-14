@@ -325,6 +325,9 @@ export const startControlServer = async (input: {
         for (const client of clients) client.ws.terminate()
         wss.close()
         server.close(() => resolveClose())
+        server.closeIdleConnections?.()
+        const forceTimer = setTimeout(() => server.closeAllConnections?.(), 1500)
+        forceTimer.unref()
       }),
   }
 }

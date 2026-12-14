@@ -93,6 +93,7 @@ export const shouldDeferSameCwdSessionCandidate = (
     if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
   }
   if (candidate.lineageMatch && self.boundSessionId) return false
+  if (candidate.peerLineageMatch) return true
 
   const selfInitial = !self.boundSessionId && !self.hasCapturedSessionSinceStart
   const selfSwitch = isPeerSwitchPending(self, now)
@@ -108,6 +109,8 @@ export const shouldDeferSameCwdSessionCandidate = (
     candidate.mtimeMs < self.startedAt + 10000
 
   if (!selfInitial && !selfSwitch && !selfResumeWindow) return true
+  // Terminal output can echo another node's resume hint; in a shared cwd, only verified files bind.
+  if (candidate.source === 'stdout') return true
   if (selfSwitch) {
     if (candidate.mtimeMs < self.lastSessionSignalAt - SESSION_CLOCK_SKEW_MS) return true
   } else if (candidate.mtimeMs < self.startedAt - SESSION_CLOCK_SKEW_MS) {
