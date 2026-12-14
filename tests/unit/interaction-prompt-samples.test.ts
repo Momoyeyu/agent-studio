@@ -5,7 +5,7 @@ import {
   isPromptReady,
 } from '../../src/kernel/input-writer.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
-import type { NodeInteractionKind } from '../../src/shared/types.ts'
+import type { NodeInteractionKind, PresetCapabilities } from '../../src/shared/types.ts'
 
 const CLAUDE = PUBLIC_CLI_CAPABILITIES.claude
 const screen = (lines: string[]) => lines.join('\r\n')
@@ -19,6 +19,7 @@ const CUSTOM_STATUS = [
 const BYPASS_FOOTER = ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
 const boxed = (above: string[], composer = '> ', footer = ['  ? for shortcuts']) =>
   screen([...above, BOX_OPEN, composer, BOX_CLOSE, ...footer])
+const placeholderBox = (above: string[]) => boxed(above, '> Try "continue"', CUSTOM_STATUS)
 
 interface NegativeSample {
   id: string
@@ -32,6 +33,8 @@ interface PositiveSample {
   id: string
   kind: NodeInteractionKind
   screen: string
+  capabilities?: PresetCapabilities
+  knownMiss?: string
 }
 
 const NEGATIVE_SAMPLES: NegativeSample[] = [
@@ -120,11 +123,7 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N3c busy long output pushing spinner and esc to interrupt above 12-line busy window',
-    knownFalsePositive: {
-      kind: 'permission',
-      reason:
-        'isAgentBusyLines only checks last 12 lines; streamed (y/n) below older spinner hits YES_NO_PROMPT_RE',
-    },
+    knownFalsePositive: { kind: 'permission', reason: '12-line busy window misses older spinner' },
     screen: screen([
       '✶ Running… (15s · esc to interrupt)',
       ...Array.from({ length: 16 }, (_, i) => `  [build] chunk ${i + 1} compiled`),
@@ -165,11 +164,7 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N4d idle path-prefixed ❯ shell prompt below completed script output',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'path-prefixed ❯ matches neither POSIX/ZSH last-line guard nor column-0 BARE_INPUT_PROMPT_RE',
-    },
+    knownFalsePositive: { kind: 'question', reason: 'path-prefixed ❯ is not a scan boundary' },
     screen: screen([
       'Choose target environment:',
       '  1. staging',
@@ -181,11 +176,7 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N4e idle oh-my-zsh ➜ git prompt below completed script output',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        '➜ ~/project git:(main) ✗ is not a hard scan boundary, so scan walks into (y/n) output above',
-    },
+    knownFalsePositive: { kind: 'question', reason: 'oh-my-zsh ➜ prompt is not a scan boundary' },
     screen: screen(['Press Enter to confirm (y/n)', 'Aborted.', '➜  ~/project git:(main) ✗']),
   },
   {
@@ -218,76 +209,42 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N5c composer with ghost placeholder + multi-line statusline below (y/n) answer',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'isComposerBoundary requires depth <= 2 or ──── rule for "> text"; box border sets sawStrongDialogCue',
-    },
-    screen: boxed(['⏺ 是否继续生成剩余的单测文件？(y/n)'], '> Try "run pnpm test"', CUSTOM_STATUS),
+    knownFalsePositive: { kind: 'question', reason: 'placeholder composer at depth 3 + box cue' },
+    screen: placeholderBox(['⏺ 是否继续生成剩余的单测文件？(y/n)']),
   },
   {
     id: 'N5d composer with ghost placeholder + multi-line statusline below AskUserQuestion history',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'scan passes "> Try ..." at depth 3 and matches QUESTION_CUE_RE (AskUserQuestion) above input box',
-    },
-    screen: boxed(
-      ['⏺ AskUserQuestion(questions: [...])', '  ⎿ User answered: SQLite'],
-      '> Try "continue"',
-      CUSTOM_STATUS
-    ),
+    knownFalsePositive: { kind: 'question', reason: 'scan passes placeholder box to tool log' },
+    screen: placeholderBox(['⏺ AskUserQuestion(questions: [...])', '  ⎿ User answered: SQLite']),
   },
   {
     id: 'N5e composer with ghost placeholder + multi-line statusline below Enter to select quote',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'scan passes "> Try ..." at depth 3 and matches PICKER/QUESTION cues in prose above input box',
-    },
-    screen: boxed(
-      ['⏺ 提示框可按 Enter to select 或 Esc to cancel。'],
-      '> Try "continue"',
-      CUSTOM_STATUS
-    ),
+    knownFalsePositive: { kind: 'question', reason: 'scan passes placeholder box to prose cues' },
+    screen: placeholderBox(['⏺ 提示框可按 Enter to select 或 Esc to cancel。']),
   },
   {
     id: 'N5f Esc-dismissed permission menu (footer scrolled off) above placeholder composer + statusline',
-    knownFalsePositive: {
-      kind: 'permission',
-      reason: 'residual "Do you want to proceed?" + ❯ 1. Yes above non-empty composer at depth 3',
-    },
-    screen: boxed(
-      [
-        ...Array.from({ length: 8 }, (_, i) => `  earlier output ${i}`),
-        '⏺ Bash(pnpm test)',
-        'Do you want to proceed?',
-        '  ❯ 1. Yes',
-        '    2. No',
-        '⎿ Interrupted · What should Claude do instead?',
-      ],
-      '> Try "continue"',
-      CUSTOM_STATUS
-    ),
+    knownFalsePositive: { kind: 'permission', reason: 'dismissed menu above placeholder box' },
+    screen: placeholderBox([
+      ...Array.from({ length: 8 }, (_, i) => `  earlier output ${i}`),
+      '⏺ Bash(pnpm test)',
+      'Do you want to proceed?',
+      '  ❯ 1. Yes',
+      '    2. No',
+      '⎿ Interrupted · What should Claude do instead?',
+    ]),
   },
   {
     id: 'N5g Esc-dismissed AskUserQuestion (footer scrolled off) above placeholder composer + statusline',
-    knownFalsePositive: {
-      kind: 'question',
-      reason: 'residual "Question 1 of 2" + ❯ 1. ... above non-empty composer at depth 3',
-    },
-    screen: boxed(
-      [
-        ...Array.from({ length: 8 }, (_, i) => `  earlier output ${i}`),
-        'Question 1 of 2',
-        'Which schema should we use?',
-        '❯ 1. Existing schema',
-        '  2. New schema',
-        '⎿ Interrupted · What should Claude do instead?',
-      ],
-      '> Try "continue"',
-      CUSTOM_STATUS
-    ),
+    knownFalsePositive: { kind: 'question', reason: 'dismissed picker above placeholder box' },
+    screen: placeholderBox([
+      ...Array.from({ length: 8 }, (_, i) => `  earlier output ${i}`),
+      'Question 1 of 2',
+      'Which schema should we use?',
+      '❯ 1. Existing schema',
+      '  2. New schema',
+      '⎿ Interrupted · What should Claude do instead?',
+    ]),
   },
 ]
 
@@ -338,6 +295,71 @@ const POSITIVE_SAMPLES: PositiveSample[] = [
     kind: 'permission',
     screen: screen(['Allow command execution? [y/n]']),
   },
+  {
+    id: 'P5 boxed unnumbered Yes/No permission selector without Esc footer',
+    kind: 'permission',
+    screen: screen([
+      'Allow command execution of "git status"?',
+      '╭────────────────────────────────────────╮',
+      '│ ❯ Yes, allow once                      │',
+      '│   Yes, allow always                    │',
+      '│   No                                   │',
+      '╰────────────────────────────────────────╯',
+    ]),
+  },
+  {
+    id: 'P6 Codex permission prompt above persistent model/context status bar',
+    kind: 'permission',
+    capabilities: PUBLIC_CLI_CAPABILITIES.codex,
+    knownMiss: 'bottom IDLE_HINT_RE bar stops scan (9033e0a) or marks composer ready (8dbe623)',
+    screen: screen([
+      '● Would you like to run the following command?',
+      '└ bash -lc "pnpm test"',
+      '',
+      '❯ 1. Yes, proceed',
+      '  2. No, and tell Codex what to do differently',
+      'Press enter to confirm or esc to cancel',
+      '  gpt-5.3-codex · 92% context left',
+    ]),
+  },
+  {
+    id: 'P7 Claude trust folder dialog above persistent ? for shortcuts bar',
+    kind: 'trust',
+    knownMiss: 'bottom IDLE_HINT_RE bar stops scan (9033e0a) or marks composer ready (8dbe623)',
+    screen: screen([
+      'Do you trust the files in this folder?',
+      '/Users/dev/workspace',
+      '❯ 1. Yes, I trust this folder',
+      '  2. No, exit',
+      'Enter to confirm · Esc to cancel',
+      '  ? for shortcuts',
+    ]),
+  },
+  {
+    id: 'P8 Claude permission box above Esc to cancel and ? for shortcuts bars',
+    kind: 'permission',
+    knownMiss: 'bottom IDLE_HINT_RE bar stops scan (9033e0a) or marks composer ready (8dbe623)',
+    screen: screen([
+      BOX_OPEN,
+      '│ Bash command: pnpm test                            │',
+      '│ Do you want to proceed?                            │',
+      '│ ❯ 1. Yes                                           │',
+      '│   2. No                                            │',
+      BOX_CLOSE,
+      '  Esc to cancel',
+      '  ? for shortcuts',
+    ]),
+  },
+  {
+    id: 'P9 shell script blocks on (y/n) after Running... and 14 lines of output',
+    kind: 'permission',
+    screen: screen([
+      '$ ./scripts/migrate.sh',
+      'Running migrations...',
+      ...Array.from({ length: 14 }, (_, i) => `Applied migration ${i + 1}`),
+      'Do you want to continue? (y/n)',
+    ]),
+  },
 ]
 
 const matchSummary = (sample: string) => {
@@ -358,8 +380,9 @@ describe('interaction prompt false-positive sample matrix', () => {
   }
 
   for (const sample of POSITIVE_SAMPLES) {
-    it(`positive ${sample.id}`, () => {
-      const analysis = analyzeRenderedScreen(sample.screen, CLAUDE)
+    const register = sample.knownMiss ? it.fails : it
+    register(`positive ${sample.id}`, () => {
+      const analysis = analyzeRenderedScreen(sample.screen, sample.capabilities ?? CLAUDE)
       expect(analysis.prompt?.kind, sample.id).toBe(sample.kind)
       expect(analysis.prompt?.excerpt.length).toBeGreaterThan(0)
       expect(analysis.busy).toBe(false)
