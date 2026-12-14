@@ -4,6 +4,7 @@ const MAX_EXTRACTED_PROMPTS = 4
 export interface RecentPromptRecord {
   text: string
   submittedAt: number
+  autoRecovery?: boolean
 }
 
 const SYSTEM_REMINDER_RE = /<system-reminder>[\s\S]*?<\/system-reminder>/gi
