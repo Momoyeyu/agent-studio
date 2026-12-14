@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import {
   listFilesMatching,
@@ -22,7 +23,14 @@ export const projectDirNamesForCwd = (cwd: string): Set<string> => {
     }
     names.add(createHash('sha256').update(trimmed).digest('hex'))
   }
-  addPath(resolve(cwd))
+  addPath(cwd)
+  const resolved = resolve(cwd)
+  addPath(resolved)
+  try {
+    addPath(realpathSync(resolved))
+  } catch {
+    // Best-effort realpath variant for symlinked cwds (e.g. macOS /tmp -> /private/tmp).
+  }
   const normalized = normalizePathKey(cwd)
   addPath(normalized)
   if (process.platform === 'win32') {
@@ -34,10 +42,11 @@ export const projectDirNamesForCwd = (cwd: string): Set<string> => {
 export const chatFileMatchesProject = (
   file: string,
   meta: Pick<SessionFileMeta, 'cwd' | 'projectHash'>,
-  normalizedCwd: string
+  normalizedCwd: string,
+  rawCwd = normalizedCwd
 ): boolean => {
   if (meta.cwd) return meta.cwd === normalizedCwd
-  const names = projectDirNamesForCwd(normalizedCwd)
+  const names = projectDirNamesForCwd(rawCwd)
   if (meta.projectHash && names.has(meta.projectHash)) return true
   return names.has(basename(dirname(dirname(file))))
 }
