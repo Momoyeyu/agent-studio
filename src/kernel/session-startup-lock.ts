@@ -38,7 +38,7 @@ export const launchPinsSession = (
     if (!launch.capabilities?.resume_args) return false
     const command = node.startup_command?.trim()
       ? (launch.args.at(-1) ?? '')
-      : [launch.command, ...launch.args.map(quoteCommandArg)].join(' ')
+      : [quoteCommandArg(launch.command), ...launch.args.map(quoteCommandArg)].join(' ')
     return commandPinsSessionId(command, sessionId, launch.freshSessionId)
   } catch {
     return false

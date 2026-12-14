@@ -74,6 +74,17 @@ const isPeerStartupResumePending = (peer: SessionPeerState, now: number): boolea
 export const isStartupResuming = (peer: SessionPeerState): boolean =>
   Boolean(peer.boundSessionId) && !peer.hasCapturedSessionSinceStart
 
+export const isPeerExpectingSession = (
+  peer: SessionPeerState,
+  sessionId: string,
+  now = Date.now()
+): boolean =>
+  Boolean(peer.expectedInitialSessionId) &&
+  peer.expectedInitialSessionId === sessionId &&
+  !peer.boundSessionId &&
+  !peer.hasCapturedSessionSinceStart &&
+  now - peer.startedAt < EXPECTED_SESSION_GRACE_MS
+
 export const expectsSessionContinuation = (peer: SessionPeerState, now = Date.now()): boolean =>
   isPeerSwitchPending(peer, now) || isPeerStartupResumePending(peer, now)
 
@@ -137,6 +148,7 @@ export const shouldDeferSameCwdSessionCandidate = (
   now = Date.now()
 ): boolean => {
   if (candidate.id === self.boundSessionId) return false
+  if (peers.some((peer) => isPeerExpectingSession(peer, candidate.id, now))) return true
   if (peers.length === 0) return false
 
   // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
