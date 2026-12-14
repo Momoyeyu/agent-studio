@@ -1,7 +1,7 @@
-import type { AgentNode, NodeInteractionState } from '../../shared/types.ts'
+import type { AgentNode, NodeInteractionState, ProjectTaskListResult } from '../../shared/types.ts'
 import { type CommandHandler, requireTarget } from '../args.ts'
 import { rpc } from '../client.ts'
-import { formatInteraction, printTree } from '../format.ts'
+import { formatInteraction, printProjectTasks, printTree } from '../format.ts'
 
 interface WhoamiResult {
   node: AgentNode
@@ -53,6 +53,11 @@ const whoami: CommandHandler = async ({ out }) => {
 const tree: CommandHandler = async ({ out }) => {
   const data = await rpc<{ task: { name: string }; nodes: AgentNode[] }>('node.tree')
   out(data, () => printTree(data.task.name, data.nodes))
+}
+
+const tasks: CommandHandler = async ({ out }) => {
+  const data = await rpc<ProjectTaskListResult>('task.list')
+  out(data, () => printProjectTasks(data))
 }
 
 const listPresets: CommandHandler = async ({ out }) => {
@@ -115,6 +120,7 @@ const inbox: CommandHandler = async ({ out }) => {
 export const teamCommands: Record<string, CommandHandler> = {
   whoami,
   tree,
+  tasks,
   'list-presets': listPresets,
   presets: listPresets,
   status,
