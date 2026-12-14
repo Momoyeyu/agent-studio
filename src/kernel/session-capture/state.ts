@@ -1,4 +1,3 @@
-import { statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from '../cli-roots.ts'
 import { agyLastConversationFiles, readAgyLastConversationForCwd } from './agy.ts'
@@ -27,7 +26,7 @@ export interface CaptureSetup {
   kimiIndexFiles: string[]
   presetEnv: Record<string, string> | undefined
   excludedIds: Set<string>
-  seenFiles: Set<string>
+  seenFiles: Map<string, number>
   lastAgyLast: Map<string, string | null>
   lastQwenRegistry: Map<string, string | null>
   seenKimiIds: Set<string>
@@ -55,9 +54,11 @@ export const prepareSessionCapture = (input: SessionCaptureInput): CaptureSetup 
     }
   }
 
-  const seenFiles = new Set<string>()
+  const seenFiles = new Map<string, number>()
   for (const pat of globPatterns) {
-    for (const file of listFilesMatching(pat, true)) seenFiles.add(file)
+    for (const file of listFilesMatching(pat, true)) {
+      seenFiles.set(file, statOrNull(file)?.mtimeMs ?? Number.MAX_SAFE_INTEGER)
+    }
   }
   const lastAgyLast = new Map<string, string | null>()
   for (const file of agyLastFiles) {
@@ -116,18 +117,26 @@ export class SessionBindingState {
   private locateInitialBoundFile() {
     const { brand, seenFiles } = this.setup
     // Standard rollout filenames already carry the session UUID; only read file headers
-    // when no filename matches (e.g. wrapper/custom names).
-    const candidates = [...seenFiles].filter(
-      (file) => !(brand === 'qwen' && isQwenSidecarOrRegistry(file))
-    )
-    const matched =
-      candidates.find((file) => sessionIdFromFile(file) === this.captured) ??
-      candidates.find((file) => sessionIdForBoundFile(brand, file) === this.captured)
-    if (matched) {
-      try {
-        this.boundFileMtimeMs = statSync(matched).mtimeMs
-        this.boundFile = matched
-      } catch {}
+    // when no filename matches (e.g. wrapper/custom names). Prefer the newest rollout
+    // when a logical thread spans multiple physical files (e.g. Codex rollouts).
+    let bestFile: string | null = null
+    let bestMtime = -1
+    for (const [file, seenMtime] of seenFiles) {
+      if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
+      const matches =
+        sessionIdFromFile(file) === this.captured ||
+        sessionIdForBoundFile(brand, file) === this.captured
+      if (matches && seenMtime > bestMtime) {
+        bestFile = file
+        bestMtime = seenMtime
+      }
+    }
+    if (bestFile) {
+      const st = statOrNull(bestFile)
+      if (st) {
+        this.boundFileMtimeMs = st.mtimeMs
+        this.boundFile = bestFile
+      }
     }
   }
 
@@ -154,8 +163,14 @@ export class SessionBindingState {
     } else {
       this.boundFileMtimeMs = Math.max(this.boundFileMtimeMs, at)
     }
-    this.input.onCapture(trimmed)
+    this.input.onCapture(trimmed, file ?? this.boundFile ?? undefined)
     return trimmed
+  }
+
+  noteBoundFile = (file: string, mtimeMs: number): void => {
+    if (this.boundFile === file) return
+    this.boundFile = file
+    this.boundFileMtimeMs = Math.max(this.boundFileMtimeMs, mtimeMs)
   }
 
   touchBoundFile(boundStat: ReturnType<typeof statOrNull>) {

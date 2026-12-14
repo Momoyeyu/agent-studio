@@ -3,13 +3,18 @@ import type { SessionCaptureSpec } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { createClaudeLineageTracker } from './session-capture/claude.ts'
 import { statOrNull } from './session-capture/fs.ts'
-import { createPromptSampler, scanGlobSessionFiles } from './session-capture/glob-probe.ts'
+import {
+  createPromptSampler,
+  inspectSessionFile,
+  scanGlobSessionFiles,
+} from './session-capture/glob-probe.ts'
 import { probeBrandRegistry } from './session-capture/registry.ts'
 import {
   createBoundModelProbe,
   prepareSessionCapture,
   SessionBindingState,
 } from './session-capture/state.ts'
+import { locateSessionTranscripts as findSessionTranscripts } from './session-capture/transcripts.ts'
 import type {
   SessionCaptureHandle,
   SessionCaptureInput,
@@ -59,10 +64,14 @@ const buildStdoutRegexes = (brand: string, spec: SessionCaptureSpec | undefined)
 export const extractSessionIdFromCommand = (command: string | null | undefined): string | null =>
   extractCommandSessionId(command)
 
+const CWD_VERIFIED_STDOUT_BRANDS = new Set(['codex', 'kimi', 'gemini', 'qwen'])
+
 const createStdoutScanner = (
   input: SessionCaptureInput,
   regexes: RegExp[],
-  hooks: SessionProbeHooks
+  hooks: SessionProbeHooks,
+  brand: string,
+  isBound: () => boolean
 ) => {
   let scannedOffset = 0
   return (): string | null => {
@@ -85,10 +94,27 @@ const createStdoutScanner = (
         const candidate = match[1]?.trim()
         if (candidate && !hooks.isUnavailable(candidate)) latest = candidate
       }
-      if (latest) {
-        const emitted = hooks.emit(latest)
-        if (emitted) return emitted
+      if (!latest) continue
+      if (hooks.shouldDeferNewSession) {
+        const bound = isBound()
+        // Terminal text is untrusted (a `cat` or echoed log can contain another cwd's resume hint).
+        if (!bound || CWD_VERIFIED_STDOUT_BRANDS.has(brand)) {
+          const verified = findSessionTranscripts({
+            brand,
+            preset: input.preset,
+            cwd: input.cwd,
+            sessionId: latest,
+          }).some(
+            (file) => inspectSessionFile(brand, file, hooks.normalizedCwd).kind === 'candidate'
+          )
+          if (!verified) continue
+        }
+        if (hooks.shouldDeferNewSession({ id: latest, mtimeMs: Date.now(), source: 'stdout' })) {
+          continue
+        }
       }
+      const emitted = hooks.emit(latest)
+      if (emitted) return emitted
     }
     return null
   }
@@ -107,11 +133,17 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     isUnavailable: binding.isUnavailable,
     isStaleCandidate: binding.isStaleCandidate,
     shouldDeferNewSession: input.shouldDeferNewSession,
+    checkPeerLineage: input.checkPeerLineage,
+    onClaimedCandidate: input.onClaimedCandidate,
+    hasResumeSignal: input.hasResumeSignal,
+    noteBoundFile: binding.noteBoundFile,
     getChildPid: input.getChildPid,
     emit: binding.emit,
   }
 
-  const scanStdout = createStdoutScanner(input, stdoutRegexes, hooks)
+  const scanStdout = createStdoutScanner(input, stdoutRegexes, hooks, brand, () =>
+    Boolean(binding.captured)
+  )
   const readPrompts = createPromptSampler(brand, Boolean(input.shouldDeferNewSession))
   const claudeLineage = createClaudeLineageTracker()
   const probeBoundModel = createBoundModelProbe(input, setup, binding)
@@ -120,11 +152,6 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     boundStat: ReturnType<typeof statOrNull>,
     fresh: boolean
   ): string | null => {
-    if (stdoutRegexes.length > 0) {
-      const emitted = scanStdout()
-      if (emitted) return emitted
-    }
-
     const fromRegistry = probeBrandRegistry(setup, hooks, fresh)
     if (fromRegistry) return fromRegistry
 
@@ -145,6 +172,11 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
         fresh
       )
       if (glob.outcome !== 'none') return glob.sessionId
+    }
+
+    if (stdoutRegexes.length > 0) {
+      const emitted = scanStdout()
+      if (emitted) return emitted
     }
 
     return binding.captured
@@ -175,8 +207,8 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     flushNow: () => probeOnce(true),
     noteOutput: scheduler.noteOutput,
     noteSessionSignal: scheduler.noteSessionSignal,
-    stop: () => {
-      probeOnce(true)
+    stop: (finalFlush = true) => {
+      if (finalFlush) probeOnce(true)
       scheduler.stop()
     },
     done: scheduler.done,

@@ -213,20 +213,42 @@ const appendMissing = (base: string[], extra: string[]): string[] => {
   return base.concat(added)
 }
 
+const IMPLICIT_CONTINUE_ARGS = new Set(['--continue', '-c', '--last'])
+
+const hasExplicitResumeArgs = (args: string[]): boolean => {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? ''
+    if (/^(?:--resume|--session|--conversation|-r|-S)=.+/.test(arg)) return true
+    if (['--resume', '-r', '--session', '-S', '--conversation', 'resume'].includes(arg)) {
+      const next = args[i + 1]
+      if (next && !next.startsWith('-')) return true
+    }
+  }
+  return false
+}
+
 const hasResumeArgs = (args: string[]): boolean =>
-  args.some(
-    (arg) =>
-      [
-        'resume',
-        '--resume',
-        '-r',
-        '--continue',
-        '-c',
-        '--session',
-        '-S',
-        '--conversation',
-      ].includes(arg) || /^(?:--resume|--session|--conversation|-r|-S)=/.test(arg)
-  )
+  hasExplicitResumeArgs(args) ||
+  args.some((arg) => IMPLICIT_CONTINUE_ARGS.has(arg) || arg === 'resume')
+
+// Preset args such as `claude -c` or `codex resume --last` mean "latest in cwd"; when the node
+// already tracks a session_id, pin the launch to that exact session instead.
+const stripImplicitContinueArgs = (args: string[]): string[] => {
+  const out: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? ''
+    if (IMPLICIT_CONTINUE_ARGS.has(arg)) continue
+    if (arg === 'resume') {
+      const next = args[i + 1]
+      if (!next || next === '--last' || next === '-c') {
+        if (next) i++
+        continue
+      }
+    }
+    out.push(arg)
+  }
+  return out
+}
 
 export const resolveSessionCapturePreset = (
   db: StudioDb,
@@ -347,9 +369,9 @@ export const buildNodeLaunch = (
     options.resume !== false &&
     node.session_id &&
     capabilities?.resume_args &&
-    !hasResumeArgs(args)
+    !hasExplicitResumeArgs(args)
   ) {
-    args = [...args, ...capabilities.resume_args(node.session_id)]
+    args = [...stripImplicitContinueArgs(args), ...capabilities.resume_args(node.session_id)]
   }
   let freshSessionId: string | null = null
   if (

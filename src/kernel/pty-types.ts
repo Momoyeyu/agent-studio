@@ -30,6 +30,7 @@ export interface DeferredPrompt {
 export interface LiveNode {
   nodeId: string
   taskId: string
+  incarnation: number
   proc: IPty
   writer: NodeInputWriter
   capabilities: PresetCapabilities | null
@@ -79,6 +80,7 @@ export interface LiveNode {
   sessionCapture: SessionCaptureHandle | null
   startedAt: number
   boundSessionId: string | null
+  boundFile: string | null
   boundAt: number
   hasCapturedSessionSinceStart: boolean
   lastSessionSignalAt: number
