@@ -14,6 +14,15 @@ interface MoveResult {
 }
 
 const recruit: CommandHandler = async ({ positional, flags, out }) => {
+  const worktree = flags.worktree === true
+  if (flags.base !== undefined && !worktree) {
+    throw new Error('--base requires --worktree')
+  }
+  if (worktree && flags.cwd !== undefined) {
+    throw new Error('--worktree cannot be combined with --cwd')
+  }
+  const worktreeBase =
+    typeof flags.base === 'string' && flags.base.trim() ? flags.base.trim() : undefined
   const mode = parseMode(flags)
   const startupCommand = flags['startup-command'] ?? flags.command
   if (typeof startupCommand === 'string' && startupCommand.trim()) {
@@ -34,12 +43,18 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
     role: flags.role,
     cwd: flags.cwd,
     brief: flags.brief,
+    worktree: worktree || undefined,
+    worktree_base: worktreeBase,
     start: flags['no-start'] !== true,
   })
-  out(node, () => {
+  const result = node.worktree_branch ? { ...node, branch: node.worktree_branch } : node
+  out(result, () => {
     console.log(
       `Recruited ${node.name} (${node.id}) role=${node.role} parent=${node.parent_id} preset=${node.preset_id} status=${node.status}`
     )
+    if (node.worktree_branch) {
+      console.log(`  cwd=${node.cwd} branch=${node.worktree_branch}`)
+    }
   })
 }
 
