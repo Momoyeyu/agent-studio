@@ -30,6 +30,7 @@ import type {
   NodeInteractionState,
   NodeMovePosition,
 } from '../../../shared/types.ts'
+import { formatBadgeCount } from '../workspace-badges.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
 
 export interface OrgTreeParentHandlers {
@@ -85,6 +86,7 @@ interface OrgTreeNodeProps {
   isSelected: boolean
   isEditing: boolean
   editValue: string
+  dragEnabled: boolean
   isDragging: boolean
   activeDrop: NodeMovePosition | null
   draggingRoot: boolean
@@ -218,7 +220,7 @@ const renderRowBadge = (
   const unreadBadge =
     node.unread_count > 0 ? (
       <Badge size="xs" tone="accent">
-        {node.unread_count}
+        {formatBadgeCount(node.unread_count)}
       </Badge>
     ) : null
   if (!interaction && !unreadBadge) return undefined
@@ -240,6 +242,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   isSelected,
   isEditing,
   editValue,
+  dragEnabled,
   isDragging,
   activeDrop,
   draggingRoot,
@@ -263,18 +266,24 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             data-drop-target={isDropInside ? 'true' : undefined}
             data-drop-position={activeDrop ?? undefined}
             dropIndicator={activeDrop === 'before' || activeDrop === 'after' ? activeDrop : null}
-            draggable={!isEditing}
+            draggable={dragEnabled && !isEditing}
             onDragStart={(e) => {
-              if (isEditing) {
+              if (!dragEnabled || isEditing) {
                 e.preventDefault()
                 return
               }
               controller.beginDrag(node, e)
             }}
-            onDragOver={(e) => controller.hoverDrag(node, hasChildren, expanded, e)}
-            onDragLeave={(e) => controller.leaveDrag(node.id, e)}
-            onDrop={(e) => controller.dropDrag(node, e)}
-            onDragEnd={controller.endDrag}
+            onDragOver={(e) => {
+              if (dragEnabled) controller.hoverDrag(node, hasChildren, expanded, e)
+            }}
+            onDragLeave={(e) => {
+              if (dragEnabled) controller.leaveDrag(node.id, e)
+            }}
+            onDrop={(e) => {
+              if (dragEnabled) controller.dropDrag(node, e)
+            }}
+            onDragEnd={dragEnabled ? controller.endDrag : undefined}
             className={cn(
               isDragging && 'opacity-45',
               isDropInside && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'

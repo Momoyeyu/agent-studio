@@ -1,44 +1,54 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { useToast } from '@/ui'
+import { clampReportsOverlayWidth, REPORTS_OVERLAY_DEFAULT_WIDTH } from '../reports-layout.ts'
 import {
   parseReportsPanelOpen,
   parseReportsPanelWidth,
+  parseReportsScope,
   REPORTS_PANEL_DEFAULT_WIDTH,
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
   REPORTS_PANEL_OPEN_STORAGE_KEY,
+  REPORTS_PANEL_OVERLAY_WIDTH_STORAGE_KEY,
   REPORTS_PANEL_WIDTH_STORAGE_KEY,
+  type ReportsScope,
+  reportsScopeStorageKey,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  SIDEBAR_OPEN_STORAGE_KEY,
 } from '../reports-types.ts'
 import { usePanelWidth } from './usePanelWidth.ts'
+import { useReportsPanelResize } from './useReportsPanelResize.ts'
 
 const SIDEBAR_STORAGE_KEY = 'agent-studio-sidebar-width'
 const SIDEBAR_DEFAULT_WIDTH = 276
 
-const readStoredReportsPanelOpen = () => {
+const readStorage = (key: string): string | null => {
   try {
-    return parseReportsPanelOpen(window.localStorage.getItem(REPORTS_PANEL_OPEN_STORAGE_KEY))
+    return window.localStorage.getItem(key)
   } catch {
-    return true
+    return null
   }
 }
 
-const useReportsPanelOpen = () => {
-  const [reportsPanelOpen, setReportsPanelOpen] = useState(readStoredReportsPanelOpen)
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(REPORTS_PANEL_OPEN_STORAGE_KEY, reportsPanelOpen ? '1' : '0')
-    } catch {
-      // Storage may be unavailable in restricted contexts.
-    }
-  }, [reportsPanelOpen])
-  const toggleReportsPanel = useCallback(() => setReportsPanelOpen((open) => !open), [])
-  const collapseReportsPanel = useCallback(() => setReportsPanelOpen(false), [])
-  return { reportsPanelOpen, setReportsPanelOpen, toggleReportsPanel, collapseReportsPanel }
+const writeStorage = (key: string, value: string) => {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
 }
 
-export const useWorkspacePanels = (toast: ReturnType<typeof useToast>) => {
+const readReportsScope = (projectId: string | null): ReportsScope =>
+  projectId ? parseReportsScope(readStorage(reportsScopeStorageKey(projectId))) : 'task'
+
+const parseOverlayWidth = (raw: string | null): number => {
+  if (!raw) return REPORTS_OVERLAY_DEFAULT_WIDTH
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? clampReportsOverlayWidth(parsed) : REPORTS_OVERLAY_DEFAULT_WIDTH
+}
+
+const useSidebarPanelState = () => {
   const sidebar = usePanelWidth({
     storageKey: SIDEBAR_STORAGE_KEY,
     defaultWidth: SIDEBAR_DEFAULT_WIDTH,
@@ -46,7 +56,61 @@ export const useWorkspacePanels = (toast: ReturnType<typeof useToast>) => {
     max: SIDEBAR_MAX_WIDTH,
     side: 'right',
   })
-  const reportsPanel = usePanelWidth({
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    parseReportsPanelOpen(readStorage(SIDEBAR_OPEN_STORAGE_KEY))
+  )
+  const [sidebarSearchOpen, setSidebarSearchOpen] = useState(false)
+  const sidebarSearchInputRef: RefObject<HTMLInputElement | null> = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    writeStorage(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? '1' : '0')
+  }, [sidebarOpen])
+
+  const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), [])
+  const collapseSidebar = useCallback(() => setSidebarOpen(false), [])
+  const expandSidebar = useCallback(() => setSidebarOpen(true), [])
+  const openSidebarSearch = useCallback(() => {
+    setSidebarOpen(true)
+    setSidebarSearchOpen(true)
+    requestAnimationFrame(() => {
+      sidebarSearchInputRef.current?.focus()
+      sidebarSearchInputRef.current?.select()
+    })
+  }, [])
+
+  return {
+    sidebar,
+    sidebarOpen,
+    setSidebarOpen,
+    toggleSidebar,
+    collapseSidebar,
+    expandSidebar,
+    sidebarSearchOpen,
+    setSidebarSearchOpen,
+    sidebarSearchInputRef,
+    openSidebarSearch,
+  }
+}
+
+const useReportsScopeState = (projectId: string | null) => {
+  const [scopeEntry, setScopeEntry] = useState(() => ({
+    projectId,
+    scope: readReportsScope(projectId),
+  }))
+  const reportsScope =
+    scopeEntry.projectId === projectId ? scopeEntry.scope : readReportsScope(projectId)
+  const setReportsScope = useCallback(
+    (scope: ReportsScope) => {
+      setScopeEntry({ projectId, scope })
+      if (projectId) writeStorage(reportsScopeStorageKey(projectId), scope)
+    },
+    [projectId]
+  )
+  return { reportsScope, setReportsScope }
+}
+
+const useReportsPanelState = (projectId: string | null) => {
+  const docked = usePanelWidth({
     storageKey: REPORTS_PANEL_WIDTH_STORAGE_KEY,
     defaultWidth: REPORTS_PANEL_DEFAULT_WIDTH,
     min: REPORTS_PANEL_MIN_WIDTH,
@@ -54,35 +118,130 @@ export const useWorkspacePanels = (toast: ReturnType<typeof useToast>) => {
     side: 'left',
     parse: parseReportsPanelWidth,
   })
-  const { reportsPanelOpen, setReportsPanelOpen, toggleReportsPanel, collapseReportsPanel } =
-    useReportsPanelOpen()
-  const { resetWidth: resetSidebarWidth } = sidebar
-  const { resetWidth: resetReportsPanelWidth } = reportsPanel
+  const [reportsPanelOpen, setReportsPanelOpen] = useState(() =>
+    parseReportsPanelOpen(readStorage(REPORTS_PANEL_OPEN_STORAGE_KEY))
+  )
+  // Overlay mode is session-scoped: startup always opens docked.
+  const [overlayOpen, setOverlayOpen] = useState(false)
+  const [overlayWidth, setOverlayWidth] = useState(() =>
+    parseOverlayWidth(readStorage(REPORTS_PANEL_OVERLAY_WIDTH_STORAGE_KEY))
+  )
+
+  useEffect(() => {
+    writeStorage(REPORTS_PANEL_OPEN_STORAGE_KEY, reportsPanelOpen ? '1' : '0')
+  }, [reportsPanelOpen])
+  useEffect(() => {
+    writeStorage(REPORTS_PANEL_OVERLAY_WIDTH_STORAGE_KEY, String(overlayWidth))
+  }, [overlayWidth])
+
+  const toggleReportsPanel = useCallback(() => setReportsPanelOpen((open) => !open), [])
+  const collapseReportsPanel = useCallback(() => {
+    setOverlayOpen(false)
+    setReportsPanelOpen(false)
+  }, [])
+  const enterReportsOverlay = useCallback(() => setOverlayOpen(true), [])
+  const { setWidth: setDockedWidth, resetWidth: resetReportsPanelWidth } = docked
+  const exitReportsOverlay = useCallback(() => {
+    setOverlayOpen(false)
+    setDockedWidth(REPORTS_PANEL_DEFAULT_WIDTH)
+  }, [setDockedWidth])
+
+  const resize = useReportsPanelResize({
+    dockedWidth: docked.width,
+    setDockedWidth,
+    overlayWidth,
+    setOverlayWidth,
+    overlayOpen,
+    setOverlayOpen,
+    exitOverlay: exitReportsOverlay,
+  })
+
+  const { reportsScope, setReportsScope } = useReportsScopeState(projectId)
+
+  const setReportsWidth = useCallback(
+    (next: number) => {
+      if (overlayOpen) setOverlayWidth(clampReportsOverlayWidth(next))
+      else setDockedWidth(next)
+    },
+    [overlayOpen, setDockedWidth]
+  )
+
+  const reportsPanel = useMemo(
+    () => ({
+      width: overlayOpen ? overlayWidth : docked.width,
+      dockedWidth: docked.width,
+      setWidth: setReportsWidth,
+      resizing: resize.resizing,
+      startResize: resize.startResize,
+      resetWidth: overlayOpen ? exitReportsOverlay : resetReportsPanelWidth,
+    }),
+    [
+      overlayOpen,
+      overlayWidth,
+      docked.width,
+      setReportsWidth,
+      resize,
+      exitReportsOverlay,
+      resetReportsPanelWidth,
+    ]
+  )
+
+  return {
+    reportsPanel,
+    reportsPanelOpen,
+    setReportsPanelOpen,
+    overlayOpen,
+    enterReportsOverlay,
+    exitReportsOverlay,
+    toggleReportsPanel,
+    collapseReportsPanel,
+    reportsScope,
+    setReportsScope,
+    resetReportsPanelWidth,
+  }
+}
+
+export const useWorkspacePanels = (
+  toast: ReturnType<typeof useToast>,
+  projectId: string | null
+) => {
+  const sidebarState = useSidebarPanelState()
+  const reportsState = useReportsPanelState(projectId)
+  const { resetWidth: resetSidebarWidth } = sidebarState.sidebar
+  const { setSidebarOpen } = sidebarState
+  const { resetReportsPanelWidth, setReportsPanelOpen } = reportsState
 
   const resetLayout = useCallback(() => {
     resetSidebarWidth()
+    setSidebarOpen(true)
     resetReportsPanelWidth()
+    setReportsPanelOpen(true)
     toast.success('已恢复默认面板宽度')
-  }, [resetSidebarWidth, resetReportsPanelWidth, toast])
+  }, [resetSidebarWidth, setSidebarOpen, resetReportsPanelWidth, setReportsPanelOpen, toast])
 
   return useMemo(
     () => ({
-      sidebar,
-      reportsPanel,
-      reportsPanelOpen,
-      setReportsPanelOpen,
-      toggleReportsPanel,
-      collapseReportsPanel,
+      sidebar: sidebarState.sidebar,
+      sidebarOpen: sidebarState.sidebarOpen,
+      toggleSidebar: sidebarState.toggleSidebar,
+      collapseSidebar: sidebarState.collapseSidebar,
+      expandSidebar: sidebarState.expandSidebar,
+      sidebarSearchOpen: sidebarState.sidebarSearchOpen,
+      setSidebarSearchOpen: sidebarState.setSidebarSearchOpen,
+      sidebarSearchInputRef: sidebarState.sidebarSearchInputRef,
+      openSidebarSearch: sidebarState.openSidebarSearch,
+      reportsPanel: reportsState.reportsPanel,
+      reportsPanelOpen: reportsState.reportsPanelOpen,
+      setReportsPanelOpen: reportsState.setReportsPanelOpen,
+      reportsOverlayOpen: reportsState.overlayOpen,
+      enterReportsOverlay: reportsState.enterReportsOverlay,
+      exitReportsOverlay: reportsState.exitReportsOverlay,
+      toggleReportsPanel: reportsState.toggleReportsPanel,
+      collapseReportsPanel: reportsState.collapseReportsPanel,
+      reportsScope: reportsState.reportsScope,
+      setReportsScope: reportsState.setReportsScope,
       resetLayout,
     }),
-    [
-      sidebar,
-      reportsPanel,
-      reportsPanelOpen,
-      setReportsPanelOpen,
-      toggleReportsPanel,
-      collapseReportsPanel,
-      resetLayout,
-    ]
+    [sidebarState, reportsState, resetLayout]
   )
 }

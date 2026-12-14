@@ -1,10 +1,11 @@
-import { ArrowLeft, PanelRight } from 'lucide-react'
-import { memo, useState } from 'react'
+import { ArrowLeft, PanelLeft, PanelRight } from 'lucide-react'
+import { memo, type ReactNode, useState } from 'react'
 import { Button, cn, IconButton, StatusDot, useCopy } from '@/ui'
 import type { AgentNode, CommandPreset, Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
+import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
 import { BrandMark, CliIcon, RoleBadge } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
@@ -16,8 +17,11 @@ export const SETTINGS_SIDEBAR_WIDTH = 224
 const IS_MAC = api.platform === 'darwin'
 
 const reportsToggleTooltip = (open: boolean, unreadCount: number): string => {
-  if (open) return '收起关键汇报'
-  return unreadCount > 0 ? `展开关键汇报（${unreadCount} 条未读）` : '展开关键汇报'
+  const shortcut = IS_MAC ? '⌘.' : 'Ctrl+Shift+.'
+  if (open) return `收起关键汇报（${shortcut}）`
+  return unreadCount > 0
+    ? `展开关键汇报（${unreadCount} 条未读，${shortcut}）`
+    : `展开关键汇报（${shortcut}）`
 }
 
 const ReportsToggle = ({
@@ -46,10 +50,28 @@ const ReportsToggle = ({
         aria-hidden="true"
         className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] leading-none font-semibold text-accent-ink ring-2 ring-app"
       >
-        {unreadCount > 99 ? '99+' : unreadCount}
+        {formatBadgeCount(unreadCount)}
       </span>
     )}
   </div>
+)
+
+const ExpandSidebarButton = ({
+  onClick,
+  className,
+}: {
+  onClick: () => void
+  className?: string
+}) => (
+  <IconButton
+    size="sm"
+    tooltip={`展开侧栏（${IS_MAC ? '⌘B' : 'Ctrl+Shift+B'}）`}
+    aria-label="展开侧栏"
+    onClick={onClick}
+    className={cn('titlebar-no-drag -ml-1 shrink-0', className)}
+  >
+    <PanelLeft />
+  </IconButton>
 )
 
 const SettingsHeader = ({
@@ -88,12 +110,179 @@ const SettingsHeader = ({
   </>
 )
 
+type HeaderTaskSectionProps = Pick<
+  AppHeaderProps,
+  | 'sidebarOpen'
+  | 'sidebarWidth'
+  | 'project'
+  | 'tasks'
+  | 'task'
+  | 'attentionByTask'
+  | 'onSelectTask'
+  | 'onNewTask'
+  | 'onRenameTask'
+  | 'onDeleteTask'
+>
+
+const HeaderTaskSection = ({
+  sidebarOpen,
+  sidebarWidth,
+  project,
+  tasks,
+  task,
+  attentionByTask,
+  onSelectTask,
+  onNewTask,
+  onRenameTask,
+  onDeleteTask,
+}: HeaderTaskSectionProps) => (
+  <div
+    className={cn(
+      'flex h-full shrink-0 items-center gap-1.5 pr-2.5',
+      sidebarOpen && 'border-r border-line',
+      IS_MAC ? 'pl-[86px]' : 'pl-3.5'
+    )}
+    style={sidebarOpen ? { width: RAIL_WIDTH + sidebarWidth } : undefined}
+  >
+    {project ? (
+      <div
+        className={cn(
+          'flex min-w-0 items-center gap-1.5',
+          sidebarOpen ? 'flex-1' : 'max-w-[260px]'
+        )}
+      >
+        <TaskSwitcher
+          project={project}
+          tasks={tasks}
+          task={task}
+          attentionByTask={attentionByTask}
+          onSelectTask={onSelectTask}
+          onNewTask={onNewTask}
+          onRenameTask={onRenameTask}
+          onDeleteTask={onDeleteTask}
+        />
+      </div>
+    ) : (
+      <span className="flex min-w-0 items-center gap-2 truncate text-[14.5px] font-semibold tracking-tight text-ink">
+        <BrandMark size={20} />
+        <span className="truncate">Agent Studio</span>
+      </span>
+    )}
+  </div>
+)
+
+type HeaderStageProps = Pick<
+  AppHeaderProps,
+  | 'sidebarOpen'
+  | 'project'
+  | 'node'
+  | 'preset'
+  | 'presets'
+  | 'startingNode'
+  | 'onToggleSidebar'
+  | 'onHandoffNode'
+  | 'onStartNode'
+  | 'onDeleteNode'
+> & {
+  rightInsetStyle: React.CSSProperties | undefined
+  reportsToggle: ReactNode
+}
+
+const HeaderStage = ({
+  sidebarOpen,
+  project,
+  node,
+  preset,
+  presets,
+  startingNode,
+  onToggleSidebar,
+  onHandoffNode,
+  onStartNode,
+  onDeleteNode,
+  rightInsetStyle,
+  reportsToggle,
+}: HeaderStageProps) => {
+  const { copy } = useCopy()
+  const [container, setContainer] = useState<HTMLDivElement | null>(null)
+  const isCompactHeader = isCompactHeaderWidth(useElementWidth(container))
+  const expandButton = !sidebarOpen && <ExpandSidebarButton onClick={onToggleSidebar} />
+
+  return (
+    <div
+      ref={setContainer}
+      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pr-4 pl-4"
+      style={rightInsetStyle}
+    >
+      {node ? (
+        <>
+          <div className={HEADER_NODE_CLUSTER_CLASSES.row}>
+            {expandButton}
+            <CliIcon
+              presetId={node.preset_id}
+              presets={presets}
+              startupCommand={node.startup_command}
+              size={20}
+              className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
+            />
+            <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
+            <RoleBadge
+              role={node.role}
+              size={14}
+              className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
+            />
+            <div className={HEADER_NODE_CLUSTER_CLASSES.badges}>
+              <NodeConfigBadges
+                node={node}
+                preset={preset}
+                presets={presets}
+                onCopySessionId={(sessionId) => void copy(sessionId, '已复制 Session ID')}
+              />
+            </div>
+            <StatusDot
+              status={node.status}
+              size="md"
+              className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
+            />
+          </div>
+          <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+            <NodeActions
+              node={node}
+              starting={startingNode}
+              isCompactHeader={isCompactHeader}
+              onHandoffNode={onHandoffNode}
+              onStart={onStartNode}
+              onDelete={onDeleteNode}
+            />
+            {reportsToggle}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {expandButton}
+            <span className="min-w-0 truncate text-[13px] font-medium text-faint">
+              {project ? project.name : 'Agent Studio'}
+            </span>
+          </div>
+          {reportsToggle && (
+            <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+              {reportsToggle}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 export interface AppHeaderProps {
   settingsOpen: boolean
+  sidebarOpen: boolean
   sidebarWidth: number
   project: Project | null
   tasks: Task[]
   task: Task | null
+  attentionByTask?: ReadonlyMap<string, TaskAttentionSummary>
   node: AgentNode | null
   preset: CommandPreset | undefined
   presets: CommandPreset[]
@@ -101,6 +290,7 @@ export interface AppHeaderProps {
   reportsPanelOpen: boolean
   unreadReportsCount: number
   onCloseSettings: () => void
+  onToggleSidebar: () => void
   onSelectTask: (taskId: string) => void
   onNewTask: () => void
   onRenameTask: (taskId: string) => void
@@ -111,133 +301,30 @@ export interface AppHeaderProps {
   onDeleteNode: (node: AgentNode) => void
 }
 
-export const AppHeader = memo(function AppHeader({
-  settingsOpen,
-  sidebarWidth,
-  project,
-  tasks,
-  task,
-  node,
-  preset,
-  presets,
-  startingNode,
-  reportsPanelOpen,
-  unreadReportsCount,
-  onCloseSettings,
-  onSelectTask,
-  onNewTask,
-  onRenameTask,
-  onDeleteTask,
-  onToggleReports,
-  onHandoffNode,
-  onStartNode,
-  onDeleteNode,
-}: AppHeaderProps) {
-  const { copy } = useCopy()
+export const AppHeader = memo(function AppHeader(props: AppHeaderProps) {
   const titlebarInset = useTitlebarInset()
-  const [headerElement, setHeaderElement] = useState<HTMLDivElement | null>(null)
-  const headerWidth = useElementWidth(headerElement)
-  const isCompactHeader = isCompactHeaderWidth(headerWidth)
   const rightInsetStyle = titlebarInset > 0 ? { paddingRight: titlebarInset } : undefined
-  const reportsToggle = task ? (
-    <ReportsToggle
-      open={reportsPanelOpen}
-      unreadCount={unreadReportsCount}
-      onToggle={onToggleReports}
-    />
-  ) : null
 
   return (
     <header className="titlebar-drag flex h-[48px] shrink-0 items-center border-b border-line bg-panel">
-      {settingsOpen ? (
-        <SettingsHeader onCloseSettings={onCloseSettings} rightInsetStyle={rightInsetStyle} />
+      {props.settingsOpen ? (
+        <SettingsHeader onCloseSettings={props.onCloseSettings} rightInsetStyle={rightInsetStyle} />
       ) : (
         <>
-          <div
-            className={cn(
-              'flex h-full shrink-0 items-center gap-1.5 border-r border-line pr-2.5',
-              IS_MAC ? 'pl-[86px]' : 'pl-3.5'
-            )}
-            style={{ width: RAIL_WIDTH + sidebarWidth }}
-          >
-            {project ? (
-              <TaskSwitcher
-                project={project}
-                tasks={tasks}
-                task={task}
-                onSelectTask={onSelectTask}
-                onNewTask={onNewTask}
-                onRenameTask={onRenameTask}
-                onDeleteTask={onDeleteTask}
-              />
-            ) : (
-              <span className="flex min-w-0 items-center gap-2 truncate text-[14.5px] font-semibold tracking-tight text-ink">
-                <BrandMark size={20} />
-                <span className="truncate">Agent Studio</span>
-              </span>
-            )}
-          </div>
-
-          <div
-            ref={setHeaderElement}
-            className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pr-4 pl-4"
-            style={rightInsetStyle}
-          >
-            {node ? (
-              <>
-                <div className={HEADER_NODE_CLUSTER_CLASSES.row}>
-                  <CliIcon
-                    presetId={node.preset_id}
-                    presets={presets}
-                    startupCommand={node.startup_command}
-                    size={20}
-                    className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
-                  />
-                  <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
-                  <RoleBadge
-                    role={node.role}
-                    size={14}
-                    className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
-                  />
-                  <div className={HEADER_NODE_CLUSTER_CLASSES.badges}>
-                    <NodeConfigBadges
-                      node={node}
-                      preset={preset}
-                      presets={presets}
-                      onCopySessionId={(sessionId) => void copy(sessionId, '已复制 Session ID')}
-                    />
-                  </div>
-                  <StatusDot
-                    status={node.status}
-                    size="md"
-                    className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
-                  />
-                </div>
-                <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
-                  <NodeActions
-                    node={node}
-                    starting={startingNode}
-                    isCompactHeader={isCompactHeader}
-                    onHandoffNode={onHandoffNode}
-                    onStart={onStartNode}
-                    onDelete={onDeleteNode}
-                  />
-                  {reportsToggle}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-faint">
-                  {project ? project.name : 'Agent Studio'}
-                </div>
-                {reportsToggle && (
-                  <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
-                    {reportsToggle}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
+          <HeaderTaskSection {...props} />
+          <HeaderStage
+            {...props}
+            rightInsetStyle={rightInsetStyle}
+            reportsToggle={
+              props.task ? (
+                <ReportsToggle
+                  open={props.reportsPanelOpen}
+                  unreadCount={props.unreadReportsCount}
+                  onToggle={props.onToggleReports}
+                />
+              ) : null
+            }
+          />
         </>
       )}
     </header>

@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { useCopy } from '@/ui'
+import { memo, useMemo, useRef } from 'react'
+import { Button, useCopy } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { useOrgTreeDrag } from '../hooks/useOrgTreeDrag.ts'
 import { useOrgTreeRename } from '../hooks/useOrgTreeRename.ts'
@@ -9,6 +9,7 @@ import {
   type OrgTreeRowController,
 } from './OrgTreeNode.tsx'
 import { buildOrgTreeIndex, type OrgTreeIndex } from './org-tree-dnd.ts'
+import type { OrgTreeFilterResult } from './org-tree-filter.ts'
 
 interface OrgTreeProps extends OrgTreeParentHandlers {
   nodes: AgentNode[]
@@ -16,6 +17,11 @@ interface OrgTreeProps extends OrgTreeParentHandlers {
   interactionsByNode?: Record<string, NodeInteractionState>
   rootNodeId?: string
   selectedNodeId: string | null
+  filter: OrgTreeFilterResult
+  collapsed: ReadonlySet<string>
+  expandNode: (id: string) => void
+  toggleCollapse: (id: string) => void
+  onClearFilter: () => void
 }
 
 const EMPTY_INTERACTIONS: Record<string, NodeInteractionState> = {}
@@ -32,44 +38,28 @@ const useOrgTreeIndex = (nodes: AgentNode[], rootNodeId: string | undefined) => 
   return { index, indexRef }
 }
 
-const useCollapsibleTree = () => {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
-  const expandNode = useCallback((id: string) => {
-    setCollapsed((prev) => {
-      if (!prev.has(id)) return prev
-      const next = new Set(prev)
-      next.delete(id)
-      return next
-    })
-  }, [])
-  const toggleCollapse = useCallback((id: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
-  return { collapsed, expandNode, toggleCollapse }
-}
-
-export const OrgTree = ({
+export const OrgTree = memo(function OrgTree({
   nodes,
   presets,
   interactionsByNode = EMPTY_INTERACTIONS,
   rootNodeId,
   selectedNodeId,
+  filter,
+  collapsed,
+  expandNode,
+  toggleCollapse,
+  onClearFilter,
   ...parentHandlers
-}: OrgTreeProps) => {
+}: OrgTreeProps) {
   const { copy } = useCopy()
   const handlersRef = useRef<OrgTreeParentHandlers>(parentHandlers)
   handlersRef.current = parentHandlers
   const { index, indexRef } = useOrgTreeIndex(nodes, rootNodeId)
-  const { collapsed, expandNode, toggleCollapse } = useCollapsibleTree()
   const drag = useOrgTreeDrag(indexRef, handlersRef, expandNode)
   const isDraggingRef = useRef(false)
   isDraggingRef.current = drag.draggingIdRef.current !== null || drag.draggingId !== null
   const rename = useOrgTreeRename(handlersRef, isDraggingRef)
+  const dragEnabled = !filter.active
 
   const controller = useMemo<OrgTreeRowController>(
     () => ({
@@ -94,10 +84,11 @@ export const OrgTree = ({
   )
   const renderBranch = (node: AgentNode, depth: number, ancestorPath: string): React.ReactNode => {
     if (ancestorPath.includes(`/${node.id}/`)) return null
+    if (filter.visibleIds && !filter.visibleIds.has(node.id)) return null
     const nextPath = `${ancestorPath}${node.id}/`
     const children = index.childrenByParent.get(node.id)
     const hasChildren = Boolean(children && children.length > 0)
-    const expanded = !collapsed.has(node.id)
+    const expanded = filter.autoExpandIds?.has(node.id) ? true : !collapsed.has(node.id)
     const isEditing = rename.renamingId === node.id
     return (
       <OrgTreeNode
@@ -111,14 +102,30 @@ export const OrgTree = ({
         isSelected={selectedNodeId === node.id}
         isEditing={isEditing}
         editValue={isEditing ? rename.draftName : ''}
-        isDragging={drag.draggingId === node.id}
-        activeDrop={drag.dropIndicator?.targetId === node.id ? drag.dropIndicator.position : null}
+        dragEnabled={dragEnabled}
+        isDragging={dragEnabled && drag.draggingId === node.id}
+        activeDrop={
+          dragEnabled && drag.dropIndicator?.targetId === node.id
+            ? drag.dropIndicator.position
+            : null
+        }
         draggingRoot={draggingRoot}
       >
         {hasChildren &&
           expanded &&
           children?.map((child) => renderBranch(child, depth + 1, nextPath))}
       </OrgTreeNode>
+    )
+  }
+
+  if (filter.active && filter.matchCount === 0) {
+    return (
+      <div className="flex flex-col items-center gap-2 px-4 py-8 text-center select-none">
+        <p className="text-[12.5px] text-muted">没有匹配的 Agent</p>
+        <Button variant="ghost" size="sm" onClick={onClearFilter} className="h-7 text-[12px]">
+          清除筛选
+        </Button>
+      </div>
     )
   }
 
@@ -132,4 +139,4 @@ export const OrgTree = ({
       {index.roots.map((root) => renderBranch(root, 0, '/'))}
     </div>
   )
-}
+})
