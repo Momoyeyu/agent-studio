@@ -1,4 +1,9 @@
-import type { AgentNode, NodeInteractionState, NodeKeyResult } from '../shared/types.ts'
+import type {
+  AgentNode,
+  NodeInteractionState,
+  NodeKeyResult,
+  ProjectTaskListResult,
+} from '../shared/types.ts'
 
 const STATUS_GLYPHS: Record<string, string> = {
   running: '●',
@@ -41,6 +46,27 @@ export const printKeyResult = (result: NodeKeyResult) => {
   if (result.screen_after) console.log(result.screen_after)
 }
 
+export const printProjectTasks = (data: ProjectTaskListResult) => {
+  console.log(`Project: ${data.project.name} (${data.project.root_dir})`)
+  for (const task of data.tasks) {
+    const prefix = task.is_current ? '* ' : '  '
+    const current = task.is_current ? ' [current]' : ''
+    const escalated = task.escalated_count > 0 ? ` (escalated: ${task.escalated_count})` : ''
+    console.log(
+      `${prefix}${task.name}${current} (${task.id.slice(0, 8)}) — nodes: ${task.node_count} (${task.active_count} active), unread: ${task.unread_count}, waiting: ${task.pending_interaction_count}${escalated}`
+    )
+    console.log(`  cwd: ${task.cwd}`)
+    const report = task.latest_report
+    if (report) {
+      console.log(
+        `  report [${new Date(report.created_at).toISOString()}] ${report.node_name}: ${report.excerpt}`
+      )
+    } else {
+      console.log('  report: (none)')
+    }
+  }
+}
+
 export const printJson = (data: unknown) => {
   console.log(JSON.stringify(data))
 }
@@ -50,9 +76,11 @@ export const USAGE = `studio — Agent Studio team CLI
 Usage:
   studio whoami
   studio tree
+  studio tasks [--json]
   studio list-presets
   studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m>]
                  [--mode <mode>] [--command "<cmd>"] [--role leader|worker] [--cwd <dir>] [--brief <text>]
+                 [--worktree [--base <ref>]]
   studio send <target> [message...] [--stdin] [--interrupt]
   studio report [--to <target>] [message...] [--stdin]   (to your leader; routine results)
   studio report --user [--title <title>] [markdown...] [--stdin]   (only when human attention is needed)

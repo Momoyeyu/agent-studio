@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import type {
   AgentNode,
   CommandPreset,
@@ -51,6 +51,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
+import { cleanupManagedWorktrees, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
@@ -581,12 +582,15 @@ export class StudioService {
     this.emit.tasks(task.project_id)
   }
 
-  async deleteTask(id: string) {
+  async deleteTask(id: string, options: { cleanupWorktrees?: boolean } = {}) {
     const task = this.requireTask(id)
-    for (const node of this.db.listNodes(id)) {
+    const nodes = this.db.listNodes(id)
+    for (const node of nodes) {
       await this.pty.stop(node.id)
     }
     this.db.deleteTask(id)
+    if (options.cleanupWorktrees)
+      cleanupManagedWorktrees(this.requireProject(task.project_id).root_dir, nodes)
     this.emit.tasks(task.project_id)
   }
 
@@ -616,21 +620,18 @@ export class StudioService {
       startupCommand,
       parent.preset_id !== 'custom' ? parent.preset_id : ''
     )
-    const cwd = input.cwd?.trim()
-      ? realpathSync(
-          resolve(
-            isAbsolute(input.cwd)
-              ? input.cwd
-              : resolve(this.requireProject(task.project_id).root_dir, input.cwd)
-          )
-        )
-      : parent.cwd
-
     const role: NodeRole = input.role ?? 'worker'
     const mode: PermissionMode = startupCommand
       ? 'default'
       : (input.mode ?? parent.mode ?? 'default')
     const name = this.uniqueNodeName(task.id, input.name)
+    const ws = resolveRecruitWorkspace(
+      this.requireProject(task.project_id),
+      task,
+      parent,
+      name,
+      input
+    )
     const nodeModel = startupCommand ? null : input.model?.trim() || null
 
     const { node } = this.db.createNode({
@@ -644,7 +645,7 @@ export class StudioService {
       ...this.staticModelFields(presetId, nodeModel, startupCommand, presets),
       mode,
       startup_command: startupCommand,
-      cwd,
+      ...ws,
       status: 'stopped',
       session_id: startupCommand ? null : input.session_id?.trim() || null,
       last_active_at: null,
@@ -772,7 +773,7 @@ export class StudioService {
   async deleteNode(
     taskId: string,
     target: string,
-    options: { recursive?: boolean; callerId?: string | null } = {}
+    options: { recursive?: boolean; callerId?: string | null; cleanupWorktrees?: boolean } = {}
   ): Promise<{ deleted_ids: string[] }> {
     const task = this.requireTask(taskId)
     const node = this.resolveNode(taskId, target, options.callerId)
@@ -820,6 +821,8 @@ export class StudioService {
       this.db.updateNode(node.parent_id, { role: 'worker' })
     }
     this.emit.nodes(taskId, this.syncTaskManifest(task))
+    if (options.cleanupWorktrees)
+      cleanupManagedWorktrees(this.requireProject(task.project_id).root_dir, toDelete)
     return { deleted_ids: orderedIds }
   }
 
