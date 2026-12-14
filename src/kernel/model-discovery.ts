@@ -276,3 +276,26 @@ export const staticModelFields = (
   const detected = node.model?.trim() ? null : detectStaticNodeModel(db, node, presets)
   return { detected_model: detected, detected_model_source: detected ? 'config' : null }
 }
+
+export const refreshStaticNodeModel = (
+  db: StudioDb,
+  node: AgentNode,
+  hasInitialSession: boolean,
+  presets: CommandPreset[] = db.listPresets()
+): boolean => {
+  if (node.model?.trim() || (hasInitialSession && node.detected_model_source === 'session')) {
+    return false
+  }
+  const staticModel = detectStaticNodeModel(db, node, presets)
+  if (
+    staticModel === (node.detected_model ?? null) &&
+    (!staticModel || node.detected_model_source === 'config')
+  ) {
+    return false
+  }
+  db.updateNode(node.id, {
+    detected_model: staticModel,
+    detected_model_source: staticModel ? 'config' : null,
+  })
+  return true
+}

@@ -45,7 +45,10 @@ export const readClaudeSessionHead = (file: string): ClaudeSessionHead => {
   return { cwd }
 }
 
-const readTailText = (file: string, maxBytes: number): string => {
+const MAX_TAIL_READ_BYTES = 1024 * 1024
+const OVERSIZED_RECORD_HEAD_BYTES = 8192
+
+const readTailText = (file: string, maxBytes: number): { text: string; hasFullLine: boolean } => {
   let fd: number | null = null
   try {
     fd = openSync(file, 'r')
@@ -54,11 +57,14 @@ const readTailText = (file: string, maxBytes: number): string => {
     const buf = Buffer.alloc(size - start)
     const bytesRead = readSync(fd, buf, 0, buf.length, start)
     const text = buf.subarray(0, bytesRead).toString('utf8')
-    if (start === 0) return text
+    if (start === 0) return { text, hasFullLine: true }
     const firstNewline = text.indexOf('\n')
-    return firstNewline >= 0 ? text.slice(firstNewline + 1) : text
+    if (firstNewline < 0 || firstNewline === text.length - 1) {
+      return { text: '', hasFullLine: false }
+    }
+    return { text: text.slice(firstNewline + 1), hasFullLine: true }
   } catch {
-    return ''
+    return { text: '', hasFullLine: true }
   } finally {
     if (fd !== null) {
       try {
@@ -110,8 +116,8 @@ const parseTailRecord = (trimmed: string, tail: ClaudeTail, orderedUuids: string
   }
 }
 
-// Reads the tail window with a regex fallback so single tool-result lines larger than the
-// window still contribute their UUID chain links.
+// Reads the tail window, expanding backwards (up to 1MB) when a single trailing tool-result line
+// exceeds the window so its leading uuid/parentUuid still anchor the lineage tip.
 export const readClaudeTail = (file: string, maxBytes = 65536): ClaudeTail => {
   const tail: ClaudeTail = {
     uuids: new Set(),
@@ -120,9 +126,21 @@ export const readClaudeTail = (file: string, maxBytes = 65536): ClaudeTail => {
     recordLinks: [],
   }
   const orderedUuids: string[] = []
-  for (const rawLine of readTailText(file, maxBytes).split('\n')) {
-    const trimmed = rawLine.trim()
-    if (trimmed.startsWith('{')) parseTailRecord(trimmed, tail, orderedUuids)
+  const limit = Math.max(maxBytes, MAX_TAIL_READ_BYTES)
+  let windowBytes = maxBytes
+  while (true) {
+    const { text, hasFullLine } = readTailText(file, windowBytes)
+    for (const rawLine of text.split('\n')) {
+      const trimmed = rawLine.trim()
+      if (!trimmed.startsWith('{')) continue
+      // Oversized records keep their top-level uuid/parentUuid in the first few KB; scanning the
+      // line head via regex fallback avoids JSON-parsing a multi-hundred-KB tool result.
+      const head =
+        trimmed.length > maxBytes ? trimmed.slice(0, OVERSIZED_RECORD_HEAD_BYTES) : trimmed
+      parseTailRecord(head, tail, orderedUuids)
+    }
+    if (hasFullLine || windowBytes >= limit) break
+    windowBytes = Math.min(windowBytes * 2, limit)
   }
   tail.tipUuid = orderedUuids.at(-1) ?? null
   return tail
