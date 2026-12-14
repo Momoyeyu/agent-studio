@@ -12,6 +12,7 @@ import {
   SESSION_SWITCH_WINDOW_MS,
 } from './pty-types.ts'
 import {
+  isPeerExpectingSession,
   type SessionPeerState,
   shouldDeferSameCwdSessionCandidate,
   shouldYieldLineageToPeer,
@@ -246,6 +247,22 @@ export class SessionBindingArbiter {
     const node = this.db.getNode(nodeId)
     if (!node) return false
     const cwdKey = normalizeCwdKey(node.cwd)
+    const sharesScope = (peerTaskId: string | undefined, peerCwd: string) =>
+      peerTaskId === node.task_id || normalizeCwdKey(peerCwd) === cwdKey
+    const now = Date.now()
+    for (const [otherId, other] of this.live.entries()) {
+      if (otherId === nodeId || other.userStopped || other.disposed) continue
+      const peerNode = this.db.getNode(otherId)
+      if (!peerNode || !sharesScope(peerNode.task_id, peerNode.cwd)) continue
+      const peerState = toSessionPeerState(other, other.capabilities?.brand ?? 'generic')
+      if (isPeerExpectingSession(peerState, sessionId, now)) return true
+    }
+    for (const [otherId, other] of this.provisional.entries()) {
+      if (otherId === nodeId || this.live.has(otherId)) continue
+      if (sharesScope(undefined, other.cwd) && isPeerExpectingSession(other, sessionId, now)) {
+        return true
+      }
+    }
     for (const other of this.db.listNodes()) {
       if (other.id === nodeId || other.status === 'stopped') continue
       if (other.task_id !== node.task_id && normalizeCwdKey(other.cwd) !== cwdKey) continue

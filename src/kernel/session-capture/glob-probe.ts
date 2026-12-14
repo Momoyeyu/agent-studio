@@ -150,15 +150,13 @@ const pickAcceptedCandidate = (
 ): AcceptedFile | null => {
   let eligible = accepted
   if (accepted.length > 1 && shouldDefer) {
-    const evidenced = accepted.filter(
-      (item) => item.lineageMatch || Boolean(item.parentId) || (item.userPrompts?.length ?? 0) > 0
-    )
-    if (evidenced.length > 0) {
-      eligible = evidenced
-    } else {
-      eligible = accepted.filter((item) => !shouldDefer({ ...item, ambiguousBatch: true }))
-      if (eligible.length === 0) return null
-    }
+    eligible = accepted.filter((item) => {
+      const evidenced = Boolean(
+        item.lineageMatch || item.parentId || (item.userPrompts?.length ?? 0) > 0
+      )
+      return !shouldDefer({ ...item, ambiguousBatch: !evidenced })
+    })
+    if (eligible.length === 0) return null
   }
   const first = eligible[0]
   if (!first) return null
@@ -194,8 +192,13 @@ export const scanGlobSessionFiles = (
     const picked = pickAcceptedCandidate(accepted, ctx.hooks.shouldDeferNewSession)
     if (!picked) return { outcome: 'deferred', sessionId: null }
     const emitted = ctx.hooks.emit(picked.id, picked.file, picked.mtimeMs)
-    if (emitted) return { outcome: 'emitted', sessionId: emitted }
-  } else if (deferred) {
+    if (emitted) {
+      ctx.seenFiles.set(picked.file, picked.mtimeMs)
+      return { outcome: 'emitted', sessionId: emitted }
+    }
+    return { outcome: 'deferred', sessionId: null }
+  }
+  if (deferred) {
     return { outcome: 'deferred', sessionId: null }
   }
   return { outcome: 'none', sessionId: null }
@@ -263,7 +266,6 @@ const evaluateCandidate = (
     state.deferred = true
     return false
   }
-  ctx.seenFiles.set(file, mtimeMs)
   state.accepted.push(candidate)
   return false
 }
