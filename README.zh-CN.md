@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>把你电脑上的各种 Harness 编成一支 Agent 团队——不用自己当全职传话筒。</strong>
+  <strong>把各种 Coding CLI 编成一支递归 Leader / Worker 团队——为规模化并发而生，不做全职传话筒。</strong>
 </p>
 
 <p align="center">
@@ -27,75 +27,64 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
     <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作台：左侧 Agent 组织树，中间 Boss 终端，右侧关键汇报面板" width="960" />
-  </picture>
+  </picture><br/>
+  <sub>左：实时组织树 &nbsp;·&nbsp; 中：原生 CLI 终端 &nbsp;·&nbsp; 右：关键汇报——只有里程碑结论和待拍板事项才会推给你。</sub>
 </p>
 
-Agent Studio 是一个跑在本地的桌面工作台，把 CLI 编码 Agent 组织成 `boss / leader / worker` 团队。你只负责提需求、拍板；拆活、写码、互相 review、盯终端，交给它们。
+如果你在用 **Orca**、**t3code** 这类 Agent 桌面工具，Agent Studio 会带来一种不一样、且在多 Agent 协作上更好的体验：不把各家 SDK 塞进重型 IDE，而是给你已有的 CLI 装上组织树和汇报链——加 Agent 时，放大的是产出，而不是滚动条。
 
-如果你喜欢用 orca、t3code 或者其他同类工具，相信它会给你一些不错的体验。
-
-<table align="center">
-  <tr>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/claude.png" alt="Claude Code" width="34" /><br/><strong>Claude Code</strong><br/><code>claude</code></td>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/codex.png" alt="Codex" width="34" /><br/><strong>Codex</strong><br/><code>codex</code></td>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/gemini.png" alt="Gemini CLI" width="34" /><br/><strong>Gemini CLI</strong><br/><code>gemini</code></td>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/kimi.png" alt="Kimi Code" width="34" /><br/><strong>Kimi Code</strong><br/><code>kimi</code></td>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/agy.png" alt="Antigravity CLI" width="34" /><br/><strong>Antigravity</strong><br/><code>agy</code></td>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/opencode.svg" alt="OpenCode" width="34" /><br/><strong>OpenCode</strong><br/><code>opencode</code></td>
-    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/qwen.png" alt="Qwen Code" width="34" /><br/><strong>Qwen Code</strong><br/><code>qwen</code></td>
-  </tr>
-</table>
-
-<p align="center"><sub>内置 7 个 CLI 预设，也支持自定义包装命令 Alias 或任意 Shell 指令。</sub></p>
+| | 常见 Agent IDE / 桌面工作台 | Agent Studio |
+| --- | --- | --- |
+| **组织形态** | 以 Workspace / 会话列表为中心，扁平派发或实验性任务 DAG | **递归 `Leader / Worker` 组织树**：中层吸收日志、专员同级直连，从 3 个 Agent 扩到几十路并发也能保护顶层上下文 |
+| **接入方式** | 逐家 SDK / 协议适配，各有最低 CLI 版本门槛 | **每节点一个原生 PTY**：无损驱动任意 CLI 或自定义包装脚本，零启动 Prompt 注入，原生快捷键与 TUI 完整保留 |
+| **上下文连续性** | 换模型 / 换工具通常要另开会话 | **同座位接力（Handoff）**：原地开新会话或换家 CLI 接着干，角色、组织关系、收件箱与工作目录不变 |
+| **形态与边界** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台**：不要账号、不走云端中继，只有你的 CLI、一个 Node.js 内核和轻量桌面界面 |
 
 ---
 
-## Why not terminal？
+## 1. 带一支组织树，而不是一排标签页
 
-行，但最后累的是你。
+给 `boss` 一句目标，它自己用 `studio recruit` 招 Lead 和 Worker，各自指定独立 `--cwd`（配合 `git worktree` 隔离代码）。Lead 用 `studio peek` 盯屏幕、`studio respond` 点掉常规确认、`studio interrupt` 及时纠偏，把日志噪音拦在中层——几十路 Agent 并行，也不会淹没真正需要你拍板的那一个问题。只有里程碑结论和关键取舍通过 `studio report --user` 推送到右侧「关键汇报」栏。
 
-单个 Agent 跑半小时构建、读十几屏报错栈，最初的需求早被挤出上下文，开始越改越偏。
+```text
+◆ boss                  # 对齐目标、审查代码，只拍板关键取舍
+ ├─ ◆ dev-leader        # 拆活到独立 worktree，吸收 Worker 日志
+ │   ├─ ○ kernel-dev    # PTY 内核与 studio CLI
+ │   └─ ○ desktop-dev   # 组织树、终端与汇报面板
+ └─ ○ qa-reviewer       # 独立代码审查与真机测试
+```
 
-多开几个窗口并行，你就成了全职传话筒：这个卡在权限弹窗，那个改了你刚动过的文件，真正要你拍板的结论反而被刷屏淹了。
+<sub>开发 Agent Studio 的团队就跑在这棵树里——发新版不会打断他们的会话，升级还会自动同步 `/agent-studio` Skill 与 `studio` CLI。</sub>
 
-Agent Studio 就干一件事：让带队的 Leader 保持清醒，把日志和试错留给 Worker。
+## 2. 同座位接力，换脑不换岗
 
-## How it works
+上下文快满了，或者这家 CLI 卡住了、换一家更擅长？`studio handoff` 会写好交接文档、原地开启新会话；`studio switch @worker --preset codex` 能把某个 Worker 的位置直接交给另一家 CLI。节点的角色、上下级关系、收件箱和工作目录全部保留。
 
-- **一句话拉起队伍**：跟 `boss` 说要什么人，它自己 `studio recruit` 招 leader 和 worker；每个节点可指定独立 `--cwd`，配合 `git worktree` 互不踩文件。Agent 以原生 PTY 启动，按需加载 `/agent-studio` Skill，零隐藏提示词注入。
-- **Leader 不吞日志**：Leader 用 `studio peek` 瞄一眼屏幕，`studio interrupt` 纠偏，`studio respond` 点掉常规确认框。只有登录或高风险操作才上报给你。
-- **更安静的协作**：`/agent-studio` Skill 按专长分工、同级直接沟通，不用层层找上级传话。只有里程碑结论和待拍板事项才用 `studio report --user` 推到右侧「关键汇报」栏。
-- **上下文快满就接力**：`studio handoff` 带着当前上下文开新会话接着干；`studio switch @worker --preset codex` 能把卡住的 Worker 接力给另一家 CLI。
-- **原生快捷键，各家 CLI 都跟手**：前台或刚招进来的后台节点，都能直接用 CLI 原生快捷键——你打字或用中文输入法组词时消息自动排队，Claude Code 按 `Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出。按 `Cmd+V` / `Ctrl+V` 直贴截图，Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发组合键。
-- **谁家顺手用谁家**：各预设均支持原生权限模式与本地 BYOK 模型发现，自定义封装命令用 `studio alias add` 接入。按 `Cmd/Ctrl+,` 打开可搜索的六分栏设置页，直接编辑别名、查快捷键，后台 Agent 照常干活。
+<p align="center">
+  <img src="./assets/readme/handoff.png" alt="接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" width="440" /><br/>
+  <sub><strong>接力</strong> — 选好目标 CLI 与权限模式，交接文档会根据当前会话自动生成。</sub>
+</p>
 
-<table>
+## 3. 任意 CLI 原生接管，零提示词注入
+
+每个节点都是运行真实二进制程序的原生 PTY：内置 7 个公开预设，也支持自定义包装命令（`studio alias add`）或任意 Shell 指令。无论前台还是刚招进来的后台节点，原生快捷键都开箱即用——打字或用中文输入法组词时消息自动排队，`Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出 Claude Code 的排队消息，`Cmd+V` / `Ctrl+V` 直贴截图；Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发送组合键。团队协作约定放在按需加载的 `/agent-studio` Skill 里，绝不注入隐藏启动提示词。
+
+<table align="center">
   <tr>
-    <td width="50%" align="center">
-      <img src="./assets/readme/handoff.png" alt="接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" /><br/>
-      <sub><strong>接力</strong> — 带着当前上下文开启新会话，或把任务交给另一家 CLI。</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="./assets/readme/new-task-modal.png" alt="新建任务弹窗：7 大 CLI 预设、原生权限模式与可选 Session ID 输入框" /><br/>
-      <sub><strong>新建任务</strong> — 7 大 CLI 预设、原生权限模式，填一个 Session ID 即可导入已有会话。</sub>
-    </td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/claude.png" alt="Claude Code" width="30" /><br/><strong>Claude Code</strong><br/><code>claude</code></td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/codex.png" alt="Codex" width="30" /><br/><strong>Codex</strong><br/><code>codex</code></td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/gemini.png" alt="Gemini CLI" width="30" /><br/><strong>Gemini CLI</strong><br/><code>gemini</code></td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/kimi.png" alt="Kimi Code" width="30" /><br/><strong>Kimi Code</strong><br/><code>kimi</code></td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/agy.png" alt="Antigravity CLI" width="30" /><br/><strong>Antigravity</strong><br/><code>agy</code></td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/opencode.svg" alt="OpenCode" width="30" /><br/><strong>OpenCode</strong><br/><code>opencode</code></td>
+    <td align="center" width="118"><img src="./src/renderer/src/assets/cli-icons/qwen.png" alt="Qwen Code" width="30" /><br/><strong>Qwen Code</strong><br/><code>qwen</code></td>
   </tr>
 </table>
 
-## RSI？
-
-现在负责开发 Agent Studio 的 Agent 团队，就跑在 Agent Studio 里。
-
-重启应用发新版不会再把团队的上下文弄丢。每次升级还会自动把 `/agent-studio` Skill 和 `studio` CLI 同步到最新版（默认静默安装，只有全局目录无写权限时才会弹横幅提示重试或复制命令手动装）。谁的上下文快满了，也能接力到新会话、甚至换家 CLI 接着干。
-
-```text
-Agent Studio
-└─ ◆ boss                  # 对齐目标、审查代码，不读原始日志
-   ├─ ◆ dev-leader         # 拆活派单，Worker 分独立 worktree 开发
-   │  ├─ ○ kernel-dev      # PTY 内核与 studio CLI
-   │  └─ ○ desktop-ui-dev  # 组织树、终端与汇报面板
-   └─ ○ qa-reviewer        # 独立代码审查与真机测试
-```
+<p align="center">
+  <img src="./assets/readme/new-task-modal.png" alt="新建任务弹窗：7 大 CLI 预设、原生权限模式与可选 Session ID 输入框" width="440" /><br/>
+  <sub>支持各家原生权限模式、本地 BYOK 模型发现，填一个 Session ID 即可接入已有会话。</sub>
+</p>
 
 ---
 
@@ -105,10 +94,7 @@ Agent Studio
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）**：打开 `Agent-Studio-*-arm64.dmg`，把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行：
-  ```bash
-  xattr -cr "/Applications/Agent Studio.app"
-  ```
+- **macOS（Apple Silicon）**：打开 `Agent-Studio-*-arm64.dmg`，把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
 - **Windows 11（x64）**：运行 `Agent-Studio-Setup-*-x64.exe`。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
 
 **源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：
@@ -120,20 +106,13 @@ pnpm install
 pnpm dev
 ```
 
-### 2. 确认 `/agent-studio` Skill 已就绪（自动安装）
+### 2. 打开即用——`/agent-studio` Skill 会自动装好
 
-Agent Studio 不向 Agent 注入隐藏启动提示词——首次启动和每次升级时，都会默认静默全局安装 `/agent-studio` Skill 与 `studio` CLI，通常不需要你手动点装。
-
-如果自动安装失败（例如目录无写权限），顶部会弹横幅，左下角设置图标也会亮起提示点。需要手动安装或重试时：
-
-- **应用内**：点击左下角设置图标或按 `Cmd+,` / `Ctrl+,` → **通用** → **`/agent-studio` Skill** → **立即安装**（失败时为 **重试自动安装**）。
-- **命令行**：在任意 Agent Studio 终端执行 `studio skill install`。
-
-会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）。
+首次启动和每次升级时，Agent Studio 都会静默为各 CLI 全局安装 `/agent-studio` Skill 与 `studio` CLI。如果全局目录无写权限，顶部横幅提供一键重试（**设置** `Cmd/Ctrl+,` → **通用** → **`/agent-studio` Skill** → **重试自动安装**），也可在任意 Agent Studio 终端执行 `studio skill install`。
 
 <p align="center">
-  <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="880" /><br/>
-  <sub><strong>全页分栏设置</strong>（<code>Cmd/Ctrl+,</code>）— 六个分栏、支持搜索，可直接编辑 CLI 别名，后台 Agent 照常运行。</sub>
+  <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="760" /><br/>
+  <sub><strong>全页设置</strong>（<code>Cmd/Ctrl+,</code>）— 六个可搜索分栏，集中管理别名、快捷键与启动恢复，后台 Agent 照常运行。</sub>
 </p>
 
 ### 3. 给 `boss` 发第一句话
@@ -144,11 +123,11 @@ Agent Studio 不向 Agent 注入隐藏启动提示词——首次启动和每次
 /agent-studio 招一个 dev-leader（codex，full-access），下面配 frontend 和 backend 两个 worker，各自在独立 git worktree 开发；再配一个独立的 reviewer（claude）。boss 只管对齐目标和最终验收，有里程碑结论或要我拍板的事用 studio report --user 发我。
 ```
 
-想接入已有会话？新建任务或招募成员时，直接把 ID 填进 **Session ID（可选）**；或展开 **高级 → 自定义启动指令**（如 `claude --resume <id>`、`codex resume <id>`、`kimi --session <id>`、`agy --conversation <id>`）。
+想接入已有会话？新建任务或招募成员时，直接把 ID 填进 **Session ID（可选）**（如 `claude --resume <id>`、`codex resume <id>`、`kimi --session <id>`、`agy --conversation <id>`）。
 
 ## 什么时候别用
 
-改两行配置的小需求，直接开一个 CLI 更快。当你开始想「这活要是能拆成三块同时干、再找个人帮我审一遍」，就可以把它拉起来了。
+只是改两行配置，或者想要内置代码编辑器、云端 Bot 触发器？单开一个 CLI 或全功能 Agent IDE 更合适。当目标需要多家 CLI 并行攻坚、按层级汇报，而且完全跑在本机时，就是 Agent Studio 的主场。
 
 本地运行 · 不要账号 · MIT 开源。
 
