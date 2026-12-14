@@ -20,7 +20,7 @@ import {
   TERMINAL_LINK_URL_RE,
 } from './terminal-shortcuts.ts'
 import { detachWebgl, type WebglBinding } from './terminal-webgl.ts'
-import { writeTerminalBatch } from './terminal-write-batch.ts'
+import { syncTerminalBootId, takeNewChunkText, writeTerminalBatch } from './terminal-write-batch.ts'
 
 export interface PendingChunk {
   data: string
@@ -41,6 +41,7 @@ export interface TerminalSession {
   hydrating: boolean
   stale: boolean
   lastAccess: number
+  bootId: string | null
   consumedCharOffset: number
   queuedEndOffset: number
   pendingChunks: PendingChunk[]
@@ -170,6 +171,7 @@ export const createTerminalSession = (
     hydrating: false,
     stale: false,
     lastAccess: 0,
+    bootId: null,
     consumedCharOffset: 0,
     queuedEndOffset: 0,
     pendingChunks: [],
@@ -200,12 +202,22 @@ export const resetTerminalSessionState = (session: TerminalSession) => {
   session.recoveryResetPending = false
 }
 
+// Keep the current frame on screen until hydrateTerminalSession paints the fresh snapshot.
 export const resetForRehydrate = (session: TerminalSession) => {
   session.stale = false
   session.hydrated = false
   session.pendingChunks = []
+  session.consumedCharOffset = 0
   cancelPendingWrites(session)
-  resetTerminalSessionState(session)
+  session.recoveryResetPending = false
+}
+
+export const syncSessionBoot = (session: TerminalSession, bootId: string | undefined): boolean => {
+  const hadOffsets = session.hydrated && session.queuedEndOffset > 0
+  const rebooted = syncTerminalBootId(session, bootId)
+  if (!rebooted || !hadOffsets) return false
+  resetForRehydrate(session)
+  return true
 }
 
 export const isSameTerminalTarget = (a: AgentNode | null, b: AgentNode | null): boolean =>
@@ -235,14 +247,6 @@ export const flushTerminalWrites = (session: TerminalSession) => {
   session.writeChunks = []
   session.consumedCharOffset = session.queuedEndOffset
   writeBatch(session, batch)
-}
-
-const takeNewChunkText = (session: TerminalSession, chunk: PendingChunk): string => {
-  if (chunk.endCharOffset <= session.queuedEndOffset) return ''
-  const startCharOffset = chunk.endCharOffset - chunk.data.length
-  const skipChars = Math.max(0, session.queuedEndOffset - startCharOffset)
-  session.queuedEndOffset = chunk.endCharOffset
-  return chunk.data.slice(skipChars)
 }
 
 // Write through immediately when idle (zero added input-echo latency); once a frame has
