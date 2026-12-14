@@ -31,7 +31,7 @@
   <sub>Left: live org tree &nbsp;·&nbsp; Center: a native CLI terminal &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
 </p>
 
-If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience. Instead of wrapping each vendor's SDK inside a heavy IDE, it gives the CLIs you already pay for an org chart and a chain of command, so adding agents scales output instead of scrollback.
+If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience: it gives the CLIs you already use an org chart and a chain of command, so adding agents scales output instead of scrollback.
 
 | | Typical agent IDEs / desktops | Agent Studio |
 | --- | --- | --- |

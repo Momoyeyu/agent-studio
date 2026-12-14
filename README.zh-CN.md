@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>把各种 Coding CLI 编成一支递归 Leader / Worker 团队——为规模化并发而生，不做全职传话筒。</strong>
+  <strong>把各种 Coding CLI 编成一支递归 Leader / Worker 团队——为多路并发而生，不做全职传话筒。</strong>
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@
   <sub>左：实时组织树 &nbsp;·&nbsp; 中：原生 CLI 终端 &nbsp;·&nbsp; 右：关键汇报——只有里程碑结论和待拍板事项才会推给你。</sub>
 </p>
 
-如果你在用 **Orca**、**t3code** 这类 Agent 桌面工具，Agent Studio 会带来一种不一样、且在多 Agent 协作上更好的体验：不把各家 SDK 塞进重型 IDE，而是给你已有的 CLI 装上组织树和汇报链——加 Agent 时，放大的是产出，而不是滚动条。
+如果你在用 **Orca**、**t3code** 这类 Agent 桌面工具，Agent Studio 会带来不一样、且在多 Agent 协作上更好的体验：给你已有的 CLI 装上组织树和汇报链——加 Agent 时，放大的是产出，而不是滚动条。
 
 | | 常见 Agent IDE / 桌面工作台 | Agent Studio |
 | --- | --- | --- |
