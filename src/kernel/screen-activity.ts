@@ -263,17 +263,34 @@ const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
   )
 }
 
-export const isAgentBusyLines = (nonEmpty: string[]): boolean => {
-  const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
-  const liveEnd = composerTop >= 0 ? composerTop : scanEnd + 1
-  let sawInterruptHint = false
-  for (let i = 0; i < nonEmpty.length; i += 1) {
+// Child scripts leave Braille/progress lines in scrollback after exiting, whereas an agent's
+// "esc to interrupt" cue is erased when the turn ends. Look for that cue above a CLI composer
+// (expanded tool output can push it past the 12-line busy window), skipping ⎿ tool quotes and
+// stopping at finished turns (assistant prose / Interrupted).
+const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number): boolean => {
+  if (composerTop < 0 || isShellPromptLine(nonEmpty[composerTop] ?? '')) return false
+  for (let i = composerTop - 1; i >= 0; i -= 1) {
     const line = nonEmpty[i] ?? ''
-    if (i < liveEnd && !ASSISTANT_PROSE_LINE_RE.test(line)) {
-      if (BRAILLE_SPINNER_LINE_RE.test(line) || ESC_INTERRUPT_RE.test(line)) return true
+    if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
+    if (ESC_INTERRUPT_RE.test(line)) return true
+    if (INTERRUPTED_BOUNDARY_RE.test(line) || ASSISTANT_PROSE_LINE_RE.test(line)) break
+  }
+  return false
+}
+
+export const isAgentBusyLines = (nonEmpty: string[]): boolean => {
+  const { composerTop } = findBottomRegion(nonEmpty)
+  if (hasLiveInterruptAboveComposer(nonEmpty, composerTop)) return true
+  let sawInterruptHint = false
+  for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
+    const line = nonEmpty[i] ?? ''
+    if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
+    if (
+      isBusyActivityLine(line) ||
+      (!ASSISTANT_PROSE_LINE_RE.test(line) && ESC_INTERRUPT_RE.test(line))
+    ) {
+      return true
     }
-    if (i < nonEmpty.length - 12) continue
-    if (isBusyActivityLine(line)) return true
     if (isBusyFooterHint(line) && !isDismissedCancelHint(line, i, composerTop)) {
       sawInterruptHint = true
     }

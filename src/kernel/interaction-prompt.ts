@@ -344,6 +344,7 @@ const isPromptReadyLines = (
   const { composerTop } = findBottomRegion(nonEmpty)
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
+    if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
     if (BRAILLE_SPINNER_LINE_RE.test(line) || ACTIVE_PROGRESS_LINE_RE.test(line)) return false
     if (isBusyFooterHint(line) && !isDismissedCancelHint(line, i, composerTop)) return false
   }
