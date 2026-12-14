@@ -123,6 +123,7 @@ const createNodeEnvProvider = (
     AGENT_STUDIO_ROLE: node.role,
     AGENT_STUDIO_NAME: node.name,
     AGENT_STUDIO_HOME: studioHome(),
+    AGENT_STUDIO_BRANCH: node.worktree_branch ?? '',
   })
 }
 
