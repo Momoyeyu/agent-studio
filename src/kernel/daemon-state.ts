@@ -182,15 +182,30 @@ export class DaemonController {
       heartbeat_at: Date.now(),
     }
     this.writeRegistration()
-    this.heartbeatTimer = setInterval(() => this.writeRegistration(), HEARTBEAT_INTERVAL_MS)
+    this.heartbeatTimer = setInterval(() => this.writeRegistration(true), HEARTBEAT_INTERVAL_MS)
     this.heartbeatTimer.unref()
   }
 
-  private writeRegistration(): void {
-    if (!this.registration) return
-    this.registration.heartbeat_at = Date.now()
+  private writeRegistration(checkOwnership = false): void {
+    const reg = this.registration
+    if (!reg) return
+    if (checkOwnership) {
+      try {
+        const current = JSON.parse(readFileSync(this.registrationPath, 'utf8')) as { pid?: number }
+        if (typeof current.pid === 'number' && current.pid !== process.pid) {
+          // Another kernel has taken over this workspace; stop heartbeating over its registration.
+          if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+          this.heartbeatTimer = null
+          this.registration = null
+          return
+        }
+      } catch {
+        // Registration temporarily unreadable or removed.
+      }
+    }
+    reg.heartbeat_at = Date.now()
     try {
-      writeRegistrationAtomic(this.registrationPath, this.registration)
+      writeRegistrationAtomic(this.registrationPath, reg)
     } catch {
       // Heartbeat persistence is best-effort; never crash the daemon over it.
     }

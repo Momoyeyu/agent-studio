@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { StudioEvent } from '../shared/types.ts'
 import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
+import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
 import {
   cliBinDir,
   defaultDbPath,
@@ -70,10 +71,12 @@ const createShutdown = (input: {
   recovery: RecoveryManager
   daemon: DaemonController
   server: ControlServerHandle
+  releaseLock: () => void
 }): (() => Promise<void>) => {
   let shutdownPromise: Promise<void> | null = null
   return () => {
     shutdownPromise ??= (async () => {
+      input.daemon.close()
       input.recovery.stop()
       try {
         const entries = input.pty.captureShutdownRecoverySnapshot()
@@ -83,8 +86,8 @@ const createShutdown = (input: {
       }
       await input.pty.stopAll({ graceful: true })
       await input.server.close()
-      input.daemon.close()
       input.db.close()
+      input.releaseLock()
     })()
     return shutdownPromise
   }
@@ -110,7 +113,16 @@ export const bootstrapKernel = async (
   const userPathPromise = discoverUserPath().catch(() => '')
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
-  const db = new StudioDb(dbPath, { resetActiveStatuses: true })
+  const releaseLock = acquireKernelLock(dbPath)
+  process.once('exit', releaseLock)
+  let db: StudioDb
+  try {
+    db = new StudioDb(dbPath, { resetActiveStatuses: true })
+  } catch (error) {
+    process.off('exit', releaseLock)
+    releaseLock()
+    throw error
+  }
   const syncRuntime = () => {
     try {
       syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
@@ -189,7 +201,7 @@ export const bootstrapKernel = async (
     server,
     masterToken,
     binDir: shimDir,
-    shutdown: createShutdown({ db, pty, recovery, daemon, server }),
+    shutdown: createShutdown({ db, pty, recovery, daemon, server, releaseLock }),
   }
 }
 
@@ -215,11 +227,20 @@ if (isMain) {
       process.exit(0)
     }
   }
-  const kernel = await bootstrapKernel({
-    daemonMode,
-    onDetachStdin: () => detachStdin?.(),
-    onShutdownRequest: () => void shutdown(),
-  })
+  let kernel: Awaited<ReturnType<typeof bootstrapKernel>>
+  try {
+    kernel = await bootstrapKernel({
+      daemonMode,
+      onDetachStdin: () => detachStdin?.(),
+      onShutdownRequest: () => void shutdown(),
+    })
+  } catch (error) {
+    if (String((error as Error)?.message ?? error).includes(KERNEL_LOCKED_MARKER)) {
+      process.stdout.write(`${JSON.stringify({ type: KERNEL_LOCKED_MARKER })}\n`)
+      process.exit(0)
+    }
+    throw error
+  }
   shutdownFn = kernel.shutdown
   if (daemonMode) {
     // Parent Electron may exit while the daemon stays resident; never crash on EPIPE.

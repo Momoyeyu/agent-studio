@@ -1,0 +1,113 @@
+import type { IPty } from '@lydell/node-pty'
+import type { AgentNode, PresetCapabilities } from '../shared/types.ts'
+import type { HeadlessScreenManager } from './headless-screen.ts'
+import type { NodeInputWriter } from './input-writer.ts'
+import type { LiveNode } from './pty-types.ts'
+import type { SessionCaptureHandle } from './session-capture.ts'
+
+const initialStreamState = () => ({
+  pendingSnapshots: new Set<() => void>(),
+  bufferChunks: [],
+  bufferChars: 0,
+  terminalChunks: [],
+  terminalChars: 0,
+  terminalFlushTimer: null,
+  headlessChunks: [],
+  headlessChars: 0,
+  headlessTimer: null,
+  logChunks: [],
+  logBytes: 0,
+  logTimer: null,
+  logWriting: false,
+  logDirty: false,
+})
+
+export const createLiveNode = (
+  screen: HeadlessScreenManager,
+  init: {
+    node: AgentNode
+    incarnation: number
+    capabilities: PresetCapabilities | null
+    freshSessionId: string | null
+    proc: IPty
+    initialSize: { cols: number; rows: number }
+    initialOffset: number
+    logPath: string
+    startedAt: number
+    abortCapture: AbortController
+    sessionCapture: SessionCaptureHandle | null
+    initialSessionId: string | null
+  }
+): LiveNode => {
+  const { headless, serialize } = screen.create(init.initialSize.cols, init.initialSize.rows)
+  let resolveExit: () => void = () => {}
+  const exitPromise = new Promise<void>((resolve) => {
+    resolveExit = resolve
+  })
+  return {
+    nodeId: init.node.id,
+    taskId: init.node.task_id,
+    incarnation: init.incarnation,
+    proc: init.proc,
+    capabilities: init.capabilities,
+    cols: init.initialSize.cols,
+    rows: init.initialSize.rows,
+    headless,
+    serialize,
+    sgrMouse: false,
+    sgrPixelsMouse: false,
+    cursorVisible: true,
+    kittyFlags: 0,
+    kittyMainFlags: 0,
+    kittyAltFlags: 0,
+    kittyStackMain: [],
+    kittyStackAlt: [],
+    emittedReset: false,
+    hasPtyOutput: false,
+    ...initialStreamState(),
+    status: 'starting',
+    totalCharOffset: init.initialOffset,
+    logPath: init.logPath,
+    userStopped: false,
+    disposed: false,
+    exitCode: null,
+    exitPromise,
+    resolveExit,
+    stopPromise: null,
+    quietTimer: null,
+    activeCheckTimer: null,
+    activeOutputChars: 0,
+    lastResizeAt: 0,
+    lastSubmitAt: 0,
+    abortCapture: init.abortCapture,
+    sessionCapture: init.sessionCapture,
+    startedAt: init.startedAt,
+    boundSessionId: init.initialSessionId,
+    boundFile: null,
+    boundAt: init.startedAt,
+    hasCapturedSessionSinceStart: false,
+    lastSessionSignalAt: 0,
+    pendingSwitchAt: 0,
+    lastPromptSubmitAt: 0,
+    expectedInitialSessionId: init.freshSessionId,
+    recentPrompts: [],
+    promptDraft: '',
+    sessionFlushTimer: null,
+    promptProbeTimer: null,
+    draftSlashCommand: false,
+    lastStatusWrite: 0,
+    userDraftChars: 0,
+    userTyping: false,
+    userComposing: false,
+    lastUserKeyAt: 0,
+    pendingCtrlXAt: 0,
+    userInputSeq: 0,
+    userIdleTimer: null,
+    flushTimer: null,
+    flushingDeferred: false,
+    deferredPrompts: [],
+    lastInteractionKey: null,
+    activeInteraction: null,
+    writer: null as unknown as NodeInputWriter,
+  }
+}

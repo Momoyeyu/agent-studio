@@ -155,4 +155,45 @@ describe('SessionBindingArbiter.needsSameCwdStartupLock', () => {
     expect(arbiter.needsSameCwdStartupLock(root)).toBe(true)
     expect(cwd).toBeTruthy()
   })
+
+  it('serializes startup lock execution across tasks sharing a cwd while allowing other cwds in parallel', async () => {
+    const { cwd, otherCwd, arbiter } = setup()
+    const events: string[] = []
+    let releaseFirst!: () => void
+    const firstStarted = new Promise<void>((r) => {
+      const first = arbiter.withSameCwdStartupLock('node-task-a', cwd, async () => {
+        events.push('first:start')
+        r()
+        await new Promise<void>((done) => {
+          releaseFirst = done
+        })
+        events.push('first:end')
+      })
+      void first
+    })
+    await firstStarted
+    const secondDone = arbiter
+      .withSameCwdStartupLock('node-task-b', cwd, async () => {
+        events.push('second:start')
+      })
+      .then(() => events.push('second:done'))
+    const parallelDone = arbiter
+      .withSameCwdStartupLock('node-task-c', otherCwd, async () => {
+        events.push('other-cwd:start')
+      })
+      .then(() => events.push('other-cwd:done'))
+    await parallelDone
+    await new Promise<void>((r) => setTimeout(r, 30))
+    expect(events).toEqual(['first:start', 'other-cwd:start', 'other-cwd:done'])
+    releaseFirst()
+    await secondDone
+    expect(events).toEqual([
+      'first:start',
+      'other-cwd:start',
+      'other-cwd:done',
+      'first:end',
+      'second:start',
+      'second:done',
+    ])
+  })
 })

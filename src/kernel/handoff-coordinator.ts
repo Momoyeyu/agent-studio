@@ -10,6 +10,7 @@ import type {
   Task,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { claimNodeSession } from './db-session-guard.ts'
 import {
   buildNodeHandoffPrompt,
   EMPTY_HANDOFF_ARTIFACTS,
@@ -128,23 +129,30 @@ export class HandoffCoordinator {
   private updateNodeLaunch(plan: HandoffPlan) {
     const { host } = this
     const { prevNode, nextPresetId, nextModel, nextStartupCmd, presets } = plan
-    const sameLaunchTarget =
-      prevNode.preset_id === nextPresetId && (prevNode.startup_command ?? null) === nextStartupCmd
+    const sameSession = Boolean(plan.nextSessionId && plan.nextSessionId === plan.prevSessionId)
     const nextDetected =
-      !nextModel && sameLaunchTarget && prevNode.detected_model_source === 'session'
+      !nextModel && sameSession && prevNode.detected_model_source === 'session'
         ? {
             detected_model: prevNode.detected_model ?? null,
             detected_model_source: prevNode.detected_model_source,
           }
         : host.staticModelFields(nextPresetId, nextModel, nextStartupCmd, presets)
 
+    if (plan.nextSessionId) {
+      const claim = claimNodeSession(host.db, prevNode.id, plan.nextSessionId)
+      if (!claim.ok) {
+        const holder = claim.reason === 'claimed' ? claim.holder.name : '其他节点'
+        host.pty.appendNotice(prevNode, `该会话正被节点 ${holder} 使用，已保留原归属`)
+        throw new Error(`该会话正被节点 ${holder} 使用，已保留原归属`)
+      }
+    }
     host.db.updateNode(prevNode.id, {
       preset_id: nextPresetId,
       model: nextModel,
       ...nextDetected,
       mode: plan.nextMode,
       startup_command: nextStartupCmd,
-      session_id: plan.nextSessionId,
+      ...(plan.nextSessionId ? {} : { session_id: null }),
     })
     host.emit.nodes(plan.task.id, host.syncTaskManifest(plan.task))
   }
@@ -205,6 +213,15 @@ export class HandoffCoordinator {
     const finalTranscripts = this.findTranscripts(plan, finalPrevSessionId)
     const transcripts = finalTranscripts.length > 0 ? finalTranscripts : transcriptPaths
 
+    const rollbackLaunch = {
+      preset_id: prevNode.preset_id,
+      model: prevNode.model,
+      mode: prevNode.mode,
+      startup_command: prevNode.startup_command,
+      session_id: finalPrevSessionId,
+      detected_model: prevNode.detected_model,
+      detected_model_source: prevNode.detected_model_source,
+    }
     const artifacts = handoff
       ? writeHandoffArtifact(host, plan, project, finalPrevSessionId, transcripts)
       : EMPTY_HANDOFF_ARTIFACTS
@@ -217,9 +234,22 @@ export class HandoffCoordinator {
         updatedNode,
         handoff ? `已接力至 ${plan.nextLabel}（原会话 ${prevRef}）` : `已切换至 ${plan.nextLabel}`
       )
-      await host.pty.start(updatedNode.id, {
-        excludeSessionIds: finalPrevSessionId ? [finalPrevSessionId] : undefined,
-      })
+      try {
+        await host.pty.start(updatedNode.id, {
+          excludeSessionIds: finalPrevSessionId ? [finalPrevSessionId] : undefined,
+        })
+      } catch (error) {
+        if (rollbackLaunch.session_id) {
+          claimNodeSession(host.db, prevNode.id, rollbackLaunch.session_id)
+        }
+        const { session_id: rolledSession, ...restRollback } = rollbackLaunch
+        host.db.updateNode(prevNode.id, {
+          ...restRollback,
+          ...(rolledSession ? {} : { session_id: null }),
+        })
+        host.emit.nodes(plan.task.id, host.syncTaskManifest(plan.task))
+        throw error
+      }
     }
 
     let handoffState: NodeHandoffState | null = null
