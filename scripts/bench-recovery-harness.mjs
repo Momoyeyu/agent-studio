@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -61,11 +62,23 @@ export const createSandbox = () => {
     tmp: join(root, 'tmp'),
     appData: join(root, 'appdata'),
     localAppData: join(root, 'localappdata'),
+    bin: join(root, 'bin'),
   }
   for (const [key, dir] of Object.entries(dirs)) {
     if (!key.endsWith('File') && key !== 'db') mkdirSync(dir, { recursive: true })
   }
   for (let i = 0; i < 5; i += 1) mkdirSync(join(dirs.project, `team-${i}`), { recursive: true })
+  // Launch through a direct executable on PATH (POSIX script / Windows .cmd) so the preset
+  // matches real `claude` / `claude.cmd` rather than an interpreter invocation (`node ...`).
+  const isWin = process.platform === 'win32'
+  const shim = join(dirs.bin, isWin ? 'bench-recovery-cli.cmd' : 'bench-recovery-cli')
+  writeFileSync(
+    shim,
+    isWin
+      ? `@echo off\r\n"${process.execPath}" "${RECOVERY_CLI}" %*\r\n`
+      : `#!/bin/sh\nexec "${process.execPath}" "${RECOVERY_CLI}" "$@"\n`
+  )
+  if (!isWin) chmodSync(shim, 0o755)
   return dirs
 }
 
@@ -337,9 +350,10 @@ export const seedWorkspace = async (
       id: 'bench-recovery-cli',
       base_preset_id: 'claude',
       display_name: 'Recovery Bench CLI',
-      command: process.execPath,
-      args: [RECOVERY_CLI],
+      command: 'bench-recovery-cli',
+      args: [],
       env: {
+        PATH: sandbox.bin,
         CLAUDE_CONFIG_DIR: sandbox.claudeConfig,
         FAKE_RECOVERY_LOG_DIR: sandbox.logs,
       },
@@ -482,7 +496,7 @@ const collectPostRecoverySessions = async (client, seeded) => {
         post = await readSessions()
         return new Set(post.ids).size === seeded.controlNames.length
       },
-      3000,
+      10000,
       100,
       'control sessions disambiguated'
     ).catch(() => {})
