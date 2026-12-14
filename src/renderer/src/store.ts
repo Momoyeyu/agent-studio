@@ -6,14 +6,18 @@ import type {
   NodeInteractionState,
   Project,
   RecoveryStatus,
+  StudioEvent,
   StudioSnapshot,
   Task,
 } from '../../shared/types.ts'
 import { api } from './api.ts'
+import { fetchDaemonStatus } from './daemon-status.ts'
+import type { DaemonStatus, SnapshotWithDaemon, StudioDaemonEvent } from './daemon-types.ts'
 import {
   createListenerSet,
   createStoreCollections,
   dispatchStudioEvent,
+  isNodeLiveStatus,
   type StoreCollections,
   type StoreEventHandlers,
   upsertNodeInCollections,
@@ -30,7 +34,15 @@ const subscribeToStudio = (
   onError: (message: string) => void
 ): (() => void) => {
   let disposed = false
-  const unsubscribe = api.onEvent((event) => dispatchStudioEvent(collections, event, handlers))
+  let daemonRev = 0
+  const setDaemonStatus = handlers.setDaemonStatus
+  const unsubscribe = api.onEvent((event: StudioEvent | StudioDaemonEvent) => {
+    if (event.type === 'daemon') daemonRev += 1
+    dispatchStudioEvent(collections, event, handlers)
+  })
+  void fetchDaemonStatus().then((status) => {
+    if (!disposed && daemonRev === 0 && status) setDaemonStatus?.(status)
+  })
   const startRecoveryRev = recoveryRevRef.current
   void api
     .getRecoveryStatus()
@@ -47,6 +59,8 @@ const subscribeToStudio = (
       if (disposed) return
       const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
       applySnapshotPatch(patch, handlers)
+      const daemon = (snapshot as StudioSnapshot & SnapshotWithDaemon).daemon
+      if (daemonRev === 0 && daemon) setDaemonStatus?.(daemon)
       handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
       onReady()
     })
@@ -115,6 +129,11 @@ const useStudioSubscription = ({
   >({})
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null)
+  const refreshDaemonStatus = useCallback(async () => {
+    const status = await fetchDaemonStatus()
+    if (status) setDaemonStatus(status)
+  }, [])
 
   const collectionsRef = useRef<StoreCollections>(createStoreCollections())
   const recoveryRevRef = useRef(0)
@@ -136,6 +155,7 @@ const useStudioSubscription = ({
       setHandoffs,
       setInteractions: setInteractionsByNode,
       setRecoveryStatus,
+      setDaemonStatus,
       bumpRecoveryRevision: () => {
         recoveryRevRef.current += 1
       },
@@ -169,6 +189,8 @@ const useStudioSubscription = ({
     handoffs,
     interactionsByNode,
     recoveryStatus,
+    daemonStatus,
+    refreshDaemonStatus,
     ...recoveryActions,
     onTerminalData: listeners.terminal.subscribe,
     onHandoffEvent: listeners.handoff.subscribe,
@@ -232,6 +254,13 @@ export const useStudioStore = () => {
 
   const projectTasks = useScopedCollection(tasks, selectedProjectId, matchesProject)
   const taskNodes = useScopedCollection(nodes, selectedTaskId, matchesTask)
+  const liveAgentCount = useMemo(
+    () =>
+      ready
+        ? nodes.reduce((count, node) => count + (isNodeLiveStatus(node) ? 1 : 0), 0)
+        : (studio.daemonStatus?.active_agents ?? 0),
+    [ready, nodes, studio.daemonStatus]
+  )
   const selection = {
     projectId: selectedProjectId,
     taskId: selectedTaskId,
@@ -270,6 +299,7 @@ export const useStudioStore = () => {
     ...studio,
     tasks: projectTasks,
     nodes: taskNodes,
+    liveAgentCount,
     ...reports,
     refreshReports,
     selectedProjectId,
