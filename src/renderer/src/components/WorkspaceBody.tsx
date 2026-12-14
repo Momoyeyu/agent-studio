@@ -20,6 +20,7 @@ interface WorkspaceBodyProps {
   nodes: AgentNode[]
   presets: CommandPreset[]
   recoveryStatus: RecoveryStatus | null
+  kernelBootId: string | null
   interactionsByNode: Record<string, NodeInteractionState>
   selectedNodeId: string | null
   project: Project | null
@@ -57,6 +58,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   nodes,
   presets,
   recoveryStatus,
+  kernelBootId,
   interactionsByNode,
   selectedNodeId,
   project,
@@ -117,6 +119,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
         interaction={interaction}
         presets={presets}
         recoveryStatus={recoveryStatus}
+        kernelBootId={kernelBootId}
         projectRootDir={project?.root_dir ?? null}
         starting={node ? startingNodeId === node.id : false}
         retryingHandoff={node ? retryingHandoffNodeId === node.id : false}

@@ -1,14 +1,20 @@
 import type { TerminalKittyState, TerminalSnapshot } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { syncTerminalSize } from './terminal-resize.ts'
-import { drainPendingChunks, type TerminalSession } from './terminal-session.ts'
+import {
+  drainPendingChunks,
+  resetTerminalSessionState,
+  type TerminalSession,
+} from './terminal-session.ts'
 import { buildKittyBufferRestoreSeq, restoreKittyKeyboardState } from './terminal-shortcuts.ts'
+import { syncTerminalBootId } from './terminal-write-batch.ts'
 
 export interface HydrateTerminalOptions {
   session: TerminalSession
   container: HTMLElement
   isCurrent: () => boolean
   isActive: () => boolean
+  bootId?: string | null
   onHydrated: () => void
 }
 
@@ -44,6 +50,7 @@ export const hydrateTerminalSession = ({
   container,
   isCurrent,
   isActive,
+  bootId,
   onHydrated,
 }: HydrateTerminalOptions) => {
   if (session.hydrated || session.hydrating) return
@@ -55,6 +62,11 @@ export const hydrateTerminalSession = ({
       const kittyState = kittyStateOf(snapshot)
       if (kittyState) restoreActiveKittyBuffer(session, kittyState, isCurrent)
       else restoreLegacyKittyFlags(session, snapshot)
+      // An unserialized snapshot during recovery is the pre-respawn disk tail; hold it until
+      // the CLI's first real output arrives, then clear and paint the live stream seamlessly.
+      if (!snapshot.serialized && session.shouldDeferReset?.()) {
+        session.recoveryResetPending = true
+      }
     }
     session.hydrated = true
     session.hydrating = false
@@ -66,8 +78,11 @@ export const hydrateTerminalSession = ({
     .terminalHistory(session.nodeId)
     .then((snapshot) => {
       if (!isCurrent()) return
+      const snapshotBootId = (snapshot as TerminalSnapshot & { boot_id?: string }).boot_id
+      syncTerminalBootId(session, snapshotBootId || bootId)
       session.consumedCharOffset = snapshot.total_chars
       session.queuedEndOffset = snapshot.total_chars
+      resetTerminalSessionState(session)
       if (snapshot.cols && snapshot.rows && snapshot.cols >= 2 && snapshot.rows >= 2) {
         // Hydrate serialized snapshots at the exact dimensions they were serialized for,
         // then fit & sync to the live viewport after pending chunks drain.
