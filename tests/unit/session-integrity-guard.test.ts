@@ -650,4 +650,101 @@ describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlink
       )
     ).toBe(true)
   })
+
+  it('captures Gemini /clear, Gemini cold-start, and Qwen mixed-case slug via startSessionCapture', () => {
+    const home = makeDir('studio-bugh-e2e-home-')
+    const cwd = 'D:\\_qa_v050\\CaseMixProj'
+    const now = Date.now()
+    const geminiHash = sha256(cwd)
+    const foreignHash = sha256('D:\\_qa_v050\\OtherProj')
+    const qwenSlug = 'D---qa-v050-CaseMixProj'
+    const foreignSlug = 'D---qa-v050-OtherProj'
+    const ids = {
+      geminiCold: '11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      geminiOld: '22222222-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      geminiClear: '33333333-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      foreignGemini: '44444444-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      qwenCold: '55555555-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      qwenClear: '66666666-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      foreignQwen: '77777777-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    }
+    const writeAt = (file: string, offsetMs: number) => {
+      utimesSync(file, (now + offsetMs) / 1000, (now + offsetMs) / 1000)
+      return file
+    }
+    const geminiFile = (hash: string, id: string, offsetMs: number) =>
+      writeAt(
+        writeChat(
+          home,
+          ['.gemini', 'tmp', hash, 'chats'],
+          `session-${now + offsetMs}-${id.slice(0, 8)}.jsonl`,
+          id
+        ),
+        offsetMs
+      )
+    const qwenFile = (slug: string, id: string, offsetMs: number) =>
+      writeAt(writeChat(home, ['.qwen', 'projects', slug, 'chats'], `${id}.jsonl`, id), offsetMs)
+    const probe = (brand: 'gemini' | 'qwen', initialSessionId: string | null) => {
+      const ac = new AbortController()
+      const emitted: string[] = []
+      const handle = startSessionCapture({
+        spec: PUBLIC_CLI_CAPABILITIES[brand]?.session_capture,
+        brand,
+        preset: makePreset(brand, home),
+        cwd,
+        startedAt: now,
+        initialSessionId,
+        getOutput: () => '',
+        signal: ac.signal,
+        onCapture: (id) => emitted.push(id),
+      })
+      return {
+        handle,
+        emitted,
+        close: () => {
+          handle.stop(false)
+          ac.abort()
+        },
+      }
+    }
+
+    // 1. Gemini cold start without --session-id: bind the self-generated UUID, not the foreign hash.
+    geminiFile(foreignHash, ids.foreignGemini, 100)
+    const cold = probe('gemini', null)
+    try {
+      geminiFile(geminiHash, ids.geminiCold, 200)
+      expect(cold.handle.flushNow()).toBe(ids.geminiCold)
+      expect(cold.emitted).toEqual([ids.geminiCold])
+    } finally {
+      cold.close()
+    }
+
+    // 2. Gemini /clear: a new chat file in the same mixed-case hash dir replaces the old session.
+    geminiFile(geminiHash, ids.geminiOld, 300)
+    const cleared = probe('gemini', ids.geminiOld)
+    try {
+      geminiFile(geminiHash, ids.geminiClear, 500)
+      geminiFile(foreignHash, ids.foreignGemini, 600)
+      cleared.handle.noteSessionSignal()
+      expect(cleared.handle.flushNow()).toBe(ids.geminiClear)
+      expect(cleared.emitted).toEqual([ids.geminiClear])
+    } finally {
+      cleared.close()
+    }
+
+    // 3. Qwen mixed-case slug: bind cold-start and /clear chats while ignoring foreign slugs.
+    qwenFile(foreignSlug, ids.foreignQwen, 700)
+    const qwen = probe('qwen', null)
+    try {
+      qwenFile(qwenSlug, ids.qwenCold, 800)
+      expect(qwen.handle.flushNow()).toBe(ids.qwenCold)
+      qwenFile(qwenSlug, ids.qwenClear, 900)
+      qwenFile(foreignSlug, ids.foreignQwen, 1000)
+      qwen.handle.noteSessionSignal()
+      expect(qwen.handle.flushNow()).toBe(ids.qwenClear)
+      expect(qwen.emitted).toEqual([ids.qwenCold, ids.qwenClear])
+    } finally {
+      qwen.close()
+    }
+  })
 })
