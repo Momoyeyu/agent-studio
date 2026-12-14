@@ -118,6 +118,7 @@ const WorkspaceOverlays = ({ store, selection, settings, dialogs }: WorkspaceShe
   <Suspense fallback={null}>
     <WorkspaceDialogs
       presets={store.presets}
+      allNodes={store.allNodes}
       selectedProjectId={store.selectedProjectId}
       currentTaskName={selection.task?.name ?? null}
       handoffDetail={selection.handoffDetail}
