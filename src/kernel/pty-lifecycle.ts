@@ -16,7 +16,7 @@ export class PtyLifecycle {
   private closed = false
 
   get isShuttingDown(): boolean {
-    return this.stoppingAll
+    return this.stoppingAll || this.closed
   }
 
   get isClosed(): boolean {
@@ -31,18 +31,23 @@ export class PtyLifecycle {
     this.stoppingAll = true
   }
 
+  endStopAll(): void {
+    if (!this.closed) this.stoppingAll = false
+  }
+
   markClosed(): void {
     this.stoppingAll = true
     this.closed = true
   }
 
   beginStart(nodeId: string): IncarnationGuard {
-    if (this.stoppingAll) throw new Error('Kernel is shutting down')
+    if (this.stoppingAll || this.closed) throw new Error('Kernel is shutting down')
     const incarnation = ++this.nextIncarnation
     this.incarnations.set(nodeId, incarnation)
     return {
       incarnation,
-      isCurrent: () => !this.stoppingAll && this.incarnations.get(nodeId) === incarnation,
+      isCurrent: () =>
+        !this.stoppingAll && !this.closed && this.incarnations.get(nodeId) === incarnation,
     }
   }
 
