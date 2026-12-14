@@ -279,6 +279,74 @@
       color: var(--faint);
     }
     .hero-specs span { display: inline-flex; align-items: center; gap: 6px; }
+    .contrast-section {
+      padding: 0 0 64px;
+    }
+    .contrast-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 32px;
+      margin-bottom: 20px;
+    }
+    .contrast-head h2 {
+      font-size: clamp(22px, 2.4vw, 28px);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+      font-weight: 700;
+    }
+    .contrast-head p {
+      font-size: 14.5px;
+      color: var(--muted);
+      max-width: 54ch;
+    }
+    .contrast-table {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .contrast-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.6fr) minmax(0, 4.2fr) minmax(0, 5.2fr);
+      gap: 8px 28px;
+      padding: 16px 24px;
+      border-top: 1px solid var(--line);
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+    .contrast-header {
+      border-top: 0;
+      background: var(--inset-soft);
+      padding-top: 12px;
+      padding-bottom: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--faint);
+    }
+    .contrast-header [role="columnheader"]:last-child,
+    .contrast-cell-label.is-as {
+      color: var(--leader);
+    }
+    .contrast-cell-label { display: none; }
+    .contrast-dim {
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .contrast-row strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .contrast-row code {
+      font-size: 12.5px;
+      color: var(--ink);
+      background: var(--inset);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
     .hero-shot { margin-top: 44px; }
     .shot-frame {
       background: #111215;
@@ -1058,6 +1126,17 @@
       .inst-readout { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; flex-wrap: wrap; }
       .hook-head, .rsi-grid, .try-grid { grid-template-columns: 1fr; gap: 28px; }
       .how-grid { grid-template-columns: 1fr; }
+      .contrast-header { display: none; }
+      .contrast-row { grid-template-columns: 1fr; gap: 6px; padding: 18px 20px; }
+      .contrast-dim { margin-bottom: 2px; }
+      .contrast-cell-label {
+        display: block;
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: var(--faint);
+        margin-top: 4px;
+      }
       .cli-layout { grid-template-columns: 1fr; }
       .alias-builder { position: static; }
     }
@@ -1214,7 +1293,7 @@
           <div class="hero-kicker"><i></i>Local desktop workspace · MIT</div>
           <h1>Harness → Agent Swarm.</h1>
           <p class="lede"><strong>Keep your lead agent sharp.</strong> Agent Studio organizes the coding CLIs on your machine into a leader / worker org tree. You set the goal and make the calls; they split the work, write the code, review each other, and watch their own terminals.</p>
-          <p class="hero-peer">If you like tools like orca or t3code, you'll probably enjoy Agent Studio.</p>
+          <p class="hero-peer">If you like tools like Orca or t3code, Agent Studio takes the next step: from a flat list of sessions to an agent team you actually direct.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS &amp; Windows</a>
             <a class="btn btn-outline" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
@@ -1247,6 +1326,43 @@
           </div>
         </div>
       </div>
+
+      <!-- Category contrast -->
+      <section class="contrast-section" aria-labelledby="contrast-title">
+        <div class="container">
+          <div class="contrast-head">
+            <h2 id="contrast-title">Not more tabs. A chain of command.</h2>
+            <p>Most agent workspaces organize sessions. Agent Studio organizes a team around your CLIs.</p>
+          </div>
+          <div class="contrast-table" role="table" aria-label="Agent Studio compared with typical agent workspaces">
+            <div class="contrast-row contrast-header" role="row">
+              <div role="columnheader"></div>
+              <div role="columnheader">Typical agent IDEs &amp; workspaces</div>
+              <div role="columnheader">Agent Studio</div>
+            </div>
+            <div class="contrast-row" role="row">
+              <div class="contrast-dim" role="rowheader">Organization</div>
+              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Workspaces and session lists; multi-agent runs are mostly flat fan-out, with experimental coordinator modes.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Recursive leader / worker org tree.</strong> Mid-level leads absorb logs, specialists message peers directly, and only milestones and decisions reach you.</div>
+            </div>
+            <div class="contrast-row" role="row">
+              <div class="contrast-dim" role="rowheader">CLI integration</div>
+              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Per-vendor SDKs and protocols, each with its own version floor and capability matrix.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>One native PTY per node drives any CLI</strong> — seven built-in presets or your own wrapper script, with zero startup prompt injection and native keys intact.</div>
+            </div>
+            <div class="contrast-row" role="row">
+              <div class="contrast-dim" role="rowheader">Context continuity</div>
+              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Switching models or tools usually means starting a new session or tab.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Same-seat Handoff across CLIs.</strong> Role, org links, inbox, and working directory stay put while a fresh session — or another CLI — takes over.</div>
+            </div>
+            <div class="contrast-row" role="row">
+              <div class="contrast-dim" role="rowheader">Footprint</div>
+              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Full IDEs with built-in editors, browsers, or cloud relays.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>A lightweight, local-only command console.</strong> No account and no cloud relay — small enough to run dozens of agents on one machine.</div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <!-- Hook 1: Why not just a terminal? -->
       <section class="hook-section">
@@ -1325,7 +1441,7 @@
           <div class="how-grid">
             <div class="how-card">
               <h3>One prompt builds the team</h3>
-              <p>Tell the boss what you need. It recruits leaders and workers into a hierarchy; any node with children automatically becomes a leader.</p>
+              <p>Tell the boss what you need. It recruits leaders and workers into a hierarchy; any node with children automatically becomes a leader. Each node header shows the CLI or alias, model, permission mode, and Session ID at a glance — even under a custom launch command.</p>
               <div class="how-visual" aria-label="Terminal example of recruiting a team">
                 <div><span class="p">$ </span>studio recruit --name dev-leader --preset codex --mode full-access</div>
                 <div><span class="p">$ </span>studio recruit --name frontend-dev --parent @dev-leader --preset gemini</div>
@@ -1392,8 +1508,8 @@
         <div class="container rsi-grid">
           <div class="rsi-copy">
             <h2>RSI?</h2>
-            <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong></p>
-            <p>Restarting or replacing the app no longer kills the team's train of thought: sessions resume automatically on launch, and workers caught mid-task get a precise <code>continue</code>. Agents updating their own host don't lose their place. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently; if a global directory isn't writable, a banner offers retry and a copyable <code>studio skill install</code> command.</p>
+            <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong> Fifty idle agents use 0.60% kernel CPU on macOS (0.15–0.29% on Windows), and app resources dropped 88% on macOS (47.47 → 5.72 MB) and 85% on Windows — a full team runs alongside your IDE all day.</p>
+            <p>Reopening or replacing the app no longer kills the team's train of thought. Cold-restoring dozens of agents now takes seconds instead of minutes: every terminal shows its last screen right away while sessions start in parallel, and workers caught mid-task get a precise <code>continue</code>. Or keep agents running in the background on quit to reconnect to the live team in seconds when you reopen — and stop all background agents in one click from Settings. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently.</p>
             <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI.</p>
             <div class="term-block" aria-label="Example team tree and handoff command">
               <div><span class="crown">◆</span> boss                  <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
