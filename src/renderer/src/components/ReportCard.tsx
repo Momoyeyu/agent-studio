@@ -1,11 +1,12 @@
-import { Check, Copy, MessageSquareText, Trash2 } from 'lucide-react'
+import { Check, Copy, Layers, MessageSquareText, Trash2 } from 'lucide-react'
 import { memo, useMemo } from 'react'
-import { IconButton, Tooltip, useCopy } from '@/ui'
+import { Badge, Button, IconButton, Tooltip, useCopy } from '@/ui'
 import type { CommandPreset, NodeRole } from '../../../shared/types.ts'
 import { parseMarkdown } from '../report-markdown.ts'
 import {
   formatReportMarkdown,
   formatReportTimestamp,
+  type ReportsScope,
   resolveReportNodeRole,
   type UserReport,
 } from '../reports-types.ts'
@@ -26,6 +27,8 @@ export const ReportCard = memo(function ReportCard({
   sender,
   presets,
   now,
+  taskName,
+  onSelectTask,
   onOpenLink,
   onDelete,
 }: {
@@ -33,6 +36,8 @@ export const ReportCard = memo(function ReportCard({
   sender: ReportSender | undefined
   presets: CommandPreset[]
   now: number
+  taskName?: string
+  onSelectTask?: () => void
   onOpenLink: (url: string) => void
   onDelete: (userReport: UserReport) => void
 }) {
@@ -72,6 +77,23 @@ export const ReportCard = memo(function ReportCard({
           {senderName}
         </span>
         {senderRole === 'leader' && <RoleBadge role={senderRole} size={12} />}
+        {taskName &&
+          (onSelectTask ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onSelectTask}
+              title={`跳转到任务：${taskName}`}
+              className="h-5 max-w-[132px] shrink-0 cursor-pointer gap-1 rounded-full bg-fill-2 px-2 text-[11px] font-medium text-muted hover:bg-fill-3 hover:text-ink"
+            >
+              <Layers size={11} strokeWidth={1.75} className="shrink-0" />
+              <span className="truncate">{taskName}</span>
+            </Button>
+          ) : (
+            <Badge size="xs" title={taskName} className="max-w-[132px] truncate">
+              {taskName}
+            </Badge>
+          ))}
         <time
           dateTime={isoTime}
           title={time.absolute}
@@ -98,18 +120,34 @@ export const ReportCard = memo(function ReportCard({
         </div>
       </header>
       {title && (
-        <h3 className="mb-1.5 text-[13.5px] leading-snug font-semibold break-words text-ink">
+        <h3 className="mb-1.5 cursor-text text-[13.5px] leading-snug font-semibold break-words text-ink select-text">
           {title}
         </h3>
       )}
-      <div className="space-y-2 text-[13px] leading-relaxed text-ink">
+      <div className="cursor-text space-y-2 text-[13px] leading-relaxed text-ink select-text">
         <BlockContent blocks={blocks} onOpenLink={onOpenLink} />
       </div>
     </article>
   )
 })
 
-export const ReportsEmptyState = ({ loading }: { loading: boolean }) => {
+const EMPTY_REPORTS_TITLE: Record<ReportsScope, string> = {
+  task: '当前任务暂无关键汇报',
+  project: '整个项目暂无关键汇报',
+}
+
+const EMPTY_REPORTS_HINT: Record<ReportsScope, string> = {
+  task: '当任务中的 Agent 得出重要结论、完成里程碑或需要你拍板时，会汇总展示在这里。',
+  project: '项目内各任务的 Agent 得出重要结论、完成里程碑或需要你拍板时，会按时间汇总在这里。',
+}
+
+export const ReportsEmptyState = ({
+  loading,
+  scope = 'task',
+}: {
+  loading: boolean
+  scope?: ReportsScope
+}) => {
   const { copy } = useCopy()
   return (
     <div className="as-scroll flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-8 text-center">
@@ -117,10 +155,10 @@ export const ReportsEmptyState = ({ loading }: { loading: boolean }) => {
         <MessageSquareText size={18} strokeWidth={1.75} />
       </div>
       <h2 className="text-[13.5px] font-semibold text-ink">
-        {loading ? '正在加载汇报…' : '暂无关键汇报'}
+        {loading ? '正在加载汇报…' : EMPTY_REPORTS_TITLE[scope]}
       </h2>
       <p className="mt-1.5 max-w-[260px] text-[12.5px] leading-relaxed text-muted">
-        当任务中的 Agent 得出重要结论、完成里程碑或需要你拍板时，会汇总展示在这里。
+        {EMPTY_REPORTS_HINT[scope]}
       </p>
       <Tooltip content="点击复制命令示例" side="bottom">
         <button

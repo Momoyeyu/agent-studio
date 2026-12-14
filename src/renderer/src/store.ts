@@ -304,6 +304,8 @@ export const useStudioStore = () => {
 
   return {
     ...studio,
+    allTasks: tasks,
+    allNodes: nodes,
     tasks: projectTasks,
     nodes: taskNodes,
     liveAgentCount,

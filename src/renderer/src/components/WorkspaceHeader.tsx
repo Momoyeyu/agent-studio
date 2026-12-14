@@ -1,3 +1,4 @@
+import type { TaskAttentionSummary } from '../workspace-badges.ts'
 import { AppHeader } from './AppHeader.tsx'
 import { RecoveryBanner } from './RecoveryBanner.tsx'
 import { SkillSyncBanner } from './SkillSyncBanner.tsx'
@@ -13,16 +14,22 @@ export const WorkspaceHeader = ({
   lifecycle,
   actions,
   unreadReportsCount,
-}: WorkspaceShellProps & { unreadReportsCount: number }) => {
+  attentionByTask,
+}: WorkspaceShellProps & {
+  unreadReportsCount: number
+  attentionByTask: ReadonlyMap<string, TaskAttentionSummary>
+}) => {
   const { project, task, node, preset } = selection
   return (
     <>
       <AppHeader
         settingsOpen={settings.settingsOpen}
+        sidebarOpen={panels.sidebarOpen}
         sidebarWidth={panels.sidebar.width}
         project={project}
         tasks={store.tasks}
         task={task}
+        attentionByTask={attentionByTask}
         node={node}
         preset={preset}
         presets={store.presets}
@@ -30,6 +37,7 @@ export const WorkspaceHeader = ({
         reportsPanelOpen={panels.reportsPanelOpen}
         unreadReportsCount={unreadReportsCount}
         onCloseSettings={actions.closeSettings}
+        onToggleSidebar={panels.toggleSidebar}
         onSelectTask={store.setSelectedTaskId}
         onNewTask={dialogs.openTask}
         onRenameTask={dialogs.setRenameTaskId}
