@@ -27,6 +27,8 @@ const parseArgs = (argv) => {
     total: 45,
     sameCwd: 30,
     busy: 12,
+    controlUnbound: 3,
+    controlConflict: 2,
     timeoutMs: 420000,
     commit: '',
     out: '',
@@ -42,6 +44,8 @@ const parseArgs = (argv) => {
     else if (arg === '--total') out.total = Math.max(2, Number(next()) || 45)
     else if (arg === '--same-cwd') out.sameCwd = Math.max(0, Number(next()) || 0)
     else if (arg === '--busy') out.busy = Math.max(0, Number(next()) || 0)
+    else if (arg === '--control-unbound') out.controlUnbound = Math.max(0, Number(next()) || 0)
+    else if (arg === '--control-conflict') out.controlConflict = Math.max(0, Number(next()) || 0)
     else if (arg === '--timeout-ms') out.timeoutMs = Math.max(5000, Number(next()) || 420000)
     else if (arg === '--commit') out.commit = next()
     else if (arg === '--out') out.out = next()
@@ -118,9 +122,11 @@ const runPass = async (args, runIndex) => {
       total: args.total,
       sameCwd: args.sameCwd,
       busy: args.busy,
+      controlUnbound: args.controlUnbound,
+      controlConflict: args.controlConflict,
     })
     console.log(
-      `[run ${runIndex + 1}/${args.runs}] seeded ${seeded.nodes.length} nodes (${seeded.sharedNames.length} same-cwd, ${seeded.busyNames.length} busy) in ${(seeded.seedMs / 1000).toFixed(2)}s`
+      `[run ${runIndex + 1}/${args.runs}] seeded ${seeded.nodes.length} nodes (${seeded.sharedNames.length} same-cwd, ${seeded.busyNames.length} busy, ${seeded.controlNames.length} control) in ${(seeded.seedMs / 1000).toFixed(2)}s`
     )
     const routeA = await measureColdRecovery(sandbox, seeded, {
       timeoutMs: args.timeoutMs,
@@ -184,7 +190,14 @@ const main = async () => {
         node: process.version,
         cpu_load_pct: hostCpuLoadPct,
       },
-      config: { total: args.total, same_cwd: args.sameCwd, busy: args.busy, runs: args.runs },
+      config: {
+        total: args.total,
+        same_cwd: args.sameCwd,
+        busy: args.busy,
+        control_unbound: args.controlUnbound,
+        control_conflict: args.controlConflict,
+        runs: args.runs,
+      },
       summary: {
         route_a: routeASummary,
         route_b1: b1Run,

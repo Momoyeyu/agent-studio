@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -52,6 +53,7 @@ export const createSandbox = () => {
     claudeConfig: join(home, '.claude-sandbox'),
     project: join(root, 'project'),
     sharedCwd: join(root, 'project', 'shared'),
+    controlCwd: join(root, 'project', 'control'),
     logs: join(root, 'logs'),
     eventsFile: join(root, 'logs', 'events.jsonl'),
     tmp: join(root, 'tmp'),
@@ -240,9 +242,66 @@ const nodeCwdFor = (sandbox, index, sameCwd) => {
   return join(sandbox.project, `team-${(index - sameCwd) % 5}`)
 }
 
-export const seedWorkspace = async (sandbox, { total, sameCwd, busy }) => {
+const applyControlSessionStates = (sandbox, { unboundNodes, conflictNodes, seededSessions }) => {
+  if (unboundNodes.length === 0 && conflictNodes.length === 0) return
+  const sharedConflictId = conflictNodes[0] ? seededSessions[conflictNodes[0].name] : null
+  const db = new DatabaseSync(sandbox.db)
+  try {
+    const setNodeSession = db.prepare('UPDATE nodes SET session_id = ? WHERE id = ?')
+    const setEntrySession = db.prepare(
+      'UPDATE recovery_entries SET session_id = ? WHERE node_id = ?'
+    )
+    for (const node of unboundNodes) {
+      setNodeSession.run(null, node.id)
+      setEntrySession.run(null, node.id)
+    }
+    if (sharedConflictId) {
+      for (const node of conflictNodes) {
+        setNodeSession.run(sharedConflictId, node.id)
+        setEntrySession.run(sharedConflictId, node.id)
+      }
+    }
+  } finally {
+    db.close()
+  }
+}
+
+const recruitAndStartWorkers = async (client, task, root, workerSpecs) => {
+  const workers = []
+  for (let i = 0; i < workerSpecs.length; i += 8) {
+    const created = await Promise.all(
+      workerSpecs.slice(i, i + 8).map((spec) =>
+        client.rpc('node.recruit', {
+          task_id: task.id,
+          parent_id: root.id,
+          name: spec.name,
+          cwd: spec.cwd,
+          preset_id: 'bench-recovery-cli',
+          start: false,
+        })
+      )
+    )
+    workers.push(...created)
+  }
+  for (let i = 0; i < workers.length; i += 10) {
+    await Promise.all(
+      workers
+        .slice(i, i + 10)
+        .map((n) => client.rpc('node.start', { task_id: task.id, target: n.id }))
+    )
+  }
+  return workers
+}
+
+export const seedWorkspace = async (
+  sandbox,
+  { total, sameCwd, busy, controlUnbound = 0, controlConflict = 0 }
+) => {
   const seedStart = performance.now()
   const handle = await startKernel(sandbox, { autoRestore: false })
+  const grandTotal = total + controlUnbound + controlConflict
+  let unboundNodes = []
+  let conflictNodes = []
   try {
     const { client } = handle
     await client.rpc('preset.upsert', {
@@ -266,53 +325,43 @@ export const seedWorkspace = async (sandbox, { total, sameCwd, busy }) => {
       root_name: 'root',
       preset_id: 'bench-recovery-cli',
     })
-    const workerSpecs = Array.from({ length: total - 1 }, (_, i) => ({
-      name: `worker-${String(i + 1).padStart(2, '0')}`,
-      cwd: nodeCwdFor(sandbox, i, sameCwd),
-    }))
-    const workers = []
-    for (let i = 0; i < workerSpecs.length; i += 8) {
-      const batch = workerSpecs.slice(i, i + 8)
-      const created = await Promise.all(
-        batch.map((spec) =>
-          client.rpc('node.recruit', {
-            task_id: task.id,
-            parent_id: root.id,
-            name: spec.name,
-            cwd: spec.cwd,
-            preset_id: 'bench-recovery-cli',
-            start: false,
-          })
-        )
-      )
-      workers.push(...created)
-    }
-    const allNodes = [root, ...workers]
-    for (let i = 0; i < workers.length; i += 10) {
-      await Promise.all(
-        workers
-          .slice(i, i + 10)
-          .map((n) => client.rpc('node.start', { task_id: task.id, target: n.id }))
-      )
-    }
+    const workerSpecs = [
+      ...Array.from({ length: total - 1 }, (_, i) => ({
+        name: `worker-${String(i + 1).padStart(2, '0')}`,
+        cwd: nodeCwdFor(sandbox, i, sameCwd),
+      })),
+      ...Array.from({ length: controlUnbound }, (_, i) => ({
+        name: `ctrl-unbound-${i}`,
+        cwd: sandbox.controlCwd,
+      })),
+      ...Array.from({ length: controlConflict }, (_, i) => ({
+        name: `ctrl-conflict-${i}`,
+        cwd: sandbox.controlCwd,
+      })),
+    ]
+    const allNodes = [root, ...(await recruitAndStartWorkers(client, task, root, workerSpecs))]
     await waitFor(
-      () => readEventsSince(sandbox, 0).events.filter((e) => e.event === 'ready').length >= total,
+      () =>
+        readEventsSince(sandbox, 0).events.filter((e) => e.event === 'ready').length >= grandTotal,
       30000,
       50,
-      `${total} seeded CLIs ready`
+      `${grandTotal} seeded CLIs ready`
     )
     await waitFor(
       async () => {
         const snap = await client.rpc('snapshot')
-        return (snap.nodes ?? []).filter((n) => n.session_id).length >= total
+        return (snap.nodes ?? []).filter((n) => n.session_id).length >= grandTotal
       },
       15000,
       100,
       'all seeded session_ids bound'
     )
 
-    const nonShared = allNodes.filter((n) => n.cwd !== sandbox.sharedCwd)
-    const busyNodes = nonShared.slice(0, busy)
+    const mainNodes = allNodes.filter((n) => n.cwd !== sandbox.controlCwd)
+    conflictNodes = allNodes.filter((n) => n.name.startsWith('ctrl-conflict-'))
+    unboundNodes = allNodes.filter((n) => n.name.startsWith('ctrl-unbound-'))
+    const nonShared = mainNodes.filter((n) => n.cwd !== sandbox.sharedCwd)
+    const busyNodes = [...nonShared.slice(0, busy), ...conflictNodes]
     for (const node of busyNodes) {
       await client.rpc('terminal.input', { node_id: node.id, data: 'BUSY\r' })
     }
@@ -322,11 +371,16 @@ export const seedWorkspace = async (sandbox, { total, sameCwd, busy }) => {
       (beforeShutdown.nodes ?? allNodes).map((n) => [n.name, n.session_id])
     )
     await stopKernel(handle)
+    applyControlSessionStates(sandbox, { unboundNodes, conflictNodes, seededSessions })
     return {
       taskId: task.id,
       rootId: root.id,
       nodes: allNodes.map((n) => ({ id: n.id, name: n.name, cwd: n.cwd })),
-      sharedNames: allNodes.filter((n) => n.cwd === sandbox.sharedCwd).map((n) => n.name),
+      mainNames: mainNodes.map((n) => n.name),
+      sharedNames: mainNodes.filter((n) => n.cwd === sandbox.sharedCwd).map((n) => n.name),
+      controlNames: [...unboundNodes, ...conflictNodes].map((n) => n.name),
+      unboundNames: unboundNodes.map((n) => n.name),
+      conflictNames: conflictNodes.map((n) => n.name),
       busyNames: busyNodes.map((n) => n.name),
       seededSessions,
       seedMs: round(performance.now() - seedStart),
@@ -336,34 +390,37 @@ export const seedWorkspace = async (sandbox, { total, sameCwd, busy }) => {
   }
 }
 
-const createEventAccumulator = (seeded) => ({
-  offset: 0,
-  spawnAtByName: new Map(),
-  readyAtByName: new Map(),
-  continuedCount: 0,
-  resumedCount: 0,
-  resumeArgsMatched: 0,
-  ingest(events) {
-    for (const ev of events) {
-      if (ev.event === 'spawn') {
-        if (!this.spawnAtByName.has(ev.name)) this.spawnAtByName.set(ev.name, ev.at)
-        if (ev.resume_id) this.resumedCount += 1
-        if (ev.resume_id && ev.resume_id === seeded.seededSessions[ev.name]) {
-          this.resumeArgsMatched += 1
+const createEventAccumulator = (seeded) => {
+  const mainNames = new Set(seeded.mainNames)
+  return {
+    offset: 0,
+    spawnAtByName: new Map(),
+    readyAtByName: new Map(),
+    continuedCount: 0,
+    resumedCount: 0,
+    resumeArgsMatched: 0,
+    ingest(events) {
+      for (const ev of events) {
+        if (ev.event === 'spawn') {
+          if (!this.spawnAtByName.has(ev.name)) this.spawnAtByName.set(ev.name, ev.at)
+          if (ev.resume_id) this.resumedCount += 1
+          if (mainNames.has(ev.name) && ev.resume_id === seeded.seededSessions[ev.name]) {
+            this.resumeArgsMatched += 1
+          }
+        } else if (ev.event === 'ready') {
+          if (!this.readyAtByName.has(ev.name)) this.readyAtByName.set(ev.name, ev.at)
+        } else if (ev.event === 'continue') {
+          this.continuedCount += 1
         }
-      } else if (ev.event === 'ready') {
-        if (!this.readyAtByName.has(ev.name)) this.readyAtByName.set(ev.name, ev.at)
-      } else if (ev.event === 'continue') {
-        this.continuedCount += 1
       }
-    }
-  },
-  drain(sandbox) {
-    const chunk = readEventsSince(sandbox, this.offset)
-    this.offset = chunk.offset
-    this.ingest(chunk.events)
-  },
-})
+    },
+    drain(sandbox) {
+      const chunk = readEventsSince(sandbox, this.offset)
+      this.offset = chunk.offset
+      this.ingest(chunk.events)
+    },
+  }
+}
 
 const summarizeSameCwd = (sharedNames, spawnAtByName, toRelMs) => {
   const spawns = sharedNames
@@ -382,6 +439,32 @@ const summarizeSameCwd = (sharedNames, spawnAtByName, toRelMs) => {
     projected_30_same_cwd_ms: meanStep === null ? null : round(meanStep * 29),
   }
 }
+
+const collectPostRecoverySessions = async (client, seeded) => {
+  const readSessions = async () => {
+    const snap = await client.rpc('snapshot').catch(() => null)
+    const map = Object.fromEntries((snap?.nodes ?? []).map((n) => [n.name, n.session_id]))
+    return { map, ids: seeded.controlNames.map((name) => map[name]).filter(Boolean) }
+  }
+  let post = await readSessions()
+  if (seeded.conflictNames.length > 1) {
+    await waitFor(
+      async () => {
+        post = await readSessions()
+        return new Set(post.ids).size === seeded.controlNames.length
+      },
+      3000,
+      100,
+      'control sessions disambiguated'
+    ).catch(() => {})
+  }
+  return post
+}
+
+const sortedTimes = (names, timeMap) =>
+  (names ? names.map((name) => timeMap.get(name)) : [...timeMap.values()])
+    .filter((v) => typeof v === 'number')
+    .sort((a, b) => a - b)
 
 export const measureColdRecovery = async (
   sandbox,
@@ -419,10 +502,12 @@ export const measureColdRecovery = async (
     }
     acc.drain(sandbox)
     const recoveryStatus = await handle.client.rpc('recovery.status').catch(() => null)
-    const snap = await handle.client.rpc('snapshot').catch(() => null)
-    const postSessions = Object.fromEntries((snap?.nodes ?? []).map((n) => [n.name, n.session_id]))
-    const spawnTimes = [...acc.spawnAtByName.values()].sort((a, b) => a - b)
-    const readyTimes = [...acc.readyAtByName.values()].sort((a, b) => a - b)
+    const post = await collectPostRecoverySessions(handle.client, seeded)
+    const postSessions = post.map
+    const spawnTimes = sortedTimes(null, acc.spawnAtByName)
+    const readyTimes = sortedTimes(null, acc.readyAtByName)
+    const mainSpawnTimes = sortedTimes(seeded.mainNames, acc.spawnAtByName)
+    const mainReadyTimes = sortedTimes(seeded.mainNames, acc.readyAtByName)
     const missingNodes = seeded.nodes
       .filter((n) => !acc.spawnAtByName.has(n.name))
       .map((n) => n.name)
@@ -432,6 +517,7 @@ export const measureColdRecovery = async (
     return {
       kernel_bootstrap_ms: round(handle.readyAt - handle.spawnAt),
       nodes_total: total,
+      nodes_main: seeded.mainNames.length,
       nodes_spawned: acc.spawnAtByName.size,
       nodes_cli_ready: acc.readyAtByName.size,
       resumed_count: acc.resumedCount,
@@ -439,13 +525,27 @@ export const measureColdRecovery = async (
       continued_count: acc.continuedCount,
       missing_nodes: missingNodes,
       first_pty_spawn_ms: toRelMs(spawnTimes[0]),
-      last_pty_spawn_ms: toRelMs(spawnTimes[spawnTimes.length - 1]),
-      all_cli_ready_ms: toRelMs(readyTimes[readyTimes.length - 1]),
+      last_pty_spawn_ms: toRelMs(
+        mainSpawnTimes[mainSpawnTimes.length - 1] ?? spawnTimes[spawnTimes.length - 1]
+      ),
+      last_pty_spawn_including_control_ms: toRelMs(spawnTimes[spawnTimes.length - 1]),
+      all_cli_ready_ms: toRelMs(
+        mainReadyTimes[mainReadyTimes.length - 1] ?? readyTimes[readyTimes.length - 1]
+      ),
+      all_cli_ready_including_control_ms: toRelMs(readyTimes[readyTimes.length - 1]),
       recovery_phase: recoveryStatus?.phase ?? null,
       recovery_continue_targets: recoveryStatus?.continue_targets ?? null,
       recovery_continued: recoveryStatus?.continued ?? null,
       recovery_completed_ms: toRelMs(completedAt),
       same_cwd: summarizeSameCwd(seeded.sharedNames, acc.spawnAtByName, toRelMs),
+      control: {
+        ...summarizeSameCwd(seeded.controlNames, acc.spawnAtByName, toRelMs),
+        unbound: seeded.unboundNames.length,
+        conflict: seeded.conflictNames.length,
+        distinct_sessions_after: new Set(post.ids).size,
+        sessions_disambiguated:
+          seeded.controlNames.length === 0 || new Set(post.ids).size === seeded.controlNames.length,
+      },
       sessions_preserved: seeded.nodes.every((n) => Boolean(postSessions[n.name])),
     }
   } finally {
