@@ -66,7 +66,7 @@ export interface StoreEventHandlers {
   bumpRecoveryRevision: () => void
   notifyHandoff: (handoff: NodeHandoffState) => void
   notifyInteractionEscalated: (interaction: NodeInteractionState) => void
-  notifyTerminal: (nodeId: string, data: string, endOffset: number) => void
+  notifyTerminal: (nodeId: string, data: string, endOffset: number, bootId?: string) => void
   notifyNodeLifecycle?: (nodeId: string, live: boolean | null) => void
   refreshReports: (taskId: string) => void
   pruneReportsForTasks: (removedTaskIds: Set<string>) => void
@@ -326,9 +326,15 @@ export const dispatchStudioEvent = (
     case 'interaction_cleared':
       applyInteractionEvent(collections, event, handlers)
       break
-    case 'terminal':
-      handlers.notifyTerminal(event.node_id, event.data, event.end_offset)
+    case 'terminal': {
+      const bootId = (event as { boot_id?: unknown }).boot_id
+      if (typeof bootId === 'string' && bootId) {
+        handlers.notifyTerminal(event.node_id, event.data, event.end_offset, bootId)
+      } else {
+        handlers.notifyTerminal(event.node_id, event.data, event.end_offset)
+      }
       break
+    }
     case 'recovery':
       handlers.bumpRecoveryRevision()
       handlers.setRecoveryStatus(event.status)

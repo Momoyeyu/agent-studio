@@ -60,6 +60,7 @@ interface WorkspaceStageProps {
   interaction: NodeInteractionState | undefined
   presets: CommandPreset[]
   recoveryStatus: RecoveryStatus | null
+  kernelBootId: string | null
   projectRootDir: string | null
   starting: boolean
   retryingHandoff: boolean
@@ -85,6 +86,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   interaction,
   presets,
   recoveryStatus,
+  kernelBootId,
   projectRootDir,
   starting,
   retryingHandoff,
@@ -132,6 +134,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 presets={presets}
                 projectRootDir={projectRootDir}
                 recoveryStatus={recoveryStatus}
+                kernelBootId={kernelBootId}
                 onTerminalData={onTerminalData}
                 onNodeLifecycle={onNodeLifecycle}
               />

@@ -30,7 +30,8 @@ const subscribeToStudio = (
   handlers: StoreEventHandlers,
   recoveryRevRef: RefObject<number>,
   onReady: () => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  onBootId: (bootId: string) => void
 ): (() => void) => {
   let disposed = false
   let daemonRev = 0
@@ -59,6 +60,8 @@ const subscribeToStudio = (
       const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
       applySnapshotPatch(patch, handlers)
       if (daemonRev === 0 && snapshot.daemon) setDaemonStatus?.(snapshot.daemon)
+      const bootId = (snapshot as { kernel_boot_id?: unknown }).kernel_boot_id
+      if (typeof bootId === 'string' && bootId) onBootId(bootId)
       handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
       onReady()
     })
@@ -128,6 +131,7 @@ const useStudioSubscription = ({
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null)
+  const [kernelBootId, setKernelBootId] = useState<string | null>(null)
   const refreshDaemonStatus = useCallback(async () => {
     const status = await fetchDaemonStatus()
     if (status) setDaemonStatus(status)
@@ -136,7 +140,8 @@ const useStudioSubscription = ({
   const collectionsRef = useRef<StoreCollections>(createStoreCollections())
   const recoveryRevRef = useRef(0)
   const [listeners] = useState(() => ({
-    terminal: createListenerSet<[nodeId: string, data: string, endOffset: number]>(),
+    terminal:
+      createListenerSet<[nodeId: string, data: string, endOffset: number, bootId?: string]>(),
     handoff: createListenerSet<[handoff: NodeHandoffState]>(),
     escalated: createListenerSet<[interaction: NodeInteractionState]>(),
     nodeLifecycle: createListenerSet<[nodeId: string, live: boolean | null]>(),
@@ -159,8 +164,10 @@ const useStudioSubscription = ({
       },
       notifyHandoff: (handoff) => listeners.handoff.notify(handoff),
       notifyInteractionEscalated: (interaction) => listeners.escalated.notify(interaction),
-      notifyTerminal: (nodeId, data, endOffset) =>
-        listeners.terminal.notify(nodeId, data, endOffset),
+      notifyTerminal: (nodeId, data, endOffset, bootId) => {
+        if (bootId) setKernelBootId((prev) => (prev === bootId ? prev : bootId))
+        listeners.terminal.notify(nodeId, data, endOffset, bootId)
+      },
       notifyNodeLifecycle: (nodeId, live) => listeners.nodeLifecycle.notify(nodeId, live),
       refreshReports: (taskId) => {
         void refreshReports(taskId)
@@ -173,7 +180,8 @@ const useStudioSubscription = ({
       handlers,
       recoveryRevRef,
       () => setReady(true),
-      setError
+      setError,
+      setKernelBootId
     )
   }, [listeners, setRecoveryStatus, syncPrunedMemory, pruneReportsForTasks, refreshReports])
 
@@ -188,6 +196,7 @@ const useStudioSubscription = ({
     interactionsByNode,
     recoveryStatus,
     daemonStatus,
+    kernelBootId,
     refreshDaemonStatus,
     ...recoveryActions,
     onTerminalData: listeners.terminal.subscribe,

@@ -297,6 +297,7 @@ export class PtyOutputPipeline {
       data: cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : '',
       total_chars: totalChars,
       serialized: false,
+      startup_preview: true,
       kitty_flags: 0,
       kitty_state: {
         main_flags: 0,
