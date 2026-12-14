@@ -74,6 +74,8 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.PROJECT_CREATE, 'project.create'],
   [IPC.PROJECT_RENAME, 'project.rename'],
   [IPC.PROJECT_DELETE, 'project.delete'],
+  [IPC.PROJECT_GIT_INFO, 'project.gitInfo'],
+  [IPC.WORKTREE_INSPECT, 'worktree.inspect'],
   [IPC.TASK_CREATE, 'task.create'],
   [IPC.TASK_RENAME, 'task.rename'],
   [IPC.TASK_DELETE, 'task.delete'],

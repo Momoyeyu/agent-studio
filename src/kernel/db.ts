@@ -40,6 +40,7 @@ import {
   migrateUniqueNodeSession,
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
+import { migrateWorktreeColumns } from './db-worktree.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 
@@ -102,6 +103,9 @@ CREATE TABLE IF NOT EXISTS nodes (
   unread_count INTEGER NOT NULL DEFAULT 0,
   last_active_at INTEGER,
   exit_code INTEGER,
+  worktree_managed INTEGER,
+  worktree_branch TEXT,
+  worktree_base TEXT,
   auth_token TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -212,6 +216,7 @@ export class StudioDb {
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
     migrateUniqueNodeSession(this)
+    migrateWorktreeColumns(this.db)
     this.db.exec(SCHEMA_INDEXES)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
@@ -554,8 +559,8 @@ export class StudioDb {
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
           mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code,
-          auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          worktree_managed, worktree_branch, worktree_base, auth_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       node.id,
       node.task_id,
@@ -576,6 +581,9 @@ export class StudioDb {
       node.unread_count,
       node.last_active_at,
       node.exit_code,
+      node.worktree_managed ? 1 : null,
+      node.worktree_branch ?? null,
+      node.worktree_base ?? null,
       authToken,
       node.created_at,
       node.updated_at

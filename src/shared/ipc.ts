@@ -3,6 +3,8 @@ export const IPC = {
   PROJECT_CREATE: 'studio:project:create',
   PROJECT_RENAME: 'studio:project:rename',
   PROJECT_DELETE: 'studio:project:delete',
+  PROJECT_GIT_INFO: 'studio:project:git-info',
+  WORKTREE_INSPECT: 'studio:worktree:inspect',
   TASK_CREATE: 'studio:task:create',
   TASK_RENAME: 'studio:task:rename',
   TASK_DELETE: 'studio:task:delete',
