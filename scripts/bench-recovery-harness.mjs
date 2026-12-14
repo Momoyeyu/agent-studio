@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -553,31 +554,43 @@ export const measureColdRecovery = async (
   }
 }
 
+const startDaemonNodes = async (client, seeded, sandbox) => {
+  for (let i = 0; i < seeded.nodes.length; i += 10) {
+    await Promise.all(
+      seeded.nodes
+        .slice(i, i + 10)
+        .map((n) => client.rpc('node.start', { task_id: seeded.taskId, target: n.id }))
+    )
+  }
+  await waitFor(
+    () =>
+      readEventsSince(sandbox, 0).events.filter((e) => e.event === 'ready').length >=
+      seeded.nodes.length,
+    60000,
+    50,
+    'daemon nodes ready'
+  )
+}
+
+const isDaemonSupported = async (sandbox, client) => {
+  const hasDaemonFile = await waitFor(() => existsSync(sandbox.daemonFile), 2500, 50).catch(
+    () => false
+  )
+  const status = await client.rpc('daemon.status').catch(() => null)
+  return Boolean(hasDaemonFile && status)
+}
+
 export const measureDaemonReattach = async (sandbox, seeded) => {
   resetEventsLog(sandbox)
   const handle = await startKernel(sandbox, { daemon: true, autoRestore: false })
+  let reattached = null
   try {
-    const hasDaemonFile = await waitFor(() => existsSync(sandbox.daemonFile), 2500, 50).catch(
-      () => false
-    )
-    const status = await handle.client.rpc('daemon.status').catch(() => null)
-    if (!hasDaemonFile && !status) {
+    if (!(await isDaemonSupported(sandbox, handle.client))) {
       return { supported: false, reason: 'daemon mode / daemon.status not present in this build' }
     }
     await handle.client.connectWs(seeded.rootId)
-    await Promise.all(
-      seeded.nodes.map((n) =>
-        handle.client.rpc('node.start', { task_id: seeded.taskId, target: n.id })
-      )
-    )
-    await waitFor(
-      () =>
-        readEventsSince(sandbox, 0).events.filter((e) => e.event === 'ready').length >=
-        seeded.nodes.length,
-      60000,
-      50,
-      'daemon nodes ready'
-    )
+    await handle.client.rpc('daemon.attach')
+    await startDaemonNodes(handle.client, seeded, sandbox)
     const before = readEventsSince(sandbox, 0).events
     const pidsBefore = new Set(before.filter((e) => e.event === 'spawn').map((e) => e.pid))
     await handle.client.rpc('daemon.detach')
@@ -585,13 +598,16 @@ export const measureDaemonReattach = async (sandbox, seeded) => {
 
     const reattachStart = performance.now()
     const reg = JSON.parse(readFileSync(sandbox.daemonFile, 'utf8'))
-    const reattached = new KernelClient(reg.url, reg.token)
+    reattached = new KernelClient(reg.url, reg.token)
     const health = await reattached.healthz()
-    const attached = await reattached.rpc('daemon.attach')
+    const discoveredAt = performance.now()
     await reattached.connectWs(seeded.rootId)
+    const attached = await reattached.rpc('daemon.attach')
+    const attachedAt = performance.now()
     const snap = await reattached.rpc('snapshot')
     const history = await reattached.rpc('terminal.history', { node_id: seeded.rootId })
     const reattachMs = performance.now() - reattachStart
+
     const allEvents = readEventsSince(sandbox, 0).events
     const spawnsAfterDetach = allEvents
       .filter((e) => e.event === 'spawn')
@@ -603,37 +619,119 @@ export const measureDaemonReattach = async (sandbox, seeded) => {
       protocol_version: health?.protocol_version ?? reg.protocol_version ?? null,
       attached: attached?.attached ?? null,
       active_agents: attached?.active_agents ?? snap?.daemon?.active_agents ?? null,
+      discover_ms: round(discoveredAt - reattachStart),
+      ws_and_attach_ms: round(attachedAt - discoveredAt),
+      snapshot_and_screen_ms: round(reattachMs - (attachedAt - reattachStart)),
       reattach_to_snapshot_and_history_ms: round(reattachMs),
-      history_chars: typeof history === 'string' ? history.length : JSON.stringify(history).length,
+      screen_serialized: Boolean(history?.serialized),
+      history_chars: typeof history?.data === 'string' ? history.data.length : 0,
       pty_respawns: spawnsAfterDetach.length,
-      resume_or_continue_calls: continues.length,
+      resume_calls: spawnsAfterDetach.filter((e) => e.resume_id).length,
+      continue_calls: continues.length,
       nodes_in_snapshot: (snap?.nodes ?? []).length,
     }
   } finally {
+    reattached?.close()
     await stopKernel(handle)
   }
 }
 
+const startProtocolRewritingProxy = async (targetUrl, protocolVersion) => {
+  const server = createServer((req, res) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', async () => {
+      try {
+        const upstream = await fetch(`${targetUrl}${req.url}`, {
+          method: req.method,
+          headers: {
+            'content-type': 'application/json',
+            authorization: req.headers.authorization ?? '',
+          },
+          body: chunks.length > 0 ? Buffer.concat(chunks) : undefined,
+        })
+        let text = await upstream.text()
+        if (req.url === '/healthz') {
+          const parsed = JSON.parse(text)
+          parsed.protocol_version = protocolVersion
+          text = JSON.stringify(parsed)
+        }
+        res.writeHead(upstream.status, { 'content-type': 'application/json' })
+        res.end(text)
+      } catch {
+        res.writeHead(502)
+        res.end('{}')
+      }
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() }
+}
+
 export const measureProtocolMismatchFallback = async (sandbox, seeded) => {
-  const probe = await startKernel(sandbox, { daemon: true, autoRestore: false })
-  const supported = await probe.client
-    .rpc('daemon.status')
-    .then(() => true)
-    .catch(() => false)
-  await stopKernel(probe)
-  if (!supported) {
-    return { supported: false, reason: 'daemon mode / daemon.status not present in this build' }
-  }
   resetEventsLog(sandbox)
   const oldDaemon = await startKernel(sandbox, { daemon: true, autoRestore: false })
-  const shutdownStart = performance.now()
-  await stopKernel(oldDaemon, 15000)
-  const oldExitMs = performance.now() - shutdownStart
-  const cold = await measureColdRecovery(sandbox, seeded, { label: 'protocol-fallback' })
-  return {
-    supported: true,
-    old_daemon_graceful_exit_ms: round(oldExitMs),
-    daemon_file_cleaned: !existsSync(sandbox.daemonFile),
-    fallback_cold_recovery: cold,
+  if (!(await isDaemonSupported(sandbox, oldDaemon.client))) {
+    await stopKernel(oldDaemon)
+    return { supported: false, reason: 'daemon mode / daemon.status not present in this build' }
+  }
+  let proxy = null
+  try {
+    await oldDaemon.client.rpc('daemon.attach')
+    await startDaemonNodes(oldDaemon.client, seeded, sandbox)
+    await oldDaemon.client.rpc('daemon.detach')
+    oldDaemon.client.close()
+
+    const reg = JSON.parse(readFileSync(sandbox.daemonFile, 'utf8'))
+    proxy = await startProtocolRewritingProxy(reg.url, 0)
+    writeFileSync(
+      sandbox.daemonFile,
+      JSON.stringify({ ...reg, url: proxy.url, protocol_version: 0 }),
+      'utf8'
+    )
+
+    const discoverStart = performance.now()
+    const health = await fetch(`${proxy.url}/healthz`).then((r) => r.json())
+    const protocolMismatch = health.protocol_version !== reg.protocol_version
+    await fetch(`${proxy.url}/rpc/shutdown`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${reg.token}` },
+      body: '{}',
+    }).catch(() => {})
+    await waitFor(
+      () => oldDaemon.child.exitCode !== null || oldDaemon.child.signalCode !== null,
+      15000,
+      50,
+      'old daemon graceful exit'
+    )
+    const oldExitMs = performance.now() - discoverStart
+    rmSync(sandbox.daemonFile, { force: true })
+    const recoveryEntries = (await measureRecoveryEntryCount(sandbox)) ?? 0
+    const cold = await measureColdRecovery(sandbox, seeded, { label: 'protocol-fallback' })
+    return {
+      supported: true,
+      simulated_old_protocol_version: health.protocol_version,
+      expected_protocol_version: reg.protocol_version,
+      protocol_mismatch_detected: protocolMismatch,
+      old_daemon_exit_code: oldDaemon.child.exitCode,
+      old_daemon_graceful_exit_ms: round(oldExitMs),
+      daemon_file_cleaned: !existsSync(sandbox.daemonFile),
+      recovery_entries_captured: recoveryEntries,
+      fallback_cold_recovery: cold,
+    }
+  } finally {
+    proxy?.close()
+    await stopKernel(oldDaemon)
+  }
+}
+
+const measureRecoveryEntryCount = async (sandbox) => {
+  const db = new DatabaseSync(sandbox.db, { readOnly: true })
+  try {
+    return Number(db.prepare('SELECT COUNT(*) AS c FROM recovery_entries').get()?.c ?? 0)
+  } catch {
+    return null
+  } finally {
+    db.close()
   }
 }
