@@ -3,10 +3,10 @@ import type { ProjectGitInfo } from '../shared/types.ts'
 
 export const GIT_TIMEOUT_MS = 3000
 
-export const runGit = (cwd: string, args: string[]): string =>
+export const runGit = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string =>
   execFileSync('git', args, {
     cwd,
-    timeout: GIT_TIMEOUT_MS,
+    timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     encoding: 'utf8',
