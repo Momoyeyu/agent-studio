@@ -264,6 +264,7 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
       readPrompts: createPromptSampler('claude', true),
       hooks: {
         startedAt: now - 60_000,
+        cwd,
         normalizedCwd: normalizePathKey(cwd),
         isUnavailable: (id: string) => id === cPeer.boundSessionId,
         isStaleCandidate: () => false,

@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,6 +19,12 @@ import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { SessionBindingArbiter } from '../../src/kernel/session-binding.ts'
 import { createClaudeLineageTracker } from '../../src/kernel/session-capture/claude.ts'
+import { normalizePathKey } from '../../src/kernel/session-capture/fs.ts'
+import {
+  chatFileMatchesProject,
+  projectDirNamesForCwd,
+} from '../../src/kernel/session-capture/gemini.ts'
+import { inspectSessionFile } from '../../src/kernel/session-capture/glob-probe.ts'
 import { startSessionCapture } from '../../src/kernel/session-capture.ts'
 import { launchPinsSession } from '../../src/kernel/session-startup-lock.ts'
 import { quoteCommandArg } from '../../src/shared/command-tokens.ts'
@@ -260,12 +275,13 @@ describe('Claude sibling --resume lineage isolation', () => {
   it('rejects diverged siblings sharing rootUuid and early history while accepting direct continuations and compact summaries', () => {
     const { cwd, fileA, fileB, fileC, fileD } = setupClaudeTree()
     const tracker = createClaudeLineageTracker()
-    expect(tracker.matches(fileA, fileB, cwd)).toBe(true)
-    expect(tracker.matches(fileA, fileC, cwd)).toBe(true)
-    expect(tracker.matches(fileB, fileC, cwd)).toBe(false)
-    expect(tracker.matches(fileC, fileB, cwd)).toBe(false)
-    expect(tracker.matches(fileB, fileD, cwd)).toBe(true)
-    expect(tracker.matches(fileC, fileD, cwd)).toBe(false)
+    const cwdKey = normalizePathKey(cwd)
+    expect(tracker.matches(fileA, fileB, cwdKey)).toBe(true)
+    expect(tracker.matches(fileA, fileC, cwdKey)).toBe(true)
+    expect(tracker.matches(fileB, fileC, cwdKey)).toBe(false)
+    expect(tracker.matches(fileC, fileB, cwdKey)).toBe(false)
+    expect(tracker.matches(fileB, fileD, cwdKey)).toBe(true)
+    expect(tracker.matches(fileC, fileD, cwdKey)).toBe(false)
   })
 
   it('keeps lineage tip when the trailing tool-result record exceeds 128KB (C9)', () => {
@@ -314,7 +330,7 @@ describe('Claude sibling --resume lineage isolation', () => {
       ])
     )
     const tracker = createClaudeLineageTracker()
-    expect(tracker.matches(boundFile, forkFile, cwd)).toBe(true)
+    expect(tracker.matches(boundFile, forkFile, normalizePathKey(cwd))).toBe(true)
   })
 
   it('defers a candidate that continues a same-cwd peer boundFile and wakes that peer to flush', () => {
@@ -533,5 +549,202 @@ describe('BUG-E recovery continue incarnation guard', () => {
     expect(submitPromptNow).not.toHaveBeenCalled()
     expect(await pty.sendRecoveryContinue('n-1', 7)).toBe(true)
     expect(submitPromptNow).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('BUG-H: Gemini/Qwen project directory hashes with mixed-case or symlinked cwd', () => {
+  const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+  const writeChat = (home: string, segments: string[], fileName: string, sessionId: string) => {
+    const dir = join(home, ...segments)
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, fileName)
+    writeFileSync(file, jsonl([{ sessionId, messages: [] }]))
+    return file
+  }
+
+  it('matches mixed-case Windows cwd hashes via rawCwd while rejecting foreign project hashes', () => {
+    const home = makeDir('studio-bugh-home-')
+    const cwd = 'C:\\Users\\ASUS\\proj'
+    // On Windows normalizePathKey lowercases the drive path; simulate that exact key on POSIX too.
+    const normalizedCwd = process.platform === 'win32' ? normalizePathKey(cwd) : cwd.toLowerCase()
+    const ownHash = sha256(cwd)
+    const foreignHash = sha256('C:\\Users\\ASUS\\other')
+    const ownId = 'aaaaaaaa-1111-4111-8111-111111111111'
+    const foreignId = 'bbbbbbbb-2222-4222-8222-222222222222'
+    const geminiChat = writeChat(
+      home,
+      ['.gemini', 'tmp', ownHash, 'chats'],
+      `session-1700000000000-${ownId.slice(0, 8)}.jsonl`,
+      ownId
+    )
+    const foreignChat = writeChat(
+      home,
+      ['.gemini', 'tmp', foreignHash, 'chats'],
+      `session-1700000001000-${foreignId.slice(0, 8)}.jsonl`,
+      foreignId
+    )
+    const qwenChat = writeChat(
+      home,
+      ['.qwen', 'projects', 'C--Users-ASUS-proj', 'chats'],
+      `${ownId}.jsonl`,
+      ownId
+    )
+
+    // Pre-fix: hashing only the lowercased normalizedCwd misses the mixed-case project directory.
+    expect(
+      chatFileMatchesProject(geminiChat, { cwd: null, projectHash: ownHash }, normalizedCwd)
+    ).toBe(false)
+    expect(inspectSessionFile('gemini', geminiChat, normalizedCwd)).toEqual({ kind: 'skip' })
+
+    expect(
+      chatFileMatchesProject(geminiChat, { cwd: null, projectHash: ownHash }, normalizedCwd, cwd)
+    ).toBe(true)
+    expect(
+      chatFileMatchesProject(geminiChat, { cwd: null, projectHash: null }, normalizedCwd, cwd)
+    ).toBe(true)
+    expect(inspectSessionFile('gemini', geminiChat, normalizedCwd, cwd)).toEqual({
+      kind: 'candidate',
+      id: ownId,
+      parentId: null,
+    })
+    expect(inspectSessionFile('qwen', qwenChat, normalizedCwd, cwd)).toEqual({
+      kind: 'candidate',
+      id: ownId,
+      parentId: null,
+    })
+    expect(
+      chatFileMatchesProject(
+        foreignChat,
+        { cwd: null, projectHash: foreignHash },
+        normalizedCwd,
+        cwd
+      )
+    ).toBe(false)
+    expect(inspectSessionFile('gemini', foreignChat, normalizedCwd, cwd)).toEqual({ kind: 'skip' })
+  })
+
+  it('includes the realpath variant when cwd is reached through a symlink', () => {
+    if (process.platform === 'win32') return
+    const home = makeDir('studio-bugh-sym-home-')
+    const realCwd = makeDir('studio-bugh-real-cwd-')
+    const linkParent = makeDir('studio-bugh-link-parent-')
+    const linkCwd = join(linkParent, 'workspace-link')
+    symlinkSync(realCwd, linkCwd, 'dir')
+
+    // Inside the CLI, process.cwd() reports the resolved realpath rather than the symlink.
+    const realHash = sha256(realCwd)
+    const sessionId = 'cccccccc-3333-4333-8333-333333333333'
+    const file = writeChat(
+      home,
+      ['.gemini', 'tmp', realHash, 'chats'],
+      `session-1700000000000-${sessionId.slice(0, 8)}.jsonl`,
+      sessionId
+    )
+    expect(projectDirNamesForCwd(linkCwd).has(realHash)).toBe(true)
+    expect(
+      chatFileMatchesProject(
+        file,
+        { cwd: null, projectHash: null },
+        normalizePathKey(linkCwd),
+        linkCwd
+      )
+    ).toBe(true)
+  })
+
+  it('captures Gemini /clear, Gemini cold-start, and Qwen mixed-case slug via startSessionCapture', () => {
+    const home = makeDir('studio-bugh-e2e-home-')
+    const cwd = 'D:\\_qa_v050\\CaseMixProj'
+    const now = Date.now()
+    const geminiHash = sha256(cwd)
+    const foreignHash = sha256('D:\\_qa_v050\\OtherProj')
+    const qwenSlug = 'D---qa-v050-CaseMixProj'
+    const foreignSlug = 'D---qa-v050-OtherProj'
+    const ids = {
+      geminiCold: '11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      geminiOld: '22222222-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      geminiClear: '33333333-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      foreignGemini: '44444444-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      qwenCold: '55555555-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      qwenClear: '66666666-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      foreignQwen: '77777777-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    }
+    const writeAt = (file: string, offsetMs: number) => {
+      utimesSync(file, (now + offsetMs) / 1000, (now + offsetMs) / 1000)
+      return file
+    }
+    const geminiFile = (hash: string, id: string, offsetMs: number) =>
+      writeAt(
+        writeChat(
+          home,
+          ['.gemini', 'tmp', hash, 'chats'],
+          `session-${now + offsetMs}-${id.slice(0, 8)}.jsonl`,
+          id
+        ),
+        offsetMs
+      )
+    const qwenFile = (slug: string, id: string, offsetMs: number) =>
+      writeAt(writeChat(home, ['.qwen', 'projects', slug, 'chats'], `${id}.jsonl`, id), offsetMs)
+    const probe = (brand: 'gemini' | 'qwen', initialSessionId: string | null) => {
+      const ac = new AbortController()
+      const emitted: string[] = []
+      const handle = startSessionCapture({
+        spec: PUBLIC_CLI_CAPABILITIES[brand]?.session_capture,
+        brand,
+        preset: makePreset(brand, home),
+        cwd,
+        startedAt: now,
+        initialSessionId,
+        getOutput: () => '',
+        signal: ac.signal,
+        onCapture: (id) => emitted.push(id),
+      })
+      return {
+        handle,
+        emitted,
+        close: () => {
+          handle.stop(false)
+          ac.abort()
+        },
+      }
+    }
+
+    // 1. Gemini cold start without --session-id: bind the self-generated UUID, not the foreign hash.
+    geminiFile(foreignHash, ids.foreignGemini, 100)
+    const cold = probe('gemini', null)
+    try {
+      geminiFile(geminiHash, ids.geminiCold, 200)
+      expect(cold.handle.flushNow()).toBe(ids.geminiCold)
+      expect(cold.emitted).toEqual([ids.geminiCold])
+    } finally {
+      cold.close()
+    }
+
+    // 2. Gemini /clear: a new chat file in the same mixed-case hash dir replaces the old session.
+    geminiFile(geminiHash, ids.geminiOld, 300)
+    const cleared = probe('gemini', ids.geminiOld)
+    try {
+      geminiFile(geminiHash, ids.geminiClear, 500)
+      geminiFile(foreignHash, ids.foreignGemini, 600)
+      cleared.handle.noteSessionSignal()
+      expect(cleared.handle.flushNow()).toBe(ids.geminiClear)
+      expect(cleared.emitted).toEqual([ids.geminiClear])
+    } finally {
+      cleared.close()
+    }
+
+    // 3. Qwen mixed-case slug: bind cold-start and /clear chats while ignoring foreign slugs.
+    qwenFile(foreignSlug, ids.foreignQwen, 700)
+    const qwen = probe('qwen', null)
+    try {
+      qwenFile(qwenSlug, ids.qwenCold, 800)
+      expect(qwen.handle.flushNow()).toBe(ids.qwenCold)
+      qwenFile(qwenSlug, ids.qwenClear, 900)
+      qwenFile(foreignSlug, ids.foreignQwen, 1000)
+      qwen.handle.noteSessionSignal()
+      expect(qwen.handle.flushNow()).toBe(ids.qwenClear)
+      expect(qwen.emitted).toEqual([ids.qwenCold, ids.qwenClear])
+    } finally {
+      qwen.close()
+    }
   })
 })
