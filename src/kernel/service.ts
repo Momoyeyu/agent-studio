@@ -32,7 +32,7 @@ import { type StudioDb, shortNodeId } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
-import { detectStaticNodeModel } from './model-discovery.ts'
+import { detectStaticNodeModel, staticModelFields } from './model-discovery.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -214,13 +214,13 @@ export class StudioService {
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
       ...(this.daemonStatus ? { daemon: this.daemonStatus() } : {}),
+      kernel_boot_id: this.pty.kernelBootId,
     }
   }
 
   getInteraction(nodeId: string): NodeInteractionState | null {
     return this.interactions.get(nodeId) ?? null
   }
-
   private clearInteractionState(nodeId: string) {
     this.activeInteractionKeys.delete(nodeId)
     this.dismissedInteractionKeys.delete(nodeId)
@@ -737,17 +737,18 @@ export class StudioService {
       if (restart) await this.pty.start(node.id)
       return this.requireNode(node.id)
     }
-    if (!nextSessionId) {
-      this.db.updateNode(node.id, { session_id: null })
-    } else {
+    const patch: Parameters<StudioDb['updateNode']>[1] = nextSessionId ? {} : { session_id: null }
+    if (nextSessionId) {
       const synced = syncStartupCommandSessionId(this.db, node, nextSessionId)
-      if (synced) this.db.updateNode(node.id, { startup_command: synced })
+      if (synced) patch.startup_command = synced
     }
+    if (node.session_id !== nextSessionId && node.detected_model_source === 'session') {
+      Object.assign(patch, staticModelFields(this.db, node))
+    }
+    if (Object.keys(patch).length > 0) this.db.updateNode(node.id, patch)
     const task = this.db.getTask(taskId)
     this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
-    if (restart) {
-      await this.pty.start(node.id)
-    }
+    if (restart) await this.pty.start(node.id)
     return this.requireNode(node.id)
   }
 

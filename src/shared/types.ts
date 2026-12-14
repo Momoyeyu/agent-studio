@@ -4,9 +4,7 @@ export * from './daemon.ts'
 
 export type NodeRole = 'leader' | 'worker'
 export type NodeMovePosition = 'inside' | 'before' | 'after'
-
 export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
-
 export type DetectedModelSource = 'config' | 'session'
 
 export type PermissionMode =
@@ -108,7 +106,6 @@ export interface AgentNode {
 
 export type MessageKind = 'user' | 'send' | 'report' | 'system'
 export type MessageDelivery = 'pending' | 'delivered' | 'failed'
-
 export interface StudioMessage {
   id: string
   task_id: string
@@ -185,6 +182,7 @@ export interface StudioSnapshot {
   handoffs?: NodeHandoffState[]
   interactions?: NodeInteractionState[]
   daemon?: DaemonStatus
+  kernel_boot_id?: string
 }
 
 export interface TerminalKittyState {
@@ -203,6 +201,7 @@ export interface TerminalSnapshot {
   serialized?: boolean
   kitty_flags?: number
   kitty_state?: TerminalKittyState
+  boot_id?: string
 }
 
 export interface RecoverySettings {
@@ -261,7 +260,7 @@ export type StudioEvent =
   | { type: 'projects'; projects: Project[] }
   | { type: 'tasks'; project_id: string; tasks: Task[] }
   | { type: 'presets'; presets: CommandPreset[] }
-  | { type: 'terminal'; node_id: string; data: string; end_offset: number }
+  | { type: 'terminal'; node_id: string; data: string; end_offset: number; boot_id?: string }
   | { type: 'handoff'; handoff: NodeHandoffState }
   | { type: 'handoff_cleared'; node_id: string }
   | { type: 'interaction'; interaction: NodeInteractionState }
