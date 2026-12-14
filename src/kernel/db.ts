@@ -35,6 +35,11 @@ import {
   toTask,
   toUserReport,
 } from './db-rows.ts'
+import {
+  clearConflictingSessionOnActivation,
+  migrateUniqueNodeSession,
+  sanitizeInsertNodeSession,
+} from './db-session-guard.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 
@@ -199,6 +204,7 @@ export class StudioDb {
     this.migrateDetectedModel()
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
+    migrateUniqueNodeSession(this)
     this.db.exec(SCHEMA_INDEXES)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
@@ -531,6 +537,7 @@ export class StudioDb {
   }
 
   private insertNodeRow(node: AgentNode, authToken: string) {
+    const safe = sanitizeInsertNodeSession(this, node)
     this.prepare(
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
@@ -546,13 +553,13 @@ export class StudioDb {
       node.emoji,
       node.preset_id,
       node.model,
-      node.detected_model ?? null,
-      node.detected_model_source ?? null,
+      safe.detected_model ?? null,
+      safe.detected_model_source ?? null,
       node.mode,
       node.startup_command ?? null,
       node.cwd,
       node.status,
-      node.session_id,
+      safe.session_id,
       node.sort_order,
       node.unread_count,
       node.last_active_at,
@@ -737,11 +744,14 @@ export class StudioDb {
       values.push(v)
     }
     if (sets.length === 0) return
-    this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
-      ...values,
-      Date.now(),
-      id
-    )
+    this.transaction(() => {
+      clearConflictingSessionOnActivation(this, id, patch.status)
+      this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
+        ...values,
+        Date.now(),
+        id
+      )
+    })
   }
 
   incrementUnread(id: string, delta: number) {

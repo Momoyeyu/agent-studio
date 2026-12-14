@@ -1,6 +1,7 @@
 import type { AgentNode, NodeStatus, RecoveryEntry } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
+import { claimNodeSession } from './db-session-guard.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessViewportText } from './headless-text.ts'
 import {
@@ -223,8 +224,7 @@ export class PtyReadinessMonitor {
       node = this.db.getNode(nodeId) ?? node
       if (!node.session_id) {
         const captured = extractSessionIdFromCommand(node.startup_command)
-        if (captured) {
-          this.db.updateNode(nodeId, { session_id: captured })
+        if (captured && claimNodeSession(this.db, nodeId, captured).ok) {
           node = this.db.getNode(nodeId) ?? { ...node, session_id: captured }
         }
       }

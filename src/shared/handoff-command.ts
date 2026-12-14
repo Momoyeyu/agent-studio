@@ -53,6 +53,44 @@ export const extractCommandSessionId = (command: string | null | undefined): str
   return null
 }
 
+/**
+ * True only when a simple direct command provably pins the CLI to `sessionId` (or a fresh
+ * pre-assigned `--session-id`). Shell chains, interpreters, `codex exec`, and bare
+ * `-c`/`--continue`/`resume --last` resolve "latest in cwd" at launch time and must keep the
+ * same-cwd startup lock.
+ */
+export const commandPinsSessionId = (
+  command: string | null | undefined,
+  sessionId: string | null | undefined,
+  freshSessionId?: string | null
+): boolean => {
+  const target = sessionId?.trim() ?? ''
+  const trimmed = command?.trim() ?? ''
+  if (!target || !trimmed) return false
+  const tokens = tokenizePreservingQuotes(trimmed)
+  if (
+    tokens.length === 0 ||
+    tokens.some(
+      (tok) => !tok.quoted && (COMMAND_SEPARATORS.has(tok.value) || /[;&|<>`]|\$\(/.test(tok.value))
+    )
+  ) {
+    return false
+  }
+  const { name: commandName, index: execIndex } = resolveCommandName(tokens)
+  if (execIndex < 0 || isInterpreterCommand(commandName)) return false
+  const firstArg = tokens
+    .slice(execIndex + 1)
+    .find((tok) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok.value))?.value
+  if (commandName === 'codex' && firstArg === 'exec') return false
+
+  const { found } = scanSessionResumeArgs(trimmed)
+  if (found.length > 0) {
+    return found.every((item) => (item.sessionId?.trim() ?? '') === target)
+  }
+  const pinnedFresh = freshSessionId?.trim() || extractFreshClaudeSessionId(trimmed)
+  return Boolean(pinnedFresh && pinnedFresh === target)
+}
+
 const stripUnquotedResumePair = (tokens: ReturnType<typeof tokenizePreservingQuotes>) => {
   // Wrapper commands (e.g. `mywrapper codex resume <short-id>`) hide the `codex` executable name,
   // so strip an unquoted `resume <value>` subcommand pair before appending the tracked ID.
