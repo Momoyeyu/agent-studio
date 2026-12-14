@@ -1,6 +1,8 @@
 import type { DaemonStatus, QuitBehavior } from './daemon.ts'
+import type { NodeWorktreeFields } from './worktree.ts'
 
 export * from './daemon.ts'
+export * from './worktree.ts'
 
 export type NodeRole = 'leader' | 'worker'
 export type NodeMovePosition = 'inside' | 'before' | 'after'
@@ -31,10 +33,7 @@ export interface PresetCapabilities {
   command: string
   permission_modes: PermissionModeOption[]
   model_args?: (model: string) => string[]
-  mode_args?: {
-    auto?: string[]
-    full_access?: string[]
-  }
+  mode_args?: { auto?: string[]; full_access?: string[] }
   resume_args?: (sessionId: string) => string[]
   session_capture?: SessionCaptureSpec
   prompt_ready?: RegExp
@@ -80,7 +79,7 @@ export interface Task {
   updated_at: number
 }
 
-export interface AgentNode {
+export interface AgentNode extends NodeWorktreeFields {
   id: string
   task_id: string
   parent_id: string | null
@@ -280,6 +279,8 @@ export interface RecruitInput {
   startup_command?: string | null
   session_id?: string | null
   cwd?: string | null
+  worktree?: boolean
+  worktree_base?: string | null
   brief?: string | null
   start?: boolean
 }
