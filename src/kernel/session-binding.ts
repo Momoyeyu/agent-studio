@@ -14,6 +14,7 @@ import {
 import {
   type SessionPeerState,
   shouldDeferSameCwdSessionCandidate,
+  shouldYieldLineageToPeer,
   toSessionPeerState,
 } from './session-arbitration.ts'
 import { createClaudeLineageTracker } from './session-capture/claude.ts'
@@ -34,6 +35,7 @@ const CLAIM_NOTICE_DEDUPE_MS = 60_000
 export interface ProvisionalSessionPeer extends SessionPeerState {
   cwd: string
   capabilities: PresetCapabilities | null
+  pinnedInitialSession?: boolean
 }
 
 type CaptureOverrides = Omit<
@@ -206,6 +208,7 @@ export class SessionBindingArbiter {
             this.onNodesChanged(current.task_id)
           }
         }
+        this.wakeUncapturedSameCwdPeers(nodeId, node.cwd)
       },
       onModelDetected: options.trackModel
         ? (model) => {
@@ -277,19 +280,45 @@ export class SessionBindingArbiter {
     }
   }
 
-  private checkPeerLineage(selfNodeId: string, cwd: string, candidateFile: string): boolean {
+  private wakeUncapturedSameCwdPeers(selfNodeId: string, cwd: string): void {
     const cwdKey = normalizeCwdKey(cwd)
+    for (const [peerId, peer] of this.live.entries()) {
+      if (peerId === selfNodeId || peer.userStopped || peer.disposed) continue
+      if (peer.hasCapturedSessionSinceStart || !peer.capabilities?.resume_args) continue
+      const peerNode = this.db.getNode(peerId)
+      if (peerNode && normalizeCwdKey(peerNode.cwd) === cwdKey) peer.sessionCapture?.flushNow()
+    }
+  }
+
+  private checkPeerLineage(selfNodeId: string, cwd: string, candidateFile: string): boolean {
+    const self = this.live.get(selfNodeId)
+    if (!self) return false
+    const now = Date.now()
+    const cwdKey = normalizeCwdKey(cwd)
+    const selfState = toSessionPeerState(self, self.capabilities?.brand ?? 'generic')
+    const selfLineageMatch = Boolean(
+      self.boundFile && this.peerLineage.matches(self.boundFile, candidateFile, cwdKey)
+    )
     for (const [peerId, peer] of this.live.entries()) {
       if (peerId === selfNodeId || peer.userStopped || peer.disposed) continue
       if ((peer.capabilities?.brand ?? 'generic') !== 'claude') continue
       if (!peer.boundSessionId || !peer.boundFile) continue
       const peerNode = this.db.getNode(peerId)
       if (!peerNode || normalizeCwdKey(peerNode.cwd) !== cwdKey) continue
-      if (this.peerLineage.matches(peer.boundFile, candidateFile, cwdKey)) {
-        // Wake the rightful owner so it binds its own continuation on this tick.
-        peer.sessionCapture?.flushNow()
-        return true
+      if (!this.peerLineage.matches(peer.boundFile, candidateFile, cwdKey)) continue
+      if (
+        !shouldYieldLineageToPeer(
+          selfState,
+          toSessionPeerState(peer, 'claude'),
+          selfLineageMatch,
+          now
+        )
+      ) {
+        continue
       }
+      // Wake the rightful owner so it binds its own continuation on this tick.
+      peer.sessionCapture?.flushNow()
+      return true
     }
     return false
   }

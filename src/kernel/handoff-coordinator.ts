@@ -18,6 +18,7 @@ import {
   planHandoff,
   writeHandoffArtifact,
 } from './handoff-plan.ts'
+import { clearPendingHandoff, savePendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { locateSessionTranscripts } from './session-capture.ts'
 
@@ -67,6 +68,7 @@ export class HandoffCoordinator {
   }
 
   dismiss(nodeId: string) {
+    clearPendingHandoff(this.host.db, nodeId)
     if (this.handoffs.delete(nodeId)) {
       this.host.emit.handoffCleared?.(nodeId)
     }
@@ -171,6 +173,13 @@ export class HandoffCoordinator {
       to_node_id: updatedNode.id,
       kind: 'system',
       body: prompt,
+    })
+    savePendingHandoff(host.db, {
+      node_id: updatedNode.id,
+      message_id: msg.id,
+      prompt,
+      previous_session_id: plan.prevSessionId,
+      created_at: Date.now(),
     })
     const state: NodeHandoffState = {
       id: randomUUID(),
@@ -290,6 +299,13 @@ export class HandoffCoordinator {
       kind: 'system',
       body: existing.prompt,
     })
+    savePendingHandoff(host.db, {
+      node_id: node.id,
+      message_id: msg.id,
+      prompt: existing.prompt,
+      previous_session_id: existing.previous_session_id,
+      created_at: Date.now(),
+    })
     const nextState: NodeHandoffState = {
       ...existing,
       id: randomUUID(),
@@ -310,6 +326,7 @@ export class HandoffCoordinator {
       this.setState({ ...current, ...patch, updated_at: Date.now() })
     }
     const settle = (status: 'delivered' | 'failed', error?: unknown) => {
+      if (status === 'delivered') clearPendingHandoff(host.db, state.node_id)
       try {
         host.db.setMessageDelivery(messageId, status)
         host.emit.nodes(state.task_id)

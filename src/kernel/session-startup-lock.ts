@@ -26,7 +26,7 @@ export const normalizeCwdKey = (cwd: string): string => {
   return process.platform === 'win32' ? key.replace(/^\\\\\?\\/, '').toLowerCase() : key
 }
 
-const launchPinsSession = (
+export const launchPinsSession = (
   db: StudioDb,
   node: AgentNode,
   sessionId: string,
@@ -73,6 +73,9 @@ export class SameCwdStartupLock {
       nodeId: string
       cwd: string
       startedAt: number
+      boundSessionId?: string | null
+      expectedInitialSessionId?: string | null
+      pinnedInitialSession?: boolean
     }>
   ) {}
 
@@ -100,16 +103,18 @@ export class SameCwdStartupLock {
     }
     if (!claim(selfSession) || !launchPinsSession(this.db, node, selfSession, launch)) return true
 
-    if (
-      [...this.provisionalCwds()].some(
-        (p) => p.nodeId !== node.id && normalizeCwdKey(p.cwd) === cwdKey
-      )
-    ) {
-      return true
+    const provisionalIds = new Set<string>()
+    for (const p of this.provisionalCwds()) {
+      if (p.nodeId === node.id) continue
+      provisionalIds.add(p.nodeId)
+      if (normalizeCwdKey(p.cwd) !== cwdKey) continue
+      const peerSession = (p.boundSessionId || p.expectedInitialSessionId || '').trim()
+      if (!p.pinnedInitialSession || !claim(peerSession)) return true
     }
 
     for (const peer of this.db.listNodes()) {
-      if (peer.id === node.id || normalizeCwdKey(peer.cwd) !== cwdKey) continue
+      if (peer.id === node.id || provisionalIds.has(peer.id)) continue
+      if (normalizeCwdKey(peer.cwd) !== cwdKey) continue
       const live = this.live.get(peer.id)
       const recoveryState = recoveryStates.get(peer.id)
       const active = live
@@ -130,7 +135,11 @@ export class SameCwdStartupLock {
         ''
       ).trim()
       if (!claim(peerSession)) return true
-      if (!live?.expectedInitialSessionId && !launchPinsSession(this.db, peer, peerSession)) {
+      if (
+        !live?.expectedInitialSessionId &&
+        !live?.pinnedInitialSession &&
+        !launchPinsSession(this.db, peer, peerSession)
+      ) {
         return true
       }
     }
@@ -140,10 +149,11 @@ export class SameCwdStartupLock {
   private hasUnsettledPeer(nodeId: string, cwdKey: string): boolean {
     const now = Date.now()
     for (const p of this.provisionalCwds()) {
-      if (p.nodeId !== nodeId && normalizeCwdKey(p.cwd) === cwdKey) return true
+      if (p.nodeId === nodeId || p.pinnedInitialSession) continue
+      if (normalizeCwdKey(p.cwd) === cwdKey) return true
     }
     for (const [peerId, peer] of this.live.entries()) {
-      if (peerId === nodeId) continue
+      if (peerId === nodeId || peer.pinnedInitialSession) continue
       if (peer.userStopped || peer.disposed || !peer.capabilities?.resume_args) continue
       if (peer.expectedInitialSessionId && !peer.boundSessionId) continue
       const peerBrand = peer.capabilities.brand ?? 'generic'

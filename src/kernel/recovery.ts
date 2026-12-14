@@ -6,6 +6,7 @@ import type {
   RecoveryStatus,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { deliverRecoveredHandoff, getPendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
 
 export interface RecoveryManagerOptions {
@@ -223,6 +224,28 @@ export class RecoveryManager {
       this.emit()
 
       const current = this.db.getRecoveryEntry(nodeId)
+      if (getPendingHandoff(this.db, nodeId)) {
+        // The handoff prompt already carries continuation instructions; deliver it instead of
+        // a bare recovery `continue` so the restored agent does not receive two prompts.
+        const claimedContinue =
+          Boolean(current?.needs_continue && current.continued_at === null) &&
+          this.db.claimRecoveryContinue(nodeId)
+        const pending = deliverRecoveredHandoff({ db: this.db, pty: this.pty, nodeId })
+          .then((result) => {
+            if (this.disposed || !claimedContinue) return
+            const ok = result === 'delivered' || result === 'queued'
+            this.db.updateRecoveryEntry(nodeId, {
+              state: ok ? 'continued' : 'restored',
+              error: ok ? null : '接力提示补投失败，可手动重试接力',
+            })
+            this.emit()
+          })
+          .finally(() => {
+            this.pendingContinues.delete(pending)
+          })
+        this.pendingContinues.add(pending)
+        return
+      }
       if (
         !current?.needs_continue ||
         !settings.auto_continue_interrupted ||

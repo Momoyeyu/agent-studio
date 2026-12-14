@@ -167,6 +167,13 @@ CREATE TABLE IF NOT EXISTS report_read_states (
   task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
   last_read_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pending_handoffs (
+  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  previous_session_id TEXT,
+  created_at INTEGER NOT NULL
+);
 `
 
 // Applied after table migrations so legacy table rebuilds (e.g. DROP TABLE nodes) never lose indexes.
@@ -653,11 +660,8 @@ export class StudioDb {
   }
 
   listChildren(parentId: string): AgentNode[] {
-    return this.rows(
-      `SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ? ORDER BY sort_order ASC, created_at ASC`,
-      toNode,
-      parentId
-    )
+    const sql = `SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ? ORDER BY sort_order ASC, created_at ASC`
+    return this.rows(sql, toNode, parentId)
   }
 
   getNode(id: string): AgentNode | undefined {
@@ -1041,36 +1045,19 @@ export class StudioDb {
     body: string
   }): StudioMessage {
     const now = Date.now()
-    const message: StudioMessage = {
-      id: randomUUID(),
-      task_id: input.task_id,
-      from_node_id: input.from_node_id,
-      to_node_id: input.to_node_id,
-      kind: input.kind,
-      body: input.body,
-      delivery: 'pending',
-      created_at: now,
-      delivered_at: null,
-    }
+    const id = randomUUID()
     this.prepare(
       `INSERT INTO messages (id, task_id, from_node_id, to_node_id, kind, body, delivery, created_at, delivered_at)
          VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL)`
-    ).run(
-      message.id,
-      message.task_id,
-      message.from_node_id,
-      message.to_node_id,
-      message.kind,
-      message.body,
-      now
-    )
-    return message
+    ).run(id, input.task_id, input.from_node_id, input.to_node_id, input.kind, input.body, now)
+    return { id, ...input, delivery: 'pending', created_at: now, delivered_at: null }
   }
 
   setMessageDelivery(id: string, delivery: MessageDelivery) {
+    const deliveredAt = delivery === 'delivered' ? Date.now() : null
     this.prepare('UPDATE messages SET delivery = ?, delivered_at = ? WHERE id = ?').run(
       delivery,
-      delivery === 'delivered' ? Date.now() : null,
+      deliveredAt,
       id
     )
   }
@@ -1300,8 +1287,7 @@ export class StudioDb {
   }
 
   clearFinishedRecoveryEntries() {
-    this.prepare(
-      "DELETE FROM recovery_entries WHERE state IN ('restored', 'continued', 'skipped', 'failed', 'cancelled')"
-    ).run()
+    const states = "'restored', 'continued', 'skipped', 'failed', 'cancelled'"
+    this.prepare(`DELETE FROM recovery_entries WHERE state IN (${states})`).run()
   }
 }

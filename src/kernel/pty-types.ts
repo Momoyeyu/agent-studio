@@ -87,6 +87,7 @@ export interface LiveNode {
   pendingSwitchAt: number
   lastPromptSubmitAt: number
   expectedInitialSessionId: string | null
+  pinnedInitialSession: boolean
   recentPrompts: RecentPromptRecord[]
   promptDraft: string
   sessionFlushTimer: NodeJS.Timeout | null

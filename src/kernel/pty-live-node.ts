@@ -37,6 +37,7 @@ export const createLiveNode = (
     abortCapture: AbortController
     sessionCapture: SessionCaptureHandle | null
     initialSessionId: string | null
+    pinnedInitialSession?: boolean
   }
 ): LiveNode => {
   const { headless, serialize } = screen.create(init.initialSize.cols, init.initialSize.rows)
@@ -90,6 +91,7 @@ export const createLiveNode = (
     pendingSwitchAt: 0,
     lastPromptSubmitAt: 0,
     expectedInitialSessionId: init.freshSessionId,
+    pinnedInitialSession: init.pinnedInitialSession ?? false,
     recentPrompts: [],
     promptDraft: '',
     sessionFlushTimer: null,
