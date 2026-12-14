@@ -71,6 +71,39 @@ const isPeerStartupResumePending = (peer: SessionPeerState, now: number): boolea
   peer.lastSessionSignalAt < peer.startedAt &&
   now - peer.startedAt < STARTUP_SESSION_BIND_WINDOW_MS
 
+const summarizePromptMatch = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[],
+  pendingPeers: readonly SessionPeerState[],
+  userPrompts: readonly string[] | undefined,
+  now: number
+) => {
+  const anchorSince = (peer: SessionPeerState) =>
+    (isPeerSwitchPending(peer, now)
+      ? Math.max(peer.startedAt, peer.lastSessionSignalAt)
+      : peer.startedAt) - SESSION_CLOCK_SKEW_MS
+  const exclusivePrompts = (peer: SessionPeerState) =>
+    peer.recentPrompts?.filter((item) => !item.autoRecovery)
+  const matchesAuto = (peer: SessionPeerState) =>
+    matchRecentSessionPrompt(
+      userPrompts,
+      peer.recentPrompts?.filter((item) => item.autoRecovery),
+      peer.startedAt - SESSION_CLOCK_SKEW_MS
+    )
+  return {
+    peerExclusive: peers.some((peer) =>
+      matchRecentSessionPrompt(userPrompts, exclusivePrompts(peer), anchorSince(peer))
+    ),
+    selfExclusive: matchRecentSessionPrompt(userPrompts, exclusivePrompts(self), anchorSince(self)),
+    selfAuto: matchesAuto(self),
+    competingAutoPeers: pendingPeers.filter(matchesAuto).length,
+    pendingExclusivePeer: pendingPeers.some(
+      (peer) =>
+        exclusivePrompts(peer)?.some((item) => item.submittedAt >= anchorSince(peer)) ?? false
+    ),
+  }
+}
+
 export const shouldDeferSameCwdSessionCandidate = (
   self: SessionPeerState,
   peers: readonly SessionPeerState[],
@@ -100,15 +133,13 @@ export const shouldDeferSameCwdSessionCandidate = (
   // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
   // node. agy/gemini/qwen/kimi/opencode resume the exact same session in place rather than
   // forking on startup, so bound nodes on those brands never adopt a sibling's new session.
-  const selfResumeWindow =
+  const selfStartupResume =
     Boolean(self.boundSessionId) &&
     !RESUME_IN_PLACE_BRANDS.has(self.brand) &&
     !self.hasCapturedSessionSinceStart &&
-    !selfSwitch &&
-    candidate.mtimeMs >= self.startedAt - SESSION_CLOCK_SKEW_MS &&
-    candidate.mtimeMs < self.startedAt + 10000
+    !selfSwitch
 
-  if (!selfInitial && !selfSwitch && !selfResumeWindow) return true
+  if (!selfInitial && !selfSwitch && !selfStartupResume) return true
   // Terminal output can echo another node's resume hint; in a shared cwd, only verified files bind.
   if (candidate.source === 'stdout') return true
   if (selfSwitch) {
@@ -124,40 +155,25 @@ export const shouldDeferSameCwdSessionCandidate = (
       isPeerStartupResumePending(peer, now)
   )
 
-  const promptEvidenceSince = (peer: SessionPeerState): number => {
-    const anchor = isPeerSwitchPending(peer, now)
-      ? Math.max(peer.startedAt, peer.lastSessionSignalAt)
-      : peer.startedAt
-    return anchor - SESSION_CLOCK_SKEW_MS
+  if ((candidate.userPrompts?.length ?? 0) > 0) {
+    // Exclusive user prompts prove ownership. Auto-recovery "continue" is identical across every
+    // restored node, so it only breaks ties when no peer is waiting on its own distinct prompt.
+    const match = summarizePromptMatch(self, peers, pendingPeers, candidate.userPrompts, now)
+    if (match.peerExclusive) return true
+    if (match.selfExclusive) return false
+    if (
+      match.selfAuto &&
+      !match.pendingExclusivePeer &&
+      (match.competingAutoPeers === 0 || selfInitial)
+    ) {
+      return false
+    }
+    return selfStartupResume || pendingPeers.length > 0
   }
 
-  if (selfResumeWindow) {
-    // Lineage and parentId already matched above; without either, an mtime-only match could be a
-    // settled sibling's fresh transcript. Require prompt evidence tied to this node and no peer.
-    const peerMatched = peers.some((peer) =>
-      matchRecentSessionPrompt(candidate.userPrompts, peer.recentPrompts, promptEvidenceSince(peer))
-    )
-    const selfMatched = matchRecentSessionPrompt(
-      candidate.userPrompts,
-      self.recentPrompts,
-      promptEvidenceSince(self)
-    )
-    if (!selfMatched || peerMatched) return true
-  }
-
-  if (pendingPeers.length > 0 && (candidate.userPrompts?.length ?? 0) > 0) {
-    const peerMatched = pendingPeers.some((peer) =>
-      matchRecentSessionPrompt(candidate.userPrompts, peer.recentPrompts, promptEvidenceSince(peer))
-    )
-    if (peerMatched) return true
-    const selfMatched = matchRecentSessionPrompt(
-      candidate.userPrompts,
-      self.recentPrompts,
-      promptEvidenceSince(self)
-    )
-    // Positive match to this node wins immediately; otherwise never steal a sibling's prompt.
-    return !selfMatched
-  }
+  // Startup-resumed nodes with no lineage, parentId, or prompt evidence never steal a peer's
+  // promptless transcript; prompt evidence above still lets slow starters claim after the window.
+  if (selfStartupResume) return true
 
   if (pendingPeers.length > 0) {
     // Multiple peers are waiting for an initial bind or /clear switch, and this candidate has

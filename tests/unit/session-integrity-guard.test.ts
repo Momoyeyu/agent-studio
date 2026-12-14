@@ -164,6 +164,7 @@ describe('active session unique index & conditional claims', () => {
 })
 
 describe('Claude sibling --resume lineage isolation', () => {
+  const U0 = '00000000-0000-4000-8000-000000000000'
   const U1 = '11111111-1111-4111-8111-111111111111'
   const U2 = '22222222-2222-4222-8222-222222222222'
   const U3B = 'bbbbbbbb-3333-4333-8333-333333333333'
@@ -185,7 +186,18 @@ describe('Claude sibling --resume lineage isolation', () => {
       writeFileSync(file, jsonl(rows))
       return file
     }
+    // Shared ancestor history includes a compact summary(U0) that every sibling inherits;
+    // an already-shared summary must not count as evidence that one sibling continues another.
     const baseRows = [
+      {
+        type: 'user',
+        cwd,
+        sessionId: SESS_A,
+        uuid: U0,
+        parentUuid: null,
+        message: { role: 'user', content: 'before shared compact' },
+      },
+      { type: 'summary', summary: 'shared ancestor compact', leafUuid: U0 },
       {
         type: 'user',
         cwd,

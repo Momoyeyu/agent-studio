@@ -113,6 +113,16 @@ const readDiskModels = (
   return result
 }
 
+const BRAND_MODEL_ENV_KEYS: Record<string, readonly string[]> = {
+  claude: ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL'],
+  codex: ['CODEX_MODEL', 'OPENAI_MODEL'],
+  gemini: ['GEMINI_MODEL'],
+  qwen: ['QWEN_MODEL'],
+  kimi: ['KIMI_MODEL'],
+  opencode: ['OPENCODE_MODEL'],
+  agy: ['GEMINI_MODEL', 'ANTIGRAVITY_MODEL'],
+}
+
 export const discoverPresetModels = (
   preset: CommandPreset,
   options: DiscoverPresetModelsOptions = {}
@@ -130,7 +140,7 @@ export const discoverPresetModels = (
 
   const presetEnv = preset.env ?? {}
   let envDefault: string | null = null
-  for (const key of GENERIC_MODEL_ENV_KEYS) {
+  for (const key of BRAND_MODEL_ENV_KEYS[brand] ?? GENERIC_MODEL_ENV_KEYS) {
     const value = env(key)
     if (!value) continue
     const presetValue = presetEnv[key]?.trim()
@@ -162,18 +172,9 @@ export const discoverPresetModels = (
   }
 }
 
-const BRAND_MODEL_ENV_KEYS: Record<string, readonly string[]> = {
-  claude: ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_MODEL'],
-  codex: ['CODEX_MODEL', 'OPENAI_MODEL'],
-  gemini: ['GEMINI_MODEL'],
-  qwen: ['QWEN_MODEL', 'OPENAI_MODEL'],
-  kimi: ['KIMI_MODEL'],
-  opencode: ['OPENCODE_MODEL'],
-  agy: ['GEMINI_MODEL', 'ANTIGRAVITY_MODEL'],
-}
-
 // Only forward config-location variables from the inherited process env; model env vars are
-// matched per-brand above so a generic shell `MODEL=...` never leaks into unrelated CLIs.
+// matched per-brand above so a generic shell `MODEL=...` or another provider's key never leaks
+// into unrelated CLIs.
 const FORWARDED_DISCOVERY_ENV_KEYS = new Set<string>([
   ...EXPLICIT_DIR_ENV_KEYS,
   'XDG_CONFIG_HOME',
@@ -265,4 +266,13 @@ export const detectStaticNodeModel = (
   } catch {
     return null
   }
+}
+
+export const staticModelFields = (
+  db: StudioDb,
+  node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>,
+  presets?: CommandPreset[]
+): { detected_model: string | null; detected_model_source: 'config' | null } => {
+  const detected = node.model?.trim() ? null : detectStaticNodeModel(db, node, presets)
+  return { detected_model: detected, detected_model_source: detected ? 'config' : null }
 }
