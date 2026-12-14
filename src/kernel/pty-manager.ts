@@ -111,6 +111,7 @@ export class PtyManager {
       this.output.flushTerminalEmit(liveNode)
       this.screen.flushWrite(liveNode)
       const snapOffset = liveNode.totalCharOffset
+      if (!liveNode.hasPtyOutput) return this.output.diskTailSnapshot(node, snapOffset)
       const serialized = await this.screen.serializeSnapshot(liveNode)
       if (serialized.ok) {
         return {
@@ -429,6 +430,7 @@ export class PtyManager {
       kittyStackMain: [],
       kittyStackAlt: [],
       emittedReset: false,
+      hasPtyOutput: false,
       pendingSnapshots: new Set(),
       status: 'starting',
       bufferChunks: [],
@@ -521,6 +523,7 @@ export class PtyManager {
     const { nodeId, proc } = liveNode
     proc.onData((data) => {
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
+      liveNode.hasPtyOutput = true
       const out = liveNode.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
       liveNode.emittedReset = true
       this.screen.queueWrite(liveNode, out)
