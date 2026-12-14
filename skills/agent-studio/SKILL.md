@@ -25,6 +25,7 @@ The topology is live: the root is always a `leader`, any node with children beco
 - **One specialty per node.** Recruit and name specialists by function so each builds deep, reusable context: `*-Dev` for code, `*-QA` for testing/verification, `*-PM`/`*-PR` for docs and comms, and ad-hoc `*-Temp` nodes for focused one-off spikes.
 - **Assign by specialty and prior context, never by who is idle.** Do not hand docs to an idle Dev or coding to an idle QA. Leave finished specialists alive and idle so their context stays ready for follow-ups; never delete a finished specialist just to tidy the tree.
 - **Launch independent streams in parallel.** Brief all needed roles up front with disjoint owned paths, clear interfaces, and acceptance criteria so QA can prepare test plans and PR/PM can outline docs while Dev implements.
+- **Multiple submodules of one shared goal → recruit multiple Leads inside one Task; independent goals that do not interfere → use separate Tasks.** Run `studio tasks [--json]` for a read-only summary of Tasks in the same project.
 
 ## 2. Communication: rich context down, key conclusions up, direct peers, zero ACKs
 
@@ -73,8 +74,10 @@ Targets accept `<node-id>`, `@<node-id>`, `<name>`, `@<name>`, `parent`, or `chi
 ```bash
 studio whoami                                  # Your node, role, parent, children, cwd
 studio tree                                    # Live org tree with IDs and statuses
+studio tasks [--json]                          # Read-only summary of Tasks in this project
 studio list-presets                            # Available CLI presets and custom aliases
 studio recruit --name <name> --preset <preset> [--parent <target>] [--mode <mode>] [--brief "..."]
+studio recruit --name <name> --preset <preset> --worktree [--base <ref>]  # Isolated Git worktree
 studio send <target> "Message"                 # Message a node (--stdin, --interrupt)
 studio report "Done / Verified / Notes"        # Report to your leader (default: parent)
 studio report --user --title "Milestone" "Key result (Markdown)"  # Post to the user's Reports panel
