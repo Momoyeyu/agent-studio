@@ -2,17 +2,16 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import type {
   AgentNode,
   CommandPreset,
+  DaemonStatus,
   NodeHandoffState,
   NodeInteractionState,
   Project,
   RecoveryStatus,
-  StudioEvent,
   StudioSnapshot,
   Task,
 } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { fetchDaemonStatus } from './daemon-status.ts'
-import type { DaemonStatus, SnapshotWithDaemon, StudioDaemonEvent } from './daemon-types.ts'
 import {
   createListenerSet,
   createStoreCollections,
@@ -36,7 +35,7 @@ const subscribeToStudio = (
   let disposed = false
   let daemonRev = 0
   const setDaemonStatus = handlers.setDaemonStatus
-  const unsubscribe = api.onEvent((event: StudioEvent | StudioDaemonEvent) => {
+  const unsubscribe = api.onEvent((event) => {
     if (event.type === 'daemon') daemonRev += 1
     dispatchStudioEvent(collections, event, handlers)
   })
@@ -59,8 +58,7 @@ const subscribeToStudio = (
       if (disposed) return
       const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
       applySnapshotPatch(patch, handlers)
-      const daemon = (snapshot as StudioSnapshot & SnapshotWithDaemon).daemon
-      if (daemonRev === 0 && daemon) setDaemonStatus?.(daemon)
+      if (daemonRev === 0 && snapshot.daemon) setDaemonStatus?.(snapshot.daemon)
       handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
       onReady()
     })

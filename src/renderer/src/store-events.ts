@@ -1,6 +1,7 @@
 import type {
   AgentNode,
   CommandPreset,
+  DaemonStatus,
   NodeHandoffState,
   NodeInteractionState,
   Project,
@@ -8,7 +9,6 @@ import type {
   StudioEvent,
   Task,
 } from '../../shared/types.ts'
-import type { DaemonStatus, StudioDaemonEvent } from './daemon-types.ts'
 
 // Per-collection revisions guard snapshot hydration against newer live events;
 // high-frequency `terminal` events intentionally never touch these counters (AGENTS.md invariant 6).
@@ -298,7 +298,7 @@ const applyInteractionEvent = (
 
 export const dispatchStudioEvent = (
   collections: StoreCollections,
-  event: StudioEvent | StudioDaemonEvent,
+  event: StudioEvent,
   handlers: StoreEventHandlers
 ): void => {
   switch (event.type) {
