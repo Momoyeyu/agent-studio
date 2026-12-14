@@ -1,183 +1,84 @@
-import { ArrowDown, PanelRightClose } from 'lucide-react'
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Badge, Button, ConfirmDialog, IconButton, ResizeHandle } from '@/ui'
+import { ArrowDown, Maximize2, Minimize2, PanelRightClose } from 'lucide-react'
+import { memo, useEffect, useState } from 'react'
+import { Badge, Button, ConfirmDialog, cn, IconButton, ResizeHandle, SegmentedControl } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
 import {
-  formatReportTimestamp,
+  useRelativeClock,
+  useReportSenders,
+  useReportsAutoScroll,
+} from '../hooks/useReportsPanelData.ts'
+import { REPORTS_OVERLAY_MAX_WIDTH, REPORTS_OVERLAY_READING_COLUMN } from '../reports-layout.ts'
+import {
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
+  type ReportsScope,
   type UserReport,
 } from '../reports-types.ts'
 import { ReportCard, type ReportSender, ReportsEmptyState } from './ReportCard.tsx'
+import { shouldRestoreReportsOverlayOnEscape } from './workspace-shortcuts.ts'
 
 export interface ReportsPanelProps {
   taskId: string
+  scope: ReportsScope
   reports: UserReport[]
   nodes: AgentNode[]
   presets: CommandPreset[]
+  taskNamesById: ReadonlyMap<string, string>
   loading: boolean
   width: number
+  overlay: boolean
   resizing: boolean
+  onScopeChange: (scope: ReportsScope) => void
   onResizeStart: (event: React.PointerEvent<HTMLDivElement>) => void
   onWidthChange: (width: number) => void
   onResetWidth: () => void
+  onToggleOverlay: () => void
+  onExitOverlay: () => void
   onCollapse: () => void
+  onSelectReportTask: (taskId: string, nodeId: string) => void
   onDeleteReport: (reportId: string) => Promise<void>
   onOpenLink: (url: string) => void
 }
 
-const toSender = (node: AgentNode): ReportSender => ({
-  name: node.name,
-  role: node.role,
-  presetId: node.preset_id,
-  startupCommand: node.startup_command,
-})
+const SCOPE_OPTIONS = [
+  { value: 'task', label: '当前任务' },
+  { value: 'project', label: '整个项目' },
+]
 
-const isSameSender = (a: ReportSender, b: ReportSender) =>
-  a.name === b.name &&
-  a.role === b.role &&
-  a.presetId === b.presetId &&
-  a.startupCommand === b.startupCommand
+type ReportsPanelHeaderProps = Pick<
+  ReportsPanelProps,
+  'reports' | 'overlay' | 'scope' | 'onScopeChange' | 'onToggleOverlay' | 'onCollapse'
+>
 
-// Keep sender identities stable across status/unread flips so memoized ReportCards skip re-parsing.
-const useReportSenders = (nodes: AgentNode[]) => {
-  const cacheRef = useRef(new Map<string, ReportSender>())
-  return useMemo(() => {
-    const prev = cacheRef.current
-    const next = new Map<string, ReportSender>()
-    for (const node of nodes) {
-      const candidate = toSender(node)
-      const existing = prev.get(node.id)
-      next.set(node.id, existing && isSameSender(existing, candidate) ? existing : candidate)
-    }
-    cacheRef.current = next
-    return next
-  }, [nodes])
-}
-
-const hasSameRelativeLabels = (reports: UserReport[], prevNow: number, nextNow: number) =>
-  reports.every(
-    (report) =>
-      formatReportTimestamp(report.created_at, prevNow).relative ===
-      formatReportTimestamp(report.created_at, nextNow).relative
-  )
-
-const useRelativeClock = (reports: UserReport[]) => {
-  const [clock, setClock] = useState(() => ({ reports, now: Date.now() }))
-  if (clock.reports !== reports) {
-    setClock({ reports, now: Date.now() })
-  }
-  const hasReports = reports.length > 0
-  useEffect(() => {
-    if (!hasReports) return
-    const syncNow = () => {
-      if (document.visibilityState !== 'visible') return
-      const nextNow = Date.now()
-      setClock((prev) =>
-        hasSameRelativeLabels(prev.reports, prev.now, nextNow) ? prev : { ...prev, now: nextNow }
-      )
-    }
-    const timer = window.setInterval(syncNow, 30_000)
-    window.addEventListener('focus', syncNow)
-    document.addEventListener('visibilitychange', syncNow)
-    return () => {
-      window.clearInterval(timer)
-      window.removeEventListener('focus', syncNow)
-      document.removeEventListener('visibilitychange', syncNow)
-    }
-  }, [hasReports])
-  return clock.now
-}
-
-const useReportsAutoScroll = (taskId: string, loading: boolean, lastReportKey: string | null) => {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  const prevTaskIdRef = useRef(taskId)
-  const prevLastKeyRef = useRef<string | null>(null)
-  const [hasNewBelow, setHasNewBelow] = useState(false)
-
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior })
-    stickToBottomRef.current = true
-    setHasNewBelow(false)
-  }, [])
-
-  useLayoutEffect(() => {
-    const taskChanged = prevTaskIdRef.current !== taskId
-    if (taskChanged) {
-      prevTaskIdRef.current = taskId
-      stickToBottomRef.current = true
-      setHasNewBelow(false)
-    }
-    if (loading) return
-
-    const isInitialPaint = prevLastKeyRef.current === null
-    const hasReportChanged = prevLastKeyRef.current !== lastReportKey
-    prevLastKeyRef.current = lastReportKey
-    if (!lastReportKey) return
-
-    if (taskChanged || stickToBottomRef.current) {
-      scrollToBottom(taskChanged || isInitialPaint ? 'auto' : 'smooth')
-    } else if (hasReportChanged) {
-      setHasNewBelow(true)
-    }
-  }, [taskId, loading, lastReportKey, scrollToBottom])
-
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (!el) return
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    stickToBottomRef.current = nearBottom
-    if (nearBottom) setHasNewBelow(false)
-  }
-
-  return { scrollRef, hasNewBelow, scrollToBottom, handleScroll }
-}
-
-export const ReportsPanel = memo(function ReportsPanel({
-  taskId,
+const ReportsPanelHeader = ({
   reports,
-  nodes,
-  presets,
-  loading,
-  width,
-  resizing,
-  onResizeStart,
-  onWidthChange,
-  onResetWidth,
+  overlay,
+  scope,
+  onScopeChange,
+  onToggleOverlay,
   onCollapse,
-  onDeleteReport,
-  onOpenLink,
-}: ReportsPanelProps) {
-  const [pendingDeleteReport, setPendingDeleteReport] = useState<UserReport | null>(null)
-  const sendersById = useReportSenders(nodes)
-  const now = useRelativeClock(reports)
-  const lastReport = reports[reports.length - 1]
-  const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
-  const { scrollRef, hasNewBelow, scrollToBottom, handleScroll } = useReportsAutoScroll(
-    taskId,
-    loading,
-    lastReportKey
-  )
-
-  return (
-    <aside
-      id="task-reports-panel"
-      aria-label="关键汇报"
-      className="relative flex shrink-0 flex-col border-l border-line bg-panel"
-      style={{ width }}
-    >
-      <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-line px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-semibold text-ink">关键汇报</span>
-          {reports.length > 0 && (
-            <Badge size="sm" className="px-1.5">
-              {reports.length}
-            </Badge>
-          )}
-        </div>
+}: ReportsPanelHeaderProps) => (
+  <>
+    <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-line px-3 select-none">
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate text-[13px] font-semibold text-ink">关键汇报</span>
+        {reports.length > 0 && (
+          <Badge size="sm" className="px-1.5">
+            {reports.length}
+          </Badge>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <IconButton
+          size="xs"
+          active={overlay}
+          tooltip={overlay ? '还原停靠（Esc）' : '展开为宽抽屉阅读'}
+          tooltipSide="bottom"
+          aria-label={overlay ? '还原停靠' : '展开为宽抽屉阅读'}
+          onClick={onToggleOverlay}
+        >
+          {overlay ? <Minimize2 /> : <Maximize2 />}
+        </IconButton>
         <IconButton
           size="xs"
           tooltip="收起汇报面板"
@@ -188,31 +89,172 @@ export const ReportsPanel = memo(function ReportsPanel({
           <PanelRightClose />
         </IconButton>
       </div>
+    </div>
+
+    <div className="shrink-0 border-b border-line px-3 py-1.5 select-none">
+      <SegmentedControl
+        size="sm"
+        aria-label="汇报范围"
+        options={SCOPE_OPTIONS}
+        value={scope}
+        onChange={(value) => onScopeChange(value === 'project' ? 'project' : 'task')}
+        className="min-h-[28px] p-0.5"
+      />
+    </div>
+  </>
+)
+
+type ReportsListProps = Pick<
+  ReportsPanelProps,
+  | 'reports'
+  | 'presets'
+  | 'taskNamesById'
+  | 'scope'
+  | 'overlay'
+  | 'onSelectReportTask'
+  | 'onOpenLink'
+> & {
+  now: number
+  sendersById: ReadonlyMap<string, ReportSender>
+  scrollRef: React.RefObject<HTMLDivElement | null>
+  onScroll: () => void
+  onDelete: (report: UserReport) => void
+}
+
+const ReportsList = ({
+  reports,
+  presets,
+  taskNamesById,
+  scope,
+  overlay,
+  onSelectReportTask,
+  onOpenLink,
+  now,
+  sendersById,
+  scrollRef,
+  onScroll,
+  onDelete,
+}: ReportsListProps) => (
+  <div
+    ref={scrollRef}
+    onScroll={onScroll}
+    className="as-scroll h-full cursor-text overflow-y-auto px-3 py-3 select-text"
+  >
+    <div
+      className="mx-auto w-full space-y-2.5"
+      style={overlay ? { maxWidth: REPORTS_OVERLAY_READING_COLUMN } : undefined}
+    >
+      {reports.map((userReport) => (
+        <ReportCard
+          key={userReport.id}
+          userReport={userReport}
+          sender={sendersById.get(userReport.node_id)}
+          presets={presets}
+          now={now}
+          taskName={scope === 'project' ? taskNamesById.get(userReport.task_id) : undefined}
+          onSelectTask={
+            scope === 'project'
+              ? () => onSelectReportTask(userReport.task_id, userReport.node_id)
+              : undefined
+          }
+          onOpenLink={onOpenLink}
+          onDelete={onDelete}
+        />
+      ))}
+    </div>
+  </div>
+)
+
+const useReportsOverlayEscape = (overlay: boolean, onExitOverlay: () => void) => {
+  useEffect(() => {
+    if (!overlay) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+      if (!shouldRestoreReportsOverlayOnEscape(event, event.target)) return
+      event.preventDefault()
+      onExitOverlay()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [overlay, onExitOverlay])
+}
+
+export const ReportsPanel = memo(function ReportsPanel({
+  taskId,
+  scope,
+  reports,
+  nodes,
+  presets,
+  taskNamesById,
+  loading,
+  width,
+  overlay,
+  resizing,
+  onScopeChange,
+  onResizeStart,
+  onWidthChange,
+  onResetWidth,
+  onToggleOverlay,
+  onExitOverlay,
+  onCollapse,
+  onSelectReportTask,
+  onDeleteReport,
+  onOpenLink,
+}: ReportsPanelProps) {
+  const [pendingDeleteReport, setPendingDeleteReport] = useState<UserReport | null>(null)
+  const sendersById = useReportSenders(nodes)
+  const now = useRelativeClock(reports)
+  const lastReport = reports[reports.length - 1]
+  const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
+  const viewKey = scope === 'project' ? 'project' : taskId
+  const { scrollRef, hasNewBelow, scrollToBottom, handleScroll } = useReportsAutoScroll(
+    viewKey,
+    loading,
+    lastReportKey
+  )
+
+  useReportsOverlayEscape(overlay, onExitOverlay)
+
+  return (
+    <aside
+      id="task-reports-panel"
+      aria-label="关键汇报"
+      data-reports-mode={overlay ? 'overlay' : 'docked'}
+      className={cn(
+        'flex flex-col border-l border-line bg-panel',
+        overlay ? 'absolute inset-y-0 right-0 z-30 shadow-modal' : 'relative shrink-0'
+      )}
+      style={{ width }}
+    >
+      <ReportsPanelHeader
+        reports={reports}
+        overlay={overlay}
+        scope={scope}
+        onScopeChange={onScopeChange}
+        onToggleOverlay={onToggleOverlay}
+        onCollapse={onCollapse}
+      />
 
       <div className="relative min-h-0 flex-1">
         {reports.length === 0 ? (
-          <ReportsEmptyState loading={loading} />
+          <ReportsEmptyState loading={loading} scope={scope} />
         ) : (
           <>
-            <div
-              ref={scrollRef}
+            <ReportsList
+              reports={reports}
+              presets={presets}
+              taskNamesById={taskNamesById}
+              scope={scope}
+              overlay={overlay}
+              onSelectReportTask={onSelectReportTask}
+              onOpenLink={onOpenLink}
+              now={now}
+              sendersById={sendersById}
+              scrollRef={scrollRef}
               onScroll={handleScroll}
-              className="as-scroll h-full overflow-y-auto px-3 py-3"
-            >
-              <div className="space-y-2.5">
-                {reports.map((userReport) => (
-                  <ReportCard
-                    key={userReport.id}
-                    userReport={userReport}
-                    sender={sendersById.get(userReport.node_id)}
-                    presets={presets}
-                    now={now}
-                    onOpenLink={onOpenLink}
-                    onDelete={setPendingDeleteReport}
-                  />
-                ))}
-              </div>
-            </div>
+              onDelete={setPendingDeleteReport}
+            />
             {hasNewBelow && (
               <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
                 <Button
@@ -232,10 +274,10 @@ export const ReportsPanel = memo(function ReportsPanel({
 
       <ResizeHandle
         side="left"
-        label="调整汇报面板宽度"
+        label={overlay ? '调整宽抽屉宽度（拖回窄处还原停靠）' : '调整汇报面板宽度（拖宽展开阅读）'}
         value={width}
         min={REPORTS_PANEL_MIN_WIDTH}
-        max={REPORTS_PANEL_MAX_WIDTH}
+        max={overlay ? Math.max(width, REPORTS_OVERLAY_MAX_WIDTH) : REPORTS_PANEL_MAX_WIDTH}
         resizing={resizing}
         onResizeStart={onResizeStart}
         onChange={onWidthChange}

@@ -8,16 +8,19 @@ import type {
   RecoveryStatus,
   Task,
 } from '../../../shared/types.ts'
+import { api } from '../api.ts'
 import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, type UserReport } from '../reports-types.ts'
 import { AgentSidebar } from './AgentSidebar.tsx'
-import { ReportsPanel } from './ReportsPanel.tsx'
+import { ReportsStagePanel } from './ReportsStagePanel.tsx'
 import { WorkspaceStage } from './WorkspaceStage.tsx'
 
 interface WorkspaceBodyProps {
   settingsOpen: boolean
   panels: ReturnType<typeof useWorkspacePanels>
   nodes: AgentNode[]
+  allNodes: AgentNode[]
+  projectTasks: Task[]
   presets: CommandPreset[]
   recoveryStatus: RecoveryStatus | null
   kernelBootId: string | null
@@ -34,7 +37,10 @@ interface WorkspaceBodyProps {
   error: string | null
   ready: boolean
   reports: UserReport[]
+  reportsByTask: Readonly<Record<string, UserReport[]>>
   reportsLoading: boolean
+  reportsLoadingByTask: Readonly<Record<string, boolean>>
+  onSelectTask: (taskId: string) => void
   onSelectNode: (nodeId: string) => void
   onStartNode: (node: AgentNode) => void
   onRetryHandoff: (node: AgentNode) => void
@@ -56,6 +62,8 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   settingsOpen,
   panels,
   nodes,
+  allNodes,
+  projectTasks,
   presets,
   recoveryStatus,
   kernelBootId,
@@ -72,7 +80,10 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   error,
   ready,
   reports,
+  reportsByTask,
   reportsLoading,
+  reportsLoadingByTask,
+  onSelectTask,
   onSelectNode,
   onStartNode,
   onRetryHandoff,
@@ -89,73 +100,81 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   onTerminalData,
   onNodeLifecycle,
 }: WorkspaceBodyProps) {
-  const { sidebar, reportsPanel, reportsPanelOpen, collapseReportsPanel } = panels
   return (
     <div className="flex min-h-0 min-w-0 flex-1" hidden={settingsOpen} inert={settingsOpen}>
-      <AgentSidebar
-        nodes={nodes}
-        presets={presets}
-        interactionsByNode={interactionsByNode}
-        selectedNodeId={selectedNodeId}
-        project={project}
-        task={task}
-        rootNode={rootNode}
-        panel={sidebar}
-        minWidth={SIDEBAR_MIN_WIDTH}
-        maxWidth={SIDEBAR_MAX_WIDTH}
-        onSelectNode={onSelectNode}
-        onStartNode={onStartNode}
-        onRecruitNode={onRecruitNode}
-        onHandoffNode={onHandoffNode}
-        onDeleteNode={onDeleteNode}
-        onNewProject={onNewProject}
-        onNewTask={onNewTask}
-        onError={onError}
-      />
-
-      <WorkspaceStage
-        node={node}
-        handoff={handoff}
-        interaction={interaction}
-        presets={presets}
-        recoveryStatus={recoveryStatus}
-        kernelBootId={kernelBootId}
-        projectRootDir={project?.root_dir ?? null}
-        starting={node ? startingNodeId === node.id : false}
-        retryingHandoff={node ? retryingHandoffNodeId === node.id : false}
-        error={error}
-        ready={ready}
-        hasProject={Boolean(project)}
-        hasTask={Boolean(task)}
-        hasRootNode={Boolean(rootNode)}
-        onStartNode={onStartNode}
-        onShowHandoffDetail={onShowHandoffDetail}
-        onRetryHandoff={onRetryHandoff}
-        onError={onError}
-        onNewProject={onNewProject}
-        onNewTask={onNewTask}
-        onRecruitRoot={onRecruitRoot}
-        onTerminalData={onTerminalData}
-        onNodeLifecycle={onNodeLifecycle}
-      />
-
-      {task && reportsPanelOpen && (
-        <ReportsPanel
-          taskId={task.id}
-          reports={reports}
+      {panels.sidebarOpen && (
+        <AgentSidebar
           nodes={nodes}
           presets={presets}
-          loading={reportsLoading && reports.length === 0}
-          width={reportsPanel.width}
-          resizing={reportsPanel.resizing}
-          onResizeStart={reportsPanel.startResize}
-          onWidthChange={reportsPanel.setWidth}
-          onResetWidth={reportsPanel.resetWidth}
-          onCollapse={collapseReportsPanel}
-          onDeleteReport={onDeleteReport}
-          onOpenLink={onOpenReportLink}
+          interactionsByNode={interactionsByNode}
+          selectedNodeId={selectedNodeId}
+          project={project}
+          task={task}
+          panel={panels.sidebar}
+          minWidth={SIDEBAR_MIN_WIDTH}
+          maxWidth={SIDEBAR_MAX_WIDTH}
+          searchOpen={panels.sidebarSearchOpen}
+          onSearchOpenChange={panels.setSidebarSearchOpen}
+          searchInputRef={panels.sidebarSearchInputRef}
+          onCollapseSidebar={panels.collapseSidebar}
+          isMac={api.platform === 'darwin'}
+          onSelectNode={onSelectNode}
+          onStartNode={onStartNode}
+          onRecruitNode={onRecruitNode}
+          onHandoffNode={onHandoffNode}
+          onDeleteNode={onDeleteNode}
+          onNewProject={onNewProject}
+          onNewTask={onNewTask}
+          onError={onError}
         />
       )}
+
+      <div data-stage-region className="relative flex min-w-0 flex-1">
+        <WorkspaceStage
+          node={node}
+          handoff={handoff}
+          interaction={interaction}
+          presets={presets}
+          recoveryStatus={recoveryStatus}
+          kernelBootId={kernelBootId}
+          projectRootDir={project?.root_dir ?? null}
+          starting={node ? startingNodeId === node.id : false}
+          retryingHandoff={node ? retryingHandoffNodeId === node.id : false}
+          error={error}
+          ready={ready}
+          hasProject={Boolean(project)}
+          hasTask={Boolean(task)}
+          hasRootNode={Boolean(rootNode)}
+          onStartNode={onStartNode}
+          onShowHandoffDetail={onShowHandoffDetail}
+          onRetryHandoff={onRetryHandoff}
+          onError={onError}
+          onNewProject={onNewProject}
+          onNewTask={onNewTask}
+          onRecruitRoot={onRecruitRoot}
+          onTerminalData={onTerminalData}
+          onNodeLifecycle={onNodeLifecycle}
+        />
+
+        {task && (
+          <ReportsStagePanel
+            task={task}
+            panels={panels}
+            nodes={nodes}
+            allNodes={allNodes}
+            projectTasks={projectTasks}
+            presets={presets}
+            reports={reports}
+            reportsByTask={reportsByTask}
+            reportsLoading={reportsLoading}
+            reportsLoadingByTask={reportsLoadingByTask}
+            onSelectTask={onSelectTask}
+            onSelectNode={onSelectNode}
+            onDeleteReport={onDeleteReport}
+            onOpenLink={onOpenReportLink}
+          />
+        )}
+      </div>
     </div>
   )
 })

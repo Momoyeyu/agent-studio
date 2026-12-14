@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react'
+import type { ProjectAttentionSummary } from '../workspace-badges.ts'
 import { ProjectRail } from './ProjectRail.tsx'
 import { isSkillSyncHealthy } from './settings/settings-sections.ts'
 import { WorkspaceBody } from './WorkspaceBody.tsx'
@@ -12,6 +13,11 @@ const WorkspaceDialogs = lazy(() =>
 
 export const preloadWorkspaceDialogs = loadWorkspaceDialogs
 
+type WorkspaceContentProps = WorkspaceShellProps & {
+  attentionByProject: ReadonlyMap<string, ProjectAttentionSummary>
+  onOpenReportLink: (url: string) => void
+}
+
 const WorkspacePanelsRow = ({
   store,
   selection,
@@ -22,8 +28,9 @@ const WorkspacePanelsRow = ({
   lifecycle,
   theme,
   actions,
+  attentionByProject,
   onOpenReportLink,
-}: WorkspaceShellProps & { onOpenReportLink: (url: string) => void }) => {
+}: WorkspaceContentProps) => {
   const { project, task, node, rootNode, handoff, interaction } = selection
   const showSkillDot =
     skillReminder.skillStatus !== null && !isSkillSyncHealthy(skillReminder.skillStatus)
@@ -33,6 +40,7 @@ const WorkspacePanelsRow = ({
       <ProjectRail
         projects={store.projects}
         selectedProjectId={store.selectedProjectId}
+        attentionByProject={attentionByProject}
         settingsOpen={settings.settingsOpen}
         settingsGearRef={settings.settingsGearRef}
         theme={theme.theme}
@@ -49,6 +57,8 @@ const WorkspacePanelsRow = ({
         settingsOpen={settings.settingsOpen}
         panels={panels}
         nodes={store.nodes}
+        allNodes={store.allNodes}
+        projectTasks={store.tasks}
         presets={store.presets}
         recoveryStatus={store.recoveryStatus}
         kernelBootId={store.kernelBootId}
@@ -65,7 +75,10 @@ const WorkspacePanelsRow = ({
         error={store.error}
         ready={store.ready}
         reports={store.reports}
+        reportsByTask={store.reportsByTask}
         reportsLoading={store.reportsLoading}
+        reportsLoadingByTask={store.reportsLoadingByTask}
+        onSelectTask={store.setSelectedTaskId}
         onSelectNode={store.selectNodeAndMarkRead}
         onStartNode={actions.startNode}
         onRetryHandoff={lifecycle.retryHandoff}
@@ -120,9 +133,7 @@ const WorkspaceOverlays = ({ store, selection, settings, dialogs }: WorkspaceShe
   </Suspense>
 )
 
-export const WorkspaceContent = (
-  props: WorkspaceShellProps & { onOpenReportLink: (url: string) => void }
-) => (
+export const WorkspaceContent = (props: WorkspaceContentProps) => (
   <>
     <WorkspacePanelsRow {...props} />
     <WorkspaceOverlays {...props} />
