@@ -2,9 +2,13 @@ import { Search } from 'lucide-react'
 import type * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog, cn, Input } from '@/ui'
-import type { CommandPreset, RecoveryStatus, SkillStatus } from '../../../../shared/types.ts'
+import type {
+  CommandPreset,
+  DaemonStatus,
+  RecoveryStatus,
+  SkillStatus,
+} from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import type { DaemonStatus } from '../../daemon-types.ts'
 import type { AppTheme } from '../../theme.ts'
 import { AboutSection } from './AboutSection.tsx'
 import { AppearanceSection } from './AppearanceSection.tsx'

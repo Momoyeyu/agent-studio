@@ -1,14 +1,9 @@
 import { Square } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge, Button, ConfirmDialog, formatErrorMessage, SegmentedControl, useToast } from '@/ui'
+import { type DaemonStatus, isQuitBehavior, type QuitBehavior } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { saveQuitBehavior, stopAllBackgroundAgents } from '../../daemon-status.ts'
-import {
-  type DaemonStatus,
-  isQuitBehavior,
-  type QuitBehavior,
-  readQuitBehavior,
-} from '../../daemon-types.ts'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
 
@@ -48,7 +43,9 @@ const QuitBehaviorRow = () => {
     void api
       .getSettings()
       .then((loaded) => {
-        if (!cancelled && loaded) setBehavior(readQuitBehavior(loaded))
+        if (!cancelled && loaded && isQuitBehavior(loaded.quit_behavior)) {
+          setBehavior(loaded.quit_behavior)
+        }
       })
       .catch(() => {})
     return () => {
