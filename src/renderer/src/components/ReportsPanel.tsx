@@ -1,7 +1,8 @@
 import { ArrowDown, Maximize2, Minimize2, PanelRightClose } from 'lucide-react'
-import { memo, useEffect, useState } from 'react'
+import { memo, useState } from 'react'
 import { Badge, Button, ConfirmDialog, cn, IconButton, ResizeHandle, SegmentedControl } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
+import { useReportsOverlay } from '../hooks/useReportsOverlay.ts'
 import {
   useRelativeClock,
   useReportSenders,
@@ -15,7 +16,6 @@ import {
   type UserReport,
 } from '../reports-types.ts'
 import { ReportCard, type ReportSender, ReportsEmptyState } from './ReportCard.tsx'
-import { shouldRestoreReportsOverlayOnEscape } from './workspace-shortcuts.ts'
 
 export interface ReportsPanelProps {
   taskId: string
@@ -165,21 +165,6 @@ const ReportsList = ({
   </div>
 )
 
-const useReportsOverlayEscape = (overlay: boolean, onExitOverlay: () => void) => {
-  useEffect(() => {
-    if (!overlay) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
-      if (!shouldRestoreReportsOverlayOnEscape(event, event.target)) return
-      event.preventDefault()
-      onExitOverlay()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [overlay, onExitOverlay])
-}
-
 export const ReportsPanel = memo(function ReportsPanel({
   taskId,
   scope,
@@ -214,15 +199,17 @@ export const ReportsPanel = memo(function ReportsPanel({
     lastReportKey
   )
 
-  useReportsOverlayEscape(overlay, onExitOverlay)
+  const panelRef = useReportsOverlay({ overlay, onExitOverlay })
 
   return (
     <aside
+      ref={panelRef}
       id="task-reports-panel"
       aria-label="关键汇报"
+      tabIndex={overlay ? -1 : undefined}
       data-reports-mode={overlay ? 'overlay' : 'docked'}
       className={cn(
-        'flex flex-col border-l border-line bg-panel',
+        'flex flex-col border-l border-line bg-panel focus:outline-none',
         overlay ? 'absolute inset-y-0 right-0 z-30 shadow-modal' : 'relative shrink-0'
       )}
       style={{ width }}
