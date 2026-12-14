@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
-import {
-  extractFreshClaudeSessionId,
-  findArgSessionId,
-  syncCommandSessionId,
-  withFreshClaudeSessionId,
-} from '../shared/handoff-command.ts'
+import { findArgSessionId, syncCommandSessionId } from '../shared/handoff-command.ts'
 import {
   inferPresetFromStartupCommand,
   normalizeExecutableName,
@@ -24,6 +19,15 @@ import type {
   ResolvedLaunch,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import {
+  appendMissing,
+  hasExplicitResumeArgs,
+  hasResumeArgs,
+  pinFreshClaudeCommand,
+  type ResumeTargetOptions,
+  resolveResumeTarget,
+  stripImplicitContinueArgs,
+} from './launch-args.ts'
 
 export { inferPresetFromStartupCommand, splitCommandLine } from '../shared/presets.ts'
 
@@ -187,69 +191,6 @@ export const resolvePreset = (
   return { preset, capabilities }
 }
 
-const appendMissing = (base: string[], extra: string[]): string[] => {
-  const seen = new Set(base)
-  const added: string[] = []
-  for (let i = 0; i < extra.length; i++) {
-    const token = extra[i]
-    if (!token) continue
-    const nextToken = extra[i + 1]
-    const takesValue =
-      token.startsWith('--') &&
-      !token.includes('=') &&
-      typeof nextToken === 'string' &&
-      !nextToken.startsWith('-')
-    if (!seen.has(token)) {
-      added.push(token)
-      seen.add(token)
-      if (takesValue && nextToken !== undefined) {
-        i++
-        added.push(nextToken)
-      }
-    } else if (takesValue) {
-      i++
-    }
-  }
-  return base.concat(added)
-}
-
-const IMPLICIT_CONTINUE_ARGS = new Set(['--continue', '-c', '--last'])
-
-const hasExplicitResumeArgs = (args: string[]): boolean => {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? ''
-    if (/^(?:--resume|--session|--conversation|-r|-S)=.+/.test(arg)) return true
-    if (['--resume', '-r', '--session', '-S', '--conversation', 'resume'].includes(arg)) {
-      const next = args[i + 1]
-      if (next && !next.startsWith('-')) return true
-    }
-  }
-  return false
-}
-
-const hasResumeArgs = (args: string[]): boolean =>
-  hasExplicitResumeArgs(args) ||
-  args.some((arg) => IMPLICIT_CONTINUE_ARGS.has(arg) || arg === 'resume')
-
-// Preset args such as `claude -c` or `codex resume --last` mean "latest in cwd"; when the node
-// already tracks a session_id, pin the launch to that exact session instead.
-const stripImplicitContinueArgs = (args: string[]): string[] => {
-  const out: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] ?? ''
-    if (IMPLICIT_CONTINUE_ARGS.has(arg)) continue
-    if (arg === 'resume') {
-      const next = args[i + 1]
-      if (!next || next === '--last' || next === '-c') {
-        if (next) i++
-        continue
-      }
-    }
-    out.push(arg)
-  }
-  return out
-}
-
 export const resolveSessionCapturePreset = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
@@ -291,64 +232,76 @@ export const resolveSessionCapturePreset = (
   return resolvedPreset
 }
 
+const buildCustomCommandLaunch = (
+  db: StudioDb,
+  node: Pick<AgentNode, 'preset_id' | 'session_id'> & { startup_command: string },
+  customCommand: string,
+  options: ResumeTargetOptions
+): ResolvedLaunch => {
+  const shellLaunch = createShellLaunch(customCommand)
+  const presets = db.listPresets()
+  const inferred = inferPresetFromStartupCommand(presets, customCommand)
+  let fallbackPreset: CommandPreset | null = inferred.preset
+  let fallbackCaps: PresetCapabilities | null = inferred.capabilities
+  if (!fallbackPreset && node.preset_id && node.preset_id !== 'custom') {
+    try {
+      const resolved = resolvePreset(db, node.preset_id, presets)
+      fallbackPreset = resolved.preset
+      fallbackCaps = fallbackCaps ?? resolved.capabilities
+    } catch {
+      // Ignore unknown preset fallback when custom startup_command is explicit
+    }
+  }
+  let freshSessionId: string | null = null
+  let resolvedCustomCommand = customCommand
+  const brand = fallbackCaps?.brand ?? inferred.brand
+  const { resumeSessionId, unmaterializedId } = resolveResumeTarget(
+    node.session_id?.trim() || null,
+    brand,
+    Boolean(fallbackCaps?.resume_args),
+    options
+  )
+  if (resumeSessionId && fallbackCaps?.resume_args) {
+    resolvedCustomCommand = syncCommandSessionId(
+      customCommand,
+      resumeSessionId,
+      fallbackCaps.resume_args
+    )
+  } else if (fallbackCaps?.brand === 'claude') {
+    const pinned = pinFreshClaudeCommand(customCommand, unmaterializedId, randomUUID)
+    resolvedCustomCommand = pinned.command
+    freshSessionId = pinned.freshSessionId
+  }
+  return {
+    command: shellLaunch.command,
+    args: shellLaunch.args.map((arg, idx) =>
+      idx === shellLaunch.args.length - 1 ? resolvedCustomCommand : arg
+    ),
+    env: fallbackPreset ? { ...fallbackPreset.env } : {},
+    brand,
+    capabilities: fallbackCaps,
+    freshSessionId,
+  }
+}
+
 export const buildNodeLaunch = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'model' | 'mode' | 'session_id'> & {
     startup_command?: string | null
   },
-  options: { resume?: boolean } = {}
+  options: ResumeTargetOptions = {}
 ): ResolvedLaunch => {
   const customCommand = node.startup_command?.trim()
   if (customCommand) {
-    const shellLaunch = createShellLaunch(customCommand)
-    const presets = db.listPresets()
-    const inferred = inferPresetFromStartupCommand(presets, customCommand)
-    let fallbackPreset: CommandPreset | null = inferred.preset
-    let fallbackCaps: PresetCapabilities | null = inferred.capabilities
-    if (!fallbackPreset && node.preset_id && node.preset_id !== 'custom') {
-      try {
-        const resolved = resolvePreset(db, node.preset_id, presets)
-        fallbackPreset = resolved.preset
-        fallbackCaps = fallbackCaps ?? resolved.capabilities
-      } catch {
-        // Ignore unknown preset fallback when custom startup_command is explicit
-      }
-    }
-    let freshSessionId: string | null = null
-    let resolvedCustomCommand = customCommand
-    const isResumeLaunch =
-      options.resume !== false && Boolean(node.session_id?.trim() && fallbackCaps?.resume_args)
-    if (isResumeLaunch && node.session_id && fallbackCaps?.resume_args) {
-      resolvedCustomCommand = syncCommandSessionId(
-        customCommand,
-        node.session_id,
-        fallbackCaps.resume_args
-      )
-    } else if (fallbackCaps?.brand === 'claude') {
-      const existingId = extractFreshClaudeSessionId(customCommand)
-      if (existingId) {
-        freshSessionId = existingId
-      } else {
-        const nextSessionId = randomUUID()
-        const updated = withFreshClaudeSessionId(customCommand, nextSessionId)
-        if (updated !== customCommand) {
-          resolvedCustomCommand = updated
-          freshSessionId = nextSessionId
-        }
-      }
-    }
-    return {
-      command: shellLaunch.command,
-      args: shellLaunch.args.map((arg, idx) =>
-        idx === shellLaunch.args.length - 1 ? resolvedCustomCommand : arg
-      ),
-      env: fallbackPreset ? { ...fallbackPreset.env } : {},
-      brand: fallbackCaps?.brand ?? inferred.brand,
-      capabilities: fallbackCaps,
-      freshSessionId,
-    }
+    return buildCustomCommandLaunch(
+      db,
+      { preset_id: node.preset_id, session_id: node.session_id, startup_command: customCommand },
+      customCommand,
+      options
+    )
   }
 
+  const trackedSessionId = node.session_id?.trim() || null
   const { preset, capabilities } = resolvePreset(db, node.preset_id)
   let args = [...preset.args]
   const mode: PermissionMode = node.mode ?? 'default'
@@ -365,13 +318,23 @@ export const buildNodeLaunch = (
   if (capabilities && node.model && capabilities.model_args) {
     args = appendMissing(args, capabilities.model_args(node.model))
   }
+  const brand = capabilities?.brand ?? preset.id
+  const { resumeSessionId, unmaterializedId } = resolveResumeTarget(
+    trackedSessionId,
+    brand,
+    Boolean(capabilities?.resume_args),
+    options
+  )
   if (
+    trackedSessionId &&
+    !resumeSessionId &&
     options.resume !== false &&
-    node.session_id &&
-    capabilities?.resume_args &&
-    !hasExplicitResumeArgs(args)
+    capabilities?.resume_args
   ) {
-    args = [...stripImplicitContinueArgs(args), ...capabilities.resume_args(node.session_id)]
+    args = stripImplicitContinueArgs(args)
+  }
+  if (resumeSessionId && capabilities?.resume_args && !hasExplicitResumeArgs(args)) {
+    args = [...stripImplicitContinueArgs(args), ...capabilities.resume_args(resumeSessionId)]
   }
   let freshSessionId: string | null = null
   if (
@@ -383,7 +346,7 @@ export const buildNodeLaunch = (
     if (existing.sessionId) {
       freshSessionId = existing.sessionId
     } else if (!existing.present) {
-      freshSessionId = randomUUID()
+      freshSessionId = unmaterializedId ?? randomUUID()
       args = [...args, '--session-id', freshSessionId]
     }
   }
@@ -391,7 +354,7 @@ export const buildNodeLaunch = (
     command: preset.command,
     args,
     env: { ...preset.env },
-    brand: capabilities?.brand ?? preset.id,
+    brand,
     capabilities,
     freshSessionId,
   }
