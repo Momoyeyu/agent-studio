@@ -128,6 +128,20 @@ export const shouldDeferSameCwdSessionCandidate = (
     return anchor - SESSION_CLOCK_SKEW_MS
   }
 
+  if (selfResumeWindow) {
+    // Lineage and parentId already matched above; without either, an mtime-only match could be a
+    // settled sibling's fresh transcript. Require prompt evidence tied to this node and no peer.
+    const peerMatched = peers.some((peer) =>
+      matchRecentSessionPrompt(candidate.userPrompts, peer.recentPrompts, promptEvidenceSince(peer))
+    )
+    const selfMatched = matchRecentSessionPrompt(
+      candidate.userPrompts,
+      self.recentPrompts,
+      promptEvidenceSince(self)
+    )
+    if (!selfMatched || peerMatched) return true
+  }
+
   if (pendingPeers.length > 0 && (candidate.userPrompts?.length ?? 0) > 0) {
     const peerMatched = pendingPeers.some((peer) =>
       matchRecentSessionPrompt(candidate.userPrompts, peer.recentPrompts, promptEvidenceSince(peer))

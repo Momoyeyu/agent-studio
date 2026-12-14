@@ -254,7 +254,7 @@ describe('same-cwd contested session arbitration', () => {
     ).toBe(false)
   })
 
-  it('honors the 10s startup resume window on candidate mtime for forking vs in-place brands', () => {
+  it('requires lineage, parentId, or unique prompt evidence inside the 10s resume window when same-cwd peers exist', () => {
     const t0 = 2_000_000
     const peers = [makePeer({ nodeId: 'n-peer', boundSessionId: ID_C })]
     const restarted = makePeer({
@@ -263,18 +263,45 @@ describe('same-cwd contested session arbitration', () => {
       boundSessionId: ID_A,
       hasCapturedSessionSinceStart: false,
     })
-    const defersAt = (self: SessionPeerState, offsetMs: number) =>
+    const defersAt = (
+      self: SessionPeerState,
+      offsetMs: number,
+      extra: Partial<Parameters<typeof shouldDeferSameCwdSessionCandidate>[2]> = {},
+      peerList = peers
+    ) =>
       shouldDeferSameCwdSessionCandidate(
         self,
-        peers,
-        { id: ID_B, mtimeMs: t0 + offsetMs },
+        peerList,
+        { id: ID_B, mtimeMs: t0 + offsetMs, ...extra },
         t0 + offsetMs
       )
 
-    // Inside 10s a restarted Claude node may accept its own copy-fork; first capture closes it.
-    expect(defersAt(restarted, 9_999)).toBe(false)
+    // A sibling's brand-new transcript inside 10s must not be stolen on mtime alone.
+    expect(defersAt(restarted, 9_999)).toBe(true)
     expect(defersAt(restarted, 10_000)).toBe(true)
     expect(defersAt({ ...restarted, hasCapturedSessionSinceStart: true }, 1_000)).toBe(true)
+    // Positive transcript lineage or fork parentId proves ownership immediately.
+    expect(defersAt(restarted, 1_000, { lineageMatch: true })).toBe(false)
+    expect(defersAt(restarted, 1_000, { parentId: ID_A })).toBe(false)
+    expect(defersAt(restarted, 1_000, { parentId: ID_C })).toBe(true)
+    // A unique prompt submitted by this node also proves ownership; a shared prompt does not.
+    const prompted = {
+      ...restarted,
+      recentPrompts: [{ text: 'continue', submittedAt: t0 + 200 }],
+    }
+    expect(defersAt(prompted, 1_000, { userPrompts: ['continue'] })).toBe(false)
+    const bothPrompted = [
+      makePeer({
+        nodeId: 'n-peer',
+        startedAt: t0,
+        boundSessionId: ID_C,
+        hasCapturedSessionSinceStart: false,
+        recentPrompts: [{ text: 'continue', submittedAt: t0 + 250 }],
+      }),
+    ]
+    expect(defersAt(prompted, 1_000, { userPrompts: ['continue'] }, bothPrompted)).toBe(true)
+    // With no same-cwd peers, the startup window still accepts the node's own fork directly.
+    expect(defersAt(restarted, 5_000, {}, [])).toBe(false)
     // In-place brands (agy/gemini/kimi) never enter a startup resume window for new files.
     expect(defersAt({ ...restarted, brand: 'agy' }, 1_000)).toBe(true)
   })

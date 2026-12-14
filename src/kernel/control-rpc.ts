@@ -1,3 +1,4 @@
+import { isQuitBehavior } from '../shared/daemon.ts'
 import type { AgentNode, CommandPresetInput, PermissionMode, StudioEvent } from '../shared/types.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { resolveCliEntry } from './paths.ts'
@@ -70,6 +71,7 @@ const systemRoutes: Record<string, RpcHandler> = {
     service.updateSettings({
       auto_restore_on_startup: optionalBoolean(body.auto_restore_on_startup),
       auto_continue_interrupted: optionalBoolean(body.auto_continue_interrupted),
+      quit_behavior: isQuitBehavior(body.quit_behavior) ? body.quit_behavior : undefined,
     })
   ),
   'recovery.status': master((_body, { service }) => service.getRecoveryStatus()),
