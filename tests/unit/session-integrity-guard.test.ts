@@ -11,6 +11,8 @@ import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { SessionBindingArbiter } from '../../src/kernel/session-binding.ts'
 import { createClaudeLineageTracker } from '../../src/kernel/session-capture/claude.ts'
 import { startSessionCapture } from '../../src/kernel/session-capture.ts'
+import { launchPinsSession } from '../../src/kernel/session-startup-lock.ts'
+import { quoteCommandArg } from '../../src/shared/command-tokens.ts'
 import { commandPinsSessionId } from '../../src/shared/handoff-command.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../src/shared/types.ts'
@@ -433,6 +435,24 @@ describe('BUG-C launch command pinning & startup lock', () => {
     expect(commandPinsSessionId(`claude --session-id ${uuid}`, uuid)).toBe(true)
     expect(commandPinsSessionId('claude --session-id not-a-uuid', 'not-a-uuid')).toBe(false)
     expect(commandPinsSessionId('claude --resume other-id', id)).toBe(false)
+    const winNode = 'C:\\Program Files\\nodejs\\node.exe'
+    expect(commandPinsSessionId(`${quoteCommandArg(winNode)} wrapper.mjs --resume ${id}`, id)).toBe(
+      false
+    )
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const cwd = makeDir('studio-bugc-win-')
+    const { root } = seedTask(db, cwd, 't-win')
+    db.upsertPreset({
+      id: 'node-claude',
+      base_preset_id: 'claude',
+      display_name: 'Node wrapper',
+      command: winNode,
+      args: ['wrapper.mjs'],
+    })
+    const wrapped = { ...root, preset_id: 'node-claude', session_id: id }
+    const launch = buildNodeLaunch(db, wrapped, { resume: true })
+    expect(launchPinsSession(db, wrapped, id, launch)).toBe(false)
   })
 
   it('rewrites preset and simple-command bare -c/--continue to --resume <id>, and locks when unpinned', () => {
