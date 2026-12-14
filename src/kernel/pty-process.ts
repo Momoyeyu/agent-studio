@@ -111,6 +111,25 @@ export class PtyProcessSupervisor {
     })
   }
 
+  killOrphan(proc: IPty): void {
+    try {
+      if (process.platform !== 'win32' && proc.pid > 0) {
+        try {
+          process.kill(-proc.pid, 'SIGKILL')
+        } catch {
+          proc.kill('SIGKILL')
+        }
+      } else {
+        proc.kill()
+      }
+    } catch {
+      // Already exited.
+    }
+    if (process.platform === 'win32' && isPidAlive(proc.pid)) {
+      void killProcessTreeWindows(proc.pid)
+    }
+  }
+
   async stop(liveNode: LiveNode, options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
     if (options?.graceful) {
       await this.stopGracefully(liveNode, options.waitMs)
