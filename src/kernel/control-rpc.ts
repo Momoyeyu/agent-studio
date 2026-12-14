@@ -113,7 +113,9 @@ const projectTaskRoutes: Record<string, RpcHandler> = {
   'task.rename': master((body, { service }) =>
     service.renameTask(String(body.id), String(body.name ?? ''))
   ),
-  'task.delete': master((body, { service }) => service.deleteTask(String(body.id))),
+  'task.delete': master((body, { service }) =>
+    service.deleteTask(String(body.id), { cleanupWorktrees: body.cleanup_worktrees === true })
+  ),
 }
 
 const nodeRoutes: Record<string, RpcHandler> = {
@@ -178,6 +180,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
     service.deleteNode(resolveTaskScope(ctx, body), String(body.target ?? ''), {
       recursive: body.recursive === true,
       callerId: ctx.node?.id ?? null,
+      cleanupWorktrees: body.cleanup_worktrees === true,
     }),
   'node.setSession': (ctx, body, { service }) => {
     assertMaster(ctx)
