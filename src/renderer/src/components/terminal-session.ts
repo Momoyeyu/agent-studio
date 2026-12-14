@@ -3,7 +3,6 @@ import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
-import { TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { TerminalImeContextHandle } from './ime-context.ts'
@@ -21,6 +20,7 @@ import {
   TERMINAL_LINK_URL_RE,
 } from './terminal-shortcuts.ts'
 import { detachWebgl, type WebglBinding } from './terminal-webgl.ts'
+import { writeTerminalBatch } from './terminal-write-batch.ts'
 
 export interface PendingChunk {
   data: string
@@ -216,27 +216,13 @@ export const isSameTerminalTarget = (a: AgentNode | null, b: AgentNode | null): 
     a?.preset_id === b?.preset_id &&
     a?.startup_command === b?.startup_command)
 
-// During cold recovery, hold the hydrated disk-tail frame until the respawned CLI's first output
-// arrives so the terminal doesn't flash blank while the transcript loads; offsets still advance.
 const writeBatch = (session: TerminalSession, batch: string) => {
-  if (!batch) return
-  const resetIndex = batch.lastIndexOf(TERMINAL_SESSION_RESET)
-  if (resetIndex !== -1) {
-    const afterReset = batch.slice(resetIndex + TERMINAL_SESSION_RESET.length)
-    if (!afterReset && !session.recoveryResetPending && session.shouldDeferReset?.()) {
-      session.recoveryResetPending = true
-      return
-    }
-    session.recoveryResetPending = false
-    resetTerminalSessionState(session)
-    if (afterReset) session.term.write(afterReset)
-    return
-  }
-  if (session.recoveryResetPending) {
-    session.recoveryResetPending = false
-    resetTerminalSessionState(session)
-  }
-  session.term.write(batch)
+  writeTerminalBatch(
+    session,
+    batch,
+    () => resetTerminalSessionState(session),
+    (data) => session.term.write(data)
+  )
 }
 
 export const flushTerminalWrites = (session: TerminalSession) => {
