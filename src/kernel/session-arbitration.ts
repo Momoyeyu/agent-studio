@@ -71,6 +71,32 @@ const isPeerStartupResumePending = (peer: SessionPeerState, now: number): boolea
   peer.lastSessionSignalAt < peer.startedAt &&
   now - peer.startedAt < STARTUP_SESSION_BIND_WINDOW_MS
 
+export const isStartupResuming = (peer: SessionPeerState): boolean =>
+  Boolean(peer.boundSessionId) && !peer.hasCapturedSessionSinceStart
+
+export const expectsSessionContinuation = (peer: SessionPeerState, now = Date.now()): boolean =>
+  isPeerSwitchPending(peer, now) || isPeerStartupResumePending(peer, now)
+
+// File lineage alone does not prove intent: a settled peer's file may have been resumed by
+// someone else (`/resume S_B`). Only yield to a peer that is itself expecting a continuation,
+// unless self has no lineage claim of its own (e.g. an unbound node seeing a peer's compact).
+export const shouldYieldLineageToPeer = (
+  self: SessionPeerState,
+  peer: SessionPeerState,
+  selfLineageMatch: boolean,
+  now = Date.now()
+): boolean => {
+  if (!peer.boundSessionId || isPeerSwitchPending(self, now)) return false
+  if (!selfLineageMatch) return true
+  if (isStartupResuming(self) && isStartupResuming(peer)) return false
+  return expectsSessionContinuation(peer, now)
+}
+
+const hasEarlierStartupResumePeer = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[]
+): boolean => peers.some((peer) => isStartupResuming(peer) && peer.nodeId < self.nodeId)
+
 const summarizePromptMatch = (
   self: SessionPeerState,
   peers: readonly SessionPeerState[],
@@ -120,14 +146,6 @@ export const shouldDeferSameCwdSessionCandidate = (
     if (now - self.startedAt < EXPECTED_SESSION_GRACE_MS) return true
   }
 
-  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
-  if (candidate.parentId) {
-    if (candidate.parentId === self.boundSessionId) return false
-    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
-  }
-  if (candidate.lineageMatch && self.boundSessionId) return false
-  if (candidate.peerLineageMatch) return true
-
   const selfInitial = !self.boundSessionId && !self.hasCapturedSessionSinceStart
   const selfSwitch = isPeerSwitchPending(self, now)
   // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
@@ -138,6 +156,24 @@ export const shouldDeferSameCwdSessionCandidate = (
     !RESUME_IN_PLACE_BRANDS.has(self.brand) &&
     !self.hasCapturedSessionSinceStart &&
     !selfSwitch
+
+  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
+  if (candidate.parentId) {
+    if (candidate.parentId === self.boundSessionId) return false
+    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
+  }
+  // A settled node must not claim a fork of its own file that another node resumed; startup-resume
+  // siblings sharing a tipUuid fall through to prompt evidence instead of mutually vetoing.
+  const bothStartupResuming = selfStartupResume && peers.some(isStartupResuming)
+  if (
+    candidate.lineageMatch &&
+    self.boundSessionId &&
+    expectsSessionContinuation(self, now) &&
+    !bothStartupResuming
+  ) {
+    return false
+  }
+  if (candidate.peerLineageMatch) return true
 
   if (!selfInitial && !selfSwitch && !selfStartupResume) return true
   // Terminal output can echo another node's resume hint; in a shared cwd, only verified files bind.
@@ -164,16 +200,31 @@ export const shouldDeferSameCwdSessionCandidate = (
     if (
       match.selfAuto &&
       !match.pendingExclusivePeer &&
-      (match.competingAutoPeers === 0 || selfInitial)
+      (match.competingAutoPeers === 0 ||
+        selfInitial ||
+        now - self.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) &&
+      !(selfStartupResume && hasEarlierStartupResumePeer(self, peers))
     ) {
       return false
     }
     return selfStartupResume || pendingPeers.length > 0
   }
 
-  // Startup-resumed nodes with no lineage, parentId, or prompt evidence never steal a peer's
-  // promptless transcript; prompt evidence above still lets slow starters claim after the window.
-  if (selfStartupResume) return true
+  // Startup-resumed nodes hold back briefly for a peer's distinct prompt when there is no lineage,
+  // parentId, or prompt evidence. Once past the bind window, the lowest unclaimed nodeId breaks
+  // symmetric ties so restored nodes never stay frozen on their pre-resume session id.
+  if (selfStartupResume) {
+    if (
+      !candidate.lineageMatch &&
+      (!peers.some(isStartupResuming) || pendingPeers.some((peer) => !isStartupResuming(peer)))
+    ) {
+      return true
+    }
+    return (
+      now - self.startedAt < STARTUP_SESSION_BIND_WINDOW_MS ||
+      hasEarlierStartupResumePeer(self, peers)
+    )
+  }
 
   if (pendingPeers.length > 0) {
     // Multiple peers are waiting for an initial bind or /clear switch, and this candidate has
