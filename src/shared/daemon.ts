@@ -22,3 +22,14 @@ export interface KernelHealth {
   pid: number
   attached: boolean
 }
+
+export interface KernelDaemonRegistration {
+  pid: number
+  url: string
+  token: string
+  protocol_version: number
+  app_version: string
+  db_path: string
+  started_at: number
+  heartbeat_at: number
+}

@@ -3,6 +3,7 @@ import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { StudioEvent } from '../shared/types.ts'
+import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
 import {
   cliBinDir,
@@ -50,6 +51,7 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
     interactionCleared: (nodeId, taskId) =>
       broadcast({ type: 'interaction_cleared', node_id: nodeId, task_id: taskId }),
     recovery: (status) => broadcast({ type: 'recovery', status }),
+    daemon: (status) => broadcast({ type: 'daemon', status }),
   }
   return {
     events,
@@ -66,6 +68,7 @@ const createShutdown = (input: {
   db: StudioDb
   pty: PtyManager
   recovery: RecoveryManager
+  daemon: DaemonController
   server: ControlServerHandle
 }): (() => Promise<void>) => {
   let shutdownPromise: Promise<void> | null = null
@@ -80,6 +83,7 @@ const createShutdown = (input: {
       }
       await input.pty.stopAll({ graceful: true })
       await input.server.close()
+      input.daemon.close()
       input.db.close()
     })()
     return shutdownPromise
@@ -91,7 +95,9 @@ export const bootstrapKernel = async (
     dbPath?: string
     masterToken?: string
     autoRestore?: boolean
+    daemonMode?: boolean
     recoveryOptions?: RecoveryManagerOptions
+    onDetachStdin?: () => void
     onShutdownRequest?: () => void
   } = {}
 ) => {
@@ -144,14 +150,29 @@ export const bootstrapKernel = async (
     options.recoveryOptions
   )
   service = new StudioService(db, pty, bus.events, recovery)
+  const daemon = new DaemonController({
+    db,
+    pty,
+    recovery,
+    dbPath,
+    broadcast: (status) => bus.events.daemon?.(status),
+    onNodesChanged: (taskId) => bus.events.nodes(taskId),
+    onDetach: options.onDetachStdin,
+    requestShutdown: () => options.onShutdownRequest?.(),
+  })
+  service.daemonStatus = () => daemon.status()
 
   const server = await startControlServer({
     service,
     masterToken,
+    daemon,
     onShutdown: () => options.onShutdownRequest?.(),
   })
   serverUrl = server.url
   bus.bind(server)
+  if (options.daemonMode) {
+    daemon.register(server.url, masterToken)
+  }
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {
@@ -164,10 +185,11 @@ export const bootstrapKernel = async (
     pty,
     service,
     recovery,
+    daemon,
     server,
     masterToken,
     binDir: shimDir,
-    shutdown: createShutdown({ db, pty, recovery, server }),
+    shutdown: createShutdown({ db, pty, recovery, daemon, server }),
   }
 }
 
@@ -177,8 +199,10 @@ const isMain = (() => {
 })()
 
 if (isMain) {
+  const daemonMode = isDaemonMode()
   let shuttingDown = false
   let shutdownFn: () => Promise<void> = async () => {}
+  let detachStdin: (() => void) | undefined
   const shutdown = async () => {
     if (shuttingDown) return
     shuttingDown = true
@@ -191,20 +215,35 @@ if (isMain) {
       process.exit(0)
     }
   }
-  const kernel = await bootstrapKernel({ onShutdownRequest: () => void shutdown() })
+  const kernel = await bootstrapKernel({
+    daemonMode,
+    onDetachStdin: () => detachStdin?.(),
+    onShutdownRequest: () => void shutdown(),
+  })
   shutdownFn = kernel.shutdown
+  if (daemonMode) {
+    // Parent Electron may exit while the daemon stays resident; never crash on EPIPE.
+    process.stdout.on('error', () => undefined)
+    process.stderr.on('error', () => undefined)
+  }
   process.stdout.write(
     `${JSON.stringify({
       type: 'studio-kernel-ready',
       url: kernel.server.url,
-      token: kernel.masterToken,
+      ...(daemonMode ? {} : { token: kernel.masterToken }),
     })}\n`
   )
   process.on('SIGINT', () => void shutdown())
   process.on('SIGTERM', () => void shutdown())
   if (process.stdin instanceof Socket) {
-    process.stdin.on('end', () => void shutdown())
-    process.stdin.on('close', () => void shutdown())
+    const onStdinEnd = () => void shutdown()
+    detachStdin = () => {
+      process.stdin.off('end', onStdinEnd)
+      process.stdin.off('close', onStdinEnd)
+      process.stdin.pause()
+    }
+    process.stdin.on('end', onStdinEnd)
+    process.stdin.on('close', onStdinEnd)
     process.stdin.resume()
   }
 }
