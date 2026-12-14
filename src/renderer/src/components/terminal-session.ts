@@ -4,6 +4,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import { TERMINAL_SESSION_RESET } from '../../../shared/terminal.ts'
+import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { TerminalImeContextHandle } from './ime-context.ts'
 import {
@@ -50,6 +51,8 @@ export interface TerminalSession {
   wasLive: boolean
   wasAtBottom: boolean
   savedViewportY: number
+  recoveryResetPending: boolean
+  shouldDeferReset: (() => boolean) | null
 }
 
 export const MAX_CACHED_SESSIONS = 6
@@ -177,6 +180,8 @@ export const createTerminalSession = (
     wasLive: isLive,
     wasAtBottom: true,
     savedViewportY: 0,
+    recoveryResetPending: false,
+    shouldDeferReset: null,
   }
   term.onData(onInput)
   registerKittyParserHandlers(session)
@@ -192,16 +197,44 @@ export const resetTerminalSessionState = (session: TerminalSession) => {
   session.lastSentRows = 0
   session.wasAtBottom = true
   session.savedViewportY = 0
+  session.recoveryResetPending = false
 }
 
+export const resetForRehydrate = (session: TerminalSession) => {
+  session.stale = false
+  session.hydrated = false
+  session.pendingChunks = []
+  cancelPendingWrites(session)
+  resetTerminalSessionState(session)
+}
+
+export const isSameTerminalTarget = (a: AgentNode | null, b: AgentNode | null): boolean =>
+  a === b ||
+  (a?.id === b?.id &&
+    a?.task_id === b?.task_id &&
+    a?.cwd === b?.cwd &&
+    a?.preset_id === b?.preset_id &&
+    a?.startup_command === b?.startup_command)
+
+// During cold recovery, hold the hydrated disk-tail frame until the respawned CLI's first output
+// arrives so the terminal doesn't flash blank while the transcript loads; offsets still advance.
 const writeBatch = (session: TerminalSession, batch: string) => {
   if (!batch) return
   const resetIndex = batch.lastIndexOf(TERMINAL_SESSION_RESET)
   if (resetIndex !== -1) {
-    resetTerminalSessionState(session)
     const afterReset = batch.slice(resetIndex + TERMINAL_SESSION_RESET.length)
+    if (!afterReset && !session.recoveryResetPending && session.shouldDeferReset?.()) {
+      session.recoveryResetPending = true
+      return
+    }
+    session.recoveryResetPending = false
+    resetTerminalSessionState(session)
     if (afterReset) session.term.write(afterReset)
     return
+  }
+  if (session.recoveryResetPending) {
+    session.recoveryResetPending = false
+    resetTerminalSessionState(session)
   }
   session.term.write(batch)
 }
