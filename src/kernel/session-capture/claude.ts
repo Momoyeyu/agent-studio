@@ -129,8 +129,9 @@ export const readClaudeTail = (file: string, maxBytes = 65536): ClaudeTail => {
 }
 
 const tailContinuesFrom = (candidate: ClaudeTail, bound: ClaudeTail): boolean => {
+  const boundSummaries = new Set(bound.summaryLinks)
   for (const link of candidate.summaryLinks) {
-    if (bound.uuids.has(link)) return true
+    if (!boundSummaries.has(link) && bound.uuids.has(link)) return true
   }
   for (const record of candidate.recordLinks) {
     if (record.uuid && bound.uuids.has(record.uuid)) continue

@@ -54,6 +54,7 @@ export interface SessionFileMeta {
   id: string | null
   cwd: string | null
   parentId: string | null
+  projectHash?: string | null
   isSubagent: boolean
   pending: boolean
 }
