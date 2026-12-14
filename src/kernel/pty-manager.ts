@@ -7,7 +7,7 @@ import type { StudioDb } from './db.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
 import { isPromptReady, NodeInputWriter } from './input-writer.ts'
-import { detectStaticNodeModel } from './model-discovery.ts'
+import { refreshStaticNodeModel } from './model-discovery.ts'
 import { buildNodeLaunch, resolveSessionCapturePreset } from './presets.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
@@ -22,8 +22,8 @@ import {
   type LiveNode,
   type PtyManagerEvents,
 } from './pty-types.ts'
-import { type ProvisionalSessionPeer, SessionBindingArbiter } from './session-binding.ts'
-import type { SessionCaptureHandle } from './session-capture.ts'
+import { SessionBindingArbiter } from './session-binding.ts'
+import { launchPinsSession } from './session-startup-lock.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -299,60 +299,27 @@ export class PtyManager {
   private async startNodeProcess(
     node: AgentNode,
     launch: ReturnType<typeof buildNodeLaunch>,
-    { incarnation, isCurrent: isCurrentIncarnation }: IncarnationGuard,
+    guard: IncarnationGuard,
     options?: { excludeSessionIds?: string[] }
   ): Promise<void> {
     const nodeId = node.id
     if (this.reuseRunningProcess(node)) return
-
-    const abortCapture = new AbortController()
-    let sessionCapture: SessionCaptureHandle | null = null
-    let releaseProvisional: (() => void) | null = null
-    let liveNodeRef: LiveNode | null = null
-    const abortPreSpawn = () => {
-      releaseProvisional?.()
-      releaseProvisional = null
-      sessionCapture?.stop(false)
-      abortCapture.abort()
-      this.lifecycle.clear(nodeId, incarnation)
-    }
+    let abortPrepared: (() => void) | null = null
 
     try {
       if (!existsSync(node.cwd)) throw new Error(`工作目录不存在：${node.cwd}`)
       const logPath = this.output.logPathFor(node)
       mkdirSync(dirname(logPath), { recursive: true })
 
-      // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
-      // discover wrapper-isolated homes such as harness config dirs.
-      const presets = this.db.listPresets()
-      const resolvedPreset = resolveSessionCapturePreset(this.db, node, launch.brand, presets)
-      const initialSessionId = this.sessions.resolveInitialSessionId(node)
-      this.refreshStaticModel(node, presets, Boolean(initialSessionId))
-
-      const startedAt = Date.now()
-      releaseProvisional = this.sessions.registerProvisionalPeer(
-        this.createProvisionalPeer(node, launch, startedAt, initialSessionId)
-      )
-      // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
-      // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
-      sessionCapture = this.sessions.startCapture(node, {
-        spec: launch.capabilities?.session_capture,
-        brand: launch.brand,
-        preset: resolvedPreset,
-        startedAt,
-        initialSessionId,
-        expectedInitialSessionId: launch.freshSessionId ?? null,
-        signal: abortCapture.signal,
-        excludeSessionIds: options?.excludeSessionIds,
-        getLiveRef: () => liveNodeRef,
-        isActive: () =>
-          liveNodeRef
-            ? isCurrentLiveNode(this.liveNodes, liveNodeRef)
-            : isCurrentIncarnation() && !abortCapture.signal.aborted,
-        trackModel: !node.model?.trim(),
-      })
+      const liveRef: { current: LiveNode | null } = { current: null }
+      const prepared = this.prepareSessionLaunch(node, launch, liveRef, guard, options)
+      abortPrepared = prepared.abort
+      const abortPreSpawn = () => {
+        prepared.abort()
+        this.lifecycle.clear(nodeId, guard.incarnation)
+      }
       const env = await buildSpawnEnv(await this.getEnvForNode(node), launch.env)
-      if (!isCurrentIncarnation()) {
+      if (!guard.isCurrent()) {
         abortPreSpawn()
         return
       }
@@ -365,30 +332,31 @@ export class PtyManager {
         cols: initialSize.cols,
         rows: initialSize.rows,
       })
-      if (!isCurrentIncarnation()) {
+      if (!guard.isCurrent()) {
         abortPreSpawn()
         this.processes.killOrphan(proc)
         return
       }
-      liveNodeRef = createLiveNode(this.screen, {
+      liveRef.current = createLiveNode(this.screen, {
         node,
-        incarnation,
+        incarnation: guard.incarnation,
         capabilities: launch.capabilities,
         freshSessionId: launch.freshSessionId ?? null,
         proc,
         initialSize,
         initialOffset: this.output.offsets.get(nodeId) ?? 0,
         logPath,
-        startedAt,
-        abortCapture,
-        sessionCapture,
-        initialSessionId,
+        startedAt: prepared.startedAt,
+        abortCapture: prepared.abortCapture,
+        sessionCapture: prepared.sessionCapture,
+        initialSessionId: prepared.initialSessionId,
+        pinnedInitialSession: prepared.pinnedInitialSession,
       })
-      releaseProvisional?.()
-      releaseProvisional = null
-      this.registerSpawnedNode(liveNodeRef, startedAt)
+      prepared.releaseProvisional()
+      this.registerSpawnedNode(liveRef.current, prepared.startedAt)
     } catch (error) {
-      abortPreSpawn()
+      abortPrepared?.()
+      this.lifecycle.clear(nodeId, guard.incarnation)
       if (!this.lifecycle.isShuttingDown) {
         this.db.updateNode(nodeId, { status: 'exited', exit_code: -1 })
         this.events.onNodesChanged(node.task_id)
@@ -397,13 +365,27 @@ export class PtyManager {
     }
   }
 
-  private createProvisionalPeer(
+  private prepareSessionLaunch(
     node: AgentNode,
     launch: ReturnType<typeof buildNodeLaunch>,
-    startedAt: number,
-    initialSessionId: string | null
-  ): ProvisionalSessionPeer {
-    return {
+    liveRef: { current: LiveNode | null },
+    guard: IncarnationGuard,
+    options?: { excludeSessionIds?: string[] }
+  ) {
+    // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
+    // discover wrapper-isolated homes such as harness config dirs.
+    const presets = this.db.listPresets()
+    const preset = resolveSessionCapturePreset(this.db, node, launch.brand, presets)
+    const initialSessionId = this.sessions.resolveInitialSessionId(node)
+    if (refreshStaticNodeModel(this.db, node, Boolean(initialSessionId), presets)) {
+      this.events.onNodesChanged(node.task_id)
+    }
+    const pinnedInitialSession = initialSessionId
+      ? launchPinsSession(this.db, node, initialSessionId, launch)
+      : false
+    const startedAt = Date.now()
+    const abortCapture = new AbortController()
+    const releaseProvisional = this.sessions.registerProvisionalPeer({
       nodeId: node.id,
       cwd: node.cwd,
       capabilities: launch.capabilities,
@@ -414,6 +396,36 @@ export class PtyManager {
       hasCapturedSessionSinceStart: false,
       lastSessionSignalAt: 0,
       expectedInitialSessionId: launch.freshSessionId ?? null,
+      pinnedInitialSession,
+    })
+    // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
+    // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
+    const sessionCapture = this.sessions.startCapture(node, {
+      spec: launch.capabilities?.session_capture,
+      brand: launch.brand,
+      preset,
+      startedAt,
+      initialSessionId,
+      expectedInitialSessionId: launch.freshSessionId ?? null,
+      signal: abortCapture.signal,
+      excludeSessionIds: options?.excludeSessionIds,
+      getLiveRef: () => liveRef.current,
+      isActive: () =>
+        liveRef.current ? isCurrentLiveNode(this.liveNodes, liveRef.current) : guard.isCurrent(),
+      trackModel: !node.model?.trim(),
+    })
+    return {
+      startedAt,
+      initialSessionId,
+      pinnedInitialSession,
+      abortCapture,
+      sessionCapture,
+      releaseProvisional,
+      abort: () => {
+        releaseProvisional()
+        sessionCapture?.stop(false)
+        abortCapture.abort()
+      },
     }
   }
 
@@ -466,27 +478,6 @@ export class PtyManager {
     this.cleanupEntry(existing)
     this.input.failDeferredPrompts(existing, new Error('Agent process exited'))
     return false
-  }
-
-  private refreshStaticModel(
-    node: AgentNode,
-    presets: ReturnType<StudioDb['listPresets']>,
-    hasInitialSession: boolean
-  ): void {
-    if (node.model?.trim() || (hasInitialSession && node.detected_model_source === 'session')) {
-      return
-    }
-    const staticModel = detectStaticNodeModel(this.db, node, presets)
-    if (
-      staticModel !== (node.detected_model ?? null) ||
-      (staticModel && node.detected_model_source !== 'config')
-    ) {
-      this.db.updateNode(node.id, {
-        detected_model: staticModel,
-        detected_model_source: staticModel ? 'config' : null,
-      })
-      this.events.onNodesChanged(node.task_id)
-    }
   }
 
   private attachInputWriter(liveNode: LiveNode): void {
