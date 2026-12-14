@@ -248,7 +248,11 @@ export class PtyManager {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
     const launch = buildNodeLaunch(this.db, node, { resume: true })
-    if (!launch.capabilities?.resume_args || launch.freshSessionId) {
+    if (
+      !launch.capabilities?.resume_args ||
+      launch.freshSessionId ||
+      !this.sessions.needsSameCwdStartupLock(node)
+    ) {
       return this.startNodeProcess(nodeId, launch, options)
     }
     return this.sessions.withSameCwdStartupLock(nodeId, node.task_id, node.cwd, () =>

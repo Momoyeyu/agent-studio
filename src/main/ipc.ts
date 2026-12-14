@@ -9,6 +9,7 @@ import {
   ipcMain,
   shell,
 } from 'electron'
+import { isQuitBehavior } from '../shared/daemon.ts'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
 import type { ClipboardImageResult, RecoverySettings, StudioSnapshot } from '../shared/types.ts'
 import { persistClipboardImage, scheduleUnusedClipboardImageCleanup } from './clipboard-image.ts'
@@ -114,6 +115,7 @@ const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<Recover
   ...(typeof input?.auto_continue_interrupted === 'boolean'
     ? { auto_continue_interrupted: input.auto_continue_interrupted }
     : {}),
+  ...(isQuitBehavior(input?.quit_behavior) ? { quit_behavior: input.quit_behavior } : {}),
 })
 
 export const registerIpcHandlers = (
