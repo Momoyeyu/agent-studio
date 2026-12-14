@@ -1,7 +1,10 @@
 import { Terminal } from '@xterm/headless'
 import { describe, expect, it } from 'vitest'
 import {
+  syncTerminalBootId,
+  type TerminalBootOffsets,
   type TerminalResetGate,
+  takeNewChunkText,
   writeTerminalBatch,
 } from '../../src/renderer/src/components/terminal-write-batch.ts'
 import { isNodeRecovering } from '../../src/renderer/src/store-events.ts'
@@ -55,9 +58,16 @@ const readScreen = (term: Terminal): string => {
 const createHarness = (getRecovery: () => RecoveryStatus | null) => {
   const term = new Terminal({ cols: 80, rows: 6, allowProposedApi: true })
   let resets = 0
-  const gate: TerminalResetGate = {
+  const gate: TerminalResetGate & { offsets: TerminalBootOffsets } = {
     recoveryResetPending: false,
     shouldDeferReset: () => isNodeRecovering(getRecovery(), NODE_ID),
+    offsets: { bootId: null, consumedCharOffset: 0, queuedEndOffset: 0 },
+  }
+  const pushChunk = async (chunk: { data: string; endCharOffset: number }, bootId?: string) => {
+    syncTerminalBootId(gate.offsets, bootId)
+    const batch = takeNewChunkText(gate.offsets, chunk)
+    gate.offsets.consumedCharOffset = gate.offsets.queuedEndOffset
+    await push(batch)
   }
   const push = async (batch: string) => {
     let wrote = false
@@ -81,7 +91,7 @@ const createHarness = (getRecovery: () => RecoveryStatus | null) => {
     if (!wrote) onParsed()
     await parsed
   }
-  return { term, gate, push, resets: () => resets }
+  return { term, gate, push, pushChunk, resets: () => resets }
 }
 
 describe('terminal session reset during cold recovery', () => {
@@ -149,6 +159,87 @@ describe('terminal session reset during cold recovery', () => {
     }
     for (const state of ['restored', 'continuing', 'continued', 'failed', 'skipped'] as const) {
       expect(isNodeRecovering(recoveryWith('running', [[NODE_ID, state]]), NODE_ID)).toBe(false)
+    }
+  })
+})
+
+describe('kernel boot_id synchronization', () => {
+  it('resets a stale 500000 offset on boot change so end_offset=120 chunks are accepted', async () => {
+    const { term, gate, push, pushChunk } = createHarness(() => null)
+    try {
+      expect(syncTerminalBootId(gate.offsets, 'boot-1')).toBe(false)
+      gate.offsets.queuedEndOffset = 500_000
+      gate.offsets.consumedCharOffset = 500_000
+      await push('old kernel frame')
+
+      expect(syncTerminalBootId(gate.offsets, 'boot-2')).toBe(true)
+      expect(gate.offsets.bootId).toBe('boot-2')
+      expect(gate.offsets.queuedEndOffset).toBe(0)
+      expect(gate.offsets.consumedCharOffset).toBe(0)
+
+      // Rehydrate lays the new kernel's disk-tail snapshot (101 chars); the next chunk ends at 120.
+      gate.offsets.queuedEndOffset = 101
+      gate.offsets.consumedCharOffset = 101
+      await push('rehydrated disk tail')
+      await pushChunk({ data: 'post-restart output', endCharOffset: 120 }, 'boot-2')
+      expect(gate.offsets.queuedEndOffset).toBe(120)
+      expect(readScreen(term)).toContain('post-restart output')
+
+      const resetData = `${TERMINAL_SESSION_RESET}fresh cli`
+      await pushChunk({ data: resetData, endCharOffset: 120 + resetData.length }, 'boot-2')
+      expect(readScreen(term)).toBe('fresh cli')
+    } finally {
+      term.dispose()
+    }
+  })
+
+  it('preserves offset deduplication while boot_id is unchanged or absent', () => {
+    const offsets: TerminalBootOffsets = {
+      bootId: null,
+      consumedCharOffset: 0,
+      queuedEndOffset: 0,
+    }
+    expect(syncTerminalBootId(offsets, 'boot-1')).toBe(false)
+    offsets.queuedEndOffset = 500_000
+    offsets.consumedCharOffset = 500_000
+
+    expect(syncTerminalBootId(offsets, 'boot-1')).toBe(false)
+    expect(syncTerminalBootId(offsets, undefined)).toBe(false)
+    expect(offsets.queuedEndOffset).toBe(500_000)
+
+    expect(takeNewChunkText(offsets, { data: 'duplicate', endCharOffset: 499_990 })).toBe('')
+    expect(takeNewChunkText(offsets, { data: '0123456789', endCharOffset: 500_005 })).toBe('56789')
+    expect(offsets.queuedEndOffset).toBe(500_005)
+    expect(takeNewChunkText(offsets, { data: 'abcde', endCharOffset: 500_010 })).toBe('abcde')
+  })
+
+  it('keeps the recovery disk-tail preview across a boot change until the first real output', async () => {
+    const recovery = recoveryWith('running', [[NODE_ID, 'starting']])
+    const { term, gate, push, pushChunk, resets } = createHarness(() => recovery)
+    try {
+      syncTerminalBootId(gate.offsets, 'boot-1')
+      gate.offsets.queuedEndOffset = 500_000
+      gate.offsets.consumedCharOffset = 500_000
+
+      // Boot change resets offsets; hydrate lays the unserialized disk tail and arms the gate.
+      expect(syncTerminalBootId(gate.offsets, 'boot-2')).toBe(true)
+      await push('pre-restart disk tail')
+      gate.recoveryResetPending = true
+      expect(readScreen(term)).toContain('pre-restart disk tail')
+
+      const resetEnd = TERMINAL_SESSION_RESET.length + 20
+      await pushChunk({ data: TERMINAL_SESSION_RESET, endCharOffset: resetEnd }, 'boot-2')
+      expect(gate.recoveryResetPending).toBe(true)
+      expect(resets()).toBe(0)
+      expect(readScreen(term)).toContain('pre-restart disk tail')
+
+      const prompt = '\u001b[?2004h❯ '
+      await pushChunk({ data: prompt, endCharOffset: resetEnd + prompt.length }, 'boot-2')
+      expect(gate.recoveryResetPending).toBe(false)
+      expect(resets()).toBe(1)
+      expect(readScreen(term)).toBe('❯')
+    } finally {
+      term.dispose()
     }
   })
 })
