@@ -140,11 +140,8 @@ const useReportsPanelState = (projectId: string | null) => {
     setReportsPanelOpen(false)
   }, [])
   const enterReportsOverlay = useCallback(() => setOverlayOpen(true), [])
+  const exitReportsOverlay = useCallback(() => setOverlayOpen(false), [])
   const { setWidth: setDockedWidth, resetWidth: resetReportsPanelWidth } = docked
-  const exitReportsOverlay = useCallback(() => {
-    setOverlayOpen(false)
-    setDockedWidth(REPORTS_PANEL_DEFAULT_WIDTH)
-  }, [setDockedWidth])
 
   const resize = useReportsPanelResize({
     dockedWidth: docked.width,

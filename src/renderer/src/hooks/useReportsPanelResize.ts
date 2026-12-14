@@ -39,6 +39,7 @@ export const useReportsPanelResize = ({
       let mode: ReportsPanelMode = overlayOpen ? 'overlay' : 'docked'
       let currentWidth = overlayOpen ? overlayWidth : dockedWidth
       const startWidth = currentWidth
+      const startDockedWidth = dockedWidth
       const prevCursor = document.body.style.cursor
       const prevUserSelect = document.body.style.userSelect
       document.body.style.cursor = 'col-resize'
@@ -55,6 +56,9 @@ export const useReportsPanelResize = ({
         )
         if (next.mode === 'overlay' && mode === 'docked') {
           mode = 'overlay'
+          // Undo intermediate docked widths from this drag so the overlay spacer matches the
+          // pre-drag docked slot and the terminal never stays squeezed or jumps on exit.
+          setDockedWidth(startDockedWidth)
           setOverlayOpen(true)
         }
         currentWidth = next.width
