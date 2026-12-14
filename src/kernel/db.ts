@@ -214,11 +214,6 @@ export class StudioDb {
   }
 
   private captureCrashRecoverySnapshot() {
-    const hasPendingShutdown = this.prepare(
-      "SELECT 1 AS found FROM recovery_entries WHERE state = 'pending' AND source = 'shutdown' LIMIT 1"
-    ).get()
-    if (hasPendingShutdown) return
-
     const nodeCols = NODE_COLUMNS.split(',')
       .map((c) => `n.${c.trim()}`)
       .join(', ')
@@ -237,15 +232,25 @@ export class StudioDb {
     const now = Date.now()
     const continueGuardMs = 5 * 60 * 1000
     const previousContinues = new Map<string, number | null>()
+    const pendingShutdown = new Map<string, RecoveryEntry>()
     for (const r of this.prepare(
-      'SELECT node_id, continued_at FROM recovery_entries'
+      'SELECT node_id, continued_at, source, state FROM recovery_entries'
     ).all() as Row[]) {
+      const id = String(r.node_id)
       previousContinues.set(
-        String(r.node_id),
+        id,
         r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at)
       )
+      if (r.source === 'shutdown' && (r.state === 'pending' || r.state === 'starting')) {
+        const existing = this.getRecoveryEntry(id)
+        if (existing) pendingShutdown.set(id, existing)
+      }
     }
     const entries: RecoveryEntry[] = rows.map(({ node, project_id }) => {
+      // Keep nodes that already have a graceful-shutdown entry; backfill the rest after a crash
+      // mid-teardown (or a crash during recovery startup) instead of skipping the whole batch.
+      const existing = pendingShutdown.get(node.id)
+      if (existing) return existing
       const prevContinuedAt = previousContinues.get(node.id) ?? null
       const continuedRecently =
         prevContinuedAt !== null &&
@@ -1259,7 +1264,9 @@ export class StudioDb {
 
   updateRecoveryEntry(
     nodeId: string,
-    patch: Partial<Pick<RecoveryEntry, 'state' | 'error' | 'continued_at' | 'needs_continue'>>
+    patch: Partial<
+      Pick<RecoveryEntry, 'state' | 'error' | 'continued_at' | 'needs_continue' | 'session_id'>
+    >
   ) {
     const entries = Object.entries(patch).filter(([, v]) => v !== undefined)
     if (entries.length === 0) return

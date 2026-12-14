@@ -1,4 +1,13 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -296,7 +305,8 @@ describe('Gemini session capture', () => {
     const fakeHome = makeDir('studio-gemini-home-')
     const geminiHome = join(fakeHome, 'gemini-cli-home')
     const workspace = makeDir('studio-gemini-ws-')
-    const chatsDir = join(geminiHome, 'tmp', 'project-hash-1', 'chats')
+    const projectHash = createHash('sha256').update(realpathSync(workspace)).digest('hex')
+    const chatsDir = join(geminiHome, 'tmp', projectHash, 'chats')
     mkdirSync(chatsDir, { recursive: true })
 
     const startedAt = Date.now()
@@ -306,16 +316,13 @@ describe('Gemini session capture', () => {
     const legacyId = 'dddddddd-4444-4111-8111-444444444444'
 
     const legacyFile = join(chatsDir, `session-1765000000000-${legacyId.slice(0, 8)}.json`)
-    writeFileSync(
-      legacyFile,
-      JSON.stringify({ sessionId: legacyId, projectHash: 'project-hash-1', messages: [] })
-    )
+    writeFileSync(legacyFile, JSON.stringify({ sessionId: legacyId, projectHash, messages: [] }))
     touchAt(legacyFile, startedAt - 60_000)
 
     const firstFile = join(chatsDir, `session-1765000060000-${idA.slice(0, 8)}.jsonl`)
     writeFileSync(
       firstFile,
-      `${JSON.stringify({ sessionId: idA, projectHash: 'project-hash-1', startTime: '2026-12-10T00:00:00Z' })}\n`
+      `${JSON.stringify({ sessionId: idA, projectHash, startTime: '2026-12-10T00:00:00Z' })}\n`
     )
     touchAt(firstFile, startedAt - 10_000)
 
@@ -337,17 +344,23 @@ describe('Gemini session capture', () => {
       const subFile = join(chatsDir, `session-1765000070000-${subagentId.slice(0, 8)}.jsonl`)
       writeFileSync(
         subFile,
-        `${JSON.stringify({ sessionId: subagentId, kind: 'subagent', projectHash: 'project-hash-1' })}\n`
+        `${JSON.stringify({ sessionId: subagentId, kind: 'subagent', projectHash })}\n`
       )
       touchAt(subFile, startedAt + 200)
+      // A chat file from a different project/worktree hash (without cwd) must never be adopted.
+      const foreignDir = join(geminiHome, 'tmp', 'f'.repeat(64), 'chats')
+      mkdirSync(foreignDir, { recursive: true })
+      const foreignFile = join(foreignDir, 'session-1765000075000-99999999.jsonl')
+      writeFileSync(
+        foreignFile,
+        `${JSON.stringify({ sessionId: '99999999-9999-4111-8111-999999999999', projectHash: 'f'.repeat(64) })}\n`
+      )
+      touchAt(foreignFile, startedAt + 500)
       expect(handle.flushNow()).toBe(idA)
       expect(emitted).toEqual([])
 
       const clearFile = join(chatsDir, `session-1765000080000-${idClear.slice(0, 8)}.jsonl`)
-      writeFileSync(
-        clearFile,
-        `${JSON.stringify({ sessionId: idClear, projectHash: 'project-hash-1' })}\n`
-      )
+      writeFileSync(clearFile, `${JSON.stringify({ sessionId: idClear, projectHash })}\n`)
       touchAt(clearFile, startedAt + 1500)
       expect(handle.flushNow()).toBe(idClear)
       expect(emitted).toEqual([idClear])

@@ -4,7 +4,7 @@ import { isAgyConversationInternal } from './agy.ts'
 import type { ClaudeLineageTracker } from './claude.ts'
 import { readCodexSessionMeta } from './codex.ts'
 import { listFilesMatching, sessionIdFromFile } from './fs.ts'
-import { readChatSessionMeta } from './gemini.ts'
+import { chatFileMatchesProject, readChatSessionMeta } from './gemini.ts'
 import { readKimiSessionDirAndCwd } from './kimi.ts'
 import { isQwenSidecarOrRegistry } from './qwen.ts'
 import type { SessionCaptureCandidate, SessionFileMeta, SessionProbeHooks } from './types.ts'
@@ -34,18 +34,21 @@ const readSessionPromptSample = (file: string, brand: string): string[] => {
       headBuf.subarray(0, headRead).toString('utf8'),
       false
     )
-    if (headPrompts.length > 0 || size <= PROMPT_SAMPLE_HEAD_BYTES) return headPrompts
+    if (size <= PROMPT_SAMPLE_HEAD_BYTES) return headPrompts
 
+    // Resumed sessions carry their opening prompts in the head and the latest recovery / user
+    // prompt in the tail; sample both so either end can prove ownership.
     const tailLen = Math.min(size - PROMPT_SAMPLE_HEAD_BYTES, PROMPT_SAMPLE_TAIL_BYTES)
     const tailBuf = Buffer.alloc(tailLen)
     const tailRead = readSync(fd, tailBuf, 0, tailLen, size - tailLen)
     const tailText = tailBuf.subarray(0, tailRead).toString('utf8')
     const firstNewline = tailText.indexOf('\n')
-    return extractSessionUserPrompts(
+    const tailPrompts = extractSessionUserPrompts(
       brand,
       firstNewline >= 0 ? tailText.slice(firstNewline + 1) : tailText,
       false
     )
+    return [...new Set([...headPrompts, ...tailPrompts])]
   } catch {
     return []
   } finally {
@@ -126,7 +129,9 @@ export const inspectSessionFile = (
     return inspectChatMeta(readCodexSessionMeta(file), file, normalizedCwd)
   }
   if (brand === 'gemini' || brand === 'qwen') {
-    return inspectChatMeta(readChatSessionMeta(file), file, normalizedCwd)
+    const meta = readChatSessionMeta(file)
+    if (!chatFileMatchesProject(file, meta, normalizedCwd)) return { kind: 'skip' }
+    return inspectChatMeta(meta, file, normalizedCwd)
   }
   return { kind: 'candidate', id: sessionIdFromFile(file), parentId: null }
 }
