@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -89,7 +90,7 @@ const createShutdown = (input: {
       } catch {
         // Best-effort recovery snapshot before graceful teardown.
       }
-      await input.pty.stopAll({ graceful: true })
+      await input.pty.stopAll({ graceful: true, permanent: true })
       // Graceful stop flushes late /clear or newly captured transcripts; persist the final IDs.
       for (const entry of snapshot) {
         const finalSessionId = input.db.getNode(entry.node_id)?.session_id ?? null
@@ -233,10 +234,20 @@ export const bootstrapKernel = async (
   }
 }
 
-const isMain = (() => {
-  const entry = process.argv[1] ? resolve(process.argv[1]) : ''
-  return entry === fileURLToPath(import.meta.url)
-})()
+const realpathOrSelf = (value: string): string => {
+  try {
+    return realpathSync(value)
+  } catch {
+    return value
+  }
+}
+
+export const isKernelMainEntry = (argv1: string | undefined, importMetaUrl: string): boolean => {
+  if (!argv1) return false
+  return realpathOrSelf(resolve(argv1)) === realpathOrSelf(fileURLToPath(importMetaUrl))
+}
+
+const isMain = isKernelMainEntry(process.argv[1], import.meta.url)
 
 if (isMain) {
   const daemonMode = isDaemonMode()
