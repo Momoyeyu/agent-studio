@@ -284,5 +284,146 @@ describe('interaction detection precision (false-positive regressions)', () => {
       busy: true,
       ready: false,
     })
+
+    const expandedToolBusy = screen([
+      '✶ Running… (15s · esc to interrupt)',
+      ...Array.from({ length: 16 }, (_, i) => `  ⎿ Read chunk ${i + 1} of build log`),
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ~/proj (main) · claude-sonnet-4-5',
+    ])
+    expect(analyzeRenderedScreen(expandedToolBusy, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+  })
+
+  it('recognizes an unboxed empty > prompt above ? for shortcuts as ready', () => {
+    const unboxedIdle = screen(['> ', '  ? for shortcuts'])
+    expect(analyzeRenderedScreen(unboxedIdle, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+  })
+
+  it('still detects boxed non-numbered option menus without an Esc footer (R1)', () => {
+    const agyBoxedPermission = screen([
+      'Allow command execution of "git status"?',
+      '╭────────────────────────────────────────╮',
+      '│ ❯ Yes, allow once                      │',
+      '│   Yes, allow always                    │',
+      '│   No                                   │',
+      '╰────────────────────────────────────────╯',
+    ])
+    const agyResult = analyzeRenderedScreen(agyBoxedPermission, PUBLIC_CLI_CAPABILITIES.agy)
+    expect(agyResult.prompt?.kind).toBe('permission')
+    expect(agyResult.ready).toBe(false)
+
+    const boxedOptionsWithStatusline = screen([
+      '╭────────────────────────────────────────╮',
+      '│ ❯ Option A                             │',
+      '│   Option B                             │',
+      '╰────────────────────────────────────────╯',
+      '  ~/proj (main) · model',
+    ])
+    const optionResult = analyzeRenderedScreen(
+      boxedOptionsWithStatusline,
+      PUBLIC_CLI_CAPABILITIES.claude
+    )
+    expect(optionResult.prompt?.kind).toBe('modal')
+    expect(optionResult.ready).toBe(false)
+  })
+
+  it('still detects permission, trust, and plan-mode dialogs above persistent status bars (R2)', () => {
+    const cases: Array<[string, string, NonNullable<(typeof PUBLIC_CLI_CAPABILITIES)[string]>]> = [
+      [
+        'permission',
+        screen([
+          '● Would you like to run the following command?',
+          '❯ 1. Yes, proceed',
+          '  2. No',
+          'Press enter to confirm or esc to cancel',
+          '  ? for shortcuts',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'trust',
+        screen([
+          'Do you trust the files in this folder?',
+          '/Users/dev/workspace',
+          '❯ 1. Yes, I trust this folder',
+          '  2. No, exit',
+          'Enter to confirm · Esc to cancel',
+          '  ? for shortcuts',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.claude!,
+      ],
+      [
+        'permission',
+        screen([
+          '╭────────────────────────────────────────╮',
+          '│ Bash(pnpm test)                        │',
+          '│ Do you want to proceed?                │',
+          '│ ❯ 1. Yes                               │',
+          '│   2. No                                │',
+          '╰────────────────────────────────────────╯',
+          '  Esc to cancel',
+          '  ? for shortcuts',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'question',
+        screen([
+          '╭────────────────────────────────────────╮',
+          '│ Would you like to proceed?             │',
+          '│ ❯ 1. Yes, clear context                │',
+          '│   2. Yes, manually approve edits       │',
+          '│   3. No, keep planning                 │',
+          '╰────────────────────────────────────────╯',
+          '  Enter to select · ↑/↓ to navigate · Esc to cancel',
+          '  ⏸ plan mode on (shift+tab to cycle)',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.claude!,
+      ],
+      [
+        'permission',
+        screen(['Do you want to proceed?', '❯ 1. Yes', '  2. No', '  ? for shortcuts']),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'permission',
+        screen([
+          'Allow command execution? [y/n]',
+          'Esc to cancel',
+          '  gpt-5.3-codex · 92% context left',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'modal',
+        screen([
+          '❯ 1. Update now',
+          '  2. Skip',
+          '↑↓ to navigate · Enter to select',
+          '  @ : mention files',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.qwen!,
+      ],
+    ]
+    for (const [kind, sample, capabilities] of cases) {
+      const claude = PUBLIC_CLI_CAPABILITIES.claude
+      if (!capabilities || !claude) throw new Error('missing preset capabilities')
+      for (const caps of [capabilities, claude]) {
+        const result = analyzeRenderedScreen(sample, caps)
+        expect(result.prompt?.kind, sample).toBe(kind)
+        expect(result.ready, sample).toBe(false)
+        expect(result.busy, sample).toBe(false)
+      }
+    }
   })
 })

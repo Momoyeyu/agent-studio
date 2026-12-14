@@ -9,7 +9,6 @@ import {
   BRAILLE_SPINNER_LINE_RE,
   BULLET_OPTION_CURSOR_RE,
   COMPOSER_LINE_RE,
-  COMPOSER_PROMPT_LINE_RE,
   ESC_INTERRUPT_RE,
   ESC_TO_CANCEL_RE,
   findBottomRegion,
@@ -22,6 +21,7 @@ import {
   isDismissedCancelHint,
   isShellPromptLine,
   MIGRATION_BLOCKER_RE,
+  matchesPromptRegion,
   NUMBERED_CURSOR_RE,
   normalizeScreenLines,
   OPTION_LIKE_LINE_RE,
@@ -43,7 +43,6 @@ export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 const LOGIN_BLOCKER_RE =
   /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
-const GENERIC_CLI_PROMPT_RE = /(?:^|\n)\s*[❯›➜λ](?:[\s ]|$)/
 
 const INTERACTION_LABELS: Record<NodeInteractionKind, string> = {
   trust: '信任目录确认',
@@ -93,7 +92,13 @@ const considerPrompt = (
 
 const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
   if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line)) {
-    scan.sawActiveExecutionAbove = true
+    if (
+      BRAILLE_SPINNER_LINE_RE.test(line) ||
+      ACTIVE_PROGRESS_LINE_RE.test(line) ||
+      ESC_INTERRUPT_RE.test(line)
+    ) {
+      scan.sawActiveExecutionAbove = true
+    }
     return true
   }
   return (
@@ -199,7 +204,8 @@ const matchDialogPrompt = (
     const kind = /allow|proceed|run|execute|delete|overwrite|install|continue/i.test(line)
       ? 'permission'
       : 'question'
-    considerPrompt(scan, kind, 3, i, !scan.sawDialogCue && !scan.sawSiblingOption)
+    const streamedToolOutput = /^\s+\S/.test(line) && !scan.sawDialogCue && !scan.sawSiblingOption
+    considerPrompt(scan, kind, 3, i, streamedToolOutput)
   }
   if (isAssistantProse) return false
   if (PICKER_BLOCKER_RE.test(line)) {
@@ -258,9 +264,9 @@ const detectInteractivePromptLines = (
   const recent = nonEmpty.slice(-28)
   const lastIndex = recent.length - 1
   if (lastIndex < 0) return null
-  const { composerTop } = findBottomRegion(recent)
-  if (composerTop >= 0) return null
-  const minIndex = Math.max(0, lastIndex - 22)
+  const { composerTop, scanEnd } = findBottomRegion(recent)
+  if (composerTop >= 0 || scanEnd < 0) return null
+  const minIndex = Math.max(0, scanEnd - 22)
 
   const scan: DialogScan = {
     sawDialogCue: false,
@@ -274,9 +280,9 @@ const detectInteractivePromptLines = (
     best: null,
   }
 
-  for (let i = lastIndex; i >= minIndex; i -= 1) {
+  for (let i = scanEnd; i >= minIndex; i -= 1) {
     const line = recent[i] ?? ''
-    const depth = lastIndex - i
+    const depth = scanEnd - i
     if (isHardScanBoundary(line, scan)) break
     noteBoxBorder(line, depth, scan)
     if (isComposerBoundary(recent, i, depth, scan)) break
@@ -324,47 +330,24 @@ export const detectInteractiveBlocker = (
   options: { preRendered?: boolean } = {}
 ): string | null => detectInteractivePrompt(screenOrRaw, options)?.label ?? null
 
-const isEmptyBoxedComposer = (
-  nonEmpty: string[],
-  composerTop: number,
-  composerBottom: number
-): boolean => {
-  if (composerBottom - composerTop !== 2) return false
-  const first = nonEmpty[composerTop + 1] ?? ''
-  if (!COMPOSER_PROMPT_LINE_RE.test(first)) return false
-  const draft = first
-    .replace(/^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›]\s*/, '')
-    .replace(/\s*[│┃]\s*$/, '')
-    .trim()
-  return draft.length === 0
-}
-
-const matchesPromptRegion = (
-  nonEmpty: string[],
-  capabilities: PresetCapabilities | null | undefined
-): boolean => {
-  if (capabilities?.prompt_ready?.test(nonEmpty.slice(-15).join('\n'))) return true
-  const { composerTop, composerBottom } = findBottomRegion(nonEmpty)
-  if (composerTop >= 0) {
-    if (BARE_INPUT_PROMPT_RE.test(nonEmpty[composerTop] ?? '')) return true
-    if (isEmptyBoxedComposer(nonEmpty, composerTop, composerBottom)) return true
-  }
-  if (GENERIC_CLI_PROMPT_RE.test(nonEmpty.slice(-3).join('\n'))) return true
-  return isShellPromptLine(nonEmpty[nonEmpty.length - 1] ?? '')
-}
-
 const isPromptReadyLines = (
   nonEmpty: string[],
   capabilities: PresetCapabilities | null | undefined
 ): boolean => {
-  if (nonEmpty.length === 0 || !matchesPromptRegion(nonEmpty, capabilities)) return false
+  if (
+    nonEmpty.length === 0 ||
+    isAgentBusyLines(nonEmpty) ||
+    !matchesPromptRegion(nonEmpty, capabilities)
+  ) {
+    return false
+  }
   const { composerTop } = findBottomRegion(nonEmpty)
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
     if (BRAILLE_SPINNER_LINE_RE.test(line) || ACTIVE_PROGRESS_LINE_RE.test(line)) return false
     if (isBusyFooterHint(line) && !isDismissedCancelHint(line, i, composerTop)) return false
   }
-  return !detectInteractivePromptLines(nonEmpty)
+  return !detectInteractivePromptLines(nonEmpty, false)
 }
 
 export const isPromptReady = (
