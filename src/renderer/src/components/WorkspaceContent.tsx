@@ -51,6 +51,7 @@ const WorkspacePanelsRow = ({
         nodes={store.nodes}
         presets={store.presets}
         recoveryStatus={store.recoveryStatus}
+        kernelBootId={store.kernelBootId}
         interactionsByNode={store.interactionsByNode}
         selectedNodeId={store.selectedNodeId}
         project={project}
