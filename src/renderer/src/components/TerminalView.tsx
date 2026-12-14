@@ -1,5 +1,4 @@
-import { memo, type RefObject, useEffect, useRef } from 'react'
-import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
+import { memo, useEffect, useRef } from 'react'
 import type { AgentNode, CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
@@ -7,6 +6,7 @@ import { hydrateTerminalSession } from './terminal-hydration.ts'
 import {
   attachTerminalInput,
   focusTerminal,
+  observeTerminalComposition,
   sendTerminalInput,
   type TerminalInputTarget,
 } from './terminal-input.ts'
@@ -14,13 +14,21 @@ import { createTerminalResizeSync } from './terminal-resize.ts'
 import {
   createTerminalSession,
   disposeSession,
-  enqueueTerminalWrite,
   evictLruSessions,
   isSameTerminalTarget,
-  readTerminalTheme,
   resetForRehydrate,
+  syncSessionBoot,
   type TerminalSession,
 } from './terminal-session.ts'
+import {
+  type NodeLifecycleSubscriber,
+  type TerminalDataSubscriber,
+  type TerminalRefs,
+  useKernelBootSync,
+  useNodeLifecycleSync,
+  useTerminalStream,
+  useTerminalTheme,
+} from './terminal-stream.ts'
 import { attachWebgl, detachWebgl } from './terminal-webgl.ts'
 
 export interface TerminalViewProps {
@@ -28,87 +36,9 @@ export interface TerminalViewProps {
   presets?: CommandPreset[]
   projectRootDir?: string | null
   recoveryStatus?: RecoveryStatus | null
-  onTerminalData: (
-    listener: (nodeId: string, data: string, endCharOffset: number) => void
-  ) => () => void
-  onNodeLifecycle: (listener: (nodeId: string, live: boolean | null) => void) => () => void
-}
-
-interface TerminalRefs {
-  sessionsRef: RefObject<Map<string, TerminalSession>>
-  activeIdRef: RefObject<string | null>
-  activeWebglSessionRef: RefObject<TerminalSession | null>
-  syncActiveSizeRef: RefObject<(() => void) | null>
-  sendInputRef: RefObject<((data: string) => void) | null>
-  recoveryStatusRef: RefObject<RecoveryStatus | null | undefined>
-  lruClockRef: RefObject<number>
-}
-
-const useTerminalStream = (
-  { sessionsRef, activeIdRef }: TerminalRefs,
-  onTerminalData: TerminalViewProps['onTerminalData']
-) => {
-  useEffect(() => {
-    return onTerminalData((id, data, endCharOffset) => {
-      const session = sessionsRef.current.get(id)
-      if (!session) return
-      if (id !== activeIdRef.current) {
-        if (session.hydrated) session.stale = true
-        return
-      }
-      if (!session.hydrated) {
-        session.pendingChunks.push({ data, endCharOffset })
-        return
-      }
-      enqueueTerminalWrite(session, { data, endCharOffset })
-    })
-  }, [onTerminalData, sessionsRef, activeIdRef])
-}
-
-const useNodeLifecycleSync = (
-  refs: TerminalRefs,
-  onNodeLifecycle: TerminalViewProps['onNodeLifecycle']
-) => {
-  const { sessionsRef, activeIdRef, activeWebglSessionRef, syncActiveSizeRef } = refs
-  useEffect(() => {
-    return onNodeLifecycle((id, live) => {
-      const session = sessionsRef.current.get(id)
-      if (!session) return
-      if (live === null) {
-        disposeSession(session, activeWebglSessionRef)
-        sessionsRef.current.delete(id)
-        return
-      }
-      if (session.wasLive && !live) {
-        session.term.write(TERMINAL_MODE_RESET)
-      } else if (!session.wasLive && live) {
-        session.lastSentCols = 0
-        session.lastSentRows = 0
-        if (id === activeIdRef.current && session.hydrated) {
-          requestAnimationFrame(() => syncActiveSizeRef.current?.())
-        }
-      }
-      session.wasLive = live
-    })
-  }, [onNodeLifecycle, sessionsRef, activeIdRef, activeWebglSessionRef, syncActiveSizeRef])
-}
-
-const useTerminalTheme = (sessionsRef: RefObject<Map<string, TerminalSession>>) => {
-  useEffect(() => {
-    const applyPalette = () => {
-      const palette = readTerminalTheme()
-      for (const session of sessionsRef.current.values()) {
-        session.term.options.theme = palette
-      }
-    }
-    applyPalette()
-    const observer = new MutationObserver(applyPalette)
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme'],
-    })
-    return () => observer.disconnect()
-  }, [sessionsRef])
+  kernelBootId?: string | null
+  onTerminalData: TerminalDataSubscriber
+  onNodeLifecycle: NodeLifecycleSubscriber
 }
 
 interface ActiveTerminalOptions {
@@ -133,33 +63,13 @@ const reportResize = (session: TerminalSession, cols: number, rows: number, forc
   }
 }
 
-const observeComposition = (
-  container: HTMLElement,
-  nodeId: string,
-  activeIdRef: RefObject<string | null>
-) => {
-  const onComposition = (composing: boolean) => () => {
-    if (activeIdRef.current === nodeId) {
-      void api.terminalComposing(nodeId, composing).catch(() => undefined)
-    }
-  }
-  const onStart = onComposition(true)
-  const onEnd = onComposition(false)
-  container.addEventListener('compositionstart', onStart, true)
-  container.addEventListener('compositionend', onEnd, true)
-  return () => {
-    container.removeEventListener('compositionstart', onStart, true)
-    container.removeEventListener('compositionend', onEnd, true)
-    void api.terminalComposing(nodeId, false).catch(() => undefined)
-  }
-}
-
 interface ActiveTerminalBinding {
   nodeId: string
   session: TerminalSession
   refs: TerminalRefs
   sendInput: (data: string) => void
   syncHandle: () => void
+  startHydration: () => void
   resizeSync: { dispose: () => void }
   stopObservingComposition: () => void
   cancelFrame: () => void
@@ -167,8 +77,9 @@ interface ActiveTerminalBinding {
 }
 
 const detachActiveTerminal = (binding: ActiveTerminalBinding) => {
-  const { nodeId, session, refs, sendInput, syncHandle } = binding
-  const { activeIdRef, activeWebglSessionRef, syncActiveSizeRef, sendInputRef } = refs
+  const { nodeId, session, refs, sendInput, syncHandle, startHydration } = binding
+  const { activeIdRef, activeWebglSessionRef, syncActiveSizeRef, sendInputRef, hydrateActiveRef } =
+    refs
   binding.resizeSync.dispose()
   const buf = session.term.buffer.active
   session.wasAtBottom = buf.viewportY >= buf.baseY
@@ -176,6 +87,7 @@ const detachActiveTerminal = (binding: ActiveTerminalBinding) => {
   if (session.hydrated) session.stale = true
   if (activeIdRef.current === nodeId) activeIdRef.current = null
   if (sendInputRef.current === sendInput) sendInputRef.current = null
+  if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
   detachWebgl(session, activeWebglSessionRef)
   if (syncActiveSizeRef.current === syncHandle) syncActiveSizeRef.current = null
   binding.stopObservingComposition()
@@ -219,6 +131,8 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     activeWebglSessionRef,
     syncActiveSizeRef,
     sendInputRef,
+    kernelBootIdRef,
+    hydrateActiveRef,
     lruClockRef,
   } = refs
   const { session: current, newlyCreated } = getOrCreateSession(nodeId, node, refs)
@@ -229,6 +143,7 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
 
   current.lastAccess = ++lruClockRef.current
   evictLruSessions(sessionsRef.current, nodeId, activeWebglSessionRef)
+  syncSessionBoot(current, kernelBootIdRef.current ?? undefined)
   // Hidden sessions miss live frames while unsubscribed; rehydrate the exact screen & Kitty state.
   if (current.stale && !current.hydrating) resetForRehydrate(current)
   current.webglRetries = 0
@@ -260,21 +175,26 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   void attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef }, () =>
     resizeSync.schedule()
   )
-  hydrateTerminalSession({
-    session: current,
-    container,
-    isCurrent,
-    isActive,
-    onHydrated: () => {
-      requestAnimationFrame(() => {
-        if (!isActive()) return
-        resizeSync.run(true)
-        focusTerminal(current)
-      })
-    },
-  })
+  const startHydration = () => {
+    hydrateTerminalSession({
+      session: current,
+      container,
+      isCurrent,
+      isActive,
+      bootId: kernelBootIdRef.current,
+      onHydrated: () => {
+        requestAnimationFrame(() => {
+          if (!isActive()) return
+          resizeSync.run(true)
+          focusTerminal(current)
+        })
+      },
+    })
+  }
+  hydrateActiveRef.current = startHydration
+  startHydration()
 
-  const stopObservingComposition = observeComposition(container, nodeId, activeIdRef)
+  const stopObservingComposition = observeTerminalComposition(container, nodeId, activeIdRef)
   const cancelFrame = scheduleViewportRestore(current, isActive, resizeSync)
   const observer = new ResizeObserver(() => resizeSync.schedule())
   observer.observe(container)
@@ -287,6 +207,7 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
       refs,
       sendInput,
       syncHandle,
+      startHydration,
       resizeSync,
       stopObservingComposition,
       cancelFrame,
@@ -300,6 +221,7 @@ const TerminalViewComponent = ({
   presets,
   projectRootDir,
   recoveryStatus,
+  kernelBootId,
   onTerminalData,
   onNodeLifecycle,
 }: TerminalViewProps) => {
@@ -312,10 +234,13 @@ const TerminalViewComponent = ({
     syncActiveSizeRef: { current: null },
     sendInputRef: { current: null },
     recoveryStatusRef: { current: recoveryStatus },
+    kernelBootIdRef: { current: kernelBootId },
+    hydrateActiveRef: { current: null },
     lruClockRef: { current: 0 },
   }
   const refs = refsHolder.current
   refs.recoveryStatusRef.current = recoveryStatus
+  if (kernelBootId) refs.kernelBootIdRef.current = kernelBootId
   const nodeRef = useRef(node)
   const presetsRef = useRef(presets)
   const projectRootDirRef = useRef(projectRootDir)
@@ -338,6 +263,7 @@ const TerminalViewComponent = ({
   }, [refs])
 
   useTerminalStream(refs, onTerminalData)
+  useKernelBootSync(refs, kernelBootId)
   useNodeLifecycleSync(refs, onNodeLifecycle)
   useTerminalTheme(refs.sessionsRef)
 
@@ -381,6 +307,7 @@ export const TerminalView = memo(
   (prev, next) =>
     isSameTerminalTarget(prev.node, next.node) &&
     prev.recoveryStatus === next.recoveryStatus &&
+    prev.kernelBootId === next.kernelBootId &&
     prev.onTerminalData === next.onTerminalData &&
     prev.onNodeLifecycle === next.onNodeLifecycle &&
     prev.presets === next.presets &&

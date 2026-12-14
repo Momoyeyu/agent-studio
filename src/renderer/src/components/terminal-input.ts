@@ -34,6 +34,27 @@ export const focusTerminal = (session: TerminalSession) => {
   session.term.focus()
 }
 
+export const observeTerminalComposition = (
+  container: HTMLElement,
+  nodeId: string,
+  activeIdRef: { current: string | null }
+) => {
+  const onComposition = (composing: boolean) => () => {
+    if (activeIdRef.current === nodeId) {
+      void api.terminalComposing(nodeId, composing).catch(() => undefined)
+    }
+  }
+  const onStart = onComposition(true)
+  const onEnd = onComposition(false)
+  container.addEventListener('compositionstart', onStart, true)
+  container.addEventListener('compositionend', onEnd, true)
+  return () => {
+    container.removeEventListener('compositionstart', onStart, true)
+    container.removeEventListener('compositionend', onEnd, true)
+    void api.terminalComposing(nodeId, false).catch(() => undefined)
+  }
+}
+
 export const sendTerminalInput = (
   session: TerminalSession,
   isCurrent: () => boolean,
