@@ -61,7 +61,7 @@ export const ACTIVE_SPINNER_RE = new RegExp(
 const POSIX_SHELL_PROMPT_RE = /(?:^|[\w~/\])\s])[$#]\s*$/
 const ZSH_PERCENT_PROMPT_RE = /(?:^|[\s~/\])])%\s*$/
 const PATH_SHELL_PROMPT_RE =
-  /^(?:\[[^\]\n]{1,40}\]\s*|PS\s+)?(?:[➜➤]\s+)?(?:[\w.-]+@[\w.-]+(?::|\s)|~(?=[/\s])|\/(?:[\w.-]+\/?)+|[A-Za-z]:\\)[^\n]{0,120}?(?:[❯›➜λ$#%✗>])\s*$/
+  /^(?:\[[^\]\n]{1,40}\]\s*|PS\s+)?(?:[➜➤]\s+)?(?:[\w.-]+@[\w.-]+(?::|\s)|~(?=[/\s])|\/[\w.-]+(?:\/[\w.-]+)*\/?|[A-Za-z]:\\)[^\n]{0,120}?(?:[❯›➜λ$#%✗>])\s*$/
 
 export const normalizeScreenLines = (
   input: string,
