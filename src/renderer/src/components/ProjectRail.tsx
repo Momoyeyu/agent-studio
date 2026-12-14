@@ -11,9 +11,16 @@ import {
 import type { Project } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { AppTheme } from '../theme.ts'
+import { formatProjectAttentionTooltip, type ProjectAttentionSummary } from '../workspace-badges.ts'
 import { RAIL_WIDTH } from './AppHeader.tsx'
 
 const IS_MAC = api.platform === 'darwin'
+
+const PROJECT_DOT_TONE_CLASSES = {
+  warning: 'bg-warning',
+  exited: 'bg-exited',
+  accent: 'bg-accent',
+} as const
 
 const settingsTooltip = (showSkillDot: boolean): string => {
   if (showSkillDot) return '设置（Skill / CLI 自动更新需处理）'
@@ -23,16 +30,20 @@ const settingsTooltip = (showSkillDot: boolean): string => {
 const ProjectRailItem = memo(function ProjectRailItem({
   project,
   active,
+  attention,
   onSelect,
   onRename,
   onDelete,
 }: {
   project: Project
   active: boolean
+  attention: ProjectAttentionSummary | undefined
   onSelect: (project: Project) => void
   onRename: (project: Project) => void
   onDelete: (project: Project) => void
 }) {
+  const tooltip = formatProjectAttentionTooltip(project.name, attention)
+  const toneClass = attention?.tone ? PROJECT_DOT_TONE_CLASSES[attention.tone] : null
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -40,7 +51,7 @@ const ProjectRailItem = memo(function ProjectRailItem({
           <IconButton
             size="lg"
             active={active}
-            tooltip={project.name}
+            tooltip={tooltip}
             tooltipSide="right"
             aria-current={active ? 'page' : undefined}
             onClick={() => onSelect(project)}
@@ -61,6 +72,16 @@ const ProjectRailItem = memo(function ProjectRailItem({
               {project.emoji ?? project.name.slice(0, 1).toUpperCase()}
             </span>
           </IconButton>
+          {toneClass && (
+            <span
+              aria-hidden="true"
+              title={tooltip}
+              className={cn(
+                'pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-app',
+                toneClass
+              )}
+            />
+          )}
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
@@ -78,6 +99,7 @@ const ProjectRailItem = memo(function ProjectRailItem({
 export const ProjectRail = memo(function ProjectRail({
   projects,
   selectedProjectId,
+  attentionByProject,
   settingsOpen,
   settingsGearRef,
   theme,
@@ -91,6 +113,7 @@ export const ProjectRail = memo(function ProjectRail({
 }: {
   projects: Project[]
   selectedProjectId: string | null
+  attentionByProject?: ReadonlyMap<string, ProjectAttentionSummary>
   settingsOpen: boolean
   settingsGearRef: RefObject<HTMLButtonElement | null>
   theme: AppTheme
@@ -114,6 +137,7 @@ export const ProjectRail = memo(function ProjectRail({
             key={project.id}
             project={project}
             active={!settingsOpen && project.id === selectedProjectId}
+            attention={attentionByProject?.get(project.id)}
             onSelect={onSelectProject}
             onRename={onRenameProject}
             onDelete={onDeleteProject}
