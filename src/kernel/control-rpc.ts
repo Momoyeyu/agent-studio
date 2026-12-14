@@ -81,6 +81,23 @@ const projectTaskRoutes: Record<string, RpcHandler> = {
     service.renameProject(String(body.id), String(body.name ?? ''))
   ),
   'project.delete': master((body, { service }) => service.deleteProject(String(body.id))),
+  'project.gitInfo': master((body, { service }) =>
+    service.getProjectGitInfo(String(body.project_id ?? ''))
+  ),
+  'worktree.inspect': master((body, { service }) =>
+    service.inspectWorktrees(
+      String(body.task_id ?? ''),
+      Array.isArray(body.node_ids) ? body.node_ids.map(String) : undefined
+    )
+  ),
+  'task.list': (ctx, body, { service }) => {
+    if (ctx.node) {
+      const task = service.requireTask(ctx.node.task_id)
+      return service.listProjectTaskSummaries(task.project_id, task.id)
+    }
+    assertMaster(ctx)
+    return service.listProjectTaskSummaries(String(body.project_id ?? ''), null)
+  },
   'task.create': master((body, { service }) =>
     service.createTask({
       project_id: String(body.project_id ?? ''),
@@ -124,6 +141,8 @@ const nodeRoutes: Record<string, RpcHandler> = {
         startup_command: optionalString(body.startup_command, body.command) ?? null,
         session_id: optionalString(body.session_id) ?? null,
         cwd: optionalString(body.cwd) ?? null,
+        worktree: body.worktree === true,
+        worktree_base: optionalString(body.worktree_base) ?? null,
         brief: optionalString(body.brief) ?? null,
         start: body.start !== false,
       },

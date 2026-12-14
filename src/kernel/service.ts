@@ -19,6 +19,8 @@ import type {
   NodeRole,
   PermissionMode,
   Project,
+  ProjectGitInfo,
+  ProjectTaskListResult,
   RecoverySettings,
   RecoveryStatus,
   RecruitInput,
@@ -27,9 +29,11 @@ import type {
   StudioSnapshot,
   Task,
   UserReport,
+  WorktreeInspectResult,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
+import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
 import { detectStaticNodeModel, staticModelFields } from './model-discovery.ts'
@@ -38,11 +42,20 @@ import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
+import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
+import {
+  createUserReport,
+  deleteUserReport,
+  listUserReports,
+  MAX_USER_REPORT_BODY_BYTES,
+  MAX_USER_REPORT_TITLE_LENGTH,
+  markReportsRead,
+} from './user-reports.ts'
+import { inspectManagedWorktrees } from './worktree-manager.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
-export const MAX_USER_REPORT_BODY_BYTES = 64 * 1024
-export const MAX_USER_REPORT_TITLE_LENGTH = 200
+export { MAX_USER_REPORT_BODY_BYTES, MAX_USER_REPORT_TITLE_LENGTH }
 
 const stableInteractionKey = (
   match: Pick<NodeInteractionState, 'kind' | 'label' | 'excerpt'>
@@ -974,51 +987,33 @@ export class StudioService {
     this.emit.nodes(taskId)
   }
 
+  listProjectTaskSummaries(projectId: string, currentTaskId: string | null): ProjectTaskListResult {
+    return queryProjectTaskSummaries(this.db, projectId, currentTaskId, this.interactions.values())
+  }
+
+  getProjectGitInfo(projectId: string): ProjectGitInfo {
+    return probeProjectGitInfo(this.requireProject(projectId).root_dir)
+  }
+
+  inspectWorktrees(taskId: string, nodeIds?: readonly string[]): WorktreeInspectResult {
+    this.requireTask(taskId)
+    return inspectManagedWorktrees(this.db, taskId, nodeIds)
+  }
+
   createUserReport(input: { node_id: string; title?: string | null; body: string }): UserReport {
-    const node = this.requireNode(input.node_id)
-    const body = input.body.trim()
-    if (!body) throw new Error('Report body is required')
-    const bodyBytes = Buffer.byteLength(body, 'utf8')
-    if (bodyBytes > MAX_USER_REPORT_BODY_BYTES) {
-      throw new Error(
-        `Report body is too large (${bodyBytes} bytes; max ${MAX_USER_REPORT_BODY_BYTES} bytes). Summarize the key result instead of pasting raw logs.`
-      )
-    }
-    const normalizedTitle =
-      typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : ''
-    const title = normalizedTitle
-      ? Array.from(normalizedTitle).slice(0, MAX_USER_REPORT_TITLE_LENGTH).join('')
-      : null
-    return this.db.insertUserReport({
-      task_id: node.task_id,
-      node_id: node.id,
-      node_name: node.name,
-      preset_id: node.preset_id,
-      emoji: node.emoji,
-      title,
-      body,
-      node_role: node.role,
-    })
+    return createUserReport(this.db, input)
   }
 
   listUserReports(taskId: string): { items: UserReport[]; lastReadAt: number | null } {
-    this.requireTask(taskId)
-    return {
-      items: this.db.listUserReports(taskId),
-      lastReadAt: this.db.getReportsLastReadAt(taskId),
-    }
+    return listUserReports(this.db, taskId)
   }
 
   deleteUserReport(reportId: string): UserReport | null {
-    const existing = this.db.getUserReport(reportId)
-    if (!existing) return null
-    this.db.deleteUserReport(reportId)
-    return existing
+    return deleteUserReport(this.db, reportId)
   }
 
   markReportsRead(taskId: string): void {
-    this.requireTask(taskId)
-    this.db.markReportsRead(taskId)
+    markReportsRead(this.db, taskId)
   }
 
   upsertPreset(input: CommandPresetInput) {

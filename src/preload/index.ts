@@ -14,14 +14,17 @@ import type {
   NodeMovePosition,
   PresetModelsResult,
   Project,
+  ProjectGitInfo,
   RecoverySettings,
   RecoveryStatus,
+  RecruitInput,
   SkillStatus,
   StudioEvent,
   StudioSnapshot,
   Task,
   TerminalSnapshot,
   UserReport,
+  WorktreeInspectResult,
 } from '../shared/types.ts'
 
 const invoke = <T>(channel: string, payload?: unknown): Promise<T> =>
@@ -33,11 +36,16 @@ const api = {
   createProject: (input: CreateProjectInput) => invoke<Project>(IPC.PROJECT_CREATE, input),
   renameProject: (id: string, name: string) => invoke<void>(IPC.PROJECT_RENAME, { id, name }),
   deleteProject: (id: string) => invoke<void>(IPC.PROJECT_DELETE, { id }),
+  getProjectGitInfo: (project_id: string) =>
+    invoke<ProjectGitInfo>(IPC.PROJECT_GIT_INFO, { project_id }),
+  inspectWorktrees: (task_id: string, node_ids?: string[]) =>
+    invoke<WorktreeInspectResult>(IPC.WORKTREE_INSPECT, { task_id, node_ids }),
   createTask: (input: CreateTaskInput) =>
     invoke<{ task: Task; root: AgentNode }>(IPC.TASK_CREATE, input),
   renameTask: (id: string, name: string) => invoke<void>(IPC.TASK_RENAME, { id, name }),
-  deleteTask: (id: string) => invoke<void>(IPC.TASK_DELETE, { id }),
-  recruit: (input: Record<string, unknown>) => invoke<AgentNode>(IPC.NODE_RECRUIT, input),
+  deleteTask: (id: string, cleanupWorktrees = false) =>
+    invoke<void>(IPC.TASK_DELETE, { id, cleanup_worktrees: cleanupWorktrees }),
+  recruit: (input: RecruitInput) => invoke<AgentNode>(IPC.NODE_RECRUIT, input),
   renameNode: (task_id: string, target: string, name: string) =>
     invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
   moveNode: (
@@ -61,8 +69,13 @@ const api = {
     invoke<AgentNode>(IPC.NODE_RESTART, { task_id, target }),
   stopNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_STOP, { task_id, target }),
-  deleteNode: (task_id: string, target: string, recursive = false) =>
-    invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, { task_id, target, recursive }),
+  deleteNode: (task_id: string, target: string, recursive = false, cleanupWorktrees = false) =>
+    invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, {
+      task_id,
+      target,
+      recursive,
+      cleanup_worktrees: cleanupWorktrees,
+    }),
   setNodeSession: (task_id: string, target: string, session_id: string | null, restart = false) =>
     invoke<AgentNode>(IPC.NODE_SET_SESSION, { task_id, target, session_id, restart }),
   handoffNode: (input: HandoffNodeInput) => invoke<HandoffNodeResult>(IPC.NODE_SWITCH, input),
