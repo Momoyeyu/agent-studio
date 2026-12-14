@@ -120,14 +120,16 @@ pnpm install
 pnpm dev
 ```
 
-### 2. Install the `/agent-studio` skill (once)
+### 2. Check the `/agent-studio` skill (auto-installed)
 
-Agent Studio never injects hidden startup prompts, so install the global skill once to teach your CLIs the `studio` commands:
+Agent Studio never injects hidden startup prompts—on first launch and after every update, it silently installs the global `/agent-studio` skill and `studio` CLI, so there's usually nothing to click.
 
-- **In-app**: press `Cmd+,` / `Ctrl+,` (or click the gear icon—a dot appears there if the Skill isn't installed yet) → **通用** → **`/agent-studio` Skill** → **一键全局安装** *(the desktop UI is currently in Chinese; labels above match the buttons on screen)*.
+If auto-install fails (e.g. an unwritable directory), a banner appears at the top and a dot shows on the bottom-left Settings icon. To install or retry manually:
+
+- **In-app**: click the Settings icon at the bottom left or press `Cmd+,` / `Ctrl+,` → **通用** → **`/agent-studio` Skill** → **立即安装** (**重试自动安装** after a failure) *(the desktop UI is currently in Chinese; labels above match the buttons on screen)*.
 - **Terminal**: run `studio skill install` inside any Agent Studio terminal.
 
-This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`); both the skill and the `studio` CLI update automatically with the app.
+This writes `~/.agents/skills/agent-studio/` (`SKILL.md` plus on-demand `references/`) and syncs CLI skill paths (`~/.claude/`, `~/.codex/`, `~/.gemini/`).
 
 <p align="center">
   <img src="./assets/readme/settings-fullpage.png" alt="Full-page Settings with six sidebar sections, search, and editable CLI aliases" width="880" /><br/>

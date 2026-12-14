@@ -120,14 +120,16 @@ pnpm install
 pnpm dev
 ```
 
-### 2. 全局安装 `/agent-studio` Skill（只需一次）
+### 2. 确认 `/agent-studio` Skill 已就绪（自动安装）
 
-Agent Studio 不向 Agent 注入隐藏启动提示词，全局安装一次 Skill 即可让各 CLI 认识 `studio` 团队命令：
+Agent Studio 不向 Agent 注入隐藏启动提示词——首次启动和每次升级时，都会默认静默全局安装 `/agent-studio` Skill 与 `studio` CLI，通常不需要你手动点装。
 
-- **应用内**：按 `Cmd+,` / `Ctrl+,` 打开设置（或点击左下角齿轮，未安装时齿轮会有提示点）→ **通用** → **`/agent-studio` Skill** → **一键全局安装**。
+如果自动安装失败（例如目录无写权限），顶部会弹横幅，左下角设置图标也会亮起提示点。需要手动安装或重试时：
+
+- **应用内**：点击左下角设置图标或按 `Cmd+,` / `Ctrl+,` → **通用** → **`/agent-studio` Skill** → **立即安装**（失败时为 **重试自动安装**）。
 - **命令行**：在任意 Agent Studio 终端执行 `studio skill install`。
 
-会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）；之后 Skill 和 `studio` CLI 会随 App 升级自动更新。
+会自动写入 `~/.agents/skills/agent-studio/`（`SKILL.md` 与按需加载的 `references/`），并同步至各 CLI 目录（`~/.claude/`、`~/.codex/`、`~/.gemini/`）。
 
 <p align="center">
   <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="880" /><br/>
