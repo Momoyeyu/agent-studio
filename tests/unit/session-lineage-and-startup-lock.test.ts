@@ -271,8 +271,14 @@ describe('S1: shared-tip startup-resume siblings & pinned parallel startup', () 
   })
 
   it('starts 10 same-cwd pinned --resume nodes in parallel without serializing on the 8s lock', async () => {
-    vi.stubEnv('HOME', makeDir('studio-s1-home-'))
+    const home = makeDir('studio-s1-home-')
+    vi.stubEnv('HOME', home)
     const cwd = makeDir('studio-s1-cwd-')
+    const projectDir = join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+    mkdirSync(projectDir, { recursive: true })
+    for (const id of ['sess-root', ...Array.from({ length: 9 }, (_, i) => `sess-w${i}`)]) {
+      writeFileSync(join(projectDir, `${id}.jsonl`), '{}\n')
+    }
     const db = new StudioDb(':memory:')
     dbs.push(db)
     const { root, addWorker } = seedTask(db, cwd)
