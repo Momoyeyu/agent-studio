@@ -1,4 +1,5 @@
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   listFilesMatching,
   normalizePathKey,
@@ -7,6 +8,39 @@ import {
   UUID_EXACT,
 } from './fs.ts'
 import type { SessionFileMeta, TranscriptSink } from './types.ts'
+
+// Gemini CLI hashes process.cwd() into ~/.gemini/tmp/<sha256>/chats; Qwen Code uses either that
+// hash or a sanitized path slug under ~/.qwen/projects/<slug>/chats. Neither format guarantees a
+// `cwd` field in the file, so the project directory name is the ownership boundary.
+export const projectDirNamesForCwd = (cwd: string): Set<string> => {
+  const names = new Set<string>()
+  const addPath = (raw: string) => {
+    const trimmed = raw.replace(/[\\/]+$/, '') || raw
+    const slug = trimmed.replace(/[^a-zA-Z0-9]/g, '-')
+    for (const variant of [slug, slug.replace(/^-+/, ''), slug.toLowerCase()]) {
+      if (variant) names.add(variant)
+    }
+    names.add(createHash('sha256').update(trimmed).digest('hex'))
+  }
+  addPath(resolve(cwd))
+  const normalized = normalizePathKey(cwd)
+  addPath(normalized)
+  if (process.platform === 'win32') {
+    names.add(createHash('sha256').update(normalized.toLowerCase()).digest('hex'))
+  }
+  return names
+}
+
+export const chatFileMatchesProject = (
+  file: string,
+  meta: Pick<SessionFileMeta, 'cwd' | 'projectHash'>,
+  normalizedCwd: string
+): boolean => {
+  if (meta.cwd) return meta.cwd === normalizedCwd
+  const names = projectDirNamesForCwd(normalizedCwd)
+  if (meta.projectHash && names.has(meta.projectHash)) return true
+  return names.has(basename(dirname(dirname(file))))
+}
 
 // Shared by Gemini CLI and Qwen Code chat transcripts (.json documents or .jsonl lines).
 export const readChatSessionMeta = (file: string): SessionFileMeta => {
@@ -39,10 +73,12 @@ export const readChatSessionMeta = (file: string): SessionFileMeta => {
   const isSubagent =
     kind === 'subagent' || value?.isSubagent === true || str(value?.parentSessionId) !== null
   const rawCwd = str(value?.cwd)
+  const projectHash = str(value?.projectHash)
   return {
     id: rawId && UUID_EXACT.test(rawId) ? rawId : null,
     cwd: rawCwd ? normalizePathKey(rawCwd) : null,
     parentId: null,
+    projectHash,
     isSubagent,
     pending: !rawId && pending,
   }

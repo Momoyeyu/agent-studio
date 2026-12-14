@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { StudioEvent } from '../shared/types.ts'
+import type { AgentNode, StudioEvent } from '../shared/types.ts'
 import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
@@ -78,19 +78,51 @@ const createShutdown = (input: {
     shutdownPromise ??= (async () => {
       input.daemon.close()
       input.recovery.stop()
+      // Stop accepting new RPC/WS connections and reject new PTY starts before tearing down.
+      const closingServer = input.server.close()
+      input.pty.lifecycle.beginShutdown()
+      let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
-        const entries = input.pty.captureShutdownRecoverySnapshot()
-        input.db.replaceRecoveryEntries(entries, { preserveUnresolvedFailed: true })
+        // Pre-stop snapshot covers the 8.5s SIGKILL fallback if graceful teardown stalls.
+        snapshot = input.pty.captureShutdownRecoverySnapshot()
+        input.db.replaceRecoveryEntries(snapshot, { preserveUnresolvedFailed: true })
       } catch {
         // Best-effort recovery snapshot before graceful teardown.
       }
       await input.pty.stopAll({ graceful: true })
-      await input.server.close()
+      // Graceful stop flushes late /clear or newly captured transcripts; persist the final IDs.
+      for (const entry of snapshot) {
+        const finalSessionId = input.db.getNode(entry.node_id)?.session_id ?? null
+        if (finalSessionId !== entry.session_id) {
+          input.db.updateRecoveryEntry(entry.node_id, { session_id: finalSessionId })
+        }
+      }
+      await closingServer
+      input.pty.lifecycle.markClosed()
       input.db.close()
       input.releaseLock()
     })()
     return shutdownPromise
   }
+}
+
+const createNodeEnvProvider = (
+  db: StudioDb,
+  shimDir: string,
+  userPathPromise: Promise<string>,
+  getServerUrl: () => string
+) => {
+  return async (node: AgentNode) => ({
+    ...mergeEnvPath({}, [shimDir, await userPathPromise]),
+    AGENT_STUDIO_URL: getServerUrl(),
+    AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
+    AGENT_STUDIO_NODE_ID: node.id,
+    AGENT_STUDIO_TASK_ID: node.task_id,
+    AGENT_STUDIO_PARENT_ID: node.parent_id ?? '',
+    AGENT_STUDIO_ROLE: node.role,
+    AGENT_STUDIO_NAME: node.name,
+    AGENT_STUDIO_HOME: studioHome(),
+  })
 }
 
 export const bootstrapKernel = async (
@@ -139,21 +171,17 @@ export const bootstrapKernel = async (
     db,
     {
       onTerminal: (nodeId, data, endOffset) =>
-        bus.broadcast({ type: 'terminal', node_id: nodeId, data, end_offset: endOffset }),
+        bus.broadcast({
+          type: 'terminal',
+          node_id: nodeId,
+          data,
+          end_offset: endOffset,
+          boot_id: pty.kernelBootId,
+        }),
       onNodesChanged: bus.events.nodes,
       onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
     },
-    async (node) => ({
-      ...mergeEnvPath({}, [shimDir, await userPathPromise]),
-      AGENT_STUDIO_URL: serverUrl,
-      AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
-      AGENT_STUDIO_NODE_ID: node.id,
-      AGENT_STUDIO_TASK_ID: node.task_id,
-      AGENT_STUDIO_PARENT_ID: node.parent_id ?? '',
-      AGENT_STUDIO_ROLE: node.role,
-      AGENT_STUDIO_NAME: node.name,
-      AGENT_STUDIO_HOME: studioHome(),
-    })
+    createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl)
   )
   const recovery = new RecoveryManager(
     db,

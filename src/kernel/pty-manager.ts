@@ -10,6 +10,7 @@ import { isPromptReady, NodeInputWriter } from './input-writer.ts'
 import { detectStaticNodeModel } from './model-discovery.ts'
 import { buildNodeLaunch, resolveSessionCapturePreset } from './presets.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
+import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
 import { createLiveNode } from './pty-live-node.ts'
 import { PtyOutputPipeline } from './pty-output.ts'
 import { buildSpawnEnv, isPidAlive, PtyProcessSupervisor } from './pty-process.ts'
@@ -38,9 +39,8 @@ export class PtyManager {
   readonly readiness: PtyReadinessMonitor
   private readonly input: PtyInputController
   private readonly processes = new PtyProcessSupervisor()
+  readonly lifecycle = new PtyLifecycle()
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
-  private nextIncarnation = 0
-  private readonly incarnations = new Map<string, number>()
   private lastKnownSize: { cols: number; rows: number } = {
     cols: DEFAULT_COLS,
     rows: DEFAULT_ROWS,
@@ -66,13 +66,23 @@ export class PtyManager {
       events.onNodesChanged,
       (node, text) => this.output.appendNotice(node, text)
     )
-    this.readiness = new PtyReadinessMonitor(db, this.liveNodes, this.screen, events)
+    this.readiness = new PtyReadinessMonitor(
+      db,
+      this.liveNodes,
+      this.screen,
+      events,
+      this.lifecycle
+    )
     this.input = new PtyInputController(this.liveNodes, this.screen, this.sessions, this.readiness)
   }
 
   isLive(nodeId: string): boolean {
     const liveNode = this.liveNodes.get(nodeId)
     return Boolean(liveNode && !liveNode.userStopped)
+  }
+
+  get kernelBootId(): string {
+    return this.output.bootId
   }
 
   flushSessionCapture(nodeId: string): string | null {
@@ -126,6 +136,7 @@ export class PtyManager {
           serialized: true,
           kitty_flags: serialized.kittyFlags,
           kitty_state: serialized.kittyState,
+          boot_id: this.output.bootId,
         }
       }
     }
@@ -240,7 +251,10 @@ export class PtyManager {
     }
     return liveNode.writer.enqueue(async () => {
       if (!isCurrentLiveNode(this.liveNodes, liveNode) || liveNode.userStopped) return false
-      const result = await liveNode.writer.submitPromptNow('continue', { verifySubmit: true })
+      const result = await liveNode.writer.submitPromptNow('continue', {
+        verifySubmit: true,
+        autoRecovery: true,
+      })
       if (
         result.blockedBy ||
         !isCurrentLiveNode(this.liveNodes, liveNode) ||
@@ -258,37 +272,39 @@ export class PtyManager {
   async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
+    const guard = this.lifecycle.beginStart(nodeId)
     const launchAndStart = () => {
+      if (!guard.isCurrent()) return Promise.resolve()
       const current = this.db.getNode(nodeId)
       if (!current) throw new Error(`Node not found: ${nodeId}`)
       return this.startNodeProcess(
         current,
         buildNodeLaunch(this.db, current, { resume: true }),
+        guard,
         options
       )
     }
     const launch = buildNodeLaunch(this.db, node, { resume: true })
-    if (
-      !launch.capabilities?.resume_args ||
-      launch.freshSessionId ||
-      !this.sessions.needsSameCwdStartupLock(node, launch)
-    ) {
-      return launchAndStart()
-    }
-    return this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
+    const needsLock =
+      Boolean(launch.capabilities?.resume_args) &&
+      !launch.freshSessionId &&
+      this.sessions.needsSameCwdStartupLock(node, launch)
+    return this.lifecycle.trackStart(
+      needsLock
+        ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
+        : launchAndStart()
+    )
   }
 
   private async startNodeProcess(
     node: AgentNode,
     launch: ReturnType<typeof buildNodeLaunch>,
+    { incarnation, isCurrent: isCurrentIncarnation }: IncarnationGuard,
     options?: { excludeSessionIds?: string[] }
   ): Promise<void> {
     const nodeId = node.id
     if (this.reuseRunningProcess(node)) return
 
-    const incarnation = ++this.nextIncarnation
-    this.incarnations.set(nodeId, incarnation)
-    const isCurrentIncarnation = () => this.incarnations.get(nodeId) === incarnation
     const abortCapture = new AbortController()
     let sessionCapture: SessionCaptureHandle | null = null
     let releaseProvisional: (() => void) | null = null
@@ -298,7 +314,7 @@ export class PtyManager {
       releaseProvisional = null
       sessionCapture?.stop(false)
       abortCapture.abort()
-      if (isCurrentIncarnation()) this.incarnations.delete(nodeId)
+      this.lifecycle.clear(nodeId, incarnation)
     }
 
     try {
@@ -310,10 +326,10 @@ export class PtyManager {
       // discover wrapper-isolated homes such as harness config dirs.
       const presets = this.db.listPresets()
       const resolvedPreset = resolveSessionCapturePreset(this.db, node, launch.brand, presets)
-      this.refreshStaticModel(node, presets)
+      const initialSessionId = this.sessions.resolveInitialSessionId(node)
+      this.refreshStaticModel(node, presets, Boolean(initialSessionId))
 
       const startedAt = Date.now()
-      const initialSessionId = this.sessions.resolveInitialSessionId(node)
       releaseProvisional = this.sessions.registerProvisionalPeer(
         this.createProvisionalPeer(node, launch, startedAt, initialSessionId)
       )
@@ -373,8 +389,10 @@ export class PtyManager {
       this.registerSpawnedNode(liveNodeRef, startedAt)
     } catch (error) {
       abortPreSpawn()
-      this.db.updateNode(nodeId, { status: 'exited', exit_code: -1 })
-      this.events.onNodesChanged(node.task_id)
+      if (!this.lifecycle.isShuttingDown) {
+        this.db.updateNode(nodeId, { status: 'exited', exit_code: -1 })
+        this.events.onNodesChanged(node.task_id)
+      }
       throw error
     }
   }
@@ -442,7 +460,7 @@ export class PtyManager {
     this.sessions.stop(existing, true)
     if (isCurrentLiveNode(this.liveNodes, existing)) {
       this.liveNodes.delete(node.id)
-      this.incarnations.delete(node.id)
+      this.lifecycle.clear(node.id)
     }
     this.readiness.clearInteraction(node.id, existing)
     this.cleanupEntry(existing)
@@ -450,8 +468,14 @@ export class PtyManager {
     return false
   }
 
-  private refreshStaticModel(node: AgentNode, presets: ReturnType<StudioDb['listPresets']>): void {
-    if (node.model?.trim() || node.detected_model_source === 'session') return
+  private refreshStaticModel(
+    node: AgentNode,
+    presets: ReturnType<StudioDb['listPresets']>,
+    hasInitialSession: boolean
+  ): void {
+    if (node.model?.trim() || (hasInitialSession && node.detected_model_source === 'session')) {
+      return
+    }
     const staticModel = detectStaticNodeModel(this.db, node, presets)
     if (
       staticModel !== (node.detected_model ?? null) ||
@@ -484,9 +508,9 @@ export class PtyManager {
           return extractHeadlessViewportText(liveNode.headless)
         },
         isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
-        onPromptSubmitted: (text) => {
+        onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
-          this.sessions.recordSubmittedPrompt(liveNode, text)
+          this.sessions.recordSubmittedPrompt(liveNode, text, meta)
         },
       },
       liveNode.capabilities
@@ -516,7 +540,7 @@ export class PtyManager {
       liveNode.resolveExit()
       this.output.flushTerminalEmit(liveNode)
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) {
-        if (liveNode.userStopped && !this.liveNodes.has(nodeId)) {
+        if (liveNode.userStopped && !this.liveNodes.has(nodeId) && !this.lifecycle.isClosed) {
           const current = this.db.getNode(nodeId)
           if (current?.status === 'stopped' && current.exit_code === null) {
             this.db.updateNode(nodeId, { exit_code: exitCode })
@@ -537,7 +561,7 @@ export class PtyManager {
       // see the slot vacated.
       this.sessions.stop(liveNode, true)
       this.liveNodes.delete(nodeId)
-      this.incarnations.delete(nodeId)
+      this.lifecycle.clear(nodeId)
       this.readiness.clearInteraction(nodeId, liveNode)
       this.cleanupEntry(liveNode)
       this.input.failDeferredPrompts(liveNode, new Error(`Agent exited (${exitCode})`))
@@ -563,7 +587,7 @@ export class PtyManager {
     }
     this.sessions.stop(liveNode, true)
     this.liveNodes.delete(nodeId)
-    this.incarnations.delete(nodeId)
+    this.lifecycle.clear(nodeId)
     this.readiness.clearInteraction(nodeId, liveNode)
     this.cleanupEntry(liveNode)
     const resetOffset =
@@ -573,13 +597,16 @@ export class PtyManager {
     this.readiness.setStatus(nodeId, 'stopped', liveNode.exitCode ?? null)
   }
 
-  async stop(nodeId: string, options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
+  async stop(
+    nodeId: string,
+    options?: { graceful?: boolean; waitMs?: number; preserveRecoveryStatus?: boolean }
+  ): Promise<void> {
     const liveNode = this.liveNodes.get(nodeId)
     if (!liveNode) {
-      this.incarnations.delete(nodeId)
+      this.lifecycle.clear(nodeId)
       this.sessions.cancelProvisionalPeer(nodeId)
       const node = this.db.getNode(nodeId)
-      if (node && node.status !== 'stopped') {
+      if (node && node.status !== 'stopped' && !options?.preserveRecoveryStatus) {
         this.db.updateNode(nodeId, { status: 'stopped' })
         this.events.onNodesChanged(node.task_id)
       }
@@ -602,6 +629,15 @@ export class PtyManager {
   }
 
   async stopAll(options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
+    this.lifecycle.beginShutdown()
+    const ids = new Set([...this.liveNodes.keys(), ...this.lifecycle.startingNodeIds()])
+    await Promise.all(
+      [...ids].map((id) =>
+        // In-flight starts keep an active status so a mid-teardown crash still recovers them.
+        this.stop(id, { ...options, preserveRecoveryStatus: !this.liveNodes.has(id) })
+      )
+    )
+    await this.lifecycle.drainStarts()
     await Promise.all([...this.liveNodes.keys()].map((id) => this.stop(id, options)))
     await this.flushPendingLogs()
   }

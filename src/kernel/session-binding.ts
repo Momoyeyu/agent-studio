@@ -3,6 +3,7 @@ import { stripTerminalInputControls } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { claimNodeSession, findActiveSessionHolder } from './db-session-guard.ts'
+import { staticModelFields } from './model-discovery.ts'
 import {
   clearTimer,
   isCurrentLiveNode,
@@ -55,6 +56,7 @@ export class SessionBindingArbiter {
   private readonly startupLock: SameCwdStartupLock
   private readonly peerLineage = createClaudeLineageTracker()
   private readonly claimNotices = new Map<string, number>()
+  private readonly modelSessionIds = new Map<string, string>()
 
   constructor(
     private readonly db: StudioDb,
@@ -104,7 +106,11 @@ export class SessionBindingArbiter {
   }
 
   // In-memory only: used to disambiguate concurrent same-cwd transcripts by first user prompt.
-  recordSubmittedPrompt(liveNode: LiveNode, rawText: string): void {
+  recordSubmittedPrompt(
+    liveNode: LiveNode,
+    rawText: string,
+    meta?: { autoRecovery?: boolean }
+  ): void {
     const now = Date.now()
     liveNode.lastPromptSubmitAt = now
     const normalized = normalizeSessionPromptText(rawText)
@@ -112,7 +118,11 @@ export class SessionBindingArbiter {
       this.noteSessionSwitchSignal(liveNode)
     } else if (normalized.length >= 2) {
       liveNode.sessionCapture?.noteSessionSignal()
-      liveNode.recentPrompts.push({ text: normalized, submittedAt: now })
+      liveNode.recentPrompts.push({
+        text: normalized,
+        submittedAt: now,
+        ...(meta?.autoRecovery ? { autoRecovery: true } : {}),
+      })
       liveNode.recentPrompts = liveNode.recentPrompts
         .filter((item) => now - item.submittedAt < SESSION_SWITCH_WINDOW_MS)
         .slice(-RECENT_PROMPT_LIMIT)
@@ -191,7 +201,10 @@ export class SessionBindingArbiter {
         }
         if (claim.changed) {
           const current = this.db.getNode(nodeId)
-          if (current) this.onNodesChanged(current.task_id)
+          if (current) {
+            this.dropStaleSessionModel(nodeId, current, sessionId)
+            this.onNodesChanged(current.task_id)
+          }
         }
       },
       onModelDetected: options.trackModel
@@ -199,6 +212,8 @@ export class SessionBindingArbiter {
             if (!isEntryActive()) return
             const current = this.db.getNode(nodeId)
             if (!current || current.model?.trim()) return
+            const sessionId = options.getLiveRef()?.boundSessionId ?? current.session_id
+            if (sessionId) this.modelSessionIds.set(nodeId, sessionId)
             if (current.detected_model === model && current.detected_model_source === 'session') {
               return
             }
@@ -210,6 +225,14 @@ export class SessionBindingArbiter {
           }
         : undefined,
     })
+  }
+
+  private dropStaleSessionModel(nodeId: string, node: AgentNode, nextSessionId: string): void {
+    if (node.detected_model_source !== 'session') return
+    const ownerSession = this.modelSessionIds.get(nodeId)
+    if (ownerSession && ownerSession === nextSessionId) return
+    this.modelSessionIds.delete(nodeId)
+    this.db.updateNode(nodeId, staticModelFields(this.db, node))
   }
 
   private isSessionClaimedByOther(nodeId: string, sessionId: string): boolean {

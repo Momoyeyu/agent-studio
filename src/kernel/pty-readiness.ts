@@ -9,6 +9,7 @@ import {
   detectInteractivePrompt,
   type InteractivePromptMatch,
 } from './input-writer.ts'
+import type { PtyLifecycle } from './pty-lifecycle.ts'
 import {
   ACTIVE_STREAM_CHARS_THRESHOLD,
   clearTimer,
@@ -49,11 +50,14 @@ export class PtyReadinessMonitor {
     private readonly db: StudioDb,
     private readonly live: LiveNodeLookup,
     private readonly screen: HeadlessScreenManager,
-    private readonly events: PtyManagerEvents
+    private readonly events: PtyManagerEvents,
+    private readonly lifecycle?: PtyLifecycle
   ) {}
 
   setStatus(nodeId: string, status: AgentNode['status'], exitCode?: number | null): void {
+    if (this.lifecycle?.isClosed) return
     const liveNode = this.live.get(nodeId)
+    if (liveNode?.disposed) return
     if (liveNode) liveNode.status = status
     const node = this.db.getNodeStatus(nodeId)
     if (
@@ -106,6 +110,14 @@ export class PtyReadinessMonitor {
   }
 
   noteOutput(nodeId: string, liveNode: LiveNode, data: string): void {
+    if (
+      this.lifecycle?.isClosed ||
+      !isCurrentLiveNode(this.live, liveNode) ||
+      liveNode.userStopped ||
+      liveNode.disposed
+    ) {
+      return
+    }
     const now = Date.now()
     const liveStatus = liveNode.status
     if (liveStatus === 'stopped' || liveStatus === 'exited') {
@@ -147,62 +159,74 @@ export class PtyReadinessMonitor {
   }
 
   evaluateScreenStatus(nodeId: string, liveNode: LiveNode, mode: 'active' | 'quiet'): void {
-    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped || liveNode.disposed) return
     this.screen.flushWrite(liveNode)
-    try {
-      liveNode.headless.write('', () => {
-        if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
-        const screen = extractHeadlessViewportText(liveNode.headless)
-        const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
-        const now = Date.now()
-        const currentStatus = liveNode.status
+    const onParsed = () => {
+      if (
+        this.lifecycle?.isClosed ||
+        !isCurrentLiveNode(this.live, liveNode) ||
+        liveNode.userStopped ||
+        liveNode.disposed
+      ) {
+        return
+      }
+      const screen = extractHeadlessViewportText(liveNode.headless)
+      const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+      const now = Date.now()
+      const currentStatus = liveNode.status
 
-        if (busy) {
-          this.clearInteraction(nodeId, liveNode)
+      if (busy) {
+        this.clearInteraction(nodeId, liveNode)
+        liveNode.activeOutputChars = 0
+        this.setStatus(nodeId, 'running', null)
+        return
+      }
+
+      if (mode === 'active') {
+        if (
+          currentStatus === 'idle' &&
+          !ready &&
+          !isEchoOrResize(liveNode, now) &&
+          liveNode.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
+        ) {
           liveNode.activeOutputChars = 0
           this.setStatus(nodeId, 'running', null)
-          return
         }
+        return
+      }
 
-        if (mode === 'active') {
-          if (
-            currentStatus === 'idle' &&
-            !ready &&
-            !isEchoOrResize(liveNode, now) &&
-            liveNode.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
-          ) {
-            liveNode.activeOutputChars = 0
-            this.setStatus(nodeId, 'running', null)
-          }
-          return
-        }
-
-        if (ready) {
-          this.clearInteraction(nodeId, liveNode)
-          liveNode.activeOutputChars = 0
-          if (
-            currentStatus === 'starting' ||
-            !liveNode.hasCapturedSessionSinceStart ||
-            (liveNode.lastSessionSignalAt > 0 &&
-              now - liveNode.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
-          ) {
-            liveNode.sessionCapture?.flushNow()
-          }
-          const clearExitCode =
-            currentStatus === 'starting' ||
-            currentStatus === 'stopped' ||
-            currentStatus === 'exited'
-          this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined)
-          return
-        }
-
-        this.setInteraction(nodeId, liveNode, prompt)
+      if (ready) {
+        this.clearInteraction(nodeId, liveNode)
+        liveNode.activeOutputChars = 0
         if (
           currentStatus === 'starting' ||
-          currentStatus === 'stopped' ||
-          currentStatus === 'exited'
+          !liveNode.hasCapturedSessionSinceStart ||
+          (liveNode.lastSessionSignalAt > 0 &&
+            now - liveNode.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
         ) {
-          this.setStatus(nodeId, 'running', null)
+          liveNode.sessionCapture?.flushNow()
+        }
+        const clearExitCode =
+          currentStatus === 'starting' || currentStatus === 'stopped' || currentStatus === 'exited'
+        this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined)
+        return
+      }
+
+      this.setInteraction(nodeId, liveNode, prompt)
+      if (
+        currentStatus === 'starting' ||
+        currentStatus === 'stopped' ||
+        currentStatus === 'exited'
+      ) {
+        this.setStatus(nodeId, 'running', null)
+      }
+    }
+    try {
+      liveNode.headless.write('', () => {
+        try {
+          onParsed()
+        } catch {
+          // Headless terminal or database may already be disposed during teardown.
         }
       })
     } catch {
@@ -213,12 +237,39 @@ export class PtyReadinessMonitor {
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {
     const now = Date.now()
     const entries: RecoveryEntry[] = []
+    const buildEntry = (
+      node: AgentNode,
+      projectId: string,
+      screen: { busyScreen: boolean; readyPrompt: boolean; hadInteraction: boolean }
+    ): RecoveryEntry => {
+      const needsContinue = shouldAutoContinueNode({
+        status: node.status,
+        ...screen,
+        hasResumableSession: hasResumableSession(node),
+      })
+      return {
+        node_id: node.id,
+        task_id: node.task_id,
+        project_id: projectId,
+        node_name: node.name,
+        source: 'shutdown',
+        was_status: node.status,
+        needs_continue: needsContinue,
+        had_interaction: screen.hadInteraction,
+        session_id: node.session_id,
+        priority: recoveryPriority(node, needsContinue),
+        state: 'pending',
+        error: null,
+        captured_at: now,
+        continued_at: null,
+        updated_at: now,
+      }
+    }
     for (const [nodeId, liveNode] of this.live.entries()) {
       if (liveNode.userStopped) continue
       let node = this.db.getNode(nodeId)
-      if (!node) continue
-      const task = this.db.getTask(node.task_id)
-      if (!task) continue
+      const task = node ? this.db.getTask(node.task_id) : undefined
+      if (!node || !task) continue
 
       liveNode.sessionCapture?.flushNow()
       node = this.db.getNode(nodeId) ?? node
@@ -236,33 +287,28 @@ export class PtyReadinessMonitor {
         busy: busyScreen,
         ready: readyPrompt,
       } = analyzeRenderedScreen(screen, liveNode.capabilities)
-      const hadInteraction = Boolean(liveNode.activeInteraction) || Boolean(prompt)
-      const resumable = hasResumableSession(node)
-      const needsContinue = shouldAutoContinueNode({
-        status: node.status,
-        busyScreen,
-        readyPrompt,
-        hadInteraction,
-        hasResumableSession: resumable,
-      })
-
-      entries.push({
-        node_id: node.id,
-        task_id: node.task_id,
-        project_id: task.project_id,
-        node_name: node.name,
-        source: 'shutdown',
-        was_status: node.status,
-        needs_continue: needsContinue,
-        had_interaction: hadInteraction,
-        session_id: node.session_id,
-        priority: recoveryPriority(node, needsContinue),
-        state: 'pending',
-        error: null,
-        captured_at: now,
-        continued_at: null,
-        updated_at: now,
-      })
+      entries.push(
+        buildEntry(node, task.project_id, {
+          busyScreen,
+          readyPrompt,
+          hadInteraction: Boolean(liveNode.activeInteraction) || Boolean(prompt),
+        })
+      )
+    }
+    // Nodes still awaiting the cwd lock / env / spawn have no live screen yet, but are launching.
+    for (const nodeId of this.lifecycle?.startingNodeIds() ?? []) {
+      if (this.live.has(nodeId)) continue
+      const node = this.db.getNode(nodeId)
+      const task = node ? this.db.getTask(node.task_id) : undefined
+      if (!node || !task) continue
+      const status = node.status === 'stopped' ? 'starting' : node.status
+      entries.push(
+        buildEntry({ ...node, status }, task.project_id, {
+          busyScreen: status !== 'idle',
+          readyPrompt: false,
+          hadInteraction: false,
+        })
+      )
     }
     return entries
   }
