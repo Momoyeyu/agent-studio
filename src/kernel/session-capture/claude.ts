@@ -5,77 +5,60 @@ import type { TranscriptSink } from './types.ts'
 
 interface ClaudeSessionHead {
   cwd: string | null
-  rootUuid: string | null
-  summaryLeafUuid: string | null
-  compactParentUuid: string | null
-  logicalParentUuid: string | null
-  firstParentUuid: string | null
 }
 
-const applyClaudeHeadLine = (head: ClaudeSessionHead, parsed: Record<string, unknown>): void => {
-  const snapshot = parsed.snapshot as { workingDirectory?: unknown } | undefined
-  const attachment = parsed.attachment as { snapshot?: { workingDirectory?: unknown } } | undefined
-  if (!head.cwd) {
-    const found = parsed.cwd ?? snapshot?.workingDirectory ?? attachment?.snapshot?.workingDirectory
-    if (typeof found === 'string' && found.trim()) head.cwd = normalizePathKey(found)
-  }
-  if (parsed.type === 'summary' && typeof parsed.leafUuid === 'string' && !head.summaryLeafUuid) {
-    head.summaryLeafUuid = parsed.leafUuid
-  }
-  if (parsed.isCompactSummary && typeof parsed.parentUuid === 'string' && !head.compactParentUuid) {
-    head.compactParentUuid = parsed.parentUuid
-  }
-  if (typeof parsed.logicalParentUuid === 'string' && !head.logicalParentUuid) {
-    head.logicalParentUuid = parsed.logicalParentUuid
-  }
-  if (typeof parsed.uuid === 'string' && parsed.uuid) {
-    if (!head.rootUuid && parsed.parentUuid === null) {
-      head.rootUuid = parsed.uuid
-    }
-    if (!head.firstParentUuid && typeof parsed.parentUuid === 'string' && parsed.parentUuid) {
-      head.firstParentUuid = parsed.parentUuid
-    }
-  }
+interface ClaudeTail {
+  uuids: Set<string>
+  tipUuid: string | null
+  summaryLinks: string[]
+  recordLinks: Array<{ uuid: string | null; parentUuid: string | null }>
 }
+
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+const FALLBACK_UUID_RE =
+  /"(uuid|parentUuid|leafUuid|logicalParentUuid|compactParentUuid)"\s*:\s*"([0-9a-fA-F-]{36})"/g
+
+const asUuid = (value: unknown): string | null =>
+  typeof value === 'string' && UUID_RE.test(value) ? value : null
 
 export const readClaudeSessionHead = (file: string): ClaudeSessionHead => {
-  const head: ClaudeSessionHead = {
-    cwd: null,
-    rootUuid: null,
-    summaryLeafUuid: null,
-    compactParentUuid: null,
-    logicalParentUuid: null,
-    firstParentUuid: null,
-  }
+  let cwd: string | null = null
   for (const line of readHeadUtf8(file, 16384).split('\n')) {
     const trimmed = line.trim()
     if (!trimmed.startsWith('{')) continue
     try {
-      applyClaudeHeadLine(head, JSON.parse(trimmed) as Record<string, unknown>)
-      if (head.cwd && head.rootUuid && head.firstParentUuid) break
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+      const snapshot = parsed.snapshot as { workingDirectory?: unknown } | undefined
+      const attachment = parsed.attachment as
+        | { snapshot?: { workingDirectory?: unknown } }
+        | undefined
+      const found =
+        parsed.cwd ?? snapshot?.workingDirectory ?? attachment?.snapshot?.workingDirectory
+      if (typeof found === 'string' && found.trim()) {
+        cwd = normalizePathKey(found)
+        break
+      }
     } catch {
       // Skip partial trailing line while the CLI is writing.
     }
   }
-  return head
+  return { cwd }
 }
 
-const TAIL_UUID_RE =
-  /"(?:uuid|leafUuid)"\s*:\s*"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"/g
-
-// Regex scan instead of JSON.parse so single tool-result lines larger than maxBytes still yield UUIDs.
-const readTailUuidSet = (file: string, maxBytes = 65536): Set<string> => {
-  const uuids = new Set<string>()
+const readTailText = (file: string, maxBytes: number): string => {
   let fd: number | null = null
   try {
     fd = openSync(file, 'r')
     const size = fstatSync(fd).size
-    const buf = Buffer.alloc(Math.min(size, maxBytes))
-    const bytesRead = readSync(fd, buf, 0, buf.length, Math.max(0, size - buf.length))
-    for (const match of buf.subarray(0, bytesRead).toString('utf8').matchAll(TAIL_UUID_RE)) {
-      if (match[1]) uuids.add(match[1])
-    }
+    const start = Math.max(0, size - maxBytes)
+    const buf = Buffer.alloc(size - start)
+    const bytesRead = readSync(fd, buf, 0, buf.length, start)
+    const text = buf.subarray(0, bytesRead).toString('utf8')
+    if (start === 0) return text
+    const firstNewline = text.indexOf('\n')
+    return firstNewline >= 0 ? text.slice(firstNewline + 1) : text
   } catch {
+    return ''
   } finally {
     if (fd !== null) {
       try {
@@ -83,18 +66,81 @@ const readTailUuidSet = (file: string, maxBytes = 65536): Set<string> => {
       } catch {}
     }
   }
-  return uuids
 }
 
-const linksToBoundTail = (head: ClaudeSessionHead, tailUuids: Set<string>): boolean =>
-  Boolean(head.summaryLeafUuid && tailUuids.has(head.summaryLeafUuid)) ||
-  Boolean(head.compactParentUuid && tailUuids.has(head.compactParentUuid)) ||
-  Boolean(head.logicalParentUuid && tailUuids.has(head.logicalParentUuid)) ||
-  Boolean(
-    head.firstParentUuid &&
-      head.firstParentUuid !== head.rootUuid &&
-      tailUuids.has(head.firstParentUuid)
-  )
+const parseTailRecord = (trimmed: string, tail: ClaudeTail, orderedUuids: string[]): void => {
+  let parsed: Record<string, unknown> | null = null
+  try {
+    parsed = JSON.parse(trimmed) as Record<string, unknown>
+  } catch {
+    // Fall back to regex extraction for truncated or oversized records.
+  }
+  if (parsed) {
+    const uuid = asUuid(parsed.uuid)
+    const parentUuid = asUuid(parsed.parentUuid)
+    if (uuid) {
+      tail.uuids.add(uuid)
+      orderedUuids.push(uuid)
+    }
+    if (typeof parsed.parentUuid === 'string' || uuid) {
+      tail.recordLinks.push({ uuid, parentUuid })
+    }
+    if (parsed.type === 'summary') {
+      const leaf = asUuid(parsed.leafUuid)
+      if (leaf) tail.summaryLinks.push(leaf)
+    }
+    const logical = asUuid(parsed.logicalParentUuid)
+    if (logical) tail.summaryLinks.push(logical)
+    if (parsed.isCompactSummary && parentUuid) tail.summaryLinks.push(parentUuid)
+    return
+  }
+  const fields = new Map<string, string>()
+  for (const match of trimmed.matchAll(FALLBACK_UUID_RE)) {
+    if (match[1] && match[2]) fields.set(match[1], match[2])
+  }
+  const uuid = fields.get('uuid') ?? null
+  if (uuid) {
+    tail.uuids.add(uuid)
+    orderedUuids.push(uuid)
+  }
+  tail.recordLinks.push({ uuid, parentUuid: fields.get('parentUuid') ?? null })
+  for (const key of ['leafUuid', 'logicalParentUuid', 'compactParentUuid']) {
+    const value = fields.get(key)
+    if (value) tail.summaryLinks.push(value)
+  }
+}
+
+// Reads the tail window with a regex fallback so single tool-result lines larger than the
+// window still contribute their UUID chain links.
+export const readClaudeTail = (file: string, maxBytes = 65536): ClaudeTail => {
+  const tail: ClaudeTail = {
+    uuids: new Set(),
+    tipUuid: null,
+    summaryLinks: [],
+    recordLinks: [],
+  }
+  const orderedUuids: string[] = []
+  for (const rawLine of readTailText(file, maxBytes).split('\n')) {
+    const trimmed = rawLine.trim()
+    if (trimmed.startsWith('{')) parseTailRecord(trimmed, tail, orderedUuids)
+  }
+  tail.tipUuid = orderedUuids.at(-1) ?? null
+  return tail
+}
+
+const tailContinuesFrom = (candidate: ClaudeTail, bound: ClaudeTail): boolean => {
+  for (const link of candidate.summaryLinks) {
+    if (bound.uuids.has(link)) return true
+  }
+  for (const record of candidate.recordLinks) {
+    if (record.uuid && bound.uuids.has(record.uuid)) continue
+    // Transcripts are immutable once written: only a copy/continuation of `bound` can contain a
+    // record parented directly to bound's tip. Diverged siblings never see each other's tip.
+    if (record.parentUuid && record.parentUuid === bound.tipUuid) return true
+  }
+  // `claude --resume` copies the transcript verbatim before appending the first new turn.
+  return Boolean(candidate.tipUuid && bound.tipUuid && candidate.tipUuid === bound.tipUuid)
+}
 
 export interface ClaudeLineageTracker {
   matches: (
@@ -104,46 +150,35 @@ export interface ClaudeLineageTracker {
   ) => boolean | null
 }
 
-// Caches the bound transcript's root UUID and tail UUIDs to recognize /clear, compact, and
-// --resume forks of the same Claude conversation. Returns null when the cwd belongs elsewhere.
+// Matches only direct continuations of the bound transcript's tail (copy-fork tip, a new turn
+// parented to the bound tip, or a compact summary pointing into the bound tail). Sibling forks
+// share rootUuid and early history but have diverged tails, so rootUuid alone is never sufficient.
 export const createClaudeLineageTracker = (): ClaudeLineageTracker => {
-  let anchorFile: string | null = null
-  let rootUuid: string | null = null
-  let tailKey = ''
-  let tailUuids = new Set<string>()
+  const cache = new Map<string, { key: string; tail: ClaudeTail }>()
 
-  const refreshTail = (boundFile: string) => {
+  const getTail = (file: string): ClaudeTail => {
     try {
-      const st = statSync(boundFile)
+      const st = statSync(file)
       const key = `${st.mtimeMs}:${st.size}`
-      if (tailKey !== key) {
-        tailKey = key
-        tailUuids = readTailUuidSet(boundFile)
-      }
-    } catch {}
+      const cached = cache.get(file)
+      if (cached && cached.key === key) return cached.tail
+      const tail = readClaudeTail(file)
+      if (cache.size > 32) cache.clear()
+      cache.set(file, { key, tail })
+      return tail
+    } catch {
+      return readClaudeTail(file)
+    }
   }
 
   return {
     matches: (boundFile, candidateFile, normalizedCwd) => {
       const head = readClaudeSessionHead(candidateFile)
       if (head.cwd && head.cwd !== normalizedCwd) return null
-      if (!boundFile) return false
-      if (anchorFile !== boundFile) {
-        anchorFile = boundFile
-        rootUuid = readClaudeSessionHead(boundFile).rootUuid
-        tailKey = ''
-      }
-      if (rootUuid && head.rootUuid && head.rootUuid === rootUuid) return true
-      if (
-        head.summaryLeafUuid ||
-        head.compactParentUuid ||
-        head.logicalParentUuid ||
-        head.firstParentUuid
-      ) {
-        refreshTail(boundFile)
-        return linksToBoundTail(head, tailUuids)
-      }
-      return false
+      if (!boundFile || boundFile === candidateFile) return false
+      const bound = getTail(boundFile)
+      if (!bound.tipUuid) return false
+      return tailContinuesFrom(getTail(candidateFile), bound)
     },
   }
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import {
@@ -80,7 +81,9 @@ export const stopRegisteredDaemon = async (
   options: { rpcTimeoutMs?: number; exitTimeoutMs?: number } = {}
 ): Promise<void> => {
   const rpcTimeoutMs = options.rpcTimeoutMs ?? 3000
-  const exitTimeoutMs = options.exitTimeoutMs ?? 6000
+  // Must exceed the daemon's own graceful PTY + forced kill teardown budget (~8.5s), otherwise
+  // we SIGTERM the daemon before it has finished reaping its child CLI processes.
+  const exitTimeoutMs = options.exitTimeoutMs ?? 11_000
   if (!isPidAlive(reg.pid)) return
   try {
     await fetch(`${reg.url}/rpc/shutdown`, {
@@ -112,6 +115,43 @@ export const stopRegisteredDaemon = async (
   } catch {
     // Already gone.
   }
+  await waitForPidExit(reg.pid, 2000)
+}
+
+const isKernelProcess = (pid: number): boolean => {
+  try {
+    const command =
+      process.platform === 'win32'
+        ? execFileSync(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-Command',
+              `(Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}").CommandLine`,
+            ],
+            { encoding: 'utf8', timeout: 2000, windowsHide: true }
+          )
+        : execFileSync('ps', ['-p', String(pid), '-o', 'command='], {
+            encoding: 'utf8',
+            timeout: 2000,
+          })
+    return command.includes('--daemon') || /kernel[\\/]index\.(?:m?js|ts)/.test(command)
+  } catch {
+    return false
+  }
+}
+
+const removeRegistrationIfOwned = (filePath: string, pid: number): void => {
+  if (readDaemonRegistration(filePath)?.pid === pid) removeDaemonRegistrationFile(filePath)
+}
+
+// The registered daemon PID is still alive and owns this workspace, but /healthz has not
+// answered yet. Callers must wait for it or fail rather than spawning a second writer.
+export class DaemonBusyError extends Error {
+  constructor() {
+    super('Registered local kernel is alive but not responding yet')
+    this.name = 'DaemonBusyError'
+  }
 }
 
 export const discoverRunningDaemon = async (
@@ -125,19 +165,80 @@ export const discoverRunningDaemon = async (
   }
   if (resolve(reg.db_path) !== resolve(dbPath)) return null
   if (!isPidAlive(reg.pid)) {
-    removeDaemonRegistrationFile(filePath)
+    removeRegistrationIfOwned(filePath, reg.pid)
     return null
   }
   const health = await probeDaemonHealth(reg.url)
-  if (!health || health.pid !== reg.pid) {
-    // Only our own daemon answers with a matching PID; never signal an unverified PID.
-    if (!isPidAlive(reg.pid)) removeDaemonRegistrationFile(filePath)
+  if (health && health.pid === reg.pid) {
+    if (health.protocol_version !== KERNEL_PROTOCOL_VERSION) {
+      await stopRegisteredDaemon(reg)
+      removeRegistrationIfOwned(filePath, reg.pid)
+      return null
+    }
+    return reg
+  }
+  if (health && health.pid !== reg.pid) {
+    // The port is now served by an unrelated process; the recorded daemon is stale.
+    if (!isPidAlive(reg.pid)) removeRegistrationIfOwned(filePath, reg.pid)
     return null
   }
-  if (health.protocol_version !== KERNEL_PROTOCOL_VERSION) {
+  if (!isPidAlive(reg.pid)) {
+    removeRegistrationIfOwned(filePath, reg.pid)
+    return null
+  }
+  // The daemon PID is alive but /healthz did not answer yet: either it is still booting
+  // (migrations, PATH discovery) or it is wedged. Never spawn a second writer while it may own the DB.
+  const lastBeat = reg.heartbeat_at ?? reg.started_at ?? 0
+  if (Date.now() - lastBeat > 15_000 && isKernelProcess(reg.pid)) {
     await stopRegisteredDaemon(reg)
-    removeDaemonRegistrationFile(filePath)
+    removeRegistrationIfOwned(filePath, reg.pid)
     return null
   }
-  return reg
+  const deadline = Date.now() + 8000
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 200))
+    const latest = readDaemonRegistration(filePath)
+    if (!latest || resolve(latest.db_path) !== resolve(dbPath)) return null
+    if (!isPidAlive(latest.pid)) {
+      removeRegistrationIfOwned(filePath, latest.pid)
+      return null
+    }
+    const polled = await probeDaemonHealth(latest.url, 800)
+    if (polled?.pid === latest.pid) {
+      if (polled.protocol_version !== KERNEL_PROTOCOL_VERSION) {
+        await stopRegisteredDaemon(latest)
+        removeRegistrationIfOwned(filePath, latest.pid)
+        return null
+      }
+      return latest
+    }
+    if (Date.now() - (latest.heartbeat_at ?? lastBeat) > 15_000 && isKernelProcess(latest.pid)) {
+      await stopRegisteredDaemon(latest)
+      removeRegistrationIfOwned(filePath, latest.pid)
+      return null
+    }
+  }
+  throw new DaemonBusyError()
+}
+
+export const waitForRegisteredDaemon = async (
+  dbPath: string,
+  timeoutMs = 10_000
+): Promise<KernelDaemonRegistration | null> => {
+  const filePath = daemonRegistrationPath(dbPath)
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const reg = readDaemonRegistration(filePath)
+    if (
+      reg &&
+      resolve(reg.db_path) === resolve(dbPath) &&
+      reg.protocol_version === KERNEL_PROTOCOL_VERSION &&
+      isPidAlive(reg.pid)
+    ) {
+      const health = await probeDaemonHealth(reg.url, 800)
+      if (health?.pid === reg.pid && health.protocol_version === KERNEL_PROTOCOL_VERSION) return reg
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  return null
 }

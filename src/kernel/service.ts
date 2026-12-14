@@ -29,6 +29,7 @@ import type {
   UserReport,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
+import { claimNodeSession } from './db-session-guard.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
 import { detectStaticNodeModel } from './model-discovery.ts'
@@ -36,6 +37,7 @@ import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
+import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
@@ -722,11 +724,28 @@ export class StudioService {
     restart = false
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target)
-    this.db.updateNode(node.id, { session_id: sessionId?.trim() || null })
+    const nextSessionId = sessionId?.trim() || null
+    // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
+    if (restart || this.pty.isLive(node.id)) await this.pty.stop(node.id)
+    const claim = nextSessionId
+      ? claimNodeSession(this.db, node.id, nextSessionId)
+      : { ok: true as const, changed: false }
+    if (!claim.ok) {
+      if (claim.reason === 'claimed') {
+        this.pty.appendNotice(node, `该会话正被节点 ${claim.holder.name} 使用，已保留原归属`)
+      }
+      if (restart) await this.pty.start(node.id)
+      return this.requireNode(node.id)
+    }
+    if (!nextSessionId) {
+      this.db.updateNode(node.id, { session_id: null })
+    } else {
+      const synced = syncStartupCommandSessionId(this.db, node, nextSessionId)
+      if (synced) this.db.updateNode(node.id, { startup_command: synced })
+    }
     const task = this.db.getTask(taskId)
     this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
     if (restart) {
-      await this.pty.stop(node.id)
       await this.pty.start(node.id)
     }
     return this.requireNode(node.id)

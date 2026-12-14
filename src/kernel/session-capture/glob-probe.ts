@@ -105,7 +105,11 @@ const inspectChatMeta = (
   }
 }
 
-const inspectSessionFile = (brand: string, file: string, normalizedCwd: string): FileInspection => {
+export const inspectSessionFile = (
+  brand: string,
+  file: string,
+  normalizedCwd: string
+): FileInspection => {
   if (brand === 'kimi') {
     if (
       file.endsWith('state.json') ||
@@ -163,7 +167,7 @@ const pickAcceptedCandidate = (
 export interface GlobProbeContext {
   brand: string
   patterns: string[]
-  seenFiles: Set<string>
+  seenFiles: Map<string, number>
   expectedInitialId: string | null
   getCaptured: () => string | null
   getBoundFile: () => string | null
@@ -192,16 +196,87 @@ export const scanGlobSessionFiles = (
   return { outcome: 'none', sessionId: null }
 }
 
+interface CollectState {
+  accepted: AcceptedFile[]
+  deferred: boolean
+  expectedMatch: string | null
+}
+
+const evaluateCandidate = (
+  ctx: GlobProbeContext,
+  file: string,
+  id: string,
+  parentId: string | null,
+  mtimeMs: number,
+  state: CollectState
+): boolean => {
+  const { brand, hooks } = ctx
+  const captured = ctx.getCaptured()
+  let lineageMatch = false
+  if (brand === 'codex') {
+    lineageMatch = Boolean(parentId && captured && parentId === captured)
+  } else if (brand === 'claude') {
+    const match = ctx.claudeLineage.matches(ctx.getBoundFile(), file, hooks.normalizedCwd)
+    if (match === null) {
+      ctx.seenFiles.set(file, mtimeMs)
+      return false
+    }
+    lineageMatch = match
+  }
+
+  // Allow a 2s skew because CLIs often flush the outgoing transcript right after
+  // creating the new session file on /clear or /resume.
+  if (hooks.isStaleCandidate(id, mtimeMs)) {
+    ctx.seenFiles.set(file, mtimeMs)
+    return false
+  }
+  if (ctx.expectedInitialId && !captured && id === ctx.expectedInitialId) {
+    ctx.seenFiles.set(file, mtimeMs)
+    state.expectedMatch = hooks.emit(id, file, mtimeMs)
+    return state.expectedMatch !== null
+  }
+  if (
+    ctx.expectedInitialId &&
+    !captured &&
+    !hooks.shouldDeferNewSession &&
+    Date.now() - hooks.startedAt < 15_000
+  ) {
+    state.deferred = true
+    return false
+  }
+  const candidate: AcceptedFile = {
+    file,
+    id,
+    mtimeMs,
+    lineageMatch,
+    peerLineageMatch: hooks.checkPeerLineage?.(file, id, mtimeMs) ?? false,
+    parentId,
+    userPrompts: ctx.readPrompts(file, mtimeMs),
+    source: 'file',
+  }
+  if (hooks.shouldDeferNewSession?.(candidate)) {
+    state.deferred = true
+    return false
+  }
+  ctx.seenFiles.set(file, mtimeMs)
+  state.accepted.push(candidate)
+  return false
+}
+
 const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
   const { brand, hooks } = ctx
-  const accepted: AcceptedFile[] = []
-  let deferred = false
-  let expectedMatch: string | null = null
+  const state: CollectState = { accepted: [], deferred: false, expectedMatch: null }
+  const resumeSignaled = Boolean(hooks.hasResumeSignal?.())
+
+  const markSeen = (file: string, mtimeMs?: number) => {
+    ctx.seenFiles.set(file, mtimeMs ?? Date.now())
+  }
 
   const visitFile = (file: string): boolean => {
-    if (ctx.seenFiles.has(file)) return false
+    const seenMtime = ctx.seenFiles.get(file)
+    if (seenMtime !== undefined && !resumeSignaled) return false
     if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) {
-      ctx.seenFiles.add(file)
+      markSeen(file)
       return false
     }
     let mtimeMs: number
@@ -210,74 +285,51 @@ const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
     } catch {
       return false
     }
+    if (seenMtime !== undefined && mtimeMs <= seenMtime) return false
     if (mtimeMs < hooks.startedAt - 2000) {
-      ctx.seenFiles.add(file)
+      markSeen(file, mtimeMs)
       return false
     }
 
     const inspected = inspectSessionFile(brand, file, hooks.normalizedCwd)
     if (inspected.kind === 'retry') return false
     if (inspected.kind === 'skip') {
-      ctx.seenFiles.add(file)
+      markSeen(file, mtimeMs)
       return false
     }
     const { id, parentId } = inspected
+    const captured = ctx.getCaptured()
+    // Codex keeps the logical thread_id across `codex resume` while writing a new rollout file;
+    // track the newest rollout as the bound file rather than treating the thread as unavailable.
+    if (
+      brand === 'codex' &&
+      captured &&
+      id === captured &&
+      file !== ctx.getBoundFile() &&
+      mtimeMs >= hooks.startedAt - 2000
+    ) {
+      markSeen(file, mtimeMs)
+      hooks.noteBoundFile?.(file, mtimeMs)
+      return false
+    }
     if (!id || hooks.isUnavailable(id)) {
-      ctx.seenFiles.add(file)
+      if (id && id !== captured && (resumeSignaled || id === ctx.expectedInitialId)) {
+        hooks.onClaimedCandidate?.(id)
+      }
+      markSeen(file, mtimeMs)
       return false
     }
     if (brand === 'agy' && file.endsWith('.db') && isAgyConversationInternal(file, id)) {
-      ctx.seenFiles.add(file)
+      markSeen(file, mtimeMs)
       return false
     }
-
-    const captured = ctx.getCaptured()
-    let lineageMatch = false
-    if (brand === 'codex') {
-      lineageMatch = Boolean(parentId && captured && parentId === captured)
-    } else if (brand === 'claude') {
-      const match = ctx.claudeLineage.matches(ctx.getBoundFile(), file, hooks.normalizedCwd)
-      if (match === null) {
-        ctx.seenFiles.add(file)
-        return false
-      }
-      lineageMatch = match
-    }
-
-    // Allow a 2s skew because CLIs often flush the outgoing transcript right after
-    // creating the new session file on /clear or /resume.
-    if (hooks.isStaleCandidate(id, mtimeMs)) {
-      ctx.seenFiles.add(file)
-      return false
-    }
-    if (ctx.expectedInitialId && !captured && id === ctx.expectedInitialId) {
-      ctx.seenFiles.add(file)
-      expectedMatch = hooks.emit(id, file, mtimeMs)
-      return expectedMatch !== null
-    }
-    if (
-      ctx.expectedInitialId &&
-      !captured &&
-      !hooks.shouldDeferNewSession &&
-      Date.now() - hooks.startedAt < 15_000
-    ) {
-      deferred = true
-      return false
-    }
-    const userPrompts = ctx.readPrompts(file, mtimeMs)
-    if (hooks.shouldDeferNewSession?.({ id, mtimeMs, lineageMatch, parentId, userPrompts })) {
-      deferred = true
-      return false
-    }
-    ctx.seenFiles.add(file)
-    accepted.push({ file, id, mtimeMs, lineageMatch, parentId, userPrompts })
-    return false
+    return evaluateCandidate(ctx, file, id, parentId, mtimeMs, state)
   }
 
   for (const pat of ctx.patterns) {
     for (const file of listFilesMatching(pat, fresh)) {
-      if (visitFile(file)) return { accepted, deferred, expectedMatch }
+      if (visitFile(file)) return state
     }
   }
-  return { accepted, deferred, expectedMatch }
+  return state
 }
