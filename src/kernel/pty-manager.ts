@@ -1,14 +1,14 @@
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
-import type { AgentNode, RecoveryEntry, TerminalSnapshot } from '../shared/types.ts'
+import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
 import type { StudioDb } from './db.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
 import { isPromptReady, NodeInputWriter } from './input-writer.ts'
 import { refreshStaticNodeModel } from './model-discovery.ts'
-import { buildNodeLaunch, resolveSessionCapturePreset } from './presets.ts'
+import { resolveSessionCapturePreset } from './presets.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
 import { createLiveNode } from './pty-live-node.ts'
@@ -23,6 +23,7 @@ import {
   type PtyManagerEvents,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
+import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
 import { launchPinsSession } from './session-startup-lock.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
@@ -279,12 +280,12 @@ export class PtyManager {
       if (!current) throw new Error(`Node not found: ${nodeId}`)
       return this.startNodeProcess(
         current,
-        buildNodeLaunch(this.db, current, { resume: true }),
+        buildLaunchWithTranscriptGuard(this.db, current, { resume: true }),
         guard,
         options
       )
     }
-    const launch = buildNodeLaunch(this.db, node, { resume: true })
+    const launch = buildLaunchWithTranscriptGuard(this.db, node, { resume: true })
     const needsLock =
       Boolean(launch.capabilities?.resume_args) &&
       !launch.freshSessionId &&
@@ -298,7 +299,7 @@ export class PtyManager {
 
   private async startNodeProcess(
     node: AgentNode,
-    launch: ReturnType<typeof buildNodeLaunch>,
+    launch: ResolvedLaunch,
     guard: IncarnationGuard,
     options?: { excludeSessionIds?: string[] }
   ): Promise<void> {
@@ -367,7 +368,7 @@ export class PtyManager {
 
   private prepareSessionLaunch(
     node: AgentNode,
-    launch: ReturnType<typeof buildNodeLaunch>,
+    launch: ResolvedLaunch,
     liveRef: { current: LiveNode | null },
     guard: IncarnationGuard,
     options?: { excludeSessionIds?: string[] }
