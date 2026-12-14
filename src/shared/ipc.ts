@@ -41,6 +41,8 @@ export const IPC = {
   RECOVERY_CANCEL: 'studio:recovery:cancel',
   RECOVERY_RETRY_FAILED: 'studio:recovery:retry',
   RECOVERY_DISMISS: 'studio:recovery:dismiss',
+  DAEMON_STATUS: 'daemon.status',
+  DAEMON_STOP_ALL: 'daemon.stopAllAgents',
   THEME_CHANGE: 'studio:theme:change',
   EVENT: 'studio:event',
   CLIPBOARD_READ_IMAGE: 'studio:clipboard:read-image',
