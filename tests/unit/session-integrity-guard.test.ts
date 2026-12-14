@@ -266,6 +266,55 @@ describe('Claude sibling --resume lineage isolation', () => {
     expect(tracker.matches(fileC, fileD, cwd)).toBe(false)
   })
 
+  it('keeps lineage tip when the trailing tool-result record exceeds 128KB (C9)', () => {
+    const home = makeDir('studio-c9-home-')
+    const cwd = makeDir('studio-c9-cwd-')
+    const slug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
+    const projectDir = join(home, '.claude', 'projects', slug)
+    mkdirSync(projectDir, { recursive: true })
+    const oversizedTip = '99999999-9999-4999-8999-999999999999'
+    const oldRows = [
+      {
+        type: 'user',
+        cwd,
+        sessionId: SESS_A,
+        uuid: U1,
+        parentUuid: null,
+        message: { role: 'user', content: 'run big command' },
+      },
+      {
+        type: 'user',
+        cwd,
+        sessionId: SESS_A,
+        uuid: oversizedTip,
+        parentUuid: U1,
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', content: 'x'.repeat(128 * 1024) }],
+        },
+      },
+    ]
+    const boundFile = join(projectDir, `${SESS_A}.jsonl`)
+    writeFileSync(boundFile, jsonl(oldRows))
+    const forkFile = join(projectDir, `${SESS_B}.jsonl`)
+    writeFileSync(
+      forkFile,
+      jsonl([
+        ...oldRows.map((r) => ({ ...r, sessionId: SESS_B })),
+        {
+          type: 'user',
+          cwd,
+          sessionId: SESS_B,
+          uuid: U4,
+          parentUuid: oversizedTip,
+          message: { role: 'user', content: 'continue' },
+        },
+      ])
+    )
+    const tracker = createClaudeLineageTracker()
+    expect(tracker.matches(boundFile, forkFile, cwd)).toBe(true)
+  })
+
   it('defers a candidate that continues a same-cwd peer boundFile and wakes that peer to flush', () => {
     const { home, cwd, fileB, fileD } = setupClaudeTree()
     const db = new StudioDb(':memory:')
