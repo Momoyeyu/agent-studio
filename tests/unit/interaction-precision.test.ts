@@ -1,0 +1,488 @@
+import { describe, expect, it } from 'vitest'
+import { analyzeRenderedScreen, detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
+
+const BOX_OPEN = '╭────────────────────────────────────────────────────╮'
+const BOX_CLOSE = '╰────────────────────────────────────────────────────╯'
+const screen = (lines: string[]) => lines.join('\n')
+
+describe('interaction detection precision (false-positive regressions)', () => {
+  const negatives: Array<[string, string]> = [
+    [
+      'claude composer with placeholder below (y/n) chat question',
+      screen([
+        '⏺ 是否需要我继续拆分模块？(y/n)',
+        BOX_OPEN,
+        '│ ❯ Try "refactor this file"                       │',
+        BOX_CLOSE,
+        '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+      ]),
+    ],
+    [
+      'claude composer with draft below numbered list and proceed question',
+      screen([
+        'Here are the options:',
+        '1. Refactor auth',
+        '2. Keep as is',
+        'Would you like to apply option 1?',
+        BOX_OPEN,
+        '│ ❯ tell me more                                   │',
+        BOX_CLOSE,
+        '  ? for shortcuts',
+      ]),
+    ],
+    [
+      'claude composer with placeholder below AskUserQuestion tool history',
+      screen([
+        '⏺ AskUserQuestion(questions: [{ question: "Which database?" }])',
+        '  ⎿  User answered: SQLite',
+        '⏺ 已按 SQLite 更新配置。',
+        BOX_OPEN,
+        '│ ❯ How can I help you today?                      │',
+        BOX_CLOSE,
+        '  ~/proj (main)',
+      ]),
+    ],
+    [
+      'claude composer with draft below Enter to select / Esc to cancel prose',
+      screen([
+        '⏺ 在菜单中按 Enter to select 选择，或按 Esc to cancel 退出。',
+        BOX_OPEN,
+        '│ ❯ draft message                                  │',
+        BOX_CLOSE,
+        '  ~/proj (main)',
+      ]),
+    ],
+    [
+      'gemini composer with draft below numbered list and question',
+      screen([
+        'Here is the plan:',
+        '1. Update deps',
+        '2. Run tests',
+        '? Should I proceed?',
+        BOX_OPEN,
+        '│ > hello gemini                                   │',
+        '│   second line of draft                           │',
+        BOX_CLOSE,
+        '~/proj (main)  no sandbox  gemini-2.5-pro',
+      ]),
+    ],
+    [
+      'path-prefixed shell prompt below finished script output',
+      screen([
+        'Choose target environment:',
+        '  1. staging',
+        '  2. production',
+        'Press Enter to confirm (y/n)',
+        'Aborted.',
+        '~/project on main ❯',
+      ]),
+    ],
+    [
+      'esc-dismissed permission dialog above composer with draft and custom statusline',
+      screen([
+        'Do you want to proceed?',
+        '❯ 1. Yes',
+        '  2. No',
+        'Esc to cancel',
+        '⎿ Interrupted · What should Claude do instead?',
+        BOX_OPEN,
+        '│ ❯ actually do not run that                       │',
+        BOX_CLOSE,
+        '  ~/proj (main)',
+      ]),
+    ],
+    [
+      'idle custom statusline + composer above AskUserQuestion history and (y/n)',
+      screen([
+        '⏺ 上一步调用了 AskUserQuestion，你选择了方案 1。是否继续？(y/n)',
+        BOX_OPEN,
+        '│ >                                                  │',
+        BOX_CLOSE,
+        '  agent-studio (main) · claude-sonnet-4-5',
+        '  Context left until auto-compact: 18%',
+      ]),
+    ],
+    [
+      'idle truncated bypass footer above (y/n) chat question',
+      screen([
+        '⏺ 是否继续执行迁移？(y/n)',
+        BOX_OPEN,
+        '> ',
+        BOX_CLOSE,
+        '  ⏵⏵ bypass permissions on',
+      ]),
+    ],
+  ]
+
+  for (const [name, sample] of negatives) {
+    it(`returns null for ${name}`, () => {
+      expect(detectInteractivePrompt(sample, { preRendered: true })).toBeNull()
+    })
+  }
+
+  const positives: Array<[string, string, string]> = [
+    [
+      'claude permission box',
+      'permission',
+      screen([
+        BOX_OPEN,
+        '│ Bash command: pnpm test                            │',
+        '│ Do you want to proceed?                            │',
+        '│ ❯ 1. Yes                                           │',
+        "│   2. Yes, and don't ask again for pnpm commands    │",
+        '│   3. No                                            │',
+        BOX_CLOSE,
+        'Esc to cancel',
+      ]),
+    ],
+    [
+      'claude trust dialog',
+      'trust',
+      screen([
+        'Do you trust the files in this folder?',
+        '',
+        '/Users/dev/workspace',
+        '',
+        '❯ 1. Yes, I trust this folder',
+        '  2. No, exit',
+        '',
+        'Enter to confirm · Esc to cancel',
+      ]),
+    ],
+    [
+      'claude AskUserQuestion selector',
+      'question',
+      screen([
+        'Question 1 of 2',
+        'Which state library should we adopt?',
+        '❯ 1. Zustand (Recommended)',
+        '  2. Redux Toolkit',
+        '  3. Jotai',
+        '  4. Type something.',
+        'Enter to select · ↑/↓ to navigate',
+      ]),
+    ],
+    ['generic y/n permission prompt', 'permission', 'Allow command execution? [y/n]'],
+    [
+      'codex permission prompt',
+      'permission',
+      screen([
+        '● Would you like to run the following command?',
+        '└ bash -lc "pnpm test"',
+        '',
+        '❯ 1. Yes, proceed',
+        '  2. No, and tell Codex what to do differently',
+        'Press enter to confirm or esc to cancel',
+      ]),
+    ],
+  ]
+
+  for (const [name, kind, sample] of positives) {
+    it(`still detects ${name}`, () => {
+      const analysis = analyzeRenderedScreen(sample, PUBLIC_CLI_CAPABILITIES.claude)
+      expect(analysis.prompt?.kind).toBe(kind)
+      expect(analysis.busy).toBe(false)
+      expect(analysis.ready).toBe(false)
+    })
+  }
+
+  it('still detects a real y/n prompt after long non-spinner build output', () => {
+    const sample = screen([
+      '$ ./scripts/release.sh',
+      ...Array.from({ length: 16 }, (_, i) => `[build] chunk ${i + 1} compiled`),
+      'Overwrite snapshot? (y/n)',
+    ])
+    expect(detectInteractivePrompt(sample, { preRendered: true })?.kind).toBe('permission')
+  })
+
+  it('still detects a boxed question whose cursor row is not numbered and has no footer', () => {
+    const sample = screen([
+      '╭──────────────────────────────╮',
+      '│ ? Which region should we use?│',
+      '│ ❯ us-east-1                  │',
+      '│   eu-west-1                  │',
+      '│   Type something.            │',
+      '╰──────────────────────────────╯',
+    ])
+    expect(detectInteractivePrompt(sample, { preRendered: true })?.kind).toBe('question')
+  })
+
+  it('does not treat multi-line boxed drafts, rule composers, or PowerShell prompts as dialogs', () => {
+    const samples = [
+      screen([
+        'Do you want to proceed?',
+        '❯ 1. Yes',
+        '  2. No',
+        BOX_OPEN,
+        '│ ❯ please hold on:                                │',
+        '│   1. first check the logs                        │',
+        '│   2. then wait for my review                     │',
+        BOX_CLOSE,
+        '  ~/proj (main) · claude-sonnet-4-5',
+      ]),
+      screen([
+        'Would you like to proceed?',
+        '1. Yes',
+        '2. No',
+        '────────────────────────────────────────────────────',
+        '❯ draft reply',
+        '────────────────────────────────────────────────────',
+        '  ~/proj (main)',
+      ]),
+      screen(['Press Enter to confirm (y/n)', 'Aborted.', 'PS C:\\Users\\dev\\project>']),
+    ]
+    for (const sample of samples) {
+      expect(detectInteractivePrompt(sample, { preRendered: true }), sample).toBeNull()
+    }
+  })
+
+  it('treats idle Claude v2 boxed composers and Esc-dismissed dialogs as ready, not busy', () => {
+    const claude = PUBLIC_CLI_CAPABILITIES.claude
+    const v2EmptyComposer = screen([
+      '⏺ 是否需要我继续？(y/n)',
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ~/proj (main) · claude-sonnet-4-5',
+    ])
+    expect(analyzeRenderedScreen(v2EmptyComposer, claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+
+    const dismissedMenu = screen([
+      'Do you want to proceed?',
+      '❯ 1. Yes',
+      '  2. No',
+      'Esc to cancel',
+      '⎿ Interrupted · What should Claude do instead?',
+      BOX_OPEN,
+      '│ ❯                                                  │',
+      BOX_CLOSE,
+      '  ~/proj (main)',
+    ])
+    expect(analyzeRenderedScreen(dismissedMenu, claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+  })
+
+  it('keeps interrupt hints above the composer classified as busy', () => {
+    const codexBusy = screen(['• Working (6s • esc to interrupt)', '› ', '  ? for shortcuts'])
+    expect(analyzeRenderedScreen(codexBusy, PUBLIC_CLI_CAPABILITIES.codex)).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+
+    const ctrlCBusy = screen(['Press Ctrl+C to interrupt', '│ ❯  │', '  ? for shortcuts'])
+    expect(analyzeRenderedScreen(ctrlCBusy, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+
+    const expandedToolBusy = screen([
+      '✶ Running… (15s · esc to interrupt)',
+      ...Array.from({ length: 16 }, (_, i) => `  ⎿ Read chunk ${i + 1} of build log`),
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ~/proj (main) · claude-sonnet-4-5',
+    ])
+    expect(analyzeRenderedScreen(expandedToolBusy, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+
+    const starFrameBusy = screen([
+      '✻ Running… (15s · esc to interrupt)',
+      ...Array.from({ length: 16 }, (_, i) => `  ⎿ Read chunk ${i + 1} of build log`),
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ? for shortcuts',
+    ])
+    expect(analyzeRenderedScreen(starFrameBusy, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+  })
+
+  it('ignores historical script spinners and tool-quoted interrupt hints above idle prompts', () => {
+    const shellAfterBraille = screen([
+      '⠋ Fetching packages...',
+      ...Array.from({ length: 18 }, (_, i) => `installed pkg ${i}`),
+      'Done.',
+      'user@host ~/proj $ ',
+    ])
+    expect(analyzeRenderedScreen(shellAfterBraille, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+
+    const claudeAfterBraille = screen([
+      '⠋ Fetching packages...',
+      ...Array.from({ length: 18 }, (_, i) => `installed pkg ${i}`),
+      '⏺ 依赖安装完成。',
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ? for shortcuts',
+    ])
+    expect(analyzeRenderedScreen(claudeAfterBraille, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+
+    const rgQuotedInterrupt = screen([
+      '⏺ Grep(pattern: "esc to interrupt")',
+      '  ⎿ Found 1 match in src/kernel/input-writer.ts',
+      '  ⎿ esc to interrupt',
+      '⏺ 该提示位于输入写入模块。',
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ? for shortcuts',
+    ])
+    expect(analyzeRenderedScreen(rgQuotedInterrupt, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+  })
+
+  it('recognizes an unboxed empty > prompt above ? for shortcuts as ready', () => {
+    const unboxedIdle = screen(['> ', '  ? for shortcuts'])
+    expect(analyzeRenderedScreen(unboxedIdle, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+  })
+
+  it('still detects boxed non-numbered option menus without an Esc footer (R1)', () => {
+    const agyBoxedPermission = screen([
+      'Allow command execution of "git status"?',
+      '╭────────────────────────────────────────╮',
+      '│ ❯ Yes, allow once                      │',
+      '│   Yes, allow always                    │',
+      '│   No                                   │',
+      '╰────────────────────────────────────────╯',
+    ])
+    const agyResult = analyzeRenderedScreen(agyBoxedPermission, PUBLIC_CLI_CAPABILITIES.agy)
+    expect(agyResult.prompt?.kind).toBe('permission')
+    expect(agyResult.ready).toBe(false)
+
+    const boxedOptionsWithStatusline = screen([
+      '╭────────────────────────────────────────╮',
+      '│ ❯ Option A                             │',
+      '│   Option B                             │',
+      '╰────────────────────────────────────────╯',
+      '  ~/proj (main) · model',
+    ])
+    const optionResult = analyzeRenderedScreen(
+      boxedOptionsWithStatusline,
+      PUBLIC_CLI_CAPABILITIES.claude
+    )
+    expect(optionResult.prompt?.kind).toBe('modal')
+    expect(optionResult.ready).toBe(false)
+  })
+
+  it('still detects permission, trust, and plan-mode dialogs above persistent status bars (R2)', () => {
+    const cases: Array<[string, string, NonNullable<(typeof PUBLIC_CLI_CAPABILITIES)[string]>]> = [
+      [
+        'permission',
+        screen([
+          '● Would you like to run the following command?',
+          '❯ 1. Yes, proceed',
+          '  2. No',
+          'Press enter to confirm or esc to cancel',
+          '  ? for shortcuts',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'trust',
+        screen([
+          'Do you trust the files in this folder?',
+          '/Users/dev/workspace',
+          '❯ 1. Yes, I trust this folder',
+          '  2. No, exit',
+          'Enter to confirm · Esc to cancel',
+          '  ? for shortcuts',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.claude!,
+      ],
+      [
+        'permission',
+        screen([
+          '╭────────────────────────────────────────╮',
+          '│ Bash(pnpm test)                        │',
+          '│ Do you want to proceed?                │',
+          '│ ❯ 1. Yes                               │',
+          '│   2. No                                │',
+          '╰────────────────────────────────────────╯',
+          '  Esc to cancel',
+          '  ? for shortcuts',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'question',
+        screen([
+          '╭────────────────────────────────────────╮',
+          '│ Would you like to proceed?             │',
+          '│ ❯ 1. Yes, clear context                │',
+          '│   2. Yes, manually approve edits       │',
+          '│   3. No, keep planning                 │',
+          '╰────────────────────────────────────────╯',
+          '  Enter to select · ↑/↓ to navigate · Esc to cancel',
+          '  ⏸ plan mode on (shift+tab to cycle)',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.claude!,
+      ],
+      [
+        'permission',
+        screen(['Do you want to proceed?', '❯ 1. Yes', '  2. No', '  ? for shortcuts']),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'permission',
+        screen([
+          'Allow command execution? [y/n]',
+          'Esc to cancel',
+          '  gpt-5.3-codex · 92% context left',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.codex!,
+      ],
+      [
+        'modal',
+        screen([
+          '❯ 1. Update now',
+          '  2. Skip',
+          '↑↓ to navigate · Enter to select',
+          '  @ : mention files',
+        ]),
+        PUBLIC_CLI_CAPABILITIES.qwen!,
+      ],
+    ]
+    for (const [kind, sample, capabilities] of cases) {
+      const claude = PUBLIC_CLI_CAPABILITIES.claude
+      if (!capabilities || !claude) throw new Error('missing preset capabilities')
+      for (const caps of [capabilities, claude]) {
+        const result = analyzeRenderedScreen(sample, caps)
+        expect(result.prompt?.kind, sample).toBe(kind)
+        expect(result.ready, sample).toBe(false)
+        expect(result.busy, sample).toBe(false)
+      }
+    }
+  })
+})
