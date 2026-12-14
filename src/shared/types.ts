@@ -1,3 +1,7 @@
+import type { DaemonStatus, QuitBehavior } from './daemon.ts'
+
+export * from './daemon.ts'
+
 export type NodeRole = 'leader' | 'worker'
 export type NodeMovePosition = 'inside' | 'before' | 'after'
 
@@ -180,6 +184,7 @@ export interface StudioSnapshot {
   presets: CommandPreset[]
   handoffs?: NodeHandoffState[]
   interactions?: NodeInteractionState[]
+  daemon?: DaemonStatus
 }
 
 export interface TerminalKittyState {
@@ -203,6 +208,7 @@ export interface TerminalSnapshot {
 export interface RecoverySettings {
   auto_restore_on_startup: boolean
   auto_continue_interrupted: boolean
+  quit_behavior: QuitBehavior
 }
 
 export type RecoveryItemState =
@@ -261,6 +267,7 @@ export type StudioEvent =
   | { type: 'interaction'; interaction: NodeInteractionState }
   | { type: 'interaction_cleared'; node_id: string; task_id?: string }
   | { type: 'recovery'; status: RecoveryStatus }
+  | { type: 'daemon'; status: DaemonStatus }
   | { type: 'reports'; task_id: string }
 
 export interface RecruitInput {
