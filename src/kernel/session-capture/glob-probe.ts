@@ -111,7 +111,8 @@ const inspectChatMeta = (
 export const inspectSessionFile = (
   brand: string,
   file: string,
-  normalizedCwd: string
+  normalizedCwd: string,
+  rawCwd?: string
 ): FileInspection => {
   if (brand === 'kimi') {
     if (
@@ -130,7 +131,7 @@ export const inspectSessionFile = (
   }
   if (brand === 'gemini' || brand === 'qwen') {
     const meta = readChatSessionMeta(file)
-    if (!chatFileMatchesProject(file, meta, normalizedCwd)) return { kind: 'skip' }
+    if (!chatFileMatchesProject(file, meta, normalizedCwd, rawCwd)) return { kind: 'skip' }
     return inspectChatMeta(meta, file, normalizedCwd)
   }
   return { kind: 'candidate', id: sessionIdFromFile(file), parentId: null }
@@ -298,7 +299,7 @@ const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
       return false
     }
 
-    const inspected = inspectSessionFile(brand, file, hooks.normalizedCwd)
+    const inspected = inspectSessionFile(brand, file, hooks.normalizedCwd, hooks.cwd)
     if (inspected.kind === 'retry') return false
     if (inspected.kind === 'skip') {
       markSeen(file, mtimeMs)

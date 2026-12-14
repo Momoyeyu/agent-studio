@@ -105,7 +105,8 @@ const createStdoutScanner = (
             cwd: input.cwd,
             sessionId: latest,
           }).some(
-            (file) => inspectSessionFile(brand, file, hooks.normalizedCwd).kind === 'candidate'
+            (file) =>
+              inspectSessionFile(brand, file, hooks.normalizedCwd, hooks.cwd).kind === 'candidate'
           )
           if (!verified) continue
         }
@@ -129,6 +130,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
 
   const hooks: SessionProbeHooks = {
     startedAt,
+    cwd: input.cwd,
     normalizedCwd,
     isUnavailable: binding.isUnavailable,
     isStaleCandidate: binding.isStaleCandidate,
