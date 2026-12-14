@@ -46,6 +46,7 @@ export interface LiveNode {
   kittyStackMain: number[]
   kittyStackAlt: number[]
   emittedReset: boolean
+  hasPtyOutput: boolean
   pendingSnapshots: Set<() => void>
   status: NodeStatus
   bufferChunks: string[]

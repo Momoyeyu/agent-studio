@@ -106,6 +106,8 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.RECOVERY_CANCEL, 'recovery.cancel'],
   [IPC.RECOVERY_RETRY_FAILED, 'recovery.retryFailed'],
   [IPC.RECOVERY_DISMISS, 'recovery.dismiss'],
+  [IPC.DAEMON_STATUS, 'daemon.status'],
+  [IPC.DAEMON_STOP_ALL, 'daemon.stopAllAgents'],
 ] as const
 
 const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<RecoverySettings> => ({

@@ -1,68 +1,39 @@
 import { isQuitBehavior } from '../shared/daemon.ts'
-import type { AgentNode, CommandPresetInput, PermissionMode, StudioEvent } from '../shared/types.ts'
+import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { resolveCliEntry } from './paths.ts'
 import { resolvePreset } from './presets.ts'
-import type { StudioService } from './service.ts'
+import {
+  assertMaster,
+  type CallerContext,
+  master,
+  nullableString,
+  optionalBoolean,
+  optionalString,
+  type RpcBody,
+  type RpcDeps,
+  type RpcHandler,
+  resolveScopedNode,
+  resolveTaskScope,
+  sendNodeKeys,
+  targetOf,
+  whoami,
+} from './rpc-helpers.ts'
 import { getAgentStudioSkillStatus, syncAgentStudioRuntime } from './skill.ts'
 
-export interface CallerContext {
-  isMaster: boolean
-  node: AgentNode | null
+export type {
+  CallerContext,
+  ReportsRevisionEvent,
+  RpcBody,
+  RpcDeps,
+  RpcHandler,
+} from './rpc-helpers.ts'
+export { assertMaster, resolveTaskScope } from './rpc-helpers.ts'
+
+const requireDaemon = (deps: RpcDeps) => {
+  if (!deps.daemon) throw new Error('Daemon controller is not available')
+  return deps.daemon
 }
-
-export type RpcBody = Record<string, unknown>
-export type ReportsRevisionEvent = { type: 'reports'; task_id: string }
-
-export interface RpcDeps {
-  service: StudioService
-  broadcast: (event: StudioEvent | ReportsRevisionEvent) => void
-  onShutdown?: () => void
-}
-
-type RpcHandler = (ctx: CallerContext, body: RpcBody, deps: RpcDeps) => unknown
-
-const optionalString = (...values: unknown[]): string | undefined => {
-  for (const value of values) {
-    if (typeof value === 'string') return value
-  }
-  return undefined
-}
-
-const optionalBoolean = (value: unknown): boolean | undefined =>
-  typeof value === 'boolean' ? value : undefined
-
-const nullableString = (value: unknown): string | null | undefined =>
-  value === null ? null : optionalString(value)
-
-export const assertMaster = (ctx: CallerContext): void => {
-  if (!ctx.isMaster) throw new Error('This operation requires desktop/master permissions')
-}
-
-export const resolveTaskScope = (ctx: CallerContext, body: RpcBody): string => {
-  if (ctx.node) return ctx.node.task_id
-  const taskId = typeof body.task_id === 'string' ? body.task_id : ''
-  if (!taskId) throw new Error('task_id is required')
-  return taskId
-}
-
-const targetOf = (body: RpcBody): string => String(body.target ?? body.node_id ?? '')
-
-const resolveScopedNode = (ctx: CallerContext, body: RpcBody, deps: RpcDeps) => {
-  const nodeId = String(body.node_id ?? '')
-  const node = deps.service.db.getNode(nodeId)
-  if (!node || (ctx.node && node.task_id !== ctx.node.task_id)) {
-    throw new Error('Node not found in scope')
-  }
-  return node
-}
-
-const master =
-  (handler: (body: RpcBody, deps: RpcDeps) => unknown): RpcHandler =>
-  (ctx, body, deps) => {
-    assertMaster(ctx)
-    return handler(body, deps)
-  }
 
 const systemRoutes: Record<string, RpcHandler> = {
   snapshot: master((_body, { service }) => service.snapshot()),
@@ -78,6 +49,10 @@ const systemRoutes: Record<string, RpcHandler> = {
   'recovery.cancel': master((_body, { service }) => service.cancelRecovery()),
   'recovery.retryFailed': master((_body, { service }) => service.retryFailedRecovery()),
   'recovery.dismiss': master((_body, { service }) => service.dismissRecovery()),
+  'daemon.status': master((_body, deps) => requireDaemon(deps).status()),
+  'daemon.attach': master((_body, deps) => requireDaemon(deps).attach()),
+  'daemon.detach': master((_body, deps) => requireDaemon(deps).detach()),
+  'daemon.stopAllAgents': master((_body, deps) => requireDaemon(deps).stopAllAgents()),
   shutdown: master((_body, { onShutdown }) => {
     setImmediate(() => onShutdown?.())
     return { ok: true }
@@ -122,38 +97,6 @@ const projectTaskRoutes: Record<string, RpcHandler> = {
     service.renameTask(String(body.id), String(body.name ?? ''))
   ),
   'task.delete': master((body, { service }) => service.deleteTask(String(body.id))),
-}
-
-const whoami = (ctx: CallerContext, { service }: RpcDeps) => {
-  const caller = ctx.node
-  if (!caller) throw new Error('node.whoami requires a node token')
-  const task = service.db.getTask(caller.task_id)
-  if (!task) throw new Error(`Task not found: ${caller.task_id}`)
-  const project = service.db.getProject(task.project_id)
-  if (!project) throw new Error(`Project not found: ${task.project_id}`)
-  const parent = caller.parent_id ? service.db.getNode(caller.parent_id) : null
-  const children = service.db.listChildren(caller.id)
-  return { node: caller, parent, children, task, project }
-}
-
-const sendNodeKeys: RpcHandler = (ctx, body, { service }) => {
-  const rawDelay = body.delay_ms ?? body.delayMs
-  const delayMs = rawDelay === undefined || rawDelay === null ? undefined : Number(rawDelay)
-  if (delayMs !== undefined && !Number.isFinite(delayMs)) {
-    throw new Error('delay_ms must be a finite number')
-  }
-  return service.sendNodeKeys(
-    resolveTaskScope(ctx, body),
-    targetOf(body),
-    {
-      keys: Array.isArray(body.keys) ? body.keys.map(String) : undefined,
-      text: optionalString(body.text),
-      submit: optionalBoolean(body.submit),
-      delay_ms: delayMs,
-      note: optionalString(body.note) ?? null,
-    },
-    ctx.node?.id ?? null
-  )
 }
 
 const nodeRoutes: Record<string, RpcHandler> = {

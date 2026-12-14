@@ -290,6 +290,24 @@ export class PtyOutputPipeline {
     return { data, total_chars: base }
   }
 
+  diskTailSnapshot(node: AgentNode, totalChars: number): TerminalSnapshot {
+    const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
+    const cleaned = tail ? stripTerminalQueries(sliceSafeUtf8Tail(tail.buf, tail.truncated)) : ''
+    return {
+      data: cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : '',
+      total_chars: totalChars,
+      serialized: false,
+      kitty_flags: 0,
+      kitty_state: {
+        main_flags: 0,
+        main_stack: [],
+        alt_flags: 0,
+        alt_stack: [],
+        alt_active: false,
+      },
+    }
+  }
+
   async diskSnapshot(node: AgentNode): Promise<TerminalSnapshot> {
     await this.flushPendingLogs(node.id)
     const raw = this.getHistory(node)
