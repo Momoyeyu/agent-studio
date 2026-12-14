@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { api } from './api.ts'
+import { pruneTaskSidebarStorage } from './components/org-tree-filter.ts'
 import {
   computeMarkReportsReadTimestamp,
   mergeReportsLastReadAt,
@@ -42,6 +43,7 @@ export const useReportsStore = (selectedTaskId: string | null) => {
 
   const pruneReportsForTasks = useCallback((removedTaskIds: Set<string>) => {
     if (removedTaskIds.size === 0) return
+    pruneTaskSidebarStorage(removedTaskIds)
     const nextReports = omitTaskEntries(reportsByTaskRef.current, removedTaskIds)
     if (Object.keys(nextReports).length === Object.keys(reportsByTaskRef.current).length) return
     for (const taskId of removedTaskIds) delete reportsLocalReadFloorRef.current[taskId]
@@ -117,6 +119,9 @@ export const useReportsStore = (selectedTaskId: string | null) => {
     reports: selectedTaskId ? (reportsByTask[selectedTaskId] ?? EMPTY_REPORTS) : EMPTY_REPORTS,
     reportsLastReadAt: selectedTaskId ? (reportsLastReadByTask[selectedTaskId] ?? null) : null,
     reportsLoading: selectedTaskId ? Boolean(reportsLoadingByTask[selectedTaskId]) : false,
+    reportsByTask,
+    reportsLastReadByTask,
+    reportsLoadingByTask,
     refreshReports,
     pruneReportsForTasks,
     markReportsRead,

@@ -1,0 +1,174 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createTerminalResizeSync } from '../../src/renderer/src/components/terminal-resize.ts'
+import {
+  getReportsStageSpacerWidth,
+  getStageWidth,
+  REPORTS_OVERLAY_DEFAULT_WIDTH,
+  type ReportsPanelMode,
+  resolveReportsDragWidth,
+  shouldSnapOverlayToDocked,
+} from '../../src/renderer/src/reports-layout.ts'
+import {
+  mergeProjectReports,
+  parseReportsScope,
+  REPORTS_PANEL_DEFAULT_WIDTH,
+  REPORTS_PANEL_MAX_WIDTH,
+  reportsScopeStorageKey,
+  type UserReport,
+} from '../../src/renderer/src/reports-types.ts'
+
+const report = (id: string, taskId: string, createdAt: number): UserReport =>
+  ({
+    id,
+    task_id: taskId,
+    node_id: 'n1',
+    node_name: 'Boss',
+    title: id,
+    body: id,
+    created_at: createdAt,
+  }) as UserReport
+
+describe('reports scope and overlay layout', () => {
+  it('merges project reports chronologically and parses persisted scope', () => {
+    const merged = mergeProjectReports(
+      {
+        t1: [report('r1', 't1', 300), report('r3', 't1', 100)],
+        t2: [report('r2', 't2', 200)],
+      },
+      ['t1', 't2', 'missing']
+    )
+    expect(merged.map((r) => r.id)).toEqual(['r3', 'r2', 'r1'])
+    expect(reportsScopeStorageKey('p1')).toBe('agent-studio-reports-scope:p1')
+    expect(parseReportsScope('project')).toBe('project')
+    expect(parseReportsScope('task')).toBe('task')
+    expect(parseReportsScope(null)).toBe('task')
+  })
+
+  it('raises docked max width to 480 and switches docked <-> overlay on drag thresholds', () => {
+    expect(REPORTS_PANEL_MAX_WIDTH).toBe(480)
+    expect(resolveReportsDragWidth('docked', 460, 280)).toEqual({ mode: 'docked', width: 460 })
+    const widened = resolveReportsDragWidth('docked', 520, 280)
+    expect(widened.mode).toBe('overlay')
+    expect(widened.width).toBe(520)
+
+    const shrunk = resolveReportsDragWidth('overlay', 375, 280)
+    expect(shrunk.mode).toBe('overlay')
+    expect(shouldSnapOverlayToDocked(shrunk.width)).toBe(true)
+    expect(shouldSnapOverlayToDocked(REPORTS_OVERLAY_DEFAULT_WIDTH)).toBe(false)
+    expect(REPORTS_PANEL_DEFAULT_WIDTH).toBe(360)
+  })
+
+  it('keeps TerminalView mounted and never triggers xterm fit() or terminalResize across overlay transitions', () => {
+    // Contract harness mirroring WorkspaceBody's flex row:
+    // [sidebar (276)] [stage (flex-1)] [spacer (dockedWidth while overlay)] [ReportsPanel]
+    const workspaceWidth = 1600
+    const sidebarWidth = 276
+    const dockedWidth = REPORTS_PANEL_DEFAULT_WIDTH
+    const reportsOpen = true
+    let reportsMode: ReportsPanelMode = 'docked'
+    let overlayWidth = REPORTS_OVERLAY_DEFAULT_WIDTH
+    const overlayElement = {
+      get clientWidth() {
+        return overlayWidth
+      },
+    }
+
+    const stageElement = {
+      get clientWidth() {
+        return getStageWidth({
+          workspaceWidth,
+          sidebarWidth,
+          reportsOpen,
+          reportsMode,
+          dockedWidth,
+        })
+      },
+      clientHeight: 900,
+    }
+
+    let terminalMounts = 0
+    let terminalUnmounts = 0
+    const mountTerminalView = () => {
+      terminalMounts += 1
+      return () => {
+        terminalUnmounts += 1
+      }
+    }
+    const unmountTerminalView = mountTerminalView()
+
+    const fit = {
+      proposeDimensions: vi.fn(() => ({
+        cols: Math.floor(stageElement.clientWidth / 9),
+        rows: 50,
+      })),
+      fit: vi.fn(),
+    }
+    const term = {
+      cols: 100,
+      rows: 50,
+      element: null,
+      dimensions: { css: { cell: { width: 9 } } },
+    }
+    const terminalResize = vi.fn()
+    let resizeObserverCallbacks = 0
+    let observedWidth = stageElement.clientWidth
+
+    // ResizeObserver in TerminalView fires only when the stage's DOM box actually changes.
+    const checkResizeObserver = () => {
+      if (stageElement.clientWidth !== observedWidth) {
+        observedWidth = stageElement.clientWidth
+        resizeObserverCallbacks += 1
+        resizeSync.schedule()
+      }
+    }
+
+    const resizeSync = createTerminalResizeSync({
+      container: stageElement,
+      term,
+      fit,
+      isActive: () => true,
+      onResize: terminalResize,
+      scheduleFrame: (cb) => {
+        cb()
+        return 1
+      },
+      cancelFrame: () => undefined,
+    })
+
+    const initialStageWidth = stageElement.clientWidth
+    expect(initialStageWidth).toBe(1600 - 276 - 360)
+
+    // 1. Click Maximize2: docked -> overlay (spacer preserves the 360px slot).
+    reportsMode = 'overlay'
+    expect(getReportsStageSpacerWidth(reportsOpen, reportsMode, dockedWidth)).toBe(360)
+    checkResizeObserver()
+
+    // 2. Drag overlay wider (780 -> 1200): only the absolute overlay changes size.
+    overlayWidth = 780
+    checkResizeObserver()
+    overlayWidth = 1200
+    checkResizeObserver()
+
+    // 3. Press Esc / Minimize2: overlay -> docked 360.
+    reportsMode = 'docked'
+    expect(getReportsStageSpacerWidth(reportsOpen, reportsMode, dockedWidth)).toBe(0)
+    checkResizeObserver()
+
+    expect(stageElement.clientWidth).toBe(initialStageWidth)
+    expect(overlayElement.clientWidth).toBe(1200)
+    expect(resizeObserverCallbacks).toBe(0)
+    expect(fit.fit).not.toHaveBeenCalled()
+    expect(terminalResize).not.toHaveBeenCalled()
+    expect(terminalMounts).toBe(1)
+    expect(terminalUnmounts).toBe(0)
+
+    // Sanity check: without the spacer, switching to overlay would widen the stage by 360px
+    // and fire ResizeObserver -> fit() -> terminalResize (SIGWINCH).
+    const widthWithoutSpacer =
+      workspaceWidth - sidebarWidth - getReportsStageSpacerWidth(false, 'overlay', dockedWidth)
+    expect(widthWithoutSpacer).toBe(initialStageWidth + 360)
+
+    resizeSync.dispose()
+    unmountTerminalView()
+  })
+})

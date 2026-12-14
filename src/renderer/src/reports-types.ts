@@ -9,11 +9,21 @@ export const resolveReportNodeRole = (
 
 export const SIDEBAR_MIN_WIDTH = 220
 export const SIDEBAR_MAX_WIDTH = 440
+export const SIDEBAR_OPEN_STORAGE_KEY = 'agent-studio-sidebar-open'
 export const REPORTS_PANEL_OPEN_STORAGE_KEY = 'agent-studio-reports-panel-open'
 export const REPORTS_PANEL_WIDTH_STORAGE_KEY = 'agent-studio-reports-panel-width'
+export const REPORTS_PANEL_OVERLAY_WIDTH_STORAGE_KEY = 'agent-studio-reports-overlay-width'
 export const REPORTS_PANEL_DEFAULT_WIDTH = 360
 export const REPORTS_PANEL_MIN_WIDTH = 280
-export const REPORTS_PANEL_MAX_WIDTH = 640
+export const REPORTS_PANEL_MAX_WIDTH = 480
+
+export type ReportsScope = 'task' | 'project'
+
+export const reportsScopeStorageKey = (projectId: string) =>
+  `agent-studio-reports-scope:${projectId}`
+
+export const parseReportsScope = (raw: string | null): ReportsScope =>
+  raw === 'project' ? 'project' : 'task'
 
 export const clampReportsPanelWidth = (value: number): number => {
   if (!Number.isFinite(value)) return REPORTS_PANEL_DEFAULT_WIDTH
@@ -30,6 +40,18 @@ export const parseReportsPanelOpen = (raw: string | null): boolean => raw !== '0
 
 export const sortReportsChronologically = (userReports: readonly UserReport[]): UserReport[] =>
   [...userReports].sort((a, b) => a.created_at - b.created_at)
+
+export const mergeProjectReports = (
+  reportsByTask: Readonly<Record<string, UserReport[]>>,
+  taskIds: readonly string[]
+): UserReport[] => {
+  const merged: UserReport[] = []
+  for (const taskId of taskIds) {
+    const items = reportsByTask[taskId]
+    if (items) merged.push(...items)
+  }
+  return sortReportsChronologically(merged)
+}
 
 const isSameReport = (a: UserReport, b: UserReport): boolean => {
   if (a === b) return true

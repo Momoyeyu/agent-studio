@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useToast } from '@/ui'
 import { preloadWorkspaceDialogs, WorkspaceContent } from './components/WorkspaceContent.tsx'
 import { WorkspaceHeader } from './components/WorkspaceHeader.tsx'
@@ -9,9 +10,11 @@ import { useReportsSync } from './hooks/useReportsSync.ts'
 import { useSettingsView } from './hooks/useSettingsView.ts'
 import { useSkillSyncReminder } from './hooks/useSkillSyncReminder.ts'
 import { useWorkspaceActions } from './hooks/useWorkspaceActions.ts'
+import { useWorkspaceAttention } from './hooks/useWorkspaceAttention.ts'
 import { useWorkspaceDialogs } from './hooks/useWorkspaceDialogs.ts'
 import { useWorkspacePanels } from './hooks/useWorkspacePanels.ts'
 import { useWorkspaceSelection } from './hooks/useWorkspaceSelection.ts'
+import { useWorkspaceShortcuts } from './hooks/useWorkspaceShortcuts.ts'
 import { useWorkspaceToasts } from './hooks/useWorkspaceToasts.ts'
 import { useStudioStore } from './store.ts'
 import { useTheme } from './theme.ts'
@@ -25,18 +28,29 @@ export const App = () => {
   const dialogs = useWorkspaceDialogs()
   const theme = useTheme()
   const settings = useSettingsView()
-  const panels = useWorkspacePanels(toast)
+  const panels = useWorkspacePanels(toast, store.selectedProjectId)
   const skillReminder = useSkillSyncReminder(store.ready)
   const lifecycle = useNodeLifecycleActions(store.upsertNode)
   const selection = useWorkspaceSelection(store, dialogs.handoffDetailNodeId)
+  const projectTaskIds = useMemo(() => store.tasks.map((task) => task.id), [store.tasks])
+  const { attentionByTask, attentionByProject } = useWorkspaceAttention(store)
 
   const { unreadCount, openReportLink } = useReportsSync({
     taskId: selection.task?.id ?? null,
+    scope: panels.reportsScope,
+    projectTaskIds,
     panelOpen: panels.reportsPanelOpen,
-    reports: store.reports,
-    reportsLastReadAt: store.reportsLastReadAt,
+    reportsByTask: store.reportsByTask,
+    reportsLastReadByTask: store.reportsLastReadByTask,
     refreshReports: store.refreshReports,
     markReportsRead: store.markReportsRead,
+  })
+
+  useWorkspaceShortcuts({
+    hasTask: Boolean(selection.task),
+    onToggleSidebar: panels.toggleSidebar,
+    onToggleReports: panels.toggleReportsPanel,
+    onSearchAgents: panels.openSidebarSearch,
   })
 
   useWorkspaceToasts({
@@ -69,8 +83,16 @@ export const App = () => {
 
   return (
     <div className="flex h-full flex-col bg-app text-ink">
-      <WorkspaceHeader {...shell} unreadReportsCount={unreadCount} />
-      <WorkspaceContent {...shell} onOpenReportLink={openReportLink} />
+      <WorkspaceHeader
+        {...shell}
+        unreadReportsCount={unreadCount}
+        attentionByTask={attentionByTask}
+      />
+      <WorkspaceContent
+        {...shell}
+        attentionByProject={attentionByProject}
+        onOpenReportLink={openReportLink}
+      />
     </div>
   )
 }

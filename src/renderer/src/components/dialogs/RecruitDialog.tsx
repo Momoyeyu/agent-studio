@@ -10,16 +10,58 @@ import {
   Textarea,
 } from '@/ui'
 import type { CommandPreset, NodeRole, PermissionMode } from '../../../../shared/types.ts'
+import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
 import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
+import { RecruitWorktreeSection, useProjectGitInfo } from './RecruitWorktreeSection.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
 
+const ROLE_OPTIONS = [
+  { value: 'worker', label: 'Worker' },
+  { value: 'leader', label: 'Leader' },
+]
+
+const RecruitNameRoleFields = ({
+  nameId,
+  name,
+  role,
+  onNameChange,
+  onRoleChange,
+}: {
+  nameId: string
+  name: string
+  role: NodeRole
+  onNameChange: (name: string) => void
+  onRoleChange: (role: NodeRole) => void
+}) => (
+  <div className="grid grid-cols-2 gap-3.5">
+    <Field label="名称" htmlFor={nameId} required>
+      <Input
+        id={nameId}
+        placeholder="名称"
+        value={name}
+        onChange={(e) => onNameChange(e.target.value)}
+      />
+    </Field>
+    <Field label="角色">
+      <SegmentedControl
+        aria-label="角色"
+        options={ROLE_OPTIONS}
+        value={role}
+        onChange={(v) => onRoleChange(v as NodeRole)}
+      />
+    </Field>
+  </div>
+)
+
 export const RecruitDialog = ({
+  projectId,
   parentName,
   presets,
   defaultPresetId,
   onClose,
   onSubmit,
 }: {
+  projectId: string | null
   parentName: string
   presets: CommandPreset[]
   defaultPresetId: string
@@ -33,6 +75,8 @@ export const RecruitDialog = ({
     startup_command: string | null
     session_id: string | null
     brief: string | null
+    worktree: boolean
+    worktree_base: string | null
   }) => Promise<void>
 }) => {
   const formId = useId()
@@ -44,6 +88,9 @@ export const RecruitDialog = ({
   const [brief, setBrief] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const gitInfo = useProjectGitInfo(projectId)
+  const [worktreeEnabled, setWorktreeEnabled] = useState(true)
+  const [worktreeBase, setWorktreeBase] = useState('')
   const config = useLaunchConfig(presets, {
     presetId: defaultPresetId,
     permissionMode: 'full-access',
@@ -77,6 +124,7 @@ export const RecruitDialog = ({
         startup_command: startupCommand.trim() || null,
         session_id: usingCustomCommand ? null : sessionId.trim() || null,
         brief: brief.trim() || null,
+        ...resolveRecruitWorktreeInput(canOfferWorktree(gitInfo) && worktreeEnabled, worktreeBase),
       })
       onClose()
     } catch (err) {
@@ -104,33 +152,26 @@ export const RecruitDialog = ({
       }
     >
       <form id={formId} onSubmit={submit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3.5">
-          <Field label="名称" htmlFor={nameId} required>
-            <Input
-              id={nameId}
-              placeholder="名称"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </Field>
-          <Field label="角色">
-            <SegmentedControl
-              aria-label="角色"
-              options={[
-                { value: 'worker', label: 'Worker' },
-                { value: 'leader', label: 'Leader' },
-              ]}
-              value={role}
-              onChange={(v) => setRole(v as NodeRole)}
-            />
-          </Field>
-        </div>
+        <RecruitNameRoleFields
+          nameId={nameId}
+          name={name}
+          role={role}
+          onNameChange={setName}
+          onRoleChange={setRole}
+        />
         <LaunchConfigFields presets={presets} config={config} />
         <StartupCommandSection
           id={startupCmdId}
           preset={config.selectedPreset}
           value={startupCommand}
           onChange={config.setStartupCommand}
+        />
+        <RecruitWorktreeSection
+          gitInfo={gitInfo}
+          enabled={worktreeEnabled}
+          baseRef={worktreeBase}
+          onEnabledChange={setWorktreeEnabled}
+          onBaseRefChange={setWorktreeBase}
         />
         <Field label="初始任务" htmlFor={briefId}>
           <Textarea

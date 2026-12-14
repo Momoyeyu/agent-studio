@@ -1,0 +1,85 @@
+export type WorkspaceShortcut = 'toggle-sidebar' | 'toggle-reports' | 'search-agents'
+
+export interface WorkspaceShortcutKeyEvent {
+  key: string
+  code?: string
+  keyCode?: number
+  ctrlKey: boolean
+  metaKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  isComposing?: boolean
+  type?: string
+}
+
+interface TargetLike {
+  tagName?: string
+  isContentEditable?: boolean
+  getAttribute?: (name: string) => string | null
+  closest?: (selector: string) => unknown
+  parentElement?: TargetLike | null
+}
+
+const isSingleKey = (event: WorkspaceShortcutKeyEvent, key: string, code?: string): boolean => {
+  if (event.key.length === 1) return event.key.toLowerCase() === key
+  if (code && (!event.key || event.key === 'Unidentified')) return event.code === code
+  return false
+}
+
+export const isEditableOrTerminalTarget = (target: unknown): boolean => {
+  let el = typeof target === 'object' && target !== null ? (target as TargetLike) : null
+  while (el) {
+    const tag = el.tagName?.toUpperCase()
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+    if (el.isContentEditable) return true
+    const editable = el.getAttribute?.('contenteditable')
+    if (editable === '' || editable === 'true') return true
+    if (el.closest?.('.xterm, [role="dialog"], [role="menu"]')) return true
+    el = el.parentElement ?? null
+  }
+  return false
+}
+
+// Strict modifier checks: bare Ctrl+F / Cmd+F / Ctrl+B / Ctrl+[ / Ctrl+\ / Ctrl+R must pass
+// straight through to the terminal (readline / TUI control keys).
+export const resolveWorkspaceShortcut = (
+  event: WorkspaceShortcutKeyEvent,
+  options: { platform: string; targetEditable: boolean }
+): WorkspaceShortcut | null => {
+  if (event.type && event.type !== 'keydown') return null
+  if (event.isComposing || event.keyCode === 229 || event.key === 'Process') return null
+
+  const isMac = options.platform === 'darwin'
+  const primary = isMac ? event.metaKey : event.ctrlKey
+  const secondary = isMac ? event.ctrlKey : event.metaKey
+  const wantShift = !isMac
+
+  if (primary && !secondary && !event.altKey && event.shiftKey === wantShift) {
+    if (isSingleKey(event, 'b', 'KeyB')) return 'toggle-sidebar'
+    if (event.key === '.' || event.code === 'Period') return 'toggle-reports'
+  }
+
+  if (primary && !secondary && !event.altKey && event.shiftKey) {
+    if (isSingleKey(event, 'f', 'KeyF')) return 'search-agents'
+  }
+
+  if (
+    event.key === '/' &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !options.targetEditable
+  ) {
+    return 'search-agents'
+  }
+
+  return null
+}
+
+export const shouldRestoreReportsOverlayOnEscape = (
+  event: Pick<WorkspaceShortcutKeyEvent, 'key' | 'isComposing' | 'keyCode'>,
+  target: unknown
+): boolean => {
+  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return false
+  return !isEditableOrTerminalTarget(target)
+}
