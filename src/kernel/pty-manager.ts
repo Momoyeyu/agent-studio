@@ -619,17 +619,25 @@ export class PtyManager {
     return run
   }
 
-  async stopAll(options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
+  async stopAll(options?: {
+    graceful?: boolean
+    waitMs?: number
+    permanent?: boolean
+  }): Promise<void> {
     this.lifecycle.beginShutdown()
-    const ids = new Set([...this.liveNodes.keys(), ...this.lifecycle.startingNodeIds()])
-    await Promise.all(
-      [...ids].map((id) =>
-        // In-flight starts keep an active status so a mid-teardown crash still recovers them.
-        this.stop(id, { ...options, preserveRecoveryStatus: !this.liveNodes.has(id) })
+    try {
+      const ids = new Set([...this.liveNodes.keys(), ...this.lifecycle.startingNodeIds()])
+      await Promise.all(
+        [...ids].map((id) =>
+          // In-flight starts keep an active status so a mid-teardown crash still recovers them.
+          this.stop(id, { ...options, preserveRecoveryStatus: !this.liveNodes.has(id) })
+        )
       )
-    )
-    await this.lifecycle.drainStarts()
-    await Promise.all([...this.liveNodes.keys()].map((id) => this.stop(id, options)))
-    await this.flushPendingLogs()
+      await this.lifecycle.drainStarts()
+      await Promise.all([...this.liveNodes.keys()].map((id) => this.stop(id, options)))
+      await this.flushPendingLogs()
+    } finally {
+      if (!options?.permanent) this.lifecycle.endStopAll()
+    }
   }
 }
