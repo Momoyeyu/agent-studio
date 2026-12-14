@@ -7,11 +7,17 @@ import { app } from 'electron'
 import WebSocket from 'ws'
 import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import type { StudioEvent } from '../shared/types.ts'
-import { discoverRunningDaemon, isPidAlive } from './daemon-discovery.ts'
+import {
+  DaemonBusyError,
+  discoverRunningDaemon,
+  isPidAlive,
+  waitForRegisteredDaemon,
+} from './daemon-discovery.ts'
 import { findNode24, killProcessTreeWindows } from './node-runtime.ts'
 import { sanitizeKernelProxyEnv } from './proxy-env.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
+const KERNEL_LOCKED_MARKER = 'studio-kernel-locked'
 
 const resolveKernelEntry = (): string => {
   const entry = process.env.AGENT_STUDIO_KERNEL_ENTRY
@@ -49,6 +55,8 @@ const waitForKernelUrl = (child: ChildProcess, onUnexpectedExit: (code: number |
           const msg = JSON.parse(line) as { type?: string; url?: string }
           if (msg.type === 'studio-kernel-ready' && msg.url) {
             finish(msg.url)
+          } else if (msg.type === KERNEL_LOCKED_MARKER) {
+            finish(null, new Error(KERNEL_LOCKED_MARKER))
           }
         } catch {
           // Ignore non-JSON diagnostic lines.
@@ -86,19 +94,20 @@ export class KernelClient {
   }
 
   private async boot(): Promise<void> {
-    const [nodePath, env, existing] = await Promise.all([
-      findNode24(),
-      sanitizeKernelProxyEnv(process.env),
-      discoverRunningDaemon(this.dbPath),
-    ])
+    let existing: Awaited<ReturnType<typeof discoverRunningDaemon>>
+    try {
+      existing = await discoverRunningDaemon(this.dbPath)
+    } catch (error) {
+      if (!(error instanceof DaemonBusyError)) throw error
+      const owner = await waitForRegisteredDaemon(this.dbPath, 10_000)
+      if (!owner) throw new Error('Local kernel is busy and did not become ready in time')
+      existing = owner
+    }
+    const [nodePath, env] = await Promise.all([findNode24(), sanitizeKernelProxyEnv(process.env)])
     process.env.NO_PROXY = env.NO_PROXY
     process.env.no_proxy = env.no_proxy
     if (existing) {
-      this.baseUrl = existing.url
-      this.token = existing.token
-      this.daemonPid = existing.pid
-      this.connectWs()
-      await this.call('daemon.attach')
+      await this.attachTo(existing.url, existing.token, existing.pid)
       return
     }
 
@@ -118,12 +127,36 @@ export class KernelClient {
     this.child = child
     this.daemonPid = child.pid ?? null
 
-    this.baseUrl = await waitForKernelUrl(child, (code) => {
-      if (!this.stopping) console.error(`[kernel] unexpected exit (code ${code})`)
-    })
+    let url: string
+    try {
+      url = await waitForKernelUrl(child, (code) => {
+        if (!this.stopping && !String(code).includes(KERNEL_LOCKED_MARKER)) {
+          console.error(`[kernel] unexpected exit (code ${code})`)
+        }
+      })
+    } catch (error) {
+      if (!String((error as Error)?.message ?? error).includes(KERNEL_LOCKED_MARKER)) throw error
+      // Another kernel already holds the DB lock (e.g. still finishing startup); attach to it.
+      this.child = null
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      const owner = await waitForRegisteredDaemon(this.dbPath, 10_000)
+      if (!owner) throw new Error('Local kernel is busy and did not become ready in time')
+      await this.attachTo(owner.url, owner.token, owner.pid)
+      return
+    }
+    this.baseUrl = url
     child.unref()
     this.connectWs()
-    await this.call('daemon.attach')
+    await this.rpc('daemon.attach')
+  }
+
+  private async attachTo(url: string, token: string, pid: number): Promise<void> {
+    this.baseUrl = url
+    this.token = token
+    this.daemonPid = pid
+    this.connectWs()
+    await this.rpc('daemon.attach')
   }
 
   private connectWs() {
@@ -182,6 +215,10 @@ export class KernelClient {
 
   async call<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
     if (this.readyPromise) await this.readyPromise
+    return this.rpc<T>(method, body)
+  }
+
+  private async rpc<T = unknown>(method: string, body: Record<string, unknown> = {}): Promise<T> {
     if (!this.baseUrl) throw new Error('Local kernel is not running')
     const res = await fetch(`${this.baseUrl}/rpc/${method}`, {
       method: 'POST',
@@ -258,7 +295,13 @@ export class KernelClient {
         } catch {
           // Already gone.
         }
-        resolveExit()
+        const killDeadline = Date.now() + 2000
+        const waitKill = setInterval(() => {
+          if (!isPidAlive(pid) || Date.now() >= killDeadline) {
+            clearInterval(waitKill)
+            resolveExit()
+          }
+        }, 100)
       }, 100)
     })
   }
