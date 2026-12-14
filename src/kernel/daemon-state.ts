@@ -240,7 +240,7 @@ export class DaemonController {
         )
         .map((node) => node.id)
     )
-    await this.options.pty.stopAll({ graceful: true })
+    await this.options.pty.stopAll({ graceful: true, permanent: !this.attached })
     const changedTasks = new Set<string>()
     for (const id of activeIds) {
       const node = this.options.db.getNode(id)
