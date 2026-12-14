@@ -298,6 +298,65 @@ describe('interaction detection precision (false-positive regressions)', () => {
       busy: true,
       ready: false,
     })
+
+    const starFrameBusy = screen([
+      '✻ Running… (15s · esc to interrupt)',
+      ...Array.from({ length: 16 }, (_, i) => `  ⎿ Read chunk ${i + 1} of build log`),
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ? for shortcuts',
+    ])
+    expect(analyzeRenderedScreen(starFrameBusy, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+  })
+
+  it('ignores historical script spinners and tool-quoted interrupt hints above idle prompts', () => {
+    const shellAfterBraille = screen([
+      '⠋ Fetching packages...',
+      ...Array.from({ length: 18 }, (_, i) => `installed pkg ${i}`),
+      'Done.',
+      'user@host ~/proj $ ',
+    ])
+    expect(analyzeRenderedScreen(shellAfterBraille, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+
+    const claudeAfterBraille = screen([
+      '⠋ Fetching packages...',
+      ...Array.from({ length: 18 }, (_, i) => `installed pkg ${i}`),
+      '⏺ 依赖安装完成。',
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ? for shortcuts',
+    ])
+    expect(analyzeRenderedScreen(claudeAfterBraille, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+
+    const rgQuotedInterrupt = screen([
+      '⏺ Grep(pattern: "esc to interrupt")',
+      '  ⎿ Found 1 match in src/kernel/input-writer.ts',
+      '  ⎿ esc to interrupt',
+      '⏺ 该提示位于输入写入模块。',
+      BOX_OPEN,
+      '│ >                                                  │',
+      BOX_CLOSE,
+      '  ? for shortcuts',
+    ])
+    expect(analyzeRenderedScreen(rgQuotedInterrupt, PUBLIC_CLI_CAPABILITIES.claude)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
   })
 
   it('recognizes an unboxed empty > prompt above ? for shortcuts as ready', () => {
