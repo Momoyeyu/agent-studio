@@ -2,54 +2,72 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import type { UserReport } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { countUnreadReports } from '../reports-types.ts'
+import { countUnreadReports, type ReportsScope } from '../reports-types.ts'
 
 export interface UseReportsSyncOptions {
   taskId: string | null
+  scope: ReportsScope
+  projectTaskIds: readonly string[]
   panelOpen: boolean
-  reports: UserReport[]
-  reportsLastReadAt: number | null
+  reportsByTask: Readonly<Record<string, UserReport[]>>
+  reportsLastReadByTask: Readonly<Record<string, number | null>>
   refreshReports: (taskId: string) => Promise<void>
   markReportsRead: (taskId: string) => Promise<void>
 }
 
 export const useReportsSync = ({
   taskId,
+  scope,
+  projectTaskIds,
   panelOpen,
-  reports,
-  reportsLastReadAt,
+  reportsByTask,
+  reportsLastReadByTask,
   refreshReports,
   markReportsRead,
 }: UseReportsSyncOptions) => {
-  const unreadCount = useMemo(
-    () => countUnreadReports(reports, reportsLastReadAt),
-    [reports, reportsLastReadAt]
-  )
+  const targetTaskIds = useMemo(() => {
+    if (scope === 'project') return projectTaskIds
+    return taskId ? [taskId] : []
+  }, [scope, projectTaskIds, taskId])
 
-  const markCurrentReportsRead = useCallback(() => {
-    if (!panelOpen || !taskId) return
-    if (countUnreadReports(reports, reportsLastReadAt) === 0) return
-    void markReportsRead(taskId)
-  }, [panelOpen, taskId, reports, reportsLastReadAt, markReportsRead])
-
-  useEffect(() => {
-    if (!panelOpen || !taskId) return
-    void refreshReports(taskId)
-  }, [panelOpen, taskId, refreshReports])
-
-  useEffect(() => {
-    if (!panelOpen || !taskId) return
-    if (document.visibilityState === 'visible' && document.hasFocus()) {
-      markCurrentReportsRead()
+  const unreadCount = useMemo(() => {
+    let total = 0
+    for (const id of targetTaskIds) {
+      total += countUnreadReports(reportsByTask[id] ?? [], reportsLastReadByTask[id])
     }
-  }, [panelOpen, taskId, markCurrentReportsRead])
+    return total
+  }, [targetTaskIds, reportsByTask, reportsLastReadByTask])
+
+  const refreshTargetReports = useCallback(() => {
+    for (const id of targetTaskIds) void refreshReports(id)
+  }, [targetTaskIds, refreshReports])
+
+  const markTargetReportsRead = useCallback(() => {
+    if (!panelOpen) return
+    for (const id of targetTaskIds) {
+      if (countUnreadReports(reportsByTask[id] ?? [], reportsLastReadByTask[id]) === 0) continue
+      void markReportsRead(id)
+    }
+  }, [panelOpen, targetTaskIds, reportsByTask, reportsLastReadByTask, markReportsRead])
 
   useEffect(() => {
-    if (!taskId) return
+    if (!panelOpen || targetTaskIds.length === 0) return
+    refreshTargetReports()
+  }, [panelOpen, refreshTargetReports, targetTaskIds])
+
+  useEffect(() => {
+    if (!panelOpen || targetTaskIds.length === 0) return
+    if (document.visibilityState === 'visible' && document.hasFocus()) {
+      markTargetReportsRead()
+    }
+  }, [panelOpen, targetTaskIds, markTargetReportsRead])
+
+  useEffect(() => {
+    if (targetTaskIds.length === 0) return
     const onWindowFocus = () => {
       if (document.visibilityState !== 'visible') return
-      void refreshReports(taskId)
-      if (panelOpen && document.hasFocus()) markCurrentReportsRead()
+      refreshTargetReports()
+      if (panelOpen && document.hasFocus()) markTargetReportsRead()
     }
     window.addEventListener('focus', onWindowFocus)
     document.addEventListener('visibilitychange', onWindowFocus)
@@ -57,7 +75,7 @@ export const useReportsSync = ({
       window.removeEventListener('focus', onWindowFocus)
       document.removeEventListener('visibilitychange', onWindowFocus)
     }
-  }, [taskId, panelOpen, refreshReports, markCurrentReportsRead])
+  }, [targetTaskIds, panelOpen, refreshTargetReports, markTargetReportsRead])
 
   const openReportLink = useCallback((url: string) => {
     if (!classifyExternalUrl(url)) return

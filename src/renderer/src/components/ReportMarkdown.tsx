@@ -148,13 +148,13 @@ const BlockRenderer = ({
       )
     case 'code':
       return (
-        <div className="overflow-hidden rounded-[var(--as-radius-xs)] border border-line bg-app">
+        <div className="cursor-text overflow-hidden rounded-[var(--as-radius-xs)] border border-line bg-app select-text">
           {block.language && (
-            <div className="border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint">
+            <div className="border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint select-none">
               {block.language}
             </div>
           )}
-          <pre className="as-scroll overflow-x-auto p-2.5 font-mono text-[12px] leading-relaxed text-ink">
+          <pre className="as-scroll cursor-text overflow-x-auto p-2.5 font-mono text-[12px] leading-relaxed text-ink select-text">
             <code>{block.code}</code>
           </pre>
         </div>

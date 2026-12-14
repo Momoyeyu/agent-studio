@@ -1,8 +1,9 @@
-import { Link2 } from 'lucide-react'
-import { Badge, cn } from '@/ui'
+import { GitBranch, Link2 } from 'lucide-react'
+import { Badge, cn, useCopy } from '@/ui'
 import { type NodeModelSource, resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
+import { formatWorktreeBranchLabel } from './worktree-ui.ts'
 
 const modelTooltip = (model: string | null, source: NodeModelSource): string => {
   if (!model || source === 'default') {
@@ -33,8 +34,10 @@ export const NodeConfigBadges = ({
   surface?: 'fill-1' | 'fill-2'
   onCopySessionId?: (sessionId: string) => void
 }) => {
+  const { copy } = useCopy()
   const config = resolveNodeDisplayConfig(node, preset, presets)
   const sessionId = config.sessionId
+  const worktreeBranch = node.worktree_branch?.trim() || ''
   const pillSurface = surface === 'fill-2' ? 'bg-fill-2' : 'bg-fill-1'
 
   return (
@@ -66,6 +69,20 @@ export const NodeConfigBadges = ({
       >
         {config.modeLabel}
       </span>
+      {worktreeBranch && (
+        <button
+          type="button"
+          title={`独立 Worktree 分支 ${worktreeBranch}（基于 ${node.worktree_base || 'HEAD'}，点击复制）`}
+          onClick={() => void copy(worktreeBranch, '已复制分支名')}
+          className={cn(
+            'titlebar-no-drag inline-flex max-w-[170px] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] text-muted transition-opacity hover:opacity-85 @max-[896px]:hidden',
+            pillSurface
+          )}
+        >
+          <GitBranch size={11} strokeWidth={2} className="shrink-0" />
+          <span className="truncate">{formatWorktreeBranchLabel(worktreeBranch)}</span>
+        </button>
+      )}
       {sessionId &&
         (onCopySessionId ? (
           <button

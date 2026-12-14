@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { ConfirmDialog, useToast } from '@/ui'
 import type { AgentNode, CommandPreset, NodeHandoffState, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
@@ -11,9 +11,12 @@ import {
   RenameDialog,
   TaskDialog,
 } from './Dialogs.tsx'
+import { DeleteWorktreeDialog } from './dialogs/DeleteWorktreeDialog.tsx'
+import { collectSubtreeNodes, getManagedWorktreeNodes } from './worktree-ui.ts'
 
 interface WorkspaceDialogsProps {
   presets: CommandPreset[]
+  allNodes: AgentNode[]
   selectedProjectId: string | null
   currentTaskName: string | null
   handoffDetail: NodeHandoffState | undefined
@@ -27,8 +30,54 @@ interface WorkspaceDialogsProps {
   onCancelSettingsExit: () => void
 }
 
+const NodeDeleteDialog = ({
+  node,
+  allNodes,
+  onClose,
+}: {
+  node: AgentNode
+  allNodes: AgentNode[]
+  onClose: () => void
+}) => {
+  const toast = useToast()
+  const managedNodes = useMemo(
+    () => getManagedWorktreeNodes(collectSubtreeNodes(allNodes, node.task_id, node.id)),
+    [allNodes, node.task_id, node.id]
+  )
+  if (managedNodes.length === 0) {
+    return (
+      <ConfirmDialog
+        title={`删除 ${node.name}`}
+        description="将停止该节点（含其所有下级节点）并移除记录，不会删除工作目录中的文件。"
+        confirmLabel="删除"
+        cancelLabel="取消"
+        onClose={onClose}
+        onConfirm={async () => {
+          await api.deleteNode(node.task_id, node.id, true)
+          toast.success(`已删除 ${node.name}`)
+        }}
+      />
+    )
+  }
+  return (
+    <DeleteWorktreeDialog
+      title={`删除 ${node.name}`}
+      description="将停止该节点（含其所有下级节点）并移除记录。其下有 Agent 使用独立 Git Worktree。"
+      taskId={node.task_id}
+      managedNodes={managedNodes}
+      onClose={onClose}
+      onConfirm={async (cleanupWorktrees) => {
+        await api.deleteNode(node.task_id, node.id, true, cleanupWorktrees)
+        toast.success(`已删除 ${node.name}`)
+      }}
+    />
+  )
+}
+
 const NodeDialogs = ({
   presets,
+  allNodes,
+  selectedProjectId,
   dialogs,
   handoffDetail,
   handoffDetailNodeName,
@@ -37,6 +86,8 @@ const NodeDialogs = ({
 }: Pick<
   WorkspaceDialogsProps,
   | 'presets'
+  | 'allNodes'
+  | 'selectedProjectId'
   | 'dialogs'
   | 'handoffDetail'
   | 'handoffDetailNodeName'
@@ -59,6 +110,7 @@ const NodeDialogs = ({
     <>
       {recruitParent && (
         <RecruitDialog
+          projectId={selectedProjectId}
           parentName={recruitParent.name}
           presets={presets}
           defaultPresetId={recruitParent.preset_id}
@@ -112,26 +164,65 @@ const NodeDialogs = ({
       )}
 
       {deleteNode && (
-        <ConfirmDialog
-          title={`删除 ${deleteNode.name}`}
-          description="将停止该节点（含其所有下级节点）并移除记录，不会删除工作目录中的文件。"
-          confirmLabel="删除"
-          cancelLabel="取消"
+        <NodeDeleteDialog
+          node={deleteNode}
+          allNodes={allNodes}
           onClose={() => setDeleteNode(null)}
-          onConfirm={async () => {
-            await api.deleteNode(deleteNode.task_id, deleteNode.id, true)
-            toast.success(`已删除 ${deleteNode.name}`)
-          }}
         />
       )}
     </>
   )
 }
 
+const TaskDeleteDialog = ({
+  taskId,
+  allNodes,
+  onClose,
+}: {
+  taskId: string
+  allNodes: AgentNode[]
+  onClose: () => void
+}) => {
+  const toast = useToast()
+  const managedNodes = useMemo(
+    () => getManagedWorktreeNodes(allNodes.filter((node) => node.task_id === taskId)),
+    [allNodes, taskId]
+  )
+  if (managedNodes.length === 0) {
+    return (
+      <ConfirmDialog
+        title="删除任务"
+        description="将停止该任务组织树中的所有 Agent 并移除记录。"
+        confirmLabel="删除"
+        cancelLabel="取消"
+        onClose={onClose}
+        onConfirm={async () => {
+          await api.deleteTask(taskId)
+          toast.success('已删除任务')
+        }}
+      />
+    )
+  }
+  return (
+    <DeleteWorktreeDialog
+      title="删除任务"
+      description="将停止该任务组织树中的所有 Agent 并移除记录。任务中有 Agent 使用独立 Git Worktree。"
+      taskId={taskId}
+      managedNodes={managedNodes}
+      onClose={onClose}
+      onConfirm={async (cleanupWorktrees) => {
+        await api.deleteTask(taskId, cleanupWorktrees)
+        toast.success('已删除任务')
+      }}
+    />
+  )
+}
+
 const ProjectTaskDialogs = ({
   dialogs,
+  allNodes,
   currentTaskName,
-}: Pick<WorkspaceDialogsProps, 'dialogs' | 'currentTaskName'>) => {
+}: Pick<WorkspaceDialogsProps, 'dialogs' | 'allNodes' | 'currentTaskName'>) => {
   const toast = useToast()
   const {
     renameProject,
@@ -180,16 +271,10 @@ const ProjectTaskDialogs = ({
         />
       )}
       {deleteTaskId && (
-        <ConfirmDialog
-          title="删除任务"
-          description="将停止该任务组织树中的所有 Agent 并移除记录。"
-          confirmLabel="删除"
-          cancelLabel="取消"
+        <TaskDeleteDialog
+          taskId={deleteTaskId}
+          allNodes={allNodes}
           onClose={() => setDeleteTaskId(null)}
-          onConfirm={async () => {
-            await api.deleteTask(deleteTaskId)
-            toast.success('已删除任务')
-          }}
         />
       )}
     </>
@@ -198,6 +283,7 @@ const ProjectTaskDialogs = ({
 
 export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   presets,
+  allNodes,
   selectedProjectId,
   currentTaskName,
   handoffDetail,
@@ -243,13 +329,15 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
       )}
       <NodeDialogs
         presets={presets}
+        allNodes={allNodes}
+        selectedProjectId={selectedProjectId}
         dialogs={dialogs}
         handoffDetail={handoffDetail}
         handoffDetailNodeName={handoffDetailNodeName}
         onSelectNode={onSelectNode}
         onUpsertNode={onUpsertNode}
       />
-      <ProjectTaskDialogs dialogs={dialogs} currentTaskName={currentTaskName} />
+      <ProjectTaskDialogs dialogs={dialogs} allNodes={allNodes} currentTaskName={currentTaskName} />
     </>
   )
 })
