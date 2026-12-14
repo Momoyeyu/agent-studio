@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { Badge, Button, formatErrorMessage, Switch, useCopy, useToast } from '@/ui'
 import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import type { DaemonStatus } from '../../daemon-types.ts'
+import { QuitAndBackgroundGroup } from './QuitAndBackgroundGroup.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
 import {
@@ -19,6 +21,9 @@ export interface GeneralSectionProps {
   onSkillStatusChange: (skillStatus: SkillStatus) => void
   reminderEnabled: boolean
   onReminderEnabledChange: (enabled: boolean) => void
+  daemonStatus: DaemonStatus | null
+  liveAgentCount: number
+  onRefreshDaemonStatus: () => Promise<void>
 }
 
 const SkillStatusBadge = ({ skillStatus }: { skillStatus: SkillStatus | null }) => {
@@ -114,6 +119,9 @@ export const GeneralSection = ({
   onSkillStatusChange,
   reminderEnabled,
   onReminderEnabledChange,
+  daemonStatus,
+  liveAgentCount,
+  onRefreshDaemonStatus,
 }: GeneralSectionProps) => {
   const toast = useToast()
   const { copy } = useCopy()
@@ -196,6 +204,12 @@ export const GeneralSection = ({
       </SettingGroup>
 
       <SkillInstallPathsGroup skillStatus={skillStatus} />
+
+      <QuitAndBackgroundGroup
+        daemonStatus={daemonStatus}
+        liveAgentCount={liveAgentCount}
+        onRefreshDaemonStatus={onRefreshDaemonStatus}
+      />
 
       <SettingGroup caption="提醒">
         <SettingRow

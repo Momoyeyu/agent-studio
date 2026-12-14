@@ -8,6 +8,7 @@ import type {
   StudioEvent,
   Task,
 } from '../../shared/types.ts'
+import type { DaemonStatus, StudioDaemonEvent } from './daemon-types.ts'
 
 // Per-collection revisions guard snapshot hydration against newer live events;
 // high-frequency `terminal` events intentionally never touch these counters (AGENTS.md invariant 6).
@@ -61,6 +62,7 @@ export interface StoreEventHandlers {
   ) => void
   setInteractions: (interactions: Record<string, NodeInteractionState>) => void
   setRecoveryStatus: (status: RecoveryStatus) => void
+  setDaemonStatus?: (status: DaemonStatus) => void
   bumpRecoveryRevision: () => void
   notifyHandoff: (handoff: NodeHandoffState) => void
   notifyInteractionEscalated: (interaction: NodeInteractionState) => void
@@ -152,6 +154,15 @@ const applyTasksEvent = (
 
 export const isNodeLiveStatus = (node: Pick<AgentNode, 'status'> | undefined): boolean =>
   node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
+
+export const isNodeRecovering = (
+  recovery: Pick<RecoveryStatus, 'phase' | 'items'> | null | undefined,
+  nodeId: string
+): boolean =>
+  recovery?.phase === 'running' &&
+  recovery.items.some(
+    (item) => item.node_id === nodeId && (item.state === 'pending' || item.state === 'starting')
+  )
 
 const isSameNode = (a: AgentNode, b: AgentNode): boolean => {
   if (a === b) return true
@@ -287,10 +298,13 @@ const applyInteractionEvent = (
 
 export const dispatchStudioEvent = (
   collections: StoreCollections,
-  event: StudioEvent,
+  event: StudioEvent | StudioDaemonEvent,
   handlers: StoreEventHandlers
 ): void => {
   switch (event.type) {
+    case 'daemon':
+      handlers.setDaemonStatus?.(event.status)
+      break
     case 'projects':
       applyProjectsEvent(collections, event, handlers)
       break
