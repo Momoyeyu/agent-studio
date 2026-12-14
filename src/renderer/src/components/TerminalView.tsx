@@ -1,8 +1,8 @@
 import { memo, type RefObject, useEffect, useRef } from 'react'
 import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
-import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
+import type { AgentNode, CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { isNodeLiveStatus } from '../store-events.ts'
+import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import { hydrateTerminalSession } from './terminal-hydration.ts'
 import {
   attachTerminalInput,
@@ -12,13 +12,13 @@ import {
 } from './terminal-input.ts'
 import { createTerminalResizeSync } from './terminal-resize.ts'
 import {
-  cancelPendingWrites,
   createTerminalSession,
   disposeSession,
   enqueueTerminalWrite,
   evictLruSessions,
+  isSameTerminalTarget,
   readTerminalTheme,
-  resetTerminalSessionState,
+  resetForRehydrate,
   type TerminalSession,
 } from './terminal-session.ts'
 import { attachWebgl, detachWebgl } from './terminal-webgl.ts'
@@ -27,6 +27,7 @@ export interface TerminalViewProps {
   node: AgentNode | null
   presets?: CommandPreset[]
   projectRootDir?: string | null
+  recoveryStatus?: RecoveryStatus | null
   onTerminalData: (
     listener: (nodeId: string, data: string, endCharOffset: number) => void
   ) => () => void
@@ -39,15 +40,8 @@ interface TerminalRefs {
   activeWebglSessionRef: RefObject<TerminalSession | null>
   syncActiveSizeRef: RefObject<(() => void) | null>
   sendInputRef: RefObject<((data: string) => void) | null>
+  recoveryStatusRef: RefObject<RecoveryStatus | null | undefined>
   lruClockRef: RefObject<number>
-}
-
-const resetForRehydrate = (session: TerminalSession) => {
-  session.stale = false
-  session.hydrated = false
-  session.pendingChunks = []
-  cancelPendingWrites(session)
-  resetTerminalSessionState(session)
 }
 
 const useTerminalStream = (
@@ -196,6 +190,7 @@ const getOrCreateSession = (nodeId: string, node: AgentNode | null, refs: Termin
   const session = createTerminalSession(nodeId, isNodeLiveStatus(node ?? undefined), (data) =>
     sendInputRef.current?.(data)
   )
+  session.shouldDeferReset = () => isNodeRecovering(refs.recoveryStatusRef.current, nodeId)
   sessionsRef.current.set(nodeId, session)
   return { session, newlyCreated: true }
 }
@@ -304,6 +299,7 @@ const TerminalViewComponent = ({
   node,
   presets,
   projectRootDir,
+  recoveryStatus,
   onTerminalData,
   onNodeLifecycle,
 }: TerminalViewProps) => {
@@ -315,9 +311,11 @@ const TerminalViewComponent = ({
     activeWebglSessionRef: { current: null },
     syncActiveSizeRef: { current: null },
     sendInputRef: { current: null },
+    recoveryStatusRef: { current: recoveryStatus },
     lruClockRef: { current: 0 },
   }
   const refs = refsHolder.current
+  refs.recoveryStatusRef.current = recoveryStatus
   const nodeRef = useRef(node)
   const presetsRef = useRef(presets)
   const projectRootDirRef = useRef(projectRootDir)
@@ -378,18 +376,11 @@ const TerminalViewComponent = ({
 
 // Only the active node's identity and paste-path context matter here; per-node start/stop/remove
 // transitions arrive via onNodeLifecycle so background status flips never re-render the terminal.
-const isSameTerminalTarget = (a: AgentNode | null, b: AgentNode | null): boolean =>
-  a === b ||
-  (a?.id === b?.id &&
-    a?.task_id === b?.task_id &&
-    a?.cwd === b?.cwd &&
-    a?.preset_id === b?.preset_id &&
-    a?.startup_command === b?.startup_command)
-
 export const TerminalView = memo(
   TerminalViewComponent,
   (prev, next) =>
     isSameTerminalTarget(prev.node, next.node) &&
+    prev.recoveryStatus === next.recoveryStatus &&
     prev.onTerminalData === next.onTerminalData &&
     prev.onNodeLifecycle === next.onNodeLifecycle &&
     prev.presets === next.presets &&

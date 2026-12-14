@@ -5,6 +5,7 @@ import type {
   NodeHandoffState,
   NodeInteractionState,
   Project,
+  RecoveryStatus,
   Task,
 } from '../../../shared/types.ts'
 import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
@@ -18,6 +19,7 @@ interface WorkspaceBodyProps {
   panels: ReturnType<typeof useWorkspacePanels>
   nodes: AgentNode[]
   presets: CommandPreset[]
+  recoveryStatus: RecoveryStatus | null
   interactionsByNode: Record<string, NodeInteractionState>
   selectedNodeId: string | null
   project: Project | null
@@ -54,6 +56,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   panels,
   nodes,
   presets,
+  recoveryStatus,
   interactionsByNode,
   selectedNodeId,
   project,
@@ -113,6 +116,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
         handoff={handoff}
         interaction={interaction}
         presets={presets}
+        recoveryStatus={recoveryStatus}
         projectRootDir={project?.root_dir ?? null}
         starting={node ? startingNodeId === node.id : false}
         retryingHandoff={node ? retryingHandoffNodeId === node.id : false}
