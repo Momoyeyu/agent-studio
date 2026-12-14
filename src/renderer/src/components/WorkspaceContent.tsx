@@ -50,6 +50,7 @@ const WorkspacePanelsRow = ({
         panels={panels}
         nodes={store.nodes}
         presets={store.presets}
+        recoveryStatus={store.recoveryStatus}
         interactionsByNode={store.interactionsByNode}
         selectedNodeId={store.selectedNodeId}
         project={project}
@@ -89,6 +90,9 @@ const WorkspacePanelsRow = ({
         skillReminder={skillReminder}
         panels={panels}
         recoveryStatus={store.recoveryStatus}
+        daemonStatus={store.daemonStatus}
+        liveAgentCount={store.liveAgentCount}
+        onRefreshDaemonStatus={store.refreshDaemonStatus}
         onRetryFailedRecovery={store.retryFailedRecovery}
         kernelReady={store.ready}
       />

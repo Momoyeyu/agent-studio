@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog, cn, Input } from '@/ui'
 import type { CommandPreset, RecoveryStatus, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import type { DaemonStatus } from '../../daemon-types.ts'
 import type { AppTheme } from '../../theme.ts'
 import { AboutSection } from './AboutSection.tsx'
 import { AppearanceSection } from './AppearanceSection.tsx'
@@ -29,6 +30,9 @@ export interface SettingsViewProps {
   onSkillStatusChange: (skillStatus: SkillStatus) => void
   skillReminderEnabled: boolean
   onSkillReminderEnabledChange: (enabled: boolean) => void
+  daemonStatus: DaemonStatus | null
+  liveAgentCount: number
+  onRefreshDaemonStatus: () => Promise<void>
   reportsPanelOpen: boolean
   onReportsPanelOpenChange: (open: boolean) => void
   onResetLayout: () => void
@@ -226,6 +230,9 @@ const SettingsMain = ({
               onSkillStatusChange={props.onSkillStatusChange}
               reminderEnabled={props.skillReminderEnabled}
               onReminderEnabledChange={props.onSkillReminderEnabledChange}
+              daemonStatus={props.daemonStatus}
+              liveAgentCount={props.liveAgentCount}
+              onRefreshDaemonStatus={props.onRefreshDaemonStatus}
             />
           )}
           {section === 'appearance' && (
