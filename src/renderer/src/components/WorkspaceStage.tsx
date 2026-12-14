@@ -1,4 +1,4 @@
-import { Play } from 'lucide-react'
+import { LoaderCircle, Play } from 'lucide-react'
 import { lazy, memo, Suspense } from 'react'
 import { Button } from '@/ui'
 import type {
@@ -6,9 +6,10 @@ import type {
   CommandPreset,
   NodeHandoffState,
   NodeInteractionState,
+  RecoveryStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { isNodeLiveStatus } from '../store-events.ts'
+import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
@@ -38,11 +39,27 @@ const InactiveNodeOverlay = ({
   </div>
 )
 
+const RecoveryPendingHint = () => (
+  <div
+    role="status"
+    className="pointer-events-none absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel/90 px-3 py-1 text-[12px] text-muted shadow-popover"
+  >
+    <LoaderCircle
+      size={13}
+      strokeWidth={1.75}
+      aria-hidden="true"
+      className="motion-safe:animate-spin"
+    />
+    正在恢复会话…
+  </div>
+)
+
 interface WorkspaceStageProps {
   node: AgentNode | null
   handoff: NodeHandoffState | undefined
   interaction: NodeInteractionState | undefined
   presets: CommandPreset[]
+  recoveryStatus: RecoveryStatus | null
   projectRootDir: string | null
   starting: boolean
   retryingHandoff: boolean
@@ -67,6 +84,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   handoff,
   interaction,
   presets,
+  recoveryStatus,
   projectRootDir,
   starting,
   retryingHandoff,
@@ -88,6 +106,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   const showInteractionBanner = Boolean(
     interaction && (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
   )
+  const recovering = node ? isNodeRecovering(recoveryStatus, node.id) : false
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
       {node && handoff && (
@@ -112,11 +131,13 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 node={node}
                 presets={presets}
                 projectRootDir={projectRootDir}
+                recoveryStatus={recoveryStatus}
                 onTerminalData={onTerminalData}
                 onNodeLifecycle={onNodeLifecycle}
               />
             </Suspense>
-            {!isNodeLiveStatus(node) && (
+            {recovering && <RecoveryPendingHint />}
+            {!isNodeLiveStatus(node) && !recovering && (
               <InactiveNodeOverlay node={node} starting={starting} onStart={onStartNode} />
             )}
           </>
