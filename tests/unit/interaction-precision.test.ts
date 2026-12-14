@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { analyzeRenderedScreen, detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
@@ -484,5 +485,59 @@ describe('interaction detection precision (false-positive regressions)', () => {
         expect(result.busy, sample).toBe(false)
       }
     }
+  })
+
+  it('evaluates long path-like non-prompt lines in linear time without ReDoS (BUG-W1-03)', () => {
+    const seg = 'SomeVeryLongDirectorySegmentNameWithoutAnySlashInsideIt1234567890abcdef'
+    const nonPrompts = [
+      '/var/folders/hf/wv383pdd1wj_s63dvbnh5nph0000gn/T/build.log',
+      `~/Library/CloudStorage/${seg}.txt`,
+      `/var/folders/hf/${seg}${seg}/zsh_120_col_wrapped_echo_without_prompt`,
+      `/very/${seg}xyz/${seg}abc/file`,
+    ]
+    const prompts = [
+      '~/project on main ❯',
+      '➜  ~/project git:(main) ✗',
+      '/a/b ❯',
+      '/var/folders/hf/wv383pdd1wj_s63dvbnh5nph0000gn/T/proj on main ❯',
+      'PS C:\\Users\\dev>',
+      'user@host:~/proj $ ',
+    ]
+    const screenActivityUrl = new URL('../../src/kernel/screen-activity.ts', import.meta.url).href
+    const interactionPromptUrl = new URL('../../src/kernel/interaction-prompt.ts', import.meta.url)
+      .href
+    const script = `
+      import assert from 'node:assert/strict'
+      import { performance } from 'node:perf_hooks'
+      const { isShellPromptLine } = await import(process.argv[1])
+      const { analyzeRenderedScreen } = await import(process.argv[2])
+      for (const line of ${JSON.stringify(nonPrompts)}) {
+        const start = performance.now()
+        const shell = isShellPromptLine(line)
+        const analysis = analyzeRenderedScreen(line, null)
+        const elapsed = performance.now() - start
+        assert.equal(shell, false, line)
+        assert.deepEqual(analysis, { prompt: null, busy: false, ready: false }, line)
+        assert.ok(elapsed < 50, \`expected <50ms, took \${elapsed}ms: \${line}\`)
+      }
+      for (const line of ${JSON.stringify(prompts)}) {
+        assert.equal(isShellPromptLine(line), true, line)
+        assert.deepEqual(analyzeRenderedScreen(line, null), { prompt: null, busy: false, ready: true }, line)
+      }
+      console.log('ok')
+    `
+    const stdout = execFileSync(
+      process.execPath,
+      [
+        '--no-warnings',
+        '--input-type=module',
+        '-e',
+        script,
+        screenActivityUrl,
+        interactionPromptUrl,
+      ],
+      { timeout: 2000, encoding: 'utf8' }
+    )
+    expect(stdout.trim()).toBe('ok')
   })
 })
