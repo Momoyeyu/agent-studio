@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -131,9 +132,29 @@ export class KernelClient {
     const wsUrl = `${this.url.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(this.token)}&subscribe=${encodeURIComponent(subscribeNodeId ?? '__none__')}`
     const ws = new WebSocket(wsUrl)
     this.ws = ws
+    this.firstWsMessageAt = null
+    ws.addEventListener(
+      'message',
+      () => {
+        if (this.firstWsMessageAt === null) this.firstWsMessageAt = performance.now()
+      },
+      { once: true }
+    )
     await new Promise((resolveOpen, rejectOpen) => {
-      ws.once('open', resolveOpen)
-      ws.once('error', rejectOpen)
+      const cleanup = () => {
+        ws.removeEventListener('open', onOpen)
+        ws.removeEventListener('error', onError)
+      }
+      const onOpen = () => {
+        cleanup()
+        resolveOpen()
+      }
+      const onError = () => {
+        cleanup()
+        rejectOpen(new Error('WebSocket connection failed'))
+      }
+      ws.addEventListener('open', onOpen)
+      ws.addEventListener('error', onError)
     })
   }
 
@@ -147,12 +168,17 @@ export class KernelClient {
 
 export const killProcessTree = (child) => {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
-  try {
-    if (process.platform === 'win32') {
+  if (process.platform === 'win32') {
+    try {
       spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
-    } else {
-      process.kill(-child.pid, 'SIGKILL')
-    }
+    } catch {}
+    return
+  }
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {}
+  try {
+    process.kill(child.pid, 'SIGKILL')
   } catch {}
 }
 
@@ -163,7 +189,9 @@ export const startKernel = async (
   if (!existsSync(KERNEL_ENTRY)) {
     throw new Error(`Kernel bundle missing at ${KERNEL_ENTRY}; run pnpm build first`)
   }
+  const masterToken = randomBytes(24).toString('hex')
   const env = buildSandboxEnv(sandbox, {
+    AGENT_STUDIO_MASTER_TOKEN: masterToken,
     ...(autoRestore ? {} : { AGENT_STUDIO_NO_RESTORE: '1' }),
     ...(daemon ? { AGENT_STUDIO_DAEMON: '1' } : {}),
     ...extraEnv,
@@ -174,7 +202,7 @@ export const startKernel = async (
   const child = spawn(process.execPath, args, {
     env,
     stdio: [daemon ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32' && !daemon,
+    detached: process.platform !== 'win32',
     windowsHide: true,
   })
   let stderrTail = ''
@@ -203,7 +231,7 @@ export const startKernel = async (
     })
   })
   const readyAt = performance.now()
-  const client = new KernelClient(readyInfo.url, readyInfo.token)
+  const client = new KernelClient(readyInfo.url, readyInfo.token ?? masterToken)
   return { child, client, spawnAt, wallSpawnAt, readyAt, stderr: () => stderrTail }
 }
 
