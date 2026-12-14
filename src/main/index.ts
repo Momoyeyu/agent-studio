@@ -4,6 +4,7 @@ import { IPC } from '../shared/ipc.ts'
 import { registerIpcHandlers } from './ipc.ts'
 import { KernelClient } from './kernel-client.ts'
 import { createMainSurface, installApplicationMenu, resolveAppIcon } from './main-window.ts'
+import { confirmStopAllBackgroundAgents, installQuitFlow } from './quit-flow.ts'
 
 const isMac = process.platform === 'darwin'
 const isWindows = process.platform === 'win32'
@@ -22,7 +23,6 @@ if (!gotLock) {
   let mainWindow: BaseWindow | null = null
   let mainView: WebContentsView | null = null
   let kernel: KernelClient | null = null
-  let quitting = false
   const iconPath = resolveAppIcon()
 
   const openMainSurface = () => {
@@ -36,6 +36,7 @@ if (!gotLock) {
   }
 
   app.on('second-instance', () => {
+    if (!mainView) openMainSurface()
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.focus()
@@ -43,8 +44,19 @@ if (!gotLock) {
     mainView?.webContents.focus()
   })
 
+  const stopAllAgentsFromMenu = async () => {
+    const activeKernel = kernel
+    if (!activeKernel) return
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+    if (!(await confirmStopAllBackgroundAgents(win))) return
+    await activeKernel.call('daemon.stopAllAgents').catch(() => undefined)
+  }
+
   app.whenReady().then(async () => {
-    installApplicationMenu(() => mainView)
+    installApplicationMenu(
+      () => mainView,
+      () => void stopAllAgentsFromMenu()
+    )
     if (isMac && iconPath) {
       app.dock?.setIcon(iconPath)
     }
@@ -55,6 +67,7 @@ if (!gotLock) {
         mainView.webContents.send(IPC.EVENT, event)
       }
     })
+    installQuitFlow({ getKernel: () => kernel, getWindow: () => mainWindow })
     registerIpcHandlers(kernel, () => mainWindow)
     try {
       await kernel.start()
@@ -70,17 +83,5 @@ if (!gotLock) {
 
   app.on('window-all-closed', () => {
     if (!isMac) app.quit()
-  })
-
-  app.on('before-quit', (event) => {
-    if (quitting || !kernel) return
-    event.preventDefault()
-    quitting = true
-    const forceQuitTimer = setTimeout(() => app.exit(0), 11000)
-    forceQuitTimer.unref()
-    void kernel.stop().finally(() => {
-      clearTimeout(forceQuitTimer)
-      app.quit()
-    })
   })
 }
