@@ -80,7 +80,7 @@ export interface WriterTarget {
   getTail: () => string
   getScreen?: () => string
   isBracketedPasteEnabled?: () => boolean
-  onPromptSubmitted?: (text: string) => void
+  onPromptSubmitted?: (text: string, meta?: { autoRecovery?: boolean }) => void
 }
 
 export interface WaitForPromptOptions {
@@ -765,7 +765,7 @@ export class NodeInputWriter {
 
   async submitPromptNow(
     text: string,
-    options: { verifySubmit?: boolean } = {}
+    options: { verifySubmit?: boolean; autoRecovery?: boolean } = {}
   ): Promise<{ blockedBy: string | null }> {
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
     if (options.verifySubmit) {
@@ -793,7 +793,7 @@ export class NodeInputWriter {
         if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
         this.target.write('\r')
         submitted = true
-        this.target.onPromptSubmitted?.(singleLine)
+        this.target.onPromptSubmitted?.(singleLine, { autoRecovery: options.autoRecovery })
         return { blockedBy: null }
       }
 
@@ -808,7 +808,7 @@ export class NodeInputWriter {
       beforeEnterLen = this.target.getOutputLength()
       this.target.write('\r')
       submitted = true
-      this.target.onPromptSubmitted?.(clean)
+      this.target.onPromptSubmitted?.(clean, { autoRecovery: options.autoRecovery })
     } finally {
       this.releaseSubmitSection()
     }

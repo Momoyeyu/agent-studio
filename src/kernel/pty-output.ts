@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   appendFile,
   appendFileSync,
@@ -46,6 +47,7 @@ export const findTailLineStart = (buf: Buffer, maxLines: number): number => {
 }
 
 export class PtyOutputPipeline {
+  readonly bootId = randomUUID()
   // Monotonic per-node char offsets survive PTY restarts so renderer baseOffset dedup never drops output.
   readonly offsets = new Map<string, number>()
   private pendingLogWrites = new Set<{ nodeId: string; done: Promise<void> }>()
@@ -298,6 +300,7 @@ export class PtyOutputPipeline {
       total_chars: totalChars,
       serialized: false,
       kitty_flags: 0,
+      boot_id: this.bootId,
       kitty_state: {
         main_flags: 0,
         main_stack: [],
@@ -320,6 +323,7 @@ export class PtyOutputPipeline {
       total_chars: base,
       serialized: false,
       kitty_flags: 0,
+      boot_id: this.bootId,
       kitty_state: {
         main_flags: 0,
         main_stack: [],
