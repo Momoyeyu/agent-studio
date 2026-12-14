@@ -24,8 +24,6 @@ interface NegativeSample {
   id: string
   screen: string
   expectBusy?: boolean
-  // Flip it.fails -> it (and drop this field) once the kernel scanner guards this boundary.
-  knownFalsePositive?: { kind: NodeInteractionKind; reason: string }
 }
 
 interface PositiveSample {
@@ -120,11 +118,6 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N3c busy long output pushing spinner and esc to interrupt above 12-line busy window',
-    knownFalsePositive: {
-      kind: 'permission',
-      reason:
-        'isAgentBusyLines only checks last 12 lines; streamed (y/n) below older spinner hits YES_NO_PROMPT_RE',
-    },
     screen: screen([
       '✶ Running… (15s · esc to interrupt)',
       ...Array.from({ length: 16 }, (_, i) => `  [build] chunk ${i + 1} compiled`),
@@ -165,11 +158,6 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N4d idle path-prefixed ❯ shell prompt below completed script output',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'path-prefixed ❯ matches neither POSIX/ZSH last-line guard nor column-0 BARE_INPUT_PROMPT_RE',
-    },
     screen: screen([
       'Choose target environment:',
       '  1. staging',
@@ -181,11 +169,6 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N4e idle oh-my-zsh ➜ git prompt below completed script output',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        '➜ ~/project git:(main) ✗ is not a hard scan boundary, so scan walks into (y/n) output above',
-    },
     screen: screen(['Press Enter to confirm (y/n)', 'Aborted.', '➜  ~/project git:(main) ✗']),
   },
   {
@@ -218,20 +201,10 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N5c composer with ghost placeholder + multi-line statusline below (y/n) answer',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'isComposerBoundary requires depth <= 2 or ──── rule for "> text"; box border sets sawStrongDialogCue',
-    },
     screen: boxed(['⏺ 是否继续生成剩余的单测文件？(y/n)'], '> Try "run pnpm test"', CUSTOM_STATUS),
   },
   {
     id: 'N5d composer with ghost placeholder + multi-line statusline below AskUserQuestion history',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'scan passes "> Try ..." at depth 3 and matches QUESTION_CUE_RE (AskUserQuestion) above input box',
-    },
     screen: boxed(
       ['⏺ AskUserQuestion(questions: [...])', '  ⎿ User answered: SQLite'],
       '> Try "continue"',
@@ -240,11 +213,6 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N5e composer with ghost placeholder + multi-line statusline below Enter to select quote',
-    knownFalsePositive: {
-      kind: 'question',
-      reason:
-        'scan passes "> Try ..." at depth 3 and matches PICKER/QUESTION cues in prose above input box',
-    },
     screen: boxed(
       ['⏺ 提示框可按 Enter to select 或 Esc to cancel。'],
       '> Try "continue"',
@@ -253,10 +221,6 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N5f Esc-dismissed permission menu (footer scrolled off) above placeholder composer + statusline',
-    knownFalsePositive: {
-      kind: 'permission',
-      reason: 'residual "Do you want to proceed?" + ❯ 1. Yes above non-empty composer at depth 3',
-    },
     screen: boxed(
       [
         ...Array.from({ length: 8 }, (_, i) => `  earlier output ${i}`),
@@ -272,10 +236,6 @@ const NEGATIVE_SAMPLES: NegativeSample[] = [
   },
   {
     id: 'N5g Esc-dismissed AskUserQuestion (footer scrolled off) above placeholder composer + statusline',
-    knownFalsePositive: {
-      kind: 'question',
-      reason: 'residual "Question 1 of 2" + ❯ 1. ... above non-empty composer at depth 3',
-    },
     screen: boxed(
       [
         ...Array.from({ length: 8 }, (_, i) => `  earlier output ${i}`),
@@ -347,9 +307,7 @@ const matchSummary = (sample: string) => {
 
 describe('interaction prompt false-positive sample matrix', () => {
   for (const sample of NEGATIVE_SAMPLES) {
-    const register = sample.knownFalsePositive ? it.fails : it
-    const suffix = sample.knownFalsePositive ? ` [known FP: ${sample.knownFalsePositive.kind}]` : ''
-    register(`negative ${sample.id}${suffix}`, () => {
+    it(`negative ${sample.id}`, () => {
       const analysis = analyzeRenderedScreen(sample.screen, CLAUDE)
       expect(matchSummary(sample.screen), sample.id).toBe('null')
       expect(analysis.prompt).toBeNull()
