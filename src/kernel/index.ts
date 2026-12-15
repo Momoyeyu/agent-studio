@@ -4,6 +4,7 @@ import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentNode, StudioEvent } from '../shared/types.ts'
+import { disposeInspectionServices } from './chat-diff-rpc.ts'
 import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
@@ -69,6 +70,7 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
 const createShutdown = (input: {
   db: StudioDb
   pty: PtyManager
+  service: StudioService
   recovery: RecoveryManager
   daemon: DaemonController
   server: ControlServerHandle
@@ -79,6 +81,7 @@ const createShutdown = (input: {
     shutdownPromise ??= (async () => {
       input.daemon.close()
       input.recovery.stop()
+      disposeInspectionServices(input.service)
       // Stop accepting new RPC/WS connections and reject new PTY starts before tearing down.
       const closingServer = input.server.close()
       input.pty.lifecycle.beginShutdown()
@@ -233,7 +236,7 @@ export const bootstrapKernel = async (
     server,
     masterToken,
     binDir: shimDir,
-    shutdown: createShutdown({ db, pty, recovery, daemon, server, releaseLock }),
+    shutdown: createShutdown({ db, pty, service, recovery, daemon, server, releaseLock }),
   }
 }
 
