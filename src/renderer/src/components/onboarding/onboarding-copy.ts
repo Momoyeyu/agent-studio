@@ -12,7 +12,7 @@ export const ONBOARDING_CARDS: readonly OnboardingCardCopy[] = [
     id: 'team',
     title: '不是多开几个终端，是带一支团队。',
     subtitle: 'Not more tabs. A team that reports to you.',
-    body: '新建 Task，给 Boss 一句话目标（首次使用自动安装 /agent-studio Skill）。Boss 自己招 Lead 和 Worker 拆活、写码、互相审阅；日志和试错留在中层，只有结论和待拍板的事来找你。',
+    body: '新建 Task，给第一个 Agent 一句话目标（首次使用自动安装 /agent-studio Skill）。需要人手时它会自己招 Lead 和 Worker 拆活、写码、互相审阅；日志和试错留在团队里，只有结论和待拍板的事来找你。',
   },
   {
     id: 'cli',
@@ -24,7 +24,7 @@ export const ONBOARDING_CARDS: readonly OnboardingCardCopy[] = [
     id: 'decide',
     title: '你只管提需求、拍板。',
     subtitle: 'Set the goal. Make the calls.',
-    body: '节点旁 + 招 Lead/Worker（可选独立 Git Worktree）；终端里直接粘贴截图，按 / 搜节点。Boss 自己盯终端、处理常规确认，遇到登录或高风险操作才来问你。',
+    body: '节点旁 + 随时扩招工友（可选独立 Git Worktree）；终端里直接粘贴截图，按 / 搜节点。Agent 自己盯终端、处理常规确认，遇到登录或高风险操作才来问你。',
   },
 ]
 
