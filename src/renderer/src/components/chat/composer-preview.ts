@@ -1,4 +1,4 @@
-export const COMPOSER_MIN_HEIGHT = 84
+export const COMPOSER_MIN_HEIGHT = 88
 export const COMPOSER_MAX_HEIGHT = 260
 
 export const shouldShowMarkdownPreview = (draft: string, composing: boolean): boolean =>

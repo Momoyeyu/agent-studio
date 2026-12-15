@@ -6,6 +6,7 @@ import {
   insertImageRef,
   serializeDraftWithImages,
 } from '../../src/renderer/src/components/chat/chat-image-refs.ts'
+import { splitComposerLines } from '../../src/renderer/src/components/chat/composer-markdown.ts'
 import {
   COMPOSER_MAX_HEIGHT,
   COMPOSER_MIN_HEIGHT,
@@ -133,5 +134,25 @@ describe('composer live markdown preview helpers', () => {
     expect(target.scrollTop).toBe(48)
     syncPreviewScroll(null, target)
     expect(target.scrollTop).toBe(48)
+  })
+
+  it('keeps one preview row per textarea line so caret geometry never drifts', () => {
+    const draft = '# 标题\n\n第一段\n- **列表**\n```ts\nconst a = "# not heading"\n```\n'
+    const lines = splitComposerLines(draft)
+    expect(lines).toHaveLength(draft.split('\n').length)
+    expect(lines.map((l) => `${l.marker}${l.body}`)).toEqual(draft.split('\n'))
+    expect(lines[0]).toMatchObject({ kind: 'heading', marker: '# ', body: '标题' })
+    expect(lines[1]).toMatchObject({ kind: 'text', marker: '', body: '' })
+    expect(lines[3]).toMatchObject({ kind: 'list', marker: '- ', body: '**列表**' })
+    expect(lines[4]).toMatchObject({ kind: 'code', inCode: true, isFence: true })
+    expect(lines[5]).toMatchObject({ kind: 'code', inCode: true, isFence: false })
+    expect(lines[6]).toMatchObject({ kind: 'code', inCode: true, isFence: true })
+    expect(lines[7]).toMatchObject({ kind: 'text', inCode: false, body: '' })
+  })
+
+  it('closes code fences only on matching delimiter runs without trailing text', () => {
+    const lines = splitComposerLines('````md\n```\nstill code\n````\nafter')
+    expect(lines.map((l) => l.inCode)).toEqual([true, true, true, true, false])
+    expect(lines[3]?.isFence).toBe(true)
   })
 })
