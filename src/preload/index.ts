@@ -2,16 +2,23 @@ import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
 import { IPC } from '../shared/ipc.ts'
 import type {
   AgentNode,
+  ChatHistoryPage,
+  ChatSubscribeResult,
   ClipboardImageResult,
   CommandPreset,
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
   DaemonStatus,
+  DiffMode,
   HandoffNodeInput,
   HandoffNodeResult,
+  NodeDiffFilePatch,
+  NodeDiffSummary,
   NodeHandoffState,
   NodeMovePosition,
+  NodeViewKind,
+  NodeViewMap,
   NotificationNavigatePayload,
   PresetModelsResult,
   Project,
@@ -118,6 +125,17 @@ const api = {
   getUiSettings: () => invoke<UiSettings>(IPC.UI_SETTINGS_GET),
   updateUiSettings: (settings: Partial<UiSettings>) =>
     invoke<UiSettings>(IPC.UI_SETTINGS_UPDATE, settings),
+  getNodeViews: () => invoke<NodeViewMap>(IPC.NODE_VIEWS_GET),
+  setNodeView: (node_id: string, view: NodeViewKind | null) =>
+    invoke<NodeViewMap>(IPC.NODE_VIEWS_UPDATE, { node_id, view }),
+  subscribeChat: (node_id: string) => invoke<ChatSubscribeResult>(IPC.CHAT_SUBSCRIBE, { node_id }),
+  unsubscribeChat: (node_id: string) => invoke<{ ok: boolean }>(IPC.CHAT_UNSUBSCRIBE, { node_id }),
+  getChatHistory: (node_id: string, before_seq?: number, limit?: number) =>
+    invoke<ChatHistoryPage>(IPC.CHAT_HISTORY, { node_id, before_seq, limit }),
+  getNodeDiffSummary: (node_id: string, mode?: DiffMode, force?: boolean) =>
+    invoke<NodeDiffSummary>(IPC.NODE_DIFF_SUMMARY, { node_id, mode, force }),
+  getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) =>
+    invoke<NodeDiffFilePatch>(IPC.NODE_DIFF_FILE, { node_id, path, mode }),
   reportWindowFocus: (focused: boolean, visible: boolean): void => {
     ipcRenderer.send(IPC.WINDOW_FOCUS_STATE, { focused, visible })
   },
