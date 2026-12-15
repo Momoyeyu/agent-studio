@@ -4,6 +4,7 @@ import {
   filterImageMentions,
   findImageMentionQuery,
   insertImageRef,
+  removeImageRefAndRenumber,
   serializeDraftWithImages,
 } from '../../src/renderer/src/components/chat/chat-image-refs.ts'
 import { splitComposerLines } from '../../src/renderer/src/components/chat/composer-markdown.ts'
@@ -63,6 +64,19 @@ describe('image reference draft tokens', () => {
     const result = applyImageMentionCompletion(draft, mention, 2)
     expect(result.text).toBe('看看 @[图片 2] 谢谢')
     expect(result.caret).toBe('看看 @[图片 2]'.length)
+  })
+
+  it('removes the deleted @[图片 N] token and renumbers later references without stale indices', () => {
+    expect(removeImageRefAndRenumber('对比 @[图片 1] 和 @[图片 2]', 1)).toBe('对比 和 @[图片 1]')
+    expect(removeImageRefAndRenumber('对比 @[图片 1] 和 @[图片 2]', 2)).toBe('对比 @[图片 1] 和')
+    expect(removeImageRefAndRenumber('@[图片 1] @[图片 2]', 1)).toBe('@[图片 1]')
+  })
+
+  it('drops lines that contained only the removed image pill while preserving intentional blank lines', () => {
+    expect(removeImageRefAndRenumber('@[图片 1]\n@[图片 2]', 1)).toBe('@[图片 1]')
+    expect(removeImageRefAndRenumber('第一段\n\n@[图片 2]\n\n第二段 @[图片 1]', 2)).toBe(
+      '第一段\n\n\n第二段 @[图片 1]'
+    )
   })
 })
 
