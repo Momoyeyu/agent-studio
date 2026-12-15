@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Play,
   RotateCw,
+  Settings2,
   Square,
   Trash2,
 } from 'lucide-react'
@@ -33,6 +34,7 @@ export interface NodeActionsProps {
   node: AgentNode
   starting?: boolean
   isCompactHeader: boolean
+  onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onStart: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
@@ -42,6 +44,7 @@ export const NodeActions = ({
   node,
   starting,
   isCompactHeader,
+  onOpenSettings,
   onHandoffNode,
   onStart,
   onDelete,
@@ -53,44 +56,14 @@ export const NodeActions = ({
     isLive,
     isCompactHeader
   )
-  const canDelete = node.parent_id !== null
   const folderLabel = openInFileManagerLabel()
 
   const run = (action: () => Promise<unknown>) => {
     void action().catch((err) => toast.error(formatErrorMessage(err)))
   }
 
-  const copyIdItem = (
-    <DropdownMenuItem icon={<Copy />} onSelect={() => void copy(node.id, '已复制 Node ID')}>
-      复制 Node ID
-    </DropdownMenuItem>
-  )
-  const openFolderItem = (
-    <DropdownMenuItem icon={<FolderOpen />} onSelect={() => run(() => api.openPath(node.cwd))}>
-      {folderLabel}
-    </DropdownMenuItem>
-  )
-  const handoffItem = (
-    <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
-      接力
-    </DropdownMenuItem>
-  )
-  const deleteItem = canDelete ? (
-    <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onDelete(node)}>
-      删除节点
-    </DropdownMenuItem>
-  ) : null
-
   return (
     <div className="titlebar-no-drag flex shrink-0 items-center gap-1">
-      <IconButton
-        size="md"
-        tooltip="复制 Node ID"
-        onClick={() => void copy(node.id, '已复制 Node ID')}
-        className="hidden @[896px]:inline-flex"
-      >
-        <Copy />
-      </IconButton>
       <IconButton
         size="md"
         tooltip={folderLabel}
@@ -134,33 +107,27 @@ export const NodeActions = ({
         </IconButton>
       )}
 
-      {canDelete && (
-        <>
-          <div aria-hidden="true" className="mx-1 hidden h-4 w-px bg-line @[896px]:block" />
-          <IconButton
-            size="md"
-            tooltip="删除节点"
-            onClick={() => onDelete(node)}
-            className="hidden hover:text-danger @[896px]:inline-flex"
-          >
-            <Trash2 />
-          </IconButton>
-        </>
-      )}
+      <div aria-hidden="true" className="mx-1 hidden h-4 w-px bg-line @[896px]:block" />
+      <IconButton
+        size="md"
+        tooltip="删除节点"
+        onClick={() => onDelete(node)}
+        className="hidden hover:text-danger @[896px]:inline-flex"
+      >
+        <Trash2 />
+      </IconButton>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <IconButton
-            size="md"
-            aria-label="节点操作"
-            tooltip="更多操作"
-            tooltipSide="bottom"
-            className="@[896px]:hidden"
-          >
+          <IconButton size="md" aria-label="节点操作" tooltip="更多操作" tooltipSide="bottom">
             <Ellipsis />
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
+            节点设置…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           {isMenuRestartVisible && (
             <DropdownMenuItem
               icon={<RotateCw />}
@@ -169,15 +136,30 @@ export const NodeActions = ({
               重启
             </DropdownMenuItem>
           )}
-          {copyIdItem}
-          {openFolderItem}
-          {handoffItem}
-          {canDelete && (
-            <>
-              <DropdownMenuSeparator />
-              {deleteItem}
-            </>
+          <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
+            接力
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            icon={<FolderOpen />}
+            onSelect={() => run(() => api.openPath(node.cwd))}
+          >
+            {folderLabel}
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<Copy />} onSelect={() => void copy(node.id, '已复制 Node ID')}>
+            复制 Node ID
+          </DropdownMenuItem>
+          {node.session_id && (
+            <DropdownMenuItem
+              icon={<Copy />}
+              onSelect={() => void copy(node.session_id ?? '', '已复制 Session ID')}
+            >
+              复制 Session ID
+            </DropdownMenuItem>
           )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onDelete(node)}>
+            删除节点
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

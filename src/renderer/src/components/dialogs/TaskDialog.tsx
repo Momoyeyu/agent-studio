@@ -29,7 +29,7 @@ export const TaskDialog = ({
   const startupCmdId = useId()
   const defaultPreset = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
   const [name, setName] = useState('')
-  const [rootName, setRootName] = useState('boss')
+  const [rootName, setRootName] = useState('worker')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const config = useLaunchConfig(presets, { presetId: defaultPreset, permissionMode: 'auto' })
@@ -49,7 +49,7 @@ export const TaskDialog = ({
   useEffect(() => {
     if (open) {
       setPresetId(defaultPreset)
-      setRootName('boss')
+      setRootName('worker')
       setSessionId('')
       setStartupCommand('')
       setError('')
@@ -64,7 +64,7 @@ export const TaskDialog = ({
     try {
       await onCreate({
         name: name.trim(),
-        root_name: rootName.trim() || 'boss',
+        root_name: rootName.trim() || 'worker',
         preset_id: presetId,
         mode: usingCustomCommand ? 'default' : permissionMode,
         model: usingCustomCommand ? null : model.trim() || null,
@@ -73,7 +73,7 @@ export const TaskDialog = ({
       })
       onOpenChange(false)
       setName('')
-      setRootName('boss')
+      setRootName('worker')
       setModel('')
       setSessionId('')
       setStartupCommand('')
@@ -89,7 +89,7 @@ export const TaskDialog = ({
       open={open}
       onOpenChange={onOpenChange}
       title="新建任务"
-      description="创建一个独立工作区，并由顶层 Boss（Leader）领导执行。"
+      description="创建一个独立工作区，并配置首个顶层 Agent。"
       width="max-w-[540px]"
       footer={
         <>
@@ -112,10 +112,10 @@ export const TaskDialog = ({
               onChange={(e) => setName(e.target.value)}
             />
           </Field>
-          <Field label="顶层 Boss" htmlFor={rootNameId}>
+          <Field label="首个 Agent 名称" htmlFor={rootNameId}>
             <Input
               id={rootNameId}
-              placeholder="boss"
+              placeholder="worker"
               value={rootName}
               onChange={(e) => setRootName(e.target.value)}
             />

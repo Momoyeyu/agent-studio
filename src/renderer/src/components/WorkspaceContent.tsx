@@ -83,7 +83,9 @@ const WorkspacePanelsRow = ({
         onStartNode={actions.startNode}
         onRetryHandoff={lifecycle.retryHandoff}
         onRecruitNode={dialogs.setRecruitParent}
+        onRecruitTopLevel={dialogs.setRecruitRootTask}
         onRecruitRoot={actions.recruitRoot}
+        onOpenNodeSettings={dialogs.setNodeSettingsNode}
         onHandoffNode={dialogs.setHandoffNode}
         onDeleteNode={dialogs.setDeleteNode}
         onShowHandoffDetail={dialogs.setHandoffDetailNodeId}
@@ -119,6 +121,7 @@ const WorkspaceOverlays = ({ store, selection, settings, dialogs }: WorkspaceShe
     <WorkspaceDialogs
       presets={store.presets}
       allNodes={store.allNodes}
+      interactionsByNode={store.interactionsByNode}
       selectedProjectId={store.selectedProjectId}
       currentTaskName={selection.task?.name ?? null}
       handoffDetail={selection.handoffDetail}

@@ -45,7 +45,9 @@ interface WorkspaceBodyProps {
   onStartNode: (node: AgentNode) => void
   onRetryHandoff: (node: AgentNode) => void
   onRecruitNode: (node: AgentNode) => void
+  onRecruitTopLevel: (task: Task) => void
   onRecruitRoot: () => void
+  onOpenNodeSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onDeleteNode: (node: AgentNode) => void
   onShowHandoffDetail: (nodeId: string) => void
@@ -88,7 +90,9 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   onStartNode,
   onRetryHandoff,
   onRecruitNode,
+  onRecruitTopLevel,
   onRecruitRoot,
+  onOpenNodeSettings,
   onHandoffNode,
   onDeleteNode,
   onShowHandoffDetail,
@@ -121,6 +125,8 @@ export const WorkspaceBody = memo(function WorkspaceBody({
           onSelectNode={onSelectNode}
           onStartNode={onStartNode}
           onRecruitNode={onRecruitNode}
+          onRecruitTopLevel={onRecruitTopLevel}
+          onOpenNodeSettings={onOpenNodeSettings}
           onHandoffNode={onHandoffNode}
           onDeleteNode={onDeleteNode}
           onNewProject={onNewProject}

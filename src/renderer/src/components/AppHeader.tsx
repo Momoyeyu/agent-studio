@@ -1,13 +1,20 @@
 import { ArrowLeft, PanelLeft, PanelRight } from 'lucide-react'
 import { memo, type ReactNode, useState } from 'react'
 import { Button, cn, IconButton, StatusDot, useCopy } from '@/ui'
-import type { AgentNode, CommandPreset, Project, Task } from '../../../shared/types.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  NodeInteractionState,
+  Project,
+  Task,
+} from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
+import { topologyRoleLabel } from '../node-settings-form.ts'
 import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
-import { BrandMark, CliIcon, RoleBadge } from './icons.tsx'
+import { BrandMark, CliIcon } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
 import { TaskSwitcher } from './TaskSwitcher.tsx'
@@ -178,8 +185,10 @@ type HeaderStageProps = Pick<
   | 'node'
   | 'preset'
   | 'presets'
+  | 'interaction'
   | 'startingNode'
   | 'onToggleSidebar'
+  | 'onOpenNodeSettings'
   | 'onHandoffNode'
   | 'onStartNode'
   | 'onDeleteNode'
@@ -194,8 +203,10 @@ const HeaderStage = ({
   node,
   preset,
   presets,
+  interaction,
   startingNode,
   onToggleSidebar,
+  onOpenNodeSettings,
   onHandoffNode,
   onStartNode,
   onDeleteNode,
@@ -225,16 +236,21 @@ const HeaderStage = ({
               className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
             />
             <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
-            <RoleBadge
-              role={node.role}
-              size={14}
-              className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
-            />
+            <span
+              title="角色由组织拓扑自动派生"
+              className={cn(
+                'text-[11px] text-faint select-none',
+                HEADER_NODE_CLUSTER_CLASSES.fixedItem
+              )}
+            >
+              {topologyRoleLabel(node.role)}
+            </span>
             <div className={HEADER_NODE_CLUSTER_CLASSES.badges}>
               <NodeConfigBadges
                 node={node}
                 preset={preset}
                 presets={presets}
+                interaction={interaction}
                 onCopySessionId={(sessionId) => void copy(sessionId, '已复制 Session ID')}
               />
             </div>
@@ -249,6 +265,7 @@ const HeaderStage = ({
               node={node}
               starting={startingNode}
               isCompactHeader={isCompactHeader}
+              onOpenSettings={onOpenNodeSettings}
               onHandoffNode={onHandoffNode}
               onStart={onStartNode}
               onDelete={onDeleteNode}
@@ -286,6 +303,7 @@ export interface AppHeaderProps {
   node: AgentNode | null
   preset: CommandPreset | undefined
   presets: CommandPreset[]
+  interaction: NodeInteractionState | undefined
   startingNode: boolean
   reportsPanelOpen: boolean
   unreadReportsCount: number
@@ -296,6 +314,7 @@ export interface AppHeaderProps {
   onRenameTask: (taskId: string) => void
   onDeleteTask: (taskId: string) => void
   onToggleReports: () => void
+  onOpenNodeSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onStartNode: (node: AgentNode) => void
   onDeleteNode: (node: AgentNode) => void

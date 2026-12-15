@@ -147,60 +147,53 @@ describe('getHandoffFormError', () => {
 })
 
 describe('buildHandoffSubmit', () => {
-  it('always submits handoff mode with no manual note and restarts into the target session', () => {
+  it('submits pure handoff fields without mode or startup_command and trims note and session id', () => {
     expect(
       buildHandoffSubmit({
+        sourcePresetId: 'claude',
         presetId: 'claude',
         model: '  claude-sonnet-4-6  ',
-        mode: 'auto',
-        startupCommand: '   ',
         sessionId: `  ${OTHER_UUID}  `,
+        note: '  继续完成剩余测试  ',
       })
     ).toEqual({
       preset_id: 'claude',
       model: 'claude-sonnet-4-6',
-      mode: 'auto',
-      startup_command: null,
       session_id: OTHER_UUID,
       handoff: true,
-      handoff_note: null,
+      handoff_note: '继续完成剩余测试',
       restart: true,
     })
+  })
 
-    expect(
-      buildHandoffSubmit({
-        presetId: 'codex',
-        model: '   ',
-        mode: 'plan',
-        startupCommand: '',
-        sessionId: '   ',
-      })
-    ).toEqual({
-      preset_id: 'codex',
-      model: null,
-      mode: 'plan',
-      startup_command: null,
+  it('omits model on same-CLI blank input so the kernel inherits the node default, and sends null across CLIs', () => {
+    const sameCli = buildHandoffSubmit({
+      sourcePresetId: 'claude',
+      presetId: 'claude',
+      model: '   ',
+      sessionId: '',
+    })
+    expect(sameCli).toEqual({
+      preset_id: 'claude',
       session_id: null,
       handoff: true,
       handoff_note: null,
       restart: true,
     })
-  })
+    expect('model' in sameCli).toBe(false)
+    expect('mode' in sameCli).toBe(false)
+    expect('startup_command' in sameCli).toBe(false)
 
-  it('lets a custom startup command own model, mode, and session arguments', () => {
     expect(
       buildHandoffSubmit({
-        presetId: 'claude',
-        model: 'ignored-model',
-        mode: 'auto',
-        startupCommand: `  claude --resume ${UUID} --model sonnet  `,
-        sessionId: OTHER_UUID,
+        sourcePresetId: 'claude',
+        presetId: 'codex',
+        model: '',
+        sessionId: '',
       })
     ).toEqual({
-      preset_id: 'claude',
+      preset_id: 'codex',
       model: null,
-      mode: 'default',
-      startup_command: `claude --resume ${UUID} --model sonnet`,
       session_id: null,
       handoff: true,
       handoff_note: null,

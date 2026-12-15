@@ -19,7 +19,7 @@ export const WorkspaceHeader = ({
   unreadReportsCount: number
   attentionByTask: ReadonlyMap<string, TaskAttentionSummary>
 }) => {
-  const { project, task, node, preset } = selection
+  const { project, task, node, preset, interaction } = selection
   return (
     <>
       <AppHeader
@@ -33,6 +33,7 @@ export const WorkspaceHeader = ({
         node={node}
         preset={preset}
         presets={store.presets}
+        interaction={interaction}
         startingNode={node ? lifecycle.startingNodeId === node.id : false}
         reportsPanelOpen={panels.reportsPanelOpen}
         unreadReportsCount={unreadReportsCount}
@@ -43,6 +44,7 @@ export const WorkspaceHeader = ({
         onRenameTask={dialogs.setRenameTaskId}
         onDeleteTask={dialogs.setDeleteTaskId}
         onToggleReports={panels.toggleReportsPanel}
+        onOpenNodeSettings={dialogs.setNodeSettingsNode}
         onHandoffNode={dialogs.setHandoffNode}
         onStartNode={actions.startNode}
         onDeleteNode={dialogs.setDeleteNode}
