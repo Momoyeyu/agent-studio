@@ -270,10 +270,10 @@ export const detectStaticNodeModel = (
 
 export const staticModelFields = (
   db: StudioDb,
-  node: Pick<AgentNode, 'preset_id' | 'model' | 'startup_command'>,
+  node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
   presets?: CommandPreset[]
 ): { detected_model: string | null; detected_model_source: 'config' | null } => {
-  const detected = node.model?.trim() ? null : detectStaticNodeModel(db, node, presets)
+  const detected = detectStaticNodeModel(db, node, presets)
   return { detected_model: detected, detected_model_source: detected ? 'config' : null }
 }
 
@@ -283,7 +283,7 @@ export const refreshStaticNodeModel = (
   hasInitialSession: boolean,
   presets: CommandPreset[] = db.listPresets()
 ): boolean => {
-  if (node.model?.trim() || (hasInitialSession && node.detected_model_source === 'session')) {
+  if (hasInitialSession && node.detected_model_source === 'session') {
     return false
   }
   const staticModel = detectStaticNodeModel(db, node, presets)

@@ -19,6 +19,7 @@ const BOOLEAN_FLAGS = new Set([
   'no-enter',
   'no-handoff',
   'worktree',
+  'root',
   'help',
   'h',
 ])
