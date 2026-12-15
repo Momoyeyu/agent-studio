@@ -38,7 +38,7 @@
 | **组织形态** | 以 Workspace / 会话列表为中心，扁平派发或实验性任务 DAG | **递归 `Leader / Worker` 组织树**：中层吸收日志、专员同级直连，从 3 个 Agent 扩到几十路并发也能保护顶层上下文 |
 | **接入方式** | 逐家 SDK / 协议适配，各有最低 CLI 版本门槛 | **每节点一个原生 PTY**：无损驱动任意 CLI 或自定义包装脚本，零启动 Prompt 注入，原生快捷键与 TUI 完整保留 |
 | **上下文连续性** | 换模型 / 换工具通常要另开会话 | **同座位接力（Handoff）**：原地开新会话或换家 CLI 接着干，角色、组织关系、收件箱与工作目录不变 |
-| **形态与边界** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台**：不要账号、不走云端中继，只有你的 CLI、一个 Node.js 内核和轻量桌面界面 |
+| **形态与边界** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台**：不要账号、不走云端中继；应用资源体积缩小 88%（Mac）/ 85%（Windows），50 个节点空闲时内核 CPU 仅 0.60%（Mac）/ 0.15–0.29%（Windows） |
 
 ---
 
@@ -54,7 +54,7 @@
  └─ ○ qa-reviewer       # 独立代码审查与真机测试
 ```
 
-<sub>开发 Agent Studio 的团队就跑在这棵树里——发新版不会打断他们的会话，升级还会自动同步 `/agent-studio` Skill 与 `studio` CLI。</sub>
+<sub>开发 Agent Studio 的团队就跑在这棵树里——45 个节点冷恢复只要 0.84 秒（Mac）/ 1.3 秒（Windows）；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。</sub>
 
 ## 2. 同座位接力，换脑不换岗
 
@@ -67,7 +67,7 @@
 
 ## 3. 任意 CLI 原生接管，零提示词注入
 
-每个节点都是运行真实二进制程序的原生 PTY：内置 7 个公开预设，也支持自定义包装命令（`studio alias add`）或任意 Shell 指令。无论前台还是刚招进来的后台节点，原生快捷键都开箱即用——打字或用中文输入法组词时消息自动排队，`Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出 Claude Code 的排队消息，`Cmd+V` / `Ctrl+V` 直贴截图；Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发送组合键。团队协作约定放在按需加载的 `/agent-studio` Skill 里，绝不注入隐藏启动提示词。
+每个节点都是运行真实二进制程序的原生 PTY：内置 7 个公开预设，也支持自定义包装命令（`studio alias add`）或任意 Shell 指令。节点头部直接展示 CLI、模型、权限模式与 Session ID。无论前台还是刚招进来的后台节点，原生快捷键都开箱即用——打字或用中文输入法组词时消息自动排队，`Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出 Claude Code 的排队消息，`Cmd+V` / `Ctrl+V` 直贴截图；Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发送组合键。团队协作约定放在按需加载的 `/agent-studio` Skill 里，绝不注入隐藏启动提示词。
 
 <table align="center">
   <tr>
@@ -112,7 +112,7 @@ pnpm dev
 
 <p align="center">
   <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="760" /><br/>
-  <sub><strong>全页设置</strong>（<code>Cmd/Ctrl+,</code>）— 六个可搜索分栏，集中管理别名、快捷键与启动恢复，后台 Agent 照常运行。</sub>
+  <sub><strong>全页设置</strong>（<code>Cmd/Ctrl+,</code>）— 六个可搜索分栏，集中管理别名、快捷键与恢复及后台保活行为，后台 Agent 照常运行。</sub>
 </p>
 
 ### 3. 给 `boss` 发第一句话

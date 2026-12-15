@@ -38,7 +38,7 @@ If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers 
 | **Organization** | Workspace / session lists; flat dispatch or experimental task DAGs | **Recursive `Leader / Worker` tree** — leads absorb worker logs and specialists talk directly, keeping the top context sharp from 3 agents to dozens |
 | **CLI integration** | Per-vendor SDK / protocol adapters, each with minimum CLI versions | **One native PTY per node** — drives any CLI or custom wrapper script losslessly, with zero startup prompt injection and native shortcuts intact |
 | **Context continuity** | Switching models or tools usually means starting a new session | **Same-seat Handoff** — carry context into a fresh session or another CLI in place; role, org links, inbox, and working directory stay put |
-| **Footprint** | Full IDEs bundling editors, browsers, and cloud relays | **Pure local command deck** — no account, no cloud relay; just your CLIs, a Node.js kernel, and a lightweight desktop UI |
+| **Footprint** | Full IDEs bundling editors, browsers, and cloud relays | **Pure local command deck** — no account, no cloud relay; app resources down 88% on macOS / 85% on Windows, and 50 idle agents use 0.60% kernel CPU on macOS (0.15–0.29% on Windows) |
 
 ---
 
@@ -54,7 +54,7 @@ Give `boss` one goal and it runs `studio recruit` to spin up leads and workers, 
  └─ ○ qa-reviewer       # independent review & real-OS tests
 ```
 
-<sub>Agent Studio's own dev team works inside this tree—shipping a new build doesn't kill their sessions, and updates keep the `/agent-studio` skill and `studio` CLI in sync automatically.</sub>
+<sub>Agent Studio's own dev team works inside this tree—cold-restoring 45 agents takes 0.84s on macOS (1.3s on Windows), or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI.</sub>
 
 ## 2. Hand off in the same seat
 
@@ -67,7 +67,7 @@ Context window full, or one CLI stuck on a problem another solves better? `studi
 
 ## 3. Any CLI, zero injection, fully native
 
-Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. Native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue while you type (even mid-IME), `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
+Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. Each node header shows its CLI, model, permission mode, and Session ID at a glance. Native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue while you type (even mid-IME), `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
 
 <table align="center">
   <tr>
@@ -112,7 +112,7 @@ On first launch and after every update, Agent Studio silently installs the `/age
 
 <p align="center">
   <img src="./assets/readme/settings-fullpage.png" alt="Full-page Settings with six sidebar sections, search, and editable CLI aliases" width="760" /><br/>
-  <sub><strong>Settings</strong> (<code>Cmd/Ctrl+,</code>) — six searchable sections for aliases, shortcuts, and startup recovery, without pausing running agents.</sub>
+  <sub><strong>Settings</strong> (<code>Cmd/Ctrl+,</code>) — six searchable sections for aliases, shortcuts, and recovery &amp; background behavior, without pausing running agents.</sub>
 </p>
 
 ### 3. Give `boss` its first brief
