@@ -194,6 +194,28 @@ describe('CLI & skill documentation accuracy', () => {
       expect(text, `${rel} must not hardcode private harness wrappers`).not.toMatch(/\bacme\b/i)
     }
   })
+
+  it('documents elastic topology roles, the 5-part brief, and Handoff-only naming', () => {
+    expect(SKILL_MD).toContain('No startup prompt was injected')
+    for (const part of [
+      'Goal',
+      'Inputs & Context',
+      'Scope & Non-goals',
+      'Verification',
+      'Integration',
+    ]) {
+      expect(SKILL_MD).toContain(`**${part}**`)
+    }
+    expect(CLI_REF_MD).toContain('--root')
+    expect(CLI_REF_MD).not.toContain('--role')
+    const skillFiles = listDocsFiles(SKILL_DIR)
+    for (const file of skillFiles) {
+      const text = readFileSync(file, 'utf8')
+      expect(text, `${file} must use Handoff-only naming`).not.toMatch(
+        /切换\/接力|Switch\/Handoff/i
+      )
+    }
+  })
 })
 
 const BINARY_DOC_EXTENSIONS = /\.(?:png|jpe?g|webp|gif|avif|ico|woff2?)$/i
