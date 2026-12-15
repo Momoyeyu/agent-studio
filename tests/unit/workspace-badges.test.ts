@@ -40,9 +40,8 @@ describe('workspace-badges', () => {
     expect(resolveAggregateStatus(counts({ running: 1, idle: 3 }))).toBe('running')
     expect(resolveAggregateStatus(counts({ interaction: 1, idle: 2 }))).toBe('running')
     expect(resolveAggregateStatus(counts({ exited: 1, running: 2, idle: 2 }))).toBe('exited')
-    expect(resolveAggregateStatus(counts({ escalated: 1, exited: 1, running: 2 }))).toBe(
-      'escalated'
-    )
+    expect(resolveAggregateStatus(counts({ escalated: 1, exited: 1, running: 2 }))).toBe('exited')
+    expect(resolveAggregateStatus(counts({ escalated: 1, running: 2 }))).toBe('escalated')
     expect(resolveAggregateStatus(counts({ offline: 3 }))).toBe('stopped')
     expect(resolveAggregateStatus(counts())).toBeNull()
   })
