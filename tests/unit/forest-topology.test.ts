@@ -4,9 +4,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parseArgs } from '../../src/cli/args.ts'
 import { USAGE } from '../../src/cli/format.ts'
+import { dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
+import type { AgentNode } from '../../src/shared/types.ts'
 
 const tempDirs: string[] = []
 
@@ -180,5 +182,25 @@ describe('multi-root forest & topology-derived roles', () => {
     expect(parsed.flags.name).toBe('peer')
     expect(USAGE).toContain('[--parent <target> | --root]')
     expect(USAGE).not.toContain('--role')
+  })
+
+  it('ignores legacy role flags on node.recruit and always derives worker from topology', async () => {
+    const { db, service, project } = createHarness()
+    try {
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'roles',
+        preset_id: 'claude',
+      })
+      const recruited = (await dispatchRpc(
+        'node.recruit',
+        { task_id: task.id, root: true, name: 'legacy', role: 'leader', start: false },
+        { isMaster: false, node: root },
+        { service, broadcast: () => {} }
+      )) as AgentNode
+      expect(recruited.role).toBe('worker')
+    } finally {
+      db.close()
+    }
   })
 })

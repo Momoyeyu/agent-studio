@@ -97,7 +97,6 @@ const nodeRoutes: Record<string, RpcHandler> = {
         parent_id: parentId,
         root: body.root === true,
         name: String(body.name ?? ''),
-        role: body.role === 'leader' ? 'leader' : undefined,
         preset_id: optionalString(body.preset_id, body.preset),
         model: optionalString(body.model) ?? null,
         mode: (body.mode as PermissionMode | undefined) ?? undefined,
