@@ -1,17 +1,24 @@
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ChatNodeState } from '../../src/kernel/chat-node-state.ts'
 import { parseClaudeLine } from '../../src/kernel/chat-parser-claude.ts'
 import { parseCodexLine } from '../../src/kernel/chat-parser-codex.ts'
 import { parseGeminiDocument } from '../../src/kernel/chat-parser-gemini.ts'
+import { parserForSegment } from '../../src/kernel/chat-parsers.ts'
+import { TranscriptTailer } from '../../src/kernel/chat-tailer.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import type { StudioService } from '../../src/kernel/service.ts'
 import type { ChatSessionSegment } from '../../src/shared/chat-types.ts'
 
 const TS = '2026-12-15T14:00:00.000Z'
 const openDbs: StudioDb[] = []
+const tempDirs: string[] = []
 
 afterEach(() => {
   for (const db of openDbs.splice(0)) db.close()
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
 const makeNodeState = (): ChatNodeState => {
@@ -60,12 +67,13 @@ describe('CLI turn metadata', () => {
         message: {
           role: 'assistant',
           stop_reason: null,
-          content: [{ type: 'text', text: '最终结论' }],
+          content: [{ type: 'text', text: '正在逐字生成结论…' }],
         },
       })
     )
     expect(streaming[0]?.turnRole).toBeUndefined()
 
+    const finalText = '正在逐字生成结论…\n\n完整结论已输出。'
     const final = parseClaudeLine(
       JSON.stringify({
         type: 'assistant',
@@ -74,7 +82,7 @@ describe('CLI turn metadata', () => {
         message: {
           role: 'assistant',
           stop_reason: 'end_turn',
-          content: [{ type: 'text', text: '最终结论' }],
+          content: [{ type: 'text', text: finalText }],
         },
       })
     )
@@ -82,9 +90,14 @@ describe('CLI turn metadata', () => {
 
     const state = makeNodeState()
     const segment = makeSegment('seg-1', 1)
-    state.appendParsed(segment, [...streaming, ...final])
+    state.appendParsed(segment, streaming)
+    expect(state.items[0]?.text).toBe('正在逐字生成结论…')
+    state.appendParsed(segment, final)
     expect(state.items).toHaveLength(1)
     expect(state.items[0]?.turn_role).toBe('final')
+    expect(state.items[0]?.text).toBe(finalText)
+    expect(state.pendingIds.size).toBe(1)
+    expect(state.pending[0]?.text).toBe(finalText)
   })
 
   it('marks Codex phase and promotes the preceding assistant message on task_complete', () => {
@@ -197,6 +210,42 @@ describe('CLI turn metadata', () => {
       ['g1', 'process'],
       ['g3', 'final'],
     ])
+  })
+
+  it('re-emits Gemini whole-doc items when text grows while turn_role stays final', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'as-gemini-tail-'))
+    tempDirs.push(dir)
+    const filePath = join(dir, 'session.json')
+    const writeDoc = (content: string) => {
+      writeFileSync(
+        filePath,
+        JSON.stringify({
+          messages: [
+            { id: 'u1', type: 'user', content: '总结一下', timestamp: TS },
+            { id: 'g1', type: 'gemini', content, timestamp: TS },
+          ],
+        })
+      )
+    }
+    writeDoc('正在整理')
+    const tailer = new TranscriptTailer(
+      { path: filePath, realPath: filePath, stat: statSync(filePath) },
+      parserForSegment('gemini', null),
+      0
+    )
+    const state = makeNodeState()
+    const segment = makeSegment('seg-1', 1)
+    state.appendParsed(segment, tailer.readIncrement().items)
+    expect(state.items.find((i) => i.id.endsWith(':g1'))?.turn_role).toBe('final')
+
+    writeDoc('正在整理：完整总结已输出。')
+    const second = tailer.readIncrement().items
+    tailer.close()
+    expect(second.map((i) => i.sourceId)).toEqual(['g1'])
+    state.appendParsed(segment, second)
+    const g1 = state.items.find((i) => i.id.endsWith(':g1'))
+    expect(g1?.turn_role).toBe('final')
+    expect(g1?.text).toBe('正在整理：完整总结已输出。')
   })
 
   it('never carries step group ids across session segments', () => {
