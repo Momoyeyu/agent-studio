@@ -1,0 +1,65 @@
+import type { AgentNode, UpdateNodeSettingsInput } from '../shared/types.ts'
+import type { StudioDb } from './db.ts'
+import { resolvePreset } from './presets.ts'
+import type { StudioService } from './service.ts'
+
+const optionalTrimmed = (value: string | null | undefined): string | null | undefined =>
+  value === undefined ? undefined : value?.trim() || null
+
+export const updateNodeSettings = (
+  service: StudioService,
+  input: UpdateNodeSettingsInput,
+  callerId?: string | null
+): AgentNode => {
+  const db: StudioDb = service.db
+  const node = service.resolveNode(input.task_id, input.target, callerId)
+  const patch: Parameters<StudioDb['updateNode']>[1] = {}
+
+  if (input.name !== undefined) {
+    const name = input.name.trim()
+    if (!name) throw new Error('Node name cannot be empty')
+    if (db.hasNodeByName(node.task_id, name, node.id)) {
+      throw new Error(`Node name "${name}" already exists in this task`)
+    }
+    patch.name = name
+  }
+  if (input.emoji !== undefined) patch.emoji = optionalTrimmed(input.emoji)
+
+  const hasCommand = input.startup_command !== undefined
+  const startupCommand = hasCommand ? (optionalTrimmed(input.startup_command) ?? null) : null
+  if (hasCommand) patch.startup_command = startupCommand
+
+  let presetId = node.preset_id
+  if (input.preset_id !== undefined) {
+    const presets = db.listPresets()
+    presetId = resolvePreset(db, input.preset_id, presets).preset.id
+    patch.preset_id = presetId
+  }
+
+  if (hasCommand) {
+    patch.model = null
+    patch.mode = 'default'
+  } else {
+    const model = optionalTrimmed(input.model)
+    if (model !== undefined) patch.model = model
+    if (input.mode !== undefined) patch.mode = input.mode
+  }
+
+  const presetChanged = presetId !== node.preset_id
+  if ((presetChanged || hasCommand) && node.detected_model_source !== 'session') {
+    Object.assign(
+      patch,
+      service.staticModelFields(
+        presetId,
+        patch.model ?? node.model,
+        patch.startup_command ?? node.startup_command,
+        db.listPresets()
+      )
+    )
+  }
+
+  db.updateNode(node.id, patch)
+  const task = db.getTask(node.task_id)
+  service.emit.nodes(node.task_id, task ? service.syncTaskManifest(task) : null)
+  return service.requireNode(node.id)
+}

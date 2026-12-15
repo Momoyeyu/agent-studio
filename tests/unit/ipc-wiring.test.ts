@@ -6,7 +6,7 @@ import { IPC } from '../../src/shared/ipc.ts'
 const readSrc = (rel: string) =>
   readFileSync(resolve(import.meta.dirname, '../../src', rel), 'utf8')
 
-const MAIN_TO_RENDERER = new Set(['EVENT', 'SETTINGS_OPEN'])
+const MAIN_TO_RENDERER = new Set(['EVENT', 'SETTINGS_OPEN', 'NOTIFICATION_NAVIGATE'])
 
 const matchGroups = (text: string, pattern: RegExp): [string, string][] =>
   [...text.matchAll(pattern)].map((m) => [m[1] ?? '', m[2] ?? ''])

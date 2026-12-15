@@ -1,6 +1,7 @@
 import { isQuitBehavior } from '../shared/daemon.ts'
 import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { discoverPresetModels } from './model-discovery.ts'
+import { updateNodeSettings } from './node-settings.ts'
 import { resolveCliEntry } from './paths.ts'
 import { resolvePreset } from './presets.ts'
 import {
@@ -20,6 +21,7 @@ import {
   whoami,
 } from './rpc-helpers.ts'
 import { getAgentStudioSkillStatus, syncAgentStudioRuntime } from './skill.ts'
+import { getUiSettings, updateUiSettings } from './ui-settings.ts'
 
 export type {
   CallerContext,
@@ -43,6 +45,23 @@ const systemRoutes: Record<string, RpcHandler> = {
       auto_restore_on_startup: optionalBoolean(body.auto_restore_on_startup),
       auto_continue_interrupted: optionalBoolean(body.auto_continue_interrupted),
       quit_behavior: isQuitBehavior(body.quit_behavior) ? body.quit_behavior : undefined,
+    })
+  ),
+  'uiSettings.get': master((_body, { service }) => getUiSettings(service.db)),
+  'uiSettings.update': master((body, { service }) =>
+    updateUiSettings(service.db, {
+      onboarding_dismissed: optionalBoolean(body.onboarding_dismissed),
+      star_card_state:
+        body.star_card_state === 'done' || body.star_card_state === 'pending'
+          ? body.star_card_state
+          : undefined,
+      desktop_notifications: optionalBoolean(body.desktop_notifications),
+      dock_badge: optionalBoolean(body.dock_badge),
+      notify_on_user_report: optionalBoolean(body.notify_on_user_report),
+      default_node_view:
+        body.default_node_view === 'chat' || body.default_node_view === 'terminal'
+          ? body.default_node_view
+          : undefined,
     })
   ),
   'recovery.status': master((_body, { service }) => service.getRecoveryStatus()),
@@ -135,6 +154,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
       {
         task_id: taskId,
         parent_id: parentId,
+        root: body.root === true,
         name: String(body.name ?? ''),
         role: body.role === 'leader' ? 'leader' : undefined,
         preset_id: optionalString(body.preset_id, body.preset),
@@ -158,6 +178,18 @@ const nodeRoutes: Record<string, RpcHandler> = {
       String(body.name ?? ''),
       ctx.node?.id ?? null
     ),
+  'node.updateSettings': master((body, { service }) =>
+    updateNodeSettings(service, {
+      task_id: String(body.task_id ?? ''),
+      target: targetOf(body),
+      name: optionalString(body.name),
+      emoji: body.emoji === null ? null : optionalString(body.emoji),
+      preset_id: optionalString(body.preset_id),
+      model: body.model === null ? null : optionalString(body.model),
+      mode: optionalString(body.mode),
+      startup_command: body.startup_command === null ? null : optionalString(body.startup_command),
+    })
+  ),
   'node.move': (ctx, body, { service }) => {
     const rawPos = body.position
     const position =

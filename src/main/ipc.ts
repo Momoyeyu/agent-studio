@@ -14,6 +14,7 @@ import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts
 import type { ClipboardImageResult, RecoverySettings, StudioSnapshot } from '../shared/types.ts'
 import { persistClipboardImage, scheduleUnusedClipboardImageCleanup } from './clipboard-image.ts'
 import type { KernelClient } from './kernel-client.ts'
+import { mainWindowFocusState } from './window-state.ts'
 
 export const WINDOWS_TITLE_BAR_OVERLAY: Record<'dark' | 'light', Electron.TitleBarOverlayOptions> =
   {
@@ -81,6 +82,7 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.TASK_DELETE, 'task.delete'],
   [IPC.NODE_RECRUIT, 'node.recruit'],
   [IPC.NODE_RENAME, 'node.rename'],
+  [IPC.NODE_UPDATE_SETTINGS, 'node.updateSettings'],
   [IPC.NODE_MOVE, 'node.move'],
   [IPC.NODE_START, 'node.start'],
   [IPC.NODE_RESTART, 'node.restart'],
@@ -104,6 +106,8 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.REPORT_DELETE, 'report.delete'],
   [IPC.REPORT_MARK_READ, 'report.markRead'],
   [IPC.SETTINGS_GET, 'settings.get'],
+  [IPC.UI_SETTINGS_GET, 'uiSettings.get'],
+  [IPC.UI_SETTINGS_UPDATE, 'uiSettings.update'],
   [IPC.RECOVERY_GET_STATUS, 'recovery.status'],
   [IPC.RECOVERY_CANCEL, 'recovery.cancel'],
   [IPC.RECOVERY_RETRY_FAILED, 'recovery.retryFailed'],
@@ -138,6 +142,11 @@ export const registerIpcHandlers = (
     if (typeof input?.node_id !== 'string') return
     void kernel.setTerminalComposing(input.node_id, input.composing === true).catch(() => undefined)
   })
+  onGuarded(IPC.WINDOW_FOCUS_STATE, (_e, input: { focused?: unknown; visible?: unknown }) => {
+    if (typeof input?.focused === 'boolean') mainWindowFocusState.focused = input.focused
+    if (typeof input?.visible === 'boolean') mainWindowFocusState.visible = input.visible
+  })
+
   guarded(IPC.TERMINAL_SUBSCRIBE, async (_e, input: { node_id?: unknown }) => {
     kernel.setActiveTerminal(typeof input?.node_id === 'string' ? input.node_id : null)
   })

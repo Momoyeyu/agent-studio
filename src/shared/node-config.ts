@@ -42,10 +42,11 @@ const resolveModelSource = (
   detectedModel: string | null,
   detectedSource: AgentNode['detected_model_source']
 ): NodeModelSource => {
-  if (explicitModel) return 'explicit'
+  if (detectedModel && detectedSource === 'session') return 'session'
   if (commandModel) return 'command'
-  if (!detectedModel) return 'default'
-  return detectedSource === 'session' ? 'session' : 'config'
+  if (explicitModel) return 'explicit'
+  if (detectedModel) return 'config'
+  return 'default'
 }
 
 export const resolveNodeDisplayConfig = (
@@ -73,13 +74,14 @@ export const resolveNodeDisplayConfig = (
   const explicitModel = node.model?.trim() || null
   const commandModel = parsed?.model ?? presetModel
   const detectedModel = node.detected_model?.trim() || null
-  const model = explicitModel ?? commandModel ?? detectedModel
+  const sessionModel = node.detected_model_source === 'session' ? detectedModel : null
   const modelSource = resolveModelSource(
     explicitModel,
     commandModel,
     detectedModel,
     node.detected_model_source
   )
+  const model = sessionModel ?? commandModel ?? explicitModel ?? detectedModel
 
   const explicitMode = node.mode && node.mode !== 'default' ? node.mode : null
   const mode: PermissionMode = explicitMode ?? parsed?.mode ?? presetMode ?? 'default'
