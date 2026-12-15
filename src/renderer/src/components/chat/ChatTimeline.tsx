@@ -1,10 +1,19 @@
-import { ChevronDown, ChevronRight, Image as ImageIcon, Sparkles, Wrench } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Image as ImageIcon,
+  LoaderCircle,
+  Sparkles,
+  Wrench,
+} from 'lucide-react'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { cn } from '@/ui'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { ChatSystemRow } from './ChatSystemRow.tsx'
 import type { LocalChatEcho } from './chat-echo.ts'
 
 const CLIPBOARD_REL_RE =
@@ -235,13 +244,28 @@ const ThinkingRow = ({ text }: { text: string }) => {
   )
 }
 
+const EchoStatusIcon = ({ status }: { status: LocalChatEcho['status'] }) => (
+  <span
+    role="status"
+    aria-label={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
+    title={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
+    className="inline-flex items-center text-faint"
+  >
+    {status === 'sending' ? (
+      <LoaderCircle size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+    ) : (
+      <Check size={12} aria-hidden="true" />
+    )}
+  </span>
+)
+
 const UserBubble = ({
   text,
   status,
   projectRootDir,
 }: {
   text: string
-  status?: string
+  status?: LocalChatEcho['status']
   projectRootDir: string | null
 }) => {
   const images = useMemo(() => extractClipboardPaths(text), [text])
@@ -261,7 +285,7 @@ const UserBubble = ({
           ))}
         </div>
       )}
-      {status && <span className="text-[11px] text-faint">{status}</span>}
+      {status && <EchoStatusIcon status={status} />}
     </div>
   )
 }
@@ -315,7 +339,7 @@ const EntryBody = ({
     return <AssistantMessage text={item.text} truncated={item.truncated} />
   }
   if (item.kind === 'thinking') return <ThinkingRow text={item.text} />
-  return <div className="text-center text-[11.5px] whitespace-pre-wrap text-faint">{item.text}</div>
+  return <ChatSystemRow text={item.text} />
 }
 
 interface ChatTimelineProps {
@@ -353,7 +377,7 @@ export const ChatTimeline = memo(function ChatTimeline({
         <UserBubble
           key={echo.local_id}
           text={echo.text}
-          status={echo.status === 'sending' ? '发送中…' : '已写入终端，等待记录同步'}
+          status={echo.status}
           projectRootDir={projectRootDir}
         />
       ))}
