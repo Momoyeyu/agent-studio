@@ -19,7 +19,9 @@ import {
   isAgentBusyLines,
   isBusyFooterHint,
   isDismissedCancelHint,
+  isLocalSettingsMenu,
   isShellPromptLine,
+  LOGIN_BLOCKER_RE,
   MIGRATION_BLOCKER_RE,
   matchesPromptRegion,
   NUMBERED_CURSOR_RE,
@@ -40,8 +42,6 @@ import {
 
 export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 
-const LOGIN_BLOCKER_RE =
-  /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
 
 const INTERACTION_LABELS: Record<NodeInteractionKind, string> = {
@@ -90,6 +90,12 @@ const considerPrompt = (
   }
 }
 
+const isTurnBoundaryLine = (line: string): boolean =>
+  STUDIO_MESSAGE_BOUNDARY_RE.test(line) ||
+  IDLE_HINT_RE.test(line) ||
+  INTERRUPTED_BOUNDARY_RE.test(line) ||
+  BARE_INPUT_PROMPT_RE.test(line)
+
 const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
   if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line)) {
     if (
@@ -101,12 +107,21 @@ const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
     }
     return true
   }
-  return (
-    STUDIO_MESSAGE_BOUNDARY_RE.test(line) ||
-    IDLE_HINT_RE.test(line) ||
-    INTERRUPTED_BOUNDARY_RE.test(line) ||
-    BARE_INPUT_PROMPT_RE.test(line)
-  )
+  return isTurnBoundaryLine(line)
+}
+
+const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): boolean => {
+  const end = HORIZONTAL_RULE_RE.test(nonEmpty[endIndex] ?? '') ? endIndex - 1 : endIndex
+  if (end < 1) return false
+  let start = Math.max(0, end - 24)
+  for (let i = end; i > start; i -= 1) {
+    const line = nonEmpty[i] ?? ''
+    if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line) || isTurnBoundaryLine(line)) {
+      start = i
+      break
+    }
+  }
+  return isLocalSettingsMenu(nonEmpty.slice(start, end + 1))
 }
 
 const noteBoxBorder = (line: string, depth: number, scan: DialogScan): void => {
@@ -266,6 +281,7 @@ const detectInteractivePromptLines = (
   if (lastIndex < 0) return null
   const { composerTop, scanEnd } = findBottomRegion(recent)
   if (composerTop >= 0 || scanEnd < 0) return null
+  if (hasLocalSettingsMenu(recent, scanEnd)) return null
   const minIndex = Math.max(0, scanEnd - 22)
 
   const scan: DialogScan = {
@@ -342,6 +358,8 @@ const isPromptReadyLines = (
     return false
   }
   const { composerTop } = findBottomRegion(nonEmpty)
+  const menuEnd = composerTop >= 0 ? composerTop - 1 : nonEmpty.length - 1
+  if (hasLocalSettingsMenu(nonEmpty, menuEnd)) return false
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
