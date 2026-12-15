@@ -1,64 +1,9 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react'
-import type { NodeViewKind, NodeViewMap } from '../../shared/diff-types.ts'
-import { api } from './api.ts'
-import { useUiSettings } from './ui-settings-store.ts'
+import { useCallback, useEffect } from 'react'
+import type { NodeViewKind } from '../../shared/diff-types.ts'
+import { updateUiSettings, useUiSettings } from './ui-settings-store.ts'
 
-let nodeViews: NodeViewMap = {}
-let loaded = false
-let loadPromise: Promise<void> | null = null
-const listeners = new Set<() => void>()
-
-const emit = (next: NodeViewMap, nextLoaded = loaded) => {
-  if (next === nodeViews && nextLoaded === loaded) return
-  nodeViews = next
-  loaded = nextLoaded
-  for (const listener of listeners) listener()
-}
-
-export const ensureNodeViewsLoaded = (): Promise<void> => {
-  if (loaded) return Promise.resolve()
-  if (!loadPromise) {
-    loadPromise = api
-      .getNodeViews()
-      .then((views) => {
-        if (views && typeof views === 'object') emit({ ...views }, true)
-      })
-      .catch(() => {
-        emit(nodeViews, true)
-      })
-      .finally(() => {
-        loadPromise = null
-      })
-  }
-  return loadPromise
-}
-
-export const resolveNodeView = (
-  views: NodeViewMap,
-  nodeId: string | null | undefined,
-  defaultView: NodeViewKind
-): NodeViewKind => {
-  if (!nodeId) return defaultView
-  return views[nodeId] ?? defaultView
-}
-
-export const persistNodeView = async (nodeId: string, view: NodeViewKind | null): Promise<void> => {
-  const previous = nodeViews
-  const optimistic = { ...previous }
-  if (view) {
-    optimistic[nodeId] = view
-  } else {
-    delete optimistic[nodeId]
-  }
-  emit(optimistic)
-  try {
-    const saved = await api.setNodeView(nodeId, view)
-    if (saved && typeof saved === 'object') emit({ ...saved })
-  } catch (err) {
-    emit(previous)
-    throw err
-  }
-}
+export const nextNodeView = (current: NodeViewKind): NodeViewKind =>
+  current === 'chat' ? 'terminal' : 'chat'
 
 export const isViewToggleShortcut = (event: {
   key: string
@@ -72,40 +17,22 @@ export const isViewToggleShortcut = (event: {
   return event.code === 'KeyJ' || event.key.toLowerCase() === 'j'
 }
 
-const subscribe = (listener: () => void): (() => void) => {
-  if (listeners.size === 0) void ensureNodeViewsLoaded()
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-
-const getSnapshot = (): NodeViewMap => nodeViews
-
-export const useNodeView = (nodeId: string | null | undefined) => {
-  const views = useSyncExternalStore(subscribe, getSnapshot)
+export const useNodeView = () => {
   const { uiSettings, uiSettingsLoaded } = useUiSettings()
-  const view = resolveNodeView(views, nodeId, uiSettings.default_node_view)
+  const view = uiSettings.default_node_view
   const setView = useCallback(
-    (next: NodeViewKind | null) => {
-      if (!nodeId) return Promise.resolve()
-      return persistNodeView(nodeId, next)
-    },
-    [nodeId]
+    (next: NodeViewKind) => updateUiSettings({ default_node_view: next }),
+    []
   )
   const toggleView = useCallback(() => {
-    const next: NodeViewKind = view === 'chat' ? 'terminal' : 'chat'
-    void setView(next).catch(() => undefined)
+    void setView(nextNodeView(view)).catch(() => undefined)
   }, [setView, view])
-  return { view, setView, toggleView, loaded: loaded && uiSettingsLoaded }
+  return { view, setView, toggleView, loaded: uiSettingsLoaded }
 }
 
-export const useNodeViewShortcut = (
-  nodeId: string | null | undefined,
-  toggleView: () => void
-): void => {
+export const useNodeViewShortcut = (enabled: boolean, toggleView: () => void): void => {
   useEffect(() => {
-    if (!nodeId) return
+    if (!enabled) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isViewToggleShortcut(event)) return
       event.preventDefault()
@@ -116,5 +43,5 @@ export const useNodeViewShortcut = (
     return () => {
       window.removeEventListener('keydown', handleKeyDown, { capture: true })
     }
-  }, [nodeId, toggleView])
+  }, [enabled, toggleView])
 }

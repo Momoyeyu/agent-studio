@@ -31,12 +31,12 @@ const DefaultNodeViewGroup = () => {
     <SettingGroup caption="工作区视图">
       <SettingRow
         controlId="setting-default-node-view"
-        title="新节点默认视图"
-        description="选择节点打开时默认展示的视图；单个节点的视图偏好可通过顶栏或 ⌘⇧J / Ctrl+Shift+J 单独切换。"
+        title="默认视图"
+        description="全局切换工作区的对话 / 终端视图，也可通过顶栏或 ⌘⇧J / Ctrl+Shift+J 切换。"
         control={
           <SegmentedControl
             size="sm"
-            aria-label="新节点默认视图"
+            aria-label="默认视图"
             value={uiSettings.default_node_view}
             onChange={(value) => {
               const next = value === 'chat' ? 'chat' : 'terminal'
