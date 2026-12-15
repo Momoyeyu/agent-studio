@@ -231,7 +231,6 @@ export interface RecruitInput {
   parent_id?: string | null
   root?: boolean
   name: string
-  role?: NodeRole
   preset_id?: string
   model?: string | null
   mode?: PermissionMode
