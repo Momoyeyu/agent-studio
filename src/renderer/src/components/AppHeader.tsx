@@ -17,6 +17,7 @@ import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layo
 import { BrandMark, CliIcon } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
+import { NodeViewSwitcher } from './NodeViewSwitcher.tsx'
 import { TaskSwitcher } from './TaskSwitcher.tsx'
 
 export const RAIL_WIDTH = 56
@@ -261,6 +262,7 @@ const HeaderStage = ({
             />
           </div>
           <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+            <NodeViewSwitcher node={node} />
             <NodeActions
               node={node}
               starting={startingNode}
