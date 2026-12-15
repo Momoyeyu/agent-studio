@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>Turn coding CLIs into a recursive Leader/Worker team—built for real concurrency, not tab babysitting.</strong>
+  <strong>Turn coding CLIs into elastic Leader/Worker teams—built for real concurrency, not tab babysitting.</strong>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>Download for macOS &amp; Windows 11</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>Download for macOS (Apple Silicon)</strong></a> &nbsp;·&nbsp;
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> &nbsp;·&nbsp;
   <a href="https://momoyeyu.github.io/agent-studio/"><strong>Website</strong></a> &nbsp;·&nbsp;
   <a href="#quick-start"><strong>Quick Start</strong></a> &nbsp;·&nbsp;
@@ -26,39 +26,42 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: org tree on the left, boss terminal in the center, Key Reports panel on the right" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: team tree on the left, agent terminal in the center, Key Reports panel on the right" width="960" />
   </picture><br/>
-  <sub>Left: live org tree &nbsp;·&nbsp; Center: a native CLI terminal &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
+  <sub>Left: live team tree &nbsp;·&nbsp; Center: native CLI terminal &amp; Chat view &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
 </p>
 
-If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience: it gives the CLIs you already use an org chart and a chain of command, so adding agents scales output instead of scrollback.
+If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience: it gives the CLIs you already use elastic teams and a chain of command, so adding agents scales output instead of scrollback.
 
 | | Typical agent IDEs / desktops | Agent Studio |
 | --- | --- | --- |
-| **Organization** | Workspace / session lists; flat dispatch or experimental task DAGs | **Recursive `Leader / Worker` tree** — leads absorb worker logs and specialists talk directly, keeping the top context sharp from 3 agents to dozens |
-| **CLI integration** | Per-vendor SDK / protocol adapters, each with minimum CLI versions | **One native PTY per node** — drives any CLI or custom wrapper script losslessly, with zero startup prompt injection and native shortcuts intact |
-| **Context continuity** | Switching models or tools usually means starting a new session | **Same-seat Handoff** — carry context into a fresh session or another CLI in place; role, org links, inbox, and working directory stay put |
-| **Footprint** | Full IDEs bundling editors, browsers, and cloud relays | **Pure local command deck** — no account, no cloud relay; app resources down 88% on macOS / 85% on Windows, and 50 idle agents use 0.60% kernel CPU on macOS (0.15–0.29% on Windows) |
+| **Organization** | Workspace / session lists; flat dispatch or experimental task DAGs | **Elastic `Leader / Worker` forest** — run one squad or several top-level teams side by side; leads absorb worker logs and specialists talk directly, keeping top context sharp from 3 agents to dozens |
+| **CLI integration** | Per-vendor SDK / protocol adapters, each with minimum CLI versions | **One native PTY per node, with Chat &amp; Terminal views** — drive any CLI or wrapper script losslessly, flip between a structured timeline and raw TUI, with zero startup prompt injection |
+| **Context continuity** | Switching models or tools usually means starting a new session | **Same-seat Handoff** — carry context into a fresh session or another CLI in place; role, org links, inbox, working directory, and chat timeline stay put |
+| **Footprint** | Full IDEs bundling editors, browsers, and cloud relays | **Pure local command deck** — no account, no cloud relay; app resources down 88% on macOS, and 50 idle agents use just 0.60% kernel CPU |
 
 ---
 
 ## 1. Run an org chart, not a tab bar
 
-Give `boss` one goal and it runs `studio recruit` to spin up leads and workers, each with its own `--cwd` ready for isolated `git worktree`s. Leads watch terminals with `studio peek`, clear routine prompts with `studio respond`, and stop drift with `studio interrupt`—so dozens of parallel agents don't bury the one decision that needs you. Only milestones and real trade-offs reach your Key Reports panel via `studio report --user`.
+Give your first agent a goal and it runs `studio recruit` to spin up leads and workers, each in its own `--cwd` or one-click `--worktree`. Roles follow the tree: any node with children is a `leader`, leaves are `worker`s, and `studio recruit --root` (or **新建顶层 Agent**) starts another top-level team alongside. Leads watch terminals with `studio peek`, clear routine prompts with `studio respond`, stop drift with `studio interrupt`, and scan other tasks with `studio tasks`—so dozens of parallel agents don't bury the one decision that needs you.
 
 ```text
-◆ boss                  # aligns on goals, reviews diffs, makes the calls
- ├─ ◆ dev-leader        # splits work across worktrees, absorbs worker logs
- │   ├─ ○ kernel-dev    # PTY runtime & studio CLI
- │   └─ ○ desktop-dev   # org tree, terminal, reports panel
- └─ ○ qa-reviewer       # independent review & real-OS tests
+◆ product-team          # leader: aligns on goals, reviews diffs, makes the calls
+ ├─ ◆ dev-leader        # leader: splits work across worktrees, absorbs worker logs
+ │   ├─ ○ kernel-dev    # worker: PTY runtime & studio CLI
+ │   └─ ○ desktop-dev   # worker: team tree, Chat view, reports panel
+ └─ ○ qa-reviewer       # worker: independent review & real-OS tests
+○ research-scout        # top-level worker: explores options in parallel (recruit --root)
 ```
 
-<sub>Agent Studio's own dev team works inside this tree—cold-restoring 45 agents takes 0.84s on macOS (1.3s on Windows), or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI.</sub>
+Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
+
+<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.0 passes 754 static tests and a 10/10 lossless upgrade gate from v0.6.3 on macOS.</sub>
 
 ## 2. Hand off in the same seat
 
-Context window full, or one CLI stuck on a problem another solves better? `studio handoff` writes a handoff brief and opens a fresh session in place; `studio switch @worker --preset codex` hands that worker's seat to a different CLI. The node keeps its role, parent and children, inbox, and working directory.
+Context window full, or one CLI stuck on a problem another solves better? `studio handoff` writes a handoff brief and opens a fresh session in place; `studio switch @worker --preset codex` hands that worker's seat to a different CLI. The node keeps its place in the tree, inbox, working directory, and continuous chat timeline. Just changing models or permission modes? Node Settings hot-saves defaults without restarting the PTY, and the top-bar model picker lists your local models.
 
 <p align="center">
   <img src="./assets/readme/handoff.png" alt="Handoff dialog: carry the current node context into a fresh session or another CLI" width="440" /><br/>
@@ -67,7 +70,7 @@ Context window full, or one CLI stuck on a problem another solves better? `studi
 
 ## 3. Any CLI, zero injection, fully native
 
-Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. Each node header shows its CLI, model, permission mode, and Session ID at a glance. Native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue while you type (even mid-IME), `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
+Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. Flip between **对话 | 终端** (Chat | Terminal) on the same PTY—Chat keeps a structured timeline across `/clear` and Handoff, and surfaces an inline terminal card when the CLI asks for permission, with zero PTY resize. Native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue while you type (even mid-IME), `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Unsent drafts are restored after a restart without pressing Enter. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
 
 <table align="center">
   <tr>
@@ -94,8 +97,8 @@ Every node is a real PTY running the actual binary: 7 built-in presets, your own
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon)**: open `Agent-Studio-*-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
-- **Windows 11 (x64)**: run `Agent-Studio-Setup-*-x64.exe`. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
+- **macOS (Apple Silicon) — v0.7.0**: open `Agent-Studio-0.7.0-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
+- **Windows 11 (x64)**: v0.7.0 ships for macOS Apple Silicon first; the latest Windows build remains **v0.6.3** (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page), with v0.7.0 for Windows following. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
 **From source** (requires **Node.js 24+** and **pnpm 10+**):
 
@@ -115,13 +118,15 @@ On first launch and after every update, Agent Studio silently installs the `/age
   <sub><strong>Settings</strong> (<code>Cmd/Ctrl+,</code>) — six searchable sections for aliases, shortcuts, and recovery &amp; background behavior, without pausing running agents.</sub>
 </p>
 
-### 3. Give `boss` its first brief
+### 3. Give your first agent a goal
 
-Create a task and send this to `boss`:
+Create a task—your first node starts as a `worker`—and send it a goal:
 
 ```text
-/agent-studio Recruit a dev-leader (codex, full-access) with two workers (frontend, backend) working in separate git worktrees, plus an independent reviewer (claude). Keep boss focused on alignment and final review; post milestones or decisions to me with studio report --user.
+/agent-studio Recruit a dev-leader (codex, full-access) with two workers (frontend, backend) in isolated git worktrees (--worktree), plus an independent reviewer (claude). Keep yourself focused on alignment and final review; post milestones or decisions to me with studio report --user.
 ```
+
+Running two efforts at once? Click **新建顶层 Agent** in the sidebar (or run `studio recruit --root --name research-scout`) to add a parallel top-level agent.
 
 Bringing an existing session? Paste its ID into **Session ID（可选）** when creating a task or recruiting a member (`claude --resume <id>`, `codex resume <id>`, `kimi --session <id>`, `agy --conversation <id>`).
 
@@ -139,8 +144,9 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 
 | Command | Action |
 | --- | --- |
-| `studio whoami` / `tree` / `list-presets` | Inspect your identity, the live org tree, and available CLI presets |
-| `studio recruit --name <n> [--parent <t>] [--preset <p>] [--model <m>] [--mode <mode>] [--role leader\|worker] [--cwd <dir>] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | Spawn a child node under yourself or `--parent` |
+| `studio whoami` / `tree` / `list-presets` | Inspect your identity, the live org forest, and available CLI presets |
+| `studio tasks [--json]` | List tasks in the current project: node counts, waiting prompts, and latest reports |
+| `studio recruit --name <n> [--parent <t> \| --root] [--preset <p>] [--model <m>] [--mode <mode>] [--cwd <dir> \| --worktree [--base <ref>]] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | Spawn a child under yourself or `--parent`, or a top-level peer with `--root`; `--worktree` creates an isolated git worktree + branch |
 | `studio send <target> [message...] [--stdin] [--interrupt]` | Deliver a message to any node (queued while the user is typing) |
 | `studio report [--to <target>] [message...] [--stdin]` | Report a concise summary to your leader (default: `parent`) |
 | `studio report --user [--title <title>] [markdown...] [--stdin]` | Pin a milestone or decision card to the user's Key Reports panel |
