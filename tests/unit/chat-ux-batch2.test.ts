@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest'
+import {
+  applyImageMentionCompletion,
+  filterImageMentions,
+  findImageMentionQuery,
+  insertImageRef,
+  serializeDraftWithImages,
+} from '../../src/renderer/src/components/chat/chat-image-refs.ts'
+import {
+  COMPOSER_MAX_HEIGHT,
+  COMPOSER_MIN_HEIGHT,
+  clampComposerHeight,
+  shouldShowMarkdownPreview,
+  syncPreviewScroll,
+} from '../../src/renderer/src/components/chat/composer-preview.ts'
+import { parseInline, parseMarkdown } from '../../src/renderer/src/report-markdown.ts'
+
+describe('image reference draft tokens', () => {
+  it('inserts @[图片 N] at the caret with sensible surrounding spacing', () => {
+    expect(insertImageRef('', 0, 0, 1)).toEqual({ text: '@[图片 1] ', caret: 8 })
+    expect(insertImageRef('看这里', 3, 3, 2)).toEqual({
+      text: '看这里 @[图片 2] ',
+      caret: 12,
+    })
+    expect(insertImageRef('看这里 后面', 3, 3, 1)).toEqual({
+      text: '看这里 @[图片 1] 后面',
+      caret: 11,
+    })
+  })
+
+  it('replaces the current selection when inserting a reference', () => {
+    const result = insertImageRef('请对比这张图', 3, 5, 1)
+    expect(result.text).toBe('请对比 @[图片 1] 图')
+    expect(result.text.slice(result.caret)).toBe('图')
+    expect(result.text.slice(0, result.caret).endsWith('@[图片 1] ')).toBe(true)
+  })
+
+  it('detects @ mention queries only at token boundaries and when attachments exist', () => {
+    expect(findImageMentionQuery('@', 1, 2)).toEqual({ start: 0, end: 1, query: '' })
+    expect(findImageMentionQuery('对比 @图', 5, 3)).toEqual({ start: 3, end: 5, query: '图' })
+    expect(findImageMentionQuery('对比 @2', 5, 3)).toEqual({ start: 3, end: 5, query: '2' })
+    expect(findImageMentionQuery('user@example.com', 8, 2)).toBeNull()
+    expect(findImageMentionQuery('`@', 2, 2)).toBeNull()
+    expect(findImageMentionQuery('@', 1, 0)).toBeNull()
+    expect(findImageMentionQuery('@[图片 1]', 6, 2)).toBeNull()
+  })
+
+  it('filters mention candidates by number or Chinese label', () => {
+    const all = filterImageMentions('', 3)
+    expect(all.map((item) => item.label)).toEqual(['图片 1', '图片 2', '图片 3'])
+    expect(filterImageMentions('2', 3)).toEqual([{ index: 2, label: '图片 2' }])
+    expect(filterImageMentions('图片1', 3)).toEqual([{ index: 1, label: '图片 1' }])
+    expect(filterImageMentions('[图片', 2)).toHaveLength(2)
+    expect(filterImageMentions('9', 3)).toEqual([])
+  })
+
+  it('completes an active mention query into @[图片 N] and places the caret after it', () => {
+    const draft = '看看 @图 谢谢'
+    const mention = findImageMentionQuery(draft, 5, 2)
+    expect(mention).not.toBeNull()
+    if (!mention) return
+    const result = applyImageMentionCompletion(draft, mention, 2)
+    expect(result.text).toBe('看看 @[图片 2] 谢谢')
+    expect(result.caret).toBe('看看 @[图片 2]'.length)
+  })
+})
+
+describe('send serialization with image references', () => {
+  const paths = [
+    '.agent-studio/tasks/t1/clipboard/20261215-200000-aaaa1111.png',
+    '.agent-studio/tasks/t1/clipboard/20261215-200001-bbbb2222.png',
+  ]
+
+  it('converts @[图片 N] to [图片 N] and appends a numbered manifest including out-of-order refs', () => {
+    const body = serializeDraftWithImages('先看 @[图片 2]，再对照 @[图片 1]', paths)
+    expect(body).toBe(`先看 [图片 2]，再对照 [图片 1]\n\n图片 1: ${paths[0]}\n图片 2: ${paths[1]}`)
+  })
+
+  it('keeps unreferenced attachments in the manifest and degrades stale indices to plain text', () => {
+    const body = serializeDraftWithImages('这张 @[图片 3] 是删掉的图', paths)
+    expect(body).toBe(`这张 [图片 3] 是删掉的图\n\n图片 1: ${paths[0]}\n图片 2: ${paths[1]}`)
+
+    const unreferenced = serializeDraftWithImages('帮忙看看', paths)
+    expect(unreferenced).toBe(`帮忙看看\n\n图片 1: ${paths[0]}\n图片 2: ${paths[1]}`)
+  })
+
+  it('handles image-only sends and plain-text sends without images', () => {
+    expect(serializeDraftWithImages('   ', [paths[0] ?? ''])).toBe(`图片 1: ${paths[0]}`)
+    expect(serializeDraftWithImages('  纯文本 @[图片 1]  ', [])).toBe('纯文本 [图片 1]')
+  })
+})
+
+describe('markdown inline image_ref parsing', () => {
+  it('parses both @[图片 N] (echo/draft) and [图片 N] (persisted/replies) into image_ref nodes', () => {
+    expect(parseInline('对比 @[图片 1] 和 [图片 2]')).toEqual([
+      { type: 'text', text: '对比 ' },
+      { type: 'image_ref', index: 1, label: '图片 1' },
+      { type: 'text', text: ' 和 ' },
+      { type: 'image_ref', index: 2, label: '图片 2' },
+    ])
+  })
+
+  it('parses pills inside formatted text and lists while leaving code spans and links intact', () => {
+    const blocks = parseMarkdown(
+      '- **重点** @[图片 1]\n- `[图片 2]` 与 ![图片 3](https://example.com)'
+    )
+    const json = JSON.stringify(blocks)
+    expect(json).toContain('"type":"image_ref","index":1')
+    expect(json).not.toContain('"type":"image_ref","index":2')
+    expect(json).not.toContain('"type":"image_ref","index":3')
+    expect(parseInline('@[foo] @name')).toEqual([{ type: 'text', text: '@[foo] @name' }])
+  })
+})
+
+describe('composer live markdown preview helpers', () => {
+  it('shows the preview only when there is text and IME composition is inactive', () => {
+    expect(shouldShowMarkdownPreview('', false)).toBe(false)
+    expect(shouldShowMarkdownPreview('hello', false)).toBe(true)
+    expect(shouldShowMarkdownPreview('拼音', true)).toBe(false)
+  })
+
+  it('clamps composer height between min and max bounds', () => {
+    expect(clampComposerHeight(20)).toBe(COMPOSER_MIN_HEIGHT)
+    expect(clampComposerHeight(140)).toBe(140)
+    expect(clampComposerHeight(9999)).toBe(COMPOSER_MAX_HEIGHT)
+    expect(clampComposerHeight(Number.NaN)).toBe(COMPOSER_MIN_HEIGHT)
+  })
+
+  it('mirrors textarea scrollTop onto the preview overlay', () => {
+    const source = { scrollTop: 48 }
+    const target = { scrollTop: 0 }
+    syncPreviewScroll(source, target)
+    expect(target.scrollTop).toBe(48)
+    syncPreviewScroll(null, target)
+    expect(target.scrollTop).toBe(48)
+  })
+})
