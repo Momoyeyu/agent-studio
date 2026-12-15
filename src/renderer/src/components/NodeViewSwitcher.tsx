@@ -1,9 +1,14 @@
 import { GitCompareArrows } from 'lucide-react'
-import { memo, useEffect } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import { Button, cn, SegmentedControl } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { useNodeView, useNodeViewShortcut } from '../node-view-store.ts'
 import { ensureDiffSummary, toggleDiffDrawer, useDiffStore } from '../store-diff.ts'
+import {
+  isPointerSwitchIntent,
+  requestNodeViewFocus,
+  type SwitcherInputIntent,
+} from '../view-focus.ts'
 
 const VIEW_OPTIONS = [
   { value: 'chat', label: '对话' },
@@ -14,6 +19,7 @@ export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node:
   const { view, setView, toggleView } = useNodeView()
   const { open, summary } = useDiffStore(node.id)
   useNodeViewShortcut(Boolean(node.id), toggleView)
+  const intentRef = useRef<SwitcherInputIntent>({ pointerDown: false, keyNavigated: false })
 
   useEffect(() => {
     ensureDiffSummary(node.id)
@@ -23,13 +29,25 @@ export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node:
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
-      <div data-testid="view-mode-switcher">
+      <div
+        data-testid="view-mode-switcher"
+        onPointerDownCapture={() => {
+          intentRef.current = { pointerDown: true, keyNavigated: false }
+        }}
+        onKeyDownCapture={() => {
+          intentRef.current = { pointerDown: false, keyNavigated: true }
+        }}
+      >
         <SegmentedControl
           size="sm"
           aria-label="节点视图"
           value={view}
           onChange={(value) => {
-            void setView(value === 'chat' ? 'chat' : 'terminal').catch(() => undefined)
+            const next = value === 'chat' ? 'chat' : 'terminal'
+            const focusTargetView = isPointerSwitchIntent(intentRef.current)
+            intentRef.current = { pointerDown: false, keyNavigated: false }
+            void setView(next).catch(() => undefined)
+            if (focusTargetView) requestNodeViewFocus(next)
           }}
           options={VIEW_OPTIONS}
         />

@@ -37,10 +37,16 @@ const DiffPatchBody = ({
   callbacks: CommentCallbacks
 }) => {
   if (patch.binary) {
-    return <div className="p-8 text-center text-[13px] text-muted">二进制文件，不提供内容预览</div>
+    return (
+      <div className="p-8 text-center text-[13px] text-muted select-text">
+        二进制文件，不提供内容预览
+      </div>
+    )
   }
   if (patch.too_large) {
-    return <div className="p-8 text-center text-[13px] text-muted">文件过大，仅展示摘要</div>
+    return (
+      <div className="p-8 text-center text-[13px] text-muted select-text">文件过大，仅展示摘要</div>
+    )
   }
   const anchoredIds = new Set<string>()
   const blocks = hunks.map((hunk, hunkIndex) => (
@@ -64,7 +70,7 @@ const DiffPatchBody = ({
   return (
     <div className="p-2 font-mono text-[12px] leading-relaxed">
       {orphanComments.length > 0 && (
-        <div className="mb-3 rounded-[var(--as-radius-sm)] border border-warning/40 bg-warning/5 p-2 font-sans">
+        <div className="mb-3 rounded-[var(--as-radius-sm)] border border-warning/40 bg-warning/5 p-2 font-sans select-text">
           <div className="mb-1 flex items-center gap-1.5 text-[11.5px] text-warning">
             <AlertCircle size={12} /> 以下批注所在代码片段已变化，请核对：
           </div>
@@ -141,7 +147,10 @@ const DiffPatchPanel = ({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3.5 py-2">
-        <div className="min-w-0 truncate font-mono text-[12px] text-ink" title={patch.path}>
+        <div
+          className="min-w-0 truncate font-mono text-[12px] text-ink select-text"
+          title={patch.path}
+        >
           {patch.old_path && <span className="text-faint">{patch.old_path} → </span>}
           {patch.path}
         </div>
@@ -151,7 +160,7 @@ const DiffPatchPanel = ({
         </div>
       </div>
       {patch.truncated && (
-        <div className="border-b border-line bg-warning/10 px-3.5 py-1.5 text-[11.5px] text-warning">
+        <div className="border-b border-line bg-warning/10 px-3.5 py-1.5 text-[11.5px] text-warning select-text">
           Diff 较长，已截断显示
         </div>
       )}
@@ -201,14 +210,14 @@ export const DiffPatchView = memo(function DiffPatchView({
 
   if (loading && !patch) {
     return (
-      <div className="flex h-full items-center justify-center text-[13px] text-faint">
+      <div className="flex h-full items-center justify-center text-[13px] text-faint select-text">
         正在加载 Diff…
       </div>
     )
   }
   if (error && !patch) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-muted">
+      <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-muted select-text">
         <span>{error}</span>
         <Button size="sm" variant="secondary" onClick={onRetry}>
           重试
@@ -218,7 +227,7 @@ export const DiffPatchView = memo(function DiffPatchView({
   }
   if (!patch) {
     return (
-      <div className="flex h-full items-center justify-center text-[13px] text-faint">
+      <div className="flex h-full items-center justify-center text-[13px] text-faint select-text">
         选择左侧文件查看改动
       </div>
     )

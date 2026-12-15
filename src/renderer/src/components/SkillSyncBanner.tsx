@@ -69,7 +69,7 @@ export const SkillSyncBanner = memo(function SkillSyncBanner({
       className="shrink-0 border-b border-line bg-danger-soft/80 px-4 py-2 text-[12.5px] text-ink"
     >
       <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 select-text">
           <AlertCircle size={14} className="shrink-0 text-danger" />
           <span className="shrink-0 font-medium text-ink">
             Agent Studio Skill / CLI 自动更新未完成
@@ -127,7 +127,7 @@ export const SkillSyncBanner = memo(function SkillSyncBanner({
       {expanded && failures.length > 0 && (
         <ul
           data-testid="skill-sync-details-list"
-          className="as-scroll mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px]"
+          className="as-scroll mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px] select-text"
         >
           {failures.map((item) => (
             <li key={`${item.path}:${item.error}`} className="space-y-0.5">

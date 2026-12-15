@@ -95,7 +95,7 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
             )}
           >
             <span className="mt-0.5 shrink-0">{variantIcon[item.variant]}</span>
-            <p className="min-w-0 flex-1 py-0.5 text-[13.5px] leading-snug break-words">
+            <p className="min-w-0 flex-1 cursor-text py-0.5 text-[13.5px] leading-snug break-words select-text">
               {item.message}
             </p>
             <IconButton

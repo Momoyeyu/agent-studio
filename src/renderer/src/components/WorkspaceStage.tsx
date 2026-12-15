@@ -1,6 +1,7 @@
 import { LoaderCircle, Play } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Button, cn } from '@/ui'
+import type { NodeViewKind } from '../../../shared/diff-types.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -12,6 +13,7 @@ import { api } from '../api.ts'
 import { useNodeView } from '../node-view-store.ts'
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
 import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
+import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
@@ -86,6 +88,46 @@ const useDiffDrawerLifecycle = (
   }, [drawerOpen])
 }
 
+const useStageViewFocus = (
+  nodeId: string | null,
+  terminalWrapRef: React.RefObject<HTMLDivElement | null>,
+  chatWrapRef: React.RefObject<HTMLDivElement | null>
+) => {
+  const nodeIdRef = useRef(nodeId)
+  nodeIdRef.current = nodeId
+  const cancelRef = useRef<(() => void) | null>(null)
+
+  const focusView = useCallback(
+    (targetView: NodeViewKind) => {
+      cancelRef.current?.()
+      const expectedNodeId = nodeIdRef.current
+      if (!expectedNodeId) return
+      cancelRef.current = scheduleViewFocus({
+        isCurrent: () =>
+          nodeIdRef.current === expectedNodeId &&
+          !document.querySelector('[role="dialog"][data-state="open"]'),
+        getRoot: () => (targetView === 'terminal' ? terminalWrapRef.current : chatWrapRef.current),
+        syncTerminal:
+          targetView === 'terminal'
+            ? () => void api.setActiveTerminal(expectedNodeId).catch(() => undefined)
+            : undefined,
+      })
+    },
+    [chatWrapRef, terminalWrapRef]
+  )
+
+  useEffect(() => {
+    const unsubscribe = onNodeViewFocusRequest(focusView)
+    return () => {
+      unsubscribe()
+      cancelRef.current?.()
+      cancelRef.current = null
+    }
+  }, [focusView])
+
+  return focusView
+}
+
 interface WorkspaceStageProps {
   node: AgentNode | null
   nodes: AgentNode[]
@@ -145,23 +187,20 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   const { view, setView } = useNodeView()
   const diff = useDiffStore(nodeId)
   const terminalWrapRef = useRef<HTMLDivElement | null>(null)
+  const chatWrapRef = useRef<HTMLDivElement | null>(null)
   const chatActive = Boolean(node) && view === 'chat'
   const preset = useMemo(
     () => (node ? presets.find((p) => p.id === node.preset_id) : undefined),
     [node, presets]
   )
   useDiffDrawerLifecycle(nodeId, node?.status, diff.open)
+  const focusView = useStageViewFocus(nodeId, terminalWrapRef, chatWrapRef)
 
   const openTerminalView = useCallback(() => {
     if (!nodeId) return
     void setView('terminal').catch(() => undefined)
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        void api.setActiveTerminal(nodeId).catch(() => undefined)
-        terminalWrapRef.current?.querySelector('textarea')?.focus()
-      })
-    })
-  }, [nodeId, setView])
+    focusView('terminal')
+  }, [nodeId, setView, focusView])
 
   const showInteractionBanner = Boolean(
     !chatActive &&
@@ -208,7 +247,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 </Suspense>
               </div>
               {chatActive && (
-                <div className="absolute inset-0 z-10">
+                <div ref={chatWrapRef} className="absolute inset-0 z-10">
                   <Suspense fallback={<div className="h-full w-full bg-panel" />}>
                     <ChatView
                       node={node}
