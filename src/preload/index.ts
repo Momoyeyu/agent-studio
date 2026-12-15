@@ -12,6 +12,7 @@ import type {
   HandoffNodeResult,
   NodeHandoffState,
   NodeMovePosition,
+  NotificationNavigatePayload,
   PresetModelsResult,
   Project,
   ProjectGitInfo,
@@ -23,6 +24,8 @@ import type {
   StudioSnapshot,
   Task,
   TerminalSnapshot,
+  UiSettings,
+  UpdateNodeSettingsInput,
   UserReport,
   WorktreeInspectResult,
 } from '../shared/types.ts'
@@ -48,10 +51,12 @@ const api = {
   recruit: (input: RecruitInput) => invoke<AgentNode>(IPC.NODE_RECRUIT, input),
   renameNode: (task_id: string, target: string, name: string) =>
     invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
+  updateNodeSettings: (input: UpdateNodeSettingsInput) =>
+    invoke<AgentNode>(IPC.NODE_UPDATE_SETTINGS, input),
   moveNode: (
     task_id: string,
     target: string,
-    parent: string,
+    parent: string | null,
     position: NodeMovePosition = 'inside'
   ) =>
     invoke<{ task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean }>(
@@ -106,6 +111,22 @@ const api = {
   getSettings: () => invoke<RecoverySettings>(IPC.SETTINGS_GET),
   updateSettings: (settings: Partial<RecoverySettings>) =>
     invoke<RecoverySettings>(IPC.SETTINGS_UPDATE, settings),
+  getUiSettings: () => invoke<UiSettings>(IPC.UI_SETTINGS_GET),
+  updateUiSettings: (settings: Partial<UiSettings>) =>
+    invoke<UiSettings>(IPC.UI_SETTINGS_UPDATE, settings),
+  reportWindowFocus: (focused: boolean, visible: boolean): void => {
+    ipcRenderer.send(IPC.WINDOW_FOCUS_STATE, { focused, visible })
+  },
+  onNotificationNavigate: (
+    callback: (payload: NotificationNavigatePayload) => void
+  ): (() => void) => {
+    const listener = (_event: IpcRendererEvent, payload: NotificationNavigatePayload) =>
+      callback(payload)
+    ipcRenderer.on(IPC.NOTIFICATION_NAVIGATE, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.NOTIFICATION_NAVIGATE, listener)
+    }
+  },
   getAppInfo: () => invoke<{ version: string; platform: string }>(IPC.APP_INFO),
   onOpenSettings: (callback: () => void): (() => void) => {
     const listener = () => callback()

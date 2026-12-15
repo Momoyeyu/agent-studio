@@ -1,7 +1,10 @@
-import type { DaemonStatus, QuitBehavior } from './daemon.ts'
+import type { DaemonStatus } from './daemon.ts'
+import type { RecoveryStatus } from './recovery-types.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
 
 export * from './daemon.ts'
+export * from './recovery-types.ts'
+export * from './ui-settings.ts'
 export * from './worktree.ts'
 
 export type NodeRole = 'leader' | 'worker'
@@ -203,57 +206,6 @@ export interface TerminalSnapshot {
   boot_id?: string
 }
 
-export interface RecoverySettings {
-  auto_restore_on_startup: boolean
-  auto_continue_interrupted: boolean
-  quit_behavior: QuitBehavior
-}
-
-export type RecoveryItemState =
-  | 'pending'
-  | 'starting'
-  | 'restored'
-  | 'continuing'
-  | 'continued'
-  | 'skipped'
-  | 'failed'
-  | 'cancelled'
-
-export type RecoverySource = 'shutdown' | 'crash'
-export type RecoveryPhase = 'idle' | 'running' | 'completed' | 'cancelled'
-
-export interface RecoveryEntry {
-  node_id: string
-  task_id: string
-  project_id: string
-  node_name: string
-  source: RecoverySource
-  was_status: NodeStatus
-  needs_continue: boolean
-  had_interaction: boolean
-  session_id: string | null
-  priority: number
-  state: RecoveryItemState
-  error: string | null
-  captured_at: number
-  continued_at: number | null
-  updated_at: number
-}
-
-export interface RecoveryStatus {
-  phase: RecoveryPhase
-  source: RecoverySource | null
-  total: number
-  restored: number
-  continue_targets: number
-  continued: number
-  failed: number
-  skipped: number
-  started_at: number | null
-  finished_at: number | null
-  items: RecoveryEntry[]
-}
-
 export type StudioEvent =
   | { type: 'nodes'; task_id: string; nodes: AgentNode[] }
   | { type: 'projects'; projects: Project[] }
@@ -267,10 +219,12 @@ export type StudioEvent =
   | { type: 'recovery'; status: RecoveryStatus }
   | { type: 'daemon'; status: DaemonStatus }
   | { type: 'reports'; task_id: string }
+  | { type: 'draft_restored'; node_id: string; task_id: string; chars: number }
 
 export interface RecruitInput {
   task_id: string
   parent_id?: string | null
+  root?: boolean
   name: string
   role?: NodeRole
   preset_id?: string
@@ -309,6 +263,17 @@ export interface SendMessageInput {
   body: string
   kind?: MessageKind
   interrupt?: boolean
+}
+
+export interface UpdateNodeSettingsInput {
+  task_id: string
+  target: string
+  name?: string
+  emoji?: string | null
+  preset_id?: string
+  model?: string | null
+  mode?: PermissionMode
+  startup_command?: string | null
 }
 
 export interface HandoffNodeInput {
