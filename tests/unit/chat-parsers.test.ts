@@ -185,6 +185,38 @@ describe('Codex transcript parser', () => {
       status: 'done',
     })
   })
+
+  it('redacts view_image base64 payloads in function_call_output variants', () => {
+    const parse = parseCodexLine()
+    const dataUrl = `data:image/png;base64,${'iVBORw0KGgoAAAANSUhEUg'.repeat(64)}`
+    const outputs: unknown[] = [
+      dataUrl,
+      JSON.stringify({
+        content: [{ type: 'input_image', image_url: dataUrl }],
+      }),
+      JSON.stringify({ output: dataUrl }),
+      JSON.stringify({
+        content: [
+          { type: 'input_text', text: 'screenshot captured' },
+          { type: 'image', image_url: dataUrl },
+        ],
+      }),
+      [{ type: 'input_image', image_url: dataUrl }],
+    ]
+    outputs.forEach((output, index) => {
+      const items = parse(
+        JSON.stringify({
+          timestamp: TS,
+          type: 'response_item',
+          payload: { type: 'function_call_output', call_id: `img_${index}`, output },
+        })
+      )
+      const tail = items[0]?.tool?.output_tail ?? ''
+      expect(tail).not.toContain('base64')
+      expect(tail).not.toContain('iVBOR')
+      expect(tail).toContain('[image]')
+    })
+  })
 })
 
 describe('Gemini transcript parser', () => {
