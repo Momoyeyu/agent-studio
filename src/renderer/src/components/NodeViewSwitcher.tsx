@@ -1,0 +1,55 @@
+import { GitCompareArrows } from 'lucide-react'
+import { memo, useEffect } from 'react'
+import { Button, cn, SegmentedControl } from '@/ui'
+import type { AgentNode } from '../../../shared/types.ts'
+import { useNodeView, useNodeViewShortcut } from '../node-view-store.ts'
+import { ensureDiffSummary, toggleDiffDrawer, useDiffStore } from '../store-diff.ts'
+
+const VIEW_OPTIONS = [
+  { value: 'chat', label: '对话' },
+  { value: 'terminal', label: '终端' },
+]
+
+export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node: AgentNode }) {
+  const { view, setView, toggleView } = useNodeView(node.id)
+  const { open, summary } = useDiffStore(node.id)
+  useNodeViewShortcut(node.id, toggleView)
+
+  useEffect(() => {
+    ensureDiffSummary(node.id)
+  }, [node.id])
+
+  const hasChanges = summary ? summary.total_added + summary.total_deleted > 0 : false
+
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      <SegmentedControl
+        size="sm"
+        aria-label="节点视图"
+        value={view}
+        onChange={(value) => {
+          void setView(value === 'chat' ? 'chat' : 'terminal').catch(() => undefined)
+        }}
+        options={VIEW_OPTIONS}
+      />
+      {summary?.is_git_repo && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => toggleDiffDrawer(node.id)}
+          className={cn('h-7 px-2 text-[12px]', open && 'bg-fill-2 text-ink')}
+          title="查看代码变更与批注"
+        >
+          <GitCompareArrows />
+          <span>变更{summary.files.length > 0 ? ` ${summary.files.length}` : ''}</span>
+          {hasChanges && (
+            <span className="hidden font-mono text-[10.5px] lg:inline">
+              <span className="text-success">+{summary.total_added}</span>{' '}
+              <span className="text-danger">-{summary.total_deleted}</span>
+            </span>
+          )}
+        </Button>
+      )}
+    </div>
+  )
+})

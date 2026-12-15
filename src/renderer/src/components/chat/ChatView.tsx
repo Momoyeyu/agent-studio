@@ -1,0 +1,251 @@
+import { ArrowDown, LoaderCircle, MessageSquare, TerminalSquare } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Button, EmptyState } from '@/ui'
+import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
+import { api } from '../../api.ts'
+import {
+  acquireChatSubscription,
+  loadEarlierChat,
+  releaseChatSubscription,
+  useChatStore,
+} from '../../store-chat.ts'
+import { ChatComposer } from './ChatComposer.tsx'
+import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
+import { ChatTimeline } from './ChatTimeline.tsx'
+
+type NodeChatState = ReturnType<typeof useChatStore>
+
+const NEAR_BOTTOM_PX = 48
+const NEAR_TOP_PX = 80
+
+const isScrolledToBottom = (el: HTMLElement): boolean =>
+  el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
+
+const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const atBottomRef = useRef(true)
+  const prependHeightRef = useRef<number | null>(null)
+  const [hasNewBelow, setHasNewBelow] = useState(false)
+  const nodeId = node.id
+  const taskId = node.task_id
+  const unreadCount = node.unread_count
+
+  useEffect(() => {
+    acquireChatSubscription(nodeId)
+    atBottomRef.current = true
+    setHasNewBelow(false)
+    return () => releaseChatSubscription(nodeId)
+  }, [nodeId])
+
+  useEffect(() => {
+    if (unreadCount > 0) {
+      void api.markNodeRead(taskId, nodeId).catch(() => undefined)
+    }
+  }, [nodeId, taskId, unreadCount])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    if (prependHeightRef.current !== null) {
+      const prevHeight = prependHeightRef.current
+      prependHeightRef.current = null
+      el.scrollTop += el.scrollHeight - prevHeight
+      return
+    }
+    if (atBottomRef.current) {
+      el.scrollTop = el.scrollHeight
+    } else if (chat.items.length > 0 || chat.echoes.length > 0) {
+      setHasNewBelow(true)
+    }
+  }, [chat.items, chat.echoes])
+
+  const handleScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    const atBottom = isScrolledToBottom(el)
+    atBottomRef.current = atBottom
+    if (atBottom) {
+      setHasNewBelow(false)
+      if (unreadCount > 0) void api.markNodeRead(taskId, nodeId).catch(() => undefined)
+    }
+    if (el.scrollTop < NEAR_TOP_PX && chat.hasMore && !chat.loadingMore) {
+      prependHeightRef.current = el.scrollHeight
+      void loadEarlierChat(nodeId)
+    }
+  }
+
+  const jumpToBottom = () => {
+    const el = scrollRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    atBottomRef.current = true
+    setHasNewBelow(false)
+  }
+
+  return { scrollRef, hasNewBelow, handleScroll, jumpToBottom }
+}
+
+const TerminalFallbackSnapshot = ({ nodeId }: { nodeId: string }) => {
+  const [tail, setTail] = useState('')
+  useEffect(() => {
+    let active = true
+    void api
+      .terminalHistory(nodeId)
+      .then((snapshot) => {
+        if (!active) return
+        setTail((snapshot.data ?? '').slice(-12_000))
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [nodeId])
+  return (
+    <pre className="as-scroll overflow-x-auto rounded-[var(--as-radius-md)] border border-line bg-terminal p-3.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted select-text">
+      {tail || '暂无终端输出'}
+    </pre>
+  )
+}
+
+const ChatCapabilityNotice = ({
+  nodeId,
+  chat,
+  onOpenTerminal,
+}: {
+  nodeId: string
+  chat: NodeChatState
+  onOpenTerminal: () => void
+}) => {
+  if (chat.capability === 'terminal_fallback') {
+    return (
+      <div className="space-y-2.5">
+        <div className="rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12px] text-muted">
+          该 CLI 暂不支持结构化对话视图，正在展示终端输出摘要
+        </div>
+        <TerminalFallbackSnapshot nodeId={nodeId} />
+      </div>
+    )
+  }
+  if (chat.capability === 'unsupported') {
+    return (
+      <EmptyState
+        icon={<TerminalSquare className="text-faint" />}
+        title="该 CLI 暂不支持结构化对话视图"
+        description={chat.reason ?? '你仍可通过下方输入框发消息，或返回终端查看完整实时画面。'}
+        action={
+          <Button variant="secondary" onClick={onOpenTerminal}>
+            返回终端
+          </Button>
+        }
+      />
+    )
+  }
+  if (chat.capability === 'waiting' && chat.items.length === 0) {
+    return (
+      <EmptyState
+        icon={<MessageSquare className="text-faint" />}
+        title="正在等待 Agent 生成会话记录…"
+        description="发送第一条消息后，对话内容会自动同步到这里。"
+        action={
+          <Button size="sm" variant="secondary" onClick={onOpenTerminal}>
+            查看终端
+          </Button>
+        }
+      />
+    )
+  }
+  return null
+}
+
+interface ChatViewProps {
+  node: AgentNode
+  preset: CommandPreset | undefined
+  interaction: NodeInteractionState | undefined
+  projectRootDir: string | null
+  starting: boolean
+  onStartNode: (node: AgentNode) => void
+  onOpenTerminal: () => void
+}
+
+export const ChatView = ({
+  node,
+  preset,
+  interaction,
+  projectRootDir,
+  starting,
+  onStartNode,
+  onOpenTerminal,
+}: ChatViewProps) => {
+  const chat = useChatStore(node.id)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const { scrollRef, hasNewBelow, handleScroll, jumpToBottom } = useChatAutoScroll(node, chat)
+  const focusComposer = useCallback(() => textareaRef.current?.focus(), [])
+  const hasTimeline = chat.items.length > 0 || chat.echoes.length > 0
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col bg-panel">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="as-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4"
+      >
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
+          {chat.loadingMore && (
+            <div className="flex items-center justify-center gap-1.5 py-2 text-[12px] text-faint">
+              <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
+              正在加载更早的记录…
+            </div>
+          )}
+          {chat.loading ? (
+            <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-faint">
+              <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" />
+              正在读取会话记录…
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col justify-end">
+              <ChatCapabilityNotice nodeId={node.id} chat={chat} onOpenTerminal={onOpenTerminal} />
+              {hasTimeline && chat.capability !== 'unsupported' && (
+                <ChatTimeline
+                  items={chat.items}
+                  segments={chat.segments}
+                  echoes={chat.echoes}
+                  projectRootDir={projectRootDir}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      {hasNewBelow && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[168px] z-10 flex justify-center">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="pointer-events-auto rounded-full shadow-popover"
+            onClick={jumpToBottom}
+          >
+            <ArrowDown />
+            有新回复，点击回到底部
+          </Button>
+        </div>
+      )}
+      <div className="shrink-0 px-5 pb-4">
+        <ChatTakeoverCard
+          nodeId={node.id}
+          interaction={interaction}
+          onOpenTerminal={onOpenTerminal}
+          onResolved={focusComposer}
+        />
+        <ChatComposer
+          node={node}
+          preset={preset}
+          projectRootDir={projectRootDir}
+          interactionPending={Boolean(interaction)}
+          starting={starting}
+          onStartNode={onStartNode}
+          textareaRef={textareaRef}
+        />
+      </div>
+    </div>
+  )
+}

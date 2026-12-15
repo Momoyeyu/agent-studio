@@ -1,5 +1,20 @@
-import { cn } from '@/ui'
+import { Check, Copy } from 'lucide-react'
+import { cn, IconButton, useCopy } from '@/ui'
 import type { MarkdownBlock, MarkdownInline } from '../report-markdown.ts'
+
+const CodeCopyButton = ({ code }: { code: string }) => {
+  const { copied, copy } = useCopy()
+  return (
+    <IconButton
+      size="xs"
+      tooltip={copied ? '已复制' : '复制代码'}
+      aria-label={copied ? '已复制' : '复制代码'}
+      onClick={() => void copy(code, '已复制代码')}
+    >
+      {copied ? <Check /> : <Copy />}
+    </IconButton>
+  )
+}
 
 interface InlineContentProps {
   nodes: MarkdownInline[]
@@ -122,11 +137,13 @@ const BlockRenderer = ({
   onOpenLink,
   inListItem,
   singleBlock,
+  showCodeCopy,
 }: {
   block: MarkdownBlock
   onOpenLink: (url: string) => void
   inListItem: boolean
   singleBlock: boolean
+  showCodeCopy?: boolean
 }) => {
   switch (block.type) {
     case 'heading': {
@@ -149,11 +166,12 @@ const BlockRenderer = ({
     case 'code':
       return (
         <div className="cursor-text overflow-hidden rounded-[var(--as-radius-xs)] border border-line bg-app select-text">
-          {block.language && (
-            <div className="border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint select-none">
-              {block.language}
+          {showCodeCopy || block.language ? (
+            <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint select-none">
+              <span>{block.language || 'code'}</span>
+              {showCodeCopy && <CodeCopyButton code={block.code} />}
             </div>
-          )}
+          ) : null}
           <pre className="as-scroll cursor-text overflow-x-auto p-2.5 font-mono text-[12px] leading-relaxed text-ink select-text">
             <code>{block.code}</code>
           </pre>
@@ -162,7 +180,11 @@ const BlockRenderer = ({
     case 'blockquote':
       return (
         <blockquote className="space-y-1.5 border-l-2 border-line-strong pl-3 text-muted">
-          <BlockContent blocks={block.children} onOpenLink={onOpenLink} />
+          <BlockContent
+            blocks={block.children}
+            onOpenLink={onOpenLink}
+            showCodeCopy={showCodeCopy}
+          />
         </blockquote>
       )
     case 'list': {
@@ -183,7 +205,12 @@ const BlockRenderer = ({
               className="pl-0.5 break-words [&_p]:whitespace-pre-wrap"
             >
               <div className="space-y-1.5">
-                <BlockContent blocks={item} onOpenLink={onOpenLink} inListItem />
+                <BlockContent
+                  blocks={item}
+                  onOpenLink={onOpenLink}
+                  inListItem
+                  showCodeCopy={showCodeCopy}
+                />
               </div>
             </li>
           ))}
@@ -203,10 +230,12 @@ export const BlockContent = ({
   blocks,
   onOpenLink,
   inListItem = false,
+  showCodeCopy = false,
 }: {
   blocks: MarkdownBlock[]
   onOpenLink: (url: string) => void
   inListItem?: boolean
+  showCodeCopy?: boolean
 }) => (
   <>
     {blocks.map((block, index) => {
@@ -218,6 +247,7 @@ export const BlockContent = ({
           onOpenLink={onOpenLink}
           inListItem={inListItem}
           singleBlock={blocks.length === 1}
+          showCodeCopy={showCodeCopy}
         />
       )
     })}
