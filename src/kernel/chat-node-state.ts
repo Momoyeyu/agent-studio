@@ -41,6 +41,7 @@ export class ChatNodeState {
   tailer: TranscriptTailer | null = null
   segmentsDirty = false
   private lastGroupId: string | null = null
+  private lastGroupSegmentId: string | null = null
   private nextSeq = SEQ_BASE + 1
   private prevSeq = SEQ_BASE + 1
 
@@ -309,7 +310,14 @@ export class ChatNodeState {
           output_tail: existing.tool.output_tail,
         }
       }
+      if (parsed.turnRole && existing.turn_role !== parsed.turnRole) {
+        existing.turn_role = parsed.turnRole
+      }
       return { item: existing, created: false }
+    }
+    if (this.lastGroupSegmentId !== segment.id) {
+      this.lastGroupId = null
+      this.lastGroupSegmentId = segment.id
     }
     let groupId: string | undefined
     if (parsed.stepGroup) {
@@ -328,6 +336,7 @@ export class ChatNodeState {
       ...(parsed.tool ? { tool: { ...parsed.tool } } : {}),
       ...(parsed.deliveries ? { deliveries: parsed.deliveries } : {}),
       ...(groupId ? { group_id: groupId } : {}),
+      ...(parsed.turnRole ? { turn_role: parsed.turnRole } : {}),
       ...(parsed.truncated ? { truncated: true } : {}),
       ...(parsed.original_bytes !== undefined ? { original_bytes: parsed.original_bytes } : {}),
     }

@@ -48,7 +48,11 @@ const parseToolCalls = (toolCalls: unknown, createdAt: number | null): ParsedCha
   return out
 }
 
-const parseMessage = (rawEntry: unknown, fallbackId: string): ParsedChatItem[] => {
+const parseMessage = (
+  rawEntry: unknown,
+  fallbackId: string,
+  turnRole?: ParsedChatItem['turnRole']
+): ParsedChatItem[] => {
   const wrapper = asObject(rawEntry)
   if (!wrapper) return []
   const nested = asObject(wrapper.message)
@@ -106,6 +110,7 @@ const parseMessage = (rawEntry: unknown, fallbackId: string): ParsedChatItem[] =
         kind: 'assistant',
         created_at: createdAt,
         text: capped.text,
+        ...(turnRole ? { turnRole } : {}),
         ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
       })
     }
@@ -130,13 +135,48 @@ const parseMessage = (rawEntry: unknown, fallbackId: string): ParsedChatItem[] =
   return out
 }
 
+const geminiMessageType = (rawEntry: unknown): string => {
+  const wrapper = asObject(rawEntry)
+  if (!wrapper) return ''
+  const nested = asObject(wrapper.message)
+  const entry = nested ?? wrapper
+  return asString(entry.type) || asString(wrapper.type) || asString(entry.role)
+}
+
+const markGeminiTurnFinals = (messages: unknown[]): Map<unknown, 'final' | 'process'> => {
+  const roles = new Map<unknown, 'final' | 'process'>()
+  let lastTextEntry: unknown = null
+  const closeTurn = () => {
+    if (lastTextEntry) roles.set(lastTextEntry, 'final')
+    lastTextEntry = null
+  }
+  for (const raw of messages) {
+    const wrapper = asObject(raw)
+    const entry = (wrapper ? asObject(wrapper.message) : null) ?? wrapper
+    const type = geminiMessageType(raw)
+    if (type === 'user') {
+      closeTurn()
+      continue
+    }
+    if ((type === 'gemini' || type === 'model' || type === 'assistant') && entry) {
+      const hasTools = Array.isArray(entry.toolCalls) && entry.toolCalls.length > 0
+      const hasText = Boolean((asString(entry.content) || asString(entry.text)).trim())
+      if (hasText && !hasTools) lastTextEntry = raw
+      else if (hasText) roles.set(raw, 'process')
+    }
+  }
+  closeTurn()
+  return roles
+}
+
 export const parseGeminiDocument = (text: string): ParsedChatItem[] => {
   const doc = safeJsonParse(text)
   if (!doc || !Array.isArray(doc.messages)) return []
+  const turnRoles = markGeminiTurnFinals(doc.messages)
   const out: ParsedChatItem[] = []
   let index = 0
   for (const entry of doc.messages) {
-    out.push(...parseMessage(entry, `m${index++}`))
+    out.push(...parseMessage(entry, `m${index++}`, turnRoles.get(entry)))
   }
   return out
 }

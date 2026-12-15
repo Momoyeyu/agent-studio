@@ -24,6 +24,7 @@ export interface ParsedChatItem {
   toolUseId?: string
   isToolResult?: boolean
   stepGroup?: boolean
+  turnRole?: 'final' | 'process'
   truncated?: boolean
   original_bytes?: number
 }
