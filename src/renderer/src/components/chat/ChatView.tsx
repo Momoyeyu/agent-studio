@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, EmptyState } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { clearReadSurface, setReadSurface } from '../../read-state.ts'
 import {
   acquireChatSubscription,
   loadEarlierChat,
@@ -28,21 +29,17 @@ const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
   const prependHeightRef = useRef<number | null>(null)
   const [hasNewBelow, setHasNewBelow] = useState(false)
   const nodeId = node.id
-  const taskId = node.task_id
-  const unreadCount = node.unread_count
 
   useEffect(() => {
     acquireChatSubscription(nodeId)
     atBottomRef.current = true
     setHasNewBelow(false)
-    return () => releaseChatSubscription(nodeId)
-  }, [nodeId])
-
-  useEffect(() => {
-    if (unreadCount > 0) {
-      void api.markNodeRead(taskId, nodeId).catch(() => undefined)
+    setReadSurface(nodeId, 'chat', true)
+    return () => {
+      clearReadSurface(nodeId, 'chat')
+      releaseChatSubscription(nodeId)
     }
-  }, [nodeId, taskId, unreadCount])
+  }, [nodeId])
 
   useEffect(() => {
     const el = scrollRef.current
@@ -55,20 +52,19 @@ const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
     }
     if (atBottomRef.current) {
       el.scrollTop = el.scrollHeight
+      setReadSurface(nodeId, 'chat', true)
     } else if (chat.items.length > 0 || chat.echoes.length > 0) {
       setHasNewBelow(true)
     }
-  }, [chat.items, chat.echoes])
+  }, [nodeId, chat.items, chat.echoes])
 
   const handleScroll = () => {
     const el = scrollRef.current
     if (!el) return
     const atBottom = isScrolledToBottom(el)
     atBottomRef.current = atBottom
-    if (atBottom) {
-      setHasNewBelow(false)
-      if (unreadCount > 0) void api.markNodeRead(taskId, nodeId).catch(() => undefined)
-    }
+    setReadSurface(nodeId, 'chat', atBottom)
+    if (atBottom) setHasNewBelow(false)
     if (el.scrollTop < NEAR_TOP_PX && chat.hasMore && !chat.loadingMore) {
       prependHeightRef.current = el.scrollHeight
       void loadEarlierChat(nodeId)
@@ -81,6 +77,7 @@ const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     atBottomRef.current = true
     setHasNewBelow(false)
+    setReadSurface(nodeId, 'chat', true)
   }
 
   return { scrollRef, hasNewBelow, handleScroll, jumpToBottom }
