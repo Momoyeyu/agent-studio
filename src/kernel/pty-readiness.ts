@@ -244,7 +244,12 @@ export class PtyReadinessMonitor {
         currentStatus === 'stopped' ||
         currentStatus === 'exited'
       ) {
-        this.setStatus(nodeId, 'running', null)
+        // A restored or freshly typed composer draft suppresses prompt_ready without making the agent busy.
+        const composingDraft =
+          currentStatus === 'starting' &&
+          !prompt &&
+          (liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0)
+        this.setStatus(nodeId, composingDraft ? 'idle' : 'running', null)
       }
     }
     try {

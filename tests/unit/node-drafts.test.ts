@@ -10,6 +10,7 @@ import { NodeInputWriter } from '../../src/kernel/input-writer.ts'
 import { NodeDraftStore } from '../../src/kernel/node-drafts.ts'
 import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
 import { PtyManager, shouldAutoContinueNode } from '../../src/kernel/pty-manager.ts'
+import { PtyReadinessMonitor } from '../../src/kernel/pty-readiness.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import { UserInputTracker } from '../../src/kernel/user-input-tracker.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
@@ -288,6 +289,62 @@ describe('unsent input draft persistence & restoration', () => {
       expect(getNodeDraft(second.db, root.id)).toBeNull()
     } finally {
       second.close()
+    }
+  })
+
+  it('settles to idle rather than running when a restored draft suppresses prompt_ready during startup', async () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, screen, liveNode, render } = createLiveFixture(root, true)
+      db.updateNode(root.id, { status: 'starting' })
+      liveNode.status = 'starting'
+      const monitor = new PtyReadinessMonitor(db, live, screen, {
+        onTerminal: () => {},
+        onNodesChanged: () => {},
+      })
+      upsertNodeDraft(db.db, root.id, root.task_id, 'line one\nline two')
+      const store = new NodeDraftStore(db, live, screen, undefined, {
+        pollMs: 50,
+        stableMs: 400,
+        timeoutMs: 5000,
+      })
+
+      render(IDLE_CLAUDE_SCREEN)
+      store.scheduleRestore(liveNode)
+      await vi.advanceTimersByTimeAsync(900)
+      expect(liveNode.promptDraft).toBe('line one\nline two')
+
+      const filledComposer = [
+        'All tests pass.',
+        '╭──────────────────────────────────────────────────╮',
+        '│ ❯ line one                                       │',
+        '│   line two                                       │',
+        '╰──────────────────────────────────────────────────╯',
+        '  ⏵⏵ accept edits on · ? for shortcuts',
+      ].join('\r\n')
+      render(`\x1b[2J\x1b[H${filledComposer}`)
+      monitor.noteOutput(root.id, liveNode, filledComposer)
+      await vi.advanceTimersByTimeAsync(1500)
+      monitor.clearTimers(liveNode)
+
+      expect(liveNode.status).toBe('idle')
+      expect(db.getNode(root.id)?.status).toBe('idle')
+
+      // Guard rails: running stays running while the agent works, and draft-free startup still becomes running.
+      monitor.setStatus(root.id, 'running')
+      monitor.evaluateScreenStatus(root.id, liveNode, 'quiet')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(liveNode.status).toBe('running')
+
+      liveNode.promptDraft = ''
+      liveNode.userDraftChars = 0
+      monitor.setStatus(root.id, 'starting')
+      monitor.evaluateScreenStatus(root.id, liveNode, 'quiet')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(liveNode.status).toBe('running')
+    } finally {
+      db.close()
     }
   })
 })
