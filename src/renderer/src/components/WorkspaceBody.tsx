@@ -138,6 +138,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
       <div data-stage-region className="relative flex min-w-0 flex-1">
         <WorkspaceStage
           node={node}
+          nodes={nodes}
           handoff={handoff}
           interaction={interaction}
           presets={presets}
@@ -152,6 +153,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
           hasTask={Boolean(task)}
           hasRootNode={Boolean(rootNode)}
           onStartNode={onStartNode}
+          onSelectNode={onSelectNode}
           onShowHandoffDetail={onShowHandoffDetail}
           onRetryHandoff={onRetryHandoff}
           onError={onError}

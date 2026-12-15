@@ -159,22 +159,26 @@ const ChatCapabilityNotice = ({
 
 interface ChatViewProps {
   node: AgentNode
+  nodes: AgentNode[]
   preset: CommandPreset | undefined
   interaction: NodeInteractionState | undefined
   projectRootDir: string | null
   starting: boolean
   onStartNode: (node: AgentNode) => void
   onOpenTerminal: () => void
+  onSelectNode: (nodeId: string) => void
 }
 
 export const ChatView = ({
   node,
+  nodes,
   preset,
   interaction,
   projectRootDir,
   starting,
   onStartNode,
   onOpenTerminal,
+  onSelectNode,
 }: ChatViewProps) => {
   const chat = useChatStore(node.id)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -210,6 +214,8 @@ export const ChatView = ({
                   segments={chat.segments}
                   echoes={chat.echoes}
                   projectRootDir={projectRootDir}
+                  nodes={nodes}
+                  onSelectNode={onSelectNode}
                 />
               )}
             </div>
