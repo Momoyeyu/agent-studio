@@ -4,6 +4,7 @@ import {
   areAllParentsCollapsed,
   collectAncestorIds,
   getCollapsibleParentIds,
+  invalidateTaskEntry,
   orgCollapsedStorageKey,
   parseCollapsedIds,
 } from '../components/org-tree-filter.ts'
@@ -108,7 +109,16 @@ export const useOrgTreeCollapse = (
   useEffect(() => {
     const onReveal = (event: Event) => {
       const detail = (event as CustomEvent<RevealNodeDetail>).detail
-      if (!detail || detail.taskId !== taskId || detail.ancestorIds.length === 0) return
+      if (!detail || detail.ancestorIds.length === 0) return
+      if (detail.taskId !== taskId) {
+        setEntry((prev) =>
+          invalidateTaskEntry(prev, taskId, detail.taskId, () => ({
+            taskId,
+            collapsed: readCollapsed(taskId),
+          }))
+        )
+        return
+      }
       const ancestors = new Set(detail.ancestorIds)
       updateCollapsed((prev) => {
         const next = new Set([...prev].filter((id) => !ancestors.has(id)))

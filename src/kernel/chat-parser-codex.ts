@@ -33,14 +33,51 @@ const extractContentText = (content: unknown): string => {
   return parts.join('\n')
 }
 
-const extractToolOutput = (output: unknown): string => {
-  if (typeof output !== 'string') {
-    const obj = asObject(output)
-    return obj ? asString(obj.output) || asString(obj.content) : ''
+const IMAGE_BLOCK_TYPES = new Set(['input_image', 'output_image', 'image', 'image_url'])
+
+const redactDataImages = (text: string): string =>
+  text.includes('data:image/')
+    ? text.replace(/data:image\/[\w.+-]+;base64,[A-Za-z0-9+/=]+/g, '[image]')
+    : text
+
+const extractToolContent = (content: unknown): string => {
+  if (typeof content === 'string') return redactDataImages(content)
+  if (!Array.isArray(content)) return ''
+  const parts: string[] = []
+  let hasImage = false
+  for (const item of content) {
+    const block = asObject(item)
+    if (!block) continue
+    if (IMAGE_BLOCK_TYPES.has(asString(block.type)) || block.image_url !== undefined) {
+      hasImage = true
+      continue
+    }
+    const text = asString(block.text).trim()
+    if (text) parts.push(redactDataImages(text))
   }
-  const parsed = asObject(safeJsonParse(output))
-  if (parsed && typeof parsed.output === 'string') return parsed.output
-  return output
+  return [...parts, hasImage ? '[image]' : ''].filter(Boolean).join('\n')
+}
+
+const extractFromOutputObject = (obj: JsonObject): string => {
+  const parts = [
+    obj.output !== undefined ? extractToolContent(obj.output) : '',
+    obj.content !== undefined ? extractToolContent(obj.content) : '',
+  ].filter(Boolean)
+  return [...new Set(parts)].join('\n')
+}
+
+const extractToolOutput = (output: unknown): string => {
+  if (typeof output === 'string') {
+    const parsed = asObject(safeJsonParse(output))
+    if (parsed) {
+      const extracted = extractFromOutputObject(parsed)
+      if (extracted) return extracted
+    }
+    return redactDataImages(output)
+  }
+  if (Array.isArray(output)) return extractToolContent(output)
+  const obj = asObject(output)
+  return obj ? extractFromOutputObject(obj) : ''
 }
 
 const toolResultItem = (callId: string, output: unknown, isError: boolean): ParsedChatItem => ({
