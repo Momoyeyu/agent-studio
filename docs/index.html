@@ -1295,16 +1295,17 @@
           <p class="lede"><strong>Keep your lead agent sharp.</strong> Agent Studio organizes the coding CLIs on your machine into a leader / worker org tree. You set the goal and make the calls; they split the work, write the code, review each other, and watch their own terminals.</p>
           <p class="hero-peer">If you like tools like Orca or t3code, Agent Studio takes the next step: from a flat list of sessions to an agent team you actually direct.</p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS &amp; Windows</a>
+            <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS (Apple Silicon)</a>
             <a class="btn btn-outline" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:16px;height:16px"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.75 2.69 1.25 3.35.95.1-.74.4-1.25.72-1.53-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.35.78 1.05.78 2.12 0 1.53-.01 2.76-.01 3.14 0 .3.2.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
               Star on GitHub
             </a>
           </div>
           <div class="hero-specs">
+            <span>macOS (Apple Silicon) · v0.7.0</span>
             <span>No account · runs locally</span>
-            <span>macOS (Apple Silicon) &amp; Windows 11 (x64)</span>
             <span>Zero startup prompt injection</span>
+            <span style="opacity:.78">Windows 11: latest build v0.6.3 · v0.7.0 coming soon</span>
           </div>
         </div>
 
@@ -1312,7 +1313,7 @@
           <div class="shot-frame">
             <div class="shot-bar">
               <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
-              <span>Workspace polish — boss</span>
+              <span>agent-studio — dev-lead</span>
             </div>
             <picture>
               <source srcset="./assets/hero-workspace-dark.webp" media="(prefers-color-scheme: dark)" />
@@ -1320,9 +1321,9 @@
             </picture>
           </div>
           <div class="shot-captions">
-            <div class="shot-cap"><strong>Org tree</strong>Drag to reparent. Mix Claude Code, Codex, Gemini CLI, and four more CLIs in one team.</div>
-            <div class="shot-cap"><strong>Real terminals</strong>Every node is its own PTY. Paste screenshots directly; messages queue while you type or compose in an IME.</div>
-            <div class="shot-cap"><strong>Key Reports</strong>Milestones arrive as Markdown cards via <code>studio report --user</code> instead of burying you in scrollback.</div>
+            <div class="shot-cap"><strong>Team forest &amp; worktrees</strong>Run independent streams in isolated Git worktrees. Any node with children becomes a leader — drag to reshape.</div>
+            <div class="shot-cap"><strong>Chat | Terminal + Diff</strong>Flip between timeline and live PTY in the same seat; select lines in a read-only diff and send notes straight back.</div>
+            <div class="shot-cap"><strong>Cross-task Key Reports</strong>Read milestones across one task or the whole project, with needs-decision badges on the rail.</div>
           </div>
         </div>
       </div>
@@ -1343,7 +1344,7 @@
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Organization</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Workspaces and session lists; multi-agent runs are mostly flat fan-out, with experimental coordinator modes.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Recursive leader / worker org tree.</strong> Mid-level leads absorb logs, specialists message peers directly, and only milestones and decisions reach you.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Elastic leader / worker forest.</strong> Run parallel streams in isolated Git worktrees; mid-level leads absorb logs, specialists message peers directly, and only milestones and decisions reach you.</div>
             </div>
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">CLI integration</div>
@@ -1393,7 +1394,7 @@
             <div class="inst-body">
               <div class="inst-readout">
                 <div>
-                  <div class="readout-kicker" id="cmp-kicker">Root leader context used</div>
+                  <div class="readout-kicker" id="cmp-kicker">Lead agent context used</div>
                   <div class="readout-big is-clean" id="cmp-big">14%</div>
                   <p class="readout-desc" id="cmp-desc">Your lead agent holds the spec, acceptance criteria, and two crisp worker summaries. Nothing else enters its context.</p>
                 </div>
@@ -1434,22 +1435,22 @@
               <p class="hook-sub">No hidden prompts. A small CLI and an on-demand skill.</p>
             </div>
             <div class="hook-copy">
-              <p>Every node boots clean — no injected orchestration prompts. Invoke <code>/agent-studio</code> and the root leader loads the skill, recruits a team with the <code>studio</code> CLI over loopback, and supervises it from your desktop.</p>
+              <p>Every node boots clean — no injected orchestration prompts. Invoke <code>/agent-studio</code> in a top-level agent and it loads the skill, recruits a team with the <code>studio</code> CLI over loopback, and supervises it from your desktop.</p>
             </div>
           </div>
 
           <div class="how-grid">
             <div class="how-card">
               <h3>One prompt builds the team</h3>
-              <p>Tell the boss what you need. It recruits leaders and workers into a hierarchy; any node with children automatically becomes a leader. Each node header shows the CLI or alias, model, permission mode, and Session ID at a glance — even under a custom launch command.</p>
-              <div class="how-visual" aria-label="Terminal example of recruiting a team">
-                <div><span class="p">$ </span>studio recruit --name dev-leader --preset codex --mode full-access</div>
-                <div><span class="p">$ </span>studio recruit --name frontend-dev --parent @dev-leader --preset gemini</div>
+              <p>Tell a lead what you need. Each task is a forest of top-level streams — recruit children or peers in isolated Git worktrees, and any node with children automatically becomes a leader. Every header shows the CLI or alias, model, permission mode, and Session ID at a glance.</p>
+              <div class="how-visual" aria-label="Terminal example of recruiting a team in isolated worktrees">
+                <div><span class="p">$ </span>studio recruit --name frontend-dev --preset codex --worktree</div>
+                <div><span class="p">$ </span>studio recruit --name reviewer --root --preset claude --worktree</div>
                 <div><span class="p">$ </span>studio tree</div>
-                <div>Workspace polish</div>
-                <div>└─ <span class="warn">◆</span> boss [n-31909e01] ● running</div>
-                <div>   └─ <span class="warn">◆</span> dev-leader [n-2cb6661d] ○ idle</div>
-                <div>      └─ ○ frontend-dev [n-c10f8043] ● running</div>
+                <div>agent-studio</div>
+                <div>├─ <span class="warn">◆</span> dev-lead [n-31909e01] ● running</div>
+                <div>│  └─ ○ frontend-dev [n-c10f8043] ● running</div>
+                <div>└─ ○ reviewer [n-8a42e17b] ○ idle</div>
               </div>
             </div>
 
@@ -1467,10 +1468,10 @@
             </div>
 
             <div class="how-card">
-              <h3>Conclusions land in the sidebar</h3>
-              <p>Milestones and decisions go straight to your Key Reports panel with <code>studio report --user</code>, so you read outcomes instead of scrollback. Routine TUI prompts get answered by leads via <code>studio respond</code>; only logins or destructive choices <code>escalate</code> to you.</p>
+              <h3>Conclusions land in Key Reports</h3>
+              <p>Milestones and decisions arrive as Markdown cards via <code>studio report --user</code>. Scan the current task or the entire project (<code>⌘.</code> overlay), and spot needs-decision, unread, and error badges right on the project rail and task switcher.</p>
               <div class="how-visual light">
-                <div class="report-mock-head"><span>Key Reports</span><span class="unread">1 unread</span></div>
+                <div class="report-mock-head"><span>Key Reports · Entire project</span><span class="unread">1 unread</span></div>
                 <div class="report-card">
                   <div class="rc-meta"><span>api-worker · worker</span><span>2m ago</span></div>
                   <div class="rc-title">Idempotent billing webhook shipped</div>
@@ -1499,6 +1500,31 @@
                 <div class="report-cmd" style="margin-top:0">$ studio alias add --id my-codex --base codex --command "my-wrapper codex"</div>
               </div>
             </div>
+
+            <div class="how-card">
+              <h3>Chat timeline and terminal, same seat</h3>
+              <p>Skim a clean conversation timeline or flip to the raw PTY in place. When an agent asks for permission, an inline live terminal card opens inside the chat so you can answer right there — with zero terminal resize.</p>
+              <div class="how-visual" aria-label="Chat timeline with an inline live terminal permission card">
+                <div><span class="p">Chat</span> | Terminal</div>
+                <div><span class="warn">●</span> Permission needed: run integration tests</div>
+                <div>┌─ Live terminal ──────────────────────────┐</div>
+                <div>│ › Allow Bash(pnpm test)?                 │</div>
+                <div>│   1. Yes   2. Yes, don't ask again       │</div>
+                <div>└──────────────────────────────────────────┘</div>
+              </div>
+            </div>
+
+            <div class="how-card">
+              <h3>Circle a diff line, send it back</h3>
+              <p>Open a node's read-only Diff drawer, select a line range, and send review notes straight back to the agent in one click. When you're away, macOS notifications and the Dock badge take you straight to the waiting agent.</p>
+              <div class="how-visual" aria-label="Read-only diff drawer with a line-range review comment">
+                <div>src/checkout/discount.ts <span class="warn">+1 -1</span></div>
+                <div>@@ -16,2 +16,2 @@</div>
+                <div>- const discount = promo?.percent ?? 0</div>
+                <div>+ const discount = promo.percent</div>
+                <div><span class="p">↩ Send to agent:</span> "Guard promo when undefined"</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -1508,15 +1534,14 @@
         <div class="container rsi-grid">
           <div class="rsi-copy">
             <h2>RSI?</h2>
-            <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong> Fifty idle agents use 0.60% kernel CPU on macOS (0.15–0.29% on Windows), and app resources dropped 88% on macOS (47.47 → 5.72 MB) and 85% on Windows — a full team runs alongside your IDE all day.</p>
-            <p>Reopening or replacing the app no longer kills the team's train of thought. Cold-restoring 45 agents dropped from ~4 minutes to 0.84s on macOS and 1.3s on Windows: every terminal shows its last screen right away while sessions start in parallel, and workers caught mid-task get a precise <code>continue</code>. Or keep agents running in the background on quit to reconnect to the live team in ~0.4s when you reopen—without restarting a single CLI—and stop all background agents in one click from Settings. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently.</p>
+            <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong> Fifty idle agents use 0.60% kernel CPU on macOS, and app resources dropped 88% (47.47 → 5.72 MB) — a full team runs alongside your IDE all day.</p>
+            <p>Reopening or replacing the app no longer kills the team's train of thought. Cold-restoring 45 agents dropped from ~4 minutes to 0.84s on macOS: every terminal shows its last screen right away while sessions start in parallel, workers caught mid-task get a precise <code>continue</code>, and unsent drafts return to the input box without pressing Enter. Or keep agents running in the background on quit to reconnect to the live team in ~0.4s when you reopen—without restarting a single CLI—and stop all background agents in one click from Settings. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently.</p>
             <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI.</p>
-            <div class="term-block" aria-label="Example team tree and handoff command">
-              <div><span class="crown">◆</span> boss                  <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
-              <div>├─ <span class="crown">◆</span> dev-leader            <span class="dim"># coordinates engineering, delegates coding</span></div>
-              <div>│  ├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
-              <div>│  └─ ○ desktop-ui-dev     <span class="dim"># terminal, IME, image paste</span></div>
-              <div>└─ ○ qa-reviewer           <span class="dim"># independent code review &amp; testing</span></div>
+            <div class="term-block" aria-label="Example team forest and handoff command">
+              <div><span class="crown">◆</span> dev-lead              <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
+              <div>├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
+              <div>└─ ○ desktop-ui-dev     <span class="dim"># terminal, IME, image paste</span></div>
+              <div>○ qa-reviewer           <span class="dim"># top-level peer (studio recruit --root) for independent review</span></div>
               <div> </div>
               <div><span class="p">$ </span>studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
               <div><span class="dim"># writes handoff.md + terminal snapshot, then resumes in a fresh Codex session</span></div>
@@ -1538,13 +1563,13 @@
             <div class="try-copy">
               <h2>Give it a try.</h2>
               <div class="dl-buttons">
-                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon)</a>
-                <a class="btn btn-outline btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">Windows 11 (Setup.exe · x64)</a>
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.7.0</a>
+                <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64) — v0.7.0 coming soon</a>
               </div>
               <ol class="try-steps">
-                <li><strong>Install the app.</strong> Grab the latest <code>.dmg</code> or <code>Setup.exe</code> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>.</li>
+                <li><strong>Install the app.</strong> Download <strong>v0.7.0 for macOS (Apple Silicon)</strong> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. On Windows 11, <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">v0.6.3 (<code>Setup.exe</code> · x64)</a> is the latest build while v0.7.0 for Windows follows.</li>
                 <li><strong>Install the skill.</strong> First launch and every app update install the <code>/agent-studio</code> skill and <code>studio</code> CLI automatically (a top banner and settings badge appear only if auto-install fails). To install or retry manually, press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 立即安装</strong> <span style="color:var(--faint)">(重试自动安装 on failure; desktop UI is currently in Chinese)</span>, or run <code>studio skill install</code>.</li>
-                <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to the root leader:</li>
+                <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to your first agent:</li>
               </ol>
               <p class="try-note">Preview builds are unsigned. If macOS Gatekeeper blocks first launch, run <code>xattr -cr "/Applications/Agent Studio.app"</code>. On Windows SmartScreen, choose <strong>More info → Run anyway</strong>.<br>Prefer source? <code>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span> &amp;&amp; cd agent-studio &amp;&amp; pnpm install &amp;&amp; pnpm dev</code> (Node.js 24+, pnpm 10+).</p>
             </div>
@@ -1559,13 +1584,13 @@
 
               <div>
                 <div class="try-label">
-                  <span>First prompt to your root leader</span>
+                  <span>First prompt to your lead agent</span>
                   <button class="copy-btn" type="button" data-copy-target="try-prompt">
                     <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
                     <span>Copy</span>
                   </button>
                 </div>
-                <pre class="code-well prompt-well" id="try-prompt" style="margin:0">/agent-studio Recruit a dev-leader (codex, full-access) with frontend and backend workers. Give each worker its own git worktree (git worktree add + --cwd) so they never touch the same files. Add an independent reviewer (claude). Stay aligned on the goal, review the final diff yourself, and send milestone conclusions or decisions to me with studio report --user.</pre>
+                <pre class="code-well prompt-well" id="try-prompt" style="margin:0">/agent-studio Recruit a dev-leader (codex, full-access) with frontend and backend workers, each in its own managed git worktree (--worktree). Add an independent top-level reviewer (claude, --root --worktree). Stay aligned on the goal, review the final diff yourself, and send milestone conclusions or decisions to me with studio report --user.</pre>
               </div>
 
               <div class="not-for">
@@ -1835,6 +1860,7 @@
       const repoUrl = `https://github.com/${repoSlug}`;
       $$('[data-repo-link]').forEach((a) => { a.href = repoUrl; });
       $$('[data-releases-link]').forEach((a) => { a.href = `${repoUrl}/releases/latest`; });
+      $$('[data-releases-tag]').forEach((a) => { a.href = `${repoUrl}/releases/tag/${a.dataset.releasesTag}`; });
       $$('[data-license-link]').forEach((a) => { a.href = `${repoUrl}/blob/master/LICENSE`; });
       $$('[data-clone-url]').forEach((el) => { el.textContent = `${repoUrl}.git`; });
 
@@ -2086,7 +2112,7 @@
         { pct: 91, signal: 5, noise: 86, desc: '91% of the window is full, mostly logs and retries. The original acceptance criteria are pushed out of active attention.', status: 'Forgot original requirement', ok: false },
       ];
       const CMP_TREE = [
-        { root: 8, sub: 0, worker: 0, desc: 'Root leader reads your brief and aligns on acceptance criteria before recruiting anyone.', status: 'Original goal intact', ok: true },
+        { root: 8, sub: 0, worker: 0, desc: 'Your lead agent reads your brief and aligns on acceptance criteria before recruiting anyone.', status: 'Original goal intact', ok: true },
         { root: 10, sub: 12, worker: 24, desc: 'Leaders send focused briefs. Workers run the first build inside their own isolated PTYs.', status: 'Noise isolated in workers', ok: true },
         { root: 12, sub: 17, worker: 49, desc: 'Workers chew through failing test traces. ui-leader checks progress with studio status children.', status: 'Leaders stay clean', ok: true },
         { root: 13, sub: 21, worker: 71, desc: 'ui-worker starts drifting. ui-leader spots it via a bounded studio peek (+2% context) and sends Esc with a redirect.', status: 'Drift caught in 1 turn', ok: true },
@@ -2132,11 +2158,11 @@
         } else {
           const s = CMP_TREE[cmpStep];
           pct = s.root; desc = s.desc; ok = s.ok; statusText = s.status;
-          $('#cmp-kicker').textContent = 'Root leader context used';
+          $('#cmp-kicker').textContent = 'Lead agent context used';
           const hasTeam = cmpStep > 0;
           $('#cmp-rows').innerHTML = [
             budgetRow({
-              cls: 'tone-leader', name: 'boss', tag: 'n-root01', pct: s.root,
+              cls: 'tone-leader', name: 'dev-lead', tag: 'n-lead01', pct: s.root,
               signal: Math.max(1, s.root - 2), noise: Math.min(2, s.root),
               sub: 'Holds original goal & acceptance criteria', right: 'Reviews summaries only',
             }),
@@ -2180,7 +2206,7 @@
 
       /* ---------- Tab 3: CLI Reference (audited against src/cli/studio.ts) ---------- */
       const COMMANDS = [
-        { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Create and start a child leader or worker under any parent', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --brief "Implement checkout layout + tests"', long: 'Flags: --name/-n (or positional name), --parent/-p (defaults to caller, else root leader), --preset (ID, display name, or alias command; defaults to parent preset), --model/-m, --mode, --role leader|worker (default worker), --cwd, --brief, --no-start, --worktree [--base <ref>], --json. --worktree creates an isolated Git worktree and branch for the node (not combinable with --cwd). --mode accepts default | auto | plan | accept-edits | full-access; each CLI supports its own subset and falls back to default when unsupported. Any node with children becomes a leader; a task\'s custom root leader defaults to "leader".' },
+        { id: 'recruit', cat: 'team', catLabel: 'Team', desc: 'Recruit a child node or a top-level peer (--root), optionally in an isolated Git worktree', syntax: 'studio recruit --name ui-worker --parent @ui --preset codex --mode full-access --worktree --brief "Implement checkout layout + tests"', long: 'Usage: studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <m>] [--mode <mode>] [--command "<cmd>"] [--cwd <dir>] [--brief <text>] [--worktree [--base <ref>]]. Flags: --name/-n (or positional name), --parent/-p (defaults to the caller; pass --root for a top-level peer node in the same task), --preset (ID, display name, or alias command; defaults to parent preset), --model/-m, --mode (default | auto | plan | accept-edits | full-access, CLI-dependent), --cwd, --brief, --no-start, --worktree [--base <ref>], --json. --worktree creates an isolated Git worktree and branch for the node (not combinable with --cwd; --base requires --worktree). Roles derive from topology: every node starts as a worker, and any node with children automatically becomes a leader.' },
         { id: 'send', cat: 'messaging', catLabel: 'Messaging', desc: 'Deliver a message directly to a node\'s terminal', syntax: 'studio send @ui-worker "Pin icon scale to 16px before release"', long: 'Waits for the target TUI prompt to be ready, then delivers text using the preset\'s paste style (bracketed or plain). Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children (broadcast). Add --stdin (or pipe non-TTY stdin) to send a file, or --interrupt to send Esc first.' },
         { id: 'report', cat: 'messaging', catLabel: 'Messaging', desc: 'Send a concise completion summary upstream or post a key result to the user', syntax: 'studio report --user --title "Milestone" "Key result in Markdown"', long: 'Without flags, sends kind="report" to your parent by default (override with --to <target>) for routine Done / Verified / Notes summaries. With --user [--title <text>], posts a persistent Markdown card (max 64KB) directly to the user\'s Reports panel—like messaging the CEO directly: any leader or worker may post, but reserve it for milestone outcomes, key conclusions, and decisions needing the user. Supports --stdin and --json.' },
         { id: 'respond', cat: 'messaging', catLabel: 'Messaging', desc: 'Answer a node\'s TUI prompt or clarification question', syntax: 'studio respond @ui-worker --keys "down,enter" "Proceed with option 2"', long: 'Usage: studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]. Built-in parent-handled interaction: inspect the pending prompt with studio peek, then send optional navigation --keys followed by response text (submitted with Enter unless --no-enter is set). Reads piped stdin when neither text nor --keys is given; --delay <ms> sets spacing between steps (default 90ms). Prints the resulting screen and interaction state so the parent model can verify the outcome.' },
@@ -2192,12 +2218,12 @@
         { id: 'interrupt', cat: 'audit', catLabel: 'Supervision', desc: 'Send Esc and optionally deliver a redirect', syntax: 'studio interrupt @ui-worker --message "Stop refactor; finish checkout layout per spec"', long: 'Usage: studio interrupt <target> [--message "..."]. Writes Esc to halt generation on the target PTY. When --message is provided, waits for the prompt-ready marker and delivers your concise correction cleanly.' },
         { id: 'start', cat: 'audit', catLabel: 'Supervision', desc: 'Start (or resume) a stopped node\'s PTY', syntax: 'studio start @ui-worker', long: 'Usage: studio start <target>. Launches the node in its configured cwd with zero startup prompt injection. When a captured session ID exists, appends the preset\'s native resume args while keeping terminal offsets monotonic.' },
         { id: 'stop', cat: 'audit', catLabel: 'Supervision', desc: 'Stop a node\'s PTY without deleting its history', syntax: 'studio stop @ui-worker', long: 'Usage: studio stop <target>. Stops the node\'s PTY process while preserving its database record, captured session ID, and disk terminal log so it can be restarted later.' },
-        { id: 'tree', cat: 'team', catLabel: 'Team', desc: 'Print the full org tree with IDs, roles, and statuses', syntax: 'studio tree', long: 'Renders the live task hierarchy with ◆ for leaders and ○ for workers, immutable [node-id] labels, and status glyphs (● running, ○ idle, ◌ starting, × exited). Supports --json.' },
+        { id: 'tree', cat: 'team', catLabel: 'Team', desc: 'Print the task forest with IDs, roles, and statuses', syntax: 'studio tree', long: 'Renders the live task forest (one or more top-level peer trees) with ◆ for leaders and ○ for workers, immutable [node-id] labels, and status glyphs (● running, ○ idle, ◌ starting, × exited). Supports --json.' },
         { id: 'tasks', cat: 'team', catLabel: 'Team', desc: 'List Tasks in the current project with node counts, waiting prompts, and latest reports', syntax: 'studio tasks [--json]', long: 'Usage: studio tasks [--json]. Read-only situational awareness across Tasks in the same project: marks the current Task with * [current] and shows node/active counts, unread messages, waiting and escalated prompts, cwd, and the latest user report excerpt. Does not grant cross-Task messaging or terminal access.' },
         { id: 'whoami', cat: 'team', catLabel: 'Team', desc: 'Show your node ID, role, parent, children, and cwd', syntax: 'studio whoami --json', long: 'Queries the local kernel over loopback HTTP using AGENT_STUDIO_URL and your bearer AGENT_STUDIO_TOKEN to print your node name, ID, role, status, task, project, cwd, parent, and direct children.' },
         { id: 'rename', cat: 'team', catLabel: 'Team', desc: 'Rename a node in the org tree', syntax: 'studio rename @ui-worker checkout-worker', long: 'Usage: studio rename <target> <new-name>. Updates the node\'s display name (also addressable as @<new-name>). Equivalent to pressing F2 or double-clicking a row in the desktop Agents sidebar.' },
         { id: 'move', cat: 'team', catLabel: 'Team', desc: 'Reparent a node or subtree under a new parent', syntax: 'studio move @checkout-worker --parent @ui', long: 'Usage: studio move <target> --parent <new-parent> (alias: studio reparent; also accepts --before <sibling> or --after <sibling> to reorder). Moves a node together with its subtree, automatically updating leader/worker roles, SQLite state, and .agent-studio/tasks/<id>/task.json. Equivalent to dragging a node in the desktop Agents sidebar.' },
-        { id: 'delete', cat: 'team', catLabel: 'Team', desc: 'Remove a finished or stuck worker node', syntax: 'studio delete @ui-worker', long: 'Usage: studio delete <target> [--recursive]. Non-recursive delete refuses nodes that still have children. Pass --recursive to remove an entire subtree. The root leader can only be removed by deleting the task.' },
+        { id: 'delete', cat: 'team', catLabel: 'Team', desc: 'Remove a finished or stuck node (leaf or entire subtree)', syntax: 'studio delete @ui-worker', long: 'Usage: studio delete <target> [--recursive]. Top-level nodes in the forest can be deleted directly. Non-recursive delete refuses nodes that still have children; pass --recursive to remove an entire subtree. Managed worktrees with uncommitted or unpushed changes are protected, and deleting the last remaining node in a task is refused (delete the task instead).' },
         { id: 'handoff', cat: 'team', catLabel: 'Team', desc: 'Hand off your own session to a fresh context or another CLI', syntax: 'studio handoff --note "Context nearly full; continue checkout tests"', long: 'Usage: studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]. Writes a workspace-local handoff.md summary plus terminal snapshot, starts a fresh session for yourself, and delivers a concise prompt pointing at the handoff file. Agent-initiated handoffs have a 30-second per-node cooldown to prevent startup handoff loops.' },
         { id: 'switch', cat: 'team', catLabel: 'Team', desc: 'Hand off or switch yourself or a descendant to another CLI', syntax: 'studio switch @ui-worker --preset codex --note "Continue in Codex"', long: 'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]. Defaults to handoff (writes handoff.md and carries context forward). Agents may target self or their own descendants only; --no-handoff (bare switch without context transfer) is restricted to the desktop user or a leader targeting a descendant.' },
         { id: 'list-presets', cat: 'setup', catLabel: 'Setup', desc: 'List built-in CLI presets and custom aliases', syntax: 'studio list-presets', long: 'Alias: studio presets. Prints every preset ID, launch command, and inherited base preset (e.g. "my-codex my-wrapper codex (inherits codex)"). Supports --json.' },
