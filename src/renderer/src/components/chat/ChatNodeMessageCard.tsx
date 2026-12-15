@@ -13,7 +13,7 @@ import { useMemo, useState } from 'react'
 import { cn } from '@/ui'
 import type { ChatDeliveryInfo, ChatOutgoingMessageInfo } from '../../../../shared/chat-types.ts'
 import { formatReportTimestamp } from '../../reports-types.ts'
-import { CollapsibleMarkdown } from './CollapsibleMarkdown.tsx'
+import { ChatMarkdown } from './ChatMarkdown.tsx'
 import {
   type ChatNodeLookup,
   type ChatNodePeer,
@@ -91,8 +91,8 @@ export const ChatNodeMessageCard = ({
   const kindLabel = isReport ? '汇报' : '消息'
 
   return (
-    <div className="max-w-[92%] rounded-[var(--as-radius-lg)] border border-line bg-fill-1 px-3.5 py-2.5">
-      <div className="mb-1.5 flex items-center gap-1.5 text-[12px]">
+    <div className="max-w-[92%] rounded-[var(--as-radius-lg)] border border-line bg-fill-1 px-3.5 py-2.5 select-text cursor-text">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[12px] select-none">
         {peer.emoji ? (
           <span aria-hidden="true" className="shrink-0 text-[13px] leading-none">
             {peer.emoji}
@@ -114,7 +114,7 @@ export const ChatNodeMessageCard = ({
           </time>
         )}
       </div>
-      <CollapsibleMarkdown text={delivery.body} fadeClassName="from-fill-1" />
+      <ChatMarkdown text={delivery.body} showCodeCopy />
     </div>
   )
 }
@@ -175,8 +175,8 @@ export const OutgoingMessageRow = ({
         </button>
       </div>
       {hasBody && open && (
-        <div className="border-t border-line/60 px-2.5 py-2">
-          <CollapsibleMarkdown text={outgoing.body} />
+        <div className="border-t border-line/60 px-2.5 py-2 select-text cursor-text">
+          <ChatMarkdown text={outgoing.body} />
         </div>
       )}
     </div>

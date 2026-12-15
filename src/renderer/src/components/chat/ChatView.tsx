@@ -6,8 +6,10 @@ import { api } from '../../api.ts'
 import { clearReadSurface, setReadSurface } from '../../read-state.ts'
 import {
   acquireChatSubscription,
+  getNodeChatState,
   loadEarlierChat,
   releaseChatSubscription,
+  setChatDraft,
   useChatStore,
 } from '../../store-chat.ts'
 import { ChatComposer } from './ChatComposer.tsx'
@@ -184,6 +186,22 @@ export const ChatView = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const { scrollRef, hasNewBelow, handleScroll, jumpToBottom } = useChatAutoScroll(node, chat)
   const focusComposer = useCallback(() => textareaRef.current?.focus(), [])
+  const editPrompt = useCallback(
+    (text: string) => {
+      if (getNodeChatState(node.id).draft.trim()) {
+        textareaRef.current?.focus()
+        return
+      }
+      setChatDraft(node.id, text)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(text.length, text.length)
+      })
+    },
+    [node.id]
+  )
   const hasTimeline = chat.items.length > 0 || chat.echoes.length > 0
 
   return (
@@ -191,7 +209,7 @@ export const ChatView = ({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className={`as-scroll min-h-0 flex-1 overflow-y-auto py-4 ${CHAT_GUTTER_CLASS}`}
+        className={`as-scroll min-h-0 flex-1 overflow-y-auto py-4 select-text ${CHAT_GUTTER_CLASS}`}
       >
         <div className={`${CHAT_COLUMN_CLASS} flex min-h-full flex-col`}>
           {chat.loadingMore && (
@@ -216,6 +234,7 @@ export const ChatView = ({
                   projectRootDir={projectRootDir}
                   nodes={nodes}
                   onSelectNode={onSelectNode}
+                  onEditPrompt={editPrompt}
                 />
               )}
             </div>
