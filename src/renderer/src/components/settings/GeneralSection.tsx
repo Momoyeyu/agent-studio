@@ -1,6 +1,14 @@
 import { Check, Copy, RotateCw, Sparkles } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, formatErrorMessage, Switch, useCopy, useToast } from '@/ui'
+import {
+  Badge,
+  Button,
+  formatErrorMessage,
+  SegmentedControl,
+  Switch,
+  useCopy,
+  useToast,
+} from '@/ui'
 import type { DaemonStatus, RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
@@ -15,6 +23,37 @@ import {
   SKILL_INSTALL_COMMAND,
   shortenHomePath,
 } from './settings-sections.ts'
+
+const DefaultNodeViewGroup = () => {
+  const toast = useToast()
+  const { uiSettings, updateUiSettings } = useUiSettings()
+  return (
+    <SettingGroup caption="工作区视图">
+      <SettingRow
+        controlId="setting-default-node-view"
+        title="新节点默认视图"
+        description="选择节点打开时默认展示的视图；单个节点的视图偏好可通过顶栏或 ⌘⇧J / Ctrl+Shift+J 单独切换。"
+        control={
+          <SegmentedControl
+            size="sm"
+            aria-label="新节点默认视图"
+            value={uiSettings.default_node_view}
+            onChange={(value) => {
+              const next = value === 'chat' ? 'chat' : 'terminal'
+              void updateUiSettings({ default_node_view: next }).catch((err) =>
+                toast.error(`保存失败：${formatErrorMessage(err)}`)
+              )
+            }}
+            options={[
+              { value: 'terminal', label: '终端' },
+              { value: 'chat', label: '对话' },
+            ]}
+          />
+        }
+      />
+    </SettingGroup>
+  )
+}
 
 export interface GeneralSectionProps {
   skillStatus: SkillStatus | null
@@ -278,6 +317,8 @@ export const GeneralSection = ({
       />
 
       <NotificationsGroup />
+
+      <DefaultNodeViewGroup />
 
       <SettingGroup caption="提醒">
         <SettingRow
