@@ -15,6 +15,7 @@ import { fetchDaemonStatus } from './daemon-status.ts'
 import {
   createListenerSet,
   createStoreCollections,
+  type DraftRestoredPayload,
   dispatchStudioEvent,
   isNodeLiveStatus,
   type StoreCollections,
@@ -24,6 +25,7 @@ import {
 import { useReportsStore } from './store-reports.ts'
 import { useSelectionActions, useSelectionMemory, useSelectionSync } from './store-selection.ts'
 import { applySnapshotPatch, reconcileStudioSnapshot } from './store-snapshot.ts'
+import { ensureUiSettingsLoaded, markWorkspaceHasTasks } from './ui-settings-store.ts'
 
 const subscribeToStudio = (
   collections: StoreCollections,
@@ -145,6 +147,7 @@ const useStudioSubscription = ({
     handoff: createListenerSet<[handoff: NodeHandoffState]>(),
     escalated: createListenerSet<[interaction: NodeInteractionState]>(),
     nodeLifecycle: createListenerSet<[nodeId: string, live: boolean | null]>(),
+    draftRestored: createListenerSet<[payload: DraftRestoredPayload]>(),
   }))
   const { recoveryStatus, setRecoveryStatus, ...recoveryActions } =
     useRecoveryActions(recoveryRevRef)
@@ -169,6 +172,7 @@ const useStudioSubscription = ({
         listeners.terminal.notify(nodeId, data, endOffset, bootId)
       },
       notifyNodeLifecycle: (nodeId, live) => listeners.nodeLifecycle.notify(nodeId, live),
+      notifyDraftRestored: (payload) => listeners.draftRestored.notify(payload),
       refreshReports: (taskId) => {
         void refreshReports(taskId)
       },
@@ -203,6 +207,7 @@ const useStudioSubscription = ({
     onHandoffEvent: listeners.handoff.subscribe,
     onInteractionEscalated: listeners.escalated.subscribe,
     onNodeLifecycle: listeners.nodeLifecycle.subscribe,
+    onDraftRestored: listeners.draftRestored.subscribe,
     notifyNodeLifecycle: listeners.nodeLifecycle.notify,
     collectionsRef,
     setTasks,
@@ -253,6 +258,13 @@ export const useStudioStore = () => {
       refreshReports,
     })
   const { ready, projects, tasks, nodes } = studio
+
+  useEffect(() => {
+    if (!ready) return
+    void ensureUiSettingsLoaded().then(() => {
+      if (tasks.length > 0) markWorkspaceHasTasks()
+    })
+  }, [ready, tasks.length])
 
   useEffect(() => {
     if (!ready || !selectedTaskId) return

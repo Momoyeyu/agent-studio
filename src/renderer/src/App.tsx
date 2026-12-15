@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useToast } from '@/ui'
+import { WorkspaceAmbientLayer } from './components/WorkspaceAmbientLayer.tsx'
 import { preloadWorkspaceDialogs, WorkspaceContent } from './components/WorkspaceContent.tsx'
 import { WorkspaceHeader } from './components/WorkspaceHeader.tsx'
 import { loadSettingsView } from './components/WorkspaceSettings.tsx'
@@ -92,6 +93,16 @@ export const App = () => {
         {...shell}
         attentionByProject={attentionByProject}
         onOpenReportLink={openReportLink}
+      />
+      <WorkspaceAmbientLayer
+        store={store}
+        toast={toast}
+        settings={settings}
+        panels={panels}
+        hasProject={Boolean(selection.project)}
+        hasTask={Boolean(selection.task)}
+        onNewProject={dialogs.openProject}
+        onNewTask={dialogs.openTask}
       />
     </div>
   )
