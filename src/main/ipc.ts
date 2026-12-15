@@ -17,7 +17,11 @@ import type {
   StudioSnapshot,
   UiSettings,
 } from '../shared/types.ts'
-import { persistClipboardImage, scheduleUnusedClipboardImageCleanup } from './clipboard-image.ts'
+import {
+  persistClipboardImage,
+  readManagedClipboardImagePreview,
+  scheduleUnusedClipboardImageCleanup,
+} from './clipboard-image.ts'
 import type { KernelClient } from './kernel-client.ts'
 import { mainWindowFocusState } from './window-state.ts'
 
@@ -231,6 +235,12 @@ export const registerIpcHandlers = (
         },
       })
     }
+  )
+
+  guarded(
+    IPC.CLIPBOARD_PREVIEW_IMAGE,
+    (_e, input?: { filePath?: unknown }): Promise<{ dataUrl: string | null }> =>
+      Promise.resolve(readManagedClipboardImagePreview(input?.filePath, app.getPath('temp')))
   )
 
   guarded(
