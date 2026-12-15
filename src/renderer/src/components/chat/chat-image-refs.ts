@@ -76,6 +76,25 @@ export const applyImageMentionCompletion = (
   return { text: `${before}${inserted}${after}`, caret: before.length + inserted.length }
 }
 
+export const removeImageRefAndRenumber = (draft: string, removedIndex: number): string => {
+  if (removedIndex < 1) return draft
+  const kept: string[] = []
+  for (const line of draft.split('\n')) {
+    const next = line.replace(
+      /@\[图片\s*(\d+)\] ?| ?@\[图片\s*(\d+)\]/g,
+      (match, rightIdx: string | undefined, leftIdx: string | undefined) => {
+        const index = Number.parseInt(rightIdx ?? leftIdx ?? '', 10)
+        if (index > removedIndex) return match.replace(/\d+/, String(index - 1))
+        if (index < removedIndex) return match
+        return ''
+      }
+    )
+    if (next.trim() === '' && line.trim() !== '') continue
+    kept.push(next)
+  }
+  return kept.join('\n')
+}
+
 export const serializeDraftWithImages = (draft: string, imagePaths: string[]): string => {
   const body = draft.trim().replace(SERIALIZE_IMAGE_REF_RE, '$1')
   if (imagePaths.length === 0) return body

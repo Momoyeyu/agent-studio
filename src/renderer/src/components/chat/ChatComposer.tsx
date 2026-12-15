@@ -6,6 +6,7 @@ import { isNodeLiveStatus } from '../../store-events.ts'
 import { ChatComposerAttachments } from './ChatComposerAttachments.tsx'
 import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerStartBanner, ComposerToolbar } from './ChatComposerToolbar.tsx'
+import { removeImageRefAndRenumber } from './chat-image-refs.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 import { resolveComposerAction } from './composer-action.ts'
 import { useChatComposerActions } from './use-chat-composer-actions.ts'
@@ -88,7 +89,11 @@ export const ChatComposer = ({
           attachments={attachments}
           disabled={disabled}
           onMention={mentionImage}
-          onRemove={(filePath) => removeChatAttachment(node.id, filePath)}
+          onRemove={(filePath) => {
+            const index = attachments.findIndex((a) => a.filePath === filePath)
+            if (index >= 0) setChatDraft(node.id, removeImageRefAndRenumber(draft, index + 1))
+            removeChatAttachment(node.id, filePath)
+          }}
         />
         <ChatComposerEditor
           draft={draft}
