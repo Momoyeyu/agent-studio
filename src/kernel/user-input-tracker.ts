@@ -61,7 +61,8 @@ export class UserInputTracker {
   constructor(
     private readonly sessions: SessionBindingArbiter,
     private readonly isCurrent: (entry: LiveNode) => boolean,
-    private readonly scheduleDeferredFlush: (nodeId: string, delayMs: number) => void
+    private readonly scheduleDeferredFlush: (nodeId: string, delayMs: number) => void,
+    private readonly onDraftChange?: (liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear') => void
   ) {}
 
   private flushIfQueued(liveNode: LiveNode, delayMs: number): void {
@@ -100,6 +101,17 @@ export class UserInputTracker {
   }
 
   track(liveNode: LiveNode, data: string): 'submit' | 'clear' | null {
+    const before = liveNode.promptDraft
+    const result = this.trackKey(liveNode, data)
+    if (result === 'submit' || result === 'clear') {
+      this.onDraftChange?.(liveNode, result)
+    } else if (liveNode.promptDraft !== before) {
+      this.onDraftChange?.(liveNode, 'edit')
+    }
+    return result
+  }
+
+  private trackKey(liveNode: LiveNode, data: string): 'submit' | 'clear' | null {
     if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
 
     // Ctrl+N / Ctrl+X (OpenCode leader, new-session shortcuts) may start a fresh session.
@@ -141,7 +153,7 @@ export class UserInputTracker {
     // Shift+Enter / Alt+Enter / Ctrl+J adds a newline inside the active draft.
     if (isModifiedNewlineSeq(data)) {
       this.markDraftActive(liveNode)
-      this.sessions.appendPromptDraft(liveNode, ' ')
+      this.sessions.appendPromptDraft(liveNode, '\n')
       liveNode.userDraftChars = Math.max(1, liveNode.userDraftChars + 1)
       return null
     }
@@ -203,7 +215,7 @@ export class UserInputTracker {
     }
     this.sessions.appendPromptDraft(
       liveNode,
-      hadBracketedPaste ? data.replace(/\r?\n+/g, ' ') : data
+      hadBracketedPaste ? data.replace(/\r\n?/g, '\n') : data
     )
     liveNode.userDraftChars += Math.max(1, printable)
   }

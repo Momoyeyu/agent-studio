@@ -83,6 +83,10 @@ export class NodeInputWriter {
     return next
   }
 
+  get inputSequence(): number {
+    return this.userInputSeq
+  }
+
   writeRaw(data: string) {
     if (this.target.isAlive()) this.target.write(data)
   }
@@ -363,6 +367,31 @@ export class NodeInputWriter {
       return this.verifySubmittedPaste(clean, beforeEnterLen)
     }
     return { blockedBy: null }
+  }
+
+  async restoreDraft(text: string, canWrite: () => boolean): Promise<boolean> {
+    return this.enqueue(async () => {
+      const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')
+      if (!clean || !this.target.isAlive() || !canWrite()) return false
+      const bracketed =
+        this.capabilities?.paste_style === 'bracketed' ||
+        this.target.isBracketedPasteEnabled?.() === true
+      const baseline = this.target.getOutputLength()
+      this.submitDepth += 1
+      try {
+        if (!this.target.isAlive() || !canWrite()) return false
+        if (bracketed) {
+          this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
+          await this.waitForPasteAck(clean, baseline, false)
+        } else {
+          this.target.write(clean.replace(/\r?\n+/g, '  '))
+          await sleep(100)
+        }
+        return this.target.isAlive()
+      } finally {
+        this.releaseSubmitSection()
+      }
+    })
   }
 
   async interrupt(): Promise<void> {

@@ -27,6 +27,7 @@ export const updateNodeSettings = (
 
   const hasCommand = input.startup_command !== undefined
   const startupCommand = hasCommand ? (optionalTrimmed(input.startup_command) ?? null) : null
+  const nextStartupCommand = hasCommand ? startupCommand : node.startup_command
   if (hasCommand) patch.startup_command = startupCommand
 
   let presetId = node.preset_id
@@ -36,12 +37,17 @@ export const updateNodeSettings = (
     patch.preset_id = presetId
   }
 
+  let nextModel = node.model
   if (hasCommand) {
+    nextModel = null
     patch.model = null
     patch.mode = 'default'
   } else {
     const model = optionalTrimmed(input.model)
-    if (model !== undefined) patch.model = model
+    if (model !== undefined) {
+      nextModel = model
+      patch.model = model
+    }
     if (input.mode !== undefined) patch.mode = input.mode
   }
 
@@ -49,12 +55,7 @@ export const updateNodeSettings = (
   if ((presetChanged || hasCommand) && node.detected_model_source !== 'session') {
     Object.assign(
       patch,
-      service.staticModelFields(
-        presetId,
-        patch.model ?? node.model,
-        patch.startup_command ?? node.startup_command,
-        db.listPresets()
-      )
+      service.staticModelFields(presetId, nextModel, nextStartupCommand, db.listPresets())
     )
   }
 

@@ -6,6 +6,7 @@ import type {
   RecoveryStatus,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { hasNodeDraft } from './db-drafts.ts'
 import { deliverRecoveredHandoff, getPendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
 
@@ -251,7 +252,8 @@ export class RecoveryManager {
         !settings.auto_continue_interrupted ||
         current.continued_at !== null ||
         this.cancelRequested ||
-        this.generation !== gen
+        this.generation !== gen ||
+        hasNodeDraft(this.db.db, nodeId)
       ) {
         return
       }
@@ -293,7 +295,8 @@ export class RecoveryManager {
         return
       }
 
-      if (this.cancelRequested || !this.db.claimRecoveryContinue(nodeId)) return
+      if (this.cancelRequested || hasNodeDraft(this.db.db, nodeId)) return
+      if (!this.db.claimRecoveryContinue(nodeId)) return
       this.emit()
       const sent = await this.pty.sendRecoveryContinue(nodeId, readiness.incarnation)
       if (this.disposed || this.cancelRequested || this.generation !== gen) return
