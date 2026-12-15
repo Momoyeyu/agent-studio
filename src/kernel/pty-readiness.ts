@@ -239,6 +239,12 @@ export class PtyReadinessMonitor {
       }
 
       this.setInteraction(nodeId, liveNode, prompt)
+      if (!prompt && (Boolean(liveNode.promptDraft) || liveNode.userDraftChars > 0)) {
+        if (currentStatus === 'starting' || currentStatus === 'running') {
+          this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
+        }
+        return
+      }
       if (
         currentStatus === 'starting' ||
         currentStatus === 'stopped' ||
