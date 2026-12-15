@@ -76,7 +76,7 @@ describe('chat / diff Step 0 contracts', () => {
     expect(await rpc('nodeViews.get')).toEqual({})
 
     const sub = (await rpc('chat.subscribe', { node_id: root.id })) as ChatSubscribeResult
-    expect(sub.capability).toBe('waiting')
+    expect(sub.capability).toBe('unsupported')
     expect(sub.page).toEqual({ node_id: root.id, items: [], has_more: false, oldest_seq: null })
     expect(await rpc('chat.unsubscribe', { node_id: root.id })).toEqual({ ok: true })
 
@@ -93,6 +93,8 @@ describe('chat / diff Step 0 contracts', () => {
     })) as NodeDiffSummary
     expect(diff.node_id).toBe(root.id)
     expect(diff.mode).toBe('base')
+    expect(diff.is_git_repo).toBe(false)
+    expect(diff.can_compare_base).toBe(false)
     expect(diff.files).toEqual([])
   })
 })
