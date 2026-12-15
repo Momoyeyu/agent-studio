@@ -26,7 +26,7 @@ export const EmptyState = ({
     )}
   >
     {icon}
-    <div className={cn(size === 'sm' ? 'space-y-1' : 'max-w-[360px] space-y-2')}>
+    <div className={cn('select-text', size === 'sm' ? 'space-y-1' : 'max-w-[360px] space-y-2')}>
       {size === 'sm' ? (
         <h2 className="text-[13.5px] font-semibold text-ink">{title}</h2>
       ) : (
