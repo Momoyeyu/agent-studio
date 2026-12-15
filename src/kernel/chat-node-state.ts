@@ -310,6 +310,11 @@ export class ChatNodeState {
           output_tail: existing.tool.output_tail,
         }
       }
+      if (!parsed.isToolResult && parsed.text && parsed.text !== existing.text) {
+        existing.text = parsed.text
+        existing.truncated = parsed.truncated
+        existing.original_bytes = parsed.original_bytes
+      }
       if (parsed.turnRole && existing.turn_role !== parsed.turnRole) {
         existing.turn_role = parsed.turnRole
       }
