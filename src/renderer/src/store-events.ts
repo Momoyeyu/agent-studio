@@ -52,6 +52,8 @@ export const createListenerSet = <Args extends unknown[]>() => {
   }
 }
 
+export type DraftRestoredPayload = Extract<StudioEvent, { type: 'draft_restored' }>
+
 export interface StoreEventHandlers {
   setProjects: (projects: Project[]) => void
   setTasks: (tasks: Task[]) => void
@@ -68,6 +70,7 @@ export interface StoreEventHandlers {
   notifyInteractionEscalated: (interaction: NodeInteractionState) => void
   notifyTerminal: (nodeId: string, data: string, endOffset: number, bootId?: string) => void
   notifyNodeLifecycle?: (nodeId: string, live: boolean | null) => void
+  notifyDraftRestored?: (payload: DraftRestoredPayload) => void
   refreshReports: (taskId: string) => void
   pruneReportsForTasks: (removedTaskIds: Set<string>) => void
   syncPrunedMemory: (projects: Project[], tasks: Task[], nodes: AgentNode[]) => void
@@ -341,6 +344,9 @@ export const dispatchStudioEvent = (
       break
     case 'reports':
       handlers.refreshReports(event.task_id)
+      break
+    case 'draft_restored':
+      handlers.notifyDraftRestored?.(event)
       break
   }
 }
