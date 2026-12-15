@@ -6,20 +6,15 @@ import {
   type RefObject,
   type UIEvent,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from 'react'
-import type { MarkdownBlock } from '../../markdown-types.ts'
-import { parseMarkdown } from '../../report-markdown.ts'
 import {
   clampComposerHeight,
   shouldShowMarkdownPreview,
   syncPreviewScroll,
 } from './composer-preview.ts'
 import { useImageMentions } from './use-image-mentions.ts'
-
-const previewSource = (draft: string): string => (draft.endsWith('\n') ? `${draft}\\u200b` : draft)
 
 export const useComposerEditor = ({
   draft,
@@ -49,7 +44,6 @@ export const useComposerEditor = ({
   const [dismissed, setDismissed] = useState(false)
   const [height, setHeight] = useState<number | undefined>(undefined)
   const showPreview = shouldShowMarkdownPreview(draft, composing)
-  const previewBlocks: MarkdownBlock[] = useMemo(() => parseMarkdown(previewSource(draft)), [draft])
   const mentions = useImageMentions({
     draft,
     caret,
@@ -91,7 +85,7 @@ export const useComposerEditor = ({
     onSend,
   })
 
-  return { previewRef, height, showPreview, previewBlocks, mentions, textareaHandlers }
+  return { previewRef, height, showPreview, mentions, textareaHandlers }
 }
 
 function buildTextareaHandlers({

@@ -1,10 +1,8 @@
 import type { RefObject } from 'react'
 import { cn, Textarea } from '@/ui'
-import { BlockContent } from '../ReportMarkdown.tsx'
+import { ChatComposerPreview } from './ChatComposerPreview.tsx'
 import { ChatImageMentionPopup } from './ChatImageMentionPopup.tsx'
 import { useComposerEditor } from './use-composer-editor.ts'
-
-const noopOpenLink = () => undefined
 
 interface ChatComposerEditorProps {
   draft: string
@@ -31,38 +29,26 @@ export const ChatComposerEditor = ({
   onPasteImage,
   onSend,
 }: ChatComposerEditorProps) => {
-  const { previewRef, height, showPreview, previewBlocks, mentions, textareaHandlers } =
-    useComposerEditor({
-      draft,
-      disabled,
-      readOnly,
-      canSend,
-      attachmentCount,
-      textareaRef,
-      onDraftChange,
-      onPasteImage,
-      onSend,
-    })
+  const { previewRef, height, showPreview, mentions, textareaHandlers } = useComposerEditor({
+    draft,
+    disabled,
+    readOnly,
+    canSend,
+    attachmentCount,
+    textareaRef,
+    onDraftChange,
+    onPasteImage,
+    onSend,
+  })
 
   return (
     <div className="relative">
-      <div
-        ref={previewRef}
-        data-testid="chat-composer-preview"
-        aria-hidden="true"
-        className={cn(
-          'as-scroll pointer-events-none absolute inset-0 overflow-y-auto px-3.5 py-2.5 font-sans text-[13.5px] leading-relaxed text-ink',
-          !showPreview && 'invisible'
-        )}
-      >
-        <div className="space-y-2">
-          <BlockContent
-            blocks={previewBlocks}
-            onOpenLink={noopOpenLink}
-            imageCount={attachmentCount}
-          />
-        </div>
-      </div>
+      <ChatComposerPreview
+        previewRef={previewRef}
+        draft={draft}
+        imageCount={attachmentCount}
+        visible={showPreview}
+      />
       <Textarea
         ref={textareaRef}
         data-testid="chat-composer-input"

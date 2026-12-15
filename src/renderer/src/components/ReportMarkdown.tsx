@@ -22,20 +22,27 @@ interface InlineContentProps {
   imageCount?: number
 }
 
-const ImageRefPill = ({
+export const ImageRefPill = ({
   index,
   label,
   imageCount,
+  compact = false,
 }: {
   index: number
   label: string
   imageCount?: number
+  compact?: boolean
 }) => {
-  if (imageCount !== undefined && index > imageCount) return <>{label}</>
+  if (imageCount !== undefined && index > imageCount) {
+    return <>{compact ? `@[图片 ${index}]` : label}</>
+  }
   return (
     <span
       data-image-ref={String(index)}
-      className="mx-0.5 inline-flex items-center gap-1 rounded-full border border-accent/30 bg-panel/85 px-2 py-0 align-baseline text-[0.92em] leading-snug font-medium text-accent"
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full border border-accent/30 bg-panel/85 py-0 align-baseline text-[0.92em] leading-snug font-medium text-accent',
+        compact ? '-mx-0.5 px-1.5' : 'mx-0.5 px-2'
+      )}
     >
       <ImageIcon size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
       {label}
