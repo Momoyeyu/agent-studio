@@ -133,7 +133,8 @@ export const planHandoff = (
   }
 
   const nextMeta = resolvePresetMetadata(db, presets, nextPresetId, nextStartupCmd)
-  const fallbackModel = prevNode.preset_id !== nextPresetId ? null : prevNode.model
+  const sameCli = prevNode.preset_id === nextPresetId && prevMeta.brand === nextMeta.brand
+  const fallbackModel = sameCli ? prevNode.model : null
   const requestedModel = input.model !== undefined ? input.model?.trim() || null : fallbackModel
   const nextModel = nextStartupCmd ? null : requestedModel
   const nextMode: PermissionMode = nextStartupCmd

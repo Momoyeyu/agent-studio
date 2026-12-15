@@ -356,7 +356,7 @@ describe('first-class session_id launch composition', () => {
     { presetId: 'agy', resumeFlag: '--conversation', modeArgs: ['--mode', 'auto'] },
     { presetId: 'opencode', resumeFlag: '--session', modeArgs: [] },
     { presetId: 'qwen', resumeFlag: '--resume', modeArgs: ['--approval-mode', 'auto_edit'] },
-  ])('composes mode, model and $resumeFlag <session-id> for $presetId', ({
+  ])('composes mode and $resumeFlag <session-id> for $presetId without forcing --model on resume', ({
     presetId,
     resumeFlag,
     modeArgs,
@@ -374,7 +374,13 @@ describe('first-class session_id launch composition', () => {
         session_id: sessionId,
       })
       expect(launch.command).toBe(presetId)
-      expect(launch.args).toEqual([...modeArgs, '--model', 'test-model', resumeFlag, sessionId])
+      expect(launch.args).toEqual([...modeArgs, resumeFlag, sessionId])
+      const overridden = buildNodeLaunch(
+        db,
+        { preset_id: presetId, mode: 'auto', model: 'test-model', session_id: sessionId },
+        { applyModelOverride: true }
+      )
+      expect(overridden.args).toEqual([...modeArgs, '--model', 'test-model', resumeFlag, sessionId])
     } finally {
       db.close()
     }

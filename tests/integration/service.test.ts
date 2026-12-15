@@ -50,13 +50,13 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(existsSync(join(rootDir, '.agent-studio', 'tasks', t1.task.id, 'logs'))).toBe(true)
       expect(existsSync(join(rootDir, '.agent-studio', 'tasks', t2.task.id, 'logs'))).toBe(true)
       expect(readFileSync(join(rootDir, '.agent-studio', '.gitignore'), 'utf8')).toBe('*\n')
-      expect(t1.root.role).toBe('leader')
+      expect(t1.root.role).toBe('worker')
     } finally {
       db.close()
     }
   })
 
-  it('defaults root leader name to "boss" when omitted or blank and respects explicit names', async () => {
+  it('defaults the first node name to "worker" with topology-derived role and respects explicit names', async () => {
     const { rootDir, db, service } = createHarness()
     try {
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
@@ -65,8 +65,8 @@ describe('StudioService hierarchy & workspace isolation', () => {
         name: 'artifact',
         preset_id: 'claude',
       })
-      expect(omitted.root.name).toBe('boss')
-      expect(omitted.root.role).toBe('leader')
+      expect(omitted.root.name).toBe('worker')
+      expect(omitted.root.role).toBe('worker')
 
       const blank = await service.createTask({
         project_id: project.id,
@@ -74,8 +74,8 @@ describe('StudioService hierarchy & workspace isolation', () => {
         root_name: '   ',
         preset_id: 'codex',
       })
-      expect(blank.root.name).toBe('boss')
-      expect(blank.root.role).toBe('leader')
+      expect(blank.root.name).toBe('worker')
+      expect(blank.root.role).toBe('worker')
 
       const named = await service.createTask({
         project_id: project.id,
@@ -114,15 +114,16 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(db.getNode(root.id)?.session_id).toBe(sessionId)
       expect(buildNodeLaunch(db, root)).toMatchObject({
         command: 'claude-wrapper',
-        args: [
-          '--permission-mode',
-          'acceptEdits',
-          '--model',
-          'claude-sonnet-4-5',
-          '--resume',
-          sessionId,
-        ],
+        args: ['--permission-mode', 'acceptEdits', '--resume', sessionId],
       })
+      expect(buildNodeLaunch(db, root, { applyModelOverride: true }).args).toEqual([
+        '--permission-mode',
+        'acceptEdits',
+        '--model',
+        'claude-sonnet-4-5',
+        '--resume',
+        sessionId,
+      ])
 
       const codexWorker = await service.recruit(
         {
@@ -213,7 +214,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
       })
 
       const leader3d = await service.recruit(
-        { task_id: task.id, name: '3d', role: 'leader', preset_id: 'codex' },
+        { task_id: task.id, name: '3d', preset_id: 'codex' },
         root.id
       )
       const worker3d = await service.recruit(
@@ -341,13 +342,13 @@ describe('StudioService hierarchy & workspace isolation', () => {
     }
   })
 
-  it('promotes target to root leader when moving the root node onto another node without cycles', async () => {
+  it('rejects descendant cycles, moves top-level trees under other trees, and migrates root_node_id', async () => {
     const { rootDir, db, service } = createHarness()
     try {
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
       const { task, root } = await service.createTask({
         project_id: project.id,
-        name: 'promote-root',
+        name: 'forest-reorg',
         preset_id: 'codex',
       })
 
@@ -363,25 +364,30 @@ describe('StudioService hierarchy & workspace isolation', () => {
         { task_id: task.id, parent_id: beta.id, name: 'leaf', preset_id: 'codex' },
         root.id
       )
-      const sibling = await service.recruit(
-        { task_id: task.id, name: 'sibling', preset_id: 'codex' },
+      const peerRoot = await service.recruit(
+        { task_id: task.id, root: true, name: 'peer-root', preset_id: 'codex' },
         root.id
       )
+      expect(peerRoot.parent_id).toBeNull()
+      expect(peerRoot.role).toBe('worker')
 
-      // Move root under deep descendant beta: beta becomes new root, root attaches under beta,
-      // alpha loses its only child and becomes worker, leaf stays under beta.
-      const moved = service.moveNode(task.id, root.id, beta.id, root.id)
-      expect(moved.promoted_root).toBe(true)
-      expect(moved.task.root_node_id).toBe(beta.id)
-      expect(db.getTask(task.id)?.root_node_id).toBe(beta.id)
+      // Moving any node under its own descendant is a cycle and must be rejected.
+      expect(() => service.moveNode(task.id, root.id, beta.id, root.id)).toThrow(/descendant/i)
+      expect(() => service.moveNode(task.id, alpha.id, leaf.id, root.id)).toThrow(/descendant/i)
 
-      expect(db.getNode(beta.id)).toMatchObject({ parent_id: null, role: 'leader' })
-      expect(db.getNode(root.id)).toMatchObject({ parent_id: beta.id, role: 'leader' })
-      expect(db.getNode(alpha.id)).toMatchObject({ parent_id: root.id, role: 'worker' })
+      // Move the first top-level tree (root + alpha + beta + leaf) under the peer top-level node.
+      const moved = service.moveNode(task.id, root.id, peerRoot.id, root.id)
+      expect(moved.promoted_root).toBe(false)
+      expect(moved.task.root_node_id).toBe(peerRoot.id)
+      expect(db.getTask(task.id)?.root_node_id).toBe(peerRoot.id)
+
+      expect(db.getNode(peerRoot.id)).toMatchObject({ parent_id: null, role: 'leader' })
+      expect(db.getNode(root.id)).toMatchObject({ parent_id: peerRoot.id, role: 'leader' })
+      expect(db.getNode(alpha.id)).toMatchObject({ parent_id: root.id, role: 'leader' })
+      expect(db.getNode(beta.id)).toMatchObject({ parent_id: alpha.id, role: 'leader' })
       expect(db.getNode(leaf.id)).toMatchObject({ parent_id: beta.id, role: 'worker' })
-      expect(db.getNode(sibling.id)).toMatchObject({ parent_id: root.id, role: 'worker' })
 
-      // Verify zero cycles: every node reaches beta (the new root).
+      // Verify zero cycles: every node reaches peerRoot (the sole remaining top-level node).
       const all = db.listNodes(task.id)
       const byId = new Map(all.map((n) => [n.id, n]))
       for (const n of all) {
@@ -394,7 +400,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
           if (!parent) throw new Error(`Missing parent ${cur.parent_id}`)
           cur = parent
         }
-        expect(cur.id).toBe(beta.id)
+        expect(cur.id).toBe(peerRoot.id)
       }
 
       const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
@@ -402,26 +408,11 @@ describe('StudioService hierarchy & workspace isolation', () => {
         root_node_id: string
         nodes: Array<{ id: string; parent_id: string | null; role: string }>
       }
-      expect(manifest.root_node_id).toBe(beta.id)
+      expect(manifest.root_node_id).toBe(peerRoot.id)
       const manifestById = new Map(manifest.nodes.map((n) => [n.id, n]))
-      expect(manifestById.get(beta.id)).toMatchObject({ parent_id: null, role: 'leader' })
-      expect(manifestById.get(root.id)).toMatchObject({ parent_id: beta.id, role: 'leader' })
-      expect(manifestById.get(alpha.id)).toMatchObject({ parent_id: root.id, role: 'worker' })
-
-      // Also verify 2-node swap demotes old root to worker when it has no other children.
-      const t2 = await service.createTask({
-        project_id: project.id,
-        name: 'two-node',
-        preset_id: 'codex',
-      })
-      const solo = await service.recruit(
-        { task_id: t2.task.id, name: 'solo', preset_id: 'claude' },
-        t2.root.id
-      )
-      const swap = service.moveNode(t2.task.id, t2.root.id, solo.id)
-      expect(swap.promoted_root).toBe(true)
-      expect(db.getNode(solo.id)).toMatchObject({ parent_id: null, role: 'leader' })
-      expect(db.getNode(t2.root.id)).toMatchObject({ parent_id: solo.id, role: 'worker' })
+      expect(manifestById.get(peerRoot.id)).toMatchObject({ parent_id: null, role: 'leader' })
+      expect(manifestById.get(root.id)).toMatchObject({ parent_id: peerRoot.id, role: 'leader' })
+      expect(manifestById.get(leaf.id)).toMatchObject({ parent_id: beta.id, role: 'worker' })
     } finally {
       db.close()
     }
@@ -524,9 +515,17 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(childNames(b.id)).toEqual([x.name, c.name, y.name])
       expect(childNames(root.id)).toEqual(['b', 'a'])
 
-      // Guard against inserting before/after root or moving root as sibling.
-      expect(() => service.moveNode(task.id, a.id, root.id, root.id, 'before')).toThrow(/boss/i)
-      expect(() => service.moveNode(task.id, root.id, a.id, root.id, 'after')).toThrow(/boss/i)
+      // Top-level before/after inserts move a subtree out as a top-level sibling of root.
+      const topNames = () =>
+        db
+          .listNodes(task.id)
+          .filter((n) => n.parent_id === null)
+          .map((n) => n.name)
+      const r4 = service.moveNode(task.id, a.id, root.id, root.id, 'before')
+      expect(r4.reordered_only).toBe(false)
+      expect(topNames()).toEqual(['a', root.name])
+      service.moveNode(task.id, root.id, a.id, root.id, 'after')
+      expect(topNames()).toEqual(['a', root.name])
       // Guard against cycle via cross-parent before/after.
       expect(() => service.moveNode(task.id, b.id, y.id, root.id, 'before')).toThrow(/descendant/i)
 
@@ -689,7 +688,7 @@ describe('StudioService message envelope noise reduction (v0.5.0)', () => {
         root.id
       )
       const worker = await service.recruit(
-        { task_id: task.id, parent_id: lead.id, name: 'worker', preset_id: 'claude' },
+        { task_id: task.id, parent_id: lead.id, name: 'impl', preset_id: 'claude' },
         root.id
       )
 
@@ -710,7 +709,7 @@ describe('StudioService message envelope noise reduction (v0.5.0)', () => {
 
       expect(delivered).toHaveLength(2)
       expect(delivered[0]).toContain(
-        `<studio-message from="worker" from_id="${worker.id}" kind="report">`
+        `<studio-message from="impl" from_id="${worker.id}" kind="report">`
       )
       expect(delivered[0]).toContain('Done: kernel input ready.')
       expect(delivered[0]).toContain('No reply needed unless action is required.')
