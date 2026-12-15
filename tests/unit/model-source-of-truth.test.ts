@@ -96,9 +96,67 @@ describe('model single source of truth', () => {
         task_id: task.id,
         target: root.id,
         startup_command: '',
+        model: 'claude-sonnet-4-5',
+        mode: 'auto',
       })
       expect(cleared.startup_command).toBeNull()
+      expect(cleared.model).toBe('claude-sonnet-4-5')
+      expect(cleared.mode).toBe('auto')
       expect(startSpy).not.toHaveBeenCalled()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps preset model and mode when the GUI sends startup_command: null and applies --model on explicit restart', async () => {
+    const { db, service, project, startSpy } = createHarness()
+    try {
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'gui-settings',
+        preset_id: 'claude',
+        model: 'claude-opus-4-6',
+        mode: 'auto',
+      })
+      startSpy.mockClear()
+      const renamed = updateNodeSettings(service, {
+        task_id: task.id,
+        target: root.id,
+        name: 'renamed',
+        emoji: '🧭',
+        preset_id: 'claude',
+        model: 'claude-opus-4-6',
+        mode: 'auto',
+        startup_command: null,
+      })
+      expect(renamed.model).toBe('claude-opus-4-6')
+      expect(renamed.mode).toBe('auto')
+      expect(renamed.startup_command).toBeNull()
+      expect(startSpy).not.toHaveBeenCalled()
+
+      const sessionId = '11111111-2222-4333-8444-555555555555'
+      db.updateNode(root.id, { session_id: sessionId })
+      const updated = updateNodeSettings(service, {
+        task_id: task.id,
+        target: root.id,
+        preset_id: 'claude',
+        model: 'claude-fable-5-2',
+        mode: 'default',
+        startup_command: null,
+      })
+      expect(updated.model).toBe('claude-fable-5-2')
+
+      const applyArgs = buildNodeLaunch(db, updated, {
+        resume: true,
+        applyModelOverride: true,
+      }).args
+      expect(applyArgs).toContain('--resume')
+      expect(applyArgs.filter((arg) => arg === '--model')).toHaveLength(1)
+      expect(applyArgs[applyArgs.indexOf('--model') + 1]).toBe('claude-fable-5-2')
+
+      const resumeArgs = buildNodeLaunch(db, updated, { resume: true }).args
+      expect(resumeArgs).toContain('--resume')
+      expect(resumeArgs).not.toContain('--model')
     } finally {
       db.close()
     }
