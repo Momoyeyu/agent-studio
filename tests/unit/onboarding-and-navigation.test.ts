@@ -12,7 +12,9 @@ import {
   shouldShowStarCard,
 } from '../../src/renderer/src/components/onboarding/star-card-state.ts'
 import {
+  invalidateTaskEntry,
   orgCollapsedStorageKey,
+  parseCollapsedIds,
   SIDEBAR_CLEAR_FILTER_EVENT,
   sidebarAttentionStorageKey,
 } from '../../src/renderer/src/components/org-tree-filter.ts'
@@ -119,6 +121,72 @@ describe('sidebar reveal for notification navigation', () => {
       nodeId: 'worker',
       ancestorIds: ['lead', 'root'],
     })
+  })
+
+  it('invalidates cached target-task filter and collapse entries on cross-task reveal', () => {
+    const storage = createMemoryStorage()
+    const listeners = new Map<string, (event: Event) => void>()
+    vi.stubGlobal('window', {
+      localStorage: storage,
+      addEventListener: (type: string, fn: (event: Event) => void) => listeners.set(type, fn),
+      dispatchEvent: (event: Event) => {
+        listeners.get(event.type)?.(event)
+        return true
+      },
+    })
+
+    // User leaves AlphaTask with a stale search, attention-only mode, and collapsed root, then
+    // views BetaTask when a notification for AlphaTask's child arrives.
+    const currentTaskId = 'beta'
+    let queryEntry = { taskId: 'alpha' as string | undefined, query: 'alpha-no-match' }
+    let attentionEntry = { taskId: 'alpha' as string | undefined, value: true }
+    let collapseEntry = {
+      taskId: 'alpha' as string | undefined,
+      collapsed: new Set(['r1']),
+    }
+    storage.setItem(sidebarAttentionStorageKey('alpha'), '1')
+    storage.setItem(orgCollapsedStorageKey('alpha'), JSON.stringify(['r1']))
+
+    listeners.set(SIDEBAR_CLEAR_FILTER_EVENT, (event) => {
+      const target = (event as CustomEvent<{ taskId?: string }>).detail?.taskId
+      queryEntry = invalidateTaskEntry(queryEntry, currentTaskId, target, () => ({
+        taskId: currentTaskId,
+        query: '',
+      }))
+      attentionEntry = invalidateTaskEntry(attentionEntry, currentTaskId, target, () => ({
+        taskId: currentTaskId,
+        value: storage.getItem(sidebarAttentionStorageKey(currentTaskId)) === '1',
+      }))
+    })
+    listeners.set(REVEAL_NODE_EVENT, (event) => {
+      const detail = (event as CustomEvent<RevealNodeDetail>).detail
+      collapseEntry = invalidateTaskEntry(collapseEntry, currentTaskId, detail.taskId, () => ({
+        taskId: currentTaskId,
+        collapsed: parseCollapsedIds(storage.getItem(orgCollapsedStorageKey(currentTaskId))),
+      }))
+    })
+
+    revealNodeInSidebar('alpha', 'c1', [
+      { id: 'r1', parent_id: null },
+      { id: 'c1', parent_id: 'r1' },
+    ])
+
+    // React switches to AlphaTask: cached entries no longer match, so hooks read localStorage
+    // instead of reviving the stale search/attention/collapse values.
+    const switchedTaskId = 'alpha'
+    const query = queryEntry.taskId === switchedTaskId ? queryEntry.query : ''
+    const attentionOnly =
+      attentionEntry.taskId === switchedTaskId
+        ? attentionEntry.value
+        : storage.getItem(sidebarAttentionStorageKey(switchedTaskId)) === '1'
+    const collapsed =
+      collapseEntry.taskId === switchedTaskId
+        ? collapseEntry.collapsed
+        : parseCollapsedIds(storage.getItem(orgCollapsedStorageKey(switchedTaskId)))
+
+    expect(query).toBe('')
+    expect(attentionOnly).toBe(false)
+    expect([...collapsed]).toEqual([])
   })
 })
 
