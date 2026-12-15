@@ -7,6 +7,7 @@ import {
   ContextMenuTrigger,
   cn,
   IconButton,
+  StatusDot,
 } from '@/ui'
 import type { Project } from '../../../shared/types.ts'
 import { api } from '../api.ts'
@@ -15,12 +16,6 @@ import { formatProjectAttentionTooltip, type ProjectAttentionSummary } from '../
 import { RAIL_WIDTH } from './AppHeader.tsx'
 
 const IS_MAC = api.platform === 'darwin'
-
-const PROJECT_DOT_TONE_CLASSES = {
-  warning: 'bg-warning',
-  exited: 'bg-exited',
-  accent: 'bg-accent',
-} as const
 
 const settingsTooltip = (showSkillDot: boolean): string => {
   if (showSkillDot) return '设置（Skill / CLI 自动更新需处理）'
@@ -43,7 +38,7 @@ const ProjectRailItem = memo(function ProjectRailItem({
   onDelete: (project: Project) => void
 }) {
   const tooltip = formatProjectAttentionTooltip(project.name, attention)
-  const toneClass = attention?.tone ? PROJECT_DOT_TONE_CLASSES[attention.tone] : null
+  const status = attention?.status ?? null
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
@@ -72,14 +67,19 @@ const ProjectRailItem = memo(function ProjectRailItem({
               {project.emoji ?? project.name.slice(0, 1).toUpperCase()}
             </span>
           </IconButton>
-          {toneClass && (
+          {status === 'escalated' && (
             <span
               aria-hidden="true"
               title={tooltip}
-              className={cn(
-                'pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-app',
-                toneClass
-              )}
+              className="pointer-events-none absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-warning ring-2 ring-app"
+            />
+          )}
+          {status && status !== 'escalated' && (
+            <StatusDot
+              status={status}
+              size="sm"
+              title={tooltip}
+              className="pointer-events-none absolute top-1.5 right-1.5 ring-2 ring-app"
             />
           )}
         </div>

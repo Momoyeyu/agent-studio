@@ -6,6 +6,7 @@ export type StatusDotSize = 'sm' | 'md'
 export interface StatusDotProps {
   status: NodeStatus
   size?: StatusDotSize
+  title?: string
   className?: string
 }
 
@@ -17,11 +18,11 @@ const statusColor: Record<NodeStatus, string> = {
   stopped: 'bg-stopped',
 }
 
-export const StatusDot = ({ status, size = 'md', className }: StatusDotProps) => (
+export const StatusDot = ({ status, size = 'md', title, className }: StatusDotProps) => (
   <span
     role="status"
-    title={status}
-    aria-label={status}
+    title={title ?? status}
+    aria-label={title ?? status}
     className={cn(
       'inline-block shrink-0 rounded-full',
       size === 'sm' ? 'h-2 w-2' : 'h-2.5 w-2.5',
