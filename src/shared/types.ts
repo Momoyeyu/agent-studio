@@ -1,8 +1,11 @@
+import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
 import type { DaemonStatus } from './daemon.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
 
+export * from './chat-types.ts'
 export * from './daemon.ts'
+export * from './diff-types.ts'
 export * from './recovery-types.ts'
 export * from './ui-settings.ts'
 export * from './worktree.ts'
@@ -220,6 +223,8 @@ export type StudioEvent =
   | { type: 'daemon'; status: DaemonStatus }
   | { type: 'reports'; task_id: string }
   | { type: 'draft_restored'; node_id: string; task_id: string; chars: number }
+  | ChatDeltaEvent
+  | ChatResetEvent
 
 export interface RecruitInput {
   task_id: string

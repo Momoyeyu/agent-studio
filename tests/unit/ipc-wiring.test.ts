@@ -30,8 +30,11 @@ describe('IPC wiring contracts', () => {
   it('maps every forwarded IPC channel to an existing IPC key and kernel RPC method', () => {
     const mainIpc = readSrc('main/ipc.ts')
     const rpcMethods = new Set(
-      matchGroups(readSrc('kernel/control-rpc.ts'), /^ {2}(?:case )?'?([a-zA-Z][\w.]*)'?:/gm).map(
-        ([method]) => method
+      ['kernel/control-rpc.ts', 'kernel/system-routes.ts', 'kernel/chat-diff-rpc.ts'].flatMap(
+        (file) =>
+          matchGroups(readSrc(file), /^ {2}(?:case )?'?([a-zA-Z][\w.]*)'?:/gm).map(
+            ([method]) => method
+          )
       )
     )
     const tableBody =
