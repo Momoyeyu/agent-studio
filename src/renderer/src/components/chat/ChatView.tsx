@@ -12,6 +12,7 @@ import {
 import { ChatComposer } from './ChatComposer.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
 import { ChatTimeline } from './ChatTimeline.tsx'
+import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 
 type NodeChatState = ReturnType<typeof useChatStore>
 
@@ -119,8 +120,11 @@ const ChatCapabilityNotice = ({
   if (chat.capability === 'terminal_fallback') {
     return (
       <div className="space-y-2.5">
-        <div className="rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12px] text-muted">
-          该 CLI 暂不支持结构化对话视图，正在展示终端输出摘要
+        <div className="flex items-center justify-between gap-3 rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12px] text-muted">
+          <span>该 CLI 暂不支持结构化对话视图，以下为终端输出摘要</span>
+          <Button size="sm" variant="ghost" onClick={onOpenTerminal}>
+            查看终端
+          </Button>
         </div>
         <TerminalFallbackSnapshot nodeId={nodeId} />
       </div>
@@ -130,11 +134,11 @@ const ChatCapabilityNotice = ({
     return (
       <EmptyState
         icon={<TerminalSquare className="text-faint" />}
-        title="该 CLI 暂不支持结构化对话视图"
-        description={chat.reason ?? '你仍可通过下方输入框发消息，或返回终端查看完整实时画面。'}
+        title="该 CLI 暂不支持对话视图"
+        description={chat.reason ?? undefined}
         action={
-          <Button variant="secondary" onClick={onOpenTerminal}>
-            返回终端
+          <Button size="sm" variant="secondary" onClick={onOpenTerminal}>
+            查看终端
           </Button>
         }
       />
@@ -144,10 +148,9 @@ const ChatCapabilityNotice = ({
     return (
       <EmptyState
         icon={<MessageSquare className="text-faint" />}
-        title="正在等待 Agent 生成会话记录…"
-        description="发送第一条消息后，对话内容会自动同步到这里。"
+        title="暂无对话记录"
         action={
-          <Button size="sm" variant="secondary" onClick={onOpenTerminal}>
+          <Button size="sm" variant="ghost" onClick={onOpenTerminal}>
             查看终端
           </Button>
         }
@@ -187,9 +190,9 @@ export const ChatView = ({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="as-scroll min-h-0 flex-1 overflow-y-auto px-5 py-4"
+        className={`as-scroll min-h-0 flex-1 overflow-y-auto py-4 ${CHAT_GUTTER_CLASS}`}
       >
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col">
+        <div className={`${CHAT_COLUMN_CLASS} flex min-h-full flex-col`}>
           {chat.loadingMore && (
             <div className="flex items-center justify-center gap-1.5 py-2 text-[12px] text-faint">
               <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
@@ -229,7 +232,7 @@ export const ChatView = ({
           </Button>
         </div>
       )}
-      <div className="shrink-0 px-5 pb-4">
+      <div className={`shrink-0 pb-4 ${CHAT_GUTTER_CLASS}`}>
         <ChatTakeoverCard
           nodeId={node.id}
           interaction={interaction}

@@ -1,4 +1,4 @@
-import { ImagePlus, Play, SendHorizontal, Square } from 'lucide-react'
+import { ArrowUp, ImagePlus, LoaderCircle, Play, Square } from 'lucide-react'
 import { type RefObject, useRef, useState } from 'react'
 import { Button, cn, IconButton, Textarea, useToast } from '@/ui'
 import { resolveImagePaste } from '../../../../shared/image-paste.ts'
@@ -16,6 +16,8 @@ import {
 } from '../../store-chat.ts'
 import { isNodeLiveStatus } from '../../store-events.ts'
 import { ClipboardImageThumb } from './ChatTimeline.tsx'
+import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
+import { type ComposerActionState, resolveComposerAction } from './composer-action.ts'
 
 const formatAttachmentLine = (
   filePath: string,
@@ -37,82 +39,106 @@ const formatAttachmentLine = (
   return action.type === 'paste-text' ? action.text.trim() : (relativePath ?? filePath)
 }
 
-const ComposerStatusBar = ({
+const ComposerStartBanner = ({
   node,
-  isLive,
-  interactionPending,
   starting,
   onStartNode,
 }: {
   node: AgentNode
-  isLive: boolean
-  interactionPending: boolean
   starting: boolean
   onStartNode: (node: AgentNode) => void
 }) => (
-  <>
-    {node.status === 'running' && !interactionPending && (
-      <div className="mb-2 flex items-center justify-between text-[12px] text-muted">
-        <span className="flex items-center gap-2">
-          <span className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse" />
-          正在工作…
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => void api.terminalInput(node.id, '\u0003').catch(() => undefined)}
-        >
-          <Square />
-          中断
-        </Button>
-      </div>
-    )}
-    {!isLive && (
-      <div className="mb-2 flex items-center justify-between rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12.5px] text-muted">
-        <span>
-          {node.status === 'exited'
-            ? `节点已退出 (code ${node.exit_code ?? 0})，启动后可继续对话`
-            : '节点未在运行'}
-        </span>
-        <Button size="sm" variant="secondary" loading={starting} onClick={() => onStartNode(node)}>
-          <Play />
-          启动 Agent
-        </Button>
-      </div>
-    )}
-  </>
+  <div className="mb-2 flex items-center justify-between rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12.5px] text-muted">
+    <span>
+      {node.status === 'exited' ? `节点已退出 (code ${node.exit_code ?? 0})` : '节点未在运行'}
+    </span>
+    <Button size="sm" variant="secondary" loading={starting} onClick={() => onStartNode(node)}>
+      <Play />
+      启动 Agent
+    </Button>
+  </div>
 )
+
+const renderPrimaryIcon = (action: ComposerActionState, sending: boolean) => {
+  if (action.kind === 'interrupt') return <Square fill="currentColor" />
+  if (sending) return <LoaderCircle className="motion-safe:animate-spin" />
+  return <ArrowUp />
+}
+
+const ComposerPrimaryButton = ({
+  action,
+  nodeId,
+  sending,
+  onSend,
+}: {
+  action: ComposerActionState
+  nodeId: string
+  sending: boolean
+  onSend: () => void
+}) => {
+  const isInterrupt = action.kind === 'interrupt'
+  return (
+    <IconButton
+      size="sm"
+      data-testid="composer-primary-action"
+      tooltip={action.label}
+      aria-label={action.label}
+      disabled={action.disabled}
+      onClick={() => {
+        if (isInterrupt) {
+          void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
+          return
+        }
+        onSend()
+      }}
+      className={cn(
+        'h-8 w-8 rounded-full',
+        isInterrupt
+          ? 'bg-danger-soft text-danger hover:bg-danger/20 hover:text-danger'
+          : 'bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink'
+      )}
+    >
+      {renderPrimaryIcon(action, sending)}
+    </IconButton>
+  )
+}
 
 const ComposerToolbar = ({
   disabled,
+  action,
+  nodeId,
   sending,
-  canSend,
   onPasteImage,
   onSend,
 }: {
   disabled: boolean
+  action: ComposerActionState
+  nodeId: string
   sending: boolean
-  canSend: boolean
   onPasteImage: () => void
   onSend: () => void
 }) => (
-  <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
-    <div className="flex items-center gap-1">
+  <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
+    <div className="flex items-center gap-2">
       <IconButton
-        size="xs"
-        tooltip="粘贴剪贴板图片"
-        aria-label="粘贴剪贴板图片"
+        size="sm"
+        tooltip="粘贴图片"
+        aria-label="粘贴图片"
         disabled={disabled}
         onClick={onPasteImage}
       >
         <ImagePlus />
       </IconButton>
-      <span className="text-[11px] text-faint">支持粘贴截图 · 整块多行安全发送</span>
+      {action.showRunningDot && (
+        <span
+          role="status"
+          aria-label="正在工作"
+          title="正在工作"
+          className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
+        />
+      )}
     </div>
-    <Button size="sm" disabled={disabled || sending || !canSend} loading={sending} onClick={onSend}>
-      <SendHorizontal />
-      发送
-    </Button>
+    <ComposerPrimaryButton action={action} nodeId={nodeId} sending={sending} onSend={onSend} />
   </div>
 )
 
@@ -135,6 +161,7 @@ const ComposerForm = ({
   sending,
   dragOver,
   placeholder,
+  action,
   textareaRef,
   composingRef,
   onDragChange,
@@ -149,6 +176,7 @@ const ComposerForm = ({
   sending: boolean
   dragOver: boolean
   placeholder: string
+  action: ComposerActionState
   textareaRef: RefObject<HTMLTextAreaElement | null>
   composingRef: RefObject<boolean>
   onDragChange: (over: boolean) => void
@@ -205,7 +233,7 @@ const ComposerForm = ({
         if (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229) return
         if (event.key === 'Enter' && !event.shiftKey) {
           event.preventDefault()
-          onSend()
+          if (action.kind === 'send' && !action.disabled) onSend()
         }
       }}
       onPaste={(event) => {
@@ -220,8 +248,9 @@ const ComposerForm = ({
     />
     <ComposerToolbar
       disabled={!isLive || interactionPending}
+      action={action}
+      nodeId={node.id}
       sending={sending}
-      canSend={Boolean(draft.trim()) || attachments.length > 0}
       onPasteImage={onPasteImage}
       onSend={onSend}
     />
@@ -244,6 +273,15 @@ export const ChatComposer = ({
   const composingRef = useRef(false)
   const isLive = isNodeLiveStatus(node)
   const disabled = !isLive || interactionPending
+  const isRunning = node.status === 'running'
+  const hasContent = Boolean(draft.trim()) || attachments.length > 0
+  const action = resolveComposerAction({
+    isLive,
+    isRunning,
+    interactionPending,
+    sending,
+    hasContent,
+  })
 
   const captureClipboardImage = async () => {
     if (disabled) return
@@ -299,14 +337,8 @@ export const ChatComposer = ({
   })()
 
   return (
-    <div className="mx-auto w-full max-w-3xl">
-      <ComposerStatusBar
-        node={node}
-        isLive={isLive}
-        interactionPending={interactionPending}
-        starting={starting}
-        onStartNode={onStartNode}
-      />
+    <div className={CHAT_COLUMN_CLASS}>
+      {!isLive && <ComposerStartBanner node={node} starting={starting} onStartNode={onStartNode} />}
       <ComposerForm
         node={node}
         draft={draft}
@@ -316,6 +348,7 @@ export const ChatComposer = ({
         sending={sending}
         dragOver={dragOver}
         placeholder={placeholder}
+        action={action}
         textareaRef={textareaRef}
         composingRef={composingRef}
         onDragChange={setDragOver}

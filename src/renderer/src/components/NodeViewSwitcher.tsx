@@ -11,9 +11,9 @@ const VIEW_OPTIONS = [
 ]
 
 export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node: AgentNode }) {
-  const { view, setView, toggleView } = useNodeView(node.id)
+  const { view, setView, toggleView } = useNodeView()
   const { open, summary } = useDiffStore(node.id)
-  useNodeViewShortcut(node.id, toggleView)
+  useNodeViewShortcut(Boolean(node.id), toggleView)
 
   useEffect(() => {
     ensureDiffSummary(node.id)
@@ -23,15 +23,17 @@ export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node:
 
   return (
     <div className="flex shrink-0 items-center gap-1.5">
-      <SegmentedControl
-        size="sm"
-        aria-label="节点视图"
-        value={view}
-        onChange={(value) => {
-          void setView(value === 'chat' ? 'chat' : 'terminal').catch(() => undefined)
-        }}
-        options={VIEW_OPTIONS}
-      />
+      <div data-testid="view-mode-switcher">
+        <SegmentedControl
+          size="sm"
+          aria-label="节点视图"
+          value={view}
+          onChange={(value) => {
+            void setView(value === 'chat' ? 'chat' : 'terminal').catch(() => undefined)
+          }}
+          options={VIEW_OPTIONS}
+        />
+      </div>
       {summary?.is_git_repo && (
         <Button
           size="sm"

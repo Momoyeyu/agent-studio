@@ -5,6 +5,7 @@ import { Button, cn, IconButton } from '@/ui'
 import type { NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { readTerminalTheme } from '../terminal-session.ts'
+import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 
 const keyEventToPtyData = (event: React.KeyboardEvent<HTMLDivElement>): string | null => {
   const ctrl = event.ctrlKey && !event.metaKey && !event.altKey
@@ -163,7 +164,9 @@ export const ChatTakeoverCard = ({
 
   if (justResolved && !interaction) {
     return (
-      <div className="mx-auto mb-2 flex w-full max-w-3xl items-center gap-2 rounded-[var(--as-radius-md)] border border-line bg-panel px-3.5 py-2 text-[12.5px] text-success">
+      <div
+        className={`${CHAT_COLUMN_CLASS} mb-2 flex items-center gap-2 rounded-[var(--as-radius-md)] border border-line bg-panel px-3.5 py-2 text-[12.5px] text-success`}
+      >
         <Check size={14} aria-hidden="true" />
         交互已处理
       </div>
@@ -174,7 +177,9 @@ export const ChatTakeoverCard = ({
 
   if (collapsed) {
     return (
-      <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-2 rounded-full border border-warning/50 bg-panel px-3.5 py-1.5 text-[12.5px]">
+      <div
+        className={`${CHAT_COLUMN_CLASS} mb-2 flex items-center justify-between gap-2 rounded-full border border-warning/50 bg-panel px-3.5 py-1.5 text-[12.5px]`}
+      >
         <span className="flex min-w-0 items-center gap-2 truncate text-warning">
           <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{interaction.label || 'Agent 正在等待确认'}</span>
@@ -192,7 +197,9 @@ export const ChatTakeoverCard = ({
   }
 
   return (
-    <div className="mx-auto mb-2 w-full max-w-3xl overflow-hidden rounded-[var(--as-radius-md)] border border-warning/60 bg-panel shadow-popover">
+    <div
+      className={`${CHAT_COLUMN_CLASS} mb-2 overflow-hidden rounded-[var(--as-radius-md)] border border-warning/60 bg-panel shadow-popover`}
+    >
       <div className="flex items-center justify-between gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-warning">
           <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />

@@ -138,7 +138,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   onNodeLifecycle,
 }: WorkspaceStageProps) {
   const nodeId = node?.id ?? null
-  const { view, setView } = useNodeView(nodeId)
+  const { view, setView } = useNodeView()
   const diff = useDiffStore(nodeId)
   const terminalWrapRef = useRef<HTMLDivElement | null>(null)
   const chatActive = Boolean(node) && view === 'chat'
