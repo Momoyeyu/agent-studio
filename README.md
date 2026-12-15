@@ -57,7 +57,7 @@ Give your first agent a goal and it runs `studio recruit` to spin up leads and w
 
 In Chat view, your prompts stay in right-aligned bubbles while agents' dispatches and reports arrive as left-aligned cards—click any sender to jump to that node, and track the current agent's outgoing messages on a compact queued / delivered / failed strip. Unified status dots (blue working · green idle · red error · gray offline) roll up from node to task to project, and conversations mark themselves read while you follow the bottom. Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
 
-<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.5 passes 795 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.5 on macOS.</sub>
+<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.5 passes 817 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.5 on macOS.</sub>
 
 <table>
   <tr>
