@@ -1,6 +1,10 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
-import { computeOrgTreeFilter, sidebarAttentionStorageKey } from '../components/org-tree-filter.ts'
+import {
+  computeOrgTreeFilter,
+  SIDEBAR_CLEAR_FILTER_EVENT,
+  sidebarAttentionStorageKey,
+} from '../components/org-tree-filter.ts'
 
 const readAttentionOnly = (taskId: string | undefined): boolean => {
   if (!taskId) return false
@@ -47,6 +51,16 @@ export const useAgentSidebarFilter = (
     setQuery('')
     if (attentionOnly) toggleAttention()
   }, [setQuery, attentionOnly, toggleAttention])
+
+  useEffect(() => {
+    const onClearRequest = (event: Event) => {
+      const targetTaskId = (event as CustomEvent<{ taskId?: string }>).detail?.taskId
+      if (targetTaskId && targetTaskId !== taskId) return
+      clearFilter()
+    }
+    window.addEventListener(SIDEBAR_CLEAR_FILTER_EVENT, onClearRequest)
+    return () => window.removeEventListener(SIDEBAR_CLEAR_FILTER_EVENT, onClearRequest)
+  }, [taskId, clearFilter])
 
   return { query, setQuery, attentionOnly, toggleAttention, filter, clearFilter }
 }
