@@ -1,0 +1,271 @@
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ChatTimelineService } from '../../src/kernel/chat-timeline.ts'
+import { StudioDb } from '../../src/kernel/db.ts'
+import {
+  ensureNodeSessionSegment,
+  recordHandoffSegment,
+} from '../../src/kernel/db-session-segments.ts'
+import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import { StudioService } from '../../src/kernel/service.ts'
+import type { AgentNode, StudioEvent } from '../../src/shared/types.ts'
+
+const SESSION_A = '11111111-2222-4333-8444-555555555555'
+const SESSION_B = '22222222-3333-4444-8555-666666666666'
+const TS = '2026-12-14T10:00:00.000Z'
+
+const openDbs: StudioDb[] = []
+const tempDirs: string[] = []
+const services: ChatTimelineService[] = []
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  for (const timeline of services.splice(0)) timeline.dispose()
+  vi.useRealTimers()
+  for (const db of openDbs.splice(0)) db.close()
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const claudeUser = (uuid: string, text: string) =>
+  `${JSON.stringify({ type: 'user', uuid, timestamp: TS, message: { role: 'user', content: text } })}\n`
+
+const createHarness = async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'studio-timeline-'))
+  tempDirs.push(rootDir)
+  const sandboxHome = join(rootDir, 'sandbox-home')
+  const claudeConfig = join(rootDir, 'sandbox-claude')
+  mkdirSync(sandboxHome, { recursive: true })
+  mkdirSync(claudeConfig, { recursive: true })
+
+  const db = new StudioDb(':memory:')
+  openDbs.push(db)
+  db.upsertPreset({
+    id: 'test-claude',
+    base_preset_id: 'claude',
+    display_name: 'Test Claude',
+    command: 'echo',
+    env: { HOME: sandboxHome, CLAUDE_CONFIG_DIR: claudeConfig },
+  })
+  const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  pty.start = async () => {}
+  const service = new StudioService(db, pty, {
+    projects: () => {},
+    tasks: () => {},
+    nodes: () => {},
+    presets: () => {},
+  })
+  const project = service.createProject({ name: 'timeline', root_dir: rootDir })
+  const { root } = await service.createTask({
+    project_id: project.id,
+    name: 'timeline',
+    preset_id: 'test-claude',
+  })
+  const events: StudioEvent[] = []
+  const timeline = new ChatTimelineService(service, (event) => events.push(event))
+  services.push(timeline)
+
+  const transcriptPath = (sessionId: string, node: AgentNode = root) => {
+    const slug = node.cwd.replace(/[^a-zA-Z0-9]/g, '-')
+    return join(claudeConfig, 'projects', slug, `${sessionId}.jsonl`)
+  }
+  const bindSession = (sessionId: string) => {
+    const node = service.requireNode(root.id)
+    db.db.prepare('UPDATE nodes SET session_id = ? WHERE id = ?').run(sessionId, root.id)
+    ensureNodeSessionSegment(db.db, { ...node, session_id: sessionId })
+    return service.requireNode(root.id)
+  }
+  return { db, root, timeline, events, transcriptPath, bindSession, claudeConfig }
+}
+
+const tick = async (ms: number) => {
+  await vi.advanceTimersByTimeAsync(ms)
+}
+
+describe('ChatTimelineService', () => {
+  it('reports waiting before a transcript exists, then pages history backwards', async () => {
+    const { root, timeline, transcriptPath, bindSession } = await createHarness()
+    const waiting = await timeline.subscribe(root.id)
+    expect(waiting.capability).toBe('waiting')
+
+    const node = bindSession(SESSION_A)
+    const lines = Array.from({ length: 120 }, (_, i) => claudeUser(`u-${i}`, `msg-${i}`)).join('')
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, lines)
+
+    const sub = await timeline.subscribe(root.id)
+    expect(sub.capability).toBe('jsonl')
+    expect(sub.page.items).toHaveLength(50)
+    expect(sub.page.items[0]?.text).toBe('msg-70')
+    expect(sub.page.items[49]?.text).toBe('msg-119')
+    expect(sub.page.has_more).toBe(true)
+
+    const page2 = await timeline.history(root.id, sub.page.oldest_seq ?? undefined, 50)
+    expect(page2.items).toHaveLength(50)
+    expect(page2.items[0]?.text).toBe('msg-20')
+    expect(page2.has_more).toBe(true)
+    expect((page2.oldest_seq ?? 0) < (sub.page.oldest_seq ?? 0)).toBe(true)
+    expect((page2.oldest_seq ?? 0) > 0).toBe(true)
+
+    const page3 = await timeline.history(root.id, page2.oldest_seq ?? undefined, 50)
+    expect(page3.items).toHaveLength(20)
+    expect(page3.items[0]?.text).toBe('msg-0')
+    expect(page3.has_more).toBe(false)
+  })
+
+  it('buffers partial lines, batches deltas, and pairs tool results onto the same item id', async () => {
+    const { root, timeline, events, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, claudeUser('u-0', 'start'))
+    await timeline.subscribe(root.id)
+    events.length = 0
+
+    const toolLine = `${JSON.stringify({
+      type: 'assistant',
+      uuid: 'a-1',
+      timestamp: TS,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'toolu_x', name: 'Bash', input: { command: 'ls -la' } }],
+      },
+    })}\n`
+    appendFileSync(file, toolLine.slice(0, 40))
+    await tick(1200)
+    expect(events.filter((e) => e.type === 'chat_delta')).toEqual([])
+
+    const resultLine = `${JSON.stringify({
+      type: 'user',
+      uuid: 'u-1',
+      timestamp: TS,
+      message: {
+        role: 'user',
+        content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'file1\nfile2' }],
+      },
+    })}\n`
+    appendFileSync(file, `${toolLine.slice(40)}${resultLine}`)
+    await tick(750)
+
+    const deltas = events.filter((e) => e.type === 'chat_delta')
+    expect(deltas).toHaveLength(1)
+    const items = deltas[0]?.type === 'chat_delta' ? deltas[0].items : []
+    expect(items).toHaveLength(1)
+    expect(items[0]?.id).toBe(`${items[0]?.segment_id}:toolu_x`)
+    expect(items[0]?.tool).toMatchObject({
+      name: 'Bash',
+      status: 'done',
+      output_tail: 'file1\nfile2',
+    })
+    expect(items[0]?.group_id).toBeTruthy()
+  })
+
+  it('keeps prior history and emits chat_reset on atomic compact replacement and truncation', async () => {
+    const { root, timeline, events, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, claudeUser('u-old', 'before compact'))
+    await timeline.subscribe(root.id)
+    events.length = 0
+
+    const compactedPath = `${file}.tmp`
+    writeFileSync(compactedPath, claudeUser('u-new', 'after compact'))
+    renameSync(compactedPath, file)
+    await tick(1200)
+
+    const reset = events.find((e) => e.type === 'chat_reset')
+    expect(reset).toMatchObject({ type: 'chat_reset', reason: 'compact' })
+    const afterCompact = await timeline.history(root.id, undefined, 50)
+    expect(afterCompact.items.some((i) => i.text === 'before compact')).toBe(true)
+    expect(afterCompact.items.some((i) => i.text === 'after compact')).toBe(true)
+
+    events.length = 0
+    appendFileSync(file, claudeUser('u-grow', 'making the transcript longer than one short line'))
+    await tick(1200)
+    events.length = 0
+    truncateSync(file, 0)
+    appendFileSync(file, claudeUser('u-t', 'fresh'))
+    await tick(1200)
+    expect(events.find((e) => e.type === 'chat_reset')).toMatchObject({ reason: 'truncated' })
+  })
+
+  it('flushes the old transcript before switching segments on handoff and emits chat_reset', async () => {
+    const { db, root, timeline, events, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const fileA = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(fileA), { recursive: true })
+    writeFileSync(fileA, claudeUser('u-1', 'first turn'))
+    await timeline.subscribe(root.id)
+    events.length = 0
+
+    appendFileSync(fileA, claudeUser('u-2', 'final turn before handoff'))
+    db.db
+      .prepare("UPDATE nodes SET session_id = ?, preset_id = 'test-claude' WHERE id = ?")
+      .run(SESSION_B, root.id)
+    recordHandoffSegment(
+      db.db,
+      root.id,
+      { handoff: true, fromPresetId: 'test-claude', previousSessionId: SESSION_A, note: '接力' },
+      Date.now()
+    )
+
+    const reset = events.find((e) => e.type === 'chat_reset')
+    expect(reset).toMatchObject({ type: 'chat_reset', reason: 'handoff' })
+    const deltas = events.filter((e) => e.type === 'chat_delta')
+    const allText = deltas
+      .flatMap((e) => (e.type === 'chat_delta' ? e.items : []))
+      .map((i) => i.text)
+    expect(allText).toContain('final turn before handoff')
+
+    const fileB = transcriptPath(SESSION_B)
+    writeFileSync(fileB, claudeUser('u-3', 'after handoff'))
+    await tick(1200)
+    const page = await timeline.history(root.id, undefined, 50)
+    expect(page.items.map((i) => i.text)).toEqual(
+      expect.arrayContaining(['first turn', 'final turn before handoff', 'after handoff'])
+    )
+    expect(new Set(page.items.map((i) => i.segment_id)).size).toBe(2)
+  })
+
+  it('refuses symlinks escaping allowed CLI roots and stops polling after unsubscribe', async () => {
+    const { root, timeline, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const outside = join(
+      dirname(transcriptPath(SESSION_A, node)),
+      '..',
+      '..',
+      '..',
+      'outside-transcript.jsonl'
+    )
+    writeFileSync(outside, claudeUser('u-out', 'secret'))
+    const link = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(outside, link)
+
+    const sub = await timeline.subscribe(root.id)
+    expect(sub.capability).toBe('waiting')
+    expect(sub.page.items).toEqual([])
+    rmSync(link, { force: true })
+    rmSync(outside, { force: true })
+
+    await timeline.unsubscribe(root.id)
+    await timeline.unsubscribe(root.id)
+    timeline.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

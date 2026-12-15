@@ -41,6 +41,7 @@ import {
   migrateUniqueNodeSession,
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
+import { ensureNodeSessionSegment, migrateSessionSegments } from './db-session-segments.ts'
 import { migrateWorktreeColumns } from './db-worktree.ts'
 import { normalizeTopologyRoles, reparentNodeInForest } from './topology-roles.ts'
 
@@ -221,6 +222,7 @@ export class StudioDb {
     migrateWorktreeColumns(this.db)
     this.db.exec(SCHEMA_INDEXES)
     migrateNodeDrafts(this.db)
+    migrateSessionSegments(this.db)
     normalizeTopologyRoles(this)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
@@ -592,6 +594,7 @@ export class StudioDb {
       node.created_at,
       node.updated_at
     )
+    ensureNodeSessionSegment(this.db, { ...node, session_id: safe.session_id }, node.created_at)
   }
 
   private nextSiblingOrder(taskId: string, parentId: string | null): number {

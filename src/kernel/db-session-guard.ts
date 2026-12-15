@@ -1,5 +1,6 @@
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { syncBoundSessionSegment } from './db-session-segments.ts'
 
 export interface ActiveSessionHolder {
   id: string
@@ -94,6 +95,7 @@ export const claimNodeSession = (
         db.prepare(
           `UPDATE nodes SET session_id = ?, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
         ).run(sessionId, Date.now(), nodeId)
+        syncBoundSessionSegment(db.db, nodeId, sessionId, current.status)
       }
       return { ok: true, changed }
     })
