@@ -243,7 +243,6 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       task_id: 't-1',
       parent_id: 'n-root',
       name: 'worker-c',
-      role: 'worker',
       cwd,
     })
     await spawnEnteredPromise

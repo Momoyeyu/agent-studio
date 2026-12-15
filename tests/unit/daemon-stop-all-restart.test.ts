@@ -143,7 +143,6 @@ describe('DaemonController stopAllAgents vs attached daemon restart (B1)', () =>
       task_id: 't-1',
       parent_id: root.id,
       name: 'worker-after-stop',
-      role: 'worker',
       cwd,
     })
     expect(kernel.pty.isLive(recruited.id)).toBe(true)
