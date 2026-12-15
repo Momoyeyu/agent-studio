@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef } from 'react'
 import type { AgentNode, CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { clearReadSurface, setReadSurface } from '../read-state.ts'
 import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import { hydrateTerminalSession } from './terminal-hydration.ts'
 import {
@@ -107,8 +108,19 @@ const getOrCreateSession = (nodeId: string, node: AgentNode | null, refs: Termin
   return { session, newlyCreated: true }
 }
 
+const syncTerminalReadSurface = (
+  session: TerminalSession,
+  container: HTMLElement,
+  active: boolean
+) => {
+  const buf = session.term.buffer.active
+  const visible = active && container.offsetParent !== null
+  setReadSurface(session.nodeId, 'terminal', visible && buf.viewportY >= buf.baseY)
+}
+
 const scheduleViewportRestore = (
   session: TerminalSession,
+  container: HTMLElement,
   isActive: () => boolean,
   resizeSync: ReturnType<typeof createTerminalResizeSync>
 ) => {
@@ -119,8 +131,25 @@ const scheduleViewportRestore = (
     if (session.wasAtBottom) session.term.scrollToBottom()
     else session.term.scrollToLine(session.savedViewportY)
     focusTerminal(session)
+    syncTerminalReadSurface(session, container, isActive())
   })
   return () => cancelAnimationFrame(raf)
+}
+
+const observeTerminalReadSurface = (
+  session: TerminalSession,
+  container: HTMLElement,
+  isActive: () => boolean
+) => {
+  const sync = () => syncTerminalReadSurface(session, container, isActive())
+  const scrollListener = session.term.onScroll(sync)
+  const writeListener = session.term.onWriteParsed(sync)
+  sync()
+  return () => {
+    clearReadSurface(session.nodeId, 'terminal')
+    scrollListener.dispose()
+    writeListener.dispose()
+  }
 }
 
 const attachActiveTerminal = (options: ActiveTerminalOptions) => {
@@ -187,6 +216,7 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
           if (!isActive()) return
           resizeSync.run(true)
           focusTerminal(current)
+          syncTerminalReadSurface(current, container, true)
         })
       },
     })
@@ -194,13 +224,18 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   hydrateActiveRef.current = startHydration
   startHydration()
 
+  const stopObservingReadSurface = observeTerminalReadSurface(current, container, isActive)
   const stopObservingComposition = observeTerminalComposition(container, nodeId, activeIdRef)
-  const cancelFrame = scheduleViewportRestore(current, isActive, resizeSync)
-  const observer = new ResizeObserver(() => resizeSync.schedule())
+  const cancelFrame = scheduleViewportRestore(current, container, isActive, resizeSync)
+  const observer = new ResizeObserver(() => {
+    resizeSync.schedule()
+    syncTerminalReadSurface(current, container, isActive())
+  })
   observer.observe(container)
 
   return () => {
     disposed = true
+    stopObservingReadSurface()
     detachActiveTerminal({
       nodeId,
       session: current,
@@ -252,6 +287,7 @@ const TerminalViewComponent = ({
   useEffect(() => {
     const { sessionsRef, activeIdRef, activeWebglSessionRef } = refs
     return () => {
+      if (activeIdRef.current) clearReadSurface(activeIdRef.current, 'terminal')
       activeIdRef.current = null
       void api.setActiveTerminal(null).catch(() => undefined)
       for (const session of sessionsRef.current.values()) {

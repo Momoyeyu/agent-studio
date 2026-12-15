@@ -4,14 +4,25 @@ import {
   buildTaskAttentionMap,
   formatBadgeCount,
   formatProjectAttentionTooltip,
-  getTaskStatusSlot,
   isAbnormalNodeExit,
+  resolveAggregateStatus,
   summarizeProjectAttention,
+  summarizeTaskAttention,
 } from '../../src/renderer/src/workspace-badges.ts'
 import type { AgentNode, NodeInteractionState, Project, Task } from '../../src/shared/types.ts'
 
 const node = (id: string, taskId: string, overrides: Partial<AgentNode> = {}): AgentNode =>
   ({ id, task_id: taskId, status: 'running', exit_code: null, ...overrides }) as AgentNode
+
+const counts = (overrides: Partial<Parameters<typeof resolveAggregateStatus>[0]> = {}) => ({
+  escalated: 0,
+  interaction: 0,
+  exited: 0,
+  running: 0,
+  idle: 0,
+  offline: 0,
+  ...overrides,
+})
 
 describe('workspace-badges', () => {
   it('treats only non-zero, non-143 exited codes as abnormal exits', () => {
@@ -23,43 +34,52 @@ describe('workspace-badges', () => {
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 137 })).toBe(true)
   })
 
-  it('prioritizes P0 escalated > P1 interaction > P2 exited > running', () => {
-    expect(
-      getTaskStatusSlot({ escalated: 1, interaction: 2, exited: 1, unread: 5, running: 3 })
-    ).toBe('escalated')
-    expect(
-      getTaskStatusSlot({ escalated: 0, interaction: 1, exited: 2, unread: 5, running: 3 })
-    ).toBe('interaction')
-    expect(
-      getTaskStatusSlot({ escalated: 0, interaction: 0, exited: 1, unread: 5, running: 3 })
-    ).toBe('exited')
-    expect(
-      getTaskStatusSlot({ escalated: 0, interaction: 0, exited: 0, unread: 5, running: 1 })
-    ).toBe('running')
-    expect(
-      getTaskStatusSlot({ escalated: 0, interaction: 0, exited: 0, unread: 5, running: 0 })
-    ).toBeNull()
+  it('maps all-idle to green, working to blue, any exited to red, all-offline to gray', () => {
+    expect(resolveAggregateStatus(counts({ idle: 4 }))).toBe('idle')
+    expect(resolveAggregateStatus(counts({ idle: 3, offline: 2 }))).toBe('idle')
+    expect(resolveAggregateStatus(counts({ running: 1, idle: 3 }))).toBe('running')
+    expect(resolveAggregateStatus(counts({ interaction: 1, idle: 2 }))).toBe('running')
+    expect(resolveAggregateStatus(counts({ exited: 1, running: 2, idle: 2 }))).toBe('exited')
+    expect(resolveAggregateStatus(counts({ escalated: 1, exited: 1, running: 2 }))).toBe(
+      'escalated'
+    )
+    expect(resolveAggregateStatus(counts({ offline: 3 }))).toBe('stopped')
+    expect(resolveAggregateStatus(counts())).toBeNull()
   })
 
-  it('prioritizes project dot P0 warning > P2 exited > P3 accent', () => {
-    const base = { escalated: 0, interaction: 0, exited: 0, unread: 0, running: 1 }
-    expect(summarizeProjectAttention([{ ...base, unread: 4 }]).tone).toBe('accent')
-    expect(
-      summarizeProjectAttention([
-        { ...base, unread: 4 },
-        { ...base, exited: 1 },
-      ]).tone
-    ).toBe('exited')
-    const top = summarizeProjectAttention([
-      { ...base, unread: 4 },
-      { ...base, exited: 1 },
-      { ...base, escalated: 2 },
-    ])
-    expect(top.tone).toBe('warning')
-    expect(top.escalatedTasks).toBe(1)
-    expect(formatProjectAttentionTooltip('Studio', top)).toBe(
-      'Studio（1 个任务需决策，1 个任务有节点异常退出，4 条未读汇报）'
+  it('does not count idle nodes as running in task summaries', () => {
+    const summary = summarizeTaskAttention(
+      [node('n1', 't1', { status: 'idle' }), node('n2', 't1', { status: 'idle' })],
+      {},
+      0
     )
+    expect(summary.running).toBe(0)
+    expect(summary.idle).toBe(2)
+    expect(resolveAggregateStatus(summary)).toBe('idle')
+  })
+
+  it('aggregates project status from task statuses without turning unread reports blue', () => {
+    const idleTask = { ...counts({ idle: 2 }), unread: 4 }
+    expect(summarizeProjectAttention([idleTask]).status).toBe('idle')
+
+    const busyTask = { ...counts({ running: 1, idle: 1 }), unread: 0 }
+    const project = summarizeProjectAttention([
+      idleTask,
+      { ...counts({ exited: 1, offline: 1 }), unread: 0 },
+      busyTask,
+    ])
+    expect(project.status).toBe('exited')
+    expect(project.exitedTasks).toBe(1)
+    expect(formatProjectAttentionTooltip('Studio', project)).toBe(
+      'Studio（1 个任务有节点出错，4 条未读汇报）'
+    )
+
+    const offlineProject = summarizeProjectAttention([{ ...counts({ offline: 2 }), unread: 1 }])
+    expect(offlineProject.status).toBe('stopped')
+    expect(formatProjectAttentionTooltip('Studio', offlineProject)).toBe(
+      'Studio（全部离线，1 条未读汇报）'
+    )
+    expect(summarizeProjectAttention([]).status).toBeNull()
   })
 
   it('aggregates tasks and projects from store nodes, interactions, and unread reports', () => {
@@ -74,19 +94,20 @@ describe('workspace-badges', () => {
     ] as Task[]
     const nodes = [
       node('n1', 't1', { status: 'exited', exit_code: 2 }),
-      node('n2', 't2'),
-      node('n3', 't3'),
+      node('n2', 't2', { status: 'idle' }),
+      node('n3', 't3', { status: 'idle' }),
     ]
     const interactions: Record<string, NodeInteractionState> = {
       n2: { node_id: 'n2', escalated_to_user: false, label: 'Prompt' } as NodeInteractionState,
     }
     const byTask = buildTaskAttentionMap(tasks, nodes, interactions, { t3: 120 })
-    expect(byTask.get('t1')?.exited).toBe(1)
-    expect(getTaskStatusSlot(byTask.get('t2')!)).toBe('interaction')
+    expect(resolveAggregateStatus(byTask.get('t1')!)).toBe('exited')
+    expect(resolveAggregateStatus(byTask.get('t2')!)).toBe('running')
+    expect(resolveAggregateStatus(byTask.get('t3')!)).toBe('idle')
     expect(formatBadgeCount(byTask.get('t3')!.unread)).toBe('99+')
 
     const byProject = buildProjectAttentionMap(projects, tasks, byTask)
-    expect(byProject.get('p1')?.tone).toBe('exited')
-    expect(byProject.get('p2')?.tone).toBe('accent')
+    expect(byProject.get('p1')?.status).toBe('exited')
+    expect(byProject.get('p2')?.status).toBe('idle')
   })
 })

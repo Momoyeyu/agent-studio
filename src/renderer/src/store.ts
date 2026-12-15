@@ -12,6 +12,7 @@ import type {
 } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { fetchDaemonStatus } from './daemon-status.ts'
+import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import {
   createListenerSet,
   createStoreCollections,
@@ -292,6 +293,7 @@ export const useStudioStore = () => {
   }
 
   useSelectionSync(ready, projects, tasks, nodes, selection, memory)
+  useAutoMarkRead(nodes)
 
   const actions = useSelectionActions(
     collectionsRef,
