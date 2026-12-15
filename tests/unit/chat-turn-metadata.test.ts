@@ -167,6 +167,38 @@ describe('CLI turn metadata', () => {
     ])
   })
 
+  it('converges Gemini roles across incremental document polls without stale final flags', () => {
+    const state = makeNodeState()
+    const segment = makeSegment('seg-1', 1)
+    const midTurn = [
+      { id: 'u1', type: 'user', content: '帮我改下配置', timestamp: TS },
+      { id: 'g1', type: 'gemini', content: '我先看看当前配置', timestamp: TS },
+      {
+        id: 'g2',
+        type: 'gemini',
+        content: '',
+        timestamp: TS,
+        toolCalls: [{ id: 'c1', name: 'read_file', args: { path: 'a.json' } }],
+      },
+    ]
+    state.appendParsed(segment, parseGeminiDocument(JSON.stringify({ messages: midTurn })))
+    const g1 = state.items.find((i) => i.id.endsWith(':g1'))
+    expect(g1?.turn_role).toBe('process')
+
+    const completed = [
+      ...midTurn,
+      { id: 'g3', type: 'gemini', content: '已改好，改动如下', timestamp: TS },
+    ]
+    state.appendParsed(segment, parseGeminiDocument(JSON.stringify({ messages: completed })))
+    const roles = state.items
+      .filter((i) => i.kind === 'assistant')
+      .map((i) => [i.id.split(':').pop(), i.turn_role])
+    expect(roles).toEqual([
+      ['g1', 'process'],
+      ['g3', 'final'],
+    ])
+  })
+
   it('never carries step group ids across session segments', () => {
     const state = makeNodeState()
     const seg1 = makeSegment('seg-1', 1)
