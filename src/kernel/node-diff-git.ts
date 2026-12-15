@@ -66,7 +66,15 @@ export const runReadonlyGit = async (
     return await new Promise<CommandResult>((resolveResult) => {
       execFile(
         'git',
-        ['--no-optional-locks', '-c', 'core.pager=cat', '-c', 'color.ui=false', ...args],
+        [
+          '--no-optional-locks',
+          '--literal-pathspecs',
+          '-c',
+          'core.pager=cat',
+          '-c',
+          'color.ui=false',
+          ...args,
+        ],
         {
           cwd,
           env: gitEnv(),
