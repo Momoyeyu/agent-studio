@@ -5,6 +5,7 @@ export type MarkdownInline =
   | { type: 'emphasis'; children: MarkdownInline[] }
   | { type: 'strikethrough'; children: MarkdownInline[] }
   | { type: 'link'; url: string; children: MarkdownInline[] }
+  | { type: 'image_ref'; index: number; label: string }
 
 export type MarkdownTableAlign = 'left' | 'center' | 'right' | null
 

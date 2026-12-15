@@ -7,7 +7,7 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { cn } from '@/ui'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
@@ -15,6 +15,7 @@ import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
 import type { LocalChatEcho } from './chat-echo.ts'
+import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const CLIPBOARD_REL_RE =
   /(?:^|[\s"'`(])(\.agent-studio\/tasks\/[A-Za-z0-9_-]+\/clipboard\/\d{8}-\d{6}-[a-z0-9]{4,16}\.png)/gi
@@ -27,39 +28,9 @@ export const extractClipboardPaths = (text: string): string[] => {
   return [...found]
 }
 
-type PreviewFn = (input: { filePath: string }) => Promise<{ dataUrl: string | null }>
-
-const loadPreview = async (filePath: string): Promise<string | null> => {
-  const fn = (api as unknown as { previewClipboardImage?: PreviewFn }).previewClipboardImage
-  if (typeof fn !== 'function') return null
-  try {
-    const result = await fn({ filePath })
-    return result?.dataUrl ?? null
-  } catch {
-    return null
-  }
-}
-
-export const ClipboardImageThumb = ({
-  filePath,
-  label,
-  onRemove,
-}: {
-  filePath: string
-  label?: string
-  onRemove?: () => void
-}) => {
-  const [dataUrl, setDataUrl] = useState<string | null>(null)
+const ClipboardImageThumb = ({ filePath, label }: { filePath: string; label?: string }) => {
+  const dataUrl = useClipboardImagePreview(filePath)
   const fileName = filePath.split(/[\\/]/).pop() ?? filePath
-  useEffect(() => {
-    let active = true
-    void loadPreview(filePath).then((url) => {
-      if (active && url) setDataUrl(url)
-    })
-    return () => {
-      active = false
-    }
-  }, [filePath])
   return (
     <div className="relative inline-flex max-w-[220px] items-center gap-2 overflow-hidden rounded-[var(--as-radius-sm)] border border-line bg-panel p-1.5">
       {dataUrl ? (
@@ -76,16 +47,6 @@ export const ClipboardImageThumb = ({
       <span className="truncate font-mono text-[11px] text-muted" title={filePath}>
         {label ?? fileName}
       </span>
-      {onRemove && (
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label="移除图片"
-          className="rounded-[4px] px-1.5 py-0.5 text-[11px] text-muted hover:bg-fill-2 hover:text-ink"
-        >
-          ×
-        </button>
-      )}
     </div>
   )
 }
@@ -269,10 +230,12 @@ const UserBubble = ({
   projectRootDir: string | null
 }) => {
   const images = useMemo(() => extractClipboardPaths(text), [text])
+  const blocks = useMemo(() => parseMarkdown(text), [text])
+  const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[85%] rounded-[var(--as-radius-lg)] border border-line bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-ink">
-        {text}
+      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink">
+        <BlockContent blocks={blocks} onOpenLink={openLink} />
       </div>
       {images.length > 0 && (
         <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
