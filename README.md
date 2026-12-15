@@ -57,7 +57,7 @@ Give your first agent a goal and it runs `studio recruit` to spin up leads and w
 
 Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
 
-<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.0 passes 754 static tests and a 10/10 lossless upgrade gate from v0.6.3 on macOS.</sub>
+<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.0 passes 754 automated tests and a 10/10 lossless upgrade gate from v0.6.3 on macOS.</sub>
 
 ## 2. Hand off in the same seat
 
