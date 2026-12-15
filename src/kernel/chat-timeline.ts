@@ -123,6 +123,7 @@ export class ChatTimelineService {
       state.switchSegment(latest)
       this.scheduleFlush(state)
     }
+    if (state.refreshOutgoingDeliveries()) this.scheduleFlush(state)
     const active = state.activeSegment
     if (!active) return
     if (!state.tailer) {

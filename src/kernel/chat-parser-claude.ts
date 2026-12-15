@@ -71,6 +71,7 @@ const parseUserRecord = (
         kind: cleaned.kind,
         created_at: createdAt,
         text: capped.text,
+        ...(cleaned.deliveries ? { deliveries: cleaned.deliveries } : {}),
         ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
       },
     ]
@@ -78,6 +79,7 @@ const parseUserRecord = (
   if (!Array.isArray(content)) return []
   const out: ParsedChatItem[] = []
   const userTexts: string[] = []
+  const deliveries: NonNullable<ParsedChatItem['deliveries']> = []
   let hasImage = false
   let cleanedKind: 'user' | 'system' = 'user'
   for (const entry of content) {
@@ -97,6 +99,7 @@ const parseUserRecord = (
       if (cleaned) {
         cleanedKind = cleaned.kind
         userTexts.push(cleaned.text)
+        if (cleaned.deliveries) deliveries.push(...cleaned.deliveries)
       }
     }
   }
@@ -108,6 +111,7 @@ const parseUserRecord = (
       kind: cleanedKind,
       created_at: createdAt,
       text: capped.text,
+      ...(deliveries.length > 0 ? { deliveries } : {}),
       ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
     })
   }
