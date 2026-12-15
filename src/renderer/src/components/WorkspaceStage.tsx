@@ -1,6 +1,6 @@
 import { LoaderCircle, Play } from 'lucide-react'
-import { lazy, memo, Suspense } from 'react'
-import { Button } from '@/ui'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
+import { Button, cn } from '@/ui'
 import type {
   AgentNode,
   CommandPreset,
@@ -9,6 +9,8 @@ import type {
   RecoveryStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { useNodeView } from '../node-view-store.ts'
+import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
 import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner } from './WorkspaceBanners.tsx'
@@ -16,6 +18,10 @@ import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
 
 export const loadTerminalView = () => import('./TerminalView.tsx')
 const TerminalView = lazy(() => loadTerminalView().then((m) => ({ default: m.TerminalView })))
+const ChatView = lazy(() => import('./chat/ChatView.tsx').then((m) => ({ default: m.ChatView })))
+const DiffDrawer = lazy(() =>
+  import('./diff/DiffDrawer.tsx').then((m) => ({ default: m.DiffDrawer }))
+)
 
 const InactiveNodeOverlay = ({
   node,
@@ -53,6 +59,32 @@ const RecoveryPendingHint = () => (
     正在恢复会话…
   </div>
 )
+
+const useDiffDrawerLifecycle = (
+  nodeId: string | null,
+  nodeStatus: string | undefined,
+  drawerOpen: boolean
+) => {
+  const prevStatusRef = useRef<string | undefined>(nodeStatus)
+  useEffect(() => {
+    const prev = prevStatusRef.current
+    prevStatusRef.current = nodeStatus
+    if (nodeId && nodeStatus) handleDiffNodeStatusChange(nodeId, prev, nodeStatus)
+  }, [nodeId, nodeStatus])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('[role="dialog"]')) return
+      event.stopPropagation()
+      closeDiffDrawer()
+    }
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
+  }, [drawerOpen])
+}
 
 interface WorkspaceStageProps {
   node: AgentNode | null
@@ -105,10 +137,35 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   onTerminalData,
   onNodeLifecycle,
 }: WorkspaceStageProps) {
+  const nodeId = node?.id ?? null
+  const { view, setView } = useNodeView(nodeId)
+  const diff = useDiffStore(nodeId)
+  const terminalWrapRef = useRef<HTMLDivElement | null>(null)
+  const chatActive = Boolean(node) && view === 'chat'
+  const preset = useMemo(
+    () => (node ? presets.find((p) => p.id === node.preset_id) : undefined),
+    [node, presets]
+  )
+  useDiffDrawerLifecycle(nodeId, node?.status, diff.open)
+
+  const openTerminalView = useCallback(() => {
+    if (!nodeId) return
+    void setView('terminal').catch(() => undefined)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        void api.setActiveTerminal(nodeId).catch(() => undefined)
+        terminalWrapRef.current?.querySelector('textarea')?.focus()
+      })
+    })
+  }, [nodeId, setView])
+
   const showInteractionBanner = Boolean(
-    interaction && (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
+    !chatActive &&
+      interaction &&
+      (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
   )
   const recovering = node ? isNodeRecovering(recoveryStatus, node.id) : false
+
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
       {node && handoff && (
@@ -125,36 +182,64 @@ export const WorkspaceStage = memo(function WorkspaceStage({
           onDismiss={() => void api.dismissInteraction(node.id).catch(onError)}
         />
       )}
-      <div className="relative min-h-0 flex-1">
-        {node ? (
-          <>
-            <Suspense fallback={<div className="h-full w-full bg-terminal" />}>
-              <TerminalView
-                node={node}
-                presets={presets}
-                projectRootDir={projectRootDir}
-                recoveryStatus={recoveryStatus}
-                kernelBootId={kernelBootId}
-                onTerminalData={onTerminalData}
-                onNodeLifecycle={onNodeLifecycle}
-              />
-            </Suspense>
-            {recovering && <RecoveryPendingHint />}
-            {!isNodeLiveStatus(node) && !recovering && (
-              <InactiveNodeOverlay node={node} starting={starting} onStart={onStartNode} />
-            )}
-          </>
-        ) : (
-          <WorkspaceEmptyState
-            error={error}
-            ready={ready}
-            hasProject={hasProject}
-            hasTask={hasTask}
-            hasRootNode={hasRootNode}
-            onNewProject={onNewProject}
-            onNewTask={onNewTask}
-            onRecruit={onRecruitRoot}
-          />
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
+          {node ? (
+            <>
+              <div
+                ref={terminalWrapRef}
+                className={cn('absolute inset-0', chatActive && 'hidden')}
+                aria-hidden={chatActive}
+              >
+                <Suspense fallback={<div className="h-full w-full bg-terminal" />}>
+                  <TerminalView
+                    node={node}
+                    presets={presets}
+                    projectRootDir={projectRootDir}
+                    recoveryStatus={recoveryStatus}
+                    kernelBootId={kernelBootId}
+                    onTerminalData={onTerminalData}
+                    onNodeLifecycle={onNodeLifecycle}
+                  />
+                </Suspense>
+              </div>
+              {chatActive && (
+                <div className="absolute inset-0 z-10">
+                  <Suspense fallback={<div className="h-full w-full bg-panel" />}>
+                    <ChatView
+                      node={node}
+                      preset={preset}
+                      interaction={interaction}
+                      projectRootDir={projectRootDir}
+                      starting={starting}
+                      onStartNode={onStartNode}
+                      onOpenTerminal={openTerminalView}
+                    />
+                  </Suspense>
+                </div>
+              )}
+              {!chatActive && recovering && <RecoveryPendingHint />}
+              {!chatActive && !isNodeLiveStatus(node) && !recovering && (
+                <InactiveNodeOverlay node={node} starting={starting} onStart={onStartNode} />
+              )}
+            </>
+          ) : (
+            <WorkspaceEmptyState
+              error={error}
+              ready={ready}
+              hasProject={hasProject}
+              hasTask={hasTask}
+              hasRootNode={hasRootNode}
+              onNewProject={onNewProject}
+              onNewTask={onNewTask}
+              onRecruit={onRecruitRoot}
+            />
+          )}
+        </div>
+        {node && diff.open && (
+          <Suspense fallback={<div className="w-[360px] shrink-0 border-l border-line bg-app" />}>
+            <DiffDrawer node={node} interaction={interaction} onClose={closeDiffDrawer} />
+          </Suspense>
         )}
       </div>
     </main>
