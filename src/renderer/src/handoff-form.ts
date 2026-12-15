@@ -1,5 +1,5 @@
 import { extractCommandSessionId, getHandoffBoundaryError } from '../../shared/handoff-command.ts'
-import type { NodeStatus, PermissionMode } from '../../shared/types.ts'
+import type { NodeStatus } from '../../shared/types.ts'
 
 export interface HandoffHistoryInput {
   sessionId: string | null
@@ -21,12 +21,10 @@ export interface HandoffFormValidationInput {
 
 export interface HandoffSubmitInput {
   preset_id: string
-  model: string | null
-  mode: PermissionMode
-  startup_command: string | null
+  model?: string | null
   session_id: string | null
   handoff: true
-  handoff_note: null
+  handoff_note: string | null
   restart: true
 }
 
@@ -59,22 +57,26 @@ export const getHandoffFormError = (input: HandoffFormValidationInput): string |
 }
 
 export const buildHandoffSubmit = (input: {
+  sourcePresetId?: string
   presetId: string
   model: string
-  mode: PermissionMode
-  startupCommand: string
   sessionId: string
+  note?: string
 }): HandoffSubmitInput => {
-  const startupCommand = input.startupCommand.trim() || null
-  const usingCustomCommand = Boolean(startupCommand)
+  const explicitModel = input.model.trim()
+  const crossCli = Boolean(input.sourcePresetId && input.sourcePresetId !== input.presetId)
+  let model: string | null | undefined
+  if (explicitModel) {
+    model = explicitModel
+  } else if (crossCli) {
+    model = null
+  }
   return {
     preset_id: input.presetId,
-    model: usingCustomCommand ? null : input.model.trim() || null,
-    mode: usingCustomCommand ? 'default' : input.mode,
-    startup_command: startupCommand,
-    session_id: usingCustomCommand ? null : input.sessionId.trim() || null,
+    ...(model !== undefined ? { model } : {}),
+    session_id: input.sessionId.trim() || null,
     handoff: true,
-    handoff_note: null,
+    handoff_note: input.note?.trim() || null,
     restart: true,
   }
 }

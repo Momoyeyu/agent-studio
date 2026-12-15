@@ -7,6 +7,7 @@ import {
   Pencil,
   Play,
   RotateCw,
+  Settings2,
   Square,
   Trash2,
   UserPlus,
@@ -30,15 +31,17 @@ import type {
   NodeInteractionState,
   NodeMovePosition,
 } from '../../../shared/types.ts'
+import { resolveTopologyRole, topologyRoleLabel } from '../node-settings-form.ts'
 import { formatBadgeCount } from '../workspace-badges.ts'
-import { CliIcon, RoleBadge } from './icons.tsx'
+import { CliIcon } from './icons.tsx'
 
 export interface OrgTreeParentHandlers {
   onSelect: (id: string) => void
   onRecruit: (node: AgentNode) => void
+  onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
-  onMove: (node: AgentNode, target: AgentNode, position: NodeMovePosition) => Promise<void>
+  onMove: (node: AgentNode, target: AgentNode | null, position: NodeMovePosition) => Promise<void>
   onStart: (node: AgentNode) => void
   onRestart: (node: AgentNode) => void
   onStop: (node: AgentNode) => void
@@ -54,7 +57,7 @@ export interface OrgTreeRowController {
     expanded: boolean,
     event: React.DragEvent
   ) => void
-  leaveDrag: (nodeId: string, event: React.DragEvent) => void
+  leaveDrag: (nodeId: string | null, event: React.DragEvent) => void
   dropDrag: (target: AgentNode, event: React.DragEvent) => void
   endDrag: () => void
   trackPress: (nodeId: string, event: React.PointerEvent) => void
@@ -68,6 +71,7 @@ export interface OrgTreeRowController {
   cancelRename: (nodeId: string) => void
   select: (id: string) => void
   recruit: (node: AgentNode) => void
+  openSettings: (node: AgentNode) => void
   handoff: (node: AgentNode) => void
   restart: (node: AgentNode) => void
   stop: (node: AgentNode) => void
@@ -89,7 +93,6 @@ interface OrgTreeNodeProps {
   dragEnabled: boolean
   isDragging: boolean
   activeDrop: NodeMovePosition | null
-  draggingRoot: boolean
   children?: React.ReactNode
 }
 
@@ -138,12 +141,10 @@ const InteractionBadge = ({ interaction }: { interaction: NodeInteractionState |
 const NodeMenuItems = ({
   node,
   isRunning,
-  isRoot,
   controller,
 }: {
   node: AgentNode
   isRunning: boolean
-  isRoot: boolean
   controller: OrgTreeRowController
 }) => (
   <>
@@ -152,6 +153,13 @@ const NodeMenuItems = ({
     </ContextMenuItem>
     <ContextMenuItem icon={<Pencil />} onSelect={() => controller.renameFromMenu(node)}>
       重命名
+    </ContextMenuItem>
+    <ContextMenuItem icon={<Settings2 />} onSelect={() => controller.openSettings(node)}>
+      节点设置…
+    </ContextMenuItem>
+    <ContextMenuSeparator />
+    <ContextMenuItem icon={<ArrowLeftRight />} onSelect={() => controller.handoff(node)}>
+      接力
     </ContextMenuItem>
     <ContextMenuSeparator />
     <ContextMenuItem
@@ -174,9 +182,6 @@ const NodeMenuItems = ({
         复制 Session ID
       </ContextMenuItem>
     )}
-    <ContextMenuItem icon={<ArrowLeftRight />} onSelect={() => controller.handoff(node)}>
-      接力
-    </ContextMenuItem>
     <ContextMenuSeparator />
     {isRunning ? (
       <>
@@ -192,14 +197,10 @@ const NodeMenuItems = ({
         启动
       </ContextMenuItem>
     )}
-    {!isRoot && (
-      <>
-        <ContextMenuSeparator />
-        <ContextMenuItem icon={<Trash2 />} danger onSelect={() => controller.remove(node)}>
-          删除
-        </ContextMenuItem>
-      </>
-    )}
+    <ContextMenuSeparator />
+    <ContextMenuItem icon={<Trash2 />} danger onSelect={() => controller.remove(node)}>
+      删除
+    </ContextMenuItem>
   </>
 )
 
@@ -245,14 +246,12 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   dragEnabled,
   isDragging,
   activeDrop,
-  draggingRoot,
   children,
 }: OrgTreeNodeProps) {
   const isRunning =
     node.status === 'running' || node.status === 'idle' || node.status === 'starting'
-  const isRoot = node.parent_id === null
   const isDropInside = activeDrop === 'inside'
-  const dropLabel = draggingRoot ? '设为顶层 Boss' : '移至其下'
+  const roleLabel = topologyRoleLabel(resolveTopologyRole(node, hasChildren))
 
   return (
     <div>
@@ -311,9 +310,11 @@ export const OrgTreeNode = memo(function OrgTreeNode({
               />
             }
             label={
-              <span className="flex min-w-0 items-center gap-1">
+              <span className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate">{node.name}</span>
-                {node.role === 'leader' && <RoleBadge role={node.role} size={13} />}
+                <span className="shrink-0 text-[10px] leading-none text-faint select-none">
+                  {roleLabel}
+                </span>
               </span>
             }
             editing={isEditing}
@@ -335,18 +336,13 @@ export const OrgTreeNode = memo(function OrgTreeNode({
                 <UserPlus />
               </IconButton>
             }
-            badge={renderRowBadge(node, interaction, isDropInside, dropLabel)}
+            badge={renderRowBadge(node, interaction, isDropInside, '移至其下')}
             trailing={<StatusDot status={node.status} size="sm" />}
           />
         </ContextMenuTrigger>
 
         <ContextMenuContent className="min-w-[192px]" onCloseAutoFocus={controller.closeMenu}>
-          <NodeMenuItems
-            node={node}
-            isRunning={isRunning}
-            isRoot={isRoot}
-            controller={controller}
-          />
+          <NodeMenuItems node={node} isRunning={isRunning} controller={controller} />
         </ContextMenuContent>
       </ContextMenu>
 

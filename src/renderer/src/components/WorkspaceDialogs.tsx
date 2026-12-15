@@ -1,6 +1,12 @@
 import { memo, useMemo } from 'react'
 import { ConfirmDialog, useToast } from '@/ui'
-import type { AgentNode, CommandPreset, NodeHandoffState, Task } from '../../../shared/types.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  NodeHandoffState,
+  NodeInteractionState,
+  Task,
+} from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { WorkspaceDialogsState } from '../hooks/useWorkspaceDialogs.ts'
 import {
@@ -12,11 +18,14 @@ import {
   TaskDialog,
 } from './Dialogs.tsx'
 import { DeleteWorktreeDialog } from './dialogs/DeleteWorktreeDialog.tsx'
-import { collectSubtreeNodes, getManagedWorktreeNodes } from './worktree-ui.ts'
+import { NodeDeleteDialog } from './dialogs/NodeDeleteDialog.tsx'
+import { NodeSettingsDialog } from './dialogs/NodeSettingsDialog.tsx'
+import { getManagedWorktreeNodes } from './worktree-ui.ts'
 
 interface WorkspaceDialogsProps {
   presets: CommandPreset[]
   allNodes: AgentNode[]
+  interactionsByNode: Record<string, NodeInteractionState>
   selectedProjectId: string | null
   currentTaskName: string | null
   handoffDetail: NodeHandoffState | undefined
@@ -30,81 +39,15 @@ interface WorkspaceDialogsProps {
   onCancelSettingsExit: () => void
 }
 
-const NodeDeleteDialog = ({
-  node,
-  allNodes,
-  onClose,
-}: {
-  node: AgentNode
-  allNodes: AgentNode[]
-  onClose: () => void
-}) => {
-  const toast = useToast()
-  const managedNodes = useMemo(
-    () => getManagedWorktreeNodes(collectSubtreeNodes(allNodes, node.task_id, node.id)),
-    [allNodes, node.task_id, node.id]
-  )
-  if (managedNodes.length === 0) {
-    return (
-      <ConfirmDialog
-        title={`删除 ${node.name}`}
-        description="将停止该节点（含其所有下级节点）并移除记录，不会删除工作目录中的文件。"
-        confirmLabel="删除"
-        cancelLabel="取消"
-        onClose={onClose}
-        onConfirm={async () => {
-          await api.deleteNode(node.task_id, node.id, true)
-          toast.success(`已删除 ${node.name}`)
-        }}
-      />
-    )
-  }
-  return (
-    <DeleteWorktreeDialog
-      title={`删除 ${node.name}`}
-      description="将停止该节点（含其所有下级节点）并移除记录。其下有 Agent 使用独立 Git Worktree。"
-      taskId={node.task_id}
-      managedNodes={managedNodes}
-      onClose={onClose}
-      onConfirm={async (cleanupWorktrees) => {
-        await api.deleteNode(node.task_id, node.id, true, cleanupWorktrees)
-        toast.success(`已删除 ${node.name}`)
-      }}
-    />
-  )
-}
-
-const NodeDialogs = ({
+const RecruitDialogs = ({
   presets,
-  allNodes,
   selectedProjectId,
   dialogs,
-  handoffDetail,
-  handoffDetailNodeName,
   onSelectNode,
-  onUpsertNode,
-}: Pick<
-  WorkspaceDialogsProps,
-  | 'presets'
-  | 'allNodes'
-  | 'selectedProjectId'
-  | 'dialogs'
-  | 'handoffDetail'
-  | 'handoffDetailNodeName'
-  | 'onSelectNode'
-  | 'onUpsertNode'
->) => {
+}: Pick<WorkspaceDialogsProps, 'presets' | 'selectedProjectId' | 'dialogs' | 'onSelectNode'>) => {
   const toast = useToast()
-  const {
-    recruitParent,
-    setRecruitParent,
-    handoffNode,
-    setHandoffNode,
-    handoffDetailNodeId,
-    setHandoffDetailNodeId,
-    deleteNode,
-    setDeleteNode,
-  } = dialogs
+  const { recruitParent, setRecruitParent, recruitRootTask, setRecruitRootTask } = dialogs
+  const defaultPresetId = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
 
   return (
     <>
@@ -126,7 +69,44 @@ const NodeDialogs = ({
           }}
         />
       )}
+      {recruitRootTask && (
+        <RecruitDialog
+          projectId={recruitRootTask.project_id}
+          parentName={null}
+          presets={presets}
+          defaultPresetId={defaultPresetId}
+          onClose={() => setRecruitRootTask(null)}
+          onSubmit={async (input) => {
+            const created = await api.recruit({
+              task_id: recruitRootTask.id,
+              root: true,
+              parent_id: null,
+              ...input,
+            })
+            onSelectNode(created.id)
+            toast.success(`已创建顶层节点 ${created.name}`)
+          }}
+        />
+      )}
+    </>
+  )
+}
 
+const HandoffDialogs = ({
+  presets,
+  dialogs,
+  handoffDetail,
+  handoffDetailNodeName,
+  onUpsertNode,
+}: Pick<
+  WorkspaceDialogsProps,
+  'presets' | 'dialogs' | 'handoffDetail' | 'handoffDetailNodeName' | 'onUpsertNode'
+>) => {
+  const toast = useToast()
+  const { handoffNode, setHandoffNode, handoffDetailNodeId, setHandoffDetailNodeId } = dialogs
+
+  return (
+    <>
       {handoffNode && (
         <HandoffDialog
           node={handoffNode}
@@ -151,7 +131,6 @@ const NodeDialogs = ({
           }}
         />
       )}
-
       {handoffDetailNodeId && handoffDetail && (
         <HandoffDetailDialog
           nodeName={handoffDetailNodeName ?? handoffDetailNodeId}
@@ -162,7 +141,71 @@ const NodeDialogs = ({
           }}
         />
       )}
+    </>
+  )
+}
 
+const NodeDialogs = ({
+  presets,
+  allNodes,
+  interactionsByNode,
+  selectedProjectId,
+  dialogs,
+  handoffDetail,
+  handoffDetailNodeName,
+  onSelectNode,
+  onUpsertNode,
+}: Pick<
+  WorkspaceDialogsProps,
+  | 'presets'
+  | 'allNodes'
+  | 'interactionsByNode'
+  | 'selectedProjectId'
+  | 'dialogs'
+  | 'handoffDetail'
+  | 'handoffDetailNodeName'
+  | 'onSelectNode'
+  | 'onUpsertNode'
+>) => {
+  const toast = useToast()
+  const { nodeSettingsNode, setNodeSettingsNode, deleteNode, setDeleteNode } = dialogs
+  const liveSettingsNode = nodeSettingsNode
+    ? (allNodes.find((n) => n.id === nodeSettingsNode.id) ?? nodeSettingsNode)
+    : null
+
+  return (
+    <>
+      <RecruitDialogs
+        presets={presets}
+        selectedProjectId={selectedProjectId}
+        dialogs={dialogs}
+        onSelectNode={onSelectNode}
+      />
+      {liveSettingsNode && (
+        <NodeSettingsDialog
+          node={liveSettingsNode}
+          presets={presets}
+          hasChildren={allNodes.some((n) => n.parent_id === liveSettingsNode.id)}
+          interaction={interactionsByNode[liveSettingsNode.id]}
+          onClose={() => setNodeSettingsNode(null)}
+          onSubmit={async (patch) => {
+            const updated = await api.updateNodeSettings({
+              task_id: liveSettingsNode.task_id,
+              target: liveSettingsNode.id,
+              ...patch,
+            })
+            onUpsertNode(updated)
+            toast.success('已保存节点配置，下次新建会话或接力时生效')
+          }}
+        />
+      )}
+      <HandoffDialogs
+        presets={presets}
+        dialogs={dialogs}
+        handoffDetail={handoffDetail}
+        handoffDetailNodeName={handoffDetailNodeName}
+        onUpsertNode={onUpsertNode}
+      />
       {deleteNode && (
         <NodeDeleteDialog
           node={deleteNode}
@@ -284,6 +327,7 @@ const ProjectTaskDialogs = ({
 export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   presets,
   allNodes,
+  interactionsByNode,
   selectedProjectId,
   currentTaskName,
   handoffDetail,
@@ -330,6 +374,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
       <NodeDialogs
         presets={presets}
         allNodes={allNodes}
+        interactionsByNode={interactionsByNode}
         selectedProjectId={selectedProjectId}
         dialogs={dialogs}
         handoffDetail={handoffDetail}
