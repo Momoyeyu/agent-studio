@@ -9,10 +9,12 @@ export const CollapsibleMarkdown = ({
   text,
   truncated,
   showCodeCopy = false,
+  fadeClassName = 'from-panel',
 }: {
   text: string
   truncated?: boolean
   showCodeCopy?: boolean
+  fadeClassName?: string
 }) => {
   const [expanded, setExpanded] = useState(false)
   const blocks = useMemo(() => parseMarkdown(text), [text])
@@ -29,7 +31,12 @@ export const CollapsibleMarkdown = ({
         <BlockContent blocks={blocks} onOpenLink={openLink} showCodeCopy={showCodeCopy} />
       </div>
       {isLong && !expanded && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 h-14 bg-gradient-to-t from-panel to-transparent" />
+        <div
+          className={cn(
+            'pointer-events-none absolute inset-x-0 bottom-6 h-14 bg-gradient-to-t to-transparent',
+            fadeClassName
+          )}
+        />
       )}
       {(isLong || truncated) && (
         <div className="mt-1.5 flex items-center gap-3">

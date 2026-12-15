@@ -114,7 +114,7 @@ export const ChatNodeMessageCard = ({
           </time>
         )}
       </div>
-      <CollapsibleMarkdown text={delivery.body} />
+      <CollapsibleMarkdown text={delivery.body} fadeClassName="from-fill-1" />
     </div>
   )
 }
@@ -136,7 +136,7 @@ export const OutgoingMessageRow = ({
 
   return (
     <div className="max-w-[92%] rounded-[var(--as-radius-sm)] border border-line/70 bg-panel text-[12px]">
-      <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+      <div className="flex min-w-0 items-center gap-1.5 px-2.5 py-1.5">
         <button
           type="button"
           disabled={!hasBody}
@@ -144,7 +144,7 @@ export const OutgoingMessageRow = ({
           onClick={() => setOpen((v) => !v)}
           className={cn(
             'flex shrink-0 items-center gap-1.5 text-left text-muted',
-            hasBody && 'hover:text-ink'
+            hasBody && 'cursor-pointer hover:text-ink'
           )}
         >
           {hasBody &&
@@ -160,10 +160,19 @@ export const OutgoingMessageRow = ({
           )}
           <span>{isReport ? '汇报至' : '发送至'}</span>
         </button>
-        <PeerName peer={peer} onSelectNode={onSelectNode} />
-        <span className="ml-auto inline-flex">
+        <div className="min-w-0 flex-1 truncate">
+          <PeerName peer={peer} onSelectNode={onSelectNode} />
+        </div>
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-hidden="true"
+          disabled={!hasBody}
+          onClick={() => setOpen((v) => !v)}
+          className={cn('inline-flex shrink-0', hasBody && 'cursor-pointer')}
+        >
           <DeliveryStatusIcon delivery={outgoing.delivery} />
-        </span>
+        </button>
       </div>
       {hasBody && open && (
         <div className="border-t border-line/60 px-2.5 py-2">
