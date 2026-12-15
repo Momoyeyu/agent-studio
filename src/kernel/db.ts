@@ -21,6 +21,7 @@ import type {
   Task,
   UserReport,
 } from '../shared/types.ts'
+import { migrateNodeDrafts } from './db-drafts.ts'
 import {
   NODE_COLUMNS,
   type NodeRow,
@@ -41,6 +42,7 @@ import {
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
 import { migrateWorktreeColumns } from './db-worktree.ts'
+import { normalizeTopologyRoles, reparentNodeInForest } from './topology-roles.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 
@@ -218,6 +220,8 @@ export class StudioDb {
     migrateUniqueNodeSession(this)
     migrateWorktreeColumns(this.db)
     this.db.exec(SCHEMA_INDEXES)
+    migrateNodeDrafts(this.db)
+    normalizeTopologyRoles(this)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
       this.captureCrashRecoverySnapshot()
@@ -603,29 +607,6 @@ export class StudioDb {
     return Number(row?.max_order ?? -1) + 1
   }
 
-  private reindexSiblings(orderedIds: string[], now: number) {
-    const stmt = this.prepare(
-      'UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order != ?'
-    )
-    for (let i = 0; i < orderedIds.length; i++) {
-      const id = orderedIds[i]
-      if (id) stmt.run(i, now, id, i)
-    }
-  }
-
-  private listChildrenIds(taskId: string, parentId: string | null): string[] {
-    const rows = (
-      parentId === null
-        ? this.prepare(
-            'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY sort_order ASC, created_at ASC'
-          ).all(taskId)
-        : this.prepare(
-            'SELECT id FROM nodes WHERE task_id = ? AND parent_id = ? ORDER BY sort_order ASC, created_at ASC'
-          ).all(taskId, parentId)
-    ) as Array<{ id: string }>
-    return rows.map((r) => String(r.id))
-  }
-
   createNode(
     input: Omit<AgentNode, 'id' | 'created_at' | 'updated_at' | 'unread_count' | 'sort_order'> & {
       id?: string
@@ -802,172 +783,19 @@ export class StudioDb {
     })
   }
 
-  private hasChildren(taskId: string, parentId: string): boolean {
-    const row = this.prepare('SELECT 1 FROM nodes WHERE task_id = ? AND parent_id = ? LIMIT 1').get(
-      taskId,
-      parentId
-    )
-    return Boolean(row)
-  }
-
-  private setRoleIfChanged(id: string, role: NodeRole, now: number): void {
-    this.prepare('UPDATE nodes SET role = ?, updated_at = ? WHERE id = ? AND role != ?').run(
-      role,
-      now,
-      id,
-      role
-    )
-  }
-
-  private appendChild(taskId: string, parentId: string, nodeId: string, now: number): void {
-    const sortOrder = this.nextSiblingOrder(taskId, parentId)
-    this.prepare('UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?').run(
-      parentId,
-      sortOrder,
-      now,
-      nodeId
-    )
-  }
-
-  private refreshFormerParent(task: Task, oldParentId: string | null, now: number): void {
-    if (!oldParentId) return
-    if (oldParentId !== task.root_node_id && !this.hasChildren(task.id, oldParentId)) {
-      this.setRoleIfChanged(oldParentId, 'worker', now)
-    }
-    this.reindexSiblings(this.listChildrenIds(task.id, oldParentId), now)
-  }
-
-  private assertNotMovingUnderDescendant(
-    node: AgentNode,
-    parentId: string,
-    targetName: string
-  ): void {
-    const stmt = this.prepare('SELECT parent_id FROM nodes WHERE id = ?')
-    const seen = new Set<string>()
-    let cursor: string | null = parentId
-    while (cursor && !seen.has(cursor)) {
-      if (cursor === node.id) {
-        throw new Error(`Cannot move "${node.name}" under its own descendant "${targetName}"`)
-      }
-      seen.add(cursor)
-      const row = stmt.get(cursor) as Row | undefined
-      cursor = row?.parent_id ? String(row.parent_id) : null
-    }
-  }
-
-  private moveNodeBeside(
-    task: Task,
-    node: AgentNode,
-    target: AgentNode,
-    side: 'before' | 'after',
-    now: number
-  ): boolean {
-    if (node.id === task.root_node_id) {
-      throw new Error('Cannot reorder the top-level boss as a sibling')
-    }
-    if (target.parent_id === null) {
-      throw new Error('Cannot insert a sibling before or after the top-level boss')
-    }
-    const destParentId = target.parent_id
-    const oldParentId = node.parent_id
-    const reorderedOnly = destParentId === oldParentId
-    if (!reorderedOnly) this.assertNotMovingUnderDescendant(node, destParentId, target.name)
-
-    const siblings = this.listChildrenIds(task.id, destParentId).filter((id) => id !== node.id)
-    const anchorIdx = siblings.indexOf(target.id)
-    if (anchorIdx === -1) throw new Error(`Anchor sibling not found: ${target.id}`)
-    siblings.splice(side === 'before' ? anchorIdx : anchorIdx + 1, 0, node.id)
-
-    if (!reorderedOnly) {
-      this.prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?').run(
-        destParentId,
-        now,
-        node.id
-      )
-      this.setRoleIfChanged(destParentId, 'leader', now)
-      this.refreshFormerParent(task, oldParentId, now)
-    }
-    this.reindexSiblings(siblings, now)
-    this.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, task.id)
-    return reorderedOnly
-  }
-
-  private promoteTargetToRoot(
-    taskId: string,
-    node: AgentNode,
-    target: AgentNode,
-    now: number
-  ): void {
-    const oldTargetParentId = target.parent_id
-    this.prepare(
-      "UPDATE nodes SET parent_id = NULL, role = 'leader', sort_order = 0, updated_at = ? WHERE id = ?"
-    ).run(now, target.id)
-    this.appendChild(taskId, target.id, node.id, now)
-    this.prepare('UPDATE tasks SET root_node_id = ?, updated_at = ? WHERE id = ?').run(
-      target.id,
-      now,
-      taskId
-    )
-
-    this.setRoleIfChanged(node.id, this.hasChildren(taskId, node.id) ? 'leader' : 'worker', now)
-    if (oldTargetParentId && oldTargetParentId !== target.id && oldTargetParentId !== node.id) {
-      const role = this.hasChildren(taskId, oldTargetParentId) ? 'leader' : 'worker'
-      this.setRoleIfChanged(oldTargetParentId, role, now)
-      this.reindexSiblings(this.listChildrenIds(taskId, oldTargetParentId), now)
-    }
-    this.reindexSiblings(this.listChildrenIds(taskId, target.id), now)
-  }
-
-  private moveNodeInside(task: Task, node: AgentNode, target: AgentNode, now: number): boolean {
-    if (node.parent_id === target.id) return false
-    this.assertNotMovingUnderDescendant(node, target.id, target.name)
-
-    const oldParentId = node.parent_id
-    this.appendChild(task.id, target.id, node.id, now)
-    this.setRoleIfChanged(target.id, 'leader', now)
-    this.refreshFormerParent(task, oldParentId, now)
-    this.reindexSiblings(this.listChildrenIds(task.id, target.id), now)
-    this.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, task.id)
-    return true
-  }
-
   reparentNode(
     taskId: string,
     nodeId: string,
     targetId: string,
     position: NodeMovePosition = 'inside'
-  ): { task: Task; node: AgentNode; promotedRoot: boolean; reorderedOnly: boolean } {
-    return this.transaction(() => {
-      const task = this.getTask(taskId)
-      if (!task) throw new Error(`Task not found: ${taskId}`)
-      const node = this.getNode(nodeId)
-      const target = this.getNode(targetId)
-      if (!node || node.task_id !== taskId) throw new Error(`Node not found in task: ${nodeId}`)
-      if (!target || target.task_id !== taskId) {
-        throw new Error(`Target node not found in task: ${targetId}`)
-      }
-      if (node.id === target.id) {
-        throw new Error(`Cannot move "${node.name}" relative to itself`)
-      }
-
-      const now = Date.now()
-      let promotedRoot = false
-      let reorderedOnly = false
-
-      if (position === 'before' || position === 'after') {
-        reorderedOnly = this.moveNodeBeside(task, node, target, position, now)
-      } else if (node.id === task.root_node_id) {
-        this.promoteTargetToRoot(taskId, node, target, now)
-        promotedRoot = true
-      } else if (!this.moveNodeInside(task, node, target, now)) {
-        return { task, node, promotedRoot: false, reorderedOnly: false }
-      }
-
-      const updatedTask = this.getTask(taskId)
-      const updatedNode = this.getNode(node.id)
-      if (!updatedTask || !updatedNode) throw new Error('Failed to reload reparented node')
-      return { task: updatedTask, node: updatedNode, promotedRoot, reorderedOnly }
-    })
+  ): {
+    task: Task
+    node: AgentNode
+    promotedRoot: boolean
+    reorderedOnly: boolean
+    anchorChanged: boolean
+  } {
+    return reparentNodeInForest(this, taskId, nodeId, targetId, position)
   }
 
   listPresets(): CommandPreset[] {
