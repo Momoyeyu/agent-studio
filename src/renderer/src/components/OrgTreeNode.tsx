@@ -149,7 +149,7 @@ const NodeMenuItems = ({
 }) => (
   <>
     <ContextMenuItem icon={<UserPlus />} onSelect={() => controller.recruit(node)}>
-      招聘子节点
+      招聘子 Agent
     </ContextMenuItem>
     <ContextMenuItem icon={<Pencil />} onSelect={() => controller.renameFromMenu(node)}>
       重命名
@@ -326,7 +326,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
               <IconButton
                 size="xs"
                 draggable={false}
-                tooltip="招聘子节点"
+                tooltip="招聘子 Agent"
                 tooltipSide="right"
                 onClick={(e) => {
                   e.stopPropagation()

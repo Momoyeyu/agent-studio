@@ -117,7 +117,7 @@ export const WorkspaceEmptyState = ({
         hasRootNode ? (
           <Button onClick={onRecruit}>
             <UserPlus />
-            招聘子节点
+            新建顶层 Agent
           </Button>
         ) : undefined
       }
