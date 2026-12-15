@@ -1,5 +1,6 @@
 import type { AgentNode } from '../../shared/types.ts'
 import {
+  clearAgentSidebarFilter,
   collectAncestorIds,
   orgCollapsedStorageKey,
   parseCollapsedIds,
@@ -23,7 +24,9 @@ export const revealNodeInSidebar = (
   nodes: readonly Pick<AgentNode, 'id' | 'parent_id'>[]
 ): void => {
   const ancestorIds = collectAncestorIds(new Map(nodes.map((node) => [node.id, node])), nodeId)
+  clearAgentSidebarFilter(taskId)
   try {
+    // Persist attention-filter reset too so cross-task jumps reveal the node before React re-renders.
     window.localStorage.removeItem(sidebarAttentionStorageKey(taskId))
     window.localStorage.setItem(
       orgCollapsedStorageKey(taskId),

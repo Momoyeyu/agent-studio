@@ -13,6 +13,7 @@ import {
 } from '../../src/renderer/src/components/onboarding/star-card-state.ts'
 import {
   orgCollapsedStorageKey,
+  SIDEBAR_CLEAR_FILTER_EVENT,
   sidebarAttentionStorageKey,
 } from '../../src/renderer/src/components/org-tree-filter.ts'
 import {
@@ -109,9 +110,11 @@ describe('sidebar reveal for notification navigation', () => {
     expect(JSON.parse(storage.getItem(orgCollapsedStorageKey('t1')) ?? '[]')).toEqual([
       'sibling-parent',
     ])
-    expect(events).toHaveLength(1)
-    expect(events[0]?.type).toBe(REVEAL_NODE_EVENT)
-    expect(events[0]?.detail).toEqual({
+    expect(events).toHaveLength(2)
+    expect(events[0]?.type).toBe(SIDEBAR_CLEAR_FILTER_EVENT)
+    expect(events[0]?.detail).toEqual({ taskId: 't1' })
+    expect(events[1]?.type).toBe(REVEAL_NODE_EVENT)
+    expect(events[1]?.detail).toEqual({
       taskId: 't1',
       nodeId: 'worker',
       ancestorIds: ['lead', 'root'],
