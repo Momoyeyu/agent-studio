@@ -4,18 +4,19 @@ import {
   ChevronRight,
   Image as ImageIcon,
   LoaderCircle,
+  Pencil,
   Sparkles,
-  Wrench,
 } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
-import { cn } from '@/ui'
+import { cn, IconButton } from '@/ui'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
 import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
+import { ChatProcessGroup } from './ChatProcessGroup.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
-import { CollapsibleMarkdown } from './CollapsibleMarkdown.tsx'
 import type { LocalChatEcho } from './chat-echo.ts'
 import {
   buildChatEntries,
@@ -78,7 +79,7 @@ const SegmentDivider = ({ segment }: { segment: ChatSessionSegment }) => {
         type="button"
         onClick={() => segment.note && setOpen((v) => !v)}
         className={cn(
-          'flex items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-faint',
+          'flex items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-faint select-none',
           segment.note && 'cursor-pointer hover:text-muted'
         )}
       >
@@ -87,91 +88,9 @@ const SegmentDivider = ({ segment }: { segment: ChatSessionSegment }) => {
         {segment.note && (open ? <ChevronDown size={11} /> : <ChevronRight size={11} />)}
       </button>
       {open && segment.note && (
-        <div className="max-w-xl rounded-[var(--as-radius-sm)] border border-line bg-panel px-3 py-2 text-[12px] whitespace-pre-wrap text-muted">
+        <div className="max-w-xl rounded-[var(--as-radius-sm)] border border-line bg-panel px-3 py-2 text-[12px] whitespace-pre-wrap text-muted select-text cursor-text">
           {segment.note}
         </div>
-      )}
-    </div>
-  )
-}
-
-const toolStatusLabel = (status: string | undefined): string => {
-  if (status === 'running') return '运行中'
-  if (status === 'error') return '失败'
-  return ''
-}
-
-const ToolStepDetail = ({ item }: { item: ChatTimelineItem }) => {
-  const tool = item.tool
-  const statusText = toolStatusLabel(tool?.status)
-  return (
-    <div className="space-y-1 border-l border-line pl-3">
-      <div className="flex items-center gap-2 text-[12px]">
-        <span className={cn('font-mono', tool?.status === 'error' ? 'text-danger' : 'text-ink')}>
-          {tool?.name ?? 'tool'}
-        </span>
-        {statusText && <span className="text-faint">{statusText}</span>}
-      </div>
-      {tool?.summary && <div className="text-[12px] break-words text-muted">{tool.summary}</div>}
-      {tool?.input_excerpt && (
-        <pre className="as-scroll overflow-x-auto rounded-[4px] bg-fill-1 p-2 font-mono text-[11.5px] text-muted">
-          {tool.input_excerpt}
-        </pre>
-      )}
-      {tool?.output_tail && (
-        <pre className="as-scroll overflow-x-auto rounded-[4px] bg-fill-1 p-2 font-mono text-[11.5px] text-faint">
-          {tool.output_tail}
-        </pre>
-      )}
-    </div>
-  )
-}
-
-const ToolGroup = ({ items }: { items: ChatTimelineItem[] }) => {
-  const [open, setOpen] = useState(false)
-  const runningCount = items.filter((i) => i.tool?.status === 'running').length
-  const label =
-    items.length === 1
-      ? items[0]?.tool?.summary || items[0]?.tool?.name || '1 个步骤'
-      : `${items.length} 个步骤`
-  return (
-    <div className="rounded-[var(--as-radius-sm)] border border-line/80 bg-fill-1/60">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-muted hover:text-ink"
-      >
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <Wrench size={12} aria-hidden="true" className="text-faint" />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {runningCount > 0 && <span className="text-[11px] text-accent">执行中…</span>}
-      </button>
-      {open && (
-        <div className="space-y-2.5 border-t border-line/70 px-3 py-2.5">
-          {items.map((item) => (
-            <ToolStepDetail key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const ThinkingRow = ({ text }: { text: string }) => {
-  const [open, setOpen] = useState(false)
-  const firstLine = text.trim().split('\n')[0] ?? ''
-  return (
-    <div className="text-[12px] text-faint">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 text-left hover:text-muted"
-      >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <span className="truncate italic">{firstLine ? `思考：${firstLine}` : '思考过程'}</span>
-      </button>
-      {open && (
-        <div className="mt-1 border-l border-line pl-3 whitespace-pre-wrap text-muted">{text}</div>
       )}
     </div>
   )
@@ -182,7 +101,7 @@ const EchoStatusIcon = ({ status }: { status: LocalChatEcho['status'] }) => (
     role="status"
     aria-label={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
     title={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
-    className="inline-flex items-center text-faint"
+    className="inline-flex items-center text-faint select-none"
   >
     {status === 'sending' ? (
       <LoaderCircle size={12} className="motion-safe:animate-spin" aria-hidden="true" />
@@ -196,21 +115,23 @@ const UserBubble = ({
   text,
   status,
   projectRootDir,
+  onEditPrompt,
 }: {
   text: string
   status?: LocalChatEcho['status']
   projectRootDir: string | null
+  onEditPrompt?: (text: string) => void
 }) => {
   const images = useMemo(() => extractClipboardPaths(text), [text])
   const blocks = useMemo(() => parseMarkdown(text), [text])
   const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
   return (
-    <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink">
+    <div className="flex flex-col items-end gap-1">
+      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
         <BlockContent blocks={blocks} onOpenLink={openLink} />
       </div>
       {images.length > 0 && (
-        <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
+        <div className="flex max-w-[85%] flex-wrap justify-end gap-2 select-none">
           {images.map((rel) => (
             <ClipboardImageThumb
               key={rel}
@@ -220,31 +141,63 @@ const UserBubble = ({
           ))}
         </div>
       )}
-      {status && <EchoStatusIcon status={status} />}
+      <div className="flex items-center gap-0.5 select-none">
+        {status && <EchoStatusIcon status={status} />}
+        {onEditPrompt && (
+          <IconButton
+            size="xs"
+            tooltip="重新编辑"
+            tooltipSide="top"
+            aria-label="重新编辑"
+            onClick={() => onEditPrompt(text)}
+            className="h-6 w-6 text-faint hover:text-ink"
+          >
+            <Pencil />
+          </IconButton>
+        )}
+        <ChatCopyButton text={text} />
+      </div>
     </div>
   )
 }
+
+const AssistantResult = ({ item }: { item: ChatTimelineItem }) => (
+  <div>
+    <ChatMarkdown text={item.text} truncated={item.truncated} showCodeCopy />
+    <div className="mt-1 flex items-center select-none">
+      <ChatCopyButton text={item.text} />
+    </div>
+  </div>
+)
 
 interface EntryBodyProps {
   entry: ChatTimelineEntry
   projectRootDir: string | null
   nodes: readonly ChatNodeLookup[]
   onSelectNode?: (nodeId: string) => void
+  onEditPrompt?: (text: string) => void
 }
 
-const EntryBody = ({ entry, projectRootDir, nodes, onSelectNode }: EntryBodyProps) => {
-  if (entry.kind === 'tools') return <ToolGroup items={entry.items} />
+const EntryBody = ({
+  entry,
+  projectRootDir,
+  nodes,
+  onSelectNode,
+  onEditPrompt,
+}: EntryBodyProps) => {
+  if (entry.kind === 'process') {
+    return <ChatProcessGroup items={entry.items} nodes={nodes} onSelectNode={onSelectNode} />
+  }
   const { item } = entry
   if (item.outgoing) {
     return <OutgoingMessageRow outgoing={item.outgoing} nodes={nodes} onSelectNode={onSelectNode} />
   }
   if (item.kind === 'user') {
-    return <UserBubble text={item.text} projectRootDir={projectRootDir} />
+    return (
+      <UserBubble text={item.text} projectRootDir={projectRootDir} onEditPrompt={onEditPrompt} />
+    )
   }
-  if (item.kind === 'assistant') {
-    return <CollapsibleMarkdown text={item.text} truncated={item.truncated} showCodeCopy />
-  }
-  if (item.kind === 'thinking') return <ThinkingRow text={item.text} />
+  if (item.kind === 'assistant') return <AssistantResult item={item} />
   if (item.deliveries?.length) {
     return (
       <div className="space-y-2">
@@ -270,6 +223,7 @@ interface ChatTimelineProps {
   projectRootDir: string | null
   nodes: readonly ChatNodeLookup[]
   onSelectNode?: (nodeId: string) => void
+  onEditPrompt?: (text: string) => void
 }
 
 export const ChatTimeline = memo(function ChatTimeline({
@@ -279,13 +233,14 @@ export const ChatTimeline = memo(function ChatTimeline({
   projectRootDir,
   nodes,
   onSelectNode,
+  onEditPrompt,
 }: ChatTimelineProps) {
   const entries = useMemo(() => buildChatEntries(items), [items])
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
   let lastSegmentId: string | null = null
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3.5 select-text">
       {entries.map((entry) => {
         const first = entry.kind === 'item' ? entry.item : entry.items[0]
         const segId = first?.segment_id ?? null
@@ -299,6 +254,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               projectRootDir={projectRootDir}
               nodes={nodes}
               onSelectNode={onSelectNode}
+              onEditPrompt={onEditPrompt}
             />
           </div>
         )
@@ -309,6 +265,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           text={echo.text}
           status={echo.status}
           projectRootDir={projectRootDir}
+          onEditPrompt={onEditPrompt}
         />
       ))}
     </div>
