@@ -25,18 +25,19 @@ Multiple submodules of one shared goal belong in a single Task with multiple Lea
 ## Recruit & configure nodes
 
 ```bash
-studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <model>]
-               [--mode <mode>] [--command "<cmd>"] [--role leader|worker]
+studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <model>]
+               [--mode <mode>] [--command "<cmd>"]
                [--cwd <dir>] [--brief "<text>"] [--no-start]
                [--worktree [--base <ref>]]
 ```
 
 - `--preset` accepts a built-in preset ID, display name, or registered alias. Omit `--model` to use the CLI's default model.
+- `--parent` defaults to the calling node; pass `--root` to recruit a top-level peer node in the same Task for independent parallel streams.
 - `--mode` is CLI-specific: `default`, `auto`, `plan`, `accept-edits`, or `full-access`. Check `studio list-presets --json` for what each preset supports; unsupported modes fall back to the CLI's default behavior.
 - `--command` overrides the launch command (rarely needed; prefer `--preset` or a registered alias). Never pass manual session persistence or resume flags (`--session-id`, `--resume`, `--no-session-persistence`, `CLAUDE_CODE_*`) — the kernel manages sessions automatically.
-- `--brief` delivers an initial task brief once the node starts; `--no-start` creates the node without launching its PTY.
+- `--brief` delivers an initial task brief once the node starts (write a self-contained 5-part brief: Goal, Inputs & Context, Scope & Non-goals, Verification, Integration); `--no-start` creates the node without launching its PTY.
 - `--worktree [--base <ref>]` creates an isolated Git worktree and `studio/<task-slug>/<node-slug>-<shortId>` branch under `.agent-studio/tasks/<task-id>/worktrees/` (off by default). `--base` requires `--worktree`, `--worktree` cannot be combined with `--cwd`, and non-Git projects fail explicitly instead of falling back to the project directory. Output prints the assigned `cwd` and `branch` (`--json` includes `cwd`, `worktree_branch`, and `branch`).
-- Recruiting a child automatically promotes a `worker` to `leader`.
+- Roles are derived from topology: a leaf node is a `worker`, and recruiting a child automatically makes its parent a `leader`.
 
 ### Custom CLI aliases
 
