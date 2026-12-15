@@ -22,6 +22,7 @@ import {
   isCurrentLiveNode,
   type LiveNode,
   type PtyManagerEvents,
+  QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
@@ -76,7 +77,11 @@ export class PtyManager {
       events,
       this.lifecycle
     )
-    this.drafts = new NodeDraftStore(db, this.liveNodes, this.screen, events.onDraftRestored)
+    this.drafts = new NodeDraftStore(db, this.liveNodes, this.screen, (nodeId, taskId, chars) => {
+      const entry = this.liveNodes.get(nodeId)
+      if (entry) this.readiness.scheduleQuietCheck(entry, QUIET_SETTLE_MS)
+      events.onDraftRestored?.(nodeId, taskId, chars)
+    })
     this.input = new PtyInputController(
       this.liveNodes,
       this.screen,

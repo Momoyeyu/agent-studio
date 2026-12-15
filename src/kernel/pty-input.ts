@@ -211,6 +211,7 @@ export class PtyInputController {
     }
 
     if (options.interrupt) {
+      liveNode.promptDraft = ''
       liveNode.userDraftChars = 0
       liveNode.userTyping = false
       liveNode.userComposing = false
@@ -245,6 +246,8 @@ export class PtyInputController {
           verifySubmit: options.verifySubmit,
         })
         if (!submitResult.blockedBy) {
+          liveNode.promptDraft = ''
+          liveNode.userDraftChars = 0
           liveNode.lastSubmitAt = Date.now()
           liveNode.activeOutputChars = 0
           this.readiness.setStatus(nodeId, 'running')
@@ -344,6 +347,8 @@ export class PtyInputController {
       await writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text, 120)
       if (input.submit !== false) {
         await writeStep(enterKey, delayMs)
+        liveNode.promptDraft = ''
+        liveNode.userDraftChars = 0
         liveNode.lastSubmitAt = Date.now()
         this.sessions.recordSubmittedPrompt(liveNode, text)
       }
