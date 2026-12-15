@@ -15,6 +15,10 @@ interface MoveResult {
 
 const recruit: CommandHandler = async ({ positional, flags, out }) => {
   const worktree = flags.worktree === true
+  const root = flags.root === true
+  if (root && flags.parent !== undefined) {
+    throw new Error('--root cannot be combined with --parent')
+  }
   if (flags.base !== undefined && !worktree) {
     throw new Error('--base requires --worktree')
   }
@@ -36,11 +40,11 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
   const node = await rpc<AgentNode>('node.recruit', {
     name: flags.name ?? positional[0] ?? '',
     parent: flags.parent,
+    root: root || undefined,
     preset: flags.preset,
     model: flags.model,
     mode,
     startup_command: startupCommand,
-    role: flags.role,
     cwd: flags.cwd,
     brief: flags.brief,
     worktree: worktree || undefined,
@@ -105,12 +109,9 @@ const rename: CommandHandler = async ({ positional, out }) => {
   out(node, () => console.log(`Renamed ${target} -> ${node.name} (${node.id})`))
 }
 
-const formatMove = ({ task, node, promoted_root, reordered_only }: MoveResult): string => {
-  if (promoted_root) {
-    return `Promoted ${task.root_node_id} to root leader; moved ${node.name} (${node.id}) under it (role=${node.role})`
-  }
+const formatMove = ({ node, reordered_only }: MoveResult): string => {
   if (reordered_only) {
-    return `Reordered ${node.name} (${node.id}) -> order=${node.sort_order}`
+    return `Reordered ${node.name} (${node.id}) -> parent=${node.parent_id} order=${node.sort_order}`
   }
   return `Moved ${node.name} (${node.id}) -> parent=${node.parent_id} role=${node.role} order=${node.sort_order}`
 }

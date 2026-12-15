@@ -97,7 +97,11 @@ export class SessionBindingArbiter {
 
   appendPromptDraft(liveNode: LiveNode, rawText: string): void {
     if (!rawText) return
-    const cleaned = stripTerminalInputControls(rawText.replace(/\r?\n+/g, ' '))
+    const cleaned = rawText
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => stripTerminalInputControls(line))
+      .join('\n')
     if (!cleaned) return
     liveNode.promptDraft = (liveNode.promptDraft + cleaned).slice(-MAX_PROMPT_DRAFT_CHARS)
   }
@@ -215,7 +219,7 @@ export class SessionBindingArbiter {
         ? (model) => {
             if (!isEntryActive()) return
             const current = this.db.getNode(nodeId)
-            if (!current || current.model?.trim()) return
+            if (!current) return
             const sessionId = options.getLiveRef()?.boundSessionId ?? current.session_id
             if (sessionId) this.modelSessionIds.set(nodeId, sessionId)
             if (current.detected_model === model && current.detected_model_source === 'session') {
@@ -233,8 +237,11 @@ export class SessionBindingArbiter {
 
   private dropStaleSessionModel(nodeId: string, node: AgentNode, nextSessionId: string): void {
     if (node.detected_model_source !== 'session') return
-    const ownerSession = this.modelSessionIds.get(nodeId)
-    if (ownerSession && ownerSession === nextSessionId) return
+    const ownerSession = this.modelSessionIds.get(nodeId) ?? node.session_id?.trim()
+    if (ownerSession && ownerSession === nextSessionId) {
+      this.modelSessionIds.set(nodeId, nextSessionId)
+      return
+    }
     this.modelSessionIds.delete(nodeId)
     this.db.updateNode(nodeId, staticModelFields(this.db, node))
   }

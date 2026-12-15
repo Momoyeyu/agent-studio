@@ -16,7 +16,6 @@ import type {
   NodeKeyInput,
   NodeKeyResult,
   NodeMovePosition,
-  NodeRole,
   PermissionMode,
   Project,
   ProjectGitInfo,
@@ -43,6 +42,7 @@ import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
+import { finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
 import {
   createUserReport,
   deleteUserReport,
@@ -182,17 +182,15 @@ export class StudioService {
 
   staticModelFields(
     presetId: string,
-    model: string | null,
+    _model: string | null,
     startupCommand: string | null,
     presets: CommandPreset[]
   ) {
-    const detected = model?.trim()
-      ? null
-      : detectStaticNodeModel(
-          this.db,
-          { preset_id: presetId, startup_command: startupCommand },
-          presets
-        )
+    const detected = detectStaticNodeModel(
+      this.db,
+      { preset_id: presetId, startup_command: startupCommand },
+      presets
+    )
     return {
       detected_model: detected,
       detected_model_source: detected ? ('config' as const) : null,
@@ -203,7 +201,7 @@ export class StudioService {
     for (const node of nodes) {
       if (this.staticModelProbed.has(node.id)) continue
       this.staticModelProbed.add(node.id)
-      if (node.model?.trim() || node.detected_model || node.detected_model_source) continue
+      if (node.detected_model || node.detected_model_source) continue
       const detected = detectStaticNodeModel(this.db, node, presets)
       if (detected) {
         this.db.updateNode(node.id, {
@@ -536,8 +534,8 @@ export class StudioService {
       id: rootId,
       task_id: task.id,
       parent_id: null,
-      name: input.root_name?.trim() || 'boss',
-      role: 'leader',
+      name: input.root_name?.trim() || 'worker',
+      role: 'worker',
       emoji: null,
       preset_id: presetId,
       model: rootModel,
@@ -606,11 +604,19 @@ export class StudioService {
 
   async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
     const task = this.requireTask(input.task_id)
-    const parent =
-      input.parent_id !== undefined && input.parent_id !== null
-        ? this.resolveNode(task.id, input.parent_id, callerId)
-        : this.requireNode(callerId ?? task.root_node_id)
-    if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
+    if (input.root === true && input.parent_id) {
+      throw new Error('Cannot combine --root with a parent node')
+    }
+    let parent: AgentNode | null = null
+    if (input.root !== true) {
+      parent =
+        input.parent_id !== undefined && input.parent_id !== null
+          ? this.resolveNode(task.id, input.parent_id, callerId)
+          : this.requireNode(callerId ?? task.root_node_id)
+      if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
+    }
+    const reference = parent ?? this.requireNode(task.root_node_id)
+    const project = this.requireProject(task.project_id)
 
     const startupCommand = input.startup_command?.trim() || null
     const presets = this.db.listPresets()
@@ -618,17 +624,16 @@ export class StudioService {
       presets,
       input.preset_id,
       startupCommand,
-      parent.preset_id !== 'custom' ? parent.preset_id : ''
+      reference.preset_id !== 'custom' ? reference.preset_id : ''
     )
-    const role: NodeRole = input.role ?? 'worker'
     const mode: PermissionMode = startupCommand
       ? 'default'
-      : (input.mode ?? parent.mode ?? 'default')
+      : (input.mode ?? reference.mode ?? 'default')
     const name = this.uniqueNodeName(task.id, input.name)
     const ws = resolveRecruitWorkspace(
-      this.requireProject(task.project_id),
+      project,
       task,
-      parent,
+      { cwd: parent?.cwd ?? project.root_dir },
       name,
       input
     )
@@ -636,9 +641,9 @@ export class StudioService {
 
     const { node } = this.db.createNode({
       task_id: task.id,
-      parent_id: parent.id,
+      parent_id: parent?.id ?? null,
       name,
-      role,
+      role: 'worker',
       emoji: null,
       preset_id: presetId,
       model: nodeModel,
@@ -660,7 +665,7 @@ export class StudioService {
       await this.send(
         {
           task_id: task.id,
-          from_node_id: callerId ?? parent.id,
+          from_node_id: callerId ?? parent?.id ?? null,
           targets: [node.id],
           body: input.brief.trim(),
           kind: 'send',
@@ -698,14 +703,14 @@ export class StudioService {
   ): { task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean } {
     const source = this.resolveNode(taskId, target, callerId)
     const dest = this.resolveNode(taskId, destination, callerId)
-    const { task, node, promotedRoot, reorderedOnly } = this.db.reparentNode(
+    const { task, node, promotedRoot, reorderedOnly, anchorChanged } = this.db.reparentNode(
       taskId,
       source.id,
       dest.id,
       position
     )
     this.emit.nodes(taskId, this.syncTaskManifest(task))
-    if (promotedRoot) this.emit.tasks(task.project_id)
+    if (anchorChanged) this.emit.tasks(task.project_id)
     return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
   }
 
@@ -717,10 +722,15 @@ export class StudioService {
     return updated
   }
 
-  async restartNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
+  async restartNode(
+    taskId: string,
+    target: string,
+    callerId?: string | null,
+    options?: { applyModelOverride?: boolean }
+  ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
     await this.pty.stop(node.id)
-    await this.pty.start(node.id)
+    await this.pty.start(node.id, options)
     return this.requireNode(node.id)
   }
 
@@ -777,53 +787,19 @@ export class StudioService {
   ): Promise<{ deleted_ids: string[] }> {
     const task = this.requireTask(taskId)
     const node = this.resolveNode(taskId, target, options.callerId)
-    if (node.id === task.root_node_id) {
-      throw new Error('Cannot delete the root leader; delete the task instead')
-    }
-    const all = this.db.listNodes(taskId)
-    const childrenByParent = new Map<string, AgentNode[]>()
-    for (const n of all) {
-      if (!n.parent_id) continue
-      const siblings = childrenByParent.get(n.parent_id)
-      if (siblings) siblings.push(n)
-      else childrenByParent.set(n.parent_id, [n])
-    }
-    const toDelete: AgentNode[] = []
-    const collect = (current: AgentNode) => {
-      toDelete.push(current)
-      for (const child of childrenByParent.get(current.id) ?? []) collect(child)
-    }
-    collect(node)
-    if (toDelete.length > 1 && !options.recursive) {
-      const children = toDelete
-        .slice(1)
-        .map((n) => n.name)
-        .join(', ')
-      throw new Error(
-        `Node "${node.name}" has child nodes (${children}); pass --recursive to delete the subtree`
-      )
-    }
-    const deletedIds = new Set<string>()
-    for (const item of toDelete) {
+    const plan = planNodeDeletion(task, node, this.db.listNodes(taskId), options.recursive)
+    for (const item of plan.toDelete) {
       await this.pty.stop(item.id)
       this.handoffCoordinator.forget(item.id)
       this.staticModelProbed.delete(item.id)
       this.clearInteractionState(item.id)
-      deletedIds.add(item.id)
     }
-    const orderedIds = toDelete.map((n) => n.id).reverse()
-    this.db.deleteNodes(taskId, orderedIds)
-    if (
-      node.parent_id &&
-      node.parent_id !== task.root_node_id &&
-      (childrenByParent.get(node.parent_id) ?? []).every((n) => deletedIds.has(n.id))
-    ) {
-      this.db.updateNode(node.parent_id, { role: 'worker' })
-    }
+    finalizeNodeDeletion(this.db, task, plan)
     this.emit.nodes(taskId, this.syncTaskManifest(task))
+    if (plan.anchorRemoved) this.emit.tasks(task.project_id)
     if (options.cleanupWorktrees)
-      cleanupManagedWorktrees(this.requireProject(task.project_id).root_dir, toDelete)
-    return { deleted_ids: orderedIds }
+      cleanupManagedWorktrees(this.requireProject(task.project_id).root_dir, plan.toDelete)
+    return { deleted_ids: plan.orderedIds }
   }
 
   status(taskId: string, target?: string, callerId?: string | null) {

@@ -1,5 +1,6 @@
 import type { AgentNode, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import type { ResumeTargetOptions } from './launch-args.ts'
 import { buildNodeLaunch, resolveSessionCapturePreset } from './presets.ts'
 import { locateSessionTranscripts } from './session-capture/transcripts.ts'
 
@@ -30,7 +31,7 @@ export const hasSessionTranscriptOnDisk = (
 export const buildLaunchWithTranscriptGuard = (
   db: StudioDb,
   node: AgentNode,
-  options: { resume?: boolean } = {}
+  options: ResumeTargetOptions = {}
 ): ResolvedLaunch =>
   buildNodeLaunch(db, node, {
     ...options,

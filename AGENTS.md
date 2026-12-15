@@ -21,7 +21,7 @@ Agent Studio is an MIT-licensed, AI-native desktop workspace for hierarchical `l
 ## Core Invariants
 
 1. **Zero startup prompt injection**: Starting a node injects only `AGENT_STUDIO_*` env vars and prepends the `studio` shim directory to `PATH`. Orchestration behavior lives in `skills/agent-studio/SKILL.md`.
-2. **Hierarchy & roles**: Root is always `leader`. Any node with children is a `leader`. Non-recursive delete refuses nodes with children; root can only be removed by deleting the task.
+2. **Hierarchy & roles**: A task is a forest of one or more top-level peer nodes (`studio recruit --root` adds a peer). Every node starts as a `worker`, and `role` is derived purely from topology: any node with children is a `leader`, and losing its last child returns it to `worker`. Non-recursive delete refuses nodes with children, and deleting the last remaining node in a task is refused.
 3. **Git cleanliness**: Every task lives in `<root>/.agent-studio/tasks/<task-id>/`, and `<root>/.agent-studio/.gitignore` contains `*`.
 4. **Monotonic terminal offsets**: `PtyManager.output.offsets` keeps `totalCharOffset` strictly increasing across restarts and disk-log hydration so renderer `consumedCharOffset` deduplication never drops post-restart output.
 5. **PTY lifecycle guards**: Async PTY callbacks (`onData`, quiet timers, `onExit`) must verify `isCurrentLiveNode(this.liveNodes, liveNode)` (i.e. `liveNodes.get(nodeId) === liveNode`) before mutating state.

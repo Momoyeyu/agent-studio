@@ -5,9 +5,10 @@ import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from 
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
 import type { StudioDb } from './db.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
-import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
-import { isPromptReady, NodeInputWriter } from './input-writer.ts'
+import { extractHeadlessLines } from './headless-text.ts'
+import { isPromptReady } from './input-writer.ts'
 import { refreshStaticNodeModel } from './model-discovery.ts'
+import { NodeDraftStore } from './node-drafts.ts'
 import { resolveSessionCapturePreset } from './presets.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
@@ -39,6 +40,7 @@ export class PtyManager {
   readonly sessions: SessionBindingArbiter
   readonly readiness: PtyReadinessMonitor
   private readonly input: PtyInputController
+  private readonly drafts: NodeDraftStore
   private readonly processes = new PtyProcessSupervisor()
   readonly lifecycle = new PtyLifecycle()
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
@@ -74,7 +76,14 @@ export class PtyManager {
       events,
       this.lifecycle
     )
-    this.input = new PtyInputController(this.liveNodes, this.screen, this.sessions, this.readiness)
+    this.drafts = new NodeDraftStore(db, this.liveNodes, this.screen, events.onDraftRestored)
+    this.input = new PtyInputController(
+      this.liveNodes,
+      this.screen,
+      this.sessions,
+      this.readiness,
+      (entry, kind) => this.drafts.onDraftChange(entry, kind)
+    )
   }
 
   isLive(nodeId: string): boolean {
@@ -270,22 +279,26 @@ export class PtyManager {
     })
   }
 
-  async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
+  async start(
+    nodeId: string,
+    options?: { excludeSessionIds?: string[]; applyModelOverride?: boolean }
+  ): Promise<void> {
     const node = this.db.getNode(nodeId)
     if (!node) throw new Error(`Node not found: ${nodeId}`)
     const guard = this.lifecycle.beginStart(nodeId)
+    const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
     const launchAndStart = () => {
       if (!guard.isCurrent()) return Promise.resolve()
       const current = this.db.getNode(nodeId)
       if (!current) throw new Error(`Node not found: ${nodeId}`)
       return this.startNodeProcess(
         current,
-        buildLaunchWithTranscriptGuard(this.db, current, { resume: true }),
+        buildLaunchWithTranscriptGuard(this.db, current, launchOptions),
         guard,
         options
       )
     }
-    const launch = buildLaunchWithTranscriptGuard(this.db, node, { resume: true })
+    const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
     const needsLock =
       Boolean(launch.capabilities?.resume_args) &&
       !launch.freshSessionId &&
@@ -413,7 +426,7 @@ export class PtyManager {
       getLiveRef: () => liveRef.current,
       isActive: () =>
         liveRef.current ? isCurrentLiveNode(this.liveNodes, liveRef.current) : guard.isCurrent(),
-      trackModel: !node.model?.trim(),
+      trackModel: true,
     })
     return {
       startedAt,
@@ -433,7 +446,7 @@ export class PtyManager {
   private registerSpawnedNode(liveNode: LiveNode, startedAt: number): void {
     const { nodeId, logPath } = liveNode
     this.screen.attach(liveNode)
-    this.attachInputWriter(liveNode)
+    this.input.attachWriter(liveNode, this.output)
     this.liveNodes.set(nodeId, liveNode)
     appendFileSync(
       logPath,
@@ -448,6 +461,7 @@ export class PtyManager {
     this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, liveNode.totalCharOffset)
     this.readiness.setStatus(nodeId, 'starting', null)
     this.attachPtyListeners(liveNode)
+    this.drafts.scheduleRestore(liveNode)
   }
 
   private reuseRunningProcess(node: AgentNode): boolean {
@@ -479,34 +493,6 @@ export class PtyManager {
     this.cleanupEntry(existing)
     this.input.failDeferredPrompts(existing, new Error('Agent process exited'))
     return false
-  }
-
-  private attachInputWriter(liveNode: LiveNode): void {
-    const { proc } = liveNode
-    liveNode.writer = new NodeInputWriter(
-      {
-        isAlive: () => isCurrentLiveNode(this.liveNodes, liveNode),
-        write: (data) => proc.write(data),
-        getOutputLength: () => liveNode.totalCharOffset,
-        getOutputSince: (offset) => {
-          const retained = liveNode.bufferChars
-          const start = Math.max(0, offset - (liveNode.totalCharOffset - retained))
-          if (start === 0) return this.output.bufferText(liveNode)
-          return this.output.bufferTail(liveNode, Math.max(0, retained - start))
-        },
-        getTail: () => this.output.bufferTail(liveNode, 16384),
-        getScreen: () => {
-          this.screen.flushWrite(liveNode)
-          return extractHeadlessViewportText(liveNode.headless)
-        },
-        isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
-        onPromptSubmitted: (text, meta) => {
-          if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
-          this.sessions.recordSubmittedPrompt(liveNode, text, meta)
-        },
-      },
-      liveNode.capabilities
-    )
   }
 
   private attachPtyListeners(liveNode: LiveNode): void {
@@ -562,6 +548,8 @@ export class PtyManager {
   }
 
   private cleanupEntry(liveNode: LiveNode): void {
+    this.drafts.cancelRestore(liveNode.nodeId)
+    this.drafts.flush(liveNode)
     this.output.flushTerminalEmit(liveNode)
     this.output.flushLog(liveNode)
     this.screen.flushWrite(liveNode)
