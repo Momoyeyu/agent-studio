@@ -1,4 +1,4 @@
-import type { ChatItemKind } from '../shared/chat-types.ts'
+import type { ChatDeliveryInfo, ChatItemKind } from '../shared/chat-types.ts'
 import {
   asObject,
   asString,
@@ -121,7 +121,8 @@ const textItem = (
   kind: ChatItemKind,
   text: string,
   createdAt: number | null,
-  stepGroup = false
+  stepGroup = false,
+  deliveries?: ChatDeliveryInfo[]
 ): ParsedChatItem => {
   const capped = capField(text)
   return {
@@ -129,6 +130,7 @@ const textItem = (
     kind,
     created_at: createdAt,
     text: capped.text,
+    ...(deliveries ? { deliveries } : {}),
     ...(stepGroup ? { stepGroup: true } : {}),
     ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
   }
@@ -150,7 +152,7 @@ const parseResponseText = (
     }
     const cleaned = cleanUserText(raw)
     if (!cleaned || dedupeMessage(state, cleaned.text)) return []
-    return [textItem(sourceId, cleaned.kind, cleaned.text, createdAt)]
+    return [textItem(sourceId, cleaned.kind, cleaned.text, createdAt, false, cleaned.deliveries)]
   }
   const summary = Array.isArray(payload.summary)
     ? payload.summary
@@ -219,7 +221,7 @@ const parseEventMessage = (
   if (payload.type === 'user_message') {
     const cleaned = cleanUserText(asString(payload.message))
     if (!cleaned || dedupeMessage(state, cleaned.text)) return []
-    return [textItem(lineHash, cleaned.kind, cleaned.text, createdAt)]
+    return [textItem(lineHash, cleaned.kind, cleaned.text, createdAt, false, cleaned.deliveries)]
   }
   if (payload.type === 'agent_message') {
     const raw = asString(payload.message).trim()

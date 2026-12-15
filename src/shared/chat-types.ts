@@ -10,6 +10,22 @@ export interface ChatToolCallInfo {
   output_tail?: string
 }
 
+export interface ChatDeliveryInfo {
+  from: string
+  from_id: string | null
+  kind: 'send' | 'report' | 'user' | 'system'
+  body: string
+}
+
+export interface ChatOutgoingMessageInfo {
+  message_id: string | null
+  to: string
+  to_id: string | null
+  kind: 'send' | 'report'
+  body: string
+  delivery: 'pending' | 'delivered' | 'failed' | null
+}
+
 export interface ChatTimelineItem {
   id: string
   segment_id: string
@@ -18,6 +34,8 @@ export interface ChatTimelineItem {
   created_at: number | null
   text: string
   tool?: ChatToolCallInfo
+  deliveries?: ChatDeliveryInfo[]
+  outgoing?: ChatOutgoingMessageInfo
   group_id?: string
   truncated?: boolean
   original_bytes?: number

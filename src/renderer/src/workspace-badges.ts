@@ -46,8 +46,8 @@ export const formatBadgeCount = (count: number): string => (count > 99 ? '99+' :
 export const resolveAggregateStatus = (
   summary: Omit<TaskAttentionSummary, 'unread'>
 ): AggregateDotStatus | null => {
-  if (summary.escalated > 0) return 'escalated'
   if (summary.exited > 0) return 'exited'
+  if (summary.escalated > 0) return 'escalated'
   if (summary.running > 0 || summary.interaction > 0) return 'running'
   if (summary.idle > 0) return 'idle'
   if (summary.offline > 0) return 'stopped'

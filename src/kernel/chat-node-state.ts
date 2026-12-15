@@ -4,6 +4,7 @@ import type {
   ChatSessionSegment,
   ChatTimelineItem,
 } from '../shared/types.ts'
+import { OutgoingDeliveryTracker } from './chat-outgoing.ts'
 import { type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
 import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
 import {
@@ -31,6 +32,7 @@ export class ChatNodeState {
   readonly itemById = new Map<string, ChatTimelineItem>()
   private readonly toolByUseId = new Map<string, ChatTimelineItem>()
   private readonly cursors = new Map<string, SegmentCursor>()
+  private readonly outgoingTracker: OutgoingDeliveryTracker
   readonly pendingIds = new Set<string>()
   items: ChatTimelineItem[] = []
   pending: ChatTimelineItem[] = []
@@ -48,6 +50,7 @@ export class ChatNodeState {
     private readonly service: StudioService
   ) {
     this.segments = listSessionSegments(service.db.db, nodeId)
+    this.outgoingTracker = new OutgoingDeliveryTracker(nodeId, taskId, service)
   }
 
   refreshSegments(): ChatSessionSegment | undefined {
@@ -264,6 +267,17 @@ export class ChatNodeState {
     return false
   }
 
+  refreshOutgoingDeliveries(): boolean {
+    const changed = this.outgoingTracker.refresh()
+    for (const item of changed) {
+      if (!this.pendingIds.has(item.id)) {
+        this.pendingIds.add(item.id)
+        this.pending.push(item)
+      }
+    }
+    return changed.length > 0
+  }
+
   private materialize(
     segment: ChatSessionSegment,
     parsed: ParsedChatItem,
@@ -312,10 +326,12 @@ export class ChatNodeState {
       created_at: parsed.created_at,
       text: parsed.text,
       ...(parsed.tool ? { tool: { ...parsed.tool } } : {}),
+      ...(parsed.deliveries ? { deliveries: parsed.deliveries } : {}),
       ...(groupId ? { group_id: groupId } : {}),
       ...(parsed.truncated ? { truncated: true } : {}),
       ...(parsed.original_bytes !== undefined ? { original_bytes: parsed.original_bytes } : {}),
     }
+    if (parsed.outgoingHint) item.outgoing = this.outgoingTracker.init(parsed.outgoingHint, item)
     this.itemById.set(id, item)
     if (parsed.toolUseId) this.toolByUseId.set(parsed.toolUseId, item)
     return { item, created: true }

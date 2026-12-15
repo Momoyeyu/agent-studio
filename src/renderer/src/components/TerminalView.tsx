@@ -115,7 +115,8 @@ const syncTerminalReadSurface = (
 ) => {
   const buf = session.term.buffer.active
   const visible = active && container.offsetParent !== null
-  setReadSurface(session.nodeId, 'terminal', visible && buf.viewportY >= buf.baseY)
+  if (!visible) return
+  setReadSurface(session.nodeId, 'terminal', buf.viewportY >= buf.baseY)
 }
 
 const scheduleViewportRestore = (
