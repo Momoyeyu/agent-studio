@@ -65,7 +65,7 @@ export const HandoffBanner = ({
         handoffSurfaceClass(handoff.status)
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 select-text">
         <HandoffStatusIcon handoffStatus={handoff.status} />
         <span className="shrink-0 font-medium text-ink">
           {handoff.from_label} → {handoff.to_label}
@@ -128,7 +128,7 @@ export const InteractionBanner = ({
         escalated ? 'border-warning/25 bg-warning/10 text-ink' : 'border-line bg-panel text-ink'
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 select-text">
         {escalated ? (
           <MessageSquareWarning size={14} strokeWidth={1.85} className="shrink-0 text-warning" />
         ) : (

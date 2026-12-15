@@ -39,7 +39,7 @@ export const OnboardingCards = ({
         className
       )}
     >
-      <div className="mb-4 flex items-start justify-between gap-3 pr-8">
+      <div className="mb-4 flex items-start justify-between gap-3 pr-8 select-text">
         <div>
           <h2 className="text-[15px] font-semibold tracking-tight text-ink">
             三步上手 Agent Studio
@@ -61,7 +61,7 @@ export const OnboardingCards = ({
         {ONBOARDING_CARDS.map((card, index) => (
           <article
             key={card.id}
-            className="flex flex-col gap-2.5 rounded-[var(--as-radius-md)] border border-line/80 bg-elevated/70 p-4"
+            className="flex flex-col gap-2.5 rounded-[var(--as-radius-md)] border border-line/80 bg-elevated/70 p-4 select-text"
           >
             <div className="flex items-center justify-between">
               <span className="flex h-8 w-8 items-center justify-center rounded-[var(--as-radius-sm)] bg-accent-soft text-accent">

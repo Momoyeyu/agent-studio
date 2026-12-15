@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import type { NodeViewKind } from '../../shared/diff-types.ts'
 import { updateUiSettings, useUiSettings } from './ui-settings-store.ts'
+import { requestNodeViewFocus } from './view-focus.ts'
 
 export const nextNodeView = (current: NodeViewKind): NodeViewKind =>
   current === 'chat' ? 'terminal' : 'chat'
@@ -25,7 +26,9 @@ export const useNodeView = () => {
     []
   )
   const toggleView = useCallback(() => {
-    void setView(nextNodeView(view)).catch(() => undefined)
+    const next = nextNodeView(view)
+    void setView(next).catch(() => undefined)
+    requestNodeViewFocus(next)
   }, [setView, view])
   return { view, setView, toggleView, loaded: uiSettingsLoaded }
 }
