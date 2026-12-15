@@ -44,13 +44,15 @@ export class OutgoingDeliveryTracker {
     const changed = new Map<string, ChatTimelineItem>()
     const timestamps = [...this.unresolved.values()].map((u) => u.item.created_at ?? Date.now())
     const since = timestamps.length > 0 ? Math.min(...timestamps) - 5000 : 0
-    const rows = this.service.db.db
-      .prepare(
-        `SELECT id, to_node_id, kind, body, delivery, created_at FROM messages
-         WHERE task_id = ? AND from_node_id = ? AND created_at >= ?
-         ORDER BY created_at ASC LIMIT 50`
-      )
-      .all(this.taskId, this.nodeId, since) as unknown as SentMessageRow[]
+    const rows = (
+      this.service.db.db
+        .prepare(
+          `SELECT id, to_node_id, kind, body, delivery, created_at FROM messages
+           WHERE task_id = ? AND from_node_id = ? AND created_at >= ?
+           ORDER BY created_at DESC LIMIT 50`
+        )
+        .all(this.taskId, this.nodeId, since) as unknown as SentMessageRow[]
+    ).reverse()
     const rowById = new Map(rows.map((r) => [r.id, r]))
 
     for (const [id, entry] of this.unresolved) {
