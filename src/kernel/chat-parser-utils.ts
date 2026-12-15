@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { ChatItemKind, ChatToolCallInfo } from '../shared/chat-types.ts'
+import type { ChatDeliveryInfo, ChatItemKind, ChatToolCallInfo } from '../shared/chat-types.ts'
 
 export const MAX_LINE_BYTES = 512 * 1024
 export const MAX_PARTIAL_BYTES = 256 * 1024
@@ -8,12 +8,19 @@ export const MAX_OUTPUT_LINES = 200
 export const READ_WINDOW_BYTES = 2 * 1024 * 1024
 export const GEMINI_DOC_WINDOW_BYTES = 8 * 1024 * 1024
 
+export interface OutgoingStudioHint {
+  kind: 'send' | 'report'
+  target: string | null
+}
+
 export interface ParsedChatItem {
   sourceId: string
   kind: ChatItemKind
   created_at: number | null
   text: string
   tool?: ChatToolCallInfo
+  deliveries?: ChatDeliveryInfo[]
+  outgoingHint?: OutgoingStudioHint
   toolUseId?: string
   isToolResult?: boolean
   stepGroup?: boolean
@@ -90,17 +97,39 @@ export const tailLines = (raw: string, maxLines = MAX_OUTPUT_LINES): string => {
   return lines.length > maxLines ? lines.slice(-maxLines).join('\n') : capped
 }
 
-const STUDIO_ENVELOPE_RE = /<studio-message\b([^>]*)>([\s\S]*?)<\/studio-message>/i
+const STUDIO_ENVELOPE_GLOBAL_RE = /<studio-message\b([^>]*)>([\s\S]*?)<\/studio-message>/gi
 const CLI_NOISE_RE =
   /<(?:command-message|command-name|command-args|local-command-stdout|local-command-caveat)\b[^>]*>[\s\S]*?<\/(?:command-message|command-name|command-args|local-command-stdout|local-command-caveat)>/gi
 
-export const cleanUserText = (raw: string): { kind: 'user' | 'system'; text: string } | null => {
-  const studio = STUDIO_ENVELOPE_RE.exec(raw)
-  if (studio) {
-    const attrs = studio[1] ?? ''
-    const from = /\bfrom="([^"]*)"/i.exec(attrs)?.[1] || 'Agent'
-    const body = (studio[2] ?? '').replace(/\s+/g, ' ').trim()
-    return { kind: 'system', text: `消息投递（${from}）：${utf8Slice(body, 600)}` }
+const MAX_DELIVERY_BODY_BYTES = 16 * 1024
+
+const parseDeliveryKind = (value: string): ChatDeliveryInfo['kind'] => {
+  if (value === 'report' || value === 'user' || value === 'system') return value
+  return 'send'
+}
+
+export const parseStudioDeliveries = (raw: string): ChatDeliveryInfo[] => {
+  const out: ChatDeliveryInfo[] = []
+  for (const match of raw.matchAll(STUDIO_ENVELOPE_GLOBAL_RE)) {
+    const attrs = match[1] ?? ''
+    const from = /\bfrom="([^"]*)"/i.exec(attrs)?.[1]?.trim() || 'Agent'
+    const fromId = /\bfrom_id="([^"]*)"/i.exec(attrs)?.[1]?.trim() || null
+    const kind = parseDeliveryKind(/\bkind="([^"]*)"/i.exec(attrs)?.[1]?.trim().toLowerCase() ?? '')
+    const body = utf8Slice((match[2] ?? '').trim(), MAX_DELIVERY_BODY_BYTES)
+    out.push({ from, from_id: fromId, kind, body })
+  }
+  return out
+}
+
+export const cleanUserText = (
+  raw: string
+): { kind: 'user' | 'system'; text: string; deliveries?: ChatDeliveryInfo[] } | null => {
+  const deliveries = parseStudioDeliveries(raw)
+  if (deliveries.length > 0) {
+    const summary = deliveries
+      .map((d) => `消息投递（${d.from}）：${utf8Slice(d.body.replace(/\s+/g, ' ').trim(), 600)}`)
+      .join('\n')
+    return { kind: 'system', text: summary, deliveries }
   }
   const cleaned = raw
     .replace(/<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi, '')
@@ -160,6 +189,49 @@ export const toolInputExcerpt = (input: JsonObject | null): string | undefined =
   }
 }
 
+const STUDIO_OUTGOING_CMD_RE =
+  /(?:^|[\n;|]|&&|\|\|)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:\S+\/)?studio\s+(send|report)(?=\s|$)([^\n;&|]*)/
+
+export const parseOutgoingStudioCommand = (command: string): OutgoingStudioHint | null => {
+  const match = STUDIO_OUTGOING_CMD_RE.exec(command)
+  const sub = match?.[1]
+  if (sub !== 'send' && sub !== 'report') return null
+  const rest = match?.[2] ?? ''
+  if (/(?:^|\s)--user(?=[\s=]|$)/.test(rest)) return null
+  const tokens = rest.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []
+  let target: string | null = null
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i] ?? ''
+    if (token === '--') {
+      target = tokens[i + 1] ?? null
+      break
+    }
+    if (token.startsWith('-')) {
+      if (/^(?:-m|--message|--title|--kind|--note)$/.test(token)) i += 1
+      continue
+    }
+    target = token
+    break
+  }
+  const cleaned = target?.replace(/^['"]|['"]$/g, '').trim() ?? ''
+  return { kind: sub, target: cleaned || null }
+}
+
+const commandText = (input: JsonObject | null): string => {
+  const cmd = input?.command
+  if (typeof cmd === 'string') return cmd
+  if (!Array.isArray(cmd)) return ''
+  const parts = cmd.map(String)
+  if (
+    parts.length >= 3 &&
+    /(?:^|\/)(?:bash|zsh|sh)$/.test(parts[0] ?? '') &&
+    /^-[a-z]*c[a-z]*$/i.test(parts[1] ?? '')
+  ) {
+    return parts.slice(2).join(' ')
+  }
+  return parts.join(' ')
+}
+
 export const createToolCall = (
   id: string,
   name: string,
@@ -167,6 +239,7 @@ export const createToolCall = (
   createdAt: number | null
 ): ParsedChatItem => {
   const excerpt = toolInputExcerpt(input)
+  const outgoingHint = parseOutgoingStudioCommand(commandText(input))
   return {
     sourceId: id,
     kind: 'tool_call',
@@ -178,6 +251,7 @@ export const createToolCall = (
       status: 'running',
       ...(excerpt ? { input_excerpt: excerpt } : {}),
     },
+    ...(outgoingHint ? { outgoingHint } : {}),
     toolUseId: id,
     stepGroup: true,
   }

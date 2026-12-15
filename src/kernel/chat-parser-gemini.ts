@@ -69,6 +69,7 @@ const parseMessage = (rawEntry: unknown, fallbackId: string): ParsedChatItem[] =
         kind: cleaned.kind,
         created_at: createdAt,
         text: capped.text,
+        ...(cleaned.deliveries ? { deliveries: cleaned.deliveries } : {}),
         ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
       },
     ]
