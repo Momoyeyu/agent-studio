@@ -268,4 +268,14 @@ describe('ChatTimelineService', () => {
     timeline.dispose()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('evicts deleted nodes on the next poll and stops the idle timer', async () => {
+    const { db, root, timeline } = await createHarness()
+    await timeline.subscribe(root.id)
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+
+    db.deleteNode(root.id)
+    await tick(600)
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

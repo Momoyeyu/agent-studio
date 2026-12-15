@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -165,4 +165,42 @@ describe('NodeDiffService', () => {
     const summary = await diffs.summary(root.id, 'workspace', true)
     expect(summary.files.find((f) => f.path === 'escape.txt')?.binary).toBe(true)
   })
+
+  it('lists individual untracked files inside brand-new directories instead of collapsing directories', async () => {
+    const repo = initRepo()
+    const nested = join(repo, 'src', 'components', 'chat')
+    mkdirSync(nested, { recursive: true })
+    writeFileSync(join(nested, 'ChatView.tsx'), 'export const ChatView = () => null\n')
+
+    const { root, diffs } = await createHarness(repo)
+    const summary = await diffs.summary(root.id, 'workspace', true)
+    const paths = summary.files.map((f) => f.path)
+    expect(paths).toEqual(['src/components/chat/ChatView.tsx'])
+    expect(summary.files[0]).toMatchObject({
+      status: 'untracked',
+      binary: false,
+      added: 1,
+    })
+
+    const patch = await diffs.filePatch(root.id, 'src/components/chat/ChatView.tsx')
+    expect(patch.binary).toBe(false)
+    expect(patch.patch).toContain('+export const ChatView = () => null')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'treats colon-prefixed filenames as literal paths rather than git pathspec magic',
+    async () => {
+      const repo = initRepo()
+      writeFileSync(join(repo, ':odd.txt'), 'initial\n')
+      git(repo, '--literal-pathspecs', 'add', '--', ':odd.txt')
+      git(repo, 'commit', '-m', 'add colon file')
+      writeFileSync(join(repo, ':odd.txt'), 'initial\nchanged\n')
+      writeFileSync(join(repo, 'tracked.txt'), 'line1\nline2\nline3\nextra\n')
+
+      const { root, diffs } = await createHarness(repo)
+      const patch = await diffs.filePatch(root.id, ':odd.txt')
+      expect(patch.patch).toContain('+changed')
+      expect(patch.patch).not.toContain('+extra')
+    }
+  )
 })

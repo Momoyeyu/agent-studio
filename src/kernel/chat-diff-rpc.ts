@@ -33,6 +33,12 @@ export const getNodeDiff = (service: StudioService): NodeDiffService => {
   return instance
 }
 
+export const disposeInspectionServices = (service: StudioService): void => {
+  timelines.get(service)?.dispose()
+  timelines.delete(service)
+  diffs.delete(service)
+}
+
 export const inspectionRoutes: Record<string, RpcHandler> = {
   'nodeViews.get': master((_body, { service }) => getNodeViews(service.db)),
   'nodeViews.update': master((body, { service }) => {

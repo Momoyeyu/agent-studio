@@ -130,7 +130,7 @@ export class NodeDiffService {
     hasRemote: boolean
   }> {
     const [statusRes, numstatRes, nameRes, remoteRes] = await Promise.all([
-      runReadonlyGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
+      runReadonlyGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
       runReadonlyGit(cwd, [
         'diff',
         '--no-ext-diff',

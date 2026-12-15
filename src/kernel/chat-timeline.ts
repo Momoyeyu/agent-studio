@@ -88,10 +88,7 @@ export class ChatTimelineService {
 
   async unsubscribe(nodeId: string): Promise<{ ok: boolean }> {
     this.teardownNode(nodeId)
-    if (this.states.size === 0 && this.pollTimer) {
-      clearInterval(this.pollTimer)
-      this.pollTimer = null
-    }
+    this.stopPollingIfIdle()
     return { ok: true }
   }
 
@@ -112,7 +109,11 @@ export class ChatTimelineService {
 
   private pollNode(state: ChatNodeState): void {
     const node = this.service.db.getNode(state.nodeId)
-    if (!node) return
+    if (!node) {
+      this.teardownNode(state.nodeId)
+      this.stopPollingIfIdle()
+      return
+    }
     ensureNodeSessionSegment(this.service.db.db, node)
     const latest = state.refreshSegments()
     if (latest && latest.id !== state.activeSegmentId) {
@@ -242,9 +243,15 @@ export class ChatTimelineService {
   private startPolling(): void {
     if (this.pollTimer) return
     this.pollTimer = setInterval(() => {
-      for (const state of this.states.values()) this.pollNode(state)
+      for (const state of [...this.states.values()]) this.pollNode(state)
     }, POLL_MS)
     this.pollTimer.unref()
+  }
+
+  private stopPollingIfIdle(): void {
+    if (this.states.size > 0 || !this.pollTimer) return
+    clearInterval(this.pollTimer)
+    this.pollTimer = null
   }
 
   private closeTailer(nodeId: string): void {
