@@ -1,6 +1,8 @@
 import { Plus, UserPlus } from 'lucide-react'
 import { Button, EmptyState } from '@/ui'
+import { useUiSettings } from '../ui-settings-store.ts'
 import { BrandMark } from './icons.tsx'
+import { OnboardingCards } from './onboarding/OnboardingCards.tsx'
 
 export const WorkspaceEmptyState = ({
   error,
@@ -21,6 +23,8 @@ export const WorkspaceEmptyState = ({
   onNewTask: () => void
   onRecruit: () => void
 }) => {
+  const { uiSettings, uiSettingsLoaded, introPreviewOpen, dismissOnboarding } = useUiSettings()
+
   if (error) {
     return <EmptyState title="连接失败" description={error} className="[&>div]:max-w-[420px]" />
   }
@@ -37,7 +41,28 @@ export const WorkspaceEmptyState = ({
       </div>
     )
   }
+
+  const showOnboarding =
+    !hasTask && uiSettingsLoaded && (introPreviewOpen || !uiSettings.onboarding_dismissed)
+
   if (!hasProject) {
+    if (showOnboarding) {
+      return (
+        <div className="flex h-full flex-col items-center justify-start gap-5 overflow-y-auto px-4 py-8 text-center sm:px-8">
+          <div className="flex flex-col items-center gap-2">
+            <BrandMark size={44} className="drop-shadow-sm" />
+            <h1 className="text-[18px] font-semibold tracking-tight text-ink">开始协作</h1>
+            <p className="text-[13.5px] text-muted">关联一个本地项目目录，组建你的 Agent 团队。</p>
+          </div>
+          <OnboardingCards
+            hasProject={false}
+            onNewProject={onNewProject}
+            onNewTask={onNewTask}
+            onDismiss={dismissOnboarding}
+          />
+        </div>
+      )
+    }
     return (
       <EmptyState
         icon={<BrandMark size={56} className="drop-shadow-sm" />}
@@ -53,6 +78,24 @@ export const WorkspaceEmptyState = ({
     )
   }
   if (!hasTask) {
+    if (showOnboarding) {
+      return (
+        <div className="flex h-full flex-col items-center justify-start gap-5 overflow-y-auto px-4 py-8 text-center sm:px-8">
+          <div className="space-y-1.5">
+            <h1 className="text-[18px] font-semibold tracking-tight text-ink">创建任务</h1>
+            <p className="text-[13.5px] text-muted">
+              每个任务拥有独立的组织树与工作区，也支持直接导入已有 CLI 会话。
+            </p>
+          </div>
+          <OnboardingCards
+            hasProject
+            onNewProject={onNewProject}
+            onNewTask={onNewTask}
+            onDismiss={dismissOnboarding}
+          />
+        </div>
+      )
+    }
     return (
       <EmptyState
         title="创建任务"

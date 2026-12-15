@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Badge, Button, formatErrorMessage, Switch, useCopy, useToast } from '@/ui'
 import type { DaemonStatus, RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
 import { QuitAndBackgroundGroup } from './QuitAndBackgroundGroup.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
@@ -113,6 +114,72 @@ const installLabel = (healthy: boolean, syncFailed: boolean, installed: boolean)
   return installed ? '更新 Skill' : '立即安装'
 }
 
+const isSystemNotificationDenied = (): boolean => {
+  try {
+    return typeof window !== 'undefined' && window.Notification?.permission === 'denied'
+  } catch {
+    return false
+  }
+}
+
+const NotificationsGroup = () => {
+  const toast = useToast()
+  const { uiSettings, updateUiSettings } = useUiSettings()
+  const denied = isSystemNotificationDenied()
+
+  const save = (patch: Parameters<typeof updateUiSettings>[0]) => {
+    void updateUiSettings(patch).catch((err) => toast.error(`保存失败：${formatErrorMessage(err)}`))
+  }
+
+  const desktopDescription = denied
+    ? '系统通知权限未开启，请在系统设置中允许 Agent Studio 发送通知；Dock 角标仍会正常显示。'
+    : 'Agent 等待权限、登录或上级升级决策时合并为一条系统通知；仅在窗口失焦时提醒。'
+
+  return (
+    <SettingGroup caption="通知与提醒">
+      <SettingRow
+        controlId="setting-desktop-notifications"
+        title="待决策时发送桌面通知"
+        description={desktopDescription}
+        badge={denied ? <Badge tone="neutral">系统通知权限未开启</Badge> : undefined}
+        control={
+          <Switch
+            id="setting-desktop-notifications"
+            checked={uiSettings.desktop_notifications}
+            onCheckedChange={(checked) => save({ desktop_notifications: checked })}
+          />
+        }
+      />
+      <SettingRow
+        controlId="setting-notify-user-report"
+        title="新关键汇报也发送桌面通知"
+        description="仅在窗口失焦时提醒；未读数仍会显示在汇报面板中"
+        className="bg-fill-1/30"
+        control={
+          <Switch
+            id="setting-notify-user-report"
+            checked={uiSettings.notify_on_user_report}
+            disabled={!uiSettings.desktop_notifications}
+            onCheckedChange={(checked) => save({ notify_on_user_report: checked })}
+          />
+        }
+      />
+      <SettingRow
+        controlId="setting-dock-badge"
+        title="在 Dock / 任务栏显示待决策数量"
+        description="实时显示需要你拍板的 Agent 数量；处理完成后自动清除。"
+        control={
+          <Switch
+            id="setting-dock-badge"
+            checked={uiSettings.dock_badge}
+            onCheckedChange={(checked) => save({ dock_badge: checked })}
+          />
+        }
+      />
+    </SettingGroup>
+  )
+}
+
 export const GeneralSection = ({
   skillStatus,
   onSkillStatusChange,
@@ -210,6 +277,8 @@ export const GeneralSection = ({
         onRefreshDaemonStatus={onRefreshDaemonStatus}
       />
 
+      <NotificationsGroup />
+
       <SettingGroup caption="提醒">
         <SettingRow
           controlId="setting-skill-startup-prompt"
@@ -221,6 +290,20 @@ export const GeneralSection = ({
               checked={reminderEnabled}
               onCheckedChange={onReminderEnabledChange}
             />
+          }
+        />
+        <SettingRow
+          title="快速上手引导"
+          description="重新查看 Agent Studio 的三张快速上手卡片。"
+          control={
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid="reopen-onboarding"
+              onClick={requestOpenOnboarding}
+            >
+              查看快速上手
+            </Button>
           }
         />
       </SettingGroup>

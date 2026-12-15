@@ -11,7 +11,12 @@ import {
 } from 'electron'
 import { isQuitBehavior } from '../shared/daemon.ts'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
-import type { ClipboardImageResult, RecoverySettings, StudioSnapshot } from '../shared/types.ts'
+import type {
+  ClipboardImageResult,
+  RecoverySettings,
+  StudioSnapshot,
+  UiSettings,
+} from '../shared/types.ts'
 import { persistClipboardImage, scheduleUnusedClipboardImageCleanup } from './clipboard-image.ts'
 import type { KernelClient } from './kernel-client.ts'
 import { mainWindowFocusState } from './window-state.ts'
@@ -126,12 +131,24 @@ const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<Recover
   ...(isQuitBehavior(input?.quit_behavior) ? { quit_behavior: input.quit_behavior } : {}),
 })
 
+export interface MainIpcHooks {
+  onUiSettingsChanged?: (settings: UiSettings) => void
+  onWindowFocusReported?: (focused: boolean | undefined, visible: boolean | undefined) => void
+}
+
 export const registerIpcHandlers = (
   kernel: KernelClient,
-  getMainWindow: () => BaseWindow | null
+  getMainWindow: () => BaseWindow | null,
+  hooks?: MainIpcHooks
 ) => {
   for (const [channel, method] of RPC_FORWARD_CHANNELS) {
-    guarded(channel, (_e, input?: Record<string, unknown>) => kernel.call(method, input))
+    guarded(channel, async (_e, input?: Record<string, unknown>) => {
+      const result = await kernel.call(method, input)
+      if (method === 'uiSettings.update' && result && typeof result === 'object') {
+        hooks?.onUiSettingsChanged?.(result as UiSettings)
+      }
+      return result
+    })
   }
 
   onGuarded(IPC.TERMINAL_INPUT, (_e, input: { node_id?: unknown; data?: unknown }) => {
@@ -143,8 +160,11 @@ export const registerIpcHandlers = (
     void kernel.setTerminalComposing(input.node_id, input.composing === true).catch(() => undefined)
   })
   onGuarded(IPC.WINDOW_FOCUS_STATE, (_e, input: { focused?: unknown; visible?: unknown }) => {
-    if (typeof input?.focused === 'boolean') mainWindowFocusState.focused = input.focused
-    if (typeof input?.visible === 'boolean') mainWindowFocusState.visible = input.visible
+    const focused = typeof input?.focused === 'boolean' ? input.focused : undefined
+    const visible = typeof input?.visible === 'boolean' ? input.visible : undefined
+    if (focused !== undefined) mainWindowFocusState.focused = focused
+    if (visible !== undefined) mainWindowFocusState.visible = visible
+    hooks?.onWindowFocusReported?.(focused, visible)
   })
 
   guarded(IPC.TERMINAL_SUBSCRIBE, async (_e, input: { node_id?: unknown }) => {
