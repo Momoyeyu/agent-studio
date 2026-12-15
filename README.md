@@ -108,7 +108,7 @@ Every node is a real PTY running the actual binary: 7 built-in presets, your own
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon) — v0.7.5**: open `Agent-Studio-0.7.5-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
+- **macOS (Apple Silicon) — v0.7.5**: open `Agent-Studio-0.7.5-arm64.dmg` (123.3 MiB) and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
 - **Windows 11 (x64)**: v0.6.3 remains the latest Windows build (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page); the new build follows. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
 **From source** (requires **Node.js 24+** and **pnpm 10+**):
