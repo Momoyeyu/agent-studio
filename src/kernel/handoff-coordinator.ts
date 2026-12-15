@@ -11,6 +11,7 @@ import type {
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
+import { recordHandoffSegment } from './db-session-segments.ts'
 import {
   buildNodeHandoffPrompt,
   EMPTY_HANDOFF_ARTIFACTS,
@@ -235,6 +236,12 @@ export class HandoffCoordinator {
       ? writeHandoffArtifact(host, plan, project, finalPrevSessionId, transcripts)
       : EMPTY_HANDOFF_ARTIFACTS
     this.updateNodeLaunch(plan)
+    recordHandoffSegment(host.db.db, prevNode.id, {
+      handoff,
+      fromPresetId: prevNode.preset_id,
+      previousSessionId: finalPrevSessionId,
+      note: handoff ? `${plan.prevLabel} → ${plan.nextLabel}` : null,
+    })
 
     const updatedNode = host.requireNode(prevNode.id)
     if (plan.shouldStart) {
