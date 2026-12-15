@@ -57,7 +57,7 @@
 
 对话里一眼分清谁在说话：你的指令在右侧气泡，其他 Agent 的派活和汇报在左侧卡片（标明发送方与类型，点名字直达该节点），当前 Agent 外发消息附带轻量投递状态条（排队 / 已送达 / 失败）。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读。只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」栏；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你的那个 Agent。审代码也不用切窗口：打开节点的「变更 N」Diff 抽屉，圈选代码行写批注，一键把所有意见发回给 Agent。
 
-<sub>开发 Agent Studio 的团队就跑在这个工作台里——macOS 上 45 个节点冷恢复只要 0.84 秒；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。v0.7.4 通过 795 项自动化测试与 v0.6.3 → v0.7.4 无损升级 10/10 验收（macOS）。</sub>
+<sub>开发 Agent Studio 的团队就跑在这个工作台里——macOS 上 45 个节点冷恢复只要 0.84 秒；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。v0.7.5 通过 795 项自动化测试与 v0.6.3 → v0.7.5 无损升级 10/10 验收（macOS）。</sub>
 
 <table>
   <tr>
@@ -108,7 +108,7 @@
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）— v0.7.4**：打开 `Agent-Studio-0.7.4-arm64.dmg`，把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
+- **macOS（Apple Silicon）— v0.7.5**：打开 `Agent-Studio-0.7.5-arm64.dmg`，把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
 - **Windows 11（x64）**：v0.6.3 仍是最新 Windows 版（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），新版随后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
 
 **源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：

@@ -57,7 +57,7 @@ Give your first agent a goal and it runs `studio recruit` to spin up leads and w
 
 In Chat view, your prompts stay in right-aligned bubbles while agents' dispatches and reports arrive as left-aligned cards—click any sender to jump to that node, and track the current agent's outgoing messages on a compact queued / delivered / failed strip. Unified status dots (blue working · green idle · red error · gray offline) roll up from node to task to project, and conversations mark themselves read while you follow the bottom. Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
 
-<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.4 passes 795 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.4 on macOS.</sub>
+<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.5 passes 795 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.5 on macOS.</sub>
 
 <table>
   <tr>
@@ -108,7 +108,7 @@ Every node is a real PTY running the actual binary: 7 built-in presets, your own
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon) — v0.7.4**: open `Agent-Studio-0.7.4-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
+- **macOS (Apple Silicon) — v0.7.5**: open `Agent-Studio-0.7.5-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
 - **Windows 11 (x64)**: v0.6.3 remains the latest Windows build (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page); the new build follows. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
 **From source** (requires **Node.js 24+** and **pnpm 10+**):
