@@ -37,6 +37,7 @@ export interface ChatTimelineItem {
   deliveries?: ChatDeliveryInfo[]
   outgoing?: ChatOutgoingMessageInfo
   group_id?: string
+  turn_role?: 'final' | 'process'
   truncated?: boolean
   original_bytes?: number
 }

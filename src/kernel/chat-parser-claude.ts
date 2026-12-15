@@ -118,6 +118,14 @@ const parseUserRecord = (
   return out
 }
 
+const claudeTurnRole = (record: Record<string, unknown>): ParsedChatItem['turnRole'] => {
+  const stopReason = asString(asObject(record.message)?.stop_reason)
+  if (stopReason === 'end_turn' || stopReason === 'stop_sequence' || stopReason === 'max_tokens') {
+    return 'final'
+  }
+  return stopReason === 'tool_use' ? 'process' : undefined
+}
+
 const parseAssistantRecord = (
   record: Record<string, unknown>,
   createdAt: number | null,
@@ -125,6 +133,7 @@ const parseAssistantRecord = (
 ): ParsedChatItem[] => {
   const content = asObject(record.message)?.content
   if (!Array.isArray(content)) return []
+  const turnRole = claudeTurnRole(record)
   const out: ParsedChatItem[] = []
   let index = 0
   for (const entry of content) {
@@ -140,6 +149,7 @@ const parseAssistantRecord = (
         kind: 'assistant',
         created_at: createdAt,
         text: capped.text,
+        ...(turnRole ? { turnRole } : {}),
         ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
       })
     } else if (block.type === 'thinking') {
