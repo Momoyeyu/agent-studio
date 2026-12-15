@@ -786,7 +786,7 @@ export class StudioDb {
   reparentNode(
     taskId: string,
     nodeId: string,
-    targetId: string,
+    targetId: string | null,
     position: NodeMovePosition = 'inside'
   ): {
     task: Task

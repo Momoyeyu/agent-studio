@@ -134,6 +134,45 @@ describe('multi-root forest & topology-derived roles', () => {
     }
   })
 
+  it('promotes a child to the start or end of the top-level forest via a null root zone target', async () => {
+    const { db, service, project } = createHarness()
+    try {
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'root-zone',
+        preset_id: 'claude',
+      })
+      const peer = await service.recruit(
+        { task_id: task.id, root: true, name: 'peer', preset_id: 'claude' },
+        root.id
+      )
+      const child = await service.recruit(
+        { task_id: task.id, parent_id: peer.id, name: 'child', preset_id: 'claude' },
+        root.id
+      )
+      const roots = () =>
+        db
+          .listNodes(task.id)
+          .filter((n) => n.parent_id === null)
+          .sort((a, b) => a.sort_order - b.sort_order)
+          .map((n) => n.id)
+
+      expect(() => service.moveNode(task.id, child.id, null, null, 'inside')).toThrow(
+        /before or after/i
+      )
+
+      service.moveNode(task.id, child.id, null, null, 'before')
+      expect(roots()).toEqual([child.id, root.id, peer.id])
+      expect(db.getNode(peer.id)?.role).toBe('worker')
+      expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
+
+      service.moveNode(task.id, child.id, null, null, 'after')
+      expect(roots()).toEqual([root.id, peer.id, child.id])
+    } finally {
+      db.close()
+    }
+  })
+
   it('parses --root as a boolean CLI flag and drops --role from recruit usage', () => {
     const parsed = parseArgs(['recruit', '--root', '--name', 'peer', '--preset', 'claude'])
     expect(parsed.command).toBe('recruit')
