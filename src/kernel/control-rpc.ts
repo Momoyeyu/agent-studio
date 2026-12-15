@@ -197,7 +197,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
     return service.moveNode(
       resolveTaskScope(ctx, body),
       targetOf(body),
-      String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
+      body.parent === null ? null : String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
       ctx.node?.id ?? null,
       position
     )
@@ -207,7 +207,9 @@ const nodeRoutes: Record<string, RpcHandler> = {
   'node.stop': (ctx, body, { service }) =>
     service.stopNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
   'node.restart': (ctx, body, { service }) =>
-    service.restartNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
+    service.restartNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null, {
+      applyModelOverride: body.apply_model_override === true,
+    }),
   'node.delete': (ctx, body, { service }) =>
     service.deleteNode(resolveTaskScope(ctx, body), String(body.target ?? ''), {
       recursive: body.recursive === true,

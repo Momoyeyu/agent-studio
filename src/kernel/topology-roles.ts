@@ -106,25 +106,70 @@ const keepAnchorTopLevel = (db: TopologyDb, task: Task, anchorId: string, now: n
   }
 }
 
-export const reparentNodeInForest = (
-  db: TopologyDb,
-  taskId: string,
-  nodeId: string,
-  targetId: string,
-  position: NodeMovePosition = 'inside'
-): {
+interface ForestMoveResult {
   task: Task
   node: AgentNode
   promotedRoot: boolean
   reorderedOnly: boolean
   anchorChanged: boolean
-} =>
+}
+
+const reloadMoveResult = (
+  db: TopologyDb,
+  previousTask: Task,
+  nodeId: string,
+  reorderedOnly: boolean
+): ForestMoveResult => {
+  const task = db.getTask(previousTask.id)
+  const node = db.getNode(nodeId)
+  if (!task || !node) throw new Error('Failed to reload reparented node')
+  return {
+    task,
+    node,
+    promotedRoot: false,
+    reorderedOnly,
+    anchorChanged: task.root_node_id !== previousTask.root_node_id,
+  }
+}
+
+const moveNodeToRootZone = (
+  db: TopologyDb,
+  task: Task,
+  node: AgentNode,
+  position: NodeMovePosition
+): ForestMoveResult => {
+  if (position === 'inside') {
+    throw new Error('Moving to the root zone requires a before or after position')
+  }
+  const now = Date.now()
+  const oldParentId = node.parent_id
+  const roots = listChildrenIds(db, task.id, null).filter((id) => id !== node.id)
+  roots.splice(position === 'before' ? 0 : roots.length, 0, node.id)
+  if (oldParentId !== null) {
+    db.prepare('UPDATE nodes SET parent_id = NULL, updated_at = ? WHERE id = ?').run(now, node.id)
+    refreshParent(db, task.id, oldParentId, now)
+  }
+  reindexSiblings(db, roots, now)
+  keepAnchorTopLevel(db, task, node.id, now)
+  db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, task.id)
+  return reloadMoveResult(db, task, node.id, oldParentId === null)
+}
+
+export const reparentNodeInForest = (
+  db: TopologyDb,
+  taskId: string,
+  nodeId: string,
+  targetId: string | null,
+  position: NodeMovePosition = 'inside'
+): ForestMoveResult =>
   db.transaction(() => {
     const task = db.getTask(taskId)
     if (!task) throw new Error(`Task not found: ${taskId}`)
     const node = db.getNode(nodeId)
-    const target = db.getNode(targetId)
     if (!node || node.task_id !== taskId) throw new Error(`Node not found in task: ${nodeId}`)
+    if (targetId === null) return moveNodeToRootZone(db, task, node, position)
+
+    const target = db.getNode(targetId)
     if (!target || target.task_id !== taskId) {
       throw new Error(`Target node not found in task: ${targetId}`)
     }
@@ -176,16 +221,12 @@ export const reparentNodeInForest = (
 
     keepAnchorTopLevel(db, task, node.id, now)
     db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
-    const updatedTask = db.getTask(taskId)
-    const updatedNode = db.getNode(node.id)
-    if (!updatedTask || !updatedNode) throw new Error('Failed to reload reparented node')
-    return {
-      task: updatedTask,
-      node: updatedNode,
-      promotedRoot: false,
-      reorderedOnly: destParentId === oldParentId && position !== 'inside',
-      anchorChanged: updatedTask.root_node_id !== task.root_node_id,
-    }
+    return reloadMoveResult(
+      db,
+      task,
+      node.id,
+      destParentId === oldParentId && position !== 'inside'
+    )
   })
 
 export interface NodeDeletionPlan {
