@@ -82,10 +82,12 @@ export class KernelClient {
   private readyPromise: Promise<void> | null = null
   private activeTerminalId: string | null = null
   private wsReconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private wsConnectedOnce = false
 
   constructor(
     private readonly dbPath: string,
-    private readonly onEvent: (event: StudioEvent) => void
+    private readonly onEvent: (event: StudioEvent) => void,
+    private readonly onReconnect?: () => void
   ) {}
 
   start(): Promise<void> {
@@ -167,6 +169,8 @@ export class KernelClient {
     ws.on('open', () => {
       if (this.ws === ws) {
         this.sendWs({ type: 'subscribe_terminal', node_id: this.activeTerminalId })
+        if (this.wsConnectedOnce) this.onReconnect?.()
+        this.wsConnectedOnce = true
       }
     })
     ws.on('message', (raw) => {
