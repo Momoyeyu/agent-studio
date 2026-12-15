@@ -161,8 +161,16 @@ const markGeminiTurnFinals = (messages: unknown[]): Map<unknown, 'final' | 'proc
     if ((type === 'gemini' || type === 'model' || type === 'assistant') && entry) {
       const hasTools = Array.isArray(entry.toolCalls) && entry.toolCalls.length > 0
       const hasText = Boolean((asString(entry.content) || asString(entry.text)).trim())
-      if (hasText && !hasTools) lastTextEntry = raw
-      else if (hasText) roles.set(raw, 'process')
+      if (hasTools) {
+        if (lastTextEntry) {
+          roles.set(lastTextEntry, 'process')
+          lastTextEntry = null
+        }
+        if (hasText) roles.set(raw, 'process')
+      } else if (hasText) {
+        if (lastTextEntry) roles.set(lastTextEntry, 'process')
+        lastTextEntry = raw
+      }
     }
   }
   closeTurn()
