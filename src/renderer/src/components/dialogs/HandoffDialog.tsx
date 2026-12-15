@@ -1,40 +1,44 @@
-import { ArrowLeftRight } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown } from 'lucide-react'
 import { useId } from 'react'
-import { Button, ErrorAlert, Modal } from '@/ui'
-import type { stripSessionResumeArgs } from '../../../../shared/handoff-command.ts'
+import { Button, cn, ErrorAlert, Field, Modal, Textarea } from '@/ui'
+import { resolveNodeDisplayConfig } from '../../../../shared/node-config.ts'
+import { formatShortSessionId } from '../../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import type { HandoffSubmitInput } from '../../handoff-form.ts'
 import { CliIcon } from '../icons.tsx'
-import { NodeConfigBadges } from '../NodeConfigBadges.tsx'
-import { LaunchConfigFields } from './LaunchConfigFields.tsx'
-import { StartupCommandSection } from './StartupCommandSection.tsx'
+import { SessionIdField } from './LaunchConfigFields.tsx'
+import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 import { useHandoffForm } from './useHandoffForm.ts'
 
-const HandoffSourceSummary = ({ node, presets }: { node: AgentNode; presets: CommandPreset[] }) => (
-  <div className="flex flex-wrap items-center gap-2 rounded-[var(--as-radius-md)] border border-line bg-fill-1/60 px-3.5 py-2.5 text-[12.5px] text-muted">
-    <span className="text-faint select-none">当前</span>
-    <CliIcon
-      presetId={node.preset_id}
-      presets={presets}
-      startupCommand={node.startup_command}
-      size={16}
-    />
-    <NodeConfigBadges node={node} presets={presets} surface="fill-2" />
-  </div>
+const SourcePill = ({ children, mono }: { children: React.ReactNode; mono?: boolean }) => (
+  <span
+    className={cn(
+      'max-w-[180px] truncate rounded-full bg-fill-2 px-2.5 py-0.5 text-[11.5px] text-muted',
+      mono && 'font-mono'
+    )}
+  >
+    {children}
+  </span>
 )
 
-const StrippedResumeHint = ({
-  stripped,
-}: {
-  stripped: ReturnType<typeof stripSessionResumeArgs> | null
-}) => {
-  if (!stripped?.stripped) return null
+const HandoffSourceSummary = ({ node, presets }: { node: AgentNode; presets: CommandPreset[] }) => {
+  const display = resolveNodeDisplayConfig(
+    node,
+    presets.find((p) => p.id === node.preset_id),
+    presets
+  )
   return (
-    <div className="-mt-2 space-y-1 px-1 text-[12px] text-muted">
-      <p>接力启动时将自动移除会话恢复参数，以全新会话启动</p>
-      {stripped.command && (
-        <p className="break-all font-mono text-[11.5px] text-faint">实际执行：{stripped.command}</p>
-      )}
+    <div className="flex flex-wrap items-center gap-2 rounded-[var(--as-radius-md)] border border-line bg-fill-1/60 px-3.5 py-2.5 text-[12.5px] text-muted">
+      <span className="text-faint select-none">当前</span>
+      <CliIcon
+        presetId={node.preset_id}
+        presets={presets}
+        startupCommand={node.startup_command}
+        size={16}
+      />
+      <SourcePill>{display.cliLabel}</SourcePill>
+      <SourcePill mono={Boolean(display.model)}>{display.model ?? '默认模型'}</SourcePill>
+      {display.sessionId && <SourcePill mono>{formatShortSessionId(display.sessionId)}</SourcePill>}
     </div>
   )
 }
@@ -51,32 +55,25 @@ export const HandoffDialog = ({
   onSubmit: (input: HandoffSubmitInput) => Promise<void>
 }) => {
   const formId = useId()
-  const startupCmdId = useId()
-  const {
-    config,
-    error,
-    busy,
-    submitDisabled,
-    handoffBoundaryError,
-    strippedHandoffCmd,
-    handlePresetChange,
-    clearError,
-    runSubmit,
-  } = useHandoffForm({ node, presets, onClose, onSubmit })
+  const presetSelectId = useId()
+  const noteId = useId()
+  const modelId = useId()
+  const sessionInputId = useId()
+  const form = useHandoffForm({ node, presets, onClose, onSubmit })
 
   return (
     <Modal
       open
-      onOpenChange={(v) => !v && !busy && onClose()}
+      onOpenChange={(v) => !v && !form.busy && onClose()}
       title={`接力 · ${node.name}`}
       description="继承当前节点上下文，开启新会话或换用其他 CLI 继续。"
       width="max-w-[560px]"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={busy}>
+          <Button variant="secondary" onClick={onClose} disabled={form.busy}>
             取消
           </Button>
-          <Button type="submit" form={formId} loading={busy} disabled={submitDisabled}>
+          <Button type="submit" form={formId} loading={form.busy} disabled={form.submitDisabled}>
             <ArrowLeftRight />
             开始接力
           </Button>
@@ -87,36 +84,80 @@ export const HandoffDialog = ({
         id={formId}
         onSubmit={(e) => {
           e.preventDefault()
-          void runSubmit()
+          void form.runSubmit()
         }}
         className="space-y-4"
       >
         <HandoffSourceSummary node={node} presets={presets} />
 
-        <LaunchConfigFields
-          presets={presets}
-          config={config}
-          className="space-y-3.5"
-          cliLabel="目标 CLI"
-          sessionLabel="目标 Session ID"
-          sessionPlaceholder="留空开启全新会话"
-          sessionHint="Session ID 留空将开启全新会话并继承当前上下文；填写其他 Session ID 则切换到该会话"
-          onPresetChange={handlePresetChange}
-          onSessionIdChange={clearError}
-        />
+        <Field label="目标 CLI" htmlFor={presetSelectId}>
+          <PresetPicker
+            id={presetSelectId}
+            presets={presets}
+            value={form.presetId}
+            onChange={form.selectPreset}
+          />
+        </Field>
 
-        <StartupCommandSection
-          id={startupCmdId}
-          preset={config.selectedPreset}
-          value={config.startupCommand}
-          onChange={(v) => {
-            config.setStartupCommand(v)
-            clearError()
-          }}
-        />
-        <StrippedResumeHint stripped={strippedHandoffCmd} />
+        <Field label="交接说明（可选）" htmlFor={noteId}>
+          <Textarea
+            id={noteId}
+            value={form.note}
+            onChange={(e) => form.setNote(e.target.value)}
+            placeholder="补充需要新会话重点关注的事项…"
+            rows={3}
+            className="resize-y text-[13px]"
+          />
+        </Field>
 
-        <ErrorAlert message={handoffBoundaryError || error} />
+        <div className="space-y-3">
+          <button
+            type="button"
+            aria-expanded={form.advancedOpen}
+            onClick={() => form.setAdvancedOpen(!form.advancedOpen)}
+            className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-medium text-muted hover:text-ink"
+          >
+            <ChevronDown
+              size={13}
+              className={cn('transition-transform', !form.advancedOpen && '-rotate-90')}
+            />
+            高级选项
+          </button>
+          {form.advancedOpen && (
+            <div className="grid grid-cols-2 gap-3.5">
+              <ModelCombobox
+                id={modelId}
+                presetId={form.presetId}
+                value={form.model}
+                onChange={form.setModel}
+              />
+              <SessionIdField
+                id={sessionInputId}
+                label="目标 Session ID"
+                preset={form.selectedPreset}
+                value={form.sessionId}
+                placeholder="留空开启全新会话"
+                onChange={(value) => {
+                  form.setSessionId(value)
+                  form.clearError()
+                }}
+              />
+            </div>
+          )}
+          {form.presetId !== node.preset_id && (
+            <p className="text-[12px] text-muted">
+              已切换目标 CLI：模型栏留空将使用目标 CLI 的默认模型。
+            </p>
+          )}
+          {node.startup_command?.trim() && (
+            <p className="text-[12px] text-muted">
+              当前节点使用自定义启动指令；接力将按目标 CLI
+              预设开启新会话。如需修改默认启动指令，请前往「节点设置」。
+            </p>
+          )}
+        </div>
+
+        <ErrorAlert message={form.handoffBoundaryError || form.error} />
       </form>
     </Modal>
   )

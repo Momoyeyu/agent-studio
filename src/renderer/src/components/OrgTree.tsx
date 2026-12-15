@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef } from 'react'
-import { Button, useCopy } from '@/ui'
+import { Button, cn, useCopy } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { useOrgTreeDrag } from '../hooks/useOrgTreeDrag.ts'
 import { useOrgTreeRename } from '../hooks/useOrgTreeRename.ts'
@@ -38,6 +38,104 @@ const useOrgTreeIndex = (nodes: AgentNode[], rootNodeId: string | undefined) => 
   return { index, indexRef }
 }
 
+const RootDropZone = ({
+  edge,
+  active,
+  dragging,
+  onHover,
+  onLeave,
+  onDrop,
+}: {
+  edge: 'before' | 'after'
+  active: boolean
+  dragging: boolean
+  onHover: (event: React.DragEvent) => void
+  onLeave: (event: React.DragEvent) => void
+  onDrop: (event: React.DragEvent) => void
+}) => (
+  // biome-ignore lint/a11y/noStaticElementInteractions: HTML5 drag-and-drop strip for promoting nodes to top-level roots
+  <div
+    onDragOver={onHover}
+    onDragLeave={onLeave}
+    onDrop={onDrop}
+    className={cn(
+      'relative mx-2 flex items-center justify-center rounded transition-colors',
+      edge === 'before' ? 'h-2.5' : 'min-h-[56px] flex-1',
+      dragging && edge === 'after' && 'border border-dashed border-line/70',
+      active && 'bg-accent-soft/70 ring-1 ring-accent'
+    )}
+  >
+    {active && (
+      <span className="pointer-events-none rounded-full bg-accent px-2 py-0.5 text-[10.5px] leading-none font-medium text-accent-ink">
+        提升为顶层节点
+      </span>
+    )}
+  </div>
+)
+
+interface BranchRenderContext {
+  index: OrgTreeIndex
+  filter: OrgTreeFilterResult
+  collapsed: ReadonlySet<string>
+  selectedNodeId: string | null
+  interactionsByNode: Record<string, NodeInteractionState>
+  controller: OrgTreeRowController
+  dragEnabled: boolean
+  draggingId: string | null
+  dropIndicator: ReturnType<typeof useOrgTreeDrag>['dropIndicator']
+  renamingId: string | null
+  draftName: string
+}
+
+const renderTreeBranch = (
+  node: AgentNode,
+  depth: number,
+  ancestorPath: string,
+  ctx: BranchRenderContext
+): React.ReactNode => {
+  if (ancestorPath.includes(`/${node.id}/`)) return null
+  if (ctx.filter.visibleIds && !ctx.filter.visibleIds.has(node.id)) return null
+  const nextPath = `${ancestorPath}${node.id}/`
+  const children = ctx.index.childrenByParent.get(node.id)
+  const hasChildren = Boolean(children && children.length > 0)
+  const expanded = ctx.filter.autoExpandIds?.has(node.id) ? true : !ctx.collapsed.has(node.id)
+  const isEditing = ctx.renamingId === node.id
+  return (
+    <OrgTreeNode
+      key={node.id}
+      node={node}
+      interaction={ctx.interactionsByNode[node.id]}
+      controller={ctx.controller}
+      depth={depth}
+      hasChildren={hasChildren}
+      expanded={expanded}
+      isSelected={ctx.selectedNodeId === node.id}
+      isEditing={isEditing}
+      editValue={isEditing ? ctx.draftName : ''}
+      dragEnabled={ctx.dragEnabled}
+      isDragging={ctx.dragEnabled && ctx.draggingId === node.id}
+      activeDrop={
+        ctx.dragEnabled && ctx.dropIndicator?.targetId === node.id
+          ? ctx.dropIndicator.position
+          : null
+      }
+    >
+      {hasChildren &&
+        expanded &&
+        children?.map((child) => renderTreeBranch(child, depth + 1, nextPath, ctx))}
+    </OrgTreeNode>
+  )
+}
+
+const EmptyFilterNotice = ({ onClearFilter }: { onClearFilter: () => void }) => (
+  <div className="flex flex-col items-center gap-2 px-4 py-8 text-center select-none">
+    <p className="text-[12.5px] text-muted">没有匹配的 Agent</p>
+    <Button variant="ghost" size="sm" onClick={onClearFilter} className="h-7 text-[12px]">
+      清除筛选
+    </Button>
+  </div>
+)
+
 export const OrgTree = memo(function OrgTree({
   nodes,
   presets,
@@ -69,6 +167,7 @@ export const OrgTree = memo(function OrgTree({
       toggleCollapse,
       select: (id) => handlersRef.current.onSelect(id),
       recruit: (node) => handlersRef.current.onRecruit(node),
+      openSettings: (node) => handlersRef.current.onOpenSettings(node),
       handoff: (node) => handlersRef.current.onHandoffNode(node),
       restart: (node) => handlersRef.current.onRestart(node),
       stop: (node) => handlersRef.current.onStop(node),
@@ -79,64 +178,53 @@ export const OrgTree = memo(function OrgTree({
     [presets, drag.handlers, rename.handlers, toggleCollapse, copy]
   )
 
-  const draggingRoot = Boolean(
-    drag.draggingId && index.nodesById.get(drag.draggingId)?.parent_id === null
-  )
-  const renderBranch = (node: AgentNode, depth: number, ancestorPath: string): React.ReactNode => {
-    if (ancestorPath.includes(`/${node.id}/`)) return null
-    if (filter.visibleIds && !filter.visibleIds.has(node.id)) return null
-    const nextPath = `${ancestorPath}${node.id}/`
-    const children = index.childrenByParent.get(node.id)
-    const hasChildren = Boolean(children && children.length > 0)
-    const expanded = filter.autoExpandIds?.has(node.id) ? true : !collapsed.has(node.id)
-    const isEditing = rename.renamingId === node.id
-    return (
-      <OrgTreeNode
-        key={node.id}
-        node={node}
-        interaction={interactionsByNode[node.id]}
-        controller={controller}
-        depth={depth}
-        hasChildren={hasChildren}
-        expanded={expanded}
-        isSelected={selectedNodeId === node.id}
-        isEditing={isEditing}
-        editValue={isEditing ? rename.draftName : ''}
-        dragEnabled={dragEnabled}
-        isDragging={dragEnabled && drag.draggingId === node.id}
-        activeDrop={
-          dragEnabled && drag.dropIndicator?.targetId === node.id
-            ? drag.dropIndicator.position
-            : null
-        }
-        draggingRoot={draggingRoot}
-      >
-        {hasChildren &&
-          expanded &&
-          children?.map((child) => renderBranch(child, depth + 1, nextPath))}
-      </OrgTreeNode>
-    )
+  if (filter.active && filter.matchCount === 0) {
+    return <EmptyFilterNotice onClearFilter={onClearFilter} />
   }
 
-  if (filter.active && filter.matchCount === 0) {
-    return (
-      <div className="flex flex-col items-center gap-2 px-4 py-8 text-center select-none">
-        <p className="text-[12.5px] text-muted">没有匹配的 Agent</p>
-        <Button variant="ghost" size="sm" onClick={onClearFilter} className="h-7 text-[12px]">
-          清除筛选
-        </Button>
-      </div>
-    )
+  const branchCtx: BranchRenderContext = {
+    index,
+    filter,
+    collapsed,
+    selectedNodeId,
+    interactionsByNode,
+    controller,
+    dragEnabled,
+    draggingId: drag.draggingId,
+    dropIndicator: drag.dropIndicator,
+    renamingId: rename.renamingId,
+    draftName: rename.draftName,
   }
+  const isDragging = dragEnabled && drag.draggingId !== null
+  const rootDropPosition =
+    dragEnabled && drag.dropIndicator?.targetId === null ? drag.dropIndicator.position : null
 
   return (
-    <div
-      ref={rename.treeRef}
-      role="tree"
-      aria-label="Agent organization"
-      className="flex flex-col gap-0.5 px-1.5 py-1.5"
-    >
-      {index.roots.map((root) => renderBranch(root, 0, '/'))}
+    <div className="flex min-h-full flex-col">
+      <RootDropZone
+        edge="before"
+        dragging={isDragging}
+        active={rootDropPosition === 'before'}
+        onHover={(e) => dragEnabled && drag.handlers.hoverRootZone('before', e)}
+        onLeave={(e) => dragEnabled && drag.handlers.leaveDrag(null, e)}
+        onDrop={(e) => dragEnabled && drag.handlers.dropRootZone('before', e)}
+      />
+      <div
+        ref={rename.treeRef}
+        role="tree"
+        aria-label="Agent organization"
+        className="flex flex-col gap-0.5 px-1.5 py-0.5"
+      >
+        {index.roots.map((root) => renderTreeBranch(root, 0, '/', branchCtx))}
+      </div>
+      <RootDropZone
+        edge="after"
+        dragging={isDragging}
+        active={rootDropPosition === 'after'}
+        onHover={(e) => dragEnabled && drag.handlers.hoverRootZone('after', e)}
+        onLeave={(e) => dragEnabled && drag.handlers.leaveDrag(null, e)}
+        onDrop={(e) => dragEnabled && drag.handlers.dropRootZone('after', e)}
+      />
     </div>
   )
 })

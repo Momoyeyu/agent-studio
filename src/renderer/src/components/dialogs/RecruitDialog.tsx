@@ -1,57 +1,10 @@
 import { useEffect, useId, useState } from 'react'
-import {
-  Button,
-  ErrorAlert,
-  Field,
-  formatErrorMessage,
-  Input,
-  Modal,
-  SegmentedControl,
-  Textarea,
-} from '@/ui'
-import type { CommandPreset, NodeRole, PermissionMode } from '../../../../shared/types.ts'
+import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal, Textarea } from '@/ui'
+import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
 import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
 import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
 import { RecruitWorktreeSection, useProjectGitInfo } from './RecruitWorktreeSection.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
-
-const ROLE_OPTIONS = [
-  { value: 'worker', label: 'Worker' },
-  { value: 'leader', label: 'Leader' },
-]
-
-const RecruitNameRoleFields = ({
-  nameId,
-  name,
-  role,
-  onNameChange,
-  onRoleChange,
-}: {
-  nameId: string
-  name: string
-  role: NodeRole
-  onNameChange: (name: string) => void
-  onRoleChange: (role: NodeRole) => void
-}) => (
-  <div className="grid grid-cols-2 gap-3.5">
-    <Field label="名称" htmlFor={nameId} required>
-      <Input
-        id={nameId}
-        placeholder="名称"
-        value={name}
-        onChange={(e) => onNameChange(e.target.value)}
-      />
-    </Field>
-    <Field label="角色">
-      <SegmentedControl
-        aria-label="角色"
-        options={ROLE_OPTIONS}
-        value={role}
-        onChange={(v) => onRoleChange(v as NodeRole)}
-      />
-    </Field>
-  </div>
-)
 
 export const RecruitDialog = ({
   projectId,
@@ -62,14 +15,13 @@ export const RecruitDialog = ({
   onSubmit,
 }: {
   projectId: string | null
-  parentName: string
+  parentName: string | null
   presets: CommandPreset[]
   defaultPresetId: string
   onClose: () => void
   onSubmit: (input: {
     name: string
     preset_id: string
-    role: NodeRole
     mode: PermissionMode
     model: string | null
     startup_command: string | null
@@ -84,7 +36,6 @@ export const RecruitDialog = ({
   const startupCmdId = useId()
   const briefId = useId()
   const [name, setName] = useState('')
-  const [role, setRole] = useState<NodeRole>('worker')
   const [brief, setBrief] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -104,6 +55,7 @@ export const RecruitDialog = ({
     usingCustomCommand,
     setPresetId,
   } = config
+  const isTopLevel = parentName === null
 
   useEffect(() => {
     setPresetId(defaultPresetId)
@@ -111,14 +63,13 @@ export const RecruitDialog = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || busy) return
+    if (busy) return
     setBusy(true)
     setError('')
     try {
       await onSubmit({
-        name: name.trim(),
+        name: name.trim() || 'worker',
         preset_id: presetId,
-        role,
         mode: usingCustomCommand ? 'default' : permissionMode,
         model: usingCustomCommand ? null : model.trim() || null,
         startup_command: startupCommand.trim() || null,
@@ -136,29 +87,34 @@ export const RecruitDialog = ({
   return (
     <Modal
       open
-      onOpenChange={(v) => !v && onClose()}
-      title="招聘 Agent"
-      description={`由 ${parentName} 直接领导与协作。`}
+      onOpenChange={(v) => !v && !busy && onClose()}
+      title={isTopLevel ? '新建顶层 Agent' : '招聘子 Agent'}
+      description={
+        isTopLevel
+          ? '在当前任务下创建一个独立的顶层 Agent。'
+          : `作为 ${parentName} 的子节点，由其直接领导与协作。`
+      }
       width="max-w-[540px]"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
             取消
           </Button>
-          <Button type="submit" form={formId} loading={busy} disabled={!name.trim()}>
-            招聘
+          <Button type="submit" form={formId} loading={busy}>
+            {isTopLevel ? '创建' : '招聘'}
           </Button>
         </>
       }
     >
       <form id={formId} onSubmit={submit} className="space-y-4">
-        <RecruitNameRoleFields
-          nameId={nameId}
-          name={name}
-          role={role}
-          onNameChange={setName}
-          onRoleChange={setRole}
-        />
+        <Field label="名称" htmlFor={nameId} hint="留空将自动命名为 worker / worker-2 / …">
+          <Input
+            id={nameId}
+            placeholder="worker"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
         <LaunchConfigFields presets={presets} config={config} />
         <StartupCommandSection
           id={startupCmdId}

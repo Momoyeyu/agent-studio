@@ -4,6 +4,7 @@ import {
   ListFilter,
   Network,
   PanelLeftClose,
+  Plus,
   Search,
   X,
 } from 'lucide-react'
@@ -25,6 +26,7 @@ interface AgentSidebarHeaderProps {
   hasParents: boolean
   onToggleAllCollapse: () => void
   onCollapseSidebar: () => void
+  onRecruitTopLevel: () => void
   isMac: boolean
 }
 
@@ -43,6 +45,7 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
   hasParents,
   onToggleAllCollapse,
   onCollapseSidebar,
+  onRecruitTopLevel,
   isMac,
 }: AgentSidebarHeaderProps) {
   useEffect(() => {
@@ -74,6 +77,14 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
+          <IconButton
+            size="xs"
+            tooltip="新建顶层 Agent"
+            tooltipSide="bottom"
+            onClick={onRecruitTopLevel}
+          >
+            <Plus />
+          </IconButton>
           <IconButton
             size="xs"
             active={searchOpen}
