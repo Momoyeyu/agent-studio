@@ -65,7 +65,7 @@
     <td width="50%"><img src="./assets/readme/diff-review.png" alt="只读 Diff 抽屉：圈选代码行添加批注，一键发回给 Agent" width="100%" /></td>
   </tr>
   <tr>
-    <td><sub><strong>对话 | 终端</strong> — 你的气泡在右、Agent 卡片在左；工具调用默认折叠，每轮最终结论完整展开。</sub></td>
+    <td><sub><strong>对话 | 终端</strong> — 在内嵌终端卡片里即点即答权限请求；输入框即时渲染 Markdown，支持 <code>@</code> 图片引用。</sub></td>
     <td><sub><strong>Diff 审阅</strong> — 在只读 Diff 抽屉里圈选代码行写批注，一键发回给 Agent 修改。</sub></td>
   </tr>
 </table>
