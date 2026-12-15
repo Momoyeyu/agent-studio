@@ -1,10 +1,12 @@
 import { useCallback, useMemo, useState } from 'react'
-import type { AgentNode, Project } from '../../../shared/types.ts'
+import type { AgentNode, Project, Task } from '../../../shared/types.ts'
 
 export const useWorkspaceDialogs = () => {
   const [showProject, setShowProject] = useState(false)
   const [showTask, setShowTask] = useState(false)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
+  const [recruitRootTask, setRecruitRootTask] = useState<Task | null>(null)
+  const [nodeSettingsNode, setNodeSettingsNode] = useState<AgentNode | null>(null)
   const [handoffNode, setHandoffNode] = useState<AgentNode | null>(null)
   const [handoffDetailNodeId, setHandoffDetailNodeId] = useState<string | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
@@ -26,6 +28,10 @@ export const useWorkspaceDialogs = () => {
       openTask,
       recruitParent,
       setRecruitParent,
+      recruitRootTask,
+      setRecruitRootTask,
+      nodeSettingsNode,
+      setNodeSettingsNode,
       handoffNode,
       setHandoffNode,
       handoffDetailNodeId,
@@ -47,6 +53,8 @@ export const useWorkspaceDialogs = () => {
       showTask,
       openTask,
       recruitParent,
+      recruitRootTask,
+      nodeSettingsNode,
       handoffNode,
       handoffDetailNodeId,
       deleteNode,
