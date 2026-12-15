@@ -88,6 +88,7 @@ const useDiffDrawerLifecycle = (
 
 interface WorkspaceStageProps {
   node: AgentNode | null
+  nodes: AgentNode[]
   handoff: NodeHandoffState | undefined
   interaction: NodeInteractionState | undefined
   presets: CommandPreset[]
@@ -102,6 +103,7 @@ interface WorkspaceStageProps {
   hasTask: boolean
   hasRootNode: boolean
   onStartNode: (node: AgentNode) => void
+  onSelectNode: (nodeId: string) => void
   onShowHandoffDetail: (nodeId: string) => void
   onRetryHandoff: (node: AgentNode) => void
   onError: (err: unknown) => void
@@ -114,6 +116,7 @@ interface WorkspaceStageProps {
 
 export const WorkspaceStage = memo(function WorkspaceStage({
   node,
+  nodes,
   handoff,
   interaction,
   presets,
@@ -128,6 +131,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   hasTask,
   hasRootNode,
   onStartNode,
+  onSelectNode,
   onShowHandoffDetail,
   onRetryHandoff,
   onError,
@@ -208,12 +212,14 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                   <Suspense fallback={<div className="h-full w-full bg-panel" />}>
                     <ChatView
                       node={node}
+                      nodes={nodes}
                       preset={preset}
                       interaction={interaction}
                       projectRootDir={projectRootDir}
                       starting={starting}
                       onStartNode={onStartNode}
                       onOpenTerminal={openTerminalView}
+                      onSelectNode={onSelectNode}
                     />
                   </Suspense>
                 </div>

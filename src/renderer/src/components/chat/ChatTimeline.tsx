@@ -13,8 +13,16 @@ import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/ch
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
+import { CollapsibleMarkdown } from './CollapsibleMarkdown.tsx'
 import type { LocalChatEcho } from './chat-echo.ts'
+import {
+  buildChatEntries,
+  type ChatNodeLookup,
+  type ChatTimelineEntry,
+  chatDeliveryKey,
+} from './chat-node-messages.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const CLIPBOARD_REL_RE =
@@ -81,42 +89,6 @@ const SegmentDivider = ({ segment }: { segment: ChatSessionSegment }) => {
       {open && segment.note && (
         <div className="max-w-xl rounded-[var(--as-radius-sm)] border border-line bg-panel px-3 py-2 text-[12px] whitespace-pre-wrap text-muted">
           {segment.note}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const AssistantMessage = ({ text, truncated }: { text: string; truncated?: boolean }) => {
-  const [expanded, setExpanded] = useState(false)
-  const blocks = useMemo(() => parseMarkdown(text), [text])
-  const isLong = text.length > 1200 || text.split('\n').length > 18
-  const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
-  return (
-    <div className="relative">
-      <div
-        className={cn(
-          'space-y-2.5 text-[13.5px] leading-relaxed text-ink',
-          isLong && !expanded && 'max-h-[280px] overflow-hidden'
-        )}
-      >
-        <BlockContent blocks={blocks} onOpenLink={openLink} showCodeCopy />
-      </div>
-      {isLong && !expanded && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 h-14 bg-gradient-to-t from-panel to-transparent" />
-      )}
-      {(isLong || truncated) && (
-        <div className="mt-1.5 flex items-center gap-3">
-          {isLong && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="text-[12px] text-accent hover:underline"
-            >
-              {expanded ? '收起' : '展开全文'}
-            </button>
-          )}
-          {truncated && <span className="text-[11px] text-faint">内容较长，已截断显示</span>}
         </div>
       )}
     </div>
@@ -253,55 +225,41 @@ const UserBubble = ({
   )
 }
 
-type TimelineEntry =
-  | { key: string; kind: 'item'; item: ChatTimelineItem }
-  | { key: string; kind: 'tools'; items: ChatTimelineItem[] }
-
-const buildEntries = (items: ChatTimelineItem[]): TimelineEntry[] => {
-  const entries: TimelineEntry[] = []
-  let toolBucket: ChatTimelineItem[] = []
-  let toolGroupKey: string | null = null
-  const flushTools = () => {
-    if (toolBucket.length === 0) return
-    entries.push({
-      key: `tools:${toolBucket[0]?.id ?? entries.length}`,
-      kind: 'tools',
-      items: toolBucket,
-    })
-    toolBucket = []
-    toolGroupKey = null
-  }
-  for (const item of items) {
-    if (item.kind === 'tool_call') {
-      const groupKey = item.group_id ?? `solo:${item.id}`
-      if (toolGroupKey && toolGroupKey !== groupKey) flushTools()
-      toolGroupKey = groupKey
-      toolBucket.push(item)
-      continue
-    }
-    flushTools()
-    entries.push({ key: item.id, kind: 'item', item })
-  }
-  flushTools()
-  return entries
+interface EntryBodyProps {
+  entry: ChatTimelineEntry
+  projectRootDir: string | null
+  nodes: readonly ChatNodeLookup[]
+  onSelectNode?: (nodeId: string) => void
 }
 
-const EntryBody = ({
-  entry,
-  projectRootDir,
-}: {
-  entry: TimelineEntry
-  projectRootDir: string | null
-}) => {
+const EntryBody = ({ entry, projectRootDir, nodes, onSelectNode }: EntryBodyProps) => {
   if (entry.kind === 'tools') return <ToolGroup items={entry.items} />
   const { item } = entry
+  if (item.outgoing) {
+    return <OutgoingMessageRow outgoing={item.outgoing} nodes={nodes} onSelectNode={onSelectNode} />
+  }
   if (item.kind === 'user') {
     return <UserBubble text={item.text} projectRootDir={projectRootDir} />
   }
   if (item.kind === 'assistant') {
-    return <AssistantMessage text={item.text} truncated={item.truncated} />
+    return <CollapsibleMarkdown text={item.text} truncated={item.truncated} showCodeCopy />
   }
   if (item.kind === 'thinking') return <ThinkingRow text={item.text} />
+  if (item.deliveries?.length) {
+    return (
+      <div className="space-y-2">
+        {item.deliveries.map((delivery) => (
+          <ChatNodeMessageCard
+            key={chatDeliveryKey(item.id, delivery)}
+            delivery={delivery}
+            createdAt={item.created_at}
+            nodes={nodes}
+            onSelectNode={onSelectNode}
+          />
+        ))}
+      </div>
+    )
+  }
   return <ChatSystemRow text={item.text} />
 }
 
@@ -310,6 +268,8 @@ interface ChatTimelineProps {
   segments: ChatSessionSegment[]
   echoes: LocalChatEcho[]
   projectRootDir: string | null
+  nodes: readonly ChatNodeLookup[]
+  onSelectNode?: (nodeId: string) => void
 }
 
 export const ChatTimeline = memo(function ChatTimeline({
@@ -317,8 +277,10 @@ export const ChatTimeline = memo(function ChatTimeline({
   segments,
   echoes,
   projectRootDir,
+  nodes,
+  onSelectNode,
 }: ChatTimelineProps) {
-  const entries = useMemo(() => buildEntries(items), [items])
+  const entries = useMemo(() => buildChatEntries(items), [items])
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
   let lastSegmentId: string | null = null
 
@@ -332,7 +294,12 @@ export const ChatTimeline = memo(function ChatTimeline({
         return (
           <div key={entry.key}>
             {segment && <SegmentDivider segment={segment} />}
-            <EntryBody entry={entry} projectRootDir={projectRootDir} />
+            <EntryBody
+              entry={entry}
+              projectRootDir={projectRootDir}
+              nodes={nodes}
+              onSelectNode={onSelectNode}
+            />
           </div>
         )
       })}
