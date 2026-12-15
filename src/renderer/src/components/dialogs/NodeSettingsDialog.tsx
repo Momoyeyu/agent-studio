@@ -184,7 +184,9 @@ const useNodeSettingsForm = (
     setError('')
     try {
       await onSubmit(patch)
-      if (restartAfter) await api.restartNode(node.task_id, node.id)
+      if (restartAfter) {
+        await api.restartNode(node.task_id, node.id, patch.model !== undefined)
+      }
       onClose()
     } catch (err) {
       setError(formatErrorMessage(err))

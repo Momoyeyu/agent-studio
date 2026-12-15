@@ -697,16 +697,16 @@ export class StudioService {
   moveNode(
     taskId: string,
     target: string,
-    destination: string,
+    destination: string | null,
     callerId?: string | null,
     position: NodeMovePosition = 'inside'
   ): { task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean } {
     const source = this.resolveNode(taskId, target, callerId)
-    const dest = this.resolveNode(taskId, destination, callerId)
+    const dest = destination ? this.resolveNode(taskId, destination, callerId) : null
     const { task, node, promotedRoot, reorderedOnly, anchorChanged } = this.db.reparentNode(
       taskId,
       source.id,
-      dest.id,
+      dest?.id ?? null,
       position
     )
     this.emit.nodes(taskId, this.syncTaskManifest(task))

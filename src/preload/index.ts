@@ -70,8 +70,12 @@ const api = {
     ),
   startNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_START, { task_id, target }),
-  restartNode: (task_id: string, target: string) =>
-    invoke<AgentNode>(IPC.NODE_RESTART, { task_id, target }),
+  restartNode: (task_id: string, target: string, applyModelOverride = false) =>
+    invoke<AgentNode>(IPC.NODE_RESTART, {
+      task_id,
+      target,
+      apply_model_override: applyModelOverride,
+    }),
   stopNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_STOP, { task_id, target }),
   deleteNode: (task_id: string, target: string, recursive = false, cleanupWorktrees = false) =>
