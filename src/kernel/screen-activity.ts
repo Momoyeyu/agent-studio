@@ -14,6 +14,8 @@ export const PICKER_BLOCKER_RE =
   /(?:↑↓|↑\/↓)\s*(?:to\s*)?navigate.*(?:Enter|enter)\s*(?:to\s*)?(?:select|confirm)|(?:Press\s+)?Enter to (?:confirm|select)/i
 export const ESC_TO_CANCEL_RE = /(?:^|[\s(·•|│┃])(?:Press\s+)?Esc to cancel(?:$|[\s)·•|│┃,;])/i
 export const STATUS_MODEL_BAR_RE = /\b(?:auto|default|fast|plan)\s*[·•|]\s*\S/i
+export const LOGIN_BLOCKER_RE =
+  /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
 export const YES_NO_PROMPT_RE =
   /(?:\((?:y\/n|Y\/n|y\/N|Y\/N)\)|\[(?:y\/n|Y\/n|y\/N|Y\/N)\])\s*:?\s*$/i
 
@@ -261,6 +263,45 @@ const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
       YES_NO_PROMPT_RE.test(l) ||
       (OPTION_LIKE_LINE_RE.test(l) && !TIP_OR_TOOL_SUBLINE_RE.test(l))
   )
+}
+
+const LOCAL_SETTINGS_TITLE_RE =
+  /^\s*(?:[│┃]\s*)?(?:(?:select|choose|switch|manage|configure|change|set)\b[^?？]{0,24}?\b(?:models?|themes?|output[- ]styles?|editing[- ]mode|editor[- ]mode|vim(?:\s+mode)?|permissions?|settings?|config(?:uration)?)\b[^?？]*|(?:settings?|config(?:uration)?|permissions|themes?|output[- ]style|vim(?:\s+mode)?|editing[- ]mode)\s*:?)\s*(?:[│┃]\s*)?$/i
+const PERMISSION_REQUEST_RE =
+  /Do you want to (?:proceed|allow|run|execute|make this edit|create|delete|write|modify|update|install)|Would you like to (?:run|execute|allow|proceed|apply|grant)|Allow (?:command|execution of|tool use|once|always)|Yes,\s*(?:and\s*)?(?:don'?t ask again|allow all)|Approval required|Permission required|Requesting permission|needs? your approval|requires? approval/i
+const DECISION_MENU_CUE_RE = new RegExp(
+  [
+    TRUST_BLOCKER_RE.source,
+    MIGRATION_BLOCKER_RE.source,
+    PERMISSION_REQUEST_RE.source,
+    LOGIN_BLOCKER_RE.source,
+    YES_NO_PROMPT_RE.source,
+    String.raw`\bSubmit answers\b|\bQuestion \d+ of \d+\b|\bSelect an option\b|\bAskUserQuestion\b|\bType something\.?`,
+  ].join('|'),
+  'i'
+)
+const NUMBERED_OPTION_ROW_RE = /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?\d+[.)]\s+\S/
+const YES_NO_OPTION_RE = /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes|No)\b/i
+
+// Local settings pickers (/model, /theme, /config, /permissions) share menu chrome with decision
+// prompts. Require a settings heading above a multi-option cursor menu and veto decision cues.
+export const isLocalSettingsMenu = (lines: string[]): boolean => {
+  if (lines.length < 3 || lines.some((l) => DECISION_MENU_CUE_RE.test(l))) return false
+  const cursorIdx = lines.findIndex(
+    (l) =>
+      (PRIMARY_OPTION_CURSOR_RE.test(l) || BULLET_OPTION_CURSOR_RE.test(l)) &&
+      !TOOL_ACTIVITY_LINE_RE.test(l)
+  )
+  if (cursorIdx < 1) return false
+  const header = lines.slice(0, cursorIdx)
+  if (header.some((l) => /[?？]\s*(?:[│┃]\s*)?$/.test(l))) return false
+  if (!header.some((l) => LOCAL_SETTINGS_TITLE_RE.test(l))) return false
+  const body = lines
+    .slice(cursorIdx)
+    .filter((l) => !isDialogFooterLine(l) && !HORIZONTAL_BOX_BORDER_RE.test(l))
+  const numbered = body.filter((l) => NUMBERED_OPTION_ROW_RE.test(l)).length
+  if (numbered < 2 && body.length < 2) return false
+  return !body.some((l) => YES_NO_OPTION_RE.test(l))
 }
 
 // Child scripts leave Braille/progress lines in scrollback after exiting, whereas an agent's
