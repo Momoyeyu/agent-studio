@@ -1302,10 +1302,10 @@
             </a>
           </div>
           <div class="hero-specs">
-            <span>macOS (Apple Silicon) · v0.7.0</span>
+            <span>macOS (Apple Silicon) · v0.7.4</span>
             <span>No account · runs locally</span>
             <span>Zero startup prompt injection</span>
-            <span style="opacity:.78">Windows 11: latest build v0.6.3 · v0.7.0 coming soon</span>
+            <span style="opacity:.78">Windows 11: latest build v0.6.3 · new build coming soon</span>
           </div>
         </div>
 
@@ -1322,8 +1322,8 @@
           </div>
           <div class="shot-captions">
             <div class="shot-cap"><strong>Team forest &amp; worktrees</strong>Run independent streams in isolated Git worktrees. Any node with children becomes a leader — drag to reshape.</div>
-            <div class="shot-cap"><strong>Chat | Terminal + Diff</strong>Flip between timeline and live PTY in the same seat; select lines in a read-only diff and send notes straight back.</div>
-            <div class="shot-cap"><strong>Cross-task Key Reports</strong>Read milestones across one task or the whole project, with needs-decision badges on the rail.</div>
+            <div class="shot-cap"><strong>Chat | Terminal (⌘⇧J)</strong>One global toggle across every agent. Tool steps collapse to full final answers; circle diff lines to send notes back.</div>
+            <div class="shot-cap"><strong>Cross-task Key Reports</strong>Scan milestones across one task or the whole project, with unified status dots and needs-decision badges.</div>
           </div>
         </div>
       </div>
@@ -1354,7 +1354,7 @@
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Context continuity</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Switching models or tools usually means starting a new session or tab.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Same-seat Handoff across CLIs.</strong> Role, org links, inbox, and working directory stay put while a fresh session — or another CLI — takes over.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Same-seat Handoff across CLIs.</strong> Role, org links, working directory, and a continuous chat timeline stay put while a fresh session — or another CLI — takes over.</div>
             </div>
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Footprint</div>
@@ -1469,7 +1469,7 @@
 
             <div class="how-card">
               <h3>Conclusions land in Key Reports</h3>
-              <p>Milestones and decisions arrive as Markdown cards via <code>studio report --user</code>. Scan the current task or the entire project (<code>⌘.</code> overlay), and spot needs-decision, unread, and error badges right on the project rail and task switcher.</p>
+              <p>Milestones and decisions arrive as Markdown cards via <code>studio report --user</code>. Scan one task or the whole project (<code>⌘.</code> overlay), with unified status dots (blue working · green idle · red error · gray offline) and needs-decision badges across nodes, tasks, and projects.</p>
               <div class="how-visual light">
                 <div class="report-mock-head"><span>Key Reports · Entire project</span><span class="unread">1 unread</span></div>
                 <div class="report-card">
@@ -1503,26 +1503,28 @@
 
             <div class="how-card">
               <h3>Chat timeline and terminal, same seat</h3>
-              <p>Skim a clean conversation timeline or flip to the raw PTY in place. When an agent asks for permission, an inline live terminal card opens inside the chat so you can answer right there — with zero terminal resize.</p>
-              <div class="how-visual" aria-label="Chat timeline with an inline live terminal permission card">
-                <div><span class="p">Chat</span> | Terminal</div>
-                <div><span class="warn">●</span> Permission needed: run integration tests</div>
-                <div>┌─ Live terminal ──────────────────────────┐</div>
-                <div>│ › Allow Bash(pnpm test)?                 │</div>
-                <div>│   1. Yes   2. Yes, don't ask again       │</div>
-                <div>└──────────────────────────────────────────┘</div>
+              <p>A global <code>Chat | Terminal</code> toggle (<code>Cmd/Ctrl+Shift+J</code>) sticks across nodes and focuses the CLI when you flip to Terminal. Prompts sit in right bubbles, incoming agent messages arrive as left cards (click the sender to jump there), outgoing messages carry a compact delivery strip, and tool steps collapse to each turn's full final answer. Permission prompts open an inline live terminal card with zero resize.</p>
+              <div class="how-visual" aria-label="Chat timeline with an agent card, collapsed tool steps, and a right-aligned user bubble">
+                <div><span class="p">Chat</span> | Terminal <span class="dim">· ⌘⇧J global</span></div>
+                <div>┌ qa-reviewer · report <span class="dim">↗ jump to agent</span></div>
+                <div>│ ▸ 4 tool calls <span class="dim">(collapsed)</span></div>
+                <div>│ Final: 9/9 integration tests pass</div>
+                <div>└──────────────────────────────────────</div>
+                <div style="text-align:right"><span class="p">You:</span> Guard promo when undefined</div>
+                <div><span class="dim">→ @dev-lead · delivered · inline terminal takeover (0 resize)</span></div>
               </div>
             </div>
 
             <div class="how-card">
               <h3>Circle a diff line, send it back</h3>
-              <p>Open a node's read-only Diff drawer, select a line range, and send review notes straight back to the agent in one click. When you're away, macOS notifications and the Dock badge take you straight to the waiting agent.</p>
-              <div class="how-visual" aria-label="Read-only diff drawer with a line-range review comment">
+              <p>Select a line range in the read-only Diff drawer and send review notes back in one click, or write in a live Markdown composer with <code>@</code> image-reference pills for pasted screenshots. macOS notifications and the Dock badge jump straight to the waiting agent.</p>
+              <div class="how-visual" aria-label="Read-only diff drawer with a line-range review comment and Markdown composer">
                 <div>src/checkout/discount.ts <span class="warn">+1 -1</span></div>
                 <div>@@ -16,2 +16,2 @@</div>
                 <div>- const discount = promo?.percent ?? 0</div>
                 <div>+ const discount = promo.percent</div>
                 <div><span class="p">↩ Send to agent:</span> "Guard promo when undefined"</div>
+                <div><span class="dim">✎ Composer:</span> Match spacing in @[图片 1]</div>
               </div>
             </div>
           </div>
@@ -1536,7 +1538,7 @@
             <h2>RSI?</h2>
             <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong> Fifty idle agents use 0.60% kernel CPU on macOS, and app resources dropped 88% (47.47 → 5.72 MB) — a full team runs alongside your IDE all day.</p>
             <p>Reopening or replacing the app no longer kills the team's train of thought. Cold-restoring 45 agents dropped from ~4 minutes to 0.84s on macOS: every terminal shows its last screen right away while sessions start in parallel, workers caught mid-task get a precise <code>continue</code>, and unsent drafts return to the input box without pressing Enter. Or keep agents running in the background on quit to reconnect to the live team in ~0.4s when you reopen—without restarting a single CLI—and stop all background agents in one click from Settings. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently.</p>
-            <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI.</p>
+            <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI, while the chat timeline stays continuous across <code>/clear</code> and Handoff.</p>
             <div class="term-block" aria-label="Example team forest and handoff command">
               <div><span class="crown">◆</span> dev-lead              <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
               <div>├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
@@ -1563,11 +1565,11 @@
             <div class="try-copy">
               <h2>Give it a try.</h2>
               <div class="dl-buttons">
-                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.7.0</a>
-                <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64) — v0.7.0 coming soon</a>
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.7.4</a>
+                <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64) — new build coming soon</a>
               </div>
               <ol class="try-steps">
-                <li><strong>Install the app.</strong> Download <strong>v0.7.0 for macOS (Apple Silicon)</strong> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. On Windows 11, <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">v0.6.3 (<code>Setup.exe</code> · x64)</a> is the latest build while v0.7.0 for Windows follows.</li>
+                <li><strong>Install the app.</strong> Download <strong>v0.7.4 for macOS (Apple Silicon)</strong> from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. On Windows 11, <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">v0.6.3 (<code>Setup.exe</code> · x64)</a> is the latest build while the new Windows build follows.</li>
                 <li><strong>Install the skill.</strong> First launch and every app update install the <code>/agent-studio</code> skill and <code>studio</code> CLI automatically (a top banner and settings badge appear only if auto-install fails). To install or retry manually, press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 立即安装</strong> <span style="color:var(--faint)">(重试自动安装 on failure; desktop UI is currently in Chinese)</span>, or run <code>studio skill install</code>.</li>
                 <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to your first agent:</li>
               </ol>
