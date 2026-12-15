@@ -167,17 +167,40 @@ export const useSelectionSync = (
   ])
 }
 
+const markNodeReadIfUnread = (nodes: AgentNode[], nodeId: string) => {
+  const node = nodes.find((n) => n.id === nodeId)
+  if (node && node.unread_count > 0) {
+    void api.markNodeRead(node.task_id, nodeId).catch(() => undefined)
+  }
+}
+
+interface SelectionSetters {
+  setProjectId: (id: string | null) => void
+  setTaskId: (id: string | null) => void
+  setNodeId: (id: string | null) => void
+  setTasks: (tasks: Task[]) => void
+  setNodes: (nodes: AgentNode[]) => void
+}
+
+const applyTargetSelection = (
+  target: SelectionTarget,
+  current: SelectionMemory,
+  commitMemory: SelectionMemoryAccess['commitMemory'],
+  setProjectId: SelectionSetters['setProjectId'],
+  setTaskId: SelectionSetters['setTaskId'],
+  setNodeId: SelectionSetters['setNodeId']
+) => {
+  setProjectId(target.projectId)
+  setTaskId(target.taskId)
+  setNodeId(target.nodeId)
+  commitMemory(rememberTarget(current, target))
+}
+
 export const useSelectionActions = (
   collectionsRef: RefObject<StoreCollections>,
   selectedProjectIdRef: RefObject<string | null>,
   selectedTaskIdRef: RefObject<string | null>,
-  setters: {
-    setProjectId: (id: string | null) => void
-    setTaskId: (id: string | null) => void
-    setNodeId: (id: string | null) => void
-    setTasks: (tasks: Task[]) => void
-    setNodes: (nodes: AgentNode[]) => void
-  },
+  setters: SelectionSetters,
   memory: SelectionMemoryAccess
 ) => {
   const { getMemory, commitMemory } = memory
@@ -187,11 +210,14 @@ export const useSelectionActions = (
     (projectId: string) => {
       const current = getMemory()
       const { tasks, nodes } = collectionsRef.current
-      const target = resolveProjectSelection(projectId, tasks, nodes, current)
-      setProjectId(target.projectId)
-      setTaskId(target.taskId)
-      setNodeId(target.nodeId)
-      commitMemory(rememberTarget(current, target))
+      applyTargetSelection(
+        resolveProjectSelection(projectId, tasks, nodes, current),
+        current,
+        commitMemory,
+        setProjectId,
+        setTaskId,
+        setNodeId
+      )
     },
     [collectionsRef, commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
   )
@@ -222,13 +248,9 @@ export const useSelectionActions = (
   const selectNode = useCallback(
     (nodeId: string) => {
       rememberSelectedNode(nodeId)
-      const node = collectionsRef.current.nodes.find((n) => n.id === nodeId)
-      const taskId = node?.task_id ?? selectedTaskIdRef.current
-      if (taskId && node && node.unread_count > 0) {
-        void api.markNodeRead(taskId, nodeId).catch(() => undefined)
-      }
+      markNodeReadIfUnread(collectionsRef.current.nodes, nodeId)
     },
-    [collectionsRef, selectedTaskIdRef, rememberSelectedNode]
+    [collectionsRef, rememberSelectedNode]
   )
 
   const selectCreatedTask = useCallback(
@@ -259,11 +281,20 @@ export const useSelectionActions = (
     ]
   )
 
+  const navigateToNode = useCallback(
+    (target: { projectId: string; taskId: string; nodeId: string }) => {
+      applyTargetSelection(target, getMemory(), commitMemory, setProjectId, setTaskId, setNodeId)
+      markNodeReadIfUnread(collectionsRef.current.nodes, target.nodeId)
+    },
+    [collectionsRef, commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
+  )
+
   return {
     setSelectedProjectId: selectProject,
     setSelectedTaskId: selectTask,
     selectNode: rememberSelectedNode,
     selectNodeAndMarkRead: selectNode,
     selectCreatedTask,
+    navigateToNode,
   }
 }

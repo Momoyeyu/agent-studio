@@ -6,11 +6,13 @@ import {
   MessageCircleQuestion,
   MessageSquareWarning,
   RotateCw,
+  Undo2,
   X,
 } from 'lucide-react'
 import { Button, cn, IconButton } from '@/ui'
 import type { NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import type { DraftRestoredNotice } from '../hooks/useDecisionNotifications.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
 
 const handoffSurfaceClass = (handoffStatus: NodeHandoffState['status']): string => {
@@ -160,3 +162,40 @@ export const InteractionBanner = ({
     </div>
   )
 }
+
+export const DraftRestoredToast = ({
+  notice,
+  onOpen,
+  onDismiss,
+}: {
+  notice: DraftRestoredNotice
+  onOpen: () => void
+  onDismiss: () => void
+}) => (
+  <div
+    role="status"
+    data-testid="draft-restored-toast"
+    className="motion-safe:animate-toast-in pointer-events-none fixed bottom-5 left-1/2 z-[145] flex max-w-[calc(100vw-40px)] -translate-x-1/2 items-center gap-1 rounded-[var(--as-radius-md)] border border-line bg-elevated py-1.5 pr-1.5 pl-3 text-ink shadow-popover"
+  >
+    <Undo2 size={14} strokeWidth={1.8} className="shrink-0 text-accent" />
+    <button
+      type="button"
+      onClick={onOpen}
+      className="pointer-events-auto flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-1 text-left text-[12.5px] hover:text-accent"
+    >
+      <span className="shrink-0 font-medium">已恢复上次未发送的输入</span>
+      <span className="truncate text-muted">
+        · {notice.nodeName}（{notice.chars} 字符）· 点击查看
+      </span>
+    </button>
+    <IconButton
+      size="xs"
+      tooltip="关闭提示"
+      aria-label="关闭提示"
+      onClick={onDismiss}
+      className="pointer-events-auto shrink-0"
+    >
+      <X />
+    </IconButton>
+  </div>
+)

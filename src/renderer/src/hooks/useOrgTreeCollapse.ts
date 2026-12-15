@@ -7,6 +7,7 @@ import {
   orgCollapsedStorageKey,
   parseCollapsedIds,
 } from '../components/org-tree-filter.ts'
+import { REVEAL_NODE_EVENT, type RevealNodeDetail } from '../notification-navigation.ts'
 
 const readCollapsed = (taskId: string | null | undefined): Set<string> => {
   if (!taskId) return new Set()
@@ -103,6 +104,20 @@ export const useOrgTreeCollapse = (
       // Storage may be unavailable in restricted contexts.
     }
   }, [taskId, collapsed])
+
+  useEffect(() => {
+    const onReveal = (event: Event) => {
+      const detail = (event as CustomEvent<RevealNodeDetail>).detail
+      if (!detail || detail.taskId !== taskId || detail.ancestorIds.length === 0) return
+      const ancestors = new Set(detail.ancestorIds)
+      updateCollapsed((prev) => {
+        const next = new Set([...prev].filter((id) => !ancestors.has(id)))
+        return next.size === prev.size ? prev : next
+      })
+    }
+    window.addEventListener(REVEAL_NODE_EVENT, onReveal)
+    return () => window.removeEventListener(REVEAL_NODE_EVENT, onReveal)
+  }, [taskId, updateCollapsed])
 
   useOrgTreeAutoReveal(taskId, nodes, interactionsByNode, updateCollapsed)
   const parentIds = useMemo(() => getCollapsibleParentIds(nodes), [nodes])
