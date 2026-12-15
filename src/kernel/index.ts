@@ -182,6 +182,8 @@ export const bootstrapKernel = async (
         }),
       onNodesChanged: bus.events.nodes,
       onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
+      onDraftRestored: (nodeId, taskId, chars) =>
+        bus.broadcast({ type: 'draft_restored', node_id: nodeId, task_id: taskId, chars }),
     },
     createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl)
   )

@@ -9,7 +9,9 @@ import {
   isTerminalProtocolReply,
 } from '../shared/terminal.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
-import { extractHeadlessLines } from './headless-text.ts'
+import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
+import { NodeInputWriter } from './input-writer.ts'
+import type { PtyOutputPipeline } from './pty-output.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
   clearTimer,
@@ -46,12 +48,42 @@ export class PtyInputController {
     private readonly live: LiveNodeLookup,
     private readonly screen: HeadlessScreenManager,
     private readonly sessions: SessionBindingArbiter,
-    private readonly readiness: PtyReadinessMonitor
+    private readonly readiness: PtyReadinessMonitor,
+    onDraftChange?: (liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear') => void
   ) {
     this.tracker = new UserInputTracker(
       sessions,
       (entry) => isCurrentLiveNode(live, entry),
-      (nodeId, delayMs) => this.scheduleDeferredFlush(nodeId, delayMs)
+      (nodeId, delayMs) => this.scheduleDeferredFlush(nodeId, delayMs),
+      onDraftChange
+    )
+  }
+
+  attachWriter(liveNode: LiveNode, output: PtyOutputPipeline): void {
+    const { proc } = liveNode
+    liveNode.writer = new NodeInputWriter(
+      {
+        isAlive: () => isCurrentLiveNode(this.live, liveNode),
+        write: (data) => proc.write(data),
+        getOutputLength: () => liveNode.totalCharOffset,
+        getOutputSince: (offset) => {
+          const retained = liveNode.bufferChars
+          const start = Math.max(0, offset - (liveNode.totalCharOffset - retained))
+          if (start === 0) return output.bufferText(liveNode)
+          return output.bufferTail(liveNode, Math.max(0, retained - start))
+        },
+        getTail: () => output.bufferTail(liveNode, 16384),
+        getScreen: () => {
+          this.screen.flushWrite(liveNode)
+          return extractHeadlessViewportText(liveNode.headless)
+        },
+        isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
+        onPromptSubmitted: (text, meta) => {
+          if (!isCurrentLiveNode(this.live, liveNode)) return
+          this.sessions.recordSubmittedPrompt(liveNode, text, meta)
+        },
+      },
+      liveNode.capabilities
     )
   }
 
@@ -326,9 +358,12 @@ export class PtyInputController {
     const screenAfter = extractHeadlessLines(liveNode.headless, 40)
     if (isCurrentLiveNode(this.live, liveNode)) {
       liveNode.activeOutputChars = 0
-      this.readiness.detectInteraction(nodeId, liveNode, screenAfter)
-      this.readiness.evaluateScreenStatus(nodeId, liveNode, 'quiet')
-      if (liveNode.deferredPrompts.length > 0 && !this.isUserTyping(nodeId)) {
+      await this.readiness.confirmInteractionAfterKeys(nodeId, liveNode, screenAfter)
+      if (
+        isCurrentLiveNode(this.live, liveNode) &&
+        liveNode.deferredPrompts.length > 0 &&
+        !this.isUserTyping(nodeId)
+      ) {
         this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
       }
     }
