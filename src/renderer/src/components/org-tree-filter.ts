@@ -17,6 +17,13 @@ type NodeLink = Pick<AgentNode, 'id' | 'parent_id'>
 export const sidebarAttentionStorageKey = (taskId: string) =>
   `agent-studio-sidebar-attention:${taskId}`
 
+export const SIDEBAR_CLEAR_FILTER_EVENT = 'agent-studio:sidebar-clear-filter'
+
+export const clearAgentSidebarFilter = (taskId?: string) => {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent(SIDEBAR_CLEAR_FILTER_EVENT, { detail: { taskId } }))
+}
+
 export const orgCollapsedStorageKey = (taskId: string) => `agent-studio-org-collapsed:${taskId}`
 
 export const pruneTaskSidebarStorage = (
