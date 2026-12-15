@@ -220,7 +220,7 @@ describe('resolveNodeDisplayConfig', () => {
     expect(viaCommand.startupCommand).toContain('--verbose --debug-api')
   })
 
-  it('honors explicit > command > session > config > fallback priority', () => {
+  it('honors session > command > explicit > config > fallback priority', () => {
     const presets = [makePreset('claude', { display_name: 'Claude Code' })]
     const base = makeNode({
       startup_command: 'claude --model from-command',
@@ -228,22 +228,26 @@ describe('resolveNodeDisplayConfig', () => {
       detected_model_source: 'session',
     })
 
-    const explicit = resolveNodeDisplayConfig(
+    const session = resolveNodeDisplayConfig(
       { ...base, model: 'from-explicit' },
       presets[0],
       presets
     )
-    expect([explicit.model, explicit.modelSource]).toEqual(['from-explicit', 'explicit'])
+    expect([session.model, session.modelSource]).toEqual(['from-session', 'session'])
 
-    const command = resolveNodeDisplayConfig(base, presets[0], presets)
-    expect([command.model, command.modelSource]).toEqual(['from-command', 'command'])
-
-    const session = resolveNodeDisplayConfig(
-      makeNode({ detected_model: 'from-session', detected_model_source: 'session' }),
+    const command = resolveNodeDisplayConfig(
+      { ...base, model: 'from-explicit', detected_model: null, detected_model_source: null },
       presets[0],
       presets
     )
-    expect([session.model, session.modelSource]).toEqual(['from-session', 'session'])
+    expect([command.model, command.modelSource]).toEqual(['from-command', 'command'])
+
+    const explicit = resolveNodeDisplayConfig(
+      makeNode({ model: 'from-explicit' }),
+      presets[0],
+      presets
+    )
+    expect([explicit.model, explicit.modelSource]).toEqual(['from-explicit', 'explicit'])
 
     const config = resolveNodeDisplayConfig(
       makeNode({ detected_model: 'from-config', detected_model_source: 'config' }),
