@@ -1,33 +1,267 @@
-import type { ChatHistoryPage, ChatSubscribeResult, StudioEvent } from '../shared/types.ts'
+import { type FSWatcher, watch } from 'node:fs'
+import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
+import type {
+  AgentNode,
+  ChatCapability,
+  ChatHistoryPage,
+  ChatSubscribeResult,
+  StudioEvent,
+} from '../shared/types.ts'
+import { ChatNodeState } from './chat-node-state.ts'
+import type { ParsedChatItem } from './chat-parsers.ts'
+import { locateSegmentTranscript, SUPPORTED_CHAT_BRANDS } from './chat-source.ts'
+import { ensureNodeSessionSegment, onSessionSegmentTransition } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
 
+const DEFAULT_PAGE_SIZE = 50
+const MAX_PAGE_SIZE = 200
+const POLL_MS = 500
+const DEBOUNCE_MS = 200
+const FLUSH_MS = 100
+
+interface NodeWatchers {
+  watcher: FSWatcher | null
+  debounceTimer: NodeJS.Timeout | null
+  flushTimer: NodeJS.Timeout | null
+}
+
 export class ChatTimelineService {
+  private readonly states = new Map<string, ChatNodeState>()
+  private readonly watchers = new Map<string, NodeWatchers>()
+  private pollTimer: NodeJS.Timeout | null = null
+  private readonly unsubscribeTransitions: () => void
+
   constructor(
     private readonly service: StudioService,
     private readonly broadcast: (event: StudioEvent) => void
-  ) {}
+  ) {
+    this.unsubscribeTransitions = onSessionSegmentTransition((transition) => {
+      const state = this.states.get(transition.node_id)
+      if (!state) return
+      this.flushTailer(state)
+      state.refreshSegments()
+      state.segmentsDirty = true
+      if (transition.reason === 'handoff') {
+        this.flushPending(state)
+        this.broadcast({
+          type: 'chat_reset',
+          node_id: state.nodeId,
+          task_id: state.taskId,
+          reason: 'handoff',
+          segment: transition.next,
+        })
+      }
+      this.closeTailer(state.nodeId)
+      state.switchSegment(transition.next)
+      this.scheduleFlush(state)
+    })
+  }
 
   async subscribe(nodeId: string): Promise<ChatSubscribeResult> {
-    this.service.requireNode(nodeId)
-    void this.broadcast
+    const node = this.service.requireNode(nodeId)
+    ensureNodeSessionSegment(this.service.db.db, node)
+    let state = this.states.get(nodeId)
+    if (!state) {
+      state = new ChatNodeState(nodeId, node.task_id, this.service)
+      this.states.set(nodeId, state)
+      this.watchers.set(nodeId, { watcher: null, debounceTimer: null, flushTimer: null })
+      state.loadOlder(DEFAULT_PAGE_SIZE)
+      this.startPolling()
+    } else {
+      state.refreshSegments()
+    }
+    const latest = state.segments[state.segments.length - 1]
+    if (latest && state.activeSegmentId !== latest.id) {
+      this.closeTailer(nodeId)
+      state.switchSegment(latest)
+    }
+    this.pollNode(state)
+    const { capability, reason } = this.detectCapability(node, state)
     return {
       node_id: nodeId,
-      capability: 'waiting',
-      reason: '正在等待 Agent 生成会话记录…',
-      segments: [],
-      page: { node_id: nodeId, items: [], has_more: false, oldest_seq: null },
+      capability,
+      ...(reason ? { reason } : {}),
+      segments: state.segments,
+      page: state.tailPage(),
     }
   }
 
   async unsubscribe(nodeId: string): Promise<{ ok: boolean }> {
-    void nodeId
+    this.teardownNode(nodeId)
+    if (this.states.size === 0 && this.pollTimer) {
+      clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
     return { ok: true }
   }
 
-  async history(nodeId: string, _beforeSeq?: number, _limit?: number): Promise<ChatHistoryPage> {
-    this.service.requireNode(nodeId)
-    return { node_id: nodeId, items: [], has_more: false, oldest_seq: null }
+  async history(nodeId: string, beforeSeq?: number, limit?: number): Promise<ChatHistoryPage> {
+    const node = this.service.requireNode(nodeId)
+    ensureNodeSessionSegment(this.service.db.db, node)
+    const state = this.states.get(nodeId) ?? new ChatNodeState(nodeId, node.task_id, this.service)
+    const count = Math.min(Math.max(limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE)
+    return state.historyPage(beforeSeq, count)
   }
 
-  dispose(): void {}
+  dispose(): void {
+    this.unsubscribeTransitions()
+    if (this.pollTimer) clearInterval(this.pollTimer)
+    this.pollTimer = null
+    for (const nodeId of [...this.states.keys()]) this.teardownNode(nodeId)
+  }
+
+  private pollNode(state: ChatNodeState): void {
+    const node = this.service.db.getNode(state.nodeId)
+    if (!node) return
+    ensureNodeSessionSegment(this.service.db.db, node)
+    const latest = state.refreshSegments()
+    if (latest && latest.id !== state.activeSegmentId) {
+      this.flushTailer(state)
+      state.segmentsDirty = true
+      this.closeTailer(state.nodeId)
+      state.switchSegment(latest)
+      this.scheduleFlush(state)
+    }
+    const active = state.activeSegment
+    if (!active) return
+    if (!state.tailer) {
+      const file = locateSegmentTranscript(this.service.db, node, active)
+      if (file) {
+        if (state.items.length === 0) state.loadOlder(DEFAULT_PAGE_SIZE)
+        else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
+        state.attachTailer(active, file)
+        this.watchFile(state, file.path)
+      }
+    }
+    this.flushTailer(state)
+  }
+
+  private flushTailer(state: ChatNodeState): void {
+    const active = state.activeSegment
+    if (!state.tailer || !active) return
+    const inc = state.tailer.readIncrement()
+    if (inc.reset) {
+      const divider: ParsedChatItem = {
+        sourceId: `reset-${Date.now()}`,
+        kind: 'system',
+        created_at: Date.now(),
+        text:
+          inc.reset === 'compact'
+            ? '会话已被压缩，继续展示最新记录'
+            : '会话记录已被重写，继续展示最新记录',
+      }
+      state.appendParsed(active, [divider, ...inc.items])
+      this.flushPending(state)
+      this.broadcast({
+        type: 'chat_reset',
+        node_id: state.nodeId,
+        task_id: state.taskId,
+        reason: inc.reset,
+        segment: active,
+      })
+      return
+    }
+    if (inc.items.length > 0) {
+      state.appendParsed(active, inc.items)
+      this.scheduleFlush(state)
+    }
+  }
+
+  private detectCapability(
+    node: AgentNode,
+    state: ChatNodeState
+  ): { capability: ChatCapability; reason?: string } {
+    for (const segment of [...state.segments].reverse()) {
+      if (locateSegmentTranscript(this.service.db, node, segment)) return { capability: 'jsonl' }
+    }
+    const latest = state.segments[state.segments.length - 1]
+    const brand = latest?.base_preset_id ?? latest?.preset_id ?? node.preset_id
+    if (SUPPORTED_CHAT_BRANDS.has(brand)) {
+      return { capability: 'waiting', reason: '正在等待 Agent 生成会话记录…' }
+    }
+    if (PUBLIC_CLI_CAPABILITIES[brand]) {
+      return {
+        capability: 'terminal_fallback',
+        reason: '该 CLI 暂不支持结构化对话视图，正在展示终端输出摘要',
+      }
+    }
+    const hasOutput = this.service.pty.getSnapshotWithOffset(node).total_chars > 0
+    return hasOutput
+      ? { capability: 'terminal_fallback', reason: '暂不支持结构化对话视图，正在展示终端输出摘要' }
+      : { capability: 'unsupported', reason: '当前节点没有可识别的结构化对话记录' }
+  }
+
+  private watchFile(state: ChatNodeState, filePath: string): void {
+    const entry = this.watchers.get(state.nodeId)
+    if (!entry) return
+    try {
+      entry.watcher = watch(filePath, { persistent: false }, () => {
+        if (entry.debounceTimer) return
+        entry.debounceTimer = setTimeout(() => {
+          entry.debounceTimer = null
+          if (this.states.get(state.nodeId) === state) this.pollNode(state)
+        }, DEBOUNCE_MS)
+        entry.debounceTimer.unref()
+      })
+    } catch {
+      entry.watcher = null
+    }
+  }
+
+  private scheduleFlush(state: ChatNodeState): void {
+    const entry = this.watchers.get(state.nodeId)
+    if (!entry || entry.flushTimer) return
+    entry.flushTimer = setTimeout(() => {
+      entry.flushTimer = null
+      if (this.states.get(state.nodeId) === state) this.flushPending(state)
+    }, FLUSH_MS)
+    entry.flushTimer.unref()
+  }
+
+  private flushPending(state: ChatNodeState): void {
+    const entry = this.watchers.get(state.nodeId)
+    if (entry?.flushTimer) {
+      clearTimeout(entry.flushTimer)
+      entry.flushTimer = null
+    }
+    const segmentsDirty = state.segmentsDirty
+    state.segmentsDirty = false
+    if (state.pending.length === 0 && !segmentsDirty) return
+    const items = [...state.pending]
+    state.pending = []
+    state.pendingIds.clear()
+    this.broadcast({
+      type: 'chat_delta',
+      node_id: state.nodeId,
+      task_id: state.taskId,
+      items,
+      ...(segmentsDirty ? { segments: state.segments } : {}),
+    })
+  }
+
+  private startPolling(): void {
+    if (this.pollTimer) return
+    this.pollTimer = setInterval(() => {
+      for (const state of this.states.values()) this.pollNode(state)
+    }, POLL_MS)
+    this.pollTimer.unref()
+  }
+
+  private closeTailer(nodeId: string): void {
+    this.states.get(nodeId)?.tailer?.close()
+    const state = this.states.get(nodeId)
+    if (state) state.tailer = null
+    const entry = this.watchers.get(nodeId)
+    entry?.watcher?.close()
+    if (entry) entry.watcher = null
+  }
+
+  private teardownNode(nodeId: string): void {
+    this.closeTailer(nodeId)
+    const entry = this.watchers.get(nodeId)
+    if (entry?.debounceTimer) clearTimeout(entry.debounceTimer)
+    if (entry?.flushTimer) clearTimeout(entry.flushTimer)
+    this.watchers.delete(nodeId)
+    this.states.delete(nodeId)
+  }
 }
