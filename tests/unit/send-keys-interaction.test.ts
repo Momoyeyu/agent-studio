@@ -1,0 +1,106 @@
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { IPty } from '@lydell/node-pty'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StudioDb } from '../../src/kernel/db.ts'
+import { HeadlessScreenManager } from '../../src/kernel/headless-screen.ts'
+import type { InteractivePromptMatch } from '../../src/kernel/input-writer.ts'
+import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
+import { PtyReadinessMonitor } from '../../src/kernel/pty-readiness.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
+import type { AgentNode } from '../../src/shared/types.ts'
+
+const TRUST_SCREEN = [
+  'Do you trust the files in this folder?',
+  '/workspace/demo',
+  '❯ 1. Yes, I trust this folder',
+  '  2. No, exit',
+  'Enter to confirm · Esc to exit',
+].join('\r\n')
+
+const createFixture = () => {
+  const db = new StudioDb(':memory:')
+  const live = new Map<string, ReturnType<typeof createLiveNode>>()
+  const screen = new HeadlessScreenManager(
+    live,
+    () => '',
+    (t) => t
+  )
+  const changes: Array<InteractivePromptMatch | null> = []
+  const monitor = new PtyReadinessMonitor(db, live, screen, {
+    onTerminal: () => {},
+    onNodesChanged: () => {},
+    onInteractionChange: (_id, m) => changes.push(m),
+  })
+  const node = { id: 'n-confirm', task_id: 't-confirm' } as AgentNode
+  const liveNode = createLiveNode(screen, {
+    node,
+    incarnation: 1,
+    capabilities: PUBLIC_CLI_CAPABILITIES.claude ?? null,
+    freshSessionId: null,
+    proc: { write: () => {} } as unknown as IPty,
+    initialSize: { cols: 100, rows: 30 },
+    initialOffset: 0,
+    logPath: join(tmpdir(), 'confirm.log'),
+    startedAt: Date.now(),
+    abortCapture: new AbortController(),
+    sessionCapture: null,
+    initialSessionId: null,
+  })
+  live.set(node.id, liveNode)
+  return { db, screen, liveNode, monitor, changes }
+}
+
+describe('confirmInteractionAfterKeys transition debounce', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('suppresses transient dialog frames that disappear before the 300ms recheck', async () => {
+    const { db, screen, liveNode, monitor, changes } = createFixture()
+    try {
+      liveNode.headless.write('Working on it…\r\n')
+      const pending = monitor.confirmInteractionAfterKeys('n-confirm', liveNode, TRUST_SCREEN)
+      await vi.advanceTimersByTimeAsync(150)
+      liveNode.headless.write('\x1b[2J\x1b[HStill working…\r\n')
+      await vi.advanceTimersByTimeAsync(1000)
+      await pending
+      screen.flushWrite(liveNode)
+      expect(changes).toEqual([])
+      expect(liveNode.activeInteraction).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('emits interaction once when the same dialog persists across the 300ms recheck', async () => {
+    const { db, liveNode, monitor, changes } = createFixture()
+    try {
+      liveNode.headless.write(TRUST_SCREEN)
+      const pending = monitor.confirmInteractionAfterKeys('n-confirm', liveNode, TRUST_SCREEN)
+      await vi.advanceTimersByTimeAsync(1200)
+      await pending
+      expect(changes).toHaveLength(1)
+      expect(changes[0]?.kind).toBe('trust')
+    } finally {
+      db.close()
+    }
+  })
+
+  it('skips the extra wait entirely when the first frame has no interactive prompt', async () => {
+    const { db, screen, liveNode, monitor, changes } = createFixture()
+    try {
+      const barrierSpy = vi.spyOn(screen, 'waitForBarrier')
+      liveNode.headless.write('Plain output\r\n')
+      await monitor.confirmInteractionAfterKeys('n-confirm', liveNode, 'Plain output')
+      expect(changes).toEqual([])
+      expect(barrierSpy).not.toHaveBeenCalled()
+    } finally {
+      db.close()
+    }
+  })
+})
