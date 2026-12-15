@@ -65,7 +65,7 @@ In Chat view, your prompts stay in right-aligned bubbles while agents' dispatche
     <td width="50%"><img src="./assets/readme/diff-review.png" alt="Read-only Diff drawer with line-level review annotations ready to send back to the agent" width="100%" /></td>
   </tr>
   <tr>
-    <td><sub><strong>Chat | Terminal</strong> — your bubbles on the right, agent cards on the left; tool steps stay collapsed while each turn's final answer expands in full.</sub></td>
+    <td><sub><strong>Chat | Terminal</strong> — answer permission prompts in an inline terminal card, and write in a live Markdown composer with <code>@</code> image references.</sub></td>
     <td><sub><strong>Diff review</strong> — select lines in the read-only Diff drawer and send annotations straight back to the agent.</sub></td>
   </tr>
 </table>
