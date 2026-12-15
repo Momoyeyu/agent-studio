@@ -3,7 +3,7 @@ import type { AgentNode, NodeMovePosition } from '../../../shared/types.ts'
 export const DRAG_MIME = 'application/x-agent-studio-node'
 
 export interface DropIndicator {
-  targetId: string
+  targetId: string | null
   position: NodeMovePosition
 }
 
@@ -58,41 +58,60 @@ export const isDescendant = (
   return false
 }
 
+const isNoopSiblingMove = (
+  childrenByParent: Map<string | null, AgentNode[]>,
+  source: AgentNode,
+  target: AgentNode,
+  position: 'before' | 'after'
+): boolean => {
+  if (source.parent_id !== target.parent_id) return false
+  const siblings = childrenByParent.get(target.parent_id) ?? []
+  const srcIdx = siblings.findIndex((n) => n.id === source.id)
+  const dstIdx = siblings.findIndex((n) => n.id === target.id)
+  if (srcIdx === -1 || dstIdx === -1) return true
+  return (
+    (position === 'before' && srcIdx === dstIdx - 1) ||
+    (position === 'after' && srcIdx === dstIdx + 1)
+  )
+}
+
+const canDropOnRootZone = (roots: AgentNode[], source: AgentNode, position: NodeMovePosition) => {
+  if (source.parent_id !== null) return true
+  const srcIdx = roots.findIndex((n) => n.id === source.id)
+  if (srcIdx === -1) return false
+  if (position === 'before') return srcIdx > 0
+  return srcIdx < roots.length - 1
+}
+
 export const canDropNode = (
   index: OrgTreeIndex,
   sourceId: string | null,
-  targetId: string,
+  targetId: string | null,
   position: NodeMovePosition
 ): boolean => {
   if (!sourceId || sourceId === targetId) return false
-  const { nodesById, childrenByParent } = index
+  const { nodesById, childrenByParent, roots } = index
   const source = nodesById.get(sourceId)
+  if (!source) return false
+  if (targetId === null) {
+    return position === 'inside' ? false : canDropOnRootZone(roots, source, position)
+  }
   const target = nodesById.get(targetId)
-  if (!source || !target) return false
+  if (!target) return false
 
   if (position === 'inside') {
     if (source.parent_id === target.id) return false
-    if (source.parent_id === null) return true
     return !isDescendant(nodesById, source.id, target.id)
   }
 
-  // Sibling reorder / cross-parent slot insert (`before` / `after`)
-  if (source.parent_id === null || target.parent_id === null) return false
   if (
     source.parent_id !== target.parent_id &&
+    target.parent_id !== null &&
     isDescendant(nodesById, source.id, target.parent_id)
   ) {
     return false
   }
-  if (source.parent_id === target.parent_id) {
-    const siblings = childrenByParent.get(target.parent_id) ?? []
-    const srcIdx = siblings.findIndex((n) => n.id === source.id)
-    const dstIdx = siblings.findIndex((n) => n.id === target.id)
-    if (srcIdx === -1 || dstIdx === -1) return false
-    if (position === 'before' && srcIdx === dstIdx - 1) return false
-    if (position === 'after' && srcIdx === dstIdx + 1) return false
-  }
-  return true
+  return !isNoopSiblingMove(childrenByParent, source, target, position)
 }
 
 export const resolveDropPosition = (
@@ -103,13 +122,7 @@ export const resolveDropPosition = (
   rect: Pick<DOMRect, 'top' | 'height'>
 ): NodeMovePosition | null => {
   if (!sourceId || sourceId === target.id) return null
-  const source = index.nodesById.get(sourceId)
-  if (!source) return null
-
-  // Dragging root Boss or hovering root Boss always means reparent/promote (`inside`).
-  if (source.parent_id === null || target.parent_id === null) {
-    return canDropNode(index, sourceId, target.id, 'inside') ? 'inside' : null
-  }
+  if (!index.nodesById.has(sourceId)) return null
 
   const ratio = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5
   let preferred: NodeMovePosition = 'inside'
@@ -117,7 +130,12 @@ export const resolveDropPosition = (
   else if (ratio > 0.72) preferred = 'after'
 
   if (canDropNode(index, sourceId, target.id, preferred)) return preferred
-  // If hovering the shared boundary of adjacent siblings (no-op reorder), fall back to `inside` if valid.
   if (preferred !== 'inside' && canDropNode(index, sourceId, target.id, 'inside')) return 'inside'
   return null
 }
+
+export const resolveRootZonePosition = (
+  index: OrgTreeIndex,
+  sourceId: string | null,
+  edge: 'before' | 'after'
+): 'before' | 'after' | null => (canDropNode(index, sourceId, null, edge) ? edge : null)

@@ -34,6 +34,8 @@ interface AgentSidebarProps {
   onSelectNode: (nodeId: string) => void
   onStartNode: (node: AgentNode) => void
   onRecruitNode: (node: AgentNode) => void
+  onRecruitTopLevel: (task: Task) => void
+  onOpenNodeSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onDeleteNode: (node: AgentNode) => void
   onNewProject: () => void
@@ -81,6 +83,8 @@ type SidebarTaskContentProps = Pick<
   | 'onSelectNode'
   | 'onStartNode'
   | 'onRecruitNode'
+  | 'onRecruitTopLevel'
+  | 'onOpenNodeSettings'
   | 'onHandoffNode'
   | 'onDeleteNode'
   | 'onError'
@@ -102,6 +106,8 @@ const SidebarTaskContent = ({
   onSelectNode,
   onStartNode,
   onRecruitNode,
+  onRecruitTopLevel,
+  onOpenNodeSettings,
   onHandoffNode,
   onDeleteNode,
   onError,
@@ -115,12 +121,14 @@ const SidebarTaskContent = ({
   const collapse = useOrgTreeCollapse(taskId, nodes, interactionsByNode)
 
   const handleMove = useCallback(
-    async (node: AgentNode, target: AgentNode, position: NodeMovePosition) => {
-      const result = await api.moveNode(node.task_id, node.id, target.id, position)
+    async (node: AgentNode, target: AgentNode | null, position: NodeMovePosition) => {
+      const result = await api.moveNode(node.task_id, node.id, target ? target.id : null, position)
+      const movedToRoot =
+        !target || (position !== 'inside' && target.parent_id === null && node.parent_id !== null)
       if (result.reordered_only) {
         toast.success(`已调整 ${node.name} 的顺序`)
-      } else if (result.promoted_root) {
-        toast.success(`已将 ${target.name} 设为顶层 Boss，${node.name} 移至其下`)
+      } else if (result.promoted_root || movedToRoot) {
+        toast.success(`已将 ${node.name} 提升为顶层节点`)
       } else {
         const parentName =
           position === 'inside'
@@ -160,6 +168,7 @@ const SidebarTaskContent = ({
         hasParents={collapse.hasParents}
         onToggleAllCollapse={collapse.toggleAllCollapse}
         onCollapseSidebar={onCollapseSidebar}
+        onRecruitTopLevel={() => onRecruitTopLevel(task)}
         isMac={isMac}
       />
       <OrgTree
@@ -175,6 +184,7 @@ const SidebarTaskContent = ({
         onClearFilter={clearFilter}
         onSelect={onSelectNode}
         onRecruit={onRecruitNode}
+        onOpenSettings={onOpenNodeSettings}
         onHandoffNode={onHandoffNode}
         onRename={handleRename}
         onMove={handleMove}

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { formatErrorMessage } from '@/ui'
-import { stripSessionResumeArgs } from '../../../../shared/handoff-command.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import {
@@ -11,7 +10,7 @@ import {
   hasHandoffHistory,
   resolveHandoffSourceSessionId,
 } from '../../handoff-form.ts'
-import { useLaunchConfig } from './LaunchConfigFields.tsx'
+import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
 
 const useHandoffHistoryProbe = (node: AgentNode) => {
   const baseHistory = useMemo<HandoffHistoryInput>(
@@ -67,23 +66,17 @@ export const useHandoffForm = ({
   const fallbackPreset = presets.some((p) => p.id === node.preset_id)
     ? node.preset_id
     : (presets[0]?.id ?? 'claude')
-  const config = useLaunchConfig(presets, {
-    presetId: fallbackPreset,
-    permissionMode: node.mode,
-    model: node.model ?? '',
-    startupCommand: node.startup_command ?? '',
-  })
+  const [presetId, setPresetId] = useState(fallbackPreset)
+  const [model, setModel] = useState(() => resolveHandoffInitialModel(node, fallbackPreset))
+  const [sessionId, setSessionId] = useState('')
+  const [note, setNote] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const { presetId, permissionMode, model, sessionId, startupCommand, usingCustomCommand } = config
+  const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
   const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
   const { baseHistory, terminalSnapshot, checkingHistory } = useHandoffHistoryProbe(node)
-
-  const strippedHandoffCmd = useMemo(
-    () => (usingCustomCommand ? stripSessionResumeArgs(startupCommand) : null),
-    [usingCustomCommand, startupCommand]
-  )
 
   const handoffBoundaryError = useMemo(() => {
     if (checkingHistory) return ''
@@ -94,27 +87,22 @@ export const useHandoffForm = ({
           terminalTotalChars: terminalSnapshot?.total_chars ?? null,
           terminalData: terminalSnapshot?.data ?? null,
         },
-        usingCustomCommand,
+        usingCustomCommand: false,
         nextSessionId: sessionId.trim() || null,
-        nextStartupCommand: startupCommand.trim() || null,
+        nextStartupCommand: null,
       }) ?? ''
     )
-  }, [
-    checkingHistory,
-    baseHistory,
-    terminalSnapshot,
-    usingCustomCommand,
-    sessionId,
-    startupCommand,
-  ])
+  }, [checkingHistory, baseHistory, terminalSnapshot, sessionId])
 
   const submitDisabled = busy || checkingHistory || Boolean(handoffBoundaryError)
   const clearError = useCallback(() => setError(''), [])
 
-  const handlePresetChange = (nextId: string) => {
+  const selectPreset = (nextId: string) => {
+    setPresetId(nextId)
+    setModel(resolveHandoffInitialModel(node, nextId))
     setError('')
     if (nextId !== node.preset_id && currentSessionId && sessionId.trim() === currentSessionId) {
-      config.setSessionId('')
+      setSessionId('')
     }
   }
 
@@ -124,7 +112,13 @@ export const useHandoffForm = ({
     setError('')
     try {
       await onSubmit(
-        buildHandoffSubmit({ presetId, model, mode: permissionMode, startupCommand, sessionId })
+        buildHandoffSubmit({
+          sourcePresetId: node.preset_id,
+          presetId,
+          model,
+          sessionId,
+          note,
+        })
       )
       onClose()
     } catch (err) {
@@ -134,13 +128,21 @@ export const useHandoffForm = ({
   }
 
   return {
-    config,
+    presetId,
+    selectedPreset,
+    model,
+    sessionId,
+    note,
+    advancedOpen,
     error,
     busy,
     submitDisabled,
     handoffBoundaryError,
-    strippedHandoffCmd,
-    handlePresetChange,
+    setModel,
+    setSessionId,
+    setNote,
+    setAdvancedOpen,
+    selectPreset,
     clearError,
     runSubmit,
   }
