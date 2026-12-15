@@ -73,7 +73,10 @@ export const ReportCard = memo(function ReportCard({
             size={22}
           />
         )}
-        <span className="min-w-0 truncate text-[13px] font-medium text-ink" title={senderName}>
+        <span
+          className="min-w-0 truncate text-[13px] font-medium text-ink select-text"
+          title={senderName}
+        >
           {senderName}
         </span>
         {senderRole === 'leader' && <RoleBadge role={senderRole} size={12} />}
@@ -97,7 +100,7 @@ export const ReportCard = memo(function ReportCard({
         <time
           dateTime={isoTime}
           title={time.absolute}
-          className="ml-auto shrink-0 text-[11.5px] text-faint"
+          className="ml-auto shrink-0 text-[11.5px] text-faint select-text"
         >
           {time.relative}
         </time>
@@ -150,7 +153,7 @@ export const ReportsEmptyState = ({
 }) => {
   const { copy } = useCopy()
   return (
-    <div className="as-scroll flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-8 text-center">
+    <div className="as-scroll flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-8 text-center select-text">
       <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[var(--as-radius-md)] border border-line bg-fill-1 text-muted">
         <MessageSquareText size={18} strokeWidth={1.75} />
       </div>
