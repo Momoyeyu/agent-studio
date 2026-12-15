@@ -118,7 +118,7 @@ export class TranscriptTailer {
   private partial = ''
   private droppingPartial = false
   private readonly isJsonDoc: boolean
-  private readonly seenDocItems = new Map<string, string | undefined>()
+  private readonly seenDocItems = new Map<string, string>()
 
   constructor(
     private readonly file: SafeTranscriptFile,
@@ -170,8 +170,17 @@ export class TranscriptTailer {
     const fresh: ParsedChatItem[] = []
     for (const item of parsed) {
       const key = item.toolUseId && item.isToolResult ? `${item.toolUseId}:result` : item.sourceId
-      if (this.seenDocItems.has(key) && this.seenDocItems.get(key) === item.turnRole) continue
-      this.seenDocItems.set(key, item.turnRole)
+      const tool = item.tool
+      const sig = [
+        item.turnRole ?? '',
+        item.text,
+        tool?.name ?? '',
+        tool?.status ?? '',
+        tool?.summary ?? '',
+        tool?.output_tail ?? '',
+      ].join('\u0000')
+      if (this.seenDocItems.get(key) === sig) continue
+      this.seenDocItems.set(key, sig)
       fresh.push(item)
     }
     if (this.seenDocItems.size > 4096) this.seenDocItems.clear()
