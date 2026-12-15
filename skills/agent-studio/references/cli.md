@@ -57,7 +57,7 @@ studio send <target> --interrupt "Stop current work and do X instead."
 studio send children "Sync on the shared schema before editing."
 
 studio report "Done: ... | Verified: ... | Notes: ..."
-studio report --to @boss --stdin < summary.md
+studio report --to @leader --stdin < summary.md
 
 studio report --user --title "Milestone reached" "All contract tests pass; ready for review."
 studio report --user --stdin < milestone.md
