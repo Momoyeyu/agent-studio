@@ -41,7 +41,7 @@ const DiffDrawerHeader = ({
     <div className="flex min-w-0 items-center gap-2.5">
       <span className="text-[13.5px] font-semibold text-ink">代码变更</span>
       {summary?.branch && (
-        <span className="flex min-w-0 items-center gap-1 rounded-full border border-line bg-fill-1 px-2 py-0.5 font-mono text-[11px] text-muted">
+        <span className="flex min-w-0 items-center gap-1 rounded-full border border-line bg-fill-1 px-2 py-0.5 font-mono text-[11px] text-muted select-text">
           <GitBranch size={11} aria-hidden="true" />
           <span className="truncate">{summary.branch}</span>
         </span>
@@ -167,7 +167,7 @@ const DiffDrawerFooter = ({
 }) => (
   <div className="space-y-2 border-t border-line bg-panel px-4 py-3">
     {nearLimit && (
-      <div className="text-[11.5px] text-warning">
+      <div className="text-[11.5px] text-warning select-text">
         批注总长度约 {Math.round(reviewBytes / 1024)} KB，接近 32KB 上限，建议分批发送。
       </div>
     )}
@@ -308,13 +308,13 @@ export const DiffDrawer = ({ node, interaction, onClose }: DiffDrawerProps) => {
           ]}
         />
         {diff.mode === 'base' && summary?.base_ref && (
-          <span className="truncate font-mono text-[11.5px] text-faint">
+          <span className="truncate font-mono text-[11.5px] text-faint select-text">
             基准：{summary.base_ref}
           </span>
         )}
       </div>
       {(diff.summaryError || hasStale || interaction) && (
-        <div className="space-y-1 border-b border-line bg-warning/5 px-4 py-1.5 text-[12px] text-warning">
+        <div className="space-y-1 border-b border-line bg-warning/5 px-4 py-1.5 text-[12px] text-warning select-text">
           {diff.summaryError && <div>{diff.summaryError}</div>}
           {hasStale && <div>代码已更新，请核对批注行号</div>}
           {interaction && <div>该节点正在等待终端确认，发送的消息可能会在确认后才会被处理。</div>}
