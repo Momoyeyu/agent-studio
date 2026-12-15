@@ -315,9 +315,6 @@ export const buildNodeLaunch = (
       legacyModeArgs.get(mode)
     if (modeArgs?.length) args = appendMissing(args, modeArgs)
   }
-  if (capabilities && node.model && capabilities.model_args) {
-    args = appendMissing(args, capabilities.model_args(node.model))
-  }
   const brand = capabilities?.brand ?? preset.id
   const { resumeSessionId, unmaterializedId } = resolveResumeTarget(
     trackedSessionId,
@@ -325,6 +322,16 @@ export const buildNodeLaunch = (
     Boolean(capabilities?.resume_args),
     options
   )
+  // Resuming a session restores the model chosen inside that session (e.g. `/model`); only inject
+  // `--model` for a fresh session or an explicit one-shot "restart and apply" override.
+  if (
+    capabilities &&
+    node.model &&
+    capabilities.model_args &&
+    (!resumeSessionId || options.applyModelOverride === true)
+  ) {
+    args = appendMissing(args, capabilities.model_args(node.model))
+  }
   if (
     trackedSessionId &&
     !resumeSessionId &&

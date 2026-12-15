@@ -67,7 +67,7 @@ describe('User reports persistence & contracts', () => {
 
       expect(r1.task_id).toBe(task.id)
       expect(r1.node_id).toBe(root.id)
-      expect(r1.node_name).toBe('boss')
+      expect(r1.node_name).toBe('worker')
       expect(r1.node_role).toBe('leader')
       expect(r1.title).toBe('Kickoff')
       expect(r1.body).toBe('## Plan\n\n- Ship reports panel')
@@ -241,7 +241,13 @@ describe('User reports persistence & contracts', () => {
         task_id: task.id,
         parent_id: root.id,
         name: 'sub-lead',
-        role: 'leader',
+        preset_id: 'claude',
+        start: false,
+      })
+      const subLeadChild = await first.service.recruit({
+        task_id: task.id,
+        parent_id: subLeader.id,
+        name: 'sub-lead-worker',
         preset_id: 'claude',
         start: false,
       })
@@ -249,7 +255,6 @@ describe('User reports persistence & contracts', () => {
         task_id: task.id,
         parent_id: root.id,
         name: 'leaf-worker',
-        role: 'worker',
         preset_id: 'claude',
         start: false,
       })
@@ -264,6 +269,7 @@ describe('User reports persistence & contracts', () => {
         'worker',
       ])
 
+      first.service.moveNode(task.id, subLeadChild.id, root.id)
       await first.service.deleteNode(task.id, subLeader.id)
       expect(first.service.listUserReports(task.id).items.map((r) => r.node_role)).toEqual([
         'leader',
@@ -280,7 +286,7 @@ describe('User reports persistence & contracts', () => {
     try {
       const items = migrated.service.listUserReports(taskId).items
       expect(items.map((r) => [r.node_name, r.node_role])).toEqual([
-        ['boss', 'leader'],
+        ['worker', 'leader'],
         ['sub-lead', 'worker'],
         ['leaf-worker', 'worker'],
       ])

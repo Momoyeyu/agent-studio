@@ -72,6 +72,7 @@ const PINNED_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 export interface ResumeTargetOptions {
   resume?: boolean
+  applyModelOverride?: boolean
   transcriptExists?: (brand: string, sessionId: string) => boolean
 }
 

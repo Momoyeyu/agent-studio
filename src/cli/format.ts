@@ -78,8 +78,8 @@ Usage:
   studio tree
   studio tasks [--json]
   studio list-presets
-  studio recruit --name <name> [--parent <target>] [--preset <preset>] [--model <m>]
-                 [--mode <mode>] [--command "<cmd>"] [--role leader|worker] [--cwd <dir>] [--brief <text>]
+  studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <m>]
+                 [--mode <mode>] [--command "<cmd>"] [--cwd <dir>] [--brief <text>]
                  [--worktree [--base <ref>]]
   studio send <target> [message...] [--stdin] [--interrupt]
   studio report [--to <target>] [message...] [--stdin]   (to your leader; routine results)

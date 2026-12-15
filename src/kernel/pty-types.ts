@@ -114,6 +114,7 @@ export interface PtyManagerEvents {
   onTerminal: (nodeId: string, data: string, endOffset: number) => void
   onNodesChanged: (taskId: string) => void
   onInteractionChange?: (nodeId: string, detected: InteractivePromptMatch | null) => void
+  onDraftRestored?: (nodeId: string, taskId: string, chars: number) => void
 }
 
 export const isCurrentLiveNode = (live: LiveNodeLookup, entry: LiveNode): boolean =>

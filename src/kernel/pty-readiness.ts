@@ -1,9 +1,10 @@
 import type { AgentNode, NodeStatus, RecoveryEntry } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
+import { hasNodeDraft } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
-import { extractHeadlessViewportText } from './headless-text.ts'
+import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
 import {
   analyzeRenderedScreen,
   detectInteractivePrompt,
@@ -32,8 +33,9 @@ export const shouldAutoContinueNode = (input: {
   readyPrompt: boolean
   hadInteraction: boolean
   hasResumableSession: boolean
+  hasUnsentDraft?: boolean
 }): boolean => {
-  if (input.hadInteraction) return false
+  if (input.hadInteraction || input.hasUnsentDraft) return false
   if (!input.hasResumableSession) return false
   if (input.busyScreen) return true
   if (input.status === 'running' && !input.readyPrompt) return true
@@ -107,6 +109,30 @@ export class PtyReadinessMonitor {
       liveNode.lastInteractionKey = null
       this.events.onInteractionChange?.(nodeId, null)
     }
+  }
+
+  async confirmInteractionAfterKeys(
+    nodeId: string,
+    liveNode: LiveNode,
+    firstScreen: string,
+    confirmMs = 300
+  ): Promise<void> {
+    const isActive = () =>
+      isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped && !liveNode.disposed
+    const first = isActive() ? detectInteractivePrompt(firstScreen, { preRendered: true }) : null
+    if (first) {
+      await new Promise((resolve) => setTimeout(resolve, confirmMs))
+      if (!isActive()) return
+      this.screen.flushWrite(liveNode)
+      await this.screen.waitForBarrier(liveNode, 500)
+      if (!isActive()) return
+      const secondScreen = extractHeadlessLines(liveNode.headless, 40)
+      const second = detectInteractivePrompt(secondScreen, { preRendered: true })
+      if (second && second.kind === first.kind && second.label === first.label) {
+        this.detectInteraction(nodeId, liveNode, secondScreen)
+      }
+    }
+    if (isActive()) this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
   }
 
   noteOutput(nodeId: string, liveNode: LiveNode, data: string): void {
@@ -240,7 +266,12 @@ export class PtyReadinessMonitor {
     const buildEntry = (
       node: AgentNode,
       projectId: string,
-      screen: { busyScreen: boolean; readyPrompt: boolean; hadInteraction: boolean }
+      screen: {
+        busyScreen: boolean
+        readyPrompt: boolean
+        hadInteraction: boolean
+        hasUnsentDraft: boolean
+      }
     ): RecoveryEntry => {
       const needsContinue = shouldAutoContinueNode({
         status: node.status,
@@ -292,6 +323,7 @@ export class PtyReadinessMonitor {
           busyScreen,
           readyPrompt,
           hadInteraction: Boolean(liveNode.activeInteraction) || Boolean(prompt),
+          hasUnsentDraft: Boolean(liveNode.promptDraft) || hasNodeDraft(this.db.db, nodeId),
         })
       )
     }
@@ -307,6 +339,7 @@ export class PtyReadinessMonitor {
           busyScreen: status !== 'idle',
           readyPrompt: false,
           hadInteraction: false,
+          hasUnsentDraft: hasNodeDraft(this.db.db, nodeId),
         })
       )
     }
