@@ -1,0 +1,323 @@
+import type {
+  AgentNode,
+  ChatHistoryPage,
+  ChatSessionSegment,
+  ChatTimelineItem,
+} from '../shared/types.ts'
+import { type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
+import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
+import {
+  readGeminiDocumentWindow,
+  readJsonlWindowBackwards,
+  TranscriptTailer,
+} from './chat-tailer.ts'
+import { listSessionSegments } from './db-session-segments.ts'
+import type { StudioService } from './service.ts'
+
+const SEQ_BASE = 1_000_000_000
+const DEFAULT_PAGE_SIZE = 50
+const MAX_LOADED_ITEMS = 1500
+
+interface SegmentCursor {
+  file: SafeTranscriptFile
+  isJsonDoc: boolean
+  beforeOffset: number
+  readUpToOffset: number
+  reachedStart: boolean
+  jsonItems?: ParsedChatItem[]
+}
+
+export class ChatNodeState {
+  readonly itemById = new Map<string, ChatTimelineItem>()
+  private readonly toolByUseId = new Map<string, ChatTimelineItem>()
+  private readonly cursors = new Map<string, SegmentCursor>()
+  readonly pendingIds = new Set<string>()
+  items: ChatTimelineItem[] = []
+  pending: ChatTimelineItem[] = []
+  segments: ChatSessionSegment[]
+  activeSegmentId: string | null = null
+  tailer: TranscriptTailer | null = null
+  segmentsDirty = false
+  private lastGroupId: string | null = null
+  private nextSeq = SEQ_BASE + 1
+  private prevSeq = SEQ_BASE + 1
+
+  constructor(
+    readonly nodeId: string,
+    readonly taskId: string,
+    private readonly service: StudioService
+  ) {
+    this.segments = listSessionSegments(service.db.db, nodeId)
+  }
+
+  refreshSegments(): ChatSessionSegment | undefined {
+    this.segments = listSessionSegments(this.service.db.db, this.nodeId)
+    return this.segments[this.segments.length - 1]
+  }
+
+  get activeSegment(): ChatSessionSegment | undefined {
+    return this.segments.find((s) => s.id === this.activeSegmentId)
+  }
+
+  switchSegment(segment: ChatSessionSegment): void {
+    if (this.activeSegmentId === segment.id) return
+    const hadPrevious = this.activeSegmentId !== null
+    this.activeSegmentId = segment.id
+    this.lastGroupId = null
+    if (!hadPrevious) return
+    let text = `已启动 ${segment.preset_id}`
+    if (segment.kind === 'handoff') {
+      const from = segment.from_preset_id ? `从 ${segment.from_preset_id} ` : ''
+      text = `${from}接力至 ${segment.preset_id}${segment.note ? `（${segment.note}）` : ''}`
+    } else if (segment.kind === 'clear') {
+      text = '已开启新会话（/clear）'
+    } else if (segment.kind === 'resume') {
+      text = '已恢复会话'
+    }
+    this.appendParsed(segment, [
+      {
+        sourceId: `seg-start-${segment.seq}`,
+        kind: 'system',
+        created_at: segment.started_at,
+        text,
+      },
+    ])
+  }
+
+  attachTailer(segment: ChatSessionSegment, file: SafeTranscriptFile): void {
+    let cursor = this.cursors.get(segment.id)
+    if (!cursor) {
+      const isJsonDoc = file.path.toLowerCase().endsWith('.json')
+      cursor = {
+        file,
+        isJsonDoc,
+        beforeOffset: file.stat.size,
+        readUpToOffset: isJsonDoc ? 0 : file.stat.size,
+        reachedStart: file.stat.size === 0,
+      }
+      if (isJsonDoc) {
+        const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
+        cursor.jsonItems = readGeminiDocumentWindow(file.realPath, parser)
+        cursor.beforeOffset = cursor.jsonItems.length
+        cursor.reachedStart = cursor.jsonItems.length === 0
+      }
+      this.cursors.set(segment.id, cursor)
+    }
+    const startOffset = cursor.readUpToOffset
+    this.tailer = new TranscriptTailer(
+      file,
+      parserForSegment(segment.preset_id, segment.base_preset_id),
+      startOffset
+    )
+  }
+
+  appendParsed(segment: ChatSessionSegment, parsed: readonly ParsedChatItem[]): void {
+    for (const p of parsed) {
+      const { item, created } = this.materialize(segment, p, this.nextSeq)
+      if (created) {
+        this.nextSeq += 1
+        this.items.push(item)
+      }
+      if (!this.pendingIds.has(item.id)) {
+        this.pendingIds.add(item.id)
+        this.pending.push(item)
+      }
+    }
+    if (this.items.length > MAX_LOADED_ITEMS)
+      this.items.splice(0, this.items.length - MAX_LOADED_ITEMS)
+  }
+
+  tailPage(): ChatHistoryPage {
+    const slice = this.items.slice(-DEFAULT_PAGE_SIZE)
+    return {
+      node_id: this.nodeId,
+      items: slice,
+      has_more: this.items.length > DEFAULT_PAGE_SIZE || this.hasMoreOnDisk(),
+      oldest_seq: slice[0]?.seq ?? null,
+    }
+  }
+
+  historyPage(beforeSeq: number | undefined, limit: number): ChatHistoryPage {
+    const anchor = beforeSeq ?? Number.MAX_SAFE_INTEGER
+    const inMemory = this.items.filter((item) => item.seq < anchor)
+    if (inMemory.length > 0) {
+      const older = inMemory.slice(-limit)
+      return {
+        node_id: this.nodeId,
+        items: older,
+        has_more: inMemory.length > limit || this.hasMoreOnDisk(),
+        oldest_seq: older[0]?.seq ?? null,
+      }
+    }
+    const loaded = this.loadOlder(limit).slice(-limit)
+    const oldestSeq = loaded[0]?.seq ?? null
+    const hasOlderInMemory = oldestSeq !== null && this.items.some((item) => item.seq < oldestSeq)
+    return {
+      node_id: this.nodeId,
+      items: loaded,
+      has_more: hasOlderInMemory || this.hasMoreOnDisk(),
+      oldest_seq: oldestSeq,
+    }
+  }
+
+  primeActiveSegment(segment: ChatSessionSegment): boolean {
+    if (this.cursors.has(segment.id)) return false
+    const node = this.service.db.getNode(this.nodeId)
+    if (!node) return false
+    const cursor = this.getCursor(node, segment)
+    if (!cursor) return false
+    const batches: ParsedChatItem[][] = []
+    let count = 0
+    while (count < DEFAULT_PAGE_SIZE && !cursor.reachedStart && batches.length < 3) {
+      const items = this.readCursorWindow(segment, cursor)
+      if (items.length === 0) break
+      batches.unshift(items)
+      count += items.length
+    }
+    for (const batch of batches) this.appendParsed(segment, batch)
+    return true
+  }
+
+  loadOlder(limit: number): ChatTimelineItem[] {
+    const node = this.service.db.getNode(this.nodeId)
+    if (!node) return []
+    const initial = this.items.length === 0
+    const batches: Array<{ segment: ChatSessionSegment; items: ParsedChatItem[] }> = []
+    let total = 0
+    for (const segment of [...this.segments].reverse()) {
+      if (total >= limit) break
+      const cursor = this.getCursor(node, segment)
+      if (!cursor) continue
+      let windows = 0
+      while (total < limit && !cursor.reachedStart && windows < 3) {
+        windows += 1
+        const items = this.readCursorWindow(segment, cursor)
+        if (items.length === 0) break
+        batches.push({ segment, items })
+        total += items.length
+      }
+    }
+    batches.reverse()
+    const createdItems: ChatTimelineItem[] = []
+    let seq = initial ? SEQ_BASE + 1 : this.prevSeq - total
+    for (const { segment, items } of batches) {
+      for (const parsed of items) {
+        const { item, created } = this.materialize(segment, parsed, seq)
+        if (!created) continue
+        seq += 1
+        createdItems.push(item)
+      }
+    }
+    if (createdItems.length === 0) return []
+    createdItems.sort((a, b) => a.seq - b.seq)
+    this.items = [...createdItems, ...this.items]
+    this.prevSeq = createdItems[0]?.seq ?? this.prevSeq
+    if (initial) this.nextSeq = seq
+    return initial ? this.items : createdItems
+  }
+
+  private getCursor(node: AgentNode, segment: ChatSessionSegment): SegmentCursor | null {
+    const cached = this.cursors.get(segment.id)
+    if (cached) return cached
+    const file = locateSegmentTranscript(this.service.db, node, segment)
+    if (!file) return null
+    const isJsonDoc = file.path.toLowerCase().endsWith('.json')
+    const cursor: SegmentCursor = {
+      file,
+      isJsonDoc,
+      beforeOffset: file.stat.size,
+      readUpToOffset: file.stat.size,
+      reachedStart: false,
+    }
+    if (isJsonDoc) {
+      const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
+      cursor.jsonItems = readGeminiDocumentWindow(file.realPath, parser)
+      cursor.beforeOffset = cursor.jsonItems.length
+    }
+    this.cursors.set(segment.id, cursor)
+    return cursor
+  }
+
+  private readCursorWindow(segment: ChatSessionSegment, cursor: SegmentCursor): ParsedChatItem[] {
+    if (cursor.isJsonDoc) {
+      const all = cursor.jsonItems ?? []
+      const end = cursor.beforeOffset
+      const start = Math.max(0, end - DEFAULT_PAGE_SIZE * 2)
+      cursor.beforeOffset = start
+      cursor.reachedStart = start === 0
+      return all.slice(start, end)
+    }
+    const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
+    const win = readJsonlWindowBackwards(cursor.file.realPath, cursor.beforeOffset, parser)
+    cursor.beforeOffset = win.nextOffset
+    cursor.reachedStart = win.reachedStart
+    return win.items
+  }
+
+  private hasMoreOnDisk(): boolean {
+    const node = this.service.db.getNode(this.nodeId)
+    if (!node) return false
+    for (const segment of [...this.segments].reverse()) {
+      const cursor = this.getCursor(node, segment)
+      if (cursor && !cursor.reachedStart) return true
+    }
+    return false
+  }
+
+  private materialize(
+    segment: ChatSessionSegment,
+    parsed: ParsedChatItem,
+    seq: number
+  ): { item: ChatTimelineItem; created: boolean } {
+    const id = `${segment.id}:${parsed.sourceId}`
+    const existing = this.itemById.get(id)
+    if (parsed.isToolResult && parsed.tool) {
+      const target =
+        existing ?? (parsed.toolUseId ? this.toolByUseId.get(parsed.toolUseId) : undefined)
+      if (target?.tool) {
+        target.tool = {
+          ...target.tool,
+          status: parsed.tool.status,
+          output_tail: parsed.tool.output_tail,
+        }
+        if (parsed.truncated) {
+          target.truncated = true
+          target.original_bytes = parsed.original_bytes
+        }
+        return { item: target, created: false }
+      }
+    }
+    if (existing) {
+      if (parsed.tool && existing.tool && !existing.tool.name) {
+        existing.tool = {
+          ...parsed.tool,
+          status: existing.tool.status,
+          output_tail: existing.tool.output_tail,
+        }
+      }
+      return { item: existing, created: false }
+    }
+    let groupId: string | undefined
+    if (parsed.stepGroup) {
+      groupId = this.lastGroupId ?? `${segment.id}:g${seq}`
+      this.lastGroupId = groupId
+    } else {
+      this.lastGroupId = null
+    }
+    const item: ChatTimelineItem = {
+      id,
+      segment_id: segment.id,
+      seq,
+      kind: parsed.kind,
+      created_at: parsed.created_at,
+      text: parsed.text,
+      ...(parsed.tool ? { tool: { ...parsed.tool } } : {}),
+      ...(groupId ? { group_id: groupId } : {}),
+      ...(parsed.truncated ? { truncated: true } : {}),
+      ...(parsed.original_bytes !== undefined ? { original_bytes: parsed.original_bytes } : {}),
+    }
+    this.itemById.set(id, item)
+    if (parsed.toolUseId) this.toolByUseId.set(parsed.toolUseId, item)
+    return { item, created: true }
+  }
+}
