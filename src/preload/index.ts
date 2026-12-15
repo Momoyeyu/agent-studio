@@ -170,6 +170,8 @@ const api = {
   openExternal: (url: string) => invoke<boolean>(IPC.SHELL_OPEN_EXTERNAL, { url }),
   readClipboardImage: (input?: { taskId?: string | null }) =>
     invoke<ClipboardImageResult>(IPC.CLIPBOARD_READ_IMAGE, input),
+  previewClipboardImage: (input: { filePath: string }) =>
+    invoke<{ dataUrl: string | null }>(IPC.CLIPBOARD_PREVIEW_IMAGE, input),
   releaseClipboardImage: (input: { filePath: string }) =>
     invoke<boolean>(IPC.CLIPBOARD_RELEASE_IMAGE, input),
   listReports: (taskId: string) =>

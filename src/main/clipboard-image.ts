@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, unlink, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, unlink, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   buildClipboardImageFileName,
@@ -85,6 +85,25 @@ export const isManagedClipboardImagePath = (
     basename(dirname(taskDir)) === 'tasks' &&
     basename(dirname(dirname(taskDir))) === '.agent-studio'
   )
+}
+
+export const CLIPBOARD_PREVIEW_MAX_BYTES = 4 * 1024 * 1024
+
+export const readManagedClipboardImagePreview = (
+  filePath: unknown,
+  tempDir: string,
+  maxBytes = CLIPBOARD_PREVIEW_MAX_BYTES
+): { dataUrl: string | null } => {
+  if (!isManagedClipboardImagePath(filePath, tempDir)) return { dataUrl: null }
+  try {
+    const stat = lstatSync(filePath)
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > maxBytes) {
+      return { dataUrl: null }
+    }
+    return { dataUrl: `data:image/png;base64,${readFileSync(filePath).toString('base64')}` }
+  } catch {
+    return { dataUrl: null }
+  }
 }
 
 export const scheduleUnusedClipboardImageCleanup = (options: {
