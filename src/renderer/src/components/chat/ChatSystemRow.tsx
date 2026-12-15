@@ -8,7 +8,11 @@ export const ChatSystemRow = ({ text }: { text: string }) => {
   const delivery = useMemo(() => parseSystemDelivery(text), [text])
 
   if (!delivery) {
-    return <div className="text-center text-[11.5px] whitespace-pre-wrap text-faint">{text}</div>
+    return (
+      <div className="text-center text-[11.5px] whitespace-pre-wrap text-faint select-text cursor-text">
+        {text}
+      </div>
+    )
   }
 
   const preview = delivery.body.replace(/\s+/g, ' ')
@@ -18,7 +22,7 @@ export const ChatSystemRow = ({ text }: { text: string }) => {
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded-[var(--as-radius-sm)] px-1 py-0.5 text-left text-faint transition-colors hover:bg-fill-1 hover:text-muted"
+        className="flex w-full min-w-0 items-center gap-1.5 rounded-[var(--as-radius-sm)] px-1 py-0.5 text-left text-faint transition-colors select-none hover:bg-fill-1 hover:text-muted"
       >
         {open ? (
           <ChevronDown size={12} aria-hidden="true" className="shrink-0" />
@@ -33,7 +37,7 @@ export const ChatSystemRow = ({ text }: { text: string }) => {
         <div
           className={cn(
             'mt-1 ml-4 rounded-[var(--as-radius-sm)] border border-line/70 bg-fill-1/60 px-3 py-2',
-            'whitespace-pre-wrap break-words text-muted select-text'
+            'whitespace-pre-wrap break-words text-muted select-text cursor-text'
           )}
         >
           {delivery.body}
