@@ -14,7 +14,7 @@ export const CommentCard = ({
 }) => (
   <div className="my-1.5 rounded-[var(--as-radius-sm)] border border-accent/40 bg-panel p-2.5 font-sans">
     <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px]">
-      <span className="flex items-center gap-1.5 font-medium text-accent">
+      <span className="flex items-center gap-1.5 font-medium text-accent select-text">
         <MessageSquarePlus size={12} aria-hidden="true" />
         {draft.side === 'left'
           ? `删除行 ${formatLineRange(draft.start_line, draft.end_line)}`
@@ -58,7 +58,7 @@ export const NewCommentEditor = ({
   onCancel: () => void
 }) => (
   <div className="my-1.5 rounded-[var(--as-radius-sm)] border border-accent bg-panel p-2.5 font-sans shadow-popover">
-    <div className="mb-1.5 text-[11.5px] font-medium text-accent">
+    <div className="mb-1.5 text-[11.5px] font-medium text-accent select-text">
       批注{editor.side === 'left' ? '删除行' : '行'}{' '}
       {formatLineRange(editor.startLine, editor.endLine)}
     </div>
