@@ -1,0 +1,186 @@
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  AGENT_STUDIO_REPO_URL,
+  ONBOARDING_CARDS,
+  STAR_CARD_COPY,
+} from '../../src/renderer/src/components/onboarding/onboarding-copy.ts'
+import {
+  isDeliveredHandoffMilestone,
+  NewUserReportDetector,
+  shouldShowStarCard,
+} from '../../src/renderer/src/components/onboarding/star-card-state.ts'
+import {
+  orgCollapsedStorageKey,
+  sidebarAttentionStorageKey,
+} from '../../src/renderer/src/components/org-tree-filter.ts'
+import {
+  expandStoredAncestors,
+  REVEAL_NODE_EVENT,
+  type RevealNodeDetail,
+  revealNodeInSidebar,
+} from '../../src/renderer/src/notification-navigation.ts'
+import {
+  createStoreCollections,
+  dispatchStudioEvent,
+  type StoreEventHandlers,
+} from '../../src/renderer/src/store-events.ts'
+import type { NodeHandoffState, StudioEvent } from '../../src/shared/types.ts'
+
+const createMemoryStorage = () => {
+  const map = new Map<string, string>()
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, String(value))
+    },
+    removeItem: (key: string) => {
+      map.delete(key)
+    },
+    clear: () => map.clear(),
+  }
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('Star card once-in-a-lifetime gating', () => {
+  it('shows only while pending and only when a real milestone arrives', () => {
+    expect(shouldShowStarCard('pending', false)).toBe(false)
+    expect(shouldShowStarCard('pending', true)).toBe(true)
+    expect(shouldShowStarCard('done', true)).toBe(false)
+    expect(shouldShowStarCard(undefined, true)).toBe(false)
+    expect(isDeliveredHandoffMilestone({ status: 'delivered' })).toBe(true)
+    expect(
+      isDeliveredHandoffMilestone({ status: 'waiting_user' } as Pick<NodeHandoffState, 'status'>)
+    ).toBe(false)
+  })
+
+  it('ignores startup backlog, markRead and delete refreshes, firing only on newly arriving reports', () => {
+    const detector = new NewUserReportDetector()
+    expect(detector.observe('t1', [{ id: 'old-1' }, { id: 'old-2' }])).toBe(false)
+    expect(detector.observe('t1', [{ id: 'old-1' }, { id: 'old-2' }])).toBe(false)
+    expect(detector.observe('t1', [{ id: 'old-1' }])).toBe(false)
+    expect(detector.observe('t1', [{ id: 'old-1' }, { id: 'new-1' }])).toBe(true)
+    expect(detector.observe('t1', [{ id: 'old-1' }, { id: 'new-1' }])).toBe(false)
+
+    detector.prune(new Set(['t2']))
+    expect(detector.observe('t1', [{ id: 'old-1' }, { id: 'new-1' }])).toBe(false)
+  })
+})
+
+describe('sidebar reveal for notification navigation', () => {
+  it('expands only target ancestors while preserving unrelated collapsed nodes', () => {
+    const next = expandStoredAncestors(JSON.stringify(['root', 'lead', 'other-team']), [
+      'lead',
+      'root',
+    ])
+    expect(JSON.parse(next)).toEqual(['other-team'])
+    expect(expandStoredAncestors('not-json', ['root'])).toBe('[]')
+  })
+
+  it('clears task attention filter, expands ancestors, and broadcasts a reveal event', () => {
+    const storage = createMemoryStorage()
+    const events: CustomEvent<RevealNodeDetail>[] = []
+    const fakeWindow = {
+      localStorage: storage,
+      dispatchEvent: (event: Event) => {
+        events.push(event as CustomEvent<RevealNodeDetail>)
+        return true
+      },
+    }
+    vi.stubGlobal('window', fakeWindow)
+    storage.setItem(sidebarAttentionStorageKey('t1'), '1')
+    storage.setItem(
+      orgCollapsedStorageKey('t1'),
+      JSON.stringify(['root', 'lead', 'sibling-parent'])
+    )
+
+    revealNodeInSidebar('t1', 'worker', [
+      { id: 'root', parent_id: null },
+      { id: 'lead', parent_id: 'root' },
+      { id: 'sibling-parent', parent_id: 'root' },
+      { id: 'worker', parent_id: 'lead' },
+    ])
+
+    expect(storage.getItem(sidebarAttentionStorageKey('t1'))).toBeNull()
+    expect(JSON.parse(storage.getItem(orgCollapsedStorageKey('t1')) ?? '[]')).toEqual([
+      'sibling-parent',
+    ])
+    expect(events).toHaveLength(1)
+    expect(events[0]?.type).toBe(REVEAL_NODE_EVENT)
+    expect(events[0]?.detail).toEqual({
+      taskId: 't1',
+      nodeId: 'worker',
+      ancestorIds: ['lead', 'root'],
+    })
+  })
+})
+
+describe('draft_restored store event dispatch', () => {
+  it('forwards draft_restored payloads without touching collection revisions', () => {
+    const collections = createStoreCollections()
+    const notifyDraftRestored = vi.fn()
+    const handlers = {
+      setProjects: vi.fn(),
+      setTasks: vi.fn(),
+      setNodes: vi.fn(),
+      setPresets: vi.fn(),
+      setHandoffs: vi.fn(),
+      setInteractions: vi.fn(),
+      setRecoveryStatus: vi.fn(),
+      bumpRecoveryRevision: vi.fn(),
+      notifyHandoff: vi.fn(),
+      notifyInteractionEscalated: vi.fn(),
+      notifyTerminal: vi.fn(),
+      notifyDraftRestored,
+      refreshReports: vi.fn(),
+      pruneReportsForTasks: vi.fn(),
+      syncPrunedMemory: vi.fn(),
+    } satisfies StoreEventHandlers
+
+    const event: StudioEvent = {
+      type: 'draft_restored',
+      node_id: 'worker',
+      task_id: 't1',
+      chars: 42,
+    }
+    dispatchStudioEvent(collections, event, handlers)
+    expect(notifyDraftRestored).toHaveBeenCalledWith(event)
+    expect(collections.revisions).toEqual({
+      projects: 0,
+      tasks: 0,
+      nodes: 0,
+      presets: 0,
+      handoffs: 0,
+      interactions: 0,
+    })
+  })
+})
+
+describe('onboarding copy and clean-room guardrails', () => {
+  it('ships three bilingual cards and the canonical GitHub repository URL', () => {
+    expect(ONBOARDING_CARDS).toHaveLength(3)
+    expect(ONBOARDING_CARDS[0]?.title).toBe('不是多开几个终端，是带一支团队。')
+    expect(ONBOARDING_CARDS[1]?.subtitle).toBe('Your CLIs, running as themselves.')
+    expect(ONBOARDING_CARDS[2]?.title).toBe('你只管提需求、拍板。')
+    expect(STAR_CARD_COPY.title).toBe('顺手的话，去 GitHub 点个 Star？')
+    expect(AGENT_STUDIO_REPO_URL).toBe('https://github.com/Momoyeyu/agent-studio')
+  })
+
+  it('keeps vendor-neutral copy free of internal wrapper or service names', () => {
+    const root = resolve(import.meta.dirname, '../..')
+    const files = [
+      'src/shared/decision-attention.ts',
+      'src/shared/notification-batch.ts',
+      'src/main/decision-notifications.ts',
+      'src/renderer/src/components/onboarding/onboarding-copy.ts',
+    ]
+    for (const file of files) {
+      const content = readFileSync(join(root, file), 'utf8')
+      expect(content).not.toMatch(/recode-|msh\.team|kimi/i)
+    }
+  })
+})
