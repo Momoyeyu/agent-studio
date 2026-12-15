@@ -26,7 +26,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: team tree on the left, agent terminal in the center, Key Reports panel on the right" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: multi-root agent forest on the left, native CLI terminal in the center, Key Reports panel on the right" width="960" />
   </picture><br/>
   <sub>Left: live team tree &nbsp;·&nbsp; Center: native CLI terminal &amp; Chat view &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
 </p>
@@ -58,6 +58,17 @@ Give your first agent a goal and it runs `studio recruit` to spin up leads and w
 Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
 
 <sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.0 passes 754 automated tests and a 10/10 lossless upgrade gate from v0.6.3 on macOS.</sub>
+
+<table>
+  <tr>
+    <td width="50%"><img src="./assets/readme/chat-takeover.png" alt="Chat view with a structured conversation timeline and an inline live terminal permission card" width="100%" /></td>
+    <td width="50%"><img src="./assets/readme/diff-review.png" alt="Read-only Diff drawer with line-level review annotations ready to send back to the agent" width="100%" /></td>
+  </tr>
+  <tr>
+    <td><sub><strong>Chat | Terminal</strong> — skim the timeline; answer permission prompts in an inline terminal card with zero PTY resize.</sub></td>
+    <td><sub><strong>Diff review</strong> — select lines in the read-only Diff drawer and send annotations straight back to the agent.</sub></td>
+  </tr>
+</table>
 
 ## 2. Hand off in the same seat
 

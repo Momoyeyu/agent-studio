@@ -26,7 +26,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作台：左侧团队组织树，中间 Agent 终端，右侧关键汇报面板" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作台：左侧多根团队组织树，中间原生 CLI 终端，右侧关键汇报面板" width="960" />
   </picture><br/>
   <sub>左：实时团队树 &nbsp;·&nbsp; 中：原生 CLI 终端与对话视图 &nbsp;·&nbsp; 右：关键汇报——只有里程碑结论和待拍板事项才会推给你。</sub>
 </p>
@@ -58,6 +58,17 @@
 只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」栏；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你的那个 Agent。审代码也不用切窗口：打开节点的「变更 N」Diff 抽屉，圈选代码行写批注，一键把所有意见发回给 Agent。
 
 <sub>开发 Agent Studio 的团队就跑在这个工作台里——macOS 上 45 个节点冷恢复只要 0.84 秒；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。v0.7.0 通过 754 项自动化测试与 v0.6.3 → v0.7.0 无损升级 10/10 验收（macOS）。</sub>
+
+<table>
+  <tr>
+    <td width="50%"><img src="./assets/readme/chat-takeover.png" alt="对话视图：结构化会话时间线搭配内嵌实时终端授权卡片" width="100%" /></td>
+    <td width="50%"><img src="./assets/readme/diff-review.png" alt="只读 Diff 抽屉：圈选代码行添加批注，一键发回给 Agent" width="100%" /></td>
+  </tr>
+  <tr>
+    <td><sub><strong>对话 | 终端</strong> — 快速浏览时间线；CLI 请求授权时在内嵌终端卡片里即点即答，零 PTY 重排。</sub></td>
+    <td><sub><strong>Diff 审阅</strong> — 在只读 Diff 抽屉里圈选代码行写批注，一键发回给 Agent 修改。</sub></td>
+  </tr>
+</table>
 
 ## 2. 同座位接力，换脑不换岗
 
