@@ -331,7 +331,8 @@ describe('unsent input draft persistence & restoration', () => {
       expect(liveNode.status).toBe('idle')
       expect(db.getNode(root.id)?.status).toBe('idle')
 
-      // Guard rails: running stays running while the agent works, and draft-free startup still becomes running.
+      // Guard rails: running stays running after a submit (queued follow-up), and draft-free startup becomes running.
+      liveNode.lastSubmitAt = Date.now()
       monitor.setStatus(root.id, 'running')
       monitor.evaluateScreenStatus(root.id, liveNode, 'quiet')
       await vi.advanceTimersByTimeAsync(50)

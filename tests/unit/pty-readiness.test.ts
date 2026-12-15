@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
+import { getNodeDraft, upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
 import { HeadlessScreenManager } from '../../src/kernel/headless-screen.ts'
 import { extractHeadlessViewportText } from '../../src/kernel/headless-text.ts'
 import { analyzeRenderedScreen, NodeInputWriter } from '../../src/kernel/input-writer.ts'
@@ -122,7 +122,9 @@ const createHarness = async () => {
     () => output,
     () => {}
   )
-  const input = new PtyInputController(live, screen, sessions, readiness)
+  const input = new PtyInputController(live, screen, sessions, readiness, (entry, kind) =>
+    drafts.onDraftChange(entry, kind)
+  )
   const render = (text: string) => {
     liveNode.headless.write(text)
     screen.flushWrite(liveNode)
@@ -197,6 +199,7 @@ describe('PtyReadinessMonitor draft restore status', () => {
   it('clears stale promptDraft on programmatic submit so a quiet non-ready screen stays running', async () => {
     const { db, root, liveNode, readiness, input, render } = await createHarness()
     try {
+      upsertNodeDraft(db.db, root.id, root.task_id, 'old unsent draft')
       liveNode.promptDraft = 'old unsent draft'
       liveNode.userDraftChars = 17
       render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
@@ -211,11 +214,46 @@ describe('PtyReadinessMonitor draft restore status', () => {
       await expect(pending).resolves.toBe('delivered')
       expect(liveNode.promptDraft).toBe('')
       expect(liveNode.userDraftChars).toBe(0)
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
       expect(liveNode.status).toBe('running')
 
       render('\x1b[2J\x1b[HWaiting for upstream response')
       await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 200)
       expect(liveNode.status).toBe('running')
+      readiness.clearTimers(liveNode)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps running when a follow-up draft is typed after a prompt was submitted', async () => {
+    const { db, root, liveNode, readiness, input, render } = await createHarness()
+    try {
+      render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
+      await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 100)
+      const pending = input.submitPrompt(root.id, 'run the suite', { readyTimeoutMs: 1000 })
+      await vi.advanceTimersByTimeAsync(1500)
+      await expect(pending).resolves.toBe('delivered')
+      expect(liveNode.status).toBe('running')
+
+      input.writeInput(root.id, 'queued follow-up')
+      await vi.advanceTimersByTimeAsync(600)
+      expect(liveNode.promptDraft).toBe('queued follow-up')
+
+      const busySilentScreen = [
+        'Waiting for upstream response',
+        '╭────────────────────────────────────────────╮',
+        '│ ❯ queued follow-up                         │',
+        '╰────────────────────────────────────────────╯',
+      ].join('\r\n')
+      render(`\x1b[2J\x1b[H${busySilentScreen}`)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(
+        analyzeRenderedScreen(extractHeadlessViewportText(liveNode.headless), liveNode.capabilities)
+      ).toEqual({ prompt: null, busy: false, ready: false })
+      await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 200)
+      expect(liveNode.status).toBe('running')
+      expect(getNodeDraft(db.db, root.id)?.content).toBe('queued follow-up')
       readiness.clearTimers(liveNode)
     } finally {
       db.close()

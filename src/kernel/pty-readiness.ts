@@ -239,10 +239,14 @@ export class PtyReadinessMonitor {
       }
 
       this.setInteraction(nodeId, liveNode, prompt)
-      if (!prompt && (Boolean(liveNode.promptDraft) || liveNode.userDraftChars > 0)) {
-        if (currentStatus === 'starting' || currentStatus === 'running') {
-          this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
-        }
+      // A composer draft suppresses prompt_ready without making the agent busy. Only demote a
+      // running node before its first submit (cold-start race); follow-ups typed while an agent
+      // works must keep the running state.
+      const hasComposerDraft = Boolean(liveNode.promptDraft) || liveNode.userDraftChars > 0
+      const awaitingFirstSubmit =
+        currentStatus === 'starting' || (currentStatus === 'running' && liveNode.lastSubmitAt === 0)
+      if (!prompt && hasComposerDraft && awaitingFirstSubmit) {
+        this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
         return
       }
       if (
@@ -250,12 +254,7 @@ export class PtyReadinessMonitor {
         currentStatus === 'stopped' ||
         currentStatus === 'exited'
       ) {
-        // A restored or freshly typed composer draft suppresses prompt_ready without making the agent busy.
-        const composingDraft =
-          currentStatus === 'starting' &&
-          !prompt &&
-          (liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0)
-        this.setStatus(nodeId, composingDraft ? 'idle' : 'running', null)
+        this.setStatus(nodeId, 'running', null)
       }
     }
     try {

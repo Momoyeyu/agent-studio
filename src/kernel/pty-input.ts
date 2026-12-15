@@ -49,7 +49,7 @@ export class PtyInputController {
     private readonly screen: HeadlessScreenManager,
     private readonly sessions: SessionBindingArbiter,
     private readonly readiness: PtyReadinessMonitor,
-    onDraftChange?: (liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear') => void
+    private readonly onDraftChange?: (liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear') => void
   ) {
     this.tracker = new UserInputTracker(
       sessions,
@@ -57,6 +57,13 @@ export class PtyInputController {
       (nodeId, delayMs) => this.scheduleDeferredFlush(nodeId, delayMs),
       onDraftChange
     )
+  }
+
+  private clearSubmittedDraft(liveNode: LiveNode): void {
+    const hadDraft = liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0
+    liveNode.promptDraft = ''
+    liveNode.userDraftChars = 0
+    if (hadDraft) this.onDraftChange?.(liveNode, 'submit')
   }
 
   attachWriter(liveNode: LiveNode, output: PtyOutputPipeline): void {
@@ -173,6 +180,7 @@ export class PtyInputController {
         await liveNode.writer.waitForPrompt(8000)
         if (this.isUserTyping(nodeId)) return 'deferred' as const
         await liveNode.writer.submitPromptNow(text)
+        this.clearSubmittedDraft(liveNode)
         liveNode.lastSubmitAt = Date.now()
         liveNode.activeOutputChars = 0
         this.readiness.setStatus(nodeId, 'running')
@@ -211,8 +219,7 @@ export class PtyInputController {
     }
 
     if (options.interrupt) {
-      liveNode.promptDraft = ''
-      liveNode.userDraftChars = 0
+      this.clearSubmittedDraft(liveNode)
       liveNode.userTyping = false
       liveNode.userComposing = false
     }
@@ -246,8 +253,7 @@ export class PtyInputController {
           verifySubmit: options.verifySubmit,
         })
         if (!submitResult.blockedBy) {
-          liveNode.promptDraft = ''
-          liveNode.userDraftChars = 0
+          this.clearSubmittedDraft(liveNode)
           liveNode.lastSubmitAt = Date.now()
           liveNode.activeOutputChars = 0
           this.readiness.setStatus(nodeId, 'running')
@@ -347,8 +353,7 @@ export class PtyInputController {
       await writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text, 120)
       if (input.submit !== false) {
         await writeStep(enterKey, delayMs)
-        liveNode.promptDraft = ''
-        liveNode.userDraftChars = 0
+        this.clearSubmittedDraft(liveNode)
         liveNode.lastSubmitAt = Date.now()
         this.sessions.recordSubmittedPrompt(liveNode, text)
       }
