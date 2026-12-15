@@ -55,9 +55,9 @@ Give your first agent a goal and it runs `studio recruit` to spin up leads and w
 ○ research-scout        # top-level worker: explores options in parallel (recruit --root)
 ```
 
-Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
+In Chat view, your prompts stay in right-aligned bubbles while agents' dispatches and reports arrive as left-aligned cards—click any sender to jump to that node, and track the current agent's outgoing messages on a compact queued / delivered / failed strip. Unified status dots (blue working · green idle · red error · gray offline) roll up from node to task to project, and conversations mark themselves read while you follow the bottom. Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
 
-<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.0 passes 754 automated tests and a 10/10 lossless upgrade gate from v0.6.3 on macOS.</sub>
+<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.4 passes 795 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.4 on macOS.</sub>
 
 <table>
   <tr>
@@ -65,7 +65,7 @@ Only milestones and real trade-offs reach Key Reports via `studio report --user`
     <td width="50%"><img src="./assets/readme/diff-review.png" alt="Read-only Diff drawer with line-level review annotations ready to send back to the agent" width="100%" /></td>
   </tr>
   <tr>
-    <td><sub><strong>Chat | Terminal</strong> — skim the timeline; answer permission prompts in an inline terminal card with zero PTY resize.</sub></td>
+    <td><sub><strong>Chat | Terminal</strong> — your bubbles on the right, agent cards on the left; tool steps stay collapsed while each turn's final answer expands in full.</sub></td>
     <td><sub><strong>Diff review</strong> — select lines in the read-only Diff drawer and send annotations straight back to the agent.</sub></td>
   </tr>
 </table>
@@ -81,7 +81,7 @@ Context window full, or one CLI stuck on a problem another solves better? `studi
 
 ## 3. Any CLI, zero injection, fully native
 
-Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. Flip between **对话 | 终端** (Chat | Terminal) on the same PTY—Chat keeps a structured timeline across `/clear` and Handoff, and surfaces an inline terminal card when the CLI asks for permission, with zero PTY resize. Native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue while you type (even mid-IME), `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Unsent drafts are restored after a restart without pressing Enter. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
+Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. One global **对话 | 终端** (Chat | Terminal) toggle (`Cmd/Ctrl+Shift+J`) stays in your chosen view as you switch nodes, and switching to Terminal puts keyboard focus straight into the CLI. Chat keeps a continuous timeline across `/clear` and Handoff—tool calls collapse by default, final conclusions expand in full, and permission prompts open an inline terminal card with zero PTY resize. The composer renders Markdown inline as you type (IME-safe, sends raw Markdown), turns pasted screenshots into thumbnails, and lets `@` drop an inline `@[图片 N]` reference tied to a specific passage. In Terminal, native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue mid-IME, `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Unsent drafts are restored after a restart without pressing Enter. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
 
 <table align="center">
   <tr>
@@ -108,8 +108,8 @@ Every node is a real PTY running the actual binary: 7 built-in presets, your own
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon) — v0.7.0**: open `Agent-Studio-0.7.0-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
-- **Windows 11 (x64)**: v0.7.0 ships for macOS Apple Silicon first; the latest Windows build remains **v0.6.3** (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page), with v0.7.0 for Windows following. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
+- **macOS (Apple Silicon) — v0.7.4**: open `Agent-Studio-0.7.4-arm64.dmg` and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
+- **Windows 11 (x64)**: v0.6.3 remains the latest Windows build (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page); the new build follows. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
 **From source** (requires **Node.js 24+** and **pnpm 10+**):
 

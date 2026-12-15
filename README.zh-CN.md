@@ -55,9 +55,9 @@
 ○ research-scout        # 顶层 worker：并行调研方案（recruit --root）
 ```
 
-只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」栏；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你的那个 Agent。审代码也不用切窗口：打开节点的「变更 N」Diff 抽屉，圈选代码行写批注，一键把所有意见发回给 Agent。
+对话里一眼分清谁在说话：你的指令在右侧气泡，其他 Agent 的派活和汇报在左侧卡片（标明发送方与类型，点名字直达该节点），当前 Agent 外发消息附带轻量投递状态条（排队 / 已送达 / 失败）。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读。只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」栏；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你的那个 Agent。审代码也不用切窗口：打开节点的「变更 N」Diff 抽屉，圈选代码行写批注，一键把所有意见发回给 Agent。
 
-<sub>开发 Agent Studio 的团队就跑在这个工作台里——macOS 上 45 个节点冷恢复只要 0.84 秒；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。v0.7.0 通过 754 项自动化测试与 v0.6.3 → v0.7.0 无损升级 10/10 验收（macOS）。</sub>
+<sub>开发 Agent Studio 的团队就跑在这个工作台里——macOS 上 45 个节点冷恢复只要 0.84 秒；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。v0.7.4 通过 795 项自动化测试与 v0.6.3 → v0.7.4 无损升级 10/10 验收（macOS）。</sub>
 
 <table>
   <tr>
@@ -65,7 +65,7 @@
     <td width="50%"><img src="./assets/readme/diff-review.png" alt="只读 Diff 抽屉：圈选代码行添加批注，一键发回给 Agent" width="100%" /></td>
   </tr>
   <tr>
-    <td><sub><strong>对话 | 终端</strong> — 快速浏览时间线；CLI 请求授权时在内嵌终端卡片里即点即答，零 PTY 重排。</sub></td>
+    <td><sub><strong>对话 | 终端</strong> — 你的气泡在右、Agent 卡片在左；工具调用默认折叠，每轮最终结论完整展开。</sub></td>
     <td><sub><strong>Diff 审阅</strong> — 在只读 Diff 抽屉里圈选代码行写批注，一键发回给 Agent 修改。</sub></td>
   </tr>
 </table>
@@ -81,7 +81,7 @@
 
 ## 3. 任意 CLI 原生接管，零提示词注入
 
-每个节点都是运行真实二进制程序的原生 PTY：内置 7 个公开预设，也支持自定义包装命令（`studio alias add`）或任意 Shell 指令。同一 PTY 上随时切换「对话 | 终端」：对话视图保留跨 `/clear` 与接力的结构化时间线，CLI 请求授权时内嵌终端卡片即点即答，零 PTY 重排。无论前台还是刚招进来的后台节点，原生快捷键都开箱即用——打字或用中文输入法组词时消息自动排队，`Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出 Claude Code 的排队消息，`Cmd+V` / `Ctrl+V` 直贴截图；重启后未发送的草稿自动回填到输入框，绝不替你按回车。Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发送组合键。团队协作约定放在按需加载的 `/agent-studio` Skill 里，绝不注入隐藏启动提示词。
+每个节点都是运行真实二进制程序的原生 PTY：内置 7 个公开预设，也支持自定义包装命令（`studio alias add`）或任意 Shell 指令。全局「对话 | 终端」开关（`Cmd/Ctrl+Shift+J`）切节点时保持当前视图，切到终端时键盘焦点直达 CLI。对话时间线跨 `/clear` 与接力连续，工具调用默认折叠、每轮最终结论完整展开；CLI 请求授权时内嵌终端卡片即点即答，零 PTY 重排。对话输入框边打字边渲染 Markdown（兼容原生输入法，发送原始 Markdown），粘贴截图自动生成缩略图，输入 `@` 可插入指向具体文段的行内图片引用（`@[图片 N]`）。无论前台还是刚招进来的后台节点，终端原生快捷键都开箱即用——打字或用中文输入法组词时消息自动排队，`Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出 Claude Code 的排队消息，`Cmd+V` / `Ctrl+V` 直贴截图；重启后未发送的草稿自动回填到输入框，绝不替你按回车。Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发送组合键。团队协作约定放在按需加载的 `/agent-studio` Skill 里，绝不注入隐藏启动提示词。
 
 <table align="center">
   <tr>
@@ -108,8 +108,8 @@
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）— v0.7.0**：打开 `Agent-Studio-0.7.0-arm64.dmg`，把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
-- **Windows 11（x64）**：v0.7.0 本轮仅发布 macOS Apple Silicon 版；目前最新的 Windows 安装包仍为 **v0.6.3**（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），Windows 版 v0.7.0 稍后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
+- **macOS（Apple Silicon）— v0.7.4**：打开 `Agent-Studio-0.7.4-arm64.dmg`，把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
+- **Windows 11（x64）**：v0.6.3 仍是最新 Windows 版（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），新版随后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
 
 **源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：
 
