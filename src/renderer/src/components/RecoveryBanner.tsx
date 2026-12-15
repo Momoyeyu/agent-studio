@@ -54,7 +54,7 @@ const RunningRecoveryBanner = ({
       data-phase={status.phase}
       className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-accent-soft/45 px-4 py-2 text-[12.5px] text-ink"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 select-text">
         <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
         <span className="shrink-0 font-medium text-ink">{headline}</span>
         <div
@@ -111,7 +111,7 @@ const SuccessRecoveryBanner = ({
       data-phase={status.phase}
       className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-success-soft/70 px-4 py-2 text-[12.5px] text-ink"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 select-text">
         <CheckCircle2 size={14} className="shrink-0 text-success" />
         <span className="truncate text-ink" title={summary}>
           {summary}
@@ -171,7 +171,7 @@ const FailedRecoveryBanner = ({
       )}
     >
       <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 select-text">
           <AlertCircle
             size={14}
             className={cn('shrink-0', failed > 0 ? 'text-danger' : 'text-warning')}
@@ -226,7 +226,7 @@ const FailedRecoveryBanner = ({
       {expanded && detailEntries.length > 0 && (
         <ul
           data-testid="recovery-details-list"
-          className="as-scroll mt-2 max-h-36 space-y-1 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px]"
+          className="as-scroll mt-2 max-h-36 space-y-1 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px] select-text"
         >
           {detailEntries.map((recoveryEntry) => {
             const reason =

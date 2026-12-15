@@ -20,7 +20,7 @@ export const Input = ({ className, invalid, ref, ...props }: InputProps) => (
     aria-invalid={invalid || undefined}
     className={cn(
       controlBase,
-      'h-10 px-3.5',
+      'h-10 px-3.5 select-text',
       invalid && 'border-danger focus:border-danger focus:ring-danger/20',
       className
     )}
@@ -39,7 +39,7 @@ export const Textarea = ({ className, invalid, ref, ...props }: TextareaProps) =
     aria-invalid={invalid || undefined}
     className={cn(
       controlBase,
-      'min-h-[88px] resize-none px-3.5 py-2.5 leading-relaxed',
+      'min-h-[88px] resize-none px-3.5 py-2.5 leading-relaxed select-text',
       invalid && 'border-danger focus:border-danger focus:ring-danger/20',
       className
     )}
@@ -122,7 +122,10 @@ export const Field = ({
         <p
           id={messageId}
           role={hasError ? 'alert' : undefined}
-          className={cn('text-[12.5px] leading-snug', hasError ? 'text-danger' : 'text-faint')}
+          className={cn(
+            'text-[12.5px] leading-snug select-text',
+            hasError ? 'text-danger' : 'text-faint'
+          )}
         >
           {hasError ? error : hint}
         </p>
