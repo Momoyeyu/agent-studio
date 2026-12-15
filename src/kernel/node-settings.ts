@@ -25,10 +25,9 @@ export const updateNodeSettings = (
   }
   if (input.emoji !== undefined) patch.emoji = optionalTrimmed(input.emoji)
 
-  const hasCommand = input.startup_command !== undefined
-  const startupCommand = hasCommand ? (optionalTrimmed(input.startup_command) ?? null) : null
-  const nextStartupCommand = hasCommand ? startupCommand : node.startup_command
-  if (hasCommand) patch.startup_command = startupCommand
+  const startupCommand = optionalTrimmed(input.startup_command)
+  const nextStartupCommand = startupCommand === undefined ? node.startup_command : startupCommand
+  if (startupCommand !== undefined) patch.startup_command = startupCommand
 
   let presetId = node.preset_id
   if (input.preset_id !== undefined) {
@@ -38,7 +37,7 @@ export const updateNodeSettings = (
   }
 
   let nextModel = node.model
-  if (hasCommand) {
+  if (nextStartupCommand) {
     nextModel = null
     patch.model = null
     patch.mode = 'default'
@@ -52,7 +51,7 @@ export const updateNodeSettings = (
   }
 
   const presetChanged = presetId !== node.preset_id
-  if ((presetChanged || hasCommand) && node.detected_model_source !== 'session') {
+  if ((presetChanged || startupCommand !== undefined) && node.detected_model_source !== 'session') {
     Object.assign(
       patch,
       service.staticModelFields(presetId, nextModel, nextStartupCommand, db.listPresets())
