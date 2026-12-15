@@ -60,6 +60,7 @@ export const IPC = {
   THEME_CHANGE: 'studio:theme:change',
   EVENT: 'studio:event',
   CLIPBOARD_READ_IMAGE: 'studio:clipboard:read-image',
+  CLIPBOARD_PREVIEW_IMAGE: 'studio:clipboard:preview-image',
   CLIPBOARD_RELEASE_IMAGE: 'studio:clipboard:release-image',
   REPORT_LIST: 'report:list',
   REPORT_DELETE: 'report:delete',
