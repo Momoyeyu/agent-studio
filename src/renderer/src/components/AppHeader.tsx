@@ -13,7 +13,12 @@ import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
 import { topologyRoleLabel } from '../node-settings-form.ts'
-import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
+import {
+  formatBadgeCount,
+  formatNodeStatusLabel,
+  resolveNodeDotStatus,
+  type TaskAttentionSummary,
+} from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
 import { BrandMark, CliIcon } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
@@ -261,8 +266,9 @@ const HeaderStage = ({
               />
             </div>
             <StatusDot
-              status={node.status}
+              status={resolveNodeDotStatus(node)}
               size="md"
+              title={formatNodeStatusLabel(node)}
               className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
             />
           </div>
