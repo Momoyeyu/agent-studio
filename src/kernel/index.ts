@@ -7,6 +7,7 @@ import type { AgentNode, StudioEvent } from '../shared/types.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
 import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
+import { createInitialViewportGate } from './initial-viewport.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
 import {
   cliBinDir,
@@ -139,6 +140,7 @@ export const bootstrapKernel = async (
     autoRestore?: boolean
     daemonMode?: boolean
     recoveryOptions?: RecoveryManagerOptions
+    initialViewportWaitMs?: number
     onDetachStdin?: () => void
     onShutdownRequest?: () => void
   } = {}
@@ -172,6 +174,7 @@ export const bootstrapKernel = async (
   syncRuntime()
 
   const bus = createEventBroadcaster(db, syncRuntime)
+  const initialViewport = createInitialViewportGate(options.initialViewportWaitMs)
   let serverUrl = ''
   let service!: StudioService
   const pty = new PtyManager(
@@ -189,6 +192,7 @@ export const bootstrapKernel = async (
       onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
       onDraftRestored: (nodeId, taskId, chars) =>
         bus.broadcast({ type: 'draft_restored', node_id: nodeId, task_id: taskId, chars }),
+      onTerminalResize: () => initialViewport.notifyResize(),
     },
     createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl)
   )
@@ -225,7 +229,11 @@ export const bootstrapKernel = async (
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {
-      void recovery.start({ auto: true })
+      const startAutoRecovery = async () => {
+        if (db.listRecoveryEntries().length > 0) await initialViewport.wait()
+        await recovery.start({ auto: true })
+      }
+      void startAutoRecovery()
     })
   }
 
