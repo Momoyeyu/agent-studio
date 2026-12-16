@@ -1,14 +1,6 @@
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Image as ImageIcon,
-  LoaderCircle,
-  Pencil,
-  Sparkles,
-} from 'lucide-react'
-import { memo, useMemo, useState } from 'react'
-import { cn, IconButton } from '@/ui'
+import { Check, Image as ImageIcon, LoaderCircle, Pencil } from 'lucide-react'
+import { memo, useMemo } from 'react'
+import { IconButton } from '@/ui'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
@@ -16,6 +8,7 @@ import { BlockContent } from '../ReportMarkdown.tsx'
 import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
 import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
 import { ChatProcessGroup } from './ChatProcessGroup.tsx'
+import { SegmentDivider } from './ChatSegmentDivider.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
 import type { LocalChatEcho } from './chat-echo.ts'
 import {
@@ -24,6 +17,7 @@ import {
   type ChatTimelineEntry,
   chatDeliveryKey,
 } from './chat-node-messages.ts'
+import { timelineDividerData } from './chat-segment-divider.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const CLIPBOARD_REL_RE =
@@ -56,42 +50,6 @@ const ClipboardImageThumb = ({ filePath, label }: { filePath: string; label?: st
       <span className="truncate font-mono text-[11px] text-muted" title={filePath}>
         {label ?? fileName}
       </span>
-    </div>
-  )
-}
-
-const segmentTitle = (segment: ChatSessionSegment): string => {
-  if (segment.kind === 'handoff') {
-    const from = segment.from_preset_id ?? '上一会话'
-    return `接力 · ${from} → ${segment.preset_id}`
-  }
-  if (segment.kind === 'compact') return '上下文已压缩'
-  if (segment.kind === 'clear') return '会话已清空，开始新对话'
-  if (segment.kind === 'resume') return `已恢复会话 · ${segment.preset_id}`
-  return `会话开始 · ${segment.preset_id}`
-}
-
-const SegmentDivider = ({ segment }: { segment: ChatSessionSegment }) => {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="my-3 flex flex-col items-center gap-1">
-      <button
-        type="button"
-        onClick={() => segment.note && setOpen((v) => !v)}
-        className={cn(
-          'flex items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-faint select-none',
-          segment.note && 'cursor-pointer hover:text-muted'
-        )}
-      >
-        <Sparkles size={11} aria-hidden="true" />
-        <span>{segmentTitle(segment)}</span>
-        {segment.note && (open ? <ChevronDown size={11} /> : <ChevronRight size={11} />)}
-      </button>
-      {open && segment.note && (
-        <div className="max-w-xl rounded-[var(--as-radius-sm)] border border-line bg-panel px-3 py-2 text-[12px] whitespace-pre-wrap text-muted select-text cursor-text">
-          {segment.note}
-        </div>
-      )}
     </div>
   )
 }
@@ -189,6 +147,8 @@ const EntryBody = ({
     return <ChatProcessGroup items={entry.items} nodes={nodes} onSelectNode={onSelectNode} />
   }
   const { item } = entry
+  const divider = timelineDividerData(item)
+  if (divider) return <SegmentDivider segment={divider} />
   if (item.outgoing) {
     return <OutgoingMessageRow outgoing={item.outgoing} nodes={nodes} onSelectNode={onSelectNode} />
   }
