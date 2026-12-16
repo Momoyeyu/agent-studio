@@ -83,15 +83,17 @@ const ProcessIcon = ({ running, failed }: { running: boolean; failed: boolean })
 
 export const ChatProcessGroup = ({
   items,
+  hasTrailingError,
   nodes,
   onSelectNode,
 }: {
   items: ChatTimelineItem[]
+  hasTrailingError?: boolean
   nodes: readonly ChatNodeLookup[]
   onSelectNode?: (nodeId: string) => void
 }) => {
   const [open, setOpen] = useState(false)
-  const summary = summarizeChatProcess(items)
+  const summary = summarizeChatProcess(items, { hasTrailingError })
   return (
     <div className="-mx-1">
       <button
