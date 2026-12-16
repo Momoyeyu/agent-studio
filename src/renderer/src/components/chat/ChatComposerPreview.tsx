@@ -109,7 +109,7 @@ const ComposerPreviewLineRow = ({
     <div
       className={cn(
         'whitespace-pre-wrap break-words [overflow-wrap:anywhere]',
-        line.inCode && '-mx-3.5 bg-fill-1/80 px-3.5',
+        line.inCode && '-mx-4 bg-fill-1/80 px-4',
         line.isFence && 'text-faint',
         line.kind === 'heading' && 'font-semibold text-ink',
         line.kind === 'blockquote' && 'text-muted'
@@ -138,7 +138,7 @@ export const ChatComposerPreview = ({
       data-testid="chat-composer-preview"
       aria-hidden="true"
       className={cn(
-        'as-scroll pointer-events-none absolute inset-0 overflow-y-auto px-3.5 py-2.5 font-sans text-[13.5px] leading-relaxed text-ink',
+        'as-scroll pointer-events-none absolute inset-0 overflow-y-auto px-4 py-2.5 font-sans text-[13.5px] leading-relaxed text-ink',
         !visible && 'invisible'
       )}
     >
