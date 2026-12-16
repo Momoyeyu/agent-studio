@@ -39,6 +39,8 @@ const makeFakePty = (liveIds = new Set<string>()): FakePtyDriver => {
   let activeStarts = 0
   driver.pty = {
     isLive: (id: string) => liveIds.has(id),
+    isStopping: () => false,
+    waitForProcessExit: async () => 'survived',
     start: async (id: string) => {
       activeStarts += 1
       driver.maxConcurrentStarts = Math.max(driver.maxConcurrentStarts, activeStarts)
@@ -54,6 +56,7 @@ const makeFakePty = (liveIds = new Set<string>()): FakePtyDriver => {
     waitUntilReadyForRecovery: async (id: string) => {
       driver.calls.waitReady.push(id)
       const reason = driver.readyReasonByNode.get(id)
+      if (reason === 'stopped') liveIds.delete(id)
       return reason ? { ready: false, reason } : { ready: true }
     },
     sendRecoveryContinue: async (id: string) => {

@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { normalizePtyExitCode } from '../shared/node-status.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
@@ -7,12 +8,10 @@ import type { StudioDb } from './db.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
 import { isPromptReady } from './input-writer.ts'
-import { refreshStaticNodeModel } from './model-discovery.ts'
 import { NodeDraftStore } from './node-drafts.ts'
-import { resolveSessionCapturePreset } from './presets.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
-import { createLiveNode } from './pty-live-node.ts'
+import { createLiveNode, waitForLiveExit } from './pty-live-node.ts'
 import { PtyOutputPipeline } from './pty-output.ts'
 import { buildSpawnEnv, isPidAlive, PtyProcessSupervisor } from './pty-process.ts'
 import { PtyReadinessMonitor } from './pty-readiness.ts'
@@ -25,8 +24,8 @@ import {
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
+import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
-import { launchPinsSession } from './session-startup-lock.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -94,6 +93,10 @@ export class PtyManager {
   isLive(nodeId: string): boolean {
     const liveNode = this.liveNodes.get(nodeId)
     return Boolean(liveNode && !liveNode.userStopped)
+  }
+
+  isStopping(nodeId: string): boolean {
+    return Boolean(this.liveNodes.get(nodeId)?.userStopped)
   }
 
   get kernelBootId(): string {
@@ -258,6 +261,14 @@ export class PtyManager {
     return { ...result, incarnation: liveNode.incarnation }
   }
 
+  async waitForProcessExit(nodeId: string, timeoutMs: number): Promise<'exited' | 'survived'> {
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) return 'exited'
+    const result = await waitForLiveExit(liveNode, timeoutMs)
+    if (liveNode.userStopped) return 'survived'
+    return this.liveNodes.get(nodeId) === liveNode && result === 'survived' ? 'survived' : 'exited'
+  }
+
   async sendRecoveryContinue(nodeId: string, expectedIncarnation?: number): Promise<boolean> {
     const liveNode = this.liveNodes.get(nodeId)
     if (!liveNode || liveNode.userStopped) return false
@@ -331,7 +342,13 @@ export class PtyManager {
       mkdirSync(dirname(logPath), { recursive: true })
 
       const liveRef: { current: LiveNode | null } = { current: null }
-      const prepared = this.prepareSessionLaunch(node, launch, liveRef, guard, options)
+      const launchDeps: SessionLaunchDeps = {
+        db: this.db,
+        sessions: this.sessions,
+        liveNodes: this.liveNodes,
+        onNodesChanged: this.events.onNodesChanged,
+      }
+      const prepared = prepareSessionLaunch(launchDeps, node, launch, liveRef, guard, options)
       abortPrepared = prepared.abort
       const abortPreSpawn = () => {
         prepared.abort()
@@ -381,70 +398,6 @@ export class PtyManager {
         this.events.onNodesChanged(node.task_id)
       }
       throw error
-    }
-  }
-
-  private prepareSessionLaunch(
-    node: AgentNode,
-    launch: ResolvedLaunch,
-    liveRef: { current: LiveNode | null },
-    guard: IncarnationGuard,
-    options?: { excludeSessionIds?: string[] }
-  ) {
-    // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
-    // discover wrapper-isolated homes such as harness config dirs.
-    const presets = this.db.listPresets()
-    const preset = resolveSessionCapturePreset(this.db, node, launch.brand, presets)
-    const initialSessionId = this.sessions.resolveInitialSessionId(node)
-    if (refreshStaticNodeModel(this.db, node, Boolean(initialSessionId), presets)) {
-      this.events.onNodesChanged(node.task_id)
-    }
-    const pinnedInitialSession = initialSessionId
-      ? launchPinsSession(this.db, node, initialSessionId, launch)
-      : false
-    const startedAt = Date.now()
-    const abortCapture = new AbortController()
-    const releaseProvisional = this.sessions.registerProvisionalPeer({
-      nodeId: node.id,
-      cwd: node.cwd,
-      capabilities: launch.capabilities,
-      brand: launch.brand,
-      startedAt,
-      boundSessionId: initialSessionId,
-      boundAt: startedAt,
-      hasCapturedSessionSinceStart: false,
-      lastSessionSignalAt: 0,
-      expectedInitialSessionId: launch.freshSessionId ?? null,
-      pinnedInitialSession,
-    })
-    // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
-    // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
-    const sessionCapture = this.sessions.startCapture(node, {
-      spec: launch.capabilities?.session_capture,
-      brand: launch.brand,
-      preset,
-      startedAt,
-      initialSessionId,
-      expectedInitialSessionId: launch.freshSessionId ?? null,
-      signal: abortCapture.signal,
-      excludeSessionIds: options?.excludeSessionIds,
-      getLiveRef: () => liveRef.current,
-      isActive: () =>
-        liveRef.current ? isCurrentLiveNode(this.liveNodes, liveRef.current) : guard.isCurrent(),
-      trackModel: true,
-    })
-    return {
-      startedAt,
-      initialSessionId,
-      pinnedInitialSession,
-      abortCapture,
-      sessionCapture,
-      releaseProvisional,
-      abort: () => {
-        releaseProvisional()
-        sessionCapture?.stop(false)
-        abortCapture.abort()
-      },
     }
   }
 
@@ -525,7 +478,8 @@ export class PtyManager {
       this.readiness.noteOutput(nodeId, liveNode, data)
     })
 
-    proc.onExit(({ exitCode }) => {
+    proc.onExit(({ exitCode: rawExitCode, signal }) => {
+      const exitCode = normalizePtyExitCode(rawExitCode, signal as number | string | undefined)
       liveNode.exitCode = exitCode
       liveNode.resolveExit()
       this.output.flushTerminalEmit(liveNode)
@@ -543,7 +497,9 @@ export class PtyManager {
         liveNode,
         `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
       )
-      if (liveNode.userStopped) {
+      // Shutdown snapshots are captured synchronously right after beginShutdown(), so any exit
+      // during teardown is an expected app-close stop rather than a crash.
+      if (liveNode.userStopped || this.lifecycle.isShuttingDown) {
         if (!liveNode.stopPromise) this.finalizeStoppedEntry(nodeId, liveNode)
         return
       }

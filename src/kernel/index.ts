@@ -79,11 +79,8 @@ const createShutdown = (input: {
   let shutdownPromise: Promise<void> | null = null
   return () => {
     shutdownPromise ??= (async () => {
-      input.daemon.close()
-      input.recovery.stop()
-      disposeInspectionServices(input.service)
-      // Stop accepting new RPC/WS connections and reject new PTY starts before tearing down.
-      const closingServer = input.server.close()
+      // Flip the shutdown guard and capture the recovery snapshot in the same synchronous turn
+      // so no PTY onExit can slip between the snapshot and stopAll and be misrecorded as a crash.
       input.pty.lifecycle.beginShutdown()
       let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
@@ -93,6 +90,11 @@ const createShutdown = (input: {
       } catch {
         // Best-effort recovery snapshot before graceful teardown.
       }
+      input.daemon.close()
+      input.recovery.stop()
+      disposeInspectionServices(input.service)
+      // Stop accepting new RPC/WS connections before tearing down PTYs.
+      const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })
       // Graceful stop flushes late /clear or newly captured transcripts; persist the final IDs.
       for (const entry of snapshot) {
