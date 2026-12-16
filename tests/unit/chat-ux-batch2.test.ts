@@ -132,10 +132,10 @@ describe('markdown inline image_ref parsing', () => {
 })
 
 describe('composer live markdown preview helpers', () => {
-  it('shows the preview only when there is text and IME composition is inactive', () => {
-    expect(shouldShowMarkdownPreview('', false)).toBe(false)
-    expect(shouldShowMarkdownPreview('hello', false)).toBe(true)
-    expect(shouldShowMarkdownPreview('拼音', true)).toBe(false)
+  it('shows the preview whenever there is text without toggling off during IME composition', () => {
+    expect(shouldShowMarkdownPreview('')).toBe(false)
+    expect(shouldShowMarkdownPreview('hello')).toBe(true)
+    expect(shouldShowMarkdownPreview('拼音')).toBe(true)
   })
 
   it('clamps composer height between min and max bounds', () => {
