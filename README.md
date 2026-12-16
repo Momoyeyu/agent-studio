@@ -104,7 +104,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
   </tr>
 </table>
 
-<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v0.7.6 passes 829 automated tests and a __PENDING_UPGRADE_GATE__ lossless upgrade gate from v0.6.3 → v0.7.6.</sub>
+<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v0.7.6 passes 829 automated tests and a 123/123 macOS regression & lossless upgrade gate (v0.6.3 → v0.7.6).</sub>
 
 ---
 
