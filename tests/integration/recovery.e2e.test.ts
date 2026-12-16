@@ -108,6 +108,7 @@ const bootKernel = async (
     dbPath,
     masterToken: 'rec-e2e-master-token',
     autoRestore: options.autoRestore ?? true,
+    initialViewportWaitMs: 0,
     recoveryOptions: options.recoveryOptions ?? {
       concurrency: 3,
       staggerMs: 20,
