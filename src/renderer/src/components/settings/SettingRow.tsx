@@ -60,6 +60,23 @@ export const SettingRow = ({
     )
   }
 
+  if (children) {
+    return (
+      <div className={cn('px-5 py-4', className)}>
+        <div className="flex items-start justify-between gap-6">
+          <div className="min-w-0 flex-1">
+            {heading}
+            {description && (
+              <p className="mt-1 text-[13px] leading-relaxed text-muted">{description}</p>
+            )}
+          </div>
+          {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}
+        </div>
+        {children}
+      </div>
+    )
+  }
+
   return (
     <div className={cn('flex items-center justify-between gap-6 px-5 py-4', className)}>
       <div className="min-w-0 flex-1">
@@ -67,7 +84,6 @@ export const SettingRow = ({
         {description && (
           <p className="mt-1 text-[13px] leading-relaxed text-muted">{description}</p>
         )}
-        {children}
       </div>
       {control && <div className="flex shrink-0 items-center gap-2">{control}</div>}
     </div>
