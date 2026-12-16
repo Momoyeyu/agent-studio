@@ -237,6 +237,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 <Suspense fallback={<div className="h-full w-full bg-terminal" />}>
                   <TerminalView
                     node={node}
+                    visible={!chatActive}
                     presets={presets}
                     projectRootDir={projectRootDir}
                     recoveryStatus={recoveryStatus}
