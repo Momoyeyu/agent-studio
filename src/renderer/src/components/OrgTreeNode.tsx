@@ -31,9 +31,9 @@ import type {
   NodeInteractionState,
   NodeMovePosition,
 } from '../../../shared/types.ts'
-import { resolveTopologyRole, topologyRoleLabel } from '../node-settings-form.ts'
+import { resolveTopologyRole } from '../node-settings-form.ts'
 import { formatBadgeCount } from '../workspace-badges.ts'
-import { CliIcon } from './icons.tsx'
+import { CliIcon, RoleBadge } from './icons.tsx'
 
 export interface OrgTreeParentHandlers {
   onSelect: (id: string) => void
@@ -251,7 +251,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   const isRunning =
     node.status === 'running' || node.status === 'idle' || node.status === 'starting'
   const isDropInside = activeDrop === 'inside'
-  const roleLabel = topologyRoleLabel(resolveTopologyRole(node, hasChildren))
+  const role = resolveTopologyRole(node, hasChildren)
 
   return (
     <div>
@@ -310,11 +310,9 @@ export const OrgTreeNode = memo(function OrgTreeNode({
               />
             }
             label={
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 items-center gap-1">
                 <span className="truncate">{node.name}</span>
-                <span className="shrink-0 text-[10px] leading-none text-faint select-none">
-                  {roleLabel}
-                </span>
+                {role === 'leader' && <RoleBadge role={role} size={13} />}
               </span>
             }
             editing={isEditing}
