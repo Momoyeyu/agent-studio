@@ -229,6 +229,7 @@ export class PtyManager {
     const nextRows = Math.floor(rows)
     this.nodeSizes.set(nodeId, { cols: nextCols, rows: nextRows })
     this.lastKnownSize = { cols: nextCols, rows: nextRows }
+    this.events.onTerminalResize?.(nodeId, nextCols, nextRows)
     const liveNode = this.liveNodes.get(nodeId)
     if (!liveNode || (liveNode.cols === nextCols && liveNode.rows === nextRows)) return
     liveNode.cols = nextCols
