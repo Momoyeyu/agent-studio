@@ -1,8 +1,24 @@
+import type { ComposerTextRange } from './composer-markdown.ts'
+
 export const COMPOSER_MIN_HEIGHT = 44
 export const COMPOSER_MAX_HEIGHT = 260
 
-export const shouldShowMarkdownPreview = (draft: string, composing: boolean): boolean =>
-  draft.length > 0 && !composing
+// Keep the highlight overlay visible throughout IME composition: hiding it on compositionstart/end
+// makes every highlighted token, link underline and code-block background flash on each word.
+export const shouldShowMarkdownPreview = (draft: string): boolean => draft.length > 0
+
+export const composerTextareaOverlayClass = (draft: string): string | false =>
+  shouldShowMarkdownPreview(draft) &&
+  'caret-ink text-transparent selection:bg-accent/25 selection:text-transparent'
+
+export const resolveCompositionRange = (
+  startOffset: number,
+  data: string
+): ComposerTextRange | null => {
+  if (!data) return null
+  const start = Math.max(0, startOffset)
+  return { start, end: start + data.length }
+}
 
 export const clampComposerHeight = (
   contentHeight: number,
@@ -17,6 +33,7 @@ export const measureTextareaHeight = (
   textarea: { style: { height: string }; scrollHeight: number } | null
 ): number => {
   if (!textarea) return COMPOSER_MIN_HEIGHT
+  if (!textarea.style.height) return clampComposerHeight(textarea.scrollHeight)
   const previousHeight = textarea.style.height
   textarea.style.height = 'auto'
   const contentHeight = textarea.scrollHeight

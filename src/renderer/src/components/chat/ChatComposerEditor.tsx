@@ -2,6 +2,7 @@ import type { RefObject } from 'react'
 import { cn, Textarea } from '@/ui'
 import { ChatComposerPreview } from './ChatComposerPreview.tsx'
 import { ChatImageMentionPopup } from './ChatImageMentionPopup.tsx'
+import { composerTextareaOverlayClass } from './composer-preview.ts'
 import { useComposerEditor } from './use-composer-editor.ts'
 
 interface ChatComposerEditorProps {
@@ -29,21 +30,27 @@ export const ChatComposerEditor = ({
   onPasteImage,
   onSend,
 }: ChatComposerEditorProps) => {
-  const { previewRef, height, showPreview, mentions, textareaHandlers } = useComposerEditor({
-    draft,
-    disabled,
-    readOnly,
-    canSend,
-    attachmentCount,
-    textareaRef,
-    onDraftChange,
-    onPasteImage,
-    onSend,
-  })
+  const { previewRef, height, showPreview, compositionRange, mentions, textareaHandlers } =
+    useComposerEditor({
+      draft,
+      disabled,
+      readOnly,
+      canSend,
+      attachmentCount,
+      textareaRef,
+      onDraftChange,
+      onPasteImage,
+      onSend,
+    })
 
   return (
     <div className="relative">
-      <ChatComposerPreview previewRef={previewRef} draft={draft} visible={showPreview} />
+      <ChatComposerPreview
+        previewRef={previewRef}
+        draft={draft}
+        visible={showPreview}
+        compositionRange={compositionRange}
+      />
       <Textarea
         ref={textareaRef}
         data-testid="chat-composer-input"
@@ -56,8 +63,7 @@ export const ChatComposerEditor = ({
         {...textareaHandlers}
         className={cn(
           'as-scroll relative min-h-[44px] resize-none whitespace-pre-wrap break-words border-0 bg-transparent px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal shadow-none focus:ring-0',
-          showPreview &&
-            'caret-ink text-transparent selection:bg-accent/25 selection:text-transparent'
+          composerTextareaOverlayClass(draft)
         )}
       />
       {mentions.open && (

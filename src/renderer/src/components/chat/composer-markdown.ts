@@ -61,6 +61,7 @@ export const splitComposerLines = (draft: string): ComposerPreviewLine[] => {
 export type ComposerInlineTone =
   | 'plain'
   | 'marker'
+  | 'accent'
   | 'image'
   | 'code'
   | 'strong'
@@ -71,6 +72,12 @@ export type ComposerInlineTone =
 export interface ComposerInlineSegment {
   text: string
   tone: ComposerInlineTone
+  composing?: boolean
+}
+
+export interface ComposerTextRange {
+  start: number
+  end: number
 }
 
 interface InlineToken {
@@ -190,4 +197,35 @@ export const tokenizeComposerInline = (text: string): ComposerInlineSegment[] =>
     segments.push({ text: text.slice(plainStart), tone: 'plain' })
   }
   return segments
+}
+
+// Splits segments along the active IME preedit range so the preview can underline only the
+// composing text while the transparent textarea keeps native IME focus and caret behavior.
+export const annotateComposingSegments = (
+  segments: ComposerInlineSegment[],
+  startOffset: number,
+  range: ComposerTextRange | null
+): ComposerInlineSegment[] => {
+  if (!range || range.end <= range.start) return segments
+  const out: ComposerInlineSegment[] = []
+  let offset = startOffset
+  for (const segment of segments) {
+    const segStart = offset
+    const segEnd = offset + segment.text.length
+    offset = segEnd
+    const from = Math.max(segStart, range.start)
+    const to = Math.min(segEnd, range.end)
+    if (from >= to) {
+      out.push(segment)
+      continue
+    }
+    if (from > segStart) out.push({ ...segment, text: segment.text.slice(0, from - segStart) })
+    out.push({
+      ...segment,
+      text: segment.text.slice(from - segStart, to - segStart),
+      composing: true,
+    })
+    if (to < segEnd) out.push({ ...segment, text: segment.text.slice(to - segStart) })
+  }
+  return out
 }
