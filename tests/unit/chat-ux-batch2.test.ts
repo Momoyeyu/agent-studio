@@ -7,7 +7,10 @@ import {
   removeImageRefAndRenumber,
   serializeDraftWithImages,
 } from '../../src/renderer/src/components/chat/chat-image-refs.ts'
-import { splitComposerLines } from '../../src/renderer/src/components/chat/composer-markdown.ts'
+import {
+  splitComposerLines,
+  tokenizeComposerInline,
+} from '../../src/renderer/src/components/chat/composer-markdown.ts'
 import {
   COMPOSER_MAX_HEIGHT,
   COMPOSER_MIN_HEIGHT,
@@ -185,5 +188,30 @@ describe('composer live markdown preview helpers', () => {
     const lines = splitComposerLines('````md\n```\nstill code\n````\nafter')
     expect(lines.map((l) => l.inCode)).toEqual([true, true, true, true, false])
     expect(lines[3]?.isFence).toBe(true)
+  })
+
+  it('tokenizes image refs and markdown markers losslessly so glyph metrics match the textarea', () => {
+    const samples = [
+      '这里 @[图片 1] 还是有一点不符合预期',
+      '对比 [图片 2] 与 @[图片  12 ] 和 ![图片 3](x.png) [图片 4](https://example.com)',
+      '**加粗 @[图片 1]** `code span` *斜体* ~~删除~~ [链接](https://example.com)',
+      '未闭合 **加粗 `code @[图片 1] 与 \\*转义\\* 以及 intra_word_snake_case',
+      'Mixed English/path /Users/dev/Projects/agent-studio 与中文混排 wrap test',
+    ]
+    for (const sample of samples) {
+      const segments = tokenizeComposerInline(sample)
+      expect(segments.map((s) => s.text).join('')).toBe(sample)
+    }
+
+    expect(tokenizeComposerInline('这里 @[图片 1] 不对')).toEqual([
+      { text: '这里 ', tone: 'plain' },
+      { text: '@[图片 1]', tone: 'image' },
+      { text: ' 不对', tone: 'plain' },
+    ])
+    expect(tokenizeComposerInline('**重点**')).toEqual([
+      { text: '**', tone: 'marker' },
+      { text: '重点', tone: 'strong' },
+      { text: '**', tone: 'marker' },
+    ])
   })
 })

@@ -59,10 +59,9 @@ export const ChatComposer = ({
   const placeholder = resolveComposerPlaceholder({
     nodeName: node.name,
     isLive,
-    isRunning,
     interactionPending,
   })
-  const canSend = !action.disabled
+  const canSend = action.primaryAction === 'send'
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
