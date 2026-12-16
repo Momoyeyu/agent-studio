@@ -12,6 +12,7 @@ import {
   COMPOSER_MAX_HEIGHT,
   COMPOSER_MIN_HEIGHT,
   clampComposerHeight,
+  measureTextareaHeight,
   shouldShowMarkdownPreview,
   syncPreviewScroll,
 } from '../../src/renderer/src/components/chat/composer-preview.ts'
@@ -135,10 +136,26 @@ describe('composer live markdown preview helpers', () => {
   })
 
   it('clamps composer height between min and max bounds', () => {
+    expect(COMPOSER_MIN_HEIGHT).toBe(44)
     expect(clampComposerHeight(20)).toBe(COMPOSER_MIN_HEIGHT)
     expect(clampComposerHeight(140)).toBe(140)
     expect(clampComposerHeight(9999)).toBe(COMPOSER_MAX_HEIGHT)
     expect(clampComposerHeight(Number.NaN)).toBe(COMPOSER_MIN_HEIGHT)
+  })
+
+  it('measures only the textarea with height auto and restores inline height before paint', () => {
+    const heightsSeen: string[] = []
+    const textarea = {
+      style: { height: '88px' },
+      get scrollHeight() {
+        heightsSeen.push(this.style.height)
+        return 132
+      },
+    }
+    expect(measureTextareaHeight(textarea)).toBe(132)
+    expect(heightsSeen).toEqual(['auto'])
+    expect(textarea.style.height).toBe('88px')
+    expect(measureTextareaHeight(null)).toBe(COMPOSER_MIN_HEIGHT)
   })
 
   it('mirrors textarea scrollTop onto the preview overlay', () => {

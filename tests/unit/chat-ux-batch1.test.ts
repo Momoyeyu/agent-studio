@@ -38,7 +38,10 @@ vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 import { StudioDb } from '../../src/kernel/db.ts'
 import { getUiSettings, updateUiSettings } from '../../src/kernel/ui-settings.ts'
 import { parseSystemDelivery } from '../../src/renderer/src/components/chat/chat-system.ts'
-import { resolveComposerAction } from '../../src/renderer/src/components/chat/composer-action.ts'
+import {
+  resolveComposerAction,
+  resolveComposerPlaceholder,
+} from '../../src/renderer/src/components/chat/composer-action.ts'
 import {
   isViewToggleShortcut,
   nextNodeView,
@@ -107,7 +110,7 @@ describe('global node view mode', () => {
   })
 })
 
-describe('composer send / interrupt shared slot', () => {
+describe('composer send while running with separate interrupt button', () => {
   const idle = {
     isLive: true,
     isRunning: false,
@@ -118,40 +121,66 @@ describe('composer send / interrupt shared slot', () => {
 
   it('disables send when empty and enables it once text or an attachment exists', () => {
     expect(resolveComposerAction(idle)).toEqual({
-      kind: 'send',
       disabled: true,
       label: '发送',
       showRunningDot: false,
+      canInterrupt: false,
+      showSend: true,
     })
     expect(resolveComposerAction({ ...idle, hasContent: true })).toEqual({
-      kind: 'send',
       disabled: false,
       label: '发送',
       showRunningDot: false,
+      canInterrupt: false,
+      showSend: true,
     })
   })
 
-  it('shows interrupt while running, even if the draft is empty', () => {
-    expect(resolveComposerAction({ ...idle, isRunning: true })).toEqual({
-      kind: 'interrupt',
-      disabled: false,
-      label: '中断',
+  it('keeps send enabled while running so messages queue, with a separate interrupt button', () => {
+    const runningEmpty = resolveComposerAction({ ...idle, isRunning: true })
+    expect(runningEmpty).toEqual({
+      disabled: true,
+      label: '发送',
       showRunningDot: true,
+      canInterrupt: true,
+      showSend: false,
     })
+
+    const runningWithDraft = resolveComposerAction({ ...idle, isRunning: true, hasContent: true })
+    expect(runningWithDraft).toEqual({
+      disabled: false,
+      label: '发送',
+      showRunningDot: true,
+      canInterrupt: true,
+      showSend: true,
+    })
+
+    expect(
+      resolveComposerAction({ ...idle, isRunning: true, hasContent: true, sending: true })
+    ).toMatchObject({ disabled: true, canInterrupt: true, showSend: true })
   })
 
-  it('falls back to send when a takeover interaction is pending or node is stopped', () => {
+  it('disables send and hides interrupt when a takeover interaction is pending or node is stopped', () => {
     const waiting = resolveComposerAction({
       ...idle,
       isRunning: true,
       interactionPending: true,
       hasContent: true,
     })
-    expect(waiting.kind).toBe('send')
-    expect(waiting.disabled).toBe(true)
+    expect(waiting).toMatchObject({ disabled: true, canInterrupt: false, showRunningDot: false })
 
     const stopped = resolveComposerAction({ ...idle, isLive: false, hasContent: true })
-    expect(stopped).toMatchObject({ kind: 'send', disabled: true })
+    expect(stopped).toMatchObject({ disabled: true, canInterrupt: false })
+  })
+
+  it('mentions queuing in the placeholder only while the node is running', () => {
+    const base = { nodeName: 'Worker', isLive: true, isRunning: false, interactionPending: false }
+    expect(resolveComposerPlaceholder(base)).toContain('Enter 发送')
+    expect(resolveComposerPlaceholder({ ...base, isRunning: true })).toContain('发送后排队执行')
+    expect(resolveComposerPlaceholder({ ...base, isRunning: true, interactionPending: true })).toBe(
+      'Agent 正在等待确认，请在上方终端中按键选择'
+    )
+    expect(resolveComposerPlaceholder({ ...base, isLive: false })).toBe('节点未在运行')
   })
 })
 

@@ -1,5 +1,5 @@
 import { ArrowUp, ImagePlus, LoaderCircle, Play, Square } from 'lucide-react'
-import { Button, cn, IconButton } from '@/ui'
+import { Button, IconButton } from '@/ui'
 import type { AgentNode } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import type { ComposerActionState } from './composer-action.ts'
@@ -24,12 +24,6 @@ export const ComposerStartBanner = ({
   </div>
 )
 
-const renderPrimaryIcon = (action: ComposerActionState, sending: boolean) => {
-  if (action.kind === 'interrupt') return <Square fill="currentColor" />
-  if (sending) return <LoaderCircle className="motion-safe:animate-spin" />
-  return <ArrowUp />
-}
-
 export const ComposerToolbar = ({
   disabled,
   action,
@@ -44,51 +38,55 @@ export const ComposerToolbar = ({
   sending: boolean
   onPasteImage: () => void
   onSend: () => void
-}) => {
-  const isInterrupt = action.kind === 'interrupt'
-  return (
-    <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5">
-      <div className="flex items-center gap-2">
-        <IconButton
-          size="sm"
-          tooltip="粘贴图片"
-          aria-label="粘贴图片"
-          disabled={disabled}
-          onClick={onPasteImage}
-        >
-          <ImagePlus />
-        </IconButton>
-        {action.showRunningDot && (
-          <span
-            role="status"
-            aria-label="正在工作"
-            title="正在工作"
-            className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
-          />
-        )}
-      </div>
+}) => (
+  <div className="flex items-center justify-between gap-2 px-3 pb-2">
+    <div className="flex items-center gap-2">
       <IconButton
         size="sm"
-        data-testid="composer-primary-action"
-        tooltip={action.label}
-        aria-label={action.label}
-        disabled={action.disabled}
-        onClick={() => {
-          if (isInterrupt) {
-            void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
-            return
-          }
-          onSend()
-        }}
-        className={cn(
-          'h-8 w-8 rounded-full',
-          isInterrupt
-            ? 'bg-danger-soft text-danger hover:bg-danger/20 hover:text-danger'
-            : 'bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink'
-        )}
+        tooltip="粘贴图片"
+        aria-label="粘贴图片"
+        disabled={disabled}
+        onClick={onPasteImage}
       >
-        {renderPrimaryIcon(action, sending)}
+        <ImagePlus />
       </IconButton>
+      {action.showRunningDot && (
+        <span
+          role="status"
+          aria-label="正在工作"
+          title="正在工作"
+          className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
+        />
+      )}
     </div>
-  )
-}
+    <div className="flex items-center gap-1.5">
+      {action.canInterrupt && (
+        <Button
+          size="sm"
+          variant="ghost"
+          data-testid="composer-interrupt-action"
+          title="中断当前运行"
+          aria-label="中断当前运行"
+          onClick={() => void api.terminalInput(nodeId, '\u0003').catch(() => undefined)}
+          className="h-7 gap-1 rounded-full px-2.5 text-[12px] text-muted hover:bg-danger-soft hover:text-danger [&_svg]:h-3 [&_svg]:w-3"
+        >
+          <Square fill="currentColor" />
+          中断
+        </Button>
+      )}
+      {action.showSend && (
+        <IconButton
+          size="sm"
+          data-testid="composer-primary-action"
+          tooltip={action.label}
+          aria-label={action.label}
+          disabled={action.disabled}
+          onClick={onSend}
+          className="h-8 w-8 rounded-full bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink"
+        >
+          {sending ? <LoaderCircle className="motion-safe:animate-spin" /> : <ArrowUp />}
+        </IconButton>
+      )}
+    </div>
+  </div>
+)

@@ -55,12 +55,12 @@ export const ChatComposerEditor = ({
         value={draft}
         disabled={disabled}
         readOnly={readOnly}
-        rows={3}
+        rows={2}
         placeholder={placeholder}
         style={height ? { height: `${height}px` } : undefined}
         {...textareaHandlers}
         className={cn(
-          'as-scroll relative resize-none border-0 bg-transparent text-[13.5px] leading-relaxed shadow-none focus:ring-0',
+          'as-scroll relative min-h-[44px] resize-none border-0 bg-transparent px-4 text-[13.5px] leading-relaxed shadow-none focus:ring-0',
           showPreview &&
             'caret-ink text-transparent selection:bg-accent/25 selection:text-transparent'
         )}
