@@ -55,6 +55,9 @@ export const createLiveNode = (
     abortCapture: AbortController
     sessionCapture: SessionCaptureHandle | null
     initialSessionId: string | null
+    initialBoundFile?: string | null
+    boundAt?: number
+    hasCapturedSessionSinceStart?: boolean
     pinnedInitialSession?: boolean
   }
 ): LiveNode => {
@@ -102,9 +105,9 @@ export const createLiveNode = (
     sessionCapture: init.sessionCapture,
     startedAt: init.startedAt,
     boundSessionId: init.initialSessionId,
-    boundFile: null,
-    boundAt: init.startedAt,
-    hasCapturedSessionSinceStart: false,
+    boundFile: init.initialBoundFile ?? null,
+    boundAt: init.boundAt ?? init.startedAt,
+    hasCapturedSessionSinceStart: init.hasCapturedSessionSinceStart ?? false,
     lastSessionSignalAt: 0,
     pendingSwitchAt: 0,
     lastPromptSubmitAt: 0,

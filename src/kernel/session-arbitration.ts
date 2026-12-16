@@ -141,6 +141,33 @@ const summarizePromptMatch = (
   }
 }
 
+const deferByPrompts = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[],
+  pendingPeers: readonly SessionPeerState[],
+  userPrompts: readonly string[],
+  selfInitial: boolean,
+  selfStartupResume: boolean,
+  now: number
+): boolean => {
+  // Exclusive user prompts prove ownership. Auto-recovery "continue" is identical across every
+  // restored node, so it only breaks ties when no peer is waiting on its own distinct prompt.
+  const match = summarizePromptMatch(self, peers, pendingPeers, userPrompts, now)
+  if (match.peerExclusive) return true
+  if (match.selfExclusive) return false
+  if (
+    match.selfAuto &&
+    !match.pendingExclusivePeer &&
+    (match.competingAutoPeers === 0 ||
+      selfInitial ||
+      now - self.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) &&
+    !(selfStartupResume && hasEarlierStartupResumePeer(self, peers))
+  ) {
+    return false
+  }
+  return selfStartupResume || pendingPeers.length > 0
+}
+
 export const shouldDeferSameCwdSessionCandidate = (
   self: SessionPeerState,
   peers: readonly SessionPeerState[],
@@ -175,13 +202,16 @@ export const shouldDeferSameCwdSessionCandidate = (
     if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
   }
   // A settled node must not claim a fork of its own file that another node resumed; startup-resume
-  // siblings sharing a tipUuid fall through to prompt evidence instead of mutually vetoing.
-  const bothStartupResuming = selfStartupResume && peers.some(isStartupResuming)
+  // siblings whose bound files share the candidate's tip fall through to prompt evidence instead
+  // of mutually vetoing. An exclusive lineage match (no startup-resuming sibling shares the tip)
+  // belongs unambiguously to this node, even when no sibling has spawned yet or prompts are absent.
+  const sharedStartupTip = candidate.sharedLineageMatch ?? peers.some(isStartupResuming)
+  const bothStartupResuming = selfStartupResume && sharedStartupTip
   if (
     candidate.lineageMatch &&
     self.boundSessionId &&
-    expectsSessionContinuation(self, now) &&
-    !bothStartupResuming
+    ((selfStartupResume && !sharedStartupTip) ||
+      (expectsSessionContinuation(self, now) && !bothStartupResuming))
   ) {
     return false
   }
@@ -203,23 +233,9 @@ export const shouldDeferSameCwdSessionCandidate = (
       isPeerStartupResumePending(peer, now)
   )
 
-  if ((candidate.userPrompts?.length ?? 0) > 0) {
-    // Exclusive user prompts prove ownership. Auto-recovery "continue" is identical across every
-    // restored node, so it only breaks ties when no peer is waiting on its own distinct prompt.
-    const match = summarizePromptMatch(self, peers, pendingPeers, candidate.userPrompts, now)
-    if (match.peerExclusive) return true
-    if (match.selfExclusive) return false
-    if (
-      match.selfAuto &&
-      !match.pendingExclusivePeer &&
-      (match.competingAutoPeers === 0 ||
-        selfInitial ||
-        now - self.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) &&
-      !(selfStartupResume && hasEarlierStartupResumePeer(self, peers))
-    ) {
-      return false
-    }
-    return selfStartupResume || pendingPeers.length > 0
+  const prompts = candidate.userPrompts
+  if (prompts && prompts.length > 0) {
+    return deferByPrompts(self, peers, pendingPeers, prompts, selfInitial, selfStartupResume, now)
   }
 
   // Startup-resumed nodes hold back briefly for a peer's distinct prompt when there is no lineage,

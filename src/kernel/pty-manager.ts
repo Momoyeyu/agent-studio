@@ -373,6 +373,7 @@ export class PtyManager {
         this.processes.killOrphan(proc)
         return
       }
+      const peerState = prepared.provisionalPeer
       liveRef.current = createLiveNode(this.screen, {
         node,
         incarnation: guard.incarnation,
@@ -385,7 +386,10 @@ export class PtyManager {
         startedAt: prepared.startedAt,
         abortCapture: prepared.abortCapture,
         sessionCapture: prepared.sessionCapture,
-        initialSessionId: prepared.initialSessionId,
+        initialSessionId: peerState.boundSessionId,
+        initialBoundFile: peerState.boundFile ?? prepared.initialBoundFile,
+        boundAt: peerState.boundAt,
+        hasCapturedSessionSinceStart: peerState.hasCapturedSessionSinceStart,
         pinnedInitialSession: prepared.pinnedInitialSession,
       })
       prepared.releaseProvisional()
