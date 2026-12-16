@@ -122,6 +122,11 @@ export const createTerminalResizeSync = ({
     attempt()
   }
 
+  const invalidate = () => {
+    appliedCols = 0
+    appliedRows = 0
+  }
+
   const dispose = () => {
     disposed = true
     if (frame !== null) {
@@ -130,5 +135,5 @@ export const createTerminalResizeSync = ({
     }
   }
 
-  return { schedule, run, dispose }
+  return { schedule, run, invalidate, dispose }
 }
