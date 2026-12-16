@@ -38,6 +38,36 @@ export const findActiveSessionHolder = (
   return row?.id ? { id: row.id, name: String(row.name ?? row.id) } : null
 }
 
+export const findPendingRecoverySessionHolder = (
+  db: StudioDb,
+  sessionId: string,
+  excludeNodeId?: string
+): ActiveSessionHolder | null => {
+  if (!sessionId) return null
+  const row = (
+    excludeNodeId
+      ? db
+          .prepare(
+            `SELECT n.id, n.name FROM recovery_entries r
+             JOIN nodes n ON n.id = r.node_id
+             WHERE r.state IN ('pending', 'starting') AND n.id != ?
+               AND (n.session_id = ? OR (n.session_id IS NULL AND r.session_id = ?))
+             LIMIT 1`
+          )
+          .get(excludeNodeId, sessionId, sessionId)
+      : db
+          .prepare(
+            `SELECT n.id, n.name FROM recovery_entries r
+             JOIN nodes n ON n.id = r.node_id
+             WHERE r.state IN ('pending', 'starting')
+               AND (n.session_id = ? OR (n.session_id IS NULL AND r.session_id = ?))
+             LIMIT 1`
+          )
+          .get(sessionId, sessionId)
+  ) as { id?: string; name?: string } | undefined
+  return row?.id ? { id: row.id, name: String(row.name ?? row.id) } : null
+}
+
 export const migrateUniqueNodeSession = (db: StudioDb): void => {
   try {
     db.transaction(() => {

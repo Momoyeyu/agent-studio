@@ -4,7 +4,7 @@ import { refreshStaticNodeModel } from './model-discovery.ts'
 import { resolveSessionCapturePreset } from './presets.ts'
 import type { IncarnationGuard } from './pty-lifecycle.ts'
 import { isCurrentLiveNode, type LiveNode, type LiveNodeLookup } from './pty-types.ts'
-import type { SessionBindingArbiter } from './session-binding.ts'
+import type { ProvisionalSessionPeer, SessionBindingArbiter } from './session-binding.ts'
 import { launchPinsSession } from './session-startup-lock.ts'
 
 export interface SessionLaunchDeps {
@@ -36,19 +36,6 @@ export const prepareSessionLaunch = (
     : false
   const startedAt = Date.now()
   const abortCapture = new AbortController()
-  const releaseProvisional = sessions.registerProvisionalPeer({
-    nodeId: node.id,
-    cwd: node.cwd,
-    capabilities: launch.capabilities,
-    brand: launch.brand,
-    startedAt,
-    boundSessionId: initialSessionId,
-    boundAt: startedAt,
-    hasCapturedSessionSinceStart: false,
-    lastSessionSignalAt: 0,
-    expectedInitialSessionId: launch.freshSessionId ?? null,
-    pinnedInitialSession,
-  })
   // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
   // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
   const sessionCapture = sessions.startCapture(node, {
@@ -65,9 +52,28 @@ export const prepareSessionLaunch = (
       liveRef.current ? isCurrentLiveNode(liveNodes, liveRef.current) : guard.isCurrent(),
     trackModel: true,
   })
+  const initialBoundFile = sessionCapture?.initialBoundFile ?? null
+  const provisionalPeer: ProvisionalSessionPeer = {
+    nodeId: node.id,
+    cwd: node.cwd,
+    capabilities: launch.capabilities,
+    brand: launch.brand,
+    startedAt,
+    boundSessionId: initialSessionId,
+    boundFile: initialBoundFile,
+    boundAt: startedAt,
+    hasCapturedSessionSinceStart: false,
+    lastSessionSignalAt: 0,
+    expectedInitialSessionId: launch.freshSessionId ?? null,
+    pinnedInitialSession,
+    flushNow: () => sessionCapture?.flushNow(),
+  }
+  const releaseProvisional = sessions.registerProvisionalPeer(provisionalPeer)
   return {
     startedAt,
     initialSessionId,
+    initialBoundFile,
+    provisionalPeer,
     pinnedInitialSession,
     abortCapture,
     sessionCapture,
