@@ -1,3 +1,4 @@
+import { isAbnormalExitStatus } from '../../shared/node-status.ts'
 import type {
   AgentNode,
   NodeInteractionState,
@@ -38,12 +39,7 @@ const EMPTY_TASK_SUMMARY: TaskAttentionSummary = {
 type NodeExitState = Pick<AgentNode, 'status'> & { exit_code?: number | null }
 
 export const isAbnormalNodeExit = (node: NodeExitState): boolean =>
-  node.status === 'exited' &&
-  node.exit_code !== 0 &&
-  node.exit_code !== 129 &&
-  node.exit_code !== 143 &&
-  node.exit_code !== null &&
-  node.exit_code !== undefined
+  isAbnormalExitStatus(node.status, node.exit_code)
 
 export const resolveNodeDotStatus = (node: NodeExitState): NodeStatus =>
   node.status === 'exited' && !isAbnormalNodeExit(node) ? 'stopped' : node.status
