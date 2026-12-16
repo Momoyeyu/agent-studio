@@ -2,6 +2,7 @@ import { ArrowUp, ImagePlus, LoaderCircle, Play, Square } from 'lucide-react'
 import { Button, cn, IconButton } from '@/ui'
 import type { AgentNode } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { formatNodeStatusLabel, isAbnormalNodeExit } from '../../workspace-badges.ts'
 import type { ComposerActionState } from './composer-action.ts'
 
 export const ComposerStartBanner = ({
@@ -14,8 +15,8 @@ export const ComposerStartBanner = ({
   onStartNode: (node: AgentNode) => void
 }) => (
   <div className="mb-2 flex items-center justify-between rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12.5px] text-muted">
-    <span>
-      {node.status === 'exited' ? `节点已退出 (code ${node.exit_code ?? 0})` : '节点未在运行'}
+    <span className={cn(isAbnormalNodeExit(node) && 'text-danger')}>
+      {node.status === 'exited' ? `节点${formatNodeStatusLabel(node)}` : '节点未在运行'}
     </span>
     <Button size="sm" variant="secondary" loading={starting} onClick={() => onStartNode(node)}>
       <Play />

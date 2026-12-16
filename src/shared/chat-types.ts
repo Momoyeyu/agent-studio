@@ -32,6 +32,11 @@ export interface ChatDividerInfo {
   kind: ChatDividerKind
 }
 
+export interface ChatErrorInfo {
+  title: string
+  detail?: string
+}
+
 export interface ChatTimelineItem {
   id: string
   segment_id: string
@@ -43,6 +48,7 @@ export interface ChatTimelineItem {
   deliveries?: ChatDeliveryInfo[]
   outgoing?: ChatOutgoingMessageInfo
   divider?: ChatDividerInfo
+  error?: ChatErrorInfo
   group_id?: string
   turn_role?: 'final' | 'process'
   truncated?: boolean
