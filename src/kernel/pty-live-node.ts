@@ -5,6 +5,24 @@ import type { NodeInputWriter } from './input-writer.ts'
 import type { LiveNode } from './pty-types.ts'
 import type { SessionCaptureHandle } from './session-capture.ts'
 
+export const waitForLiveExit = async (
+  liveNode: LiveNode,
+  timeoutMs: number
+): Promise<'exited' | 'survived'> => {
+  if (liveNode.userStopped || liveNode.exitCode !== null) return 'survived'
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<'survived'>((resolve) => {
+    timer = setTimeout(() => resolve('survived'), timeoutMs)
+    timer.unref?.()
+  })
+  try {
+    const result = await Promise.race([liveNode.exitPromise.then(() => 'exited' as const), timeout])
+    return liveNode.userStopped ? 'survived' : result
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const initialStreamState = () => ({
   pendingSnapshots: new Set<() => void>(),
   bufferChunks: [],
