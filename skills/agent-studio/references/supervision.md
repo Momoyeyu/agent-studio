@@ -4,7 +4,9 @@ Guidance for coordinating child nodes when you scale out, while keeping your own
 
 ## Scaling elastically and writing briefs
 
-- **Start as a worker; recruit when parallelism or context justifies it.** Do straightforward edits, tests, and investigations yourself when they fit in your context. Recruit children when independent streams can run in parallel or when a subtask would otherwise exhaust your context window.
+- **Start as a worker; recruit when parallelism or context justifies it.** Do straightforward edits, tests, and investigations yourself when they fit in your context. Recruit children when splitting clearly shortens the critical path or when a single context can no longer reliably hold dependencies and state — weigh coordination and synthesis overhead, and don't split across unclear interfaces just to keep nodes busy.
+- **Pipeline independent items.** When handling multiple independent asks, let finished items move straight into verification or packaging while the next item is being implemented; serialize only where items genuinely share files or an integration branch.
+- **Verify and synthesize yourself.** Execution can be delegated, but final verification and synthesis stay with the coordinating node — check integrated work against the user's goal rather than passing child reports through unverified.
 - **Anchor on the human's intent.** Before splitting work, be clear on the actual goal, constraints, non-goals, and how the human wants to be updated.
 - **Use a self-contained 5-part brief.** Each child starts with a blank context. Include:
   1. **Goal**: the outcome and why it matters.
