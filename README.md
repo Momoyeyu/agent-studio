@@ -44,7 +44,7 @@ If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers 
 
 ## 1. Run an org chart, not a tab bar
 
-Give your first agent a goal and it runs `studio recruit` to spin up leads and workers, each in its own `--cwd` or one-click `--worktree`. Roles follow the tree: any node with children is a `leader`, leaves are `worker`s, and `studio recruit --root` (or **新建顶层 Agent**) starts another top-level team alongside. Leads watch terminals with `studio peek`, clear routine prompts with `studio respond`, stop drift with `studio interrupt`, and scan other tasks with `studio tasks`—so dozens of parallel agents don't bury the one decision that needs you.
+Give your first agent a goal and it runs `studio recruit` to spin up leads and workers, each in its own `--cwd` or one-click `--worktree`. Roles follow the tree: any node with children is a `leader`, leaves are `worker`s, and `studio recruit --root` (or **新建顶层 Agent**) starts another top-level team alongside. Leads watch terminals with `studio peek`, clear routine prompts with `studio respond`, stop drift with `studio interrupt`, and scan other tasks with `studio tasks`—so dozens of parallel agents don't bury the one decision that needs you. Independent features A/B/C/D advance like an OS pipeline, stage by stage: while devs build feature B, QA is already verifying feature A and a PM agent is scoping C and D, instead of everyone waiting in lockstep on one ticket.
 
 ```text
 ◆ product-team          # leader: aligns on goals, reviews diffs, makes the calls
@@ -104,7 +104,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
   </tr>
 </table>
 
-<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v0.7.5 passes 817 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.5.</sub>
+<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v__PENDING_VERSION__ passes __PENDING_TEST_COUNT__ automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v__PENDING_VERSION__.</sub>
 
 ---
 
@@ -114,7 +114,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon) — v0.7.5**: open `Agent-Studio-0.7.5-arm64.dmg` (123.3 MiB) and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
+- **macOS (Apple Silicon) — v__PENDING_VERSION__**: open `Agent-Studio-__PENDING_VERSION__-arm64.dmg` (__PENDING_DMG_MIB__) and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
 - **Windows 11 (x64)**: v0.6.3 remains the latest Windows build (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page); the new build follows. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
 **From source** (requires **Node.js 24+** and **pnpm 10+**):
