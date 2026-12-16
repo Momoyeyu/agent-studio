@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>把各种 Coding CLI 编成弹性 Leader / Worker 团队——为多路并发而生，不做全职传话筒。</strong>
+  <strong>以组织编排为核心，把 Coding CLI 编成弹性 Leader / Worker 团队——同座位接力不断档，关键汇报直达拍板人。</strong>
 </p>
 
 <p align="center">
@@ -26,19 +26,19 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作台：左侧多根团队组织树，中间原生 CLI 终端，右侧关键汇报面板" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作台：左侧 Leader/Worker 团队组织树，中间对话时间线，右侧关键汇报面板" width="960" />
   </picture><br/>
-  <sub>左：实时团队树 &nbsp;·&nbsp; 中：原生 CLI 终端与对话视图 &nbsp;·&nbsp; 右：关键汇报——只有里程碑结论和待拍板事项才会推给你。</sub>
+  <sub>左：Leader/Worker 团队组织树 &nbsp;·&nbsp; 中：对话与终端视图 &nbsp;·&nbsp; 右：关键汇报——只有里程碑结论和待拍板事项才会推给你。</sub>
 </p>
 
-如果你在用 **Orca**、**t3code** 这类 Agent 桌面工具，Agent Studio 会带来不一样、且在多 Agent 协作上更好的体验：给你已有的 CLI 装上弹性团队和汇报链——加 Agent 时，放大的是产出，而不是滚动条。
+如果你在用 **Orca**、**t3code** 这类 Agent 桌面工具，Agent Studio 会带来不一样、且在多 Agent 协作上更好的体验：Orca 主要在做多终端管理与工具集成，编排是附带的；Agent Studio 则把重心放在 **Orchestration 本身**——弹性 `Leader / Worker` 组织树、**同座位接力**，以及只把结论和待拍板事项送到你面前的**关键汇报**。
 
 | | 常见 Agent IDE / 桌面工作台 | Agent Studio |
 | --- | --- | --- |
-| **组织形态** | 以 Workspace / 会话列表为中心，扁平派发或实验性任务 DAG | **弹性 `Leader / Worker` 森林**：单队深耕或多支顶层团队并行随需扩张；中层吸收日志、专员同级直连，从 3 个 Agent 扩到几十路并发也能保护顶层上下文 |
-| **接入方式** | 逐家 SDK / 协议适配，各有最低 CLI 版本门槛 | **每节点一个原生 PTY，对话 / 终端双视图**：无损驱动任意 CLI 或自定义包装脚本，结构化时间线与原生 TUI 一键切换，零启动 Prompt 注入 |
-| **上下文连续性** | 换模型 / 换工具通常要另开会话 | **同座位接力（Handoff）**：原地开新会话或换家 CLI 接着干，角色、组织关系、收件箱、工作目录与对话时间线全部保留 |
-| **形态与边界** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台**：不要账号、不走云端中继；macOS 上应用资源体积缩小 88%，50 个节点空闲时内核 CPU 仅 0.60% |
+| **核心重心** | 以多终端管理和工具集成为主，Orchestration 是附带能力（扁平会话列表或实验性任务 DAG） | **以 Orchestration 为核心的 `Leader / Worker` 森林**：中层吸收 Worker 日志、专员同级直连，加 Agent 放大的是产出，而不是滚动条 |
+| **上下文连续性** | 换模型 / 换工具通常要另开会话或标签页 | **同座位接力（Handoff）**：原地开新会话或换家 CLI 接着干，角色、组织关系、收件箱、工作目录与对话时间线全部保留 |
+| **汇报与决策** | 在终端滚动条和标签页通知里翻找需要你处理的事 | **关键汇报（Key Reports）**：里程碑结论和关键取舍以卡片直达当前任务或整个项目，你不必当传话筒 |
+| **形态与审阅** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台 + 对话 / Diff 审阅**：结构化对话与终端一键切换，Diff 圈行批注直达 Agent；不要账号，macOS 上 50 个节点空闲时内核 CPU 仅 0.60% |
 
 ---
 
@@ -55,9 +55,29 @@
 ○ research-scout        # 顶层 worker：并行调研方案（recruit --root）
 ```
 
-对话里一眼分清谁在说话：你的指令在右侧气泡，其他 Agent 的派活和汇报在左侧卡片（标明发送方与类型，点名字直达该节点），当前 Agent 外发消息附带轻量投递状态条（排队 / 已送达 / 失败）。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读。只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」栏；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你的那个 Agent。审代码也不用切窗口：打开节点的「变更 N」Diff 抽屉，圈选代码行写批注，一键把所有意见发回给 Agent。
+对话里一眼分清谁在说话：你的指令在右侧气泡，其他 Agent 的派活和汇报在左侧卡片（标明发送方与类型，点名字直达该节点）。工具步骤折叠成一行过程条，每轮最终结论完整展开——你顺着汇报链走，不用在中间噪音里翻记录。
 
-<sub>开发 Agent Studio 的团队就跑在这个工作台里——macOS 上 45 个节点冷恢复只要 0.84 秒；也可以选退出时保留后台运行，重开约 0.4 秒连回团队，不重启任何 CLI。v0.7.5 通过 817 项自动化测试与 v0.6.3 → v0.7.5 无损升级 10/10 验收（macOS）。</sub>
+## 2. 关键汇报：只看结论，不翻滚动条
+
+日常推进留在团队内部；只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」。既可按当前任务过滤，也能一键切到整个项目；按 `Cmd/Ctrl+.` 展开宽幅浮层，长报告不用挤着终端看。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你拍板的那个 Agent。
+
+<p align="center">
+  <img src="./assets/readme/reports-wide.png" alt="关键汇报面板：以 Markdown 卡片集中呈现团队的里程碑结论、清单与汇总表格" width="960" /><br/>
+  <sub><strong>关键汇报</strong> — 当前任务或整个项目的里程碑结论集中呈现，状态点与待拍板标记一目了然。</sub>
+</p>
+
+## 3. 同座位接力，换脑不换岗
+
+上下文快满了，或者这家 CLI 卡住了、换一家更擅长？`studio handoff` 会写好交接文档、原地开启新会话；`studio switch @worker --preset codex` 能把某个节点的位置直接交给另一家 CLI。节点在组织树中的位置、收件箱、工作目录和连续的对话时间线全部保留。只想换模型或权限模式？节点设置支持热保存默认配置，不必重启会话；顶栏模型选择器直接列出本地可用模型。
+
+<p align="center">
+  <img src="./assets/readme/handoff.png" alt="接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" width="440" /><br/>
+  <sub><strong>接力</strong> — 选好目标 CLI 与权限模式，交接文档会根据当前会话自动生成。</sub>
+</p>
+
+## 4. 在对话与终端里顺畅审阅和纠偏
+
+全局「对话 | 终端」开关（`Cmd/Ctrl+Shift+J`）切节点时保持当前视图，切到终端时键盘焦点直达 CLI。CLI 请求授权时，内嵌实时终端卡片让你在对话里即点即答、零终端重排。输入框边打字边渲染 Markdown（兼容原生输入法，发送原始 Markdown），粘贴截图自动生成缩略图，输入 `@` 可插入指向具体文段的行内图片引用（`@[图片 N]`）。审代码也不用切窗口：打开节点的「变更 N」Diff 抽屉，圈选代码行写批注，一键把所有意见发回给 Agent。重启后未发送的草稿自动回填到输入框，绝不替你按回车。
 
 <table>
   <tr>
@@ -70,18 +90,7 @@
   </tr>
 </table>
 
-## 2. 同座位接力，换脑不换岗
-
-上下文快满了，或者这家 CLI 卡住了、换一家更擅长？`studio handoff` 会写好交接文档、原地开启新会话；`studio switch @worker --preset codex` 能把某个节点的位置直接交给另一家 CLI。节点在组织树中的位置、收件箱、工作目录和连续的对话时间线全部保留。只想换模型或权限模式？节点设置支持热保存默认配置，不必重启 PTY；顶栏模型选择器直接列出本地可用模型。
-
-<p align="center">
-  <img src="./assets/readme/handoff.png" alt="接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" width="440" /><br/>
-  <sub><strong>接力</strong> — 选好目标 CLI 与权限模式，交接文档会根据当前会话自动生成。</sub>
-</p>
-
-## 3. 任意 CLI 原生接管，零提示词注入
-
-每个节点都是运行真实二进制程序的原生 PTY：内置 7 个公开预设，也支持自定义包装命令（`studio alias add`）或任意 Shell 指令。全局「对话 | 终端」开关（`Cmd/Ctrl+Shift+J`）切节点时保持当前视图，切到终端时键盘焦点直达 CLI。对话时间线跨 `/clear` 与接力连续，工具调用默认折叠、每轮最终结论完整展开；CLI 请求授权时内嵌终端卡片即点即答，零 PTY 重排。对话输入框边打字边渲染 Markdown（兼容原生输入法，发送原始 Markdown），粘贴截图自动生成缩略图，输入 `@` 可插入指向具体文段的行内图片引用（`@[图片 N]`）。无论前台还是刚招进来的后台节点，终端原生快捷键都开箱即用——打字或用中文输入法组词时消息自动排队，`Ctrl+X Ctrl+S`（或 `Ctrl+Enter`）立即发出 Claude Code 的排队消息，`Cmd+V` / `Ctrl+V` 直贴截图；重启后未发送的草稿自动回填到输入框，绝不替你按回车。Agent 也能用 `studio keys @worker "ctrl+x ctrl+s"` 发送组合键。团队协作约定放在按需加载的 `/agent-studio` Skill 里，绝不注入隐藏启动提示词。
+直接驱动你已经在用的 CLI——内置 7 个公开预设，也支持自定义包装命令别名（`studio alias add`）或任意 Shell 指令；每个节点运行各自的原生会话，各家快捷键与权限模式原样保留。
 
 <table align="center">
   <tr>
@@ -95,10 +104,7 @@
   </tr>
 </table>
 
-<p align="center">
-  <img src="./assets/readme/new-task-modal.png" alt="新建任务弹窗：7 大 CLI 预设、原生权限模式与可选 Session ID 输入框" width="440" /><br/>
-  <sub>支持各家原生权限模式、本地 BYOK 模型发现，填一个 Session ID 即可接入已有会话。</sub>
-</p>
+<sub>工程数据（macOS）：45 个节点冷恢复只要 0.84 秒，也可选退出时保留后台运行、重开约 0.4 秒连回团队；应用资源体积缩小 88%。v0.7.5 通过 817 项自动化测试与 v0.6.3 → v0.7.5 无损升级 10/10 验收。</sub>
 
 ---
 
