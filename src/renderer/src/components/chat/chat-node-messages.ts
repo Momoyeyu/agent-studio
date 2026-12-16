@@ -2,7 +2,9 @@ import type {
   ChatDeliveryInfo,
   ChatOutgoingMessageInfo,
   ChatTimelineItem,
+  ChatToolCallInfo,
 } from '../../../../shared/chat-types.ts'
+import { briefToolFailure, buildToolErrorInfo } from './chat-errors.ts'
 
 export interface ChatNodeLookup {
   id: string
@@ -24,6 +26,7 @@ export interface ChatProcessSummary {
   label: string
   running: boolean
   failed: boolean
+  errorTitle?: string
 }
 
 export const resolveChatNodePeer = (
@@ -49,19 +52,13 @@ export const outgoingDeliveryStatus = (
 }
 
 const isTurnBoundary = (item: ChatTimelineItem): boolean =>
-  item.kind === 'user' || item.kind === 'system' || Boolean(item.deliveries?.length)
+  item.kind === 'user' ||
+  item.kind === 'system' ||
+  Boolean(item.deliveries?.length) ||
+  Boolean(item.error)
 
-const findFinalIndex = (turn: ChatTimelineItem[], start: number): number => {
-  let lastFinal = -1
-  let lastFallback = -1
-  for (let i = start; i < turn.length; i += 1) {
-    const item = turn[i]
-    if (!item || item.kind !== 'assistant') continue
-    if (item.turn_role === 'final') lastFinal = i
-    else if (item.turn_role !== 'process') lastFallback = i
-  }
-  return lastFinal >= 0 ? lastFinal : lastFallback
-}
+const isStandalone = (item: ChatTimelineItem): boolean =>
+  isTurnBoundary(item) || item.kind === 'assistant'
 
 const pushProcess = (entries: ChatTimelineEntry[], items: ChatTimelineItem[]) => {
   const first = items[0]
@@ -69,39 +66,57 @@ const pushProcess = (entries: ChatTimelineEntry[], items: ChatTimelineItem[]) =>
   entries.push({ key: `process:${first.id}`, kind: 'process', items })
 }
 
-const appendTurnEntries = (entries: ChatTimelineEntry[], turn: ChatTimelineItem[]) => {
-  let start = 0
-  while (start < turn.length) {
-    const finalIdx = findFinalIndex(turn, start)
-    const end = finalIdx >= 0 ? finalIdx : turn.length
-    if (end > start) pushProcess(entries, turn.slice(start, end))
-    const finalItem = finalIdx >= 0 ? turn[finalIdx] : undefined
-    if (!finalItem) break
-    entries.push({ key: finalItem.id, kind: 'item', item: finalItem })
-    start = finalIdx + 1
+const appendAbortedToolError = (entries: ChatTimelineEntry[], cluster: ChatTimelineItem[]) => {
+  for (let i = cluster.length - 1; i >= 0; i -= 1) {
+    const item = cluster[i]
+    if (!item?.tool) continue
+    const error = buildToolErrorInfo(item)
+    if (!error) return
+    const id = `tool-error:${item.id}`
+    entries.push({
+      key: id,
+      kind: 'item',
+      item: {
+        id,
+        segment_id: item.segment_id,
+        seq: item.seq,
+        kind: 'system',
+        created_at: item.created_at,
+        text: error.title,
+        error,
+      },
+    })
+    return
   }
 }
 
-export const buildChatEntries = (items: ChatTimelineItem[]): ChatTimelineEntry[] => {
+export interface BuildChatEntriesOptions {
+  turnActive?: boolean
+}
+
+export const buildChatEntries = (
+  items: ChatTimelineItem[],
+  options: BuildChatEntriesOptions = {}
+): ChatTimelineEntry[] => {
   const entries: ChatTimelineEntry[] = []
-  let turn: ChatTimelineItem[] = []
+  let cluster: ChatTimelineItem[] = []
   let segmentId: string | null = null
-  const flushTurn = () => {
-    if (turn.length > 0) appendTurnEntries(entries, turn)
-    turn = []
+  const flushCluster = () => {
+    if (cluster.length > 0) pushProcess(entries, cluster)
+    cluster = []
   }
   for (const item of items) {
-    if (isTurnBoundary(item)) {
-      flushTurn()
-      entries.push({ key: item.id, kind: 'item', item })
-      segmentId = item.segment_id
-      continue
+    if (isStandalone(item) || (cluster.length > 0 && item.segment_id !== segmentId)) {
+      flushCluster()
     }
-    if (turn.length > 0 && item.segment_id !== segmentId) flushTurn()
     segmentId = item.segment_id
-    turn.push(item)
+    if (isStandalone(item)) entries.push({ key: item.id, kind: 'item', item })
+    else cluster.push(item)
   }
-  flushTurn()
+  if (cluster.length > 0) {
+    pushProcess(entries, cluster)
+    if (!options.turnActive) appendAbortedToolError(entries, cluster)
+  }
   return entries
 }
 
@@ -118,16 +133,18 @@ const stepSummary = (item: ChatTimelineItem): string => {
 
 export const summarizeChatProcess = (items: ChatTimelineItem[]): ChatProcessSummary => {
   let runningItem: ChatTimelineItem | undefined
-  let failed = false
+  let failedTool: ChatToolCallInfo | undefined
   for (const item of items) {
     if (item.tool?.status === 'running') runningItem = item
-    if (item.tool?.status === 'error') failed = true
+    if (item.tool?.status === 'error') failedTool = item.tool
   }
+  const failed = Boolean(failedTool)
+  const errorTitle = failedTool ? briefToolFailure(failedTool) : undefined
   if (runningItem) {
-    const detail = runningItem.tool?.summary || runningItem.tool?.name || '工具'
-    return { label: `正在执行 ${detail}`, running: true, failed }
+    const label = runningItem.tool?.summary || runningItem.tool?.name || '工具'
+    return { label, running: true, failed, ...(errorTitle ? { errorTitle } : {}) }
   }
   const first = items[0]
   const label = items.length === 1 && first ? stepSummary(first) : `${items.length} 个步骤`
-  return { label, running: false, failed }
+  return { label, running: false, failed, ...(errorTitle ? { errorTitle } : {}) }
 }
