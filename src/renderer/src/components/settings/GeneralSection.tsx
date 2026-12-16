@@ -15,9 +15,9 @@ import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts
 import { QuitAndBackgroundGroup } from './QuitAndBackgroundGroup.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
+import { SkillInstallPathsPanel } from './SkillInstallPathsPanel.tsx'
 import {
   collectSkillSyncFailures,
-  formatSkillHashLabel,
   hasSkillSyncFailure,
   isSkillSyncHealthy,
   SKILL_INSTALL_COMMAND,
@@ -104,43 +104,6 @@ const SkillFailureList = ({
     </li>
   </ul>
 )
-
-const SkillInstallPathsGroup = ({ skillStatus }: { skillStatus: SkillStatus | null }) => {
-  const targets = skillStatus?.targets ?? []
-  const cliShim = skillStatus?.cli_shim ?? null
-  if (targets.length === 0 && !cliShim) return null
-  const installedSet = new Set(skillStatus?.installed_paths ?? [])
-
-  return (
-    <SettingGroup caption="全局安装路径">
-      <div className="px-5 py-3">
-        <ul className="space-y-1.5">
-          {targets.map((target) => {
-            const ok = installedSet.has(target)
-            return (
-              <li key={target} className="flex items-center justify-between gap-3 py-0.5">
-                <code className="truncate font-mono text-[12px] text-ink/85" title={target}>
-                  {shortenHomePath(target)}
-                </code>
-                <Badge tone={ok ? 'success' : 'neutral'}>{ok ? '已安装' : '待安装'}</Badge>
-              </li>
-            )
-          })}
-          {cliShim && (
-            <li className="flex items-center justify-between gap-3 py-0.5">
-              <code className="truncate font-mono text-[12px] text-ink/85" title={cliShim.bin_dir}>
-                {shortenHomePath(cliShim.bin_dir)}（CLI shim）
-              </code>
-              <Badge tone={cliShim.up_to_date ? 'success' : 'danger'}>
-                {cliShim.up_to_date ? '已同步' : '同步失败'}
-              </Badge>
-            </li>
-          )}
-        </ul>
-      </div>
-    </SettingGroup>
-  )
-}
 
 const renderInstallIcon = (healthy: boolean, syncFailed: boolean) => {
   if (healthy) return <Check />
@@ -258,10 +221,8 @@ export const GeneralSection = ({
   const copyInstallCommand = () =>
     copy(SKILL_INSTALL_COMMAND, `已复制安装命令：${SKILL_INSTALL_COMMAND}`)
 
-  const hashLabel = formatSkillHashLabel(skillStatus?.skill_hash)
-  const statusDescription = healthy
-    ? `随版本更新自动安装到各 CLI 全局目录，Agent 可在终端内使用 studio 命令协作。${hashLabel} · CLI 已同步`
-    : `随版本更新默认自动安装新版 Skill 与 CLI。${skillStatus ? `${hashLabel} · ` : ''}Agent 可在终端内使用 studio 命令协作。`
+  const statusDescription =
+    '随版本更新自动安装到各 CLI 全局目录，Agent 可在终端内使用 studio 命令协作。'
 
   return (
     <>
@@ -304,11 +265,10 @@ export const GeneralSection = ({
                 onCopyCommand={() => void copyInstallCommand()}
               />
             )}
+            <SkillInstallPathsPanel skillStatus={skillStatus} />
           </SettingRow>
         </div>
       </SettingGroup>
-
-      <SkillInstallPathsGroup skillStatus={skillStatus} />
 
       <QuitAndBackgroundGroup
         daemonStatus={daemonStatus}

@@ -163,8 +163,14 @@ export const isSkillStartupPromptEnabled = (raw: string | null): boolean => raw 
 export const serializeSkillStartupPromptEnabled = (enabled: boolean): string =>
   enabled ? '0' : '1'
 
-export const shortenHomePath = (target: string): string =>
-  target.replace(/^\/(?:Users|home)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')
+export {
+  formatSkillHashLabel,
+  groupSkillInstallTargets,
+  type SkillInstallDirectoryRow,
+  type SkillInstallDirectoryState,
+  type SkillInstallTargetsSummary,
+  shortenHomePath,
+} from './skill-install-targets.ts'
 
 export const SKILL_INSTALL_COMMAND = 'studio skill install'
 
@@ -203,11 +209,6 @@ export const collectSkillSyncFailures = (
     })
   }
   return failures
-}
-
-export const formatSkillHashLabel = (hash: string | null | undefined): string => {
-  const trimmed = hash?.trim()
-  return trimmed ? `Skill hash: ${trimmed}` : 'Skill hash: 未知'
 }
 
 export const formatRecoveryPhaseLabel = (
