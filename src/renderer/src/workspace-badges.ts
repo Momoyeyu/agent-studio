@@ -35,11 +35,33 @@ const EMPTY_TASK_SUMMARY: TaskAttentionSummary = {
   offline: 0,
 }
 
-export const isAbnormalNodeExit = (node: Pick<AgentNode, 'status' | 'exit_code'>): boolean =>
+type NodeExitState = Pick<AgentNode, 'status'> & { exit_code?: number | null }
+
+export const isAbnormalNodeExit = (node: NodeExitState): boolean =>
   node.status === 'exited' &&
   node.exit_code !== 0 &&
+  node.exit_code !== 129 &&
+  node.exit_code !== 143 &&
   node.exit_code !== null &&
-  node.exit_code !== 143
+  node.exit_code !== undefined
+
+export const resolveNodeDotStatus = (node: NodeExitState): NodeStatus =>
+  node.status === 'exited' && !isAbnormalNodeExit(node) ? 'stopped' : node.status
+
+const NODE_STATUS_LABELS: Record<NodeStatus, string> = {
+  running: '运行中',
+  starting: '启动中',
+  idle: '空闲',
+  exited: '已退出',
+  stopped: '已停止',
+}
+
+export const formatNodeStatusLabel = (node: NodeExitState): string => {
+  if (node.status === 'exited') {
+    return isAbnormalNodeExit(node) ? `异常退出（退出码 ${node.exit_code}）` : '已停止'
+  }
+  return NODE_STATUS_LABELS[node.status]
+}
 
 export const formatBadgeCount = (count: number): string => (count > 99 ? '99+' : String(count))
 
@@ -66,7 +88,7 @@ export const summarizeTaskAttention = (
       if (interaction.escalated_to_user) summary.escalated += 1
       else summary.interaction += 1
     }
-    if (node.status === 'exited') summary.exited += 1
+    if (isAbnormalNodeExit(node)) summary.exited += 1
     else if (node.status === 'running' || node.status === 'starting') summary.running += 1
     else if (node.status === 'idle') summary.idle += 1
     else summary.offline += 1
