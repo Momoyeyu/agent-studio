@@ -167,7 +167,7 @@ describe('S8: in-PTY /resume of an idle sibling session', () => {
       () => undefined
     )
     const internal = arbiter as unknown as {
-      checkPeerLineage: (id: string, cwd: string, file: string) => boolean
+      inspectPeerLineage: (id: string, cwd: string, file: string) => { peerLineageMatch: boolean }
       shouldDeferSessionCandidate: (
         id: string,
         cwd: string,
@@ -175,7 +175,7 @@ describe('S8: in-PTY /resume of an idle sibling session', () => {
       ) => boolean
     }
 
-    expect(internal.checkPeerLineage(a.id, cwd, forkA)).toBe(false)
+    expect(internal.inspectPeerLineage(a.id, cwd, forkA).peerLineageMatch).toBe(false)
     expect(wakeB).not.toHaveBeenCalled()
     expect(
       internal.shouldDeferSessionCandidate(a.id, cwd, {

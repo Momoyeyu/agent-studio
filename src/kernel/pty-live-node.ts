@@ -5,6 +5,24 @@ import type { NodeInputWriter } from './input-writer.ts'
 import type { LiveNode } from './pty-types.ts'
 import type { SessionCaptureHandle } from './session-capture.ts'
 
+export const waitForLiveExit = async (
+  liveNode: LiveNode,
+  timeoutMs: number
+): Promise<'exited' | 'survived'> => {
+  if (liveNode.userStopped || liveNode.exitCode !== null) return 'survived'
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<'survived'>((resolve) => {
+    timer = setTimeout(() => resolve('survived'), timeoutMs)
+    timer.unref?.()
+  })
+  try {
+    const result = await Promise.race([liveNode.exitPromise.then(() => 'exited' as const), timeout])
+    return liveNode.userStopped ? 'survived' : result
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 const initialStreamState = () => ({
   pendingSnapshots: new Set<() => void>(),
   bufferChunks: [],
@@ -37,6 +55,9 @@ export const createLiveNode = (
     abortCapture: AbortController
     sessionCapture: SessionCaptureHandle | null
     initialSessionId: string | null
+    initialBoundFile?: string | null
+    boundAt?: number
+    hasCapturedSessionSinceStart?: boolean
     pinnedInitialSession?: boolean
   }
 ): LiveNode => {
@@ -84,9 +105,9 @@ export const createLiveNode = (
     sessionCapture: init.sessionCapture,
     startedAt: init.startedAt,
     boundSessionId: init.initialSessionId,
-    boundFile: null,
-    boundAt: init.startedAt,
-    hasCapturedSessionSinceStart: false,
+    boundFile: init.initialBoundFile ?? null,
+    boundAt: init.boundAt ?? init.startedAt,
+    hasCapturedSessionSinceStart: init.hasCapturedSessionSinceStart ?? false,
     lastSessionSignalAt: 0,
     pendingSwitchAt: 0,
     lastPromptSubmitAt: 0,

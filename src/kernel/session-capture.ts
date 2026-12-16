@@ -121,6 +121,37 @@ const createStdoutScanner = (
   }
 }
 
+const createCoalescedProbe = (
+  getCaptured: () => string | null,
+  signal: AbortSignal,
+  pass: (fresh: boolean) => string | null
+) => {
+  // Same-cwd peers wake each other via flushNow() during lineage checks and onCapture; coalesce
+  // re-entrant flushes into one follow-up pass instead of recursing across N sibling nodes.
+  let probing = false
+  let pendingFresh = false
+  return (fresh = false): string | null => {
+    if (probing) {
+      pendingFresh ||= fresh
+      return getCaptured()
+    }
+    probing = true
+    let result: string | null = getCaptured()
+    let nextFresh = fresh
+    try {
+      do {
+        pendingFresh = false
+        result = pass(nextFresh)
+        nextFresh = pendingFresh
+      } while (pendingFresh && !signal.aborted)
+    } finally {
+      probing = false
+      pendingFresh = false
+    }
+    return result
+  }
+}
+
 export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureHandle => {
   const setup = prepareSessionCapture(input)
   const { brand, startedAt, normalizedCwd } = { ...setup, startedAt: input.startedAt }
@@ -184,14 +215,18 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     return binding.captured
   }
 
-  const probeOnce = (fresh = false): string | null => {
-    const initialBound = binding.boundFile
-    const boundStat = initialBound ? statOrNull(initialBound) : null
-    const currentStat = binding.boundFile === initialBound ? boundStat : null
-    const result = probeSessions(currentStat, fresh)
-    probeBoundModel(binding.boundFile === initialBound ? boundStat : null)
-    return result
-  }
+  const probeOnce = createCoalescedProbe(
+    () => binding.captured,
+    input.signal,
+    (fresh) => {
+      const initialBound = binding.boundFile
+      const boundStat = initialBound ? statOrNull(initialBound) : null
+      const currentStat = binding.boundFile === initialBound ? boundStat : null
+      const result = probeSessions(currentStat, fresh)
+      probeBoundModel(binding.boundFile === initialBound ? boundStat : null)
+      return result
+    }
+  )
 
   const scheduler = createSessionProbeScheduler({
     probe: () => probeOnce(),
@@ -206,6 +241,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   })
 
   return {
+    initialBoundFile: binding.boundFile,
     flushNow: () => probeOnce(true),
     noteOutput: scheduler.noteOutput,
     noteSessionSignal: scheduler.noteSessionSignal,
