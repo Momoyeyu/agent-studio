@@ -5,12 +5,16 @@ import {
   type KeyboardEvent,
   type RefObject,
   type UIEvent,
+  useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react'
+import type { ComposerTextRange } from './composer-markdown.ts'
 import {
   measureTextareaHeight,
+  resolveCompositionRange,
   shouldShowMarkdownPreview,
   syncPreviewScroll,
 } from './composer-preview.ts'
@@ -39,11 +43,13 @@ export const useComposerEditor = ({
 }) => {
   const previewRef = useRef<HTMLDivElement | null>(null)
   const composingRef = useRef(false)
+  const compositionStartRef = useRef(0)
   const [composing, setComposing] = useState(false)
+  const [compositionRange, setCompositionRange] = useState<ComposerTextRange | null>(null)
   const [caret, setCaret] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const [height, setHeight] = useState<number | undefined>(undefined)
-  const showPreview = shouldShowMarkdownPreview(draft, composing)
+  const showPreview = shouldShowMarkdownPreview(draft)
   const mentions = useImageMentions({
     draft,
     caret,
@@ -58,12 +64,31 @@ export const useComposerEditor = ({
     textareaRef,
   })
 
-  useLayoutEffect(() => {
+  const syncLayout = useCallback(() => {
     const textarea = textareaRef.current
     if (!textarea) return
-    setHeight(measureTextareaHeight(textarea))
+    const nextHeight = measureTextareaHeight(textarea)
+    setHeight((prev) => (prev === nextHeight ? prev : nextHeight))
     syncPreviewScroll(textarea, previewRef.current)
-  })
+  }, [textareaRef])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measure after React commits the new draft into the textarea
+  useLayoutEffect(() => {
+    syncLayout()
+  }, [draft, syncLayout])
+
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea || typeof ResizeObserver === 'undefined') return
+    let width = textarea.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (textarea.clientWidth === width) return
+      width = textarea.clientWidth
+      syncLayout()
+    })
+    observer.observe(textarea)
+    return () => observer.disconnect()
+  }, [syncLayout, textareaRef])
 
   const syncCaret = (el: HTMLTextAreaElement) => {
     setCaret(el.selectionStart)
@@ -73,10 +98,12 @@ export const useComposerEditor = ({
   const textareaHandlers = buildTextareaHandlers({
     previewRef,
     composingRef,
+    compositionStartRef,
     canSend,
     mentions,
     syncCaret,
     setComposing,
+    setCompositionRange,
     setDismissed,
     setCaret,
     resetMentionIndex: mentions.setActiveIndex,
@@ -85,16 +112,30 @@ export const useComposerEditor = ({
     onSend,
   })
 
-  return { previewRef, height, showPreview, mentions, textareaHandlers }
+  const activeCompositionRange: ComposerTextRange | null =
+    compositionRange && compositionRange.start < draft.length
+      ? { start: compositionRange.start, end: Math.min(compositionRange.end, draft.length) }
+      : null
+
+  return {
+    previewRef,
+    height,
+    showPreview,
+    compositionRange: activeCompositionRange,
+    mentions,
+    textareaHandlers,
+  }
 }
 
 function buildTextareaHandlers({
   previewRef,
   composingRef,
+  compositionStartRef,
   canSend,
   mentions,
   syncCaret,
   setComposing,
+  setCompositionRange,
   setDismissed,
   setCaret,
   resetMentionIndex,
@@ -104,10 +145,12 @@ function buildTextareaHandlers({
 }: {
   previewRef: RefObject<HTMLDivElement | null>
   composingRef: RefObject<boolean>
+  compositionStartRef: RefObject<number>
   canSend: boolean
   mentions: { handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean }
   syncCaret: (el: HTMLTextAreaElement) => void
   setComposing: (next: boolean) => void
+  setCompositionRange: (next: ComposerTextRange | null) => void
   setDismissed: (next: boolean) => void
   setCaret: (next: number) => void
   resetMentionIndex: (next: number) => void
@@ -128,14 +171,20 @@ function buildTextareaHandlers({
     onKeyUp: (event: KeyboardEvent<HTMLTextAreaElement>) => syncCaret(event.currentTarget),
     onSelect: (event: UIEvent<HTMLTextAreaElement>) => syncCaret(event.currentTarget),
     onBlur: () => setDismissed(true),
-    onCompositionStart: () => {
+    onCompositionStart: (event: CompositionEvent<HTMLTextAreaElement>) => {
       composingRef.current = true
+      compositionStartRef.current = event.currentTarget.selectionStart
       setComposing(true)
       setDismissed(true)
+      setCompositionRange(resolveCompositionRange(compositionStartRef.current, event.data))
+    },
+    onCompositionUpdate: (event: CompositionEvent<HTMLTextAreaElement>) => {
+      setCompositionRange(resolveCompositionRange(compositionStartRef.current, event.data))
     },
     onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => {
       composingRef.current = false
       setComposing(false)
+      setCompositionRange(null)
       syncCaret(event.currentTarget)
     },
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
