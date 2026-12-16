@@ -453,11 +453,13 @@ export class PtyManager {
       this.syncLatestSize(node.id, existing)
       return true
     }
-    // Take over from a stale or user-stopping liveNode; its isCurrentLiveNode guard is now void.
+    // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
+    // in-flight start() guard registered by beginStart() stays valid for the replacement PTY.
+    const staleIncarnation = existing.incarnation
     this.sessions.stop(existing, true)
     if (isCurrentLiveNode(this.liveNodes, existing)) {
       this.liveNodes.delete(node.id)
-      this.lifecycle.clear(node.id)
+      this.lifecycle.clear(node.id, staleIncarnation)
     }
     this.readiness.clearInteraction(node.id, existing)
     this.cleanupEntry(existing)
