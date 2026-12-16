@@ -1,3 +1,4 @@
+import { isAbnormalExitStatus } from '../shared/node-status.ts'
 import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -30,13 +31,13 @@ const delay = (ms: number): Promise<void> =>
   })
 
 // Leftover `failed` rows are preserved across shutdowns so their context survives a crash loop;
-// re-queue them on the next automatic startup restore instead of stranding the node on a red dot.
+// re-queue only nodes still sitting on an abnormal exit, leaving user-stopped or clean exits alone.
 export const requeueFailedRecoveryEntries = (db: StudioDb, pty: RecoveryPty): void => {
   for (const item of db.listRecoveryEntries()) {
     if (item.state !== 'failed' || pty.isLive(item.node_id)) continue
     const node = db.getNode(item.node_id)
     if (!node || !db.getTask(node.task_id)) continue
-    if (node.status === 'starting' || node.status === 'running' || node.status === 'idle') continue
+    if (!isAbnormalExitStatus(node.status, node.exit_code)) continue
     db.updateRecoveryEntry(item.node_id, { state: 'pending', error: null })
   }
 }
