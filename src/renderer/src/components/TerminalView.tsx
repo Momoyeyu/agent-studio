@@ -60,40 +60,13 @@ const reportResize = (session: TerminalSession, cols: number, rows: number, forc
   ) {
     session.lastSentCols = cols
     session.lastSentRows = rows
-    void api.terminalResize(session.nodeId, cols, rows).catch(() => undefined)
+    void api.terminalResize(session.nodeId, cols, rows).catch(() => {
+      if (session.lastSentCols === cols && session.lastSentRows === rows) {
+        session.lastSentCols = 0
+        session.lastSentRows = 0
+      }
+    })
   }
-}
-
-interface ActiveTerminalBinding {
-  nodeId: string
-  session: TerminalSession
-  refs: TerminalRefs
-  sendInput: (data: string) => void
-  syncHandle: () => void
-  startHydration: () => void
-  resizeSync: { dispose: () => void }
-  stopObservingComposition: () => void
-  cancelFrame: () => void
-  disconnectObserver: () => void
-}
-
-const detachActiveTerminal = (binding: ActiveTerminalBinding) => {
-  const { nodeId, session, refs, sendInput, syncHandle, startHydration } = binding
-  const { activeIdRef, activeWebglSessionRef, syncActiveSizeRef, sendInputRef, hydrateActiveRef } =
-    refs
-  binding.resizeSync.dispose()
-  const buf = session.term.buffer.active
-  session.wasAtBottom = buf.viewportY >= buf.baseY
-  session.savedViewportY = buf.viewportY
-  if (session.hydrated) session.stale = true
-  if (activeIdRef.current === nodeId) activeIdRef.current = null
-  if (sendInputRef.current === sendInput) sendInputRef.current = null
-  if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
-  detachWebgl(session, activeWebglSessionRef)
-  if (syncActiveSizeRef.current === syncHandle) syncActiveSizeRef.current = null
-  binding.stopObservingComposition()
-  binding.cancelFrame()
-  binding.disconnectObserver()
 }
 
 const getOrCreateSession = (nodeId: string, node: AgentNode | null, refs: TerminalRefs) => {
@@ -153,6 +126,58 @@ const observeTerminalReadSurface = (
   }
 }
 
+const observeTerminalVisibility = (container: HTMLElement, onVisible: () => void) => {
+  if (typeof IntersectionObserver === 'undefined') return () => undefined
+  let wasVisible = container.clientWidth > 0 && container.clientHeight > 0
+  const observer = new IntersectionObserver((entries) => {
+    const visible = entries.some((entry) => entry.isIntersecting)
+    if (visible && !wasVisible) onVisible()
+    wasVisible = visible
+  })
+  observer.observe(container)
+  return () => observer.disconnect()
+}
+
+const observeTerminalLayout = (
+  container: HTMLElement,
+  onLayout: () => void,
+  onVisible: () => void
+) => {
+  const observer = new ResizeObserver(onLayout)
+  observer.observe(container)
+  const stopObservingVisibility = observeTerminalVisibility(container, onVisible)
+  return () => {
+    observer.disconnect()
+    stopObservingVisibility()
+  }
+}
+
+const startTerminalHydration = (
+  session: TerminalSession,
+  container: HTMLElement,
+  isCurrent: () => boolean,
+  isActive: () => boolean,
+  bootId: string | null | undefined,
+  resizeSync: ReturnType<typeof createTerminalResizeSync>
+) => {
+  hydrateTerminalSession({
+    session,
+    container,
+    isCurrent,
+    isActive,
+    bootId,
+    onHydrated: () => {
+      resizeSync.invalidate()
+      requestAnimationFrame(() => {
+        if (!isActive()) return
+        resizeSync.run(true)
+        focusTerminal(session)
+        syncTerminalReadSurface(session, container, true)
+      })
+    },
+  })
+}
+
 const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   const { nodeId, node, container, refs, getTarget, getPresets, getProjectRootDir } = options
   const {
@@ -178,7 +203,6 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   if (current.stale && !current.hydrating) resetForRehydrate(current)
   current.webglRetries = 0
   sendInputRef.current = sendInput
-
   // Mount host before term.open() & attachWebgl so xterm measures real metrics and renders to GPU.
   container.replaceChildren(current.host)
   if (newlyCreated) {
@@ -200,55 +224,54 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     isActive: () => isActive() && current.hydrated,
     onResize: (cols, rows, force) => reportResize(current, cols, rows, force),
   })
-  const syncHandle = () => resizeSync.schedule(true)
+  const syncHandle = () => {
+    resizeSync.invalidate()
+    resizeSync.schedule(true)
+  }
   syncActiveSizeRef.current = syncHandle
   void attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef }, () =>
     resizeSync.schedule()
   )
-  const startHydration = () => {
-    hydrateTerminalSession({
-      session: current,
+  const startHydration = () =>
+    startTerminalHydration(
+      current,
       container,
       isCurrent,
       isActive,
-      bootId: kernelBootIdRef.current,
-      onHydrated: () => {
-        requestAnimationFrame(() => {
-          if (!isActive()) return
-          resizeSync.run(true)
-          focusTerminal(current)
-          syncTerminalReadSurface(current, container, true)
-        })
-      },
-    })
-  }
+      kernelBootIdRef.current,
+      resizeSync
+    )
   hydrateActiveRef.current = startHydration
   startHydration()
 
   const stopObservingReadSurface = observeTerminalReadSurface(current, container, isActive)
   const stopObservingComposition = observeTerminalComposition(container, nodeId, activeIdRef)
   const cancelFrame = scheduleViewportRestore(current, container, isActive, resizeSync)
-  const observer = new ResizeObserver(() => {
-    resizeSync.schedule()
-    syncTerminalReadSurface(current, container, isActive())
-  })
-  observer.observe(container)
+  const disconnectObserver = observeTerminalLayout(
+    container,
+    () => {
+      resizeSync.schedule()
+      syncTerminalReadSurface(current, container, isActive())
+    },
+    syncHandle
+  )
 
   return () => {
     disposed = true
+    resizeSync.dispose()
     stopObservingReadSurface()
-    detachActiveTerminal({
-      nodeId,
-      session: current,
-      refs,
-      sendInput,
-      syncHandle,
-      startHydration,
-      resizeSync,
-      stopObservingComposition,
-      cancelFrame,
-      disconnectObserver: () => observer.disconnect(),
-    })
+    stopObservingComposition()
+    cancelFrame()
+    disconnectObserver()
+    const buf = current.term.buffer.active
+    current.wasAtBottom = buf.viewportY >= buf.baseY
+    current.savedViewportY = buf.viewportY
+    if (current.hydrated) current.stale = true
+    if (activeIdRef.current === nodeId) activeIdRef.current = null
+    if (sendInputRef.current === sendInput) sendInputRef.current = null
+    if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
+    if (syncActiveSizeRef.current === syncHandle) syncActiveSizeRef.current = null
+    detachWebgl(current, activeWebglSessionRef)
   }
 }
 

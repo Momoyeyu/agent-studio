@@ -218,4 +218,57 @@ describe('createTerminalResizeSync', () => {
     expect(framesRun).toBe(61)
     expect(h.frames.size).toBe(0)
   })
+
+  it('resyncs at the same width after a hidden-period restart invalidates cached dimensions', () => {
+    const h = createHarness(1384, 700)
+    const fullCols = expectedCols(1384)
+    const fullRows = expectedRows(700)
+
+    h.sync.schedule()
+    expect(h.stepFrame()).toBe(true)
+    expect(h.resizeEvents).toEqual([{ cols: fullCols, rows: fullRows, force: false }])
+
+    // Node restarts while the terminal is hidden in Chat view: snapshot restores the PTY's
+    // default 120x32 grid, and the forced sync expires because the container has zero size.
+    h.container.clientWidth = 0
+    h.term.cols = 120
+    h.term.rows = 32
+    h.sync.invalidate()
+    h.sync.run(true)
+    while (h.stepFrame()) {
+      // exhaust retries while hidden
+    }
+    expect(h.resizeEvents).toHaveLength(1)
+
+    // Returning to Terminal at the unchanged container width must still notify the kernel.
+    h.container.clientWidth = 1384
+    h.sync.invalidate()
+    h.sync.schedule()
+    expect(h.stepFrame()).toBe(true)
+    expect(h.term.cols).toBe(fullCols)
+    expect(h.resizeEvents).toEqual([
+      { cols: fullCols, rows: fullRows, force: false },
+      { cols: fullCols, rows: fullRows, force: false },
+    ])
+  })
+
+  it('deduplicates repeated visible syncs at unchanged dimensions until invalidated', () => {
+    const h = createHarness(1200, 700)
+    const cols = expectedCols(1200)
+    const rows = expectedRows(700)
+
+    h.sync.schedule()
+    expect(h.stepFrame()).toBe(true)
+    h.sync.schedule()
+    expect(h.stepFrame()).toBe(true)
+    expect(h.resizeEvents).toEqual([{ cols, rows, force: false }])
+
+    h.sync.invalidate()
+    h.sync.schedule()
+    expect(h.stepFrame()).toBe(true)
+    expect(h.resizeEvents).toEqual([
+      { cols, rows, force: false },
+      { cols, rows, force: false },
+    ])
+  })
 })
