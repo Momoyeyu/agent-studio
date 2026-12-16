@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 import {
-  clampComposerHeight,
+  measureTextareaHeight,
   shouldShowMarkdownPreview,
   syncPreviewScroll,
 } from './composer-preview.ts'
@@ -59,10 +59,10 @@ export const useComposerEditor = ({
   })
 
   useLayoutEffect(() => {
-    const target = showPreview ? previewRef.current : textareaRef.current
-    if (!target) return
-    setHeight(clampComposerHeight(target.scrollHeight))
-    syncPreviewScroll(textareaRef.current, previewRef.current)
+    const textarea = textareaRef.current
+    if (!textarea) return
+    setHeight(measureTextareaHeight(textarea))
+    syncPreviewScroll(textarea, previewRef.current)
   })
 
   const syncCaret = (el: HTMLTextAreaElement) => {
