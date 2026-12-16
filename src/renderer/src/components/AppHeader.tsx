@@ -1,6 +1,7 @@
 import { ArrowLeft, PanelLeft, PanelRight } from 'lucide-react'
 import { memo, type ReactNode, useState } from 'react'
 import { Button, cn, IconButton, StatusDot, useCopy } from '@/ui'
+import { resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -218,6 +219,15 @@ const HeaderStage = ({
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const isCompactHeader = isCompactHeaderWidth(useElementWidth(container))
   const expandButton = !sidebarOpen && <ExpandSidebarButton onClick={onToggleSidebar} />
+  const cliTooltip = node
+    ? [
+        resolveNodeDisplayConfig(node, preset, presets).cliLabel,
+        topologyRoleLabel(node.role),
+        node.startup_command ? `启动指令：${node.startup_command}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : undefined
 
   return (
     <div
@@ -229,23 +239,18 @@ const HeaderStage = ({
         <>
           <div className={HEADER_NODE_CLUSTER_CLASSES.row}>
             {expandButton}
-            <CliIcon
-              presetId={node.preset_id}
-              presets={presets}
-              startupCommand={node.startup_command}
-              size={20}
-              className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
-            />
-            <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
             <span
-              title="角色由组织拓扑自动派生"
-              className={cn(
-                'text-[11px] text-faint select-none',
-                HEADER_NODE_CLUSTER_CLASSES.fixedItem
-              )}
+              title={cliTooltip}
+              className={cn('flex items-center', HEADER_NODE_CLUSTER_CLASSES.fixedItem)}
             >
-              {topologyRoleLabel(node.role)}
+              <CliIcon
+                presetId={node.preset_id}
+                presets={presets}
+                startupCommand={node.startup_command}
+                size={20}
+              />
             </span>
+            <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
             <div className={HEADER_NODE_CLUSTER_CLASSES.badges}>
               <NodeConfigBadges
                 node={node}
