@@ -253,12 +253,14 @@ const evaluateCandidate = (
     state.deferred = true
     return false
   }
+  const peerLineage = hooks.checkPeerLineage?.(file, id, mtimeMs)
   const candidate: AcceptedFile = {
     file,
     id,
     mtimeMs,
     lineageMatch,
-    peerLineageMatch: hooks.checkPeerLineage?.(file, id, mtimeMs) ?? false,
+    peerLineageMatch: peerLineage?.peerLineageMatch ?? false,
+    sharedLineageMatch: peerLineage?.sharedLineageMatch ?? false,
     parentId,
     userPrompts: ctx.readPrompts(file, mtimeMs),
     source: 'file',

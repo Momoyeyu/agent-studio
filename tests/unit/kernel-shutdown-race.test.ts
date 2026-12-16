@@ -263,6 +263,45 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       state: 'pending',
     })
   })
+
+  it('records a PTY exit during shutdown teardown as stopped (not a red-dot crash) and keeps its recovery entry', async () => {
+    const home = makeDir('studio-s2-exit-home-')
+    const cwd = makeDir('studio-s2-exit-cwd-')
+    vi.stubEnv('AGENT_STUDIO_HOME', home)
+    vi.stubEnv('AGENT_STUDIO_SKILL_HOME', join(home, 'skills'))
+    const dbPath = join(home, 'studio.db')
+    const seed = new StudioDb(dbPath)
+    seedRoot(seed, cwd, 'idle')
+    seed.close()
+
+    const kernel = await bootstrapKernel({
+      dbPath,
+      masterToken: 'unit-master-token',
+      autoRestore: false,
+    })
+    const liveProc = fakeProc(99999994)
+    const stopGate = deferred<void>()
+    stubSupervisor(kernel.pty, async () => liveProc.proc)
+    ;(kernel.pty as unknown as { processes: { stop: () => Promise<void> } }).processes.stop = () =>
+      stopGate.promise
+
+    await kernel.pty.start('n-root')
+    expect(kernel.pty.isLive('n-root')).toBe(true)
+
+    const shuttingDown = kernel.shutdown()
+    // Process exits (e.g. SIGHUP from terminal teardown) after the snapshot but before stop() finishes.
+    for (const cb of liveProc.exitCallbacks) cb({ exitCode: 0, signal: 1 })
+    stopGate.resolve()
+    await shuttingDown
+
+    const reopened = new StudioDb(dbPath)
+    dbs.push(reopened)
+    expect(reopened.getNode('n-root')?.status).toBe('stopped')
+    expect(reopened.getRecoveryEntry('n-root')).toMatchObject({
+      source: 'shutdown',
+      state: 'pending',
+    })
+  })
 })
 
 describe('PtyReadinessMonitor lifecycle guards', () => {
