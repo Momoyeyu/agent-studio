@@ -143,14 +143,13 @@ export class ChatTimelineService {
     if (!state.tailer || !active) return
     const inc = state.tailer.readIncrement()
     if (inc.reset) {
+      const isCompact = inc.reset === 'compact'
       const divider: ParsedChatItem = {
         sourceId: `reset-${Date.now()}`,
         kind: 'system',
         created_at: Date.now(),
-        text:
-          inc.reset === 'compact'
-            ? '会话已被压缩，继续展示最新记录'
-            : '会话记录已被重写，继续展示最新记录',
+        text: isCompact ? '' : '会话记录已被重写，继续展示最新记录',
+        ...(isCompact ? { divider: { kind: 'compact' as const } } : {}),
       }
       state.appendParsed(active, [divider, ...inc.items])
       this.flushPending(state)

@@ -2,15 +2,21 @@ import {
   asObject,
   asString,
   capField,
+  cleanCompactSummary,
   cleanUserText,
   createToolCall,
   hashId,
+  isCompactContinuationText,
   MAX_LINE_BYTES,
   type ParsedChatItem,
   parseTimestamp,
   safeJsonParse,
   tailLines,
 } from './chat-parser-utils.ts'
+
+interface ClaudeParseState {
+  pendingCompactId: string | null
+}
 
 const extractBlocksText = (content: unknown): { text: string; hasImage: boolean } => {
   if (typeof content === 'string') return { text: content, hasImage: false }
@@ -55,12 +61,55 @@ const parseToolResult = (
   }
 }
 
+const extractRawUserText = (content: unknown): string => {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .map((entry) => {
+      const block = asObject(entry)
+      return block?.type === 'text' ? asString(block.text) : ''
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+const isCompactSummaryRecord = (record: Record<string, unknown>, rawText: string): boolean =>
+  record.isCompactSummary === true ||
+  record.compact === true ||
+  asObject(record.message)?.isCompactSummary === true ||
+  isCompactContinuationText(rawText)
+
+const compactDividerItem = (
+  sourceId: string,
+  createdAt: number | null,
+  text: string
+): ParsedChatItem => ({
+  sourceId,
+  kind: 'system',
+  created_at: createdAt,
+  text,
+  divider: { kind: 'compact' },
+})
+
 const parseUserRecord = (
   record: Record<string, unknown>,
   createdAt: number | null,
-  lineHash: string
+  lineHash: string,
+  state: ClaudeParseState
 ): ParsedChatItem[] => {
   const content = asObject(record.message)?.content
+  if (isCompactSummaryRecord(record, extractRawUserText(content))) {
+    const compactId = state.pendingCompactId || asString(record.uuid) || lineHash
+    state.pendingCompactId = null
+    return [
+      compactDividerItem(
+        `compact:${compactId}`,
+        createdAt,
+        cleanCompactSummary(extractRawUserText(content))
+      ),
+    ]
+  }
+  state.pendingCompactId = null
   if (typeof content === 'string') {
     const cleaned = cleanUserText(content)
     if (!cleaned) return []
@@ -172,7 +221,7 @@ const parseAssistantRecord = (
   return out
 }
 
-export const parseClaudeLine = (line: string): ParsedChatItem[] => {
+const parseClaudeRecord = (line: string, state: ClaudeParseState): ParsedChatItem[] => {
   const trimmed = line.trim()
   if (!trimmed || trimmed.charCodeAt(0) !== 123) return []
   if (Buffer.byteLength(trimmed, 'utf8') > MAX_LINE_BYTES) return []
@@ -182,32 +231,30 @@ export const parseClaudeLine = (line: string): ParsedChatItem[] => {
   const lineHash = hashId(trimmed)
   switch (record.type) {
     case 'user':
-      return parseUserRecord(record, createdAt, lineHash)
+      return parseUserRecord(record, createdAt, lineHash, state)
     case 'assistant':
+      state.pendingCompactId = null
       return parseAssistantRecord(record, createdAt, lineHash)
     case 'summary': {
-      const summary = asString(record.summary).trim()
+      const summary = cleanCompactSummary(asString(record.summary))
       if (!summary) return []
+      const leafUuid = asString(record.leafUuid) || 'leaf'
       return [
         {
-          sourceId: asString(record.leafUuid) || lineHash,
+          sourceId: `summary:${leafUuid}:${lineHash.slice(0, 8)}`,
           kind: 'system',
           created_at: createdAt,
-          text: `会话摘要：${summary}`,
+          text: summary,
+          divider: { kind: 'summary' },
         },
       ]
     }
     case 'system': {
       const subtype = asString(record.subtype)
       if (subtype === 'compact_boundary' || subtype === 'microcompact_boundary') {
-        return [
-          {
-            sourceId: asString(record.uuid) || lineHash,
-            kind: 'system',
-            created_at: createdAt,
-            text: '会话已被压缩（compact）',
-          },
-        ]
+        const boundaryId = asString(record.uuid) || lineHash
+        state.pendingCompactId = boundaryId
+        return [compactDividerItem(`compact:${boundaryId}`, createdAt, '')]
       }
       return []
     }
@@ -215,3 +262,11 @@ export const parseClaudeLine = (line: string): ParsedChatItem[] => {
       return []
   }
 }
+
+export const createClaudeLineParser = (): ((line: string) => ParsedChatItem[]) => {
+  const state: ClaudeParseState = { pendingCompactId: null }
+  return (line: string) => parseClaudeRecord(line, state)
+}
+
+export const parseClaudeLine = (line: string): ParsedChatItem[] =>
+  parseClaudeRecord(line, { pendingCompactId: null })

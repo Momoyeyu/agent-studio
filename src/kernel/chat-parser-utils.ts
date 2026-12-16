@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { ChatDeliveryInfo, ChatItemKind, ChatToolCallInfo } from '../shared/chat-types.ts'
+import type {
+  ChatDeliveryInfo,
+  ChatDividerInfo,
+  ChatItemKind,
+  ChatToolCallInfo,
+} from '../shared/chat-types.ts'
 
 export const MAX_LINE_BYTES = 512 * 1024
 export const MAX_PARTIAL_BYTES = 256 * 1024
@@ -20,6 +25,7 @@ export interface ParsedChatItem {
   text: string
   tool?: ChatToolCallInfo
   deliveries?: ChatDeliveryInfo[]
+  divider?: ChatDividerInfo
   outgoingHint?: OutgoingStudioHint
   toolUseId?: string
   isToolResult?: boolean
@@ -140,6 +146,35 @@ export const cleanUserText = (
   if (!cleaned) return null
   if (/^<(?:local-command|command-)/.test(cleaned)) return null
   return { kind: 'user', text: cleaned }
+}
+
+const COMPACT_CONTINUATION_PREFIX = 'This session is being continued from a previous conversation'
+
+export const isCompactContinuationText = (raw: string): boolean =>
+  raw.trimStart().startsWith(COMPACT_CONTINUATION_PREFIX)
+
+export const cleanCompactSummary = (raw: string): string => {
+  let text = raw
+    .replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi, '')
+    .replace(/&lt;system-reminder\b[^&]*&gt;[\s\S]*?&lt;\/system-reminder&gt;/gi, '')
+    .replace(/<tools-used-before-summary\b[^>]*>[\s\S]*?<\/tools-used-before-summary>/gi, '')
+    .replace(
+      /&lt;tools-used-before-summary\b[^&]*&gt;[\s\S]*?&lt;\/tools-used-before-summary&gt;/gi,
+      ''
+    )
+    .trim()
+  if (isCompactContinuationText(text)) {
+    const newline = text.indexOf('\n')
+    text = (newline === -1 ? '' : text.slice(newline + 1)).trim()
+  }
+  text = text
+    .replace(/^Summary:\s*\n+/i, '')
+    .replace(/\n*The messages after this summary are the most recent messages[\s\S]*$/i, '')
+    .replace(/\n*Continue the conversation from where it left off[\s\S]*$/i, '')
+    .replace(/\n*If you need specific details from before compaction[^\n]*$/i, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  return capField(text).text
 }
 
 const compactInline = (value: string, max = 180): string =>
