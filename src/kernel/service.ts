@@ -900,7 +900,7 @@ export class StudioService {
         kind,
         body: input.body,
       })
-      this.db.incrementUnread(target.id, 1)
+      if (fromNode || kind === 'system') this.db.incrementUnread(target.id, 1)
       if (input.interrupt && this.pty.isLive(target.id)) {
         await this.pty.interrupt(target.id)
       }
@@ -918,6 +918,7 @@ export class StudioService {
       }
       try {
         const delivery = await this.pty.submitPrompt(target.id, payload, {
+          direct: fromNode === null && kind !== 'system',
           interrupt: input.interrupt === true,
           onDelivered: () => {
             this.db.setMessageDelivery(msg.id, 'delivered')
