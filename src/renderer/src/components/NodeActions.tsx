@@ -22,7 +22,7 @@ import {
 } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { resolveRestartPlacement } from './header-layout.ts'
+import { resolveHandoffPlacement } from './header-layout.ts'
 
 const openInFileManagerLabel = (): string => {
   if (api.platform === 'win32') return '在文件资源管理器中打开'
@@ -52,10 +52,7 @@ export const NodeActions = ({
   const toast = useToast()
   const { copy } = useCopy()
   const isLive = node.status === 'running' || node.status === 'idle' || node.status === 'starting'
-  const { isInlineRestartVisible, isMenuRestartVisible } = resolveRestartPlacement(
-    isLive,
-    isCompactHeader
-  )
+  const { isInlineHandoffVisible, isMenuHandoffVisible } = resolveHandoffPlacement(isCompactHeader)
   const folderLabel = openInFileManagerLabel()
 
   const run = (action: () => Promise<unknown>) => {
@@ -64,58 +61,26 @@ export const NodeActions = ({
 
   return (
     <div className="titlebar-no-drag flex shrink-0 items-center gap-1">
-      <IconButton
-        size="md"
-        tooltip={folderLabel}
-        onClick={() => run(() => api.openPath(node.cwd))}
-        className="hidden @[896px]:inline-flex"
-      >
-        <FolderOpen />
-      </IconButton>
-      <IconButton
-        size="md"
-        tooltip="接力"
-        onClick={() => onHandoffNode(node)}
-        className="hidden @[896px]:inline-flex"
-      >
-        <ArrowLeftRight />
-      </IconButton>
+      {isInlineHandoffVisible && (
+        <IconButton size="md" tooltip="接力" onClick={() => onHandoffNode(node)}>
+          <ArrowLeftRight />
+        </IconButton>
+      )}
 
       {isLive ? (
-        <>
-          {isInlineRestartVisible && (
-            <IconButton
-              size="md"
-              tooltip="重启"
-              onClick={() => run(() => api.restartNode(node.task_id, node.id))}
-            >
-              <RotateCw />
-            </IconButton>
-          )}
-          <IconButton
-            size="md"
-            tooltip="停止"
-            onClick={() => run(() => api.stopNode(node.task_id, node.id))}
-            className="hover:text-danger"
-          >
-            <Square />
-          </IconButton>
-        </>
+        <IconButton
+          size="md"
+          tooltip="停止"
+          onClick={() => run(() => api.stopNode(node.task_id, node.id))}
+          className="hover:text-danger"
+        >
+          <Square />
+        </IconButton>
       ) : (
         <IconButton size="md" tooltip="启动" disabled={starting} onClick={() => onStart(node)}>
           <Play />
         </IconButton>
       )}
-
-      <div aria-hidden="true" className="mx-1 hidden h-4 w-px bg-line @[896px]:block" />
-      <IconButton
-        size="md"
-        tooltip="删除节点"
-        onClick={() => onDelete(node)}
-        className="hidden hover:text-danger @[896px]:inline-flex"
-      >
-        <Trash2 />
-      </IconButton>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -124,11 +89,13 @@ export const NodeActions = ({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
-            节点设置…
+          <DropdownMenuItem
+            icon={<FolderOpen />}
+            onSelect={() => run(() => api.openPath(node.cwd))}
+          >
+            {folderLabel}
           </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {isMenuRestartVisible && (
+          {isLive && (
             <DropdownMenuItem
               icon={<RotateCw />}
               onSelect={() => run(() => api.restartNode(node.task_id, node.id))}
@@ -136,15 +103,15 @@ export const NodeActions = ({
               重启
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
-            接力
+          {isMenuHandoffVisible && (
+            <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
+              接力
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
+            节点设置…
           </DropdownMenuItem>
-          <DropdownMenuItem
-            icon={<FolderOpen />}
-            onSelect={() => run(() => api.openPath(node.cwd))}
-          >
-            {folderLabel}
-          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem icon={<Copy />} onSelect={() => void copy(node.id, '已复制 Node ID')}>
             复制 Node ID
           </DropdownMenuItem>

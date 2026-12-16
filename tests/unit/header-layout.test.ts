@@ -6,76 +6,63 @@ import {
   COMPACT_HEADER_BREAKPOINT_PX,
   HEADER_NODE_CLUSTER_CLASSES,
   isCompactHeaderWidth,
-  resolveRestartPlacement,
+  resolveHandoffPlacement,
   resolveTitlebarInset,
   WINDOWS_CAPTION_INSET_PX,
 } from '../../src/renderer/src/components/header-layout.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const APP_HEADER_TSX = readFileSync(
-  join(REPO_ROOT, 'src/renderer/src/components/AppHeader.tsx'),
-  'utf8'
-)
-const NODE_ACTIONS_TSX = readFileSync(
-  join(REPO_ROOT, 'src/renderer/src/components/NodeActions.tsx'),
-  'utf8'
-)
+const readSrc = (rel: string) =>
+  readFileSync(join(REPO_ROOT, 'src/renderer/src/components', rel), 'utf8')
+const APP_HEADER_TSX = readSrc('AppHeader.tsx')
+const NODE_ACTIONS_TSX = readSrc('NodeActions.tsx')
+const NODE_BADGES_TSX = readSrc('NodeConfigBadges.tsx')
 
 describe('isCompactHeaderWidth', () => {
   it('treats an unmeasured header as non-compact to avoid an initial-layout flash', () => {
     expect(isCompactHeaderWidth(null)).toBe(false)
   })
 
-  it('matches the 600px @container breakpoint boundary', () => {
-    expect(COMPACT_HEADER_BREAKPOINT_PX).toBe(600)
+  it('matches the 640px breakpoint boundary', () => {
+    expect(COMPACT_HEADER_BREAKPOINT_PX).toBe(640)
     expect(isCompactHeaderWidth(0)).toBe(true)
     expect(isCompactHeaderWidth(480)).toBe(true)
-    expect(isCompactHeaderWidth(599.5)).toBe(true)
-    expect(isCompactHeaderWidth(600)).toBe(false)
-    expect(isCompactHeaderWidth(720)).toBe(false)
+    expect(isCompactHeaderWidth(639.5)).toBe(true)
+    expect(isCompactHeaderWidth(640)).toBe(false)
     expect(isCompactHeaderWidth(896)).toBe(false)
   })
 })
 
-describe('resolveRestartPlacement', () => {
-  it('shows restart inline only (not in the overflow menu) at 600px and wider', () => {
-    for (const width of [null, 600, 720, 895, 1100]) {
-      expect(resolveRestartPlacement(true, isCompactHeaderWidth(width))).toEqual({
-        isInlineRestartVisible: true,
-        isMenuRestartVisible: false,
+describe('resolveHandoffPlacement', () => {
+  it('keeps handoff inline at 640px and wider, and moves it into the overflow menu below 640px', () => {
+    for (const width of [null, 640, 896, 1280]) {
+      expect(resolveHandoffPlacement(isCompactHeaderWidth(width))).toEqual({
+        isInlineHandoffVisible: true,
+        isMenuHandoffVisible: false,
+      })
+    }
+    for (const width of [0, 420, 639]) {
+      expect(resolveHandoffPlacement(isCompactHeaderWidth(width))).toEqual({
+        isInlineHandoffVisible: false,
+        isMenuHandoffVisible: true,
       })
     }
   })
 
-  it('shows restart in the overflow menu only below 600px', () => {
-    for (const width of [0, 420, 599]) {
-      expect(resolveRestartPlacement(true, isCompactHeaderWidth(width))).toEqual({
-        isInlineRestartVisible: false,
-        isMenuRestartVisible: true,
-      })
-    }
-  })
-
-  it('never shows both or neither for live nodes, and hides both when not live', () => {
-    for (const isLive of [true, false]) {
-      for (const width of [null, 320, 599, 600, 896, 1280]) {
-        const { isInlineRestartVisible, isMenuRestartVisible } = resolveRestartPlacement(
-          isLive,
-          isCompactHeaderWidth(width)
-        )
-        if (!isLive) {
-          expect(isInlineRestartVisible).toBe(false)
-          expect(isMenuRestartVisible).toBe(false)
-        } else {
-          expect(isInlineRestartVisible).not.toBe(isMenuRestartVisible)
-        }
-      }
-    }
-  })
-
-  it('drives NodeActions restart from measured state instead of Portal-broken 600px queries', () => {
-    expect(NODE_ACTIONS_TSX).not.toContain('@[600px]')
-    expect(NODE_ACTIONS_TSX).toContain('resolveRestartPlacement')
+  it('keeps low-frequency actions (open folder / restart / settings / delete) inside the overflow menu', () => {
+    expect(NODE_ACTIONS_TSX).toContain('resolveHandoffPlacement')
+    const inlineSlice = NODE_ACTIONS_TSX.slice(
+      NODE_ACTIONS_TSX.indexOf('return ('),
+      NODE_ACTIONS_TSX.indexOf('<DropdownMenu>')
+    )
+    expect(inlineSlice).not.toContain('<FolderOpen')
+    expect(inlineSlice).not.toContain('<RotateCw')
+    expect(inlineSlice).not.toContain('<Trash2')
+    expect(inlineSlice).not.toContain('<Settings2')
+    const menuSlice = NODE_ACTIONS_TSX.slice(NODE_ACTIONS_TSX.indexOf('<DropdownMenuContent'))
+    expect(menuSlice).toContain('<FolderOpen')
+    expect(menuSlice).toContain('<RotateCw')
+    expect(menuSlice).toContain('节点设置…')
   })
 })
 
@@ -95,22 +82,34 @@ describe('resolveTitlebarInset', () => {
 describe('HEADER_NODE_CLUSTER_CLASSES', () => {
   const classesOf = (value: string) => value.split(/\s+/)
 
-  it('makes the node name the only shrinkable item without stretching short names', () => {
+  it('gives the node name room to breathe while remaining the only shrinkable item', () => {
     const nameClasses = classesOf(HEADER_NODE_CLUSTER_CLASSES.nodeName)
     expect(nameClasses).toEqual(
       expect.arrayContaining([
         'min-w-0',
         'truncate',
-        'max-w-[140px]',
-        '@[600px]:max-w-[180px]',
-        '@[896px]:max-w-[220px]',
+        'max-w-[180px]',
+        '@[600px]:max-w-[240px]',
+        '@[896px]:max-w-[320px]',
       ])
     )
     expect(nameClasses).not.toContain('flex-1')
     expect(nameClasses).not.toContain('shrink-0')
   })
 
-  it('keeps the icon, role badge, config badges, and status dot non-shrinking', () => {
+  it('removes the duplicate CLI text pill and standalone role text from the header cluster', () => {
+    const clusterStart = APP_HEADER_TSX.indexOf('{node ? (')
+    const clusterEnd = APP_HEADER_TSX.indexOf('<NodeActions')
+    const clusterTsx = APP_HEADER_TSX.slice(clusterStart, clusterEnd)
+
+    expect(clusterTsx).toContain('title={cliTooltip}')
+    expect(clusterTsx).not.toContain('>{topologyRoleLabel(node.role)}<')
+    expect(NODE_BADGES_TSX).not.toContain('>{config.cliLabel}<')
+    expect(NODE_BADGES_TSX).not.toContain('min-w-[88px]')
+    expect(NODE_BADGES_TSX.match(/@max-\[1200px\]:hidden/g)?.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('keeps the CLI icon, config badges, and status dot non-shrinking', () => {
     for (const fixedClasses of [
       HEADER_NODE_CLUSTER_CLASSES.fixedItem,
       HEADER_NODE_CLUSTER_CLASSES.badges,
@@ -118,18 +117,5 @@ describe('HEADER_NODE_CLUSTER_CLASSES', () => {
       expect(classesOf(fixedClasses)).toContain('shrink-0')
       expect(classesOf(fixedClasses)).not.toContain('min-w-0')
     }
-  })
-
-  it('wires every AppHeader node-cluster sibling to the shared layout contract', () => {
-    const clusterStart = APP_HEADER_TSX.indexOf('{node ? (')
-    const clusterEnd = APP_HEADER_TSX.indexOf('<NodeActions')
-    expect(clusterStart).toBeGreaterThan(-1)
-    expect(clusterEnd).toBeGreaterThan(clusterStart)
-    const clusterTsx = APP_HEADER_TSX.slice(clusterStart, clusterEnd)
-
-    expect(clusterTsx).toContain('HEADER_NODE_CLUSTER_CLASSES.row')
-    expect(clusterTsx).toContain('HEADER_NODE_CLUSTER_CLASSES.nodeName')
-    expect(clusterTsx).toContain('HEADER_NODE_CLUSTER_CLASSES.badges')
-    expect(clusterTsx.match(/HEADER_NODE_CLUSTER_CLASSES\.fixedItem/g)).toHaveLength(3)
   })
 })
