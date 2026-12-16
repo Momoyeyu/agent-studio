@@ -43,6 +43,7 @@ describe('groupSkillInstallTargets', () => {
   it('returns an empty summary when status is missing', () => {
     expect(groupSkillInstallTargets(null)).toEqual({
       totalCount: 0,
+      homeDir: null,
       directories: [],
       customGroup: null,
       cliRow: null,
@@ -166,5 +167,51 @@ describe('groupSkillInstallTargets', () => {
       'installed',
     ])
     expect(failing.cliRow?.state).toBe('failed')
+  })
+
+  it('recognizes builtin roots under custom HOME and /root via cli shim bin_dir', () => {
+    for (const home of ['/private/tmp/sandbox/home', '/root']) {
+      const targets = [
+        ...buildSkillTreeTargets(`${home}/.agents`),
+        ...buildSkillTreeTargets(`${home}/.claude`, 'md'),
+        ...buildSkillTreeTargets(`${home}/.codex`),
+        ...buildSkillTreeTargets(`${home}/.gemini`, 'toml'),
+        ...buildSkillTreeTargets('/private/tmp/sandbox/alias-codex'),
+      ]
+      const summary = groupSkillInstallTargets({
+        ...FULL_SKILL_STATUS,
+        targets,
+        installed_paths: targets,
+        cli_shim: { ...FULL_SKILL_STATUS.cli_shim, bin_dir: `${home}/.agent-studio/bin` },
+      })
+      expect(summary.homeDir).toBe(home)
+      expect(summary.directories.map((row) => [row.label, row.displayPath])).toEqual([
+        ['Claude', '~/.claude/skills/agent-studio'],
+        ['Codex', '~/.codex/skills/agent-studio'],
+        ['Gemini', '~/.gemini/skills/agent-studio'],
+        ['通用 Agents 目录', '~/.agents/skills/agent-studio'],
+      ])
+      expect(summary.cliRow?.displayPath).toBe('~/.agent-studio/bin')
+      expect(summary.customGroup?.title).toBe('自定义 Alias 目录（1 个）')
+      expect(summary.customGroup?.rows[0]?.displayPath).toBe(
+        '/private/tmp/sandbox/alias-codex/skills/agent-studio'
+      )
+    }
+  })
+
+  it('keeps builtin grouping when AGENT_STUDIO_HOME is isolated away from HOME', () => {
+    const summary = groupSkillInstallTargets({
+      ...FULL_SKILL_STATUS,
+      cli_shim: { ...FULL_SKILL_STATUS.cli_shim, bin_dir: '/tmp/isolated-home/.agent-studio/bin' },
+    })
+    expect(summary.homeDir).toBe('/Users/alice')
+    expect(summary.customGroup).toBeNull()
+    expect(summary.directories.map((row) => row.label)).toEqual([
+      'Claude',
+      'Codex',
+      'Gemini',
+      '通用 Agents 目录',
+    ])
+    expect(summary.cliRow?.displayPath).toBe('/tmp/isolated-home/.agent-studio/bin')
   })
 })

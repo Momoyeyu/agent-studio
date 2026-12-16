@@ -12,6 +12,7 @@ export interface SkillInstallDirectoryRow {
 
 export interface SkillInstallTargetsSummary {
   totalCount: number
+  homeDir: string | null
   directories: SkillInstallDirectoryRow[]
   customGroup: { title: string; rows: SkillInstallDirectoryRow[] } | null
   cliRow: SkillInstallDirectoryRow | null
@@ -26,15 +27,40 @@ const BUILTIN_SKILL_ROOTS: ReadonlyArray<{ homePath: string; label: string }> = 
   { homePath: '~/.agents', label: '通用 Agents 目录' },
 ]
 
-export const shortenHomePath = (target: string): string =>
-  target.replace(/^\/(?:Users|home)\/[^/]+/, '~').replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/, '~')
+const STANDARD_HOME_PREFIX = /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:\/Users\/[^/]+|\/root)(?=\/)/
+
+export const shortenHomePath = (target: string, homeDir?: string | null): string => {
+  if (homeDir && (target === homeDir || target.startsWith(`${homeDir}/`))) {
+    return `~${target.slice(homeDir.length)}`
+  }
+  return target
+    .replace(/^\/(?:Users|home)\/[^/]+/, '~')
+    .replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/, '~')
+    .replace(/^\/root(?=\/|$)/, '~')
+}
 
 export const formatSkillHashLabel = (hash: string | null | undefined): string => {
   const trimmed = hash?.trim()
   return trimmed ? `Skill hash: ${trimmed}` : 'Skill hash: 未知'
 }
 
-const toSlashPath = (value: string): string => value.replaceAll('\\', '/')
+const toSlashPath = (value: string): string => value.replaceAll('\\', '/').replace(/\/+$/, '')
+
+const hasBuiltinHomeMarkers = (rootSet: ReadonlySet<string>, candidate: string): boolean =>
+  rootSet.has(`${candidate}/.agents`) && rootSet.has(`${candidate}/.claude`)
+
+const resolveSkillHomeDir = (rootSet: ReadonlySet<string>, binDir: string): string | null => {
+  const shimSuffix = '/.agent-studio/bin'
+  if (binDir.endsWith(shimSuffix)) {
+    const candidate = binDir.slice(0, -shimSuffix.length)
+    if (candidate && hasBuiltinHomeMarkers(rootSet, candidate)) return candidate
+  }
+  for (const root of rootSet) {
+    const candidate = STANDARD_HOME_PREFIX.exec(root)?.[0]
+    if (candidate && hasBuiltinHomeMarkers(rootSet, candidate)) return candidate
+  }
+  return null
+}
 
 const skillRootOfPath = (rawPath: string): string | null => {
   const normalized = toSlashPath(rawPath)
@@ -58,12 +84,13 @@ const buildSkillDirectoryRows = (
   targetsByRoot: ReadonlyMap<string, string[]>,
   upToDate: boolean,
   installedSet: ReadonlySet<string>,
-  errorPaths: readonly string[]
+  errorPaths: readonly string[],
+  homeDir: string | null
 ): { directories: SkillInstallDirectoryRow[]; customRows: SkillInstallDirectoryRow[] } => {
   const builtinRows: Array<{ index: number; row: SkillInstallDirectoryRow }> = []
   const customRows: SkillInstallDirectoryRow[] = []
   for (const [root, targets] of targetsByRoot) {
-    const shortRoot = shortenHomePath(root)
+    const shortRoot = shortenHomePath(root, homeDir)
     const builtin = BUILTIN_SKILL_ROOTS.find((item) => item.homePath === shortRoot)
     const skillDir = `${root}/skills/agent-studio`
     let state: SkillInstallDirectoryState = 'pending'
@@ -76,7 +103,7 @@ const buildSkillDirectoryRows = (
       key: root,
       label: builtin?.label ?? null,
       path: skillDir,
-      displayPath: shortenHomePath(skillDir),
+      displayPath: shortenHomePath(skillDir, homeDir),
       state,
     }
     if (builtin) builtinRows.push({ index: BUILTIN_SKILL_ROOTS.indexOf(builtin), row })
@@ -91,7 +118,14 @@ export const groupSkillInstallTargets = (
   skillStatus: SkillStatus | null | undefined
 ): SkillInstallTargetsSummary => {
   if (!skillStatus) {
-    return { totalCount: 0, directories: [], customGroup: null, cliRow: null, rawPaths: [] }
+    return {
+      totalCount: 0,
+      homeDir: null,
+      directories: [],
+      customGroup: null,
+      cliRow: null,
+      rawPaths: [],
+    }
   }
   const targetsByRoot = new Map<string, string[]>()
   for (const rawTarget of skillStatus.targets) {
@@ -101,21 +135,23 @@ export const groupSkillInstallTargets = (
     list.push(toSlashPath(rawTarget))
     targetsByRoot.set(root, list)
   }
+  const binDir = skillStatus.cli_shim?.bin_dir ? toSlashPath(skillStatus.cli_shim.bin_dir) : ''
+  const homeDir = resolveSkillHomeDir(new Set(targetsByRoot.keys()), binDir)
   const installedSet = new Set(skillStatus.installed_paths.map(toSlashPath))
   const errorPaths = skillStatus.sync_errors.map((failure) => toSlashPath(failure.path))
   const { directories, customRows } = buildSkillDirectoryRows(
     targetsByRoot,
     skillStatus.up_to_date,
     installedSet,
-    errorPaths
+    errorPaths,
+    homeDir
   )
-  const binDir = skillStatus.cli_shim?.bin_dir ? toSlashPath(skillStatus.cli_shim.bin_dir) : ''
   const cliRow: SkillInstallDirectoryRow | null = binDir
     ? {
         key: 'cli-shim',
         label: 'CLI 命令',
         path: binDir,
-        displayPath: shortenHomePath(binDir),
+        displayPath: shortenHomePath(binDir, homeDir),
         state:
           skillStatus.cli_shim.up_to_date && skillStatus.cli_shim.failures.length === 0
             ? 'synced'
@@ -126,6 +162,7 @@ export const groupSkillInstallTargets = (
   if (binDir && !rawPaths.includes(binDir)) rawPaths.push(binDir)
   return {
     totalCount: directories.length + customRows.length + (cliRow ? 1 : 0),
+    homeDir,
     directories,
     customGroup:
       customRows.length > 0

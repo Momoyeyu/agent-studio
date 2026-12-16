@@ -229,7 +229,6 @@ export const GeneralSection = ({
       <SettingGroup caption="全局协作 Skill 与 CLI">
         <div data-testid="skill-sync-status">
           <SettingRow
-            className={failures.length > 0 ? 'items-start' : undefined}
             title="/agent-studio Skill"
             badge={<SkillStatusBadge skillStatus={skillStatus} />}
             description={statusDescription}
