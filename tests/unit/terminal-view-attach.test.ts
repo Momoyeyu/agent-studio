@@ -1,0 +1,326 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TerminalRefs } from '../../src/renderer/src/components/terminal-stream.ts'
+
+const CELL_WIDTH = 8.4
+const CELL_HEIGHT = 20.3
+const PADDING_X = 26
+const PADDING_Y = 22
+const SCROLLBAR_WIDTH = 14
+const NODE_ID = 'node-stage-size'
+
+const expectedCols = (width: number) =>
+  Math.max(2, Math.floor((width - PADDING_X - SCROLLBAR_WIDTH) / CELL_WIDTH))
+const expectedRows = (height: number) => Math.max(1, Math.floor((height - PADDING_Y) / CELL_HEIGHT))
+
+const harness = vi.hoisted(() => {
+  const stage = { width: 1440, height: 820 }
+  const frames = new Map<number, () => void>()
+  let nextFrameId = 1
+  let resizeObserverCallback: (() => void) | null = null
+  let pendingHydration: {
+    session: { hydrated: boolean; hydrating: boolean }
+    onHydrated: () => void
+  } | null = null
+  const writeListeners = new Set<() => void>()
+
+  const createSession = (nodeId: string) => {
+    const term = {
+      cols: 120,
+      rows: 32,
+      open: vi.fn(),
+      resize(cols: number, rows: number) {
+        term.cols = cols
+        term.rows = rows
+      },
+      scrollToBottom: vi.fn(),
+      scrollToLine: vi.fn(),
+      onScroll: () => ({ dispose: () => undefined }),
+      onWriteParsed: (listener: () => void) => {
+        writeListeners.add(listener)
+        return { dispose: () => writeListeners.delete(listener) }
+      },
+      buffer: { active: { viewportY: 12, baseY: 12 } },
+    }
+    const fit = {
+      proposeDimensions: () =>
+        stage.width > 0 && stage.height > 0
+          ? { cols: expectedCols(stage.width), rows: expectedRows(stage.height) }
+          : undefined,
+      fit: () => {
+        const target = fit.proposeDimensions()
+        if (target) term.resize(target.cols, target.rows)
+      },
+    }
+    return {
+      nodeId,
+      term,
+      fit,
+      host: { isConnected: true },
+      webgl: null,
+      webglRetries: 0,
+      hydrated: false,
+      hydrating: false,
+      stale: false,
+      lastAccess: 0,
+      lastSentCols: 0,
+      lastSentRows: 0,
+      wasAtBottom: true,
+      savedViewportY: 0,
+      shouldDeferReset: null,
+    }
+  }
+
+  return {
+    stage,
+    frames,
+    createSession,
+    api: { terminalResize: vi.fn(async () => undefined) },
+    focusTerminal: vi.fn(),
+    attachTerminalInput: vi.fn(),
+    observeTerminalComposition: vi.fn(() => () => undefined),
+    sendTerminalInput: vi.fn(),
+    attachWebgl: vi.fn(async () => undefined),
+    detachWebgl: vi.fn(),
+    resetForRehydrate: vi.fn((session: { stale: boolean; hydrated: boolean }) => {
+      session.stale = false
+      session.hydrated = false
+    }),
+    syncSessionBoot: vi.fn(() => false),
+    evictLruSessions: vi.fn(),
+    hydrateTerminalSession: vi.fn(
+      (opts: { session: { hydrated: boolean; hydrating: boolean }; onHydrated: () => void }) => {
+        opts.session.hydrating = true
+        pendingHydration = opts
+      }
+    ),
+    setResizeObserverCallback: (cb: () => void) => {
+      resizeObserverCallback = cb
+    },
+    requestFrame: (cb: () => void) => {
+      const id = nextFrameId++
+      frames.set(id, cb)
+      return id
+    },
+    cancelFrame: (id: number) => {
+      frames.delete(id)
+    },
+    flushFrames() {
+      let guard = 0
+      while (frames.size > 0 && guard < 80) {
+        const batch = [...frames.values()]
+        frames.clear()
+        for (const cb of batch) cb()
+        guard += 1
+      }
+    },
+    triggerLayout() {
+      resizeObserverCallback?.()
+    },
+    emitWrite() {
+      for (const listener of writeListeners) listener()
+    },
+    finishHydration() {
+      const pending = pendingHydration
+      if (!pending) throw new Error('no pending hydration')
+      pendingHydration = null
+      pending.session.hydrating = false
+      pending.session.hydrated = true
+      pending.onHydrated()
+    },
+    reset() {
+      stage.width = 1440
+      stage.height = 820
+      frames.clear()
+      writeListeners.clear()
+      resizeObserverCallback = null
+      pendingHydration = null
+    },
+  }
+})
+
+vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
+vi.mock('../../src/renderer/src/components/terminal-session.ts', () => ({
+  createTerminalSession: (nodeId: string) => harness.createSession(nodeId),
+  evictLruSessions: harness.evictLruSessions,
+  resetForRehydrate: harness.resetForRehydrate,
+  syncSessionBoot: harness.syncSessionBoot,
+}))
+vi.mock('../../src/renderer/src/components/terminal-hydration.ts', () => ({
+  hydrateTerminalSession: harness.hydrateTerminalSession,
+}))
+vi.mock('../../src/renderer/src/components/terminal-input.ts', () => ({
+  attachTerminalInput: harness.attachTerminalInput,
+  focusTerminal: harness.focusTerminal,
+  observeTerminalComposition: harness.observeTerminalComposition,
+  sendTerminalInput: harness.sendTerminalInput,
+}))
+vi.mock('../../src/renderer/src/components/terminal-webgl.ts', () => ({
+  attachWebgl: harness.attachWebgl,
+  detachWebgl: harness.detachWebgl,
+}))
+
+import {
+  type ActiveTerminalOptions,
+  attachActiveTerminal,
+} from '../../src/renderer/src/components/terminal-view-attach.ts'
+import { clearReadSurface, isNodeVisibleAtBottom } from '../../src/renderer/src/read-state.ts'
+
+const mountHarness = (visible: boolean) => {
+  let isVisible = visible
+  const container = {
+    get clientWidth() {
+      return harness.stage.width
+    },
+    get clientHeight() {
+      return harness.stage.height
+    },
+    // visibility:hidden keeps offsetParent non-null; display:none makes it null.
+    get offsetParent() {
+      return harness.stage.width > 0 ? ({} as Element) : null
+    },
+    replaceChildren: vi.fn(),
+  }
+  const refs: TerminalRefs = {
+    sessionsRef: { current: new Map() },
+    activeIdRef: { current: NODE_ID },
+    activeWebglSessionRef: { current: null },
+    syncActiveSizeRef: { current: null },
+    sendInputRef: { current: null },
+    recoveryStatusRef: { current: null },
+    kernelBootIdRef: { current: 'boot-1' },
+    hydrateActiveRef: { current: null },
+    lruClockRef: { current: 0 },
+  }
+  const options: ActiveTerminalOptions = {
+    nodeId: NODE_ID,
+    node: null,
+    container: container as unknown as HTMLElement,
+    refs,
+    isVisible: () => isVisible,
+    getTarget: () => null,
+    getPresets: () => undefined,
+    getProjectRootDir: () => null,
+  }
+  const detach = attachActiveTerminal(options)
+  return {
+    refs,
+    detach,
+    setVisible(next: boolean) {
+      isVisible = next
+      if (next) refs.syncActiveSizeRef.current?.()
+      else clearReadSurface(NODE_ID, 'terminal')
+    },
+  }
+}
+
+describe('attachActiveTerminal Stage size sync across Chat and Terminal views', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    harness.reset()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          harness.setResizeObserverCallback(cb)
+        }
+        observe() {}
+        disconnect() {}
+      }
+    )
+    vi.stubGlobal('requestAnimationFrame', harness.requestFrame)
+    vi.stubGlobal('cancelAnimationFrame', harness.cancelFrame)
+  })
+
+  afterEach(() => {
+    clearReadSurface(NODE_ID, 'terminal')
+    vi.unstubAllGlobals()
+  })
+
+  it('reports real Stage size before hydration and tracks resizes while Chat hides the terminal', () => {
+    const view = mountHarness(false)
+    const session = view.refs.sessionsRef.current.get(NODE_ID)
+
+    // Before snapshot hydration completes, kernel already knows the real Stage grid (not 120x32).
+    expect(harness.api.terminalResize).toHaveBeenCalledTimes(1)
+    expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+      NODE_ID,
+      expectedCols(1440),
+      expectedRows(820)
+    )
+    expect(harness.focusTerminal).not.toHaveBeenCalled()
+    expect(isNodeVisibleAtBottom(NODE_ID)).toBe(false)
+
+    harness.finishHydration()
+    harness.flushFrames()
+    expect(session?.term.cols).toBe(expectedCols(1440))
+    expect(session?.term.rows).toBe(expectedRows(820))
+    expect(harness.focusTerminal).not.toHaveBeenCalled()
+    expect(isNodeVisibleAtBottom(NODE_ID)).toBe(false)
+
+    // Sidebar collapse / Diff drawer toggle while staying in Chat view.
+    harness.stage.width = 960
+    harness.triggerLayout()
+    harness.flushFrames()
+    expect(session?.term.cols).toBe(expectedCols(960))
+    expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+      NODE_ID,
+      expectedCols(960),
+      expectedRows(820)
+    )
+
+    // Switching back to Terminal keeps the exact same grid and claims the read surface.
+    view.setVisible(true)
+    harness.flushFrames()
+    expect(session?.term.cols).toBe(expectedCols(960))
+    expect(session?.term.rows).toBe(expectedRows(820))
+    expect(isNodeVisibleAtBottom(NODE_ID)).toBe(true)
+
+    // Switching back to Chat stops terminal writes/layout from claiming the read surface.
+    view.setVisible(false)
+    harness.emitWrite()
+    harness.triggerLayout()
+    expect(isNodeVisibleAtBottom(NODE_ID)).toBe(false)
+    view.detach()
+  })
+
+  it('skips resize safely under display:none and syncs once layout is measurable', () => {
+    harness.stage.width = 0
+    harness.stage.height = 0
+    const view = mountHarness(true)
+    expect(harness.api.terminalResize).not.toHaveBeenCalled()
+
+    harness.stage.width = 1280
+    harness.stage.height = 760
+    harness.finishHydration()
+    harness.flushFrames()
+    expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+      NODE_ID,
+      expectedCols(1280),
+      expectedRows(760)
+    )
+    expect(isNodeVisibleAtBottom(NODE_ID)).toBe(true)
+    view.detach()
+  })
+
+  it('reports the current Stage width immediately when re-attaching a stale session', () => {
+    const first = mountHarness(false)
+    harness.finishHydration()
+    harness.flushFrames()
+    first.detach()
+
+    harness.stage.width = 1600
+    const second = mountHarness(true)
+    const session = second.refs.sessionsRef.current.get(NODE_ID)
+    // Stale sessions rehydrate their snapshot, but the PTY gets the new Stage size right away.
+    expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+      NODE_ID,
+      expectedCols(1600),
+      expectedRows(820)
+    )
+    harness.finishHydration()
+    harness.flushFrames()
+    expect(session?.term.cols).toBe(expectedCols(1600))
+    expect(session?.term.rows).toBe(expectedRows(820))
+    second.detach()
+  })
+})
