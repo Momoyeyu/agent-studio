@@ -1291,9 +1291,9 @@
       <div class="container hero">
         <div class="hero-head">
           <div class="hero-kicker"><i></i>Local desktop workspace · MIT</div>
-          <h1>Harness → Agent Swarm.</h1>
-          <p class="lede"><strong>Keep your lead agent sharp.</strong> Agent Studio organizes the coding CLIs on your machine into a leader / worker org tree. You set the goal and make the calls; they split the work, write the code, review each other, and watch their own terminals.</p>
-          <p class="hero-peer">If you like tools like Orca or t3code, Agent Studio takes the next step: from a flat list of sessions to an agent team you actually direct.</p>
+          <h1>Orchestrate your Agent Swarm.</h1>
+          <p class="lede"><strong>Built around orchestration, not tabs.</strong> Agent Studio organizes the coding CLIs on your machine into an elastic leader / worker org tree. Leads absorb worker logs, Handoff keeps every seat moving, and Key Reports bring only conclusions and decisions to you.</p>
+          <p class="hero-peer">Tools like Orca or t3code center on multi-terminal management and tool integration, with orchestration on the side. Agent Studio puts orchestration at the core — so adding agents scales output instead of scrollback.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS (Apple Silicon)</a>
             <a class="btn btn-outline" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
@@ -1303,8 +1303,8 @@
           </div>
           <div class="hero-specs">
             <span>macOS (Apple Silicon) · v0.7.5</span>
+            <span>Orchestration · Handoff · Key Reports</span>
             <span>No account · runs locally</span>
-            <span>Zero startup prompt injection</span>
             <span style="opacity:.78">Windows 11: latest build v0.6.3 · new build coming soon</span>
           </div>
         </div>
@@ -1333,7 +1333,7 @@
         <div class="container">
           <div class="contrast-head">
             <h2 id="contrast-title">Not more tabs. A chain of command.</h2>
-            <p>Most agent workspaces organize sessions. Agent Studio organizes a team around your CLIs.</p>
+            <p>Most agent desktops integrate terminals and tools. Agent Studio is built to orchestrate a team.</p>
           </div>
           <div class="contrast-table" role="table" aria-label="Agent Studio compared with typical agent workspaces">
             <div class="contrast-row contrast-header" role="row">
@@ -1342,14 +1342,9 @@
               <div role="columnheader">Agent Studio</div>
             </div>
             <div class="contrast-row" role="row">
-              <div class="contrast-dim" role="rowheader">Organization</div>
-              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Workspaces and session lists; multi-agent runs are mostly flat fan-out, with experimental coordinator modes.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Elastic leader / worker forest.</strong> Run parallel streams in isolated Git worktrees; mid-level leads absorb logs, specialists message peers directly, and only milestones and decisions reach you.</div>
-            </div>
-            <div class="contrast-row" role="row">
-              <div class="contrast-dim" role="rowheader">CLI integration</div>
-              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Per-vendor SDKs and protocols, each with its own version floor and capability matrix.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>One native PTY per node drives any CLI</strong> — seven built-in presets or your own wrapper script, with zero startup prompt injection and native keys intact.</div>
+              <div class="contrast-dim" role="rowheader">Core focus</div>
+              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Multi-terminal management and tool integration first; orchestration is an add-on over flat session lists or experimental modes.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Orchestration-first leader / worker forest.</strong> Mid-level leads absorb worker logs, specialists coordinate directly, and parallel teams run in isolated Git worktrees.</div>
             </div>
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Context continuity</div>
@@ -1357,9 +1352,14 @@
               <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Same-seat Handoff across CLIs.</strong> Role, org links, working directory, and a continuous chat timeline stay put while a fresh session — or another CLI — takes over.</div>
             </div>
             <div class="contrast-row" role="row">
-              <div class="contrast-dim" role="rowheader">Footprint</div>
+              <div class="contrast-dim" role="rowheader">Decisions &amp; progress</div>
+              <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Digging through terminal scrollback and tab notifications to find what needs your call.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Key Reports, not scrollback.</strong> Milestone conclusions and real trade-offs arrive as Markdown cards across one task or the whole project.</div>
+            </div>
+            <div class="contrast-row" role="row">
+              <div class="contrast-dim" role="rowheader">Footprint &amp; review</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Full IDEs with built-in editors, browsers, or cloud relays.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>A lightweight, local-only command console.</strong> No account and no cloud relay — small enough to run dozens of agents on one machine.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>A local command deck with Chat &amp; Diff review.</strong> No account and no cloud relay — 50 idle agents use 0.60% kernel CPU on macOS.</div>
             </div>
           </div>
         </div>
@@ -1432,10 +1432,10 @@
           <div class="hook-head">
             <div>
               <h2>How it works</h2>
-              <p class="hook-sub">No hidden prompts. A small CLI and an on-demand skill.</p>
+              <p class="hook-sub">An org tree, same-seat Handoff, and Key Reports.</p>
             </div>
             <div class="hook-copy">
-              <p>Every node boots clean — no injected orchestration prompts. Invoke <code>/agent-studio</code> in a top-level agent and it loads the skill, recruits a team with the <code>studio</code> CLI over loopback, and supervises it from your desktop.</p>
+              <p>Give one agent a goal. With the <code>/agent-studio</code> skill and the <code>studio</code> CLI, it recruits leads and workers in isolated worktrees, keeps logs off the top-level context, hands off in place when a context window fills up, and sends only conclusions and decisions to your Key Reports.</p>
             </div>
           </div>
 
@@ -1469,35 +1469,19 @@
 
             <div class="how-card">
               <h3>Conclusions land in Key Reports</h3>
-              <p>Milestones and decisions arrive as Markdown cards via <code>studio report --user</code>. Scan one task or the whole project (<code>⌘.</code> overlay), with unified status dots (blue working · green idle · red error · gray offline) and needs-decision badges across nodes, tasks, and projects.</p>
-              <div class="how-visual light">
-                <div class="report-mock-head"><span>Key Reports · Entire project</span><span class="unread">1 unread</span></div>
-                <div class="report-card">
-                  <div class="rc-meta"><span>api-worker · worker</span><span>2m ago</span></div>
-                  <div class="rc-title">Idempotent billing webhook shipped</div>
-                  <div class="rc-body">
-                    • Unique constraint on <code>(provider, event_id)</code><br>
-                    • Verified: 9/9 integration tests pass<br>
-                    • Decision needed: retry backoff on 429s?
-                  </div>
-                </div>
-                <div class="report-cmd">$ studio report --user --title "Idempotent billing webhook shipped" "..."</div>
+              <p>Milestones and decisions arrive as Markdown cards via <code>studio report --user</code>. Scan one task or the whole project (<code>⌘.</code> wide overlay), with unified status dots (blue working · green idle · red error · gray offline) and needs-decision badges across nodes, tasks, and projects.</p>
+              <div class="how-visual" style="padding:0;overflow:hidden">
+                <img src="./assets/reports-wide.webp" alt="Key Reports panel showing Markdown milestone cards, checklists, and summary tables from the team" width="3200" height="2000" loading="lazy" decoding="async" style="display:block;width:100%;height:auto" />
               </div>
             </div>
 
             <div class="how-card">
-              <h3>Bring your own CLIs</h3>
-              <p>Seven presets work out of the box with native permission modes, or inherit one with <code>studio alias add</code>. <strong style="color:var(--ink);font-weight:600">Native keys, everywhere:</strong> <code>Ctrl+X Ctrl+S</code> (or <code>Ctrl+Enter</code>) flushes Claude Code's queue right away — even in nodes recruited in the background.</p>
+              <h3>Same-seat Handoff across CLIs</h3>
+              <p>Context full, or one CLI stuck where another shines? <code>studio handoff</code> writes a handoff brief and opens a fresh session in place; <code>studio switch</code> hands a worker's seat to another CLI. Role, org links, inbox, working directory, and the chat timeline stay put.</p>
               <div class="how-visual light" style="display:flex;flex-direction:column;justify-content:space-between;gap:16px">
                 <div class="cli-chips" id="hero-cli-chips"></div>
-                <div>
-                  <div class="keys-row">
-                    <span class="kbd-group"><kbd>Ctrl</kbd><kbd>X</kbd><kbd>Ctrl</kbd><kbd>S</kbd></span>
-                    <span class="keys-note">flush queue · paste screenshots straight in</span>
-                  </div>
-                  <div class="report-cmd">$ studio keys @frontend-dev "ctrl+x ctrl+s"</div>
-                </div>
-                <div class="report-cmd" style="margin-top:0">$ studio alias add --id my-codex --base codex --command "my-wrapper codex"</div>
+                <div class="report-cmd" style="margin-top:0">$ studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
+                <div class="report-cmd" style="margin-top:0">$ studio switch @frontend-dev --preset gemini</div>
               </div>
             </div>
 
@@ -1531,29 +1515,28 @@
         </div>
       </section>
 
-      <!-- Hook 3: RSI? -->
+      <!-- Hook 3: Lightweight & resilient -->
       <section class="hook-section">
         <div class="container rsi-grid">
           <div class="rsi-copy">
-            <h2>RSI?</h2>
-            <p><strong>The agent team building Agent Studio already runs inside Agent Studio.</strong> Fifty idle agents use 0.60% kernel CPU on macOS, and app resources dropped 88% (47.47 → 5.72 MB) — a full team runs alongside your IDE all day.</p>
-            <p>Reopening or replacing the app no longer kills the team's train of thought. Cold-restoring 45 agents dropped from ~4 minutes to 0.84s on macOS: every terminal shows its last screen right away while sessions start in parallel, workers caught mid-task get a precise <code>continue</code>, and unsent drafts return to the input box without pressing Enter. Or keep agents running in the background on quit to reconnect to the live team in ~0.4s when you reopen—without restarting a single CLI—and stop all background agents in one click from Settings. App updates also sync the bundled <code>/agent-studio</code> skill and <code>studio</code> CLI silently.</p>
-            <p>And when a context window fills up, <code>studio handoff</code> — or right-click <strong>Handoff</strong> — writes a handoff note and passes the baton to a fresh session, even in another CLI, while the chat timeline stays continuous across <code>/clear</code> and Handoff.</p>
+            <h2>Light enough for a real org chart.</h2>
+            <p><strong>Fifty idle agents use 0.60% kernel CPU on macOS</strong>, and app resources dropped 88% (47.47 → 5.72 MB) — a multi-level team runs alongside your IDE all day. Seven built-in CLI presets and custom wrapper aliases (<code>studio alias add</code>) run in native terminal sessions, so each tool keeps its own shortcuts and permission modes.</p>
+            <p>Reopening or updating the app doesn't break the team's train of thought. Cold-restoring 45 agents takes 0.84s on macOS — terminals show their last screen right away, workers caught mid-task get a precise <code>continue</code>, and unsent drafts return to the input box. Or keep agents running in the background on quit to reconnect to the live team in ~0.4s.</p>
             <div class="term-block" aria-label="Example team forest and handoff command">
               <div><span class="crown">◆</span> dev-lead              <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
               <div>├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
-              <div>└─ ○ desktop-ui-dev     <span class="dim"># terminal, IME, image paste</span></div>
+              <div>└─ ○ desktop-ui-dev     <span class="dim"># Chat view, Diff review, Key Reports</span></div>
               <div>○ qa-reviewer           <span class="dim"># top-level peer (studio recruit --root) for independent review</span></div>
               <div> </div>
               <div><span class="p">$ </span>studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
-              <div><span class="dim"># writes handoff.md + terminal snapshot, then resumes in a fresh Codex session</span></div>
+              <div><span class="dim"># writes handoff brief + terminal snapshot, then resumes in a fresh Codex session</span></div>
             </div>
           </div>
           <figure class="rsi-shot">
             <div class="shot-frame">
               <img src="./assets/handoff.webp" alt="Handoff dialog transferring the current agent context from Claude Code to Codex" width="2336" height="2796" loading="lazy" decoding="async" />
             </div>
-            <figcaption>Handoff carries the current node context into a fresh session or another CLI.</figcaption>
+            <figcaption>Handoff carries the current node context into a fresh session or another CLI — role, org links, and chat timeline stay put.</figcaption>
           </figure>
         </div>
       </section>
