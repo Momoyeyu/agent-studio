@@ -44,6 +44,7 @@ body,
 }
 
 .xterm,
+.xterm:not(.allow-transparency) .xterm-viewport,
 .xterm .xterm-viewport,
 .xterm .xterm-screen {
   background-color: var(--as-bg-terminal);

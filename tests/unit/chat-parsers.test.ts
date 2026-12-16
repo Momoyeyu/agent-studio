@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { parseClaudeLine } from '../../src/kernel/chat-parser-claude.ts'
+import { createClaudeLineParser, parseClaudeLine } from '../../src/kernel/chat-parser-claude.ts'
 import { parseCodexLine } from '../../src/kernel/chat-parser-codex.ts'
 import { parseGeminiDocument, parseGeminiLine } from '../../src/kernel/chat-parser-gemini.ts'
-import { extractOversizedLineHint, MAX_FIELD_BYTES } from '../../src/kernel/chat-parser-utils.ts'
+import {
+  cleanCompactSummary,
+  extractOversizedLineHint,
+  MAX_FIELD_BYTES,
+} from '../../src/kernel/chat-parser-utils.ts'
 
 const TS = '2026-12-14T10:00:00.000Z'
 
@@ -114,7 +118,141 @@ describe('Claude transcript parser', () => {
     const compact = parseClaudeLine(
       JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: TS })
     )
-    expect(compact[0]?.kind).toBe('system')
+    expect(compact).toEqual([
+      {
+        sourceId: 'compact:c1',
+        kind: 'system',
+        created_at: Date.parse(TS),
+        text: '',
+        divider: { kind: 'compact' },
+      },
+    ])
+  })
+
+  it('pairs compact_boundary with the continuation summary and strips harness meta blocks', () => {
+    const parse = createClaudeLineParser()
+    const boundary = parse(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'compact_boundary',
+        uuid: 'c-boundary',
+        timestamp: TS,
+        compactMetadata: { trigger: 'auto', preTokens: 167137 },
+      })
+    )
+    expect(boundary[0]).toMatchObject({ sourceId: 'compact:c-boundary', text: '' })
+
+    expect(
+      parse(JSON.stringify({ type: 'attachment', uuid: 'att-1', attachment: { type: 'date' } }))
+    ).toEqual([])
+
+    const continuation = parse(
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-summary',
+        timestamp: TS,
+        isCompactSummary: true,
+        isVisibleInTranscriptOnly: true,
+        message: {
+          role: 'user',
+          content: [
+            'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.',
+            '',
+            '<system-reminder>',
+            '<tools-used-before-summary>Bash, Edit, Read</tools-used-before-summary>',
+            '</system-reminder>',
+            '',
+            'Summary:',
+            '1. Primary Request and Intent:',
+            '   - Ship compact divider',
+            '',
+            'If you need specific details from before compaction (like exact code snippets), read the full transcript at: /tmp/session.jsonl',
+            'Continue the conversation from where it left off without asking the user any further questions.',
+            '',
+            'The messages after this summary are the most recent messages from before compaction, kept verbatim.',
+          ].join('\n'),
+        },
+      })
+    )
+    expect(continuation).toHaveLength(1)
+    expect(continuation[0]?.sourceId).toBe('compact:c-boundary')
+    expect(continuation[0]?.kind).toBe('system')
+    expect(continuation[0]?.divider).toEqual({ kind: 'compact' })
+    expect(continuation[0]?.text).toBe('1. Primary Request and Intent:\n   - Ship compact divider')
+
+    const nextUser = parse(
+      JSON.stringify({ type: 'user', uuid: 'u-next', message: { role: 'user', content: '继续' } })
+    )
+    expect(nextUser[0]).toMatchObject({ kind: 'user', text: '继续' })
+    expect(nextUser[0]?.divider).toBeUndefined()
+  })
+
+  it('recognizes continuation summaries by prefix or compact flag and handles microcompact and resume summary', () => {
+    const prefixed = parseClaudeLine(
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-prefix',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: 'This session is being continued from a previous conversation.\n\nSummary:\n- point A',
+            },
+          ],
+        },
+      })
+    )
+    expect(prefixed[0]).toMatchObject({
+      sourceId: 'compact:u-prefix',
+      kind: 'system',
+      text: '- point A',
+      divider: { kind: 'compact' },
+    })
+
+    const flagged = parseClaudeLine(
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-flag',
+        compact: true,
+        message: { role: 'user', content: '1. Recap\n- point B' },
+      })
+    )
+    expect(flagged[0]).toMatchObject({ kind: 'system', text: '1. Recap\n- point B' })
+
+    const micro = parseClaudeLine(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'microcompact_boundary',
+        uuid: 'm1',
+        timestamp: TS,
+      })
+    )
+    expect(micro[0]).toMatchObject({ sourceId: 'compact:m1', divider: { kind: 'compact' } })
+
+    const resumed = parseClaudeLine(
+      JSON.stringify({ type: 'summary', summary: 'Refactored chat timeline', leafUuid: 'leaf-1' })
+    )
+    expect(resumed[0]).toMatchObject({
+      kind: 'system',
+      text: 'Refactored chat timeline',
+      divider: { kind: 'summary' },
+    })
+  })
+
+  it('cleans escaped XML meta blocks without leaking tags into the summary note', () => {
+    const cleaned = cleanCompactSummary(
+      [
+        'This session is being continued from a previous conversation.',
+        '&lt;tools-used-before-summary&gt;Read, Bash&lt;/tools-used-before-summary&gt;',
+        '<system-reminder>hidden meta</system-reminder>',
+        'Summary:',
+        '2. Key Details:\n- Uses `SegmentDivider`',
+      ].join('\n\n')
+    )
+    expect(cleaned).toBe('2. Key Details:\n- Uses `SegmentDivider`')
+    expect(cleaned).not.toContain('<')
+    expect(cleaned).not.toContain('&lt;')
   })
 
   it('caps oversized text fields at 32KB with truncation metadata', () => {

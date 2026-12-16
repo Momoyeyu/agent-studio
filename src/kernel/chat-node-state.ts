@@ -5,7 +5,7 @@ import type {
   ChatTimelineItem,
 } from '../shared/types.ts'
 import { OutgoingDeliveryTracker } from './chat-outgoing.ts'
-import { type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
+import { type ChatBrandParser, type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
 import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
 import {
   readGeminiDocumentWindow,
@@ -21,12 +21,16 @@ const MAX_LOADED_ITEMS = 1500
 
 interface SegmentCursor {
   file: SafeTranscriptFile
+  parser: ChatBrandParser
   isJsonDoc: boolean
   beforeOffset: number
   readUpToOffset: number
   reachedStart: boolean
   jsonItems?: ParsedChatItem[]
 }
+
+const isCompactDivider = (item: { divider?: { kind: string } } | undefined): boolean =>
+  item?.divider?.kind === 'compact'
 
 export class ChatNodeState {
   readonly itemById = new Map<string, ChatTimelineItem>()
@@ -92,40 +96,59 @@ export class ChatNodeState {
     let cursor = this.cursors.get(segment.id)
     if (!cursor) {
       const isJsonDoc = file.path.toLowerCase().endsWith('.json')
+      const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
       cursor = {
         file,
+        parser,
         isJsonDoc,
         beforeOffset: file.stat.size,
         readUpToOffset: isJsonDoc ? 0 : file.stat.size,
         reachedStart: file.stat.size === 0,
       }
       if (isJsonDoc) {
-        const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
         cursor.jsonItems = readGeminiDocumentWindow(file.realPath, parser)
         cursor.beforeOffset = cursor.jsonItems.length
         cursor.reachedStart = cursor.jsonItems.length === 0
       }
       this.cursors.set(segment.id, cursor)
     }
-    const startOffset = cursor.readUpToOffset
-    this.tailer = new TranscriptTailer(
-      file,
-      parserForSegment(segment.preset_id, segment.base_preset_id),
-      startOffset
-    )
+    this.tailer = new TranscriptTailer(file, cursor.parser, cursor.readUpToOffset)
+  }
+
+  private enqueuePending(item: ChatTimelineItem): void {
+    if (this.pendingIds.has(item.id)) return
+    this.pendingIds.add(item.id)
+    this.pending.push(item)
+  }
+
+  private mergeAdjacentCompact(
+    segment: ChatSessionSegment,
+    parsed: ParsedChatItem,
+    neighbor: ChatTimelineItem | undefined
+  ): ChatTimelineItem | null {
+    if (!isCompactDivider(parsed) || !isCompactDivider(neighbor)) return null
+    if (!neighbor || neighbor.segment_id !== segment.id) return null
+    if (parsed.text && neighbor.text) return null
+    if (parsed.text && !neighbor.text) {
+      neighbor.text = parsed.text
+      neighbor.created_at ??= parsed.created_at
+    }
+    return neighbor
   }
 
   appendParsed(segment: ChatSessionSegment, parsed: readonly ParsedChatItem[]): void {
     for (const p of parsed) {
+      const merged = this.mergeAdjacentCompact(segment, p, this.items[this.items.length - 1])
+      if (merged) {
+        this.enqueuePending(merged)
+        continue
+      }
       const { item, created } = this.materialize(segment, p, this.nextSeq)
       if (created) {
         this.nextSeq += 1
         this.items.push(item)
       }
-      if (!this.pendingIds.has(item.id)) {
-        this.pendingIds.add(item.id)
-        this.pending.push(item)
-      }
+      this.enqueuePending(item)
     }
     if (this.items.length > MAX_LOADED_ITEMS)
       this.items.splice(0, this.items.length - MAX_LOADED_ITEMS)
@@ -173,7 +196,7 @@ export class ChatNodeState {
     const batches: ParsedChatItem[][] = []
     let count = 0
     while (count < DEFAULT_PAGE_SIZE && !cursor.reachedStart && batches.length < 3) {
-      const items = this.readCursorWindow(segment, cursor)
+      const items = this.readCursorWindow(cursor)
       if (items.length === 0) break
       batches.unshift(items)
       count += items.length
@@ -195,7 +218,7 @@ export class ChatNodeState {
       let windows = 0
       while (total < limit && !cursor.reachedStart && windows < 3) {
         windows += 1
-        const items = this.readCursorWindow(segment, cursor)
+        const items = this.readCursorWindow(cursor)
         if (items.length === 0) break
         batches.push({ segment, items })
         total += items.length
@@ -213,11 +236,16 @@ export class ChatNodeState {
       }
     }
     if (createdItems.length === 0) return []
-    createdItems.sort((a, b) => a.seq - b.seq)
-    this.items = [...createdItems, ...this.items]
-    this.prevSeq = createdItems[0]?.seq ?? this.prevSeq
+    const visible = createdItems.filter((item, index) => {
+      if (!isCompactDivider(item) || item.text) return true
+      const next = createdItems[index + 1] ?? this.items[0]
+      return !(next?.segment_id === item.segment_id && isCompactDivider(next))
+    })
+    visible.sort((a, b) => a.seq - b.seq)
+    this.items = [...visible, ...this.items]
+    this.prevSeq = visible[0]?.seq ?? this.prevSeq
     if (initial) this.nextSeq = seq
-    return initial ? this.items : createdItems
+    return initial ? this.items : visible
   }
 
   private getCursor(node: AgentNode, segment: ChatSessionSegment): SegmentCursor | null {
@@ -226,15 +254,16 @@ export class ChatNodeState {
     const file = locateSegmentTranscript(this.service.db, node, segment)
     if (!file) return null
     const isJsonDoc = file.path.toLowerCase().endsWith('.json')
+    const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
     const cursor: SegmentCursor = {
       file,
+      parser,
       isJsonDoc,
       beforeOffset: file.stat.size,
       readUpToOffset: file.stat.size,
       reachedStart: false,
     }
     if (isJsonDoc) {
-      const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
       cursor.jsonItems = readGeminiDocumentWindow(file.realPath, parser)
       cursor.beforeOffset = cursor.jsonItems.length
     }
@@ -242,7 +271,7 @@ export class ChatNodeState {
     return cursor
   }
 
-  private readCursorWindow(segment: ChatSessionSegment, cursor: SegmentCursor): ParsedChatItem[] {
+  private readCursorWindow(cursor: SegmentCursor): ParsedChatItem[] {
     if (cursor.isJsonDoc) {
       const all = cursor.jsonItems ?? []
       const end = cursor.beforeOffset
@@ -251,8 +280,7 @@ export class ChatNodeState {
       cursor.reachedStart = start === 0
       return all.slice(start, end)
     }
-    const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
-    const win = readJsonlWindowBackwards(cursor.file.realPath, cursor.beforeOffset, parser)
+    const win = readJsonlWindowBackwards(cursor.file.realPath, cursor.beforeOffset, cursor.parser)
     cursor.beforeOffset = win.nextOffset
     cursor.reachedStart = win.reachedStart
     return win.items
@@ -318,6 +346,9 @@ export class ChatNodeState {
       if (parsed.turnRole && existing.turn_role !== parsed.turnRole) {
         existing.turn_role = parsed.turnRole
       }
+      if (parsed.divider && !existing.divider) {
+        existing.divider = parsed.divider
+      }
       return { item: existing, created: false }
     }
     if (this.lastGroupSegmentId !== segment.id) {
@@ -340,6 +371,7 @@ export class ChatNodeState {
       text: parsed.text,
       ...(parsed.tool ? { tool: { ...parsed.tool } } : {}),
       ...(parsed.deliveries ? { deliveries: parsed.deliveries } : {}),
+      ...(parsed.divider ? { divider: parsed.divider } : {}),
       ...(groupId ? { group_id: groupId } : {}),
       ...(parsed.turnRole ? { turn_role: parsed.turnRole } : {}),
       ...(parsed.truncated ? { truncated: true } : {}),
