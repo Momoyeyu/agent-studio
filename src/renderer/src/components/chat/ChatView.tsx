@@ -266,6 +266,7 @@ export const ChatView = ({
                   echoes={chat.echoes}
                   projectRootDir={projectRootDir}
                   nodes={nodes}
+                  turnActive={node.status === 'running' || node.status === 'starting'}
                   onSelectNode={onSelectNode}
                   onEditPrompt={editPrompt}
                 />
