@@ -22,10 +22,13 @@ The tree is live and elastic: any node with children is a `leader`, and any leaf
 ## 1. Elastic scaling: work directly by default, recruit when parallelism or context demands it
 
 - **Default to doing the work yourself.** Every node is a capable worker. If a task fits comfortably in your own context and has no independent parallel streams, just do it — recruiting a child for a small edit or a quick lookup adds overhead without adding leverage.
-- **Recruit for parallelism or context relief, not job titles.** Spawn child nodes with `studio recruit` when:
-  - Two or more independent workstreams can proceed simultaneously (e.g. kernel changes and UI changes against a frozen interface, or implementing while another node runs verification).
-  - A subtask would consume too much of your context (large codebase exploration, long test/triage loops, or a deep module implementation) and is better isolated in a fresh context.
-  - You need a specialist CLI or fresh perspective for a focused spike.
+- **Recruit for capacity limits or critical-path parallelism, not job titles.** Spawn child nodes with `studio recruit` when:
+  - Splitting clearly shortens the critical path: independent workstreams can proceed simultaneously (e.g. kernel and UI against a frozen interface, or implementing one item while another node verifies a finished one).
+  - A single context can no longer reliably hold the work: key dependencies are getting lost, long-lived state is hard to carry forward, or a deep exploration/implementation needs a fresh context.
+  - You need permission isolation, a specialist CLI, or a fresh perspective for a focused spike.
+- **Weigh coordination cost and synthesis risk.** Every split adds brief-writing, interface alignment, and merge overhead. Don't recruit just to keep idle rates low or mimic human departments; if interfaces are still murky or one node can finish reliably, keep it in one node until the boundary is clear.
+- **Delegate execution, never final verification or synthesis.** When you coordinate children, you still own checking their work, running the verification gates, and synthesizing one coherent result for the user — don't just relay a child's report.
+- **Pipeline independent items without global phase barriers.** When the user asks for several independent items (A, B, C…), each item still moves through clarify → implement → verify → integrate in order, but items don't wait on each other's stages: verify or package A while implementing B, converging only at real dependencies like shared files or the integration branch.
 - **Roles follow topology.** When you recruit children, you naturally coordinate that subtree: decompose, align interfaces, unblock prompts, and integrate results. Once the children finish, you return to working directly. Deep fixed hierarchies are unnecessary — keep the tree as flat as the work allows.
 - **Prefer top-level peers for independent streams.** `studio recruit --root` recruits a peer at the top level of the same Task when streams are independent rather than parent/child. Multiple submodules of one shared goal belong in one Task; independent, non-interfering goals belong in separate Tasks (`studio tasks` lists Tasks in the current project).
 - **Reuse warm context when it exists.** If an existing node in `studio tree` already holds deep context on the exact module you need next, assigning follow-up work there avoids re-exploration. Otherwise, recruit a focused node rather than building a permanent org chart.
