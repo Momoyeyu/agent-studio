@@ -52,17 +52,23 @@ export const useTerminalStream = (refs: TerminalRefs, onTerminalData: TerminalDa
 }
 
 export const useKernelBootSync = (
-  { sessionsRef, activeIdRef, hydrateActiveRef }: TerminalRefs,
+  { sessionsRef, activeIdRef, hydrateActiveRef, syncActiveSizeRef }: TerminalRefs,
   bootId: string | null | undefined
 ) => {
   useEffect(() => {
     if (!bootId) return
+    const activeId = activeIdRef.current
     for (const [id, session] of sessionsRef.current) {
-      if (syncSessionBoot(session, bootId) && id === activeIdRef.current) {
-        hydrateActiveRef.current?.(session)
-      }
+      const previousBootId = session.bootId
+      const rehydrate = syncSessionBoot(session, bootId)
+      const rebooted = Boolean(previousBootId && session.bootId !== previousBootId)
+      if (id !== activeId || !rebooted) continue
+      session.lastSentCols = 0
+      session.lastSentRows = 0
+      if (rehydrate) hydrateActiveRef.current?.(session)
+      else syncActiveSizeRef.current?.()
     }
-  }, [bootId, sessionsRef, activeIdRef, hydrateActiveRef])
+  }, [bootId, sessionsRef, activeIdRef, hydrateActiveRef, syncActiveSizeRef])
 }
 
 export const useNodeLifecycleSync = (

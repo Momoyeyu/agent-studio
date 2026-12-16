@@ -29,6 +29,13 @@ export interface TerminalResizeSyncOptions {
 
 const DEFAULT_MAX_RETRIES = 60
 
+const isScreenPainted = (term: TerminalResizeTarget, cols: number) => {
+  const screen = term.element?.querySelector('.xterm-screen')
+  const expectedWidth = Math.round(cols * (term.dimensions?.css?.cell?.width ?? 0))
+  if (expectedWidth === 0 || !screen?.style.width) return true
+  return Math.abs(Number.parseFloat(screen.style.width) - expectedWidth) <= 1
+}
+
 export const syncTerminalSize = ({
   container,
   term,
@@ -38,6 +45,7 @@ export const syncTerminalSize = ({
   cols: number
   rows: number
   matched: boolean
+  painted: boolean
 } | null => {
   if (container.clientWidth <= 0 || container.clientHeight <= 0) return null
 
@@ -47,18 +55,12 @@ export const syncTerminalSize = ({
     if (force || term.cols !== target.cols || term.rows !== target.rows) {
       fit.fit()
     }
-    const screen = term.element?.querySelector('.xterm-screen')
-    const screenWidth = screen ? Number.parseFloat(screen.style.width) : Number.NaN
-    const expectedScreenWidth = Math.round(target.cols * (term.dimensions?.css?.cell?.width ?? 0))
-    const screenMatched =
-      expectedScreenWidth === 0 ||
-      !screen?.style.width ||
-      Math.abs(screenWidth - expectedScreenWidth) <= 1
-
+    const matched = term.cols === target.cols && term.rows === target.rows
     return {
       cols: term.cols,
       rows: term.rows,
-      matched: term.cols === target.cols && term.rows === target.rows && screenMatched,
+      matched,
+      painted: matched && isScreenPainted(term, target.cols),
     }
   } catch {
     return null
@@ -82,26 +84,33 @@ export const createTerminalResizeSync = ({
   let appliedCols = 0
   let appliedRows = 0
 
+  const retry = () => {
+    if (retries >= maxRetries) return
+    retries += 1
+    frame = scheduleFrame(attempt)
+  }
+
   const attempt = () => {
     frame = null
     if (disposed || !isActive()) return
+    // Wait for visibility/layout to reschedule while hidden instead of burning retries
+    // or dropping pendingForce.
+    if (container.clientWidth <= 0 || container.clientHeight <= 0) return
     const force = pendingForce
     const result = syncTerminalSize({ container, term, fit, force })
-    if (result) pendingForce = false
-    if (result?.matched) {
-      if (force || result.cols !== appliedCols || result.rows !== appliedRows) {
-        appliedCols = result.cols
-        appliedRows = result.rows
-        onResize(result.cols, result.rows, force)
-      }
+    if (!result?.matched) {
+      retry()
       return
     }
-    if (retries < maxRetries) {
-      retries += 1
-      frame = scheduleFrame(attempt)
-    } else {
+    // Resize the PTY as soon as xterm's grid matches; renderer paint can lag by an idle
+    // callback after unpausing and must never hold back SIGWINCH.
+    if (force || result.cols !== appliedCols || result.rows !== appliedRows) {
+      appliedCols = result.cols
+      appliedRows = result.rows
       pendingForce = false
+      onResize(result.cols, result.rows, force)
     }
+    if (!result.painted) retry()
   }
 
   const schedule = (force = false) => {
