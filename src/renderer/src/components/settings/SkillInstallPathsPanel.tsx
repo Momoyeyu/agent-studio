@@ -60,9 +60,11 @@ const DirectoryRow = ({
 
 const RawFileList = ({
   paths,
+  homeDir,
   onCopy,
 }: {
   paths: readonly string[]
+  homeDir: string | null
   onCopy: (path: string) => void
 }) => (
   <ul
@@ -72,7 +74,7 @@ const RawFileList = ({
     {paths.map((path) => (
       <li key={path} className="group flex h-6 items-center justify-between gap-3">
         <code className="truncate font-mono text-[11px] text-muted" title={path}>
-          {shortenHomePath(path)}
+          {shortenHomePath(path, homeDir)}
         </code>
         <CopyPathButton path={path} onCopy={onCopy} />
       </li>
@@ -144,7 +146,9 @@ export const SkillInstallPathsPanel = ({ skillStatus }: { skillStatus: SkillStat
               {showRaw ? '收起完整文件清单' : '查看完整文件清单'}
             </button>
           </div>
-          {showRaw && <RawFileList paths={summary.rawPaths} onCopy={copyPath} />}
+          {showRaw && (
+            <RawFileList paths={summary.rawPaths} homeDir={summary.homeDir} onCopy={copyPath} />
+          )}
         </div>
       )}
     </div>
