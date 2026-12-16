@@ -158,6 +158,18 @@ describe('chat-node-messages', () => {
       }),
     ])
     expect(abortedOnTool.map((e) => e.kind)).toEqual(['item', 'process', 'item'])
+    const group = abortedOnTool[1]
+    expect(group?.kind).toBe('process')
+    if (group?.kind === 'process') {
+      expect(group.hasTrailingError).toBe(true)
+      expect(
+        summarizeChatProcess(group.items, { hasTrailingError: group.hasTrailingError })
+      ).toEqual({
+        label: 'Read /tmp/shot.png',
+        running: false,
+        failed: true,
+      })
+    }
     const tail = abortedOnTool[2]
     expect(tail?.kind).toBe('item')
     if (tail?.kind === 'item') {

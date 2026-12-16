@@ -150,7 +150,14 @@ const EntryBody = ({
   onEditPrompt,
 }: EntryBodyProps) => {
   if (entry.kind === 'process') {
-    return <ChatProcessGroup items={entry.items} nodes={nodes} onSelectNode={onSelectNode} />
+    return (
+      <ChatProcessGroup
+        items={entry.items}
+        hasTrailingError={entry.hasTrailingError}
+        nodes={nodes}
+        onSelectNode={onSelectNode}
+      />
+    )
   }
   const { item } = entry
   if (item.error) return <ChatErrorRow error={item.error} />
