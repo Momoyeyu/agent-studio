@@ -1,4 +1,4 @@
-import { Check, Loader2, Search, Terminal } from 'lucide-react'
+import { Check, Loader2, Pin, Search, Terminal } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn, formatErrorMessage, Input, useToast } from '@/ui'
 import type {
@@ -11,6 +11,7 @@ import { api } from '../api.ts'
 import {
   buildSlashModelInput,
   resolveModelBadgeSummary,
+  resolveModelPickerRowState,
   resolvePresetPasteStyle,
   resolveSessionModelSendGuard,
   type SessionModelSendGuard,
@@ -100,7 +101,8 @@ const useDiscoveredModels = (presetId: string) => {
 const ModelRow = ({
   label,
   sublabel,
-  selected,
+  isSession,
+  showStartupPin,
   slashCommand,
   guard,
   sending,
@@ -109,7 +111,8 @@ const ModelRow = ({
 }: {
   label: string
   sublabel?: string
-  selected: boolean
+  isSession: boolean
+  showStartupPin: boolean
   slashCommand?: string
   guard?: SessionModelSendGuard
   sending: boolean
@@ -119,7 +122,7 @@ const ModelRow = ({
   <div
     className={cn(
       'group flex items-center gap-1 rounded-[var(--as-radius-sm)] px-1.5 py-1 hover:bg-fill-2',
-      selected && 'bg-fill-1'
+      isSession && 'bg-fill-1'
     )}
   >
     <button
@@ -127,9 +130,25 @@ const ModelRow = ({
       onClick={onSelect}
       className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
     >
-      <Check size={13} className={cn('shrink-0 text-accent', !selected && 'opacity-0')} />
+      <Check
+        size={13}
+        role={isSession ? 'img' : undefined}
+        aria-hidden={!isSession}
+        aria-label={isSession ? '当前会话模型' : undefined}
+        className={cn('shrink-0 text-accent', !isSession && 'opacity-0')}
+      />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-mono text-[12px] text-ink">{label}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate font-mono text-[12px] text-ink">{label}</span>
+          {showStartupPin && (
+            <span
+              title="启动默认（下次新建会话或接力时生效）"
+              className="inline-flex shrink-0 text-faint"
+            >
+              <Pin size={11} strokeWidth={1.75} role="img" aria-label="启动默认" />
+            </span>
+          )}
+        </span>
         {sublabel && <span className="block truncate text-[11px] text-faint">{sublabel}</span>}
       </span>
     </button>
@@ -277,7 +296,7 @@ export const ModelPickerPopover = ({
   )
 
   const items = useMemo(() => {
-    const current = node.model?.trim() || ''
+    const current = summary.startupDefault ?? ''
     const known = models.some((m) => m.id === current)
     const all =
       current && !known
@@ -292,7 +311,7 @@ export const ModelPickerPopover = ({
             m.description?.toLowerCase().includes(q)
         )
       : all
-  }, [models, node.model, query])
+  }, [models, summary.startupDefault, query])
 
   const selectDefault = async (model: string | null) => {
     if (saving) return
@@ -308,7 +327,7 @@ export const ModelPickerPopover = ({
   }
 
   const feedback = resolveSlashModelFeedback(sendStatus, sentModel, summary.sessionModel)
-  const explicitModel = node.model?.trim() || ''
+  const cliDefaultRow = resolveModelPickerRowState('', summary.sessionModel, summary.startupDefault)
 
   return (
     <div
@@ -329,7 +348,8 @@ export const ModelPickerPopover = ({
         <ModelRow
           label="跟随 CLI 默认"
           sublabel={defaultModel ?? '使用预设默认模型'}
-          selected={!explicitModel}
+          isSession={cliDefaultRow.isSession}
+          showStartupPin={cliDefaultRow.showStartupPin}
           sending={false}
           onSelect={() => void selectDefault(null)}
         />
@@ -337,19 +357,23 @@ export const ModelPickerPopover = ({
         {!loading && items.length === 0 && (
           <div className="px-3 py-2 text-[12px] text-faint">未找到匹配的本地模型</div>
         )}
-        {items.map((m) => (
-          <ModelRow
-            key={m.id}
-            label={m.label && m.label !== m.id ? `${m.id}` : m.id}
-            sublabel={m.label && m.label !== m.id ? m.label : m.description}
-            selected={explicitModel === m.id}
-            slashCommand={`/model ${m.id}`}
-            guard={guard}
-            sending={sending && sentModel === m.id}
-            onSelect={() => void selectDefault(m.id)}
-            onSendSlash={() => void sendSlash(m.id)}
-          />
-        ))}
+        {items.map((m) => {
+          const row = resolveModelPickerRowState(m.id, summary.sessionModel, summary.startupDefault)
+          return (
+            <ModelRow
+              key={m.id}
+              label={m.label && m.label !== m.id ? `${m.id}` : m.id}
+              sublabel={m.label && m.label !== m.id ? m.label : m.description}
+              isSession={row.isSession}
+              showStartupPin={row.showStartupPin}
+              slashCommand={`/model ${m.id}`}
+              guard={guard}
+              sending={sending && sentModel === m.id}
+              onSelect={() => void selectDefault(m.id)}
+              onSendSlash={() => void sendSlash(m.id)}
+            />
+          )
+        })}
       </div>
       <PopoverFooterNote feedback={feedback} guard={guard} />
     </div>
