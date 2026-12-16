@@ -9,11 +9,18 @@ import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { deliverRecoveredHandoff, getPendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
+import {
+  RecoveryRetrier,
+  type RecoveryRetrierOptions,
+  requeueFailedRecoveryEntries,
+} from './recovery-retry.ts'
 
 export interface RecoveryManagerOptions {
   concurrency?: number
   staggerMs?: number
   readyTimeoutMs?: number
+  retryDelayMs?: number
+  survivalGraceMs?: number
 }
 
 const defaultConcurrency = (): number => {
@@ -44,7 +51,10 @@ export class RecoveryManager {
   private readonly pendingContinues = new Set<Promise<void>>()
   private readonly concurrency: number
   private readonly staggerMs: number
-  private readonly readyTimeoutMs: number
+  private readonly retrierOptions: Omit<
+    RecoveryRetrierOptions,
+    'db' | 'pty' | 'isCancelled' | 'getRunAborted' | 'emit'
+  >
 
   constructor(
     private readonly db: StudioDb,
@@ -54,7 +64,11 @@ export class RecoveryManager {
   ) {
     this.concurrency = Math.max(1, Math.floor(options.concurrency ?? defaultConcurrency()))
     this.staggerMs = Math.max(0, options.staggerMs ?? defaultStaggerMs())
-    this.readyTimeoutMs = Math.max(500, options.readyTimeoutMs ?? 25000)
+    this.retrierOptions = {
+      readyTimeoutMs: Math.max(500, options.readyTimeoutMs ?? 25000),
+      retryDelayMs: Math.max(0, options.retryDelayMs ?? 250),
+      survivalGraceMs: Math.max(0, options.survivalGraceMs ?? 1500),
+    }
     if (this.db.hasPendingRecoveryEntries()) {
       this.startedAt = Date.now()
     }
@@ -100,6 +114,9 @@ export class RecoveryManager {
     if (this.disposed) return
     if (this.runPromise) return this.runPromise
     const settings = this.db.getRecoverySettings()
+    if (options?.auto && settings.auto_restore_on_startup && !this.cancelRequested) {
+      requeueFailedRecoveryEntries(this.db, this.pty)
+    }
     const items = this.db.listRecoveryEntries()
     const hasPending = items.some((item) => item.state === 'pending')
     if (this.cancelRequested && !options?.force && (options?.auto || !hasPending)) {
@@ -141,6 +158,14 @@ export class RecoveryManager {
   }
 
   private async runLoop(gen: number, settings: RecoverySettings): Promise<void> {
+    const retrier = new RecoveryRetrier({
+      ...this.retrierOptions,
+      db: this.db,
+      pty: this.pty,
+      isCancelled: () => this.disposed || this.cancelRequested || this.generation !== gen,
+      getRunAborted: () => this.runAborted,
+      emit: () => this.emit(),
+    })
     const queue = this.db
       .listRecoveryEntries()
       .filter((item) => item.state === 'pending')
@@ -158,7 +183,7 @@ export class RecoveryManager {
         if (index >= queue.length) return
         const nodeId = queue[index]
         if (!nodeId) return
-        await this.processItem(nodeId, gen, settings)
+        await this.processItem(nodeId, gen, settings, retrier)
         if (index >= workerCount - 1 && this.staggerMs > 0) {
           await sleep(this.staggerMs)
           if (this.cancelRequested || this.generation !== gen) return
@@ -171,7 +196,9 @@ export class RecoveryManager {
       ['pending', 'starting'],
       this.cancelRequested ? 'cancelled' : 'restored'
     )
-    await Promise.allSettled([...this.pendingContinues])
+    while (this.pendingContinues.size > 0) {
+      await Promise.allSettled([...this.pendingContinues])
+    }
     if (this.generation !== gen || this.disposed) return
     if (this.cancelRequested) {
       this.db.markRecoveryPendingWhere(['continuing'], 'cancelled')
@@ -184,7 +211,8 @@ export class RecoveryManager {
   private async processItem(
     nodeId: string,
     gen: number,
-    settings: RecoverySettings
+    settings: RecoverySettings,
+    retrier: RecoveryRetrier
   ): Promise<void> {
     try {
       const entry = this.db.getRecoveryEntry(nodeId)
@@ -208,7 +236,7 @@ export class RecoveryManager {
         this.db.updateRecoveryEntry(nodeId, { state: 'starting', error: null })
         this.emit()
         try {
-          await this.pty.start(nodeId)
+          await retrier.startWithRetry(nodeId)
         } catch (error) {
           if (this.disposed) return
           this.db.updateRecoveryEntry(nodeId, {
@@ -234,6 +262,7 @@ export class RecoveryManager {
         const pending = deliverRecoveredHandoff({ db: this.db, pty: this.pty, nodeId })
           .then((result) => {
             if (this.disposed || !claimedContinue) return
+            if (this.db.getRecoveryEntry(nodeId)?.state === 'failed') return
             const ok = result === 'delivered' || result === 'queued'
             this.db.updateRecoveryEntry(nodeId, {
               state: ok ? 'continued' : 'restored',
@@ -245,6 +274,7 @@ export class RecoveryManager {
             this.pendingContinues.delete(pending)
           })
         this.pendingContinues.add(pending)
+        if (!alreadyActive) this.trackBackground(retrier.watchEarlyExit(nodeId))
         return
       }
       if (
@@ -255,13 +285,11 @@ export class RecoveryManager {
         this.generation !== gen ||
         hasNodeDraft(this.db.db, nodeId)
       ) {
+        if (!alreadyActive) this.trackBackground(retrier.watchEarlyExit(nodeId))
         return
       }
 
-      const pending = this.continueAfterRestore(nodeId, gen).finally(() => {
-        this.pendingContinues.delete(pending)
-      })
-      this.pendingContinues.add(pending)
+      this.trackBackground(retrier.continueAfterRestore(nodeId, !alreadyActive))
     } catch (error) {
       if (this.disposed) return
       this.db.updateRecoveryEntry(nodeId, {
@@ -272,47 +300,11 @@ export class RecoveryManager {
     }
   }
 
-  private async continueAfterRestore(nodeId: string, gen: number): Promise<void> {
-    try {
-      const readiness = await Promise.race([
-        this.pty.waitUntilReadyForRecovery(nodeId, this.readyTimeoutMs),
-        this.runAborted.then(() => null),
-      ])
-      if (!readiness || this.disposed || this.cancelRequested || this.generation !== gen) return
-      if (!readiness.ready) {
-        if (readiness.reason === 'stopped') {
-          this.db.updateRecoveryEntry(nodeId, {
-            state: 'failed',
-            error: '进程恢复后已退出，未能自动续跑',
-          })
-        } else if (readiness.reason === 'timeout') {
-          this.db.updateRecoveryEntry(nodeId, {
-            state: 'restored',
-            error: '等待命令提示符超时，已跳过自动 continue',
-          })
-        }
-        this.emit()
-        return
-      }
-
-      if (this.cancelRequested || hasNodeDraft(this.db.db, nodeId)) return
-      if (!this.db.claimRecoveryContinue(nodeId)) return
-      this.emit()
-      const sent = await this.pty.sendRecoveryContinue(nodeId, readiness.incarnation)
-      if (this.disposed || this.cancelRequested || this.generation !== gen) return
-      this.db.updateRecoveryEntry(nodeId, {
-        state: sent ? 'continued' : 'restored',
-        error: sent ? null : 'continue 发送被终端状态阻塞，已跳过自动续跑',
-      })
-      this.emit()
-    } catch (error) {
-      if (this.disposed) return
-      this.db.updateRecoveryEntry(nodeId, {
-        state: 'failed',
-        error: error instanceof Error ? error.message : String(error),
-      })
-      this.emit()
-    }
+  private trackBackground(promise: Promise<void>): void {
+    const tracked = promise.finally(() => {
+      this.pendingContinues.delete(tracked)
+    })
+    this.pendingContinues.add(tracked)
   }
 
   cancel(): RecoveryStatus {
