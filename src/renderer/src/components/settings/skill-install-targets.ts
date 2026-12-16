@@ -49,10 +49,13 @@ const toSlashPath = (value: string): string => value.replaceAll('\\', '/').repla
 const hasBuiltinHomeMarkers = (rootSet: ReadonlySet<string>, candidate: string): boolean =>
   rootSet.has(`${candidate}/.agents`) && rootSet.has(`${candidate}/.claude`)
 
-const resolveSkillHomeDir = (rootSet: ReadonlySet<string>, binDir: string): string | null => {
-  const shimSuffix = '/.agent-studio/bin'
-  if (binDir.endsWith(shimSuffix)) {
-    const candidate = binDir.slice(0, -shimSuffix.length)
+const ANTIGRAVITY_ROOT_SUFFIX = '/.gemini/antigravity-cli'
+
+// Only the primary Skill HOME always syncs antigravity-cli; custom Alias homes only when present on disk.
+const resolveSkillHomeDir = (rootSet: ReadonlySet<string>): string | null => {
+  for (const root of rootSet) {
+    if (!root.endsWith(ANTIGRAVITY_ROOT_SUFFIX)) continue
+    const candidate = root.slice(0, -ANTIGRAVITY_ROOT_SUFFIX.length)
     if (candidate && hasBuiltinHomeMarkers(rootSet, candidate)) return candidate
   }
   for (const root of rootSet) {
@@ -136,7 +139,7 @@ export const groupSkillInstallTargets = (
     targetsByRoot.set(root, list)
   }
   const binDir = skillStatus.cli_shim?.bin_dir ? toSlashPath(skillStatus.cli_shim.bin_dir) : ''
-  const homeDir = resolveSkillHomeDir(new Set(targetsByRoot.keys()), binDir)
+  const homeDir = resolveSkillHomeDir(new Set(targetsByRoot.keys()))
   const installedSet = new Set(skillStatus.installed_paths.map(toSlashPath))
   const errorPaths = skillStatus.sync_errors.map((failure) => toSlashPath(failure.path))
   const { directories, customRows } = buildSkillDirectoryRows(

@@ -169,33 +169,36 @@ describe('groupSkillInstallTargets', () => {
     expect(failing.cliRow?.state).toBe('failed')
   })
 
-  it('recognizes builtin roots under custom HOME and /root via cli shim bin_dir', () => {
+  it('recognizes builtin roots under custom HOME and /root via antigravity-cli anchor', () => {
     for (const home of ['/private/tmp/sandbox/home', '/root']) {
       const targets = [
         ...buildSkillTreeTargets(`${home}/.agents`),
         ...buildSkillTreeTargets(`${home}/.claude`, 'md'),
         ...buildSkillTreeTargets(`${home}/.codex`),
         ...buildSkillTreeTargets(`${home}/.gemini`, 'toml'),
+        ...buildSkillTreeTargets(`${home}/.gemini/antigravity-cli`),
         ...buildSkillTreeTargets('/private/tmp/sandbox/alias-codex'),
+        ...buildSkillTreeTargets('/private/tmp/sandbox/alias-home/.claude', 'md'),
       ]
       const summary = groupSkillInstallTargets({
         ...FULL_SKILL_STATUS,
         targets,
         installed_paths: targets,
-        cli_shim: { ...FULL_SKILL_STATUS.cli_shim, bin_dir: `${home}/.agent-studio/bin` },
+        cli_shim: { ...FULL_SKILL_STATUS.cli_shim, bin_dir: '/tmp/isolated/.agent-studio/bin' },
       })
       expect(summary.homeDir).toBe(home)
       expect(summary.directories.map((row) => [row.label, row.displayPath])).toEqual([
         ['Claude', '~/.claude/skills/agent-studio'],
         ['Codex', '~/.codex/skills/agent-studio'],
         ['Gemini', '~/.gemini/skills/agent-studio'],
+        ['Antigravity', '~/.gemini/antigravity-cli/skills/agent-studio'],
         ['通用 Agents 目录', '~/.agents/skills/agent-studio'],
       ])
-      expect(summary.cliRow?.displayPath).toBe('~/.agent-studio/bin')
-      expect(summary.customGroup?.title).toBe('自定义 Alias 目录（1 个）')
-      expect(summary.customGroup?.rows[0]?.displayPath).toBe(
-        '/private/tmp/sandbox/alias-codex/skills/agent-studio'
-      )
+      expect(summary.customGroup?.title).toBe('自定义 Alias 目录（2 个）')
+      expect(summary.customGroup?.rows.map((row) => row.displayPath)).toEqual([
+        '/private/tmp/sandbox/alias-codex/skills/agent-studio',
+        '/private/tmp/sandbox/alias-home/.claude/skills/agent-studio',
+      ])
     }
   })
 
