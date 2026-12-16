@@ -230,6 +230,56 @@ export const findBottomRegion = (nonEmpty: string[]): BottomRegion => {
   return none
 }
 
+export interface PersistentComposer {
+  top: number
+  prompt: number
+  bottom: number
+}
+
+const matchPersistentComposerAt = (
+  nonEmpty: string[],
+  bottom: number
+): PersistentComposer | null => {
+  const bottomBox = BOX_BOTTOM_BORDER_RE.exec(nonEmpty[bottom] ?? '')
+  if (!bottomBox && !HORIZONTAL_RULE_RE.test(nonEmpty[bottom] ?? '')) return null
+  for (let top = bottom - 2; top >= Math.max(0, bottom - 5); top -= 1) {
+    const topLine = nonEmpty[top] ?? ''
+    const topBox = BOX_TOP_BORDER_RE.exec(topLine)
+    if (bottomBox) {
+      if (!topBox || Math.abs((topBox[1] ?? '').length - (bottomBox[1] ?? '').length) > 6) continue
+    } else if (!HORIZONTAL_RULE_RE.test(topLine)) {
+      continue
+    }
+    const inner = nonEmpty.slice(top + 1, bottom)
+    const first = inner[0] ?? ''
+    if (!COMPOSER_PROMPT_LINE_RE.test(first) || NUMBERED_CURSOR_RE.test(first)) continue
+    if (
+      inner
+        .slice(1)
+        .some((l) => PRIMARY_OPTION_CURSOR_RE.test(l) || BULLET_OPTION_CURSOR_RE.test(l)) ||
+      looksLikeBoxedMenu(nonEmpty, top, inner) ||
+      inner.some((l) => isDialogFooterLine(l))
+    ) {
+      continue
+    }
+    return { top, prompt: top + 1, bottom }
+  }
+  return null
+}
+
+// Claude Code v2 keeps its persistent composer (`──── / > / ────` or boxed) below an open menu,
+// with `? for shortcuts` or the menu's own key hints in the footer slot underneath it.
+export const findPersistentComposer = (nonEmpty: string[]): PersistentComposer | null => {
+  const lastIdx = nonEmpty.length - 1
+  for (let bottom = lastIdx; bottom >= Math.max(2, lastIdx - 4); bottom -= 1) {
+    const line = nonEmpty[bottom] ?? ''
+    if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line)) return null
+    const match = matchPersistentComposerAt(nonEmpty, bottom)
+    if (match) return match
+  }
+  return null
+}
+
 const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
   for (const line of nonEmpty.slice(-12)) {
     if (isBusyActivityLine(line) || ESC_INTERRUPT_RE.test(line) || STATUS_MODEL_BAR_RE.test(line)) {

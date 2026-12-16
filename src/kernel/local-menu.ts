@@ -6,6 +6,7 @@ import {
   BOX_TOP_BORDER_RE,
   BULLET_OPTION_CURSOR_RE,
   ESC_INTERRUPT_RE,
+  findPersistentComposer,
   HORIZONTAL_BOX_BORDER_RE,
   HORIZONTAL_RULE_RE,
   IDLE_HINT_RE,
@@ -96,10 +97,12 @@ export const isLocalSettingsMenu = (lines: string[]): boolean => {
 }
 
 export const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): boolean => {
-  if (endIndex < 1) return false
-  let start = Math.max(0, endIndex - 40)
-  let sawBoxBottom = BOX_BOTTOM_BORDER_RE.test(nonEmpty[endIndex] ?? '')
-  for (let i = endIndex; i > start; i -= 1) {
+  const composer = findPersistentComposer(nonEmpty)
+  const end = composer && composer.bottom <= endIndex ? composer.top - 1 : endIndex
+  if (end < 1) return false
+  let start = Math.max(0, end - 40)
+  let sawBoxBottom = BOX_BOTTOM_BORDER_RE.test(nonEmpty[end] ?? '')
+  for (let i = end; i > start; i -= 1) {
     const line = nonEmpty[i] ?? ''
     if (sawBoxBottom && BOX_TOP_BORDER_RE.test(line)) {
       start = i
@@ -116,10 +119,14 @@ export const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): bool
       break
     }
   }
-  return isLocalSettingsMenu(nonEmpty.slice(start, endIndex + 1))
+  return isLocalSettingsMenu(nonEmpty.slice(start, end + 1))
 }
 
 export const hasComposerAutocomplete = (nonEmpty: string[], composerTop: number): boolean => {
+  const promptIdx = findPersistentComposer(nonEmpty)?.prompt ?? -1
+  if (promptIdx >= 0) {
+    return COMPOSER_AUTOCOMPLETE_DRAFT_RE.test(nonEmpty[promptIdx] ?? '')
+  }
   if (composerTop < 0) return false
   const draftLine = BOX_TOP_BORDER_RE.test(nonEmpty[composerTop] ?? '')
     ? (nonEmpty[composerTop + 1] ?? '')
