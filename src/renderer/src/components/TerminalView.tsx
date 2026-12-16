@@ -54,9 +54,11 @@ const TerminalViewComponent = ({
   const nodeRef = useRef(node)
   const presetsRef = useRef(presets)
   const projectRootDirRef = useRef(projectRootDir)
+  const visibleRef = useRef(visible)
   nodeRef.current = node
   presetsRef.current = presets
   projectRootDirRef.current = projectRootDir
+  visibleRef.current = visible
   const nodeId = node?.id ?? null
 
   useEffect(() => {
@@ -80,7 +82,8 @@ const TerminalViewComponent = ({
 
   useEffect(() => {
     if (visible) refs.syncActiveSizeRef.current?.()
-  }, [visible, refs])
+    else if (nodeId) clearReadSurface(nodeId, 'terminal')
+  }, [visible, nodeId, refs])
 
   useEffect(() => {
     const container = containerRef.current
@@ -92,6 +95,7 @@ const TerminalViewComponent = ({
       node: nodeRef.current,
       container,
       refs,
+      isVisible: () => visibleRef.current,
       getTarget: () => {
         const current = nodeRef.current
         if (!current || current.id !== nodeId) return null

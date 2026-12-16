@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createTerminalResizeSync,
+  proposeTerminalSize,
   syncTerminalSize,
   type TerminalResizeTarget,
 } from '../../src/renderer/src/components/terminal-resize.ts'
@@ -93,6 +94,7 @@ const createHarness = (
   return {
     container,
     term,
+    fit,
     screen,
     frames,
     resizeEvents,
@@ -115,7 +117,7 @@ const createHarness = (
 }
 
 describe('syncTerminalSize', () => {
-  it('returns null until the container is visible and FitAddon can measure cells', () => {
+  it('returns null until the container has layout and FitAddon can measure cells', () => {
     const h = createHarness(0, 700)
     expect(
       syncTerminalSize({
@@ -129,6 +131,28 @@ describe('syncTerminalSize', () => {
     h.setCellsMeasured(false)
     h.sync.run()
     expect(h.resizeEvents).toEqual([])
+  })
+
+  it('proposes and applies Stage dimensions under visibility:hidden while skipping display:none', () => {
+    // Chat view keeps layout (clientWidth/clientHeight > 0) with visibility:hidden.
+    const chatHidden = createHarness(1440, 820)
+    expect(proposeTerminalSize({ container: chatHidden.container, fit: chatHidden.fit })).toEqual({
+      cols: expectedCols(1440),
+      rows: expectedRows(820),
+    })
+    chatHidden.sync.run()
+    expect(chatHidden.term.cols).toBe(expectedCols(1440))
+    expect(chatHidden.term.rows).toBe(expectedRows(820))
+    expect(chatHidden.resizeEvents).toEqual([
+      { cols: expectedCols(1440), rows: expectedRows(820), force: false },
+    ])
+
+    // display:none removes layout (zero client size) and must still be skipped safely.
+    const noneHidden = createHarness(0, 0)
+    expect(proposeTerminalSize({ container: noneHidden.container, fit: noneHidden.fit })).toBeNull()
+    noneHidden.sync.run()
+    expect(noneHidden.resizeEvents).toEqual([])
+    expect(noneHidden.frames.size).toBe(0)
   })
 })
 

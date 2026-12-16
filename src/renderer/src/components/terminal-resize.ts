@@ -36,6 +36,18 @@ const isScreenPainted = (term: TerminalResizeTarget, cols: number) => {
   return Math.abs(Number.parseFloat(screen.style.width) - expectedWidth) <= 1
 }
 
+export const proposeTerminalSize = ({
+  container,
+  fit,
+}: Pick<TerminalResizeSyncOptions, 'container' | 'fit'>): { cols: number; rows: number } | null => {
+  if (container.clientWidth <= 0 || container.clientHeight <= 0) return null
+  try {
+    return fit.proposeDimensions() ?? null
+  } catch {
+    return null
+  }
+}
+
 export const syncTerminalSize = ({
   container,
   term,
@@ -47,11 +59,10 @@ export const syncTerminalSize = ({
   matched: boolean
   painted: boolean
 } | null => {
-  if (container.clientWidth <= 0 || container.clientHeight <= 0) return null
+  const target = proposeTerminalSize({ container, fit })
+  if (!target) return null
 
   try {
-    const target = fit.proposeDimensions()
-    if (!target) return null
     if (force || term.cols !== target.cols || term.rows !== target.rows) {
       fit.fit()
     }
@@ -93,8 +104,8 @@ export const createTerminalResizeSync = ({
   const attempt = () => {
     frame = null
     if (disposed || !isActive()) return
-    // Wait for visibility/layout to reschedule while hidden instead of burning retries
-    // or dropping pendingForce.
+    // Wait for layout (e.g. display:none) to reschedule instead of burning retries or
+    // dropping pendingForce; visibility:hidden containers still have measurable layout.
     if (container.clientWidth <= 0 || container.clientHeight <= 0) return
     const force = pendingForce
     const result = syncTerminalSize({ container, term, fit, force })

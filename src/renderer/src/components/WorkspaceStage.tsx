@@ -231,7 +231,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
             <>
               <div
                 ref={terminalWrapRef}
-                className={cn('absolute inset-0', chatActive && 'hidden')}
+                className={cn('absolute inset-0', chatActive && 'invisible pointer-events-none')}
                 aria-hidden={chatActive}
               >
                 <Suspense fallback={<div className="h-full w-full bg-terminal" />}>
