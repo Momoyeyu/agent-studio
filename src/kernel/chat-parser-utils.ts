@@ -2,9 +2,11 @@ import { createHash } from 'node:crypto'
 import type {
   ChatDeliveryInfo,
   ChatDividerInfo,
+  ChatErrorInfo,
   ChatItemKind,
   ChatToolCallInfo,
 } from '../shared/chat-types.ts'
+import { summarizeChatError } from './chat-error-summary.ts'
 
 export const MAX_LINE_BYTES = 512 * 1024
 export const MAX_PARTIAL_BYTES = 256 * 1024
@@ -26,6 +28,7 @@ export interface ParsedChatItem {
   tool?: ChatToolCallInfo
   deliveries?: ChatDeliveryInfo[]
   divider?: ChatDividerInfo
+  error?: ChatErrorInfo
   outgoingHint?: OutgoingStudioHint
   toolUseId?: string
   isToolResult?: boolean
@@ -294,6 +297,28 @@ export const createToolCall = (
 }
 
 export const extractOversizedLineHint = (line: string): ParsedChatItem[] => {
+  if (/"isApiErrorMessage"\s*:\s*true/.test(line) && /"type"\s*:\s*"assistant"/.test(line)) {
+    const uuid = /"uuid"\s*:\s*"([^"\\]{1,128})"/.exec(line)?.[1]
+    const rawText = /"text"\s*:\s*"((?:[^"\\]|\\.){1,4000})/.exec(line)?.[1] ?? ''
+    let text = 'API 请求失败（错误记录过大，已省略部分内容）'
+    if (rawText) {
+      try {
+        text = JSON.parse(`"${rawText}"`) as string
+      } catch {
+        text = rawText
+      }
+    }
+    const error = summarizeChatError(text, 'api')
+    return [
+      {
+        sourceId: `error:${uuid || hashId(line.slice(0, 4096))}`,
+        kind: 'system',
+        created_at: null,
+        text: error.title,
+        error,
+      },
+    ]
+  }
   const toolUseId =
     /"tool_use_id"\s*:\s*"([^"\\]{1,128})"/.exec(line)?.[1] ??
     /"call_id"\s*:\s*"([^"\\]{1,128})"/.exec(line)?.[1]

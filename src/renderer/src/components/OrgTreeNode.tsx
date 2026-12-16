@@ -32,7 +32,11 @@ import type {
   NodeMovePosition,
 } from '../../../shared/types.ts'
 import { resolveTopologyRole } from '../node-settings-form.ts'
-import { formatBadgeCount } from '../workspace-badges.ts'
+import {
+  formatBadgeCount,
+  formatNodeStatusLabel,
+  resolveNodeDotStatus,
+} from '../workspace-badges.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
 
 export interface OrgTreeParentHandlers {
@@ -335,7 +339,13 @@ export const OrgTreeNode = memo(function OrgTreeNode({
               </IconButton>
             }
             badge={renderRowBadge(node, interaction, isDropInside, '移至其下')}
-            trailing={<StatusDot status={node.status} size="sm" />}
+            trailing={
+              <StatusDot
+                status={resolveNodeDotStatus(node)}
+                size="sm"
+                title={formatNodeStatusLabel(node)}
+              />
+            }
           />
         </ContextMenuTrigger>
 
