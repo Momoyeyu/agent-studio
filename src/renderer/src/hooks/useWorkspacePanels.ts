@@ -2,6 +2,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { useToast } from '@/ui'
 import { clampReportsOverlayWidth, REPORTS_OVERLAY_DEFAULT_WIDTH } from '../reports-layout.ts'
 import {
+  hasWorkspaceScopeChanged,
   parseReportsPanelOpen,
   parseReportsPanelWidth,
   parseReportsScope,
@@ -200,10 +201,22 @@ const useReportsPanelState = (projectId: string | null) => {
 
 export const useWorkspacePanels = (
   toast: ReturnType<typeof useToast>,
-  projectId: string | null
+  projectId: string | null,
+  taskId: string | null = null,
+  reportsLastReadByTask: Readonly<Record<string, number | null>> = {}
 ) => {
   const sidebarState = useSidebarPanelState()
   const reportsState = useReportsPanelState(projectId)
+  const { collapseReportsPanel } = reportsState
+  const scopeRef = useRef({ projectId, taskId })
+
+  useEffect(() => {
+    const next = { projectId, taskId }
+    if (!hasWorkspaceScopeChanged(scopeRef.current, next)) return
+    scopeRef.current = next
+    collapseReportsPanel()
+  }, [projectId, taskId, collapseReportsPanel])
+
   const { resetWidth: resetSidebarWidth } = sidebarState.sidebar
   const { setSidebarOpen } = sidebarState
   const { resetReportsPanelWidth, setReportsPanelOpen } = reportsState
@@ -237,8 +250,9 @@ export const useWorkspacePanels = (
       collapseReportsPanel: reportsState.collapseReportsPanel,
       reportsScope: reportsState.reportsScope,
       setReportsScope: reportsState.setReportsScope,
+      reportsLastReadByTask,
       resetLayout,
     }),
-    [sidebarState, reportsState, resetLayout]
+    [sidebarState, reportsState, reportsLastReadByTask, resetLayout]
   )
 }
