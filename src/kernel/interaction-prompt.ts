@@ -13,6 +13,7 @@ import {
   ESC_INTERRUPT_RE,
   ESC_TO_CANCEL_RE,
   findBottomRegion,
+  findPersistentComposer,
   HORIZONTAL_BOX_BORDER_RE,
   HORIZONTAL_RULE_RE,
   IDLE_HINT_RE,
@@ -43,6 +44,7 @@ import {
 export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
+const COMMAND_ECHO_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?>\s*\/\S/
 const DECISION_OPTION_ROW_RE =
   /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Update\b|Type something|Sign in\b|Log in\b)/i
 
@@ -97,7 +99,8 @@ const isTurnBoundaryLine = (line: string): boolean =>
   STUDIO_MESSAGE_BOUNDARY_RE.test(line) ||
   IDLE_HINT_RE.test(line) ||
   INTERRUPTED_BOUNDARY_RE.test(line) ||
-  BARE_INPUT_PROMPT_RE.test(line)
+  BARE_INPUT_PROMPT_RE.test(line) ||
+  COMMAND_ECHO_RE.test(line)
 
 const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
   if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line)) {
@@ -212,11 +215,12 @@ const matchDialogPrompt = (
     considerPrompt(scan, kind, 3, i, streamedToolOutput)
   }
   if (isAssistantProse) return false
+  // Picker/cancel footers are shared by local menus (/model, /help, autocomplete), so they only
+  // supply dialog context; trust, permission, login, question, or decision options decide the kind.
   if (PICKER_BLOCKER_RE.test(line)) {
     scan.sawDialogCue = true
     scan.sawStrongDialogCue = true
     scan.sawPickerCue = true
-    considerPrompt(scan, 'modal', 1, i)
   } else if (ESC_TO_CANCEL_RE.test(line)) {
     const dialogAbove = hasDialogContextAbove(recent, i, minIndex)
     if (
@@ -229,7 +233,6 @@ const matchDialogPrompt = (
     scan.sawDialogCue = true
     scan.sawPickerCue = true
     if (dialogAbove) scan.sawStrongDialogCue = true
-    considerPrompt(scan, 'modal', 1, i)
   }
   return false
 }
@@ -269,11 +272,13 @@ const detectInteractivePromptLines = (
 ): InteractivePromptMatch | null => {
   if (nonEmpty.length === 0 || busyScreen) return null
   const recent = nonEmpty.slice(-28)
-  const lastIndex = recent.length - 1
-  if (lastIndex < 0) return null
   const { composerTop, scanEnd } = findBottomRegion(recent)
   if (composerTop >= 0 || scanEnd < 0) return null
-  if (hasLocalSettingsMenu(recent, scanEnd)) return null
+  if (hasComposerAutocomplete(recent, composerTop) || hasLocalSettingsMenu(recent, scanEnd)) {
+    return null
+  }
+  const composer = findPersistentComposer(recent)
+  const composerBelowMenu = composer && composer.bottom < scanEnd ? composer : null
   const minIndex = Math.max(0, scanEnd - 22)
 
   const scan: DialogScan = {
@@ -290,6 +295,10 @@ const detectInteractivePromptLines = (
   }
 
   for (let i = scanEnd; i >= minIndex; i -= 1) {
+    if (composerBelowMenu && i === composerBelowMenu.bottom) {
+      i = composerBelowMenu.top
+      continue
+    }
     const line = recent[i] ?? ''
     const depth = scanEnd - i
     if (isHardScanBoundary(line, scan)) break
@@ -307,16 +316,10 @@ const detectInteractivePromptLines = (
   ) {
     scan.best = null
   }
-  // Only fall back to a generic modal when a boxed menu presents decision-style choices;
-  // bare numbered/cursor lists without permission, trust, login, or question cues stay silent.
-  if (
-    !scan.best &&
-    scan.menuCursorIndex >= 0 &&
-    scan.sawStrongDialogCue &&
-    scan.decisionOptions >= 2
-  ) {
-    considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)
-  }
+  // Generic modal fallback requires decision-style choices; bare numbered/cursor lists stay silent.
+  const hasDecisionMenu =
+    scan.menuCursorIndex >= 0 && scan.sawStrongDialogCue && scan.decisionOptions >= 2
+  if (!scan.best && hasDecisionMenu) considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)
   const match = scan.best
   if (!match) return null
 
@@ -378,11 +381,7 @@ export const isPromptReady = (
   options: { preRendered?: boolean } = {}
 ): boolean =>
   isPromptReadyLines(
-    normalizeScreenLines(tailRaw, {
-      preRendered: options.preRendered,
-      lines: 30,
-      maxBytes: 8192,
-    }),
+    normalizeScreenLines(tailRaw, { preRendered: options.preRendered, lines: 30, maxBytes: 8192 }),
     capabilities
   )
 
