@@ -448,6 +448,11 @@ export class PtyManager {
     }
   }
 
+  private syncLatestSize(nodeId: string, expected: LiveNode): void {
+    const latest = this.liveNodes.get(nodeId) === expected ? this.nodeSizes.get(nodeId) : null
+    if (latest) this.resize(nodeId, latest.cols, latest.rows)
+  }
+
   private registerSpawnedNode(liveNode: LiveNode, startedAt: number): void {
     const { nodeId, logPath } = liveNode
     this.screen.attach(liveNode)
@@ -467,6 +472,7 @@ export class PtyManager {
     this.readiness.setStatus(nodeId, 'starting', null)
     this.attachPtyListeners(liveNode)
     this.drafts.scheduleRestore(liveNode)
+    this.syncLatestSize(nodeId, liveNode)
   }
 
   private reuseRunningProcess(node: AgentNode): boolean {
@@ -486,6 +492,7 @@ export class PtyManager {
         last_active_at: Date.now(),
       })
       this.events.onNodesChanged(node.task_id)
+      this.syncLatestSize(node.id, existing)
       return true
     }
     // Take over from a stale or user-stopping liveNode; its isCurrentLiveNode guard is now void.
