@@ -248,15 +248,46 @@ describe('composer IME anti-flicker source contracts', () => {
     expect(editorSource).toContain('compositionRange={compositionRange}')
   })
 
-  it('decorates the composing range with paint-only underline and background without layout-shifting properties', () => {
+  it('layers the preview above the textarea while keeping pointer events and the mention popup unobstructed', () => {
+    const popupSource = readFileSync(
+      new URL('../../src/renderer/src/components/chat/ChatImageMentionPopup.tsx', import.meta.url),
+      'utf8'
+    )
+    const previewRootClass =
+      previewSource.match(/data-testid="chat-composer-preview"[\s\S]*?'([^']+)'/)?.[1] ?? ''
+    expect(previewRootClass).toContain('z-10')
+    expect(previewRootClass).toContain('pointer-events-none')
+    expect(popupSource).toContain('z-30')
+  })
+
+  it('masks the native marked-text highlight with an opaque background without shifting glyph metrics', () => {
     const match = previewSource.match(/COMPOSING_SEGMENT_CLASS\s*=\s*'([^']+)'/)
     expect(match).not.toBeNull()
     const classes = match?.[1] ?? ''
-    expect(classes).toContain('underline')
-    expect(classes).toContain('bg-accent-soft')
-    for (const forbidden of ['px-', 'py-', 'p-', 'm-', 'border', 'font-', 'leading-', 'text-[']) {
-      expect(classes.split(/\s+/).some((token) => token.startsWith(forbidden))).toBe(false)
+    const tokens = classes.split(/\s+/)
+    expect(tokens).toContain('underline')
+    expect(tokens).toContain('bg-selected')
+    expect(tokens).toContain('text-ink')
+    expect(tokens).toContain('-ml-[1px]')
+    expect(tokens).toContain('pl-[1px]')
+    expect(tokens).not.toContain('bg-accent-soft')
+    for (const forbidden of [
+      'px-',
+      'py-',
+      'pr-',
+      'p-',
+      'mx-',
+      'my-',
+      'mr-',
+      'm-',
+      'border',
+      'font-',
+      'leading-',
+      'text-[',
+    ]) {
+      expect(tokens.some((token) => token.startsWith(forbidden))).toBe(false)
     }
+    expect(tokens.some((token) => token.startsWith('-') && token !== '-ml-[1px]')).toBe(false)
     expect(previewSource).toContain('data-composing={segment.composing')
   })
 })
