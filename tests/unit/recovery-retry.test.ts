@@ -222,6 +222,26 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(db2.getRecoveryEntry(root.id)?.state).toBe('continued')
   })
 
+  it('does not re-queue a leftover failed entry after the user manually stopped the node', async () => {
+    const { db, root, driver, manager } = setup({ state: 'failed' })
+    db.updateNode(root.id, { status: 'stopped', exit_code: null })
+    await manager.start({ auto: true })
+    expect(driver.calls.start).toBe(0)
+    expect(db.getRecoveryEntry(root.id)?.state).toBe('failed')
+    expect(db.hasPendingRecoveryEntries()).toBe(false)
+  })
+
+  it('does not re-queue a leftover failed entry after the node exited cleanly', async () => {
+    for (const exitCode of [0, 143]) {
+      const { db, root, driver, manager } = setup({ state: 'failed' })
+      db.updateNode(root.id, { status: 'exited', exit_code: exitCode })
+      await manager.start({ auto: true })
+      expect(driver.calls.start).toBe(0)
+      expect(db.getRecoveryEntry(root.id)?.state).toBe('failed')
+      expect(db.hasPendingRecoveryEntries()).toBe(false)
+    }
+  })
+
   it('retries a transient pty.start failure once and restores', async () => {
     vi.useFakeTimers()
     const { db, root, driver, manager } = setup()
