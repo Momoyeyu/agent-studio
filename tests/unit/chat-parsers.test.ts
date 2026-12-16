@@ -269,6 +269,137 @@ describe('Claude transcript parser', () => {
     expect(parsed[0]?.original_bytes).toBe(Buffer.byteLength(huge, 'utf8'))
     expect(Buffer.byteLength(parsed[0]?.text ?? '', 'utf8')).toBeLessThan(MAX_FIELD_BYTES + 64)
   })
+
+  it('turns Claude API error records into standalone inline error items with concise titles', () => {
+    const tooLarge = parseClaudeLine(
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'api-1',
+        timestamp: TS,
+        isApiErrorMessage: true,
+        message: {
+          role: 'assistant',
+          model: '<synthetic>',
+          stop_reason: null,
+          content: [
+            {
+              type: 'text',
+              text: 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.2.content.0.image.source.base64: image exceeds 5 MB maximum: 7340032 bytes > 5242880 bytes"}}',
+            },
+          ],
+        },
+      })
+    )
+    expect(tooLarge).toHaveLength(1)
+    expect(tooLarge[0]).toMatchObject({
+      sourceId: 'error:api-1',
+      kind: 'system',
+      text: 'API 错误 400 · 图片尺寸或体积超出模型限制',
+      error: {
+        title: 'API 错误 400 · 图片尺寸或体积超出模型限制',
+      },
+    })
+    expect(tooLarge[0]?.error?.detail).toContain('7340032 bytes')
+    expect(tooLarge[0]?.error?.title).not.toContain('{')
+
+    const unsupported = parseClaudeLine(
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'api-2',
+        message: {
+          role: 'assistant',
+          model: '<synthetic>',
+          content: [
+            {
+              type: 'text',
+              text: 'API Error: 400 {"error":{"message":"this model does not support image input"}}',
+            },
+          ],
+        },
+      })
+    )
+    expect(unsupported[0]?.error?.title).toBe('API 错误 400 · 当前模型或代理不支持图片输入')
+
+    const aborted = parseClaudeLine(
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'api-3',
+        isApiErrorMessage: true,
+        message: {
+          role: 'assistant',
+          model: '<synthetic>',
+          content: [{ type: 'text', text: 'API Error: Request was aborted.' }],
+        },
+      })
+    )
+    expect(aborted[0]?.error?.title).toBe('API 错误 · 请求已中止')
+  })
+
+  it('surfaces system error records and drops synthetic No response requested placeholders', () => {
+    const sys = parseClaudeLine(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'error',
+        level: 'error',
+        uuid: 'sys-err',
+        timestamp: TS,
+        content: 'Failed to read image: unsupported image format',
+      })
+    )
+    expect(sys[0]).toMatchObject({
+      sourceId: 'error:sys-err',
+      kind: 'system',
+      error: { title: '错误 · 当前模型或代理不支持图片输入' },
+    })
+
+    const nrr = parseClaudeLine(
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'nrr-1',
+        message: {
+          role: 'assistant',
+          model: '<synthetic>',
+          stop_reason: 'end_turn',
+          content: [{ type: 'text', text: 'No response requested.' }],
+        },
+      })
+    )
+    expect(nrr).toEqual([])
+  })
+
+  it('marks error tool_result blocks and recovers oversized API error lines', () => {
+    const failed = parseClaudeLine(
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-err',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 'toolu_img',
+              is_error: true,
+              content: 'Error: Could not process image: invalid PNG header',
+            },
+          ],
+        },
+      })
+    )
+    expect(failed[0]).toMatchObject({
+      toolUseId: 'toolu_img',
+      isToolResult: true,
+      tool: { status: 'error', output_tail: 'Error: Could not process image: invalid PNG header' },
+    })
+
+    const oversized = `{"type":"assistant","isApiErrorMessage":true,"uuid":"api-big","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 413 image exceeds 5 MB maximum ${'x'.repeat(600 * 1024)}"}]}}`
+    const hint = extractOversizedLineHint(oversized)
+    expect(hint).toHaveLength(1)
+    expect(hint[0]).toMatchObject({
+      sourceId: 'error:api-big',
+      kind: 'system',
+      error: { title: 'API 错误 413 · 图片尺寸或体积超出模型限制' },
+    })
+  })
 })
 
 describe('Codex transcript parser', () => {

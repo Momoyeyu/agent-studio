@@ -5,6 +5,7 @@ import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/ch
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { ChatErrorRow } from './ChatErrorRow.tsx'
 import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
 import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
 import { ChatProcessGroup } from './ChatProcessGroup.tsx'
@@ -119,14 +120,19 @@ const UserBubble = ({
   )
 }
 
-const AssistantResult = ({ item }: { item: ChatTimelineItem }) => (
-  <div>
-    <ChatMarkdown text={item.text} truncated={item.truncated} showCodeCopy />
-    <div className="mt-1 flex items-center select-none">
-      <ChatCopyButton text={item.text} />
+const AssistantResult = ({ item }: { item: ChatTimelineItem }) => {
+  const isCommentary = item.turn_role === 'process'
+  return (
+    <div className="group/msg">
+      <ChatMarkdown text={item.text} truncated={item.truncated} showCodeCopy={!isCommentary} />
+      {!isCommentary && (
+        <div className="mt-1 flex items-center opacity-0 transition-opacity select-none focus-within:opacity-100 group-hover/msg:opacity-100">
+          <ChatCopyButton text={item.text} />
+        </div>
+      )}
     </div>
-  </div>
-)
+  )
+}
 
 interface EntryBodyProps {
   entry: ChatTimelineEntry
@@ -147,6 +153,7 @@ const EntryBody = ({
     return <ChatProcessGroup items={entry.items} nodes={nodes} onSelectNode={onSelectNode} />
   }
   const { item } = entry
+  if (item.error) return <ChatErrorRow error={item.error} />
   const divider = timelineDividerData(item)
   if (divider) return <SegmentDivider segment={divider} />
   if (item.outgoing) {
@@ -182,6 +189,7 @@ interface ChatTimelineProps {
   echoes: LocalChatEcho[]
   projectRootDir: string | null
   nodes: readonly ChatNodeLookup[]
+  turnActive?: boolean
   onSelectNode?: (nodeId: string) => void
   onEditPrompt?: (text: string) => void
 }
@@ -192,15 +200,16 @@ export const ChatTimeline = memo(function ChatTimeline({
   echoes,
   projectRootDir,
   nodes,
+  turnActive = false,
   onSelectNode,
   onEditPrompt,
 }: ChatTimelineProps) {
-  const entries = useMemo(() => buildChatEntries(items), [items])
+  const entries = useMemo(() => buildChatEntries(items, { turnActive }), [items, turnActive])
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
   let lastSegmentId: string | null = null
 
   return (
-    <div className="space-y-3.5 select-text">
+    <div className="space-y-3 select-text">
       {entries.map((entry) => {
         const first = entry.kind === 'item' ? entry.item : entry.items[0]
         const segId = first?.segment_id ?? null

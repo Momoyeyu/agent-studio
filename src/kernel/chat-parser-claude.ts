@@ -1,3 +1,5 @@
+import type { ChatErrorInfo } from '../shared/chat-types.ts'
+import { summarizeChatError } from './chat-error-summary.ts'
 import {
   asObject,
   asString,
@@ -91,6 +93,35 @@ const compactDividerItem = (
   divider: { kind: 'compact' },
 })
 
+const errorItem = (
+  sourceId: string,
+  createdAt: number | null,
+  error: ChatErrorInfo
+): ParsedChatItem => ({
+  sourceId: `error:${sourceId}`,
+  kind: 'system',
+  created_at: createdAt,
+  text: error.title,
+  error,
+})
+
+const isSyntheticAssistant = (record: Record<string, unknown>): boolean =>
+  asString(asObject(record.message)?.model) === '<synthetic>'
+
+const isApiErrorRecord = (record: Record<string, unknown>): boolean =>
+  record.isApiErrorMessage === true ||
+  (isSyntheticAssistant(record) &&
+    extractBlocksText(asObject(record.message)?.content).text.trimStart().startsWith('API Error:'))
+
+const systemErrorText = (record: Record<string, unknown>): string => {
+  const content = record.content
+  if (typeof content === 'string') return content.trim()
+  const message = record.message ?? record.error ?? asObject(content)?.text
+  if (typeof message === 'string') return message.trim()
+  const obj = asObject(message) ?? asObject(record.error)
+  return (asString(obj?.message) || extractBlocksText(content).text).trim()
+}
+
 const parseUserRecord = (
   record: Record<string, unknown>,
   createdAt: number | null,
@@ -175,12 +206,19 @@ const claudeTurnRole = (record: Record<string, unknown>): ParsedChatItem['turnRo
   return stopReason === 'tool_use' ? 'process' : undefined
 }
 
+const NO_RESPONSE_REQUESTED_RE = /^No response requested\.?$/i
+
 const parseAssistantRecord = (
   record: Record<string, unknown>,
   createdAt: number | null,
   lineHash: string
 ): ParsedChatItem[] => {
   const content = asObject(record.message)?.content
+  const recordId = asString(record.uuid) || lineHash
+  if (isApiErrorRecord(record)) {
+    const raw = extractBlocksText(content).text.trim() || 'API request failed'
+    return [errorItem(recordId, createdAt, summarizeChatError(raw, 'api'))]
+  }
   if (!Array.isArray(content)) return []
   const turnRole = claudeTurnRole(record)
   const out: ParsedChatItem[] = []
@@ -188,10 +226,11 @@ const parseAssistantRecord = (
   for (const entry of content) {
     const block = asObject(entry)
     if (!block) continue
-    const sourceId = `${asString(record.uuid) || lineHash}:${index++}`
+    const sourceId = `${recordId}:${index++}`
     if (block.type === 'text') {
       const raw = asString(block.text).trim()
       if (!raw) continue
+      if (isSyntheticAssistant(record) && NO_RESPONSE_REQUESTED_RE.test(raw)) continue
       const capped = capField(raw)
       out.push({
         sourceId,
@@ -255,6 +294,17 @@ const parseClaudeRecord = (line: string, state: ClaudeParseState): ParsedChatIte
         const boundaryId = asString(record.uuid) || lineHash
         state.pendingCompactId = boundaryId
         return [compactDividerItem(`compact:${boundaryId}`, createdAt, '')]
+      }
+      if (record.level === 'error' || /error/i.test(subtype)) {
+        const raw = systemErrorText(record)
+        if (!raw) return []
+        return [
+          errorItem(
+            asString(record.uuid) || lineHash,
+            createdAt,
+            summarizeChatError(raw, 'system')
+          ),
+        ]
       }
       return []
     }

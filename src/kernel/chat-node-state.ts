@@ -349,6 +349,9 @@ export class ChatNodeState {
       if (parsed.divider && !existing.divider) {
         existing.divider = parsed.divider
       }
+      if (parsed.error && !existing.error) {
+        existing.error = parsed.error
+      }
       return { item: existing, created: false }
     }
     if (this.lastGroupSegmentId !== segment.id) {
@@ -372,6 +375,7 @@ export class ChatNodeState {
       ...(parsed.tool ? { tool: { ...parsed.tool } } : {}),
       ...(parsed.deliveries ? { deliveries: parsed.deliveries } : {}),
       ...(parsed.divider ? { divider: parsed.divider } : {}),
+      ...(parsed.error ? { error: parsed.error } : {}),
       ...(groupId ? { group_id: groupId } : {}),
       ...(parsed.turnRole ? { turn_role: parsed.turnRole } : {}),
       ...(parsed.truncated ? { truncated: true } : {}),
