@@ -3,7 +3,6 @@ import { stripTerminalInputControls } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
-import { staticModelFields } from './model-discovery.ts'
 import {
   clearTimer,
   isCurrentLiveNode,
@@ -24,6 +23,7 @@ import {
   startSessionCapture,
 } from './session-capture.ts'
 import { SessionClaimGuard } from './session-claim-guard.ts'
+import { SessionModelTracker } from './session-model-tracker.ts'
 import { createPeerLineageInspector, type PeerLineageSubject } from './session-peer-lineage.ts'
 import { normalizeCwdKey, SameCwdStartupLock } from './session-startup-lock.ts'
 
@@ -50,6 +50,8 @@ type CaptureOverrides = Omit<
   | 'checkPeerLineage'
   | 'onClaimedCandidate'
   | 'hasResumeSignal'
+  | 'hasModelCommandSignal'
+  | 'initialModel'
   | 'onCapture'
   | 'onModelDetected'
 >
@@ -59,7 +61,7 @@ export class SessionBindingArbiter {
   private readonly startupLock: SameCwdStartupLock
   private readonly peerLineage = createPeerLineageInspector()
   private readonly claims: SessionClaimGuard
-  private readonly modelSessionIds = new Map<string, string>()
+  private readonly models = new SessionModelTracker()
 
   constructor(
     private readonly db: StudioDb,
@@ -122,7 +124,11 @@ export class SessionBindingArbiter {
     const now = Date.now()
     liveNode.lastPromptSubmitAt = now
     const normalized = normalizeSessionPromptText(rawText)
-    if (rawText.trimStart().startsWith('/') || normalized.startsWith('/')) {
+    const trimmed = rawText.trimStart()
+    if (trimmed.startsWith('/') || normalized.startsWith('/')) {
+      if (/^\/model(?:\s|$)/i.test(trimmed) || /^\/model(?:\s|$)/i.test(normalized)) {
+        this.models.noteModelCommand(liveNode.nodeId, now)
+      }
       this.noteSessionSwitchSignal(liveNode)
     } else if (normalized.length >= 2) {
       liveNode.sessionCapture?.noteSessionSignal()
@@ -171,9 +177,18 @@ export class SessionBindingArbiter {
   ): SessionCaptureHandle | null {
     const nodeId = node.id
     const isEntryActive = () => !options.signal.aborted && options.isActive()
+    const initialModel = options.trackModel
+      ? this.models.buildInitialModel(
+          this.db,
+          nodeId,
+          node,
+          options.initialSessionId?.trim() || null
+        )
+      : null
     return startSessionCapture({
       ...options,
       cwd: node.cwd,
+      initialModel,
       getChildPid: () => options.getLiveRef()?.proc.pid,
       getOutput: () => {
         const entry = options.getLiveRef()
@@ -189,41 +204,21 @@ export class SessionBindingArbiter {
         const entry = options.getLiveRef()
         return Boolean(entry && entry.lastSessionSignalAt >= entry.startedAt)
       },
+      hasModelCommandSignal: () => this.models.hasModelCommandSignal(nodeId),
       onCapture: (sessionId, file) => {
-        if (!isEntryActive()) return
-        const claim = claimNodeSession(this.db, nodeId, sessionId)
-        if (!claim.ok) {
-          if (claim.reason === 'claimed') {
-            this.notifyClaimedHolder(nodeId, sessionId, claim.holder.name)
-          }
-          return
-        }
-        const entry = options.getLiveRef()
-        const target = entry ?? this.provisional.get(nodeId)
-        if (target) {
-          const changed = target.boundSessionId !== sessionId
-          target.boundSessionId = sessionId
-          if (file) target.boundFile = file
-          target.boundAt = Date.now()
-          target.hasCapturedSessionSinceStart = true
-          if (changed && entry) entry.pendingSwitchAt = 0
-        }
-        if (claim.changed) {
-          const current = this.db.getNode(nodeId)
-          if (current) {
-            this.dropStaleSessionModel(nodeId, current, sessionId)
-            this.onNodesChanged(current.task_id)
-          }
-        }
-        this.wakeUncapturedSameCwdPeers(nodeId, node.cwd)
+        if (isEntryActive())
+          this.handleSessionCapture(nodeId, node.cwd, sessionId, file, options.getLiveRef)
       },
       onModelDetected: options.trackModel
-        ? (model) => {
+        ? (model, meta) => {
             if (!isEntryActive()) return
             const current = this.db.getNode(nodeId)
             if (!current) return
-            const sessionId = options.getLiveRef()?.boundSessionId ?? current.session_id
-            if (sessionId) this.modelSessionIds.set(nodeId, sessionId)
+            this.models.recordDetected(
+              nodeId,
+              options.getLiveRef()?.boundSessionId ?? current.session_id,
+              meta
+            )
             if (current.detected_model === model && current.detected_model_source === 'session') {
               return
             }
@@ -237,15 +232,42 @@ export class SessionBindingArbiter {
     })
   }
 
-  private dropStaleSessionModel(nodeId: string, node: AgentNode, nextSessionId: string): void {
-    if (node.detected_model_source !== 'session') return
-    const ownerSession = this.modelSessionIds.get(nodeId) ?? node.session_id?.trim()
-    if (ownerSession && ownerSession === nextSessionId) {
-      this.modelSessionIds.set(nodeId, nextSessionId)
+  private handleSessionCapture(
+    nodeId: string,
+    cwd: string,
+    sessionId: string,
+    file: string | undefined,
+    getLiveRef: () => LiveNode | null
+  ): void {
+    const claim = claimNodeSession(this.db, nodeId, sessionId)
+    if (!claim.ok) {
+      if (claim.reason === 'claimed') {
+        this.notifyClaimedHolder(nodeId, sessionId, claim.holder.name)
+      }
       return
     }
-    this.modelSessionIds.delete(nodeId)
-    this.db.updateNode(nodeId, staticModelFields(this.db, node))
+    const entry = getLiveRef()
+    const target = entry ?? this.provisional.get(nodeId)
+    if (target) {
+      const changed = target.boundSessionId !== sessionId
+      target.boundSessionId = sessionId
+      if (file) target.boundFile = file
+      target.boundAt = Date.now()
+      target.hasCapturedSessionSinceStart = true
+      if (changed && entry) entry.pendingSwitchAt = 0
+    }
+    if (claim.changed) {
+      const current = this.db.getNode(nodeId)
+      if (current) {
+        this.dropStaleSessionModel(nodeId, current, sessionId)
+        this.onNodesChanged(current.task_id)
+      }
+    }
+    this.wakeUncapturedSameCwdPeers(nodeId, cwd)
+  }
+
+  private dropStaleSessionModel(nodeId: string, node: AgentNode, nextSessionId: string): void {
+    this.models.dropStale(this.db, nodeId, node, nextSessionId)
   }
 
   private isSessionClaimedByOther(nodeId: string, sessionId: string): boolean {

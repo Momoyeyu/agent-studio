@@ -17,6 +17,17 @@ export interface SessionCaptureCandidate {
   source?: 'stdout' | 'file' | 'registry'
 }
 
+export interface InitialSessionModel {
+  sessionId: string
+  model: string
+  switchedAt: number
+}
+
+export interface DetectedModelMeta {
+  explicit?: boolean
+  switchedAt?: number
+}
+
 export interface SessionCaptureInput {
   spec: SessionCaptureSpec | undefined
   brand?: string
@@ -24,6 +35,7 @@ export interface SessionCaptureInput {
   cwd: string
   startedAt: number
   initialSessionId?: string | null
+  initialModel?: InitialSessionModel | null
   expectedInitialSessionId?: string | null
   getChildPid?: () => number | null | undefined
   getOutput: () => string
@@ -37,7 +49,8 @@ export interface SessionCaptureInput {
   checkPeerLineage?: (file: string, id: string, mtimeMs: number) => PeerLineageVerdict
   onClaimedCandidate?: (sessionId: string) => void
   hasResumeSignal?: () => boolean
-  onModelDetected?: (model: string) => void
+  hasModelCommandSignal?: () => boolean
+  onModelDetected?: (model: string, meta?: DetectedModelMeta) => void
 }
 
 export interface SessionCaptureHandle {
