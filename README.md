@@ -104,7 +104,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
   </tr>
 </table>
 
-<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v__PENDING_VERSION__ passes __PENDING_TEST_COUNT__ automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v__PENDING_VERSION__.</sub>
+<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v0.7.6 passes 829 automated tests and a __PENDING_UPGRADE_GATE__ lossless upgrade gate from v0.6.3 → v0.7.6.</sub>
 
 ---
 
@@ -114,7 +114,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon) — v__PENDING_VERSION__**: open `Agent-Studio-__PENDING_VERSION__-arm64.dmg` (__PENDING_DMG_MIB__) and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
+- **macOS (Apple Silicon) — v0.7.6**: open `Agent-Studio-0.7.6-arm64.dmg` (123.3 MiB) and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
 - **Windows 11 (x64)**: v0.6.3 remains the latest Windows build (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page); the new build follows. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
 
 **From source** (requires **Node.js 24+** and **pnpm 10+**):

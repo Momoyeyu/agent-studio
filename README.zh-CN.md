@@ -104,7 +104,7 @@
   </tr>
 </table>
 
-<sub>工程数据（macOS）：45 个节点冷恢复只要 0.84 秒，也可选退出时保留后台运行、重开约 0.4 秒连回团队；应用资源体积缩小 88%。v__PENDING_VERSION__ 通过 __PENDING_TEST_COUNT__ 项自动化测试与 v0.6.3 → v__PENDING_VERSION__ 无损升级 10/10 验收。</sub>
+<sub>工程数据（macOS）：45 个节点冷恢复只要 0.84 秒，也可选退出时保留后台运行、重开约 0.4 秒连回团队；应用资源体积缩小 88%。v0.7.6 通过 829 项自动化测试与 v0.6.3 → v0.7.6 无损升级 __PENDING_UPGRADE_GATE__ 验收。</sub>
 
 ---
 
@@ -114,7 +114,7 @@
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）— v__PENDING_VERSION__**：打开 `Agent-Studio-__PENDING_VERSION__-arm64.dmg`（__PENDING_DMG_MIB__），把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
+- **macOS（Apple Silicon）— v0.7.6**：打开 `Agent-Studio-0.7.6-arm64.dmg`（123.3 MiB），把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
 - **Windows 11（x64）**：v0.6.3 仍是最新 Windows 版（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），新版随后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
 
 **源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：
