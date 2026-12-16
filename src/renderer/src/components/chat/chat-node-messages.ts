@@ -20,7 +20,7 @@ export interface ChatNodePeer {
 
 export type ChatTimelineEntry =
   | { key: string; kind: 'item'; item: ChatTimelineItem }
-  | { key: string; kind: 'process'; items: ChatTimelineItem[] }
+  | { key: string; kind: 'process'; items: ChatTimelineItem[]; hasTrailingError?: boolean }
 
 export interface ChatProcessSummary {
   label: string
@@ -60,34 +60,39 @@ const isTurnBoundary = (item: ChatTimelineItem): boolean =>
 const isStandalone = (item: ChatTimelineItem): boolean =>
   isTurnBoundary(item) || item.kind === 'assistant'
 
-const pushProcess = (entries: ChatTimelineEntry[], items: ChatTimelineItem[]) => {
+const pushProcess = (
+  entries: ChatTimelineEntry[],
+  items: ChatTimelineItem[],
+  hasTrailingError = false
+) => {
   const first = items[0]
   if (!first) return
-  entries.push({ key: `process:${first.id}`, kind: 'process', items })
+  entries.push({
+    key: `process:${first.id}`,
+    kind: 'process',
+    items,
+    ...(hasTrailingError ? { hasTrailingError } : {}),
+  })
 }
 
-const appendAbortedToolError = (entries: ChatTimelineEntry[], cluster: ChatTimelineItem[]) => {
+const buildTrailingToolErrorItem = (cluster: ChatTimelineItem[]): ChatTimelineItem | null => {
   for (let i = cluster.length - 1; i >= 0; i -= 1) {
     const item = cluster[i]
     if (!item?.tool) continue
     const error = buildToolErrorInfo(item)
-    if (!error) return
+    if (!error) return null
     const id = `tool-error:${item.id}`
-    entries.push({
-      key: id,
-      kind: 'item',
-      item: {
-        id,
-        segment_id: item.segment_id,
-        seq: item.seq,
-        kind: 'system',
-        created_at: item.created_at,
-        text: error.title,
-        error,
-      },
-    })
-    return
+    return {
+      id,
+      segment_id: item.segment_id,
+      seq: item.seq,
+      kind: 'system',
+      created_at: item.created_at,
+      text: error.title,
+      error,
+    }
   }
+  return null
 }
 
 export interface BuildChatEntriesOptions {
@@ -114,8 +119,9 @@ export const buildChatEntries = (
     else cluster.push(item)
   }
   if (cluster.length > 0) {
-    pushProcess(entries, cluster)
-    if (!options.turnActive) appendAbortedToolError(entries, cluster)
+    const errorItem = options.turnActive ? null : buildTrailingToolErrorItem(cluster)
+    pushProcess(entries, cluster, Boolean(errorItem))
+    if (errorItem) entries.push({ key: errorItem.id, kind: 'item', item: errorItem })
   }
   return entries
 }
@@ -131,7 +137,10 @@ const stepSummary = (item: ChatTimelineItem): string => {
   return firstLine ? firstLine.slice(0, 60) : '回复'
 }
 
-export const summarizeChatProcess = (items: ChatTimelineItem[]): ChatProcessSummary => {
+export const summarizeChatProcess = (
+  items: ChatTimelineItem[],
+  options: { hasTrailingError?: boolean } = {}
+): ChatProcessSummary => {
   let runningItem: ChatTimelineItem | undefined
   let failedTool: ChatToolCallInfo | undefined
   for (const item of items) {
@@ -139,7 +148,8 @@ export const summarizeChatProcess = (items: ChatTimelineItem[]): ChatProcessSumm
     if (item.tool?.status === 'error') failedTool = item.tool
   }
   const failed = Boolean(failedTool)
-  const errorTitle = failedTool ? briefToolFailure(failedTool) : undefined
+  const errorTitle =
+    failedTool && !options.hasTrailingError ? briefToolFailure(failedTool) : undefined
   if (runningItem) {
     const label = runningItem.tool?.summary || runningItem.tool?.name || '工具'
     return { label, running: true, failed, ...(errorTitle ? { errorTitle } : {}) }
