@@ -140,7 +140,10 @@ function buildTextareaHandlers({
     },
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229) return
-      if (mentions.handleKeyDown(event)) return
+      if (mentions.handleKeyDown(event)) {
+        if (event.key === 'Escape') event.stopPropagation()
+        return
+      }
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault()
         if (canSend) onSend()

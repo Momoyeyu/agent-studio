@@ -1,5 +1,5 @@
 import { ArrowDown, LoaderCircle, MessageSquare, TerminalSquare } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { Button, EmptyState } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
@@ -12,10 +12,12 @@ import {
   setChatDraft,
   useChatStore,
 } from '../../store-chat.ts'
+import { isNodeLiveStatus } from '../../store-events.ts'
 import { ChatComposer } from './ChatComposer.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
 import { ChatTimeline } from './ChatTimeline.tsx'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
+import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
 
 type NodeChatState = ReturnType<typeof useChatStore>
 
@@ -159,6 +161,35 @@ const ChatCapabilityNotice = ({
   return null
 }
 
+const useChatEscapeInterrupt = (
+  rootRef: RefObject<HTMLDivElement | null>,
+  node: AgentNode,
+  interactionPending: boolean
+) => {
+  const nodeId = node.id
+  const isLive = isNodeLiveStatus(node)
+  const isRunning = node.status === 'running'
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target
+      const shouldInterrupt = shouldInterruptOnEscape(event, {
+        isLive,
+        isRunning,
+        interactionPending,
+        focusInChat: target instanceof Node && root.contains(target),
+        overlayOpen: hasOpenChatOverlay(document),
+      })
+      if (!shouldInterrupt) return
+      event.preventDefault()
+      void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
+    }
+    root.addEventListener('keydown', onKeyDown)
+    return () => root.removeEventListener('keydown', onKeyDown)
+  }, [interactionPending, isLive, isRunning, nodeId, rootRef])
+}
+
 interface ChatViewProps {
   node: AgentNode
   nodes: AgentNode[]
@@ -203,9 +234,11 @@ export const ChatView = ({
     [node.id]
   )
   const hasTimeline = chat.items.length > 0 || chat.echoes.length > 0
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useChatEscapeInterrupt(rootRef, node, Boolean(interaction))
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-panel">
+    <div ref={rootRef} className="relative flex h-full min-h-0 flex-col bg-panel">
       <div
         ref={scrollRef}
         onScroll={handleScroll}
