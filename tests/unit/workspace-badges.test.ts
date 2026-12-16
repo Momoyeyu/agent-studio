@@ -3,9 +3,11 @@ import {
   buildProjectAttentionMap,
   buildTaskAttentionMap,
   formatBadgeCount,
+  formatNodeStatusLabel,
   formatProjectAttentionTooltip,
   isAbnormalNodeExit,
   resolveAggregateStatus,
+  resolveNodeDotStatus,
   summarizeProjectAttention,
   summarizeTaskAttention,
 } from '../../src/renderer/src/workspace-badges.ts'
@@ -25,13 +27,59 @@ const counts = (overrides: Partial<Parameters<typeof resolveAggregateStatus>[0]>
 })
 
 describe('workspace-badges', () => {
-  it('treats only non-zero, non-143 exited codes as abnormal exits', () => {
+  it('treats 0, 129, 143, null and undefined exit codes as normal and others as abnormal', () => {
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 0 })).toBe(false)
-    expect(isAbnormalNodeExit({ status: 'exited', exit_code: null })).toBe(false)
+    expect(isAbnormalNodeExit({ status: 'exited', exit_code: 129 })).toBe(false)
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 143 })).toBe(false)
+    expect(isAbnormalNodeExit({ status: 'exited', exit_code: null })).toBe(false)
+    expect(isAbnormalNodeExit({ status: 'exited', exit_code: undefined })).toBe(false)
     expect(isAbnormalNodeExit({ status: 'running', exit_code: 1 })).toBe(false)
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 1 })).toBe(true)
+    expect(isAbnormalNodeExit({ status: 'exited', exit_code: -1 })).toBe(true)
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 137 })).toBe(true)
+  })
+
+  it('maps normal exits to a gray stopped dot and abnormal exits to a red dot with exit code label', () => {
+    for (const code of [0, 129, 143, null]) {
+      const exited = { status: 'exited' as const, exit_code: code }
+      expect(resolveNodeDotStatus(exited)).toBe('stopped')
+      expect(formatNodeStatusLabel(exited)).toBe('已停止')
+    }
+    expect(resolveNodeDotStatus({ status: 'exited', exit_code: 1 })).toBe('exited')
+    expect(formatNodeStatusLabel({ status: 'exited', exit_code: 1 })).toBe('异常退出（退出码 1）')
+    expect(formatNodeStatusLabel({ status: 'exited', exit_code: 137 })).toBe(
+      '异常退出（退出码 137）'
+    )
+    expect(resolveNodeDotStatus({ status: 'idle', exit_code: null })).toBe('idle')
+  })
+
+  it('counts normal exits as offline rather than exited alerts in task and project summaries', () => {
+    const summary = summarizeTaskAttention(
+      [
+        node('n0', 't1', { status: 'exited', exit_code: 0 }),
+        node('n129', 't1', { status: 'exited', exit_code: 129 }),
+        node('n143', 't1', { status: 'exited', exit_code: 143 }),
+        node('nn', 't1', { status: 'exited', exit_code: null }),
+      ],
+      {},
+      0
+    )
+    expect(summary.exited).toBe(0)
+    expect(summary.offline).toBe(4)
+    expect(resolveAggregateStatus(summary)).toBe('stopped')
+    const project = summarizeProjectAttention([summary])
+    expect(project.status).toBe('stopped')
+    expect(project.exitedTasks).toBe(0)
+    expect(formatProjectAttentionTooltip('Studio', project)).toBe('Studio（全部离线）')
+
+    const crashed = summarizeTaskAttention(
+      [node('n1', 't1', { status: 'exited', exit_code: 1 })],
+      {},
+      0
+    )
+    expect(crashed.exited).toBe(1)
+    expect(crashed.offline).toBe(0)
+    expect(resolveAggregateStatus(crashed)).toBe('exited')
   })
 
   it('maps all-idle to green, working to blue, any exited to red, all-offline to gray', () => {

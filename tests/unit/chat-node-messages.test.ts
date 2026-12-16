@@ -40,7 +40,7 @@ describe('chat-node-messages', () => {
     })
   })
 
-  it('collapses tools, thinking, outgoing messages and commentary into one process group before the final reply', () => {
+  it('keeps all assistant commentary visible while grouping adjacent tools, thinking and outgoing into inline clusters', () => {
     const entries = entryShape([
       makeItem('u1', { kind: 'user', text: '帮我跑测试', tool: undefined }),
       makeItem('a1', { kind: 'assistant', text: '先看看', turn_role: 'process', tool: undefined }),
@@ -65,12 +65,13 @@ describe('chat-node-messages', () => {
     ])
     expect(entries).toEqual([
       { kind: 'item', key: 'u1', ids: ['u1'] },
-      { kind: 'process', key: 'process:a1', ids: ['a1', 't1', 'th1', 'm1'] },
+      { kind: 'item', key: 'a1', ids: ['a1'] },
+      { kind: 'process', key: 'process:t1', ids: ['t1', 'th1', 'm1'] },
       { kind: 'item', key: 'a2', ids: ['a2'] },
     ])
   })
 
-  it('renders plain Q&A without any process bar and prefers explicit final over untagged assistant text', () => {
+  it('renders plain Q&A without any process bar and splits tool runs around mid-turn assistant text', () => {
     expect(
       entryShape([
         makeItem('u1', { kind: 'user', text: '你好', tool: undefined }),
@@ -89,12 +90,14 @@ describe('chat-node-messages', () => {
         makeItem('a2', { kind: 'assistant', text: '结论', turn_role: 'final', tool: undefined }),
       ])
     ).toEqual([
-      { kind: 'process', key: 'process:t1', ids: ['t1', 'a1', 't2'] },
+      { kind: 'process', key: 'process:t1', ids: ['t1'] },
+      { kind: 'item', key: 'a1', ids: ['a1'] },
+      { kind: 'process', key: 'process:t2', ids: ['t2'] },
       { kind: 'item', key: 'a2', ids: ['a2'] },
     ])
   })
 
-  it('keeps running or interrupted process-only turns collapsed without inventing a final reply', () => {
+  it('keeps running process turns visible with commentary and a live single-line action summary', () => {
     const running = [
       makeItem('u1', { kind: 'user', text: '跑一下', tool: undefined }),
       makeItem('a1', {
@@ -107,13 +110,78 @@ describe('chat-node-messages', () => {
     ]
     expect(entryShape(running)).toEqual([
       { kind: 'item', key: 'u1', ids: ['u1'] },
-      { kind: 'process', key: 'process:a1', ids: ['a1', 't1'] },
+      { kind: 'item', key: 'a1', ids: ['a1'] },
+      { kind: 'process', key: 'process:t1', ids: ['t1'] },
     ])
-    expect(summarizeChatProcess(running.slice(1))).toEqual({
-      label: '正在执行 Bash pnpm test',
+    expect(summarizeChatProcess(running.slice(2))).toEqual({
+      label: 'Bash pnpm test',
       running: true,
       failed: false,
     })
+  })
+
+  it('keeps error items outside process groups and surfaces a failed final tool inline', () => {
+    const withApiError = buildChatEntries([
+      makeItem('u1', { kind: 'user', text: '看图', tool: undefined }),
+      makeItem('t1'),
+      makeItem('t2', {
+        tool: {
+          name: 'Read',
+          summary: 'Read /tmp/shot.png',
+          status: 'error',
+          output_tail: 'Image dimensions exceed max allowed size',
+        },
+      }),
+      makeItem('err1', {
+        kind: 'system',
+        tool: undefined,
+        text: 'API 错误 400 · 图片尺寸或体积超出模型限制',
+        error: {
+          title: 'API 错误 400 · 图片尺寸或体积超出模型限制',
+          detail: 'API Error: 400 {"error":{"message":"image dimensions exceed"}}',
+        },
+      }),
+    ])
+    expect(withApiError.map((e) => e.kind)).toEqual(['item', 'process', 'item'])
+    expect(withApiError[1]).toMatchObject({ key: 'process:t1' })
+    expect(withApiError[2]).toMatchObject({ key: 'err1' })
+
+    const abortedOnTool = buildChatEntries([
+      makeItem('u1', { kind: 'user', text: '看图', tool: undefined }),
+      makeItem('t1', {
+        tool: {
+          name: 'Read',
+          summary: 'Read /tmp/shot.png',
+          status: 'error',
+          output_tail: 'Error: At least one of the image dimensions exceed max allowed size',
+        },
+      }),
+    ])
+    expect(abortedOnTool.map((e) => e.kind)).toEqual(['item', 'process', 'item'])
+    const tail = abortedOnTool[2]
+    expect(tail?.kind).toBe('item')
+    if (tail?.kind === 'item') {
+      expect(tail.item.error?.title).toBe('Read 失败 · 图片尺寸或体积超出模型限制')
+      expect(tail.item.error?.detail).toContain('image dimensions exceed')
+    }
+
+    const recovered = buildChatEntries([
+      makeItem('t1', {
+        tool: { name: 'Grep', summary: 'Grep foo', status: 'error', output_tail: 'exit 1' },
+      }),
+      makeItem('a1', { kind: 'assistant', text: '没搜到，换个关键词', tool: undefined }),
+    ])
+    expect(recovered.map((e) => e.kind)).toEqual(['process', 'item'])
+
+    const stillRunning = buildChatEntries(
+      [
+        makeItem('t1', {
+          tool: { name: 'Grep', summary: 'Grep foo', status: 'error', output_tail: 'exit 1' },
+        }),
+      ],
+      { turnActive: true }
+    )
+    expect(stillRunning.map((e) => e.kind)).toEqual(['process'])
   })
 
   it('isolates turns across user prompts, node deliveries, system rows and session segments', () => {
@@ -143,13 +211,25 @@ describe('chat-node-messages', () => {
     ])
   })
 
-  it('summarizes completed steps, flags failures, and maps delivery states conservatively', () => {
+  it('summarizes completed steps, surfaces failure reasons, and maps delivery states conservatively', () => {
     expect(
       summarizeChatProcess([
         makeItem('t1'),
-        makeItem('t2', { tool: { name: 'Bash', summary: 'Bash exit 1', status: 'error' } }),
+        makeItem('t2', {
+          tool: {
+            name: 'Bash',
+            summary: 'Bash pnpm test',
+            status: 'error',
+            output_tail: 'Error: Command failed with exit code 1',
+          },
+        }),
       ])
-    ).toEqual({ label: '2 个步骤', running: false, failed: true })
+    ).toEqual({
+      label: '2 个步骤',
+      running: false,
+      failed: true,
+      errorTitle: 'Command failed with exit code 1',
+    })
     expect(summarizeChatProcess([makeItem('t1')])).toEqual({
       label: 'Bash t1',
       running: false,
