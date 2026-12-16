@@ -10,10 +10,8 @@ import {
 } from './fs.ts'
 import { sessionIdForBoundFile } from './glob-probe.ts'
 import { kimiCodeIndexFiles, snapshotKimiCodeIds } from './kimi.ts'
-import { extractTranscriptModel } from './models.ts'
 import { snapshotOpenCodeIds } from './opencode.ts'
 import { isQwenSidecarOrRegistry, qwenRegistryFiles, readQwenRegistrySession } from './qwen.ts'
-import { locateSessionTranscripts } from './transcripts.ts'
 import type { SessionCaptureInput } from './types.ts'
 
 export interface CaptureSetup {
@@ -177,63 +175,5 @@ export class SessionBindingState {
     if (!this.boundFile) return
     const st = boundStat ?? statOrNull(this.boundFile)
     if (st) this.boundFileMtimeMs = Math.max(this.boundFileMtimeMs, st.mtimeMs)
-  }
-}
-
-export const createBoundModelProbe = (
-  input: SessionCaptureInput,
-  setup: CaptureSetup,
-  binding: SessionBindingState
-) => {
-  let lastSession: string | null = null
-  let lastFile: string | null = null
-  let lastFileKey = ''
-  let lastReported: string | null = null
-  let transcriptFile: string | null = null
-
-  return (boundStat: ReturnType<typeof statOrNull>) => {
-    const onModel = input.onModelDetected
-    const { captured, boundFile } = binding
-    if (!onModel || !captured) return
-    if (captured !== lastSession) {
-      lastSession = captured
-      lastFile = null
-      lastFileKey = ''
-      lastReported = null
-      transcriptFile = null
-    }
-    // Qwen binds sessions/<pid>.json first; sample the session's chats/*.jsonl for the model.
-    const usableBound =
-      boundFile && !(setup.brand === 'qwen' && isQwenSidecarOrRegistry(boundFile))
-        ? boundFile
-        : null
-    if (!usableBound && !transcriptFile) {
-      transcriptFile =
-        locateSessionTranscripts({
-          brand: setup.brand,
-          preset: input.preset,
-          cwd: setup.cwd,
-          sessionId: captured,
-        })[0] ?? null
-    }
-    const file = usableBound ?? transcriptFile
-    if (!file) return
-    if (file !== lastFile) {
-      lastFile = file
-      lastFileKey = ''
-    }
-    const fileStat = (file === boundFile ? boundStat : null) ?? statOrNull(file)
-    if (!fileStat) {
-      if (file === transcriptFile) transcriptFile = null
-      return
-    }
-    const fileKey = `${fileStat.mtimeMs}:${fileStat.size}`
-    if (fileKey === lastFileKey) return
-    lastFileKey = fileKey
-    const model = extractTranscriptModel(file, setup.brand)
-    if (model && model !== lastReported) {
-      lastReported = model
-      onModel(model)
-    }
   }
 }

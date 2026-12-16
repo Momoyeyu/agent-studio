@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { discoverPresetModels } from '../../src/kernel/model-discovery.ts'
+import {
+  areDiscoveredModelsEquivalent,
+  discoverPresetModels,
+  resolveDiscoveredModelId,
+} from '../../src/kernel/model-discovery.ts'
+import { extractModelSwitchFromOutput } from '../../src/kernel/session-capture.ts'
 import type { AgentNode, CommandPreset, DiscoveredModel } from '../../src/shared/types.ts'
 
 const ENV_KEYS = [
@@ -863,5 +868,61 @@ describe('StudioDb.listRecentModels', () => {
     } finally {
       db.close()
     }
+  })
+})
+
+describe('session model display-name normalization', () => {
+  it('maps Claude display names to builtin IDs while strictly distinguishing versions', () => {
+    expect(resolveDiscoveredModelId('Opus 4.6', CLAUDE_BUILTINS, 'claude')).toBe('claude-opus-4-6')
+    expect(resolveDiscoveredModelId('opus-4-6', CLAUDE_BUILTINS, 'claude')).toBe('claude-opus-4-6')
+    expect(resolveDiscoveredModelId('CLAUDE-OPUS-4-6', CLAUDE_BUILTINS, 'claude')).toBe(
+      'claude-opus-4-6'
+    )
+    expect(resolveDiscoveredModelId('Opus 4.5', CLAUDE_BUILTINS, 'claude')).toBe('Opus 4.5')
+    expect(resolveDiscoveredModelId('Sonnet 4.5', CLAUDE_BUILTINS, 'claude')).toBe('Sonnet 4.5')
+    expect(
+      areDiscoveredModelsEquivalent('Opus 4.6', 'claude-opus-4-6', CLAUDE_BUILTINS, 'claude')
+    ).toBe(true)
+    expect(
+      areDiscoveredModelsEquivalent('Opus 4.5', 'claude-opus-4-6', CLAUDE_BUILTINS, 'claude')
+    ).toBe(false)
+  })
+
+  it('resolves discovered labels case/separator-insensitively and keeps ambiguous or unknown text', () => {
+    const discovered: DiscoveredModel[] = [
+      { id: 'test-model-a', label: 'Test Model A', source: 'config' },
+      { id: 'gw-one/shared', label: 'Shared Name', source: 'config' },
+      { id: 'gw-two/shared', label: 'Shared Name', source: 'config' },
+    ]
+    expect(resolveDiscoveredModelId('test model a', discovered)).toBe('test-model-a')
+    expect(resolveDiscoveredModelId('  Test   Model A  ', discovered)).toBe('test-model-a')
+    expect(resolveDiscoveredModelId('Shared Name', discovered)).toBe('Shared Name')
+    expect(resolveDiscoveredModelId('Custom Experimental Model', discovered)).toBe(
+      'Custom Experimental Model'
+    )
+    expect(areDiscoveredModelsEquivalent('Test Model A', 'test-model-a', discovered)).toBe(true)
+  })
+})
+
+describe('extractModelSwitchFromOutput', () => {
+  it('parses Claude and Codex confirmations and ignores errors or unsolicited bare headers', () => {
+    expect(extractModelSwitchFromOutput('⏺ Set model to Opus 4.6\r\n', 'claude')).toEqual({
+      model: 'Opus 4.6',
+      explicit: true,
+    })
+    expect(
+      extractModelSwitchFromOutput('  ⎿  Set model to claude-sonnet-4-6 (1M context)\r\n', 'claude')
+    ).toEqual({ model: 'claude-sonnet-4-6', explicit: true })
+    expect(extractModelSwitchFromOutput('› Model changed to gpt-5.3-codex\r\n', 'codex')).toEqual({
+      model: 'gpt-5.3-codex',
+      explicit: true,
+    })
+    expect(extractModelSwitchFromOutput('  model: gpt-5.2-codex\r\n', 'codex')).toBeNull()
+    expect(
+      extractModelSwitchFromOutput('  model: gpt-5.2-codex\r\n', 'codex', {
+        hasModelCommandSignal: true,
+      })
+    ).toEqual({ model: 'gpt-5.2-codex', explicit: false })
+    expect(extractModelSwitchFromOutput('Error: model not found\n', 'claude')).toBeNull()
   })
 })

@@ -18,10 +18,15 @@ import { discoverCodex } from './model-discovery/codex.ts'
 import {
   type DiscoveryContext,
   type DiscoveryPaths,
+  type PresetModelSource,
   resolveDiscoveryPaths,
 } from './model-discovery/context.ts'
 import { discoverGemini } from './model-discovery/gemini.ts'
 import { discoverKimi } from './model-discovery/kimi.ts'
+import {
+  areDiscoveredModelsEquivalent,
+  resolveDiscoveredModelId,
+} from './model-discovery/normalize.ts'
 import { discoverOpencode } from './model-discovery/opencode.ts'
 import { discoverQwen } from './model-discovery/qwen.ts'
 import {
@@ -33,6 +38,9 @@ import {
   makeEnvLookup,
 } from './model-discovery/shared.ts'
 import { resolveSessionCapturePreset } from './presets.ts'
+
+export type { PresetModelSource }
+export { areDiscoveredModelsEquivalent, resolveDiscoveredModelId }
 
 export interface DiscoverPresetModelsOptions {
   recentModels?: string[]
@@ -124,7 +132,7 @@ const BRAND_MODEL_ENV_KEYS: Record<string, readonly string[]> = {
 }
 
 export const discoverPresetModels = (
-  preset: CommandPreset,
+  preset: PresetModelSource,
   options: DiscoverPresetModelsOptions = {}
 ): PresetModelsResult => {
   const rootId = preset.base_preset_id ?? preset.id
@@ -252,6 +260,41 @@ export const discoverNodeDefaultModel = (input: DiscoverNodeDefaultModelInput): 
   }
 
   return discoverPresetModels(effectivePreset, { defaultOnly: true }).default_model
+}
+
+export interface SessionModelCatalog {
+  brand: string
+  resolve: (raw: string) => string
+  isEquivalent: (a: string | null | undefined, b: string | null | undefined) => boolean
+}
+
+const SESSION_MODEL_CATALOG_TTL_MS = 5000
+
+export const createSessionModelCatalog = (
+  preset: PresetModelSource | null | undefined,
+  brand: string
+): SessionModelCatalog => {
+  let cached: readonly DiscoveredModel[] | null = null
+  let cachedAt = 0
+  const models = (): readonly DiscoveredModel[] => {
+    const now = Date.now()
+    if (cached && now - cachedAt < SESSION_MODEL_CATALOG_TTL_MS) return cached
+    if (preset) {
+      try {
+        cached = discoverPresetModels(preset).models
+        cachedAt = now
+        return cached
+      } catch {
+        // Fall back to builtin IDs when discovery fails.
+      }
+    }
+    return (BUILTIN_MODELS[brand] ?? []).map((id) => ({ id, source: 'builtin' as const }))
+  }
+  return {
+    brand,
+    resolve: (raw) => resolveDiscoveredModelId(raw, models(), brand),
+    isEquivalent: (a, b) => areDiscoveredModelsEquivalent(a, b, models(), brand),
+  }
 }
 
 export const detectStaticNodeModel = (
