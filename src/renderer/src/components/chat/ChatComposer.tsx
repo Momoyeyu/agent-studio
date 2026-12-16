@@ -8,7 +8,7 @@ import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerStartBanner, ComposerToolbar } from './ChatComposerToolbar.tsx'
 import { removeImageRefAndRenumber } from './chat-image-refs.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
-import { resolveComposerAction } from './composer-action.ts'
+import { resolveComposerAction, resolveComposerPlaceholder } from './composer-action.ts'
 import { useChatComposerActions } from './use-chat-composer-actions.ts'
 
 interface ChatComposerProps {
@@ -34,11 +34,12 @@ export const ChatComposer = ({
   const [sending, setSending] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const isLive = isNodeLiveStatus(node)
+  const isRunning = node.status === 'running'
   const disabled = !isLive || interactionPending
   const hasContent = Boolean(draft.trim()) || attachments.length > 0
   const action = resolveComposerAction({
     isLive,
-    isRunning: node.status === 'running',
+    isRunning,
     interactionPending,
     sending,
     hasContent,
@@ -55,12 +56,13 @@ export const ChatComposer = ({
     textareaRef,
   })
 
-  const placeholder = (() => {
-    if (interactionPending) return 'Agent 正在等待确认，请在上方终端中按键选择'
-    if (!isLive) return '节点未在运行'
-    return `发消息给 ${node.name}…（Enter 发送，Shift+Enter 换行）`
-  })()
-  const canSend = action.kind === 'send' && !action.disabled
+  const placeholder = resolveComposerPlaceholder({
+    nodeName: node.name,
+    isLive,
+    isRunning,
+    interactionPending,
+  })
+  const canSend = !action.disabled
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
