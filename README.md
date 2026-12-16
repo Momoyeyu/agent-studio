@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>Turn coding CLIs into elastic Leader/Worker teams—built for real concurrency, not tab babysitting.</strong>
+  <strong>Orchestrate coding CLIs as elastic Leader/Worker teams—with same-seat Handoff and Key Reports that bring only decisions to you.</strong>
 </p>
 
 <p align="center">
@@ -26,19 +26,19 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: multi-root agent forest on the left, native CLI terminal in the center, Key Reports panel on the right" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: Leader/Worker team forest on the left, Chat timeline in the center, Key Reports panel on the right" width="960" />
   </picture><br/>
-  <sub>Left: live team tree &nbsp;·&nbsp; Center: native CLI terminal &amp; Chat view &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
+  <sub>Left: Leader/Worker team forest &nbsp;·&nbsp; Center: Chat &amp; Terminal views &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
 </p>
 
-If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience: it gives the CLIs you already use elastic teams and a chain of command, so adding agents scales output instead of scrollback.
+If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience. Tools like Orca center on multi-terminal management and tool integration, with orchestration on the side; Agent Studio is built around **orchestration itself**: an elastic Leader/Worker org tree, same-seat **Handoff**, and **Key Reports** that surface only conclusions and decisions.
 
 | | Typical agent IDEs / desktops | Agent Studio |
 | --- | --- | --- |
-| **Organization** | Workspace / session lists; flat dispatch or experimental task DAGs | **Elastic `Leader / Worker` forest** — run one squad or several top-level teams side by side; leads absorb worker logs and specialists talk directly, keeping top context sharp from 3 agents to dozens |
-| **CLI integration** | Per-vendor SDK / protocol adapters, each with minimum CLI versions | **One native PTY per node, with Chat &amp; Terminal views** — drive any CLI or wrapper script losslessly, flip between a structured timeline and raw TUI, with zero startup prompt injection |
-| **Context continuity** | Switching models or tools usually means starting a new session | **Same-seat Handoff** — carry context into a fresh session or another CLI in place; role, org links, inbox, working directory, and chat timeline stay put |
-| **Footprint** | Full IDEs bundling editors, browsers, and cloud relays | **Pure local command deck** — no account, no cloud relay; app resources down 88% on macOS, and 50 idle agents use just 0.60% kernel CPU |
+| **Core focus** | Multi-terminal management &amp; tool integration; orchestration is an add-on (flat session lists or experimental modes) | **Orchestration-first `Leader / Worker` forest** — mid-level leads absorb worker logs, specialists coordinate directly, and adding agents scales output instead of scrollback |
+| **Context continuity** | Switching models or tools usually means starting a new session or tab | **Same-seat Handoff** — carry context into a fresh session or another CLI in place; role, org links, inbox, working directory, and chat timeline stay put |
+| **Decisions &amp; progress** | Digging through terminal scrollback and tab notifications to find what needs you | **Key Reports** — milestone conclusions and real trade-offs arrive as Markdown cards across one task or the whole project, so you never play messenger |
+| **Footprint &amp; review** | Full IDEs bundling editors, browsers, and cloud relays | **Local command deck with Chat &amp; Diff review** — structured Chat &amp; Terminal views plus line-level Diff annotations; no account, no cloud relay, 0.60% kernel CPU for 50 idle agents on macOS |
 
 ---
 
@@ -55,9 +55,29 @@ Give your first agent a goal and it runs `studio recruit` to spin up leads and w
 ○ research-scout        # top-level worker: explores options in parallel (recruit --root)
 ```
 
-In Chat view, your prompts stay in right-aligned bubbles while agents' dispatches and reports arrive as left-aligned cards—click any sender to jump to that node, and track the current agent's outgoing messages on a compact queued / delivered / failed strip. Unified status dots (blue working · green idle · red error · gray offline) roll up from node to task to project, and conversations mark themselves read while you follow the bottom. Only milestones and real trade-offs reach Key Reports via `studio report --user`; when the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on you. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click.
+In Chat view, your prompts stay in right-aligned bubbles while agents' dispatches and reports arrive as left-aligned cards—click any sender to jump straight to that node. Tool steps collapse into a single-line process bar while each turn's final answer expands in full, so you follow the chain of command without wading through intermediate noise.
 
-<sub>Agent Studio's own dev team works inside this workspace—cold-restoring 45 agents takes 0.84s on macOS, or keep agents running on quit and reconnect in ~0.4s without restarting a single CLI. v0.7.5 passes 817 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.5 on macOS.</sub>
+## 2. Key Reports: conclusions, not scrollback
+
+Routine progress stays inside the team; only milestone conclusions and real trade-offs reach **Key Reports** via `studio report --user`. Flip between the current task and the whole project, or widen the panel (`Cmd/Ctrl+.`) into an overlay to read long reports without squeezing any terminal. Unified status dots (blue working · green idle · red error · gray offline) roll up from node to task to project, and conversations mark themselves read while you follow the bottom. When the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on your call.
+
+<p align="center">
+  <img src="./assets/readme/reports-wide.png" alt="Key Reports panel showing Markdown milestone cards, checklists, and summary tables from the team" width="960" /><br/>
+  <sub><strong>Key Reports</strong> — milestone cards across the current task or the entire project, with unified status dots and needs-decision badges.</sub>
+</p>
+
+## 3. Hand off in the same seat
+
+Context window full, or one CLI stuck on a problem another solves better? `studio handoff` writes a handoff brief and opens a fresh session in place; `studio switch @worker --preset codex` hands that worker's seat to a different CLI. The node keeps its place in the tree, inbox, working directory, and continuous chat timeline. Just changing models or permission modes? Node Settings hot-saves defaults without restarting the session, and the top-bar model picker lists your local models.
+
+<p align="center">
+  <img src="./assets/readme/handoff.png" alt="Handoff dialog: carry the current node context into a fresh session or another CLI" width="440" /><br/>
+  <sub><strong>Handoff</strong> — choose a target CLI and permission mode; the handoff brief is written from the current session.</sub>
+</p>
+
+## 4. Review and steer in Chat or Terminal
+
+One global **对话 | 终端** (Chat | Terminal) toggle (`Cmd/Ctrl+Shift+J`) stays in your chosen view as you switch nodes, and switching to Terminal puts keyboard focus straight into the CLI. When a CLI asks for permission, an inline live terminal card lets you answer right inside Chat with zero terminal resize. The composer renders Markdown inline as you type (IME-safe, sends raw Markdown), turns pasted screenshots into thumbnails, and lets `@` drop an inline `@[图片 N]` reference tied to a specific passage. To review code, open a node's **Diff drawer** (`变更 N`), select lines to annotate, and send every comment back to the agent in one click. Unsent drafts are restored after a restart without pressing Enter.
 
 <table>
   <tr>
@@ -70,18 +90,7 @@ In Chat view, your prompts stay in right-aligned bubbles while agents' dispatche
   </tr>
 </table>
 
-## 2. Hand off in the same seat
-
-Context window full, or one CLI stuck on a problem another solves better? `studio handoff` writes a handoff brief and opens a fresh session in place; `studio switch @worker --preset codex` hands that worker's seat to a different CLI. The node keeps its place in the tree, inbox, working directory, and continuous chat timeline. Just changing models or permission modes? Node Settings hot-saves defaults without restarting the PTY, and the top-bar model picker lists your local models.
-
-<p align="center">
-  <img src="./assets/readme/handoff.png" alt="Handoff dialog: carry the current node context into a fresh session or another CLI" width="440" /><br/>
-  <sub><strong>Handoff</strong> — choose a target CLI and permission mode; the handoff brief is written from the current session.</sub>
-</p>
-
-## 3. Any CLI, zero injection, fully native
-
-Every node is a real PTY running the actual binary: 7 built-in presets, your own wrapper aliases (`studio alias add`), or any shell command. One global **对话 | 终端** (Chat | Terminal) toggle (`Cmd/Ctrl+Shift+J`) stays in your chosen view as you switch nodes, and switching to Terminal puts keyboard focus straight into the CLI. Chat keeps a continuous timeline across `/clear` and Handoff—tool calls collapse by default, final conclusions expand in full, and permission prompts open an inline terminal card with zero PTY resize. The composer renders Markdown inline as you type (IME-safe, sends raw Markdown), turns pasted screenshots into thumbnails, and lets `@` drop an inline `@[图片 N]` reference tied to a specific passage. In Terminal, native TUI shortcuts work in foreground and freshly recruited nodes alike—messages queue mid-IME, `Ctrl+X Ctrl+S` (or `Ctrl+Enter`) flushes Claude Code's queue, and `Cmd+V` / `Ctrl+V` pastes screenshots straight in. Unsent drafts are restored after a restart without pressing Enter. Agents can send chords too (`studio keys @worker "ctrl+x ctrl+s"`). Team conventions live in the on-demand `/agent-studio` skill, never in hidden startup prompts.
+Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`studio alias add`), or any shell command—each in its own native session with native keys and permission modes intact.
 
 <table align="center">
   <tr>
@@ -95,10 +104,7 @@ Every node is a real PTY running the actual binary: 7 built-in presets, your own
   </tr>
 </table>
 
-<p align="center">
-  <img src="./assets/readme/new-task-modal.png" alt="New Task dialog with 7 CLI presets, permission modes, and an optional Session ID field" width="440" /><br/>
-  <sub>Native permission modes, local BYOK model discovery, and one-field Session ID import.</sub>
-</p>
+<sub>Engineering notes (macOS): cold-restoring 45 agents takes 0.84s, or keep agents running on quit and reconnect in ~0.4s; app resources are down 88%. v0.7.5 passes 817 automated tests and a 10/10 lossless upgrade gate from v0.6.3 → v0.7.5.</sub>
 
 ---
 
