@@ -23,9 +23,12 @@ const TONE_CLASSES: Record<Exclude<ComposerInlineTone, 'plain'>, string> = {
   link: 'text-accent underline decoration-accent/40 underline-offset-2',
 }
 
-// text-decoration + background do not affect glyph advances or line box height.
+// Chromium paints an opaque native marked-text highlight behind transparent textarea glyphs, so
+// the preview sits above the textarea (z-10) and masks that block with an opaque bg-selected fill.
+// The paired -ml-[1px] pl-[1px] bleeds 1px left over the native highlight edge without moving
+// glyphs or covering the caret at the end of the preedit range.
 const COMPOSING_SEGMENT_CLASS =
-  'rounded-[2px] bg-accent-soft underline decoration-ink/60 decoration-[1.5px] underline-offset-[3px]'
+  '-ml-[1px] rounded-[2px] bg-selected pl-[1px] text-ink underline decoration-ink/60 decoration-[1.5px] underline-offset-[3px] [box-decoration-break:clone]'
 
 const ComposerPreviewLineRow = ({
   line,
@@ -104,7 +107,7 @@ export const ChatComposerPreview = ({
       data-testid="chat-composer-preview"
       aria-hidden="true"
       className={cn(
-        'as-scroll pointer-events-none absolute inset-0 overflow-y-auto whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal text-ink',
+        'as-scroll pointer-events-none absolute inset-0 z-10 overflow-y-auto whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal text-ink',
         !visible && 'invisible'
       )}
     >
