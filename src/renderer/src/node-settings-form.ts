@@ -65,6 +65,23 @@ export const resolveModelBadgeSummary = (
   return { display, sessionModel, startupDefault, startupLabel, explanation }
 }
 
+export interface ModelPickerRowState {
+  isSession: boolean
+  isStartupDefault: boolean
+  showStartupPin: boolean
+}
+
+export const resolveModelPickerRowState = (
+  rowId: string,
+  sessionModel: string | null,
+  startupDefault: string | null
+): ModelPickerRowState => {
+  const startupId = startupDefault ?? ''
+  const isSession = rowId === (sessionModel ?? startupId)
+  const isStartupDefault = rowId === startupId
+  return { isSession, isStartupDefault, showStartupPin: isStartupDefault && !isSession }
+}
+
 export const startupCommandSpecifiesModel = (
   command: string | null | undefined,
   brand = ''
