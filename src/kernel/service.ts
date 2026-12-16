@@ -721,8 +721,9 @@ export class StudioService {
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target)
     const nextSessionId = sessionId?.trim() || null
+    const wasLive = this.pty.isLive(node.id)
     // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
-    if (restart || this.pty.isLive(node.id)) await this.pty.stop(node.id)
+    if (restart || wasLive) await this.pty.stop(node.id)
     const claim = nextSessionId
       ? claimNodeSession(this.db, node.id, nextSessionId)
       : { ok: true as const, changed: false }
@@ -730,7 +731,7 @@ export class StudioService {
       if (claim.reason === 'claimed') {
         this.pty.appendNotice(node, `该会话正被节点 ${claim.holder.name} 使用，已保留原归属`)
       }
-      if (restart) await this.pty.start(node.id)
+      if (restart || wasLive) await this.pty.start(node.id)
       return this.requireNode(node.id)
     }
     const patch: Parameters<StudioDb['updateNode']>[1] = nextSessionId ? {} : { session_id: null }
@@ -744,7 +745,7 @@ export class StudioService {
     if (Object.keys(patch).length > 0) this.db.updateNode(node.id, patch)
     const task = this.db.getTask(taskId)
     this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
-    if (restart) await this.pty.start(node.id)
+    if (restart || wasLive) await this.pty.start(node.id)
     return this.requireNode(node.id)
   }
 
