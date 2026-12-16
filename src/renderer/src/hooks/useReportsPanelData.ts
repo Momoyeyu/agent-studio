@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AgentNode } from '../../../shared/types.ts'
-import type { ReportSender } from '../components/ReportCard.tsx'
-import { formatReportTimestamp, type UserReport } from '../reports-types.ts'
+import type { AgentNode, NodeRole } from '../../../shared/types.ts'
+import {
+  findFirstUnreadReportId,
+  formatReportTimestamp,
+  type UserReport,
+} from '../reports-types.ts'
+
+interface ReportSender {
+  name: string
+  role: NodeRole
+  presetId: string | null
+  startupCommand: string | null
+}
 
 const toSender = (node: AgentNode): ReportSender => ({
   name: node.name,
@@ -66,15 +76,32 @@ export const useRelativeClock = (reports: UserReport[]) => {
   return clock.now
 }
 
+export const useUnreadReportDivider = (
+  reports: readonly UserReport[],
+  viewKey: string,
+  reportsLastReadByTask: Readonly<Record<string, number | null>>
+): string | null => {
+  const snapshotRef = useRef<{
+    viewKey: string
+    lastRead: Record<string, number | null>
+  } | null>(null)
+  if (snapshotRef.current?.viewKey !== viewKey) {
+    snapshotRef.current = { viewKey, lastRead: { ...reportsLastReadByTask } }
+  }
+  return findFirstUnreadReportId(reports, snapshotRef.current.lastRead)
+}
+
 export const useReportsAutoScroll = (
   viewKey: string,
   loading: boolean,
-  lastReportKey: string | null
+  lastReportKey: string | null,
+  unreadReportId: string | null = null
 ) => {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
   const prevViewKeyRef = useRef(viewKey)
   const prevLastKeyRef = useRef<string | null>(null)
+  const scrolledUnreadViewRef = useRef<string | null>(null)
   const [hasNewBelow, setHasNewBelow] = useState(false)
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
@@ -99,12 +126,22 @@ export const useReportsAutoScroll = (
     prevLastKeyRef.current = lastReportKey
     if (!lastReportKey) return
 
+    if (unreadReportId && scrolledUnreadViewRef.current !== viewKey) {
+      const divider = scrollRef.current?.querySelector('[data-reports-unread-divider="true"]')
+      if (divider instanceof HTMLElement) {
+        scrolledUnreadViewRef.current = viewKey
+        stickToBottomRef.current = false
+        divider.scrollIntoView({ block: 'center' })
+        return
+      }
+    }
+
     if (viewChanged || stickToBottomRef.current) {
       scrollToBottom(viewChanged || isInitialPaint ? 'auto' : 'smooth')
     } else if (hasReportChanged) {
       setHasNewBelow(true)
     }
-  }, [viewKey, loading, lastReportKey, scrollToBottom])
+  }, [viewKey, loading, lastReportKey, unreadReportId, scrollToBottom])
 
   const handleScroll = () => {
     const el = scrollRef.current

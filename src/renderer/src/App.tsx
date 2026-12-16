@@ -29,7 +29,12 @@ export const App = () => {
   const dialogs = useWorkspaceDialogs()
   const theme = useTheme()
   const settings = useSettingsView()
-  const panels = useWorkspacePanels(toast, store.selectedProjectId)
+  const panels = useWorkspacePanels(
+    toast,
+    store.selectedProjectId,
+    store.selectedTaskId,
+    store.reportsLastReadByTask
+  )
   const skillReminder = useSkillSyncReminder(store.ready)
   const lifecycle = useNodeLifecycleActions(store.upsertNode)
   const selection = useWorkspaceSelection(store, dialogs.handoffDetailNodeId)

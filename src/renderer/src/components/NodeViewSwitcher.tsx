@@ -61,7 +61,8 @@ export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node:
           title="查看代码变更与批注"
         >
           <GitCompareArrows />
-          <span>变更{summary.files.length > 0 ? ` ${summary.files.length}` : ''}</span>
+          <span className="@max-[720px]:hidden">变更</span>
+          {summary.files.length > 0 && <span>{summary.files.length}</span>}
           {hasChanges && (
             <span className="hidden font-mono text-[10.5px] lg:inline">
               <span className="text-success">+{summary.total_added}</span>{' '}

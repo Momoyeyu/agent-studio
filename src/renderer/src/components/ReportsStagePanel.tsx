@@ -44,9 +44,9 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
     reportsOverlayOpen,
     enterReportsOverlay,
     exitReportsOverlay,
-    collapseReportsPanel,
     reportsScope,
     setReportsScope,
+    reportsLastReadByTask,
   } = panels
   const isProjectScope = reportsScope === 'project'
   const projectTaskIds = useMemo(() => projectTasks.map((t) => t.id), [projectTasks])
@@ -103,7 +103,7 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
           onResetWidth={reportsPanel.resetWidth}
           onToggleOverlay={reportsOverlayOpen ? exitReportsOverlay : enterReportsOverlay}
           onExitOverlay={exitReportsOverlay}
-          onCollapse={collapseReportsPanel}
+          reportsLastReadByTask={reportsLastReadByTask}
           onSelectReportTask={handleSelectReportTask}
           onDeleteReport={onDeleteReport}
           onOpenLink={onOpenLink}

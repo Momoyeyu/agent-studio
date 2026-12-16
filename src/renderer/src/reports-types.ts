@@ -100,6 +100,27 @@ export const mergeReportsLastReadAt = (
   return latest > 0 ? latest : null
 }
 
+export const findFirstUnreadReportId = (
+  userReports: readonly UserReport[],
+  lastReadByTask: Readonly<Record<string, number | null>>
+): string | null => {
+  for (const userReport of userReports) {
+    const threshold = lastReadByTask[userReport.task_id] ?? 0
+    if (userReport.created_at > threshold) return userReport.id
+  }
+  return null
+}
+
+export interface WorkspaceScopeKey {
+  projectId: string | null
+  taskId: string | null
+}
+
+export const hasWorkspaceScopeChanged = (
+  prev: WorkspaceScopeKey,
+  next: WorkspaceScopeKey
+): boolean => prev.projectId !== next.projectId || prev.taskId !== next.taskId
+
 export const computeMarkReportsReadTimestamp = (
   userReports: readonly UserReport[],
   now = Date.now()
