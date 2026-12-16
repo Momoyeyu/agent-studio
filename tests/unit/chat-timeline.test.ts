@@ -278,4 +278,86 @@ describe('ChatTimelineService', () => {
     await tick(600)
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('folds late-flushed compact continuation summary into the same divider item idempotently', async () => {
+    const { root, timeline, events, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    const boundary = `${JSON.stringify({
+      type: 'system',
+      subtype: 'compact_boundary',
+      uuid: 'c-live',
+      timestamp: TS,
+      compactMetadata: { trigger: 'manual' },
+    })}\n`
+    writeFileSync(file, claudeUser('u-before', 'before compact') + boundary)
+
+    const sub = await timeline.subscribe(root.id)
+    const dividerItem = sub.page.items.find((i) => i.divider?.kind === 'compact')
+    expect(dividerItem).toMatchObject({ kind: 'system', text: '' })
+    expect(sub.page.items.some((i) => i.text.includes('会话已被压缩'))).toBe(false)
+    events.length = 0
+
+    const summaryLine = `${JSON.stringify({
+      type: 'user',
+      uuid: 'u-summary',
+      timestamp: TS,
+      isCompactSummary: true,
+      message: {
+        role: 'user',
+        content:
+          'This session is being continued from a previous conversation that ran out of context.\n\n<system-reminder>\n<tools-used-before-summary>Read</tools-used-before-summary>\n</system-reminder>\n\nSummary:\n1. Goal:\n   - Fold compact summary',
+      },
+    })}\n`
+    appendFileSync(
+      file,
+      `${JSON.stringify({ type: 'attachment', uuid: 'att-1', attachment: { type: 'date' } })}\n${summaryLine}${claudeUser('u-after', 'after compact')}`
+    )
+    await tick(1200)
+
+    const updated = events
+      .filter((e) => e.type === 'chat_delta')
+      .flatMap((e) => (e.type === 'chat_delta' ? e.items : []))
+      .find((i) => i.id === dividerItem?.id)
+    expect(updated).toMatchObject({
+      id: dividerItem?.id,
+      kind: 'system',
+      text: '1. Goal:\n   - Fold compact summary',
+      divider: { kind: 'compact' },
+    })
+
+    const page = await timeline.history(root.id, undefined, 50)
+    const dividers = page.items.filter((i) => i.divider?.kind === 'compact')
+    expect(dividers).toHaveLength(1)
+    expect(dividers[0]?.text).toBe('1. Goal:\n   - Fold compact summary')
+    expect(page.items.some((i) => i.kind === 'user' && i.text.includes('continued from'))).toBe(
+      false
+    )
+  })
+
+  it('coalesces compact boundary and summary split across backward history windows', async () => {
+    const { root, timeline, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    const filler = Array.from({ length: 75 }, (_, i) => claudeUser(`u-${i}`, `msg-${i}`)).join('')
+    const boundary = `${JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'c-win', timestamp: TS })}\n`
+    const tail = `${JSON.stringify({ type: 'user', uuid: 'u-win', isCompactSummary: true, message: { role: 'user', content: 'Summary:\n- window split summary' } })}\n${claudeUser('u-last', 'tail message')}`
+    writeFileSync(file, filler + boundary + tail)
+
+    const sub = await timeline.subscribe(root.id)
+    expect(sub.page.items.filter((i) => i.divider?.kind === 'compact')).toHaveLength(1)
+    const older = await timeline.history(root.id, sub.page.oldest_seq ?? undefined, 80)
+    const all = [...older.items, ...sub.page.items]
+    const dividers = all.filter((i) => i.divider?.kind === 'compact')
+    expect(dividers).toHaveLength(1)
+    expect(dividers[0]?.text).toBe('- window split summary')
+
+    const summaryFile = `${JSON.stringify({ type: 'summary', summary: 'resumed context', leafUuid: 'leaf-9' })}\n`
+    appendFileSync(file, summaryFile)
+    await tick(1200)
+    const latest = await timeline.history(root.id, undefined, 10)
+    expect(latest.items.find((i) => i.divider?.kind === 'summary')?.text).toBe('resumed context')
+  })
 })
