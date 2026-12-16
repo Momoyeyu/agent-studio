@@ -44,7 +44,7 @@
 
 ## 1. 带一支组织树，而不是一排标签页
 
-给第一个 Agent 一句目标，它自己用 `studio recruit` 招 Lead 和 Worker，各自指定独立 `--cwd`，或用 `--worktree` 一键隔离 git worktree。角色由组织树自动决定：有子节点就是 `leader`，叶子节点就是 `worker`；运行 `studio recruit --root`（或点「新建顶层 Agent」）还能并行再开一支顶层团队。Lead 用 `studio peek` 盯屏幕、`studio respond` 点掉常规确认、`studio interrupt` 及时纠偏、`studio tasks` 扫一眼其他任务，把日志噪音拦在中层——几十路 Agent 并行，也不会淹没真正需要你拍板的那一个问题。
+给第一个 Agent 一句目标，它自己用 `studio recruit` 招 Lead 和 Worker，各自指定独立 `--cwd`，或用 `--worktree` 一键隔离 git worktree。角色由组织树自动决定：有子节点就是 `leader`，叶子节点就是 `worker`；运行 `studio recruit --root`（或点「新建顶层 Agent」）还能并行再开一支顶层团队。Lead 用 `studio peek` 盯屏幕、`studio respond` 点掉常规确认、`studio interrupt` 及时纠偏、`studio tasks` 扫一眼其他任务，把日志噪音拦在中层——几十路 Agent 并行，也不会淹没真正需要你拍板的那一个问题。独立需求 A/B/C/D 由此像操作系统流水线一样逐段重叠推进：Dev 在实现需求 B 时，QA 正在验收需求 A，PM 同步梳理需求 C/D——不再全员卡在同一条需求上同步等待。
 
 ```text
 ◆ product-team          # leader：对齐目标、审查代码，只拍板关键取舍
@@ -104,7 +104,7 @@
   </tr>
 </table>
 
-<sub>工程数据（macOS）：45 个节点冷恢复只要 0.84 秒，也可选退出时保留后台运行、重开约 0.4 秒连回团队；应用资源体积缩小 88%。v0.7.5 通过 817 项自动化测试与 v0.6.3 → v0.7.5 无损升级 10/10 验收。</sub>
+<sub>工程数据（macOS）：45 个节点冷恢复只要 0.84 秒，也可选退出时保留后台运行、重开约 0.4 秒连回团队；应用资源体积缩小 88%。v__PENDING_VERSION__ 通过 __PENDING_TEST_COUNT__ 项自动化测试与 v0.6.3 → v__PENDING_VERSION__ 无损升级 10/10 验收。</sub>
 
 ---
 
@@ -114,7 +114,7 @@
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）— v0.7.5**：打开 `Agent-Studio-0.7.5-arm64.dmg`（123.3 MiB），把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
+- **macOS（Apple Silicon）— v__PENDING_VERSION__**：打开 `Agent-Studio-__PENDING_VERSION__-arm64.dmg`（__PENDING_DMG_MIB__），把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
 - **Windows 11（x64）**：v0.6.3 仍是最新 Windows 版（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），新版随后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
 
 **源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：
