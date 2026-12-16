@@ -265,14 +265,6 @@ export class StudioService {
     const existing = this.interactions.get(nodeId)
     const samePrompt = this.activeInteractionKeys.get(nodeId) === key && Boolean(existing)
     const now = Date.now()
-    const shouldNotifyParent =
-      Boolean(node.parent_id) && !(samePrompt && existing?.notified_parent_at)
-    let notifiedParentAt: number | null = null
-    if (samePrompt && existing) {
-      notifiedParentAt = existing.notified_parent_at
-    } else if (shouldNotifyParent) {
-      notifiedParentAt = now
-    }
     const next: NodeInteractionState = {
       id: samePrompt && existing ? existing.id : randomUUID(),
       task_id: node.task_id,
@@ -282,34 +274,14 @@ export class StudioService {
       excerpt: detected.excerpt,
       detected_at: samePrompt && existing ? existing.detected_at : now,
       updated_at: now,
-      notified_parent_at: notifiedParentAt,
+      // Never auto-inject interaction alerts into a parent PTY; parents inspect via status/peek.
+      notified_parent_at: null,
       escalated_to_user: samePrompt && existing ? existing.escalated_to_user : false,
       escalation_note: samePrompt && existing ? existing.escalation_note : null,
     }
     this.activeInteractionKeys.set(nodeId, key)
     this.interactions.set(nodeId, next)
     this.emit.interaction?.(next)
-
-    if (shouldNotifyParent && node.parent_id) {
-      const summary = detected.excerpt.split('\n').slice(0, 3).join(' / ').slice(0, 220)
-      const body = [
-        `[Agent Studio 交互待处理] 下级节点 @${node.name} (${node.id}) 正在等待交互：${detected.label}。`,
-        `画面摘要：${summary}`,
-        `请先运行 \`studio peek @${node.name}\` 查看完整画面，再按任务上下文自主判断：`,
-        `- 若可安全代为确认/回答：使用 \`studio keys @${node.name} <key...>\` 或 \`studio respond @${node.name} "<回答>"\`（可加 --keys "down,enter" 先导航）。`,
-        `- 若涉及登录认证、目录信任、敏感权限或需要用户拍板：运行 \`studio escalate @${node.name} "<原因>"\` 上报用户。`,
-      ].join('\n')
-      void this.send(
-        {
-          task_id: node.task_id,
-          from_node_id: null,
-          targets: [node.parent_id],
-          body,
-          kind: 'system',
-        },
-        { autoStart: false }
-      ).catch(() => {})
-    }
   }
 
   assertInteractionTargetAccess(

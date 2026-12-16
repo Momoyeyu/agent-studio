@@ -146,13 +146,13 @@ describe('task.list cross-module contract', () => {
 
     const summaryA = result.tasks[0]!
     const summaryB = result.tasks[1]!
-    // 2 seeded on rootA + 2 system interaction notices to rootA + 3 on builder = 7
+    // 2 seeded on rootA + 3 on builder = 5 (child interactions do not auto-message the parent)
     expect(summaryA).toMatchObject({
       name: 'Task A',
       is_current: true,
       node_count: 3,
       active_count: 2,
-      unread_count: 7,
+      unread_count: 5,
       pending_interaction_count: 2,
       escalated_count: 1,
       cwd: s.rootA.cwd,
@@ -171,7 +171,7 @@ describe('task.list cross-module contract', () => {
       is_current: false,
       node_count: 2,
       active_count: 1,
-      unread_count: 1,
+      unread_count: 0,
       pending_interaction_count: 1,
       escalated_count: 0,
       cwd: join(s.p1.root_dir, 'apps', 'web'),
