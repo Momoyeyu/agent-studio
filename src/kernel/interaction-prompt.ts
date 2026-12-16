@@ -1,4 +1,5 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
+import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
 import {
   ACTIVE_PROGRESS_LINE_RE,
   ACTIVE_SPINNER_RE,
@@ -19,7 +20,6 @@ import {
   isAgentBusyLines,
   isBusyFooterHint,
   isDismissedCancelHint,
-  isLocalSettingsMenu,
   isShellPromptLine,
   LOGIN_BLOCKER_RE,
   MIGRATION_BLOCKER_RE,
@@ -43,6 +43,8 @@ import {
 export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
+const DECISION_OPTION_ROW_RE =
+  /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Update\b|Type something|Sign in\b|Log in\b)/i
 
 const INTERACTION_LABELS: Record<NodeInteractionKind, string> = {
   trust: '信任目录确认',
@@ -73,6 +75,7 @@ interface DialogScan {
   sawActiveExecutionAbove: boolean
   bestBareYesNo: boolean
   shortNumberedOptions: number
+  decisionOptions: number
   menuCursorIndex: number
   best: { kind: NodeInteractionKind; priority: number; index: number } | null
 }
@@ -108,20 +111,6 @@ const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
     return true
   }
   return isTurnBoundaryLine(line)
-}
-
-const hasLocalSettingsMenu = (nonEmpty: string[], endIndex: number): boolean => {
-  const end = HORIZONTAL_RULE_RE.test(nonEmpty[endIndex] ?? '') ? endIndex - 1 : endIndex
-  if (end < 1) return false
-  let start = Math.max(0, end - 24)
-  for (let i = end; i > start; i -= 1) {
-    const line = nonEmpty[i] ?? ''
-    if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line) || isTurnBoundaryLine(line)) {
-      start = i
-      break
-    }
-  }
-  return isLocalSettingsMenu(nonEmpty.slice(start, end + 1))
 }
 
 const noteBoxBorder = (line: string, depth: number, scan: DialogScan): void => {
@@ -263,6 +252,9 @@ const noteOptionLine = (line: string, i: number, scan: DialogScan): void => {
   ) {
     scan.sawDialogCue = true
   }
+  if (DECISION_OPTION_ROW_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
+    scan.decisionOptions += 1
+  }
   if (OPTION_LIKE_LINE_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
     scan.sawSiblingOption = true
     if (/^\s*(?:[│┃]\s*)?\d+[.)]\s+\S/.test(line) && line.trim().length < 60) {
@@ -292,6 +284,7 @@ const detectInteractivePromptLines = (
     sawActiveExecutionAbove: false,
     bestBareYesNo: false,
     shortNumberedOptions: 0,
+    decisionOptions: 0,
     menuCursorIndex: -1,
     best: null,
   }
@@ -314,8 +307,16 @@ const detectInteractivePromptLines = (
   ) {
     scan.best = null
   }
-  if (!scan.best && scan.menuCursorIndex >= 0)
+  // Only fall back to a generic modal when a boxed menu presents decision-style choices;
+  // bare numbered/cursor lists without permission, trust, login, or question cues stay silent.
+  if (
+    !scan.best &&
+    scan.menuCursorIndex >= 0 &&
+    scan.sawStrongDialogCue &&
+    scan.decisionOptions >= 2
+  ) {
     considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)
+  }
   const match = scan.best
   if (!match) return null
 
@@ -357,9 +358,11 @@ const isPromptReadyLines = (
   ) {
     return false
   }
-  const { composerTop } = findBottomRegion(nonEmpty)
-  const menuEnd = composerTop >= 0 ? composerTop - 1 : nonEmpty.length - 1
-  if (hasLocalSettingsMenu(nonEmpty, menuEnd)) return false
+  const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
+  const menuEnd = composerTop >= 0 ? composerTop - 1 : scanEnd
+  if (hasComposerAutocomplete(nonEmpty, composerTop) || hasLocalSettingsMenu(nonEmpty, menuEnd)) {
+    return false
+  }
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
