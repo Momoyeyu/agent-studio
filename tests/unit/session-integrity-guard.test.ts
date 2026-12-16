@@ -376,8 +376,10 @@ describe('Claude sibling --resume lineage isolation', () => {
     const candidate = { id: SESS_D, mtimeMs: Date.now(), file: fileD, peerLineageMatch: true }
     expect(defer(sibling.id, cwd, candidate)).toBe(true)
     const matched = (
-      arbiter as unknown as { checkPeerLineage: (id: string, cwd: string, file: string) => boolean }
-    ).checkPeerLineage(sibling.id, cwd, fileD)
+      arbiter as unknown as {
+        inspectPeerLineage: (id: string, cwd: string, file: string) => { peerLineageMatch: boolean }
+      }
+    ).inspectPeerLineage(sibling.id, cwd, fileD).peerLineageMatch
     expect(matched).toBe(true)
     expect(peerFlush).toHaveBeenCalledTimes(1)
     expect(home).toBeTruthy()
