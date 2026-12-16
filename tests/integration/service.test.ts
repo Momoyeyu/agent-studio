@@ -558,7 +558,7 @@ describe('StudioService interaction escalation state', () => {
       'Enter to confirm · Esc to exit',
     ].join('\r\n')
 
-  it('keeps escalation state and avoids re-notifying the parent when cursor moves or box resizes on the same dialog', async () => {
+  it('keeps escalation state across dialog updates without auto-injecting into the parent PTY', async () => {
     const { rootDir, db, service } = createHarness()
     try {
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
@@ -577,6 +577,7 @@ describe('StudioService interaction escalation state', () => {
       service.handleInteractionChange(worker.id, initial)
       const originalId = service.getInteraction(worker.id)?.id
       expect(originalId).toBeTruthy()
+      expect(service.getInteraction(worker.id)?.notified_parent_at).toBeNull()
 
       const escalated = service.escalateInteraction(
         task.id,
@@ -587,10 +588,10 @@ describe('StudioService interaction escalation state', () => {
       expect(escalated.escalated_to_user).toBe(true)
       expect(escalated.escalation_note).toBe('请确认是否信任该目录')
 
-      const notificationsBefore = db
-        .listMessages(task.id, root.id)
-        .filter((m) => m.body.includes('[Agent Studio 交互待处理]')).length
-      expect(notificationsBefore).toBe(1)
+      const escalationsBefore = db
+        .listMessages(task.id, worker.id)
+        .filter((m) => m.body.includes('[交互上报用户]')).length
+      expect(escalationsBefore).toBe(1)
 
       const moved = detectInteractivePrompt(trustScreen(2), { preRendered: true })
       expect(moved?.kind).toBe('trust')
@@ -601,10 +602,11 @@ describe('StudioService interaction escalation state', () => {
       expect(after?.escalated_to_user).toBe(true)
       expect(after?.escalation_note).toBe('请确认是否信任该目录')
       expect(after?.id).toBe(originalId)
-      const notificationsAfter = db
+      expect(after?.notified_parent_at).toBeNull()
+      const parentAutoAlerts = db
         .listMessages(task.id, root.id)
-        .filter((m) => m.body.includes('[Agent Studio 交互待处理]')).length
-      expect(notificationsAfter).toBe(1)
+        .filter((m) => m.kind === 'system' && m.body.includes('[Agent Studio 交互待处理]')).length
+      expect(parentAutoAlerts).toBe(0)
     } finally {
       db.close()
     }
