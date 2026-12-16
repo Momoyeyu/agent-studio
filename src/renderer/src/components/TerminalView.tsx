@@ -178,6 +178,13 @@ const startTerminalHydration = (
   })
 }
 
+const saveTerminalViewport = (session: TerminalSession) => {
+  const buf = session.term.buffer.active
+  session.wasAtBottom = buf.viewportY >= buf.baseY
+  session.savedViewportY = buf.viewportY
+  if (session.hydrated) session.stale = true
+}
+
 const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   const { nodeId, node, container, refs, getTarget, getPresets, getProjectRootDir } = options
   const {
@@ -263,10 +270,7 @@ const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     stopObservingComposition()
     cancelFrame()
     disconnectObserver()
-    const buf = current.term.buffer.active
-    current.wasAtBottom = buf.viewportY >= buf.baseY
-    current.savedViewportY = buf.viewportY
-    if (current.hydrated) current.stale = true
+    saveTerminalViewport(current)
     if (activeIdRef.current === nodeId) activeIdRef.current = null
     if (sendInputRef.current === sendInput) sendInputRef.current = null
     if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
