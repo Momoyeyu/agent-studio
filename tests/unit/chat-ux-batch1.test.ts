@@ -39,8 +39,10 @@ import { StudioDb } from '../../src/kernel/db.ts'
 import { getUiSettings, updateUiSettings } from '../../src/kernel/ui-settings.ts'
 import { parseSystemDelivery } from '../../src/renderer/src/components/chat/chat-system.ts'
 import {
+  hasOpenChatOverlay,
   resolveComposerAction,
   resolveComposerPlaceholder,
+  shouldInterruptOnEscape,
 } from '../../src/renderer/src/components/chat/composer-action.ts'
 import {
   isViewToggleShortcut,
@@ -110,7 +112,7 @@ describe('global node view mode', () => {
   })
 })
 
-describe('composer send while running with separate interrupt button', () => {
+describe('composer single primary action button', () => {
   const idle = {
     isLive: true,
     isRunning: false,
@@ -119,68 +121,122 @@ describe('composer send while running with separate interrupt button', () => {
     hasContent: false,
   }
 
-  it('disables send when empty and enables it once text or an attachment exists', () => {
+  it('resolves a single primary action for idle empty and idle with content', () => {
     expect(resolveComposerAction(idle)).toEqual({
-      disabled: true,
-      label: '发送',
+      primaryAction: 'disabled',
+      tooltip: '发送',
       showRunningDot: false,
-      canInterrupt: false,
-      showSend: true,
     })
     expect(resolveComposerAction({ ...idle, hasContent: true })).toEqual({
-      disabled: false,
-      label: '发送',
+      primaryAction: 'send',
+      tooltip: '发送（Enter）',
       showRunningDot: false,
-      canInterrupt: false,
-      showSend: true,
     })
   })
 
-  it('keeps send enabled while running so messages queue, with a separate interrupt button', () => {
-    const runningEmpty = resolveComposerAction({ ...idle, isRunning: true })
-    expect(runningEmpty).toEqual({
-      disabled: true,
-      label: '发送',
+  it('switches the same button between interrupt (running empty) and send (running with draft)', () => {
+    expect(resolveComposerAction({ ...idle, isRunning: true })).toEqual({
+      primaryAction: 'interrupt',
+      tooltip: '中断当前回合 (Esc)',
       showRunningDot: true,
-      canInterrupt: true,
-      showSend: false,
     })
-
-    const runningWithDraft = resolveComposerAction({ ...idle, isRunning: true, hasContent: true })
-    expect(runningWithDraft).toEqual({
-      disabled: false,
-      label: '发送',
+    expect(resolveComposerAction({ ...idle, isRunning: true, hasContent: true })).toEqual({
+      primaryAction: 'send',
+      tooltip: '发送（Enter）· Esc 中断当前回合',
       showRunningDot: true,
-      canInterrupt: true,
-      showSend: true,
     })
-
     expect(
       resolveComposerAction({ ...idle, isRunning: true, hasContent: true, sending: true })
-    ).toMatchObject({ disabled: true, canInterrupt: true, showSend: true })
-  })
-
-  it('disables send and hides interrupt when a takeover interaction is pending or node is stopped', () => {
-    const waiting = resolveComposerAction({
-      ...idle,
-      isRunning: true,
-      interactionPending: true,
-      hasContent: true,
+    ).toEqual({
+      primaryAction: 'disabled',
+      tooltip: '发送',
+      showRunningDot: true,
     })
-    expect(waiting).toMatchObject({ disabled: true, canInterrupt: false, showRunningDot: false })
-
-    const stopped = resolveComposerAction({ ...idle, isLive: false, hasContent: true })
-    expect(stopped).toMatchObject({ disabled: true, canInterrupt: false })
   })
 
-  it('mentions queuing in the placeholder only while the node is running', () => {
-    const base = { nodeName: 'Worker', isLive: true, isRunning: false, interactionPending: false }
-    expect(resolveComposerPlaceholder(base)).toContain('Enter 发送')
-    expect(resolveComposerPlaceholder({ ...base, isRunning: true })).toContain('发送后排队执行')
-    expect(resolveComposerPlaceholder({ ...base, isRunning: true, interactionPending: true })).toBe(
+  it('disables the button when a takeover interaction is pending or the node is stopped', () => {
+    expect(resolveComposerAction({ ...idle, isRunning: true, interactionPending: true })).toEqual({
+      primaryAction: 'disabled',
+      tooltip: '发送',
+      showRunningDot: false,
+    })
+    expect(
+      resolveComposerAction({ ...idle, isLive: false, isRunning: true, hasContent: true })
+    ).toEqual({
+      primaryAction: 'disabled',
+      tooltip: '发送',
+      showRunningDot: false,
+    })
+  })
+
+  it('keeps the placeholder concise without queue microcopy', () => {
+    const base = { nodeName: 'Worker', isLive: true, interactionPending: false }
+    expect(resolveComposerPlaceholder(base)).toBe('发消息给 Worker…')
+    expect(resolveComposerPlaceholder({ ...base, interactionPending: true })).toBe(
       'Agent 正在等待确认，请在上方终端中按键选择'
     )
     expect(resolveComposerPlaceholder({ ...base, isLive: false })).toBe('节点未在运行')
+  })
+})
+
+describe('composer Esc interrupt priority', () => {
+  const runningChat = {
+    isLive: true,
+    isRunning: true,
+    interactionPending: false,
+    focusInChat: true,
+    overlayOpen: false,
+  }
+
+  it('interrupts the running turn only when focus is inside ChatView with no overlays', () => {
+    expect(shouldInterruptOnEscape({ key: 'Escape' }, runningChat)).toBe(true)
+    expect(shouldInterruptOnEscape({ key: 'Enter' }, runningChat)).toBe(false)
+    expect(shouldInterruptOnEscape({ key: 'Escape' }, { ...runningChat, focusInChat: false })).toBe(
+      false
+    )
+    expect(shouldInterruptOnEscape({ key: 'Escape' }, { ...runningChat, isRunning: false })).toBe(
+      false
+    )
+    expect(shouldInterruptOnEscape({ key: 'Escape' }, { ...runningChat, isLive: false })).toBe(
+      false
+    )
+  })
+
+  it('never interrupts while IME composition is active', () => {
+    expect(
+      shouldInterruptOnEscape({ key: 'Escape', isComposing: true, keyCode: 229 }, runningChat)
+    ).toBe(false)
+    expect(shouldInterruptOnEscape({ key: 'Escape', isComposing: true }, runningChat)).toBe(false)
+    expect(shouldInterruptOnEscape({ key: 'Escape', keyCode: 229 }, runningChat)).toBe(false)
+  })
+
+  it('leaves Esc to open overlays, the @ mention popup, or a pending TUI interaction', () => {
+    expect(shouldInterruptOnEscape({ key: 'Escape', defaultPrevented: true }, runningChat)).toBe(
+      false
+    )
+    expect(shouldInterruptOnEscape({ key: 'Escape' }, { ...runningChat, overlayOpen: true })).toBe(
+      false
+    )
+    expect(
+      shouldInterruptOnEscape({ key: 'Escape' }, { ...runningChat, interactionPending: true })
+    ).toBe(false)
+  })
+
+  it('detects open dialogs, menus, @ mention listbox, reports overlay, and diff drawer', () => {
+    expect(hasOpenChatOverlay({ querySelector: () => null })).toBe(false)
+    let seenSelector = ''
+    expect(
+      hasOpenChatOverlay({
+        querySelector: (selector) => {
+          seenSelector = selector
+          return {}
+        },
+      })
+    ).toBe(true)
+    expect(seenSelector).toContain('[role="dialog"]')
+    expect(seenSelector).toContain('[role="listbox"][aria-label="引用图片"]')
+    expect(seenSelector).toContain('[data-reports-mode="overlay"]')
+    expect(seenSelector).toContain('aside[aria-label="代码变更审阅"]')
   })
 })
 

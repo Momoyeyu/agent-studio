@@ -1,5 +1,5 @@
 import { ArrowUp, ImagePlus, LoaderCircle, Play, Square } from 'lucide-react'
-import { Button, IconButton } from '@/ui'
+import { Button, cn, IconButton } from '@/ui'
 import type { AgentNode } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import type { ComposerActionState } from './composer-action.ts'
@@ -24,6 +24,22 @@ export const ComposerStartBanner = ({
   </div>
 )
 
+const PrimaryActionIcon = ({
+  primaryAction,
+  sending,
+}: {
+  primaryAction: ComposerActionState['primaryAction']
+  sending: boolean
+}) => {
+  if (sending) {
+    return <LoaderCircle size={16} className="motion-safe:animate-spin" aria-hidden="true" />
+  }
+  if (primaryAction === 'interrupt') {
+    return <Square size={12} fill="currentColor" className="rounded-[2px]" aria-hidden="true" />
+  }
+  return <ArrowUp size={16} aria-hidden="true" />
+}
+
 export const ComposerToolbar = ({
   disabled,
   action,
@@ -38,55 +54,56 @@ export const ComposerToolbar = ({
   sending: boolean
   onPasteImage: () => void
   onSend: () => void
-}) => (
-  <div className="flex items-center justify-between gap-2 px-3 pb-2">
-    <div className="flex items-center gap-2">
-      <IconButton
-        size="sm"
-        tooltip="粘贴图片"
-        aria-label="粘贴图片"
-        disabled={disabled}
-        onClick={onPasteImage}
-      >
-        <ImagePlus />
-      </IconButton>
-      {action.showRunningDot && (
-        <span
-          role="status"
-          aria-label="正在工作"
-          title="正在工作"
-          className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
-        />
-      )}
-    </div>
-    <div className="flex items-center gap-1.5">
-      {action.canInterrupt && (
-        <Button
-          size="sm"
-          variant="ghost"
-          data-testid="composer-interrupt-action"
-          title="中断当前运行"
-          aria-label="中断当前运行"
-          onClick={() => void api.terminalInput(nodeId, '\u0003').catch(() => undefined)}
-          className="h-7 gap-1 rounded-full px-2.5 text-[12px] text-muted hover:bg-danger-soft hover:text-danger [&_svg]:h-3 [&_svg]:w-3"
-        >
-          <Square fill="currentColor" />
-          中断
-        </Button>
-      )}
-      {action.showSend && (
+}) => {
+  const handlePrimaryClick = () => {
+    if (action.primaryAction === 'interrupt') {
+      void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
+      return
+    }
+    if (action.primaryAction === 'send') onSend()
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 px-3 pb-2">
+      <div className="flex items-center gap-2">
         <IconButton
           size="sm"
-          data-testid="composer-primary-action"
-          tooltip={action.label}
-          aria-label={action.label}
-          disabled={action.disabled}
-          onClick={onSend}
-          className="h-8 w-8 rounded-full bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink"
+          tooltip="粘贴图片"
+          aria-label="粘贴图片"
+          disabled={disabled}
+          onClick={onPasteImage}
         >
-          {sending ? <LoaderCircle className="motion-safe:animate-spin" /> : <ArrowUp />}
+          <ImagePlus />
         </IconButton>
-      )}
+        {action.showRunningDot && (
+          <span
+            role="status"
+            aria-label="正在工作"
+            title="正在工作"
+            className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-pulse"
+          />
+        )}
+      </div>
+      <IconButton
+        size="sm"
+        data-testid="composer-primary-action"
+        data-action={action.primaryAction}
+        tooltip={action.tooltip}
+        aria-label={action.tooltip}
+        disabled={action.primaryAction === 'disabled'}
+        onClick={handlePrimaryClick}
+        className={cn(
+          'h-8 w-8 rounded-full',
+          action.primaryAction === 'send' &&
+            'bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink active:bg-accent-hover',
+          action.primaryAction === 'interrupt' &&
+            'bg-fill-2 text-danger hover:bg-danger-soft hover:text-danger active:bg-danger-soft [&_svg]:h-3 [&_svg]:w-3',
+          action.primaryAction === 'disabled' &&
+            'bg-fill-2 text-faint opacity-40 hover:bg-fill-2 hover:text-faint active:bg-fill-2'
+        )}
+      >
+        <PrimaryActionIcon primaryAction={action.primaryAction} sending={sending} />
+      </IconButton>
     </div>
-  </div>
-)
+  )
+}
