@@ -20,6 +20,12 @@ export interface OutgoingStudioHint {
   target: string | null
 }
 
+export interface ParsedChatInvalidation {
+  reason: 'undo' | 'switch'
+  turnIds?: string[]
+  count?: number
+}
+
 export interface ParsedChatItem {
   sourceId: string
   kind: ChatItemKind
@@ -36,6 +42,8 @@ export interface ParsedChatItem {
   turnRole?: 'final' | 'process'
   truncated?: boolean
   original_bytes?: number
+  turnId?: string
+  invalidate?: ParsedChatInvalidation
 }
 
 export interface ChatBrandParser {
@@ -111,7 +119,13 @@ const STUDIO_ENVELOPE_GLOBAL_RE = /<studio-message\b([^>]*)>([\s\S]*?)<\/studio-
 const CLI_NOISE_RE =
   /<(?:command-message|command-name|command-args|local-command-stdout|local-command-caveat)\b[^>]*>[\s\S]*?<\/(?:command-message|command-name|command-args|local-command-stdout|local-command-caveat)>/gi
 
-const MAX_DELIVERY_BODY_BYTES = 16 * 1024
+export const MAX_DELIVERY_BODY_BYTES = 16 * 1024
+
+const DATA_MEDIA_RE = /data:(?:image|audio|video)\/[\w.+-]+;base64,[A-Za-z0-9+/=_\s-]+/gi
+const IMAGE_NUMBER_REF_RE = /\[Image #\d+\]/g
+
+export const redactImageData = (raw: string): string =>
+  raw.replace(DATA_MEDIA_RE, '[图片]').replace(IMAGE_NUMBER_REF_RE, '[图片]')
 
 const parseDeliveryKind = (value: string): ChatDeliveryInfo['kind'] => {
   if (value === 'report' || value === 'user' || value === 'system') return value
@@ -322,7 +336,34 @@ export const extractOversizedLineHint = (line: string): ParsedChatItem[] => {
   const toolUseId =
     /"tool_use_id"\s*:\s*"([^"\\]{1,128})"/.exec(line)?.[1] ??
     /"call_id"\s*:\s*"([^"\\]{1,128})"/.exec(line)?.[1]
-  if (!toolUseId) return []
+  if (!toolUseId) {
+    if (!/"type"\s*:\s*"user"/.test(line)) return []
+    const bytes = Buffer.byteLength(line, 'utf8')
+    const uuid = /"uuid"\s*:\s*"([^"\\]{1,128})"/.exec(line)?.[1]
+    const hasImage =
+      /"type"\s*:\s*"image"/.test(line) || /data:image\//i.test(line) || /\[Image #\d+\]/.test(line)
+    const texts: string[] = []
+    for (const match of line.matchAll(/"text"\s*:\s*"((?:[^"\\]|\\.){1,4000})"/g)) {
+      const raw = match[1] ?? ''
+      try {
+        texts.push(redactImageData(JSON.parse(`"${raw}"`) as string))
+      } catch {
+        texts.push(redactImageData(raw))
+      }
+    }
+    const body = [...texts, hasImage ? '[图片]' : ''].filter(Boolean).join('\n\n')
+    const note = `[单行记录过大（${Math.round(bytes / 1024)} KB），已省略部分内容]`
+    return [
+      {
+        sourceId: uuid || `oversized:${hashId(line.slice(0, 4096))}`,
+        kind: 'user',
+        created_at: null,
+        text: capField([body, note].filter(Boolean).join('\n')).text,
+        truncated: true,
+        original_bytes: bytes,
+      },
+    ]
+  }
   const bytes = Buffer.byteLength(line, 'utf8')
   return [
     {
