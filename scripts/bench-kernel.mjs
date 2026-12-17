@@ -53,12 +53,13 @@
 
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
+import { safeRmSync } from './safe-rm.mjs'
 
 if (process.features?.typescript !== 'transform') {
   const self = fileURLToPath(import.meta.url)
@@ -1048,7 +1049,7 @@ const benches = [
         frozenTerminalPath: artifact.frozenTerminalPath,
       })
       assertBench(prompt.length > 50 && existsSync(artifact.handoffFilePath), 'handoff artifact')
-      rmSync(artifact.handoffDir, { recursive: true, force: true })
+      safeRmSync(artifact.handoffDir)
 
       let total = 0
       for (let i = 0; i < 25; i += 1) total += recovery.getStatus().total
@@ -1162,5 +1163,5 @@ try {
     headless.dispose()
   } catch {}
   db.close()
-  rmSync(tmpRoot, { recursive: true, force: true })
+  safeRmSync(tmpRoot)
 }
