@@ -171,11 +171,11 @@ const ModelRow = ({
           <span
             title={label}
             className={cn(
-              'min-w-0 truncate font-mono text-[12px] leading-snug',
+              'min-w-0 overflow-hidden whitespace-nowrap font-mono text-[12px] leading-snug',
               isSession ? 'font-medium text-accent' : 'text-ink'
             )}
           >
-            {formatModelIdLabel(label, 28)}
+            {formatModelIdLabel(label, 24)}
           </span>
           {showStartupPin && (
             <span
