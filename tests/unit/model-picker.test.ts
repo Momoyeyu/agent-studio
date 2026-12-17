@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatModelIdLabel,
   resolveModelBadgeSummary,
   resolveModelPickerRowState,
 } from '../../src/renderer/src/node-settings-form.ts'
@@ -198,5 +199,52 @@ describe('model picker session vs startup default selection', () => {
       showStartupPin: true,
     })
     expect(rows['']?.showStartupPin).toBe(false)
+  })
+})
+
+describe('formatModelIdLabel', () => {
+  it('keeps short and boundary-length model IDs intact', () => {
+    expect(formatModelIdLabel('sonnet')).toBe('sonnet')
+    expect(formatModelIdLabel('example-vendor-model-20261124')).toBe(
+      'example-vendor-model-20261124'
+    )
+    const exact = 'a'.repeat(30)
+    expect(formatModelIdLabel(exact)).toBe(exact)
+  })
+
+  it('middle-truncates long IDs so shared prefixes stay distinguishable by tail', () => {
+    const nov = formatModelIdLabel('example-vendor-model-20261124-fast')
+    const decEarly = formatModelIdLabel('example-vendor-model-20261208-fast')
+    const decLate = formatModelIdLabel('example-vendor-model-20261215-preview')
+
+    for (const label of [nov, decEarly, decLate]) {
+      expect([...label]).toHaveLength(30)
+      expect(label).toContain('…')
+      expect(label.startsWith('example-')).toBe(true)
+    }
+    expect(nov).toMatch(/20261124-fast$/)
+    expect(decEarly).toMatch(/20261208-fast$/)
+    expect(decLate).toMatch(/20261215-preview$/)
+    expect(new Set([nov, decEarly, decLate]).size).toBe(3)
+  })
+
+  it('honors custom maxLength and leaves degenerate inputs untouched', () => {
+    const compact = formatModelIdLabel('example-vendor-model-20261215-preview', 20)
+    expect([...compact]).toHaveLength(20)
+    expect(compact.endsWith('5-preview')).toBe(true)
+
+    const tiny = 'abcdef'
+    expect(formatModelIdLabel(tiny, 2)).toBe(tiny)
+    expect(formatModelIdLabel('')).toBe('')
+  })
+
+  it('counts unicode code points instead of UTF-16 code units', () => {
+    const emojis = '🚀'.repeat(20)
+    expect(formatModelIdLabel(emojis)).toBe(emojis)
+    const long = `🚀model-${'x'.repeat(20)}-v2-preview-🚀`
+    const formatted = formatModelIdLabel(long)
+    expect([...formatted]).toHaveLength(30)
+    expect(formatted.startsWith('🚀')).toBe(true)
+    expect(formatted.endsWith('-🚀')).toBe(true)
   })
 })
