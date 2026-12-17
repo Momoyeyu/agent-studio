@@ -39,11 +39,15 @@ describe('workspace-badges', () => {
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 137 })).toBe(true)
   })
 
-  it('maps normal exits to a gray stopped dot and abnormal exits to a red dot with exit code label', () => {
+  it('maps explicitly stopped normal exits to gray, dormant normal exits to green, and abnormal exits to red', () => {
     for (const code of [0, 129, 143, null]) {
-      const exited = { status: 'exited' as const, exit_code: code }
-      expect(resolveNodeDotStatus(exited)).toBe('stopped')
-      expect(formatNodeStatusLabel(exited)).toBe('已停止')
+      const offline = { status: 'exited' as const, exit_code: code, user_stopped: 1 }
+      expect(resolveNodeDotStatus(offline)).toBe('stopped')
+      expect(formatNodeStatusLabel(offline)).toBe('已停止')
+
+      const dormant = { status: 'exited' as const, exit_code: code, user_stopped: 0 }
+      expect(resolveNodeDotStatus(dormant)).toBe('idle')
+      expect(formatNodeStatusLabel(dormant)).toBe('空闲（休眠，发消息即唤醒）')
     }
     expect(resolveNodeDotStatus({ status: 'exited', exit_code: 1 })).toBe('exited')
     expect(formatNodeStatusLabel({ status: 'exited', exit_code: 1 })).toBe('异常退出（退出码 1）')
@@ -53,13 +57,13 @@ describe('workspace-badges', () => {
     expect(resolveNodeDotStatus({ status: 'idle', exit_code: null })).toBe('idle')
   })
 
-  it('counts normal exits as offline rather than exited alerts in task and project summaries', () => {
+  it('counts explicit stops as offline and dormant clean exits as idle rather than exited alerts', () => {
     const summary = summarizeTaskAttention(
       [
-        node('n0', 't1', { status: 'exited', exit_code: 0 }),
-        node('n129', 't1', { status: 'exited', exit_code: 129 }),
-        node('n143', 't1', { status: 'exited', exit_code: 143 }),
-        node('nn', 't1', { status: 'exited', exit_code: null }),
+        node('n0', 't1', { status: 'exited', exit_code: 0, user_stopped: 1 }),
+        node('n129', 't1', { status: 'exited', exit_code: 129, user_stopped: 1 }),
+        node('n143', 't1', { status: 'exited', exit_code: 143, user_stopped: 1 }),
+        node('nn', 't1', { status: 'exited', exit_code: null, user_stopped: 1 }),
       ],
       {},
       0
@@ -71,6 +75,19 @@ describe('workspace-badges', () => {
     expect(project.status).toBe('stopped')
     expect(project.exitedTasks).toBe(0)
     expect(formatProjectAttentionTooltip('Studio', project)).toBe('Studio（全部离线）')
+
+    const dormantSummary = summarizeTaskAttention(
+      [
+        node('d0', 't1', { status: 'exited', exit_code: 0, user_stopped: 0 }),
+        node('d1', 't1', { status: 'stopped', user_stopped: 0 }),
+      ],
+      {},
+      0
+    )
+    expect(dormantSummary.exited).toBe(0)
+    expect(dormantSummary.offline).toBe(0)
+    expect(dormantSummary.idle).toBe(2)
+    expect(resolveAggregateStatus(dormantSummary)).toBe('idle')
 
     const crashed = summarizeTaskAttention(
       [node('n1', 't1', { status: 'exited', exit_code: 1 })],

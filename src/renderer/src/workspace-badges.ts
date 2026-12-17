@@ -36,27 +36,66 @@ const EMPTY_TASK_SUMMARY: TaskAttentionSummary = {
   offline: 0,
 }
 
-type NodeExitState = Pick<AgentNode, 'status'> & { exit_code?: number | null }
+export type NodeExitState = Pick<AgentNode, 'status'> &
+  Partial<Pick<AgentNode, 'session_issue' | 'user_stopped'>> & { exit_code?: number | null }
+
+export type NodePresenceInput = NodeExitState
+
+export type NodePresence = 'starting' | 'running' | 'online' | 'fault' | 'offline'
 
 export const isAbnormalNodeExit = (node: NodeExitState): boolean =>
   isAbnormalExitStatus(node.status, node.exit_code)
 
-export const resolveNodeDotStatus = (node: NodeExitState): NodeStatus =>
-  node.status === 'exited' && !isAbnormalNodeExit(node) ? 'stopped' : node.status
+const isPtyResident = (status: AgentNode['status']): boolean =>
+  status === 'starting' || status === 'running' || status === 'idle'
 
-const NODE_STATUS_LABELS: Record<NodeStatus, string> = {
-  running: '运行中',
-  starting: '启动中',
-  idle: '空闲',
-  exited: '已退出',
-  stopped: '已停止',
+// Logical presence: a node stays online (green) unless the user explicitly stopped it
+// (user_stopped === 1) or it has a fault. Dormant PTYs never downgrade to gray.
+export const resolveNodePresence = (node: NodePresenceInput): NodePresence => {
+  if (node.session_issue || isAbnormalNodeExit(node)) return 'fault'
+  if (node.user_stopped === 1) return 'offline'
+  if (node.status === 'starting') return 'starting'
+  if (node.status === 'running') return 'running'
+  return 'online'
 }
 
-export const formatNodeStatusLabel = (node: NodeExitState): string => {
-  if (node.status === 'exited') {
-    return isAbnormalNodeExit(node) ? `异常退出（退出码 ${node.exit_code}）` : '已停止'
+export const isNodeDormant = (node: NodePresenceInput): boolean =>
+  !isPtyResident(node.status) && resolveNodePresence(node) === 'online'
+
+export const isNodeWakeable = (node: NodePresenceInput): boolean =>
+  !node.session_issue && node.status !== 'starting'
+
+export const resolveNodeDotStatus = (node: NodePresenceInput): NodeStatus => {
+  switch (resolveNodePresence(node)) {
+    case 'fault':
+      return 'exited'
+    case 'offline':
+      return 'stopped'
+    case 'starting':
+      return 'starting'
+    case 'running':
+      return 'running'
+    case 'online':
+      return 'idle'
   }
-  return NODE_STATUS_LABELS[node.status]
+}
+
+export const formatNodeStatusLabel = (node: NodePresenceInput): string => {
+  if (node.session_issue === 'spawn_fault') return '启动失败'
+  if (node.session_issue === 'owner_conflict') return '会话归属冲突'
+  if (node.session_issue === 'missing_transcript') return '会话转录缺失'
+  if (node.session_issue) return '启动异常'
+  if (isAbnormalNodeExit(node)) return `异常退出（退出码 ${node.exit_code}）`
+  switch (resolveNodePresence(node)) {
+    case 'offline':
+      return '已停止'
+    case 'starting':
+      return '启动中'
+    case 'running':
+      return '运行中'
+    default:
+      return isPtyResident(node.status) ? '空闲' : '空闲（休眠，发消息即唤醒）'
+  }
 }
 
 export const formatBadgeCount = (count: number): string => (count > 99 ? '99+' : String(count))
@@ -84,9 +123,10 @@ export const summarizeTaskAttention = (
       if (interaction.escalated_to_user) summary.escalated += 1
       else summary.interaction += 1
     }
-    if (isAbnormalNodeExit(node)) summary.exited += 1
-    else if (node.status === 'running' || node.status === 'starting') summary.running += 1
-    else if (node.status === 'idle') summary.idle += 1
+    const presence = resolveNodePresence(node)
+    if (presence === 'fault') summary.exited += 1
+    else if (presence === 'running' || presence === 'starting') summary.running += 1
+    else if (presence === 'online') summary.idle += 1
     else summary.offline += 1
   }
   return summary

@@ -22,6 +22,7 @@ import {
 } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { isNodeLiveStatus } from '../store-events.ts'
 import { resolveHandoffPlacement } from './header-layout.ts'
 
 const openInFileManagerLabel = (): string => {
@@ -51,7 +52,7 @@ export const NodeActions = ({
 }: NodeActionsProps) => {
   const toast = useToast()
   const { copy } = useCopy()
-  const isLive = node.status === 'running' || node.status === 'idle' || node.status === 'starting'
+  const isLive = isNodeLiveStatus(node)
   const { isInlineHandoffVisible, isMenuHandoffVisible } = resolveHandoffPlacement(isCompactHeader)
   const folderLabel = openInFileManagerLabel()
 
@@ -95,7 +96,7 @@ export const NodeActions = ({
           >
             {folderLabel}
           </DropdownMenuItem>
-          {isLive && (
+          {node.status !== 'starting' && (
             <DropdownMenuItem
               icon={<RotateCw />}
               onSelect={() => run(() => api.restartNode(node.task_id, node.id))}
