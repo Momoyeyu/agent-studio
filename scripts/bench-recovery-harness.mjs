@@ -7,12 +7,12 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { safeRmSync } from './safe-rm.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = resolve(SCRIPT_DIR, '..')
@@ -81,7 +81,7 @@ export const createSandbox = () => {
 
 export const cleanupSandbox = (sandbox) => {
   try {
-    rmSync(sandbox.root, { recursive: true, force: true })
+    safeRmSync(sandbox.root)
   } catch {}
 }
 
