@@ -88,6 +88,7 @@ export interface ChatSubscribeResult {
   reason?: string
   segments: ChatSessionSegment[]
   page: ChatHistoryPage
+  fallback_screen?: string
 }
 
 export interface ChatDeltaEvent {
@@ -96,6 +97,7 @@ export interface ChatDeltaEvent {
   task_id: string
   items: ChatTimelineItem[]
   segments?: ChatSessionSegment[]
+  fallback_screen?: string
 }
 
 export interface ChatResetEvent {

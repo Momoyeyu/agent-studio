@@ -40,7 +40,8 @@ export const blockSessionLaunchIfNeeded = (
 ): boolean => {
   const block = inspectSessionLaunchBlock(db, node, launch)
   if (!block) {
-    if (node.session_issue) db.updateNode(node.id, { session_issue: null })
+    if (node.session_issue)
+      db.updateNode(node.id, { session_issue: null, session_issue_detail: null })
     return false
   }
   db.updateNode(node.id, { status: 'stopped', session_issue: block.issue })
@@ -52,7 +53,7 @@ export const blockSessionLaunchIfNeeded = (
 }
 
 export const clearNodeSessionForFreshStart = (db: StudioDb, node: AgentNode): void => {
-  db.updateNode(node.id, { session_id: null, session_issue: null })
+  db.updateNode(node.id, { session_id: null, session_issue: null, session_issue_detail: null })
   ensureNodeSessionSegment(db.db, { ...node, session_id: null })
   db.prepare(
     'UPDATE recovery_entries SET session_id = NULL, updated_at = ? WHERE node_id = ? AND session_id IS NOT NULL'
