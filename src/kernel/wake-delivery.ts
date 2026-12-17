@@ -4,7 +4,11 @@ import { findSessionOwnerConflict } from './db-session-guard.ts'
 import type { SubmitPromptOptions } from './pty-input.ts'
 import type { PtyLifecycle } from './pty-lifecycle.ts'
 import type { LiveNode, LiveNodeLookup } from './pty-types.ts'
-import { createDisconnectMonitor, type DisconnectMonitor } from './spawn-error-classifier.ts'
+import {
+  createDisconnectMonitor,
+  type DisconnectMonitor,
+  type DisconnectRecoveryState,
+} from './spawn-error-classifier.ts'
 
 const MAX_PENDING_INPUT_BYTES = 4096
 const DEFAULT_WAKE_READY_TIMEOUT_MS = 25000
@@ -276,6 +280,8 @@ const hasActiveUserDraft = (liveNode: LiveNode): boolean =>
 
 export class DisconnectRecovery {
   private readonly monitors = new Map<string, { owner: LiveNode; monitor: DisconnectMonitor }>()
+  // Keyed by nodeId so stop→start incarnations share the 60s cooldown instead of resetting it.
+  private readonly recoveryStates = new Map<string, DisconnectRecoveryState>()
 
   constructor(private readonly deps: DisconnectRecoveryDeps) {}
 
@@ -290,7 +296,12 @@ export class DisconnectRecovery {
   }
 
   attach(owner: LiveNode): void {
-    this.monitors.set(owner.nodeId, { owner, monitor: createDisconnectMonitor() })
+    let recoveryState = this.recoveryStates.get(owner.nodeId)
+    if (!recoveryState) {
+      recoveryState = { lastRecoveringAt: null }
+      this.recoveryStates.set(owner.nodeId, recoveryState)
+    }
+    this.monitors.set(owner.nodeId, { owner, monitor: createDisconnectMonitor({ recoveryState }) })
   }
 
   release(owner: LiveNode): void {

@@ -256,4 +256,21 @@ describe('createDisconnectMonitor', () => {
     monitor.markRecovering()
     expect(monitor.shouldRecoverOnIdle()).toBe(false)
   })
+
+  it('shares cooldown across monitor instances via recoveryState while default instances stay isolated', () => {
+    const recoveryState = { lastRecoveringAt: null }
+    const first = createDisconnectMonitor({ recoveryState })
+    first.noteOutput('Connection lost mid-response')
+    first.markRecovering()
+
+    vi.advanceTimersByTime(800)
+    const second = createDisconnectMonitor({ recoveryState })
+    second.noteOutput('Connection lost mid-response')
+    expect(second.shouldRecoverOnIdle()).toBe(false)
+    expect(recoveryState.lastRecoveringAt).not.toBeNull()
+
+    const isolated = createDisconnectMonitor()
+    isolated.noteOutput('Connection lost mid-response')
+    expect(isolated.shouldRecoverOnIdle()).toBe(true)
+  })
 })
