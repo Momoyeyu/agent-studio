@@ -2,7 +2,7 @@ import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { inspectionRoutes } from './chat-diff-rpc.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { updateNodeSettings } from './node-settings.ts'
-import { resolvePreset } from './presets.ts'
+import { assertPresetModelSaveAllowed, resolvePreset } from './presets.ts'
 import {
   assertMaster,
   type CallerContext,
@@ -119,16 +119,22 @@ const nodeRoutes: Record<string, RpcHandler> = {
       ctx.node?.id ?? null
     ),
   'node.updateSettings': master((body, { service }) =>
-    updateNodeSettings(service, {
-      task_id: String(body.task_id ?? ''),
-      target: targetOf(body),
-      name: optionalString(body.name),
-      emoji: body.emoji === null ? null : optionalString(body.emoji),
-      preset_id: optionalString(body.preset_id),
-      model: body.model === null ? null : optionalString(body.model),
-      mode: optionalString(body.mode),
-      startup_command: body.startup_command === null ? null : optionalString(body.startup_command),
-    })
+    updateNodeSettings(
+      service,
+      {
+        task_id: String(body.task_id ?? ''),
+        target: targetOf(body),
+        name: optionalString(body.name),
+        emoji: body.emoji === null ? null : optionalString(body.emoji),
+        preset_id: optionalString(body.preset_id),
+        model: body.model === null ? null : optionalString(body.model),
+        mode: optionalString(body.mode),
+        startup_command:
+          body.startup_command === null ? null : optionalString(body.startup_command),
+      },
+      null,
+      { modelBackendError: body.model_probe_error }
+    )
   ),
   'node.move': (ctx, body, { service }) =>
     service.moveNode(
@@ -302,8 +308,11 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
       recentModels: service.db.listRecentModels(preset.id),
     })
   },
-  'preset.upsert': (_ctx, body, { service }) =>
-    service.upsertPreset(body as unknown as CommandPresetInput),
+  'preset.upsert': (_ctx, body, { service }) => {
+    const input = body as unknown as CommandPresetInput
+    assertPresetModelSaveAllowed(input, body.model_probe_error)
+    return service.upsertPreset(input)
+  },
   'preset.delete': master((body, { service }) => service.deletePreset(String(body.id ?? ''))),
 }
 
