@@ -15,10 +15,11 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { safeRmSync } from './safe-rm.mjs'
 
 export const DEFAULT_LOCK_ROOT = join(tmpdir(), 'as-perf-v062-bench')
 const LOCK_STALE_MS = 2 * 60 * 60 * 1000
@@ -87,10 +88,12 @@ export const acquireBenchLock = async (lockRoot = DEFAULT_LOCK_ROOT, label = '')
     } catch {}
     if (sameHostDead || (Number.isFinite(ageMs) && ageMs > LOCK_STALE_MS) || staleByAge) {
       // Re-check ownership right before removing so we never delete a freshly acquired lock.
+      let sameToken = false
       try {
         const latest = JSON.parse(readFileSync(ownerPath, 'utf8'))
-        if (latest?.token === current?.token) rmSync(lockPath, { recursive: true, force: true })
+        sameToken = latest?.token === current?.token
       } catch {}
+      if (sameToken) safeRmSync(lockPath)
       continue
     }
     if (!announced) {
@@ -107,7 +110,7 @@ export const releaseBenchLock = (handle) => {
   if (!handle) return
   try {
     const current = JSON.parse(readFileSync(handle.ownerPath, 'utf8'))
-    if (current?.token === handle.token) rmSync(handle.lockPath, { recursive: true, force: true })
+    if (current?.token === handle.token) safeRmSync(handle.lockPath)
   } catch {}
 }
 
