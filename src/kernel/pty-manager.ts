@@ -24,6 +24,7 @@ import {
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
+import { blockSessionLaunchIfNeeded } from './session-issue.ts'
 import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
 import { createViewportWidthSync } from './viewport-width-sync.ts'
@@ -312,12 +313,12 @@ export class PtyManager {
       if (!guard.isCurrent()) return Promise.resolve()
       const current = this.db.getNode(nodeId)
       if (!current) throw new Error(`Node not found: ${nodeId}`)
-      return this.startNodeProcess(
-        current,
-        buildLaunchWithTranscriptGuard(this.db, current, launchOptions),
-        guard,
-        options
-      )
+      const launch = buildLaunchWithTranscriptGuard(this.db, current, launchOptions)
+      if (blockSessionLaunchIfNeeded(this.db, current, launch, this.events)) {
+        this.lifecycle.clear(nodeId, guard.incarnation)
+        return Promise.resolve()
+      }
+      return this.startNodeProcess(current, launch, guard, options)
     }
     const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
     const needsLock =

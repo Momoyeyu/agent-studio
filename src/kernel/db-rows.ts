@@ -10,6 +10,7 @@ import type {
   RecoveryEntry,
   RecoveryItemState,
   RecoverySource,
+  SessionIssue,
   StudioMessage,
   Task,
   UserReport,
@@ -45,7 +46,7 @@ export const toTask = (r: Row): Task => ({
 })
 
 export const NODE_COLUMNS = `id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
-  mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code, created_at, updated_at,
+  mode, startup_command, cwd, status, session_id, session_issue, sort_order, unread_count, last_active_at, exit_code, created_at, updated_at,
   worktree_managed, worktree_branch, worktree_base`
 
 export type NodeRow = [
@@ -64,6 +65,7 @@ export type NodeRow = [
   cwd: string,
   status: NodeStatus,
   session_id: string | null,
+  session_issue: SessionIssue | null,
   sort_order: number,
   unread_count: number,
   last_active_at: number | null,
@@ -91,6 +93,7 @@ export const toNode = ([
   cwd,
   status,
   session_id,
+  session_issue,
   sort_order,
   unread_count,
   last_active_at,
@@ -119,6 +122,10 @@ export const toNode = ([
   cwd,
   status,
   session_id: session_id ?? null,
+  session_issue:
+    session_issue === 'missing_transcript' || session_issue === 'owner_conflict'
+      ? session_issue
+      : null,
   sort_order: sort_order ?? 0,
   unread_count: unread_count ?? 0,
   last_active_at: last_active_at ?? null,

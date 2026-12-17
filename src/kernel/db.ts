@@ -37,6 +37,7 @@ import {
 } from './db-rows.ts'
 import {
   clearConflictingSessionOnActivation,
+  migrateSessionIssue,
   migrateUniqueNodeSession,
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
@@ -100,6 +101,7 @@ CREATE TABLE IF NOT EXISTS nodes (
   cwd TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'stopped',
   session_id TEXT,
+  session_issue TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   unread_count INTEGER NOT NULL DEFAULT 0,
   last_active_at INTEGER,
@@ -216,11 +218,12 @@ export class StudioDb {
     this.migrateDetectedModel()
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
+    migrateSessionIssue(this.db)
+    migrateSessionSegments(this.db)
     migrateUniqueNodeSession(this)
     migrateWorktreeColumns(this.db)
     this.db.exec(SCHEMA_INDEXES)
     migrateNodeDrafts(this.db)
-    migrateSessionSegments(this.db)
     normalizeTopologyRoles(this)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
@@ -562,9 +565,9 @@ export class StudioDb {
     this.prepare(
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
-          mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code,
+          mode, startup_command, cwd, status, session_id, session_issue, sort_order, unread_count, last_active_at, exit_code,
           worktree_managed, worktree_branch, worktree_base, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       node.id,
       node.task_id,
@@ -581,6 +584,7 @@ export class StudioDb {
       node.cwd,
       node.status,
       safe.session_id,
+      node.session_issue ?? null,
       node.sort_order,
       node.unread_count,
       node.last_active_at,
@@ -706,6 +710,7 @@ export class StudioDb {
         | 'preset_id'
         | 'status'
         | 'session_id'
+        | 'session_issue'
         | 'last_active_at'
         | 'exit_code'
         | 'cwd'
@@ -717,16 +722,19 @@ export class StudioDb {
       >
     >
   ) {
+    const blocked = clearConflictingSessionOnActivation(this, id, patch.status)
+    const effective = blocked
+      ? { ...patch, status: 'stopped' as const, session_issue: 'owner_conflict' as const }
+      : patch
     const sets: string[] = []
     const values: (string | number | null)[] = []
-    for (const [k, v] of Object.entries(patch)) {
+    for (const [k, v] of Object.entries(effective)) {
       if (v === undefined) continue
       sets.push(`${k} = ?`)
       values.push(v)
     }
     if (sets.length === 0) return
     this.transaction(() => {
-      clearConflictingSessionOnActivation(this, id, patch.status)
       this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
         ...values,
         Date.now(),
