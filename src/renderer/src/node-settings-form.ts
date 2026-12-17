@@ -82,6 +82,14 @@ export const resolveModelPickerRowState = (
   return { isSession, isStartupDefault, showStartupPin: isStartupDefault && !isSession }
 }
 
+export const formatModelIdLabel = (id: string, maxLength = 30): string => {
+  const chars = [...id]
+  if (chars.length <= maxLength || maxLength < 3) return id
+  const headLength = Math.floor((maxLength - 1) * 0.45)
+  const tailLength = maxLength - 1 - headLength
+  return `${chars.slice(0, headLength).join('')}…${chars.slice(-tailLength).join('')}`
+}
+
 export const startupCommandSpecifiesModel = (
   command: string | null | undefined,
   brand = ''
