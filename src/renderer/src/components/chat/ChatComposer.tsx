@@ -2,13 +2,16 @@ import { type RefObject, useState } from 'react'
 import { cn } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { removeChatAttachment, setChatDraft, useChatStore } from '../../store-chat.ts'
-import { isNodeLiveStatus } from '../../store-events.ts'
 import { ChatComposerAttachments } from './ChatComposerAttachments.tsx'
 import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerStartBanner, ComposerToolbar } from './ChatComposerToolbar.tsx'
 import { removeImageRefAndRenumber } from './chat-image-refs.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
-import { resolveComposerAction, resolveComposerPlaceholder } from './composer-action.ts'
+import {
+  resolveComposerAction,
+  resolveComposerGate,
+  resolveComposerPlaceholder,
+} from './composer-action.ts'
 import { useChatComposerActions } from './use-chat-composer-actions.ts'
 
 interface ChatComposerProps {
@@ -33,13 +36,17 @@ export const ChatComposer = ({
   const { draft, attachments } = useChatStore(node.id)
   const [sending, setSending] = useState(false)
   const [dragOver, setDragOver] = useState(false)
-  const isLive = isNodeLiveStatus(node)
-  const isRunning = node.status === 'running'
-  const disabled = !isLive || interactionPending
+  const sessionIssue = Boolean(node.session_issue)
+  const gate = resolveComposerGate({
+    status: node.status,
+    exitCode: node.exit_code,
+    sessionIssue: node.session_issue,
+    interactionPending,
+  })
   const hasContent = Boolean(draft.trim()) || attachments.length > 0
   const action = resolveComposerAction({
-    isLive,
-    isRunning,
+    isLive: gate.canCompose,
+    isRunning: gate.isRunning,
     interactionPending,
     sending,
     hasContent,
@@ -50,7 +57,7 @@ export const ChatComposer = ({
     projectRootDir,
     draft,
     attachments,
-    disabled,
+    disabled: gate.disabled,
     sending,
     setSending,
     textareaRef,
@@ -58,14 +65,17 @@ export const ChatComposer = ({
 
   const placeholder = resolveComposerPlaceholder({
     nodeName: node.name,
-    isLive,
+    isLive: gate.canCompose,
     interactionPending,
+    sessionIssue,
   })
   const canSend = action.primaryAction === 'send'
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
-      {!isLive && <ComposerStartBanner node={node} starting={starting} onStartNode={onStartNode} />}
+      {gate.showStartBanner && (
+        <ComposerStartBanner node={node} starting={starting} onStartNode={onStartNode} />
+      )}
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -88,7 +98,7 @@ export const ChatComposer = ({
       >
         <ChatComposerAttachments
           attachments={attachments}
-          disabled={disabled}
+          disabled={gate.disabled}
           onMention={mentionImage}
           onRemove={(filePath) => {
             const index = attachments.findIndex((a) => a.filePath === filePath)
@@ -98,7 +108,7 @@ export const ChatComposer = ({
         />
         <ChatComposerEditor
           draft={draft}
-          disabled={!isLive}
+          disabled={!gate.canCompose}
           readOnly={interactionPending}
           placeholder={placeholder}
           canSend={canSend}
@@ -109,7 +119,7 @@ export const ChatComposer = ({
           onSend={() => void send()}
         />
         <ComposerToolbar
-          disabled={disabled}
+          disabled={gate.disabled}
           action={action}
           nodeId={node.id}
           sending={sending}
