@@ -10,7 +10,11 @@ import {
   sendTerminalInput,
   type TerminalInputTarget,
 } from './terminal-input.ts'
-import { createTerminalResizeSync, proposeTerminalSize } from './terminal-resize.ts'
+import {
+  createStageLayoutSettleGuard,
+  createTerminalResizeSync,
+  proposeTerminalSize,
+} from './terminal-resize.ts'
 import {
   createTerminalSession,
   evictLruSessions,
@@ -32,21 +36,24 @@ export interface ActiveTerminalOptions {
   getProjectRootDir: () => string | null | undefined
 }
 
-const reportResize = (
-  session: TerminalSession,
+type ResizeReporter = (
   cols: number,
   rows: number,
   force: boolean,
+  settled: boolean,
   onError: () => void
-) => {
-  if (
-    cols > 1 &&
-    rows > 1 &&
-    (force || cols !== session.lastSentCols || rows !== session.lastSentRows)
-  ) {
+) => void
+
+const createResizeReporter =
+  (session: TerminalSession): ResizeReporter =>
+  (cols, rows, force, settled, onError) => {
+    if (cols <= 1 || rows <= 1) return
+    const sizeChanged = cols !== session.lastSentCols || rows !== session.lastSentRows
+    if (!force && !sizeChanged && (session.lastSettledReported || !settled)) return
     session.lastSentCols = cols
     session.lastSentRows = rows
-    void api.terminalResize(session.nodeId, cols, rows).catch(() => {
+    session.lastSettledReported = settled
+    void api.terminalResize(session.nodeId, cols, rows, settled).catch(() => {
       if (session.lastSentCols === cols && session.lastSentRows === rows) {
         session.lastSentCols = 0
         session.lastSentRows = 0
@@ -54,20 +61,27 @@ const reportResize = (
       }
     })
   }
-}
 
 // Report the Stage's measured grid before snapshot hydration finishes so a node started or
 // recovered while Chat is open spawns its PTY at the real width instead of DEFAULT_COLS.
-const reportEarlySize = (session: TerminalSession, container: HTMLElement, onError: () => void) => {
+const reportEarlySize = (
+  session: TerminalSession,
+  container: HTMLElement,
+  report: ResizeReporter,
+  settled: boolean,
+  onError: () => void
+) => {
   const target = proposeTerminalSize({ container, fit: session.fit })
-  if (target) reportResize(session, target.cols, target.rows, false, onError)
+  if (target) report(target.cols, target.rows, false, settled, onError)
 }
 
 const createSessionResizeSync = (
   session: TerminalSession,
   container: HTMLElement,
   isActive: () => boolean,
-  isVisible: () => boolean
+  isVisible: () => boolean,
+  report: ResizeReporter,
+  isSettled: () => boolean
 ) => {
   const resizeSync = createTerminalResizeSync({
     container,
@@ -75,7 +89,7 @@ const createSessionResizeSync = (
     fit: session.fit,
     isActive: () => isActive() && session.hydrated,
     onResize: (cols, rows, force) =>
-      reportResize(session, cols, rows, force, () => resizeSync.invalidate()),
+      report(cols, rows, force, isSettled(), () => resizeSync.invalidate()),
   })
   return {
     resizeSync,
@@ -251,6 +265,51 @@ const saveTerminalViewport = (session: TerminalSession) => {
   if (session.hydrated) session.stale = true
 }
 
+const attachViewportResizeSync = (
+  current: TerminalSession,
+  container: HTMLElement,
+  isActive: () => boolean,
+  isVisible: () => boolean,
+  refs: TerminalRefs
+) => {
+  const report = createResizeReporter(current)
+  const { resizeSync, syncHandle } = createSessionResizeSync(
+    current,
+    container,
+    isActive,
+    isVisible,
+    report,
+    () => settle.isSettled()
+  )
+  const settle = createStageLayoutSettleGuard(() => {
+    if (!isActive() || !current.hydrated) return
+    resizeSync.invalidate()
+    resizeSync.run()
+  })
+  refs.syncActiveSizeRef.current = syncHandle
+  if (current.hydrated) resizeSync.run()
+  else
+    reportEarlySize(current, container, report, settle.isSettled(), () => resizeSync.invalidate())
+  void attachWebgl(current, current.nodeId, refs, () => resizeSync.schedule())
+  const cancelFrame = scheduleViewportRestore(current, container, isActive, isVisible, resizeSync)
+  const disconnectObserver = observeTerminalLayout(container, () => {
+    settle.notifyLayout()
+    resizeSync.schedule()
+    syncTerminalReadSurface(current, container, isActive(), isVisible)
+  })
+  return {
+    resizeSync,
+    syncHandle,
+    dispose: () => {
+      settle.dispose()
+      resizeSync.dispose()
+      cancelFrame()
+      disconnectObserver()
+      if (refs.syncActiveSizeRef.current === syncHandle) refs.syncActiveSizeRef.current = null
+    },
+  }
+}
+
 export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   const { nodeId, node, container, refs, isVisible, getTarget, getPresets, getProjectRootDir } =
     options
@@ -258,7 +317,6 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     sessionsRef,
     activeIdRef,
     activeWebglSessionRef,
-    syncActiveSizeRef,
     sendInputRef,
     kernelBootIdRef,
     hydrateActiveRef,
@@ -291,24 +349,13 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     })
   }
 
-  const { resizeSync, syncHandle } = createSessionResizeSync(
-    current,
-    container,
-    isActive,
-    isVisible
-  )
-  syncActiveSizeRef.current = syncHandle
-  if (current.hydrated) resizeSync.run()
-  else reportEarlySize(current, container, () => resizeSync.invalidate())
-  void attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef }, () =>
-    resizeSync.schedule()
-  )
+  const viewport = attachViewportResizeSync(current, container, isActive, isVisible, refs)
   const hydration = createHydrationController(
     current,
     container,
     isCurrent,
     isActive,
-    createPostHydrationSync(current, container, isActive, isVisible, resizeSync),
+    createPostHydrationSync(current, container, isActive, isVisible, viewport.resizeSync),
     () => kernelBootIdRef.current
   )
   const startHydration = hydration.start
@@ -322,25 +369,17 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     isVisible
   )
   const stopObservingComposition = observeTerminalComposition(container, nodeId, activeIdRef)
-  const cancelFrame = scheduleViewportRestore(current, container, isActive, isVisible, resizeSync)
-  const disconnectObserver = observeTerminalLayout(container, () => {
-    resizeSync.schedule()
-    syncTerminalReadSurface(current, container, isActive(), isVisible)
-  })
 
   return () => {
     disposed = true
     hydration.stop()
-    resizeSync.dispose()
+    viewport.dispose()
     stopObservingReadSurface()
     stopObservingComposition()
-    cancelFrame()
-    disconnectObserver()
     saveTerminalViewport(current)
     if (activeIdRef.current === nodeId) activeIdRef.current = null
     if (sendInputRef.current === sendInput) sendInputRef.current = null
     if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
-    if (syncActiveSizeRef.current === syncHandle) syncActiveSizeRef.current = null
     detachWebgl(current, activeWebglSessionRef)
   }
 }

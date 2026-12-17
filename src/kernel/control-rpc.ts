@@ -284,7 +284,12 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
     ),
   'terminal.resize': (ctx, body, deps) => {
     const node = resolveScopedNode(ctx, body, deps)
-    deps.service.pty.resize(node.id, Number(body.cols ?? 0), Number(body.rows ?? 0))
+    deps.service.pty.resize(
+      node.id,
+      Number(body.cols ?? 0),
+      Number(body.rows ?? 0),
+      body.settled !== false
+    )
     return { ok: true }
   },
   'terminal.history': (ctx, body, deps) =>

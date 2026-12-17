@@ -27,7 +27,12 @@ import { SessionBindingArbiter } from './session-binding.ts'
 import { blockSessionLaunchIfNeeded } from './session-issue.ts'
 import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
-import { createViewportWidthSync } from './viewport-width-sync.ts'
+import {
+  applyLivePtySize,
+  convergeLiveViewportCols,
+  createViewportWidthSync,
+  normalizeGridSize,
+} from './viewport-width-sync.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -227,25 +232,21 @@ export class PtyManager {
     this.input.writeInput(nodeId, data)
   }
 
-  resize(nodeId: string, cols: number, rows: number): void {
-    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 2 || rows < 2) return
-    const nextCols = Math.floor(cols)
-    const nextRows = Math.floor(rows)
-    this.nodeSizes.set(nodeId, { cols: nextCols, rows: nextRows })
-    this.lastKnownSize = { cols: nextCols, rows: nextRows }
-    this.syncViewportWidth(nextCols)
-    this.events.onTerminalResize?.(nodeId, nextCols, nextRows)
+  resize(nodeId: string, cols: number, rows: number, settled = true): void {
+    const size = normalizeGridSize(cols, rows)
+    if (!size) return
+    this.nodeSizes.set(nodeId, size)
+    this.lastKnownSize = size
+    this.events.onTerminalResize?.(nodeId, size.cols, size.rows)
     const liveNode = this.liveNodes.get(nodeId)
-    if (!liveNode || (liveNode.cols === nextCols && liveNode.rows === nextRows)) return
-    liveNode.cols = nextCols
-    liveNode.rows = nextRows
-    liveNode.lastResizeAt = Date.now()
-    this.screen.resize(liveNode, nextCols, nextRows)
-    try {
-      liveNode.proc.resize(nextCols, nextRows)
-    } catch {
-      // Process may have exited between isLive and resize.
-    }
+    if (liveNode) applyLivePtySize(liveNode, size.cols, size.rows, this.screen)
+    this.syncViewportWidth(size.cols, settled)
+  }
+
+  // Background-only width convergence: never overwrites lastKnownSize rows, re-enters
+  // syncViewportWidth, or fires onTerminalResize.
+  convergeViewportCols(nodeId: string, cols: number): void {
+    convergeLiveViewportCols(this.liveNodes.get(nodeId), cols, this.nodeSizes, this.screen)
   }
 
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {

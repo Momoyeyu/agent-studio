@@ -84,10 +84,15 @@ const createFixture = () => {
   dirs.push(cwd)
   const db = new StudioDb(':memory:')
   dbs.push(db)
-  const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  const onTerminalResize = vi.fn()
+  const pty = new PtyManager(
+    db,
+    { onTerminal: () => {}, onNodesChanged: () => {}, onTerminalResize },
+    () => ({})
+  )
   managers.push(pty)
   const node = seedRootNode(db, cwd)
-  return { db, pty, node }
+  return { db, pty, node, onTerminalResize }
 }
 
 describe('PtyManager size reconciliation', () => {
@@ -169,7 +174,7 @@ describe('PtyManager size reconciliation', () => {
   })
 
   it('converges background PTYs to settled Stage columns after layout settles, keeping rows', async () => {
-    const { db, pty, node } = createFixture()
+    const { db, pty, node, onTerminalResize } = createFixture()
     const peer = db.createNode({
       task_id: node.task_id,
       parent_id: null,
@@ -187,13 +192,31 @@ describe('PtyManager size reconciliation', () => {
       exit_code: null,
     }).node
 
+    const third = db.createNode({
+      task_id: node.task_id,
+      parent_id: null,
+      name: 'third',
+      role: 'worker',
+      emoji: null,
+      preset_id: 'claude',
+      model: null,
+      mode: 'default',
+      startup_command: null,
+      cwd: node.cwd,
+      status: 'stopped',
+      session_id: null,
+      last_active_at: null,
+      exit_code: null,
+    }).node
+
     const procs = new Map<string, FakeProc>()
+    const spawnOrder = [node.id, peer.id, third.id, peer.id]
     let spawnIndex = 0
     vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockImplementation(async (input) => {
       const fake = createFakeProc()
       fake.cols = input.cols
       fake.rows = input.rows
-      const id = spawnIndex++ === 0 ? node.id : peer.id
+      const id = spawnOrder[spawnIndex++] ?? node.id
       procs.set(id, fake)
       return fake as unknown as IPty
     })
@@ -208,23 +231,52 @@ describe('PtyManager size reconciliation', () => {
 
     vi.useFakeTimers()
     try {
-      // Simulate peer having been left at a narrow 70-col width from an older narrow Stage.
       pty.resize(peer.id, 70, 30)
       vi.advanceTimersByTime(300)
-      pty.resize(node.id, 130, 36)
-      expect(peerLive.cols).toBe(70)
+      procs.get(peer.id)?.resize.mockClear()
+      onTerminalResize.mockClear()
 
+      // Transient foreground frames resize only the foreground PTY and leave no background timer.
+      for (const cols of [130, 123, 130]) {
+        pty.resize(node.id, cols, 36, false)
+        vi.advanceTimersByTime(40)
+      }
+      vi.advanceTimersByTime(500)
+      expect(peerLive.cols).toBe(70)
+      expect(peerLive.rows).toBe(30)
+      expect(procs.get(peer.id)?.resize).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+
+      // Settled foreground report converges background cols once, preserving each node's rows.
+      pty.resize(node.id, 130, 36, true)
+      expect(peerLive.cols).toBe(70)
       vi.advanceTimersByTime(250)
+
       expect(rootLive.cols).toBe(130)
+      expect(rootLive.rows).toBe(36)
       expect(peerLive.cols).toBe(130)
       expect(peerLive.rows).toBe(30)
       expect(peerLive.headless.cols).toBe(130)
+      expect(peerLive.headless.rows).toBe(30)
+      expect(procs.get(peer.id)?.resize).toHaveBeenCalledTimes(1)
       expect(procs.get(peer.id)?.resize).toHaveBeenLastCalledWith(130, 30)
-      // Per-node resize history now records the synced width for future restarts.
-      pty.resize(node.id, 130, 36)
-      expect(rootLive.headless.cols).toBe(130)
+      // Background convergence must not notify resize listeners or re-enter viewport sync.
+      expect(onTerminalResize).toHaveBeenCalledTimes(4)
+      expect(onTerminalResize).toHaveBeenLastCalledWith(node.id, 130, 36)
+      expect(onTerminalResize.mock.calls.filter((call) => call[0] === peer.id)).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       vi.useRealTimers()
     }
+
+    // New spawns inherit the foreground's last-known grid (130x36), never a background node's rows.
+    await pty.start(third.id)
+    expect(procs.get(third.id)?.cols).toBe(130)
+    expect(procs.get(third.id)?.rows).toBe(36)
+    await pty.stop(peer.id)
+    await pty.start(peer.id)
+    const respawnedPeer = pty.liveNodes.get(peer.id)
+    expect(respawnedPeer?.cols).toBe(130)
+    expect(respawnedPeer?.rows).toBe(30)
   })
 })

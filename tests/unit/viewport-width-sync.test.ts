@@ -12,12 +12,9 @@ const makeHost = () => {
   const host = {
     liveNodes: nodes,
     lifecycle,
-    resize: vi.fn((id: string, cols: number, rows: number) => {
+    convergeViewportCols: vi.fn((id: string, cols: number) => {
       const live = nodes.get(id)
-      if (live) {
-        live.cols = cols
-        live.rows = rows
-      }
+      if (live) live.cols = cols
     }),
   }
   return host
@@ -28,28 +25,54 @@ describe('createViewportWidthSync', () => {
     vi.useRealTimers()
   })
 
-  it('debounces layout bursts and converges only live nodes with different cols, keeping rows', () => {
+  it('debounces settled reports and converges only live nodes with different cols', () => {
     vi.useFakeTimers()
     const host = makeHost()
     const sync = createViewportWidthSync(host, 250)
 
     sync(80)
     vi.advanceTimersByTime(100)
-    expect(host.resize).not.toHaveBeenCalled()
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
     sync(130)
     vi.advanceTimersByTime(249)
-    expect(host.resize).not.toHaveBeenCalled()
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
 
     vi.advanceTimersByTime(1)
-    expect(host.resize).toHaveBeenCalledTimes(2)
-    expect(host.resize).toHaveBeenCalledWith('n-active', 130, 36)
-    expect(host.resize).toHaveBeenCalledWith('n-bg-70', 130, 35)
-    expect(host.resize).not.toHaveBeenCalledWith('n-same', expect.any(Number), expect.any(Number))
-    expect(host.resize).not.toHaveBeenCalledWith(
-      'n-stopped',
-      expect.any(Number),
-      expect.any(Number)
-    )
+    expect(host.convergeViewportCols).toHaveBeenCalledTimes(2)
+    expect(host.convergeViewportCols).toHaveBeenCalledWith('n-active', 130)
+    expect(host.convergeViewportCols).toHaveBeenCalledWith('n-bg-70', 130)
+    expect(host.convergeViewportCols).not.toHaveBeenCalledWith('n-same', expect.any(Number))
+    expect(host.convergeViewportCols).not.toHaveBeenCalledWith('n-stopped', expect.any(Number))
+    expect(host.liveNodes.get('n-bg-70')?.rows).toBe(35)
+  })
+
+  it('cancels pending convergence on transient (settled=false) frames and converges once after a width storm', () => {
+    vi.useFakeTimers()
+    const host = makeHost()
+    const sync = createViewportWidthSync(host, 250)
+
+    // Reproduces Work-Cloud-Boss panel-toggle storm: 70 -> 66 -> 70 -> 130 -> 123 -> 130.
+    sync(130, true)
+    vi.advanceTimersByTime(100)
+    sync(66, false)
+    vi.advanceTimersByTime(300)
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+
+    for (const cols of [70, 66, 70, 130, 123, 130]) {
+      sync(cols, false)
+      vi.advanceTimersByTime(40)
+    }
+    vi.advanceTimersByTime(500)
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
+
+    sync(130, true)
+    vi.advanceTimersByTime(249)
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(host.convergeViewportCols).toHaveBeenCalledTimes(2)
+    expect(host.convergeViewportCols).toHaveBeenNthCalledWith(1, 'n-active', 130)
+    expect(host.convergeViewportCols).toHaveBeenNthCalledWith(2, 'n-bg-70', 130)
   })
 
   it('skips flushing while shutting down and makes no calls once already converged', () => {
@@ -60,16 +83,16 @@ describe('createViewportWidthSync', () => {
     host.lifecycle.isShuttingDown = true
     sync(130)
     vi.advanceTimersByTime(250)
-    expect(host.resize).not.toHaveBeenCalled()
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
 
     host.lifecycle.isShuttingDown = false
     sync(130)
     vi.advanceTimersByTime(250)
-    expect(host.resize).toHaveBeenCalledTimes(2)
-    host.resize.mockClear()
+    expect(host.convergeViewportCols).toHaveBeenCalledTimes(2)
+    host.convergeViewportCols.mockClear()
 
     sync(130)
     vi.advanceTimersByTime(250)
-    expect(host.resize).not.toHaveBeenCalled()
+    expect(host.convergeViewportCols).not.toHaveBeenCalled()
   })
 })

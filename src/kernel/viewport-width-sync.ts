@@ -1,30 +1,72 @@
+import type { LiveNode } from './pty-types.ts'
+
 export const DEFAULT_VIEWPORT_WIDTH_SYNC_MS = 250
 
 interface ViewportWidthHost {
-  readonly liveNodes: ReadonlyMap<
-    string,
-    { readonly cols: number; readonly rows: number; readonly userStopped: boolean }
-  >
+  readonly liveNodes: ReadonlyMap<string, { readonly cols: number; readonly userStopped: boolean }>
   readonly lifecycle: { readonly isShuttingDown: boolean }
-  resize: (nodeId: string, cols: number, rows: number) => void
+  convergeViewportCols: (nodeId: string, cols: number) => void
 }
 
-// Every node's Stage terminal shares one horizontal width (banners only change rows), but only
-// the selected node gets renderer resize reports. Once layout settles, converge background PTYs
-// whose cols drifted so they never write fixed-width Ink <Static> blocks for a stale narrow grid.
+export const normalizeGridSize = (cols: number, rows: number) => {
+  const nextCols = Math.floor(cols)
+  const nextRows = Math.floor(rows)
+  if (!Number.isFinite(nextCols) || !Number.isFinite(nextRows) || nextCols < 2 || nextRows < 2) {
+    return null
+  }
+  return { cols: nextCols, rows: nextRows }
+}
+
+export const applyLivePtySize = (
+  liveNode: LiveNode,
+  cols: number,
+  rows: number,
+  screen: { resize: (node: LiveNode, cols: number, rows: number) => void }
+): void => {
+  if (liveNode.cols === cols && liveNode.rows === rows) return
+  liveNode.cols = cols
+  liveNode.rows = rows
+  liveNode.lastResizeAt = Date.now()
+  screen.resize(liveNode, cols, rows)
+  try {
+    liveNode.proc.resize(cols, rows)
+  } catch {
+    // Process may have exited between lookup and resize.
+  }
+}
+
+export const convergeLiveViewportCols = (
+  liveNode: LiveNode | undefined,
+  cols: number,
+  nodeSizes: Map<string, { cols: number; rows: number }>,
+  screen: { resize: (node: LiveNode, cols: number, rows: number) => void }
+): void => {
+  const nextCols = Math.floor(cols)
+  if (!liveNode || liveNode.userStopped || !Number.isFinite(nextCols) || nextCols < 2) return
+  nodeSizes.set(liveNode.nodeId, { cols: nextCols, rows: liveNode.rows })
+  applyLivePtySize(liveNode, nextCols, liveNode.rows, screen)
+}
+
+// Every node's Stage terminal shares one horizontal width, but only the foreground node reports
+// resizes. Transient panel/drag frames cancel pending convergence; only a settled width fans out
+// once to background PTYs via the side-effect-free convergeViewportCols path.
 export const createViewportWidthSync = (
   host: ViewportWidthHost,
   delayMs = DEFAULT_VIEWPORT_WIDTH_SYNC_MS
 ) => {
   let timer: ReturnType<typeof setTimeout> | null = null
-  return (cols: number) => {
-    if (timer !== null) clearTimeout(timer)
+  return (cols: number, settled = true) => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+    if (!settled) return
     timer = setTimeout(() => {
       timer = null
       if (host.lifecycle.isShuttingDown) return
       for (const [id, node] of host.liveNodes) {
         if (node.userStopped || node.cols === cols) continue
-        host.resize(id, cols, node.rows)
+        host.convergeViewportCols(id, cols)
       }
     }, delayMs)
     timer.unref?.()

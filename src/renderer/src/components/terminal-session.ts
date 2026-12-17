@@ -49,6 +49,7 @@ export interface TerminalSession {
   writeRafId: number | null
   lastSentCols: number
   lastSentRows: number
+  lastSettledReported: boolean
   wasLive: boolean
   wasAtBottom: boolean
   savedViewportY: number
@@ -179,6 +180,7 @@ export const createTerminalSession = (
     writeRafId: null,
     lastSentCols: 0,
     lastSentRows: 0,
+    lastSettledReported: true,
     wasLive: isLive,
     wasAtBottom: true,
     savedViewportY: 0,

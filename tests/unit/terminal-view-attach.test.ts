@@ -72,6 +72,7 @@ const harness = vi.hoisted(() => {
       lastAccess: 0,
       lastSentCols: 0,
       lastSentRows: 0,
+      lastSettledReported: true,
       wasAtBottom: true,
       savedViewportY: 0,
       shouldDeferReset: null,
@@ -83,7 +84,11 @@ const harness = vi.hoisted(() => {
     config,
     frames,
     createSession,
-    api: { terminalResize: vi.fn(async () => undefined) },
+    api: {
+      terminalResize: vi.fn(
+        async (_nodeId: string, _cols: number, _rows: number, _settled?: boolean) => undefined
+      ),
+    },
     focusTerminal: vi.fn(),
     attachTerminalInput: vi.fn(),
     observeTerminalComposition: vi.fn(() => () => undefined),
@@ -248,6 +253,7 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     )
     vi.stubGlobal('requestAnimationFrame', harness.requestFrame)
     vi.stubGlobal('cancelAnimationFrame', harness.cancelFrame)
+    vi.stubGlobal('document', { body: { style: { cursor: '' } } })
   })
 
   afterEach(() => {
@@ -264,7 +270,8 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
       expectedCols(1440),
-      expectedRows(820)
+      expectedRows(820),
+      true
     )
     expect(harness.focusTerminal).not.toHaveBeenCalled()
     expect(isNodeVisibleAtBottom(NODE_ID)).toBe(false)
@@ -284,7 +291,8 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
       expectedCols(960),
-      expectedRows(820)
+      expectedRows(820),
+      false
     )
 
     // Switching back to Terminal keeps the exact same grid and claims the read surface.
@@ -315,7 +323,8 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
       expectedCols(1280),
-      expectedRows(760)
+      expectedRows(760),
+      true
     )
     expect(isNodeVisibleAtBottom(NODE_ID)).toBe(true)
     view.detach()
@@ -334,7 +343,8 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
       expectedCols(1600),
-      expectedRows(820)
+      expectedRows(820),
+      true
     )
     harness.finishHydration()
     harness.flushFrames()
@@ -363,7 +373,8 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
       NODE_ID,
       expectedCols(1440),
-      expectedRows(820)
+      expectedRows(820),
+      true
     )
     second.detach()
   })
@@ -406,11 +417,80 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     harness.flushFrames()
 
     expect(session?.term.cols).toBe(118)
-    expect(harness.api.terminalResize).toHaveBeenLastCalledWith(NODE_ID, 118, expectedRows(820))
+    expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+      NODE_ID,
+      118,
+      expectedRows(820),
+      false
+    )
     expect(queries.get('(resolution: 1dppx)')?.listeners.size).toBe(1)
     expect(entry2x?.listeners.size).toBe(0)
 
     view.detach()
     expect(queries.get('(resolution: 1dppx)')?.listeners.size).toBe(0)
+  })
+
+  it('sends transient frames as unsettled and reports a single settled width after storms and drags', () => {
+    vi.useFakeTimers()
+    try {
+      const view = mountHarness(true)
+      harness.finishHydration()
+      harness.flushFrames()
+      harness.api.terminalResize.mockClear()
+
+      // Reports spacer / Diff drawer Suspense swap storm: 70 -> 66 -> 70 -> 130 -> 123 -> 130.
+      for (const cols of [70, 66, 70, 130, 123, 130]) {
+        harness.config.proposeColsOverride = cols
+        harness.triggerLayout()
+        harness.flushFrames()
+        vi.advanceTimersByTime(40)
+      }
+      const transientCalls = harness.api.terminalResize.mock.calls
+      expect(transientCalls.length).toBeGreaterThan(0)
+      expect(transientCalls.every((call) => call[3] === false)).toBe(true)
+
+      // 40ms elapsed since the last notifyLayout; 259ms more keeps us inside the 300ms quiet window.
+      vi.advanceTimersByTime(259)
+      harness.flushFrames()
+      expect(harness.api.terminalResize.mock.calls.some((call) => call[3] === true)).toBe(false)
+
+      vi.advanceTimersByTime(41)
+      harness.flushFrames()
+      const settledAfterStorm = harness.api.terminalResize.mock.calls.filter(
+        (call) => call[3] === true
+      )
+      expect(settledAfterStorm).toEqual([[NODE_ID, 130, expectedRows(820), true]])
+
+      // Horizontal divider drag keeps col-resize on body until released.
+      harness.api.terminalResize.mockClear()
+      document.body.style.cursor = 'col-resize'
+      harness.config.proposeColsOverride = 110
+      harness.triggerLayout()
+      harness.flushFrames()
+      vi.advanceTimersByTime(1500)
+      harness.flushFrames()
+      expect(harness.api.terminalResize).toHaveBeenCalledTimes(1)
+      expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+        NODE_ID,
+        110,
+        expectedRows(820),
+        false
+      )
+
+      document.body.style.cursor = ''
+      vi.advanceTimersByTime(300)
+      harness.flushFrames()
+      expect(harness.api.terminalResize).toHaveBeenCalledTimes(2)
+      expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
+        NODE_ID,
+        110,
+        expectedRows(820),
+        true
+      )
+      view.detach()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
