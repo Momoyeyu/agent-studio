@@ -130,4 +130,42 @@ describe('probeComposerDraft', () => {
     )
     expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
   })
+
+  describe('prompt-relative dimming', () => {
+    const unfocusedKimi = (lines: string[]) => {
+      const rule = '─'.repeat(COLS - 2)
+      const frame = (text: string) => `\x1b[2m\x1b[38;2;90;90;90m${text}\x1b[39m\x1b[22m`
+      return `${[
+        '  Worked for 1s · done 12:55 AM',
+        frame(`╭${rule}╮`),
+        ...lines.map((line) => `\x1b[2m│${line}│\x1b[22m`),
+        frame(`╰${rule}╯`),
+        '  Never Ask  model  /proj  main',
+        '  context: 18% (21.3k/125k)',
+      ].join('\r\n')}\r\n`
+    }
+
+    it('allows sleep for an empty unfocused composer dimmed as a whole', async () => {
+      const term = await render(unfocusedKimi([pad(' > ')]))
+      expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+    })
+
+    it('detects default-foreground draft text dimmed together with the unfocused prompt', async () => {
+      const term = await render(unfocusedKimi([pad(' > unsubmitted via studio keys ')]))
+      expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+    })
+
+    it('detects continuation lines without a prompt in an unfocused dimmed composer', async () => {
+      const term = await render(unfocusedKimi([pad(' > '), pad('   second line ')]))
+      expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+    })
+
+    it('still ignores selective dim placeholders when the prompt itself stays undimmed', async () => {
+      const rule = `\x1b[38;2;136;136;136m${'─'.repeat(COLS)}\x1b[39m`
+      const prompt = `\x1b[38;2;153;153;153m❯\x1b[39m \x1b[2mTry "summarize the repo"\x1b[22m`
+      const footer = '\x1b[38;2;255;128;0m⏵⏵ bypass permissions on (shift+tab to cycle)\x1b[39m'
+      const term = await render(`⏺ Ready.\r\n${rule}\r\n${prompt}\r\n${rule}\r\n${footer}\r\n`)
+      expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+    })
+  })
 })
