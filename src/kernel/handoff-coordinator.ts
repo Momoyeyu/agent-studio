@@ -41,7 +41,7 @@ export interface HandoffHost {
   assertInteractionTargetAccess(
     callerId: string | null | undefined,
     target: AgentNode,
-    action: 'send keys to' | 'escalate' | 'switch',
+    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'stop' | 'restart',
     options?: { allowSelf?: boolean }
   ): void
   resolvePresetId(
