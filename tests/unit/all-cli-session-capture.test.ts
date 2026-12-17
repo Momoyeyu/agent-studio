@@ -930,7 +930,7 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
     }
   })
 
-  it('routes Codex forks with parentId to the owning node and never defers single-node cwds', () => {
+  it('routes Codex forks with parentId to the owning node and never steals an absent peer fork', () => {
     const now = Date.now()
     const nodeA: SessionPeerState = {
       nodeId: 'n-a',
@@ -949,7 +949,8 @@ describe('Same-cwd agy 3-node anti-collision (pdf / ppt / 3d)', () => {
     const forkCandidate = { id: uuid3d, mtimeMs: now, parentId: uuidPdf }
     expect(shouldDeferSameCwdSessionCandidate(nodeA, [nodeB], forkCandidate, now)).toBe(false)
     expect(shouldDeferSameCwdSessionCandidate(nodeB, [nodeA], forkCandidate, now)).toBe(true)
-    expect(shouldDeferSameCwdSessionCandidate(nodeB, [], forkCandidate, now)).toBe(false)
+    expect(shouldDeferSameCwdSessionCandidate(nodeA, [], forkCandidate, now)).toBe(false)
+    expect(shouldDeferSameCwdSessionCandidate(nodeB, [], forkCandidate, now)).toBe(true)
   })
 })
 

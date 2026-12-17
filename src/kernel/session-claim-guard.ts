@@ -1,6 +1,10 @@
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { findActiveSessionHolder, findPendingRecoverySessionHolder } from './db-session-guard.ts'
+import {
+  findActiveSessionHolder,
+  findOwnedSegmentSessionHolder,
+  findPendingRecoverySessionHolder,
+} from './db-session-guard.ts'
 import type { LiveNodeLookup } from './pty-types.ts'
 import {
   isPeerExpectingSession,
@@ -36,6 +40,7 @@ export class SessionClaimGuard {
     // Nodes still queued in recovery are 'stopped' until spawned; their pinned session_id must
     // not be stolen by a same-cwd sibling before RecoveryManager starts them.
     if (findPendingRecoverySessionHolder(this.db, sessionId, nodeId)) return true
+    if (findOwnedSegmentSessionHolder(this.db, sessionId, nodeId)) return true
     const node = this.db.getNode(nodeId)
     if (!node) return false
     const cwdKey = normalizeCwdKey(node.cwd)
@@ -43,7 +48,7 @@ export class SessionClaimGuard {
       peerTaskId === node.task_id || normalizeCwdKey(peerCwd) === cwdKey
     const now = Date.now()
     for (const [otherId, other] of this.live.entries()) {
-      if (otherId === nodeId || other.userStopped || other.disposed) continue
+      if (otherId === nodeId || other.disposed) continue
       const peerNode = this.db.getNode(otherId)
       if (!peerNode || !sharesScope(peerNode.task_id, peerNode.cwd)) continue
       const peerState = toSessionPeerState(other, other.capabilities?.brand ?? 'generic')
@@ -67,6 +72,7 @@ export class SessionClaimGuard {
     let holderName =
       findActiveSessionHolder(this.db, sessionId, nodeId)?.name ??
       findPendingRecoverySessionHolder(this.db, sessionId, nodeId)?.name ??
+      findOwnedSegmentSessionHolder(this.db, sessionId, nodeId)?.name ??
       null
     if (!holderName) {
       for (const [otherId, other] of this.live.entries()) {

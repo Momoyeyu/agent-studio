@@ -312,8 +312,8 @@ export class PtyReadinessMonitor {
       const task = node ? this.db.getTask(node.task_id) : undefined
       if (!node || !task) continue
 
-      liveNode.sessionCapture?.flushNow()
-      node = this.db.getNode(nodeId) ?? node
+      // Shutdown freezes glob-based capture: persist only the already-confirmed session_id (or an
+      // explicit session flag in startup_command).
       if (!node.session_id) {
         const captured = extractSessionIdFromCommand(node.startup_command)
         if (captured && claimNodeSession(this.db, nodeId, captured).ok) {

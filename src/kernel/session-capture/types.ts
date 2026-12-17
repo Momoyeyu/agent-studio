@@ -41,6 +41,7 @@ export interface SessionCaptureInput {
   getOutput: () => string
   getOutputLength?: () => number
   signal: AbortSignal
+  onProbeStart?: () => void
   onCapture: (sessionId: string, file?: string) => void
   timeoutMs?: number
   excludeSessionIds?: Iterable<string>

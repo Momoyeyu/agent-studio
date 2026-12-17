@@ -225,6 +225,7 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
     () => binding.captured,
     input.signal,
     (fresh) => {
+      input.onProbeStart?.()
       const initialBound = binding.boundFile
       const boundStat = initialBound ? statOrNull(initialBound) : null
       const currentStat = binding.boundFile === initialBound ? boundStat : null

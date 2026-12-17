@@ -300,8 +300,10 @@ describe('same-cwd contested session arbitration', () => {
       }),
     ]
     expect(defersAt(prompted, 1_000, { userPrompts: ['continue'] }, bothPrompted)).toBe(true)
-    // With no same-cwd peers, the startup window still accepts the node's own fork directly.
-    expect(defersAt(restarted, 5_000, {}, [])).toBe(false)
+    // With no same-cwd peers, a bound node still requires lineage/parentId proof rather than mtime.
+    expect(defersAt(restarted, 5_000, {}, [])).toBe(true)
+    expect(defersAt(restarted, 5_000, { lineageMatch: true }, [])).toBe(false)
+    expect(defersAt(restarted, 5_000, { parentId: ID_A }, [])).toBe(false)
     // In-place brands (agy/gemini/kimi) never enter a startup resume window for new files.
     expect(defersAt({ ...restarted, brand: 'agy' }, 1_000)).toBe(true)
   })
@@ -317,15 +319,27 @@ describe('same-cwd contested session arbitration', () => {
       hasCapturedSessionSinceStart: false,
       expectedInitialSessionId: ID_A,
     })
-    const defersForeignAt = (offsetMs: number) =>
+    const defersForeignAt = (
+      offsetMs: number,
+      self: SessionPeerState = fresh,
+      userPrompts?: string[]
+    ) =>
       shouldDeferSameCwdSessionCandidate(
-        fresh,
+        self,
         [settled],
-        { id: ID_B, mtimeMs: t0 + offsetMs },
+        { id: ID_B, mtimeMs: t0 + offsetMs, userPrompts },
         t0 + offsetMs
       )
     expect(defersForeignAt(14_999)).toBe(true)
-    expect(defersForeignAt(15_000)).toBe(false)
+    // Past 15s, an expected --session-id launch still never guesses a foreign file on mtime alone;
+    // only an exclusive user prompt (e.g. a wrapper dropped --session-id) proves ownership.
+    expect(defersForeignAt(15_000)).toBe(true)
+    expect(defersForeignAt(15_000, fresh, ['continue'])).toBe(true)
+    const promptedFresh: SessionPeerState = {
+      ...fresh,
+      recentPrompts: [{ text: 'implement login form', submittedAt: t0 + 1_000 }],
+    }
+    expect(defersForeignAt(15_000, promptedFresh, ['implement login form'])).toBe(false)
 
     const restartedPeer = makePeer({
       nodeId: 'n-restarted',

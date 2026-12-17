@@ -9,9 +9,10 @@ import {
 import { inferPresetFromStartupCommand } from '../shared/presets.ts'
 import type { AgentNode, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { buildNodeLaunch, resolvePreset } from './presets.ts'
+import { resolvePreset } from './presets.ts'
 import type { LiveNodeLookup } from './pty-types.ts'
 import { RESUME_IN_PLACE_BRANDS, STARTUP_SESSION_BIND_WINDOW_MS } from './session-arbitration.ts'
+import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
 
 export const normalizeCwdKey = (cwd: string): string => {
   const resolved = resolve(cwd)
@@ -33,7 +34,7 @@ export const launchPinsSession = (
   built?: ResolvedLaunch
 ): boolean => {
   try {
-    const launch = built ?? buildNodeLaunch(db, node, { resume: true })
+    const launch = built ?? buildLaunchWithTranscriptGuard(db, node, { resume: true })
     if (launch.freshSessionId && launch.freshSessionId === sessionId) return true
     if (!launch.capabilities?.resume_args) return false
     const command = node.startup_command?.trim()
@@ -76,7 +77,8 @@ export class SameCwdStartupLock {
       boundSessionId?: string | null
       expectedInitialSessionId?: string | null
       pinnedInitialSession?: boolean
-    }>
+    }>,
+    private readonly startingNodeIds?: () => Iterable<string>
   ) {}
 
   // Same-cwd peers may spawn in parallel only when every peer's actual launch command pins its
@@ -112,14 +114,16 @@ export class SameCwdStartupLock {
       if (!p.pinnedInitialSession || !claim(peerSession)) return true
     }
 
+    const starting = new Set(this.startingNodeIds?.())
     for (const peer of this.db.listNodes()) {
       if (peer.id === node.id || provisionalIds.has(peer.id)) continue
       if (normalizeCwdKey(peer.cwd) !== cwdKey) continue
       const live = this.live.get(peer.id)
       const recoveryState = recoveryStates.get(peer.id)
       const active = live
-        ? !live.userStopped && !live.disposed
-        : peer.status === 'starting' ||
+        ? !live.disposed
+        : starting.has(peer.id) ||
+          peer.status === 'starting' ||
           peer.status === 'running' ||
           peer.status === 'idle' ||
           recoveryState === 'pending' ||
@@ -154,7 +158,7 @@ export class SameCwdStartupLock {
     }
     for (const [peerId, peer] of this.live.entries()) {
       if (peerId === nodeId || peer.pinnedInitialSession) continue
-      if (peer.userStopped || peer.disposed || !peer.capabilities?.resume_args) continue
+      if (peer.disposed || !peer.capabilities?.resume_args) continue
       if (peer.expectedInitialSessionId && !peer.boundSessionId) continue
       const peerBrand = peer.capabilities.brand ?? 'generic'
       if (peer.boundSessionId && RESUME_IN_PLACE_BRANDS.has(peerBrand)) continue
