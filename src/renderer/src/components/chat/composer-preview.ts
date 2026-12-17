@@ -4,9 +4,10 @@ export const COMPOSER_MIN_HEIGHT = 44
 export const COMPOSER_MAX_HEIGHT = 260
 
 // Shared verbatim by the native textarea and its highlight overlay so glyph metrics, padding and
-// wrap rules can never drift by even 1px between layers.
+// wrap rules can never drift by even 1px between layers. Both layers are scroll containers, so a
+// stable scrollbar gutter keeps classic scrollbars (Win11) from changing wrap width at the max-height threshold.
 export const COMPOSER_TEXT_METRICS_CLASS =
-  'whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal'
+  'whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal [scrollbar-gutter:stable]'
 
 // Chromium 123+ (Electron 43) sizes the textarea to its content natively: zero per-keystroke
 // height='auto' forced reflow. Older engines fall back to measureTextareaHeight.
