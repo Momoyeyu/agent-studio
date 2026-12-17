@@ -294,6 +294,29 @@ describe('chat stick-to-bottom controller', () => {
     expect(h.scroller.scrollTop).toBe(maxScrollTop(h.scroller.geometry()))
   })
 
+  it('keeps the last message fully visible when the attachment strip or a wrapped line shrinks the viewport', () => {
+    const h = createHarness()
+    h.commit()
+    // Attachment strip mounts (+56px thumb + padding) and the textarea wraps one line (+22px).
+    h.scroller.resizeViewport(-70)
+    h.onResize()
+    expect(h.scroller.scrollTop).toBe(maxScrollTop(h.scroller.geometry()))
+    h.scroller.resizeViewport(-22)
+    h.onResize()
+    h.scroller.flushScrollEvents(h.onScroll)
+    expect(h.controller.isFollowing()).toBe(true)
+    expect(h.scroller.scrollTop).toBe(maxScrollTop(h.scroller.geometry()))
+
+    // Removing the attachment grows the viewport again; the browser clamps scrollTop and we stay pinned.
+    h.scroller.resizeViewport(70)
+    h.onResize()
+    h.scroller.grow(140)
+    h.scroller.flushScrollEvents(h.onScroll)
+    h.commit()
+    expect(h.controller.isFollowing()).toBe(true)
+    expect(h.scroller.scrollTop).toBe(maxScrollTop(h.scroller.geometry()))
+  })
+
   it('exposes pure threshold and gesture helpers matching the chat contract', () => {
     const atTail: ScrollGeometry = { scrollTop: 552, scrollHeight: 1200, clientHeight: 600 }
     expect(isNearBottom(atTail, CHAT_BOTTOM_THRESHOLD_PX)).toBe(true)
