@@ -1,7 +1,6 @@
 import type {
   AgentNode,
   CommandPreset,
-  DaemonStatus,
   NodeHandoffState,
   NodeInteractionState,
   Project,
@@ -64,7 +63,6 @@ export interface StoreEventHandlers {
   ) => void
   setInteractions: (interactions: Record<string, NodeInteractionState>) => void
   setRecoveryStatus: (status: RecoveryStatus) => void
-  setDaemonStatus?: (status: DaemonStatus) => void
   bumpRecoveryRevision: () => void
   notifyHandoff: (handoff: NodeHandoffState) => void
   notifyInteractionEscalated: (interaction: NodeInteractionState) => void
@@ -305,9 +303,6 @@ export const dispatchStudioEvent = (
   handlers: StoreEventHandlers
 ): void => {
   switch (event.type) {
-    case 'daemon':
-      handlers.setDaemonStatus?.(event.status)
-      break
     case 'projects':
       applyProjectsEvent(collections, event, handlers)
       break
