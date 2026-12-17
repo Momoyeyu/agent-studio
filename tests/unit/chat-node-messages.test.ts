@@ -296,4 +296,17 @@ describe('chat-node-messages', () => {
     expect(outgoingDeliveryStatus('failed')).toEqual({ label: '投递失败', failed: true })
     expect(outgoingDeliveryStatus(null)).toBeNull()
   })
+
+  it('ignores orphaned running tools when summarizeChatProcess is called with live: false', () => {
+    const running = makeItem('t1', {
+      tool: { name: 'run_command', summary: 'run_command echo agy', status: 'running' },
+    })
+    expect(summarizeChatProcess([running]).running).toBe(true)
+    expect(summarizeChatProcess([running], { live: true }).running).toBe(true)
+    expect(summarizeChatProcess([running], { live: false })).toEqual({
+      label: 'run_command echo agy',
+      running: false,
+      failed: false,
+    })
+  })
 })
