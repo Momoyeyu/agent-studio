@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  createStageLayoutSettleGuard,
   createTerminalResizeSync,
   proposeTerminalSize,
   syncTerminalSize,
@@ -380,5 +381,63 @@ describe('createTerminalResizeSync', () => {
     h.sync.schedule()
     expect(h.stepFrame()).toBe(true)
     expect(sent).toEqual([{ cols, rows }])
+  })
+})
+
+describe('createStageLayoutSettleGuard', () => {
+  const doc = { body: { style: { cursor: '' } } }
+
+  afterEach(() => {
+    doc.body.style.cursor = ''
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('marks layout unsettled during ResizeObserver bursts and settles once after quiet delay', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('document', doc)
+    const onSettled = vi.fn()
+    const guard = createStageLayoutSettleGuard(onSettled, 300)
+    expect(guard.isSettled()).toBe(true)
+
+    guard.notifyLayout()
+    expect(guard.isSettled()).toBe(false)
+    vi.advanceTimersByTime(200)
+    guard.notifyLayout()
+    vi.advanceTimersByTime(299)
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(guard.isSettled()).toBe(false)
+
+    vi.advanceTimersByTime(1)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(guard.isSettled()).toBe(true)
+    guard.dispose()
+  })
+
+  it('suppresses settling while a sidebar/panel col-resize drag is active and cancels on dispose', () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('document', doc)
+    const onSettled = vi.fn()
+    const guard = createStageLayoutSettleGuard(onSettled, 300)
+
+    doc.body.style.cursor = 'col-resize'
+    expect(guard.isSettled()).toBe(false)
+    guard.notifyLayout()
+    vi.advanceTimersByTime(1200)
+    expect(onSettled).not.toHaveBeenCalled()
+    expect(guard.isSettled()).toBe(false)
+
+    doc.body.style.cursor = ''
+    vi.advanceTimersByTime(299)
+    expect(onSettled).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(guard.isSettled()).toBe(true)
+
+    guard.notifyLayout()
+    guard.dispose()
+    vi.advanceTimersByTime(1000)
+    expect(onSettled).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

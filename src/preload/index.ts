@@ -99,8 +99,8 @@ const api = {
     ipcRenderer.send(IPC.TERMINAL_COMPOSING, { node_id, composing })
     return Promise.resolve()
   },
-  terminalResize: (node_id: string, cols: number, rows: number) =>
-    invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows }),
+  terminalResize: (node_id: string, cols: number, rows: number, settled = true) =>
+    invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows, settled }),
   terminalHistory: (node_id: string) => invoke<TerminalSnapshot>(IPC.TERMINAL_HISTORY, { node_id }),
   setActiveTerminal: (node_id: string | null) => invoke<void>(IPC.TERMINAL_SUBSCRIBE, { node_id }),
   upsertPreset: (input: CommandPresetInput) => invoke<CommandPreset>(IPC.PRESET_UPSERT, input),
