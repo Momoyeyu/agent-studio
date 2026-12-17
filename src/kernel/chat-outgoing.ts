@@ -1,5 +1,5 @@
 import type { ChatOutgoingMessageInfo, ChatTimelineItem } from '../shared/types.ts'
-import type { OutgoingStudioHint } from './chat-parser-utils.ts'
+import { MAX_DELIVERY_BODY_BYTES, type OutgoingStudioHint, utf8Slice } from './chat-parser-utils.ts'
 import type { StudioService } from './service.ts'
 
 interface SentMessageRow {
@@ -101,7 +101,7 @@ export class OutgoingDeliveryTracker {
       to: target?.name ?? item.outgoing?.to ?? row.to_node_id,
       to_id: row.to_node_id,
       kind: row.kind === 'report' ? 'report' : 'send',
-      body: row.body,
+      body: utf8Slice(row.body.trim(), MAX_DELIVERY_BODY_BYTES),
       delivery: row.delivery,
     }
   }

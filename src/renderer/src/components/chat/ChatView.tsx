@@ -14,8 +14,10 @@ import {
 } from '../../store-chat.ts'
 import { isNodeLiveStatus } from '../../store-events.ts'
 import { ChatComposer } from './ChatComposer.tsx'
+import { ChatFallbackScreen } from './ChatFallbackScreen.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
 import { ChatTimeline } from './ChatTimeline.tsx'
+import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
 
@@ -31,12 +33,15 @@ const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const atBottomRef = useRef(true)
   const prependHeightRef = useRef<number | null>(null)
+  const lastHeightRef = useRef<number | null>(null)
   const [hasNewBelow, setHasNewBelow] = useState(false)
   const nodeId = node.id
+  const turnActive = node.status === 'running' || node.status === 'starting'
 
   useEffect(() => {
     acquireChatSubscription(nodeId)
     atBottomRef.current = true
+    lastHeightRef.current = null
     setHasNewBelow(false)
     setReadSurface(nodeId, 'chat', true)
     return () => {
@@ -45,22 +50,25 @@ const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
     }
   }, [nodeId])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-pin scroll after screen, loading, or turn-indicator commits change DOM height
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
+    const prevHeight = lastHeightRef.current
+    lastHeightRef.current = el.scrollHeight
     if (prependHeightRef.current !== null) {
-      const prevHeight = prependHeightRef.current
+      const prependedFrom = prependHeightRef.current
       prependHeightRef.current = null
-      el.scrollTop += el.scrollHeight - prevHeight
+      el.scrollTop += el.scrollHeight - prependedFrom
       return
     }
     if (atBottomRef.current) {
       el.scrollTop = el.scrollHeight
       setReadSurface(nodeId, 'chat', true)
-    } else if (chat.items.length > 0 || chat.echoes.length > 0) {
+    } else if (prevHeight !== null && el.scrollHeight > prevHeight) {
       setHasNewBelow(true)
     }
-  }, [nodeId, chat.items, chat.echoes])
+  }, [nodeId, turnActive, chat.loading, chat.items, chat.echoes, chat.fallbackScreen])
 
   const handleScroll = () => {
     const el = scrollRef.current
@@ -87,28 +95,6 @@ const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
   return { scrollRef, hasNewBelow, handleScroll, jumpToBottom }
 }
 
-const TerminalFallbackSnapshot = ({ nodeId }: { nodeId: string }) => {
-  const [tail, setTail] = useState('')
-  useEffect(() => {
-    let active = true
-    void api
-      .terminalHistory(nodeId)
-      .then((snapshot) => {
-        if (!active) return
-        setTail((snapshot.data ?? '').slice(-12_000))
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [nodeId])
-  return (
-    <pre className="as-scroll overflow-x-auto rounded-[var(--as-radius-md)] border border-line bg-terminal p-3.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted select-text">
-      {tail || '暂无终端输出'}
-    </pre>
-  )
-}
-
 const ChatCapabilityNotice = ({
   nodeId,
   chat,
@@ -122,12 +108,12 @@ const ChatCapabilityNotice = ({
     return (
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-3 rounded-[var(--as-radius-sm)] border border-line bg-fill-1 px-3 py-2 text-[12px] text-muted">
-          <span>该 CLI 暂不支持结构化对话视图，以下为终端输出摘要</span>
+          <span>该 CLI 暂不支持结构化对话视图，以下为实时终端画面</span>
           <Button size="sm" variant="ghost" onClick={onOpenTerminal}>
             查看终端
           </Button>
         </div>
-        <TerminalFallbackSnapshot nodeId={nodeId} />
+        <ChatFallbackScreen nodeId={nodeId} screen={chat.fallbackScreen} />
       </div>
     )
   }
@@ -144,6 +130,9 @@ const ChatCapabilityNotice = ({
         }
       />
     )
+  }
+  if (shouldShowWaitingFallback(chat.capability, chat.items.length, chat.fallbackScreen)) {
+    return <ChatFallbackScreen nodeId={nodeId} screen={chat.fallbackScreen} />
   }
   if (chat.capability === 'waiting' && chat.items.length === 0) {
     return (
@@ -233,7 +222,12 @@ export const ChatView = ({
     },
     [node.id]
   )
+  const turnActive = node.status === 'running' || node.status === 'starting'
   const hasTimeline = chat.items.length > 0 || chat.echoes.length > 0
+  const showTimeline =
+    (hasTimeline || turnActive) &&
+    chat.capability !== 'unsupported' &&
+    chat.capability !== 'terminal_fallback'
   const rootRef = useRef<HTMLDivElement | null>(null)
   useChatEscapeInterrupt(rootRef, node, Boolean(interaction))
 
@@ -259,14 +253,14 @@ export const ChatView = ({
           ) : (
             <div className="flex flex-1 flex-col justify-end">
               <ChatCapabilityNotice nodeId={node.id} chat={chat} onOpenTerminal={onOpenTerminal} />
-              {hasTimeline && chat.capability !== 'unsupported' && (
+              {showTimeline && (
                 <ChatTimeline
                   items={chat.items}
                   segments={chat.segments}
                   echoes={chat.echoes}
                   projectRootDir={projectRootDir}
                   nodes={nodes}
-                  turnActive={node.status === 'running' || node.status === 'starting'}
+                  turnActive={turnActive}
                   onSelectNode={onSelectNode}
                   onEditPrompt={editPrompt}
                 />

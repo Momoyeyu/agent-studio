@@ -18,11 +18,13 @@ const MAX_PAGE_SIZE = 200
 const POLL_MS = 500
 const DEBOUNCE_MS = 200
 const FLUSH_MS = 100
+const FALLBACK_SCREEN_LINES = 120
 
 interface NodeWatchers {
   watcher: FSWatcher | null
   debounceTimer: NodeJS.Timeout | null
   flushTimer: NodeJS.Timeout | null
+  lastScreen: string
 }
 
 export class ChatTimelineService {
@@ -64,7 +66,12 @@ export class ChatTimelineService {
     if (!state) {
       state = new ChatNodeState(nodeId, node.task_id, this.service)
       this.states.set(nodeId, state)
-      this.watchers.set(nodeId, { watcher: null, debounceTimer: null, flushTimer: null })
+      this.watchers.set(nodeId, {
+        watcher: null,
+        debounceTimer: null,
+        flushTimer: null,
+        lastScreen: '',
+      })
       state.loadOlder(DEFAULT_PAGE_SIZE)
       this.startPolling()
     } else {
@@ -77,12 +84,17 @@ export class ChatTimelineService {
     }
     this.pollNode(state)
     const { capability, reason } = this.detectCapability(node, state)
+    const fallbackScreen = this.service.pty.getRenderedScreen(nodeId, FALLBACK_SCREEN_LINES)
+    const entry = this.watchers.get(nodeId)
+    if (entry) entry.lastScreen = fallbackScreen
+    state.segmentsDirty = false
     return {
       node_id: nodeId,
       capability,
       ...(reason ? { reason } : {}),
       segments: state.segments,
       page: state.tailPage(),
+      ...(fallbackScreen ? { fallback_screen: fallbackScreen } : {}),
     }
   }
 
@@ -125,17 +137,27 @@ export class ChatTimelineService {
     }
     if (state.refreshOutgoingDeliveries()) this.scheduleFlush(state)
     const active = state.activeSegment
-    if (!active) return
-    if (!state.tailer) {
-      const file = locateSegmentTranscript(this.service.db, node, active)
-      if (file) {
-        if (state.items.length === 0) state.loadOlder(DEFAULT_PAGE_SIZE)
-        else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
-        state.attachTailer(active, file)
-        this.watchFile(state, file.path)
+    if (active) {
+      if (!state.tailer) {
+        const file = locateSegmentTranscript(this.service.db, node, active)
+        if (file) {
+          if (state.items.length === 0) state.loadOlder(DEFAULT_PAGE_SIZE)
+          else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
+          state.attachTailer(active, file)
+          this.watchFile(state, file.path)
+        }
       }
+      this.flushTailer(state)
     }
-    this.flushTailer(state)
+    const entry = this.watchers.get(state.nodeId)
+    if (entry && this.service.pty.liveNodes.has(state.nodeId)) {
+      if (this.readFallbackScreen(state.nodeId) !== entry.lastScreen) this.scheduleFlush(state)
+    }
+  }
+
+  private readFallbackScreen(nodeId: string): string {
+    if (!this.service.pty.liveNodes.has(nodeId)) return ''
+    return this.service.pty.getRenderedScreen(nodeId, FALLBACK_SCREEN_LINES)
   }
 
   private flushTailer(state: ChatNodeState): void {
@@ -227,7 +249,10 @@ export class ChatTimelineService {
     }
     const segmentsDirty = state.segmentsDirty
     state.segmentsDirty = false
-    if (state.pending.length === 0 && !segmentsDirty) return
+    const screen = entry ? this.readFallbackScreen(state.nodeId) : ''
+    const screenChanged = entry !== undefined && screen !== entry.lastScreen
+    if (screenChanged && entry) entry.lastScreen = screen
+    if (state.pending.length === 0 && !segmentsDirty && !screenChanged) return
     const items = [...state.pending]
     state.pending = []
     state.pendingIds.clear()
@@ -237,6 +262,7 @@ export class ChatTimelineService {
       task_id: state.taskId,
       items,
       ...(segmentsDirty ? { segments: state.segments } : {}),
+      ...(screenChanged ? { fallback_screen: screen } : {}),
     })
   }
 

@@ -1,14 +1,16 @@
 import { RotateCw } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal, SegmentedControl } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
 import {
   buildNodeSettingsPatch,
   hasLaunchConfigChanges,
   type NodeSettingsPatch,
   startupCommandSpecifiesModel,
 } from '../../node-settings-form.ts'
+import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
 import { useLaunchConfig } from './LaunchConfigFields.tsx'
 import { NodeSettingsInfo } from './NodeSettingsInfo.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
@@ -185,7 +187,10 @@ const useNodeSettingsForm = (
     try {
       await onSubmit(patch)
       if (restartAfter) {
-        await api.restartNode(node.task_id, node.id, patch.model !== undefined)
+        const presetChanged = patch.preset_id !== undefined && patch.preset_id !== node.preset_id
+        const modelChanged =
+          patch.model !== undefined && (patch.model ?? '').trim() !== (node.model ?? '').trim()
+        await api.restartNode(node.task_id, node.id, presetChanged || modelChanged)
       }
       onClose()
     } catch (err) {
@@ -253,6 +258,11 @@ export const NodeSettingsDialog = ({
     config.startupCommand,
     config.selectedPreset?.base_preset_id ?? config.selectedPreset?.id ?? ''
   )
+  const startupModel = useMemo(
+    () => extractCommandModel(config.startupCommand, config.presetId, presets),
+    [config.startupCommand, config.presetId, presets]
+  )
+  const startupModelWarning = useModelMismatchWarning(config.presetId, startupModel)
 
   return (
     <Modal
@@ -304,6 +314,7 @@ export const NodeSettingsDialog = ({
             启动指令中已指定模型，每次启动都会覆盖会话内切换
           </p>
         )}
+        <ModelMismatchWarning message={startupModelWarning} className="-mt-2" />
         <p className="rounded-[var(--as-radius-sm)] bg-fill-1/70 px-3 py-2 text-[12px] leading-relaxed text-muted">
           默认配置将在下次新建会话或接力时生效。只想切换当前对话的模型？在终端输入 /model 即可。
         </p>
