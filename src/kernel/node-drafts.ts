@@ -18,6 +18,7 @@ export interface NodeDraftTimings {
 }
 
 interface PendingSave {
+  owner: LiveNode
   taskId: string
   content: string
   timer: NodeJS.Timeout
@@ -27,7 +28,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 
 export class NodeDraftStore {
   private readonly pending = new Map<string, PendingSave>()
-  private readonly restoreTokens = new Map<string, symbol>()
+  private readonly restoreTokens = new Map<string, { owner: LiveNode; token: symbol }>()
   private readonly debounceMs: number
   private readonly pollMs: number
   private readonly stableMs: number
@@ -48,7 +49,7 @@ export class NodeDraftStore {
 
   onDraftChange(liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear'): void {
     const { nodeId } = liveNode
-    this.clearPending(nodeId)
+    this.clearPending(liveNode)
     if (kind === 'submit' || kind === 'clear') {
       deleteNodeDraft(this.db.db, nodeId)
       return
@@ -57,16 +58,16 @@ export class NodeDraftStore {
     if (!taskId) return
     const content = liveNode.promptDraft
     const timer = setTimeout(() => {
-      this.pending.delete(nodeId)
+      if (this.pending.get(nodeId)?.owner === liveNode) this.pending.delete(nodeId)
       upsertNodeDraft(this.db.db, nodeId, taskId, content)
     }, this.debounceMs)
     timer.unref?.()
-    this.pending.set(nodeId, { taskId, content, timer })
+    this.pending.set(nodeId, { owner: liveNode, taskId, content, timer })
   }
 
   flush(liveNode: LiveNode): void {
     const { nodeId } = liveNode
-    const hadPending = this.clearPending(nodeId)
+    const hadPending = this.clearPending(liveNode)
     const content = liveNode.promptDraft
     if (content) {
       const taskId = this.db.getNodeTaskId(nodeId) ?? getNodeDraft(this.db.db, nodeId)?.task_id
@@ -76,23 +77,25 @@ export class NodeDraftStore {
     if (hadPending) deleteNodeDraft(this.db.db, nodeId)
   }
 
-  private clearPending(nodeId: string): boolean {
-    const pending = this.pending.get(nodeId)
-    if (!pending) return false
+  private clearPending(liveNode: LiveNode): boolean {
+    const pending = this.pending.get(liveNode.nodeId)
+    if (!pending || pending.owner !== liveNode) return false
     clearTimeout(pending.timer)
-    this.pending.delete(nodeId)
+    this.pending.delete(liveNode.nodeId)
     return true
   }
 
-  cancelRestore(nodeId: string): void {
-    this.restoreTokens.delete(nodeId)
+  cancelRestore(liveNode: LiveNode): void {
+    if (this.restoreTokens.get(liveNode.nodeId)?.owner === liveNode) {
+      this.restoreTokens.delete(liveNode.nodeId)
+    }
   }
 
   scheduleRestore(liveNode: LiveNode): void {
     const draft = getNodeDraft(this.db.db, liveNode.nodeId)
     if (!draft) return
     const token = Symbol(liveNode.nodeId)
-    this.restoreTokens.set(liveNode.nodeId, token)
+    this.restoreTokens.set(liveNode.nodeId, { owner: liveNode, token })
     void this.restoreWhenReady(liveNode, draft, token)
   }
 
@@ -116,7 +119,7 @@ export class NodeDraftStore {
     const baselineSeq = liveNode.userInputSeq
     const baselineWriterSeq = liveNode.writer.inputSequence
     const canRestore = () =>
-      this.restoreTokens.get(nodeId) === token &&
+      this.restoreTokens.get(nodeId)?.token === token &&
       isCurrentLiveNode(this.live, liveNode) &&
       !liveNode.userStopped &&
       !liveNode.disposed &&
@@ -142,7 +145,7 @@ export class NodeDraftStore {
     if (!canRestore()) return
     const restored = await liveNode.writer.restoreDraft(draft.content, canRestore)
     if (!restored || !isCurrentLiveNode(this.live, liveNode)) return
-    this.restoreTokens.delete(nodeId)
+    this.cancelRestore(liveNode)
     liveNode.promptDraft = draft.content
     liveNode.userDraftChars = [...draft.content].length
     this.onRestored?.(nodeId, draft.task_id, liveNode.userDraftChars)

@@ -322,7 +322,10 @@ export class PtyManager {
     options?: { excludeSessionIds?: string[]; applyModelOverride?: boolean }
   ): Promise<void> {
     if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
-    return this.spawnScheduler.run(nodeId, () => {
+    return this.spawnScheduler.run(nodeId, async () => {
+      const stopping = this.liveNodes.get(nodeId)?.stopPromise
+      if (stopping) await stopping
+      if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
       const node = this.db.getNode(nodeId)
       if (!node) throw new Error(`Node not found: ${nodeId}`)
       const guard = this.lifecycle.beginStart(nodeId)
@@ -442,10 +445,8 @@ export class PtyManager {
     this.screen.attach(liveNode)
     this.input.attachWriter(liveNode, this.output)
     this.liveNodes.set(nodeId, liveNode)
-    appendFileSync(
-      logPath,
-      `\r\n\x1b[2m── agent-studio started ${new Date(startedAt).toISOString()} ──\x1b[0m\r\n`
-    )
+    const stamp = new Date(startedAt).toISOString()
+    appendFileSync(logPath, `\r\n\x1b[2m── agent-studio started ${stamp} ──\x1b[0m\r\n`)
     if (notice) this.output.emitLiveNotice(liveNode, notice)
     liveNode.emittedReset = true
     this.screen.queueWrite(liveNode, TERMINAL_SESSION_RESET)
@@ -455,7 +456,7 @@ export class PtyManager {
     this.output.recordOffset(nodeId, liveNode.totalCharOffset)
     this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, liveNode.totalCharOffset)
     this.readiness.setStatus(nodeId, 'starting', null)
-    this.disconnects.attach(nodeId)
+    this.disconnects.attach(liveNode)
     this.attachPtyListeners(liveNode)
     this.drafts.scheduleRestore(liveNode)
     this.syncLatestSize(nodeId, liveNode)
@@ -553,8 +554,8 @@ export class PtyManager {
   }
 
   private cleanupEntry(liveNode: LiveNode): void {
-    this.disconnects.release(liveNode.nodeId)
-    this.drafts.cancelRestore(liveNode.nodeId)
+    this.disconnects.release(liveNode)
+    this.drafts.cancelRestore(liveNode)
     this.drafts.flush(liveNode)
     this.output.flushTerminalEmit(liveNode)
     this.output.flushLog(liveNode)

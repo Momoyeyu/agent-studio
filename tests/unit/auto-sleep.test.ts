@@ -9,6 +9,7 @@ import { upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
 import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
 import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { buildLaunchWithTranscriptGuard } from '../../src/kernel/session-resume-guard.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
@@ -53,15 +54,58 @@ const createFakeProc = () => {
   return proc
 }
 
+const createControllableProc = () => {
+  let dataListener: ((data: string) => void) | undefined
+  const exitListeners: Array<(event: { exitCode: number; signal?: number }) => void> = []
+  const writes: string[] = []
+  const emitExit = (exitCode = 0) => {
+    for (const listener of exitListeners) listener({ exitCode })
+  }
+  const kill = vi.fn(() => emitExit(0))
+  const proc: IPty = {
+    pid: -1,
+    cols: COLS,
+    rows: 24,
+    process: 'fake-cli',
+    handleFlowControl: false,
+    onData: (listener) => {
+      dataListener = listener
+      return { dispose: () => {} }
+    },
+    onExit: (listener) => {
+      exitListeners.push(listener)
+      return { dispose: () => {} }
+    },
+    resize: () => {},
+    clear: () => {},
+    write: (data: string) => {
+      writes.push(data)
+    },
+    kill,
+    pause: () => {},
+    resume: () => {},
+  }
+  return { proc, kill, writes, emitData: (data: string) => dataListener?.(data), emitExit }
+}
+
 const tempDirs: string[] = []
 const openDbs: StudioDb[] = []
 
-const setup = async () => {
+const setup = async (initialProc?: IPty) => {
   const dir = mkdtempSync(join(tmpdir(), 'as-autosleep-'))
   tempDirs.push(dir)
   const db = new StudioDb(':memory:')
   openDbs.push(db)
-  const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  const restoredDrafts: Array<{ nodeId: string; chars: number }> = []
+  const pty = new PtyManager(
+    db,
+    {
+      onTerminal: () => {},
+      onNodesChanged: () => {},
+      onDraftRestored: (nodeId, _taskId, chars) => restoredDrafts.push({ nodeId, chars }),
+    },
+    () => ({})
+  )
   pty.setFocusedNodes(new Set(['n-other']))
   const project = db.createProject({ name: 'sleep', root_dir: dir })
   const taskId = '11111111-1111-4111-8111-111111111111'
@@ -140,10 +184,11 @@ const setup = async () => {
       live.resolveExit()
     })
     pty.liveNodes.set(node.id, live)
+    pty.disconnects.attach(live)
     await writeScreen(live, idleScreen())
     return live
   }
-  const live = await attach(worker)
+  const live = await attach(worker, T0, initialProc ?? createFakeProc())
   const controller = new AutoSleepController({
     db,
     liveNodes: pty.liveNodes,
@@ -155,7 +200,7 @@ const setup = async () => {
     stopNode: (id) => pty.stop(id),
     getSettings: () => db.getRecoverySettings(),
   })
-  return { db, pty, project, worker, peer, live, attach, controller }
+  return { db, pty, project, worker, peer, live, attach, controller, restoredDrafts }
 }
 
 const advanceToIdleTtl = () => {
@@ -174,6 +219,7 @@ describe('AutoSleepController', () => {
       if (dir.startsWith(join(tmpdir(), 'as-autosleep-')))
         rmSync(dir, { recursive: true, force: true })
     }
+    vi.restoreAllMocks()
     vi.useRealTimers()
   })
 
@@ -422,5 +468,116 @@ describe('AutoSleepController', () => {
     expect(startSpy).toHaveBeenCalledOnce()
     expect(readySpy).toHaveBeenCalledOnce()
     expect(submitSpy).toHaveBeenCalledOnce()
+  })
+
+  it('11. waits for pending sleep teardown before spawn on deliverMessage and survives late stale exit', async () => {
+    const oldProc = createControllableProc()
+    oldProc.kill.mockImplementation(() => {})
+    const { db, controller, pty, worker, peer, live } = await setup(oldProc.proc)
+    const spawned = createControllableProc()
+    const spawnStates: Array<{ hadLive: boolean; args: string[] }> = []
+    const spawnSpy = vi
+      .spyOn(PtyProcessSupervisor.prototype, 'spawn')
+      .mockImplementation(async (input) => {
+        spawnStates.push({ hadLive: pty.liveNodes.has(worker.id), args: input.launch.args })
+        return spawned.proc
+      })
+    advanceToIdleTtl()
+    const sleeping = controller.tick()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(oldProc.kill).toHaveBeenCalledOnce()
+    expect(live.stopPromise).not.toBeNull()
+
+    const msg = db.insertMessage({
+      task_id: worker.task_id,
+      from_node_id: peer.id,
+      to_node_id: worker.id,
+      kind: 'send',
+      body: 'ping',
+    })
+    const delivery = pty.wakes.deliverMessage({
+      target: db.getNode(worker.id) as AgentNode,
+      messageId: msg.id,
+      payload: 'ping',
+      fromNode: peer,
+      kind: 'send',
+    })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(spawnSpy).not.toHaveBeenCalled()
+    expect(pty.liveNodes.get(worker.id)).toBe(live)
+
+    oldProc.emitExit(0)
+    await sleeping
+    await vi.advanceTimersByTimeAsync(0)
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(spawnStates[0]?.hadLive).toBe(false)
+    expect(spawnStates[0]?.args).toContain(SESSION_ID)
+
+    oldProc.emitExit(0)
+    spawned.emitData(idleScreen(''))
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(await delivery).toMatchObject({ delivery: 'delivered' })
+    expect(db.getNode(worker.id)?.session_id).toBe(SESSION_ID)
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+
+    pty.disconnects.noteOutput(worker.id, 'read ECONNRESET')
+    expect(pty.disconnects.shouldRecoverOnIdle(worker.id)).toBe(true)
+    await pty.stopAll()
+  })
+
+  it('12. buffers terminal input during pending sleep teardown and flushes once after respawn', async () => {
+    const oldProc = createControllableProc()
+    oldProc.kill.mockImplementation(() => {})
+    const { db, controller, pty, worker } = await setup(oldProc.proc)
+    const spawned = createControllableProc()
+    const spawnSpy = vi
+      .spyOn(PtyProcessSupervisor.prototype, 'spawn')
+      .mockResolvedValue(spawned.proc)
+    advanceToIdleTtl()
+    const sleeping = controller.tick()
+    await vi.advanceTimersByTimeAsync(0)
+    const input = pty.wakes.sendTerminalInput(worker.id, 'ls\r', { allowUserStopped: true })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(spawnSpy).not.toHaveBeenCalled()
+
+    oldProc.emitExit(0)
+    await sleeping
+    await vi.advanceTimersByTimeAsync(0)
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(spawned.writes).toEqual([])
+
+    spawned.emitData(idleScreen(''))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await input).toEqual({ ok: true })
+    expect(spawned.writes).toEqual(['ls\r'])
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(db.getNode(worker.id)?.session_id).toBe(SESSION_ID)
+    await pty.stopAll()
+  })
+
+  it('13. keeps replacement draft restore alive when a stale sleep teardown exits late', async () => {
+    const oldProc = createControllableProc()
+    oldProc.kill.mockImplementation(() => {})
+    const { db, controller, pty, worker, restoredDrafts } = await setup(oldProc.proc)
+    const spawned = createControllableProc()
+    vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockResolvedValue(spawned.proc)
+    advanceToIdleTtl()
+    const sleeping = controller.tick()
+    await vi.advanceTimersByTimeAsync(0)
+    upsertNodeDraft(db.db, worker.id, worker.task_id, 'restore after wake')
+    const waking = pty.wakes.wake(worker.id, { allowUserStopped: true })
+    oldProc.emitExit(0)
+    await sleeping
+    await vi.advanceTimersByTimeAsync(0)
+    const newLive = pty.liveNodes.get(worker.id)
+    expect(newLive).toBeDefined()
+
+    oldProc.emitExit(0)
+    spawned.emitData(idleScreen(''))
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(await waking).toEqual({ ok: true })
+    expect(newLive?.promptDraft).toBe('restore after wake')
+    expect(restoredDrafts).toEqual([{ nodeId: worker.id, chars: 18 }])
+    await pty.stopAll()
   })
 })

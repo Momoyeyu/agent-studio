@@ -226,11 +226,32 @@ describe('unsent input draft persistence & restoration', () => {
       expect(writes).toEqual([])
       expect(getNodeDraft(db.db, root.id)?.content).toBe('first\nsecond')
 
-      store.cancelRestore(root.id)
+      store.cancelRestore(liveNode)
       render(IDLE_CLAUDE_SCREEN)
       store.scheduleRestore(liveNode)
       await vi.advanceTimersByTimeAsync(800)
       expect(writes).toEqual(['first  second'])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('ignores cancelRestore from a stale live entry so the replacement draft restore completes', async () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, screen, liveNode, writes, render } = createLiveFixture(root, true)
+      upsertNodeDraft(db.db, root.id, root.task_id, 'keep this draft')
+      const store = new NodeDraftStore(db, live, screen, undefined, {
+        pollMs: 50,
+        stableMs: 200,
+        timeoutMs: 2000,
+      })
+      render(IDLE_CLAUDE_SCREEN)
+      store.scheduleRestore(liveNode)
+      store.cancelRestore({ ...liveNode })
+      await vi.advanceTimersByTimeAsync(400)
+      expect(writes.join('')).toContain('keep this draft')
     } finally {
       db.close()
     }
