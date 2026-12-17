@@ -16,6 +16,8 @@ files:
   - resources/icon.ico
   - skills/**
   - package.json
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
   - "!site-demos/**"
   - "!docs/**"
   - "!tests/**"
