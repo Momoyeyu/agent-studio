@@ -10,7 +10,8 @@ import {
   X,
 } from 'lucide-react'
 import { Button, cn, IconButton } from '@/ui'
-import type { NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
+import { formatShortSessionId } from '../../../shared/presets.ts'
+import type { AgentNode, NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { DraftRestoredNotice } from '../hooks/useDecisionNotifications.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
@@ -100,6 +101,59 @@ export const HandoffBanner = ({
             <X />
           </IconButton>
         )}
+      </div>
+    </div>
+  )
+}
+
+export const SessionIssueBanner = ({
+  node,
+  busy,
+  onRetry,
+  onFreshStart,
+}: {
+  node: AgentNode
+  busy: boolean
+  onRetry: () => void
+  onFreshStart: () => void
+}) => {
+  const conflict = node.session_issue === 'owner_conflict'
+  const shortId = formatShortSessionId(node.session_id ?? '')
+  return (
+    <div
+      role="alert"
+      data-session-issue={node.session_issue}
+      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/25 bg-warning/10 px-4 py-2 text-[12.5px] text-ink"
+    >
+      <div className="flex min-w-0 items-center gap-2 select-text">
+        <AlertCircle size={14} className="shrink-0 text-warning" />
+        <span className="shrink-0 font-medium">{conflict ? '会话归属冲突' : '会话转录缺失'}</span>
+        <span className="truncate text-muted">
+          {conflict
+            ? `会话 ${shortId} 已由其他节点持有，已暂停启动避免串话`
+            : `会话 ${shortId} 的转录文件已不存在，无法继续原上下文`}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2.5 text-[12px]"
+          disabled={busy}
+          onClick={onFreshStart}
+        >
+          以新会话启动
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="h-7 px-2.5 text-[12px]"
+          loading={busy}
+          onClick={onRetry}
+        >
+          <RotateCw />
+          重试恢复
+        </Button>
       </div>
     </div>
   )

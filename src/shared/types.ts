@@ -82,6 +82,8 @@ export interface Task {
   updated_at: number
 }
 
+export type SessionIssue = 'missing_transcript' | 'owner_conflict'
+
 export interface AgentNode extends NodeWorktreeFields {
   id: string
   task_id: string
@@ -98,6 +100,7 @@ export interface AgentNode extends NodeWorktreeFields {
   cwd: string
   status: NodeStatus
   session_id: string | null
+  session_issue?: SessionIssue | null
   sort_order: number
   unread_count: number
   last_active_at: number | null

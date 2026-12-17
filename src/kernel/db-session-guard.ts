@@ -1,7 +1,7 @@
+import type { DatabaseSync } from 'node:sqlite'
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { syncBoundSessionSegment } from './db-session-segments.ts'
-import { normalizePathKey } from './session-capture/fs.ts'
 
 export interface ActiveSessionHolder {
   id: string
@@ -69,48 +69,90 @@ export const findPendingRecoverySessionHolder = (
   return row?.id ? { id: row.id, name: String(row.name ?? row.id) } : null
 }
 
-// Protects the current session of same-task / same-cwd siblings (including stopped ones) from
-// automatic capture. Explicit binds (setNodeSession, handoff, --resume) bypass this guard, and a
-// node may always reclaim a session that already appears in its own segment history.
+interface SessionHolderRow {
+  id: string
+  name: string
+  status: string
+}
+
+// Global ownership: session_id is a UUID, so any surviving node holding it via nodes.session_id,
+// a pending/starting recovery entry, or an open segment owns it regardless of task, cwd, or brand.
+// The earliest segment (started_at ASC, rowid ASC) among surviving nodes is the persistent owner
+// fingerprint; only an explicit setNodeSession transfer may move a session away from that owner.
+export const findSessionOwnerConflict = (
+  db: StudioDb,
+  nodeId: string,
+  sessionId: string
+): ActiveSessionHolder | null => {
+  const sid = sessionId.trim()
+  if (!sid) return null
+  const holders = db
+    .prepare(
+      `SELECT n.id, n.name, n.status FROM nodes n
+       WHERE n.id != ? AND (
+         n.session_id = ?
+         OR EXISTS(
+           SELECT 1 FROM node_session_segments s
+           WHERE s.node_id = n.id AND s.session_id = ? AND s.ended_at IS NULL
+         )
+         OR EXISTS(
+           SELECT 1 FROM recovery_entries r
+           WHERE r.node_id = n.id AND r.session_id = ? AND r.state IN ('pending', 'starting')
+         )
+       )
+       ORDER BY n.created_at ASC, n.id ASC`
+    )
+    .all(nodeId, sid, sid, sid) as unknown as SessionHolderRow[]
+  if (holders.length === 0) return null
+  const self = db.prepare('SELECT session_id FROM nodes WHERE id = ?').get(nodeId) as
+    | { session_id: string | null }
+    | undefined
+  const earliest = db
+    .prepare(
+      `SELECT n.id, n.name FROM node_session_segments s
+       JOIN nodes n ON n.id = s.node_id
+       WHERE s.session_id = ?
+       ORDER BY s.started_at ASC, s.rowid ASC LIMIT 1`
+    )
+    .get(sid) as { id: string; name: string } | undefined
+
+  if (earliest?.id === nodeId && self?.session_id === sid) {
+    const active = holders.find((h) => h.status !== 'stopped')
+    return active ? { id: active.id, name: String(active.name ?? active.id) } : null
+  }
+  const preferred =
+    (earliest && holders.find((h) => h.id === earliest.id)) ??
+    holders.find((h) => h.status !== 'stopped') ??
+    holders[0]
+  return preferred ? { id: preferred.id, name: String(preferred.name ?? preferred.id) } : null
+}
+
 export const findOwnedSegmentSessionHolder = (
   db: StudioDb,
   sessionId: string,
   excludeNodeId: string
-): ActiveSessionHolder | null => {
-  if (!sessionId) return null
-  const self = db
-    .prepare('SELECT task_id, cwd, session_id FROM nodes WHERE id = ?')
-    .get(excludeNodeId) as { task_id: string; cwd: string; session_id: string | null } | undefined
-  if (!self || self.session_id === sessionId) return null
-  const ownedBySelf = db
-    .prepare('SELECT 1 FROM node_session_segments WHERE node_id = ? AND session_id = ? LIMIT 1')
-    .get(excludeNodeId, sessionId)
-  if (ownedBySelf) return null
-  const cwdKey = normalizePathKey(self.cwd)
-  const candidates = db
-    .prepare(
-      `SELECT id, name, task_id, cwd, session_id FROM nodes
-       WHERE id != ? AND (session_id = ? OR id IN (
-         SELECT node_id FROM node_session_segments WHERE session_id = ?
-       ))`
-    )
-    .all(excludeNodeId, sessionId, sessionId) as Array<{
-    id: string
-    name: string
-    task_id: string
-    cwd: string
-    session_id: string | null
-  }>
-  const latestSegmentStmt = db.prepare(
-    'SELECT session_id FROM node_session_segments WHERE node_id = ? ORDER BY seq DESC LIMIT 1'
-  )
-  for (const row of candidates) {
-    if (row.task_id !== self.task_id && normalizePathKey(row.cwd) !== cwdKey) continue
-    if (row.session_id === sessionId) return { id: row.id, name: String(row.name ?? row.id) }
-    const latest = latestSegmentStmt.get(row.id) as { session_id: string | null } | undefined
-    if (latest?.session_id === sessionId) return { id: row.id, name: String(row.name ?? row.id) }
+): ActiveSessionHolder | null => findSessionOwnerConflict(db, excludeNodeId, sessionId)
+
+const releaseOtherSessionHolders = (db: StudioDb, nodeId: string, sessionId: string): void => {
+  const now = Date.now()
+  db.prepare(
+    `UPDATE node_session_segments SET ended_at = MAX(started_at, ?)
+     WHERE session_id = ? AND ended_at IS NULL AND node_id != ?`
+  ).run(now, sessionId, nodeId)
+  db.prepare(
+    `UPDATE nodes SET session_id = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ?
+     WHERE id != ? AND session_id = ?`
+  ).run(now, nodeId, sessionId)
+  db.prepare(
+    'UPDATE recovery_entries SET session_id = NULL, updated_at = ? WHERE node_id != ? AND session_id = ?'
+  ).run(now, nodeId, sessionId)
+}
+
+export const migrateSessionIssue = (db: DatabaseSync): void => {
+  const cols = db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
+  if (!cols.some((col) => col.name === 'session_issue')) {
+    db.exec('ALTER TABLE nodes ADD COLUMN session_issue TEXT')
   }
-  return null
 }
 
 export const migrateUniqueNodeSession = (db: StudioDb): void => {
@@ -119,19 +161,21 @@ export const migrateUniqueNodeSession = (db: StudioDb): void => {
       db.prepare("UPDATE nodes SET session_id = NULL WHERE session_id = ''").run()
       const active = db
         .prepare(
-          `SELECT id, session_id FROM nodes
-           WHERE status != 'stopped' AND session_id IS NOT NULL
-           ORDER BY updated_at DESC, last_active_at DESC, created_at ASC, id ASC`
+          `SELECT n.id AS id, n.session_id AS session_id,
+             (SELECT MIN(s.started_at) FROM node_session_segments s WHERE s.session_id = n.session_id) AS first_segment_at
+           FROM nodes n
+           WHERE n.status != 'stopped' AND n.session_id IS NOT NULL
+           ORDER BY (first_segment_at IS NULL) ASC, first_segment_at ASC, n.created_at ASC, n.id ASC`
         )
         .all() as Array<{ id: string; session_id: string }>
       const keepers = new Set<string>()
-      const clearStmt = db.prepare(
-        `UPDATE nodes SET session_id = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
+      const conflictStmt = db.prepare(
+        "UPDATE nodes SET status = 'stopped', session_issue = 'owner_conflict', updated_at = ? WHERE id = ?"
       )
       const now = Date.now()
       for (const row of active) {
         if (!row.session_id) continue
-        if (keepers.has(row.session_id)) clearStmt.run(now, row.id)
+        if (keepers.has(row.session_id)) conflictStmt.run(now, row.id)
         else keepers.add(row.session_id)
       }
     })
@@ -155,15 +199,12 @@ export const claimNodeSession = (
     requireActive?: boolean
     autoCapture?: boolean
     expectedSessionId?: string | null
+    transfer?: boolean
   } = {}
 ): ClaimSessionResult => {
   if (!sessionId) return { ok: false, reason: 'inactive' }
   const findHolder = () =>
-    findActiveSessionHolder(db, sessionId, nodeId) ??
-    (options.autoCapture
-      ? (findPendingRecoverySessionHolder(db, sessionId, nodeId) ??
-        findOwnedSegmentSessionHolder(db, sessionId, nodeId))
-      : null)
+    options.transfer ? null : findSessionOwnerConflict(db, nodeId, sessionId)
   try {
     return db.transaction(() => {
       const current = db.prepare('SELECT session_id, status FROM nodes WHERE id = ?').get(nodeId) as
@@ -181,13 +222,18 @@ export const claimNodeSession = (
       }
       const holder = findHolder()
       if (holder) return { ok: false, reason: 'claimed', holder }
+      if (options.transfer) releaseOtherSessionHolders(db, nodeId, sessionId)
       const changed = current.session_id !== sessionId
       if (changed) {
         db.prepare(
-          `UPDATE nodes SET session_id = ?, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
+          `UPDATE nodes SET session_id = ?, session_issue = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
         ).run(sessionId, Date.now(), nodeId)
-        syncBoundSessionSegment(db.db, nodeId, sessionId, current.status)
+      } else {
+        db.prepare(
+          'UPDATE nodes SET session_issue = NULL WHERE id = ? AND session_issue IS NOT NULL'
+        ).run(nodeId)
       }
+      syncBoundSessionSegment(db.db, nodeId, sessionId, current.status)
       return { ok: true, changed }
     })
   } catch {
@@ -214,18 +260,23 @@ export const sanitizeInsertNodeSession = (
   }
 }
 
+// Never silently NULL a victim's session_id on wake: losing the pointer turns the rightful owner
+// into an unbound node that steals a third session by mtime. Keep session_id, flag the conflict,
+// and let the caller force status='stopped' until explicit resolution.
 export const clearConflictingSessionOnActivation = (
   db: StudioDb,
   nodeId: string,
   nextStatus: string | undefined
-): void => {
-  if (!nextStatus || nextStatus === 'stopped') return
+): ActiveSessionHolder | null => {
+  if (!nextStatus || nextStatus === 'stopped') return null
   const current = db.prepare('SELECT session_id, status FROM nodes WHERE id = ?').get(nodeId) as
     | { session_id: string | null; status: string }
     | undefined
-  if (!current?.session_id || current.status !== 'stopped') return
-  if (!findActiveSessionHolder(db, current.session_id, nodeId)) return
+  if (!current?.session_id || current.status !== 'stopped') return null
+  const holder = findSessionOwnerConflict(db, nodeId, current.session_id)
+  if (!holder) return null
   db.prepare(
-    `UPDATE nodes SET session_id = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
+    "UPDATE nodes SET session_issue = 'owner_conflict', status = 'stopped', updated_at = ? WHERE id = ?"
   ).run(Date.now(), nodeId)
+  return holder
 }

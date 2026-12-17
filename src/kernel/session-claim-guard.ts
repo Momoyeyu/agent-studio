@@ -1,10 +1,6 @@
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import {
-  findActiveSessionHolder,
-  findOwnedSegmentSessionHolder,
-  findPendingRecoverySessionHolder,
-} from './db-session-guard.ts'
+import { findSessionOwnerConflict } from './db-session-guard.ts'
 import type { LiveNodeLookup } from './pty-types.ts'
 import {
   isPeerExpectingSession,
@@ -36,11 +32,7 @@ export class SessionClaimGuard {
         return true
       }
     }
-    if (findActiveSessionHolder(this.db, sessionId, nodeId)) return true
-    // Nodes still queued in recovery are 'stopped' until spawned; their pinned session_id must
-    // not be stolen by a same-cwd sibling before RecoveryManager starts them.
-    if (findPendingRecoverySessionHolder(this.db, sessionId, nodeId)) return true
-    if (findOwnedSegmentSessionHolder(this.db, sessionId, nodeId)) return true
+    if (findSessionOwnerConflict(this.db, nodeId, sessionId)) return true
     const node = this.db.getNode(nodeId)
     if (!node) return false
     const cwdKey = normalizeCwdKey(node.cwd)
@@ -69,11 +61,7 @@ export class SessionClaimGuard {
   }
 
   notifyClaimedSession(nodeId: string, sessionId: string): void {
-    let holderName =
-      findActiveSessionHolder(this.db, sessionId, nodeId)?.name ??
-      findPendingRecoverySessionHolder(this.db, sessionId, nodeId)?.name ??
-      findOwnedSegmentSessionHolder(this.db, sessionId, nodeId)?.name ??
-      null
+    let holderName = findSessionOwnerConflict(this.db, nodeId, sessionId)?.name ?? null
     if (!holderName) {
       for (const [otherId, other] of this.live.entries()) {
         if (otherId !== nodeId && other.boundSessionId === sessionId) {

@@ -180,6 +180,8 @@ export const bootstrapKernel = async (
       onDraftRestored: (nodeId, taskId, chars) =>
         bus.broadcast({ type: 'draft_restored', node_id: nodeId, task_id: taskId, chars }),
       onTerminalResize: () => initialViewport.notifyResize(),
+      onSessionIssue: (nodeId, issue, holderName) =>
+        service.handleSessionIssue(nodeId, issue, holderName),
     },
     createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl)
   )
