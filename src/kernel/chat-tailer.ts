@@ -9,6 +9,22 @@ import {
   READ_WINDOW_BYTES,
 } from './chat-parsers.ts'
 import type { SafeTranscriptFile } from './chat-source.ts'
+import { isSqliteChatPath, readSqliteChatDocument } from './chat-sqlite.ts'
+
+export const resolveDocumentReader = (
+  file: SafeTranscriptFile,
+  parser: ChatBrandParser,
+  brand: string,
+  sessionId: string | null
+): (() => ParsedChatItem[]) | undefined => {
+  if (isSqliteChatPath(file.realPath)) {
+    return () => readSqliteChatDocument(file.realPath, brand, sessionId ?? '')
+  }
+  if (file.path.toLowerCase().endsWith('.json') && parser.parseDocument) {
+    return () => readGeminiDocumentWindow(file.realPath, parser)
+  }
+  return undefined
+}
 
 export interface HistoryWindow {
   items: ParsedChatItem[]
@@ -117,18 +133,20 @@ export class TranscriptTailer {
   private offset: number
   private partial = ''
   private droppingPartial = false
-  private readonly isJsonDoc: boolean
+  private readonly isDoc: boolean
   private readonly seenDocItems = new Map<string, string>()
+  private lastDocMtimeMs = -1
 
   constructor(
     private readonly file: SafeTranscriptFile,
     private readonly parser: ChatBrandParser,
-    startOffset: number
+    startOffset: number,
+    private readonly readDoc?: () => ParsedChatItem[]
   ) {
-    this.isJsonDoc = file.path.toLowerCase().endsWith('.json')
+    this.isDoc = Boolean(readDoc) || file.path.toLowerCase().endsWith('.json')
     this.dev = file.stat.dev
     this.ino = file.stat.ino
-    this.offset = this.isJsonDoc ? 0 : startOffset
+    this.offset = this.isDoc ? 0 : startOffset
   }
 
   get currentOffset(): number {
@@ -136,6 +154,7 @@ export class TranscriptTailer {
   }
 
   private ensureOpen(): boolean {
+    if (this.readDoc) return true
     if (this.fd !== null) return true
     try {
       this.fd = openSync(this.file.realPath, constants.O_RDONLY)
@@ -154,9 +173,11 @@ export class TranscriptTailer {
     this.partial = ''
     this.droppingPartial = false
     this.seenDocItems.clear()
+    this.lastDocMtimeMs = -1
+    if (this.readDoc) return
     if (!this.ensureOpen() || this.fd === null) return
     const size = fstatSync(this.fd).size
-    this.offset = this.isJsonDoc ? 0 : Math.max(0, size - READ_WINDOW_BYTES)
+    this.offset = this.isDoc ? 0 : Math.max(0, size - READ_WINDOW_BYTES)
     if (this.offset > 0) {
       const buf = Buffer.allocUnsafe(Math.min(4096, size - this.offset))
       const n = readSync(this.fd, buf, 0, buf.length, this.offset)
@@ -166,7 +187,9 @@ export class TranscriptTailer {
   }
 
   private readJsonDoc(): ParsedChatItem[] {
-    const parsed = readGeminiDocumentWindow(this.file.realPath, this.parser)
+    const parsed = this.readDoc
+      ? this.readDoc()
+      : readGeminiDocumentWindow(this.file.realPath, this.parser)
     const fresh: ParsedChatItem[] = []
     for (const item of parsed) {
       const key = item.toolUseId && item.isToolResult ? `${item.toolUseId}:result` : item.sourceId
@@ -220,16 +243,18 @@ export class TranscriptTailer {
     }
     if (st.dev !== this.dev || st.ino !== this.ino) {
       this.reopen()
-      if (this.fd === null) return { items: [], reset: 'compact' }
-      return { items: this.isJsonDoc ? this.readJsonDoc() : this.readAvailable(), reset: 'compact' }
+      if (this.fd === null && !this.readDoc) return { items: [], reset: 'compact' }
+      return { items: this.isDoc ? this.readJsonDoc() : this.readAvailable(), reset: 'compact' }
     }
-    if (!this.isJsonDoc && st.size < this.offset) {
+    if (this.isDoc && this.lastDocMtimeMs === st.mtimeMs) return { items: [] }
+    this.lastDocMtimeMs = st.mtimeMs
+    if (!this.isDoc && st.size < this.offset) {
       this.reopen()
       if (this.fd === null) return { items: [], reset: 'truncated' }
       return { items: this.readAvailable(), reset: 'truncated' }
     }
     if (!this.ensureOpen()) return { items: [] }
-    return { items: this.isJsonDoc ? this.readJsonDoc() : this.readAvailable() }
+    return { items: this.isDoc ? this.readJsonDoc() : this.readAvailable() }
   }
 
   private readAvailable(): ParsedChatItem[] {
