@@ -15,7 +15,6 @@ import type {
   NodeInteractionState,
   NodeKeyInput,
   NodeKeyResult,
-  NodeMovePosition,
   PermissionMode,
   Project,
   ProjectGitInfo,
@@ -670,20 +669,18 @@ export class StudioService {
     taskId: string,
     target: string,
     destination: string | null,
-    callerId?: string | null,
-    position: NodeMovePosition = 'inside'
-  ): { task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean } {
+    callerId?: string | null
+  ): { task: Task; node: AgentNode; promoted_root: boolean } {
     const source = this.resolveNode(taskId, target, callerId)
     const dest = destination ? this.resolveNode(taskId, destination, callerId) : null
-    const { task, node, promotedRoot, reorderedOnly, anchorChanged } = this.db.reparentNode(
+    const { task, node, promotedRoot, anchorChanged } = this.db.reparentNode(
       taskId,
       source.id,
-      dest?.id ?? null,
-      position
+      dest?.id ?? null
     )
     this.emit.nodes(taskId, this.syncTaskManifest(task))
     if (anchorChanged) this.emit.tasks(task.project_id)
-    return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
+    return { task, node, promoted_root: promotedRoot }
   }
 
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {

@@ -16,7 +16,6 @@ import type {
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
-  NodeMovePosition,
   NodeViewKind,
   NodeViewMap,
   NotificationNavigatePayload,
@@ -60,21 +59,12 @@ const api = {
     invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
   updateNodeSettings: (input: UpdateNodeSettingsInput) =>
     invoke<AgentNode>(IPC.NODE_UPDATE_SETTINGS, input),
-  moveNode: (
-    task_id: string,
-    target: string,
-    parent: string | null,
-    position: NodeMovePosition = 'inside'
-  ) =>
-    invoke<{ task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean }>(
-      IPC.NODE_MOVE,
-      {
-        task_id,
-        target,
-        parent,
-        position,
-      }
-    ),
+  moveNode: (task_id: string, target: string, parent: string | null) =>
+    invoke<{ task: Task; node: AgentNode; promoted_root: boolean }>(IPC.NODE_MOVE, {
+      task_id,
+      target,
+      parent,
+    }),
   startNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_START, { task_id, target }),
   restartNode: (task_id: string, target: string, applyModelOverride = false) =>
