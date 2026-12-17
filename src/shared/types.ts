@@ -103,6 +103,7 @@ export interface AgentNode extends NodeWorktreeFields {
   session_issue?: SessionIssue | null
   session_issue_detail?: string | null
   user_stopped?: number
+  keep_awake?: number
   sort_order: number
   unread_count: number
   last_active_at: number | null
@@ -278,6 +279,7 @@ export interface UpdateNodeSettingsInput {
   model?: string | null
   mode?: PermissionMode
   startup_command?: string | null
+  keep_awake?: boolean
 }
 
 export interface HandoffNodeInput {

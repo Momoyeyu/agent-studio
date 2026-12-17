@@ -99,33 +99,40 @@ interface FakeDriver {
   pty: PtyManager
   calls: { start: number; waitReady: number; sendContinue: number; waitExit: number }
   startFailuresRemaining: number
+  startError: string
   readyStopsRemaining: number
   earlyExitsRemaining: number
   exitCode: number
   live: boolean
   stopping: boolean
+  autoRestart: boolean
 }
 
 const makeDriver = (db: StudioDb, nodeId: string): FakeDriver => {
   const driver: FakeDriver = {
     calls: { start: 0, waitReady: 0, sendContinue: 0, waitExit: 0 },
     startFailuresRemaining: 0,
+    startError: 'transient spawn failure: request timed out',
     readyStopsRemaining: 0,
     earlyExitsRemaining: 0,
     exitCode: 1,
     live: false,
     stopping: false,
+    autoRestart: true,
     pty: null as unknown as PtyManager,
   }
   driver.pty = {
     isLive: () => driver.live,
     isStopping: () => driver.stopping,
+    lifecycle: {
+      canAutoRestart: () => driver.autoRestart,
+    } as unknown as PtyManager['lifecycle'],
     start: async () => {
       driver.calls.start += 1
       if (driver.startFailuresRemaining > 0) {
         driver.startFailuresRemaining -= 1
         db.updateNode(nodeId, { status: 'exited', exit_code: -1 })
-        throw new Error('transient spawn failure')
+        throw new Error(driver.startError)
       }
       driver.live = true
       db.updateNode(nodeId, { status: 'starting', exit_code: null })
@@ -159,13 +166,20 @@ const makeDriver = (db: StudioDb, nodeId: string): FakeDriver => {
   return driver
 }
 
-const setup = (options: { needsContinue?: boolean; state?: RecoveryEntry['state'] } = {}) => {
+const setup = (
+  options: {
+    needsContinue?: boolean
+    state?: RecoveryEntry['state']
+    entry?: Partial<RecoveryEntry>
+  } = {}
+) => {
   const db = trackDb(new StudioDb(':memory:'))
   const { project, root } = seedRoot(db)
   db.replaceRecoveryEntries([
     makeEntry(root, project.id, {
       needs_continue: options.needsContinue ?? true,
       state: options.state ?? 'pending',
+      ...options.entry,
     }),
   ])
   const driver = makeDriver(db, root.id)
@@ -264,7 +278,7 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(driver.calls.start).toBe(2)
     expect(db.getRecoveryEntry(root.id)).toMatchObject({
       state: 'failed',
-      error: 'transient spawn failure',
+      error: 'transient spawn failure: request timed out',
     })
     const node = db.getNode(root.id)
     expect(node?.exit_code).toBe(-1)
@@ -354,5 +368,84 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(driver.calls.start).toBe(1)
     expect(db.getRecoveryEntry(root.id)?.state).toBe('failed')
     expect(manager.getStatus().phase).toBe('cancelled')
+  })
+
+  it('does not retry non-retryable local_service or model_or_config spawn failures', async () => {
+    vi.useFakeTimers()
+    for (const startError of [
+      'connect ECONNREFUSED 127.0.0.1:8080',
+      'invalid_request_error: model_not_found',
+      'unclassified crash',
+    ]) {
+      const { db, root, driver, manager } = setup()
+      driver.startError = startError
+      driver.startFailuresRemaining = 5
+      const run = manager.start({ auto: true })
+      await vi.advanceTimersByTimeAsync(2000)
+      await run
+      expect(driver.calls.start).toBe(1)
+      expect(db.getRecoveryEntry(root.id)).toMatchObject({ state: 'failed', error: startError })
+    }
+  })
+
+  it('keeps idle sleeping nodes logically online without eager spawn and preserves session_id', async () => {
+    vi.useFakeTimers()
+    const { db, root, driver, manager } = setup({
+      needsContinue: false,
+      entry: { was_status: 'idle', needs_continue: false, had_interaction: false },
+    })
+    db.updateNode(root.id, { status: 'stopped', session_id: 'sess-retry', user_stopped: 0 })
+    const run = manager.start({ auto: true })
+    await vi.advanceTimersByTimeAsync(2000)
+    await run
+    expect(driver.calls).toEqual({ start: 0, waitReady: 0, sendContinue: 0, waitExit: 0 })
+    expect(db.getRecoveryEntry(root.id)?.state).toBe('restored')
+    expect(db.getNode(root.id)).toMatchObject({
+      status: 'stopped',
+      user_stopped: 0,
+      session_id: 'sess-retry',
+    })
+  })
+
+  it('spawns an idle node that has a draft or pending continuation instead of sleeping', async () => {
+    vi.useFakeTimers()
+    const { db, root, driver, manager } = setup({
+      needsContinue: true,
+      entry: { was_status: 'idle', needs_continue: true, had_interaction: false },
+    })
+    const run = manager.start({ auto: true })
+    await vi.advanceTimersByTimeAsync(2000)
+    await run
+    expect(driver.calls.start).toBe(1)
+    expect(db.getRecoveryEntry(root.id)?.state).toBe('continued')
+  })
+
+  it('skips user-stopped and spawn-fault circuit-broken nodes during recovery', async () => {
+    const stopped = setup()
+    stopped.db.updateNode(stopped.root.id, { user_stopped: 1 })
+    await stopped.manager.start({ auto: true })
+    expect(stopped.driver.calls.start).toBe(0)
+    expect(stopped.db.getRecoveryEntry(stopped.root.id)?.state).toBe('skipped')
+
+    const fused = setup()
+    fused.driver.autoRestart = false
+    await fused.manager.start({ auto: true })
+    expect(fused.driver.calls.start).toBe(0)
+    expect(fused.db.getRecoveryEntry(fused.root.id)?.state).toBe('skipped')
+  })
+
+  it('does not re-queue failed entries for user-stopped or spawn-fault nodes', async () => {
+    const { db, root, driver, manager } = setup({ state: 'failed' })
+    db.updateNode(root.id, { status: 'exited', exit_code: 1, user_stopped: 1 })
+    await manager.start({ auto: true })
+    expect(driver.calls.start).toBe(0)
+    expect(db.getRecoveryEntry(root.id)?.state).toBe('failed')
+
+    const fused = setup({ state: 'failed' })
+    fused.db.updateNode(fused.root.id, { status: 'exited', exit_code: 1 })
+    fused.driver.autoRestart = false
+    await fused.manager.start({ auto: true })
+    expect(fused.driver.calls.start).toBe(0)
+    expect(fused.db.getRecoveryEntry(fused.root.id)?.state).toBe('failed')
   })
 })
