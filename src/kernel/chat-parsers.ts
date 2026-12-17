@@ -1,6 +1,8 @@
+import { parseAgyLine } from './chat-parser-agy.ts'
 import { createClaudeLineParser } from './chat-parser-claude.ts'
 import { parseCodexLine } from './chat-parser-codex.ts'
 import { parseGeminiDocument, parseGeminiLine } from './chat-parser-gemini.ts'
+import { createKimiLineParser } from './chat-parser-kimi.ts'
 import type { ChatBrandParser } from './chat-parser-utils.ts'
 
 export * from './chat-parser-utils.ts'
@@ -14,6 +16,10 @@ export const createChatParser = (brand: string): ChatBrandParser => {
     case 'gemini':
     case 'qwen':
       return { parseLine: parseGeminiLine, parseDocument: parseGeminiDocument }
+    case 'kimi':
+      return { parseLine: createKimiLineParser() }
+    case 'agy':
+      return { parseLine: parseAgyLine }
     default:
       return { parseLine: () => [] }
   }
