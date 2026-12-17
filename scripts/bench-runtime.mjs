@@ -37,6 +37,7 @@ import { dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import { acquireBenchLock, DEFAULT_LOCK_ROOT, releaseBenchLock } from './bench-lock.mjs'
+import { safeRmSync } from './safe-rm.mjs'
 
 const require = createRequire(import.meta.url)
 const { WebSocket } = require('ws')
@@ -1434,7 +1435,7 @@ const runSinglePass = async (levels, keepSandbox) => {
     return await measurePass(sandbox, boot, app, session)
   } finally {
     await cleanupPass(sandbox, app, session)
-    if (!keepSandbox) rmSync(sandbox.root, { recursive: true, force: true })
+    if (!keepSandbox) safeRmSync(sandbox.root)
   }
 }
 

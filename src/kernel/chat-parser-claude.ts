@@ -1,6 +1,13 @@
 import type { ChatErrorInfo } from '../shared/chat-types.ts'
 import { summarizeChatError } from './chat-error-summary.ts'
 import {
+  type ClaudeQueueState,
+  createClaudeQueueState,
+  noteFormalUserRecord,
+  parseClaudeAttachment,
+  parseClaudeQueueOperation,
+} from './chat-parser-claude-queue.ts'
+import {
   asObject,
   asString,
   capField,
@@ -12,12 +19,14 @@ import {
   MAX_LINE_BYTES,
   type ParsedChatItem,
   parseTimestamp,
+  redactImageData,
   safeJsonParse,
   tailLines,
 } from './chat-parser-utils.ts'
 
 interface ClaudeParseState {
   pendingCompactId: string | null
+  queue: ClaudeQueueState
 }
 
 const extractBlocksText = (content: unknown): { text: string; hasImage: boolean } => {
@@ -132,6 +141,8 @@ const parseUserRecord = (
   if (isCompactSummaryRecord(record, extractRawUserText(content))) {
     const compactId = state.pendingCompactId || asString(record.uuid) || lineHash
     state.pendingCompactId = null
+    state.queue.lastRecordHadImageRef = false
+    state.queue.pendingImageAttachment = false
     return [
       compactDividerItem(
         `compact:${compactId}`,
@@ -142,8 +153,14 @@ const parseUserRecord = (
   }
   state.pendingCompactId = null
   if (typeof content === 'string') {
-    const cleaned = cleanUserText(content)
+    const hadPendingImage = state.queue.pendingImageAttachment
+    state.queue.pendingImageAttachment = false
+    const redacted = hadPendingImage
+      ? content.replace(/\[Image #\d+\]/g, '')
+      : redactImageData(content)
+    const cleaned = cleanUserText(redacted)
     if (!cleaned) return []
+    if (noteFormalUserRecord(state.queue, content, cleaned.text, false)) return []
     const capped = capField(cleaned.text)
     return [
       {
@@ -157,6 +174,8 @@ const parseUserRecord = (
     ]
   }
   if (!Array.isArray(content)) return []
+  const hadPendingImage = state.queue.pendingImageAttachment
+  state.queue.pendingImageAttachment = false
   const out: ParsedChatItem[] = []
   const userTexts: string[] = []
   const deliveries: NonNullable<ParsedChatItem['deliveries']> = []
@@ -175,7 +194,9 @@ const parseUserRecord = (
       continue
     }
     if (block.type === 'text') {
-      const cleaned = cleanUserText(asString(block.text))
+      const raw = asString(block.text)
+      const redacted = hadPendingImage ? raw.replace(/\[Image #\d+\]/g, '') : redactImageData(raw)
+      const cleaned = cleanUserText(redacted)
       if (cleaned) {
         cleanedKind = cleaned.kind
         userTexts.push(cleaned.text)
@@ -183,7 +204,10 @@ const parseUserRecord = (
       }
     }
   }
-  const body = [...userTexts, hasImage ? '[image]' : ''].filter(Boolean).join('\n\n')
+  const body = [...userTexts, hasImage && !hadPendingImage ? '[image]' : '']
+    .filter(Boolean)
+    .join('\n\n')
+  if (noteFormalUserRecord(state.queue, extractRawUserText(content), body, hasImage)) return out
   if (body.trim()) {
     const capped = capField(body)
     out.unshift({
@@ -271,8 +295,14 @@ const parseClaudeRecord = (line: string, state: ClaudeParseState): ParsedChatIte
   switch (record.type) {
     case 'user':
       return parseUserRecord(record, createdAt, lineHash, state)
+    case 'attachment':
+      return parseClaudeAttachment(record, createdAt, lineHash, state.queue)
+    case 'queue-operation':
+      return parseClaudeQueueOperation(record, createdAt, lineHash, state.queue)
     case 'assistant':
       state.pendingCompactId = null
+      state.queue.lastRecordHadImageRef = false
+      state.queue.pendingImageAttachment = false
       return parseAssistantRecord(record, createdAt, lineHash)
     case 'summary': {
       const summary = cleanCompactSummary(asString(record.summary))
@@ -309,14 +339,16 @@ const parseClaudeRecord = (line: string, state: ClaudeParseState): ParsedChatIte
       return []
     }
     default:
+      state.queue.lastRecordHadImageRef = false
+      state.queue.pendingImageAttachment = false
       return []
   }
 }
 
 export const createClaudeLineParser = (): ((line: string) => ParsedChatItem[]) => {
-  const state: ClaudeParseState = { pendingCompactId: null }
+  const state: ClaudeParseState = { pendingCompactId: null, queue: createClaudeQueueState() }
   return (line: string) => parseClaudeRecord(line, state)
 }
 
 export const parseClaudeLine = (line: string): ParsedChatItem[] =>
-  parseClaudeRecord(line, { pendingCompactId: null })
+  parseClaudeRecord(line, { pendingCompactId: null, queue: createClaudeQueueState() })

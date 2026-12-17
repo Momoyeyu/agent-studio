@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { listFilesMatching, normalizePathKey } from './fs.ts'
 import type { SessionProbeHooks } from './types.ts'
 
-const openCodeDataDirs = (roots: string[], presetEnv?: Record<string, string>): string[] => {
+export const openCodeDataDirs = (roots: string[], presetEnv?: Record<string, string>): string[] => {
   const dirs: string[] = []
   const add = (p: string | undefined) => {
     const trimmed = p?.trim()

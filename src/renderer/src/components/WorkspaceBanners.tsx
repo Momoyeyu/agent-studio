@@ -5,16 +5,28 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquareWarning,
+  Moon,
   RotateCw,
   Undo2,
   X,
 } from 'lucide-react'
 import { Button, cn, IconButton } from '@/ui'
-import { formatShortSessionId } from '../../../shared/presets.ts'
 import type { AgentNode, NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { DraftRestoredNotice } from '../hooks/useDecisionNotifications.ts'
+import { describeSessionIssue } from '../session-issue.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
+
+export const DormantNodeHint = () => (
+  <div
+    role="status"
+    data-node-dormant="true"
+    className="pointer-events-none absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-panel/85 px-3 py-1 text-[12px] text-muted shadow-popover"
+  >
+    <Moon size={12} strokeWidth={1.75} aria-hidden="true" />
+    休眠中 · 输入消息即唤醒
+  </div>
+)
 
 const handoffSurfaceClass = (handoffStatus: NodeHandoffState['status']): string => {
   if (handoffStatus === 'delivered') return 'bg-success-soft/70 text-ink'
@@ -117,33 +129,40 @@ export const SessionIssueBanner = ({
   onRetry: () => void
   onFreshStart: () => void
 }) => {
-  const conflict = node.session_issue === 'owner_conflict'
-  const shortId = formatShortSessionId(node.session_id ?? '')
+  const info = describeSessionIssue(node.session_issue, node.session_issue_detail, node.session_id)
+  if (!info) return null
+  const danger = info.tone === 'danger'
   return (
     <div
       role="alert"
       data-session-issue={node.session_issue}
-      className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-warning/25 bg-warning/10 px-4 py-2 text-[12.5px] text-ink"
+      className={cn(
+        'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-[12.5px] text-ink',
+        danger ? 'border-danger/25 bg-danger/10' : 'border-warning/25 bg-warning/10'
+      )}
     >
       <div className="flex min-w-0 items-center gap-2 select-text">
-        <AlertCircle size={14} className="shrink-0 text-warning" />
-        <span className="shrink-0 font-medium">{conflict ? '会话归属冲突' : '会话转录缺失'}</span>
-        <span className="truncate text-muted">
-          {conflict
-            ? `会话 ${shortId} 已由其他节点持有，已暂停启动避免串话`
-            : `会话 ${shortId} 的转录文件已不存在，无法继续原上下文`}
+        <AlertCircle
+          size={14}
+          className={cn('shrink-0', danger ? 'text-danger' : 'text-warning')}
+        />
+        <span className="shrink-0 font-medium">{info.bannerTitle}</span>
+        <span className="min-w-0 truncate text-muted" title={info.description}>
+          {info.description}
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2.5 text-[12px]"
-          disabled={busy}
-          onClick={onFreshStart}
-        >
-          以新会话启动
-        </Button>
+        {info.canFreshStart && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2.5 text-[12px]"
+            disabled={busy}
+            onClick={onFreshStart}
+          >
+            以新会话启动
+          </Button>
+        )}
         <Button
           variant="secondary"
           size="sm"
@@ -152,7 +171,7 @@ export const SessionIssueBanner = ({
           onClick={onRetry}
         >
           <RotateCw />
-          重试恢复
+          {info.retryLabel}
         </Button>
       </div>
     </div>

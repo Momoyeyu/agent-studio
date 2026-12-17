@@ -23,7 +23,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -32,6 +31,7 @@ import { arch, cpus, hostname, platform, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
+import { safeRmSync } from './safe-rm.mjs'
 
 const require = createRequire(import.meta.url)
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -299,7 +299,7 @@ const measurePackagedApp = () => {
     }
   } finally {
     if (!parseArgs(process.argv.slice(2)).keepTemp) {
-      rmSync(tempRoot, { recursive: true, force: true })
+      safeRmSync(tempRoot)
     }
   }
 }

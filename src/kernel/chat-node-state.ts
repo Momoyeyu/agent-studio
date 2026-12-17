@@ -4,14 +4,11 @@ import type {
   ChatSessionSegment,
   ChatTimelineItem,
 } from '../shared/types.ts'
+import { BranchInvalidationTracker } from './chat-invalidation.ts'
 import { OutgoingDeliveryTracker } from './chat-outgoing.ts'
-import { type ChatBrandParser, type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
+import { createChatParser, type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
 import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
-import {
-  readGeminiDocumentWindow,
-  readJsonlWindowBackwards,
-  TranscriptTailer,
-} from './chat-tailer.ts'
+import { readJsonlWindowBackwards, resolveDocumentReader, TranscriptTailer } from './chat-tailer.ts'
 import { listSessionSegments } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
 
@@ -20,23 +17,46 @@ const DEFAULT_PAGE_SIZE = 50
 const MAX_LOADED_ITEMS = 1500
 
 interface SegmentCursor {
+  segmentId: string
   file: SafeTranscriptFile
-  parser: ChatBrandParser
-  isJsonDoc: boolean
+  brand: string
+  readDoc?: () => ParsedChatItem[]
   beforeOffset: number
   readUpToOffset: number
   reachedStart: boolean
-  jsonItems?: ParsedChatItem[]
+  docItems?: ParsedChatItem[]
 }
 
 const isCompactDivider = (item: { divider?: { kind: string } } | undefined): boolean =>
   item?.divider?.kind === 'compact'
+
+const createCursor = (segment: ChatSessionSegment, file: SafeTranscriptFile): SegmentCursor => {
+  const brand = segment.base_preset_id ?? segment.preset_id
+  const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
+  const readDoc = resolveDocumentReader(file, parser, brand, segment.session_id)
+  const cursor: SegmentCursor = {
+    segmentId: segment.id,
+    file,
+    brand,
+    ...(readDoc ? { readDoc } : {}),
+    beforeOffset: file.stat.size,
+    readUpToOffset: readDoc ? 0 : file.stat.size,
+    reachedStart: !readDoc && file.stat.size === 0,
+  }
+  if (readDoc) {
+    cursor.docItems = readDoc()
+    cursor.beforeOffset = cursor.docItems.length
+    cursor.reachedStart = cursor.docItems.length === 0
+  }
+  return cursor
+}
 
 export class ChatNodeState {
   readonly itemById = new Map<string, ChatTimelineItem>()
   private readonly toolByUseId = new Map<string, ChatTimelineItem>()
   private readonly cursors = new Map<string, SegmentCursor>()
   private readonly outgoingTracker: OutgoingDeliveryTracker
+  private readonly branches = new BranchInvalidationTracker()
   readonly pendingIds = new Set<string>()
   items: ChatTimelineItem[] = []
   pending: ChatTimelineItem[] = []
@@ -95,24 +115,11 @@ export class ChatNodeState {
   attachTailer(segment: ChatSessionSegment, file: SafeTranscriptFile): void {
     let cursor = this.cursors.get(segment.id)
     if (!cursor) {
-      const isJsonDoc = file.path.toLowerCase().endsWith('.json')
-      const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
-      cursor = {
-        file,
-        parser,
-        isJsonDoc,
-        beforeOffset: file.stat.size,
-        readUpToOffset: isJsonDoc ? 0 : file.stat.size,
-        reachedStart: file.stat.size === 0,
-      }
-      if (isJsonDoc) {
-        cursor.jsonItems = readGeminiDocumentWindow(file.realPath, parser)
-        cursor.beforeOffset = cursor.jsonItems.length
-        cursor.reachedStart = cursor.jsonItems.length === 0
-      }
+      cursor = createCursor(segment, file)
       this.cursors.set(segment.id, cursor)
     }
-    this.tailer = new TranscriptTailer(file, cursor.parser, cursor.readUpToOffset)
+    const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
+    this.tailer = new TranscriptTailer(file, parser, cursor.readUpToOffset, cursor.readDoc)
   }
 
   private enqueuePending(item: ChatTimelineItem): void {
@@ -138,6 +145,14 @@ export class ChatNodeState {
 
   appendParsed(segment: ChatSessionSegment, parsed: readonly ParsedChatItem[]): void {
     for (const p of parsed) {
+      const invalidated = this.branches.applyLive(
+        segment,
+        p,
+        this.items,
+        this.toolByUseId,
+        (item) => this.enqueuePending(item)
+      )
+      if (invalidated || this.branches.isInvalidated(segment.id, p)) continue
       const merged = this.mergeAdjacentCompact(segment, p, this.items[this.items.length - 1])
       if (merged) {
         this.enqueuePending(merged)
@@ -147,6 +162,7 @@ export class ChatNodeState {
       if (created) {
         this.nextSeq += 1
         this.items.push(item)
+        this.branches.noteMaterialized(segment.id, item, p)
       }
       this.enqueuePending(item)
     }
@@ -253,37 +269,28 @@ export class ChatNodeState {
     if (cached) return cached
     const file = locateSegmentTranscript(this.service.db, node, segment)
     if (!file) return null
-    const isJsonDoc = file.path.toLowerCase().endsWith('.json')
-    const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
-    const cursor: SegmentCursor = {
-      file,
-      parser,
-      isJsonDoc,
-      beforeOffset: file.stat.size,
-      readUpToOffset: file.stat.size,
-      reachedStart: false,
-    }
-    if (isJsonDoc) {
-      cursor.jsonItems = readGeminiDocumentWindow(file.realPath, parser)
-      cursor.beforeOffset = cursor.jsonItems.length
-    }
+    const cursor = createCursor(segment, file)
     this.cursors.set(segment.id, cursor)
     return cursor
   }
 
   private readCursorWindow(cursor: SegmentCursor): ParsedChatItem[] {
-    if (cursor.isJsonDoc) {
-      const all = cursor.jsonItems ?? []
+    if (cursor.readDoc) {
+      const all = cursor.docItems ?? []
       const end = cursor.beforeOffset
       const start = Math.max(0, end - DEFAULT_PAGE_SIZE * 2)
       cursor.beforeOffset = start
       cursor.reachedStart = start === 0
       return all.slice(start, end)
     }
-    const win = readJsonlWindowBackwards(cursor.file.realPath, cursor.beforeOffset, cursor.parser)
+    const win = readJsonlWindowBackwards(
+      cursor.file.realPath,
+      cursor.beforeOffset,
+      createChatParser(cursor.brand)
+    )
     cursor.beforeOffset = win.nextOffset
     cursor.reachedStart = win.reachedStart
-    return win.items
+    return this.branches.pruneWindow(cursor.segmentId, win.items)
   }
 
   private hasMoreOnDisk(): boolean {

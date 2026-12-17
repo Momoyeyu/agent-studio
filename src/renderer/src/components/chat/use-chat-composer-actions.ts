@@ -94,7 +94,9 @@ export const useChatComposerActions = ({
     const body = serializeDraftWithImages(draft, imagePaths)
     if (!body) return
     setSending(true)
-    enqueueChatEcho(node.id, body)
+    if (getNodeChatState(node.id).capability !== 'terminal_fallback') {
+      enqueueChatEcho(node.id, body)
+    }
     setChatDraft(node.id, '')
     clearChatAttachments(node.id)
     try {
@@ -104,6 +106,7 @@ export const useChatComposerActions = ({
         targets: [node.id],
         body,
         kind: 'user',
+        auto_start: true,
       })
     } catch {
       toast.error('消息发送失败，请重试')

@@ -11,6 +11,7 @@ import {
   reconcileChatEchoes,
   refreshEchoStatuses,
 } from './components/chat/chat-echo.ts'
+import { usesLiveFallbackScreen } from './components/chat/chat-fallback-screen.ts'
 
 export interface ChatAttachment {
   filePath: string
@@ -24,6 +25,7 @@ interface NodeChatState {
   loading: boolean
   segments: ChatSessionSegment[]
   items: ChatTimelineItem[]
+  fallbackScreen: string | null
   hasMore: boolean
   oldestSeq: number | null
   loadingMore: boolean
@@ -38,6 +40,7 @@ const EMPTY_STATE: NodeChatState = {
   loading: false,
   segments: [],
   items: [],
+  fallbackScreen: null,
   hasMore: false,
   oldestSeq: null,
   loadingMore: false,
@@ -125,7 +128,8 @@ const applyItems = (
   nodeId: string,
   items: ChatTimelineItem[],
   segments?: ChatSessionSegment[],
-  page?: { has_more: boolean; oldest_seq: number | null }
+  page?: { has_more: boolean; oldest_seq: number | null },
+  fallbackScreen?: string
 ) => {
   const state = getNodeChatState(nodeId)
   const mergedItems = mergeChatItems(state.items, items)
@@ -142,6 +146,7 @@ const applyItems = (
     echoes,
     matchedItemIds,
     ...(page ? { hasMore: page.has_more, oldestSeq: page.oldest_seq } : {}),
+    ...(fallbackScreen !== undefined ? { fallbackScreen } : {}),
   })
   syncEchoTimer()
 }
@@ -154,7 +159,12 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
     const segments = Array.isArray(event.segments)
       ? (event.segments as ChatSessionSegment[])
       : undefined
-    applyItems(nodeId, items, segments)
+    const fallbackScreen =
+      typeof event.fallback_screen === 'string' &&
+      usesLiveFallbackScreen(getNodeChatState(nodeId).capability)
+        ? event.fallback_screen
+        : undefined
+    applyItems(nodeId, items, segments, undefined, fallbackScreen)
   } else if (event.type === 'chat_reset') {
     const segment = event.segment as ChatSessionSegment | undefined
     if (segment) {
@@ -173,11 +183,16 @@ const applySubscribeResult = (nodeId: string, result: ChatSubscribeResult) => {
     existingOldest !== null && pageOldest !== null
       ? Math.min(existingOldest, pageOldest)
       : (existingOldest ?? pageOldest)
+  const isFallback = result.capability === 'terminal_fallback'
   patchNode(nodeId, {
     capability: result.capability,
     reason: result.reason,
     loading: false,
     segments: mergeChatSegments(result.segments ?? [], current.segments),
+    fallbackScreen: usesLiveFallbackScreen(result.capability)
+      ? (result.fallback_screen ?? null)
+      : null,
+    ...(isFallback ? { echoes: [] } : {}),
   })
   if (page) {
     applyItems(nodeId, page.items ?? [], result.segments, {
@@ -218,6 +233,9 @@ export const releaseChatSubscription = (nodeId: string): void => {
     return
   }
   refCounts.delete(nodeId)
+  if (getNodeChatState(nodeId).fallbackScreen !== null) {
+    patchNode(nodeId, { fallbackScreen: null })
+  }
   void api.unsubscribeChat(nodeId).catch(() => undefined)
   if (refCounts.size === 0 && unsubscribeEvents) {
     unsubscribeEvents()
