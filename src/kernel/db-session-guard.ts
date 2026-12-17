@@ -163,6 +163,12 @@ export const migrateSessionIssue = (db: DatabaseSync): void => {
   if (!cols.some((col) => col.name === 'session_issue')) {
     db.exec('ALTER TABLE nodes ADD COLUMN session_issue TEXT')
   }
+  if (!cols.some((col) => col.name === 'session_issue_detail')) {
+    db.exec('ALTER TABLE nodes ADD COLUMN session_issue_detail TEXT')
+  }
+  if (!cols.some((col) => col.name === 'user_stopped')) {
+    db.exec('ALTER TABLE nodes ADD COLUMN user_stopped INTEGER NOT NULL DEFAULT 0')
+  }
 }
 
 export const migrateUniqueNodeSession = (db: StudioDb): void => {
@@ -241,11 +247,11 @@ export const claimNodeSession = (
       const changed = current.session_id !== sessionId
       if (changed) {
         db.prepare(
-          `UPDATE nodes SET session_id = ?, session_issue = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
+          `UPDATE nodes SET session_id = ?, session_issue = NULL, session_issue_detail = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
         ).run(sessionId, Date.now(), nodeId)
       } else {
         db.prepare(
-          'UPDATE nodes SET session_issue = NULL WHERE id = ? AND session_issue IS NOT NULL'
+          'UPDATE nodes SET session_issue = NULL, session_issue_detail = NULL WHERE id = ? AND (session_issue IS NOT NULL OR session_issue_detail IS NOT NULL)'
         ).run(nodeId)
       }
       syncBoundSessionSegment(db.db, nodeId, sessionId, current.status)

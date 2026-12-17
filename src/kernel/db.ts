@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS nodes (
   status TEXT NOT NULL DEFAULT 'stopped',
   session_id TEXT,
   session_issue TEXT,
+  session_issue_detail TEXT,
+  user_stopped INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   unread_count INTEGER NOT NULL DEFAULT 0,
   last_active_at INTEGER,
@@ -565,9 +567,9 @@ export class StudioDb {
     this.prepare(
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
-          mode, startup_command, cwd, status, session_id, session_issue, sort_order, unread_count, last_active_at, exit_code,
+          mode, startup_command, cwd, status, session_id, session_issue, session_issue_detail, user_stopped, sort_order, unread_count, last_active_at, exit_code,
           worktree_managed, worktree_branch, worktree_base, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       node.id,
       node.task_id,
@@ -585,6 +587,8 @@ export class StudioDb {
       node.status,
       safe.session_id,
       node.session_issue ?? null,
+      node.session_issue_detail ?? null,
+      node.user_stopped ?? 0,
       node.sort_order,
       node.unread_count,
       node.last_active_at,
@@ -711,6 +715,8 @@ export class StudioDb {
         | 'status'
         | 'session_id'
         | 'session_issue'
+        | 'session_issue_detail'
+        | 'user_stopped'
         | 'last_active_at'
         | 'exit_code'
         | 'cwd'
