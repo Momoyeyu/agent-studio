@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { type RawData, type WebSocket, WebSocketServer } from 'ws'
-import { KERNEL_PROTOCOL_VERSION } from '../shared/daemon.ts'
 import type { StudioEvent } from '../shared/types.ts'
 import {
   type CallerContext,
@@ -11,7 +10,6 @@ import {
   type RpcDeps,
   resolveTaskScope,
 } from './control-rpc.ts'
-import { type DaemonController, resolveKernelAppVersion } from './daemon-state.ts'
 import type { StudioService } from './service.ts'
 
 export interface ControlServerHandle {
@@ -66,20 +64,6 @@ const handleHttpRequest = async (
 ): Promise<void> => {
   try {
     const url = new URL(req.url ?? '/', `http://${host}`)
-    if (req.method === 'GET' && url.pathname === '/healthz') {
-      sendJson(
-        res,
-        200,
-        rpcDeps.daemon?.health() ?? {
-          ok: true,
-          protocol_version: KERNEL_PROTOCOL_VERSION,
-          app_version: resolveKernelAppVersion(),
-          pid: process.pid,
-          attached: false,
-        }
-      )
-      return
-    }
     if (req.method !== 'POST') {
       sendJson(res, 404, { ok: false, error: 'Not found' })
       return
@@ -197,7 +181,6 @@ const shouldDeliverEvent = (
     case 'projects':
     case 'tasks':
     case 'recovery':
-    case 'daemon':
       return false
     default:
       return true
@@ -248,7 +231,6 @@ export const startControlServer = async (input: {
   masterToken: string
   host?: string
   port?: number
-  daemon?: DaemonController
   onShutdown?: () => void
 }): Promise<ControlServerHandle> => {
   const { service, masterToken } = input
@@ -284,7 +266,6 @@ export const startControlServer = async (input: {
     void handleHttpRequest(req, res, host, authenticate, {
       service,
       broadcast,
-      daemon: input.daemon,
       onShutdown: input.onShutdown,
     })
   })

@@ -9,7 +9,6 @@ import {
   ipcMain,
   shell,
 } from 'electron'
-import { isQuitBehavior } from '../shared/daemon.ts'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
 import type {
   ClipboardImageResult,
@@ -128,8 +127,6 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.RECOVERY_CANCEL, 'recovery.cancel'],
   [IPC.RECOVERY_RETRY_FAILED, 'recovery.retryFailed'],
   [IPC.RECOVERY_DISMISS, 'recovery.dismiss'],
-  [IPC.DAEMON_STATUS, 'daemon.status'],
-  [IPC.DAEMON_STOP_ALL, 'daemon.stopAllAgents'],
 ] as const
 
 const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<RecoverySettings> => ({
@@ -139,7 +136,6 @@ const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<Recover
   ...(typeof input?.auto_continue_interrupted === 'boolean'
     ? { auto_continue_interrupted: input.auto_continue_interrupted }
     : {}),
-  ...(isQuitBehavior(input?.quit_behavior) ? { quit_behavior: input.quit_behavior } : {}),
 })
 
 export interface MainIpcHooks {

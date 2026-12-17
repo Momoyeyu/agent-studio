@@ -5,7 +5,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentNode, StudioEvent } from '../shared/types.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
-import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
 import { createInitialViewportGate } from './initial-viewport.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
@@ -55,7 +54,6 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
     interactionCleared: (nodeId, taskId) =>
       broadcast({ type: 'interaction_cleared', node_id: nodeId, task_id: taskId }),
     recovery: (status) => broadcast({ type: 'recovery', status }),
-    daemon: (status) => broadcast({ type: 'daemon', status }),
   }
   return {
     events,
@@ -73,7 +71,6 @@ const createShutdown = (input: {
   pty: PtyManager
   service: StudioService
   recovery: RecoveryManager
-  daemon: DaemonController
   server: ControlServerHandle
   releaseLock: () => void
 }): (() => Promise<void>) => {
@@ -91,7 +88,6 @@ const createShutdown = (input: {
       } catch {
         // Best-effort recovery snapshot before graceful teardown.
       }
-      input.daemon.close()
       input.recovery.stop()
       disposeInspectionServices(input.service)
       // Stop accepting new RPC/WS connections before tearing down PTYs.
@@ -138,10 +134,8 @@ export const bootstrapKernel = async (
     dbPath?: string
     masterToken?: string
     autoRestore?: boolean
-    daemonMode?: boolean
     recoveryOptions?: RecoveryManagerOptions
     initialViewportWaitMs?: number
-    onDetachStdin?: () => void
     onShutdownRequest?: () => void
   } = {}
 ) => {
@@ -203,29 +197,14 @@ export const bootstrapKernel = async (
     options.recoveryOptions
   )
   service = new StudioService(db, pty, bus.events, recovery)
-  const daemon = new DaemonController({
-    db,
-    pty,
-    recovery,
-    dbPath,
-    broadcast: (status) => bus.events.daemon?.(status),
-    onNodesChanged: (taskId) => bus.events.nodes(taskId),
-    onDetach: options.onDetachStdin,
-    requestShutdown: () => options.onShutdownRequest?.(),
-  })
-  service.daemonStatus = () => daemon.status()
 
   const server = await startControlServer({
     service,
     masterToken,
-    daemon,
     onShutdown: () => options.onShutdownRequest?.(),
   })
   serverUrl = server.url
   bus.bind(server)
-  if (options.daemonMode) {
-    daemon.register(server.url, masterToken)
-  }
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {
@@ -242,11 +221,10 @@ export const bootstrapKernel = async (
     pty,
     service,
     recovery,
-    daemon,
     server,
     masterToken,
     binDir: shimDir,
-    shutdown: createShutdown({ db, pty, service, recovery, daemon, server, releaseLock }),
+    shutdown: createShutdown({ db, pty, service, recovery, server, releaseLock }),
   }
 }
 
@@ -266,10 +244,8 @@ export const isKernelMainEntry = (argv1: string | undefined, importMetaUrl: stri
 const isMain = isKernelMainEntry(process.argv[1], import.meta.url)
 
 if (isMain) {
-  const daemonMode = isDaemonMode()
   let shuttingDown = false
   let shutdownFn: () => Promise<void> = async () => {}
-  let detachStdin: (() => void) | undefined
   const shutdown = async () => {
     if (shuttingDown) return
     shuttingDown = true
@@ -285,8 +261,6 @@ if (isMain) {
   let kernel: Awaited<ReturnType<typeof bootstrapKernel>>
   try {
     kernel = await bootstrapKernel({
-      daemonMode,
-      onDetachStdin: () => detachStdin?.(),
       onShutdownRequest: () => void shutdown(),
     })
   } catch (error) {
@@ -297,27 +271,18 @@ if (isMain) {
     throw error
   }
   shutdownFn = kernel.shutdown
-  if (daemonMode) {
-    // Parent Electron may exit while the daemon stays resident; never crash on EPIPE.
-    process.stdout.on('error', () => undefined)
-    process.stderr.on('error', () => undefined)
-  }
+  process.stdout.on('error', () => undefined)
   process.stdout.write(
     `${JSON.stringify({
       type: 'studio-kernel-ready',
       url: kernel.server.url,
-      ...(daemonMode ? {} : { token: kernel.masterToken }),
+      token: kernel.masterToken,
     })}\n`
   )
   process.on('SIGINT', () => void shutdown())
   process.on('SIGTERM', () => void shutdown())
   if (process.stdin instanceof Socket) {
     const onStdinEnd = () => void shutdown()
-    detachStdin = () => {
-      process.stdin.off('end', onStdinEnd)
-      process.stdin.off('close', onStdinEnd)
-      process.stdin.pause()
-    }
     process.stdin.on('end', onStdinEnd)
     process.stdin.on('close', onStdinEnd)
     process.stdin.resume()
