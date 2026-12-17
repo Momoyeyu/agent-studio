@@ -1,12 +1,22 @@
-import { RotateCw } from 'lucide-react'
+import { Coffee, RotateCw } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
-import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal, SegmentedControl } from '@/ui'
+import {
+  Button,
+  ErrorAlert,
+  Field,
+  formatErrorMessage,
+  Input,
+  Modal,
+  SegmentedControl,
+  Switch,
+} from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
 import {
   buildNodeSettingsPatch,
   hasLaunchConfigChanges,
+  isNodeKeepAwake,
   type NodeSettingsPatch,
   startupCommandSpecifiesModel,
 } from '../../node-settings-form.ts'
@@ -92,6 +102,35 @@ const LaunchDefaultsFields = ({
   )
 }
 
+const KeepAwakeField = ({
+  id,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string
+  checked: boolean
+  disabled: boolean
+  onChange: (checked: boolean) => void
+}) => (
+  <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-fill-1/50 px-3.5 py-2.5">
+    <label
+      htmlFor={id}
+      className="flex cursor-default items-center gap-2 text-[13px] font-medium text-ink select-none"
+    >
+      <Coffee size={15} strokeWidth={1.75} aria-hidden="true" className="text-muted" />
+      保持唤醒
+    </label>
+    <Switch
+      id={id}
+      data-testid="node-keep-awake"
+      checked={checked}
+      disabled={disabled}
+      onCheckedChange={onChange}
+    />
+  </div>
+)
+
 const NodeSettingsFooter = ({
   formId,
   busy,
@@ -161,6 +200,7 @@ const useNodeSettingsForm = (
 ) => {
   const [name, setName] = useState(node.name)
   const [emoji, setEmoji] = useState(node.emoji ?? '')
+  const [keepAwake, setKeepAwake] = useState(() => isNodeKeepAwake(node))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmRestart, setConfirmRestart] = useState(false)
@@ -176,6 +216,7 @@ const useNodeSettingsForm = (
           model: config.model,
           mode: config.permissionMode,
           startupCommand: config.startupCommand,
+          keepAwake,
         })
       : null
 
@@ -213,6 +254,8 @@ const useNodeSettingsForm = (
     setName,
     emoji,
     setEmoji,
+    keepAwake,
+    setKeepAwake,
     error,
     busy,
     isLive,
@@ -243,6 +286,7 @@ export const NodeSettingsDialog = ({
   const formId = useId()
   const nameId = useId()
   const emojiId = useId()
+  const keepAwakeId = useId()
   const startupCmdId = useId()
   const fallbackPreset = presets.some((p) => p.id === node.preset_id)
     ? node.preset_id
@@ -302,6 +346,12 @@ export const NodeSettingsDialog = ({
           onEmojiChange={form.setEmoji}
         />
         <NodeSettingsInfo node={node} presets={presets} hasChildren={hasChildren} />
+        <KeepAwakeField
+          id={keepAwakeId}
+          checked={form.keepAwake}
+          disabled={form.busy}
+          onChange={form.setKeepAwake}
+        />
         <LaunchDefaultsFields presets={presets} config={config} />
         <StartupCommandSection
           id={startupCmdId}
