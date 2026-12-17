@@ -135,6 +135,19 @@ export const isSessionOpenOnOtherNode = (
       .get(sessionId, nodeId)
   )
 
+export const closeStaleOpenSegments = (
+  db: DatabaseSync,
+  sessionId: string,
+  excludeNodeId: string,
+  now = Date.now()
+): void => {
+  db.prepare(
+    `UPDATE node_session_segments SET ended_at = MAX(started_at, ?)
+     WHERE session_id = ? AND ended_at IS NULL AND node_id != ?
+       AND node_id IN (SELECT id FROM nodes WHERE status = 'stopped')`
+  ).run(now, sessionId, excludeNodeId)
+}
+
 export const markSessionSegmentMaterialized = (
   db: DatabaseSync,
   nodeId: string,
@@ -185,11 +198,12 @@ const closeSegment = (
   now: number
 ): ChatSessionSegment => {
   if (segment.ended_at !== null) return segment
+  const endedAt = Math.max(segment.started_at, now)
   db.prepare('UPDATE node_session_segments SET ended_at = ? WHERE id = ? AND ended_at IS NULL').run(
-    now,
+    endedAt,
     segment.id
   )
-  return { ...segment, ended_at: now }
+  return { ...segment, ended_at: endedAt }
 }
 
 const insertSegment = (
@@ -258,10 +272,15 @@ export const ensureNodeSessionSegment = (
   node: SegmentNodeRef,
   now = Date.now()
 ): ChatSessionSegment => {
-  const requested = node.session_id?.trim() || null
-  const sessionId =
-    requested && !isSessionOpenOnOtherNode(db, requested, node.id) ? requested : null
+  const sessionId = node.session_id?.trim() || null
+  if (sessionId) closeStaleOpenSegments(db, sessionId, node.id, now)
   const latest = latestSegment(db, node.id)
+  // An active peer's open segment blocks rebinding here, but never rewrite our own bound segment
+  // to null: ownership claims close stopped peers' stale segments before reaching this point.
+  if (sessionId && isSessionOpenOnOtherNode(db, sessionId, node.id)) {
+    if (latest) return latest
+    return insertSegment(db, node, { kind: 'launch', sessionId: null, startedAt: now })
+  }
   if (latest && latest.ended_at === null && latest.preset_id === node.preset_id) {
     if (latest.session_id === sessionId && latest.cwd === node.cwd) return latest
     if (latest.session_id === null && sessionId) {
@@ -341,21 +360,22 @@ export const recordHandoffSegment = (
   const latest = latestSegment(db, nodeId)
   let closed: ChatSessionSegment | null = null
   if (latest) {
-    if (
-      !latest.session_id &&
-      input.previousSessionId &&
-      !isSessionOpenOnOtherNode(db, input.previousSessionId, nodeId)
-    ) {
-      db.prepare('UPDATE node_session_segments SET session_id = ? WHERE id = ?').run(
+    if (!latest.session_id && input.previousSessionId) {
+      // Bind and close in one UPDATE so the partial open-session index is never violated even if
+      // a peer currently holds an open segment on the previous session.
+      const endedAt = latest.ended_at ?? Math.max(latest.started_at, now)
+      db.prepare('UPDATE node_session_segments SET session_id = ?, ended_at = ? WHERE id = ?').run(
         input.previousSessionId,
+        endedAt,
         latest.id
       )
-      latest.session_id = input.previousSessionId
+      closed = { ...latest, session_id: input.previousSessionId, ended_at: endedAt }
+    } else {
+      closed = closeSegment(db, latest, now)
     }
-    closed = closeSegment(db, latest, now)
   }
-  const requested = node.session_id?.trim() || null
-  const sessionId = requested && !isSessionOpenOnOtherNode(db, requested, nodeId) ? requested : null
+  const sessionId = node.session_id?.trim() || null
+  if (sessionId) closeStaleOpenSegments(db, sessionId, nodeId, now)
   const materialized = Boolean(
     sessionId && sessionId === closed?.session_id && hasMaterializedSegment(db, nodeId, sessionId)
   )
