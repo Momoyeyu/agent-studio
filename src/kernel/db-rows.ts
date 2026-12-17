@@ -47,7 +47,7 @@ export const toTask = (r: Row): Task => ({
 
 export const NODE_COLUMNS = `id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
   mode, startup_command, cwd, status, session_id, session_issue, sort_order, unread_count, last_active_at, exit_code, created_at, updated_at,
-  worktree_managed, worktree_branch, worktree_base, user_stopped, session_issue_detail`
+  worktree_managed, worktree_branch, worktree_base, user_stopped, session_issue_detail, keep_awake`
 
 export type NodeRow = [
   id: string,
@@ -77,6 +77,7 @@ export type NodeRow = [
   worktree_base: string | null,
   user_stopped: number | null,
   session_issue_detail: string | null,
+  keep_awake: number | null,
 ]
 
 export const toNode = ([
@@ -107,6 +108,7 @@ export const toNode = ([
   worktree_base,
   user_stopped,
   session_issue_detail,
+  keep_awake,
 ]: NodeRow): AgentNode => ({
   id,
   task_id,
@@ -134,6 +136,7 @@ export const toNode = ([
       : null,
   session_issue_detail: session_issue_detail ?? null,
   user_stopped: Number(user_stopped ?? 0),
+  keep_awake: Number(keep_awake ?? 0),
   sort_order: sort_order ?? 0,
   unread_count: unread_count ?? 0,
   last_active_at: last_active_at ?? null,

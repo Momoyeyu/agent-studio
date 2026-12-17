@@ -183,6 +183,10 @@ export class WakeDelivery {
     this.pendingInput.delete(nodeId)
   }
 
+  isWaking(nodeId: string): boolean {
+    return this.inflight.has(nodeId) || this.pendingInput.has(nodeId)
+  }
+
   private async wakeOnce(node: AgentNode, options: WakeOptions): Promise<WakeResult> {
     const { db, pty } = this.deps
     db.updateNode(node.id, { status: 'starting' })
@@ -297,10 +301,14 @@ export class DisconnectRecovery {
     this.monitors.get(nodeId)?.noteOutput(data)
   }
 
+  shouldRecoverOnIdle(nodeId: string): boolean {
+    return this.monitors.get(nodeId)?.shouldRecoverOnIdle() ?? false
+  }
+
   onIdle(nodeId: string): void {
     const liveNode = this.deps.liveNodes.get(nodeId)
     const monitor = this.monitors.get(nodeId)
-    if (!liveNode || liveNode.userStopped || !monitor?.shouldRecoverOnIdle()) return
+    if (!liveNode || liveNode.userStopped || !this.shouldRecoverOnIdle(nodeId) || !monitor) return
     const node = this.deps.db.getNode(nodeId)
     if (!node || node.user_stopped === 1 || node.session_issue) return
     if (!this.deps.lifecycle.canAutoRestart(nodeId)) return
