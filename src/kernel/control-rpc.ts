@@ -243,7 +243,7 @@ const collaborationRoutes: Record<string, RpcHandler> = {
             : 'send',
         interrupt: body.interrupt === true,
       },
-      { autoStart: body.auto_start === true }
+      { autoStart: typeof body.auto_start === 'boolean' ? body.auto_start : undefined }
     )
   },
   'message.inbox': (ctx, body, { service }) =>

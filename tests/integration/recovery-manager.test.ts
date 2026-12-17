@@ -116,9 +116,11 @@ const seedTaskWithRoot = (db: StudioDb, rootStatus: NodeStatus = 'stopped') => {
   return { project, taskId, root }
 }
 
-const addWorker = (db: StudioDb, taskId: string, parentId: string, name: string): AgentNode =>
-  db.createNode({
-    id: `n-${name}-${Math.random().toString(36).slice(2, 6)}`,
+let workerSeq = 0
+const addWorker = (db: StudioDb, taskId: string, parentId: string, name: string): AgentNode => {
+  const suffix = `${name}-${++workerSeq}`
+  return db.createNode({
+    id: `n-${suffix}`,
     task_id: taskId,
     parent_id: parentId,
     name,
@@ -130,10 +132,11 @@ const addWorker = (db: StudioDb, taskId: string, parentId: string, name: string)
     startup_command: null,
     cwd: '/tmp/recovery-project',
     status: 'stopped',
-    session_id: 'sess-1',
+    session_id: `sess-${suffix}`,
     last_active_at: null,
     exit_code: null,
   }).node
+}
 
 const makeRecoveryEntry = (
   node: AgentNode,

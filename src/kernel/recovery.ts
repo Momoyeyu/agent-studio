@@ -1,5 +1,6 @@
 import { availableParallelism } from 'node:os'
 import type {
+  AgentNode,
   RecoveryPhase,
   RecoverySettings,
   RecoverySource,
@@ -10,6 +11,7 @@ import { hasNodeDraft } from './db-drafts.ts'
 import { deliverRecoveredHandoff, getPendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
 import {
+  isIdleSleepRecovery,
   RecoveryRetrier,
   type RecoveryRetrierOptions,
   requeueFailedRecoveryEntries,
@@ -227,26 +229,26 @@ export class RecoveryManager {
         return
       }
 
+      const blocked = this.skipReason(node)
+      if (blocked) {
+        this.db.updateRecoveryEntry(nodeId, { state: 'skipped', error: blocked })
+        this.emit()
+        return
+      }
       const alreadyActive =
         this.pty.isLive(nodeId) ||
         node.status === 'starting' ||
         node.status === 'running' ||
         node.status === 'idle'
-      if (!alreadyActive) {
-        this.db.updateRecoveryEntry(nodeId, { state: 'starting', error: null })
+      if (
+        !alreadyActive &&
+        isIdleSleepRecovery(this.db, entry, Boolean(getPendingHandoff(this.db, nodeId)))
+      ) {
+        this.db.updateRecoveryEntry(nodeId, { state: 'restored', error: null })
         this.emit()
-        try {
-          await retrier.startWithRetry(nodeId)
-        } catch (error) {
-          if (this.disposed) return
-          this.db.updateRecoveryEntry(nodeId, {
-            state: 'failed',
-            error: error instanceof Error ? error.message : String(error),
-          })
-          this.emit()
-          return
-        }
+        return
       }
+      if (!alreadyActive && !(await this.startPendingNode(nodeId, retrier))) return
 
       if (this.disposed || this.generation !== gen) return
       this.db.updateRecoveryEntry(nodeId, { state: 'restored', error: null })
@@ -291,13 +293,48 @@ export class RecoveryManager {
 
       this.trackBackground(retrier.continueAfterRestore(nodeId, !alreadyActive))
     } catch (error) {
-      if (this.disposed) return
-      this.db.updateRecoveryEntry(nodeId, {
-        state: 'failed',
-        error: error instanceof Error ? error.message : String(error),
-      })
-      this.emit()
+      if (!this.disposed) this.fail(nodeId, error)
     }
+  }
+
+  private skipReason(node: AgentNode): string | null {
+    if (node.user_stopped === 1) return '用户已停止该节点'
+    if (node.session_issue) return `会话异常：${node.session_issue}`
+    return this.pty.lifecycle?.canAutoRestart?.(node.id) === false
+      ? '本地服务启动熔断，已跳过自动恢复'
+      : null
+  }
+
+  private async startPendingNode(nodeId: string, retrier: RecoveryRetrier): Promise<boolean> {
+    this.db.updateRecoveryEntry(nodeId, { state: 'starting', error: null })
+    this.db.updateNode(nodeId, { status: 'starting' })
+    const activated = this.db.getNode(nodeId)
+    const blocked = activated ? this.skipReason(activated) : '节点已删除'
+    if (blocked) {
+      this.db.updateRecoveryEntry(nodeId, { state: 'skipped', error: blocked })
+      this.emit()
+      return false
+    }
+    try {
+      await retrier.startWithRetry(nodeId)
+      return true
+    } catch (error) {
+      if (!this.disposed) {
+        if (this.db.getNode(nodeId)?.status === 'starting') {
+          this.db.updateNode(nodeId, { status: 'stopped' })
+        }
+        this.fail(nodeId, error)
+      }
+      return false
+    }
+  }
+
+  private fail(nodeId: string, error: unknown): void {
+    this.db.updateRecoveryEntry(nodeId, {
+      state: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+    })
+    this.emit()
   }
 
   private trackBackground(promise: Promise<void>): void {
