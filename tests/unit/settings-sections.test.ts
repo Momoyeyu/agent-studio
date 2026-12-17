@@ -4,7 +4,9 @@ import {
   aliasFormFromPreset,
   collectSkillSyncFailures,
   createEmptyAliasForm,
+  DEFAULT_AUTO_SLEEP_IDLE_MINUTES,
   filterSettingsSections,
+  formatAutoSleepIdleMinutes,
   formatRecoveryPhaseLabel,
   formatSkillHashLabel,
   getSettingsSection,
@@ -13,6 +15,9 @@ import {
   isSettingsSectionId,
   isSkillStartupPromptEnabled,
   isSkillSyncHealthy,
+  normalizeAutoSleepIdleMinutes,
+  parseAutoSleepMinutesInput,
+  resolveAutoSleepMinutesCommit,
   SETTINGS_SECTION_IDS,
   SETTINGS_SECTIONS,
   serializeSkillStartupPromptEnabled,
@@ -66,6 +71,86 @@ describe('settings search filtering', () => {
     expect(filterSettingsSections('快捷键').map((s) => s.id)).toEqual(['terminal'])
     expect(filterSettingsSections('THEME').map((s) => s.id)).toEqual(['appearance'])
     expect(filterSettingsSections('不存在的设置').length).toBe(0)
+  })
+})
+
+describe('auto sleep idle minutes', () => {
+  it('makes the recovery section searchable by auto-sleep terms', () => {
+    expect(filterSettingsSections('休眠').map((s) => s.id)).toEqual(['recovery'])
+    expect(filterSettingsSections('sleep').map((s) => s.id)).toEqual(['recovery'])
+  })
+
+  it('defaults missing, negative, NaN, or infinite values to 10 minutes while preserving 0 and decimals', () => {
+    expect(DEFAULT_AUTO_SLEEP_IDLE_MINUTES).toBe(10)
+    expect(normalizeAutoSleepIdleMinutes(undefined)).toBe(10)
+    expect(normalizeAutoSleepIdleMinutes(null)).toBe(10)
+    expect(normalizeAutoSleepIdleMinutes(Number.NaN)).toBe(10)
+    expect(normalizeAutoSleepIdleMinutes(Number.POSITIVE_INFINITY)).toBe(10)
+    expect(normalizeAutoSleepIdleMinutes(-1)).toBe(10)
+    expect(normalizeAutoSleepIdleMinutes(-0.5, 3)).toBe(3)
+    expect(normalizeAutoSleepIdleMinutes(0)).toBe(0)
+    expect(normalizeAutoSleepIdleMinutes(0.5)).toBe(0.5)
+    expect(normalizeAutoSleepIdleMinutes(30)).toBe(30)
+  })
+
+  it('parses non-negative decimal minutes including 0 (off) and 0.5 (30s QA probe)', () => {
+    expect(parseAutoSleepMinutesInput('0')).toBe(0)
+    expect(parseAutoSleepMinutesInput(' 10 ')).toBe(10)
+    expect(parseAutoSleepMinutesInput('0.5')).toBe(0.5)
+    expect(parseAutoSleepMinutesInput('0.5')! * 60).toBe(30)
+    expect(parseAutoSleepMinutesInput('.5')).toBe(0.5)
+    expect(parseAutoSleepMinutesInput('15.25')).toBe(15.25)
+    expect(parseAutoSleepMinutesInput('10.')).toBe(10)
+  })
+
+  it('rejects negative, empty, non-decimal, or overflowing input so invalid values are never persisted', () => {
+    for (const raw of [
+      '',
+      '   ',
+      '-1',
+      '-0.5',
+      'abc',
+      'NaN',
+      'Infinity',
+      '1e3',
+      '0x10',
+      '1,5',
+      '9'.repeat(400),
+    ]) {
+      expect(parseAutoSleepMinutesInput(raw)).toBeNull()
+      expect(resolveAutoSleepMinutesCommit(raw, 10)).toEqual({
+        minutes: 10,
+        draft: '10',
+        shouldSave: false,
+      })
+    }
+  })
+
+  it('commits valid changes, skips unchanged values, and reverts invalid drafts to the current setting', () => {
+    expect(resolveAutoSleepMinutesCommit('0', 10)).toEqual({
+      minutes: 0,
+      draft: '0',
+      shouldSave: true,
+    })
+    expect(resolveAutoSleepMinutesCommit('0.50', 10)).toEqual({
+      minutes: 0.5,
+      draft: '0.5',
+      shouldSave: true,
+    })
+    expect(resolveAutoSleepMinutesCommit('10.0', 10).shouldSave).toBe(false)
+    expect(resolveAutoSleepMinutesCommit('10', undefined).shouldSave).toBe(false)
+    expect(resolveAutoSleepMinutesCommit('', 0.5)).toEqual({
+      minutes: 0.5,
+      draft: '0.5',
+      shouldSave: false,
+    })
+  })
+
+  it('formats settings values for the compact numeric input', () => {
+    expect(formatAutoSleepIdleMinutes(undefined)).toBe('10')
+    expect(formatAutoSleepIdleMinutes(-2)).toBe('10')
+    expect(formatAutoSleepIdleMinutes(0)).toBe('0')
+    expect(formatAutoSleepIdleMinutes(0.5)).toBe('0.5')
   })
 })
 
