@@ -1,10 +1,8 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
-import type { DaemonStatus } from './daemon.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
 
 export * from './chat-types.ts'
-export * from './daemon.ts'
 export * from './diff-types.ts'
 export * from './recovery-types.ts'
 export * from './ui-settings.ts'
@@ -185,7 +183,6 @@ export interface StudioSnapshot {
   presets: CommandPreset[]
   handoffs?: NodeHandoffState[]
   interactions?: NodeInteractionState[]
-  daemon?: DaemonStatus
   kernel_boot_id?: string
 }
 
@@ -219,7 +216,6 @@ export type StudioEvent =
   | { type: 'interaction'; interaction: NodeInteractionState }
   | { type: 'interaction_cleared'; node_id: string; task_id?: string }
   | { type: 'recovery'; status: RecoveryStatus }
-  | { type: 'daemon'; status: DaemonStatus }
   | { type: 'reports'; task_id: string }
   | { type: 'draft_restored'; node_id: string; task_id: string; chars: number }
   | ChatDeltaEvent

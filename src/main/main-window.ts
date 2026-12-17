@@ -35,10 +35,7 @@ const resolveTitleBarStyle = (): 'hiddenInset' | 'hidden' | 'default' => {
 
 const isDevMode = (): boolean => Boolean(process.env.ELECTRON_RENDERER_URL) || !app.isPackaged
 
-export const installApplicationMenu = (
-  getMainView: () => WebContentsView | null,
-  onStopAllAgents?: () => void
-) => {
+export const installApplicationMenu = (getMainView: () => WebContentsView | null) => {
   if (!isMac) {
     Menu.setApplicationMenu(null)
     return
@@ -68,11 +65,6 @@ export const installApplicationMenu = (
         { role: 'hide' },
         { role: 'hideOthers' },
         { role: 'unhide' },
-        { type: 'separator' },
-        {
-          label: '停止全部后台 Agent…',
-          click: () => onStopAllAgents?.(),
-        },
         { type: 'separator' },
         { role: 'quit' },
       ],
