@@ -248,8 +248,9 @@ export const summarizeToolRun = (
     if (item.tool.status === 'running') runningTool = item.tool
     if (item.tool.status === 'error') failedTool = item.tool
   }
-  const running = Boolean(runningTool)
-  const live = running || (options.live === true && tools.length > 0)
+  // A `running` tool in a settled turn was interrupted before its result landed: never spin forever.
+  const running = options.live === true && runningTool !== undefined
+  const live = options.live === true && tools.length > 0
   const failed = Boolean(failedTool)
   const errorTitle =
     failedTool && !options.hasTrailingError ? briefToolFailure(failedTool) : undefined

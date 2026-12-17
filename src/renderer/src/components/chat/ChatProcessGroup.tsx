@@ -8,11 +8,11 @@ import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
 import type { ChatNodeLookup } from './chat-node-messages.ts'
 import { chatToolIcon, chatToolTarget, chatToolVerb, summarizeToolRun } from './chat-tool-meta.ts'
 
-const ToolStepDetail = ({ item }: { item: ChatTimelineItem }) => {
+const ToolStepDetail = ({ item, live }: { item: ChatTimelineItem; live: boolean }) => {
   const tool = item.tool
   const name = tool?.name ?? 'tool'
   const target = tool ? chatToolTarget(tool) : ''
-  const isRunning = tool?.status === 'running'
+  const isRunning = live && tool?.status === 'running'
   const isError = tool?.status === 'error'
   return (
     <div className="space-y-1 select-text cursor-text">
@@ -78,10 +78,12 @@ const ToolStepDetail = ({ item }: { item: ChatTimelineItem }) => {
 
 const ProcessStep = ({
   item,
+  live,
   nodes,
   onSelectNode,
 }: {
   item: ChatTimelineItem
+  live: boolean
   nodes: readonly ChatNodeLookup[]
   onSelectNode?: (nodeId: string) => void
 }) => {
@@ -95,7 +97,7 @@ const ProcessStep = ({
       />
     )
   }
-  if (item.kind === 'tool_call') return <ToolStepDetail item={item} />
+  if (item.kind === 'tool_call') return <ToolStepDetail item={item} live={live} />
   if (item.kind === 'thinking') {
     return (
       <div className="flex gap-1.5 text-[12px] text-muted select-text cursor-text">
@@ -199,7 +201,13 @@ export const ChatProcessGroup = ({
       {open && (
         <div className="mt-1 ml-[7px] space-y-2.5 border-l border-line/70 py-1 pl-3 select-text cursor-text">
           {items.map((item) => (
-            <ProcessStep key={item.id} item={item} nodes={nodes} onSelectNode={onSelectNode} />
+            <ProcessStep
+              key={item.id}
+              item={item}
+              live={live}
+              nodes={nodes}
+              onSelectNode={onSelectNode}
+            />
           ))}
         </div>
       )}
