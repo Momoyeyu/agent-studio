@@ -5,7 +5,26 @@ import { resolveSessionCapturePreset } from './presets.ts'
 import type { IncarnationGuard } from './pty-lifecycle.ts'
 import { isCurrentLiveNode, type LiveNode, type LiveNodeLookup } from './pty-types.ts'
 import type { ProvisionalSessionPeer, SessionBindingArbiter } from './session-binding.ts'
+import { hasSessionTranscriptOnDisk } from './session-resume-guard.ts'
 import { launchPinsSession } from './session-startup-lock.ts'
+
+const missingTranscriptNotice = (
+  db: StudioDb,
+  node: AgentNode,
+  launch: ResolvedLaunch
+): string | null => {
+  const tracked = node.session_id?.trim()
+  if (
+    !tracked ||
+    !launch.capabilities?.resume_args ||
+    hasSessionTranscriptOnDisk(db, node, launch.brand, tracked)
+  ) {
+    return null
+  }
+  return launch.freshSessionId === tracked
+    ? '原会话记录文件未找到，已沿用原会话 ID 开启新会话'
+    : '原会话记录文件未找到，已开启新会话'
+}
 
 export interface SessionLaunchDeps {
   db: StudioDb
@@ -53,6 +72,7 @@ export const prepareSessionLaunch = (
     trackModel: true,
   })
   const initialBoundFile = sessionCapture?.initialBoundFile ?? null
+  const launchNotice = missingTranscriptNotice(db, node, launch)
   const provisionalPeer: ProvisionalSessionPeer = {
     nodeId: node.id,
     cwd: node.cwd,
@@ -73,6 +93,7 @@ export const prepareSessionLaunch = (
     startedAt,
     initialSessionId,
     initialBoundFile,
+    launchNotice,
     provisionalPeer,
     pinnedInitialSession,
     abortCapture,

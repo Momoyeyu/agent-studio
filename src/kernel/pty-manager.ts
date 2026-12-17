@@ -67,7 +67,8 @@ export class PtyManager {
       this.liveNodes,
       (entry) => this.output.bufferText(entry),
       events.onNodesChanged,
-      (node, text) => this.output.appendNotice(node, text)
+      (node, text) => this.output.appendNotice(node, text),
+      this.lifecycle
     )
     this.readiness = new PtyReadinessMonitor(
       db,
@@ -394,7 +395,7 @@ export class PtyManager {
         pinnedInitialSession: prepared.pinnedInitialSession,
       })
       prepared.releaseProvisional()
-      this.registerSpawnedNode(liveRef.current, prepared.startedAt)
+      this.registerSpawnedNode(liveRef.current, prepared.startedAt, prepared.launchNotice)
     } catch (error) {
       abortPrepared?.()
       this.lifecycle.clear(nodeId, guard.incarnation)
@@ -411,7 +412,7 @@ export class PtyManager {
     if (latest) this.resize(nodeId, latest.cols, latest.rows)
   }
 
-  private registerSpawnedNode(liveNode: LiveNode, startedAt: number): void {
+  private registerSpawnedNode(liveNode: LiveNode, startedAt: number, notice?: string | null): void {
     const { nodeId, logPath } = liveNode
     this.screen.attach(liveNode)
     this.input.attachWriter(liveNode, this.output)
@@ -420,6 +421,7 @@ export class PtyManager {
       logPath,
       `\r\n\x1b[2m── agent-studio started ${new Date(startedAt).toISOString()} ──\x1b[0m\r\n`
     )
+    if (notice) this.output.emitLiveNotice(liveNode, notice)
     liveNode.emittedReset = true
     this.screen.queueWrite(liveNode, TERMINAL_SESSION_RESET)
     this.screen.flushWrite(liveNode)
@@ -456,7 +458,7 @@ export class PtyManager {
     // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
     // in-flight start() guard registered by beginStart() stays valid for the replacement PTY.
     const staleIncarnation = existing.incarnation
-    this.sessions.stop(existing, true)
+    this.sessions.stop(existing, false)
     if (isCurrentLiveNode(this.liveNodes, existing)) {
       this.liveNodes.delete(node.id)
       this.lifecycle.clear(node.id, staleIncarnation)
@@ -540,7 +542,7 @@ export class PtyManager {
       this.cleanupEntry(liveNode)
       return
     }
-    this.sessions.stop(liveNode, true)
+    this.sessions.stop(liveNode, false)
     this.liveNodes.delete(nodeId)
     this.lifecycle.clear(nodeId)
     this.readiness.clearInteraction(nodeId, liveNode)
@@ -568,11 +570,15 @@ export class PtyManager {
       return
     }
     if (liveNode.stopPromise) return liveNode.stopPromise
+    // Settle a just-submitted /clear before freezing capture while peer arbitration is still
+    // intact; shutdown snapshots already flushed every node prior to stopAll().
+    if (!this.lifecycle.isShuttingDown && liveNode.pendingSwitchAt > 0) {
+      liveNode.sessionCapture?.flushNow()
+    }
     liveNode.userStopped = true
     this.readiness.clearTimers(liveNode)
     this.readiness.clearInteraction(nodeId, liveNode)
     this.input.failDeferredPrompts(liveNode, new Error('Agent stopped'))
-    liveNode.sessionCapture?.flushNow()
     const run = this.processes
       .stop(liveNode, options)
       .then(() => this.finalizeStoppedEntry(nodeId, liveNode))
