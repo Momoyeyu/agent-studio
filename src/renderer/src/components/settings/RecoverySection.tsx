@@ -98,7 +98,6 @@ export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySecti
   const [settings, setSettings] = useState<RecoverySettings>({
     auto_restore_on_startup: true,
     auto_continue_interrupted: true,
-    quit_behavior: 'ask',
   })
   const [savingKey, setSavingKey] = useState<keyof RecoverySettings | null>(null)
   const [retrying, setRetrying] = useState(false)

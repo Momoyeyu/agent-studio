@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense } from 'react'
-import type { CommandPreset, DaemonStatus, RecoveryStatus } from '../../../shared/types.ts'
+import type { CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
 import type { useSettingsView } from '../hooks/useSettingsView.ts'
 import type { useSkillSyncReminder } from '../hooks/useSkillSyncReminder.ts'
 import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
@@ -16,9 +16,6 @@ interface WorkspaceSettingsProps {
   skillReminder: ReturnType<typeof useSkillSyncReminder>
   panels: ReturnType<typeof useWorkspacePanels>
   recoveryStatus: RecoveryStatus | null
-  daemonStatus: DaemonStatus | null
-  liveAgentCount: number
-  onRefreshDaemonStatus: () => Promise<void>
   onRetryFailedRecovery: () => Promise<void> | void
   kernelReady: boolean
 }
@@ -31,9 +28,6 @@ export const WorkspaceSettings = memo(function WorkspaceSettings({
   skillReminder,
   panels,
   recoveryStatus,
-  daemonStatus,
-  liveAgentCount,
-  onRefreshDaemonStatus,
   onRetryFailedRecovery,
   kernelReady,
 }: WorkspaceSettingsProps) {
@@ -50,9 +44,6 @@ export const WorkspaceSettings = memo(function WorkspaceSettings({
         onSkillStatusChange={skillReminder.setSkillStatus}
         skillReminderEnabled={skillReminder.skillReminderEnabled}
         onSkillReminderEnabledChange={skillReminder.handleSkillReminderEnabledChange}
-        daemonStatus={daemonStatus}
-        liveAgentCount={liveAgentCount}
-        onRefreshDaemonStatus={onRefreshDaemonStatus}
         reportsPanelOpen={panels.reportsPanelOpen}
         onReportsPanelOpenChange={panels.setReportsPanelOpen}
         onResetLayout={panels.resetLayout}

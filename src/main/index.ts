@@ -6,7 +6,7 @@ import { createDecisionNotifications } from './decision-notifications.ts'
 import { registerIpcHandlers } from './ipc.ts'
 import { KernelClient } from './kernel-client.ts'
 import { createMainSurface, installApplicationMenu, resolveAppIcon } from './main-window.ts'
-import { confirmStopAllBackgroundAgents, installQuitFlow } from './quit-flow.ts'
+import { installQuitFlow } from './quit-flow.ts'
 import { isMainWindowUnfocused, mainWindowFocusState } from './window-state.ts'
 
 const isMac = process.platform === 'darwin'
@@ -93,19 +93,8 @@ if (!gotLock) {
     focusMainSurface()
   })
 
-  const stopAllAgentsFromMenu = async () => {
-    const activeKernel = kernel
-    if (!activeKernel) return
-    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
-    if (!(await confirmStopAllBackgroundAgents(win))) return
-    await activeKernel.call('daemon.stopAllAgents').catch(() => undefined)
-  }
-
   app.whenReady().then(async () => {
-    installApplicationMenu(
-      () => mainView,
-      () => void stopAllAgentsFromMenu()
-    )
+    installApplicationMenu(() => mainView)
     if (isMac && iconPath) {
       app.dock?.setIcon(iconPath)
     }
@@ -121,7 +110,7 @@ if (!gotLock) {
       },
       () => void notifications.rehydrate()
     )
-    installQuitFlow({ getKernel: () => kernel, getWindow: () => mainWindow })
+    installQuitFlow({ getKernel: () => kernel })
     registerIpcHandlers(kernel, () => mainWindow, {
       onUiSettingsChanged: (settings) => notifications.updateUiSettings(settings),
       onWindowFocusReported: (focused, visible) => {

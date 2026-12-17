@@ -1,10 +1,8 @@
-import type { QuitBehavior } from './daemon.ts'
 import type { NodeStatus } from './types.ts'
 
 export interface RecoverySettings {
   auto_restore_on_startup: boolean
   auto_continue_interrupted: boolean
-  quit_behavior: QuitBehavior
 }
 
 export type RecoveryItemState =
