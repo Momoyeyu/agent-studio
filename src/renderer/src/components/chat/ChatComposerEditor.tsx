@@ -62,7 +62,7 @@ export const ChatComposerEditor = ({
         style={height ? { height: `${height}px` } : undefined}
         {...textareaHandlers}
         className={cn(
-          'as-scroll relative min-h-[44px] resize-none whitespace-pre-wrap break-words border-0 bg-transparent px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal shadow-none focus:ring-0',
+          'as-scroll relative min-h-[44px] resize-none whitespace-pre-wrap break-words border-0 bg-transparent px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal shadow-none focus:ring-0 disabled:opacity-100',
           composerTextareaOverlayClass(draft)
         )}
       />

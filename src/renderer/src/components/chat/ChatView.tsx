@@ -1,5 +1,5 @@
 import { ArrowDown, LoaderCircle, MessageSquare, TerminalSquare } from 'lucide-react'
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useRef } from 'react'
 import { Button, EmptyState } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
@@ -20,79 +20,19 @@ import { ChatTimeline } from './ChatTimeline.tsx'
 import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
+import { useChatStickToBottom } from './use-chat-stick-to-bottom.ts'
 
 type NodeChatState = ReturnType<typeof useChatStore>
 
-const NEAR_BOTTOM_PX = 48
-const NEAR_TOP_PX = 80
-
-const isScrolledToBottom = (el: HTMLElement): boolean =>
-  el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
-
-const useChatAutoScroll = (node: AgentNode, chat: NodeChatState) => {
-  const scrollRef = useRef<HTMLDivElement | null>(null)
-  const atBottomRef = useRef(true)
-  const prependHeightRef = useRef<number | null>(null)
-  const lastHeightRef = useRef<number | null>(null)
-  const [hasNewBelow, setHasNewBelow] = useState(false)
-  const nodeId = node.id
-  const turnActive = node.status === 'running' || node.status === 'starting'
-
+const useChatSubscriptionLifecycle = (nodeId: string) => {
   useEffect(() => {
     acquireChatSubscription(nodeId)
-    atBottomRef.current = true
-    lastHeightRef.current = null
-    setHasNewBelow(false)
     setReadSurface(nodeId, 'chat', true)
     return () => {
       clearReadSurface(nodeId, 'chat')
       releaseChatSubscription(nodeId)
     }
   }, [nodeId])
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-pin scroll after screen, loading, or turn-indicator commits change DOM height
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const prevHeight = lastHeightRef.current
-    lastHeightRef.current = el.scrollHeight
-    if (prependHeightRef.current !== null) {
-      const prependedFrom = prependHeightRef.current
-      prependHeightRef.current = null
-      el.scrollTop += el.scrollHeight - prependedFrom
-      return
-    }
-    if (atBottomRef.current) {
-      el.scrollTop = el.scrollHeight
-      setReadSurface(nodeId, 'chat', true)
-    } else if (prevHeight !== null && el.scrollHeight > prevHeight) {
-      setHasNewBelow(true)
-    }
-  }, [nodeId, turnActive, chat.loading, chat.items, chat.echoes, chat.fallbackScreen])
-
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (!el) return
-    const atBottom = isScrolledToBottom(el)
-    atBottomRef.current = atBottom
-    setReadSurface(nodeId, 'chat', atBottom)
-    if (atBottom) setHasNewBelow(false)
-    if (el.scrollTop < NEAR_TOP_PX && chat.hasMore && !chat.loadingMore) {
-      prependHeightRef.current = el.scrollHeight
-      void loadEarlierChat(nodeId)
-    }
-  }
-
-  const jumpToBottom = () => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-    atBottomRef.current = true
-    setHasNewBelow(false)
-    setReadSurface(nodeId, 'chat', true)
-  }
-
-  return { scrollRef, hasNewBelow, handleScroll, jumpToBottom }
 }
 
 const ChatCapabilityNotice = ({
@@ -179,6 +119,64 @@ const useChatEscapeInterrupt = (
   }, [interactionPending, isLive, isRunning, nodeId, rootRef])
 }
 
+const ChatTranscriptBody = ({
+  nodeId,
+  chat,
+  nodes,
+  projectRootDir,
+  turnActive,
+  onOpenTerminal,
+  onSelectNode,
+  onEditPrompt,
+}: {
+  nodeId: string
+  chat: NodeChatState
+  nodes: AgentNode[]
+  projectRootDir: string | null
+  turnActive: boolean
+  onOpenTerminal: () => void
+  onSelectNode: (nodeId: string) => void
+  onEditPrompt: (text: string) => void
+}) => {
+  const hasTimeline = chat.items.length > 0 || chat.echoes.length > 0
+  const showTimeline =
+    (hasTimeline || turnActive) &&
+    chat.capability !== 'unsupported' &&
+    chat.capability !== 'terminal_fallback'
+  return (
+    <div className={`${CHAT_COLUMN_CLASS} flex min-h-full flex-col`}>
+      {chat.loadingMore && (
+        <div className="flex items-center justify-center gap-1.5 py-2 text-[12px] text-faint">
+          <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
+          正在加载更早的记录…
+        </div>
+      )}
+      {chat.loading ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-faint">
+          <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" />
+          正在读取会话记录…
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col justify-end">
+          <ChatCapabilityNotice nodeId={nodeId} chat={chat} onOpenTerminal={onOpenTerminal} />
+          {showTimeline && (
+            <ChatTimeline
+              items={chat.items}
+              segments={chat.segments}
+              echoes={chat.echoes}
+              projectRootDir={projectRootDir}
+              nodes={nodes}
+              turnActive={turnActive}
+              onSelectNode={onSelectNode}
+              onEditPrompt={onEditPrompt}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface ChatViewProps {
   node: AgentNode
   nodes: AgentNode[]
@@ -202,17 +200,33 @@ export const ChatView = ({
   onOpenTerminal,
   onSelectNode,
 }: ChatViewProps) => {
-  const chat = useChatStore(node.id)
+  const nodeId = node.id
+  const chat = useChatStore(nodeId)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const { scrollRef, hasNewBelow, handleScroll, jumpToBottom } = useChatAutoScroll(node, chat)
+  const turnActive = node.status === 'running' || node.status === 'starting'
+  useChatSubscriptionLifecycle(nodeId)
+  const handleLoadEarlier = useCallback(() => {
+    void loadEarlierChat(nodeId)
+  }, [nodeId])
+  const { scrollRef, showJump, jumpToLatest, scrollerProps } = useChatStickToBottom({
+    nodeId,
+    items: chat.items,
+    echoes: chat.echoes,
+    fallbackScreen: chat.fallbackScreen,
+    loading: chat.loading,
+    turnActive,
+    hasMore: chat.hasMore,
+    loadingMore: chat.loadingMore,
+    onLoadEarlier: handleLoadEarlier,
+  })
   const focusComposer = useCallback(() => textareaRef.current?.focus(), [])
   const editPrompt = useCallback(
     (text: string) => {
-      if (getNodeChatState(node.id).draft.trim()) {
+      if (getNodeChatState(nodeId).draft.trim()) {
         textareaRef.current?.focus()
         return
       }
-      setChatDraft(node.id, text)
+      setChatDraft(nodeId, text)
       requestAnimationFrame(() => {
         const el = textareaRef.current
         if (!el) return
@@ -220,68 +234,45 @@ export const ChatView = ({
         el.setSelectionRange(text.length, text.length)
       })
     },
-    [node.id]
+    [nodeId]
   )
-  const turnActive = node.status === 'running' || node.status === 'starting'
-  const hasTimeline = chat.items.length > 0 || chat.echoes.length > 0
-  const showTimeline =
-    (hasTimeline || turnActive) &&
-    chat.capability !== 'unsupported' &&
-    chat.capability !== 'terminal_fallback'
   const rootRef = useRef<HTMLDivElement | null>(null)
   useChatEscapeInterrupt(rootRef, node, Boolean(interaction))
 
   return (
     <div ref={rootRef} className="relative flex h-full min-h-0 flex-col bg-panel">
-      <div
-        ref={scrollRef}
-        onScroll={handleScroll}
-        className={`as-scroll min-h-0 flex-1 overflow-y-auto py-4 select-text ${CHAT_GUTTER_CLASS}`}
-      >
-        <div className={`${CHAT_COLUMN_CLASS} flex min-h-full flex-col`}>
-          {chat.loadingMore && (
-            <div className="flex items-center justify-center gap-1.5 py-2 text-[12px] text-faint">
-              <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
-              正在加载更早的记录…
-            </div>
-          )}
-          {chat.loading ? (
-            <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-faint">
-              <LoaderCircle size={15} className="motion-safe:animate-spin" aria-hidden="true" />
-              正在读取会话记录…
-            </div>
-          ) : (
-            <div className="flex flex-1 flex-col justify-end">
-              <ChatCapabilityNotice nodeId={node.id} chat={chat} onOpenTerminal={onOpenTerminal} />
-              {showTimeline && (
-                <ChatTimeline
-                  items={chat.items}
-                  segments={chat.segments}
-                  echoes={chat.echoes}
-                  projectRootDir={projectRootDir}
-                  nodes={nodes}
-                  turnActive={turnActive}
-                  onSelectNode={onSelectNode}
-                  onEditPrompt={editPrompt}
-                />
-              )}
-            </div>
-          )}
-        </div>
+      <div className="relative min-h-0 flex-1">
+        <section
+          ref={scrollRef}
+          aria-label="对话记录"
+          {...scrollerProps}
+          className={`as-scroll h-full overflow-y-auto py-4 select-text [overflow-anchor:none] focus:outline-none ${CHAT_GUTTER_CLASS}`}
+        >
+          <ChatTranscriptBody
+            nodeId={nodeId}
+            chat={chat}
+            nodes={nodes}
+            projectRootDir={projectRootDir}
+            turnActive={turnActive}
+            onOpenTerminal={onOpenTerminal}
+            onSelectNode={onSelectNode}
+            onEditPrompt={editPrompt}
+          />
+        </section>
+        {showJump && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="pointer-events-auto rounded-full shadow-popover"
+              onClick={jumpToLatest}
+            >
+              <ArrowDown />
+              有新回复
+            </Button>
+          </div>
+        )}
       </div>
-      {hasNewBelow && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[168px] z-10 flex justify-center">
-          <Button
-            size="sm"
-            variant="secondary"
-            className="pointer-events-auto rounded-full shadow-popover"
-            onClick={jumpToBottom}
-          >
-            <ArrowDown />
-            有新回复，点击回到底部
-          </Button>
-        </div>
-      )}
       <div className={`shrink-0 pb-4 ${CHAT_GUTTER_CLASS}`}>
         <ChatTakeoverCard
           nodeId={node.id}
