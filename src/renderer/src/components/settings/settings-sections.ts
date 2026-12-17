@@ -103,8 +103,21 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'recovery',
     group: 'Agent 与 CLI',
     label: '启动与恢复',
-    subtitle: '应用重启后的 Agent 会话恢复与中断续跑',
-    keywords: ['recovery', 'startup', 'restore', 'continue', '恢复', '续跑', '中断', '重试'],
+    subtitle: '应用重启后的会话恢复、中断续跑与空闲自动休眠',
+    keywords: [
+      'recovery',
+      'startup',
+      'restore',
+      'continue',
+      'sleep',
+      '恢复',
+      '续跑',
+      '中断',
+      '重试',
+      '休眠',
+      '自动休眠',
+      '空闲',
+    ],
   },
   {
     id: 'about',
@@ -219,6 +232,51 @@ export const formatRecoveryPhaseLabel = (
       return '已取消'
     default:
       return '空闲'
+  }
+}
+
+export const DEFAULT_AUTO_SLEEP_IDLE_MINUTES = 10
+
+export const normalizeAutoSleepIdleMinutes = (
+  value: unknown,
+  fallback = DEFAULT_AUTO_SLEEP_IDLE_MINUTES
+): number => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback)
+
+const DECIMAL_MINUTES_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/
+
+export const parseAutoSleepMinutesInput = (raw: string): number | null => {
+  const trimmed = raw.trim()
+  if (!DECIMAL_MINUTES_PATTERN.test(trimmed)) return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) ? value : null
+}
+
+export const formatAutoSleepIdleMinutes = (value: unknown): string =>
+  String(normalizeAutoSleepIdleMinutes(value))
+
+export interface AutoSleepMinutesCommit {
+  minutes: number
+  draft: string
+  shouldSave: boolean
+}
+
+export const resolveAutoSleepMinutesCommit = (
+  raw: string,
+  current: unknown
+): AutoSleepMinutesCommit => {
+  const currentMinutes = normalizeAutoSleepIdleMinutes(current)
+  const parsed = parseAutoSleepMinutesInput(raw)
+  if (parsed === null) {
+    return {
+      minutes: currentMinutes,
+      draft: formatAutoSleepIdleMinutes(currentMinutes),
+      shouldSave: false,
+    }
+  }
+  return {
+    minutes: parsed,
+    draft: formatAutoSleepIdleMinutes(parsed),
+    shouldSave: parsed !== currentMinutes,
   }
 }
 

@@ -3,6 +3,7 @@ import {
   buildNodeSettingsPatch,
   buildSlashModelInput,
   hasLaunchConfigChanges,
+  isNodeKeepAwake,
   resolveHandoffInitialModel,
   resolveModelBadgeSummary,
   resolveSessionModelSendGuard,
@@ -130,6 +131,7 @@ describe('node settings patch', () => {
         model: ' sonnet ',
         mode: 'auto',
         startupCommand: '   ',
+        keepAwake: false,
       })
     ).toEqual({
       name: 'reviewer',
@@ -138,6 +140,7 @@ describe('node settings patch', () => {
       model: 'sonnet',
       mode: 'auto',
       startup_command: null,
+      keep_awake: false,
     })
 
     expect(
@@ -148,6 +151,7 @@ describe('node settings patch', () => {
         model: 'sonnet',
         mode: 'plan',
         startupCommand: ' claude --model opus ',
+        keepAwake: true,
       })
     ).toEqual({
       name: 'reviewer',
@@ -156,6 +160,7 @@ describe('node settings patch', () => {
       model: null,
       mode: 'default',
       startup_command: 'claude --model opus',
+      keep_awake: true,
     })
   })
 
@@ -168,11 +173,64 @@ describe('node settings patch', () => {
       model: node.model ?? '',
       mode: node.mode,
       startupCommand: '',
+      keepAwake: isNodeKeepAwake(node),
     })
     expect(hasLaunchConfigChanges(node, unchanged)).toBe(false)
     expect(hasLaunchConfigChanges(node, { ...unchanged, model: 'opus' })).toBe(true)
     expect(hasLaunchConfigChanges(node, { ...unchanged, mode: 'plan' })).toBe(true)
     expect(hasLaunchConfigChanges(node, { ...unchanged, preset_id: 'codex' })).toBe(true)
+  })
+})
+
+describe('keep awake node setting', () => {
+  it('loads keep_awake=1 as checked and defaults missing or zero values to unchecked', () => {
+    expect(isNodeKeepAwake(makeNode({ keep_awake: 1 }))).toBe(true)
+    expect(isNodeKeepAwake(makeNode({ keep_awake: 0 }))).toBe(false)
+    expect(isNodeKeepAwake(makeNode({ keep_awake: undefined }))).toBe(false)
+  })
+
+  it('preserves keep_awake on rename-only saves without triggering a launch restart', () => {
+    const awakeNode = makeNode({ keep_awake: 1 })
+    const renamePatch = buildNodeSettingsPatch({
+      name: 'renamed-worker',
+      emoji: '',
+      presetId: awakeNode.preset_id,
+      model: awakeNode.model ?? '',
+      mode: awakeNode.mode,
+      startupCommand: '',
+      keepAwake: isNodeKeepAwake(awakeNode),
+    })
+    expect(renamePatch.keep_awake).toBe(true)
+    expect(renamePatch.name).toBe('renamed-worker')
+    expect(hasLaunchConfigChanges(awakeNode, renamePatch)).toBe(false)
+
+    const asleepNode = makeNode({ keep_awake: 0 })
+    const asleepPatch = buildNodeSettingsPatch({
+      name: 'renamed-worker',
+      emoji: '',
+      presetId: asleepNode.preset_id,
+      model: asleepNode.model ?? '',
+      mode: asleepNode.mode,
+      startupCommand: '',
+      keepAwake: isNodeKeepAwake(asleepNode),
+    })
+    expect(asleepPatch.keep_awake).toBe(false)
+    expect(hasLaunchConfigChanges(asleepNode, asleepPatch)).toBe(false)
+  })
+
+  it('toggles keep_awake independently of launch config restart prompts', () => {
+    const node = makeNode({ keep_awake: 0 })
+    const patch = buildNodeSettingsPatch({
+      name: node.name,
+      emoji: '',
+      presetId: node.preset_id,
+      model: node.model ?? '',
+      mode: node.mode,
+      startupCommand: '',
+      keepAwake: true,
+    })
+    expect(patch.keep_awake).toBe(true)
+    expect(hasLaunchConfigChanges(node, patch)).toBe(false)
   })
 })
 
