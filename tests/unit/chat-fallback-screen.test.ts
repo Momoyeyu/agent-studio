@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   formatFallbackScreen,
   renderFallbackLines,
+  shouldShowWaitingFallback,
   stripAnsiSequences,
+  usesLiveFallbackScreen,
 } from '../../src/renderer/src/components/chat/chat-fallback-screen.ts'
 
 const ESC = '\u001b'
@@ -49,5 +51,22 @@ describe('chat fallback screen projection', () => {
     const splitBoundary = formatFallbackScreen(raw, 6)
     expect(splitBoundary).toBe(' tail')
     expect(splitBoundary).not.toContain('�')
+  })
+
+  it('tracks live fallback screens only for terminal_fallback and waiting capabilities', () => {
+    expect(usesLiveFallbackScreen('terminal_fallback')).toBe(true)
+    expect(usesLiveFallbackScreen('waiting')).toBe(true)
+    expect(usesLiveFallbackScreen('jsonl')).toBe(false)
+    expect(usesLiveFallbackScreen('unsupported')).toBe(false)
+  })
+
+  it('shows the waiting screen only before structured items arrive and while the screen is non-empty', () => {
+    expect(shouldShowWaitingFallback('waiting', 0, 'Welcome to CLI')).toBe(true)
+    expect(shouldShowWaitingFallback('waiting', 1, 'Welcome to CLI')).toBe(false)
+    expect(shouldShowWaitingFallback('waiting', 0, null)).toBe(false)
+    expect(shouldShowWaitingFallback('waiting', 0, '')).toBe(false)
+    expect(shouldShowWaitingFallback('waiting', 0, '   \n  ')).toBe(false)
+    expect(shouldShowWaitingFallback('terminal_fallback', 0, 'screen')).toBe(false)
+    expect(shouldShowWaitingFallback('jsonl', 0, 'screen')).toBe(false)
   })
 })
