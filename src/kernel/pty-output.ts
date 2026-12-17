@@ -30,6 +30,9 @@ const TERMINAL_COALESCE_MS = 16
 const TERMINAL_IMMEDIATE_CHARS = 64 * 1024
 const TERMINAL_ECHO_IMMEDIATE_MS = 150
 
+const formatNotice = (text: string): string =>
+  `${TERMINAL_MODE_RESET}\r\n\u001b[2m── ${text} ──\u001b[0m\r\n`
+
 export const findTailLineStart = (buf: Buffer, maxLines: number): number => {
   let pos = buf.length
   while (pos > 0) {
@@ -245,14 +248,25 @@ export class PtyOutputPipeline {
   }
 
   appendNotice(node: AgentNode, text: string): void {
-    const logPath = this.logPathFor(node)
-    const payload = `${TERMINAL_MODE_RESET}\r\n\u001b[2m── ${text} ──\u001b[0m\r\n`
     try {
-      mkdirSync(dirname(logPath), { recursive: true })
-      appendFileSync(logPath, payload)
+      mkdirSync(dirname(this.logPathFor(node)), { recursive: true })
+      appendFileSync(this.logPathFor(node), formatNotice(text))
     } catch {
       // Best-effort log marker.
     }
+  }
+
+  emitLiveNotice(liveNode: LiveNode, text: string): void {
+    const payload = formatNotice(text)
+    try {
+      appendFileSync(liveNode.logPath, payload)
+    } catch {
+      // Best-effort log marker.
+    }
+    this.appendBuffer(liveNode, payload)
+    liveNode.totalCharOffset += payload.length
+    this.recordOffset(liveNode.nodeId, liveNode.totalCharOffset)
+    this.onTerminal(liveNode.nodeId, payload, liveNode.totalCharOffset)
   }
 
   readLogTail(logPath: string, limit: number): { buf: Buffer; truncated: boolean } | null {

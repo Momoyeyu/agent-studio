@@ -97,13 +97,6 @@ const createShutdown = (input: {
       // Stop accepting new RPC/WS connections before tearing down PTYs.
       const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })
-      // Graceful stop flushes late /clear or newly captured transcripts; persist the final IDs.
-      for (const entry of snapshot) {
-        const finalSessionId = input.db.getNode(entry.node_id)?.session_id ?? null
-        if (finalSessionId !== entry.session_id) {
-          input.db.updateRecoveryEntry(entry.node_id, { session_id: finalSessionId })
-        }
-      }
       await closingServer
       input.pty.lifecycle.markClosed()
       input.db.close()

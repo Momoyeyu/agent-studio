@@ -22,10 +22,10 @@ export class SessionModelTracker {
 
   buildInitialModel(
     db: StudioDb,
-    nodeId: string,
     fallback: AgentNode,
     initialSessionId: string | null
   ): InitialSessionModel | null {
+    const nodeId = fallback.id
     const current = db.getNode(nodeId) ?? fallback
     const model = current.detected_model_source === 'session' ? current.detected_model?.trim() : ''
     if (!initialSessionId || !model) return null
