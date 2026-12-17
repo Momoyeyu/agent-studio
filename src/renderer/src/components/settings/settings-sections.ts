@@ -27,7 +27,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'general',
     group: '偏好',
     label: '通用',
-    subtitle: '管理全局协作 Skill 与 CLI 安装、应用退出行为与后台 Agent',
+    subtitle: '管理全局协作 Skill 与 CLI 安装、桌面通知与默认视图',
     keywords: [
       'general',
       'skill',
@@ -43,11 +43,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       '引导',
       '上手',
       '启动提示',
-      '退出',
-      '后台',
-      '守护',
-      'quit',
-      'daemon',
+      '视图',
     ],
   },
   {
