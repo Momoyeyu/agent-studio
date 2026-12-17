@@ -26,6 +26,7 @@ export const useComposerEditor = ({
   readOnly,
   canSend,
   attachmentCount,
+  nativeFieldSizing,
   textareaRef,
   onDraftChange,
   onPasteImage,
@@ -36,6 +37,7 @@ export const useComposerEditor = ({
   readOnly: boolean
   canSend: boolean
   attachmentCount: number
+  nativeFieldSizing: boolean
   textareaRef: RefObject<HTMLTextAreaElement | null>
   onDraftChange: (next: string) => void
   onPasteImage: () => void
@@ -67,10 +69,12 @@ export const useComposerEditor = ({
   const syncLayout = useCallback(() => {
     const textarea = textareaRef.current
     if (!textarea) return
-    const nextHeight = measureTextareaHeight(textarea)
-    setHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+    if (!nativeFieldSizing) {
+      const nextHeight = measureTextareaHeight(textarea)
+      setHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+    }
     syncPreviewScroll(textarea, previewRef.current)
-  }, [textareaRef])
+  }, [nativeFieldSizing, textareaRef])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: measure after React commits the new draft into the textarea
   useLayoutEffect(() => {
@@ -119,7 +123,7 @@ export const useComposerEditor = ({
 
   return {
     previewRef,
-    height,
+    height: nativeFieldSizing ? undefined : height,
     showPreview,
     compositionRange: activeCompositionRange,
     mentions,
