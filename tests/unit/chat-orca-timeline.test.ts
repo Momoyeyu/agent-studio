@@ -16,6 +16,7 @@ import {
   subscribeChatDisclosures,
   writeChatDisclosure,
 } from '../../src/renderer/src/components/chat/chat-disclosure.ts'
+import { CHAT_STATUS_SLOT_CLASS } from '../../src/renderer/src/components/chat/chat-layout.ts'
 import { shouldShowTurnIndicator } from '../../src/renderer/src/components/chat/chat-node-messages.ts'
 import {
   chatToolRunIcon,
@@ -29,6 +30,7 @@ import {
   computeWorkedMs,
   flattenTurnEntries,
   formatWorkedDuration,
+  pruneCancelledQueueItems,
 } from '../../src/renderer/src/components/chat/chat-turns.ts'
 import type {
   ChatSessionSegment,
@@ -396,6 +398,83 @@ describe('chat turns projection', () => {
     expect(computeWorkedMs(T0, T0 - 1)).toBeNull()
     expect(computeWorkedMs(null, T0)).toBeNull()
     expect(computeWorkedMs(T0, T0 + 48 * 3_600_000)).toBeNull()
+  })
+})
+
+describe('cancelled queued message pruning', () => {
+  const cancelRow = (id: string, seq: number, excerpt: string, segment_id = 'seg-1') =>
+    makeItem(`seg:${id}`, seq, {
+      kind: 'system',
+      segment_id,
+      text: excerpt ? `已取消排队消息：${excerpt}` : '已取消排队消息',
+    })
+  const queuedId = (seq: number) => `seg-1:queue:${seq}`
+
+  it('drops the stale queued bubble and keeps the cancellation notice', () => {
+    const items = [
+      makeItem('seg-1:u0', 1, { kind: 'user', text: '先跑测试' }),
+      makeItem('seg-1:a0', 2, { kind: 'assistant', text: '运行中' }),
+      makeItem(queuedId(3), 3, { kind: 'user', text: '顺便   更新\nREADME' }),
+      cancelRow('queue-op:9', 4, '顺便 更新 README'),
+    ]
+    const pruned = pruneCancelledQueueItems(items)
+    expect(pruned.map((i) => i.id)).toEqual(['seg-1:u0', 'seg-1:a0', 'seg:queue-op:9'])
+    const turnIds = buildChatTurns(items).map((t) => t.prompt?.id)
+    expect(turnIds).not.toContain(queuedId(3))
+  })
+
+  it('matches truncated excerpts by prefix without matching short lookalikes', () => {
+    const longText = `请检查 ${'模块-'.repeat(60)} 的边界条件`
+    const excerpt = longText.replace(/\s+/g, ' ').slice(0, 120)
+    const items = [
+      makeItem(queuedId(1), 1, { kind: 'user', text: longText }),
+      cancelRow('queue-op:1', 2, excerpt),
+      makeItem('seg-1:u-short', 3, { kind: 'user', text: '好的' }),
+      cancelRow('queue-op:2', 4, '好的，请再补充测试'),
+    ]
+    expect(pruneCancelledQueueItems(items).map((i) => i.id)).toEqual([
+      'seg:queue-op:1',
+      'seg-1:u-short',
+      'seg:queue-op:2',
+    ])
+  })
+
+  it('removes only the latest matching bubble and never touches later resends or other segments', () => {
+    const items = [
+      makeItem('seg-1:u-old', 1, { kind: 'user', text: '继续' }),
+      makeItem('seg-1:a1', 2, { kind: 'assistant', text: '好的' }),
+      makeItem(queuedId(3), 3, { kind: 'user', text: '继续' }),
+      makeItem('seg-2:queue:9', 4, { kind: 'user', text: '继续', segment_id: 'seg-2' }),
+      cancelRow('queue-op:3', 5, '继续'),
+      makeItem('seg-1:u-resend', 6, { kind: 'user', text: '继续' }),
+    ]
+    expect(pruneCancelledQueueItems(items).map((i) => i.id)).toEqual([
+      'seg-1:u-old',
+      'seg-1:a1',
+      'seg-2:queue:9',
+      'seg:queue-op:3',
+      'seg-1:u-resend',
+    ])
+  })
+
+  it('returns the input array unchanged when nothing is cancelled', () => {
+    const items = [makeItem('seg-1:u1', 1, { kind: 'user', text: 'hi' })]
+    expect(pruneCancelledQueueItems(items)).toBe(items)
+    const emptyExcerpt = [...items, cancelRow('queue-op:x', 2, '')]
+    expect(pruneCancelledQueueItems(emptyExcerpt)).toBe(emptyExcerpt)
+  })
+})
+
+describe('active-turn status slot contract', () => {
+  it('reserves a fixed tail slot whenever a turn is active so indicator toggles never shift height', () => {
+    const source = readFileSync(
+      new URL('../../src/renderer/src/components/chat/ChatTimeline.tsx', import.meta.url),
+      'utf8'
+    )
+    expect(CHAT_STATUS_SLOT_CLASS).toContain('min-h-6')
+    expect(source).toMatch(
+      /\{turnActive && \(\s*<div className=\{CHAT_STATUS_SLOT_CLASS\} data-chat-status-slot="tail">\s*\{showTurnIndicator && <ChatThinkingIndicator \/>\}/
+    )
   })
 })
 

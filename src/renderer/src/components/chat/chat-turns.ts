@@ -27,6 +27,60 @@ export interface ChatTurn {
 }
 
 const MAX_TURN_DURATION_MS = 24 * 60 * 60_000
+const QUEUE_CANCEL_PREFIX = '已取消排队消息：'
+const QUEUE_EXCERPT_PREFIX_MIN = 32
+
+const normalizeQueueText = (value: string): string => value.replace(/\s+/g, ' ').trim()
+
+const queueCancelExcerpt = (item: ChatTimelineItem): string | null => {
+  if (item.kind !== 'system' || item.error || item.divider || item.deliveries?.length) return null
+  if (!item.id.startsWith('queue-op:') && !item.id.includes(':queue-op:')) return null
+  const text = item.text.trim()
+  if (!text.startsWith(QUEUE_CANCEL_PREFIX)) return null
+  return normalizeQueueText(text.slice(QUEUE_CANCEL_PREFIX.length)) || null
+}
+
+const isQueuedBubbleCandidate = (item: ChatTimelineItem): boolean =>
+  !item.tool &&
+  !item.error &&
+  !item.divider &&
+  !item.outgoing &&
+  (item.kind === 'user' || Boolean(item.deliveries?.length))
+
+const matchesQueueExcerpt = (candidateText: string, excerpt: string): boolean => {
+  const normalized = normalizeQueueText(candidateText)
+  if (!normalized) return false
+  if (normalized === excerpt) return true
+  return excerpt.length >= QUEUE_EXCERPT_PREFIX_MIN && normalized.startsWith(excerpt)
+}
+
+/** Claude keeps a consumed `queue:<id>` bubble as the formal message; drop it when its cancellation row arrives. */
+export const pruneCancelledQueueItems = (
+  items: readonly ChatTimelineItem[]
+): ChatTimelineItem[] => {
+  if (!items.some((item) => queueCancelExcerpt(item) !== null)) {
+    return items as ChatTimelineItem[]
+  }
+  const removed = new Set<string>()
+  for (let i = 0; i < items.length; i += 1) {
+    const op = items[i]
+    if (!op) continue
+    const excerpt = queueCancelExcerpt(op)
+    if (!excerpt) continue
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const candidate = items[j]
+      if (!candidate || removed.has(candidate.id)) continue
+      if (candidate.segment_id !== op.segment_id) continue
+      if (!isQueuedBubbleCandidate(candidate)) continue
+      if (matchesQueueExcerpt(candidate.text, excerpt)) {
+        removed.add(candidate.id)
+        break
+      }
+    }
+  }
+  if (removed.size === 0) return items as ChatTimelineItem[]
+  return items.filter((item) => !removed.has(item.id))
+}
 
 export const formatWorkedDuration = (ms: number): string => {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000))
@@ -152,7 +206,7 @@ export const buildChatTurns = (
   options: BuildChatTurnsOptions = {}
 ): ChatTurn[] => {
   const turnActive = options.turnActive === true
-  const entries = buildChatEntries(items, { turnActive })
+  const entries = buildChatEntries(pruneCancelledQueueItems(items), { turnActive })
   const raw = splitRawTurns(entries)
   return raw.map((turn, index) => {
     const isLive = turnActive && index === raw.length - 1

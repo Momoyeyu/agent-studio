@@ -16,6 +16,7 @@ import { ChatWorkFold } from './ChatWorkFold.tsx'
 import { type ChatBrandProfile, resolveChatBrandProfile } from './chat-brand.ts'
 import { ChatNodeScopeContext } from './chat-disclosure-scope.ts'
 import type { LocalChatEcho } from './chat-echo.ts'
+import { CHAT_STATUS_SLOT_CLASS } from './chat-layout.ts'
 import {
   type ChatNodeLookup,
   type ChatTimelineEntry,
@@ -375,7 +376,11 @@ export const ChatTimeline = memo(function ChatTimeline({
             onEditPrompt={onEditPrompt}
           />
         ))}
-        {showTurnIndicator && <ChatThinkingIndicator />}
+        {turnActive && (
+          <div className={CHAT_STATUS_SLOT_CLASS} data-chat-status-slot="tail">
+            {showTurnIndicator && <ChatThinkingIndicator />}
+          </div>
+        )}
       </div>
     </ChatNodeScopeContext.Provider>
   )
