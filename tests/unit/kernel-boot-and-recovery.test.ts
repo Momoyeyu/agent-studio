@@ -162,7 +162,7 @@ describe('kernel_boot_id propagation', () => {
 })
 
 describe('shutdown and crash recovery snapshot integrity (P1-6)', () => {
-  it('persists session_ids flushed during graceful stopAll into the pre-stop recovery snapshot', async () => {
+  it('keeps the pre-stop recovery snapshot authoritative and never overwrites it from teardown mutations', async () => {
     const home = makeDir('studio-shutdown-home-')
     const cwd = makeDir('studio-shutdown-cwd-')
     vi.stubEnv('AGENT_STUDIO_HOME', home)
@@ -185,9 +185,10 @@ describe('shutdown and crash recovery snapshot integrity (P1-6)', () => {
     vi.spyOn(kernel.pty, 'captureShutdownRecoverySnapshot').mockReturnValue([
       makeRecoveryEntry(node, projectId),
     ])
-    // Simulate the outgoing CLI finalizing a /clear transcript flush as its PTY tears down.
+    // Even if something mutates nodes.session_id while PTYs tear down, shutdown must not copy
+    // post-teardown guesses back into recovery_entries.
     vi.spyOn(kernel.pty, 'stopAll').mockImplementation(async () => {
-      kernel.db.updateNode(node.id, { session_id: 'sess-flushed-on-exit', status: 'stopped' })
+      kernel.db.updateNode(node.id, { session_id: 'sess-mutated-on-exit', status: 'stopped' })
     })
     await kernel.shutdown()
 
@@ -195,7 +196,7 @@ describe('shutdown and crash recovery snapshot integrity (P1-6)', () => {
     dbs.push(reopened)
     expect(reopened.getRecoveryEntry(node.id)).toMatchObject({
       source: 'shutdown',
-      session_id: 'sess-flushed-on-exit',
+      session_id: 'sess-before-stop',
     })
   })
 

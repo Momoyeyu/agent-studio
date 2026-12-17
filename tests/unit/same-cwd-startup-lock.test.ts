@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { SessionBindingArbiter } from '../../src/kernel/session-binding.ts'
@@ -12,6 +12,7 @@ const dbs: StudioDb[] = []
 const dirs: string[] = []
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const db of dbs.splice(0)) db.close()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -21,7 +22,16 @@ const setup = () => {
   dbs.push(db)
   const cwd = mkdtempSync(join(tmpdir(), 'studio-lock-cwd-'))
   const otherCwd = mkdtempSync(join(tmpdir(), 'studio-lock-other-'))
-  dirs.push(cwd, otherCwd)
+  const configDir = mkdtempSync(join(tmpdir(), 'studio-lock-claude-'))
+  dirs.push(cwd, otherCwd, configDir)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', configDir)
+  const writeTranscript = (sessionId: string | null, nodeCwd: string) => {
+    if (!sessionId) return
+    const slug = nodeCwd.replace(/[^a-zA-Z0-9]/g, '-')
+    const dir = join(configDir, 'projects', slug)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${sessionId}.jsonl`), '')
+  }
   const project = db.createProject({ name: 'p', root_dir: cwd })
   const now = Date.now()
   const root: AgentNode = {
@@ -57,13 +67,15 @@ const setup = () => {
     root,
     'auth'
   )
+  writeTranscript(root.session_id, cwd)
   const addPeer = (
     id: string,
     sessionId: string | null,
     peerCwd = cwd,
     status: AgentNode['status'] = 'stopped'
-  ) =>
-    db.createNode({
+  ) => {
+    writeTranscript(sessionId, peerCwd)
+    return db.createNode({
       id,
       task_id: 't-1',
       parent_id: root.id,
@@ -80,6 +92,7 @@ const setup = () => {
       last_active_at: null,
       exit_code: null,
     }).node
+  }
   const live = new Map<string, LiveNode>()
   const arbiter = new SessionBindingArbiter(
     db,

@@ -3,6 +3,7 @@ import { stripTerminalInputControls } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
+import type { PtyLifecycle } from './pty-lifecycle.ts'
 import {
   clearTimer,
   isCurrentLiveNode,
@@ -46,6 +47,7 @@ type CaptureOverrides = Omit<
   | 'getOutput'
   | 'getOutputLength'
   | 'isSessionClaimed'
+  | 'onProbeStart'
   | 'shouldDeferNewSession'
   | 'checkPeerLineage'
   | 'onClaimedCandidate'
@@ -62,15 +64,22 @@ export class SessionBindingArbiter {
   private readonly peerLineage = createPeerLineageInspector()
   private readonly claims: SessionClaimGuard
   private readonly models = new SessionModelTracker()
+  private readonly probeExpectations = new Map<string, string | null>()
 
   constructor(
     private readonly db: StudioDb,
     private readonly live: LiveNodeLookup,
     private readonly getOutput: (entry: LiveNode) => string,
     private readonly onNodesChanged: (taskId: string) => void,
-    onNotice?: (node: AgentNode, text: string) => void
+    onNotice?: (node: AgentNode, text: string) => void,
+    private readonly lifecycle?: Pick<PtyLifecycle, 'isShuttingDown' | 'startingNodeIds'>
   ) {
-    this.startupLock = new SameCwdStartupLock(db, live, () => this.provisional.values())
+    this.startupLock = new SameCwdStartupLock(
+      db,
+      live,
+      () => this.provisional.values(),
+      () => this.lifecycle?.startingNodeIds() ?? []
+    )
     this.claims = new SessionClaimGuard(db, live, () => this.provisional.entries(), onNotice)
   }
 
@@ -161,7 +170,7 @@ export class SessionBindingArbiter {
       const claim = claimNodeSession(this.db, node.id, initialFromCmd)
       if (claim.ok && claim.changed) this.onNodesChanged(node.task_id)
       if (!claim.ok && claim.reason === 'claimed') {
-        this.notifyClaimedHolder(node.id, initialFromCmd, claim.holder.name)
+        this.claims.notifyClaimedHolder(node.id, initialFromCmd, claim.holder.name)
       }
     }
     return initialSessionId
@@ -176,19 +185,18 @@ export class SessionBindingArbiter {
     }
   ): SessionCaptureHandle | null {
     const nodeId = node.id
-    const isEntryActive = () => !options.signal.aborted && options.isActive()
+    const isEntryActive = () =>
+      !options.signal.aborted && !this.lifecycle?.isShuttingDown && options.isActive()
     const initialModel = options.trackModel
-      ? this.models.buildInitialModel(
-          this.db,
-          nodeId,
-          node,
-          options.initialSessionId?.trim() || null
-        )
+      ? this.models.buildInitialModel(this.db, node, options.initialSessionId?.trim() || null)
       : null
     return startSessionCapture({
       ...options,
       cwd: node.cwd,
       initialModel,
+      onProbeStart: () => {
+        this.probeExpectations.set(nodeId, this.db.getNode(nodeId)?.session_id ?? null)
+      },
       getChildPid: () => options.getLiveRef()?.proc.pid,
       getOutput: () => {
         const entry = options.getLiveRef()
@@ -199,7 +207,7 @@ export class SessionBindingArbiter {
       shouldDeferNewSession: (candidate) =>
         this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),
       checkPeerLineage: (file) => this.inspectPeerLineage(nodeId, node.cwd, file),
-      onClaimedCandidate: (sessionId) => this.notifyClaimedSession(nodeId, sessionId),
+      onClaimedCandidate: (sessionId) => this.claims.notifyClaimedSession(nodeId, sessionId),
       hasResumeSignal: () => {
         const entry = options.getLiveRef()
         return Boolean(entry && entry.lastSessionSignalAt >= entry.startedAt)
@@ -213,15 +221,17 @@ export class SessionBindingArbiter {
         ? (model, meta) => {
             if (!isEntryActive()) return
             const current = this.db.getNode(nodeId)
-            if (!current) return
+            if (
+              !current ||
+              (current.detected_model === model && current.detected_model_source === 'session')
+            ) {
+              return
+            }
             this.models.recordDetected(
               nodeId,
               options.getLiveRef()?.boundSessionId ?? current.session_id,
               meta
             )
-            if (current.detected_model === model && current.detected_model_source === 'session') {
-              return
-            }
             this.db.updateNode(nodeId, {
               detected_model: model,
               detected_model_source: 'session',
@@ -239,14 +249,26 @@ export class SessionBindingArbiter {
     file: string | undefined,
     getLiveRef: () => LiveNode | null
   ): void {
-    const claim = claimNodeSession(this.db, nodeId, sessionId)
+    // Freeze session binding once teardown starts: a stopping node must never adopt a new session.
+    if (this.lifecycle?.isShuttingDown) return
+    const entry = getLiveRef()
+    if (entry && (entry.userStopped || entry.disposed)) return
+    // Re-verify ownership synchronously right before the DB claim; candidate scanning may have
+    // woken peers via lineage checks since the first isUnavailable check.
+    if (this.claims.isClaimedByOther(nodeId, sessionId)) {
+      this.claims.notifyClaimedSession(nodeId, sessionId)
+      return
+    }
+    const claim = claimNodeSession(this.db, nodeId, sessionId, {
+      autoCapture: true,
+      expectedSessionId: this.probeExpectations.get(nodeId) ?? null,
+    })
     if (!claim.ok) {
       if (claim.reason === 'claimed') {
-        this.notifyClaimedHolder(nodeId, sessionId, claim.holder.name)
+        this.claims.notifyClaimedHolder(nodeId, sessionId, claim.holder.name)
       }
       return
     }
-    const entry = getLiveRef()
     const target = entry ?? this.provisional.get(nodeId)
     if (target) {
       const changed = target.boundSessionId !== sessionId
@@ -274,14 +296,6 @@ export class SessionBindingArbiter {
     return this.claims.isClaimedByOther(nodeId, sessionId)
   }
 
-  private notifyClaimedSession(nodeId: string, sessionId: string): void {
-    this.claims.notifyClaimedSession(nodeId, sessionId)
-  }
-
-  private notifyClaimedHolder(nodeId: string, sessionId: string, holderName: string): void {
-    this.claims.notifyClaimedHolder(nodeId, sessionId, holderName)
-  }
-
   private wakeUncapturedSameCwdPeers(selfNodeId: string, cwd: string): void {
     const cwdKey = normalizeCwdKey(cwd)
     for (const [peerId, peer] of this.live.entries()) {
@@ -294,7 +308,7 @@ export class SessionBindingArbiter {
 
   private *peerLineageSubjects(selfNodeId: string): Generator<PeerLineageSubject> {
     for (const [peerId, peer] of this.live.entries()) {
-      if (peerId === selfNodeId || peer.userStopped || peer.disposed) continue
+      if (peerId === selfNodeId || peer.disposed) continue
       const peerNode = this.db.getNode(peerId)
       if (!peerNode) continue
       yield {
@@ -302,7 +316,7 @@ export class SessionBindingArbiter {
         cwd: peerNode.cwd,
         boundFile: peer.boundFile,
         active: true,
-        flushNow: () => peer.sessionCapture?.flushNow(),
+        flushNow: peer.userStopped ? undefined : () => peer.sessionCapture?.flushNow(),
       }
     }
     for (const [peerId, peer] of this.provisional.entries()) {
@@ -354,15 +368,11 @@ export class SessionBindingArbiter {
       peers.push(peer)
     }
     for (const [peerId, peer] of this.live.entries()) {
-      if (peerId === nodeId || peer.userStopped || !peer.capabilities) continue
+      if (peerId === nodeId || peer.disposed || !peer.capabilities) continue
       const peerNode = this.db.getNode(peerId)
-      if (peerNode) {
-        pushPeer(
-          toSessionPeerState(peer, brand),
-          peerNode.cwd,
-          peer.capabilities.brand ?? 'generic'
-        )
-      }
+      if (!peerNode) continue
+      const peerBrand = peer.capabilities.brand ?? 'generic'
+      pushPeer(toSessionPeerState(peer, brand), peerNode.cwd, peerBrand)
     }
     for (const [peerId, peer] of this.provisional.entries()) {
       if (peerId === nodeId || this.live.has(peerId)) continue
