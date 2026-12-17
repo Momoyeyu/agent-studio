@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { syncBoundSessionSegment } from './db-session-segments.ts'
+import { closeStaleOpenSegments, syncBoundSessionSegment } from './db-session-segments.ts'
 
 export interface ActiveSessionHolder {
   id: string
@@ -73,6 +73,7 @@ interface SessionHolderRow {
   id: string
   name: string
   status: string
+  session_id: string | null
 }
 
 // Global ownership: session_id is a UUID, so any surviving node holding it via nodes.session_id,
@@ -82,13 +83,14 @@ interface SessionHolderRow {
 export const findSessionOwnerConflict = (
   db: StudioDb,
   nodeId: string,
-  sessionId: string
+  sessionId: string,
+  options: { reclaimStopped?: boolean } = {}
 ): ActiveSessionHolder | null => {
   const sid = sessionId.trim()
   if (!sid) return null
   const holders = db
     .prepare(
-      `SELECT n.id, n.name, n.status FROM nodes n
+      `SELECT n.id, n.name, n.status, n.session_id FROM nodes n
        WHERE n.id != ? AND (
          n.session_id = ?
          OR EXISTS(
@@ -104,9 +106,6 @@ export const findSessionOwnerConflict = (
     )
     .all(nodeId, sid, sid, sid) as unknown as SessionHolderRow[]
   if (holders.length === 0) return null
-  const self = db.prepare('SELECT session_id FROM nodes WHERE id = ?').get(nodeId) as
-    | { session_id: string | null }
-    | undefined
   const earliest = db
     .prepare(
       `SELECT n.id, n.name FROM node_session_segments s
@@ -116,13 +115,24 @@ export const findSessionOwnerConflict = (
     )
     .get(sid) as { id: string; name: string } | undefined
 
-  if (earliest?.id === nodeId && self?.session_id === sid) {
-    const active = holders.find((h) => h.status !== 'stopped')
+  const active = holders.find((h) => h.status !== 'stopped')
+  if (earliest?.id === nodeId) {
     return active ? { id: active.id, name: String(active.name ?? active.id) } : null
+  }
+  if (options.reclaimStopped && !active) {
+    // A bound owner reclaiming its own session (or an explicit pinned claim where no peer holds
+    // nodes.session_id) must not be blocked by a stopped peer's stale open segment.
+    const boundHolder = holders.find((h) => h.session_id === sid)
+    if (!boundHolder) return null
+    const self = db.prepare('SELECT session_id FROM nodes WHERE id = ?').get(nodeId) as
+      | { session_id: string | null }
+      | undefined
+    if (self?.session_id === sid) return null
   }
   const preferred =
     (earliest && holders.find((h) => h.id === earliest.id)) ??
-    holders.find((h) => h.status !== 'stopped') ??
+    active ??
+    holders.find((h) => h.session_id === sid) ??
     holders[0]
   return preferred ? { id: preferred.id, name: String(preferred.name ?? preferred.id) } : null
 }
@@ -204,7 +214,11 @@ export const claimNodeSession = (
 ): ClaimSessionResult => {
   if (!sessionId) return { ok: false, reason: 'inactive' }
   const findHolder = () =>
-    options.transfer ? null : findSessionOwnerConflict(db, nodeId, sessionId)
+    options.transfer
+      ? null
+      : findSessionOwnerConflict(db, nodeId, sessionId, {
+          reclaimStopped: options.autoCapture !== true,
+        })
   try {
     return db.transaction(() => {
       const current = db.prepare('SELECT session_id, status FROM nodes WHERE id = ?').get(nodeId) as
@@ -223,6 +237,7 @@ export const claimNodeSession = (
       const holder = findHolder()
       if (holder) return { ok: false, reason: 'claimed', holder }
       if (options.transfer) releaseOtherSessionHolders(db, nodeId, sessionId)
+      else closeStaleOpenSegments(db.db, sessionId, nodeId)
       const changed = current.session_id !== sessionId
       if (changed) {
         db.prepare(
