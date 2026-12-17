@@ -17,6 +17,7 @@ import { ChatComposer } from './ChatComposer.tsx'
 import { ChatFallbackScreen } from './ChatFallbackScreen.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
 import { ChatTimeline } from './ChatTimeline.tsx'
+import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
 
@@ -129,6 +130,9 @@ const ChatCapabilityNotice = ({
         }
       />
     )
+  }
+  if (shouldShowWaitingFallback(chat.capability, chat.items.length, chat.fallbackScreen)) {
+    return <ChatFallbackScreen nodeId={nodeId} screen={chat.fallbackScreen} />
   }
   if (chat.capability === 'waiting' && chat.items.length === 0) {
     return (
