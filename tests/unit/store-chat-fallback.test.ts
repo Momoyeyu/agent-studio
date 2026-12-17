@@ -158,6 +158,43 @@ describe('store-chat live fallback screen', () => {
     expect(getNodeChatState('node-a').fallbackScreen).toBe(null)
   })
 
+  it('keeps fallback_screen and pending echoes while a supported CLI is waiting for its transcript', async () => {
+    enqueueChatEcho('node-a', 'first prompt')
+    harness.api.subscribeChat.mockResolvedValueOnce(
+      subscribeResult({ capability: 'waiting', fallback_screen: 'Welcome\n> first prompt' })
+    )
+    acquireChatSubscription('node-a')
+    await flushSubscribe()
+
+    expect(getNodeChatState('node-a').capability).toBe('waiting')
+    expect(getNodeChatState('node-a').fallbackScreen).toBe('Welcome\n> first prompt')
+    expect(getNodeChatState('node-a').echoes).toHaveLength(1)
+
+    harness.emit({
+      type: 'chat_delta',
+      node_id: 'node-a',
+      task_id: 'task-1',
+      items: [],
+      fallback_screen: 'Welcome\n> first prompt\nThinking…',
+    })
+    expect(getNodeChatState('node-a').fallbackScreen).toBe('Welcome\n> first prompt\nThinking…')
+  })
+
+  it('ignores fallback_screen deltas for structured jsonl nodes', async () => {
+    harness.api.subscribeChat.mockResolvedValueOnce(subscribeResult({ capability: 'jsonl' }))
+    acquireChatSubscription('node-a')
+    await flushSubscribe()
+
+    harness.emit({
+      type: 'chat_delta',
+      node_id: 'node-a',
+      task_id: 'task-1',
+      items: [],
+      fallback_screen: 'live tui frame',
+    })
+    expect(getNodeChatState('node-a').fallbackScreen).toBe(null)
+  })
+
   it('keeps the screen when ref-counted subscribers still hold the node', async () => {
     harness.api.subscribeChat.mockResolvedValueOnce(
       subscribeResult({ fallback_screen: 'shared screen' })

@@ -1,3 +1,5 @@
+import type { ChatCapability } from '../../../../shared/chat-types.ts'
+
 const ESC = '\u001b'
 const BEL = '\u0007'
 
@@ -45,3 +47,12 @@ export const formatFallbackScreen = (raw: string, maxChars = 12_000): string => 
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
   return lines.join('\n')
 }
+
+export const usesLiveFallbackScreen = (capability: ChatCapability): boolean =>
+  capability === 'terminal_fallback' || capability === 'waiting'
+
+export const shouldShowWaitingFallback = (
+  capability: ChatCapability,
+  itemCount: number,
+  screen: string | null
+): boolean => capability === 'waiting' && itemCount === 0 && Boolean(screen?.trim())
