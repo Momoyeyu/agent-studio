@@ -151,18 +151,42 @@ const observeTerminalReadSurface = (
 const observeTerminalLayout = (container: HTMLElement, onLayout: () => void) => {
   const observer = new ResizeObserver(onLayout)
   observer.observe(container)
-  return () => observer.disconnect()
+  let query: MediaQueryList | null = null
+  const watchDpr = () => {
+    if (typeof globalThis.matchMedia !== 'function') return
+    query?.removeEventListener('change', onDprChange)
+    query = globalThis.matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`)
+    query.addEventListener('change', onDprChange)
+  }
+  function onDprChange() {
+    onLayout()
+    watchDpr()
+  }
+  watchDpr()
+  return () => {
+    observer.disconnect()
+    query?.removeEventListener('change', onDprChange)
+  }
 }
+
+const hydrationSubscribers = new WeakMap<TerminalSession, Set<() => void>>()
 
 const startTerminalHydration = (
   session: TerminalSession,
   container: HTMLElement,
   isCurrent: () => boolean,
   isActive: () => boolean,
-  isVisible: () => boolean,
   bootId: string | null | undefined,
-  resizeSync: ReturnType<typeof createTerminalResizeSync>
+  onSessionHydrated: () => void
 ) => {
+  if (session.hydrated) return () => undefined
+  let subscribers = hydrationSubscribers.get(session)
+  if (!subscribers) {
+    subscribers = new Set()
+    hydrationSubscribers.set(session, subscribers)
+  }
+  const currentSubscribers = subscribers
+  currentSubscribers.add(onSessionHydrated)
   hydrateTerminalSession({
     session,
     container,
@@ -170,15 +194,54 @@ const startTerminalHydration = (
     isActive,
     bootId,
     onHydrated: () => {
-      resizeSync.invalidate()
-      requestAnimationFrame(() => {
-        if (!isActive()) return
-        resizeSync.run(true)
-        if (isVisible()) focusTerminal(session)
-        syncTerminalReadSurface(session, container, isActive(), isVisible)
-      })
+      hydrationSubscribers.delete(session)
+      for (const notify of currentSubscribers) notify()
     },
   })
+  return () => {
+    currentSubscribers.delete(onSessionHydrated)
+  }
+}
+
+const createPostHydrationSync = (
+  session: TerminalSession,
+  container: HTMLElement,
+  isActive: () => boolean,
+  isVisible: () => boolean,
+  resizeSync: ReturnType<typeof createTerminalResizeSync>
+) => {
+  return () => {
+    if (!isActive()) return
+    resizeSync.invalidate()
+    resizeSync.run(true)
+    if (isVisible()) focusTerminal(session)
+    syncTerminalReadSurface(session, container, isActive(), isVisible)
+  }
+}
+
+const createHydrationController = (
+  session: TerminalSession,
+  container: HTMLElement,
+  isCurrent: () => boolean,
+  isActive: () => boolean,
+  onSessionHydrated: () => void,
+  getBootId: () => string | null | undefined
+) => {
+  let unsubscribe: () => void = () => undefined
+  return {
+    start: () => {
+      unsubscribe()
+      unsubscribe = startTerminalHydration(
+        session,
+        container,
+        isCurrent,
+        isActive,
+        getBootId(),
+        onSessionHydrated
+      )
+    },
+    stop: () => unsubscribe(),
+  }
 }
 
 const saveTerminalViewport = (session: TerminalSession) => {
@@ -240,16 +303,15 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   void attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef }, () =>
     resizeSync.schedule()
   )
-  const startHydration = () =>
-    startTerminalHydration(
-      current,
-      container,
-      isCurrent,
-      isActive,
-      isVisible,
-      kernelBootIdRef.current,
-      resizeSync
-    )
+  const hydration = createHydrationController(
+    current,
+    container,
+    isCurrent,
+    isActive,
+    createPostHydrationSync(current, container, isActive, isVisible, resizeSync),
+    () => kernelBootIdRef.current
+  )
+  const startHydration = hydration.start
   hydrateActiveRef.current = startHydration
   startHydration()
 
@@ -268,6 +330,7 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
 
   return () => {
     disposed = true
+    hydration.stop()
     resizeSync.dispose()
     stopObservingReadSurface()
     stopObservingComposition()

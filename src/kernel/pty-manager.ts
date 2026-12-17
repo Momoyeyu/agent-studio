@@ -26,6 +26,7 @@ import {
 import { SessionBindingArbiter } from './session-binding.ts'
 import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
+import { createViewportWidthSync } from './viewport-width-sync.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -48,6 +49,7 @@ export class PtyManager {
     cols: DEFAULT_COLS,
     rows: DEFAULT_ROWS,
   }
+  private readonly syncViewportWidth = createViewportWidthSync(this)
 
   constructor(
     private readonly db: StudioDb,
@@ -230,6 +232,7 @@ export class PtyManager {
     const nextRows = Math.floor(rows)
     this.nodeSizes.set(nodeId, { cols: nextCols, rows: nextRows })
     this.lastKnownSize = { cols: nextCols, rows: nextRows }
+    this.syncViewportWidth(nextCols)
     this.events.onTerminalResize?.(nodeId, nextCols, nextRows)
     const liveNode = this.liveNodes.get(nodeId)
     if (!liveNode || (liveNode.cols === nextCols && liveNode.rows === nextRows)) return
