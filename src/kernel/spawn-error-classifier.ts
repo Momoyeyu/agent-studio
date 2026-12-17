@@ -13,6 +13,10 @@ export interface DisconnectMonitor {
   markRecovering: () => void
 }
 
+export interface DisconnectRecoveryState {
+  lastRecoveringAt: number | null
+}
+
 const LOCAL_SERVICE_HINT =
   'Check that the local daemon or proxy service is running and listening, then restart the node.'
 const MODEL_OR_CONFIG_HINT =
@@ -150,14 +154,19 @@ const DEFAULT_DISCONNECT_COOLDOWN_MS = 60_000
 const DISCONNECT_TAIL_CHARS = 512
 
 export const createDisconnectMonitor = (
-  options: { cooldownMs?: number; windowMs?: number; now?: () => number } = {}
+  options: {
+    cooldownMs?: number
+    windowMs?: number
+    now?: () => number
+    recoveryState?: DisconnectRecoveryState
+  } = {}
 ): DisconnectMonitor => {
   const windowMs = options.windowMs ?? DEFAULT_DISCONNECT_WINDOW_MS
   const cooldownMs = options.cooldownMs ?? DEFAULT_DISCONNECT_COOLDOWN_MS
   const now = options.now ?? Date.now
+  const recoveryState = options.recoveryState ?? { lastRecoveringAt: null }
   let tail = ''
   let lastDisconnectAt: number | null = null
-  let lastRecoveringAt: number | null = null
 
   return {
     noteOutput(text) {
@@ -173,12 +182,13 @@ export const createDisconnectMonitor = (
         lastDisconnectAt = null
         return false
       }
+      const lastRecoveringAt = recoveryState.lastRecoveringAt
       if (lastRecoveringAt !== null && current - lastRecoveringAt <= cooldownMs) return false
       return true
     },
     markRecovering() {
       lastDisconnectAt = null
-      lastRecoveringAt = now()
+      recoveryState.lastRecoveringAt = now()
     },
   }
 }

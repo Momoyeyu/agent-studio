@@ -327,20 +327,33 @@ describe('DisconnectRecovery', () => {
     const statuses: Array<NodeStatus | undefined> = []
     const manager = {
       stop: vi.fn(async () => {
+        const current = liveNodes.get(worker.id)
+        if (current) recovery.release(current)
+        liveNodes.delete(worker.id)
         db.updateNode(worker.id, { status: 'stopped' })
       }),
       start: vi.fn(async () => {
         statuses.push(db.getNode(worker.id)?.status)
+        const next = { ...liveNode, status: 'running' } as LiveNode
+        liveNodes.set(worker.id, next)
+        recovery.attach(next)
         db.updateNode(worker.id, { status: 'running' })
       }),
     }
     const recovery = new DisconnectRecovery({ db, liveNodes, lifecycle, manager })
     const setStatus = recovery.wrapSetStatus((id, status) => {
-      liveNode.status = status
+      const current = liveNodes.get(id)
+      if (current) current.status = status
       db.updateNode(id, { status })
     })
     recovery.attach(liveNode)
-    return { db, worker, liveNode, lifecycle, manager, recovery, setStatus, statuses }
+    return { db, worker, liveNode, liveNodes, lifecycle, manager, recovery, setStatus, statuses }
+  }
+
+  const flushRestart = async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
   }
 
   it('restarts preserving session_id when idle after mid-response disconnect with no draft', async () => {
@@ -401,5 +414,70 @@ describe('DisconnectRecovery', () => {
     await Promise.resolve()
     expect(manager.stop).toHaveBeenCalledTimes(1)
     expect(manager.start).toHaveBeenCalledTimes(1)
+  })
+
+  it('① keeps the 60s cooldown across stop→start monitor recreation and blocks a 3rd spawn', async () => {
+    vi.useFakeTimers()
+    const { db, worker, liveNode, liveNodes, manager, recovery, setStatus } = setupRecovery()
+    recovery.noteOutput(worker.id, 'stream disconnected unexpectedly')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(manager.stop).toHaveBeenCalledTimes(1)
+    expect(manager.start).toHaveBeenCalledTimes(1)
+    expect(recovery.shouldRecoverOnIdle(worker.id)).toBe(false)
+
+    vi.advanceTimersByTime(800)
+    expect(liveNodes.get(worker.id)).not.toBe(liveNode)
+    recovery.noteOutput(worker.id, 'stream disconnected unexpectedly')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(manager.stop).toHaveBeenCalledTimes(1)
+    expect(manager.start).toHaveBeenCalledTimes(1)
+    expect(db.getNode(worker.id)?.status).toBe('idle')
+  })
+
+  it('② allows auto-restart again once the 60s cooldown elapses across incarnations', async () => {
+    vi.useFakeTimers()
+    const { db, worker, manager, recovery, setStatus } = setupRecovery()
+    recovery.noteOutput(worker.id, 'stream disconnected unexpectedly')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(manager.start).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(60_001)
+    recovery.noteOutput(worker.id, 'stream disconnected unexpectedly')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(manager.stop).toHaveBeenCalledTimes(2)
+    expect(manager.start).toHaveBeenCalledTimes(2)
+    expect(db.getNode(worker.id)?.status).toBe('running')
+  })
+
+  it('③ suppresses duplicate notifyParent for an active user draft inside the cooldown', async () => {
+    vi.useFakeTimers()
+    const { db, worker, liveNode, manager, recovery, setStatus } = setupRecovery()
+    liveNode.promptDraft = 'half typed'
+    recovery.noteOutput(worker.id, 'read ECONNRESET')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(db.listMessages('t-1', 'n-leader')).toHaveLength(1)
+    expect(db.getNode('n-leader')?.unread_count).toBe(1)
+
+    vi.advanceTimersByTime(800)
+    recovery.noteOutput(worker.id, 'read ECONNRESET')
+    setStatus(worker.id, 'running')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(manager.start).not.toHaveBeenCalled()
+    expect(db.listMessages('t-1', 'n-leader')).toHaveLength(1)
+    expect(db.getNode('n-leader')?.unread_count).toBe(1)
+
+    vi.advanceTimersByTime(60_001)
+    recovery.noteOutput(worker.id, 'read ECONNRESET')
+    setStatus(worker.id, 'running')
+    setStatus(worker.id, 'idle')
+    await flushRestart()
+    expect(db.listMessages('t-1', 'n-leader')).toHaveLength(2)
+    expect(db.getNode('n-leader')?.unread_count).toBe(2)
   })
 })
