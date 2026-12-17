@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { isQuitBehavior } from '../shared/daemon.ts'
 import { sortAgentNodes } from '../shared/node-sort.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
@@ -50,7 +49,6 @@ export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 export const DEFAULT_RECOVERY_SETTINGS: RecoverySettings = {
   auto_restore_on_startup: true,
   auto_continue_interrupted: true,
-  quit_behavior: 'ask',
 }
 
 export const recoveryPriority = (node: Pick<AgentNode, 'role'>, needsContinue: boolean): number =>
@@ -980,9 +978,6 @@ export class StudioDb {
         typeof parsed.auto_continue_interrupted === 'boolean'
           ? parsed.auto_continue_interrupted
           : DEFAULT_RECOVERY_SETTINGS.auto_continue_interrupted,
-      quit_behavior: isQuitBehavior(parsed.quit_behavior)
-        ? parsed.quit_behavior
-        : DEFAULT_RECOVERY_SETTINGS.quit_behavior,
     }
   }
 
@@ -997,9 +992,6 @@ export class StudioDb {
         typeof patch.auto_continue_interrupted === 'boolean'
           ? patch.auto_continue_interrupted
           : current.auto_continue_interrupted,
-      quit_behavior: isQuitBehavior(patch.quit_behavior)
-        ? patch.quit_behavior
-        : current.quit_behavior,
     }
     this.prepare(
       `INSERT INTO app_settings (key, value, updated_at) VALUES ('recovery', ?, ?)

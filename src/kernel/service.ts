@@ -7,7 +7,6 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
-  DaemonStatus,
   HandoffNodeInput,
   HandoffNodeResult,
   MessageKind,
@@ -82,7 +81,6 @@ export class StudioService {
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
-  daemonStatus?: () => DaemonStatus
 
   constructor(
     readonly db: StudioDb,
@@ -97,7 +95,6 @@ export class StudioService {
       interaction?: (state: NodeInteractionState) => void
       interactionCleared?: (nodeId: string, taskId?: string) => void
       recovery?: (status: RecoveryStatus) => void
-      daemon?: (status: DaemonStatus) => void
     },
     private readonly recoveryManager?: RecoveryManager
   ) {}
@@ -224,7 +221,6 @@ export class StudioService {
       presets,
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
-      ...(this.daemonStatus ? { daemon: this.daemonStatus() } : {}),
       kernel_boot_id: this.pty.kernelBootId,
     }
   }
