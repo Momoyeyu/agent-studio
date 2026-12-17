@@ -67,7 +67,7 @@ const keepAnchorTopLevel = (db: TopologyDb, task: Task, anchorId: string, now: n
   if (task.root_node_id !== anchorId) return
   const next = db
     .prepare(
-      'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY created_at ASC, id ASC LIMIT 1'
+      'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY created_at ASC, rowid ASC LIMIT 1'
     )
     .get(task.id) as { id?: string } | undefined
   if (next?.id && next.id !== anchorId) {
