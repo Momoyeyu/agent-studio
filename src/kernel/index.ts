@@ -4,6 +4,7 @@ import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentNode, StudioEvent } from '../shared/types.ts'
+import { AutoSleepController } from './auto-sleep.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
 import { StudioDb } from './db.ts'
 import { createInitialViewportGate } from './initial-viewport.ts'
@@ -69,6 +70,7 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
 const createShutdown = (input: {
   db: StudioDb
   pty: PtyManager
+  autoSleep: AutoSleepController
   service: StudioService
   recovery: RecoveryManager
   server: ControlServerHandle
@@ -79,6 +81,7 @@ const createShutdown = (input: {
     shutdownPromise ??= (async () => {
       // Flip the shutdown guard and capture the recovery snapshot in the same synchronous turn
       // so no PTY onExit can slip between the snapshot and stopAll and be misrecorded as a crash.
+      input.autoSleep.stop()
       input.pty.lifecycle.beginShutdown()
       let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
@@ -192,6 +195,18 @@ export const bootstrapKernel = async (
     options.recoveryOptions
   )
   service = new StudioService(db, pty, bus.events, recovery)
+  const autoSleep = new AutoSleepController({
+    db,
+    liveNodes: pty.liveNodes,
+    screen: pty.screen,
+    lifecycle: pty.lifecycle,
+    sessions: pty.sessions,
+    wakes: pty.wakes,
+    disconnects: pty.disconnects,
+    stopNode: (nodeId) => pty.stop(nodeId),
+    getSettings: () => db.getRecoverySettings(),
+  })
+  autoSleep.start()
 
   const server = await startControlServer({
     service,
@@ -214,12 +229,13 @@ export const bootstrapKernel = async (
   return {
     db,
     pty,
+    autoSleep,
     service,
     recovery,
     server,
     masterToken,
     binDir: shimDir,
-    shutdown: createShutdown({ db, pty, service, recovery, server, releaseLock }),
+    shutdown: createShutdown({ db, pty, autoSleep, service, recovery, server, releaseLock }),
   }
 }
 

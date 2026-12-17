@@ -136,6 +136,11 @@ const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<Recover
   ...(typeof input?.auto_continue_interrupted === 'boolean'
     ? { auto_continue_interrupted: input.auto_continue_interrupted }
     : {}),
+  ...(typeof input?.auto_sleep_idle_minutes === 'number' &&
+  Number.isFinite(input.auto_sleep_idle_minutes) &&
+  input.auto_sleep_idle_minutes >= 0
+    ? { auto_sleep_idle_minutes: input.auto_sleep_idle_minutes }
+    : {}),
 })
 
 export interface MainIpcHooks {

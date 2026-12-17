@@ -1,0 +1,173 @@
+import type { Terminal as HeadlessTerminal, IBufferCell, IBufferLine } from '@xterm/headless'
+import { hasComposerAutocomplete } from './local-menu.ts'
+import {
+  COMPOSER_PROMPT_LINE_RE,
+  findBottomRegion,
+  findPersistentComposer,
+} from './screen-activity.ts'
+
+export type ComposerDraftReason = 'text' | 'chip' | 'autocomplete' | 'queued'
+
+export interface ComposerDraftProbeResult {
+  hasDraft: boolean
+  reason?: ComposerDraftReason
+}
+
+export type ComposerScreenSource = Pick<HeadlessTerminal, 'rows' | 'cols' | 'buffer'>
+
+const CM_P16 = 1 << 24
+const CM_P256 = 2 << 24
+const CM_RGB = 3 << 24
+const PROMPT_TOKEN_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
+const QUEUED_HINT_RE =
+  /(?:\bqueued\b|\bqueue[ds]?\s+(?:message|prompt|for)|press\s+ctrl[+-]x|ctrl[+-]s\s+to\s+(?:queue|send))/i
+
+const isGrayPlaceholderColor = (mode: number, color: number): boolean => {
+  if (mode === CM_P16) return color === 8
+  if (mode === CM_P256) return color === 8 || (color >= 232 && color <= 245)
+  if (mode !== CM_RGB) return false
+  const r = (color >> 16) & 0xff
+  const g = (color >> 8) & 0xff
+  const b = color & 0xff
+  const max = Math.max(r, g, b)
+  return max <= 145 && max - Math.min(r, g, b) <= 24
+}
+
+const isRealInputCell = (cell: IBufferCell, chars: string): ComposerDraftReason | null => {
+  if (cell.isInverse() !== 0 || cell.getBgColorMode() !== 0) return 'chip'
+  if (!chars.trim() || cell.isDim() !== 0) return null
+  const fgMode = cell.getFgColorMode()
+  if (fgMode === 0) return 'text'
+  return isGrayPlaceholderColor(fgMode, cell.getFgColor()) ? null : 'text'
+}
+
+const promptStartCol = (line: IBufferLine | undefined, text: string, cols: number): number => {
+  if (!line) return 0
+  const match = PROMPT_TOKEN_RE.exec(text)
+  if (!match) return 0
+  let col = 0
+  const target = match[0].length
+  while (col < cols) {
+    const cell = line.getCell(col)
+    if (!cell) break
+    col += Math.max(1, cell.getWidth())
+    if ([...text.slice(0, target)].length <= col) break
+  }
+  return Math.min(col, cols)
+}
+
+const findBoxCols = (line: IBufferLine | undefined): { left: number; right: number } => {
+  if (!line) return { left: -1, right: -1 }
+  let left = -1
+  let right = -1
+  for (let x = 0; x < line.length; x += 1) {
+    const chars = line.getCell(x)?.getChars() ?? ''
+    if (!chars.trim()) continue
+    if (left < 0 && /^[╭┌╰└]$/.test(chars)) left = x
+    right = /^[╮┐╯┘]$/.test(chars) ? x : -1
+  }
+  return { left, right }
+}
+
+const isTrailingPipe = (line: IBufferLine, x: number, width: number, chars: string): boolean => {
+  if (!/^[│┃]$/.test(chars)) return false
+  for (let next = x + width; next < line.length; next += 1) {
+    if ((line.getCell(next)?.getChars() ?? '').trim()) return false
+  }
+  return true
+}
+
+const scanComposerLine = (
+  line: IBufferLine | undefined,
+  startCol: number,
+  endCol: number,
+  skipTrailingPipe: boolean
+): ComposerDraftReason | null => {
+  if (!line) return null
+  for (let x = startCol; x < endCol; x += 1) {
+    const cell = line.getCell(x)
+    if (!cell) break
+    const chars = cell.getChars()
+    const width = Math.max(1, cell.getWidth())
+    if (skipTrailingPipe && isTrailingPipe(line, x, width, chars)) return null
+    const reason = isRealInputCell(cell, chars)
+    if (reason) return reason
+    x += width - 1
+  }
+  return null
+}
+
+interface ComposerWindow {
+  start: number
+  end: number
+  promptIndex: number
+  leftCol: number
+  rightCol: number
+}
+
+const findComposerWindow = (
+  nonEmpty: string[],
+  lineAt: (i: number) => IBufferLine | undefined
+): ComposerWindow | null => {
+  const persistent = findPersistentComposer(nonEmpty)
+  if (persistent) {
+    const topCols = findBoxCols(lineAt(persistent.top))
+    const bottomCols = findBoxCols(lineAt(persistent.bottom))
+    return {
+      start: persistent.top + 1,
+      end: persistent.bottom - 1,
+      promptIndex: persistent.prompt,
+      leftCol: Math.max(topCols.left, bottomCols.left),
+      rightCol: Math.max(topCols.right, bottomCols.right),
+    }
+  }
+  const fallback = { leftCol: -1, rightCol: -1 }
+  const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
+  if (composerTop >= 0 && COMPOSER_PROMPT_LINE_RE.test(nonEmpty[composerTop] ?? '')) {
+    return { start: composerTop, end: scanEnd, promptIndex: composerTop, ...fallback }
+  }
+  for (let i = nonEmpty.length - 1; i >= Math.max(0, nonEmpty.length - 6); i -= 1) {
+    if (COMPOSER_PROMPT_LINE_RE.test(nonEmpty[i] ?? '')) {
+      return { start: i, end: nonEmpty.length - 1, promptIndex: i, ...fallback }
+    }
+  }
+  return null
+}
+
+// Reads cell attributes inside the CLI composer so dim placeholders ("Try ...") never block
+// auto-sleep while real text, attachment chips, and autocomplete/queued hints always do.
+export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftProbeResult => {
+  const buf = screen.buffer.active
+  const nonEmpty: string[] = []
+  const rowIndexes: number[] = []
+  for (let row = 0; row < screen.rows; row += 1) {
+    const y = buf.baseY + row
+    const text = buf.getLine(y)?.translateToString(true) ?? ''
+    if (text.trim().length === 0) continue
+    nonEmpty.push(text)
+    rowIndexes.push(y)
+  }
+  const lineAt = (i: number) => {
+    const y = rowIndexes[i]
+    return y === undefined ? undefined : buf.getLine(y)
+  }
+  const window = findComposerWindow(nonEmpty, lineAt)
+  if (!window) return { hasDraft: false }
+  if (hasComposerAutocomplete(nonEmpty, window.promptIndex)) {
+    return { hasDraft: true, reason: 'autocomplete' }
+  }
+  for (let i = Math.max(0, window.start - 3); i <= window.end; i += 1) {
+    if (QUEUED_HINT_RE.test(nonEmpty[i] ?? '')) return { hasDraft: true, reason: 'queued' }
+  }
+  for (let i = window.start; i <= window.end; i += 1) {
+    const line = lineAt(i)
+    const text = nonEmpty[i] ?? ''
+    const promptCol = i === window.promptIndex ? promptStartCol(line, text, screen.cols) : 0
+    const boxed = window.rightCol > window.leftCol && window.leftCol >= 0
+    const startCol = boxed ? Math.max(promptCol, window.leftCol + 1) : promptCol
+    const endCol = boxed ? Math.min(screen.cols, window.rightCol) : screen.cols
+    const reason = scanComposerLine(line, startCol, endCol, !boxed)
+    if (reason) return { hasDraft: true, reason }
+  }
+  return { hasDraft: false }
+}

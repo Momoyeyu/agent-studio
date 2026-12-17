@@ -76,12 +76,9 @@ export class SessionBindingArbiter {
     onNotice?: (node: AgentNode, text: string) => void,
     private readonly lifecycle?: Pick<PtyLifecycle, 'isShuttingDown' | 'startingNodeIds'>
   ) {
-    this.startupLock = new SameCwdStartupLock(
-      db,
-      live,
-      () => this.provisional.values(),
-      () => this.lifecycle?.startingNodeIds() ?? []
-    )
+    const provisionalPeers = () => this.provisional.values()
+    const getStarting = () => this.lifecycle?.startingNodeIds() ?? []
+    this.startupLock = new SameCwdStartupLock(db, live, provisionalPeers, getStarting)
     this.claims = new SessionClaimGuard(db, live, () => this.provisional.entries(), onNotice)
   }
 
@@ -94,6 +91,10 @@ export class SessionBindingArbiter {
 
   cancelProvisionalPeer(nodeId: string): void {
     this.provisional.delete(nodeId)
+  }
+
+  hasProvisionalPeer(nodeId: string): boolean {
+    return this.provisional.has(nodeId)
   }
 
   noteSessionSwitchSignal(liveNode: LiveNode): void {

@@ -8,6 +8,7 @@ import {
   type CallerContext,
   master,
   nullableString,
+  optionalBoolean,
   optionalString,
   type RpcBody,
   type RpcDeps,
@@ -131,6 +132,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
         mode: optionalString(body.mode),
         startup_command:
           body.startup_command === null ? null : optionalString(body.startup_command),
+        keep_awake: optionalBoolean(body.keep_awake),
       },
       null,
       { modelBackendError: body.model_probe_error }
@@ -243,7 +245,7 @@ const collaborationRoutes: Record<string, RpcHandler> = {
             : 'send',
         interrupt: body.interrupt === true,
       },
-      { autoStart: body.auto_start === true }
+      { autoStart: typeof body.auto_start === 'boolean' ? body.auto_start : undefined }
     )
   },
   'message.inbox': (ctx, body, { service }) =>

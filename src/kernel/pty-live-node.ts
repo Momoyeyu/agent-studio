@@ -104,6 +104,7 @@ export const createLiveNode = (
     abortCapture: init.abortCapture,
     sessionCapture: init.sessionCapture,
     startedAt: init.startedAt,
+    lastOutputAt: init.startedAt,
     boundSessionId: init.initialSessionId,
     boundFile: init.initialBoundFile ?? null,
     boundAt: init.boundAt ?? init.startedAt,
