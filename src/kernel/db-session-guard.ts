@@ -17,6 +17,12 @@ const CLEAR_SESSION_MODEL = `
   detected_model = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model END,
   detected_model_source = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model_source END`
 
+// Early local_service exits record spawn_fault right before onExit's final session flush; only an
+// explicit start (blockSessionLaunchIfNeeded) may clear it so the UI keeps the recovery hint.
+const CLEAR_RECOVERABLE_SESSION_ISSUE = `
+  session_issue = CASE WHEN session_issue = 'spawn_fault' THEN session_issue ELSE NULL END,
+  session_issue_detail = CASE WHEN session_issue = 'spawn_fault' THEN session_issue_detail ELSE NULL END`
+
 export const findActiveSessionHolder = (
   db: StudioDb,
   sessionId: string,
@@ -250,11 +256,15 @@ export const claimNodeSession = (
       const changed = current.session_id !== sessionId
       if (changed) {
         db.prepare(
-          `UPDATE nodes SET session_id = ?, session_issue = NULL, session_issue_detail = NULL, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
+          `UPDATE nodes SET session_id = ?, ${CLEAR_RECOVERABLE_SESSION_ISSUE}, ${CLEAR_SESSION_MODEL}, updated_at = ? WHERE id = ?`
         ).run(sessionId, Date.now(), nodeId)
       } else {
         db.prepare(
-          'UPDATE nodes SET session_issue = NULL, session_issue_detail = NULL WHERE id = ? AND (session_issue IS NOT NULL OR session_issue_detail IS NOT NULL)'
+          `UPDATE nodes SET ${CLEAR_RECOVERABLE_SESSION_ISSUE}
+           WHERE id = ? AND (
+             (session_issue IS NOT NULL AND session_issue != 'spawn_fault')
+             OR (session_issue IS NULL AND session_issue_detail IS NOT NULL)
+           )`
         ).run(nodeId)
       }
       syncBoundSessionSegment(db.db, nodeId, sessionId, current.status)
