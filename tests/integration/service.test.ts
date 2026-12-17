@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
@@ -649,6 +649,82 @@ describe('StudioService interaction escalation state', () => {
         service.escalateInteraction(task.id, root.id, 'desktop check', null).escalated_to_user
       ).toBe(true)
     } finally {
+      db.close()
+    }
+  })
+
+  it('restricts startNode, stopNode, and restartNode to descendants and cancels wakes before restart', async () => {
+    const { rootDir, db, service, pty } = createHarness()
+    try {
+      const calls: string[] = []
+      vi.spyOn(pty.wakes, 'cancel').mockImplementation((nodeId) => {
+        calls.push(`cancel:${nodeId}`)
+      })
+      const stopSpy = vi.spyOn(pty, 'stop').mockImplementation(async (nodeId) => {
+        calls.push(`stop:${nodeId}`)
+      })
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'lifecycle-acl',
+        preset_id: 'codex',
+      })
+      const team = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'team', preset_id: 'codex' },
+        root.id
+      )
+      const leaf = await service.recruit(
+        { task_id: task.id, parent_id: team.id, name: 'leaf', preset_id: 'codex' },
+        root.id
+      )
+      const sibling = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'sibling', preset_id: 'codex' },
+        root.id
+      )
+
+      for (const forbiddenTarget of [root.id, team.id, sibling.id, leaf.id]) {
+        await expect(service.startNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
+          /descendant/i
+        )
+        await expect(service.stopNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
+          /descendant/i
+        )
+        await expect(service.restartNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
+          /descendant/i
+        )
+      }
+      await expect(service.startNode(task.id, team.id, sibling.id)).rejects.toThrow(/descendant/i)
+      await expect(service.stopNode(task.id, leaf.id, leaf.id)).rejects.toThrow(/yourself/i)
+      expect(stopSpy).not.toHaveBeenCalled()
+
+      await expect(service.startNode(task.id, leaf.id, team.id)).resolves.toMatchObject({
+        id: leaf.id,
+      })
+      await expect(service.stopNode(task.id, leaf.id, root.id)).resolves.toMatchObject({
+        id: leaf.id,
+        user_stopped: 1,
+      })
+
+      calls.length = 0
+      await expect(service.restartNode(task.id, leaf.id, root.id)).resolves.toMatchObject({
+        id: leaf.id,
+      })
+      expect(calls).toEqual([`cancel:${leaf.id}`, `stop:${leaf.id}`])
+
+      for (const desktopCaller of [null, undefined]) {
+        await expect(service.startNode(task.id, root.id, desktopCaller)).resolves.toMatchObject({
+          id: root.id,
+        })
+        await expect(
+          service.restartNode(task.id, sibling.id, desktopCaller)
+        ).resolves.toMatchObject({ id: sibling.id })
+        await expect(service.stopNode(task.id, root.id, desktopCaller)).resolves.toMatchObject({
+          id: root.id,
+          user_stopped: 1,
+        })
+      }
+    } finally {
+      vi.restoreAllMocks()
       db.close()
     }
   })
