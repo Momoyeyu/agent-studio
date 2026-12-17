@@ -1,7 +1,47 @@
-import type { ComposerTextRange } from './composer-markdown.ts'
+import type { ComposerInlineTone, ComposerTextRange } from './composer-markdown.ts'
 
 export const COMPOSER_MIN_HEIGHT = 44
 export const COMPOSER_MAX_HEIGHT = 260
+
+// Shared verbatim by the native textarea and its highlight overlay so glyph metrics, padding and
+// wrap rules can never drift by even 1px between layers.
+export const COMPOSER_TEXT_METRICS_CLASS =
+  'whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal'
+
+// Chromium 123+ (Electron 43) sizes the textarea to its content natively: zero per-keystroke
+// height='auto' forced reflow. Older engines fall back to measureTextareaHeight.
+// Literal class string so Tailwind v4's scanner emits it (keep max-h in sync with COMPOSER_MAX_HEIGHT).
+export const COMPOSER_FIELD_SIZING_CLASS = 'max-h-[260px] [field-sizing:content]'
+
+export const supportsFieldSizing = (): boolean => {
+  try {
+    return typeof CSS !== 'undefined' && typeof CSS.supports === 'function'
+      ? CSS.supports('field-sizing', 'content')
+      : false
+  } catch {
+    return false
+  }
+}
+
+// Color/background/decoration only: changing font-weight, font-style, font-size, padding, margins,
+// borders or inline-flex pills here would shift glyph positions relative to the native textarea.
+export const COMPOSER_PREVIEW_TONE_CLASSES: Record<Exclude<ComposerInlineTone, 'plain'>, string> = {
+  marker: 'text-faint',
+  accent: 'text-accent',
+  image: 'rounded-[3px] bg-accent/10 text-accent',
+  code: 'rounded-[3px] bg-fill-2 text-ink [box-decoration-break:clone]',
+  strong: 'text-ink',
+  emphasis: 'text-ink',
+  strikethrough: 'text-muted line-through',
+  link: 'text-accent underline decoration-accent/40 underline-offset-2',
+}
+
+// Chromium paints an opaque native marked-text highlight behind transparent textarea glyphs, so
+// the preview sits above the textarea (z-10) and masks that block with an opaque bg-selected fill.
+// The paired -ml-[1px] pl-[1px] bleeds 1px left over the native highlight edge without moving
+// glyphs or covering the caret at the end of the preedit range.
+export const COMPOSER_COMPOSING_SEGMENT_CLASS =
+  '-ml-[1px] rounded-[2px] bg-selected pl-[1px] text-ink underline decoration-ink/60 decoration-[1.5px] underline-offset-[3px] [box-decoration-break:clone]'
 
 // Keep the highlight overlay visible throughout IME composition: hiding it on compositionstart/end
 // makes every highlighted token, link underline and code-block background flash on each word.

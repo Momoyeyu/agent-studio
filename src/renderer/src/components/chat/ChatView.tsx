@@ -1,5 +1,5 @@
 import { ArrowDown, LoaderCircle, MessageSquare, TerminalSquare } from 'lucide-react'
-import { type RefObject, useCallback, useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Button, EmptyState } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
@@ -17,6 +17,7 @@ import { ChatComposer } from './ChatComposer.tsx'
 import { ChatFallbackScreen } from './ChatFallbackScreen.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
 import { ChatTimeline } from './ChatTimeline.tsx'
+import { type ChatBrandFamily, resolveChatBrandProfile } from './chat-brand.ts'
 import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
@@ -123,6 +124,7 @@ const ChatTranscriptBody = ({
   nodeId,
   chat,
   nodes,
+  brandFamily,
   projectRootDir,
   turnActive,
   onOpenTerminal,
@@ -132,6 +134,7 @@ const ChatTranscriptBody = ({
   nodeId: string
   chat: NodeChatState
   nodes: AgentNode[]
+  brandFamily: ChatBrandFamily
   projectRootDir: string | null
   turnActive: boolean
   onOpenTerminal: () => void
@@ -157,15 +160,17 @@ const ChatTranscriptBody = ({
           正在读取会话记录…
         </div>
       ) : (
-        <div className="flex flex-1 flex-col justify-end">
+        <div className="mt-auto flex flex-col">
           <ChatCapabilityNotice nodeId={nodeId} chat={chat} onOpenTerminal={onOpenTerminal} />
           {showTimeline && (
             <ChatTimeline
+              nodeId={nodeId}
               items={chat.items}
               segments={chat.segments}
               echoes={chat.echoes}
               projectRootDir={projectRootDir}
               nodes={nodes}
+              cliFamily={brandFamily}
               turnActive={turnActive}
               onSelectNode={onSelectNode}
               onEditPrompt={onEditPrompt}
@@ -188,6 +193,24 @@ interface ChatViewProps {
   onOpenTerminal: () => void
   onSelectNode: (nodeId: string) => void
 }
+
+const useEditPrompt = (nodeId: string, textareaRef: RefObject<HTMLTextAreaElement | null>) =>
+  useCallback(
+    (text: string) => {
+      if (getNodeChatState(nodeId).draft.trim()) {
+        textareaRef.current?.focus()
+        return
+      }
+      setChatDraft(nodeId, text)
+      requestAnimationFrame(() => {
+        const el = textareaRef.current
+        if (!el) return
+        el.focus()
+        el.setSelectionRange(text.length, text.length)
+      })
+    },
+    [nodeId, textareaRef]
+  )
 
 export const ChatView = ({
   node,
@@ -220,27 +243,26 @@ export const ChatView = ({
     onLoadEarlier: handleLoadEarlier,
   })
   const focusComposer = useCallback(() => textareaRef.current?.focus(), [])
-  const editPrompt = useCallback(
-    (text: string) => {
-      if (getNodeChatState(nodeId).draft.trim()) {
-        textareaRef.current?.focus()
-        return
-      }
-      setChatDraft(nodeId, text)
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        el.focus()
-        el.setSelectionRange(text.length, text.length)
-      })
-    },
-    [nodeId]
-  )
+  const editPrompt = useEditPrompt(nodeId, textareaRef)
   const rootRef = useRef<HTMLDivElement | null>(null)
   useChatEscapeInterrupt(rootRef, node, Boolean(interaction))
+  const brandFamily = useMemo(
+    () =>
+      resolveChatBrandProfile({
+        startupCommand: node.startup_command,
+        basePresetId: preset?.base_preset_id ?? null,
+        presetId: node.preset_id,
+        segments: chat.segments,
+      }).family,
+    [node.startup_command, node.preset_id, preset?.base_preset_id, chat.segments]
+  )
 
   return (
-    <div ref={rootRef} className="relative flex h-full min-h-0 flex-col bg-panel">
+    <div
+      ref={rootRef}
+      data-chat-brand={brandFamily}
+      className="relative flex h-full min-h-0 flex-col bg-panel"
+    >
       <div className="relative min-h-0 flex-1">
         <section
           ref={scrollRef}
@@ -252,6 +274,7 @@ export const ChatView = ({
             nodeId={nodeId}
             chat={chat}
             nodes={nodes}
+            brandFamily={brandFamily}
             projectRootDir={projectRootDir}
             turnActive={turnActive}
             onOpenTerminal={onOpenTerminal}
