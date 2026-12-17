@@ -170,10 +170,10 @@ describe('multi-root forest & topology-derived roles', () => {
       expect(roots()).toEqual(['child', 'peer', 'zebra'])
       expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
 
-      // Nesting the anchor under another root migrates root_node_id by created_at, not alphabet.
+      // Nesting the anchor under another root migrates root_node_id by creation order, not alphabet.
       service.moveNode(task.id, root.id, peer.id)
       expect(roots()).toEqual(['child', 'peer'])
-      expect(db.getTask(task.id)?.root_node_id).toBe(child.id)
+      expect(db.getTask(task.id)?.root_node_id).toBe(peer.id)
     } finally {
       db.close()
     }
