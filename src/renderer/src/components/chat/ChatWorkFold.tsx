@@ -25,6 +25,7 @@ const FoldedEntry = ({
         nodes={nodes}
         onSelectNode={onSelectNode}
         disclosureKey={entry.key}
+        live={false}
         nested
       />
     )

@@ -17,7 +17,10 @@ import {
   writeChatDisclosure,
 } from '../../src/renderer/src/components/chat/chat-disclosure.ts'
 import { CHAT_STATUS_SLOT_CLASS } from '../../src/renderer/src/components/chat/chat-layout.ts'
-import { shouldShowTurnIndicator } from '../../src/renderer/src/components/chat/chat-node-messages.ts'
+import {
+  shouldShowTurnIndicator,
+  summarizeChatProcess,
+} from '../../src/renderer/src/components/chat/chat-node-messages.ts'
 import {
   chatToolRunIcon,
   chatToolTarget,
@@ -199,10 +202,18 @@ describe('chat tool metadata', () => {
       failed: false,
     })
 
-    const live = summarizeToolRun([
-      makeItem('t1', 1, { tool: tool('Bash', 'running', 'Bash pnpm test') }),
-    ])
+    const live = summarizeToolRun(
+      [makeItem('t1', 1, { tool: tool('Bash', 'running', 'Bash pnpm test') })],
+      { live: true }
+    )
     expect(live).toMatchObject({ sentence: '正在运行 pnpm test', running: true })
+
+    const orphaned = [makeItem('t1', 1, { tool: tool('Bash', 'running', 'Bash pnpm test') })]
+    expect(summarizeToolRun(orphaned)).toMatchObject({ sentence: 'pnpm test', running: false })
+    expect(summarizeToolRun(orphaned, { live: false })).toMatchObject({
+      sentence: 'pnpm test',
+      running: false,
+    })
 
     const read = summarizeToolRun([
       makeItem('t1', 1, { tool: tool('Read', 'done', 'Read src/a.ts') }),
@@ -398,6 +409,129 @@ describe('chat turns projection', () => {
     expect(computeWorkedMs(T0, T0 - 1)).toBeNull()
     expect(computeWorkedMs(null, T0)).toBeNull()
     expect(computeWorkedMs(T0, T0 + 48 * 3_600_000)).toBeNull()
+  })
+})
+
+describe('orphaned running tools in non-live turns', () => {
+  const userPrompt = (id: string, seq: number, text: string, createdAt: number) =>
+    makeItem(id, seq, { kind: 'user', text, created_at: createdAt })
+
+  it('treats an interrupted running tool as settled once the turn is no longer active', () => {
+    const agyRun = makeItem('t1', 2, {
+      created_at: T0 + 1_000,
+      tool: tool('run_command', 'running', 'run_command echo agy'),
+    })
+    const items = [
+      userPrompt('u1', 1, 'run agy', T0),
+      agyRun,
+      makeItem('a1', 3, { kind: 'assistant', text: 'agy', created_at: T0 + 2_000 }),
+    ]
+    const turns = buildChatTurns(items, { turnActive: false })
+    expect(turns).toHaveLength(1)
+    const turn = turns[0]
+    expect(turn?.isLive).toBe(false)
+    expect(shouldShowTurnIndicator(flattenTurnEntries(turns), false)).toBe(false)
+
+    expect(summarizeToolRun([agyRun])).toMatchObject({ sentence: 'echo agy', running: false })
+    expect(summarizeToolRun([agyRun], { live: false })).toMatchObject({
+      sentence: 'echo agy',
+      running: false,
+    })
+    expect(summarizeChatProcess([agyRun], { live: false }).running).toBe(false)
+
+    const folded = buildChatTurns(
+      [
+        userPrompt('u1', 1, 'inspect then run', T0),
+        makeItem('t0', 2, { created_at: T0 + 500, tool: tool('Read', 'done', 'Read a.ts') }),
+        makeItem('c0', 3, {
+          kind: 'assistant',
+          turn_role: 'process',
+          text: 'running it',
+          created_at: T0 + 800,
+        }),
+        agyRun,
+      ],
+      { turnActive: false }
+    )
+    const fold = folded[0]?.blocks.find((block) => block.kind === 'work-fold')
+    expect(fold?.kind).toBe('work-fold')
+    if (fold?.kind === 'work-fold') {
+      expect(fold.summary.running).toBe(false)
+      expect(fold.summary.sentence).not.toContain('正在')
+    }
+  })
+
+  it('marks an earlier turn with an orphaned running tool as non-live when a newer prompt starts a live turn', () => {
+    const items = [
+      userPrompt('u1', 1, 'first', T0),
+      makeItem('t1', 2, {
+        created_at: T0 + 1_000,
+        tool: tool('run_command', 'running', 'run_command echo agy'),
+      }),
+      makeItem('a1', 3, { kind: 'assistant', text: 'partial', created_at: T0 + 2_000 }),
+      userPrompt('u2', 4, 'second', T0 + 5_000),
+      makeItem('t2', 5, { created_at: T0 + 6_000, tool: tool('Read', 'done', 'Read b.ts') }),
+    ]
+    const turns = buildChatTurns(items, { turnActive: true })
+    expect(turns.map((turn) => turn.isLive)).toEqual([false, true])
+    const firstProcess = turns[0]?.blocks.find(
+      (block) => block.kind === 'entry' && block.entry.kind === 'process'
+    )
+    expect(firstProcess?.kind).toBe('entry')
+    if (firstProcess?.kind === 'entry' && firstProcess.entry.kind === 'process') {
+      expect(summarizeToolRun(firstProcess.entry.items, { live: turns[0]?.isLive })).toMatchObject({
+        sentence: 'echo agy',
+        running: false,
+      })
+    }
+  })
+
+  it('keeps the spinner and present tense for a running tool in the live tail turn', () => {
+    const runningTool = makeItem('t1', 2, {
+      created_at: T0 + 1_000,
+      tool: tool('run_command', 'running', 'run_command echo agy'),
+    })
+    const items = [userPrompt('u1', 1, 'run agy', T0), runningTool]
+    const turns = buildChatTurns(items, { turnActive: true })
+    expect(turns[0]?.isLive).toBe(true)
+    expect(summarizeToolRun([runningTool], { live: true })).toMatchObject({
+      sentence: '正在运行 echo agy',
+      running: true,
+    })
+    expect(summarizeChatProcess([runningTool]).running).toBe(true)
+    expect(shouldShowTurnIndicator(flattenTurnEntries(turns), true)).toBe(false)
+  })
+
+  it('preserves failed state and errorTitle for errored tools in both live and settled turns', () => {
+    const errored = makeItem('t1', 1, {
+      tool: tool('Bash', 'error', 'Bash pnpm test', 'Error: Command failed with exit code 1'),
+    })
+    for (const options of [{}, { live: false }, { live: true }]) {
+      expect(summarizeToolRun([errored], options)).toMatchObject({
+        running: false,
+        failed: true,
+        errorTitle: 'Command failed with exit code 1',
+      })
+      expect(summarizeChatProcess([errored], options)).toMatchObject({
+        running: false,
+        failed: true,
+        errorTitle: 'Command failed with exit code 1',
+      })
+    }
+    const runningThenError = [
+      makeItem('t1', 1, { tool: tool('Bash', 'running', 'Bash sleep 10') }),
+      errored,
+    ]
+    expect(summarizeToolRun(runningThenError, { live: true })).toMatchObject({
+      running: true,
+      failed: true,
+      errorTitle: 'Command failed with exit code 1',
+    })
+    expect(summarizeToolRun(runningThenError, { live: false })).toMatchObject({
+      running: false,
+      failed: true,
+      errorTitle: 'Command failed with exit code 1',
+    })
   })
 })
 
