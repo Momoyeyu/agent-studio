@@ -9,6 +9,14 @@ import type {
   Task,
 } from '../../shared/types.ts'
 
+export {
+  isNodeDormant,
+  isNodeWakeable,
+  type NodePresence,
+  type NodePresenceInput,
+  resolveNodePresence,
+} from './workspace-badges.ts'
+
 // Per-collection revisions guard snapshot hydration against newer live events;
 // high-frequency `terminal` events intentionally never touch these counters (AGENTS.md invariant 6).
 export interface CollectionRevisions {
@@ -153,6 +161,7 @@ const applyTasksEvent = (
   handlers.syncPrunedMemory(collections.projects, nextTasks, collections.nodes)
 }
 
+// Physical PTY residency only: terminal attach, scrollback and process teardown depend on this.
 export const isNodeLiveStatus = (node: Pick<AgentNode, 'status'> | undefined): boolean =>
   node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
 
