@@ -130,18 +130,15 @@ const nodeRoutes: Record<string, RpcHandler> = {
       startup_command: body.startup_command === null ? null : optionalString(body.startup_command),
     })
   ),
-  'node.move': (ctx, body, { service }) => {
-    const rawPos = body.position
-    const position =
-      rawPos === 'before' || rawPos === 'after' || rawPos === 'inside' ? rawPos : 'inside'
-    return service.moveNode(
+  'node.move': (ctx, body, { service }) =>
+    service.moveNode(
       resolveTaskScope(ctx, body),
       targetOf(body),
-      body.parent === null ? null : String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
-      ctx.node?.id ?? null,
-      position
-    )
-  },
+      body.parent === null || body.root === true
+        ? null
+        : String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
+      ctx.node?.id ?? null
+    ),
   'node.start': (ctx, body, { service }) =>
     service.startNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
   'node.stop': (ctx, body, { service }) =>
