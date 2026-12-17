@@ -3,7 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Combobox, type ComboboxOption, cn, Field } from '@/ui'
 import type { CommandPreset, DiscoveredModel } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { resolveModelMismatchWarning } from '../../model-warning.ts'
 import { CliIcon } from '../icons.tsx'
+import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
 
 export const PresetPicker = ({
   id,
@@ -130,12 +132,14 @@ export const ModelCombobox = ({
 }) => {
   const [models, setModels] = useState<DiscoveredModel[]>([])
   const [defaultModel, setDefaultModel] = useState<string | null>(null)
+  const [loadedPresetId, setLoadedPresetId] = useState('')
 
   useEffect(() => {
     let cancelled = false
     if (!presetId) {
       setModels([])
       setDefaultModel(null)
+      setLoadedPresetId('')
       return
     }
     api
@@ -144,11 +148,13 @@ export const ModelCombobox = ({
         if (cancelled) return
         setModels(res.models)
         setDefaultModel(res.default_model)
+        setLoadedPresetId(presetId)
       })
       .catch(() => {
         if (cancelled) return
         setModels([])
         setDefaultModel(null)
+        setLoadedPresetId(presetId)
       })
     return () => {
       cancelled = true
@@ -156,6 +162,8 @@ export const ModelCombobox = ({
   }, [presetId])
 
   const options = useMemo(() => models.map(toModelOption), [models])
+  const mismatchWarning =
+    disabled || loadedPresetId !== presetId ? null : resolveModelMismatchWarning(value, models)
 
   return (
     <Field label="模型" htmlFor={id}>
@@ -172,6 +180,7 @@ export const ModelCombobox = ({
         countLabel="models"
         emptyMessage="输入自定义模型 ID"
       />
+      <ModelMismatchWarning message={mismatchWarning} className="mt-1.5" />
     </Field>
   )
 }
