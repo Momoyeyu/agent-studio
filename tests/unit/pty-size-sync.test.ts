@@ -167,4 +167,64 @@ describe('PtyManager size reconciliation', () => {
     expect(liveNode.cols).toBe(150)
     expect(liveNode.headless.cols).toBe(150)
   })
+
+  it('converges background PTYs to settled Stage columns after layout settles, keeping rows', async () => {
+    const { db, pty, node } = createFixture()
+    const peer = db.createNode({
+      task_id: node.task_id,
+      parent_id: null,
+      name: 'peer',
+      role: 'worker',
+      emoji: null,
+      preset_id: 'claude',
+      model: null,
+      mode: 'default',
+      startup_command: null,
+      cwd: node.cwd,
+      status: 'stopped',
+      session_id: null,
+      last_active_at: null,
+      exit_code: null,
+    }).node
+
+    const procs = new Map<string, FakeProc>()
+    let spawnIndex = 0
+    vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockImplementation(async (input) => {
+      const fake = createFakeProc()
+      fake.cols = input.cols
+      fake.rows = input.rows
+      const id = spawnIndex++ === 0 ? node.id : peer.id
+      procs.set(id, fake)
+      return fake as unknown as IPty
+    })
+
+    await pty.start(node.id)
+    await pty.start(peer.id)
+    const rootLive = pty.liveNodes.get(node.id)
+    const peerLive = pty.liveNodes.get(peer.id)
+    expect(rootLive).toBeDefined()
+    expect(peerLive).toBeDefined()
+    if (!rootLive || !peerLive) return
+
+    vi.useFakeTimers()
+    try {
+      // Simulate peer having been left at a narrow 70-col width from an older narrow Stage.
+      pty.resize(peer.id, 70, 30)
+      vi.advanceTimersByTime(300)
+      pty.resize(node.id, 130, 36)
+      expect(peerLive.cols).toBe(70)
+
+      vi.advanceTimersByTime(250)
+      expect(rootLive.cols).toBe(130)
+      expect(peerLive.cols).toBe(130)
+      expect(peerLive.rows).toBe(30)
+      expect(peerLive.headless.cols).toBe(130)
+      expect(procs.get(peer.id)?.resize).toHaveBeenLastCalledWith(130, 30)
+      // Per-node resize history now records the synced width for future restarts.
+      pty.resize(node.id, 130, 36)
+      expect(rootLive.headless.cols).toBe(130)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
