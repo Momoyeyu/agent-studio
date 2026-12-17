@@ -14,6 +14,7 @@ import {
 import type {
   AgentNode,
   CommandPreset,
+  CommandPresetInput,
   PermissionMode,
   PresetCapabilities,
   ResolvedLaunch,
@@ -28,10 +29,25 @@ import {
   resolveResumeTarget,
   stripImplicitContinueArgs,
 } from './launch-args.ts'
+import { assertModelSaveAllowed } from './model-validation.ts'
 
 export { inferPresetFromStartupCommand, splitCommandLine } from '../shared/presets.ts'
 
 const normalizeExecutable = normalizeExecutableName
+
+export const assertPresetModelSaveAllowed = (
+  input: Pick<CommandPresetInput, 'args' | 'env'>,
+  backendError?: unknown
+): void => {
+  const modelFlagIndex = (input.args ?? []).findIndex((arg) => arg === '--model' || arg === '-m')
+  const flagModel = modelFlagIndex >= 0 ? input.args?.[modelFlagIndex + 1] : undefined
+  const envModel =
+    input.env?.ANTHROPIC_MODEL ??
+    input.env?.OPENAI_MODEL ??
+    input.env?.CODEX_MODEL ??
+    input.env?.GEMINI_MODEL
+  assertModelSaveAllowed(flagModel ?? envModel ?? null, backendError)
+}
 
 export const presetLaunchString = (preset: CommandPreset): string =>
   [preset.command, ...preset.args].join(' ')
