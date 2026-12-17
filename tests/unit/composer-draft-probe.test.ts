@@ -1,0 +1,125 @@
+import { Terminal } from '@xterm/headless'
+import { afterEach, describe, expect, it } from 'vitest'
+import { stripAnsi } from '../../src/kernel/ansi.ts'
+import { probeComposerDraft } from '../../src/kernel/composer-draft-probe.ts'
+import { extractHeadlessViewportText } from '../../src/kernel/headless-text.ts'
+import { analyzeRenderedScreen } from '../../src/kernel/interaction-prompt.ts'
+
+const COLS = 56
+
+const pad = (content: string): string =>
+  content + ' '.repeat(Math.max(0, COLS - 2 - stripAnsi(content).length))
+
+const boxedComposer = (lines: string[], options: { above?: string[]; footer?: string } = {}) => {
+  const rule = '─'.repeat(COLS - 2)
+  const rows = [
+    '⏺ Done reviewing the lifecycle patch.',
+    ...(options.above ?? []),
+    `╭${rule}╮`,
+    ...lines.map((line) => `│${line}│`),
+    `╰${rule}╯`,
+    options.footer ?? '  ? for shortcuts',
+  ]
+  return `${rows.join('\r\n')}\r\n`
+}
+
+describe('probeComposerDraft', () => {
+  const terminals: Terminal[] = []
+
+  const render = async (ansi: string) => {
+    const term = new Terminal({ cols: COLS, rows: 20, allowProposedApi: true })
+    terminals.push(term)
+    await new Promise<void>((resolve) => term.write(ansi, resolve))
+    return term
+  }
+
+  afterEach(() => {
+    for (const term of terminals.splice(0)) term.dispose()
+  })
+
+  it('allows sleep for an empty boxed composer with idle footer', async () => {
+    const term = await render(boxedComposer([pad(' ❯ ')]))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+    expect(analyzeRenderedScreen(extractHeadlessViewportText(term), null).ready).toBe(true)
+  })
+
+  it.each([
+    ['SGR dim', '\x1b[2mTry "refactor the composer"\x1b[22m'],
+    ['bright-black 16-color', '\x1b[90mTry "refactor the composer"\x1b[39m'],
+    ['256-color dark gray', '\x1b[38;5;240mTry "refactor the composer"\x1b[39m'],
+    ['RGB dark gray', '\x1b[38;2;108;110;112mTry "refactor the composer"\x1b[39m'],
+  ])('ignores %s placeholder text so idle sessions can still sleep', async (_label, styled) => {
+    const term = await render(boxedComposer([pad(` ❯ ${styled}`)]))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+  })
+
+  it('detects plain default-foreground unsubmitted text', async () => {
+    const term = await render(boxedComposer([pad(' ❯ fix the flaky reconnect test')]))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+  })
+
+  it('detects light foreground text even when it is not dimmed', async () => {
+    const term = await render(boxedComposer([pad(' ❯ \x1b[38;2;210;210;210mplease wait\x1b[39m')]))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+  })
+
+  it('detects colored @file mentions followed by instructions as real text', async () => {
+    const term = await render(
+      boxedComposer([pad(' ❯ \x1b[38;5;33m@db.ts\x1b[39m check migrations')])
+    )
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+  })
+
+  it.each([
+    ['inverse video', '\x1b[7m[Image #1]\x1b[27m'],
+    ['explicit background color', '\x1b[48;5;236m[Image #1]\x1b[49m'],
+  ])('detects attachment chips rendered with %s', async (_label, chip) => {
+    const term = await render(boxedComposer([pad(` ❯ ${chip} `)]))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'chip' })
+  })
+
+  it('detects slash-command and @-mention autocomplete drafts', async () => {
+    const slash = await render(
+      boxedComposer([pad(' ❯ /comp')], {
+        above: ['  /compact  Compact conversation', '  /config   Open settings'],
+      })
+    )
+    expect(probeComposerDraft(slash)).toEqual({ hasDraft: true, reason: 'autocomplete' })
+    expect(analyzeRenderedScreen(extractHeadlessViewportText(slash), null).ready).toBe(false)
+
+    const mention = await render(boxedComposer([pad(' ❯ @auto-sl')]))
+    expect(probeComposerDraft(mention)).toEqual({ hasDraft: true, reason: 'autocomplete' })
+  })
+
+  it('detects queued-message hints above the composer', async () => {
+    const term = await render(
+      boxedComposer([pad(' ❯ ')], {
+        above: ['  1 message queued (press ctrl-x to edit)'],
+      })
+    )
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'queued' })
+  })
+
+  it('ignores the right box border on multi-line composers and detects CJK/emoji input', async () => {
+    const borderOnly = await render(boxedComposer([pad(' ❯ '), pad('   ')]))
+    expect(probeComposerDraft(borderOnly)).toEqual({ hasDraft: false })
+
+    const multiline = await render(
+      boxedComposer([pad(' ❯ 第一行草稿 🚀'), pad('   第二行继续输入')])
+    )
+    expect(probeComposerDraft(multiline)).toEqual({ hasDraft: true, reason: 'text' })
+  })
+
+  it('ignores box borders that sit left of the right edge after a terminal resize', async () => {
+    const term = await render(boxedComposer([pad(' ❯ \x1b[2mTry "resize me"\x1b[22m')]))
+    term.resize(96, 20)
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+  })
+
+  it('supports rule-delimited composers without box drawing characters', async () => {
+    const term = await render(
+      `⏺ Ready.\r\n${'─'.repeat(COLS)}\r\n❯ summarize the diff\r\n${'─'.repeat(COLS)}\r\n`
+    )
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+  })
+})

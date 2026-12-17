@@ -51,7 +51,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
-import { WakeDelivery } from './wake-delivery.ts'
+import type { WakeDelivery } from './wake-delivery.ts'
 import { cleanupManagedWorktrees, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
@@ -84,7 +84,6 @@ export class StudioService {
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
-  private fallbackWakeDelivery: WakeDelivery | null = null
 
   constructor(
     readonly db: StudioDb,
@@ -114,16 +113,7 @@ export class StudioService {
   }
 
   private get wakeDelivery(): WakeDelivery {
-    if (!this.fallbackWakeDelivery) {
-      this.fallbackWakeDelivery = new WakeDelivery({
-        db: this.db,
-        pty: this.pty,
-        emitNodes: (taskId) => this.emit.nodes(taskId),
-        onSessionIssue: (nodeId, issue, holderName) =>
-          this.handleSessionIssue(nodeId, issue, holderName),
-      })
-    }
-    return this.fallbackWakeDelivery
+    return this.pty.wakes
   }
 
   private get handoffCoordinator(): HandoffCoordinator {
