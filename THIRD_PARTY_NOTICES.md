@@ -16,7 +16,7 @@ by the third-party open-source project listed below.
 | --- | --- | --- |
 | `src/renderer/src/components/chat/chat-tool-meta.ts` | `src/shared/native-chat/tools/native-chat-tool-icon.ts`, `native-chat-tool-run-sentence.ts`, `native-chat-tool-run-header.ts` | Tool-name → category/glyph classification and run-sentence summarization adapted to Agent Studio's `ChatToolCallInfo` contract and Chinese UI copy |
 | `src/renderer/src/components/chat/chat-disclosure.ts` | `src/renderer/src/components/native-chat/messages/disclosure/native-chat-disclosure-store.ts` | Bounded, keyed disclosure-state store kept outside row components |
-| `src/renderer/src/components/chat/chat-turns.ts` | `src/shared/native-chat/transcript/folding/native-chat-work-run.ts`, `native-chat-tool-fold.ts` | Turn/work-run grouping and stable entry keys adapted to Agent Studio's `ChatTimelineItem` stream |
+| `src/renderer/src/components/chat/chat-turns.ts` | `src/shared/native-chat/transcript/folding/native-chat-work-run.ts`, `src/shared/native-chat/tools/native-chat-tool-fold.ts` | Turn/work-run grouping and stable entry keys adapted to Agent Studio's `ChatTimelineItem` stream |
 | `src/renderer/src/components/chat/chat-scroll.ts` | `src/renderer/src/components/native-chat/viewport/scroll/native-chat-autoscroll.ts` | Stick-to-bottom follow geometry, programmatic-scroll vs. reader-scroll discrimination, and reader gesture classification adapted into a framework-free controller |
 | `src/renderer/src/components/chat/use-chat-stick-to-bottom.ts` | `src/renderer/src/components/native-chat/viewport/scroll/native-chat-reader-scroll-input.ts` | Reader scroll input handlers (nested-scroller gesture routing, editable-target guard) adapted to Agent Studio's chat viewport hook |
 
