@@ -126,6 +126,15 @@ export interface TailIncrement {
   reset?: 'compact' | 'truncated'
 }
 
+const statStamp = (path: string): string => {
+  try {
+    const st = statSync(path)
+    return `${st.mtimeMs}:${st.size}`
+  } catch {
+    return ''
+  }
+}
+
 export class TranscriptTailer {
   private fd: number | null = null
   private dev = 0
@@ -134,8 +143,9 @@ export class TranscriptTailer {
   private partial = ''
   private droppingPartial = false
   private readonly isDoc: boolean
+  private readonly isSqlite: boolean
   private readonly seenDocItems = new Map<string, string>()
-  private lastDocMtimeMs = -1
+  private lastDocStamp = ''
 
   constructor(
     private readonly file: SafeTranscriptFile,
@@ -144,6 +154,7 @@ export class TranscriptTailer {
     private readonly readDoc?: () => ParsedChatItem[]
   ) {
     this.isDoc = Boolean(readDoc) || file.path.toLowerCase().endsWith('.json')
+    this.isSqlite = isSqliteChatPath(file.realPath)
     this.dev = file.stat.dev
     this.ino = file.stat.ino
     this.offset = this.isDoc ? 0 : startOffset
@@ -173,7 +184,7 @@ export class TranscriptTailer {
     this.partial = ''
     this.droppingPartial = false
     this.seenDocItems.clear()
-    this.lastDocMtimeMs = -1
+    this.lastDocStamp = ''
     if (this.readDoc) return
     if (!this.ensureOpen() || this.fd === null) return
     const size = fstatSync(this.fd).size
@@ -246,8 +257,11 @@ export class TranscriptTailer {
       if (this.fd === null && !this.readDoc) return { items: [], reset: 'compact' }
       return { items: this.isDoc ? this.readJsonDoc() : this.readAvailable(), reset: 'compact' }
     }
-    if (this.isDoc && this.lastDocMtimeMs === st.mtimeMs) return { items: [] }
-    this.lastDocMtimeMs = st.mtimeMs
+    if (this.isDoc) {
+      const stamp = `${st.mtimeMs}:${st.size}:${this.isSqlite ? statStamp(`${this.file.realPath}-wal`) : ''}`
+      if (stamp === this.lastDocStamp) return { items: [] }
+      this.lastDocStamp = stamp
+    }
     if (!this.isDoc && st.size < this.offset) {
       this.reopen()
       if (this.fd === null) return { items: [], reset: 'truncated' }
