@@ -60,6 +60,7 @@ describe('composer overlay metric parity (OC-P0-B)', () => {
       'text-[13.5px]',
       'leading-relaxed',
       'font-normal',
+      '[scrollbar-gutter:stable]',
     ]) {
       expect(COMPOSER_TEXT_METRICS_CLASS.split(' ')).toContain(token)
     }
