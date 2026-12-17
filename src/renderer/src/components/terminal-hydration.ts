@@ -70,8 +70,11 @@ export const hydrateTerminalSession = ({
     }
     session.hydrated = true
     session.hydrating = false
-    drainPendingChunks(session)
+    // Fit xterm to the live Stage grid (already sent to the PTY via reportEarlySize) BEFORE
+    // draining queued live chunks, so Ink cursor deltas replay at Stage cols instead of being
+    // soft-wrapped at snapshot.cols and reflowed afterwards.
     onHydrated()
+    drainPendingChunks(session)
   }
 
   void api
@@ -84,8 +87,8 @@ export const hydrateTerminalSession = ({
       session.queuedEndOffset = snapshot.total_chars
       resetTerminalSessionState(session)
       if (snapshot.cols && snapshot.rows && snapshot.cols >= 2 && snapshot.rows >= 2) {
-        // Hydrate serialized snapshots at the exact dimensions they were serialized for,
-        // then fit & sync to the live viewport after pending chunks drain.
+        // Hydrate serialized snapshots at their serialized dimensions; finish() fits to the
+        // live Stage grid via onHydrated() before draining queued live chunks.
         session.term.resize(snapshot.cols, snapshot.rows)
       } else if (isActive()) {
         syncTerminalSize({ container, term: session.term, fit: session.fit })

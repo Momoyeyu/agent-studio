@@ -28,6 +28,44 @@ export interface TerminalResizeSyncOptions {
 }
 
 const DEFAULT_MAX_RETRIES = 60
+export const STAGE_LAYOUT_SETTLE_MS = 300
+
+const isStagePanelDragging = () =>
+  typeof document !== 'undefined' && document.body?.style.cursor === 'col-resize'
+
+// Sidebar/Reports divider drags set col-resize on body; panel toggles and Suspense swaps emit
+// consecutive ResizeObserver frames. Foreground resizes stay live, while background PTYs only
+// receive a settled width once layout is quiet and no divider drag is active.
+export const createStageLayoutSettleGuard = (
+  onSettled: () => void,
+  delayMs = STAGE_LAYOUT_SETTLE_MS
+) => {
+  let quiet = true
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const check = () => {
+    timer = null
+    if (isStagePanelDragging()) {
+      timer = setTimeout(check, delayMs)
+      return
+    }
+    quiet = true
+    onSettled()
+  }
+
+  return {
+    isSettled: () => quiet && !isStagePanelDragging(),
+    notifyLayout: () => {
+      quiet = false
+      if (timer !== null) clearTimeout(timer)
+      timer = setTimeout(check, delayMs)
+    },
+    dispose: () => {
+      if (timer !== null) clearTimeout(timer)
+      timer = null
+    },
+  }
+}
 
 const isScreenPainted = (term: TerminalResizeTarget, cols: number) => {
   const screen = term.element?.querySelector('.xterm-screen')
