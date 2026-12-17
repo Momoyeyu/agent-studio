@@ -222,18 +222,23 @@ describe('StudioDb recovery persistence & crash fallback', () => {
     expect(db1.updateRecoverySettings({ auto_continue_interrupted: false })).toEqual({
       auto_restore_on_startup: true,
       auto_continue_interrupted: false,
+      auto_sleep_idle_minutes: 10,
     })
-    db1.updateRecoverySettings({ auto_restore_on_startup: false })
+    db1.updateRecoverySettings({ auto_restore_on_startup: false, auto_sleep_idle_minutes: 15 })
     expect(db1.getRecoverySettings()).toEqual({
       auto_restore_on_startup: false,
       auto_continue_interrupted: false,
+      auto_sleep_idle_minutes: 15,
     })
+    db1.updateRecoverySettings({ auto_sleep_idle_minutes: 0 })
+    expect(db1.getRecoverySettings()).toMatchObject({ auto_sleep_idle_minutes: 0 })
     db1.close()
 
     const db2 = openDb(dbPath, { resetActiveStatuses: true })
     expect(db2.getRecoverySettings()).toEqual({
       auto_restore_on_startup: false,
       auto_continue_interrupted: false,
+      auto_sleep_idle_minutes: 0,
     })
     db2.db
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
@@ -245,10 +250,12 @@ describe('StudioDb recovery persistence & crash fallback', () => {
     expect(db2.getRecoverySettings()).toEqual({
       auto_restore_on_startup: true,
       auto_continue_interrupted: true,
+      auto_sleep_idle_minutes: 10,
     })
     expect(db2.updateRecoverySettings({ auto_continue_interrupted: false })).toEqual({
       auto_restore_on_startup: true,
       auto_continue_interrupted: false,
+      auto_sleep_idle_minutes: 10,
     })
     db2.db
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')

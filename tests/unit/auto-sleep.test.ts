@@ -1,0 +1,426 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { IPty } from '@lydell/node-pty'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AutoSleepController } from '../../src/kernel/auto-sleep.ts'
+import { StudioDb } from '../../src/kernel/db.ts'
+import { upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
+import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
+import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
+import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import type { LiveNode } from '../../src/kernel/pty-types.ts'
+import { buildLaunchWithTranscriptGuard } from '../../src/kernel/session-resume-guard.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
+import type { AgentNode } from '../../src/shared/types.ts'
+
+const T0 = 1_700_000_000_000
+const SESSION_ID = '22222222-2222-4222-8222-222222222222'
+const COLS = 60
+
+const idleScreen = (input = '\x1b[2mTry "summarize the repo"\x1b[22m'): string => {
+  const rule = '─'.repeat(COLS)
+  return `⏺ Ready.\r\n${rule}\r\n❯ ${input}\r\n${rule}\r\n  ? for shortcuts\r\n`
+}
+
+const writeScreen = async (live: LiveNode, ansi: string): Promise<void> => {
+  live.headless.reset()
+  const written = new Promise<void>((resolve) => live.headless.write(ansi, resolve))
+  await vi.advanceTimersByTimeAsync(0)
+  await written
+}
+
+const createFakeProc = () => {
+  let exitListener: ((event: { exitCode: number; signal?: number }) => void) | undefined
+  const proc: IPty = {
+    pid: -1,
+    cols: COLS,
+    rows: 24,
+    process: 'fake-cli',
+    handleFlowControl: false,
+    onData: () => ({ dispose: () => {} }),
+    onExit: (listener) => {
+      exitListener = listener
+      return { dispose: () => {} }
+    },
+    resize: () => {},
+    clear: () => {},
+    write: () => {},
+    kill: () => exitListener?.({ exitCode: 0 }),
+    pause: () => {},
+    resume: () => {},
+  }
+  return proc
+}
+
+const tempDirs: string[] = []
+const openDbs: StudioDb[] = []
+
+const setup = async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'as-autosleep-'))
+  tempDirs.push(dir)
+  const db = new StudioDb(':memory:')
+  openDbs.push(db)
+  const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  pty.setFocusedNodes(new Set(['n-other']))
+  const project = db.createProject({ name: 'sleep', root_dir: dir })
+  const taskId = '11111111-1111-4111-8111-111111111111'
+  const base = {
+    task_id: taskId,
+    emoji: null,
+    preset_id: 'claude',
+    model: null,
+    mode: 'default',
+    startup_command: null,
+    cwd: dir,
+    unread_count: 0,
+    sort_order: 0,
+    last_active_at: null,
+    exit_code: null,
+  }
+  const root: AgentNode = {
+    ...base,
+    id: 'n-root',
+    parent_id: null,
+    name: 'leader',
+    role: 'leader',
+    status: 'idle',
+    session_id: '33333333-3333-4333-8333-333333333333',
+    created_at: T0,
+    updated_at: T0,
+  }
+  db.insertTaskWithRoot(
+    {
+      id: taskId,
+      project_id: project.id,
+      name: 'sleep-task',
+      root_node_id: root.id,
+      created_at: T0,
+      updated_at: T0,
+    },
+    root,
+    'root-auth-token'
+  )
+  const { node: worker } = db.createNode({
+    ...base,
+    id: 'n-worker',
+    parent_id: root.id,
+    name: 'worker',
+    role: 'worker',
+    status: 'idle',
+    session_id: SESSION_ID,
+  })
+  const { node: peer } = db.createNode({
+    ...base,
+    id: 'n-peer',
+    parent_id: root.id,
+    name: 'peer',
+    role: 'worker',
+    status: 'stopped',
+    session_id: null,
+  })
+  const attach = async (node: AgentNode, startedAt = T0, proc = createFakeProc()) => {
+    const live = createLiveNode(pty.screen, {
+      node,
+      incarnation: 1,
+      capabilities: PUBLIC_CLI_CAPABILITIES.claude ?? null,
+      freshSessionId: null,
+      proc,
+      initialSize: { cols: COLS, rows: 24 },
+      initialOffset: 0,
+      logPath: join(dir, `${node.id}.log`),
+      startedAt,
+      abortCapture: new AbortController(),
+      sessionCapture: null,
+      initialSessionId: node.session_id,
+    })
+    live.status = 'idle'
+    proc.onExit((event) => {
+      live.exitCode = event.exitCode
+      live.resolveExit()
+    })
+    pty.liveNodes.set(node.id, live)
+    await writeScreen(live, idleScreen())
+    return live
+  }
+  const live = await attach(worker)
+  const controller = new AutoSleepController({
+    db,
+    liveNodes: pty.liveNodes,
+    screen: pty.screen,
+    lifecycle: pty.lifecycle,
+    sessions: pty.sessions,
+    wakes: pty.wakes,
+    disconnects: pty.disconnects,
+    stopNode: (id) => pty.stop(id),
+    getSettings: () => db.getRecoverySettings(),
+  })
+  return { db, pty, project, worker, peer, live, attach, controller }
+}
+
+const advanceToIdleTtl = () => {
+  vi.setSystemTime(T0 + 11 * 60_000)
+}
+
+describe('AutoSleepController', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(T0)
+  })
+
+  afterEach(() => {
+    for (const db of openDbs.splice(0)) db.close()
+    for (const dir of tempDirs.splice(0)) {
+      if (dir.startsWith(join(tmpdir(), 'as-autosleep-')))
+        rmSync(dir, { recursive: true, force: true })
+    }
+    vi.useRealTimers()
+  })
+
+  it('1. blocks on key-level and screen-only drafts, then sleeps once cleared', async () => {
+    const { controller, pty, live, worker } = await setup()
+    advanceToIdleTtl()
+    live.promptDraft = 'half typed'
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    live.promptDraft = ''
+    await writeScreen(live, idleScreen('unsubmitted screen text'))
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('screen_draft')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    await writeScreen(live, idleScreen(''))
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+    controller.stop()
+  })
+
+  it('2. sleeps when the composer shows only a dim placeholder', async () => {
+    const { db, controller, pty, worker } = await setup()
+    advanceToIdleTtl()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+    expect(db.getNode(worker.id)?.status).toBe('stopped')
+    expect(db.getNode(worker.id)?.user_stopped).toBe(0)
+  })
+
+  it('3. blocks while IME composition is active or keys were pressed within the grace window', async () => {
+    const { controller, pty, live, worker } = await setup()
+    advanceToIdleTtl()
+    live.userComposing = true
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('key_draft')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    live.userComposing = false
+    live.lastUserKeyAt = Date.now() - 1_000
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('recent_key')
+    vi.setSystemTime(Date.now() + 6_000)
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+  })
+
+  it('4. blocks on pending messages, wake-delivery, deferred prompts, and active recovery', async () => {
+    const { db, controller, pty, live, worker, peer, project } = await setup()
+    advanceToIdleTtl()
+    const msg = db.insertMessage({
+      task_id: worker.task_id,
+      from_node_id: peer.id,
+      to_node_id: worker.id,
+      kind: 'send',
+      body: 'ping',
+    })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('pending_message')
+    db.setMessageDelivery(msg.id, 'delivered')
+
+    live.deferredPrompts.push({ text: 'queued prompt' })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('deferred_prompt')
+    live.deferredPrompts.length = 0
+
+    db.replaceRecoveryEntries([
+      {
+        node_id: worker.id,
+        task_id: worker.task_id,
+        project_id: project.id,
+        node_name: worker.name,
+        source: 'crash',
+        was_status: 'running',
+        needs_continue: false,
+        had_interaction: false,
+        session_id: SESSION_ID,
+        priority: 1,
+        state: 'pending',
+        error: null,
+        captured_at: T0,
+        continued_at: null,
+        updated_at: T0,
+      },
+    ])
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('recovery_active')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    db.replaceRecoveryEntries([])
+    db.updateNode(worker.id, { session_id: null })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('session_unbound')
+  })
+
+  it('5. blocks on interactive permission dialogs, busy spinners, and non-idle status', async () => {
+    const { controller, pty, live, worker } = await setup()
+    advanceToIdleTtl()
+    await writeScreen(
+      live,
+      'Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n'
+    )
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('screen_busy_or_prompt')
+
+    await writeScreen(live, '✻ Thinking… (5s · esc to interrupt)\r\n')
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('screen_busy_or_prompt')
+
+    await writeScreen(live, idleScreen())
+    live.status = 'running'
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('not_idle')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+  })
+
+  it('6. protects the focused node and fails safe when no focus subscriber is attached', async () => {
+    const { controller, pty, worker } = await setup()
+    advanceToIdleTtl()
+    pty.setFocusedNodes(new Set([worker.id]))
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    pty.clearFocusedNode()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    pty.setFocusedNodes(new Set(['n-other']))
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+  })
+
+  it('7. enforces minimum residency, cooldown, configurable TTL, and global off=0', async () => {
+    const { db, controller, pty, worker, live, attach } = await setup()
+    vi.setSystemTime(T0 + 30_000)
+    live.lastOutputAt = T0 - 700_000
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('min_residency')
+
+    vi.setSystemTime(T0 + 120_000)
+    live.lastOutputAt = Date.now() - 5 * 60_000
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('output_active')
+
+    db.updateRecoverySettings({ auto_sleep_idle_minutes: 3 })
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+
+    const revived = await attach(db.getNode(worker.id) as AgentNode, Date.now() - 120_000)
+    revived.lastOutputAt = Date.now() - 600_000
+    expect(controller.checkBlocker(revived, Date.now(), 180_000)).toBe('cooldown')
+
+    db.updateRecoverySettings({ auto_sleep_idle_minutes: 0 })
+    vi.setSystemTime(Date.now() + 3_600_000)
+    revived.startedAt = Date.now() - 3_600_000
+    revived.lastOutputAt = Date.now() - 3_600_000
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+  })
+
+  it('8. respects keep_awake and excludes session_issue, spawn_fault, and nonzero exits', async () => {
+    const { db, controller, pty, live, worker } = await setup()
+    advanceToIdleTtl()
+    db.updateNode(worker.id, { keep_awake: 1 })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('keep_awake')
+
+    db.updateNode(worker.id, { keep_awake: 0, session_issue: 'missing_transcript' })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('session_issue')
+
+    db.updateNode(worker.id, { session_issue: null })
+    pty.lifecycle.markSpawnFault(worker.id)
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('session_issue')
+
+    const guard = pty.lifecycle.beginStart(worker.id)
+    pty.lifecycle.clear(worker.id, guard.incarnation)
+    live.exitCode = 1
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+  })
+
+  it('9. sleep preserves session_id, open segment, user_stopped=0, drafts, and blocks peer claims', async () => {
+    const { db, controller, pty, worker, peer } = await setup()
+    advanceToIdleTtl()
+    upsertNodeDraft(db.db, peer.id, peer.task_id, 'peer draft')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+
+    const after = db.getNode(worker.id)
+    expect(after?.session_id).toBe(SESSION_ID)
+    expect(after?.user_stopped).toBe(0)
+    expect(after?.status).toBe('stopped')
+    const segment = db
+      .prepare('SELECT ended_at FROM node_session_segments WHERE node_id = ? AND session_id = ?')
+      .get(worker.id, SESSION_ID) as { ended_at: number | null } | undefined
+    expect(segment?.ended_at).toBeNull()
+    const draft = db.prepare('SELECT content FROM node_drafts WHERE node_id = ?').get(peer.id) as {
+      content: string
+    }
+    expect(draft.content).toBe('peer draft')
+
+    const claim = claimNodeSession(db, peer.id, SESSION_ID)
+    if (claim.ok) throw new Error('expected sleeping owner to block peer claim')
+    expect(claim.reason).toBe('claimed')
+    if (claim.reason === 'claimed') expect(claim.holder.id).toBe(worker.id)
+  })
+
+  it('10. wake marks starting before spawn, resumes the exact session_id, and delivers after ready', async () => {
+    const { db, controller, pty, worker, peer, attach } = await setup()
+    advanceToIdleTtl()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+
+    const events: string[] = []
+    const startSpy = vi.spyOn(pty, 'start').mockImplementation(async (id) => {
+      events.push(`start:${db.getNode(id)?.status}`)
+      const node = db.getNode(id) as AgentNode
+      const launch = buildLaunchWithTranscriptGuard(db, node, { resume: true })
+      events.push(`resume:${launch.args.join(' ')}`)
+      await attach({ ...node, status: 'idle' }, Date.now())
+      db.updateNode(id, { status: 'idle' })
+    })
+    const readySpy = vi.spyOn(pty, 'waitUntilReadyForRecovery').mockImplementation(async () => {
+      events.push('ready')
+      return { ready: true, incarnation: 1 }
+    })
+    const submitSpy = vi
+      .spyOn(pty, 'submitPrompt')
+      .mockImplementation(async (_id, _text, options) => {
+        events.push('deliver')
+        options?.onDelivered?.()
+        return 'delivered'
+      })
+    const msg = db.insertMessage({
+      task_id: worker.task_id,
+      from_node_id: peer.id,
+      to_node_id: worker.id,
+      kind: 'send',
+      body: 'wake up',
+    })
+    const result = await pty.wakes.deliverMessage({
+      target: db.getNode(worker.id) as AgentNode,
+      messageId: msg.id,
+      payload: 'wake up',
+      fromNode: peer,
+      kind: 'send',
+    })
+    expect(result.delivery).toBe('delivered')
+    expect(events[0]).toBe('start:starting')
+    expect(events[1]).toContain(SESSION_ID)
+    expect(events.indexOf('deliver')).toBeGreaterThan(events.indexOf('ready'))
+    expect(db.getNode(worker.id)?.user_stopped).toBe(0)
+    expect(db.getNode(worker.id)?.session_id).toBe(SESSION_ID)
+    expect(startSpy).toHaveBeenCalledOnce()
+    expect(readySpy).toHaveBeenCalledOnce()
+    expect(submitSpy).toHaveBeenCalledOnce()
+  })
+})
