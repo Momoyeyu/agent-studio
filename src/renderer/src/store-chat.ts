@@ -11,6 +11,7 @@ import {
   reconcileChatEchoes,
   refreshEchoStatuses,
 } from './components/chat/chat-echo.ts'
+import { usesLiveFallbackScreen } from './components/chat/chat-fallback-screen.ts'
 
 export interface ChatAttachment {
   filePath: string
@@ -159,7 +160,10 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
       ? (event.segments as ChatSessionSegment[])
       : undefined
     const fallbackScreen =
-      typeof event.fallback_screen === 'string' ? event.fallback_screen : undefined
+      typeof event.fallback_screen === 'string' &&
+      usesLiveFallbackScreen(getNodeChatState(nodeId).capability)
+        ? event.fallback_screen
+        : undefined
     applyItems(nodeId, items, segments, undefined, fallbackScreen)
   } else if (event.type === 'chat_reset') {
     const segment = event.segment as ChatSessionSegment | undefined
@@ -185,7 +189,9 @@ const applySubscribeResult = (nodeId: string, result: ChatSubscribeResult) => {
     reason: result.reason,
     loading: false,
     segments: mergeChatSegments(result.segments ?? [], current.segments),
-    fallbackScreen: isFallback ? (result.fallback_screen ?? null) : null,
+    fallbackScreen: usesLiveFallbackScreen(result.capability)
+      ? (result.fallback_screen ?? null)
+      : null,
     ...(isFallback ? { echoes: [] } : {}),
   })
   if (page) {
