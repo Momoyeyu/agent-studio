@@ -104,3 +104,17 @@ export class PtyLifecycle {
     await Promise.allSettled([...this.inFlightStarts])
   }
 }
+
+export const createSpawnFaultHandler =
+  (
+    db: Pick<StudioDb, 'updateNode' | 'getNode'>,
+    lifecycle: Pick<PtyLifecycle, 'isClosed' | 'markSpawnFault'>,
+    onNodesChanged: (taskId: string) => void
+  ) =>
+  (nodeId: string, fault: SpawnErrorClassification): void => {
+    if (lifecycle.isClosed) return
+    applyLocalServiceSpawnFault(db, nodeId, fault)
+    lifecycle.markSpawnFault(nodeId)
+    const taskId = db.getNode(nodeId)?.task_id
+    if (taskId) onNodesChanged(taskId)
+  }
