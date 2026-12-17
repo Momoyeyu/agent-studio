@@ -158,3 +158,13 @@ export const summarizeChatProcess = (
   const label = items.length === 1 && first ? stepSummary(first) : `${items.length} 个步骤`
   return { label, running: false, failed, ...(errorTitle ? { errorTitle } : {}) }
 }
+
+export const shouldShowTurnIndicator = (
+  entries: readonly ChatTimelineEntry[],
+  turnActive: boolean
+): boolean => {
+  if (!turnActive) return false
+  const tail = entries[entries.length - 1]
+  if (tail?.kind === 'process' && summarizeChatProcess(tail.items).running) return false
+  return true
+}
