@@ -34,8 +34,8 @@ const isGrayPlaceholderColor = (mode: number, color: number): boolean => {
 }
 
 const isRealInputCell = (cell: IBufferCell, chars: string): ComposerDraftReason | null => {
-  if (cell.isInverse() !== 0 || cell.getBgColorMode() !== 0) return 'chip'
   if (!chars.trim() || cell.isDim() !== 0) return null
+  if (cell.isInverse() !== 0 || cell.getBgColorMode() !== 0) return 'chip'
   const fgMode = cell.getFgColorMode()
   if (fgMode === 0) return 'text'
   return isGrayPlaceholderColor(fgMode, cell.getFgColor()) ? null : 'text'
