@@ -1,3 +1,4 @@
+import { sortAgentNodes } from '../shared/node-sort.ts'
 import type {
   AgentNode,
   NodeInteractionState,
@@ -21,7 +22,7 @@ export const printTree = (taskName: string, nodes: AgentNode[]) => {
   }
   console.log(`${taskName}`)
   const walk = (parentId: string | null, prefix: string) => {
-    const children = byParent.get(parentId) ?? []
+    const children = sortAgentNodes(byParent.get(parentId) ?? [])
     children.forEach((node, index) => {
       const last = index === children.length - 1
       const branch = last ? '└─' : '├─'
@@ -96,7 +97,7 @@ Usage:
                  [--note "..."] [--no-handoff]
   studio start <target> | stop <target>
   studio rename <target> <new-name>
-  studio move <target> --parent <new-parent>
+  studio move <target> --parent <new-parent> | --root
   studio delete <target> [--recursive]
   studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]
   studio skill install
