@@ -111,9 +111,13 @@ export interface NodeSettingsDraft {
   model: string
   mode: PermissionMode
   startupCommand: string
+  keepAwake: boolean
 }
 
 export type NodeSettingsPatch = Omit<UpdateNodeSettingsInput, 'task_id' | 'target'>
+
+export const isNodeKeepAwake = (node: Pick<AgentNode, 'keep_awake'>): boolean =>
+  node.keep_awake === 1
 
 export const buildNodeSettingsPatch = (draft: NodeSettingsDraft): NodeSettingsPatch => {
   const startupCommand = draft.startupCommand.trim() || null
@@ -125,6 +129,7 @@ export const buildNodeSettingsPatch = (draft: NodeSettingsDraft): NodeSettingsPa
     model: usingCustomCommand ? null : draft.model.trim() || null,
     mode: usingCustomCommand ? 'default' : draft.mode,
     startup_command: startupCommand,
+    keep_awake: draft.keepAwake,
   }
 }
 
