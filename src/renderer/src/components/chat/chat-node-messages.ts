@@ -51,6 +51,15 @@ export const outgoingDeliveryStatus = (
   return null
 }
 
+export const isEmptySystemTombstone = (item: ChatTimelineItem): boolean =>
+  item.kind === 'system' &&
+  !item.text.trim() &&
+  !item.divider &&
+  !item.error &&
+  !item.deliveries?.length &&
+  !item.outgoing &&
+  !item.tool
+
 const isTurnBoundary = (item: ChatTimelineItem): boolean =>
   item.kind === 'user' ||
   item.kind === 'system' ||
@@ -111,6 +120,7 @@ export const buildChatEntries = (
     cluster = []
   }
   for (const item of items) {
+    if (isEmptySystemTombstone(item)) continue
     if (isStandalone(item) || (cluster.length > 0 && item.segment_id !== segmentId)) {
       flushCluster()
     }
