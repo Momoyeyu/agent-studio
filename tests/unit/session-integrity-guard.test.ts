@@ -42,6 +42,7 @@ const makeDir = (prefix: string) => {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   for (const db of dbs.splice(0)) db.close()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -476,6 +477,12 @@ describe('BUG-C launch command pinning & startup lock', () => {
   it('rewrites preset and simple-command bare -c/--continue to --resume <id>, and locks when unpinned', () => {
     const cwd = makeDir('studio-bugc-cwd-')
     const otherCwd = makeDir('studio-bugc-other-')
+    const configDir = makeDir('studio-bugc-claude-')
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir)
+    const transcriptDir = join(configDir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+    mkdirSync(transcriptDir, { recursive: true })
+    writeFileSync(join(transcriptDir, 'sess-root.jsonl'), '')
+    writeFileSync(join(transcriptDir, 'sess-peer.jsonl'), '')
     const db = new StudioDb(':memory:')
     dbs.push(db)
     const { root, addNode } = seedTask(db, cwd, 't-a')

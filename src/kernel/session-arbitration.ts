@@ -168,6 +168,42 @@ const deferByPrompts = (
   return selfStartupResume || pendingPeers.length > 0
 }
 
+const hasExclusiveUserPrompt = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[],
+  userPrompts: readonly string[] | undefined
+): boolean => {
+  if (!userPrompts || userPrompts.length === 0) return false
+  const exclusive = (peer: SessionPeerState) =>
+    peer.recentPrompts?.filter((item) => !item.autoRecovery)
+  if (
+    peers.some((peer) =>
+      matchRecentSessionPrompt(userPrompts, exclusive(peer), peer.startedAt - SESSION_CLOCK_SKEW_MS)
+    )
+  ) {
+    return false
+  }
+  return matchRecentSessionPrompt(
+    userPrompts,
+    exclusive(self),
+    self.startedAt - SESSION_CLOCK_SKEW_MS
+  )
+}
+
+const shouldDeferWithoutPeers = (
+  self: SessionPeerState,
+  selfSwitch: boolean,
+  candidate: SessionCaptureCandidate
+): boolean => {
+  const anchor = selfSwitch ? self.lastSessionSignalAt : self.startedAt
+  if (candidate.mtimeMs < anchor - SESSION_CLOCK_SKEW_MS) return true
+  if (!self.boundSessionId || selfSwitch) return false
+  // A bound node never adopts an unrelated file on mtime alone, even with no live peers:
+  // only a verified fork/compact of its own transcript advances session_id without /clear.
+  if (candidate.source === 'stdout') return true
+  return !(candidate.lineageMatch && Boolean(self.boundSessionId))
+}
+
 export const shouldDeferSameCwdSessionCandidate = (
   self: SessionPeerState,
   peers: readonly SessionPeerState[],
@@ -176,17 +212,29 @@ export const shouldDeferSameCwdSessionCandidate = (
 ): boolean => {
   if (candidate.id === self.boundSessionId) return false
   if (peers.some((peer) => isPeerExpectingSession(peer, candidate.id, now))) return true
-  if (peers.length === 0) return false
-
-  // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
-  // waiting for the initial bind; if a wrapper dropped the flag, fall back to content matching.
-  if (self.expectedInitialSessionId && !self.boundSessionId && !self.hasCapturedSessionSinceStart) {
-    if (candidate.id === self.expectedInitialSessionId) return false
-    if (now - self.startedAt < EXPECTED_SESSION_GRACE_MS) return true
-  }
 
   const selfInitial = !self.boundSessionId && !self.hasCapturedSessionSinceStart
   const selfSwitch = isPeerSwitchPending(self, now)
+
+  // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
+  // waiting for the initial bind; if a wrapper dropped the flag, fall back to exclusive user
+  // prompt proof after the grace window, never to directory mtime.
+  if (self.expectedInitialSessionId && selfInitial && self.lastSessionSignalAt <= self.startedAt) {
+    if (candidate.id === self.expectedInitialSessionId) return false
+    if (now - self.startedAt >= EXPECTED_SESSION_GRACE_MS && peers.length > 0) {
+      return !hasExclusiveUserPrompt(self, peers, candidate.userPrompts)
+    }
+    return true
+  }
+
+  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
+  if (candidate.parentId) {
+    if (candidate.parentId === self.boundSessionId) return false
+    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
+  }
+
+  if (peers.length === 0) return shouldDeferWithoutPeers(self, selfSwitch, candidate)
+
   // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
   // node. agy/gemini/qwen/kimi/opencode resume the exact same session in place rather than
   // forking on startup, so bound nodes on those brands never adopt a sibling's new session.
@@ -196,11 +244,6 @@ export const shouldDeferSameCwdSessionCandidate = (
     !self.hasCapturedSessionSinceStart &&
     !selfSwitch
 
-  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
-  if (candidate.parentId) {
-    if (candidate.parentId === self.boundSessionId) return false
-    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
-  }
   // A settled node must not claim a fork of its own file that another node resumed; startup-resume
   // siblings whose bound files share the candidate's tip fall through to prompt evidence instead
   // of mutually vetoing. An exclusive lineage match (no startup-resuming sibling shares the tip)
