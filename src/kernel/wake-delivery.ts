@@ -275,7 +275,7 @@ const hasActiveUserDraft = (liveNode: LiveNode): boolean =>
   liveNode.promptDraft.trim().length > 0
 
 export class DisconnectRecovery {
-  private readonly monitors = new Map<string, DisconnectMonitor>()
+  private readonly monitors = new Map<string, { owner: LiveNode; monitor: DisconnectMonitor }>()
 
   constructor(private readonly deps: DisconnectRecoveryDeps) {}
 
@@ -289,26 +289,28 @@ export class DisconnectRecovery {
     }
   }
 
-  attach(nodeId: string): void {
-    this.monitors.set(nodeId, createDisconnectMonitor())
+  attach(owner: LiveNode): void {
+    this.monitors.set(owner.nodeId, { owner, monitor: createDisconnectMonitor() })
   }
 
-  release(nodeId: string): void {
-    this.monitors.delete(nodeId)
+  release(owner: LiveNode): void {
+    if (this.monitors.get(owner.nodeId)?.owner === owner) this.monitors.delete(owner.nodeId)
   }
 
   noteOutput(nodeId: string, data: string): void {
-    this.monitors.get(nodeId)?.noteOutput(data)
+    this.monitors.get(nodeId)?.monitor.noteOutput(data)
   }
 
   shouldRecoverOnIdle(nodeId: string): boolean {
-    return this.monitors.get(nodeId)?.shouldRecoverOnIdle() ?? false
+    return this.monitors.get(nodeId)?.monitor.shouldRecoverOnIdle() ?? false
   }
 
   onIdle(nodeId: string): void {
     const liveNode = this.deps.liveNodes.get(nodeId)
-    const monitor = this.monitors.get(nodeId)
-    if (!liveNode || liveNode.userStopped || !this.shouldRecoverOnIdle(nodeId) || !monitor) return
+    const entry = this.monitors.get(nodeId)
+    if (!liveNode || liveNode.userStopped || !entry || entry.owner !== liveNode) return
+    const { monitor } = entry
+    if (!monitor.shouldRecoverOnIdle()) return
     const node = this.deps.db.getNode(nodeId)
     if (!node || node.user_stopped === 1 || node.session_issue) return
     if (!this.deps.lifecycle.canAutoRestart(nodeId)) return

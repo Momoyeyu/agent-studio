@@ -78,6 +78,14 @@ describe('probeComposerDraft', () => {
     expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'chip' })
   })
 
+  it('ignores inverse-video blank software cursors while still flagging non-blank inverse chips', async () => {
+    const cursor = await render(boxedComposer([pad(' ❯ \x1b[7m \x1b[27m')]))
+    expect(probeComposerDraft(cursor)).toEqual({ hasDraft: false })
+
+    const chip = await render(boxedComposer([pad(' ❯ \x1b[7m[Image #1]\x1b[27m ')]))
+    expect(probeComposerDraft(chip)).toEqual({ hasDraft: true, reason: 'chip' })
+  })
+
   it('detects slash-command and @-mention autocomplete drafts', async () => {
     const slash = await render(
       boxedComposer([pad(' ❯ /comp')], {
