@@ -8,6 +8,7 @@ export interface TranscriptModelRecord {
   model: string
   byteOffset: number
   timestampMs: number | null
+  fromCommand?: boolean
 }
 
 const cleanTranscriptModel = (value: unknown): string | null => {
@@ -43,7 +44,11 @@ const modelFromRecord = (brand: string, obj: Record<string, unknown>): string | 
   const payload = asObj(obj.payload)
 
   if (brand === 'claude') {
-    return type === 'assistant' ? cleanTranscriptModel(message?.model) : null
+    if (type === 'assistant') return cleanTranscriptModel(message?.model)
+    if (type === 'user' || obj.isMeta === true) {
+      return modelFromCommandStdout(message?.content ?? obj.content)
+    }
+    return null
   }
   if (brand === 'codex') {
     if (type === 'turn_context' || type === 'session_meta') {
@@ -87,7 +92,12 @@ const modelFromJsonDocument = (
       if (!item) continue
       const model = modelFromRecord(brand, item)
       if (model) {
-        return { model, byteOffset: -1, timestampMs: parseRecordTimestamp(item) }
+        return {
+          model,
+          byteOffset: -1,
+          timestampMs: parseRecordTimestamp(item),
+          fromCommand: brand === 'claude' && (item.type === 'user' || item.isMeta === true),
+        }
       }
     }
   }
@@ -123,7 +133,12 @@ const modelFromJsonlTail = (
       if (!record) continue
       const model = modelFromRecord(brand, record)
       if (model) {
-        return { model, byteOffset: lineStartByte, timestampMs: parseRecordTimestamp(record) }
+        return {
+          model,
+          byteOffset: lineStartByte,
+          timestampMs: parseRecordTimestamp(record),
+          fromCommand: brand === 'claude' && (record.type === 'user' || record.isMeta === true),
+        }
       }
     } catch {
       // Skip partially flushed trailing line.
@@ -172,17 +187,90 @@ export const readTranscriptModelRecord = (
 export const extractTranscriptModel = (file: string, brand: string): string | null =>
   readTranscriptModelRecord(file, brand)?.model ?? null
 
-const LINE_PREFIX = String.raw`(?:^|\r?\n)[\s⏺⎿✓✔•●◆▪│|›»>*-]*`
-const EXPLICIT_MODEL_SWITCH_RE = new RegExp(
-  `${LINE_PREFIX}(?:` +
-    String.raw`(?:set|switched|changed|updated)\s+(?:the\s+)?model\s+to\s+|` +
-    String.raw`model\s+(?:set|changed|switched|updated)\s+to\s+|` +
-    String.raw`switched\s+to\s+(?:the\s+)?model\s+|` +
-    String.raw`(?:now\s+)?using\s+model\s*:?\s+` +
-    String.raw`)([^\r\n]+)`,
+const ESC = '\u001b'
+const BEL = '\u0007'
+const SGR_SOURCE = `${ESC}\\[[0-?]*[ -/]*m`
+const OSC_SOURCE = `${ESC}\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)`
+const DCS_SOURCE = `${ESC}[PX^_][^${ESC}]*${ESC}\\\\`
+
+// Ink full-screen repaints separate visual rows with cursor moves / erases (CSI H, K, J, A-F,
+// ?25l, ...) rather than CR/LF. Turn those into newlines while keeping SGR styling and OSC
+// hyperlinks inline so styled phrases are never split mid-sentence.
+const TUI_ROW_BREAK_RE = new RegExp(
+  `${ESC}\\[[0-?]*[ -/]*[@-ln-~]|${ESC}[DEHM7-8c=><NO]|[\\u0000-\\u0007\\u000b\\u000c\\u000e-\\u001a\\u001c-\\u001f\\u007f]`,
+  'g'
+)
+const INLINE_ANSI_RE = new RegExp(`${SGR_SOURCE}|${OSC_SOURCE}|${DCS_SOURCE}`, 'g')
+const TRAILING_INLINE_ANSI_RE = new RegExp(`(?:${SGR_SOURCE}|${OSC_SOURCE}|${DCS_SOURCE})\\s*$`)
+
+export const normalizeModelOutputLines = (raw: string): string =>
+  raw.replace(INLINE_ANSI_RE, '').replace(TUI_ROW_BREAK_RE, '\n').replace(/\r\n?/g, '\n')
+
+const SWITCH_VERB_SOURCE =
+  '(?:' +
+  String.raw`(?:set|switched|changed|updated)\s+(?:the\s+)?model\s+to\s+|` +
+  String.raw`model\s+(?:set|changed|switched|updated)\s+to\s+|` +
+  String.raw`switched\s+to\s+(?:the\s+)?model\s+|` +
+  String.raw`(?:now\s+)?using\s+model\s*:?\s+` +
+  ')'
+const SWITCH_VERB_RE = new RegExp(SWITCH_VERB_SOURCE, 'i')
+const GLYPH_SWITCH_RE = new RegExp(
+  String.raw`(?:^|\n)[\s│|]*[⏺⎿✓✔›»◆]\s*${SWITCH_VERB_SOURCE}([^\n]+)`,
   'gi'
 )
-const CODEX_BARE_MODEL_RE = new RegExp(`${LINE_PREFIX}model:\\s*([A-Za-z0-9][^\\r\\n]*)`, 'gi')
+const COMMAND_SWITCH_RE = new RegExp(
+  String.raw`(?:^|\n)[\s⏺⎿✓✔•●◆▪│|›»>*-]*${SWITCH_VERB_SOURCE}([^\n]+)`,
+  'gi'
+)
+const CODEX_BARE_MODEL_RE = /(?:^|\n)[\s│|›»>-]*model:\s*([A-Za-z0-9][^\n]*)/gi
+const LOCAL_COMMAND_STDOUT_RE = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/i
+
+const COMPLETE_SWITCH_TAIL_RE = /\b(?:sessions?|saved|applied|updated)\.?\s*$/i
+const DANGLING_CONNECTOR_RE =
+  /\b(?:and|as|at|by|for|from|in|of|the|to|your|new|saved|default|will|be)$/i
+const TRAILING_CONNECTOR_RE =
+  /\s+(?:and|as|at|by|for|from|in|of|the|to|your|new|saved|default|will|be)$/i
+const SUFFIX_CONTINUATION_RE =
+  /\b(?:saved\s+as|default\s+for|new\s+sessions?|for\s+(?:this|new|all|future)\s+sessions?)\b/i
+const WRAP_CONTINUATION_RE = /^\s+[A-Za-z0-9]/
+
+export const shouldFlushModelOutputTail = (rawChunk: string, pendingTail: string): boolean =>
+  pendingTail.length > 0 &&
+  (TRAILING_INLINE_ANSI_RE.test(rawChunk) || COMPLETE_SWITCH_TAIL_RE.test(pendingTail.trimEnd()))
+
+const shouldJoinWrapLine = (current: string, next: string): boolean => {
+  if (COMPLETE_SWITCH_TAIL_RE.test(current) || !WRAP_CONTINUATION_RE.test(next)) return false
+  return (
+    current.endsWith('-') ||
+    DANGLING_CONNECTOR_RE.test(current) ||
+    SUFFIX_CONTINUATION_RE.test(next)
+  )
+}
+
+// Rejoin confirmation sentences that soft-wrapped across terminal rows at spaces or hyphens.
+const unwrapSwitchLines = (text: string): string => {
+  const out: string[] = []
+  let joins = 0
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    const prev = out[out.length - 1]
+    if (
+      prev !== undefined &&
+      joins < 3 &&
+      prev.length + line.length <= 400 &&
+      SWITCH_VERB_RE.test(prev) &&
+      shouldJoinWrapLine(prev, line)
+    ) {
+      const glue = prev.endsWith('-') ? '' : ' '
+      out[out.length - 1] = `${prev}${glue}${line.trim()}`
+      joins += 1
+      continue
+    }
+    joins = 0
+    out.push(line)
+  }
+  return out.join('\n')
+}
 
 const cutBefore = (text: string, re: RegExp): string => {
   const idx = text.search(re)
@@ -198,10 +286,11 @@ const cleanSwitchedModelCandidate = (raw: string): string | null => {
     /[\r\n│╭╮╰╯┄┈─]/,
     /\s+[·•|—–]\s+/,
     /\s{2,}(?=[❯>⏺])/,
+    TRAILING_CONNECTOR_RE,
   ]) {
     cut = cutBefore(cut, stop)
   }
-  const text = cut.replace(/^["'`]+|["'`.,;:!]+$/g, '').trim()
+  const text = cut.replace(/^["'`]+|["'`.,;:!-]+$/g, '').trim()
   if (!text || text.length > 120 || text.startsWith('<')) return null
   if (/\b(?:not\s+found|invalid|unknown\s+model|usage:|error)\b/i.test(text)) return null
   return text
@@ -227,14 +316,30 @@ export const extractModelSwitchFromOutput = (
   options?: { hasModelCommandSignal?: boolean }
 ): ModelSwitchOutputMatch | null => {
   if (!text || brand === 'agy' || brand === 'opencode') return null
-  const explicit = lastModelMatch(text, EXPLICIT_MODEL_SWITCH_RE)
+  const unwrapped = unwrapSwitchLines(normalizeModelOutputLines(text))
+  const explicit = lastModelMatch(
+    unwrapped,
+    options?.hasModelCommandSignal ? COMMAND_SWITCH_RE : GLYPH_SWITCH_RE
+  )
   const bare =
     brand === 'codex' && options?.hasModelCommandSignal
-      ? lastModelMatch(text, CODEX_BARE_MODEL_RE)
+      ? lastModelMatch(unwrapped, CODEX_BARE_MODEL_RE)
       : null
   if (explicit && (!bare || explicit.end > bare.end)) {
     return { model: explicit.model, explicit: true }
   }
   if (bare) return { model: bare.model, explicit: false }
+  return null
+}
+
+const modelFromCommandStdout = (content: unknown): string | null => {
+  const texts = Array.isArray(content) ? content.map((part) => asObj(part)?.text) : [content]
+  for (const text of texts) {
+    if (typeof text !== 'string') continue
+    const inner = text.match(LOCAL_COMMAND_STDOUT_RE)?.[1]
+    if (!inner) continue
+    const match = extractModelSwitchFromOutput(inner, 'claude', { hasModelCommandSignal: true })
+    if (match) return cleanTranscriptModel(match.model)
+  }
   return null
 }
