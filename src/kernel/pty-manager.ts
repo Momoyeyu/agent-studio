@@ -34,7 +34,7 @@ import {
   createViewportWidthSync,
   normalizeGridSize,
 } from './viewport-width-sync.ts'
-import { DisconnectRecovery } from './wake-delivery.ts'
+import { DisconnectRecovery, WakeDelivery } from './wake-delivery.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -53,12 +53,10 @@ export class PtyManager {
   private readonly processes: PtyProcessSupervisor
   readonly lifecycle = new PtyLifecycle()
   readonly spawnScheduler: SpawnScheduler
-  private readonly disconnects: DisconnectRecovery
+  readonly disconnects: DisconnectRecovery
+  readonly wakes: WakeDelivery
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
-  private lastKnownSize: { cols: number; rows: number } = {
-    cols: DEFAULT_COLS,
-    rows: DEFAULT_ROWS,
-  }
+  private lastKnownSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
   private readonly syncViewportWidth = createViewportWidthSync(this)
 
   constructor(
@@ -75,16 +73,19 @@ export class PtyManager {
     this.spawnScheduler = new SpawnScheduler(options.spawnScheduler)
     const recoveryDeps = { db, liveNodes: this.liveNodes, lifecycle: this.lifecycle, manager: this }
     this.disconnects = new DisconnectRecovery(recoveryDeps)
+    this.wakes = new WakeDelivery({
+      db,
+      pty: this,
+      emitNodes: events.onNodesChanged,
+      onSessionIssue: (id, issue, holder) => events.onSessionIssue?.(id, issue, holder),
+    })
     this.output = new PtyOutputPipeline(db, events.onTerminal, (id) => this.liveNodes.get(id))
-    this.screen = new HeadlessScreenManager(
-      this.liveNodes,
-      (entry) => this.output.bufferText(entry),
-      stripTerminalQueries
-    )
+    const bufferText = (entry: LiveNode) => this.output.bufferText(entry)
+    this.screen = new HeadlessScreenManager(this.liveNodes, bufferText, stripTerminalQueries)
     this.sessions = new SessionBindingArbiter(
       db,
       this.liveNodes,
-      (entry) => this.output.bufferText(entry),
+      bufferText,
       events.onNodesChanged,
       (node, text) => this.output.appendNotice(node, text),
       this.lifecycle
@@ -499,6 +500,7 @@ export class PtyManager {
     proc.onData((data) => {
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
       liveNode.hasPtyOutput = true
+      liveNode.lastOutputAt = Date.now()
       const out = liveNode.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
       liveNode.emittedReset = true
       this.screen.queueWrite(liveNode, out)

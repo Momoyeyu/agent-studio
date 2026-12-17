@@ -149,6 +149,7 @@ studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> de
 ```bash
 studio start <target>              # Start a stopped node's PTY
 studio stop <target>               # Stop a node's PTY
+studio restart <target>            # Restart a node's PTY keeping its session
 studio rename <target> <new-name>  # Rename a node
 studio move <target> --parent <new-parent>   # (alias: reparent) Move under a new parent
 studio move <target> --root                  # Promote to a top-level node

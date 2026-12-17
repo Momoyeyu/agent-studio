@@ -26,6 +26,7 @@ export const updateNodeSettings = (
     patch.name = name
   }
   if (input.emoji !== undefined) patch.emoji = optionalTrimmed(input.emoji)
+  if (input.keep_awake !== undefined) patch.keep_awake = input.keep_awake ? 1 : 0
 
   const startupCommand = optionalTrimmed(input.startup_command)
   const nextStartupCommand = startupCommand === undefined ? node.startup_command : startupCommand

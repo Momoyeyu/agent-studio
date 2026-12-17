@@ -3,6 +3,7 @@ import type { NodeStatus } from './types.ts'
 export interface RecoverySettings {
   auto_restore_on_startup: boolean
   auto_continue_interrupted: boolean
+  auto_sleep_idle_minutes?: number
 }
 
 export type RecoveryItemState =

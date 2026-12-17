@@ -79,6 +79,7 @@ export interface LiveNode {
   abortCapture: AbortController
   sessionCapture: SessionCaptureHandle | null
   startedAt: number
+  lastOutputAt: number
   boundSessionId: string | null
   boundFile: string | null
   boundAt: number

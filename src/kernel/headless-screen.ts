@@ -212,6 +212,10 @@ export class HeadlessScreenManager {
     return Date.now() - liveNode.lastUserKeyAt >= TERMINAL_ECHO_IMMEDIATE_MS
   }
 
+  isFocusedNode(nodeId: string): boolean {
+    return !this.hasFocusSubscriber || this.focusedNodeIds.has(nodeId)
+  }
+
   activeCheckIntervalFor(nodeId: string): number {
     return this.hasFocusSubscriber && !this.focusedNodeIds.has(nodeId)
       ? ACTIVE_CHECK_BG_INTERVAL_MS

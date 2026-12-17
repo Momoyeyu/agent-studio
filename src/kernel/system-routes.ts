@@ -10,6 +10,12 @@ export const systemRoutes: Record<string, RpcHandler> = {
     service.updateSettings({
       auto_restore_on_startup: optionalBoolean(body.auto_restore_on_startup),
       auto_continue_interrupted: optionalBoolean(body.auto_continue_interrupted),
+      auto_sleep_idle_minutes:
+        typeof body.auto_sleep_idle_minutes === 'number' &&
+        Number.isFinite(body.auto_sleep_idle_minutes) &&
+        body.auto_sleep_idle_minutes >= 0
+          ? body.auto_sleep_idle_minutes
+          : undefined,
     })
   ),
   'uiSettings.get': master((_body, { service }) => getUiSettings(service.db)),
