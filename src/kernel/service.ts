@@ -288,7 +288,7 @@ export class StudioService {
   assertInteractionTargetAccess(
     callerId: string | null | undefined,
     target: AgentNode,
-    action: 'send keys to' | 'escalate' | 'switch',
+    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'stop' | 'restart',
     options: { allowSelf?: boolean } = {}
   ) {
     if (!callerId) return
@@ -687,6 +687,7 @@ export class StudioService {
 
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
+    this.assertInteractionTargetAccess(callerId, node, 'start')
     await this.wakeDelivery.wake(node.id, { allowUserStopped: true, waitReady: false })
     const updated = this.requireNode(node.id)
     this.emit.nodes(node.task_id)
@@ -700,6 +701,8 @@ export class StudioService {
     options?: { applyModelOverride?: boolean }
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
+    this.assertInteractionTargetAccess(callerId, node, 'restart')
+    this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
     await this.pty.start(node.id, options)
     return this.requireNode(node.id)
@@ -707,6 +710,7 @@ export class StudioService {
 
   async stopNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
+    this.assertInteractionTargetAccess(callerId, node, 'stop')
     this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
     this.db.updateNode(node.id, { status: 'stopped', user_stopped: 1 })
