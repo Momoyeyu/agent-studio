@@ -10,7 +10,7 @@ import { extractHeadlessLines } from './headless-text.ts'
 import { isPromptReady } from './input-writer.ts'
 import { NodeDraftStore } from './node-drafts.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
-import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
+import { createSpawnFaultHandler, type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
 import { createLiveNode, waitForLiveExit } from './pty-live-node.ts'
 import { PtyOutputPipeline } from './pty-output.ts'
 import { buildSpawnEnv, isPidAlive, PtyProcessSupervisor } from './pty-process.ts'
@@ -27,12 +27,14 @@ import { SessionBindingArbiter } from './session-binding.ts'
 import { blockSessionLaunchIfNeeded } from './session-issue.ts'
 import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
+import { SpawnScheduler, type SpawnSchedulerOptions } from './spawn-scheduler.ts'
 import {
   applyLivePtySize,
   convergeLiveViewportCols,
   createViewportWidthSync,
   normalizeGridSize,
 } from './viewport-width-sync.ts'
+import { DisconnectRecovery } from './wake-delivery.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -48,8 +50,10 @@ export class PtyManager {
   readonly readiness: PtyReadinessMonitor
   private readonly input: PtyInputController
   private readonly drafts: NodeDraftStore
-  private readonly processes = new PtyProcessSupervisor()
+  private readonly processes: PtyProcessSupervisor
   readonly lifecycle = new PtyLifecycle()
+  readonly spawnScheduler: SpawnScheduler
+  private readonly disconnects: DisconnectRecovery
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
   private lastKnownSize: { cols: number; rows: number } = {
     cols: DEFAULT_COLS,
@@ -62,8 +66,15 @@ export class PtyManager {
     private readonly events: PtyManagerEvents,
     private readonly getEnvForNode: (
       node: AgentNode
-    ) => Record<string, string> | Promise<Record<string, string>>
+    ) => Record<string, string> | Promise<Record<string, string>>,
+    options: { spawnScheduler?: SpawnSchedulerOptions } = {}
   ) {
+    this.processes = new PtyProcessSupervisor({
+      onSpawnFault: createSpawnFaultHandler(db, this.lifecycle, events.onNodesChanged),
+    })
+    this.spawnScheduler = new SpawnScheduler(options.spawnScheduler)
+    const recoveryDeps = { db, liveNodes: this.liveNodes, lifecycle: this.lifecycle, manager: this }
+    this.disconnects = new DisconnectRecovery(recoveryDeps)
     this.output = new PtyOutputPipeline(db, events.onTerminal, (id) => this.liveNodes.get(id))
     this.screen = new HeadlessScreenManager(
       this.liveNodes,
@@ -96,6 +107,9 @@ export class PtyManager {
       this.sessions,
       this.readiness,
       (entry, kind) => this.drafts.onDraftChange(entry, kind)
+    )
+    this.readiness.setStatus = this.disconnects.wrapSetStatus(
+      this.readiness.setStatus.bind(this.readiness)
     )
   }
 
@@ -306,31 +320,35 @@ export class PtyManager {
     nodeId: string,
     options?: { excludeSessionIds?: string[]; applyModelOverride?: boolean }
   ): Promise<void> {
-    const node = this.db.getNode(nodeId)
-    if (!node) throw new Error(`Node not found: ${nodeId}`)
-    const guard = this.lifecycle.beginStart(nodeId)
-    const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
-    const launchAndStart = () => {
-      if (!guard.isCurrent()) return Promise.resolve()
-      const current = this.db.getNode(nodeId)
-      if (!current) throw new Error(`Node not found: ${nodeId}`)
-      const launch = buildLaunchWithTranscriptGuard(this.db, current, launchOptions)
-      if (blockSessionLaunchIfNeeded(this.db, current, launch, this.events)) {
-        this.lifecycle.clear(nodeId, guard.incarnation)
-        return Promise.resolve()
+    if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
+    return this.spawnScheduler.run(nodeId, () => {
+      const node = this.db.getNode(nodeId)
+      if (!node) throw new Error(`Node not found: ${nodeId}`)
+      const guard = this.lifecycle.beginStart(nodeId)
+      const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
+      const launchAndStart = () => {
+        if (!guard.isCurrent()) return Promise.resolve()
+        const current = this.db.getNode(nodeId)
+        if (!current) throw new Error(`Node not found: ${nodeId}`)
+        const launch = buildLaunchWithTranscriptGuard(this.db, current, launchOptions)
+        if (blockSessionLaunchIfNeeded(this.db, current, launch, this.events)) {
+          this.lifecycle.clear(nodeId, guard.incarnation)
+          return Promise.resolve()
+        }
+        if (current.user_stopped === 1) this.db.updateNode(nodeId, { user_stopped: 0 })
+        return this.startNodeProcess(current, launch, guard, options)
       }
-      return this.startNodeProcess(current, launch, guard, options)
-    }
-    const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
-    const needsLock =
-      Boolean(launch.capabilities?.resume_args) &&
-      !launch.freshSessionId &&
-      this.sessions.needsSameCwdStartupLock(node, launch)
-    return this.lifecycle.trackStart(
-      needsLock
-        ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
-        : launchAndStart()
-    )
+      const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
+      const needsLock =
+        Boolean(launch.capabilities?.resume_args) &&
+        !launch.freshSessionId &&
+        this.sessions.needsSameCwdStartupLock(node, launch)
+      return this.lifecycle.trackStart(
+        needsLock
+          ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
+          : launchAndStart()
+      )
+    })
   }
 
   private async startNodeProcess(
@@ -368,6 +386,7 @@ export class PtyManager {
       }
       const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
       const proc = await this.processes.spawn({
+        nodeId: node.id,
         launch,
         startupCommand: node.startup_command,
         cwd: node.cwd,
@@ -435,6 +454,7 @@ export class PtyManager {
     this.output.recordOffset(nodeId, liveNode.totalCharOffset)
     this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, liveNode.totalCharOffset)
     this.readiness.setStatus(nodeId, 'starting', null)
+    this.disconnects.attach(nodeId)
     this.attachPtyListeners(liveNode)
     this.drafts.scheduleRestore(liveNode)
     this.syncLatestSize(nodeId, liveNode)
@@ -489,6 +509,7 @@ export class PtyManager {
       this.output.queueTerminalEmit(liveNode, out)
       if (liveNode.userStopped) return
       liveNode.sessionCapture?.noteOutput()
+      this.disconnects.noteOutput(nodeId, data)
       this.readiness.noteOutput(nodeId, liveNode, data)
     })
 
@@ -530,6 +551,7 @@ export class PtyManager {
   }
 
   private cleanupEntry(liveNode: LiveNode): void {
+    this.disconnects.release(liveNode.nodeId)
     this.drafts.cancelRestore(liveNode.nodeId)
     this.drafts.flush(liveNode)
     this.output.flushTerminalEmit(liveNode)
