@@ -1,3 +1,6 @@
+import { isAbnormalExitStatus } from '../../../../shared/node-status.ts'
+import type { AgentNode } from '../../../../shared/types.ts'
+
 export type ComposerPrimaryAction = 'send' | 'interrupt' | 'disabled'
 
 export interface ComposerActionInput {
@@ -37,10 +40,36 @@ export const resolveComposerPlaceholder = (input: {
   nodeName: string
   isLive: boolean
   interactionPending: boolean
+  sessionIssue?: boolean
 }): string => {
   if (input.interactionPending) return 'Agent 正在等待确认，请在上方终端中按键选择'
+  if (input.sessionIssue) return '节点会话异常，请先处理上方提示'
   if (!input.isLive) return '节点未在运行'
   return `发消息给 ${input.nodeName}…`
+}
+
+export interface ComposerGateInput {
+  status: AgentNode['status']
+  exitCode: AgentNode['exit_code']
+  sessionIssue?: AgentNode['session_issue']
+  interactionPending: boolean
+}
+
+export interface ComposerGateState {
+  canCompose: boolean
+  disabled: boolean
+  isRunning: boolean
+  showStartBanner: boolean
+}
+
+export const resolveComposerGate = (input: ComposerGateInput): ComposerGateState => {
+  const fault = Boolean(input.sessionIssue)
+  return {
+    canCompose: !fault,
+    disabled: fault || input.interactionPending,
+    isRunning: !fault && input.status === 'running',
+    showStartBanner: !fault && isAbnormalExitStatus(input.status, input.exitCode),
+  }
 }
 
 const CHAT_OVERLAY_SELECTOR = [
