@@ -5,12 +5,35 @@ import { useCallback, useSyncExternalStore } from 'react'
 
 /** Bound fold memory per node across long-lived sessions. */
 export const MAX_CHAT_DISCLOSURES = 512
+/** Bound the number of per-node scopes kept across long runs and task switches (LRU). */
+export const MAX_CHAT_DISCLOSURE_SCOPES = 256
 
 const DEFAULT_SCOPE = '_default'
 const EMPTY_MAP: ReadonlyMap<string, boolean> = new Map()
 
 const scopes = new Map<string, ReadonlyMap<string, boolean>>()
 const listeners = new Set<() => void>()
+
+const touchScope = (scope: string): ReadonlyMap<string, boolean> | undefined => {
+  const existing = scopes.get(scope)
+  if (!existing) return undefined
+  scopes.delete(scope)
+  scopes.set(scope, existing)
+  return existing
+}
+
+const evictOldestScopes = (protectedScope: string): void => {
+  while (scopes.size > MAX_CHAT_DISCLOSURE_SCOPES) {
+    let victim: string | undefined
+    for (const candidate of scopes.keys()) {
+      if (candidate === protectedScope || candidate === DEFAULT_SCOPE) continue
+      victim = candidate
+      break
+    }
+    if (victim === undefined) break
+    scopes.delete(victim)
+  }
+}
 
 /** Opening with `group` (a key prefix) closes that group's other open keys: one open at a time. */
 export const nextDisclosureMap = (
@@ -40,7 +63,7 @@ const scopeKey = (nodeId: string | null | undefined): string => nodeId || DEFAUL
 
 export const getChatDisclosures = (
   nodeId: string | null | undefined
-): ReadonlyMap<string, boolean> => scopes.get(scopeKey(nodeId)) ?? EMPTY_MAP
+): ReadonlyMap<string, boolean> => touchScope(scopeKey(nodeId)) ?? EMPTY_MAP
 
 export const readChatDisclosure = (
   nodeId: string | null | undefined,
@@ -61,7 +84,9 @@ export const writeChatDisclosure = (
   const current = getChatDisclosures(scope)
   const updated = nextDisclosureMap(current, key, open, group)
   if (updated === current) return
+  scopes.delete(scope)
   scopes.set(scope, updated)
+  evictOldestScopes(scope)
   emit()
 }
 
