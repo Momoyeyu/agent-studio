@@ -5,6 +5,7 @@ import { type NodeModelSource, resolveNodeDisplayConfig } from '../../../shared/
 import { formatShortSessionId } from '../../../shared/presets.ts'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { resolveModelBadgeSummary } from '../node-settings-form.ts'
+import { describeSessionIssue } from '../session-issue.ts'
 import { ModelPickerPopover } from './ModelPickerPopover.tsx'
 import { formatWorktreeBranchLabel } from './worktree-ui.ts'
 
@@ -88,6 +89,7 @@ export const NodeConfigBadges = ({
     pillSurface,
     enableModelPicker && 'cursor-pointer transition-colors hover:bg-fill-2 hover:text-ink'
   )
+  const issueInfo = describeSessionIssue(node.session_issue, node.session_issue_detail, sessionId)
 
   return (
     <>
@@ -136,17 +138,13 @@ export const NodeConfigBadges = ({
         </button>
       )}
       {sessionId && <SessionBadge sessionId={sessionId} onCopySessionId={onCopySessionId} />}
-      {node.session_issue && (
+      {issueInfo && (
         <span
-          title={
-            node.session_issue === 'owner_conflict'
-              ? '会话归属冲突：另一节点持有该会话，已阻止启动'
-              : '会话转录文件缺失，已阻止启动'
-          }
+          title={`${issueInfo.bannerTitle}：${issueInfo.description}`}
           className="titlebar-no-drag inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[11px] text-danger"
         >
           <TriangleAlert size={11} strokeWidth={2} />
-          <span>{node.session_issue === 'owner_conflict' ? '归属冲突' : '转录缺失'}</span>
+          <span>{issueInfo.badgeLabel}</span>
         </span>
       )}
       {modelPickerOpen && (
