@@ -136,11 +136,14 @@ const setup = () => {
   bindSeed('n-x', ID_X)
 
   const terminal: Array<{ nodeId: string; data: string }> = []
+  const serviceRef: { current?: StudioService } = {}
   const pty = new PtyManager(
     db,
     {
       onTerminal: (nodeId, data) => terminal.push({ nodeId, data }),
       onNodesChanged: () => undefined,
+      onSessionIssue: (nodeId, issue, holderName) =>
+        serviceRef.current?.handleSessionIssue(nodeId, issue, holderName),
     },
     (node) => ({ AGENT_STUDIO_NODE_ID: node.id })
   )
@@ -187,6 +190,7 @@ const setup = () => {
     tasks: () => undefined,
     presets: () => undefined,
   })
+  serviceRef.current = service
   const exitNode = async (id: string) => {
     for (const cb of spawned.get(id)?.exitCallbacks ?? []) cb({ exitCode: 0 })
     gates.get(id)?.resolve()
@@ -353,12 +357,27 @@ describe('Invariant 2: CAS and ownership guards on session claims', () => {
     await pty.stopAll()
   })
 
-  it('still allows explicit setNodeSession / Handoff-style claims and never deadlocks concurrent same-cwd claims', async () => {
+  it('refuses implicit cross-node session takeover while explicit setNodeSession transfers atomically without deadlock', async () => {
     const { db, pty, service, spawned, writeTranscript } = setup()
     await service.setNodeSession('t-1', 'n-b', ID_EXPLICIT, false)
     expect(db.getNode('n-b')).toMatchObject({ session_id: ID_EXPLICIT, status: 'stopped' })
-    expect(claimNodeSession(db, 'n-b', ID_A)).toEqual({ ok: true, changed: true })
-    expect(db.getNode('n-b')?.session_id).toBe(ID_A)
+    expect(claimNodeSession(db, 'n-b', ID_A)).toMatchObject({
+      ok: false,
+      reason: 'claimed',
+      holder: { id: 'n-a' },
+    })
+    expect(db.getNode('n-b')?.session_id).toBe(ID_EXPLICIT)
+
+    // Explicit user/RPC transfer closes the prior owner's open segment and clears its pointer.
+    await service.setNodeSession('t-1', 'n-b', ID_A, false)
+    expect(db.getNode('n-b')).toMatchObject({ session_id: ID_A, session_issue: null })
+    expect(db.getNode('n-a')?.session_id).toBeNull()
+    const openForA = db.db
+      .prepare(
+        'SELECT node_id FROM node_session_segments WHERE session_id = ? AND ended_at IS NULL'
+      )
+      .all(ID_A) as Array<{ node_id: string }>
+    expect(openForA).toEqual([{ node_id: 'n-b' }])
 
     // Two unbound same-cwd siblings launch with pinned --session-id under the startup lock; probing
     // one claims its transcript and wakes the other synchronously without deadlock or cross-claim.
@@ -377,31 +396,55 @@ describe('Invariant 2: CAS and ownership guards on session claims', () => {
 })
 
 describe('Invariant 4: deterministic recovery with existing vs missing transcripts', () => {
-  it('resumes the bound transcript when present, and pins the tracked UUID with a notice when missing', async () => {
-    const { db, pty, transcriptDir, terminal, spawned, writeTranscript } = setup()
+  it('resumes the bound transcript when present, and blocks a materialized missing transcript with session_issue + one-shot parent notice', async () => {
+    const { db, pty, service, transcriptDir, spawned, writeTranscript } = setup()
     writeTranscript(ID_B, 'newer sibling transcript in the same cwd')
 
-    // n-a has ID_A.jsonl on disk -> --resume ID_A; n-b has ID_B.jsonl -> --resume ID_B.
+    // n-a has ID_A.jsonl on disk -> --resume ID_A (marks segment materialized).
     await pty.start('n-a')
     expect(spawned.get('n-a')?.launch.args).toContain('--resume')
     expect(spawned.get('n-a')?.launch.args).toContain(ID_A)
     pty.flushSessionCapture('n-a')
     expect(db.getNode('n-a')?.session_id).toBe(ID_A)
     await pty.stop('n-a')
+    spawned.delete('n-a')
 
-    // Remove A's transcript before restart: launch pins --session-id ID_A, notifies the user,
-    // and refuses to adopt the sibling's ID_B transcript.
+    // Remove A's materialized transcript before restart: block launch, keep ID_A, stay stopped,
+    // and never spawn a fresh --session-id process that would silently overwrite context.
     rmSync(join(transcriptDir, `${ID_A}.jsonl`))
     await pty.start('n-a')
-    const args = spawned.get('n-a')?.launch.args ?? []
-    expect(args).toContain('--session-id')
-    expect(args).toContain(ID_A)
-    expect(args).not.toContain('--resume')
-    expect(
-      terminal.some((t) => t.nodeId === 'n-a' && t.data.includes('原会话记录文件未找到'))
-    ).toBe(true)
+    expect(spawned.has('n-a')).toBe(false)
+    expect(db.getNode('n-a')).toMatchObject({
+      session_id: ID_A,
+      status: 'stopped',
+      session_issue: 'missing_transcript',
+    })
     pty.flushSessionCapture('n-a')
     expect(db.getNode('n-a')?.session_id).toBe(ID_A)
+
+    // Child n-b with a missing materialized transcript notifies its parent leader exactly once.
+    await pty.start('n-b')
+    await pty.stop('n-b')
+    rmSync(join(transcriptDir, `${ID_B}.jsonl`))
+    await service.startNode('t-1', 'n-b')
+    await service.startNode('t-1', 'n-b')
+    expect(db.getNode('n-b')).toMatchObject({
+      session_id: ID_B,
+      status: 'stopped',
+      session_issue: 'missing_transcript',
+    })
+    const notices = db
+      .listMessages('t-1', 'n-a')
+      .filter((m) => m.body.includes('[session_issue:missing_transcript]'))
+    expect(notices).toHaveLength(1)
+    expect(db.getNode('n-a')?.unread_count).toBe(1)
+
+    // Explicit "start fresh" clears session_issue and spawns with a brand-new UUID.
+    await service.setNodeSession('t-1', 'n-a', null, true)
+    expect(db.getNode('n-a')?.session_issue).toBeNull()
+    const args = spawned.get('n-a')?.launch.args ?? []
+    expect(args).toContain('--session-id')
+    expect(args).not.toContain(ID_A)
     await pty.stopAll()
   })
 })

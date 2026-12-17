@@ -1,5 +1,5 @@
 import { LoaderCircle, Play } from 'lucide-react'
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, cn } from '@/ui'
 import type { NodeViewKind } from '../../../shared/diff-types.ts'
 import type {
@@ -15,7 +15,7 @@ import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../st
 import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
-import { HandoffBanner, InteractionBanner } from './WorkspaceBanners.tsx'
+import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
 
 export const loadTerminalView = () => import('./TerminalView.tsx')
@@ -128,6 +128,77 @@ const useStageViewFocus = (
   return focusView
 }
 
+const useSessionIssueActions = (node: AgentNode | null, onError: (err: unknown) => void) => {
+  const [busy, setBusy] = useState(false)
+  const run = useCallback(
+    (action: () => Promise<unknown>) => {
+      setBusy(true)
+      void action()
+        .catch(onError)
+        .finally(() => setBusy(false))
+    },
+    [onError]
+  )
+  if (!node) return { busy, retry: () => undefined, freshStart: () => undefined }
+  return {
+    busy,
+    retry: () => run(() => api.startNode(node.task_id, node.id)),
+    freshStart: () => run(() => api.setNodeSession(node.task_id, node.id, null, true)),
+  }
+}
+
+interface StageBannersProps {
+  node: AgentNode
+  handoff: NodeHandoffState | undefined
+  interaction: NodeInteractionState | undefined
+  showInteraction: boolean
+  starting: boolean
+  retryingHandoff: boolean
+  onShowHandoffDetail: (nodeId: string) => void
+  onRetryHandoff: (node: AgentNode) => void
+  onError: (err: unknown) => void
+}
+
+const StageBanners = ({
+  node,
+  handoff,
+  interaction,
+  showInteraction,
+  starting,
+  retryingHandoff,
+  onShowHandoffDetail,
+  onRetryHandoff,
+  onError,
+}: StageBannersProps) => {
+  const sessionIssue = useSessionIssueActions(node, onError)
+  return (
+    <>
+      {handoff && (
+        <HandoffBanner
+          handoff={handoff}
+          retrying={retryingHandoff}
+          onShowDetail={() => onShowHandoffDetail(node.id)}
+          onRetry={() => onRetryHandoff(node)}
+        />
+      )}
+      {interaction && showInteraction && (
+        <InteractionBanner
+          interaction={interaction}
+          onDismiss={() => void api.dismissInteraction(node.id).catch(onError)}
+        />
+      )}
+      {node.session_issue && (
+        <SessionIssueBanner
+          node={node}
+          busy={sessionIssue.busy || starting}
+          onRetry={sessionIssue.retry}
+          onFreshStart={sessionIssue.freshStart}
+        />
+      )}
+    </>
+  )
+}
+
 interface WorkspaceStageProps {
   node: AgentNode | null
   nodes: AgentNode[]
@@ -211,18 +282,17 @@ export const WorkspaceStage = memo(function WorkspaceStage({
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
-      {node && handoff && (
-        <HandoffBanner
+      {node && (
+        <StageBanners
+          node={node}
           handoff={handoff}
-          retrying={retryingHandoff}
-          onShowDetail={() => onShowHandoffDetail(node.id)}
-          onRetry={() => onRetryHandoff(node)}
-        />
-      )}
-      {node && interaction && showInteractionBanner && (
-        <InteractionBanner
           interaction={interaction}
-          onDismiss={() => void api.dismissInteraction(node.id).catch(onError)}
+          showInteraction={showInteractionBanner}
+          starting={starting}
+          retryingHandoff={retryingHandoff}
+          onShowHandoffDetail={onShowHandoffDetail}
+          onRetryHandoff={onRetryHandoff}
+          onError={onError}
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
@@ -265,7 +335,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 </div>
               )}
               {!chatActive && recovering && <RecoveryPendingHint />}
-              {!chatActive && !isNodeLiveStatus(node) && !recovering && (
+              {!chatActive && !isNodeLiveStatus(node) && !recovering && !node.session_issue && (
                 <InactiveNodeOverlay node={node} starting={starting} onStart={onStartNode} />
               )}
             </>

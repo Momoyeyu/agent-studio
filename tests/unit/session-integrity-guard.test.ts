@@ -122,7 +122,7 @@ const seedTask = (db: StudioDb, cwd: string, taskId = 't-1') => {
 }
 
 describe('active session unique index & conditional claims', () => {
-  it('migrates legacy duplicate active session_ids losslessly, preserving the most recently updated owner', () => {
+  it('migrates legacy duplicate active session_ids without nulling victims: earliest owner stays active, duplicates enter owner_conflict', () => {
     const dir = makeDir('studio-dedup-')
     const dbPath = join(dir, 'studio.db')
     const raw = new DatabaseSync(dbPath)
@@ -138,7 +138,7 @@ describe('active session unique index & conditional claims', () => {
       );
       INSERT INTO nodes (id, task_id, name, role, preset_id, cwd, status, session_id, detected_model, detected_model_source, auth_token, created_at, updated_at)
       VALUES
-        ('older', 't', 'older', 'leader', 'claude', '/w', 'running', 'sess-dup', 'claude-sonnet-4-6', 'session', 'x', 100, 100),
+        ('older', 't', 'older', 'leader', 'claude', '/w', 'running', 'sess-dup', 'claude-sonnet-4-6', 'session', 'x', 50, 100),
         ('newer', 't', 'newer', 'worker', 'claude', '/w', 'idle', 'sess-dup', 'claude-sonnet-4-6', 'session', 'x', 100, 200),
         ('stopped-dup', 't', 'stopped-dup', 'worker', 'claude', '/w', 'stopped', 'sess-dup', NULL, NULL, 'x', 100, 50);
     `)
@@ -146,19 +146,31 @@ describe('active session unique index & conditional claims', () => {
 
     const db = new StudioDb(dbPath)
     dbs.push(db)
-    expect(db.getNode('newer')?.session_id).toBe('sess-dup')
-    expect(db.getNode('older')?.session_id).toBeNull()
-    expect(db.getNode('older')?.detected_model).toBeNull()
+    expect(db.getNode('older')).toMatchObject({
+      session_id: 'sess-dup',
+      status: 'running',
+      session_issue: null,
+    })
+    expect(db.getNode('newer')).toMatchObject({
+      session_id: 'sess-dup',
+      status: 'stopped',
+      session_issue: 'owner_conflict',
+    })
     // Stopped nodes keep their historical pointer without violating the partial index.
     expect(db.getNode('stopped-dup')?.session_id).toBe('sess-dup')
 
-    const stolen = claimNodeSession(db, 'older', 'sess-dup')
-    expect(stolen).toEqual({ ok: false, reason: 'claimed', holder: { id: 'newer', name: 'newer' } })
-    expect(db.getNode('older')?.session_id).toBeNull()
+    const stolen = claimNodeSession(db, 'newer', 'sess-dup')
+    expect(stolen).toEqual({ ok: false, reason: 'claimed', holder: { id: 'older', name: 'older' } })
+    expect(db.getNode('newer')?.session_id).toBe('sess-dup')
 
-    // Activating a stopped node whose session_id was taken by an active peer clears the stale pointer.
+    // Activating a stopped node whose session_id is held by another node blocks activation and
+    // preserves session_id so the victim never degrades into an unbound mtime thief.
     db.updateNode('stopped-dup', { status: 'starting' })
-    expect(db.getNode('stopped-dup')?.session_id).toBeNull()
+    expect(db.getNode('stopped-dup')).toMatchObject({
+      session_id: 'sess-dup',
+      status: 'stopped',
+      session_issue: 'owner_conflict',
+    })
   })
 
   it('sanitizes active node creation and refuses in-place resume onto another active node session', () => {

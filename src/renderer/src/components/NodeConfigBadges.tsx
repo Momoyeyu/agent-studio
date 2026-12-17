@@ -1,4 +1,4 @@
-import { ChevronDown, GitBranch, Link2 } from 'lucide-react'
+import { ChevronDown, GitBranch, Link2, TriangleAlert } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Badge, cn, useCopy } from '@/ui'
 import { type NodeModelSource, resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
@@ -136,6 +136,19 @@ export const NodeConfigBadges = ({
         </button>
       )}
       {sessionId && <SessionBadge sessionId={sessionId} onCopySessionId={onCopySessionId} />}
+      {node.session_issue && (
+        <span
+          title={
+            node.session_issue === 'owner_conflict'
+              ? '会话归属冲突：另一节点持有该会话，已阻止启动'
+              : '会话转录文件缺失，已阻止启动'
+          }
+          className="titlebar-no-drag inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[11px] text-danger"
+        >
+          <TriangleAlert size={11} strokeWidth={2} />
+          <span>{node.session_issue === 'owner_conflict' ? '归属冲突' : '转录缺失'}</span>
+        </span>
+      )}
       {modelPickerOpen && (
         <ModelPickerPopover
           node={node}

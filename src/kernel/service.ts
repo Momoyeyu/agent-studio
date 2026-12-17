@@ -22,6 +22,7 @@ import type {
   RecoveryStatus,
   RecruitInput,
   SendMessageInput,
+  SessionIssue,
   StudioMessage,
   StudioSnapshot,
   Task,
@@ -38,6 +39,7 @@ import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
+import { clearNodeSessionForFreshStart, notifyParentSessionIssue } from './session-issue.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
 import { finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
@@ -706,6 +708,13 @@ export class StudioService {
     return this.requireNode(node.id)
   }
 
+  handleSessionIssue(nodeId: string, issue: SessionIssue, holderName?: string): void {
+    const node = this.db.getNode(nodeId)
+    if (!node) return
+    notifyParentSessionIssue(this.db, node, issue, holderName)
+    this.emit.nodes(node.task_id)
+  }
+
   async setNodeSession(
     taskId: string,
     target: string,
@@ -718,7 +727,7 @@ export class StudioService {
     // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
     if (restart || wasLive) await this.pty.stop(node.id)
     const claim = nextSessionId
-      ? claimNodeSession(this.db, node.id, nextSessionId)
+      ? claimNodeSession(this.db, node.id, nextSessionId, { transfer: true })
       : { ok: true as const, changed: false }
     if (!claim.ok) {
       if (claim.reason === 'claimed') {
@@ -727,8 +736,10 @@ export class StudioService {
       if (restart || wasLive) await this.pty.start(node.id)
       return this.requireNode(node.id)
     }
-    const patch: Parameters<StudioDb['updateNode']>[1] = nextSessionId ? {} : { session_id: null }
-    if (nextSessionId) {
+    const patch: Parameters<StudioDb['updateNode']>[1] = {}
+    if (!nextSessionId) {
+      clearNodeSessionForFreshStart(this.db, node)
+    } else {
       const synced = syncStartupCommandSessionId(this.db, node, nextSessionId)
       if (synced) patch.startup_command = synced
     }
