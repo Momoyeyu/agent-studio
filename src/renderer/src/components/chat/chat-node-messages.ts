@@ -51,6 +51,15 @@ export const outgoingDeliveryStatus = (
   return null
 }
 
+export const isEmptySystemTombstone = (item: ChatTimelineItem): boolean =>
+  item.kind === 'system' &&
+  !item.text.trim() &&
+  !item.divider &&
+  !item.error &&
+  !item.deliveries?.length &&
+  !item.outgoing &&
+  !item.tool
+
 const isTurnBoundary = (item: ChatTimelineItem): boolean =>
   item.kind === 'user' ||
   item.kind === 'system' ||
@@ -111,6 +120,7 @@ export const buildChatEntries = (
     cluster = []
   }
   for (const item of items) {
+    if (isEmptySystemTombstone(item)) continue
     if (isStandalone(item) || (cluster.length > 0 && item.segment_id !== segmentId)) {
       flushCluster()
     }
@@ -157,4 +167,14 @@ export const summarizeChatProcess = (
   const first = items[0]
   const label = items.length === 1 && first ? stepSummary(first) : `${items.length} 个步骤`
   return { label, running: false, failed, ...(errorTitle ? { errorTitle } : {}) }
+}
+
+export const shouldShowTurnIndicator = (
+  entries: readonly ChatTimelineEntry[],
+  turnActive: boolean
+): boolean => {
+  if (!turnActive) return false
+  const tail = entries[entries.length - 1]
+  if (tail?.kind === 'process' && summarizeChatProcess(tail.items).running) return false
+  return true
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildChatEntries,
+  isEmptySystemTombstone,
   outgoingDeliveryStatus,
   resolveChatNodePeer,
   summarizeChatProcess,
@@ -220,6 +221,49 @@ describe('chat-node-messages', () => {
       { kind: 'process', key: 'process:t4', ids: ['t4'] },
       { kind: 'item', key: 'sys1', ids: ['sys1'] },
       { kind: 'process', key: 'process:t5', ids: ['t5'] },
+    ])
+  })
+
+  it('drops empty system tombstones from invalidated branches without splitting adjacent clusters', () => {
+    const tombstone = (id: string) => makeItem(id, { kind: 'system', text: '  ', tool: undefined })
+    expect(isEmptySystemTombstone(tombstone('x'))).toBe(true)
+    expect(
+      isEmptySystemTombstone(makeItem('n', { kind: 'system', text: '已撤回失效分支的对话' }))
+    ).toBe(false)
+    expect(
+      isEmptySystemTombstone(
+        makeItem('e', {
+          kind: 'system',
+          text: '',
+          tool: undefined,
+          error: { title: 'API Error' },
+        })
+      )
+    ).toBe(false)
+    expect(
+      isEmptySystemTombstone(
+        makeItem('d', {
+          kind: 'system',
+          text: '',
+          tool: undefined,
+          deliveries: [{ from: 'Lead', from_id: 'n-1', kind: 'send', body: '派活' }],
+        })
+      )
+    ).toBe(false)
+
+    expect(
+      entryShape([
+        makeItem('t1'),
+        tombstone('dead-1'),
+        makeItem('t2'),
+        makeItem('notice', { kind: 'system', text: '已切换 Agent：coder', tool: undefined }),
+        tombstone('dead-2'),
+        makeItem('a1', { kind: 'assistant', text: 'new branch', tool: undefined }),
+      ])
+    ).toEqual([
+      { kind: 'process', key: 'process:t1', ids: ['t1', 't2'] },
+      { kind: 'item', key: 'notice', ids: ['notice'] },
+      { kind: 'item', key: 'a1', ids: ['a1'] },
     ])
   })
 
