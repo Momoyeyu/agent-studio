@@ -124,6 +124,32 @@ const AGENT_STUDIO_NODE_ENV_KEYS = new Set([
   'AGENT_STUDIO_URL',
 ])
 
+const PROXY_ENV_KEYS = new Set(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'])
+const BARE_IPV6_LOOPBACK_RE = /^\[?(?:::1|0:0:0:0:0:0:0:1)\]?(?::\d{1,5})?$/i
+const SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i
+const IPV4_LOOPBACK_RE = /^127(?:\.\d{1,3}){3}$/
+
+export const isLoopbackProxyValue = (raw: string): boolean => {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (BARE_IPV6_LOOPBACK_RE.test(trimmed)) return true
+  try {
+    const url = new URL(SCHEME_RE.test(trimmed) ? trimmed : `http://${trimmed}`)
+    const host = url.hostname
+      .toLowerCase()
+      .replace(/^\[|\]$/g, '')
+      .replace(/\.$/, '')
+    return (
+      host === 'localhost' ||
+      host === '::1' ||
+      host === '0:0:0:0:0:0:0:1' ||
+      IPV4_LOOPBACK_RE.test(host)
+    )
+  } catch {
+    return false
+  }
+}
+
 // Launching the app from inside an agent PTY (e.g. `open -a`) leaks markers like
 // CLAUDE_CODE_CHILD_SESSION=1, which disables Claude Code transcript persistence in every child.
 export const sanitizeInheritedEnv = (
@@ -138,6 +164,7 @@ export const sanitizeInheritedEnv = (
     if (isColorDisablingValue(upper, value)) continue
     if (AGENT_STUDIO_NODE_ENV_KEYS.has(upper)) continue
     if (options.allAgentStudioKeys && upper.startsWith('AGENT_STUDIO_')) continue
+    if (PROXY_ENV_KEYS.has(upper) && isLoopbackProxyValue(value)) continue
     cleaned[key] = value
   }
   return cleaned
