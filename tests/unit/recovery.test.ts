@@ -222,13 +222,11 @@ describe('StudioDb recovery persistence & crash fallback', () => {
     expect(db1.updateRecoverySettings({ auto_continue_interrupted: false })).toEqual({
       auto_restore_on_startup: true,
       auto_continue_interrupted: false,
-      quit_behavior: 'ask',
     })
-    db1.updateRecoverySettings({ auto_restore_on_startup: false, quit_behavior: 'keep_running' })
+    db1.updateRecoverySettings({ auto_restore_on_startup: false })
     expect(db1.getRecoverySettings()).toEqual({
       auto_restore_on_startup: false,
       auto_continue_interrupted: false,
-      quit_behavior: 'keep_running',
     })
     db1.close()
 
@@ -236,16 +234,22 @@ describe('StudioDb recovery persistence & crash fallback', () => {
     expect(db2.getRecoverySettings()).toEqual({
       auto_restore_on_startup: false,
       auto_continue_interrupted: false,
-      quit_behavior: 'keep_running',
     })
     db2.db
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
       .run(
         'recovery',
-        JSON.stringify({ auto_restore_on_startup: false, quit_behavior: 'invalid' }),
+        JSON.stringify({ auto_restore_on_startup: true, quit_behavior: 'keep_running' }),
         Date.now()
       )
-    expect(db2.getRecoverySettings().quit_behavior).toBe('ask')
+    expect(db2.getRecoverySettings()).toEqual({
+      auto_restore_on_startup: true,
+      auto_continue_interrupted: true,
+    })
+    expect(db2.updateRecoverySettings({ auto_continue_interrupted: false })).toEqual({
+      auto_restore_on_startup: true,
+      auto_continue_interrupted: false,
+    })
     db2.db
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
       .run('recovery', '{broken json', Date.now())
