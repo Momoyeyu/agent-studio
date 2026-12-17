@@ -1,25 +1,75 @@
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Badge, Button, formatErrorMessage, Switch, useToast } from '@/ui'
+import { Badge, Button, formatErrorMessage, Input, Switch, useToast } from '@/ui'
 import type { RecoverySettings, RecoveryStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
-import { formatRecoveryPhaseLabel } from './settings-sections.ts'
+import {
+  DEFAULT_AUTO_SLEEP_IDLE_MINUTES,
+  formatAutoSleepIdleMinutes,
+  formatRecoveryPhaseLabel,
+  parseAutoSleepMinutesInput,
+  resolveAutoSleepMinutesCommit,
+} from './settings-sections.ts'
 
 export interface RecoverySectionProps {
   recoveryStatus: RecoveryStatus | null
   onRetryFailed: () => Promise<void> | void
 }
 
+const AutoSleepMinutesControl = ({
+  value,
+  disabled,
+  onChange,
+  onCommit,
+}: {
+  value: string
+  disabled: boolean
+  onChange: (value: string) => void
+  onCommit: () => void
+}) => (
+  <div className="relative flex items-center">
+    <Input
+      id="setting-auto-sleep-minutes"
+      data-testid="setting-auto-sleep-minutes"
+      type="number"
+      inputMode="decimal"
+      min={0}
+      step={0.5}
+      value={value}
+      disabled={disabled}
+      invalid={value.trim() !== '' && parseAutoSleepMinutesInput(value) === null}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onCommit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        }
+      }}
+      className="h-8 w-24 pr-10 pl-2.5 text-right font-mono text-[13px]"
+    />
+    <span className="pointer-events-none absolute right-2.5 text-[12px] text-muted select-none">
+      分钟
+    </span>
+  </div>
+)
+
 const RecoveryBehaviorGroup = ({
   settings,
+  sleepDraft,
   savingKey,
+  onSleepDraftChange,
+  onSleepCommit,
   onUpdate,
 }: {
   settings: RecoverySettings
+  sleepDraft: string
   savingKey: keyof RecoverySettings | null
-  onUpdate: (key: keyof RecoverySettings, checked: boolean) => void
+  onSleepDraftChange: (value: string) => void
+  onSleepCommit: () => void
+  onUpdate: (key: 'auto_restore_on_startup' | 'auto_continue_interrupted', checked: boolean) => void
 }) => (
   <SettingGroup caption="恢复行为">
     <SettingRow
@@ -47,6 +97,19 @@ const RecoveryBehaviorGroup = ({
           checked={settings.auto_continue_interrupted}
           disabled={savingKey !== null}
           onCheckedChange={(checked) => onUpdate('auto_continue_interrupted', checked)}
+        />
+      }
+    />
+    <SettingRow
+      controlId="setting-auto-sleep-minutes"
+      title="空闲自动休眠"
+      description="完全空闲且无未发送草稿的节点在指定分钟数后自动休眠；填 0 关闭，支持小数。"
+      control={
+        <AutoSleepMinutesControl
+          value={sleepDraft}
+          disabled={savingKey !== null}
+          onChange={onSleepDraftChange}
+          onCommit={onSleepCommit}
         />
       }
     />
@@ -93,21 +156,26 @@ const RecoveryStatusGroup = ({
   )
 }
 
-export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySectionProps) => {
+const useRecoverySettings = () => {
   const toast = useToast()
   const [settings, setSettings] = useState<RecoverySettings>({
     auto_restore_on_startup: true,
     auto_continue_interrupted: true,
+    auto_sleep_idle_minutes: DEFAULT_AUTO_SLEEP_IDLE_MINUTES,
   })
+  const [sleepDraft, setSleepDraft] = useState(() =>
+    formatAutoSleepIdleMinutes(DEFAULT_AUTO_SLEEP_IDLE_MINUTES)
+  )
   const [savingKey, setSavingKey] = useState<keyof RecoverySettings | null>(null)
-  const [retrying, setRetrying] = useState(false)
 
   useEffect(() => {
     let cancelled = false
     void api
       .getSettings()
       .then((loaded) => {
-        if (!cancelled && loaded) setSettings(loaded)
+        if (cancelled || !loaded) return
+        setSettings(loaded)
+        setSleepDraft(formatAutoSleepIdleMinutes(loaded.auto_sleep_idle_minutes))
       })
       .catch(() => {})
     return () => {
@@ -115,23 +183,42 @@ export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySecti
     }
   }, [])
 
-  const updateSetting = async (key: keyof RecoverySettings, checked: boolean) => {
+  const updateSetting = async <K extends keyof RecoverySettings>(
+    key: K,
+    value: RecoverySettings[K]
+  ) => {
     if (savingKey) return
     const previous = settings
-    setSettings({ ...previous, [key]: checked })
+    setSettings({ ...previous, [key]: value })
     setSavingKey(key)
     try {
-      const saved = await api.updateSettings({ [key]: checked })
+      const saved = await api.updateSettings({ [key]: value })
       if (saved && typeof saved.auto_restore_on_startup === 'boolean') {
         setSettings(saved)
+        setSleepDraft(formatAutoSleepIdleMinutes(saved.auto_sleep_idle_minutes))
       }
     } catch (err) {
       setSettings(previous)
+      setSleepDraft(formatAutoSleepIdleMinutes(previous.auto_sleep_idle_minutes))
       toast.error(`保存失败：${formatErrorMessage(err)}`)
     } finally {
       setSavingKey(null)
     }
   }
+
+  const commitSleepMinutes = () => {
+    const next = resolveAutoSleepMinutesCommit(sleepDraft, settings.auto_sleep_idle_minutes)
+    setSleepDraft(next.draft)
+    if (next.shouldSave && !savingKey) void updateSetting('auto_sleep_idle_minutes', next.minutes)
+  }
+
+  return { settings, sleepDraft, setSleepDraft, savingKey, updateSetting, commitSleepMinutes }
+}
+
+export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySectionProps) => {
+  const toast = useToast()
+  const recovery = useRecoverySettings()
+  const [retrying, setRetrying] = useState(false)
 
   const retryFailed = async () => {
     if (retrying) return
@@ -148,9 +235,12 @@ export const RecoverySection = ({ recoveryStatus, onRetryFailed }: RecoverySecti
   return (
     <>
       <RecoveryBehaviorGroup
-        settings={settings}
-        savingKey={savingKey}
-        onUpdate={(key, checked) => void updateSetting(key, checked)}
+        settings={recovery.settings}
+        sleepDraft={recovery.sleepDraft}
+        savingKey={recovery.savingKey}
+        onSleepDraftChange={recovery.setSleepDraft}
+        onSleepCommit={recovery.commitSleepMinutes}
+        onUpdate={(key, checked) => void recovery.updateSetting(key, checked)}
       />
       <RecoveryStatusGroup
         recoveryStatus={recoveryStatus}
