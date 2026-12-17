@@ -1,5 +1,5 @@
 import type { StatementSync } from 'node:sqlite'
-import type { AgentNode, NodeMovePosition, NodeRole, Task } from '../shared/types.ts'
+import type { AgentNode, NodeRole, Task } from '../shared/types.ts'
 
 export interface TopologyDb {
   prepare(sql: string): StatementSync
@@ -34,32 +34,6 @@ const setRoleIfChanged = (db: TopologyDb, id: string, role: NodeRole, now: numbe
   )
 }
 
-const listChildrenIds = (db: TopologyDb, taskId: string, parentId: string | null): string[] => {
-  const rows = (
-    parentId === null
-      ? db
-          .prepare(
-            'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY sort_order ASC, created_at ASC'
-          )
-          .all(taskId)
-      : db
-          .prepare(
-            'SELECT id FROM nodes WHERE task_id = ? AND parent_id = ? ORDER BY sort_order ASC, created_at ASC'
-          )
-          .all(taskId, parentId)
-  ) as Array<{ id: string }>
-  return rows.map((row) => String(row.id))
-}
-
-const reindexSiblings = (db: TopologyDb, orderedIds: string[], now: number): void => {
-  const stmt = db.prepare(
-    'UPDATE nodes SET sort_order = ?, updated_at = ? WHERE id = ? AND sort_order != ?'
-  )
-  orderedIds.forEach((id, index) => {
-    stmt.run(index, now, id, index)
-  })
-}
-
 const refreshParent = (
   db: TopologyDb,
   taskId: string,
@@ -68,7 +42,6 @@ const refreshParent = (
 ): void => {
   if (!parentId) return
   setRoleIfChanged(db, parentId, hasChildren(db, taskId, parentId) ? 'leader' : 'worker', now)
-  reindexSiblings(db, listChildrenIds(db, taskId, parentId), now)
 }
 
 const assertNotMovingUnderDescendant = (
@@ -94,7 +67,7 @@ const keepAnchorTopLevel = (db: TopologyDb, task: Task, anchorId: string, now: n
   if (task.root_node_id !== anchorId) return
   const next = db
     .prepare(
-      'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY sort_order ASC, created_at ASC LIMIT 1'
+      'SELECT id FROM nodes WHERE task_id = ? AND parent_id IS NULL ORDER BY created_at ASC, id ASC LIMIT 1'
     )
     .get(task.id) as { id?: string } | undefined
   if (next?.id && next.id !== anchorId) {
@@ -110,123 +83,58 @@ interface ForestMoveResult {
   task: Task
   node: AgentNode
   promotedRoot: boolean
-  reorderedOnly: boolean
   anchorChanged: boolean
-}
-
-const reloadMoveResult = (
-  db: TopologyDb,
-  previousTask: Task,
-  nodeId: string,
-  reorderedOnly: boolean
-): ForestMoveResult => {
-  const task = db.getTask(previousTask.id)
-  const node = db.getNode(nodeId)
-  if (!task || !node) throw new Error('Failed to reload reparented node')
-  return {
-    task,
-    node,
-    promotedRoot: false,
-    reorderedOnly,
-    anchorChanged: task.root_node_id !== previousTask.root_node_id,
-  }
-}
-
-const moveNodeToRootZone = (
-  db: TopologyDb,
-  task: Task,
-  node: AgentNode,
-  position: NodeMovePosition
-): ForestMoveResult => {
-  if (position === 'inside') {
-    throw new Error('Moving to the root zone requires a before or after position')
-  }
-  const now = Date.now()
-  const oldParentId = node.parent_id
-  const roots = listChildrenIds(db, task.id, null).filter((id) => id !== node.id)
-  roots.splice(position === 'before' ? 0 : roots.length, 0, node.id)
-  if (oldParentId !== null) {
-    db.prepare('UPDATE nodes SET parent_id = NULL, updated_at = ? WHERE id = ?').run(now, node.id)
-    refreshParent(db, task.id, oldParentId, now)
-  }
-  reindexSiblings(db, roots, now)
-  keepAnchorTopLevel(db, task, node.id, now)
-  db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, task.id)
-  return reloadMoveResult(db, task, node.id, oldParentId === null)
 }
 
 export const reparentNodeInForest = (
   db: TopologyDb,
   taskId: string,
   nodeId: string,
-  targetId: string | null,
-  position: NodeMovePosition = 'inside'
+  targetId: string | null
 ): ForestMoveResult =>
   db.transaction(() => {
     const task = db.getTask(taskId)
     if (!task) throw new Error(`Task not found: ${taskId}`)
     const node = db.getNode(nodeId)
     if (!node || node.task_id !== taskId) throw new Error(`Node not found in task: ${nodeId}`)
-    if (targetId === null) return moveNodeToRootZone(db, task, node, position)
-
-    const target = db.getNode(targetId)
-    if (!target || target.task_id !== taskId) {
-      throw new Error(`Target node not found in task: ${targetId}`)
-    }
-    if (node.id === target.id) {
+    if (targetId === node.id) {
       throw new Error(`Cannot move "${node.name}" relative to itself`)
+    }
+
+    if (targetId !== null) {
+      const target = db.getNode(targetId)
+      if (!target || target.task_id !== taskId) {
+        throw new Error(`Target node not found in task: ${targetId}`)
+      }
+      if (node.parent_id === target.id) {
+        return { task, node, promotedRoot: false, anchorChanged: false }
+      }
+      assertNotMovingUnderDescendant(db, node, target.id, target.name)
+    } else if (node.parent_id === null) {
+      return { task, node, promotedRoot: false, anchorChanged: false }
     }
 
     const now = Date.now()
     const oldParentId = node.parent_id
-    const destParentId = position === 'inside' ? target.id : target.parent_id
-    if (position === 'inside' && oldParentId === target.id) {
-      return { task, node, promotedRoot: false, reorderedOnly: false, anchorChanged: false }
-    }
-    if (destParentId !== oldParentId) {
-      assertNotMovingUnderDescendant(db, node, destParentId, target.name)
-    }
-
-    if (position === 'before' || position === 'after') {
-      const siblings = listChildrenIds(db, taskId, destParentId).filter((id) => id !== node.id)
-      const anchorIdx = siblings.indexOf(target.id)
-      if (anchorIdx === -1) throw new Error(`Anchor sibling not found: ${target.id}`)
-      siblings.splice(position === 'before' ? anchorIdx : anchorIdx + 1, 0, node.id)
-      if (destParentId !== oldParentId) {
-        db.prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?').run(
-          destParentId,
-          now,
-          node.id
-        )
-        if (destParentId) setRoleIfChanged(db, destParentId, 'leader', now)
-        refreshParent(db, taskId, oldParentId, now)
-      }
-      reindexSiblings(db, siblings, now)
-    } else {
-      const maxOrder = db
-        .prepare(
-          'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id = ?'
-        )
-        .get(taskId, target.id) as { max_order?: number } | undefined
-      db.prepare('UPDATE nodes SET parent_id = ?, sort_order = ?, updated_at = ? WHERE id = ?').run(
-        target.id,
-        Number(maxOrder?.max_order ?? -1) + 1,
-        now,
-        node.id
-      )
-      setRoleIfChanged(db, target.id, 'leader', now)
-      if (oldParentId !== target.id) refreshParent(db, taskId, oldParentId, now)
-      reindexSiblings(db, listChildrenIds(db, taskId, target.id), now)
-    }
-
+    db.prepare('UPDATE nodes SET parent_id = ?, updated_at = ? WHERE id = ?').run(
+      targetId,
+      now,
+      node.id
+    )
+    if (targetId) setRoleIfChanged(db, targetId, 'leader', now)
+    refreshParent(db, taskId, oldParentId, now)
     keepAnchorTopLevel(db, task, node.id, now)
     db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
-    return reloadMoveResult(
-      db,
-      task,
-      node.id,
-      destParentId === oldParentId && position !== 'inside'
-    )
+
+    const updatedTask = db.getTask(taskId)
+    const updatedNode = db.getNode(node.id)
+    if (!updatedTask || !updatedNode) throw new Error('Failed to reload reparented node')
+    return {
+      task: updatedTask,
+      node: updatedNode,
+      promotedRoot: oldParentId !== null && targetId === null,
+      anchorChanged: updatedTask.root_node_id !== task.root_node_id,
+    }
   })
 
 export interface NodeDeletionPlan {

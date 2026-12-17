@@ -10,7 +10,6 @@ interface MoveResult {
   task: { id: string; root_node_id: string }
   node: AgentNode
   promoted_root: boolean
-  reordered_only?: boolean
 }
 
 const recruit: CommandHandler = async ({ positional, flags, out }) => {
@@ -109,27 +108,23 @@ const rename: CommandHandler = async ({ positional, out }) => {
   out(node, () => console.log(`Renamed ${target} -> ${node.name} (${node.id})`))
 }
 
-const formatMove = ({ node, reordered_only }: MoveResult): string => {
-  if (reordered_only) {
-    return `Reordered ${node.name} (${node.id}) -> parent=${node.parent_id} order=${node.sort_order}`
-  }
-  return `Moved ${node.name} (${node.id}) -> parent=${node.parent_id} role=${node.role} order=${node.sort_order}`
-}
-
 const move: CommandHandler = async ({ positional, flags, out }) => {
-  const usage =
-    'Usage: studio move <target> --parent <new-parent> | --before <sibling> | --after <sibling>'
+  const usage = 'Usage: studio move <target> --parent <new-parent> | --root'
   const target = requireTarget(positional[0] ?? flags.target, usage)
-  const before = flags.before ? String(flags.before) : ''
-  const after = flags.after ? String(flags.after) : ''
-  const fallbackParent = before || after ? '' : (positional[1] ?? '')
-  const parent = String(flags.parent ?? fallbackParent)
-  let position: 'before' | 'after' | 'inside' = 'inside'
-  if (before) position = 'before'
-  else if (after) position = 'after'
-  const destination = requireTarget(before || after || parent, usage)
-  const result = await rpc<MoveResult>('node.move', { target, parent: destination, position })
-  out(result, () => console.log(formatMove(result)))
+  if (flags.root === true && flags.parent !== undefined) {
+    throw new Error('--root cannot be combined with --parent')
+  }
+  const parent = flags.parent ?? positional[1]
+  if (flags.root !== true && (parent === undefined || parent === '')) {
+    throw new Error(usage)
+  }
+  const destination = flags.root === true ? null : String(parent)
+  const result = await rpc<MoveResult>('node.move', { target, parent: destination })
+  out(result, () =>
+    console.log(
+      `Moved ${result.node.name} (${result.node.id}) -> parent=${result.node.parent_id} role=${result.node.role}`
+    )
+  )
 }
 
 const deleteNode: CommandHandler = async ({ positional, flags, out }) => {

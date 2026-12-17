@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { isQuitBehavior } from '../shared/daemon.ts'
+import { sortAgentNodes } from '../shared/node-sort.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -10,7 +11,6 @@ import type {
   CommandPresetInput,
   MessageDelivery,
   MessageKind,
-  NodeMovePosition,
   NodeRole,
   NodeStatus,
   Project,
@@ -597,19 +597,6 @@ export class StudioDb {
     ensureNodeSessionSegment(this.db, { ...node, session_id: safe.session_id }, node.created_at)
   }
 
-  private nextSiblingOrder(taskId: string, parentId: string | null): number {
-    const row = (
-      parentId === null
-        ? this.prepare(
-            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id IS NULL'
-          ).get(taskId)
-        : this.prepare(
-            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id = ?'
-          ).get(taskId, parentId)
-    ) as { max_order: number } | undefined
-    return Number(row?.max_order ?? -1) + 1
-  }
-
   createNode(
     input: Omit<AgentNode, 'id' | 'created_at' | 'updated_at' | 'unread_count' | 'sort_order'> & {
       id?: string
@@ -619,11 +606,10 @@ export class StudioDb {
     return this.transaction(() => {
       const now = Date.now()
       const authToken = randomBytes(24).toString('hex')
-      const sortOrder = input.sort_order ?? this.nextSiblingOrder(input.task_id, input.parent_id)
       const node: AgentNode = {
         ...input,
         id: input.id ?? shortNodeId(),
-        sort_order: sortOrder,
+        sort_order: input.sort_order ?? 0,
         unread_count: 0,
         created_at: now,
         updated_at: now,
@@ -639,21 +625,17 @@ export class StudioDb {
   }
 
   listNodes(taskId?: string): AgentNode[] {
-    return taskId
-      ? this.rows(
-          `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC`,
-          toNode,
-          taskId
-        )
-      : this.rows(
-          `SELECT ${NODE_COLUMNS} FROM nodes ORDER BY sort_order ASC, created_at ASC`,
-          toNode
-        )
+    return sortAgentNodes(
+      taskId
+        ? this.rows(`SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ?`, toNode, taskId)
+        : this.rows(`SELECT ${NODE_COLUMNS} FROM nodes`, toNode)
+    )
   }
 
   listChildren(parentId: string): AgentNode[] {
-    const sql = `SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ? ORDER BY sort_order ASC, created_at ASC`
-    return this.rows(sql, toNode, parentId)
+    return sortAgentNodes(
+      this.rows(`SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ?`, toNode, parentId)
+    )
   }
 
   getNode(id: string): AgentNode | undefined {
@@ -789,16 +771,14 @@ export class StudioDb {
   reparentNode(
     taskId: string,
     nodeId: string,
-    targetId: string | null,
-    position: NodeMovePosition = 'inside'
+    targetId: string | null
   ): {
     task: Task
     node: AgentNode
     promotedRoot: boolean
-    reorderedOnly: boolean
     anchorChanged: boolean
   } {
-    return reparentNodeInForest(this, taskId, nodeId, targetId, position)
+    return reparentNodeInForest(this, taskId, nodeId, targetId)
   }
 
   listPresets(): CommandPreset[] {

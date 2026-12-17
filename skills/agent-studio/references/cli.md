@@ -150,9 +150,8 @@ studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> de
 studio start <target>              # Start a stopped node's PTY
 studio stop <target>               # Stop a node's PTY
 studio rename <target> <new-name>  # Rename a node
-studio move <target> --parent <new-parent>   # (alias: reparent)
-studio move <target> --before <sibling>   # Reorder among siblings
-studio move <target> --after <sibling>
+studio move <target> --parent <new-parent>   # (alias: reparent) Move under a new parent
+studio move <target> --root                  # Promote to a top-level node
 studio delete <target>             # Delete a leaf node (refuses if it has children)
 studio delete <target> --recursive # Delete an entire subtree
 ```
