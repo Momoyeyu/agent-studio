@@ -1,7 +1,10 @@
 import { isAbnormalExitStatus } from '../shared/node-status.ts'
+import type { RecoveryEntry } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import type { PtyManager } from './pty-manager.ts'
+import { classifySpawnError } from './spawn-error-classifier.ts'
+import { SpawnScheduler } from './spawn-scheduler.ts'
 
 type RecoveryPty = Pick<
   PtyManager,
@@ -11,7 +14,8 @@ type RecoveryPty = Pick<
   | 'waitForProcessExit'
   | 'waitUntilReadyForRecovery'
   | 'sendRecoveryContinue'
->
+> &
+  Partial<Pick<PtyManager, 'spawnScheduler' | 'lifecycle'>>
 
 export interface RecoveryRetrierOptions {
   db: StudioDb
@@ -24,12 +28,6 @@ export interface RecoveryRetrierOptions {
   emit: () => void
 }
 
-const delay = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    timer.unref?.()
-  })
-
 // Leftover `failed` rows are preserved across shutdowns so their context survives a crash loop;
 // re-queue only nodes still sitting on an abnormal exit, leaving user-stopped or clean exits alone.
 export const requeueFailedRecoveryEntries = (db: StudioDb, pty: RecoveryPty): void => {
@@ -37,13 +35,31 @@ export const requeueFailedRecoveryEntries = (db: StudioDb, pty: RecoveryPty): vo
     if (item.state !== 'failed' || pty.isLive(item.node_id)) continue
     const node = db.getNode(item.node_id)
     if (!node || !db.getTask(node.task_id)) continue
+    if (node.user_stopped === 1 || node.session_issue) continue
+    if (pty.lifecycle?.canAutoRestart(item.node_id) === false) continue
     if (!isAbnormalExitStatus(node.status, node.exit_code)) continue
     db.updateRecoveryEntry(item.node_id, { state: 'pending', error: null })
   }
 }
 
+export const isIdleSleepRecovery = (
+  db: StudioDb,
+  entry: RecoveryEntry,
+  hasHandoff: boolean
+): boolean =>
+  entry.was_status === 'idle' &&
+  !entry.needs_continue &&
+  !entry.had_interaction &&
+  !hasHandoff &&
+  !hasNodeDraft(db.db, entry.node_id)
+
 export class RecoveryRetrier {
-  constructor(private readonly options: RecoveryRetrierOptions) {}
+  private readonly scheduler: SpawnScheduler
+
+  constructor(private readonly options: RecoveryRetrierOptions) {
+    this.scheduler =
+      options.pty.spawnScheduler ?? new SpawnScheduler({ baseDelayMs: options.retryDelayMs })
+  }
 
   private get db(): StudioDb {
     return this.options.db
@@ -61,39 +77,55 @@ export class RecoveryRetrier {
     this.options.emit()
   }
 
-  private async waitBackoff(): Promise<boolean> {
+  private canAutoRecover(nodeId: string): boolean {
     if (this.options.isCancelled()) return false
-    if (this.options.retryDelayMs > 0) {
-      await Promise.race([delay(this.options.retryDelayMs), this.options.getRunAborted()])
-    }
-    return !this.options.isCancelled()
+    const node = this.db.getNode(nodeId)
+    if (!node || node.user_stopped === 1 || node.session_issue) return false
+    return this.pty.lifecycle?.canAutoRestart(nodeId) !== false
+  }
+
+  private blockedReason(nodeId: string): string {
+    const node = this.db.getNode(nodeId)
+    if (node?.session_issue) return `session_issue:${node.session_issue}`
+    if (node?.user_stopped === 1) return 'node_stopped_by_user'
+    return 'auto_restart_blocked'
+  }
+
+  private waitBackoff(attempt: number): Promise<boolean> {
+    return this.scheduler.waitBackoff(attempt, {
+      baseDelayMs: this.options.retryDelayMs,
+      isCancelled: this.options.isCancelled,
+      runAborted: this.options.getRunAborted(),
+    })
   }
 
   private canRetryEarlyExit(nodeId: string): boolean {
     if (this.options.isCancelled() || this.pty.isLive(nodeId) || this.pty.isStopping?.(nodeId)) {
       return false
     }
+    if (!this.canAutoRecover(nodeId)) return false
     const status = this.db.getNode(nodeId)?.status
     return status !== undefined && status !== 'stopped'
   }
 
   async startWithRetry(nodeId: string): Promise<void> {
-    try {
-      await this.pty.start(nodeId)
-      return
-    } catch (firstError) {
-      if (this.options.isCancelled() || this.pty.isLive(nodeId)) throw firstError
-      if (!(await this.waitBackoff())) throw firstError
-      await this.pty.start(nodeId)
-    }
+    if (!this.canAutoRecover(nodeId)) throw new Error(this.blockedReason(nodeId))
+    await this.scheduler.retry(() => this.pty.start(nodeId), {
+      maxAttempts: 2,
+      baseDelayMs: this.options.retryDelayMs,
+      shouldRetry: (error) => this.canAutoRecover(nodeId) && classifySpawnError(error).retryable,
+      isCancelled: () => this.options.isCancelled() || this.pty.isLive(nodeId),
+      runAborted: this.options.getRunAborted(),
+    })
   }
 
   async restartAfterEarlyExit(nodeId: string): Promise<boolean> {
     if (!this.canRetryEarlyExit(nodeId)) return false
-    if (!(await this.waitBackoff()) || !this.canRetryEarlyExit(nodeId)) return false
+    if (!(await this.waitBackoff(0)) || !this.canRetryEarlyExit(nodeId)) return false
     try {
       this.db.updateRecoveryEntry(nodeId, { state: 'starting', error: null })
       this.options.emit()
+      this.db.updateNode(nodeId, { status: 'starting' })
       await this.startWithRetry(nodeId)
       if (this.options.isCancelled()) return false
       this.db.updateRecoveryEntry(nodeId, { state: 'restored', error: null })

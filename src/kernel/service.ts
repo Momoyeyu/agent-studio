@@ -51,6 +51,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
+import { WakeDelivery } from './wake-delivery.ts'
 import { cleanupManagedWorktrees, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
@@ -83,6 +84,7 @@ export class StudioService {
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
+  private fallbackWakeDelivery: WakeDelivery | null = null
 
   constructor(
     readonly db: StudioDb,
@@ -109,6 +111,19 @@ export class StudioService {
       )
     }
     return this.fallbackRecovery
+  }
+
+  private get wakeDelivery(): WakeDelivery {
+    if (!this.fallbackWakeDelivery) {
+      this.fallbackWakeDelivery = new WakeDelivery({
+        db: this.db,
+        pty: this.pty,
+        emitNodes: (taskId) => this.emit.nodes(taskId),
+        onSessionIssue: (nodeId, issue, holderName) =>
+          this.handleSessionIssue(nodeId, issue, holderName),
+      })
+    }
+    return this.fallbackWakeDelivery
   }
 
   private get handoffCoordinator(): HandoffCoordinator {
@@ -152,10 +167,9 @@ export class StudioService {
     return node
   }
 
-  terminalInput(nodeId: string, data: string, callerId?: string | null): { ok: true } {
+  terminalInput(nodeId: string, data: string, callerId?: string | null): Promise<{ ok: true }> {
     this.assertNodeInCallerScope(nodeId, callerId)
-    this.pty.writeInput(nodeId, data)
-    return { ok: true }
+    return this.wakeDelivery.sendTerminalInput(nodeId, data, { allowUserStopped: !callerId })
   }
 
   setTerminalComposing(nodeId: string, composing: boolean, callerId?: string | null): { ok: true } {
@@ -683,7 +697,7 @@ export class StudioService {
 
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
-    await this.pty.start(node.id)
+    await this.wakeDelivery.wake(node.id, { allowUserStopped: true, waitReady: false })
     const updated = this.requireNode(node.id)
     this.emit.nodes(node.task_id)
     return updated
@@ -703,8 +717,11 @@ export class StudioService {
 
   async stopNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
+    this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
+    this.db.updateNode(node.id, { status: 'stopped', user_stopped: 1 })
     this.clearInteractionState(node.id)
+    this.emit.nodes(node.task_id)
     return this.requireNode(node.id)
   }
 
@@ -878,54 +895,17 @@ export class StudioService {
         body: input.body,
       })
       if (fromNode || kind === 'system') this.db.incrementUnread(target.id, 1)
-      if (input.interrupt && this.pty.isLive(target.id)) {
-        await this.pty.interrupt(target.id)
-      }
-      if (!this.pty.isLive(target.id) && options.autoStart) {
-        await this.pty.start(target.id)
-      }
-      if (!this.pty.isLive(target.id)) {
-        results.push({
-          node_id: target.id,
-          name: target.name,
-          delivery: 'queued',
-          reason: 'node_not_running',
-        })
-        continue
-      }
-      try {
-        const delivery = await this.pty.submitPrompt(target.id, payload, {
-          direct: fromNode === null && kind !== 'system',
+      results.push(
+        await this.wakeDelivery.deliverMessage({
+          target,
+          messageId: msg.id,
+          payload,
+          fromNode,
+          kind,
           interrupt: input.interrupt === true,
-          onDelivered: () => {
-            this.db.setMessageDelivery(msg.id, 'delivered')
-            this.emit.nodes(input.task_id)
-          },
-          onFailed: () => {
-            this.db.setMessageDelivery(msg.id, 'failed')
-            this.emit.nodes(input.task_id)
-          },
+          autoStart: options.autoStart,
         })
-        if (delivery === 'delivered') {
-          this.db.setMessageDelivery(msg.id, 'delivered')
-          results.push({ node_id: target.id, name: target.name, delivery: 'delivered' })
-        } else {
-          results.push({
-            node_id: target.id,
-            name: target.name,
-            delivery: 'queued',
-            reason: 'user_typing',
-          })
-        }
-      } catch (error) {
-        this.db.setMessageDelivery(msg.id, 'failed')
-        results.push({
-          node_id: target.id,
-          name: target.name,
-          delivery: 'failed',
-          reason: error instanceof Error ? error.message : String(error),
-        })
-      }
+      )
     }
     this.emit.nodes(input.task_id)
     return results
