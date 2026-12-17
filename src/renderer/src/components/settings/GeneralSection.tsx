@@ -9,10 +9,9 @@ import {
   useCopy,
   useToast,
 } from '@/ui'
-import type { DaemonStatus, RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
+import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
-import { QuitAndBackgroundGroup } from './QuitAndBackgroundGroup.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
 import { SkillInstallPathsPanel } from './SkillInstallPathsPanel.tsx'
@@ -60,9 +59,6 @@ export interface GeneralSectionProps {
   onSkillStatusChange: (skillStatus: SkillStatus) => void
   reminderEnabled: boolean
   onReminderEnabledChange: (enabled: boolean) => void
-  daemonStatus: DaemonStatus | null
-  liveAgentCount: number
-  onRefreshDaemonStatus: () => Promise<void>
 }
 
 const SkillStatusBadge = ({ skillStatus }: { skillStatus: SkillStatus | null }) => {
@@ -187,9 +183,6 @@ export const GeneralSection = ({
   onSkillStatusChange,
   reminderEnabled,
   onReminderEnabledChange,
-  daemonStatus,
-  liveAgentCount,
-  onRefreshDaemonStatus,
 }: GeneralSectionProps) => {
   const toast = useToast()
   const { copy } = useCopy()
@@ -268,12 +261,6 @@ export const GeneralSection = ({
           </SettingRow>
         </div>
       </SettingGroup>
-
-      <QuitAndBackgroundGroup
-        daemonStatus={daemonStatus}
-        liveAgentCount={liveAgentCount}
-        onRefreshDaemonStatus={onRefreshDaemonStatus}
-      />
 
       <NotificationsGroup />
 

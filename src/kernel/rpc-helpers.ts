@@ -1,5 +1,4 @@
 import type { AgentNode, StudioEvent } from '../shared/types.ts'
-import type { DaemonController } from './daemon-state.ts'
 import type { StudioService } from './service.ts'
 
 export interface CallerContext {
@@ -14,7 +13,6 @@ export interface RpcDeps {
   service: StudioService
   broadcast: (event: StudioEvent | ReportsRevisionEvent) => void
   onShutdown?: () => void
-  daemon?: DaemonController
 }
 
 export type RpcHandler = (ctx: CallerContext, body: RpcBody, deps: RpcDeps) => unknown

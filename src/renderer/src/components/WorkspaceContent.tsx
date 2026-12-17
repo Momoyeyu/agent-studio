@@ -106,9 +106,6 @@ const WorkspacePanelsRow = ({
         skillReminder={skillReminder}
         panels={panels}
         recoveryStatus={store.recoveryStatus}
-        daemonStatus={store.daemonStatus}
-        liveAgentCount={store.liveAgentCount}
-        onRefreshDaemonStatus={store.refreshDaemonStatus}
         onRetryFailedRecovery={store.retryFailedRecovery}
         kernelReady={store.ready}
       />

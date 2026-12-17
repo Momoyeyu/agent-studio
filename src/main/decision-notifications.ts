@@ -96,7 +96,7 @@ export class DecisionNotificationsController {
   handleEvent(event: StudioEvent): void {
     if (this.disposed || event.type === 'terminal') return
     if (!this.tracker.isHydrated) {
-      if (event.type !== 'daemon' && event.type !== 'recovery') this.bufferedEvents.push(event)
+      if (event.type !== 'recovery') this.bufferedEvents.push(event)
       return
     }
     if (event.type === 'reports') {
