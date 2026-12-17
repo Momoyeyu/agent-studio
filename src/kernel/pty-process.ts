@@ -16,6 +16,9 @@ type NodeLaunch = ReturnType<typeof buildNodeLaunch>
 
 const EARLY_FAULT_WINDOW_MS = 10_000
 const EARLY_FAULT_TAIL_CHARS = 8192
+const SIGHUP_GRACE_MS = 450
+const SIGKILL_AFTER_HUP_MS = 1500
+const POST_SIGKILL_TIMEOUT_MS = 1000
 
 export const withSpawnClassification = (error: unknown): Error => {
   const spawnClassification = classifySpawnError(error)
@@ -47,10 +50,22 @@ const killProcessTreeWindows = (pid: number): Promise<void> =>
     )
   })
 
-const sleep = (ms: number): Promise<void> =>
+// Resolves true as soon as the PTY exit event fires, clearing the timeout so no timer outlives exit.
+const waitExitOrTimeout = (exitPromise: Promise<unknown>, ms: number): Promise<boolean> =>
   new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms)
+    let settled = false
+    const finish = (exited: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(exited)
+    }
+    const timer = setTimeout(() => finish(false), ms)
     timer.unref?.()
+    void exitPromise.then(
+      () => finish(true),
+      () => finish(true)
+    )
   })
 
 export const buildSpawnEnv = async (
@@ -215,17 +230,16 @@ export class PtyProcessSupervisor {
         }
       }, 250)
       secondCtrlC.unref?.()
-      await Promise.race([liveNode.exitPromise, sleep(waitMs)])
+      const exited = await waitExitOrTimeout(liveNode.exitPromise, waitMs)
       clearTimeout(secondCtrlC)
-      if (isPidAlive(pid)) {
-        try {
-          liveNode.proc.kill()
-        } catch {
-          // Already gone.
-        }
-        await killProcessTreeWindows(pid)
-        await Promise.race([liveNode.exitPromise, sleep(250)])
+      if (exited) return
+      try {
+        liveNode.proc.kill()
+      } catch {
+        // Already gone.
       }
+      await killProcessTreeWindows(pid)
+      await waitExitOrTimeout(liveNode.exitPromise, POST_SIGKILL_TIMEOUT_MS)
       return
     }
 
@@ -242,24 +256,27 @@ export class PtyProcessSupervisor {
     } catch {
       // Already gone.
     }
-    await Promise.race([liveNode.exitPromise, sleep(waitMs)])
-    if (isPidAlive(pid)) {
-      try {
-        process.kill(-pid, 'SIGKILL')
-      } catch {
+    if (await waitExitOrTimeout(liveNode.exitPromise, waitMs)) return
+    try {
+      if (pid > 0) {
         try {
-          liveNode.proc.kill('SIGKILL')
+          process.kill(-pid, 'SIGKILL')
         } catch {
-          // Already reaped.
+          liveNode.proc.kill('SIGKILL')
         }
+      } else {
+        liveNode.proc.kill('SIGKILL')
       }
-      await Promise.race([liveNode.exitPromise, sleep(250)])
+    } catch {
+      // Already reaped.
     }
+    await waitExitOrTimeout(liveNode.exitPromise, POST_SIGKILL_TIMEOUT_MS)
   }
 
   private async stopImmediately(liveNode: LiveNode): Promise<void> {
     const isWindows = process.platform === 'win32'
     const pid = liveNode.proc.pid
+    const { exitPromise } = liveNode
     try {
       if (!isWindows && pid > 0) {
         try {
@@ -273,26 +290,41 @@ export class PtyProcessSupervisor {
     } catch {
       // Already gone.
     }
-    setTimeout(() => {
+
+    let exited = false
+    const markExited = () => {
+      exited = true
+    }
+    void exitPromise.then(markExited, markExited)
+    let notifyForceKill: () => void = () => {}
+    const forceKillSent = new Promise<void>((resolve) => {
+      notifyForceKill = resolve
+    })
+    const forceKillTimer = setTimeout(() => {
+      notifyForceKill()
+      if (exited) return
       if (isWindows) {
         if (isPidAlive(pid)) void killProcessTreeWindows(pid)
-      } else {
-        try {
-          liveNode.proc.kill('SIGKILL')
-        } catch {
-          // Already reaped.
-        }
+        return
       }
-    }, 1500).unref()
-    await Promise.race([
-      liveNode.exitPromise,
-      new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 450)
-        timer.unref?.()
-      }),
-    ])
-    if (isWindows && isPidAlive(pid)) {
-      await killProcessTreeWindows(pid)
+      try {
+        liveNode.proc.kill('SIGKILL')
+      } catch {
+        // Already reaped.
+      }
+    }, SIGKILL_AFTER_HUP_MS)
+    forceKillTimer.unref?.()
+    try {
+      if (await waitExitOrTimeout(exitPromise, SIGHUP_GRACE_MS)) return
+      const exitedBeforeKill = await Promise.race([
+        exitPromise.then(() => true),
+        forceKillSent.then(() => false),
+      ])
+      if (exitedBeforeKill) return
+      if (isWindows && isPidAlive(pid)) await killProcessTreeWindows(pid)
+      await waitExitOrTimeout(exitPromise, POST_SIGKILL_TIMEOUT_MS)
+    } finally {
+      clearTimeout(forceKillTimer)
     }
   }
 }

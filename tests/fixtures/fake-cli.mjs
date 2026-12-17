@@ -403,6 +403,18 @@ if (process.env.FAKE_CLI_PID_DIR) {
   )
 }
 
+const sighupDelayMs = Math.max(0, Number(process.env.FAKE_CLI_SIGHUP_DELAY_MS ?? 0) || 0)
+if (process.env.FAKE_CLI_IGNORE_SIGHUP === '1') {
+  process.on('SIGHUP', () => {
+    process.stdout.write(`\r\nSIGHUP_IGNORED ${process.pid}\r\n`)
+  })
+} else if (sighupDelayMs > 0) {
+  process.on('SIGHUP', () => {
+    process.stdout.write(`\r\nSIGHUP_DELAYED ${process.pid} ${sighupDelayMs}\r\n`)
+    setTimeout(() => process.exit(0), sighupDelayMs)
+  })
+}
+
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (text) => {
   if (mode === 'stream') {

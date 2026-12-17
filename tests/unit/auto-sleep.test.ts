@@ -580,4 +580,54 @@ describe('AutoSleepController', () => {
     expect(restoredDrafts).toEqual([{ nodeId: worker.id, chars: 18 }])
     await pty.stopAll()
   })
+
+  it('14. blocks idle Claude composer while background shells run, and ignores historical prose', async () => {
+    const { controller, pty, live, worker } = await setup()
+    advanceToIdleTtl()
+    const rule = '─'.repeat(COLS)
+    const claudeLayout = (above: string[], footer: string) =>
+      `${[...above, rule, '❯ ', rule, footer].join('\r\n')}\r\n`
+
+    await writeScreen(
+      live,
+      claudeLayout(
+        [
+          '  Ran 1 shell command',
+          '⏺ Background task launched; main session is now idle.',
+          '✻ Churned for 0s · done 12:58 AM · 1 shell still running',
+        ],
+        '⏵⏵ bypass permissions on · 1 shell · ↓ to manage'
+      )
+    )
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_shell')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+
+    await writeScreen(
+      live,
+      claudeLayout(
+        ['⏺ Background task launched; main session is now idle.'],
+        '⏵⏵ bypass permissions on · 2 shells · ↓ to manage'
+      )
+    )
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_shell')
+
+    await writeScreen(
+      live,
+      claudeLayout(
+        [
+          '⏺ Earlier we saw 1 shell still running in the logs.',
+          '⏺ Then the background shell exited cleanly.',
+          '⏺ Verified the exit code was 0.',
+          '⏺ No background processes remain.',
+          '✻ Churned for 0s · done 12:58 AM',
+        ],
+        '⏵⏵ bypass permissions on (shift+tab to cycle)'
+      )
+    )
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+    controller.stop()
+  })
 })

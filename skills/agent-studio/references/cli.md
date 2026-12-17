@@ -159,6 +159,8 @@ studio delete <target> --recursive # Delete an entire subtree
 
 The root node can only be removed by deleting the task.
 
+- `start`, `stop`, and `restart`: Agents may only target their own descendants; the desktop user can target any node.
+
 ## Skill installation
 
 ```bash
