@@ -9,11 +9,12 @@ import {
   FileText,
   SendHorizontal,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { cn } from '@/ui'
 import type { ChatDeliveryInfo, ChatOutgoingMessageInfo } from '../../../../shared/chat-types.ts'
 import { formatReportTimestamp } from '../../reports-types.ts'
 import { ChatMarkdown } from './ChatMarkdown.tsx'
+import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
 import {
   type ChatNodeLookup,
   type ChatNodePeer,
@@ -123,10 +124,12 @@ export const OutgoingMessageRow = ({
   outgoing,
   nodes,
   onSelectNode,
+  disclosureKey,
 }: NodeMessageProps & {
   outgoing: ChatOutgoingMessageInfo
+  disclosureKey?: string
 }) => {
-  const [open, setOpen] = useState(false)
+  const { open, toggle } = useChatRowDisclosure(disclosureKey)
   const peer = useMemo(
     () => resolveChatNodePeer(outgoing.to_id, outgoing.to, nodes),
     [nodes, outgoing.to, outgoing.to_id]
@@ -141,7 +144,7 @@ export const OutgoingMessageRow = ({
           type="button"
           disabled={!hasBody}
           aria-expanded={hasBody ? open : undefined}
-          onClick={() => setOpen((v) => !v)}
+          onClick={toggle}
           className={cn(
             'flex shrink-0 items-center gap-1.5 text-left text-muted',
             hasBody && 'cursor-pointer hover:text-ink'
@@ -168,7 +171,7 @@ export const OutgoingMessageRow = ({
           tabIndex={-1}
           aria-hidden="true"
           disabled={!hasBody}
-          onClick={() => setOpen((v) => !v)}
+          onClick={toggle}
           className={cn('inline-flex shrink-0', hasBody && 'cursor-pointer')}
         >
           <DeliveryStatusIcon delivery={outgoing.delivery} />
