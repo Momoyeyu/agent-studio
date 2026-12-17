@@ -722,19 +722,19 @@ export class StudioDb {
       >
     >
   ) {
-    const blocked = clearConflictingSessionOnActivation(this, id, patch.status)
-    const effective = blocked
-      ? { ...patch, status: 'stopped' as const, session_issue: 'owner_conflict' as const }
-      : patch
-    const sets: string[] = []
-    const values: (string | number | null)[] = []
-    for (const [k, v] of Object.entries(effective)) {
-      if (v === undefined) continue
-      sets.push(`${k} = ?`)
-      values.push(v)
-    }
-    if (sets.length === 0) return
     this.transaction(() => {
+      const blocked = clearConflictingSessionOnActivation(this, id, patch.status)
+      const effective = blocked
+        ? { ...patch, status: 'stopped' as const, session_issue: 'owner_conflict' as const }
+        : patch
+      const sets: string[] = []
+      const values: (string | number | null)[] = []
+      for (const [k, v] of Object.entries(effective)) {
+        if (v === undefined) continue
+        sets.push(`${k} = ?`)
+        values.push(v)
+      }
+      if (sets.length === 0) return
       this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
         ...values,
         Date.now(),
