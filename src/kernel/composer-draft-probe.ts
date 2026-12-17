@@ -19,6 +19,8 @@ const CM_P16 = 1 << 24
 const CM_P256 = 2 << 24
 const CM_RGB = 3 << 24
 const PROMPT_TOKEN_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
+const PROMPT_CHAR_RE = /^[>❯›]$/
+const COMPOSER_FRAME_CHAR_RE = /^[╭│]$/
 const QUEUED_HINT_RE =
   /(?:\bqueued\b|\bqueue[ds]?\s+(?:message|prompt|for)|press\s+ctrl[+-]x|ctrl[+-]s\s+to\s+(?:queue|send))/i
 
@@ -33,12 +35,17 @@ const isGrayPlaceholderColor = (mode: number, color: number): boolean => {
   return max <= 145 && max - Math.min(r, g, b) <= 24
 }
 
-const isRealInputCell = (cell: IBufferCell, chars: string): ComposerDraftReason | null => {
-  if (!chars.trim() || cell.isDim() !== 0) return null
+const isRealInputCell = (
+  cell: IBufferCell,
+  chars: string,
+  composerDimmed: boolean
+): ComposerDraftReason | null => {
+  if (!chars.trim()) return null
   if (cell.isInverse() !== 0 || cell.getBgColorMode() !== 0) return 'chip'
   const fgMode = cell.getFgColorMode()
-  if (fgMode === 0) return 'text'
-  return isGrayPlaceholderColor(fgMode, cell.getFgColor()) ? null : 'text'
+  if (fgMode !== 0 && isGrayPlaceholderColor(fgMode, cell.getFgColor())) return null
+  if (cell.isDim() !== 0 && !composerDimmed) return null
+  return 'text'
 }
 
 const promptStartCol = (line: IBufferLine | undefined, text: string, cols: number): number => {
@@ -81,7 +88,8 @@ const scanComposerLine = (
   line: IBufferLine | undefined,
   startCol: number,
   endCol: number,
-  skipTrailingPipe: boolean
+  skipTrailingPipe: boolean,
+  composerDimmed: boolean
 ): ComposerDraftReason | null => {
   if (!line) return null
   for (let x = startCol; x < endCol; x += 1) {
@@ -90,7 +98,7 @@ const scanComposerLine = (
     const chars = cell.getChars()
     const width = Math.max(1, cell.getWidth())
     if (skipTrailingPipe && isTrailingPipe(line, x, width, chars)) return null
-    const reason = isRealInputCell(cell, chars)
+    const reason = isRealInputCell(cell, chars, composerDimmed)
     if (reason) return reason
     x += width - 1
   }
@@ -134,6 +142,34 @@ const findComposerWindow = (
   return null
 }
 
+// Unfocused CLIs (e.g. Kimi on ?1004h focus-out) dim the whole composer including its prompt,
+// whereas focused composers dim only placeholder text relative to a bright prompt.
+const detectComposerDimmed = (
+  window: ComposerWindow,
+  nonEmpty: string[],
+  lineAt: (i: number) => IBufferLine | undefined,
+  cols: number
+): boolean => {
+  const promptLine = lineAt(window.promptIndex)
+  const promptText = nonEmpty[window.promptIndex] ?? ''
+  if (promptLine && PROMPT_TOKEN_RE.test(promptText)) {
+    const endCol = promptStartCol(promptLine, promptText, cols)
+    for (let x = 0; x < endCol; x += 1) {
+      const cell = promptLine.getCell(x)
+      if (cell && PROMPT_CHAR_RE.test(cell.getChars())) return cell.isDim() !== 0
+    }
+  }
+  for (const idx of [window.promptIndex, window.start - 1]) {
+    const line = lineAt(idx)
+    if (!line) continue
+    for (let x = 0; x < cols; x += 1) {
+      const cell = line.getCell(x)
+      if (cell && COMPOSER_FRAME_CHAR_RE.test(cell.getChars())) return cell.isDim() !== 0
+    }
+  }
+  return false
+}
+
 // Reads cell attributes inside the CLI composer so dim placeholders ("Try ...") never block
 // auto-sleep while real text, attachment chips, and autocomplete/queued hints always do.
 export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftProbeResult => {
@@ -159,6 +195,7 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
   for (let i = Math.max(0, window.start - 3); i <= window.end; i += 1) {
     if (QUEUED_HINT_RE.test(nonEmpty[i] ?? '')) return { hasDraft: true, reason: 'queued' }
   }
+  const composerDimmed = detectComposerDimmed(window, nonEmpty, lineAt, screen.cols)
   for (let i = window.start; i <= window.end; i += 1) {
     const line = lineAt(i)
     const text = nonEmpty[i] ?? ''
@@ -166,7 +203,7 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
     const boxed = window.rightCol > window.leftCol && window.leftCol >= 0
     const startCol = boxed ? Math.max(promptCol, window.leftCol + 1) : promptCol
     const endCol = boxed ? Math.min(screen.cols, window.rightCol) : screen.cols
-    const reason = scanComposerLine(line, startCol, endCol, !boxed)
+    const reason = scanComposerLine(line, startCol, endCol, !boxed, composerDimmed)
     if (reason) return { hasDraft: true, reason }
   }
   return { hasDraft: false }

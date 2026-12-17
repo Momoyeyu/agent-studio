@@ -168,39 +168,36 @@ describe('node.restart RPC permission matrix', () => {
     }
   })
 
-  it('keeps worker permissions aligned with node.restart: self, parent, and same-task peers allowed; cross-task blocked', async () => {
-    const { db, deps, leaderA, workerA, siblingA, taskB, startSpy, stopSpy } = await setup()
+  it('restricts worker restarts to descendants and blocks self, parent, peers, and cross-task targets', async () => {
+    const { db, deps, workerA, siblingA, taskB, startSpy, stopSpy } = await setup()
     try {
       const workerCtx: CallerContext = { isMaster: false, node: workerA }
-      const selfRestart = (await dispatchRpc(
-        'node.restart',
-        { target: 'self' },
-        workerCtx,
-        deps
-      )) as AgentNode
-      expect(selfRestart.id).toBe(workerA.id)
-
-      const parentRestart = (await dispatchRpc(
-        'node.restart',
-        { target: 'parent' },
-        workerCtx,
-        deps
-      )) as AgentNode
-      expect(parentRestart.id).toBe(leaderA.id)
-
-      const siblingRestart = (await dispatchRpc(
-        'node.restart',
-        { target: siblingA.id },
-        workerCtx,
-        deps
-      )) as AgentNode
-      expect(siblingRestart.id).toBe(siblingA.id)
-
+      for (const target of ['self', 'parent', siblingA.id]) {
+        await expect(dispatchRpc('node.restart', { target }, workerCtx, deps)).rejects.toThrow(
+          /descendant/i
+        )
+      }
       await expect(
         dispatchRpc('node.restart', { target: taskB.root.name }, workerCtx, deps)
       ).rejects.toThrow(`Unknown node "${taskB.root.name}" in task ${workerA.task_id}`)
-      expect(stopSpy).toHaveBeenCalledTimes(3)
-      expect(startSpy).toHaveBeenCalledTimes(3)
+      expect(stopSpy).not.toHaveBeenCalled()
+      expect(startSpy).not.toHaveBeenCalled()
+
+      const grandchild = (await dispatchRpc(
+        'node.recruit',
+        { name: 'grandchild-a', preset: 'claude' },
+        workerCtx,
+        deps
+      )) as AgentNode
+      startSpy.mockClear()
+      const restarted = (await dispatchRpc(
+        'node.restart',
+        { target: grandchild.id },
+        workerCtx,
+        deps
+      )) as AgentNode
+      expect(restarted.id).toBe(grandchild.id)
+      expect(stopSpy).toHaveBeenCalledTimes(1)
     } finally {
       db.close()
     }
