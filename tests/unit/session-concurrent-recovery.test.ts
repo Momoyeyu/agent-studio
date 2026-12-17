@@ -275,9 +275,9 @@ describe('same-cwd concurrent startup resume binding', () => {
     // Dev-Lead cannot treat Boss's pre-resume session as unclaimed while Boss awaits recovery.
     const claimed = (
       pty as unknown as {
-        sessions: { isSessionClaimedByOther: (nodeId: string, sessionId: string) => boolean }
+        sessions: { claims: { isClaimedByOther: (nodeId: string, sessionId: string) => boolean } }
       }
-    ).sessions.isSessionClaimedByOther(lead.id, BOSS_SESSION)
+    ).sessions.claims.isClaimedByOther(lead.id, BOSS_SESSION)
     expect(claimed).toBe(true)
 
     // Activating Boss must NOT clear Boss's session_id (nobody else could claim it).

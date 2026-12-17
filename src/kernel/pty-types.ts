@@ -2,7 +2,7 @@ import type { IPty } from '@lydell/node-pty'
 import type { SerializeAddon as XtermSerializeAddon } from '@xterm/addon-serialize'
 import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { RecentPromptRecord } from '../shared/session-prompts.ts'
-import type { NodeStatus, PresetCapabilities } from '../shared/types.ts'
+import type { NodeStatus, PresetCapabilities, SessionIssue } from '../shared/types.ts'
 import type { InteractivePromptMatch, NodeInputWriter } from './input-writer.ts'
 import type { SessionCaptureHandle } from './session-capture.ts'
 
@@ -116,6 +116,7 @@ export interface PtyManagerEvents {
   onInteractionChange?: (nodeId: string, detected: InteractivePromptMatch | null) => void
   onDraftRestored?: (nodeId: string, taskId: string, chars: number) => void
   onTerminalResize?: (nodeId: string, cols: number, rows: number) => void
+  onSessionIssue?: (nodeId: string, issue: SessionIssue, holderName?: string) => void
 }
 
 export const isCurrentLiveNode = (live: LiveNodeLookup, entry: LiveNode): boolean =>

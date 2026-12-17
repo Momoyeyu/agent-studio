@@ -183,9 +183,9 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
     const isClaimed = (id: string) =>
       (
         arbiter as unknown as {
-          isSessionClaimedByOther: (nodeId: string, sessionId: string) => boolean
+          claims: { isClaimedByOther: (nodeId: string, sessionId: string) => boolean }
         }
-      ).isSessionClaimedByOther(b.id, id)
+      ).claims.isClaimedByOther(b.id, id)
 
     const cLive = stubLive(c.id, { startedAt: now, expectedInitialSessionId: SESS_C })
     expect(isPeerExpectingSession(toSessionPeerState(cLive, 'claude'), SESS_C, now)).toBe(true)

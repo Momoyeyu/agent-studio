@@ -245,7 +245,8 @@ describe('same-cwd contested session arbitration', () => {
       false
     )
 
-    // w1 binds; root is the only pending peer left, so elimination resolves even an empty file.
+    // w1 binds; root (bound to its own session) may bind its own promptless post-/clear file
+    // once competing peers have settled, rather than staying unbound forever.
     w1.boundSessionId = 'new-1'
     w1.boundAt = clearAt + 660
     w1.pendingSwitchAt = 0
@@ -365,6 +366,7 @@ describe('same-cwd contested session arbitration', () => {
     expect(defersClearAt(7_999)).toBe(true)
     expect(defersClearAt(8_000)).toBe(false)
     expect(defersClearAt(7_999, ['post-clear prompt'])).toBe(false)
+    expect(defersClearAt(8_000, ['post-clear prompt'])).toBe(false)
   })
 })
 

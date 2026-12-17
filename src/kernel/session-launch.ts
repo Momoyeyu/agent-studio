@@ -1,5 +1,6 @@
 import type { AgentNode, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { markSessionSegmentMaterialized, syncBoundSessionSegment } from './db-session-segments.ts'
 import { refreshStaticNodeModel } from './model-discovery.ts'
 import { resolveSessionCapturePreset } from './presets.ts'
 import type { IncarnationGuard } from './pty-lifecycle.ts'
@@ -47,6 +48,10 @@ export const prepareSessionLaunch = (
   const presets = db.listPresets()
   const preset = resolveSessionCapturePreset(db, node, launch.brand, presets)
   const initialSessionId = sessions.resolveInitialSessionId(node)
+  if (initialSessionId && hasSessionTranscriptOnDisk(db, node, launch.brand, initialSessionId)) {
+    syncBoundSessionSegment(db.db, node.id, initialSessionId, node.status)
+    markSessionSegmentMaterialized(db.db, node.id, initialSessionId)
+  }
   if (refreshStaticNodeModel(db, node, Boolean(initialSessionId), presets)) {
     onNodesChanged(node.task_id)
   }

@@ -162,7 +162,7 @@ export const probeOpenCodeSessions = (
       seenIds.add(candidate.id)
       continue
     }
-    if (hooks.shouldDeferNewSession?.(candidate)) continue
+    if (hooks.shouldDeferNewSession?.({ ...candidate, source: 'registry' })) continue
     seenIds.add(candidate.id)
     const emitted = hooks.emit(candidate.id, undefined, candidate.mtimeMs)
     if (emitted) return emitted

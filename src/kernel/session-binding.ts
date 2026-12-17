@@ -3,6 +3,7 @@ import { stripTerminalInputControls } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
+import { markSessionSegmentMaterialized } from './db-session-segments.ts'
 import type { PtyLifecycle } from './pty-lifecycle.ts'
 import {
   clearTimer,
@@ -12,6 +13,7 @@ import {
   SESSION_SWITCH_WINDOW_MS,
 } from './pty-types.ts'
 import {
+  collectDbSameCwdPeers,
   type SessionPeerState,
   shouldDeferSameCwdSessionCandidate,
   toSessionPeerState,
@@ -203,7 +205,7 @@ export class SessionBindingArbiter {
         return entry ? this.getOutput(entry) : ''
       },
       getOutputLength: () => options.getLiveRef()?.totalCharOffset ?? 0,
-      isSessionClaimed: (sessionId) => this.isSessionClaimedByOther(nodeId, sessionId),
+      isSessionClaimed: (sessionId) => this.claims.isClaimedByOther(nodeId, sessionId),
       shouldDeferNewSession: (candidate) =>
         this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),
       checkPeerLineage: (file) => this.inspectPeerLineage(nodeId, node.cwd, file),
@@ -269,6 +271,7 @@ export class SessionBindingArbiter {
       }
       return
     }
+    markSessionSegmentMaterialized(this.db.db, nodeId, sessionId)
     const target = entry ?? this.provisional.get(nodeId)
     if (target) {
       const changed = target.boundSessionId !== sessionId
@@ -281,19 +284,11 @@ export class SessionBindingArbiter {
     if (claim.changed) {
       const current = this.db.getNode(nodeId)
       if (current) {
-        this.dropStaleSessionModel(nodeId, current, sessionId)
+        this.models.dropStale(this.db, nodeId, current, sessionId)
         this.onNodesChanged(current.task_id)
       }
     }
     this.wakeUncapturedSameCwdPeers(nodeId, cwd)
-  }
-
-  private dropStaleSessionModel(nodeId: string, node: AgentNode, nextSessionId: string): void {
-    this.models.dropStale(this.db, nodeId, node, nextSessionId)
-  }
-
-  private isSessionClaimedByOther(nodeId: string, sessionId: string): boolean {
-    return this.claims.isClaimedByOther(nodeId, sessionId)
   }
 
   private wakeUncapturedSameCwdPeers(selfNodeId: string, cwd: string): void {
@@ -360,25 +355,29 @@ export class SessionBindingArbiter {
   ): boolean {
     const self = this.selfSubject(nodeId)
     if (!self) return false
-    const brand = self.state.brand
+    const { brand } = self.state
     const cwdKey = normalizeCwdKey(cwd)
+    const matches = (id: string, peerCwd: string, peerBrand?: string) =>
+      id !== nodeId && (peerBrand ?? 'generic') === brand && normalizeCwdKey(peerCwd) === cwdKey
     const peers: SessionPeerState[] = []
-    const pushPeer = (peer: SessionPeerState, peerCwd: string, peerBrand: string) => {
-      if (peerBrand !== brand || normalizeCwdKey(peerCwd) !== cwdKey) return
-      peers.push(peer)
+    for (const [id, peer] of this.live.entries()) {
+      const peerNode = peer.disposed ? undefined : this.db.getNode(id)
+      if (peer.capabilities && peerNode && matches(id, peerNode.cwd, peer.capabilities.brand)) {
+        peers.push(toSessionPeerState(peer, brand))
+      }
     }
-    for (const [peerId, peer] of this.live.entries()) {
-      if (peerId === nodeId || peer.disposed || !peer.capabilities) continue
-      const peerNode = this.db.getNode(peerId)
-      if (!peerNode) continue
-      const peerBrand = peer.capabilities.brand ?? 'generic'
-      pushPeer(toSessionPeerState(peer, brand), peerNode.cwd, peerBrand)
+    for (const [id, peer] of this.provisional.entries()) {
+      if (!this.live.has(id) && matches(id, peer.cwd, peer.brand)) peers.push(peer)
     }
-    for (const [peerId, peer] of this.provisional.entries()) {
-      if (peerId === nodeId || this.live.has(peerId)) continue
-      pushPeer(peer, peer.cwd, peer.brand)
-    }
-    return shouldDeferSameCwdSessionCandidate(self.state, peers, candidate)
+    const dbPeers = collectDbSameCwdPeers(
+      this.db,
+      nodeId,
+      cwd,
+      brand,
+      new Set(peers.map((p) => p.nodeId)),
+      normalizeCwdKey
+    )
+    return shouldDeferSameCwdSessionCandidate(self.state, peers.concat(dbPeers), candidate)
   }
 
   needsSameCwdStartupLock(node: AgentNode, launch?: ResolvedLaunch): boolean {

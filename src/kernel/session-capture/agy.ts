@@ -60,7 +60,7 @@ export const probeAgyLastConversations = (
       const mtimeMs = statSync(file).mtimeMs
       if (mtimeMs < hooks.startedAt - 2000) continue
       if (hooks.isStaleCandidate(current, mtimeMs)) continue
-      if (hooks.shouldDeferNewSession?.({ id: current, mtimeMs })) continue
+      if (hooks.shouldDeferNewSession?.({ id: current, mtimeMs, source: 'registry' })) continue
       lastSeen.set(file, current)
       const emitted = hooks.emit(current, undefined, mtimeMs)
       if (emitted) return emitted

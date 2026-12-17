@@ -96,7 +96,8 @@ export const probeKimiIndex = (
       const entry = entries[i]
       if (entry && entry.workDir === hooks.normalizedCwd && !seenIds.has(entry.sessionId)) {
         if (hooks.isStaleCandidate(entry.sessionId, mtimeMs)) continue
-        if (hooks.shouldDeferNewSession?.({ id: entry.sessionId, mtimeMs })) continue
+        if (hooks.shouldDeferNewSession?.({ id: entry.sessionId, mtimeMs, source: 'registry' }))
+          continue
         seenIds.add(entry.sessionId)
         const emitted = hooks.emit(entry.sessionId, undefined, mtimeMs)
         if (emitted) return emitted

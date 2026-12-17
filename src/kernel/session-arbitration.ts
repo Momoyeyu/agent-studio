@@ -1,4 +1,6 @@
+import { inferPresetFromStartupCommand } from '../shared/presets.ts'
 import { matchRecentSessionPrompt, type RecentPromptRecord } from '../shared/session-prompts.ts'
+import type { StudioDb } from './db.ts'
 import type { LiveNode } from './pty-types.ts'
 import { SESSION_SWITCH_WINDOW_MS } from './pty-types.ts'
 import type { SessionCaptureCandidate } from './session-capture.ts'
@@ -165,6 +167,7 @@ const deferByPrompts = (
   ) {
     return false
   }
+  if (!match.selfExclusive && !match.selfAuto) return true
   return selfStartupResume || pendingPeers.length > 0
 }
 
@@ -190,6 +193,9 @@ const hasExclusiveUserPrompt = (
   )
 }
 
+const isSelfEmittedCandidate = (candidate: SessionCaptureCandidate): boolean =>
+  candidate.source === 'stdout' || candidate.source === 'registry'
+
 const shouldDeferWithoutPeers = (
   self: SessionPeerState,
   selfSwitch: boolean,
@@ -202,6 +208,54 @@ const shouldDeferWithoutPeers = (
   // only a verified fork/compact of its own transcript advances session_id without /clear.
   if (candidate.source === 'stdout') return true
   return !(candidate.lineageMatch && Boolean(self.boundSessionId))
+}
+
+// After a daemon restart, live/provisional maps are empty while same-cwd siblings are still
+// active or queued in recovery_entries. Include those DB peers so cold-restored unbound nodes
+// cannot claim a sibling's transcript by directory mtime.
+export const collectDbSameCwdPeers = (
+  db: StudioDb,
+  selfNodeId: string,
+  cwd: string,
+  brand: string,
+  excludeIds: ReadonlySet<string>,
+  normalize: (value: string) => string
+): SessionPeerState[] => {
+  const cwdKey = normalize(cwd)
+  const presets = db.listPresets()
+  const presetBrands = new Map(presets.map((p) => [p.id, p.base_preset_id ?? p.id]))
+  const recoveryByNode = new Map(
+    db
+      .listRecoveryEntries()
+      .filter((item) => item.state === 'pending' || item.state === 'starting')
+      .map((item) => [item.node_id, item])
+  )
+  const peers: SessionPeerState[] = []
+  for (const node of db.listNodes()) {
+    if (node.id === selfNodeId || excludeIds.has(node.id)) continue
+    const recovery = recoveryByNode.get(node.id)
+    if (node.status === 'stopped' && !recovery) continue
+    if (normalize(node.cwd) !== cwdKey) continue
+    const inferred = node.startup_command
+      ? inferPresetFromStartupCommand(presets, node.startup_command).capabilities?.brand
+      : null
+    const peerBrand = inferred ?? presetBrands.get(node.preset_id) ?? node.preset_id
+    if (peerBrand !== brand) continue
+    const startedAt =
+      recovery && node.status === 'stopped'
+        ? recovery.captured_at
+        : (node.last_active_at ?? node.updated_at)
+    peers.push({
+      nodeId: node.id,
+      brand: peerBrand,
+      startedAt,
+      boundSessionId: node.session_id ?? recovery?.session_id ?? null,
+      boundAt: startedAt,
+      hasCapturedSessionSinceStart: false,
+      lastSessionSignalAt: 0,
+    })
+  }
+  return peers
 }
 
 export const shouldDeferSameCwdSessionCandidate = (
@@ -312,5 +366,8 @@ export const shouldDeferSameCwdSessionCandidate = (
     return true
   }
 
+  // Unbound nodes sharing a cwd with active/recovering peers never adopt a promptless file on
+  // mtime alone; bound nodes clearing their own session bind once competing peers settle.
+  if (!self.boundSessionId) return !isSelfEmittedCandidate(candidate)
   return false
 }
