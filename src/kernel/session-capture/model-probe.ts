@@ -1,9 +1,10 @@
-import { stripAnsi } from '../ansi.ts'
 import { createSessionModelCatalog } from '../model-discovery.ts'
 import { statOrNull } from './fs.ts'
 import {
   extractModelSwitchFromOutput,
+  normalizeModelOutputLines,
   readTranscriptModelRecord,
+  shouldFlushModelOutputTail,
   type TranscriptModelRecord,
 } from './models.ts'
 import { isQwenSidecarOrRegistry } from './qwen.ts'
@@ -13,8 +14,11 @@ import type { DetectedModelMeta, SessionCaptureInput } from './types.ts'
 
 const ESC = '\u001b'
 const BEL = '\u0007'
-const INCOMPLETE_ANSI_RE = new RegExp(`${ESC}(?:\\[[0-9;?]*|\\][^${BEL}]*)?$`)
+const INCOMPLETE_ANSI_RE = new RegExp(
+  `${ESC}(?!\\\\)(?:\\[[0-?]*[ -/]*|\\][^${BEL}${ESC}]*|[PX^_][^${ESC}]*)?$`
+)
 const MAX_PENDING_LINE_CHARS = 1024
+const MAX_RECENT_SWITCH_KEYS = 12
 const OUTPUT_SCAN_DEBOUNCE_MS = 100
 const STALE_RECORD_TOLERANCE_MS = 250
 const SAME_SWITCH_DEDUP_MS = 2000
@@ -72,10 +76,16 @@ const createModelOutputScanner = (
     chunk = pendingRawTail + chunk
     pendingRawTail = chunk.match(INCOMPLETE_ANSI_RE)?.[0] ?? ''
     if (pendingRawTail) chunk = chunk.slice(0, -pendingRawTail.length)
-    const parts = (pendingLine + stripAnsi(chunk)).split(/\r\n|\r|\n/)
-    pendingLine = (parts.pop() ?? '').slice(-MAX_PENDING_LINE_CHARS)
-    if (parts.length === 0) return
-    const match = extractModelSwitchFromOutput(parts.join('\n'), brand, {
+    const lines = (pendingLine + normalizeModelOutputLines(chunk)).split('\n')
+    const tail = lines.pop() ?? ''
+    if (shouldFlushModelOutputTail(chunk, tail)) {
+      lines.push(tail)
+      pendingLine = ''
+    } else {
+      pendingLine = tail.slice(-MAX_PENDING_LINE_CHARS)
+    }
+    if (lines.length === 0) return
+    const match = extractModelSwitchFromOutput(lines.join('\n'), brand, {
       hasModelCommandSignal: input.hasModelCommandSignal?.() ?? false,
     })
     if (match) onSwitch(match.model, match.explicit)
@@ -173,6 +183,30 @@ const createExplicitModelLock = (deps: ProbeDeps) => {
   }
 }
 
+// Ignore out-of-order historical confirmations re-emitted by TUI repaints/resizes unless the
+// user just submitted `/model` again to switch back.
+const createSwitchHistoryGuard = (input: SessionCaptureInput) => {
+  let keys: string[] = []
+  return {
+    reset: () => {
+      keys = []
+    },
+    isHistoricalRepaint: (key: string): boolean => {
+      const index = keys.lastIndexOf(key)
+      if (index < 0) {
+        keys.push(key)
+        if (keys.length > MAX_RECENT_SWITCH_KEYS) keys.shift()
+        return false
+      }
+      if (index === keys.length - 1) return false
+      if (!input.hasModelCommandSignal?.()) return true
+      keys.splice(index, 1)
+      keys.push(key)
+      return false
+    },
+  }
+}
+
 export const createBoundModelProbe = (
   input: SessionCaptureInput,
   setup: CaptureSetup,
@@ -186,6 +220,7 @@ export const createBoundModelProbe = (
   let lastFileKey = ''
   let lastReported: string | null = null
   let transcriptFile: string | null = null
+  const history = createSwitchHistoryGuard(input)
 
   const resolveModelFile = (boundStat: ReturnType<typeof statOrNull>) => {
     const { captured, boundFile } = binding
@@ -229,6 +264,7 @@ export const createBoundModelProbe = (
     lastFile = null
     lastFileKey = ''
     transcriptFile = null
+    history.reset()
     lock.reset(switchedSession)
     const initial = input.initialModel
     if (!switchedSession && initial?.sessionId === sessionId && initial.model.trim()) {
@@ -259,14 +295,16 @@ export const createBoundModelProbe = (
       lastReported = kept
       return
     }
-    reportModel(record.model)
+    reportModel(record.fromCommand ? catalog.resolve(record.model) : record.model)
   }
 
   const scanner = createModelOutputScanner(input, setup.brand, (raw, explicit) => {
     // Passive `model:` status lines must not override a confirmed switch before the transcript
     // catches up (e.g. a stale TUI header repaint).
     if (!explicit && lock.isActive()) return
-    lock.arm(catalog.resolve(raw), Date.now())
+    const resolved = catalog.resolve(raw)
+    if (explicit && history.isHistoricalRepaint(`explicit:${resolved.toLowerCase()}`)) return
+    lock.arm(resolved, Date.now())
   })
   const noop = () => {}
 
