@@ -1,7 +1,9 @@
 import type * as React from 'react'
-import { useId } from 'react'
+import { useId, useMemo } from 'react'
 import { Button, ErrorAlert, Field, Input, Select } from '@/ui'
 import type { CommandPreset } from '../../../../shared/types.ts'
+import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
+import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import type { AliasFormState } from './settings-sections.ts'
 
@@ -28,6 +30,11 @@ export const PresetAliasForm = ({
   const displayNameField = useId()
   const basePresetField = useId()
   const commandField = useId()
+  const commandModel = useMemo(
+    () => extractCommandModel(form.command, form.basePresetId, baseOptions),
+    [form.command, form.basePresetId, baseOptions]
+  )
+  const modelWarning = useModelMismatchWarning(form.basePresetId, commandModel)
 
   return (
     <SettingGroup caption={form.editingId ? `编辑别名 · ${form.editingId}` : '新建别名'}>
@@ -84,6 +91,7 @@ export const PresetAliasForm = ({
             onChange={(e) => onFormChange((prev) => ({ ...prev, command: e.target.value }))}
           />
         </Field>
+        <ModelMismatchWarning message={modelWarning} className="-mt-2 sm:col-span-2" />
         <ErrorAlert message={error} className="sm:col-span-2" />
         <div className="flex items-center justify-end gap-2.5 sm:col-span-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>

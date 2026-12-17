@@ -12,10 +12,15 @@ import type {
 import { api } from '../api.ts'
 import { useNodeView } from '../node-view-store.ts'
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
-import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
+import { isNodeDormant, isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
-import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
+import {
+  DormantNodeHint,
+  HandoffBanner,
+  InteractionBanner,
+  SessionIssueBanner,
+} from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
 
 export const loadTerminalView = () => import('./TerminalView.tsx')
@@ -61,6 +66,36 @@ const RecoveryPendingHint = () => (
     正在恢复会话…
   </div>
 )
+
+const TerminalInactiveLayer = ({
+  node,
+  recovering,
+  starting,
+  onStart,
+}: {
+  node: AgentNode
+  recovering: boolean
+  starting: boolean
+  onStart: (node: AgentNode) => void
+}) => {
+  if (recovering) return <RecoveryPendingHint />
+  if (isNodeDormant(node)) return <DormantNodeHint />
+  if (!isNodeLiveStatus(node) && !node.session_issue) {
+    return <InactiveNodeOverlay node={node} starting={starting} onStart={onStart} />
+  }
+  return null
+}
+
+const shouldShowInteractionBanner = (
+  chatActive: boolean,
+  interaction: NodeInteractionState | undefined,
+  handoff: NodeHandoffState | undefined
+): boolean =>
+  Boolean(
+    !chatActive &&
+      interaction &&
+      (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
+  )
 
 const useDiffDrawerLifecycle = (
   nodeId: string | null,
@@ -273,11 +308,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
     focusView('terminal')
   }, [nodeId, setView, focusView])
 
-  const showInteractionBanner = Boolean(
-    !chatActive &&
-      interaction &&
-      (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
-  )
+  const showInteractionBanner = shouldShowInteractionBanner(chatActive, interaction, handoff)
   const recovering = node ? isNodeRecovering(recoveryStatus, node.id) : false
 
   return (
@@ -334,9 +365,13 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                   </Suspense>
                 </div>
               )}
-              {!chatActive && recovering && <RecoveryPendingHint />}
-              {!chatActive && !isNodeLiveStatus(node) && !recovering && !node.session_issue && (
-                <InactiveNodeOverlay node={node} starting={starting} onStart={onStartNode} />
+              {!chatActive && (
+                <TerminalInactiveLayer
+                  node={node}
+                  recovering={recovering}
+                  starting={starting}
+                  onStart={onStartNode}
+                />
               )}
             </>
           ) : (

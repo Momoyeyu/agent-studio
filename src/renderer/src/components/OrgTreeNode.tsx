@@ -22,17 +22,14 @@ import {
   ContextMenuTrigger,
   cn,
   IconButton,
-  StatusDot,
   TreeItem,
 } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { resolveTopologyRole } from '../node-settings-form.ts'
-import {
-  formatBadgeCount,
-  formatNodeStatusLabel,
-  resolveNodeDotStatus,
-} from '../workspace-badges.ts'
+import { isNodeLiveStatus } from '../store-events.ts'
+import { formatBadgeCount } from '../workspace-badges.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
+import { NodeStatusDot } from './NodeStatusDot.tsx'
 
 export interface OrgTreeParentHandlers {
   onSelect: (id: string) => void
@@ -192,9 +189,14 @@ const NodeMenuItems = ({
         </ContextMenuItem>
       </>
     ) : (
-      <ContextMenuItem icon={<Play />} onSelect={() => controller.start(node)}>
-        启动
-      </ContextMenuItem>
+      <>
+        <ContextMenuItem icon={<Play />} onSelect={() => controller.start(node)}>
+          启动
+        </ContextMenuItem>
+        <ContextMenuItem icon={<RotateCw />} onSelect={() => controller.restart(node)}>
+          重启
+        </ContextMenuItem>
+      </>
     )}
     <ContextMenuSeparator />
     <ContextMenuItem icon={<Trash2 />} danger onSelect={() => controller.remove(node)}>
@@ -247,8 +249,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   isDropTarget,
   children,
 }: OrgTreeNodeProps) {
-  const isRunning =
-    node.status === 'running' || node.status === 'idle' || node.status === 'starting'
+  const isRunning = isNodeLiveStatus(node)
   const role = resolveTopologyRole(node, hasChildren)
 
   return (
@@ -330,13 +331,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
               </IconButton>
             }
             badge={renderRowBadge(node, interaction, isDropTarget, '移至其下')}
-            trailing={
-              <StatusDot
-                status={resolveNodeDotStatus(node)}
-                size="sm"
-                title={formatNodeStatusLabel(node)}
-              />
-            }
+            trailing={<NodeStatusDot node={node} size="sm" />}
           />
         </ContextMenuTrigger>
 

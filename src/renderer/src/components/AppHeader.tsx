@@ -1,6 +1,6 @@
 import { ArrowLeft, PanelLeft, PanelRight } from 'lucide-react'
 import { memo, type ReactNode, useState } from 'react'
-import { Button, cn, IconButton, StatusDot, useCopy } from '@/ui'
+import { Button, cn, IconButton, useCopy } from '@/ui'
 import { resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
 import type {
   AgentNode,
@@ -13,16 +13,12 @@ import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
 import { topologyRoleLabel } from '../node-settings-form.ts'
-import {
-  formatBadgeCount,
-  formatNodeStatusLabel,
-  resolveNodeDotStatus,
-  type TaskAttentionSummary,
-} from '../workspace-badges.ts'
+import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
 import { BrandMark, CliIcon } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
+import { NodeStatusDot } from './NodeStatusDot.tsx'
 import { NodeViewSwitcher } from './NodeViewSwitcher.tsx'
 import { TaskSwitcher } from './TaskSwitcher.tsx'
 
@@ -265,10 +261,9 @@ const HeaderStage = ({
                 onCopySessionId={(sessionId) => void copy(sessionId, '已复制 Session ID')}
               />
             </div>
-            <StatusDot
-              status={resolveNodeDotStatus(node)}
+            <NodeStatusDot
+              node={node}
               size="md"
-              title={formatNodeStatusLabel(node)}
               className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
             />
           </div>
