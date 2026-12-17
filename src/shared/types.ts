@@ -11,7 +11,6 @@ export * from './ui-settings.ts'
 export * from './worktree.ts'
 
 export type NodeRole = 'leader' | 'worker'
-export type NodeMovePosition = 'inside' | 'before' | 'after'
 export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
 export type DetectedModelSource = 'config' | 'session'
 

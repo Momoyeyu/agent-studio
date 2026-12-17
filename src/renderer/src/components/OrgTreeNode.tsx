@@ -25,12 +25,7 @@ import {
   StatusDot,
   TreeItem,
 } from '@/ui'
-import type {
-  AgentNode,
-  CommandPreset,
-  NodeInteractionState,
-  NodeMovePosition,
-} from '../../../shared/types.ts'
+import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { resolveTopologyRole } from '../node-settings-form.ts'
 import {
   formatBadgeCount,
@@ -45,7 +40,7 @@ export interface OrgTreeParentHandlers {
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
-  onMove: (node: AgentNode, target: AgentNode | null, position: NodeMovePosition) => Promise<void>
+  onMove: (node: AgentNode, target: AgentNode | null) => Promise<void>
   onStart: (node: AgentNode) => void
   onRestart: (node: AgentNode) => void
   onStop: (node: AgentNode) => void
@@ -96,7 +91,7 @@ interface OrgTreeNodeProps {
   editValue: string
   dragEnabled: boolean
   isDragging: boolean
-  activeDrop: NodeMovePosition | null
+  isDropTarget: boolean
   children?: React.ReactNode
 }
 
@@ -249,12 +244,11 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   editValue,
   dragEnabled,
   isDragging,
-  activeDrop,
+  isDropTarget,
   children,
 }: OrgTreeNodeProps) {
   const isRunning =
     node.status === 'running' || node.status === 'idle' || node.status === 'starting'
-  const isDropInside = activeDrop === 'inside'
   const role = resolveTopologyRole(node, hasChildren)
 
   return (
@@ -265,10 +259,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             data-node-id={node.id}
             data-node-role={node.role}
             data-parent-id={node.parent_id ?? ''}
-            data-sort-order={node.sort_order}
-            data-drop-target={isDropInside ? 'true' : undefined}
-            data-drop-position={activeDrop ?? undefined}
-            dropIndicator={activeDrop === 'before' || activeDrop === 'after' ? activeDrop : null}
+            data-drop-target={isDropTarget ? 'true' : undefined}
             draggable={dragEnabled && !isEditing}
             onDragStart={(e) => {
               if (!dragEnabled || isEditing) {
@@ -289,7 +280,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             onDragEnd={dragEnabled ? controller.endDrag : undefined}
             className={cn(
               isDragging && 'opacity-45',
-              isDropInside && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
+              isDropTarget && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
             )}
             depth={depth}
             selected={isSelected}
@@ -338,7 +329,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
                 <UserPlus />
               </IconButton>
             }
-            badge={renderRowBadge(node, interaction, isDropInside, '移至其下')}
+            badge={renderRowBadge(node, interaction, isDropTarget, '移至其下')}
             trailing={
               <StatusDot
                 status={resolveNodeDotStatus(node)}
