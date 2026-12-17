@@ -1,4 +1,5 @@
 import { type FSWatcher, watch } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -9,7 +10,12 @@ import type {
 } from '../shared/types.ts'
 import { ChatNodeState } from './chat-node-state.ts'
 import type { ParsedChatItem } from './chat-parsers.ts'
-import { locateSegmentTranscript, SUPPORTED_CHAT_BRANDS } from './chat-source.ts'
+import {
+  locateSegmentTranscript,
+  type SafeTranscriptFile,
+  SUPPORTED_CHAT_BRANDS,
+} from './chat-source.ts'
+import { isSqliteChatPath } from './chat-sqlite.ts'
 import { ensureNodeSessionSegment, onSessionSegmentTransition } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
 
@@ -20,10 +26,14 @@ const DEBOUNCE_MS = 200
 const FLUSH_MS = 100
 const FALLBACK_SCREEN_LINES = 120
 
+const usesFallbackScreen = (capability: ChatCapability): boolean =>
+  capability === 'terminal_fallback' || capability === 'waiting'
+
 interface NodeWatchers {
   watcher: FSWatcher | null
   debounceTimer: NodeJS.Timeout | null
   flushTimer: NodeJS.Timeout | null
+  capability: ChatCapability
   lastScreen: string
 }
 
@@ -70,6 +80,7 @@ export class ChatTimelineService {
         watcher: null,
         debounceTimer: null,
         flushTimer: null,
+        capability: 'unsupported',
         lastScreen: '',
       })
       state.loadOlder(DEFAULT_PAGE_SIZE)
@@ -84,10 +95,17 @@ export class ChatTimelineService {
     }
     this.pollNode(state)
     const { capability, reason } = this.detectCapability(node, state)
-    const fallbackScreen = this.service.pty.getRenderedScreen(nodeId, FALLBACK_SCREEN_LINES)
     const entry = this.watchers.get(nodeId)
+    if (entry) entry.capability = capability
+    const fallbackScreen = this.readFallbackScreen(nodeId, capability)
     if (entry) entry.lastScreen = fallbackScreen
     state.segmentsDirty = false
+    state.pending = []
+    state.pendingIds.clear()
+    if (entry?.flushTimer) {
+      clearTimeout(entry.flushTimer)
+      entry.flushTimer = null
+    }
     return {
       node_id: nodeId,
       capability,
@@ -136,27 +154,39 @@ export class ChatTimelineService {
       this.scheduleFlush(state)
     }
     if (state.refreshOutgoingDeliveries()) this.scheduleFlush(state)
+    const entry = this.watchers.get(state.nodeId)
     const active = state.activeSegment
     if (active) {
       if (!state.tailer) {
         const file = locateSegmentTranscript(this.service.db, node, active)
         if (file) {
-          if (state.items.length === 0) state.loadOlder(DEFAULT_PAGE_SIZE)
-          else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
+          if (state.items.length === 0) {
+            const loaded = state.loadOlder(DEFAULT_PAGE_SIZE)
+            for (const item of loaded) {
+              if (state.pendingIds.has(item.id)) continue
+              state.pendingIds.add(item.id)
+              state.pending.push(item)
+            }
+            if (loaded.length > 0) this.scheduleFlush(state)
+          } else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
           state.attachTailer(active, file)
-          this.watchFile(state, file.path)
+          if (entry) entry.capability = 'jsonl'
+          this.watchFile(state, file)
         }
       }
       this.flushTailer(state)
     }
-    const entry = this.watchers.get(state.nodeId)
-    if (entry && this.service.pty.liveNodes.has(state.nodeId)) {
-      if (this.readFallbackScreen(state.nodeId) !== entry.lastScreen) this.scheduleFlush(state)
+    if (entry?.capability === 'unsupported') {
+      entry.capability = this.detectCapability(node, state).capability
+    }
+    if (entry && usesFallbackScreen(entry.capability)) {
+      if (this.readFallbackScreen(state.nodeId, entry.capability) !== entry.lastScreen)
+        this.scheduleFlush(state)
     }
   }
 
-  private readFallbackScreen(nodeId: string): string {
-    if (!this.service.pty.liveNodes.has(nodeId)) return ''
+  private readFallbackScreen(nodeId: string, capability: ChatCapability): string {
+    if (!usesFallbackScreen(capability) || !this.service.pty.liveNodes.has(nodeId)) return ''
     return this.service.pty.getRenderedScreen(nodeId, FALLBACK_SCREEN_LINES)
   }
 
@@ -214,17 +244,29 @@ export class ChatTimelineService {
       : { capability: 'unsupported', reason: '当前节点没有可识别的结构化对话记录' }
   }
 
-  private watchFile(state: ChatNodeState, filePath: string): void {
+  private watchFile(state: ChatNodeState, file: SafeTranscriptFile): void {
     const entry = this.watchers.get(state.nodeId)
     if (!entry) return
+    entry.watcher?.close()
+    entry.watcher = null
+    const schedulePoll = () => {
+      if (entry.debounceTimer) return
+      entry.debounceTimer = setTimeout(() => {
+        entry.debounceTimer = null
+        if (this.states.get(state.nodeId) === state) this.pollNode(state)
+      }, DEBOUNCE_MS)
+      entry.debounceTimer.unref()
+    }
     try {
-      entry.watcher = watch(filePath, { persistent: false }, () => {
-        if (entry.debounceTimer) return
-        entry.debounceTimer = setTimeout(() => {
-          entry.debounceTimer = null
-          if (this.states.get(state.nodeId) === state) this.pollNode(state)
-        }, DEBOUNCE_MS)
-        entry.debounceTimer.unref()
+      if (!isSqliteChatPath(file.realPath)) {
+        entry.watcher = watch(file.path, { persistent: false }, schedulePoll)
+        return
+      }
+      const base = basename(file.realPath)
+      const watchedNames = new Set([base, `${base}-wal`, `${base}-shm`])
+      entry.watcher = watch(dirname(file.realPath), { persistent: false }, (_event, filename) => {
+        if (filename !== null && !watchedNames.has(filename.toString())) return
+        schedulePoll()
       })
     } catch {
       entry.watcher = null
@@ -249,8 +291,10 @@ export class ChatTimelineService {
     }
     const segmentsDirty = state.segmentsDirty
     state.segmentsDirty = false
-    const screen = entry ? this.readFallbackScreen(state.nodeId) : ''
-    const screenChanged = entry !== undefined && screen !== entry.lastScreen
+    const capability = entry?.capability ?? 'unsupported'
+    const screen = entry ? this.readFallbackScreen(state.nodeId, capability) : ''
+    const screenChanged =
+      entry !== undefined && usesFallbackScreen(capability) && screen !== entry.lastScreen
     if (screenChanged && entry) entry.lastScreen = screen
     if (state.pending.length === 0 && !segmentsDirty && !screenChanged) return
     const items = [...state.pending]
