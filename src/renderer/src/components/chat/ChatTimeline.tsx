@@ -11,12 +11,14 @@ import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.t
 import { ChatProcessGroup } from './ChatProcessGroup.tsx'
 import { SegmentDivider } from './ChatSegmentDivider.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
+import { ChatThinkingIndicator } from './ChatThinkingIndicator.tsx'
 import type { LocalChatEcho } from './chat-echo.ts'
 import {
   buildChatEntries,
   type ChatNodeLookup,
   type ChatTimelineEntry,
   chatDeliveryKey,
+  shouldShowTurnIndicator,
 } from './chat-node-messages.ts'
 import { timelineDividerData } from './chat-segment-divider.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
@@ -213,6 +215,7 @@ export const ChatTimeline = memo(function ChatTimeline({
 }: ChatTimelineProps) {
   const entries = useMemo(() => buildChatEntries(items, { turnActive }), [items, turnActive])
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
+  const showTurnIndicator = shouldShowTurnIndicator(entries, turnActive)
   let lastSegmentId: string | null = null
 
   return (
@@ -244,6 +247,7 @@ export const ChatTimeline = memo(function ChatTimeline({
           onEditPrompt={onEditPrompt}
         />
       ))}
+      {showTurnIndicator && <ChatThinkingIndicator />}
     </div>
   )
 })
