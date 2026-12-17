@@ -339,7 +339,7 @@ describe('DisconnectRecovery', () => {
       liveNode.status = status
       db.updateNode(id, { status })
     })
-    recovery.attach(worker.id)
+    recovery.attach(liveNode)
     return { db, worker, liveNode, lifecycle, manager, recovery, setStatus, statuses }
   }
 
@@ -387,5 +387,19 @@ describe('DisconnectRecovery', () => {
     await Promise.resolve()
     expect(stopped.manager.stop).not.toHaveBeenCalled()
     expect(stopped.manager.start).not.toHaveBeenCalled()
+  })
+
+  it('ignores release from a stale live entry so late teardown keeps the replacement monitor', async () => {
+    const { worker, liveNode, manager, recovery, setStatus } = setupRecovery()
+    const stale = { ...liveNode }
+    recovery.attach(stale)
+    recovery.attach(liveNode)
+    recovery.release(stale)
+    recovery.noteOutput(worker.id, 'stream disconnected unexpectedly')
+    setStatus(worker.id, 'idle')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(manager.stop).toHaveBeenCalledTimes(1)
+    expect(manager.start).toHaveBeenCalledTimes(1)
   })
 })

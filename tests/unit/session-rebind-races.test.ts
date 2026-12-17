@@ -153,7 +153,7 @@ describe('setNodeSession and graceful-stop restart races', () => {
     expect(db.getNode('n-root')).toMatchObject({ session_id: 'sess-offline', status: 'stopped' })
   })
 
-  it('start() during an in-flight graceful stop spawns the replacement PTY instead of aborting', async () => {
+  it('start() during an in-flight graceful stop waits for teardown then spawns the replacement PTY', async () => {
     const { db, pty, supervisor, spawned, setStopImpl } = setup()
     await pty.start('n-root')
     const firstProc = spawned[0]!
@@ -161,14 +161,17 @@ describe('setNodeSession and graceful-stop restart races', () => {
     setStopImpl(() => stopGate.promise)
 
     const stopping = pty.stop('n-root', { graceful: true })
-    await pty.start('n-root')
+    const starting = pty.start('n-root')
+    for (let i = 0; i < 5; i += 1) await Promise.resolve()
+    expect(supervisor.spawn).toHaveBeenCalledTimes(1)
+
+    stopGate.resolve()
+    await stopping
+    await starting
     expect(supervisor.spawn).toHaveBeenCalledTimes(2)
     expect(pty.isLive('n-root')).toBe(true)
 
     for (const cb of firstProc.exitCallbacks) cb({ exitCode: 0, signal: 1 })
-    stopGate.resolve()
-    await stopping
-
     expect(pty.isLive('n-root')).toBe(true)
     expect(db.getNode('n-root')?.status).not.toBe('stopped')
     setStopImpl(async () => undefined)
