@@ -1,17 +1,27 @@
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { delimiter } from 'node:path'
-import type { IPty } from '@lydell/node-pty'
+import type { IDisposable, IPty } from '@lydell/node-pty'
 import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import { CodexNoDaemonProbe } from './codex-daemon.ts'
 import { mergeEnvPath, sanitizeStaleLoopbackProxyEnv } from './paths.ts'
 import { type buildNodeLaunch, resolveLaunchForPlatform, toPtySpawnArgs } from './presets.ts'
 import type { LiveNode } from './pty-types.ts'
+import { classifySpawnError, type SpawnErrorClassification } from './spawn-error-classifier.ts'
 
 const require = createRequire(import.meta.url)
-const { spawn: ptySpawn } = require('@lydell/node-pty') as typeof import('@lydell/node-pty')
+const nodePty = require('@lydell/node-pty') as typeof import('@lydell/node-pty')
 
 type NodeLaunch = ReturnType<typeof buildNodeLaunch>
+
+const EARLY_FAULT_WINDOW_MS = 10_000
+const EARLY_FAULT_TAIL_CHARS = 8192
+
+export const withSpawnClassification = (error: unknown): Error => {
+  const spawnClassification = classifySpawnError(error)
+  const target = error instanceof Error ? error : new Error(spawnClassification.message)
+  return Object.assign(target, { spawnClassification })
+}
 
 export const isPidAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -84,7 +94,15 @@ export const buildSpawnEnv = async (
 export class PtyProcessSupervisor {
   private readonly codexNoDaemonProbe = new CodexNoDaemonProbe()
 
+  constructor(
+    private readonly options: {
+      onSpawnFault?: (nodeId: string, fault: SpawnErrorClassification) => void
+      faultWindowMs?: number
+    } = {}
+  ) {}
+
   async spawn(input: {
+    nodeId?: string
     launch: NodeLaunch
     startupCommand: string | null
     cwd: string
@@ -101,14 +119,54 @@ export class PtyProcessSupervisor {
       { ...input.launch, args: launchArgs },
       input.env
     )
-    return ptySpawn(platformLaunch.command, toPtySpawnArgs(platformLaunch), {
-      name: 'xterm-256color',
-      cols: input.cols,
-      rows: input.rows,
-      cwd: input.cwd,
-      env: input.env,
-      ...(process.platform === 'win32' ? { useConpty: true } : {}),
-    })
+    let proc: IPty
+    try {
+      proc = nodePty.spawn(platformLaunch.command, toPtySpawnArgs(platformLaunch), {
+        name: 'xterm-256color',
+        cols: input.cols,
+        rows: input.rows,
+        cwd: input.cwd,
+        env: input.env,
+        ...(process.platform === 'win32' ? { useConpty: true } : {}),
+      })
+    } catch (error) {
+      throw withSpawnClassification(error)
+    }
+    if (this.options.onSpawnFault && input.nodeId) {
+      this.watchEarlyLocalServiceExit(input.nodeId, proc)
+    }
+    return proc
+  }
+
+  private watchEarlyLocalServiceExit(nodeId: string, proc: IPty): void {
+    let tail = ''
+    let settled = false
+    const disposables: IDisposable[] = []
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      for (const item of disposables.splice(0)) {
+        try {
+          item.dispose()
+        } catch {
+          // Already disposed.
+        }
+      }
+    }
+    const timer = setTimeout(finish, this.options.faultWindowMs ?? EARLY_FAULT_WINDOW_MS)
+    timer.unref?.()
+    disposables.push(
+      proc.onData((data) => {
+        tail = (tail + data).slice(-EARLY_FAULT_TAIL_CHARS)
+      }),
+      proc.onExit(({ exitCode }) => {
+        finish()
+        if (exitCode === 0) return
+        const fault = classifySpawnError(tail)
+        if (fault.kind === 'local_service') this.options.onSpawnFault?.(nodeId, fault)
+      })
+    )
   }
 
   killOrphan(proc: IPty): void {
