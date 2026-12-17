@@ -1,6 +1,7 @@
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { syncBoundSessionSegment } from './db-session-segments.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 
 export interface ActiveSessionHolder {
   id: string
@@ -10,7 +11,7 @@ export interface ActiveSessionHolder {
 export type ClaimSessionResult =
   | { ok: true; changed: boolean }
   | { ok: false; reason: 'claimed'; holder: ActiveSessionHolder }
-  | { ok: false; reason: 'inactive' }
+  | { ok: false; reason: 'inactive' | 'conflict' }
 
 const CLEAR_SESSION_MODEL = `
   detected_model = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model END,
@@ -68,6 +69,50 @@ export const findPendingRecoverySessionHolder = (
   return row?.id ? { id: row.id, name: String(row.name ?? row.id) } : null
 }
 
+// Protects the current session of same-task / same-cwd siblings (including stopped ones) from
+// automatic capture. Explicit binds (setNodeSession, handoff, --resume) bypass this guard, and a
+// node may always reclaim a session that already appears in its own segment history.
+export const findOwnedSegmentSessionHolder = (
+  db: StudioDb,
+  sessionId: string,
+  excludeNodeId: string
+): ActiveSessionHolder | null => {
+  if (!sessionId) return null
+  const self = db
+    .prepare('SELECT task_id, cwd, session_id FROM nodes WHERE id = ?')
+    .get(excludeNodeId) as { task_id: string; cwd: string; session_id: string | null } | undefined
+  if (!self || self.session_id === sessionId) return null
+  const ownedBySelf = db
+    .prepare('SELECT 1 FROM node_session_segments WHERE node_id = ? AND session_id = ? LIMIT 1')
+    .get(excludeNodeId, sessionId)
+  if (ownedBySelf) return null
+  const cwdKey = normalizePathKey(self.cwd)
+  const candidates = db
+    .prepare(
+      `SELECT id, name, task_id, cwd, session_id FROM nodes
+       WHERE id != ? AND (session_id = ? OR id IN (
+         SELECT node_id FROM node_session_segments WHERE session_id = ?
+       ))`
+    )
+    .all(excludeNodeId, sessionId, sessionId) as Array<{
+    id: string
+    name: string
+    task_id: string
+    cwd: string
+    session_id: string | null
+  }>
+  const latestSegmentStmt = db.prepare(
+    'SELECT session_id FROM node_session_segments WHERE node_id = ? ORDER BY seq DESC LIMIT 1'
+  )
+  for (const row of candidates) {
+    if (row.task_id !== self.task_id && normalizePathKey(row.cwd) !== cwdKey) continue
+    if (row.session_id === sessionId) return { id: row.id, name: String(row.name ?? row.id) }
+    const latest = latestSegmentStmt.get(row.id) as { session_id: string | null } | undefined
+    if (latest?.session_id === sessionId) return { id: row.id, name: String(row.name ?? row.id) }
+  }
+  return null
+}
+
 export const migrateUniqueNodeSession = (db: StudioDb): void => {
   try {
     db.transaction(() => {
@@ -106,9 +151,19 @@ export const claimNodeSession = (
   db: StudioDb,
   nodeId: string,
   sessionId: string,
-  options: { requireActive?: boolean } = {}
+  options: {
+    requireActive?: boolean
+    autoCapture?: boolean
+    expectedSessionId?: string | null
+  } = {}
 ): ClaimSessionResult => {
   if (!sessionId) return { ok: false, reason: 'inactive' }
+  const findHolder = () =>
+    findActiveSessionHolder(db, sessionId, nodeId) ??
+    (options.autoCapture
+      ? (findPendingRecoverySessionHolder(db, sessionId, nodeId) ??
+        findOwnedSegmentSessionHolder(db, sessionId, nodeId))
+      : null)
   try {
     return db.transaction(() => {
       const current = db.prepare('SELECT session_id, status FROM nodes WHERE id = ?').get(nodeId) as
@@ -118,7 +173,13 @@ export const claimNodeSession = (
       if (options.requireActive && current.status === 'stopped') {
         return { ok: false, reason: 'inactive' }
       }
-      const holder = findActiveSessionHolder(db, sessionId, nodeId)
+      if (
+        options.expectedSessionId !== undefined &&
+        current.session_id !== options.expectedSessionId
+      ) {
+        return { ok: false, reason: 'conflict' }
+      }
+      const holder = findHolder()
       if (holder) return { ok: false, reason: 'claimed', holder }
       const changed = current.session_id !== sessionId
       if (changed) {
@@ -130,7 +191,7 @@ export const claimNodeSession = (
       return { ok: true, changed }
     })
   } catch {
-    const holder = findActiveSessionHolder(db, sessionId, nodeId)
+    const holder = findHolder()
     if (holder) return { ok: false, reason: 'claimed', holder }
     throw new Error('Failed to bind session')
   }
