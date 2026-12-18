@@ -2,6 +2,7 @@ import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
 import { IPC } from '../shared/ipc.ts'
 import type {
   AgentNode,
+  AppInfo,
   ChatHistoryPage,
   ChatSubscribeResult,
   ClipboardImageResult,
@@ -138,7 +139,7 @@ const api = {
       ipcRenderer.removeListener(IPC.NOTIFICATION_NAVIGATE, listener)
     }
   },
-  getAppInfo: () => invoke<{ version: string; platform: string }>(IPC.APP_INFO),
+  getAppInfo: () => invoke<AppInfo>(IPC.APP_INFO),
   onOpenSettings: (callback: () => void): (() => void) => {
     const listener = () => callback()
     ipcRenderer.on(IPC.SETTINGS_OPEN, listener)
