@@ -95,7 +95,7 @@ Usage:
   studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]
   studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>]
                  [--note "..."] [--no-handoff]
-  studio start <target> | stop <target> | restart <target>
+  studio start <target> | restart <target>
   studio rename <target> <new-name>
   studio move <target> --parent <new-parent> | --root
   studio delete <target> [--recursive]

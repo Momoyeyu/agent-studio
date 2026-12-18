@@ -94,7 +94,7 @@ const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out
   })
 }
 
-const startStopOrRestart: CommandHandler = async ({ command, positional, out }) => {
+const startOrRestart: CommandHandler = async ({ command, positional, out }) => {
   const target = requireTarget(positional[0], `Usage: studio ${command} <target>`)
   const node = await rpc<AgentNode>(`node.${command}`, { target })
   out(node, () => console.log(`${node.name} (${node.id}) -> ${node.status}`))
@@ -164,9 +164,8 @@ export const nodeCommands: Record<string, CommandHandler> = {
   recruit,
   handoff: switchOrHandoff,
   switch: switchOrHandoff,
-  start: startStopOrRestart,
-  stop: startStopOrRestart,
-  restart: startStopOrRestart,
+  start: startOrRestart,
+  restart: startOrRestart,
   rename,
   move,
   reparent: move,
