@@ -5,6 +5,7 @@ import type { LiveNode } from '../../src/kernel/pty-types.ts'
 
 type SignalOutcome = 'ok' | 'esrch' | 'eperm'
 type SignalCall = { pid: number; signal: string | number | undefined }
+const GRACEFUL = { graceful: true, waitMs: 500 }
 
 const errorWithCode = (code: string): NodeJS.ErrnoException =>
   Object.assign(new Error(code), { code })
@@ -37,9 +38,7 @@ const mockProcessKill = (handler: (call: SignalCall) => SignalOutcome) => {
 
 const createFakeProc = (pid: number, onKill?: (signal?: string) => void) => {
   const exitListeners: Array<(event: { exitCode: number }) => void> = []
-  const kill = vi.fn((signal?: string) => {
-    onKill?.(signal)
-  })
+  const kill = vi.fn((signal?: string) => onKill?.(signal))
   const write = vi.fn()
   const proc = {
     pid,
@@ -328,6 +327,74 @@ describe('PtyProcessSupervisor process-group force kill and post-exit sweep', ()
         expect(fake.kill).toHaveBeenCalled()
         spy.mockRestore()
       }
+    })
+  })
+  it('graceful stop sweeps a surviving group after early exit and after SIGKILL escalation', async () => {
+    await withPlatform('linux', async () => {
+      for (const [pid, probe] of [
+        [6440, 'ok'],
+        [6441, 'eperm'],
+      ] as const) {
+        const fake = createFakeProc(pid)
+        const { spy, calls } = mockProcessKill(({ signal }) => (signal === 0 ? probe : 'ok'))
+        const stopping = new PtyProcessSupervisor().stop(fake.liveNode, GRACEFUL)
+        expect(calls).toEqual([{ pid: -pid, signal: 'SIGTERM' }])
+        await vi.advanceTimersByTimeAsync(100)
+        fake.emitExit(0)
+        await stopping
+        expect(calls).toEqual([
+          { pid: -pid, signal: 'SIGTERM' },
+          { pid: -pid, signal: 0 },
+          { pid: -pid, signal: 'SIGKILL' },
+        ])
+        expect(fake.kill).not.toHaveBeenCalled()
+        expect(vi.getTimerCount()).toBe(0)
+        spy.mockRestore()
+      }
+      const fake = createFakeProc(6442)
+      const { calls } = mockProcessKill(() => 'ok')
+      const stopping = new PtyProcessSupervisor().stop(fake.liveNode, GRACEFUL)
+      await vi.advanceTimersByTimeAsync(600)
+      fake.emitExit(0)
+      await stopping
+      expect(calls).toEqual([
+        { pid: -6442, signal: 'SIGTERM' },
+        { pid: -6442, signal: 'SIGKILL' },
+        { pid: -6442, signal: 0 },
+        { pid: -6442, signal: 'SIGKILL' },
+      ])
+      expect(fake.kill).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+  })
+  it('graceful stop skips the sweep on ESRCH and never falls back on group ESRCH', async () => {
+    await withPlatform('linux', async () => {
+      const fake = createFakeProc(6450)
+      const { spy, calls } = mockProcessKill(({ signal }) => (signal === 0 ? 'esrch' : 'ok'))
+      const stopping = new PtyProcessSupervisor().stop(fake.liveNode, GRACEFUL)
+      await vi.advanceTimersByTimeAsync(50)
+      fake.emitExit(0)
+      await stopping
+      expect(calls).toEqual([
+        { pid: -6450, signal: 'SIGTERM' },
+        { pid: -6450, signal: 0 },
+      ])
+      expect(fake.kill).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+      spy.mockRestore()
+      const escFake = createFakeProc(6451)
+      const esc = mockProcessKill(({ signal }) => (signal === 'SIGTERM' ? 'ok' : 'esrch'))
+      const escStopping = new PtyProcessSupervisor().stop(escFake.liveNode, GRACEFUL)
+      await vi.advanceTimersByTimeAsync(600)
+      escFake.emitExit(0)
+      await escStopping
+      expect(esc.calls).toEqual([
+        { pid: -6451, signal: 'SIGTERM' },
+        { pid: -6451, signal: 'SIGKILL' },
+        { pid: -6451, signal: 0 },
+      ])
+      expect(escFake.kill).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
     })
   })
 })

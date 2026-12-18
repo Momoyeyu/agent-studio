@@ -6,6 +6,7 @@ import { CodexNoDaemonProbe } from './codex-daemon.ts'
 import { mergeEnvPath, sanitizeStaleLoopbackProxyEnv } from './paths.ts'
 import { type buildNodeLaunch, resolveLaunchForPlatform, toPtySpawnArgs } from './presets.ts'
 import {
+  isEsrchError,
   isValidSpawnedPid,
   killProcessTreeWindows,
   signalProcessGroupSigkill,
@@ -244,8 +245,8 @@ export class PtyProcessSupervisor {
       if (isValidSpawnedPid(pid)) {
         try {
           process.kill(-pid, 'SIGTERM')
-        } catch {
-          liveNode.proc.kill('SIGTERM')
+        } catch (error) {
+          if (!isEsrchError(error)) liveNode.proc.kill('SIGTERM')
         }
       } else {
         liveNode.proc.kill('SIGTERM')
@@ -253,13 +254,16 @@ export class PtyProcessSupervisor {
     } catch {
       // Already gone.
     }
-    if (await waitExitOrTimeout(liveNode.exitPromise, waitMs)) return
+    if (await waitExitOrTimeout(liveNode.exitPromise, waitMs)) {
+      sweepProcessGroup(liveNode.proc)
+      return
+    }
     try {
       if (isValidSpawnedPid(pid)) {
         try {
           process.kill(-pid, 'SIGKILL')
-        } catch {
-          liveNode.proc.kill('SIGKILL')
+        } catch (error) {
+          if (!isEsrchError(error)) liveNode.proc.kill('SIGKILL')
         }
       } else {
         liveNode.proc.kill('SIGKILL')
@@ -268,6 +272,7 @@ export class PtyProcessSupervisor {
       // Already reaped.
     }
     await waitExitOrTimeout(liveNode.exitPromise, POST_SIGKILL_TIMEOUT_MS)
+    sweepProcessGroup(liveNode.proc)
   }
 
   private async stopImmediately(liveNode: LiveNode): Promise<void> {
