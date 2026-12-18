@@ -1,6 +1,6 @@
-import { LoaderCircle, Play } from 'lucide-react'
+import { LoaderCircle } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, cn } from '@/ui'
+import { cn } from '@/ui'
 import type { NodeViewKind } from '../../../shared/diff-types.ts'
 import type {
   AgentNode,
@@ -12,15 +12,10 @@ import type {
 import { api } from '../api.ts'
 import { useNodeView } from '../node-view-store.ts'
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
-import { isNodeDormant, isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
+import { isNodeRecovering } from '../store-events.ts'
 import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
-import {
-  DormantNodeHint,
-  HandoffBanner,
-  InteractionBanner,
-  SessionIssueBanner,
-} from './WorkspaceBanners.tsx'
+import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
 
 export const loadTerminalView = () => import('./TerminalView.tsx')
@@ -28,28 +23,6 @@ const TerminalView = lazy(() => loadTerminalView().then((m) => ({ default: m.Ter
 const ChatView = lazy(() => import('./chat/ChatView.tsx').then((m) => ({ default: m.ChatView })))
 const DiffDrawer = lazy(() =>
   import('./diff/DiffDrawer.tsx').then((m) => ({ default: m.DiffDrawer }))
-)
-
-const InactiveNodeOverlay = ({
-  node,
-  starting,
-  onStart,
-}: {
-  node: AgentNode
-  starting: boolean
-  onStart: (node: AgentNode) => void
-}) => (
-  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
-    <div className="pointer-events-auto relative z-10 flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
-      <p className="text-[13.5px] text-muted">
-        {node.status === 'exited' ? `进程已退出 (code ${node.exit_code ?? 0})` : 'Agent 尚未运行'}
-      </p>
-      <Button variant="secondary" loading={starting} onClick={() => void onStart(node)}>
-        <Play />
-        启动 Agent
-      </Button>
-    </div>
-  </div>
 )
 
 const RecoveryPendingHint = () => (
@@ -67,24 +40,8 @@ const RecoveryPendingHint = () => (
   </div>
 )
 
-const TerminalInactiveLayer = ({
-  node,
-  recovering,
-  starting,
-  onStart,
-}: {
-  node: AgentNode
-  recovering: boolean
-  starting: boolean
-  onStart: (node: AgentNode) => void
-}) => {
-  if (recovering) return <RecoveryPendingHint />
-  if (isNodeDormant(node)) return <DormantNodeHint />
-  if (!isNodeLiveStatus(node) && !node.session_issue) {
-    return <InactiveNodeOverlay node={node} starting={starting} onStart={onStart} />
-  }
-  return null
-}
+const TerminalRecoveryLayer = ({ recovering }: { recovering: boolean }) =>
+  recovering ? <RecoveryPendingHint /> : null
 
 const shouldShowInteractionBanner = (
   chatActive: boolean,
@@ -187,7 +144,6 @@ interface StageBannersProps {
   handoff: NodeHandoffState | undefined
   interaction: NodeInteractionState | undefined
   showInteraction: boolean
-  starting: boolean
   retryingHandoff: boolean
   onShowHandoffDetail: (nodeId: string) => void
   onRetryHandoff: (node: AgentNode) => void
@@ -199,7 +155,6 @@ const StageBanners = ({
   handoff,
   interaction,
   showInteraction,
-  starting,
   retryingHandoff,
   onShowHandoffDetail,
   onRetryHandoff,
@@ -225,7 +180,7 @@ const StageBanners = ({
       {node.session_issue && (
         <SessionIssueBanner
           node={node}
-          busy={sessionIssue.busy || starting}
+          busy={sessionIssue.busy}
           onRetry={sessionIssue.retry}
           onFreshStart={sessionIssue.freshStart}
         />
@@ -243,14 +198,12 @@ interface WorkspaceStageProps {
   recoveryStatus: RecoveryStatus | null
   kernelBootId: string | null
   projectRootDir: string | null
-  starting: boolean
   retryingHandoff: boolean
   error: string | null
   ready: boolean
   hasProject: boolean
   hasTask: boolean
   hasRootNode: boolean
-  onStartNode: (node: AgentNode) => void
   onSelectNode: (nodeId: string) => void
   onShowHandoffDetail: (nodeId: string) => void
   onRetryHandoff: (node: AgentNode) => void
@@ -271,14 +224,12 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   recoveryStatus,
   kernelBootId,
   projectRootDir,
-  starting,
   retryingHandoff,
   error,
   ready,
   hasProject,
   hasTask,
   hasRootNode,
-  onStartNode,
   onSelectNode,
   onShowHandoffDetail,
   onRetryHandoff,
@@ -319,7 +270,6 @@ export const WorkspaceStage = memo(function WorkspaceStage({
           handoff={handoff}
           interaction={interaction}
           showInteraction={showInteractionBanner}
-          starting={starting}
           retryingHandoff={retryingHandoff}
           onShowHandoffDetail={onShowHandoffDetail}
           onRetryHandoff={onRetryHandoff}
@@ -357,22 +307,13 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                       preset={preset}
                       interaction={interaction}
                       projectRootDir={projectRootDir}
-                      starting={starting}
-                      onStartNode={onStartNode}
                       onOpenTerminal={openTerminalView}
                       onSelectNode={onSelectNode}
                     />
                   </Suspense>
                 </div>
               )}
-              {!chatActive && (
-                <TerminalInactiveLayer
-                  node={node}
-                  recovering={recovering}
-                  starting={starting}
-                  onStart={onStartNode}
-                />
-              )}
+              {!chatActive && <TerminalRecoveryLayer recovering={recovering} />}
             </>
           ) : (
             <WorkspaceEmptyState

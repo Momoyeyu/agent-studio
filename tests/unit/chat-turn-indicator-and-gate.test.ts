@@ -84,14 +84,12 @@ describe('composer wake-on-send gate', () => {
   const gateFor = (
     status: NodeStatus,
     overrides: {
-      exitCode?: number | null
       sessionIssue?: SessionIssue | null
       interactionPending?: boolean
     } = {}
   ) =>
     resolveComposerGate({
       status,
-      exitCode: overrides.exitCode ?? null,
       sessionIssue: overrides.sessionIssue ?? null,
       interactionPending: overrides.interactionPending ?? false,
     })
@@ -105,32 +103,16 @@ describe('composer wake-on-send gate', () => {
       hasContent,
     })
 
-  it('allows typing and sending on user_stopped and clean-exited nodes without a blocking banner', () => {
-    for (const input of [
-      { status: 'stopped' as const },
-      { status: 'exited' as const, exitCode: 0 },
-      { status: 'exited' as const, exitCode: 143 },
-      { status: 'idle' as const },
-    ]) {
-      const gate = gateFor(input.status, {
-        exitCode: input.status === 'exited' ? input.exitCode : null,
-      })
+  it('allows typing and sending on stopped and exited nodes without any start banner', () => {
+    for (const status of ['stopped', 'exited', 'idle'] as const) {
+      const gate = gateFor(status)
       expect(gate).toEqual({
         canCompose: true,
         disabled: false,
         isRunning: false,
-        showStartBanner: false,
       })
       expect(actionForDraft(gate).primaryAction).toBe('send')
     }
-  })
-
-  it('keeps crash context banner on abnormal exit while still allowing direct send to restart', () => {
-    const gate = gateFor('exited', { exitCode: 1 })
-    expect(gate.canCompose).toBe(true)
-    expect(gate.disabled).toBe(false)
-    expect(gate.showStartBanner).toBe(true)
-    expect(actionForDraft(gate).primaryAction).toBe('send')
   })
 
   it('preserves running and starting composer behavior', () => {
@@ -139,24 +121,27 @@ describe('composer wake-on-send gate', () => {
       canCompose: true,
       disabled: false,
       isRunning: true,
-      showStartBanner: false,
     })
     expect(actionForDraft(running, false).primaryAction).toBe('interrupt')
     expect(actionForDraft(running, true).primaryAction).toBe('send')
 
     const starting = gateFor('starting')
-    expect(starting.canCompose).toBe(true)
-    expect(starting.disabled).toBe(false)
-    expect(starting.isRunning).toBe(false)
+    expect(starting).toEqual({
+      canCompose: true,
+      disabled: false,
+      isRunning: false,
+    })
   })
 
   it('blocks composition on every session_issue fault and explains it in the placeholder', () => {
     const issues: SessionIssue[] = ['owner_conflict', 'missing_transcript', 'spawn_fault']
     for (const sessionIssue of issues) {
       const gate = gateFor('idle', { sessionIssue })
-      expect(gate.canCompose).toBe(false)
-      expect(gate.disabled).toBe(true)
-      expect(gate.showStartBanner).toBe(false)
+      expect(gate).toEqual({
+        canCompose: false,
+        disabled: true,
+        isRunning: false,
+      })
       expect(actionForDraft(gate).primaryAction).toBe('disabled')
     }
     expect(
