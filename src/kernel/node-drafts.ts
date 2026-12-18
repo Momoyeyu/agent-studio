@@ -1,6 +1,6 @@
 import type { StudioDb } from './db.ts'
 import {
-  deleteNodeDraft,
+  clearNodeDraftContent,
   getNodeDraft,
   type StoredNodeDraft,
   upsertNodeDraft,
@@ -51,7 +51,7 @@ export class NodeDraftStore {
     const { nodeId } = liveNode
     this.clearPending(liveNode)
     if (kind === 'submit' || kind === 'clear') {
-      deleteNodeDraft(this.db.db, nodeId)
+      clearNodeDraftContent(this.db.db, nodeId)
       return
     }
     const taskId = this.db.getNodeTaskId(nodeId)
@@ -74,7 +74,7 @@ export class NodeDraftStore {
       if (taskId) upsertNodeDraft(this.db.db, nodeId, taskId, content)
       return
     }
-    if (hadPending) deleteNodeDraft(this.db.db, nodeId)
+    if (hadPending) clearNodeDraftContent(this.db.db, nodeId)
   }
 
   private clearPending(liveNode: LiveNode): boolean {

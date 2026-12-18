@@ -6,7 +6,12 @@ import type {
   ChatTimelineItem,
 } from '../../shared/chat-types.ts'
 import { api } from './api.ts'
-import { readStoredDraft, scheduleDraftPersist } from './chat-draft-storage.ts'
+import {
+  readStoredDraft,
+  scheduleDraftPersist,
+  syncChatDraftPresence,
+  syncStoredChatDrafts,
+} from './chat-draft-storage.ts'
 import { mergeChatItems, mergeChatSegments } from './chat-merge.ts'
 import {
   type LocalChatEcho,
@@ -192,6 +197,7 @@ export const acquireChatSubscription = (nodeId: string): void => {
     )
   }
   if (count > 1) return
+  syncStoredChatDrafts(nodeId, getChatDraft(nodeId))
   patchNode(nodeId, { loading: getNodeChatState(nodeId).items.length === 0 })
   api
     .subscribeChat(nodeId)
@@ -267,6 +273,7 @@ export const getChatDraft = (nodeId: string): string => {
 export const setChatDraft = (nodeId: string, draft: string): void => {
   patchNode(nodeId, { draft })
   scheduleDraftPersist(nodeId, draft, () => getChatDraft(nodeId))
+  syncChatDraftPresence(nodeId, draft.length > 0)
 }
 
 export const getChatAttachments = (nodeId: string): ChatAttachment[] =>

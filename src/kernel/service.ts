@@ -30,6 +30,7 @@ import type {
   WorktreeInspectResult,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
+import { setChatDraftPresence } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
@@ -916,6 +917,11 @@ export class StudioService {
   markRead(taskId: string, nodeId: string) {
     this.db.markNodeRead(nodeId)
     this.emit.nodes(taskId)
+  }
+
+  syncChatDraft(nodeId: string, hasDraft: boolean): void {
+    const node = this.requireNode(nodeId)
+    setChatDraftPresence(this.db.db, node.id, node.task_id, hasDraft)
   }
 
   listProjectTaskSummaries(projectId: string, currentTaskId: string | null): ProjectTaskListResult {

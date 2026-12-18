@@ -4,7 +4,13 @@ import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { deleteNodeDraft, getNodeDraft, upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
+import {
+  deleteNodeDraft,
+  getNodeDraft,
+  hasNodeDraft,
+  setChatDraftPresence,
+  upsertNodeDraft,
+} from '../../src/kernel/db-drafts.ts'
 import { HeadlessScreenManager } from '../../src/kernel/headless-screen.ts'
 import { NodeInputWriter } from '../../src/kernel/input-writer.ts'
 import { NodeDraftStore } from '../../src/kernel/node-drafts.ts'
@@ -310,6 +316,104 @@ describe('unsent input draft persistence & restoration', () => {
       expect(getNodeDraft(second.db, root.id)).toBeNull()
     } finally {
       second.close()
+    }
+  })
+
+  it('keeps the Chat draft marker across TUI edit, submit, clear, and empty flush', async () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, liveNode } = createLiveFixture(root, true)
+      const store = new NodeDraftStore(db, live, {} as HeadlessScreenManager)
+      const readFlag = () =>
+        (
+          db.db.prepare('SELECT has_chat_draft FROM node_drafts WHERE node_id = ?').get(root.id) as
+            | { has_chat_draft: number }
+            | undefined
+        )?.has_chat_draft
+
+      setChatDraftPresence(db.db, root.id, root.task_id, true)
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
+      expect(hasNodeDraft(db.db, root.id)).toBe(true)
+
+      liveNode.promptDraft = 'tui draft'
+      store.onDraftChange(liveNode, 'edit')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(getNodeDraft(db.db, root.id)?.content).toBe('tui draft')
+      expect(readFlag()).toBe(1)
+
+      store.onDraftChange(liveNode, 'submit')
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
+      expect(readFlag()).toBe(1)
+      expect(hasNodeDraft(db.db, root.id)).toBe(true)
+
+      liveNode.promptDraft = 'cleared by ctrl-c'
+      store.onDraftChange(liveNode, 'edit')
+      store.flush(liveNode)
+      expect(getNodeDraft(db.db, root.id)?.content).toBe('cleared by ctrl-c')
+      store.onDraftChange(liveNode, 'clear')
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
+      expect(readFlag()).toBe(1)
+
+      liveNode.promptDraft = 'emptied before flush'
+      store.onDraftChange(liveNode, 'edit')
+      liveNode.promptDraft = ''
+      store.flush(liveNode)
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
+      expect(readFlag()).toBe(1)
+      expect(hasNodeDraft(db.db, root.id)).toBe(true)
+
+      setChatDraftPresence(db.db, root.id, root.task_id, false)
+      expect(hasNodeDraft(db.db, root.id)).toBe(false)
+      expect(readFlag()).toBeUndefined()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps TUI content when the Chat draft clears and still deletes Chat-free rows on submit', async () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, liveNode } = createLiveFixture(root, true)
+      const store = new NodeDraftStore(db, live, {} as HeadlessScreenManager)
+
+      upsertNodeDraft(db.db, root.id, root.task_id, 'keep tui text')
+      setChatDraftPresence(db.db, root.id, root.task_id, true)
+      setChatDraftPresence(db.db, root.id, root.task_id, false)
+      expect(getNodeDraft(db.db, root.id)?.content).toBe('keep tui text')
+      expect(hasNodeDraft(db.db, root.id)).toBe(true)
+
+      store.onDraftChange(liveNode, 'submit')
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
+      expect(hasNodeDraft(db.db, root.id)).toBe(false)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('never restores a Chat-only draft into the CLI prompt', async () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, screen, liveNode, writes, render } = createLiveFixture(root, true)
+      const restored: string[] = []
+      const store = new NodeDraftStore(db, live, screen, (nodeId) => restored.push(nodeId), {
+        pollMs: 50,
+        stableMs: 200,
+        timeoutMs: 1000,
+      })
+      setChatDraftPresence(db.db, root.id, root.task_id, true)
+
+      render(IDLE_CLAUDE_SCREEN)
+      store.scheduleRestore(liveNode)
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(writes).toEqual([])
+      expect(liveNode.promptDraft).toBe('')
+      expect(restored).toEqual([])
+      expect(hasNodeDraft(db.db, root.id)).toBe(true)
+    } finally {
+      db.close()
     }
   })
 

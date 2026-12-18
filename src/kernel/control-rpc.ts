@@ -275,6 +275,10 @@ const collaborationRoutes: Record<string, RpcHandler> = {
     broadcast({ type: 'reports', task_id: taskId })
     return { ok: true }
   }),
+  'chat.draftSync': master((body, { service }) => {
+    service.syncChatDraft(String(body.node_id ?? ''), body.has_draft === true)
+    return { ok: true }
+  }),
 }
 
 const terminalPresetRoutes: Record<string, RpcHandler> = {
