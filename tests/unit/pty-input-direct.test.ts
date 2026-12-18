@@ -87,7 +87,7 @@ describe('human direct PTY submit vs agent reliable submit', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.spyOn(PtyProcessSupervisor.prototype, 'stop').mockResolvedValue()
-    vi.spyOn(PtyProcessSupervisor.prototype, 'killOrphan').mockImplementation(() => {})
+    vi.spyOn(PtyProcessSupervisor.prototype, 'killOrphan').mockImplementation(async () => {})
   })
 
   afterEach(async () => {

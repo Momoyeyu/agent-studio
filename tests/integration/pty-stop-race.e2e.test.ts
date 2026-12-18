@@ -132,4 +132,98 @@ describe('PTY real-exit stop vs respawn overlap (BUG-V079-03)', () => {
     expect(isPidAlive(firstPid)).toBe(false)
     expect(kernel.pty.isLive(root.id)).toBe(false)
   })
+
+  const killGroupQuietly = (pid: number | undefined) => {
+    if (!pid || !Number.isInteger(pid) || pid <= 1 || pid === process.pid) return
+    try {
+      process.kill(-pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // Already gone.
+    }
+  }
+
+  const expectRestartKillsStuckGroup = async (config: {
+    presetId: string
+    projectName: string
+    script: string
+    readyPattern: RegExp
+  }) => {
+    kernel.service.upsertPreset({
+      id: config.presetId,
+      display_name: config.presetId,
+      command: '/bin/sh',
+      args: ['-c', config.script],
+    })
+    const project = kernel.service.createProject({ name: config.projectName, root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: `${config.projectName}-task`,
+      preset_id: config.presetId,
+    })
+    let leaderPid: number | undefined
+    let childPid: number | undefined
+    try {
+      await waitFor(() => config.readyPattern.test(kernel.pty.peek(root, 30)))
+      const match = config.readyPattern.exec(kernel.pty.peek(root, 30))
+      if (!match) throw new Error('ready pids not found')
+      leaderPid = Number(match[1])
+      childPid = Number(match[2])
+      expect(isPidAlive(leaderPid)).toBe(true)
+      expect(isPidAlive(childPid)).toBe(true)
+      expect(() => process.kill(-(leaderPid ?? 0), 0)).not.toThrow()
+
+      await kernel.service.restartNode(task.id, root.id)
+      const nextLeaderPid = kernel.pty.liveNodes.get(root.id)?.proc.pid
+      try {
+        await waitFor(() => !isPidAlive(leaderPid ?? 0) && !isPidAlive(childPid ?? 0))
+        await waitFor(() => {
+          try {
+            process.kill(-(leaderPid ?? 0), 0)
+            return false
+          } catch (error) {
+            return (error as NodeJS.ErrnoException).code === 'ESRCH'
+          }
+        })
+        expect(kernel.pty.isLive(root.id)).toBe(true)
+        expect(nextLeaderPid).not.toBe(leaderPid)
+      } finally {
+        killGroupQuietly(nextLeaderPid)
+      }
+    } finally {
+      killGroupQuietly(leaderPid)
+      killGroupQuietly(childPid)
+      killGroupQuietly(kernel.pty.liveNodes.get(root.id)?.proc.pid)
+    }
+  }
+
+  it.skipIf(process.platform === 'win32')(
+    'kills same-pgid descendants that ignore SIGHUP/SIGTERM on non-graceful restart',
+    async () => {
+      await expectRestartKillsStuckGroup({
+        presetId: 'stuck-process-group',
+        projectName: 'stuck-group',
+        script:
+          'trap "" HUP TERM; (trap "" HUP TERM; exec /bin/sleep 600) & echo "STUCK_READY $$ $!"; wait',
+        readyPattern: /STUCK_READY (\d+) (\d+)/,
+      })
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'sweeps same-pgid descendants after the leader exits during the SIGHUP grace window',
+    async () => {
+      await expectRestartKillsStuckGroup({
+        presetId: 'hup-exit-process-group',
+        projectName: 'hup-exit-group',
+        script:
+          'trap "exit 0" HUP; (trap "" HUP TERM; exec /bin/sleep 600) & echo "SWEEP_READY $$ $!"; wait',
+        readyPattern: /SWEEP_READY (\d+) (\d+)/,
+      })
+    }
+  )
 })

@@ -98,7 +98,7 @@ const createFixture = () => {
 describe('PtyManager size reconciliation', () => {
   beforeEach(() => {
     vi.spyOn(PtyProcessSupervisor.prototype, 'stop').mockResolvedValue()
-    vi.spyOn(PtyProcessSupervisor.prototype, 'killOrphan').mockImplementation(() => {})
+    vi.spyOn(PtyProcessSupervisor.prototype, 'killOrphan').mockImplementation(async () => {})
   })
 
   afterEach(async () => {
