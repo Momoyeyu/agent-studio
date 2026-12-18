@@ -1,4 +1,5 @@
 import {
+  asTurnId,
   beginTurn,
   extractPartsText,
   type KimiParseState,
@@ -170,7 +171,7 @@ const TURN_END_TYPES = new Set([
 ])
 
 const resolveTurnId = (rec: JsonObject, payload: JsonObject, state: KimiParseState): string =>
-  asString(rec.turnId ?? rec.turn_id ?? payload.turnId ?? payload.turn_id) || state.currentTurnId
+  asTurnId(rec.turnId ?? rec.turn_id ?? payload.turnId ?? payload.turn_id) || state.currentTurnId
 
 const markTurnCancelled = (
   rec: JsonObject,
@@ -183,9 +184,12 @@ const markTurnCancelled = (
   return []
 }
 
+const CANCEL_REASON_RE = /cancel|abort|interrupt/i
+
 const parseTurnEnd = (
   type: string,
   turnId: string,
+  reason: string,
   createdAt: number | null,
   sourceId: string,
   state: KimiParseState
@@ -193,7 +197,7 @@ const parseTurnEnd = (
   if (type === 'prompt.aborted' && !turnId) return []
   if (turnId) state.turnCompleted.add(turnId)
   const cancelled = turnId !== '' && state.cancelledTurns.delete(turnId)
-  const aborted = cancelled || /abort|interrupt/i.test(type)
+  const aborted = cancelled || /abort|interrupt/i.test(type) || CANCEL_REASON_RE.test(reason)
   const out: ParsedChatItem[] = []
   if (state.lastAssistant && !aborted) {
     out.push({ ...state.lastAssistant, turnRole: 'final' })
@@ -201,10 +205,24 @@ const parseTurnEnd = (
   const alreadyNotified = turnId !== '' && state.interruptNotifiedTurns.has(turnId)
   if (aborted && !alreadyNotified) {
     if (turnId) state.interruptNotifiedTurns.add(turnId)
-    out.push(makeText(sourceId, 'system', createdAt, '本轮已中断', state))
+    out.push(makeText(sourceId, 'system', createdAt, '本轮已中断', state, turnId ? { turnId } : {}))
   }
   state.lastAssistant = null
   return out
+}
+
+const parseTurnLifecycle = (
+  type: string,
+  rec: JsonObject,
+  payload: JsonObject,
+  createdAt: number | null,
+  sourceId: string,
+  state: KimiParseState
+): ParsedChatItem[] | null => {
+  if (/^turn\.cancel(?:led|ed)?$/.test(type)) return markTurnCancelled(rec, payload, state)
+  if (!TURN_END_TYPES.has(type)) return null
+  const reason = asString(rec.reason ?? payload.reason ?? payload.status)
+  return parseTurnEnd(type, resolveTurnId(rec, payload, state), reason, createdAt, sourceId, state)
 }
 
 const parseKimiEvent = (
@@ -298,10 +316,8 @@ const parseKimiEvent = (
       makeText(sourceId, 'system', createdAt, summary, state, { divider: { kind: 'compact' } }),
     ]
   }
-  if (/^turn\.cancel(?:led|ed)?$/.test(type)) return markTurnCancelled(rec, payload, state)
-  if (TURN_END_TYPES.has(type)) {
-    return parseTurnEnd(type, resolveTurnId(rec, payload, state), createdAt, sourceId, state)
-  }
+  const lifecycle = parseTurnLifecycle(type, rec, payload, createdAt, sourceId, state)
+  if (lifecycle) return lifecycle
   return []
 }
 

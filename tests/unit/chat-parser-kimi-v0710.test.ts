@@ -214,3 +214,196 @@ describe('Kimi 2.10.1 Ctrl+C during tool execution (BUG-V0710-03)', () => {
     expect(items.filter((i) => i.turnRole === 'final')).toEqual([])
   })
 })
+
+describe('Kimi 2.10.1 protocol 1.5 shapes (numeric turnId, turn.ended reason)', () => {
+  const PROMPT_1 = '33333333-3333-4333-8333-333333333331'
+  const PROMPT_2 = '33333333-3333-4333-8333-333333333332'
+
+  const numericPrompt = (time: number, turnId: number, promptId: string, text: string) => ({
+    type: 'turn.prompt',
+    agentId: 'main',
+    input: [{ type: 'text', text }],
+    origin: { kind: 'user' },
+    promptId,
+    turnId,
+    trigger: 'normal',
+    time,
+  })
+
+  const injectionAppend = (
+    time: number,
+    variant: string,
+    text: string,
+    ownerPromptId?: string
+  ) => ({
+    type: 'context.append_message',
+    agentId: 'main',
+    message: {
+      role: 'user',
+      content: [{ type: 'text', text }],
+      toolCalls: [],
+      origin: { kind: 'injection', variant, ...(ownerPromptId ? { ownerPromptId } : {}) },
+    },
+    time,
+  })
+
+  const numericWire: JsonObject[] = [
+    { type: 'metadata', protocol_version: '1.5', created_at: T0 },
+    { type: 'environment.set_binding', agentId: 'main', environmentId: 'local', time: T0 + 1 },
+    { type: 'changeNotifier.snapshot', agentId: 'main', time: T0 + 2 },
+    { type: 'profile.bind', agentId: 'main', modelAlias: 'synthetic-model', time: T0 + 3 },
+    { type: 'permission.set_mode', agentId: 'main', mode: 'auto', time: T0 + 4 },
+    numericPrompt(T0 + 10, 0, PROMPT_1, FIRST_PROMPT),
+    {
+      type: 'context.append_message',
+      agentId: 'main',
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: FIRST_PROMPT }],
+        toolCalls: [],
+        id: PROMPT_1,
+        origin: { kind: 'user' },
+      },
+      time: T0 + 11,
+    },
+    { type: 'plugin.session_start', agentId: 'main', content: null, time: T0 + 12 },
+    injectionAppend(T0 + 13, 'date_change', '<system-reminder>synthetic date</system-reminder>'),
+    injectionAppend(
+      T0 + 14,
+      'permission_mode',
+      '<system-reminder>synthetic mode</system-reminder>'
+    ),
+    { type: 'tools.settled', agentId: 'main', tools: [], time: T0 + 15 },
+    loop(T0 + 20, { type: 'step.begin', turnId: '0', step: 1 }),
+    { type: 'tool_select.initialized', agentId: 'main', tools: [], time: T0 + 21 },
+    { type: 'llm.tools_snapshot', agentId: 'main', tools: [], time: T0 + 22 },
+    { type: 'usage.record', agentId: 'main', time: T0 + 23 },
+    loop(T0 + 30, {
+      type: 'content.part',
+      turnId: '0',
+      step: 1,
+      part: { type: 'text', text: LEADING_TEXT },
+    }),
+    loop(T0 + 40, {
+      type: 'tool.call',
+      turnId: '0',
+      step: 1,
+      toolCallId: 'call-synthetic-num',
+      name: 'Bash',
+      args: { command: 'sleep 12 && echo synthetic-done' },
+    }),
+    {
+      type: 'turn.cancel',
+      agentId: 'main',
+      turnId: 0,
+      target: 'active',
+      reason: 'user_cancelled',
+      time: T0 + 50,
+    },
+    {
+      type: 'interruptionReminder.requested',
+      agentId: 'main',
+      turnId: 0,
+      ownerPromptId: PROMPT_1,
+      time: T0 + 51,
+    },
+    { type: 'interruptionReminder.recorded', agentId: 'main', turnId: 0, time: T0 + 52 },
+    loop(T0 + 53, {
+      type: 'tool.result',
+      toolCallId: 'call-synthetic-num',
+      result: { output: 'Interrupted by user', isError: true },
+    }),
+    loop(T0 + 54, { type: 'step.end', turnId: '0', step: 1, finishReason: 'interrupted' }),
+    injectionAppend(
+      T0 + 55,
+      'interruption',
+      '<system-reminder>The previous turn was interrupted by the user before completion.</system-reminder>',
+      PROMPT_1
+    ),
+    {
+      type: 'turn.ended',
+      agentId: 'main',
+      turnId: 0,
+      reason: 'cancelled',
+      continuation: 'none',
+      time: T0 + 56,
+    },
+    {
+      type: 'prompt.aborted',
+      agentId: 'main',
+      promptId: PROMPT_1,
+      abortedAt: new Date(T0 + 57).toISOString(),
+      time: T0 + 57,
+    },
+    numericPrompt(T0 + 100, 1, PROMPT_2, FOLLOWUP_PROMPT),
+    {
+      type: 'context.append_message',
+      agentId: 'main',
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: FOLLOWUP_PROMPT }],
+        toolCalls: [],
+        id: PROMPT_2,
+        origin: { kind: 'user' },
+      },
+      time: T0 + 101,
+    },
+    loop(T0 + 102, { type: 'step.begin', turnId: '1', step: 1 }),
+    { type: 'usage.record', agentId: 'main', time: T0 + 103 },
+    loop(T0 + 110, {
+      type: 'content.part',
+      turnId: '1',
+      step: 1,
+      part: { type: 'text', text: FOLLOWUP_REPLY },
+    }),
+    loop(T0 + 120, { type: 'step.end', turnId: '1', step: 1, finishReason: 'end_turn' }),
+    {
+      type: 'turn.ended',
+      agentId: 'main',
+      turnId: 1,
+      reason: 'completed',
+      continuation: 'none',
+      time: T0 + 121,
+    },
+    {
+      type: 'prompt.completed',
+      agentId: 'main',
+      promptId: PROMPT_2,
+      finishedAt: new Date(T0 + 122).toISOString(),
+      reason: 'completed',
+      time: T0 + 122,
+    },
+  ]
+
+  it('normalizes numeric turn ids, filters injection messages, and emits one notice for reason=cancelled', () => {
+    expect(numericWire).toHaveLength(33)
+    const items = replay(numericWire)
+    expect(items.filter((i) => i.kind === 'user').map((i) => [i.text, i.turnId])).toEqual([
+      [FIRST_PROMPT, '0'],
+      [FOLLOWUP_PROMPT, '1'],
+    ])
+    expect(interruptsOf(items).map((i) => i.turnId)).toEqual(['0'])
+    expect(items.filter((i) => i.turnRole === 'final').map((i) => [i.text, i.turnId])).toEqual([
+      [FOLLOWUP_REPLY, '1'],
+    ])
+    expect(items.some((i) => i.text.includes('<system-reminder>'))).toBe(false)
+  })
+
+  it('still emits one notice when tailing starts mid-turn at turn.cancel or turn.ended(reason=cancelled)', () => {
+    const fromCancel = replay(numericWire.slice(17, 25))
+    expect(interruptsOf(fromCancel).map((i) => i.turnId)).toEqual(['0'])
+
+    const fromEndedOnly = replay([
+      numericPrompt(T0, 0, PROMPT_1, FIRST_PROMPT),
+      loop(T0 + 1, {
+        type: 'content.part',
+        turnId: '0',
+        part: { type: 'text', text: LEADING_TEXT },
+      }),
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'cancelled', time: T0 + 2 },
+      { type: 'prompt.aborted', agentId: 'main', promptId: PROMPT_1, time: T0 + 3 },
+    ])
+    expect(interruptsOf(fromEndedOnly).map((i) => i.turnId)).toEqual(['0'])
+    expect(fromEndedOnly.filter((i) => i.turnRole === 'final')).toEqual([])
+  })
+})
