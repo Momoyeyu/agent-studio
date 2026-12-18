@@ -160,7 +160,7 @@ export class StudioService {
 
   terminalInput(nodeId: string, data: string, callerId?: string | null): Promise<{ ok: true }> {
     this.assertNodeInCallerScope(nodeId, callerId)
-    return this.wakeDelivery.sendTerminalInput(nodeId, data, { allowSessionIssue: !callerId })
+    return this.wakeDelivery.sendTerminalInput(nodeId, data)
   }
 
   setTerminalComposing(nodeId: string, composing: boolean, callerId?: string | null): { ok: true } {

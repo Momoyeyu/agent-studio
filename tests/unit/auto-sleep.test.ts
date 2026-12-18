@@ -549,7 +549,7 @@ describe('AutoSleepController', () => {
     advanceToIdleTtl()
     const sleeping = controller.tick()
     await vi.advanceTimersByTimeAsync(0)
-    const input = pty.wakes.sendTerminalInput(worker.id, 'ls\r', { allowSessionIssue: true })
+    const input = pty.wakes.sendTerminalInput(worker.id, 'ls\r')
     await vi.advanceTimersByTimeAsync(100)
     expect(spawnSpy).not.toHaveBeenCalled()
 

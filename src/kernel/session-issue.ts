@@ -40,16 +40,38 @@ export const blockSessionLaunchIfNeeded = (
 ): boolean => {
   const block = inspectSessionLaunchBlock(db, node, launch)
   if (!block) {
-    if (node.session_issue)
+    // Resolved owner_conflict / missing_transcript clear before the retry spawn. spawn_fault only
+    // clears after an explicit launch succeeds (see clearSpawnFaultAfterSpawn).
+    if (node.session_issue && node.session_issue !== 'spawn_fault') {
       db.updateNode(node.id, { session_issue: null, session_issue_detail: null })
+      events.onNodesChanged(node.task_id)
+    }
     return false
   }
-  db.updateNode(node.id, { status: 'stopped', session_issue: block.issue })
+  db.updateNode(node.id, {
+    status: 'stopped',
+    session_issue: block.issue,
+    session_issue_detail: null,
+  })
   if (node.session_issue !== block.issue) {
     events.onSessionIssue?.(node.id, block.issue, block.holder?.name)
   }
   events.onNodesChanged(node.task_id)
   return true
+}
+
+// A spawn_fault retry keeps its banner through the spawn so a synchronous spawn failure cannot
+// erase the recovery hint; clear only once the PTY actually launched (an early local_service exit
+// re-records spawn_fault via createSpawnFaultHandler).
+export const clearSpawnFaultAfterSpawn = (
+  db: Pick<StudioDb, 'getNode' | 'updateNode'>,
+  nodeId: string,
+  events: Pick<PtyManagerEvents, 'onNodesChanged'>
+): void => {
+  const node = db.getNode(nodeId)
+  if (!node || node.session_issue !== 'spawn_fault') return
+  db.updateNode(nodeId, { session_issue: null, session_issue_detail: null })
+  events.onNodesChanged(node.task_id)
 }
 
 export const clearNodeSessionForFreshStart = (db: StudioDb, node: AgentNode): void => {
@@ -67,16 +89,23 @@ export const notifyParentSessionIssue = (
   holderName?: string
 ): void => {
   if (!node.parent_id) return
-  const reason =
-    issue === 'owner_conflict'
-      ? `会话归属冲突（当前属主：${holderName ?? '其他节点'}），已保持停止以免串会话`
-      : '原会话转录文件已丢失，已保持停止以免静默覆盖会话'
+  const detail = node.session_issue_detail?.trim().split('\n')[0]?.slice(0, 200) ?? ''
+  let reason = `本地服务启动失败${detail ? `（${detail}）` : ''}，已保持停止以免反复崩溃`
+  let hint =
+    '请检查本地服务是否正常运行后点击提示条「重试启动」，或使用节点「重启」，必要时选择「以新会话启动」。'
+  if (issue === 'owner_conflict') {
+    reason = `会话归属冲突（当前属主：${holderName ?? '其他节点'}），已保持停止以免串会话`
+    hint = '可在界面等待或处理占用后点击「重试恢复」，或选择「以新会话启动」。'
+  } else if (issue === 'missing_transcript') {
+    reason = '原会话转录文件已丢失，已保持停止以免静默覆盖会话'
+    hint = '可在界面选择「以新会话启动」或恢复文件后点击「重试恢复」。'
+  }
   db.insertMessage({
     task_id: node.task_id,
     from_node_id: null,
     to_node_id: node.parent_id,
     kind: 'system',
-    body: `[session_issue:${issue}] 子节点 ${node.name} (${node.id}) ${reason}。可在界面选择「以新会话启动」或恢复文件后「重试恢复」。`,
+    body: `[session_issue:${issue}] 子节点 ${node.name} (${node.id}) ${reason}。${hint}`,
   })
   db.incrementUnread(node.parent_id, 1)
 }

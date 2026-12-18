@@ -69,8 +69,21 @@ export interface DeliverMessageInput {
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
+const WAKE_BLOCKED_GUIDANCE: Record<string, string> = {
+  spawn_fault:
+    '本地服务启动失败，请检查服务后点击提示条「重试启动」，或使用节点「重启」，必要时选择「以新会话启动」',
+  owner_conflict:
+    '会话正被其他节点占用，请先处理归属冲突，或在提示条选择「重试恢复」「以新会话启动」',
+  missing_transcript: '原会话转录文件已丢失，请恢复文件后点击「重试恢复」，或选择「以新会话启动」',
+}
+
 const describeWakeFailure = (reason: string): string => {
-  if (reason.startsWith('session_issue:')) return `会话启动被阻断（${reason}）`
+  if (reason.startsWith('session_issue:')) {
+    const issue = reason.slice('session_issue:'.length)
+    const guidance =
+      WAKE_BLOCKED_GUIDANCE[issue] ?? '请在提示条选择「重试恢复」「以新会话启动」或「重启」'
+    return `会话启动被阻断（${reason}）：${guidance}`
+  }
   if (reason === 'timeout') return '等待 CLI 就绪超时'
   return `节点未就绪（${reason}）`
 }
@@ -119,8 +132,9 @@ export class WakeDelivery {
     const waking = this.inflight.has(target.id)
     if (waking || !pty.isLive(target.id)) {
       if (!waking && autoStart === false) return result('queued', 'node_not_running')
-      const isHuman = fromNode === null && kind !== 'system'
-      const woke = await this.wake(target.id, { allowSessionIssue: isHuman })
+      // Terminal typing and chat messages (human or agent) must never start a session_issue node
+      // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.
+      const woke = await this.wake(target.id, { allowSessionIssue: false })
       if (!woke.ok) {
         if (woke.delivery === 'failed') db.setMessageDelivery(messageId, 'failed')
         return result(woke.delivery, woke.reason)
@@ -150,28 +164,22 @@ export class WakeDelivery {
     }
   }
 
-  sendTerminalInput(
-    nodeId: string,
-    data: string,
-    options: Pick<WakeOptions, 'allowSessionIssue'>
-  ): Promise<{ ok: true }> {
+  sendTerminalInput(nodeId: string, data: string): Promise<{ ok: true }> {
     const { pty } = this.deps
     if (!this.inflight.has(nodeId) && pty.isLive(nodeId)) {
       pty.writeInput(nodeId, data)
       return Promise.resolve({ ok: true })
     }
     this.bufferInput(nodeId, data)
-    const flushed = this.wake(nodeId, { allowSessionIssue: options.allowSessionIssue }).then(
-      (woke) => {
-        if (!woke.ok) {
-          const reason = describeWakeFailure(woke.reason)
-          this.dropBufferedInput(nodeId, reason)
-          throw new Error(reason)
-        }
-        this.flushBufferedInput(nodeId)
-        return { ok: true as const }
+    const flushed = this.wake(nodeId, { allowSessionIssue: false }).then((woke) => {
+      if (!woke.ok) {
+        const reason = describeWakeFailure(woke.reason)
+        this.dropBufferedInput(nodeId, reason)
+        throw new Error(reason)
       }
-    )
+      this.flushBufferedInput(nodeId)
+      return { ok: true as const }
+    })
     // WS callers invoke terminalInput fire-and-forget; mark handled so failed wakes never
     // trigger unhandled rejections while RPC callers still receive the rejection.
     flushed.catch(() => undefined)
