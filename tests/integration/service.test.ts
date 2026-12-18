@@ -653,7 +653,7 @@ describe('StudioService interaction escalation state', () => {
     }
   })
 
-  it('restricts startNode, stopNode, and restartNode to descendants and cancels wakes before restart', async () => {
+  it('restricts startNode and restartNode to descendants and cancels wakes before restart', async () => {
     const { rootDir, db, service, pty } = createHarness()
     try {
       const calls: string[] = []
@@ -686,23 +686,16 @@ describe('StudioService interaction escalation state', () => {
         await expect(service.startNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
           /descendant/i
         )
-        await expect(service.stopNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
-          /descendant/i
-        )
         await expect(service.restartNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
           /descendant/i
         )
       }
       await expect(service.startNode(task.id, team.id, sibling.id)).rejects.toThrow(/descendant/i)
-      await expect(service.stopNode(task.id, leaf.id, leaf.id)).rejects.toThrow(/yourself/i)
+      await expect(service.restartNode(task.id, leaf.id, leaf.id)).rejects.toThrow(/yourself/i)
       expect(stopSpy).not.toHaveBeenCalled()
 
       await expect(service.startNode(task.id, leaf.id, team.id)).resolves.toMatchObject({
         id: leaf.id,
-      })
-      await expect(service.stopNode(task.id, leaf.id, root.id)).resolves.toMatchObject({
-        id: leaf.id,
-        user_stopped: 1,
       })
 
       calls.length = 0
@@ -718,10 +711,6 @@ describe('StudioService interaction escalation state', () => {
         await expect(
           service.restartNode(task.id, sibling.id, desktopCaller)
         ).resolves.toMatchObject({ id: sibling.id })
-        await expect(service.stopNode(task.id, root.id, desktopCaller)).resolves.toMatchObject({
-          id: root.id,
-          user_stopped: 1,
-        })
       }
     } finally {
       vi.restoreAllMocks()

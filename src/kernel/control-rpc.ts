@@ -149,8 +149,6 @@ const nodeRoutes: Record<string, RpcHandler> = {
     ),
   'node.start': (ctx, body, { service }) =>
     service.startNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
-  'node.stop': (ctx, body, { service }) =>
-    service.stopNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
   'node.restart': (ctx, body, { service }) =>
     service.restartNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null, {
       applyModelOverride: body.apply_model_override === true,
