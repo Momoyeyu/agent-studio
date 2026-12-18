@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { inflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatWindowTitle } from '../../src/main/badge-presenter.ts'
 import {
@@ -86,6 +87,33 @@ describe('release channel contract', () => {
 })
 
 describe('beta icon generation contract', () => {
+  const readUnfilteredRgba = (png: Buffer) => {
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(png.subarray(12, 16).toString('ascii')).toBe('IHDR')
+    const width = png.readUInt32BE(16)
+    const height = png.readUInt32BE(20)
+    expect(png[24]).toBe(8)
+    expect(png[25]).toBe(6)
+    const idats: Buffer[] = []
+    let offset = 8
+    while (offset < png.length) {
+      const length = png.readUInt32BE(offset)
+      if (png.toString('ascii', offset + 4, offset + 8) === 'IDAT') {
+        idats.push(png.subarray(offset + 8, offset + 8 + length))
+      }
+      offset += 12 + length
+    }
+    const raw = inflateSync(Buffer.concat(idats))
+    const stride = width * 4 + 1
+    expect(raw.length).toBe(stride * height)
+    const rgba = Buffer.alloc(width * height * 4)
+    for (let y = 0; y < height; y += 1) {
+      expect(raw[y * stride]).toBe(0)
+      raw.copy(rgba, y * width * 4, y * stride + 1, (y + 1) * stride)
+    }
+    return { width, height, rgba }
+  }
+
   it('keeps Beta SVG reproducible from stable icon.svg without mutating stable sources', () => {
     const baseSvg = readFileSync(join(REPO_ROOT, 'resources', 'icon.svg'), 'utf8')
     const betaSvg = readFileSync(join(REPO_ROOT, 'resources', 'icon-beta.svg'), 'utf8')
@@ -98,8 +126,29 @@ describe('beta icon generation contract', () => {
       cwd: REPO_ROOT,
       encoding: 'utf8',
     })
-    expect(output).toContain('matches resources/icon.svg')
+    const report = JSON.parse(output) as { svg: string; cornerAlphas: number[] }
+    expect(report.svg).toBe('match')
+    expect(report.cornerAlphas).toEqual([0, 0, 0, 0])
     expect(readFileSync(join(REPO_ROOT, 'resources', 'icon.svg'), 'utf8')).toBe(baseSvg)
+  })
+
+  it('keeps all four Beta PNG corners transparent with stable dimensions and distinct ribbon pixels', () => {
+    const stablePng = readFileSync(join(REPO_ROOT, 'resources', 'icon.png'))
+    const betaPng = readFileSync(join(REPO_ROOT, 'resources', 'icon-beta.png'))
+    expect(stablePng.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(betaPng.equals(stablePng)).toBe(false)
+    const beta = readUnfilteredRgba(betaPng)
+    expect({ width: beta.width, height: beta.height }).toEqual({
+      width: stablePng.readUInt32BE(16),
+      height: stablePng.readUInt32BE(20),
+    })
+    const corners = [
+      0,
+      beta.width - 1,
+      (beta.height - 1) * beta.width,
+      beta.width * beta.height - 1,
+    ]
+    expect(corners.map((index) => beta.rgba[index * 4 + 3])).toEqual([0, 0, 0, 0])
   })
 
   it('ships a valid 6-size PNG-compressed ICO container for Beta Windows builds', () => {
