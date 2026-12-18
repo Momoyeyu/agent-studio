@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { app, BaseWindow, Menu, WebContentsView } from 'electron'
 import { classifyExternalUrl, IPC } from '../shared/ipc.ts'
-import { BUILD_IDENTITY } from '../shared/release-channel.ts'
+import { BUILD_IDENTITY, resolveAppIconNames } from '../shared/release-channel.ts'
 import { openExternalUrl, WINDOWS_TITLE_BAR_OVERLAY } from './ipc.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
@@ -16,7 +16,7 @@ export interface MainSurface {
 }
 
 export const resolveAppIcon = (): string | undefined => {
-  const names = isWindows ? ['icon.ico', 'icon.png'] : ['icon.png']
+  const names = resolveAppIconNames(BUILD_IDENTITY.isBeta, process.platform)
   for (const name of names) {
     const candidates = [
       resolve(moduleDir, '../../resources', name),
