@@ -149,12 +149,13 @@ const stepSummary = (item: ChatTimelineItem): string => {
 
 export const summarizeChatProcess = (
   items: ChatTimelineItem[],
-  options: { hasTrailingError?: boolean } = {}
+  options: { hasTrailingError?: boolean; live?: boolean } = {}
 ): ChatProcessSummary => {
+  const live = options.live !== false
   let runningItem: ChatTimelineItem | undefined
   let failedTool: ChatToolCallInfo | undefined
   for (const item of items) {
-    if (item.tool?.status === 'running') runningItem = item
+    if (live && item.tool?.status === 'running') runningItem = item
     if (item.tool?.status === 'error') failedTool = item.tool
   }
   const failed = Boolean(failedTool)
