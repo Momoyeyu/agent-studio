@@ -10,6 +10,7 @@ import {
   shell,
 } from 'electron'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
+import { BUILD_CHANNEL, BUILD_IDENTITY, formatChannelVersion } from '../shared/release-channel.ts'
 import type {
   ClipboardImageResult,
   RecoverySettings,
@@ -148,6 +149,14 @@ export interface MainIpcHooks {
   onWindowFocusReported?: (focused: boolean | undefined, visible: boolean | undefined) => void
 }
 
+const buildAppInfo = () => ({
+  version: app.getVersion(),
+  display_version: formatChannelVersion(BUILD_CHANNEL, app.getVersion()),
+  channel: BUILD_CHANNEL,
+  app_name: BUILD_IDENTITY.appName,
+  platform: process.platform,
+})
+
 export const registerIpcHandlers = (
   kernel: KernelClient,
   getMainWindow: () => BaseWindow | null,
@@ -183,7 +192,7 @@ export const registerIpcHandlers = (
     kernel.setActiveTerminal(typeof input?.node_id === 'string' ? input.node_id : null)
   })
 
-  guarded(IPC.APP_INFO, async () => ({ version: app.getVersion(), platform: process.platform }))
+  guarded(IPC.APP_INFO, async () => buildAppInfo())
   guarded(IPC.SETTINGS_UPDATE, (_e, input: Partial<RecoverySettings>) =>
     kernel.call('settings.update', pickRecoverySettings(input))
   )
