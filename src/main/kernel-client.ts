@@ -101,7 +101,8 @@ export class KernelClient {
   constructor(
     private readonly dbPath: string,
     private readonly onEvent: (event: StudioEvent) => void,
-    private readonly onReconnect?: () => void
+    private readonly onReconnect?: () => void,
+    private readonly studioHome?: string
   ) {}
 
   start(): Promise<void> {
@@ -141,6 +142,7 @@ export class KernelClient {
         ...sanitizeInheritedEnv(env),
         AGENT_STUDIO_MASTER_TOKEN: this.token,
         AGENT_STUDIO_DB: this.dbPath,
+        ...(this.studioHome ? { AGENT_STUDIO_HOME: this.studioHome } : {}),
       },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,

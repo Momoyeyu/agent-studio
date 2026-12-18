@@ -1,4 +1,5 @@
 import { app, type BaseWindow } from 'electron'
+import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 
 export const APP_WINDOW_TITLE = 'Agent Studio'
 
@@ -23,9 +24,13 @@ export const formatBadgeLabel = (count: number): string => {
   return count > 99 ? '99+' : String(count)
 }
 
-export const formatWindowTitle = (count: number, enabled: boolean): string => {
-  if (!enabled || count <= 0) return APP_WINDOW_TITLE
-  return `(${formatBadgeLabel(count)}) ${APP_WINDOW_TITLE}`
+export const formatWindowTitle = (
+  count: number,
+  enabled: boolean,
+  appName = BUILD_IDENTITY.appName
+): string => {
+  if (!enabled || count <= 0) return appName
+  return `(${formatBadgeLabel(count)}) ${appName}`
 }
 
 export const computeBadgePresentation = (

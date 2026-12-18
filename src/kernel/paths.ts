@@ -16,13 +16,14 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 import type { CliShimStatus, RuntimeSyncFailure } from '../shared/types.ts'
 
 const execFileAsync = promisify(execFile)
 const moduleDir = dirname(fileURLToPath(import.meta.url))
 
 export const studioHome = (): string =>
-  process.env.AGENT_STUDIO_HOME?.trim() || join(homedir(), '.agent-studio')
+  process.env.AGENT_STUDIO_HOME?.trim() || join(homedir(), BUILD_IDENTITY.homeDirName)
 
 export const defaultDbPath = (): string =>
   process.env.AGENT_STUDIO_DB?.trim() || join(studioHome(), 'studio.db')
