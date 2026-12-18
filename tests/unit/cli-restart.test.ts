@@ -78,6 +78,20 @@ describe('studio restart CLI', () => {
     await expect(runCli(['restart'])).rejects.toThrow('Usage: studio restart <target>')
     expect(rpcMock).not.toHaveBeenCalled()
   })
+
+  it('dispatches studio start <target> --json to node.start', async () => {
+    rpcMock.mockResolvedValue(RESTARTED_NODE)
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await runCli(['start', 'worker-1', '--json'])
+    expect(rpcMock).toHaveBeenCalledWith('node.start', { target: 'worker-1' })
+    expect(logSpy).toHaveBeenCalledWith(JSON.stringify(RESTARTED_NODE, null, 2))
+  })
+
+  it('removes studio stop from the command registry and rejects it as an unknown command', async () => {
+    expect(COMMANDS.stop).toBeUndefined()
+    await expect(runCli(['stop', 'worker-1'])).rejects.toThrow('Unknown command "stop"')
+    expect(rpcMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('node.restart RPC permission matrix', () => {
