@@ -46,6 +46,7 @@ export const IPC = {
   CHAT_SUBSCRIBE: 'studio:chat:subscribe',
   CHAT_UNSUBSCRIBE: 'studio:chat:unsubscribe',
   CHAT_HISTORY: 'studio:chat:history',
+  CHAT_DRAFT_SYNC: 'studio:chat:draft-sync',
   NODE_DIFF_SUMMARY: 'studio:node:diff-summary',
   NODE_DIFF_FILE: 'studio:node:diff-file',
   WINDOW_FOCUS_STATE: 'studio:window:focus-state',
