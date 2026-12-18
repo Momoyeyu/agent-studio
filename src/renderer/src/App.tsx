@@ -37,7 +37,7 @@ export const App = () => {
     store.reportsLastReadByTask
   )
   const skillReminder = useSkillSyncReminder(store.ready)
-  const lifecycle = useNodeLifecycleActions(store.upsertNode)
+  const lifecycle = useNodeLifecycleActions()
   const selection = useWorkspaceSelection(store, dialogs.handoffDetailNodeId)
   useAutoStartSelectedNode({
     ready: store.ready,
@@ -79,7 +79,6 @@ export const App = () => {
     settings,
     dialogs,
     rootNode: selection.rootNode,
-    startNode: lifecycle.startNode,
     toast,
   })
 

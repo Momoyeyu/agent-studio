@@ -165,8 +165,6 @@ export const OrgTree = memo(function OrgTree({
       openSettings: (node) => handlersRef.current.onOpenSettings(node),
       handoff: (node) => handlersRef.current.onHandoffNode(node),
       restart: (node) => handlersRef.current.onRestart(node),
-      stop: (node) => handlersRef.current.onStop(node),
-      start: (node) => handlersRef.current.onStart(node),
       remove: (node) => handlersRef.current.onDelete(node),
       copy,
     }),
