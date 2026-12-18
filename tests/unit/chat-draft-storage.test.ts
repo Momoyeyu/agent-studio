@@ -29,6 +29,7 @@ const harness = vi.hoisted(() => {
     unsubscribeChat: vi.fn(async () => ({ ok: true })),
     releaseClipboardImage: vi.fn(async () => true),
     syncChatDraft: vi.fn(async (_nodeId: string, _hasDraft: boolean) => ({ ok: true })),
+    reconcileChatDrafts: vi.fn(async (_nodeIds: string[]) => ({ ok: true })),
   }
   return { api, storage, sessionStorage }
 })
@@ -162,5 +163,78 @@ describe('Chat draft presence sync (auto-sleep guard)', () => {
       [nodeId, true],
       [nodeId, true],
     ])
+  })
+})
+
+describe('startup Chat draft reconciliation', () => {
+  const loadStorageModule = async () => {
+    vi.resetModules()
+    return import('../../src/renderer/src/chat-draft-storage.ts')
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('window', { sessionStorage: harness.sessionStorage })
+    harness.storage.clear()
+    vi.clearAllMocks()
+    harness.api.syncChatDraft.mockImplementation(async () => ({ ok: true }))
+    harness.api.reconcileChatDrafts.mockImplementation(async () => ({ ok: true }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends only non-empty sessionStorage draft node ids once and dedupes later per-node syncs', async () => {
+    harness.storage.set('agent-studio:chat-draft:n-a', 'kept draft')
+    harness.storage.set('agent-studio:chat-draft:n-empty', '')
+    harness.storage.set('unrelated-key', 'ignore me')
+    const { reconcileStoredChatDrafts, syncChatDraftPresence } = await loadStorageModule()
+
+    await reconcileStoredChatDrafts()
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-a']]])
+
+    syncChatDraftPresence('n-a', true)
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft).not.toHaveBeenCalled()
+  })
+
+  it('sends an empty list after a full app quit so leftover DB markers are cleared', async () => {
+    const { reconcileStoredChatDrafts } = await loadStorageModule()
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[[]]])
+  })
+
+  it('includes drafts typed before ready even before the 200ms sessionStorage flush', async () => {
+    const { reconcileStoredChatDrafts, syncChatDraftPresence } = await loadStorageModule()
+    syncChatDraftPresence('n-early', true)
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-early']]])
+  })
+
+  it('skips reconciliation without calling IPC when sessionStorage throws', async () => {
+    const { reconcileStoredChatDrafts } = await loadStorageModule()
+    vi.stubGlobal('window', {
+      get sessionStorage(): Storage {
+        throw new Error('storage disabled')
+      },
+    })
+
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts).not.toHaveBeenCalled()
+
+    vi.stubGlobal('window', { sessionStorage: harness.sessionStorage })
+    harness.storage.set('agent-studio:chat-draft:n-later', 'draft')
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-later']]])
+  })
+
+  it('allows retrying when the reconcile IPC fails', async () => {
+    const { reconcileStoredChatDrafts } = await loadStorageModule()
+    harness.api.reconcileChatDrafts.mockRejectedValueOnce(new Error('kernel restarting'))
+
+    await reconcileStoredChatDrafts()
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[[]], [[]]])
   })
 })

@@ -10,6 +10,7 @@ import type {
   Task,
 } from '../../shared/types.ts'
 import { api } from './api.ts'
+import { reconcileStoredChatDrafts } from './chat-draft-storage.ts'
 import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import {
   createListenerSet,
@@ -245,6 +246,7 @@ export const useStudioStore = () => {
 
   useEffect(() => {
     if (!ready) return
+    void reconcileStoredChatDrafts()
     void ensureUiSettingsLoaded().then(() => {
       if (tasks.length > 0) markWorkspaceHasTasks()
     })
