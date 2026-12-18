@@ -93,7 +93,7 @@ describe('createAutoStartTracker per-visit budget', () => {
     expect(visit('n-a', makeNode('n-a', 'running'))).toEqual({ start: false, reason: 'live' })
     expect(visit('n-a', makeNode('n-a', 'exited'))).toEqual({
       start: false,
-      reason: 'already_attempted',
+      reason: 'exited_in_place',
     })
     expect(startNode).toHaveBeenCalledTimes(1)
 
@@ -104,6 +104,92 @@ describe('createAutoStartTracker per-visit budget', () => {
       reason: 'already_attempted',
     })
     expect(startNode.mock.calls).toEqual([['n-a'], ['n-b'], ['n-a']])
+  })
+
+  it('does not wake a node that was live on entry and auto-sleeps during the same visit', () => {
+    const tracker = createAutoStartTracker()
+    const evaluate = (selectedNodeId: string, status: NodeStatus) =>
+      tracker.evaluate({
+        ready: true,
+        selectedNodeId,
+        node: makeNode(selectedNodeId, status),
+        recoveryStatus: null,
+      })
+
+    expect(evaluate('n-a', 'idle')).toEqual({ start: false, reason: 'live' })
+    expect(evaluate('n-a', 'stopped')).toEqual({ start: false, reason: 'exited_in_place' })
+
+    expect(evaluate('n-b', 'running')).toEqual({ start: false, reason: 'live' })
+    expect(evaluate('n-a', 'stopped')).toEqual({ start: true, nodeId: 'n-a' })
+  })
+
+  it('does not silently restart a running node that crashes during the same visit', () => {
+    const tracker = createAutoStartTracker()
+    const evaluate = (status: NodeStatus) =>
+      tracker.evaluate({
+        ready: true,
+        selectedNodeId: 'n-a',
+        node: makeNode('n-a', status),
+        recoveryStatus: null,
+      })
+
+    expect(evaluate('running')).toEqual({ start: false, reason: 'live' })
+    expect(evaluate('exited')).toEqual({ start: false, reason: 'exited_in_place' })
+    expect(
+      decideAutoStart({
+        ready: true,
+        selectedNodeId: 'n-a',
+        node: makeNode('n-a', 'exited'),
+        recoveryStatus: null,
+        attemptedNodeId: null,
+        sawLiveInVisit: true,
+      })
+    ).toEqual({ start: false, reason: 'exited_in_place' })
+  })
+
+  it('does not re-launch after an auto-started node goes live and later auto-sleeps in the same visit', () => {
+    const tracker = createAutoStartTracker()
+    const started: string[] = []
+    const evaluate = (status: NodeStatus) => {
+      const decision = tracker.evaluate({
+        ready: true,
+        selectedNodeId: 'n-a',
+        node: makeNode('n-a', status),
+        recoveryStatus: null,
+      })
+      if (decision.start) started.push(decision.nodeId)
+      return decision
+    }
+
+    expect(evaluate('stopped')).toEqual({ start: true, nodeId: 'n-a' })
+    expect(evaluate('starting')).toEqual({ start: false, reason: 'live' })
+    expect(evaluate('idle')).toEqual({ start: false, reason: 'live' })
+    expect(evaluate('stopped')).toEqual({ start: false, reason: 'exited_in_place' })
+    expect(started).toEqual(['n-a'])
+  })
+
+  it('does not add an extra restart when kernel recovery reached starting and then crashed', () => {
+    const tracker = createAutoStartTracker()
+    const evaluate = (
+      status: NodeStatus,
+      recoveryStatus: Pick<RecoveryStatus, 'phase' | 'items'> | null
+    ) =>
+      tracker.evaluate({
+        ready: true,
+        selectedNodeId: 'n-a',
+        node: makeNode('n-a', status),
+        recoveryStatus,
+      })
+
+    expect(evaluate('stopped', recoveringStatus('n-a', 'pending'))).toEqual({
+      start: false,
+      reason: 'recovering',
+    })
+    expect(evaluate('starting', recoveringStatus('n-a', 'starting'))).toEqual({
+      start: false,
+      reason: 'live',
+    })
+    expect(evaluate('exited', null)).toEqual({ start: false, reason: 'exited_in_place' })
   })
 
   it('auto-starts once if kernel recovery ends without making the node live', () => {
