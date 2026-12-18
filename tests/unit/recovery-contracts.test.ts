@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { recoveryPriority, StudioDb } from '../../src/kernel/db.ts'
 import type { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { RecoveryManager } from '../../src/kernel/recovery.ts'
-import type { AgentNode, RecoveryEntry, RecoveryStatus } from '../../src/shared/types.ts'
+import type {
+  AgentNode,
+  RecoveryEntry,
+  RecoveryItemState,
+  RecoveryStatus,
+} from '../../src/shared/types.ts'
 
 const dbs: StudioDb[] = []
 const managers: RecoveryManager[] = []
@@ -254,5 +259,121 @@ describe('RecoveryManager v0.6.3 spawn/readiness decoupling contracts', () => {
 
     expect(calls.sendContinue).toHaveLength(0)
     expect(manager.getStatus().phase).toBe('cancelled')
+  })
+
+  it('counts dormant entries separately from restored, skipped, and continue targets', () => {
+    const { db, nodes, manager } = setupRecovery(10)
+    const templates = new Map(db.listRecoveryEntries().map((entry) => [entry.node_id, entry]))
+    const states: Array<{ state: RecoveryItemState; needs_continue: boolean }> = [
+      { state: 'pending', needs_continue: true },
+      { state: 'starting', needs_continue: false },
+      { state: 'restored', needs_continue: true },
+      { state: 'continuing', needs_continue: true },
+      { state: 'continued', needs_continue: true },
+      { state: 'skipped', needs_continue: true },
+      { state: 'failed', needs_continue: true },
+      { state: 'cancelled', needs_continue: false },
+      { state: 'dormant', needs_continue: false },
+      { state: 'dormant', needs_continue: true },
+    ]
+    db.replaceRecoveryEntries(
+      nodes.map((node, index) => {
+        const spec = states[index]
+        const template = templates.get(node.id)
+        if (!spec || !template) throw new Error(`missing fixture for ${index}`)
+        return { ...template, ...spec }
+      })
+    )
+
+    expect(manager.getStatus()).toMatchObject({
+      total: 10,
+      restored: 3,
+      dormant: 2,
+      continue_targets: 5,
+      continued: 1,
+      failed: 1,
+      skipped: 1,
+    })
+  })
+
+  it('keeps dormant entries unchanged when cancelling an active recovery run', async () => {
+    const { db, nodes, calls, pty, manager } = setupRecovery(2)
+    const templates = new Map(db.listRecoveryEntries().map((entry) => [entry.node_id, entry]))
+    const dormantNode = nodes[0]
+    const pendingNode = nodes[1]
+    if (!dormantNode || !pendingNode) throw new Error('missing nodes')
+    const dormantTemplate = templates.get(dormantNode.id)
+    const pendingTemplate = templates.get(pendingNode.id)
+    if (!dormantTemplate || !pendingTemplate) throw new Error('missing templates')
+    db.replaceRecoveryEntries([
+      { ...dormantTemplate, state: 'dormant', needs_continue: false, error: null },
+      { ...pendingTemplate, state: 'pending', needs_continue: false },
+    ])
+    const startGate = deferred<void>()
+    pty.start = (async (id: string) => {
+      calls.start.push(id)
+      await startGate.promise
+    }) as PtyManager['start']
+
+    const running = manager.start()
+    await vi.waitFor(() => expect(calls.start).toEqual([pendingNode.id]))
+    manager.cancel()
+    startGate.resolve()
+    await running
+
+    expect(manager.getStatus()).toMatchObject({ phase: 'cancelled', dormant: 1 })
+    expect(db.getRecoveryEntry(dormantNode.id)).toMatchObject({ state: 'dormant', error: null })
+  })
+
+  it('retries failed entries without touching dormant rows', async () => {
+    const { db, nodes, calls, manager } = setupRecovery(2)
+    const templates = new Map(db.listRecoveryEntries().map((entry) => [entry.node_id, entry]))
+    const dormantNode = nodes[0]
+    const failedNode = nodes[1]
+    if (!dormantNode || !failedNode) throw new Error('missing nodes')
+    const dormantTemplate = templates.get(dormantNode.id)
+    const failedTemplate = templates.get(failedNode.id)
+    if (!dormantTemplate || !failedTemplate) throw new Error('missing templates')
+    db.replaceRecoveryEntries([
+      { ...dormantTemplate, state: 'dormant', needs_continue: false, error: null },
+      { ...failedTemplate, state: 'failed', needs_continue: false, error: 'spawn failed' },
+    ])
+
+    manager.retryFailed()
+    await manager.start()
+
+    expect(calls.start).toEqual([failedNode.id])
+    expect(db.getRecoveryEntry(dormantNode.id)?.state).toBe('dormant')
+    expect(db.getRecoveryEntry(failedNode.id)?.state).toBe('restored')
+    expect(manager.getStatus()).toMatchObject({ dormant: 1, restored: 1, failed: 0 })
+  })
+
+  it('leaves dormant entries untouched by cancel and retryFailed, while dismiss clears them', () => {
+    const { db, nodes, manager } = setupRecovery(2)
+    const templates = new Map(db.listRecoveryEntries().map((entry) => [entry.node_id, entry]))
+    const dormantNode = nodes[0]
+    const pendingNode = nodes[1]
+    if (!dormantNode || !pendingNode) throw new Error('missing nodes')
+    const dormantTemplate = templates.get(dormantNode.id)
+    const pendingTemplate = templates.get(pendingNode.id)
+    if (!dormantTemplate || !pendingTemplate) throw new Error('missing templates')
+    db.replaceRecoveryEntries([
+      { ...dormantTemplate, state: 'dormant', needs_continue: false, error: null },
+      { ...pendingTemplate, state: 'pending', needs_continue: false },
+    ])
+
+    const cancelled = manager.cancel()
+    expect(cancelled).toMatchObject({ dormant: 1, restored: 0, skipped: 0, total: 2 })
+    expect(db.getRecoveryEntry(dormantNode.id)?.state).toBe('dormant')
+    expect(db.getRecoveryEntry(pendingNode.id)?.state).toBe('cancelled')
+
+    manager.retryFailed()
+    expect(db.getRecoveryEntry(dormantNode.id)?.state).toBe('dormant')
+    expect(db.getRecoveryEntry(pendingNode.id)?.state).toBe('cancelled')
+
+    const dismissed = manager.dismiss()
+    expect(dismissed.phase).toBe('idle')
+    expect(dismissed.total).toBe(0)
+    expect(db.listRecoveryEntries()).toEqual([])
   })
 })

@@ -439,6 +439,58 @@ describe('StudioDb recovery persistence & crash fallback', () => {
     })
   })
 
+  it('clears dormant entries on dismiss while keeping pending, starting, and continuing rows', () => {
+    const db = openDb()
+    const { project, taskId, root } = seedTaskWithRoot(db)
+    const states = [
+      'pending',
+      'starting',
+      'restored',
+      'continuing',
+      'continued',
+      'skipped',
+      'failed',
+      'cancelled',
+      'dormant',
+    ] as const
+    const nodes = states.map((state) => addWorker(db, taskId, root.id, `state-${state}`))
+    db.replaceRecoveryEntries(
+      states.map((state, index) => {
+        const node = nodes[index]
+        if (!node) throw new Error(`missing node for ${state}`)
+        return makeRecoveryEntry(node, project.id, { state, needs_continue: false })
+      })
+    )
+    db.clearFinishedRecoveryEntries()
+    expect(
+      db
+        .listRecoveryEntries()
+        .map((entry) => entry.state)
+        .sort()
+    ).toEqual(['continuing', 'pending', 'starting'])
+  })
+
+  it('replaces dormant entries with the next snapshot while preserving unresolved failed entries', () => {
+    const db = openDb()
+    const { project, taskId, root } = seedTaskWithRoot(db)
+    const dormantWorker = addWorker(db, taskId, root.id, 'dormant-worker')
+    const failedWorker = addWorker(db, taskId, root.id, 'failed-worker')
+    db.replaceRecoveryEntries([
+      makeRecoveryEntry(dormantWorker, project.id, { state: 'dormant', needs_continue: false }),
+      makeRecoveryEntry(failedWorker, project.id, { state: 'failed', error: 'spawn failed' }),
+    ])
+
+    db.replaceRecoveryEntries([], { preserveUnresolvedFailed: true })
+    expect(db.listRecoveryEntries().map((entry) => entry.node_id)).toEqual([failedWorker.id])
+
+    db.replaceRecoveryEntries(
+      [makeRecoveryEntry(dormantWorker, project.id, { state: 'pending', needs_continue: false })],
+      { preserveUnresolvedFailed: true }
+    )
+    expect(db.getRecoveryEntry(dormantWorker.id)).toMatchObject({ state: 'pending' })
+    expect(db.getRecoveryEntry(failedWorker.id)).toMatchObject({ state: 'failed' })
+  })
+
   it('cascades recovery_entries cleanup when nodes or tasks are deleted', () => {
     const db = openDb()
     const { project, taskId, root } = seedTaskWithRoot(db)

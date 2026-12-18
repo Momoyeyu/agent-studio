@@ -21,6 +21,7 @@ const recoveryWith = (
   source: 'shutdown',
   total: entries.length,
   restored: entries.filter(([, state]) => state === 'restored').length,
+  dormant: entries.filter(([, state]) => state === 'dormant').length,
   continue_targets: 0,
   continued: 0,
   failed: 0,
@@ -157,7 +158,14 @@ describe('terminal session reset during cold recovery', () => {
     for (const state of ['pending', 'starting'] as const) {
       expect(isNodeRecovering(recoveryWith('running', [[NODE_ID, state]]), NODE_ID)).toBe(true)
     }
-    for (const state of ['restored', 'continuing', 'continued', 'failed', 'skipped'] as const) {
+    for (const state of [
+      'restored',
+      'continuing',
+      'continued',
+      'failed',
+      'skipped',
+      'dormant',
+    ] as const) {
       expect(isNodeRecovering(recoveryWith('running', [[NODE_ID, state]]), NODE_ID)).toBe(false)
     }
   })
