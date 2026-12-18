@@ -224,4 +224,37 @@ describe('node.restart RPC permission matrix', () => {
       db.close()
     }
   })
+
+  it('rejects the removed node.stop RPC as an unknown method', async () => {
+    const { db, deps, master, leaderA, workerA, startSpy, stopSpy } = await setup()
+    try {
+      await expect(
+        dispatchRpc('node.stop', { task_id: leaderA.task_id, target: workerA.id }, master, deps)
+      ).rejects.toThrow('Unknown RPC method: node.stop')
+      expect(stopSpy).not.toHaveBeenCalled()
+      expect(startSpy).not.toHaveBeenCalled()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('restarts a dormant node directly and preserves its session_id', async () => {
+    const { db, deps, master, leaderA, workerA, startSpy, stopSpy } = await setup()
+    try {
+      const sessionId = '33333333-3333-4333-8333-333333333333'
+      db.updateNode(workerA.id, { status: 'stopped', exit_code: 0, session_id: sessionId })
+      const restarted = (await dispatchRpc(
+        'node.restart',
+        { task_id: leaderA.task_id, target: workerA.id },
+        master,
+        deps
+      )) as AgentNode
+      expect(restarted).toMatchObject({ id: workerA.id, session_id: sessionId })
+      expect(stopSpy).toHaveBeenCalledWith(workerA.id)
+      expect(startSpy).toHaveBeenCalledWith(workerA.id, { applyModelOverride: false })
+      expect(db.getNode(workerA.id)?.session_id).toBe(sessionId)
+    } finally {
+      db.close()
+    }
+  })
 })

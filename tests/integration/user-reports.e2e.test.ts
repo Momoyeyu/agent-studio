@@ -221,7 +221,7 @@ describe('studio report --user end-to-end', () => {
         start: false,
       })
       const workerToken = nodeToken(worker.id)
-      await kernel.service.stopNode(task.id, root.id)
+      await kernel.pty.stop(root.id)
       await waitFor(
         () =>
           kernel.db.getNode(root.id)?.status === 'stopped' &&
