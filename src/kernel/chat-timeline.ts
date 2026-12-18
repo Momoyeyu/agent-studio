@@ -6,6 +6,7 @@ import type {
   ChatCapability,
   ChatHistoryPage,
   ChatSubscribeResult,
+  ChatTimelineItem,
   StudioEvent,
 } from '../shared/types.ts'
 import { ChatNodeState } from './chat-node-state.ts'
@@ -127,7 +128,13 @@ export class ChatTimelineService {
     ensureNodeSessionSegment(this.service.db.db, node)
     const state = this.states.get(nodeId) ?? new ChatNodeState(nodeId, node.task_id, this.service)
     const count = Math.min(Math.max(limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE)
-    return state.historyPage(beforeSeq, count)
+    const hadItems = state.items.length > 0
+    const page = state.historyPage(beforeSeq, count)
+    if (!hadItems && this.states.has(nodeId) && state.items.length > 0) {
+      this.enqueuePending(state, state.items)
+      this.scheduleFlush(state)
+    }
+    return page
   }
 
   dispose(): void {
@@ -162,11 +169,7 @@ export class ChatTimelineService {
         if (file) {
           if (state.items.length === 0) {
             const loaded = state.loadOlder(DEFAULT_PAGE_SIZE)
-            for (const item of loaded) {
-              if (state.pendingIds.has(item.id)) continue
-              state.pendingIds.add(item.id)
-              state.pending.push(item)
-            }
+            this.enqueuePending(state, loaded)
             if (loaded.length > 0) this.scheduleFlush(state)
           } else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
           state.attachTailer(active, file)
@@ -270,6 +273,14 @@ export class ChatTimelineService {
       })
     } catch {
       entry.watcher = null
+    }
+  }
+
+  private enqueuePending(state: ChatNodeState, items: readonly ChatTimelineItem[]): void {
+    for (const item of items) {
+      if (state.pendingIds.has(item.id)) continue
+      state.pendingIds.add(item.id)
+      state.pending.push(item)
     }
   }
 
