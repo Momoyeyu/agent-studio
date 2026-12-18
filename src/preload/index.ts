@@ -122,6 +122,8 @@ const api = {
   unsubscribeChat: (node_id: string) => invoke<{ ok: boolean }>(IPC.CHAT_UNSUBSCRIBE, { node_id }),
   getChatHistory: (node_id: string, before_seq?: number, limit?: number) =>
     invoke<ChatHistoryPage>(IPC.CHAT_HISTORY, { node_id, before_seq, limit }),
+  syncChatDraft: (node_id: string, has_draft: boolean) =>
+    invoke<{ ok: boolean }>(IPC.CHAT_DRAFT_SYNC, { node_id, has_draft }),
   getNodeDiffSummary: (node_id: string, mode?: DiffMode, force?: boolean) =>
     invoke<NodeDiffSummary>(IPC.NODE_DIFF_SUMMARY, { node_id, mode, force }),
   getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) =>
