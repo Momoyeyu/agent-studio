@@ -326,4 +326,92 @@ describe('Chat composer draft sleep guard', () => {
     expect(getNodeDraft(second.db, first.worker.id)).toBeNull()
     expect(hasNodeDraft(second.db, stale.id)).toBe(false)
   })
+
+  it('clears leftover Chat markers on startup reconcile with empty sessionStorage', async () => {
+    const { db, pty, service, project, worker, live, controller } = await setup()
+    const deps = { service, broadcast: () => {} }
+    setChatDraftPresence(db.db, worker.id, worker.task_id, true)
+    vi.setSystemTime(T0 + 11 * 60_000)
+    expect(controller.checkBlocker(live, Date.now(), TTL_MS)).toBe('stored_draft')
+    expect(isIdleSleepRecovery(db, idleRecoveryEntry(worker, project.id), false)).toBe(false)
+
+    await expect(
+      dispatchRpc('chat.draftReconcile', { node_ids: [] }, MASTER, deps)
+    ).resolves.toEqual({ ok: true })
+
+    expect(hasNodeDraft(db.db, worker.id)).toBe(false)
+    expect(controller.checkBlocker(live, Date.now(), TTL_MS)).toBeNull()
+    expect(isIdleSleepRecovery(db, idleRecoveryEntry(worker, project.id), false)).toBe(true)
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+    controller.stop()
+  })
+
+  it('clears only the Chat marker on reconcile and preserves TUI content on the same row', async () => {
+    const { db, service, worker, live, controller } = await setup()
+    const deps = { service, broadcast: () => {} }
+    upsertNodeDraft(db.db, worker.id, worker.task_id, 'unsent tui text')
+    setChatDraftPresence(db.db, worker.id, worker.task_id, true)
+    vi.setSystemTime(T0 + 11 * 60_000)
+
+    await dispatchRpc('chat.draftReconcile', { node_ids: [] }, MASTER, deps)
+
+    expect(getNodeDraft(db.db, worker.id)?.content).toBe('unsent tui text')
+    expect(hasNodeDraft(db.db, worker.id)).toBe(true)
+    expect(controller.checkBlocker(live, Date.now(), TTL_MS)).toBe('stored_draft')
+    const row = db.db
+      .prepare('SELECT has_chat_draft FROM node_drafts WHERE node_id = ?')
+      .get(worker.id) as { has_chat_draft: number }
+    expect(row.has_chat_draft).toBe(0)
+  })
+
+  it('keeps listed nodes (creating missing markers), ignores unknown ids, and clears unlisted leftovers', async () => {
+    const { db, service, worker } = await setup()
+    const deps = { service, broadcast: () => {} }
+    const keptId = worker.id
+    const staleId = 'n-root'
+    const {
+      id: _workerId,
+      created_at: _createdAt,
+      updated_at: _updatedAt,
+      unread_count: _unreadCount,
+      ...freshBase
+    } = worker
+    const fresh = db.createNode({
+      ...freshBase,
+      id: 'n-fresh',
+      parent_id: 'n-root',
+      name: 'fresh',
+      role: 'worker',
+      status: 'idle',
+      session_id: null,
+      sort_order: 2,
+    }).node
+    upsertNodeDraft(db.db, keptId, worker.task_id, 'tui stays')
+    setChatDraftPresence(db.db, keptId, worker.task_id, true)
+    setChatDraftPresence(db.db, staleId, worker.task_id, true)
+
+    await expect(
+      dispatchRpc(
+        'chat.draftReconcile',
+        { node_ids: [keptId, fresh.id, 'n-ghost', 42] },
+        { isMaster: false, node: worker },
+        deps
+      )
+    ).rejects.toThrow(/master permissions/i)
+    expect(hasNodeDraft(db.db, staleId)).toBe(true)
+
+    await dispatchRpc(
+      'chat.draftReconcile',
+      { node_ids: [keptId, fresh.id, 'n-ghost', 42] },
+      MASTER,
+      deps
+    )
+
+    expect(getNodeDraft(db.db, keptId)?.content).toBe('tui stays')
+    expect(hasNodeDraft(db.db, fresh.id)).toBe(true)
+    expect(getNodeDraft(db.db, fresh.id)).toBeNull()
+    expect(hasNodeDraft(db.db, staleId)).toBe(false)
+    expect(hasNodeDraft(db.db, 'n-ghost')).toBe(false)
+  })
 })
