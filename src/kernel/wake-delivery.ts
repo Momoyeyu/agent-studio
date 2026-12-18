@@ -23,7 +23,7 @@ export interface MessageDeliveryResult {
 export type WakeResult = { ok: true } | { ok: false; delivery: 'queued' | 'failed'; reason: string }
 
 export interface WakeOptions {
-  allowUserStopped: boolean
+  allowSessionIssue: boolean
   readyTimeoutMs?: number
   waitReady?: boolean
 }
@@ -71,7 +71,6 @@ const errorMessage = (error: unknown): string =>
 
 const describeWakeFailure = (reason: string): string => {
   if (reason.startsWith('session_issue:')) return `会话启动被阻断（${reason}）`
-  if (reason === 'node_stopped_by_user') return '节点已被用户停止'
   if (reason === 'timeout') return '等待 CLI 就绪超时'
   return `节点未就绪（${reason}）`
 }
@@ -91,13 +90,9 @@ export class WakeDelivery {
     const pending = this.inflight.get(nodeId)
     if (pending) return pending
     if (pty.isLive(nodeId)) {
-      this.clearUserStopped(node)
       return Promise.resolve({ ok: true })
     }
-    if (node.user_stopped === 1 && !options.allowUserStopped) {
-      return Promise.resolve({ ok: false, delivery: 'queued', reason: 'node_stopped_by_user' })
-    }
-    if (node.session_issue && !options.allowUserStopped) {
+    if (node.session_issue && !options.allowSessionIssue) {
       return Promise.resolve({
         ok: false,
         delivery: 'failed',
@@ -125,7 +120,7 @@ export class WakeDelivery {
     if (waking || !pty.isLive(target.id)) {
       if (!waking && autoStart === false) return result('queued', 'node_not_running')
       const isHuman = fromNode === null && kind !== 'system'
-      const woke = await this.wake(target.id, { allowUserStopped: isHuman })
+      const woke = await this.wake(target.id, { allowSessionIssue: isHuman })
       if (!woke.ok) {
         if (woke.delivery === 'failed') db.setMessageDelivery(messageId, 'failed')
         return result(woke.delivery, woke.reason)
@@ -158,7 +153,7 @@ export class WakeDelivery {
   sendTerminalInput(
     nodeId: string,
     data: string,
-    options: Pick<WakeOptions, 'allowUserStopped'>
+    options: Pick<WakeOptions, 'allowSessionIssue'>
   ): Promise<{ ok: true }> {
     const { pty } = this.deps
     if (!this.inflight.has(nodeId) && pty.isLive(nodeId)) {
@@ -166,7 +161,7 @@ export class WakeDelivery {
       return Promise.resolve({ ok: true })
     }
     this.bufferInput(nodeId, data)
-    const flushed = this.wake(nodeId, { allowUserStopped: options.allowUserStopped }).then(
+    const flushed = this.wake(nodeId, { allowSessionIssue: options.allowSessionIssue }).then(
       (woke) => {
         if (!woke.ok) {
           const reason = describeWakeFailure(woke.reason)
@@ -222,7 +217,6 @@ export class WakeDelivery {
           : 'spawn_did_not_start',
       }
     }
-    this.clearUserStopped(started ?? node)
     if (options.waitReady === false) return { ok: true }
     const readiness = await pty.waitUntilReadyForRecovery(
       node.id,
@@ -230,12 +224,6 @@ export class WakeDelivery {
     )
     if (readiness.ready) return { ok: true }
     return { ok: false, delivery: 'failed', reason: readiness.reason ?? 'timeout' }
-  }
-
-  private clearUserStopped(node: AgentNode): void {
-    if (node.user_stopped !== 1) return
-    this.deps.db.updateNode(node.id, { user_stopped: 0 })
-    this.deps.emitNodes(node.task_id)
   }
 
   private bufferInput(nodeId: string, data: string): void {
@@ -323,7 +311,7 @@ export class DisconnectRecovery {
     const { monitor } = entry
     if (!monitor.shouldRecoverOnIdle()) return
     const node = this.deps.db.getNode(nodeId)
-    if (!node || node.user_stopped === 1 || node.session_issue) return
+    if (!node || node.session_issue) return
     if (!this.deps.lifecycle.canAutoRestart(nodeId)) return
     monitor.markRecovering()
     if (hasActiveUserDraft(liveNode)) {
@@ -349,7 +337,7 @@ export class DisconnectRecovery {
     await this.deps.manager.stop(nodeId)
     if (!this.deps.lifecycle.canAutoRestart(nodeId)) return
     const node = this.deps.db.getNode(nodeId)
-    if (!node || node.user_stopped === 1 || node.session_issue) return
+    if (!node || node.session_issue) return
     this.deps.db.updateNode(nodeId, { status: 'starting' })
     if (this.deps.db.getNode(nodeId)?.status === 'stopped') return
     await this.deps.manager.start(nodeId)

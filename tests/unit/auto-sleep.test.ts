@@ -254,6 +254,16 @@ describe('AutoSleepController', () => {
     expect(db.getNode(worker.id)?.user_stopped).toBe(0)
   })
 
+  it('2b. ignores the retired DB user_stopped column but still guards on liveNode.userStopped', async () => {
+    const { db, controller, live, worker } = await setup()
+    advanceToIdleTtl()
+    db.updateNode(worker.id, { user_stopped: 1 })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    live.userStopped = true
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('user_stopped')
+    live.userStopped = false
+  })
+
   it('3. blocks while IME composition is active or keys were pressed within the grace window', async () => {
     const { controller, pty, live, worker } = await setup()
     advanceToIdleTtl()
@@ -539,7 +549,7 @@ describe('AutoSleepController', () => {
     advanceToIdleTtl()
     const sleeping = controller.tick()
     await vi.advanceTimersByTimeAsync(0)
-    const input = pty.wakes.sendTerminalInput(worker.id, 'ls\r', { allowUserStopped: true })
+    const input = pty.wakes.sendTerminalInput(worker.id, 'ls\r', { allowSessionIssue: true })
     await vi.advanceTimersByTimeAsync(100)
     expect(spawnSpy).not.toHaveBeenCalled()
 
@@ -568,7 +578,7 @@ describe('AutoSleepController', () => {
     const sleeping = controller.tick()
     await vi.advanceTimersByTimeAsync(0)
     upsertNodeDraft(db.db, worker.id, worker.task_id, 'restore after wake')
-    const waking = pty.wakes.wake(worker.id, { allowUserStopped: true })
+    const waking = pty.wakes.wake(worker.id, { allowSessionIssue: true })
     oldProc.emitExit(0)
     await sleeping
     await vi.advanceTimersByTimeAsync(0)

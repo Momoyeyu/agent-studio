@@ -179,21 +179,20 @@ describe('WakeDelivery on-demand lifecycle', () => {
     expect(db.getNode(worker.id)?.user_stopped).toBe(0)
   })
 
-  it('queues agent sends to user_stopped=1 nodes without spawning, while human sends wake and clear user_stopped', async () => {
+  it('ignores legacy user_stopped=1 rows and wakes for both agent and human sends', async () => {
     const db = newDb()
     const { leader, worker } = seed(db)
     db.updateNode(worker.id, { user_stopped: 1 })
     const { delivery, pty } = makeDelivery(db)
 
     const agent = await sendVia(db, delivery, db.getNode(worker.id) ?? worker, leader, 'send')
-    expect(agent).toMatchObject({ delivery: 'queued', reason: 'node_stopped_by_user' })
-    expect(pty.start).not.toHaveBeenCalled()
-    expect(db.getNode(worker.id)?.user_stopped).toBe(1)
+    expect(agent).toMatchObject({ delivery: 'delivered' })
+    expect(pty.start).toHaveBeenCalledTimes(1)
 
     const human = await sendVia(db, delivery, db.getNode(worker.id) ?? worker, null, 'user')
     expect(human).toMatchObject({ delivery: 'delivered' })
     expect(pty.start).toHaveBeenCalledTimes(1)
-    expect(db.getNode(worker.id)?.user_stopped).toBe(0)
+    expect(pty.submitPrompt).toHaveBeenCalledTimes(2)
   })
 
   it('returns failed with the real reason on spawn error or readiness timeout without submitting', async () => {
@@ -282,9 +281,9 @@ describe('WakeDelivery on-demand lifecycle', () => {
     const { delivery } = makeDelivery(db, pty)
 
     const pending = [
-      delivery.sendTerminalInput(worker.id, 'x'.repeat(2000), { allowUserStopped: true }),
-      delivery.sendTerminalInput(worker.id, 'y'.repeat(2000), { allowUserStopped: true }),
-      delivery.sendTerminalInput(worker.id, 'z'.repeat(2000), { allowUserStopped: true }),
+      delivery.sendTerminalInput(worker.id, 'x'.repeat(2000), { allowSessionIssue: true }),
+      delivery.sendTerminalInput(worker.id, 'y'.repeat(2000), { allowSessionIssue: true }),
+      delivery.sendTerminalInput(worker.id, 'z'.repeat(2000), { allowSessionIssue: true }),
     ]
     await Promise.resolve()
     expect(pty.writeInput).not.toHaveBeenCalled()
@@ -298,7 +297,7 @@ describe('WakeDelivery on-demand lifecycle', () => {
     db.updateNode(worker.id, { session_issue: 'missing_transcript' })
     const failing = makeDelivery(db, { ...pty, isLive: () => false }).delivery
     await expect(
-      failing.sendTerminalInput(worker.id, 'keystroke', { allowUserStopped: false })
+      failing.sendTerminalInput(worker.id, 'keystroke', { allowSessionIssue: false })
     ).rejects.toThrow('session_issue:missing_transcript')
     expect(pty.writeInput).not.toHaveBeenCalled()
     expect(pty.appendNotice).toHaveBeenCalledWith(
@@ -384,7 +383,7 @@ describe('DisconnectRecovery', () => {
     expect(db.getNode('n-leader')?.unread_count).toBe(1)
   })
 
-  it('never auto-restarts when spawn_fault circuit breaker or user_stopped blocks recovery', async () => {
+  it('never auto-restarts when spawn_fault circuit breaker or session_issue blocks recovery', async () => {
     const fused = setupRecovery()
     fused.lifecycle.markSpawnFault(fused.worker.id)
     fused.recovery.noteOutput(fused.worker.id, 'socket hang up')
@@ -393,13 +392,13 @@ describe('DisconnectRecovery', () => {
     expect(fused.manager.stop).not.toHaveBeenCalled()
     expect(fused.manager.start).not.toHaveBeenCalled()
 
-    const stopped = setupRecovery()
-    stopped.db.updateNode(stopped.worker.id, { user_stopped: 1 })
-    stopped.recovery.noteOutput(stopped.worker.id, 'socket hang up')
-    stopped.setStatus(stopped.worker.id, 'idle')
+    const issued = setupRecovery()
+    issued.db.updateNode(issued.worker.id, { session_issue: 'missing_transcript' })
+    issued.recovery.noteOutput(issued.worker.id, 'socket hang up')
+    issued.setStatus(issued.worker.id, 'idle')
     await Promise.resolve()
-    expect(stopped.manager.stop).not.toHaveBeenCalled()
-    expect(stopped.manager.start).not.toHaveBeenCalled()
+    expect(issued.manager.stop).not.toHaveBeenCalled()
+    expect(issued.manager.start).not.toHaveBeenCalled()
   })
 
   it('ignores release from a stale live entry so late teardown keeps the replacement monitor', async () => {

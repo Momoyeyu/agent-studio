@@ -29,13 +29,13 @@ export interface RecoveryRetrierOptions {
 }
 
 // Leftover `failed` rows are preserved across shutdowns so their context survives a crash loop;
-// re-queue only nodes still sitting on an abnormal exit, leaving user-stopped or clean exits alone.
+// re-queue only nodes still sitting on an abnormal exit, leaving clean exits alone.
 export const requeueFailedRecoveryEntries = (db: StudioDb, pty: RecoveryPty): void => {
   for (const item of db.listRecoveryEntries()) {
     if (item.state !== 'failed' || pty.isLive(item.node_id)) continue
     const node = db.getNode(item.node_id)
     if (!node || !db.getTask(node.task_id)) continue
-    if (node.user_stopped === 1 || node.session_issue) continue
+    if (node.session_issue) continue
     if (pty.lifecycle?.canAutoRestart(item.node_id) === false) continue
     if (!isAbnormalExitStatus(node.status, node.exit_code)) continue
     db.updateRecoveryEntry(item.node_id, { state: 'pending', error: null })
@@ -80,14 +80,13 @@ export class RecoveryRetrier {
   private canAutoRecover(nodeId: string): boolean {
     if (this.options.isCancelled()) return false
     const node = this.db.getNode(nodeId)
-    if (!node || node.user_stopped === 1 || node.session_issue) return false
+    if (!node || node.session_issue) return false
     return this.pty.lifecycle?.canAutoRestart(nodeId) !== false
   }
 
   private blockedReason(nodeId: string): string {
     const node = this.db.getNode(nodeId)
     if (node?.session_issue) return `session_issue:${node.session_issue}`
-    if (node?.user_stopped === 1) return 'node_stopped_by_user'
     return 'auto_restart_blocked'
   }
 

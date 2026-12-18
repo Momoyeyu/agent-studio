@@ -339,7 +339,6 @@ export class PtyManager {
           this.lifecycle.clear(nodeId, guard.incarnation)
           return Promise.resolve()
         }
-        if (current.user_stopped === 1) this.db.updateNode(nodeId, { user_stopped: 0 })
         return this.startNodeProcess(current, launch, guard, options)
       }
       const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)

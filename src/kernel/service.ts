@@ -160,7 +160,7 @@ export class StudioService {
 
   terminalInput(nodeId: string, data: string, callerId?: string | null): Promise<{ ok: true }> {
     this.assertNodeInCallerScope(nodeId, callerId)
-    return this.wakeDelivery.sendTerminalInput(nodeId, data, { allowUserStopped: !callerId })
+    return this.wakeDelivery.sendTerminalInput(nodeId, data, { allowSessionIssue: !callerId })
   }
 
   setTerminalComposing(nodeId: string, composing: boolean, callerId?: string | null): { ok: true } {
@@ -689,7 +689,7 @@ export class StudioService {
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'start')
-    await this.wakeDelivery.wake(node.id, { allowUserStopped: true, waitReady: false })
+    await this.wakeDelivery.wake(node.id, { allowSessionIssue: true, waitReady: false })
     const updated = this.requireNode(node.id)
     this.emit.nodes(node.task_id)
     return updated

@@ -139,7 +139,7 @@ export class AutoSleepController {
     const node = db.getNode(nodeId)
     if (!node) return 'missing_node'
     if (node.keep_awake === 1) return 'keep_awake'
-    if (node.user_stopped === 1 || liveNode.userStopped) return 'user_stopped'
+    if (liveNode.userStopped) return 'user_stopped'
     if (node.session_issue || !lifecycle.canAutoRestart(nodeId)) return 'session_issue'
     if ((node.exit_code ?? 0) !== 0 || (liveNode.exitCode ?? 0) !== 0) return 'nonzero_exit'
     if (screen.isFocusedNode(nodeId)) return 'focused'

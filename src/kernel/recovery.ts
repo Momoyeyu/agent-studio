@@ -298,7 +298,6 @@ export class RecoveryManager {
   }
 
   private skipReason(node: AgentNode): string | null {
-    if (node.user_stopped === 1) return '用户已停止该节点'
     if (node.session_issue) return `会话异常：${node.session_issue}`
     return this.pty.lifecycle?.canAutoRestart?.(node.id) === false
       ? '本地服务启动熔断，已跳过自动恢复'
