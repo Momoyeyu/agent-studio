@@ -94,10 +94,10 @@ const resolveStaleTurns = (
   reason: 'undo' | 'switch'
 ): string[] => {
   const list = payload.turnIds ?? payload.staleTurnIds ?? payload.undone_turn_ids
-  if (Array.isArray(list)) return list.map(String).filter(Boolean)
-  const single = asString(payload.turnId ?? payload.turn_id)
+  if (Array.isArray(list)) return list.map(asTurnId).filter(Boolean)
+  const single = asTurnId(payload.turnId ?? payload.turn_id)
   if (single) return [single]
-  const toTurn = asString(payload.toTurnId ?? payload.to_turn_id)
+  const toTurn = asTurnId(payload.toTurnId ?? payload.to_turn_id)
   if (toTurn) {
     const idx = state.turns.indexOf(toTurn)
     if (idx !== -1) return state.turns.slice(idx + 1)
