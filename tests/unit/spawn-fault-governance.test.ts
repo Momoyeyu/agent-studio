@@ -521,3 +521,198 @@ describe('claimNodeSession spawn_fault preservation', () => {
     second.emitExit(0)
   })
 })
+
+describe('spawn_fault explicit recovery and session_issue gate', () => {
+  const setupService = async () => {
+    const cwd = makeSandboxDir('as-spawnfault-cwd-')
+    vi.stubEnv('AGENT_STUDIO_HOME', makeSandboxDir('as-spawnfault-home-'))
+    const configDir = makeSandboxDir('as-spawnfault-claude-')
+    vi.stubEnv('CLAUDE_CONFIG_DIR', configDir)
+    const transcriptDir = join(configDir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+    mkdirSync(transcriptDir, { recursive: true })
+    const writeTranscript = (sid: string) =>
+      writeFileSync(
+        join(transcriptDir, `${sid}.jsonl`),
+        `${JSON.stringify({
+          type: 'user',
+          cwd,
+          sessionId: sid,
+          uuid: sid,
+          parentUuid: null,
+          message: { role: 'user', content: 'hello' },
+        })}\n`
+      )
+    const spawnSpy = vi.spyOn(nodePty, 'spawn').mockImplementation(() => {
+      throw new Error('unexpected PTY spawn in unit test')
+    })
+    const onNodesChanged = vi.fn()
+    const db = new StudioDb(':memory:')
+    openDbs.push(db)
+    const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged }, () => ({}))
+    const service = new StudioService(db, pty, {
+      projects: () => {},
+      tasks: () => {},
+      nodes: () => {},
+      presets: () => {},
+    })
+    const project = service.createProject({ name: 'recovery', root_dir: cwd })
+    return { db, pty, service, project, spawnSpy, onNodesChanged, writeTranscript, transcriptDir }
+  }
+
+  const recordEarlyFault = (proc: ReturnType<typeof createFakePty>) => {
+    proc.emitData('API Error: connect ECONNREFUSED 127.0.0.1:18765\r\n')
+    proc.emitExit(1)
+  }
+
+  it('clears spawn_fault after a successful explicit start and restores it on a renewed early fault', async () => {
+    const { db, pty, service, project, spawnSpy, onNodesChanged } = await setupService()
+    const first = createFakePty()
+    const second = createFakePty()
+    spawnSpy.mockReturnValueOnce(first.proc)
+    const { task, root } = await service.createTask({
+      project_id: project.id,
+      name: 'retry-task',
+      preset_id: 'claude',
+    })
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(pty.isLive(root.id)).toBe(true)
+
+    recordEarlyFault(first)
+    expect(pty.isLive(root.id)).toBe(false)
+    expect(db.getNode(root.id)).toMatchObject({
+      status: 'exited',
+      exit_code: 1,
+      session_issue: 'spawn_fault',
+    })
+    expect(db.getNode(root.id)?.session_issue_detail).toContain('ECONNREFUSED')
+    expect(pty.lifecycle.canAutoRestart(root.id)).toBe(false)
+
+    spawnSpy.mockReturnValueOnce(second.proc)
+    onNodesChanged.mockClear()
+    const retried = await service.startNode(task.id, root.id)
+    expect(retried).toMatchObject({ session_issue: null, session_issue_detail: null })
+    expect(pty.isLive(root.id)).toBe(true)
+    expect(spawnSpy).toHaveBeenCalledTimes(2)
+    expect(onNodesChanged).toHaveBeenCalledWith(task.id)
+
+    onNodesChanged.mockClear()
+    recordEarlyFault(second)
+    expect(pty.isLive(root.id)).toBe(false)
+    expect(db.getNode(root.id)).toMatchObject({
+      status: 'exited',
+      exit_code: 1,
+      session_issue: 'spawn_fault',
+    })
+    expect(db.getNode(root.id)?.session_issue_detail).toContain('ECONNREFUSED')
+    expect(pty.lifecycle.canAutoRestart(root.id)).toBe(false)
+    expect(onNodesChanged).toHaveBeenCalledWith(task.id)
+  })
+
+  it('keeps spawn_fault when startNode and restartNode fail to spawn, and clears it after a later restart', async () => {
+    const { db, pty, service, project, spawnSpy } = await setupService()
+    const first = createFakePty()
+    spawnSpy.mockReturnValueOnce(first.proc)
+    const { task, root } = await service.createTask({
+      project_id: project.id,
+      name: 'fail-retry-task',
+      preset_id: 'claude',
+    })
+    recordEarlyFault(first)
+    const detail = db.getNode(root.id)?.session_issue_detail
+    expect(db.getNode(root.id)?.session_issue).toBe('spawn_fault')
+    expect(detail).toContain('ECONNREFUSED')
+
+    spawnSpy.mockImplementationOnce(() => {
+      throw new Error('spawn EACCES')
+    })
+    const failedStart = await service.startNode(task.id, root.id)
+    expect(failedStart).toMatchObject({
+      status: 'exited',
+      exit_code: -1,
+      session_issue: 'spawn_fault',
+      session_issue_detail: detail,
+    })
+    expect(pty.isLive(root.id)).toBe(false)
+
+    spawnSpy.mockImplementationOnce(() => {
+      throw new Error('spawn EACCES')
+    })
+    await expect(service.restartNode(task.id, root.id)).rejects.toThrow('spawn EACCES')
+    expect(db.getNode(root.id)).toMatchObject({
+      session_issue: 'spawn_fault',
+      session_issue_detail: detail,
+    })
+    expect(pty.isLive(root.id)).toBe(false)
+
+    const third = createFakePty()
+    spawnSpy.mockReturnValueOnce(third.proc)
+    const restarted = await service.restartNode(task.id, root.id)
+    expect(restarted).toMatchObject({ session_issue: null, session_issue_detail: null })
+    expect(pty.isLive(root.id)).toBe(true)
+    expect(spawnSpy).toHaveBeenCalledTimes(4)
+    third.emitExit(0)
+  })
+
+  it('setNodeSession(null) clears spawn_fault immediately and launches a fresh session', async () => {
+    const { db, pty, service, project, spawnSpy } = await setupService()
+    const first = createFakePty()
+    spawnSpy.mockReturnValueOnce(first.proc)
+    const { task, root } = await service.createTask({
+      project_id: project.id,
+      name: 'fresh-session-task',
+      preset_id: 'claude',
+    })
+    recordEarlyFault(first)
+    expect(db.getNode(root.id)?.session_issue).toBe('spawn_fault')
+
+    const second = createFakePty()
+    spawnSpy.mockReturnValueOnce(second.proc)
+    const updated = await service.setNodeSession(task.id, root.id, null, true)
+    expect(updated).toMatchObject({ session_issue: null, session_issue_detail: null })
+    expect(pty.isLive(root.id)).toBe(true)
+    const args = (spawnSpy.mock.calls.at(-1)?.[1] ?? []) as string[]
+    expect(args).toContain('--session-id')
+    expect(args).not.toContain('--resume')
+    second.emitExit(0)
+  })
+
+  it('blocks a materialized missing transcript and clears it after the transcript is restored', async () => {
+    const { pty, service, project, spawnSpy, writeTranscript, transcriptDir } = await setupService()
+    writeTranscript(SID_A)
+    const first = createFakePty()
+    spawnSpy.mockReturnValueOnce(first.proc)
+    const { task, root } = await service.createTask({
+      project_id: project.id,
+      name: 'missing-transcript-task',
+      preset_id: 'claude',
+      session_id: SID_A,
+    })
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(pty.isLive(root.id)).toBe(true)
+    const firstArgs = (spawnSpy.mock.calls[0]?.[1] ?? []) as string[]
+    expect(firstArgs).toEqual(expect.arrayContaining(['--resume', SID_A]))
+    first.emitExit(0)
+    expect(pty.isLive(root.id)).toBe(false)
+
+    rmSync(join(transcriptDir, `${SID_A}.jsonl`))
+    const blocked = await service.startNode(task.id, root.id)
+    expect(blocked).toMatchObject({
+      status: 'stopped',
+      session_id: SID_A,
+      session_issue: 'missing_transcript',
+    })
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
+    expect(pty.isLive(root.id)).toBe(false)
+
+    writeTranscript(SID_A)
+    const second = createFakePty()
+    spawnSpy.mockReturnValueOnce(second.proc)
+    const retried = await service.startNode(task.id, root.id)
+    expect(retried).toMatchObject({ session_issue: null, session_issue_detail: null })
+    expect(spawnSpy).toHaveBeenCalledTimes(2)
+    expect(pty.isLive(root.id)).toBe(true)
+    const retryArgs = (spawnSpy.mock.calls[1]?.[1] ?? []) as string[]
+    expect(retryArgs).toEqual(expect.arrayContaining(['--resume', SID_A]))
+    second.emitExit(0)
+  })
+})
