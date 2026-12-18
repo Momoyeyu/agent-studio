@@ -31,7 +31,6 @@ interface AgentSidebarProps {
   onCollapseSidebar: () => void
   isMac: boolean
   onSelectNode: (nodeId: string) => void
-  onStartNode: (node: AgentNode) => void
   onRecruitNode: (node: AgentNode) => void
   onRecruitTopLevel: (task: Task) => void
   onOpenNodeSettings: (node: AgentNode) => void
@@ -80,7 +79,6 @@ type SidebarTaskContentProps = Pick<
   | 'onCollapseSidebar'
   | 'isMac'
   | 'onSelectNode'
-  | 'onStartNode'
   | 'onRecruitNode'
   | 'onRecruitTopLevel'
   | 'onOpenNodeSettings'
@@ -103,7 +101,6 @@ const SidebarTaskContent = ({
   onCollapseSidebar,
   isMac,
   onSelectNode,
-  onStartNode,
   onRecruitNode,
   onRecruitTopLevel,
   onOpenNodeSettings,
@@ -133,10 +130,6 @@ const SidebarTaskContent = ({
   }, [])
   const handleRestart = useCallback(
     (node: AgentNode) => void api.restartNode(node.task_id, node.id).catch(onError),
-    [onError]
-  )
-  const handleStop = useCallback(
-    (node: AgentNode) => void api.stopNode(node.task_id, node.id).catch(onError),
     [onError]
   )
 
@@ -177,9 +170,7 @@ const SidebarTaskContent = ({
         onHandoffNode={onHandoffNode}
         onRename={handleRename}
         onMove={handleMove}
-        onStart={onStartNode}
         onRestart={handleRestart}
-        onStop={handleStop}
         onDelete={onDeleteNode}
       />
     </>

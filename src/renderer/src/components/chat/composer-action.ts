@@ -1,4 +1,3 @@
-import { isAbnormalExitStatus } from '../../../../shared/node-status.ts'
 import type { AgentNode } from '../../../../shared/types.ts'
 
 export type ComposerPrimaryAction = 'send' | 'interrupt' | 'disabled'
@@ -50,7 +49,6 @@ export const resolveComposerPlaceholder = (input: {
 
 export interface ComposerGateInput {
   status: AgentNode['status']
-  exitCode: AgentNode['exit_code']
   sessionIssue?: AgentNode['session_issue']
   interactionPending: boolean
 }
@@ -59,7 +57,6 @@ export interface ComposerGateState {
   canCompose: boolean
   disabled: boolean
   isRunning: boolean
-  showStartBanner: boolean
 }
 
 export const resolveComposerGate = (input: ComposerGateInput): ComposerGateState => {
@@ -68,7 +65,6 @@ export const resolveComposerGate = (input: ComposerGateInput): ComposerGateState
     canCompose: !fault,
     disabled: fault || input.interactionPending,
     isRunning: !fault && input.status === 'running',
-    showStartBanner: !fault && isAbnormalExitStatus(input.status, input.exitCode),
   }
 }
 

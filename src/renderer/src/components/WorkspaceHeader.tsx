@@ -11,7 +11,6 @@ export const WorkspaceHeader = ({
   panels,
   dialogs,
   skillReminder,
-  lifecycle,
   actions,
   unreadReportsCount,
   attentionByTask,
@@ -34,7 +33,6 @@ export const WorkspaceHeader = ({
         preset={preset}
         presets={store.presets}
         interaction={interaction}
-        startingNode={node ? lifecycle.startingNodeId === node.id : false}
         reportsPanelOpen={panels.reportsPanelOpen}
         unreadReportsCount={unreadReportsCount}
         onCloseSettings={actions.closeSettings}
@@ -46,7 +44,6 @@ export const WorkspaceHeader = ({
         onToggleReports={panels.toggleReportsPanel}
         onOpenNodeSettings={dialogs.setNodeSettingsNode}
         onHandoffNode={dialogs.setHandoffNode}
-        onStartNode={actions.startNode}
         onDeleteNode={dialogs.setDeleteNode}
       />
 

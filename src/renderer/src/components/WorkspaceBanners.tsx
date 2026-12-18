@@ -5,7 +5,6 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquareWarning,
-  Moon,
   RotateCw,
   Undo2,
   X,
@@ -16,17 +15,6 @@ import { api } from '../api.ts'
 import type { DraftRestoredNotice } from '../hooks/useDecisionNotifications.ts'
 import { describeSessionIssue } from '../session-issue.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
-
-export const DormantNodeHint = () => (
-  <div
-    role="status"
-    data-node-dormant="true"
-    className="pointer-events-none absolute top-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line bg-panel/85 px-3 py-1 text-[12px] text-muted shadow-popover"
-  >
-    <Moon size={12} strokeWidth={1.75} aria-hidden="true" />
-    休眠中 · 输入消息即唤醒
-  </div>
-)
 
 const handoffSurfaceClass = (handoffStatus: NodeHandoffState['status']): string => {
   if (handoffStatus === 'delivered') return 'bg-success-soft/70 text-ink'

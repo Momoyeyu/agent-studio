@@ -95,7 +95,6 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.NODE_MOVE, 'node.move'],
   [IPC.NODE_START, 'node.start'],
   [IPC.NODE_RESTART, 'node.restart'],
-  [IPC.NODE_STOP, 'node.stop'],
   [IPC.NODE_DELETE, 'node.delete'],
   [IPC.NODE_SET_SESSION, 'node.setSession'],
   [IPC.NODE_SWITCH, 'node.switch'],

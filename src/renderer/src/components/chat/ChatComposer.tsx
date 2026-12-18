@@ -4,7 +4,7 @@ import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { removeChatAttachment, setChatDraft, useChatComposerState } from '../../store-chat.ts'
 import { ChatComposerAttachments } from './ChatComposerAttachments.tsx'
 import { ChatComposerEditor } from './ChatComposerEditor.tsx'
-import { ComposerStartBanner, ComposerToolbar } from './ChatComposerToolbar.tsx'
+import { ComposerToolbar } from './ChatComposerToolbar.tsx'
 import { removeImageRefAndRenumber } from './chat-image-refs.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 import {
@@ -19,8 +19,6 @@ interface ChatComposerProps {
   preset: CommandPreset | undefined
   projectRootDir: string | null
   interactionPending: boolean
-  starting: boolean
-  onStartNode: (node: AgentNode) => void
   textareaRef: RefObject<HTMLTextAreaElement | null>
 }
 
@@ -29,8 +27,6 @@ export const ChatComposer = ({
   preset,
   projectRootDir,
   interactionPending,
-  starting,
-  onStartNode,
   textareaRef,
 }: ChatComposerProps) => {
   const { draft, attachments } = useChatComposerState(node.id)
@@ -38,7 +34,6 @@ export const ChatComposer = ({
   const sessionIssue = Boolean(node.session_issue)
   const gate = resolveComposerGate({
     status: node.status,
-    exitCode: node.exit_code,
     sessionIssue: node.session_issue,
     interactionPending,
   })
@@ -69,9 +64,6 @@ export const ChatComposer = ({
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
-      {gate.showStartBanner && (
-        <ComposerStartBanner node={node} starting={starting} onStartNode={onStartNode} />
-      )}
       <form
         onSubmit={(event) => {
           event.preventDefault()

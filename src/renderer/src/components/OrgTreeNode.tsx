@@ -5,10 +5,8 @@ import {
   MessageCircleQuestion,
   MessageSquareWarning,
   Pencil,
-  Play,
   RotateCw,
   Settings2,
-  Square,
   Trash2,
   UserPlus,
 } from 'lucide-react'
@@ -26,7 +24,6 @@ import {
 } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { resolveTopologyRole } from '../node-settings-form.ts'
-import { isNodeLiveStatus } from '../store-events.ts'
 import { formatBadgeCount } from '../workspace-badges.ts'
 import { CliIcon, RoleBadge } from './icons.tsx'
 import { NodeStatusDot } from './NodeStatusDot.tsx'
@@ -38,9 +35,7 @@ export interface OrgTreeParentHandlers {
   onHandoffNode: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
   onMove: (node: AgentNode, target: AgentNode | null) => Promise<void>
-  onStart: (node: AgentNode) => void
   onRestart: (node: AgentNode) => void
-  onStop: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
 
@@ -70,8 +65,6 @@ export interface OrgTreeRowController {
   openSettings: (node: AgentNode) => void
   handoff: (node: AgentNode) => void
   restart: (node: AgentNode) => void
-  stop: (node: AgentNode) => void
-  start: (node: AgentNode) => void
   remove: (node: AgentNode) => void
   copy: (text: string, message?: string) => Promise<boolean>
 }
@@ -136,11 +129,9 @@ const InteractionBadge = ({ interaction }: { interaction: NodeInteractionState |
 
 const NodeMenuItems = ({
   node,
-  isRunning,
   controller,
 }: {
   node: AgentNode
-  isRunning: boolean
   controller: OrgTreeRowController
 }) => (
   <>
@@ -179,25 +170,9 @@ const NodeMenuItems = ({
       </ContextMenuItem>
     )}
     <ContextMenuSeparator />
-    {isRunning ? (
-      <>
-        <ContextMenuItem icon={<RotateCw />} onSelect={() => controller.restart(node)}>
-          重启
-        </ContextMenuItem>
-        <ContextMenuItem icon={<Square />} onSelect={() => controller.stop(node)}>
-          停止
-        </ContextMenuItem>
-      </>
-    ) : (
-      <>
-        <ContextMenuItem icon={<Play />} onSelect={() => controller.start(node)}>
-          启动
-        </ContextMenuItem>
-        <ContextMenuItem icon={<RotateCw />} onSelect={() => controller.restart(node)}>
-          重启
-        </ContextMenuItem>
-      </>
-    )}
+    <ContextMenuItem icon={<RotateCw />} onSelect={() => controller.restart(node)}>
+      重启
+    </ContextMenuItem>
     <ContextMenuSeparator />
     <ContextMenuItem icon={<Trash2 />} danger onSelect={() => controller.remove(node)}>
       删除
@@ -249,7 +224,6 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   isDropTarget,
   children,
 }: OrgTreeNodeProps) {
-  const isRunning = isNodeLiveStatus(node)
   const role = resolveTopologyRole(node, hasChildren)
 
   return (
@@ -336,7 +310,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
         </ContextMenuTrigger>
 
         <ContextMenuContent className="min-w-[192px]" onCloseAutoFocus={controller.closeMenu}>
-          <NodeMenuItems node={node} isRunning={isRunning} controller={controller} />
+          <NodeMenuItems node={node} controller={controller} />
         </ContextMenuContent>
       </ContextMenu>
 

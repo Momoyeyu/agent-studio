@@ -73,8 +73,6 @@ const api = {
       target,
       apply_model_override: applyModelOverride,
     }),
-  stopNode: (task_id: string, target: string) =>
-    invoke<AgentNode>(IPC.NODE_STOP, { task_id, target }),
   deleteNode: (task_id: string, target: string, recursive = false, cleanupWorktrees = false) =>
     invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, {
       task_id,

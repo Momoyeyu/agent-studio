@@ -3,13 +3,13 @@ import {
   Copy,
   Ellipsis,
   FolderOpen,
-  Play,
   RotateCw,
   Settings2,
-  Square,
   Trash2,
 } from 'lucide-react'
+import { useState } from 'react'
 import {
+  cn,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -22,7 +22,7 @@ import {
 } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { isNodeLiveStatus } from '../store-events.ts'
+import { isRestartBusy, requestNodeRestart } from '../node-actions-restart.ts'
 import { resolveHandoffPlacement } from './header-layout.ts'
 
 const openInFileManagerLabel = (): string => {
@@ -33,31 +33,36 @@ const openInFileManagerLabel = (): string => {
 
 export interface NodeActionsProps {
   node: AgentNode
-  starting?: boolean
   isCompactHeader: boolean
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
-  onStart: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
 
 export const NodeActions = ({
   node,
-  starting,
   isCompactHeader,
   onOpenSettings,
   onHandoffNode,
-  onStart,
   onDelete,
 }: NodeActionsProps) => {
   const toast = useToast()
   const { copy } = useCopy()
-  const isLive = isNodeLiveStatus(node)
+  const [restartBusyNodeId, setRestartBusyNodeId] = useState<string | null>(null)
+  const restartBusy = isRestartBusy(node, restartBusyNodeId)
   const { isInlineHandoffVisible, isMenuHandoffVisible } = resolveHandoffPlacement(isCompactHeader)
   const folderLabel = openInFileManagerLabel()
 
   const run = (action: () => Promise<unknown>) => {
     void action().catch((err) => toast.error(formatErrorMessage(err)))
+  }
+
+  const handleRestart = () => {
+    requestNodeRestart(node, restartBusyNodeId, {
+      restartNode: (taskId, target) => api.restartNode(taskId, target),
+      onBusyNodeChange: setRestartBusyNodeId,
+      onError: (err) => toast.error(formatErrorMessage(err)),
+    })
   }
 
   return (
@@ -68,20 +73,15 @@ export const NodeActions = ({
         </IconButton>
       )}
 
-      {isLive ? (
-        <IconButton
-          size="md"
-          tooltip="停止"
-          onClick={() => run(() => api.stopNode(node.task_id, node.id))}
-          className="hover:text-danger"
-        >
-          <Square />
-        </IconButton>
-      ) : (
-        <IconButton size="md" tooltip="启动" disabled={starting} onClick={() => onStart(node)}>
-          <Play />
-        </IconButton>
-      )}
+      <IconButton
+        size="md"
+        tooltip="重启"
+        aria-label="重启"
+        disabled={restartBusy}
+        onClick={handleRestart}
+      >
+        <RotateCw className={cn(restartBusy && 'motion-safe:animate-spin')} />
+      </IconButton>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -96,14 +96,6 @@ export const NodeActions = ({
           >
             {folderLabel}
           </DropdownMenuItem>
-          {node.status !== 'starting' && (
-            <DropdownMenuItem
-              icon={<RotateCw />}
-              onSelect={() => run(() => api.restartNode(node.task_id, node.id))}
-            >
-              重启
-            </DropdownMenuItem>
-          )}
           {isMenuHandoffVisible && (
             <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
               接力

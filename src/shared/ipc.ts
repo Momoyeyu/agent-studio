@@ -14,7 +14,6 @@ export const IPC = {
   NODE_MOVE: 'studio:node:move',
   NODE_START: 'studio:node:start',
   NODE_RESTART: 'studio:node:restart',
-  NODE_STOP: 'studio:node:stop',
   NODE_DELETE: 'studio:node:delete',
   NODE_SET_SESSION: 'studio:node:set-session',
   NODE_SWITCH: 'studio:node:switch',

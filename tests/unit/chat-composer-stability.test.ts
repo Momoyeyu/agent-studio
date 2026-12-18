@@ -276,21 +276,20 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
   })
 
   it('never toggles textarea disabled across normal send and wake status transitions', () => {
-    const transitions: Array<{ status: NodeStatus; exitCode: number | null }> = [
-      { status: 'idle', exitCode: null },
-      { status: 'running', exitCode: null },
-      { status: 'idle', exitCode: null },
-      { status: 'stopped', exitCode: null },
-      { status: 'starting', exitCode: null },
-      { status: 'running', exitCode: null },
-      { status: 'exited', exitCode: 0 },
-      { status: 'starting', exitCode: null },
-      { status: 'running', exitCode: null },
+    const transitions: NodeStatus[] = [
+      'idle',
+      'running',
+      'idle',
+      'stopped',
+      'starting',
+      'running',
+      'exited',
+      'starting',
+      'running',
     ]
-    for (const step of transitions) {
+    for (const status of transitions) {
       const gate = resolveComposerGate({
-        status: step.status,
-        exitCode: step.exitCode,
+        status,
         sessionIssue: null,
         interactionPending: false,
       })
