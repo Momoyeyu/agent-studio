@@ -1,6 +1,7 @@
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Badge, Button, formatErrorMessage, Input, Switch, useToast } from '@/ui'
+import { formatRecoveryStatusSummary } from '../../../../shared/recovery-types.ts'
 import type { RecoverySettings, RecoveryStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { SettingGroup } from './SettingGroup.tsx'
@@ -126,16 +127,11 @@ const RecoveryStatusGroup = ({
   onRetry: () => void
 }) => {
   const phase = recoveryStatus?.phase ?? 'idle'
-  const hasHistory = Boolean(recoveryStatus && recoveryStatus.total > 0)
   const failed = recoveryStatus?.failed ?? 0
   let phaseTone: 'danger' | 'accent' | 'neutral' = 'neutral'
   if (failed > 0) phaseTone = 'danger'
   else if (phase === 'running') phaseTone = 'accent'
-  const summary = !hasHistory
-    ? '本次启动没有需要恢复的 Agent 会话。'
-    : `共 ${recoveryStatus?.total ?? 0} 个会话 · 已启动 ${recoveryStatus?.restored ?? 0} · 已续跑 ${recoveryStatus?.continued ?? 0}${
-        failed > 0 ? ` · 失败 ${failed}` : ''
-      }${(recoveryStatus?.skipped ?? 0) > 0 ? ` · 已跳过 ${recoveryStatus?.skipped ?? 0}` : ''}`
+  const summary = formatRecoveryStatusSummary(recoveryStatus)
 
   return (
     <SettingGroup caption="本次恢复状态">
