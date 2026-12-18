@@ -136,12 +136,13 @@ export const parseClaudeQueueOperation = (
   state.lastRecordHadImageRef = false
   const nested = asObject(record.queueOperation)
   const operation = asString(record.operation) || asString(nested?.operation)
+  if (operation === 'dequeue') return []
   const cleaned = cleanUserText(queueRawText(record))
   const key = cleaned ? normalizeQueueKey(cleaned.text) : ''
   const opId =
     asString(record.id ?? record.messageId ?? record.queueId ?? record.uuid) ||
     (key ? hashId(key) : lineHash)
-  if (operation === 'remove' || operation === 'dequeue' || operation === 'cancel') {
+  if (operation === 'remove' || operation === 'cancel') {
     state.queuedSourceByText.delete(key)
     const excerpt = key ? `：${utf8Slice(key, 120)}` : ''
     return [

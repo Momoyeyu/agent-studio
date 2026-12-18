@@ -269,6 +269,166 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
     expect(parser(userLine('55555555-5555-4555-8555-555555555555', wrappedC))).toEqual([])
   })
 
+  it('replays Claude Esc queue drain with byte-identical content-less dequeues and zero cancellation rows', () => {
+    const parser = createClaudeLineParser()
+    const sessionId = '66666666-6666-4666-8666-666666666666'
+    const cwd = '/tmp/synthetic-claude-queue'
+    const prompts = [
+      {
+        content: 'C1Q_A',
+        uuid: '77777777-7777-4777-8777-777777777771',
+        promptId: '88888888-8888-4888-8888-888888888881',
+      },
+      {
+        content: 'C1Q_B',
+        uuid: '77777777-7777-4777-8777-777777777772',
+        promptId: '88888888-8888-4888-8888-888888888882',
+      },
+      {
+        content: 'C1Q_C',
+        uuid: '77777777-7777-4777-8777-777777777773',
+        promptId: '88888888-8888-4888-8888-888888888883',
+      },
+    ]
+    const emitted: ReturnType<typeof parser> = []
+    const collect = (line: string) => {
+      const items = parser(line)
+      emitted.push(...items)
+      return items
+    }
+
+    for (const p of prompts) {
+      const enq = collect(
+        JSON.stringify({
+          type: 'queue-operation',
+          operation: 'enqueue',
+          timestamp: TS,
+          sessionId,
+          content: p.content,
+        })
+      )
+      expect(enq).toEqual([expect.objectContaining({ kind: 'user', text: p.content })])
+    }
+
+    collect(
+      JSON.stringify({
+        type: 'user',
+        uuid: '99999999-9999-4999-8999-999999999999',
+        timestamp: TS,
+        sessionId,
+        cwd,
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '[Request interrupted by user]' }],
+        },
+      })
+    )
+
+    const dequeueLine = JSON.stringify({
+      type: 'queue-operation',
+      operation: 'dequeue',
+      timestamp: TS,
+      sessionId,
+    })
+    const dequeueLines = [dequeueLine, dequeueLine, dequeueLine]
+    expect(new Set(dequeueLines).size).toBe(1)
+    for (const line of dequeueLines) expect(collect(line)).toEqual([])
+
+    for (const [index, p] of prompts.entries()) {
+      const formal = collect(
+        JSON.stringify({
+          type: 'user',
+          uuid: p.uuid,
+          promptId: p.promptId,
+          timestamp: TS,
+          sessionId,
+          cwd,
+          origin: { kind: 'human' },
+          promptSource: 'queued',
+          turnPosition: { promptIndex: index, turnIndex: index },
+          message: { role: 'user', content: p.content },
+        })
+      )
+      expect(formal).toEqual([])
+    }
+
+    expect(emitted.filter((item) => item.kind === 'system')).toEqual([])
+    expect(emitted.filter((item) => item.text.includes('已取消排队消息'))).toEqual([])
+    for (const p of prompts) {
+      const matches = emitted.filter((item) => item.kind === 'user' && item.text === p.content)
+      expect(matches).toHaveLength(1)
+    }
+  })
+
+  it('returns no items for content-bearing dequeue and keeps one user row with the enqueue sourceId', () => {
+    const parser = createClaudeLineParser()
+    const enqueued = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'enqueue',
+        id: 'q-with-content',
+        timestamp: TS,
+        content: 'C1Q_WITH_CONTENT',
+      })
+    )
+    expect(enqueued).toEqual([
+      expect.objectContaining({
+        sourceId: 'queue:q-with-content',
+        kind: 'user',
+        text: 'C1Q_WITH_CONTENT',
+      }),
+    ])
+
+    const dequeued = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'dequeue',
+        timestamp: TS,
+        content: 'C1Q_WITH_CONTENT',
+      })
+    )
+    expect(dequeued).toEqual([])
+
+    const formal = parser(
+      JSON.stringify({
+        type: 'user',
+        uuid: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        timestamp: TS,
+        origin: { kind: 'human' },
+        promptSource: 'queued',
+        turnPosition: { promptIndex: 1, turnIndex: 1 },
+        message: { role: 'user', content: 'C1Q_WITH_CONTENT' },
+      })
+    )
+    expect(formal).toEqual([])
+    expect([...enqueued, ...dequeued, ...formal]).toEqual([
+      expect.objectContaining({
+        sourceId: 'queue:q-with-content',
+        kind: 'user',
+        text: 'C1Q_WITH_CONTENT',
+      }),
+    ])
+
+    // Content-bearing dequeue without a prior enqueue also stays silent; the formal user lands once.
+    const orphanDequeue = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'dequeue',
+        timestamp: TS,
+        content: 'C1Q_ORPHAN',
+      })
+    )
+    const orphanFormal = parser(userLine('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'C1Q_ORPHAN'))
+    expect(orphanDequeue).toEqual([])
+    expect(orphanFormal).toEqual([
+      expect.objectContaining({
+        sourceId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        kind: 'user',
+        text: 'C1Q_ORPHAN',
+      }),
+    ])
+  })
+
   it('extracts a redacted hint for >512KB user lines without emitting base64', () => {
     const base64 = `data:image/png;base64,${'A'.repeat(600 * 1024)}`
     const line = JSON.stringify({
