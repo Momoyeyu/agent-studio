@@ -19,6 +19,7 @@ export interface AutoSleepOptions {
   cooldownMs?: number
   userKeyGraceMs?: number
   now?: () => number
+  debugLog?: (message: string) => void
 }
 
 export interface AutoSleepDeps {
@@ -44,6 +45,10 @@ const DEFAULT_CHECK_INTERVAL_MS = 15_000
 const DEFAULT_MIN_RESIDENCY_MS = 60_000
 const DEFAULT_COOLDOWN_MS = 60_000
 const DEFAULT_USER_KEY_GRACE_MS = 5_000
+
+const defaultDebugLog = (message: string): void => {
+  console.error(message)
+}
 
 const hasPendingMessage = (db: StudioDb, nodeId: string): boolean =>
   Boolean(
@@ -81,7 +86,9 @@ export class AutoSleepController {
   private readonly cooldownMs: number
   private readonly userKeyGraceMs: number
   private readonly now: () => number
+  private readonly debugLog: (message: string) => void
   private readonly lastSleptAt = new Map<string, number>()
+  private readonly lastBlockers = new Map<string, string | null>()
   private readonly sleeping = new Set<string>()
   private timer: NodeJS.Timeout | null = null
   private ticking: Promise<void> | null = null
@@ -96,6 +103,7 @@ export class AutoSleepController {
     this.cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_COOLDOWN_MS)
     this.userKeyGraceMs = Math.max(0, options.userKeyGraceMs ?? DEFAULT_USER_KEY_GRACE_MS)
     this.now = options.now ?? Date.now
+    this.debugLog = options.debugLog ?? defaultDebugLog
   }
 
   start(): void {
@@ -192,9 +200,31 @@ export class AutoSleepController {
     return probeComposerDraft(liveNode.headless).hasDraft ? 'screen_draft' : null
   }
 
+  private noteBlocker(nodeId: string, current: string | null): void {
+    const hadPrevious = this.lastBlockers.has(nodeId)
+    const previous = this.lastBlockers.get(nodeId) ?? null
+    if (hadPrevious && previous === current) return
+    this.lastBlockers.set(nodeId, current)
+    if (!hadPrevious && current === null) return
+    try {
+      this.debugLog(
+        `[auto-sleep] debug blocker node=${nodeId} ${previous ?? 'null'} -> ${current ?? 'null'}`
+      )
+    } catch {
+      // Debug logging must never affect reclamation.
+    }
+  }
+
+  private pruneBlockers(): void {
+    for (const nodeId of this.lastBlockers.keys()) {
+      if (!this.deps.liveNodes.has(nodeId)) this.lastBlockers.delete(nodeId)
+    }
+  }
+
   private async runTick(): Promise<void> {
     const { lifecycle, liveNodes, stopNode } = this.deps
     if (this.disposed || lifecycle.isClosed || lifecycle.isShuttingDown) return
+    this.pruneBlockers()
     const ttlMinutes = this.deps.getSettings().auto_sleep_idle_minutes ?? 10
     if (!(ttlMinutes > 0)) return
     const ttlMs = ttlMinutes * 60_000
@@ -202,7 +232,9 @@ export class AutoSleepController {
     for (const liveNode of [...liveNodes.values()]) {
       if (this.disposed || lifecycle.isClosed || lifecycle.isShuttingDown) return
       if (!isCurrentLiveNode(liveNodes, liveNode) || this.sleeping.has(liveNode.nodeId)) continue
-      if (this.checkBlocker(liveNode, now, ttlMs)) continue
+      const blocker = this.checkBlocker(liveNode, now, ttlMs)
+      this.noteBlocker(liveNode.nodeId, blocker)
+      if (blocker) continue
       this.sleeping.add(liveNode.nodeId)
       this.lastSleptAt.set(liveNode.nodeId, now)
       try {
