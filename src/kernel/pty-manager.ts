@@ -24,7 +24,7 @@ import {
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
-import { blockSessionLaunchIfNeeded } from './session-issue.ts'
+import { blockSessionLaunchIfNeeded, clearSpawnFaultAfterSpawn } from './session-issue.ts'
 import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
 import { SpawnScheduler, type SpawnSchedulerOptions } from './spawn-scheduler.ts'
@@ -423,6 +423,7 @@ export class PtyManager {
       })
       prepared.releaseProvisional()
       this.registerSpawnedNode(liveRef.current, prepared.startedAt, prepared.launchNotice)
+      clearSpawnFaultAfterSpawn(this.db, nodeId, this.events)
     } catch (error) {
       abortPrepared?.()
       this.lifecycle.clear(nodeId, guard.incarnation)

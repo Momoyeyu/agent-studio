@@ -17,8 +17,9 @@ const CLEAR_SESSION_MODEL = `
   detected_model = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model END,
   detected_model_source = CASE WHEN detected_model_source = 'session' THEN NULL ELSE detected_model_source END`
 
-// Early local_service exits record spawn_fault right before onExit's final session flush; only an
-// explicit start (blockSessionLaunchIfNeeded) may clear it so the UI keeps the recovery hint.
+// Early local_service exits record spawn_fault right before onExit's final session flush; session
+// claims never clear it. Only a successful explicit spawn (clearSpawnFaultAfterSpawn) or a fresh
+// session reset clears it, so the UI keeps the recovery hint.
 const CLEAR_RECOVERABLE_SESSION_ISSUE = `
   session_issue = CASE WHEN session_issue = 'spawn_fault' THEN session_issue ELSE NULL END,
   session_issue_detail = CASE WHEN session_issue = 'spawn_fault' THEN session_issue_detail ELSE NULL END`
