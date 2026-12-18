@@ -145,6 +145,12 @@ export const parseStudioDeliveries = (raw: string): ChatDeliveryInfo[] => {
   return out
 }
 
+const PASTED_CONTENT_RE =
+  /<pasted_content\b[^>]*>(?:\r?\n)?([\s\S]*?)(?:\r?\n)?<\/pasted_content\b[^>]*>/gi
+
+const unwrapPastedContent = (raw: string): string =>
+  raw.replace(PASTED_CONTENT_RE, (_match, body: string) => body.replace(/\r\n?/g, '\n'))
+
 export const cleanUserText = (
   raw: string
 ): { kind: 'user' | 'system'; text: string; deliveries?: ChatDeliveryInfo[] } | null => {
@@ -155,7 +161,7 @@ export const cleanUserText = (
       .join('\n')
     return { kind: 'system', text: summary, deliveries }
   }
-  const cleaned = raw
+  const cleaned = unwrapPastedContent(raw)
     .replace(/<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi, '')
     .replace(/<user_instructions\b[^>]*>[\s\S]*?<\/user_instructions>/gi, '')
     .replace(CLI_NOISE_RE, '')

@@ -136,8 +136,8 @@ export const parseClaudeQueueOperation = (
   state.lastRecordHadImageRef = false
   const nested = asObject(record.queueOperation)
   const operation = asString(record.operation) || asString(nested?.operation)
-  const rawText = queueRawText(record)
-  const key = normalizeQueueKey(rawText)
+  const cleaned = cleanUserText(queueRawText(record))
+  const key = cleaned ? normalizeQueueKey(cleaned.text) : ''
   const opId =
     asString(record.id ?? record.messageId ?? record.queueId ?? record.uuid) ||
     (key ? hashId(key) : lineHash)
@@ -153,15 +153,13 @@ export const parseClaudeQueueOperation = (
       },
     ]
   }
-  const cleaned = cleanUserText(rawText)
   if (!cleaned) return []
-  const cleanKey = normalizeQueueKey(cleaned.text)
-  if (state.recentUserTexts.has(cleanKey)) {
-    state.queuedSourceByText.delete(cleanKey)
+  if (state.recentUserTexts.has(key)) {
+    state.queuedSourceByText.delete(key)
     return []
   }
-  const sourceId = state.queuedSourceByText.get(cleanKey) ?? `queue:${opId}`
-  state.queuedSourceByText.set(cleanKey, sourceId)
+  const sourceId = state.queuedSourceByText.get(key) ?? `queue:${opId}`
+  state.queuedSourceByText.set(key, sourceId)
   if (state.queuedSourceByText.size > 64) {
     const oldest = state.queuedSourceByText.keys().next().value
     if (oldest !== undefined) state.queuedSourceByText.delete(oldest)
