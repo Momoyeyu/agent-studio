@@ -11,6 +11,7 @@ import {
 } from '@/ui'
 import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { formatNotificationPermissionHint } from '../../release-identity-ui.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
@@ -130,7 +131,7 @@ const NotificationsGroup = () => {
   }
 
   const desktopDescription = denied
-    ? '系统通知权限未开启，请在系统设置中允许 Agent Studio 发送通知；Dock 角标仍会正常显示。'
+    ? formatNotificationPermissionHint()
     : 'Agent 等待权限、登录或上级升级决策时合并为一条系统通知；仅在窗口失焦时提醒。'
 
   return (

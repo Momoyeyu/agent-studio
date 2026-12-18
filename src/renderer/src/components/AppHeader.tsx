@@ -1,6 +1,6 @@
 import { ArrowLeft, PanelLeft, PanelRight } from 'lucide-react'
 import { memo, type ReactNode, useState } from 'react'
-import { Button, cn, IconButton, useCopy } from '@/ui'
+import { Badge, Button, cn, IconButton, useCopy } from '@/ui'
 import { resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
 import type {
   AgentNode,
@@ -13,6 +13,11 @@ import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
 import { topologyRoleLabel } from '../node-settings-form.ts'
+import {
+  BETA_BADGE_LABEL,
+  BETA_BADGE_TOOLTIP,
+  shouldShowBetaBadge,
+} from '../release-identity-ui.ts'
 import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
 import { BrandMark, CliIcon } from './icons.tsx'
@@ -25,6 +30,23 @@ import { TaskSwitcher } from './TaskSwitcher.tsx'
 export const RAIL_WIDTH = 56
 export const SETTINGS_SIDEBAR_WIDTH = 224
 const IS_MAC = api.platform === 'darwin'
+
+// Renders nothing on stable builds so the titlebar DOM and layout stay identical.
+const HeaderBetaBadge = () => {
+  if (!shouldShowBetaBadge()) return null
+  return (
+    <Badge
+      tone="warning"
+      size="xs"
+      data-testid="header-beta-badge"
+      title={BETA_BADGE_TOOLTIP}
+      aria-label={BETA_BADGE_TOOLTIP}
+      className="titlebar-no-drag border border-warning/30 bg-warning/10 tracking-wide uppercase"
+    >
+      {BETA_BADGE_LABEL}
+    </Badge>
+  )
+}
 
 const reportsToggleTooltip = (open: boolean, unreadCount: number): string => {
   const shortcut = IS_MAC ? '⌘.' : 'Ctrl+Shift+.'
@@ -108,6 +130,7 @@ const SettingsHeader = ({
         <ArrowLeft />
         设置
       </Button>
+      <HeaderBetaBadge />
     </div>
     <div
       className="flex h-full min-w-0 flex-1 items-center justify-end gap-3 bg-app pr-4 pl-4"
@@ -171,11 +194,13 @@ const HeaderTaskSection = ({
           onRenameTask={onRenameTask}
           onDeleteTask={onDeleteTask}
         />
+        <HeaderBetaBadge />
       </div>
     ) : (
       <span className="flex min-w-0 items-center gap-2 truncate text-[14.5px] font-semibold tracking-tight text-ink">
         <BrandMark size={20} />
         <span className="truncate">Agent Studio</span>
+        <HeaderBetaBadge />
       </span>
     )}
   </div>
