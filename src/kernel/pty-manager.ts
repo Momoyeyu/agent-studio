@@ -399,7 +399,7 @@ export class PtyManager {
       })
       if (!guard.isCurrent()) {
         abortPreSpawn()
-        this.processes.killOrphan(proc)
+        await this.processes.killOrphan(proc)
         return
       }
       const peerState = prepared.provisionalPeer

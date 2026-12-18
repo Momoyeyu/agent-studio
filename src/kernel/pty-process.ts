@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { delimiter } from 'node:path'
 import type { IDisposable, IPty } from '@lydell/node-pty'
@@ -6,6 +5,12 @@ import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import { CodexNoDaemonProbe } from './codex-daemon.ts'
 import { mergeEnvPath, sanitizeStaleLoopbackProxyEnv } from './paths.ts'
 import { type buildNodeLaunch, resolveLaunchForPlatform, toPtySpawnArgs } from './presets.ts'
+import {
+  isValidSpawnedPid,
+  killProcessTreeWindows,
+  signalProcessGroupSigkill,
+  sweepProcessGroup,
+} from './pty-process-group.ts'
 import type { LiveNode } from './pty-types.ts'
 import { classifySpawnError, type SpawnErrorClassification } from './spawn-error-classifier.ts'
 
@@ -35,20 +40,6 @@ export const isPidAlive = (pid: number): boolean => {
     return (err as NodeJS.ErrnoException)?.code === 'EPERM'
   }
 }
-
-const killProcessTreeWindows = (pid: number): Promise<void> =>
-  new Promise((resolveKill) => {
-    if (!Number.isInteger(pid) || pid <= 0) {
-      resolveKill()
-      return
-    }
-    execFile(
-      'taskkill',
-      ['/pid', String(pid), '/T', '/F'],
-      { windowsHide: true, timeout: 5000 },
-      () => resolveKill()
-    )
-  })
 
 // Resolves true as soon as the PTY exit event fires, clearing the timeout so no timer outlives exit.
 const waitExitOrTimeout = (exitPromise: Promise<unknown>, ms: number): Promise<boolean> =>
@@ -184,23 +175,28 @@ export class PtyProcessSupervisor {
     )
   }
 
-  killOrphan(proc: IPty): void {
-    try {
-      if (process.platform !== 'win32' && proc.pid > 0) {
-        try {
-          process.kill(-proc.pid, 'SIGKILL')
-        } catch {
-          proc.kill('SIGKILL')
-        }
-      } else {
-        proc.kill()
+  killOrphan(proc: IPty): Promise<void> {
+    if (process.platform === 'win32') {
+      if (isValidSpawnedPid(proc.pid)) {
+        // Keep the leader alive until taskkill has walked its child tree; callers await this so
+        // shutdown and restarts cannot race past the taskkill (and proc.kill) cleanup.
+        return killProcessTreeWindows(proc.pid).then(() => {
+          try {
+            proc.kill()
+          } catch {
+            // Already exited.
+          }
+        })
       }
-    } catch {
-      // Already exited.
+      try {
+        proc.kill()
+      } catch {
+        // Already exited.
+      }
+      return Promise.resolve()
     }
-    if (process.platform === 'win32' && isPidAlive(proc.pid)) {
-      void killProcessTreeWindows(proc.pid)
-    }
+    signalProcessGroupSigkill(proc)
+    return Promise.resolve()
   }
 
   async stop(liveNode: LiveNode, options?: { graceful?: boolean; waitMs?: number }): Promise<void> {
@@ -233,18 +229,19 @@ export class PtyProcessSupervisor {
       const exited = await waitExitOrTimeout(liveNode.exitPromise, waitMs)
       clearTimeout(secondCtrlC)
       if (exited) return
+      // taskkill /T needs the leader pid alive to walk the child tree.
+      if (isPidAlive(pid)) await killProcessTreeWindows(pid)
       try {
         liveNode.proc.kill()
       } catch {
         // Already gone.
       }
-      await killProcessTreeWindows(pid)
       await waitExitOrTimeout(liveNode.exitPromise, POST_SIGKILL_TIMEOUT_MS)
       return
     }
 
     try {
-      if (pid > 0) {
+      if (isValidSpawnedPid(pid)) {
         try {
           process.kill(-pid, 'SIGTERM')
         } catch {
@@ -258,7 +255,7 @@ export class PtyProcessSupervisor {
     }
     if (await waitExitOrTimeout(liveNode.exitPromise, waitMs)) return
     try {
-      if (pid > 0) {
+      if (isValidSpawnedPid(pid)) {
         try {
           process.kill(-pid, 'SIGKILL')
         } catch {
@@ -277,18 +274,30 @@ export class PtyProcessSupervisor {
     const isWindows = process.platform === 'win32'
     const pid = liveNode.proc.pid
     const { exitPromise } = liveNode
-    try {
-      if (!isWindows && pid > 0) {
-        try {
-          process.kill(-pid, 'SIGHUP')
-        } catch {
+    // taskkill /T can only walk the child tree while the leader pid is still alive; once the leader
+    // is gone its descendants cannot be probed reliably, so only walk the tree while it is alive.
+    const canKillWindowsTree = isWindows && isValidSpawnedPid(pid) && isPidAlive(pid)
+    if (isWindows) {
+      if (canKillWindowsTree) await killProcessTreeWindows(pid)
+      try {
+        liveNode.proc.kill()
+      } catch {
+        // Already gone.
+      }
+    } else {
+      try {
+        if (isValidSpawnedPid(pid)) {
+          try {
+            process.kill(-pid, 'SIGHUP')
+          } catch {
+            liveNode.proc.kill()
+          }
+        } else {
           liveNode.proc.kill()
         }
-      } else {
-        liveNode.proc.kill()
+      } catch {
+        // Already gone.
       }
-    } catch {
-      // Already gone.
     }
 
     let exited = false
@@ -302,29 +311,25 @@ export class PtyProcessSupervisor {
     })
     const forceKillTimer = setTimeout(() => {
       notifyForceKill()
-      if (exited) return
-      if (isWindows) {
-        if (isPidAlive(pid)) void killProcessTreeWindows(pid)
-        return
-      }
-      try {
-        liveNode.proc.kill('SIGKILL')
-      } catch {
-        // Already reaped.
-      }
+      if (exited || isWindows) return
+      signalProcessGroupSigkill(liveNode.proc)
     }, SIGKILL_AFTER_HUP_MS)
     forceKillTimer.unref?.()
     try {
       if (await waitExitOrTimeout(exitPromise, SIGHUP_GRACE_MS)) return
       const exitedBeforeKill = await Promise.race([
-        exitPromise.then(() => true),
+        exitPromise.then(
+          () => true,
+          () => true
+        ),
         forceKillSent.then(() => false),
       ])
       if (exitedBeforeKill) return
-      if (isWindows && isPidAlive(pid)) await killProcessTreeWindows(pid)
+      if (isWindows && canKillWindowsTree && isPidAlive(pid)) await killProcessTreeWindows(pid)
       await waitExitOrTimeout(exitPromise, POST_SIGKILL_TIMEOUT_MS)
     } finally {
       clearTimeout(forceKillTimer)
+      sweepProcessGroup(liveNode.proc)
     }
   }
 }
