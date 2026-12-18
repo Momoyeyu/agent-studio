@@ -188,8 +188,6 @@ interface ChatViewProps {
   preset: CommandPreset | undefined
   interaction: NodeInteractionState | undefined
   projectRootDir: string | null
-  starting: boolean
-  onStartNode: (node: AgentNode) => void
   onOpenTerminal: () => void
   onSelectNode: (nodeId: string) => void
 }
@@ -218,8 +216,6 @@ export const ChatView = ({
   preset,
   interaction,
   projectRootDir,
-  starting,
-  onStartNode,
   onOpenTerminal,
   onSelectNode,
 }: ChatViewProps) => {
@@ -308,8 +304,6 @@ export const ChatView = ({
           preset={preset}
           projectRootDir={projectRootDir}
           interactionPending={Boolean(interaction)}
-          starting={starting}
-          onStartNode={onStartNode}
           textareaRef={textareaRef}
         />
       </div>

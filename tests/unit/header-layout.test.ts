@@ -49,19 +49,20 @@ describe('resolveHandoffPlacement', () => {
     }
   })
 
-  it('keeps low-frequency actions (open folder / restart / settings / delete) inside the overflow menu', () => {
+  it('keeps low-frequency actions (open folder / settings / delete) inside the overflow menu and restart inline', () => {
     expect(NODE_ACTIONS_TSX).toContain('resolveHandoffPlacement')
     const inlineSlice = NODE_ACTIONS_TSX.slice(
       NODE_ACTIONS_TSX.indexOf('return ('),
       NODE_ACTIONS_TSX.indexOf('<DropdownMenu>')
     )
     expect(inlineSlice).not.toContain('<FolderOpen')
-    expect(inlineSlice).not.toContain('<RotateCw')
     expect(inlineSlice).not.toContain('<Trash2')
     expect(inlineSlice).not.toContain('<Settings2')
+    expect(inlineSlice).toContain('<RotateCw')
+    expect(inlineSlice).toContain('aria-label="重启"')
     const menuSlice = NODE_ACTIONS_TSX.slice(NODE_ACTIONS_TSX.indexOf('<DropdownMenuContent'))
     expect(menuSlice).toContain('<FolderOpen')
-    expect(menuSlice).toContain('<RotateCw')
+    expect(menuSlice).not.toContain('<RotateCw')
     expect(menuSlice).toContain('节点设置…')
   })
 })

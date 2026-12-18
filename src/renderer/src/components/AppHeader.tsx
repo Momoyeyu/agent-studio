@@ -214,11 +214,9 @@ type HeaderStageProps = Pick<
   | 'preset'
   | 'presets'
   | 'interaction'
-  | 'startingNode'
   | 'onToggleSidebar'
   | 'onOpenNodeSettings'
   | 'onHandoffNode'
-  | 'onStartNode'
   | 'onDeleteNode'
 > & {
   rightInsetStyle: React.CSSProperties | undefined
@@ -232,11 +230,9 @@ const HeaderStage = ({
   preset,
   presets,
   interaction,
-  startingNode,
   onToggleSidebar,
   onOpenNodeSettings,
   onHandoffNode,
-  onStartNode,
   onDeleteNode,
   rightInsetStyle,
   reportsToggle,
@@ -296,11 +292,9 @@ const HeaderStage = ({
             <NodeViewSwitcher node={node} />
             <NodeActions
               node={node}
-              starting={startingNode}
               isCompactHeader={isCompactHeader}
               onOpenSettings={onOpenNodeSettings}
               onHandoffNode={onHandoffNode}
-              onStart={onStartNode}
               onDelete={onDeleteNode}
             />
             {reportsToggle}
@@ -337,7 +331,6 @@ export interface AppHeaderProps {
   preset: CommandPreset | undefined
   presets: CommandPreset[]
   interaction: NodeInteractionState | undefined
-  startingNode: boolean
   reportsPanelOpen: boolean
   unreadReportsCount: number
   onCloseSettings: () => void
@@ -349,7 +342,6 @@ export interface AppHeaderProps {
   onToggleReports: () => void
   onOpenNodeSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
-  onStartNode: (node: AgentNode) => void
   onDeleteNode: (node: AgentNode) => void
 }
 
