@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Badge, cn } from '@/ui'
 import { classifyExternalUrl } from '../../../../shared/ipc.ts'
+import type { AppInfo } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import {
+  BETA_BADGE_LABEL,
+  BETA_BADGE_TOOLTIP,
+  resolveAboutIdentity,
+} from '../../release-identity-ui.ts'
 import { BrandMark } from '../icons.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
@@ -19,14 +25,14 @@ export interface AboutSectionProps {
 }
 
 export const AboutSection = ({ kernelReady }: AboutSectionProps) => {
-  const [version, setVersion] = useState<string | null>(null)
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
 
   useEffect(() => {
     let cancelled = false
     void api
       .getAppInfo()
       .then((info) => {
-        if (!cancelled && info?.version) setVersion(info.version)
+        if (!cancelled && info?.version) setAppInfo(info)
       })
       .catch(() => {})
     return () => {
@@ -40,20 +46,31 @@ export const AboutSection = ({ kernelReady }: AboutSectionProps) => {
   }
 
   const platformLabel = PLATFORM_LABEL[api.platform] ?? api.platform
+  const identity = resolveAboutIdentity(appInfo)
 
   return (
     <>
-      <SettingGroup caption="Agent Studio">
+      <SettingGroup caption={identity.appName}>
         <div className="flex items-start gap-4 px-5 py-5">
           <BrandMark size={44} className="mt-0.5 shrink-0" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="text-[16px] font-semibold tracking-tight text-ink">
-                Agent Studio
+                {identity.appName}
               </span>
               <Badge mono className="text-[11.5px]">
-                {version ? `v${version}` : '…'}
+                {identity.versionLabel ?? '…'}
               </Badge>
+              {identity.isBeta && (
+                <Badge
+                  tone="warning"
+                  data-testid="about-beta-badge"
+                  title={BETA_BADGE_TOOLTIP}
+                  className="border border-warning/30 bg-warning/10"
+                >
+                  {BETA_BADGE_LABEL}
+                </Badge>
+              )}
               <Badge surface="fill-1">MIT License</Badge>
             </div>
             <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
