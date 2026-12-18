@@ -111,7 +111,8 @@ describe('PTY real-exit stop vs respawn overlap (BUG-V079-03)', () => {
     expect(isPidAlive(firstPid)).toBe(false)
     expect(isPidAlive(secondPid)).toBe(true)
     expect(firstExitObservedAt - startedStopAt).toBeGreaterThanOrEqual(750)
-    expect(spawnTimes[1] ?? 0).toBeGreaterThanOrEqual(firstExitObservedAt - 25)
+    expect(spawnTimes).toHaveLength(1)
+    expect(spawnTimes[0] ?? 0).toBeGreaterThanOrEqual(firstExitObservedAt - 25)
   })
 
   it('waits for SIGKILL reclamation when the CLI ignores SIGHUP entirely', async () => {
