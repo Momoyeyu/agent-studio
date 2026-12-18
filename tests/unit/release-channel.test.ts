@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatWindowTitle } from '../../src/main/badge-presenter.ts'
 import {
   formatChannelVersion,
+  resolveAppIconNames,
   resolveReleaseChannel,
   resolveReleaseIdentity,
 } from '../../src/shared/release-channel.ts'
@@ -67,6 +68,60 @@ describe('release channel contract', () => {
     expect(formatWindowTitle(3, true, 'Agent Studio Beta')).toBe('(3) Agent Studio Beta')
     expect(formatWindowTitle(120, true, 'Agent Studio Beta')).toBe('(99+) Agent Studio Beta')
     expect(formatWindowTitle(3, false, 'Agent Studio Beta')).toBe('Agent Studio Beta')
+  })
+
+  it('prefers beta icon assets per platform while keeping stable icon names unchanged', () => {
+    expect(resolveAppIconNames(false, 'darwin')).toEqual(['icon.png'])
+    expect(resolveAppIconNames(false, 'linux')).toEqual(['icon.png'])
+    expect(resolveAppIconNames(false, 'win32')).toEqual(['icon.ico', 'icon.png'])
+    expect(resolveAppIconNames(true, 'darwin')).toEqual(['icon-beta.png', 'icon.png'])
+    expect(resolveAppIconNames(true, 'linux')).toEqual(['icon-beta.png', 'icon.png'])
+    expect(resolveAppIconNames(true, 'win32')).toEqual([
+      'icon-beta.ico',
+      'icon-beta.png',
+      'icon.ico',
+      'icon.png',
+    ])
+  })
+})
+
+describe('beta icon generation contract', () => {
+  it('keeps Beta SVG reproducible from stable icon.svg without mutating stable sources', () => {
+    const baseSvg = readFileSync(join(REPO_ROOT, 'resources', 'icon.svg'), 'utf8')
+    const betaSvg = readFileSync(join(REPO_ROOT, 'resources', 'icon-beta.svg'), 'utf8')
+    expect(baseSvg).not.toContain('BETA')
+    expect(betaSvg).toContain('id="betaRibbon"')
+    expect(betaSvg).toContain('>BETA</text>')
+    expect(betaSvg).toContain(baseSvg.slice(0, baseSvg.indexOf('  </defs>')))
+
+    const output = execFileSync(process.execPath, ['scripts/generate-beta-icon.mjs', '--check'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    })
+    expect(output).toContain('matches resources/icon.svg')
+    expect(readFileSync(join(REPO_ROOT, 'resources', 'icon.svg'), 'utf8')).toBe(baseSvg)
+  })
+
+  it('ships a valid 6-size PNG-compressed ICO container for Beta Windows builds', () => {
+    const ico = readFileSync(join(REPO_ROOT, 'resources', 'icon-beta.ico'))
+    expect(ico.readUInt16LE(0)).toBe(0)
+    expect(ico.readUInt16LE(2)).toBe(1)
+    expect(ico.readUInt16LE(4)).toBe(6)
+    let expectedOffset = 6 + 6 * 16
+    for (const [index, size] of [16, 32, 48, 64, 128, 256].entries()) {
+      const entry = 6 + index * 16
+      const width = ico[entry] === 0 ? 256 : ico[entry]
+      const bytes = ico.readUInt32LE(entry + 8)
+      const offset = ico.readUInt32LE(entry + 12)
+      expect(width).toBe(size)
+      expect(ico[entry + 1] === 0 ? 256 : ico[entry + 1]).toBe(size)
+      expect(ico.readUInt16LE(entry + 6)).toBe(32)
+      expect(offset).toBe(expectedOffset)
+      expect(ico.subarray(offset, offset + 4).toString('hex')).toBe('89504e47')
+      expect(bytes).toBeGreaterThan(0)
+      expectedOffset += bytes
+    }
+    expect(expectedOffset).toBe(ico.length)
   })
 })
 
@@ -188,6 +243,8 @@ describe('beta packaging script contract', () => {
     expect(plan.outDir).toBe(join(REPO_ROOT, 'release-beta', plan.betaVersion))
     expect(plan.builderArgs).toEqual(
       expect.arrayContaining([
+        '--config',
+        'electron-builder-beta.yml',
         '-c.appId=dev.agentstudio.app.beta',
         '-c.productName=Agent Studio Beta',
         `-c.extraMetadata.version=${plan.betaVersion}`,
@@ -195,6 +252,26 @@ describe('beta packaging script contract', () => {
         '-c.nsis.shortcutName=Agent Studio Beta',
       ])
     )
+  })
+
+  it('routes mac, win, and linux Beta builds through Beta icon overlay without touching stable config', () => {
+    const betaConfig = readFileSync(join(REPO_ROOT, 'electron-builder-beta.yml'), 'utf8')
+    const stableConfig = readFileSync(join(REPO_ROOT, 'electron-builder.yml'), 'utf8')
+    expect(betaConfig).toContain('extends: file:./electron-builder.yml')
+    expect(betaConfig).toContain('icon: resources/icon-beta.icns')
+    expect(betaConfig).toContain('icon: resources/icon-beta.ico')
+    expect(betaConfig).toContain('icon: resources/icon-beta.png')
+    expect(stableConfig).not.toContain('icon-beta')
+
+    for (const [platform, flag] of [
+      ['mac', '--mac'],
+      ['win', '--win'],
+      ['linux', '--linux'],
+    ] as const) {
+      const plan = runDry(['--platform', platform])
+      expect(plan.builderArgs[1]).toBe(flag)
+      expect(plan.builderArgs).toContain('electron-builder-beta.yml')
+    }
   })
 
   it('refuses Applications dirs, stable data dir, and their subdirectories', () => {
