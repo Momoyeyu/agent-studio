@@ -394,7 +394,7 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
       needsContinue: false,
       entry: { was_status: 'idle', needs_continue: false, had_interaction: false },
     })
-    db.updateNode(root.id, { status: 'stopped', session_id: 'sess-retry', user_stopped: 0 })
+    db.updateNode(root.id, { status: 'stopped', session_id: 'sess-retry' })
     const run = manager.start({ auto: true })
     await vi.advanceTimersByTimeAsync(2000)
     await run
@@ -402,7 +402,6 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(db.getRecoveryEntry(root.id)?.state).toBe('restored')
     expect(db.getNode(root.id)).toMatchObject({
       status: 'stopped',
-      user_stopped: 0,
       session_id: 'sess-retry',
     })
   })
@@ -420,12 +419,12 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(db.getRecoveryEntry(root.id)?.state).toBe('continued')
   })
 
-  it('skips user-stopped and spawn-fault circuit-broken nodes during recovery', async () => {
-    const stopped = setup()
-    stopped.db.updateNode(stopped.root.id, { user_stopped: 1 })
-    await stopped.manager.start({ auto: true })
-    expect(stopped.driver.calls.start).toBe(0)
-    expect(stopped.db.getRecoveryEntry(stopped.root.id)?.state).toBe('skipped')
+  it('skips session_issue and spawn-fault circuit-broken nodes during recovery', async () => {
+    const issued = setup()
+    issued.db.updateNode(issued.root.id, { session_issue: 'owner_conflict' })
+    await issued.manager.start({ auto: true })
+    expect(issued.driver.calls.start).toBe(0)
+    expect(issued.db.getRecoveryEntry(issued.root.id)?.state).toBe('skipped')
 
     const fused = setup()
     fused.driver.autoRestart = false
@@ -434,9 +433,9 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     expect(fused.db.getRecoveryEntry(fused.root.id)?.state).toBe('skipped')
   })
 
-  it('does not re-queue failed entries for user-stopped or spawn-fault nodes', async () => {
+  it('does not re-queue failed entries for session_issue or spawn-fault nodes', async () => {
     const { db, root, driver, manager } = setup({ state: 'failed' })
-    db.updateNode(root.id, { status: 'exited', exit_code: 1, user_stopped: 1 })
+    db.updateNode(root.id, { status: 'exited', exit_code: 1, session_issue: 'owner_conflict' })
     await manager.start({ auto: true })
     expect(driver.calls.start).toBe(0)
     expect(db.getRecoveryEntry(root.id)?.state).toBe('failed')
