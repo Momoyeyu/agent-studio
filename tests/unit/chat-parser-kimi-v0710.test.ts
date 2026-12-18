@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { BranchInvalidationTracker } from '../../src/kernel/chat-invalidation.ts'
 import { createKimiLineParser } from '../../src/kernel/chat-parser-kimi.ts'
 import type { JsonObject, ParsedChatItem } from '../../src/kernel/chat-parser-utils.ts'
+import {
+  type LocalChatEcho,
+  reconcileChatEchoes,
+} from '../../src/renderer/src/components/chat/chat-echo.ts'
+import type { ChatTimelineItem } from '../../src/shared/chat-types.ts'
 
 const T0 = 1_766_000_000_000
 const SESSION_ID = '11111111-1111-4111-8111-111111111111'
@@ -387,6 +393,21 @@ describe('Kimi 2.10.1 protocol 1.5 shapes (numeric turnId, turn.ended reason)', 
       [FOLLOWUP_REPLY, '1'],
     ])
     expect(items.some((i) => i.text.includes('<system-reminder>'))).toBe(false)
+
+    const timelineItems: ChatTimelineItem[] = items.map((item, index) => ({
+      id: item.sourceId,
+      segment_id: 'seg-kimi',
+      seq: index + 1,
+      kind: item.kind,
+      created_at: item.created_at,
+      text: item.text,
+      truncated: item.truncated ?? false,
+    }))
+    const echoes: LocalChatEcho[] = [
+      { local_id: 'e-first', text: FIRST_PROMPT, sent_at: T0 + 5, status: 'pending_sync' },
+      { local_id: 'e-follow', text: FOLLOWUP_PROMPT, sent_at: T0 + 95, status: 'sending' },
+    ]
+    expect(reconcileChatEchoes(echoes, timelineItems, new Set(), T0 + 200).echoes).toEqual([])
   })
 
   it('still emits one notice when tailing starts mid-turn at turn.cancel or turn.ended(reason=cancelled)', () => {
@@ -405,5 +426,47 @@ describe('Kimi 2.10.1 protocol 1.5 shapes (numeric turnId, turn.ended reason)', 
     ])
     expect(interruptsOf(fromEndedOnly).map((i) => i.turnId)).toEqual(['0'])
     expect(fromEndedOnly.filter((i) => i.turnRole === 'final')).toEqual([])
+  })
+
+  it('normalizes numeric turnId (including 0) in undo invalidations so stale turns are pruned', () => {
+    const twoTurns: JsonObject[] = [
+      numericPrompt(T0, 0, PROMPT_1, FIRST_PROMPT),
+      loop(T0 + 1, {
+        type: 'content.part',
+        turnId: '0',
+        part: { type: 'text', text: LEADING_TEXT },
+      }),
+      { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: T0 + 2 },
+      numericPrompt(T0 + 10, 1, PROMPT_2, FOLLOWUP_PROMPT),
+      loop(T0 + 11, {
+        type: 'content.part',
+        turnId: '1',
+        part: { type: 'text', text: FOLLOWUP_REPLY },
+      }),
+      { type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', time: T0 + 12 },
+    ]
+    const single = replay([
+      ...twoTurns,
+      { type: 'context.undone', payload: { turnId: 0 }, time: T0 + 20 },
+    ])
+    expect(single.find((i) => i.invalidate?.reason === 'undo')?.invalidate?.turnIds).toEqual(['0'])
+    const pruned = new BranchInvalidationTracker().pruneWindow('seg-kimi', single)
+    expect(pruned.filter((i) => i.turnId === '0')).toEqual([])
+    expect(pruned.some((i) => i.text === FOLLOWUP_PROMPT)).toBe(true)
+
+    const list = replay([
+      ...twoTurns,
+      { type: 'context.undo', payload: { turnIds: [0, 1] }, time: T0 + 20 },
+    ])
+    expect(list.find((i) => i.invalidate?.reason === 'undo')?.invalidate?.turnIds).toEqual([
+      '0',
+      '1',
+    ])
+
+    const toTurn = replay([
+      ...twoTurns,
+      { type: 'context.undo', payload: { toTurnId: 0 }, time: T0 + 20 },
+    ])
+    expect(toTurn.find((i) => i.invalidate?.reason === 'undo')?.invalidate?.turnIds).toEqual(['1'])
   })
 })
