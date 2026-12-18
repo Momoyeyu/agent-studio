@@ -30,7 +30,7 @@ import type {
   WorktreeInspectResult,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
-import { setChatDraftPresence } from './db-drafts.ts'
+import { reconcileChatDraftPresence, setChatDraftPresence } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
@@ -922,6 +922,15 @@ export class StudioService {
   syncChatDraft(nodeId: string, hasDraft: boolean): void {
     const node = this.requireNode(nodeId)
     setChatDraftPresence(this.db.db, node.id, node.task_id, hasDraft)
+  }
+
+  reconcileChatDrafts(nodeIds: readonly string[]): void {
+    const present = new Map<string, string>()
+    for (const nodeId of nodeIds) {
+      const node = this.db.getNode(nodeId)
+      if (node) present.set(node.id, node.task_id)
+    }
+    reconcileChatDraftPresence(this.db.db, present)
   }
 
   listProjectTaskSummaries(projectId: string, currentTaskId: string | null): ProjectTaskListResult {

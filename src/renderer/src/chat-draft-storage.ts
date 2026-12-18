@@ -5,6 +5,8 @@ const DRAFT_STORAGE_PREFIX = 'agent-studio:chat-draft:'
 const draftPersistTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const syncedDraftPresence = new Map<string, boolean>()
 const presenceSyncTails = new Map<string, Promise<void>>()
+let didReconcileChatDrafts = false
+let reconcileInFlight: Promise<void> | null = null
 
 const draftStorageKey = (nodeId: string) => `${DRAFT_STORAGE_PREFIX}${nodeId}`
 
@@ -65,7 +67,7 @@ const pushDraftPresence = async (nodeId: string, hasDraft: boolean): Promise<voi
 export const syncChatDraftPresence = (nodeId: string, hasDraft: boolean): void => {
   if (syncedDraftPresence.get(nodeId) === hasDraft) return
   syncedDraftPresence.set(nodeId, hasDraft)
-  const prev = presenceSyncTails.get(nodeId)
+  const prev = presenceSyncTails.get(nodeId) ?? reconcileInFlight
   const next = prev
     ? prev.then(() => pushDraftPresence(nodeId, hasDraft))
     : pushDraftPresence(nodeId, hasDraft)
@@ -75,19 +77,55 @@ export const syncChatDraftPresence = (nodeId: string, hasDraft: boolean): void =
   })
 }
 
-// Re-announce drafts already in memory or sessionStorage when Chat mounts after a reload.
-export const syncStoredChatDrafts = (activeNodeId?: string, activeDraft = ''): void => {
-  const present = new Set<string>()
-  if (activeNodeId && activeDraft) present.add(activeNodeId)
+// Returns null when sessionStorage is unreadable so callers never treat "unknown" as "empty".
+const listStoredChatDraftNodeIds = (): string[] | null => {
   try {
     const storage = window.sessionStorage
+    const ids: string[] = []
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)
       if (!key?.startsWith(DRAFT_STORAGE_PREFIX)) continue
-      if (storage.getItem(key)) present.add(key.slice(DRAFT_STORAGE_PREFIX.length))
+      if (storage.getItem(key)) ids.push(key.slice(DRAFT_STORAGE_PREFIX.length))
     }
+    return ids
   } catch {
-    // sessionStorage may be unavailable.
+    return null
   }
+}
+
+// Re-announce drafts already in memory or sessionStorage when Chat mounts after a reload.
+export const syncStoredChatDrafts = (activeNodeId?: string, activeDraft = ''): void => {
+  const present = new Set(listStoredChatDraftNodeIds() ?? [])
+  if (activeNodeId && activeDraft) present.add(activeNodeId)
   for (const nodeId of present) syncChatDraftPresence(nodeId, true)
+}
+
+// One-shot startup reconcile (single window: sessionStorage is empty after a full app quit, so
+// leftover DB Chat markers must be cleared). Skipped when storage is unreadable; idempotent.
+export const reconcileStoredChatDrafts = (): Promise<void> => {
+  if (didReconcileChatDrafts) return reconcileInFlight ?? Promise.resolve()
+  const storedIds = listStoredChatDraftNodeIds()
+  if (storedIds === null || typeof api.reconcileChatDrafts !== 'function') {
+    return Promise.resolve()
+  }
+  didReconcileChatDrafts = true
+  const present = new Set(storedIds)
+  for (const [nodeId, hasDraft] of syncedDraftPresence) {
+    if (hasDraft) present.add(nodeId)
+  }
+  for (const nodeId of present) syncedDraftPresence.set(nodeId, true)
+  const run = Promise.resolve(api.reconcileChatDrafts([...present])).then(
+    () => undefined,
+    () => {
+      didReconcileChatDrafts = false
+      for (const nodeId of present) {
+        if (syncedDraftPresence.get(nodeId) === true) syncedDraftPresence.delete(nodeId)
+      }
+    }
+  )
+  const tracked = run.finally(() => {
+    if (reconcileInFlight === tracked) reconcileInFlight = null
+  })
+  reconcileInFlight = tracked
+  return tracked
 }

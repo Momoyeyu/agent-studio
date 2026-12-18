@@ -124,6 +124,8 @@ const api = {
     invoke<ChatHistoryPage>(IPC.CHAT_HISTORY, { node_id, before_seq, limit }),
   syncChatDraft: (node_id: string, has_draft: boolean) =>
     invoke<{ ok: boolean }>(IPC.CHAT_DRAFT_SYNC, { node_id, has_draft }),
+  reconcileChatDrafts: (node_ids: string[]) =>
+    invoke<{ ok: boolean }>(IPC.CHAT_DRAFT_RECONCILE, { node_ids }),
   getNodeDiffSummary: (node_id: string, mode?: DiffMode, force?: boolean) =>
     invoke<NodeDiffSummary>(IPC.NODE_DIFF_SUMMARY, { node_id, mode, force }),
   getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) =>

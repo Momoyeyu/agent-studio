@@ -123,6 +123,7 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.CHAT_UNSUBSCRIBE, 'chat.unsubscribe'],
   [IPC.CHAT_HISTORY, 'chat.history'],
   [IPC.CHAT_DRAFT_SYNC, 'chat.draftSync'],
+  [IPC.CHAT_DRAFT_RECONCILE, 'chat.draftReconcile'],
   [IPC.NODE_DIFF_SUMMARY, 'node.diffSummary'],
   [IPC.NODE_DIFF_FILE, 'node.diffFile'],
   [IPC.RECOVERY_GET_STATUS, 'recovery.status'],

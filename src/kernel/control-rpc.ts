@@ -279,6 +279,13 @@ const collaborationRoutes: Record<string, RpcHandler> = {
     service.syncChatDraft(String(body.node_id ?? ''), body.has_draft === true)
     return { ok: true }
   }),
+  'chat.draftReconcile': master((body, { service }) => {
+    const nodeIds = Array.isArray(body.node_ids)
+      ? body.node_ids.filter((id): id is string => typeof id === 'string')
+      : []
+    service.reconcileChatDrafts(nodeIds)
+    return { ok: true }
+  }),
 }
 
 const terminalPresetRoutes: Record<string, RpcHandler> = {
