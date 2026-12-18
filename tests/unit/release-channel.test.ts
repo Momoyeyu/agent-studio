@@ -197,9 +197,21 @@ describe('beta packaging script contract', () => {
     )
   })
 
-  it('refuses to package directly into system or user Applications directories', () => {
-    for (const dir of ['/Applications', join(homedir(), 'Applications')]) {
+  it('refuses Applications dirs, stable data dir, and their subdirectories', () => {
+    for (const dir of [
+      '/Applications',
+      '/Applications/Agent Studio Beta.app',
+      join(homedir(), 'Applications', 'beta'),
+      join(homedir(), '.agent-studio'),
+      join(homedir(), '.agent-studio', 'dist'),
+    ]) {
       expect(() => runDry(['--out-dir', dir])).toThrow()
+    }
+  })
+
+  it('allows sibling paths that merely share a name prefix with protected dirs', () => {
+    for (const dir of ['/Applications-beta', join(homedir(), '.agent-studio-beta')]) {
+      expect(runDry(['--out-dir', dir]).outDir).toBe(resolve(dir))
     }
   })
 })

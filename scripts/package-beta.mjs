@@ -2,7 +2,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -31,12 +31,20 @@ const resolveGitSha = () => {
   }).trim()
 }
 
+const isSameOrInside = (parent, child) => {
+  const rel = relative(parent, child)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
 const assertSafeOutputDir = (outDir) => {
   const resolved = resolve(outDir)
-  const forbidden = ['/Applications', join(homedir(), 'Applications')]
-  if (forbidden.some((dir) => resolved === resolve(dir))) {
-    throw new Error(`Refusing to package Beta directly into ${resolved}`)
-  }
+  const forbidden = [
+    '/Applications',
+    join(homedir(), 'Applications'),
+    join(homedir(), '.agent-studio'),
+  ]
+  const hit = forbidden.find((dir) => isSameOrInside(resolve(dir), resolved))
+  if (hit) throw new Error(`Refusing to package Beta into protected path ${resolve(hit)}`)
   return resolved
 }
 
@@ -85,6 +93,7 @@ const main = () => {
   run(['electron-vite', 'build'], buildEnv)
   run(builderArgs, buildEnv)
   console.log(JSON.stringify({ channel: 'beta', version: betaVersion, sha, outDir }, null, 2))
+  console.log('Note: out/ now contains a Beta build; run pnpm build before packaging stable.')
 }
 
 main()

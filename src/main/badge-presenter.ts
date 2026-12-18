@@ -1,8 +1,6 @@
 import { app, type BaseWindow } from 'electron'
 import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 
-export const APP_WINDOW_TITLE = 'Agent Studio'
-
 export interface BadgePresentationInput {
   platform: NodeJS.Platform
   dockBadgeEnabled: boolean
