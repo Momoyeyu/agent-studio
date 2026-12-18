@@ -74,8 +74,12 @@ export const refreshEchoStatuses = (
 
 export interface EchoReconcileResult {
   echoes: LocalChatEcho[]
-  matchedItemIds: Set<string>
+  matchedItemIds: ReadonlySet<string>
+  /** Official user item id -> optimistic echo local_id, so the bubble keeps one React key across replacement. */
+  matchedKeys: ReadonlyMap<string, string>
 }
+
+const EMPTY_MATCHED_KEYS: ReadonlyMap<string, string> = new Map()
 
 const sameIdSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
   if (a.size !== b.size) return false
@@ -85,30 +89,44 @@ const sameIdSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
   return true
 }
 
+const sameKeyMap = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean => {
+  if (a.size !== b.size) return false
+  for (const [id, key] of a) {
+    if (b.get(id) !== key) return false
+  }
+  return true
+}
+
 export const reconcileChatEchoes = (
   currentEchoes: readonly LocalChatEcho[],
   items: readonly ChatTimelineItem[],
   previousMatchedIds: ReadonlySet<string>,
-  now: number
+  now: number,
+  previousMatchedKeys: ReadonlyMap<string, string> = EMPTY_MATCHED_KEYS
 ): EchoReconcileResult => {
   const nextEchoes = refreshEchoStatuses(currentEchoes, now)
   const echoesChanged =
     nextEchoes.length !== currentEchoes.length ||
     nextEchoes.some((echo, i) => echo !== currentEchoes[i])
+  const stableEchoes = echoesChanged ? nextEchoes : (currentEchoes as LocalChatEcho[])
   const presentIds = new Set(items.map((item) => item.id))
   const matchedItemIds = new Set<string>()
   for (const id of previousMatchedIds) {
     if (presentIds.has(id)) matchedItemIds.add(id)
   }
-
-  if (nextEchoes.length === 0) {
-    return {
-      echoes: echoesChanged ? nextEchoes : (currentEchoes as LocalChatEcho[]),
-      matchedItemIds: sameIdSet(matchedItemIds, previousMatchedIds)
-        ? new Set(previousMatchedIds)
-        : matchedItemIds,
-    }
+  const matchedKeys = new Map<string, string>()
+  for (const [id, key] of previousMatchedKeys) {
+    if (presentIds.has(id)) matchedKeys.set(id, key)
   }
+  const finalize = (echoes: LocalChatEcho[]): EchoReconcileResult => ({
+    echoes,
+    matchedItemIds: sameIdSet(matchedItemIds, previousMatchedIds)
+      ? previousMatchedIds
+      : matchedItemIds,
+    matchedKeys: sameKeyMap(matchedKeys, previousMatchedKeys) ? previousMatchedKeys : matchedKeys,
+  })
+
+  if (nextEchoes.length === 0) return finalize(stableEchoes)
 
   const consumedEchoIndexes = new Set<number>()
   const userItems = items
@@ -122,20 +140,13 @@ export const reconcileChatEchoes = (
         isEchoTimestampMatch(echo.sent_at, item.created_at, now) &&
         isEchoTextMatch(echo.text, item.text, item.truncated === true)
     )
-    if (matchIndex >= 0) {
-      consumedEchoIndexes.add(matchIndex)
-      matchedItemIds.add(item.id)
-    }
+    if (matchIndex < 0) continue
+    consumedEchoIndexes.add(matchIndex)
+    matchedItemIds.add(item.id)
+    const echo = nextEchoes[matchIndex]
+    if (echo) matchedKeys.set(item.id, echo.local_id)
   }
 
-  if (consumedEchoIndexes.size === 0) {
-    return {
-      echoes: echoesChanged ? nextEchoes : (currentEchoes as LocalChatEcho[]),
-      matchedItemIds,
-    }
-  }
-  return {
-    echoes: nextEchoes.filter((_, index) => !consumedEchoIndexes.has(index)),
-    matchedItemIds,
-  }
+  if (consumedEchoIndexes.size === 0) return finalize(stableEchoes)
+  return finalize(nextEchoes.filter((_, index) => !consumedEchoIndexes.has(index)))
 }

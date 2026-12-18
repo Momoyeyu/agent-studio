@@ -12,15 +12,19 @@ import { ChatProcessGroup } from './ChatProcessGroup.tsx'
 import { SegmentDivider } from './ChatSegmentDivider.tsx'
 import { ChatSystemRow } from './ChatSystemRow.tsx'
 import { ChatThinkingIndicator } from './ChatThinkingIndicator.tsx'
+import { ChatWorkFold } from './ChatWorkFold.tsx'
+import { type ChatBrandProfile, resolveChatBrandProfile } from './chat-brand.ts'
+import { ChatNodeScopeContext } from './chat-disclosure-scope.ts'
 import type { LocalChatEcho } from './chat-echo.ts'
+import { CHAT_STATUS_SLOT_CLASS } from './chat-layout.ts'
 import {
-  buildChatEntries,
   type ChatNodeLookup,
   type ChatTimelineEntry,
   chatDeliveryKey,
   shouldShowTurnIndicator,
 } from './chat-node-messages.ts'
 import { timelineDividerData } from './chat-segment-divider.ts'
+import { buildChatTurns, type ChatTurn, flattenTurnEntries } from './chat-turns.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const CLIPBOARD_REL_RE =
@@ -72,52 +76,91 @@ const EchoStatusIcon = ({ status }: { status: LocalChatEcho['status'] }) => (
   </span>
 )
 
+const PromptActions = ({
+  text,
+  status,
+  onEditPrompt,
+}: {
+  text: string
+  status?: LocalChatEcho['status']
+  onEditPrompt?: (text: string) => void
+}) => (
+  <div className="flex items-center gap-0.5 select-none">
+    {status && <EchoStatusIcon status={status} />}
+    {onEditPrompt && (
+      <IconButton
+        size="xs"
+        tooltip="重新编辑"
+        tooltipSide="top"
+        aria-label="重新编辑"
+        onClick={() => onEditPrompt(text)}
+        className="h-6 w-6 text-faint hover:text-ink"
+      >
+        <Pencil />
+      </IconButton>
+    )}
+    <ChatCopyButton text={text} />
+  </div>
+)
+
 const UserBubble = ({
   text,
   status,
   projectRootDir,
+  brand,
   onEditPrompt,
 }: {
   text: string
   status?: LocalChatEcho['status']
   projectRootDir: string | null
+  brand: ChatBrandProfile
   onEditPrompt?: (text: string) => void
 }) => {
   const images = useMemo(() => extractClipboardPaths(text), [text])
   const blocks = useMemo(() => parseMarkdown(text), [text])
   const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
+  const thumbs = images.length > 0 && (
+    <div className="flex flex-wrap gap-2 select-none">
+      {images.map((rel) => (
+        <ClipboardImageThumb
+          key={rel}
+          filePath={projectRootDir ? `${projectRootDir}/${rel}` : rel}
+          label={rel}
+        />
+      ))}
+    </div>
+  )
+  if (brand.userStyle === 'prompt-strip') {
+    return (
+      <div
+        className="group/prompt flex flex-col gap-1.5 rounded-[var(--as-radius-md)] bg-fill-1 px-3 py-2"
+        data-chat-prompt-style="prompt-strip"
+      >
+        <div className="flex items-start gap-2">
+          <span
+            aria-hidden="true"
+            className="mt-[1px] shrink-0 font-mono text-[14px] leading-relaxed text-[var(--chat-brand)] select-none"
+          >
+            {brand.promptGlyph}
+          </span>
+          <div className="min-w-0 flex-1 space-y-2 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+            <BlockContent blocks={blocks} onOpenLink={openLink} />
+          </div>
+        </div>
+        {thumbs && <div className="pl-5">{thumbs}</div>}
+        <div className="flex justify-end pl-5 opacity-70 transition-opacity group-hover/prompt:opacity-100">
+          <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
+        </div>
+      </div>
+    )
+  }
   return (
-    <div className="flex flex-col items-end gap-1">
-      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+    <div className="flex flex-col items-end gap-1" data-chat-prompt-style="card">
+      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
         <BlockContent blocks={blocks} onOpenLink={openLink} />
       </div>
-      {images.length > 0 && (
-        <div className="flex max-w-[85%] flex-wrap justify-end gap-2 select-none">
-          {images.map((rel) => (
-            <ClipboardImageThumb
-              key={rel}
-              filePath={projectRootDir ? `${projectRootDir}/${rel}` : rel}
-              label={rel}
-            />
-          ))}
-        </div>
-      )}
-      <div className="flex items-center gap-0.5 select-none">
-        {status && <EchoStatusIcon status={status} />}
-        {onEditPrompt && (
-          <IconButton
-            size="xs"
-            tooltip="重新编辑"
-            tooltipSide="top"
-            aria-label="重新编辑"
-            onClick={() => onEditPrompt(text)}
-            className="h-6 w-6 text-faint hover:text-ink"
-          >
-            <Pencil />
-          </IconButton>
-        )}
-        <ChatCopyButton text={text} />
-      </div>
+      {thumbs && <div className="flex max-w-[85%] justify-end">{thumbs}</div>}
+      <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
     </div>
   )
 }
@@ -140,6 +183,8 @@ interface EntryBodyProps {
   entry: ChatTimelineEntry
   projectRootDir: string | null
   nodes: readonly ChatNodeLookup[]
+  brand: ChatBrandProfile
+  live: boolean
   onSelectNode?: (nodeId: string) => void
   onEditPrompt?: (text: string) => void
 }
@@ -148,6 +193,8 @@ const EntryBody = ({
   entry,
   projectRootDir,
   nodes,
+  brand,
+  live,
   onSelectNode,
   onEditPrompt,
 }: EntryBodyProps) => {
@@ -158,19 +205,33 @@ const EntryBody = ({
         hasTrailingError={entry.hasTrailingError}
         nodes={nodes}
         onSelectNode={onSelectNode}
+        disclosureKey={entry.key}
+        live={live}
       />
     )
   }
   const { item } = entry
   if (item.error) return <ChatErrorRow error={item.error} />
   const divider = timelineDividerData(item)
-  if (divider) return <SegmentDivider segment={divider} />
+  if (divider) return <SegmentDivider segment={divider} disclosureKey={`divider:${item.id}`} />
   if (item.outgoing) {
-    return <OutgoingMessageRow outgoing={item.outgoing} nodes={nodes} onSelectNode={onSelectNode} />
+    return (
+      <OutgoingMessageRow
+        outgoing={item.outgoing}
+        nodes={nodes}
+        onSelectNode={onSelectNode}
+        disclosureKey={`outgoing:${item.id}`}
+      />
+    )
   }
   if (item.kind === 'user') {
     return (
-      <UserBubble text={item.text} projectRootDir={projectRootDir} onEditPrompt={onEditPrompt} />
+      <UserBubble
+        text={item.text}
+        projectRootDir={projectRootDir}
+        brand={brand}
+        onEditPrompt={onEditPrompt}
+      />
     )
   }
   if (item.kind === 'assistant') return <AssistantResult item={item} />
@@ -189,65 +250,138 @@ const EntryBody = ({
       </div>
     )
   }
-  return <ChatSystemRow text={item.text} />
+  return <ChatSystemRow text={item.text} disclosureKey={`system:${item.id}`} />
 }
 
+const TurnView = ({
+  turn,
+  projectRootDir,
+  nodes,
+  brand,
+  onSelectNode,
+  onEditPrompt,
+}: {
+  turn: ChatTurn
+  projectRootDir: string | null
+  nodes: readonly ChatNodeLookup[]
+  brand: ChatBrandProfile
+  onSelectNode?: (nodeId: string) => void
+  onEditPrompt?: (text: string) => void
+}) => (
+  <div className="space-y-3" data-chat-turn={turn.kind}>
+    {turn.prompt && (
+      <EntryBody
+        entry={{ key: turn.prompt.id, kind: 'item', item: turn.prompt }}
+        projectRootDir={projectRootDir}
+        nodes={nodes}
+        brand={brand}
+        live={false}
+        onSelectNode={onSelectNode}
+        onEditPrompt={onEditPrompt}
+      />
+    )}
+    {turn.blocks.map((block) =>
+      block.kind === 'work-fold' ? (
+        <ChatWorkFold
+          key={block.key}
+          entries={block.entries}
+          summary={block.summary}
+          workedMs={turn.workedMs}
+          disclosureKey={block.key}
+          nodes={nodes}
+          onSelectNode={onSelectNode}
+        />
+      ) : (
+        <EntryBody
+          key={block.key}
+          entry={block.entry}
+          projectRootDir={projectRootDir}
+          nodes={nodes}
+          brand={brand}
+          live={turn.isLive}
+          onSelectNode={onSelectNode}
+          onEditPrompt={onEditPrompt}
+        />
+      )
+    )}
+  </div>
+)
+
 interface ChatTimelineProps {
+  nodeId?: string
   items: ChatTimelineItem[]
   segments: ChatSessionSegment[]
   echoes: LocalChatEcho[]
   projectRootDir: string | null
   nodes: readonly ChatNodeLookup[]
+  cliFamily?: string | null
   turnActive?: boolean
   onSelectNode?: (nodeId: string) => void
   onEditPrompt?: (text: string) => void
 }
 
 export const ChatTimeline = memo(function ChatTimeline({
+  nodeId,
   items,
   segments,
   echoes,
   projectRootDir,
   nodes,
+  cliFamily,
   turnActive = false,
   onSelectNode,
   onEditPrompt,
 }: ChatTimelineProps) {
-  const entries = useMemo(() => buildChatEntries(items, { turnActive }), [items, turnActive])
+  const turns = useMemo(() => buildChatTurns(items, { turnActive }), [items, turnActive])
+  const brand = useMemo(
+    () => resolveChatBrandProfile({ cliFamily, segments }),
+    [cliFamily, segments]
+  )
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
-  const showTurnIndicator = shouldShowTurnIndicator(entries, turnActive)
+  const showTurnIndicator = shouldShowTurnIndicator(flattenTurnEntries(turns), turnActive)
   let lastSegmentId: string | null = null
 
   return (
-    <div className="space-y-3 select-text">
-      {entries.map((entry) => {
-        const first = entry.kind === 'item' ? entry.item : entry.items[0]
-        const segId = first?.segment_id ?? null
-        const segment = segId && segId !== lastSegmentId ? segmentById.get(segId) : undefined
-        if (segId) lastSegmentId = segId
-        return (
-          <div key={entry.key}>
-            {segment && <SegmentDivider segment={segment} />}
-            <EntryBody
-              entry={entry}
-              projectRootDir={projectRootDir}
-              nodes={nodes}
-              onSelectNode={onSelectNode}
-              onEditPrompt={onEditPrompt}
-            />
+    <ChatNodeScopeContext.Provider value={nodeId ?? null}>
+      <div className="space-y-4 select-text" data-chat-brand={brand.family}>
+        {turns.map((turn) => {
+          const segment =
+            turn.segmentId && turn.segmentId !== lastSegmentId
+              ? segmentById.get(turn.segmentId)
+              : undefined
+          if (turn.segmentId) lastSegmentId = turn.segmentId
+          return (
+            <div key={turn.key} className="space-y-3">
+              {segment && (
+                <SegmentDivider segment={segment} disclosureKey={`segment:${segment.id}`} />
+              )}
+              <TurnView
+                turn={turn}
+                projectRootDir={projectRootDir}
+                nodes={nodes}
+                brand={brand}
+                onSelectNode={onSelectNode}
+                onEditPrompt={onEditPrompt}
+              />
+            </div>
+          )
+        })}
+        {echoes.map((echo) => (
+          <UserBubble
+            key={echo.local_id}
+            text={echo.text}
+            status={echo.status}
+            projectRootDir={projectRootDir}
+            brand={brand}
+            onEditPrompt={onEditPrompt}
+          />
+        ))}
+        {turnActive && (
+          <div className={CHAT_STATUS_SLOT_CLASS} data-chat-status-slot="tail">
+            {showTurnIndicator && <ChatThinkingIndicator />}
           </div>
-        )
-      })}
-      {echoes.map((echo) => (
-        <UserBubble
-          key={echo.local_id}
-          text={echo.text}
-          status={echo.status}
-          projectRootDir={projectRootDir}
-          onEditPrompt={onEditPrompt}
-        />
-      ))}
-      {showTurnIndicator && <ChatThinkingIndicator />}
-    </div>
+        )}
+      </div>
+    </ChatNodeScopeContext.Provider>
   )
 })

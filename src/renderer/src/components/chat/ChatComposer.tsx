@@ -1,7 +1,7 @@
 import { type RefObject, useState } from 'react'
 import { cn } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
-import { removeChatAttachment, setChatDraft, useChatStore } from '../../store-chat.ts'
+import { removeChatAttachment, setChatDraft, useChatComposerState } from '../../store-chat.ts'
 import { ChatComposerAttachments } from './ChatComposerAttachments.tsx'
 import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerStartBanner, ComposerToolbar } from './ChatComposerToolbar.tsx'
@@ -33,8 +33,7 @@ export const ChatComposer = ({
   onStartNode,
   textareaRef,
 }: ChatComposerProps) => {
-  const { draft, attachments } = useChatStore(node.id)
-  const [sending, setSending] = useState(false)
+  const { draft, attachments } = useChatComposerState(node.id)
   const [dragOver, setDragOver] = useState(false)
   const sessionIssue = Boolean(node.session_issue)
   const gate = resolveComposerGate({
@@ -48,7 +47,7 @@ export const ChatComposer = ({
     isLive: gate.canCompose,
     isRunning: gate.isRunning,
     interactionPending,
-    sending,
+    sending: false,
     hasContent,
   })
   const { captureClipboardImage, mentionImage, send } = useChatComposerActions({
@@ -56,10 +55,7 @@ export const ChatComposer = ({
     preset,
     projectRootDir,
     draft,
-    attachments,
     disabled: gate.disabled,
-    sending,
-    setSending,
     textareaRef,
   })
 
@@ -122,7 +118,6 @@ export const ChatComposer = ({
           disabled={gate.disabled}
           action={action}
           nodeId={node.id}
-          sending={sending}
           onPasteImage={() => void captureClipboardImage()}
           onSend={() => void send()}
         />
