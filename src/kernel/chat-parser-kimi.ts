@@ -159,20 +159,50 @@ const parseInteraction = (
   return [{ ...item, ...(state.currentTurnId ? { turnId: state.currentTurnId } : {}) }]
 }
 
+const TURN_END_TYPES = new Set([
+  'turn.ended',
+  'turn.completed',
+  'turn.aborted',
+  'turnend',
+  'stepinterrupted',
+  'prompt.aborted',
+  'prompt.completed',
+])
+
+const resolveTurnId = (rec: JsonObject, payload: JsonObject, state: KimiParseState): string =>
+  asString(rec.turnId ?? rec.turn_id ?? payload.turnId ?? payload.turn_id) || state.currentTurnId
+
+const markTurnCancelled = (
+  rec: JsonObject,
+  payload: JsonObject,
+  state: KimiParseState
+): ParsedChatItem[] => {
+  const turnId = resolveTurnId(rec, payload, state)
+  if (turnId) state.cancelledTurns.add(turnId)
+  if (!turnId || turnId === state.currentTurnId) state.lastAssistant = null
+  return []
+}
+
 const parseTurnEnd = (
   type: string,
+  turnId: string,
   createdAt: number | null,
   sourceId: string,
   state: KimiParseState
 ): ParsedChatItem[] => {
-  const turnId = state.currentTurnId
+  if (type === 'prompt.aborted' && !turnId) return []
   if (turnId) state.turnCompleted.add(turnId)
-  const aborted = /abort|interrupt/i.test(type)
+  const cancelled = turnId !== '' && state.cancelledTurns.delete(turnId)
+  const aborted = cancelled || /abort|interrupt/i.test(type)
   const out: ParsedChatItem[] = []
   if (state.lastAssistant && !aborted) {
     out.push({ ...state.lastAssistant, turnRole: 'final' })
   }
-  if (aborted) out.push(makeText(sourceId, 'system', createdAt, '本轮已中断', state))
+  const alreadyNotified = turnId !== '' && state.interruptNotifiedTurns.has(turnId)
+  if (aborted && !alreadyNotified) {
+    if (turnId) state.interruptNotifiedTurns.add(turnId)
+    out.push(makeText(sourceId, 'system', createdAt, '本轮已中断', state))
+  }
   state.lastAssistant = null
   return out
 }
@@ -268,8 +298,9 @@ const parseKimiEvent = (
       makeText(sourceId, 'system', createdAt, summary, state, { divider: { kind: 'compact' } }),
     ]
   }
-  if (/^(?:turn\.ended|turn\.completed|turn\.aborted|turnend|stepinterrupted)$/.test(type)) {
-    return parseTurnEnd(type, createdAt, sourceId, state)
+  if (/^turn\.cancel(?:led|ed)?$/.test(type)) return markTurnCancelled(rec, payload, state)
+  if (TURN_END_TYPES.has(type)) {
+    return parseTurnEnd(type, resolveTurnId(rec, payload, state), createdAt, sourceId, state)
   }
   return []
 }
@@ -281,6 +312,8 @@ export const createKimiLineParser = (): ((line: string) => ParsedChatItem[]) => 
     currentTurnId: '',
     turnAgent: new Map(),
     turnCompleted: new Set(),
+    cancelledTurns: new Set(),
+    interruptNotifiedTurns: new Set(),
     lastAssistant: null,
   }
   return (line: string) => {
