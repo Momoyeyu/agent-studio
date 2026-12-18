@@ -451,7 +451,7 @@ setInterval(() => {}, 10000);
     }
 
     // Stop worker and verify disk-log history snapshot strips queries and appends mode reset
-    await kernel.service.stopNode(task.id, worker.id)
+    await kernel.pty.stop(worker.id)
     const diskSnap = await kernel.pty.getSnapshotAsync(worker)
     expect(diskSnap.serialized).toBe(false)
     expect(diskSnap.data).not.toContain('\ufffd')

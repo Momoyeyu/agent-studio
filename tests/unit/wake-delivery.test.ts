@@ -7,7 +7,6 @@ import {
 import { PtyLifecycle } from '../../src/kernel/pty-lifecycle.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
-import { StudioService } from '../../src/kernel/service.ts'
 import {
   DisconnectRecovery,
   WakeDelivery,
@@ -224,25 +223,14 @@ describe('WakeDelivery on-demand lifecycle', () => {
     expect(messages.every((m) => m.delivery === 'failed')).toBe(true)
   })
 
-  it('CUA sleep preserves session_id, open segment, and user_stopped=0; only explicit stopNode sets user_stopped=1', async () => {
+  it('CUA sleep preserves session_id, open segment, and user_stopped=0', async () => {
     const db = newDb()
     const { worker } = seed(db)
     const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
-    const service = new StudioService(db, pty, {
-      projects: () => {},
-      tasks: () => {},
-      nodes: () => {},
-      presets: () => {},
-    })
 
     await pty.stop(worker.id)
-    let node = db.getNode(worker.id)
+    const node = db.getNode(worker.id)
     expect(node).toMatchObject({ status: 'stopped', user_stopped: 0, session_id: SID_WORKER })
-    expect(listSessionSegments(db.db, worker.id).some((s) => s.ended_at === null)).toBe(true)
-
-    await service.stopNode('t-1', worker.id)
-    node = db.getNode(worker.id)
-    expect(node).toMatchObject({ status: 'stopped', user_stopped: 1, session_id: SID_WORKER })
     expect(listSessionSegments(db.db, worker.id).some((s) => s.ended_at === null)).toBe(true)
   })
 

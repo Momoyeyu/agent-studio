@@ -610,7 +610,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       name: 'crash-task',
       preset_id: 'rec-idle',
     })
-    await rpc('node.stop', { task_id: task.id, target: root.id })
     const busy = await rpc<AgentNode>('node.recruit', {
       task_id: task.id,
       parent_id: root.id,
@@ -635,13 +634,14 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     })
     const busyPid = await queryPid(stateDir, busy.id)
     const idlePid = await queryPid(stateDir, idle.id)
+    const rootPid = await queryPid(stateDir, root.id)
 
     // Abrupt crash: SIGKILL kernel first so it cannot run graceful shutdown handlers, then kill PTY groups.
     if (child.pid) {
       child.kill('SIGKILL')
       await new Promise<void>((r) => child.once('exit', () => r()))
     }
-    for (const pid of [busyPid, idlePid]) {
+    for (const pid of [rootPid, busyPid, idlePid]) {
       try {
         if (process.platform !== 'win32') process.kill(-pid, 'SIGKILL')
         else process.kill(pid, 'SIGKILL')
@@ -649,7 +649,11 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
         // Already dead.
       }
     }
-    await waitFor(() => !isPidAlive(busyPid) && !isPidAlive(idlePid), 5000)
+    await waitFor(() => !isPidAlive(rootPid) && !isPidAlive(busyPid) && !isPidAlive(idlePid), 5000)
+    // The manual node.stop RPC is gone; mark the idle root stopped so crash recovery only counts busy + idle.
+    const crashDb = new StudioDb(dbPath)
+    crashDb.db.prepare("UPDATE nodes SET status = 'stopped' WHERE id = ?").run(root.id)
+    crashDb.close()
 
     const k2 = await bootKernel(dbPath, stateDir, { autoRestore: true })
     const status = await waitRecoveryFinished(k2)
