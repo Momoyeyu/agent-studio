@@ -19,10 +19,14 @@ export interface KimiParseState {
   currentTurnId: string
   turnAgent: Map<string, string>
   turnCompleted: Set<string>
+  cancelledTurns: Set<string>
+  interruptNotifiedTurns: Set<string>
   lastAssistant: ParsedChatItem | null
 }
 
 const IMPORTED_RE = /<imported_conversation\b[^>]*>([\s\S]*?)<\/imported_conversation>/gi
+const SYSTEM_REMINDER_RE = /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi
+const SYSTEM_REMINDER_ONLY_RE = /^(?:\s*<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>\s*)+$/i
 const NON_HUMAN_ORIGINS = new Set([
   'injection',
   'compaction_summary',
@@ -138,7 +142,7 @@ export const parsePrompt = (
   const rawInput = rec.input ?? rec.content ?? payload.input ?? payload.user_input ?? payload.prompt
   const { text, hasImage } = extractPartsText(rawInput)
   const combined = [text, hasImage ? '[图片]' : ''].filter(Boolean).join('\n\n')
-  if (!combined) return []
+  if (!combined || SYSTEM_REMINDER_ONLY_RE.test(combined)) return []
   beginTurn(rec, payload, state, sourceId)
   const imported = foldImported(combined, sourceId, createdAt, state)
   if (imported.length > 0) return imported
@@ -156,7 +160,10 @@ export const parsePrompt = (
     return [makeText(sourceId, 'user', createdAt, `! ${combined}`, state)]
   }
   if (originKind === 'system_trigger' && asString(origin?.name) !== 'subagent') return []
-  const cleanedText = combined.replace(/<git-context>[\s\S]*?<\/git-context>/gi, '').trim()
+  const cleanedText = combined
+    .replace(/<git-context>[\s\S]*?<\/git-context>/gi, '')
+    .replace(SYSTEM_REMINDER_RE, '')
+    .trim()
   const cleaned = cleanUserText(cleanedText)
   if (!cleaned) return []
   const prefix =
