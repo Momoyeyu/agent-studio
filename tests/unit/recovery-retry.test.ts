@@ -388,7 +388,7 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     }
   })
 
-  it('keeps idle sleeping nodes logically online without eager spawn and preserves session_id', async () => {
+  it('keeps idle sleeping nodes dormant without eager spawn and preserves session_id', async () => {
     vi.useFakeTimers()
     const { db, root, driver, manager } = setup({
       needsContinue: false,
@@ -399,10 +399,21 @@ describe('RecoveryManager bounded retry and failed-entry requeue', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await run
     expect(driver.calls).toEqual({ start: 0, waitReady: 0, sendContinue: 0, waitExit: 0 })
-    expect(db.getRecoveryEntry(root.id)?.state).toBe('restored')
+    expect(db.getRecoveryEntry(root.id)).toMatchObject({ state: 'dormant', error: null })
+    expect(db.listRecoveryEntries().map((entry) => entry.state)).toEqual(['dormant'])
     expect(db.getNode(root.id)).toMatchObject({
       status: 'stopped',
       session_id: 'sess-retry',
+    })
+    expect(manager.getStatus()).toMatchObject({
+      phase: 'completed',
+      total: 1,
+      restored: 0,
+      dormant: 1,
+      continue_targets: 0,
+      continued: 0,
+      failed: 0,
+      skipped: 0,
     })
   })
 

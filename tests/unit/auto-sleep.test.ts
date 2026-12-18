@@ -297,28 +297,30 @@ describe('AutoSleepController', () => {
     expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('deferred_prompt')
     live.deferredPrompts.length = 0
 
-    db.replaceRecoveryEntries([
-      {
-        node_id: worker.id,
-        task_id: worker.task_id,
-        project_id: project.id,
-        node_name: worker.name,
-        source: 'crash',
-        was_status: 'running',
-        needs_continue: false,
-        had_interaction: false,
-        session_id: SESSION_ID,
-        priority: 1,
-        state: 'pending',
-        error: null,
-        captured_at: T0,
-        continued_at: null,
-        updated_at: T0,
-      },
-    ])
+    const recoveryEntry = {
+      node_id: worker.id,
+      task_id: worker.task_id,
+      project_id: project.id,
+      node_name: worker.name,
+      source: 'crash' as const,
+      was_status: 'running' as const,
+      needs_continue: false,
+      had_interaction: false,
+      session_id: SESSION_ID,
+      priority: 1,
+      state: 'pending' as const,
+      error: null,
+      captured_at: T0,
+      continued_at: null,
+      updated_at: T0,
+    }
+    db.replaceRecoveryEntries([recoveryEntry])
     expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('recovery_active')
     await controller.tick()
     expect(pty.isLive(worker.id)).toBe(true)
+
+    db.replaceRecoveryEntries([{ ...recoveryEntry, state: 'dormant' }])
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
 
     db.replaceRecoveryEntries([])
     db.updateNode(worker.id, { session_id: null })
