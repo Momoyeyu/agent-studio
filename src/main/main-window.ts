@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { app, BaseWindow, Menu, WebContentsView } from 'electron'
 import { classifyExternalUrl, IPC } from '../shared/ipc.ts'
+import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 import { openExternalUrl, WINDOWS_TITLE_BAR_OVERLAY } from './ipc.ts'
 
 const moduleDir = resolve(fileURLToPath(new URL('.', import.meta.url)))
@@ -122,7 +123,7 @@ export const createMainSurface = (iconPath: string | undefined): MainSurface => 
     height: 920,
     minWidth: 960,
     minHeight: 600,
-    title: 'Agent Studio',
+    title: BUILD_IDENTITY.appName,
     ...(iconPath ? { icon: iconPath } : {}),
     titleBarStyle: resolveTitleBarStyle(),
     ...(isMac ? { trafficLightPosition: { x: 16, y: 17 } } : {}),

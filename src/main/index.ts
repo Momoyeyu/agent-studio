@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { app, type BaseWindow, type WebContentsView } from 'electron'
 import { IPC } from '../shared/ipc.ts'
+import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 import type { UiSettings, UserReport } from '../shared/types.ts'
 import { createDecisionNotifications } from './decision-notifications.ts'
 import { registerIpcHandlers } from './ipc.ts'
@@ -12,11 +13,11 @@ import { isMainWindowUnfocused, mainWindowFocusState } from './window-state.ts'
 const isMac = process.platform === 'darwin'
 const isWindows = process.platform === 'win32'
 
-app.setName('Agent Studio')
+app.setName(BUILD_IDENTITY.appName)
 if (isWindows) {
-  app.setAppUserModelId('dev.agentstudio.app')
+  app.setAppUserModelId(BUILD_IDENTITY.appId)
 }
-app.setPath('userData', join(app.getPath('appData'), 'agent-studio'))
+app.setPath('userData', join(app.getPath('appData'), BUILD_IDENTITY.userDataDirName))
 
 const gotLock = app.requestSingleInstanceLock()
 
@@ -98,8 +99,9 @@ if (!gotLock) {
     if (isMac && iconPath) {
       app.dock?.setIcon(iconPath)
     }
-    const dbPath =
-      process.env.AGENT_STUDIO_DB ?? join(app.getPath('home'), '.agent-studio', 'studio.db')
+    const studioHome =
+      process.env.AGENT_STUDIO_HOME?.trim() || join(app.getPath('home'), BUILD_IDENTITY.homeDirName)
+    const dbPath = process.env.AGENT_STUDIO_DB ?? join(studioHome, 'studio.db')
     kernel = new KernelClient(
       dbPath,
       (event) => {
@@ -108,7 +110,8 @@ if (!gotLock) {
           mainView.webContents.send(IPC.EVENT, event)
         }
       },
-      () => void notifications.rehydrate()
+      () => void notifications.rehydrate(),
+      studioHome
     )
     installQuitFlow({ getKernel: () => kernel })
     registerIpcHandlers(kernel, () => mainWindow, {
