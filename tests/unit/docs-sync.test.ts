@@ -161,6 +161,10 @@ describe('CLI & skill documentation accuracy', () => {
 
     const implementedHeads = new Set(Object.keys(COMMANDS))
     const docsCommands = extractDocsCommandIds(INDEX_HTML)
+    expect(usageCommands).not.toContain('stop')
+    expect(docsCommands).not.toContain('stop')
+    expect(implementedHeads.has('stop')).toBe(false)
+    expect(CLI_REF_MD).not.toMatch(/studio\s+stop(?:\s|$)/)
     for (const cmd of usageCommands) {
       const head = cmd.split(' ')[0]
       expect(
