@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BETA_APP_ID = 'dev.agentstudio.app.beta'
 const BETA_PRODUCT_NAME = 'Agent Studio Beta'
+const BETA_PLATFORMS = {
+  mac: { flag: '--mac', icon: 'resources/icon-beta.icns' },
+  win: { flag: '--win', icon: 'resources/icon-beta.ico' },
+  linux: { flag: '--linux', icon: 'resources/icon-beta.png' },
+}
 
 const parseArgs = (argv) => {
   const options = { platform: 'mac', target: 'default', outDir: '', dryRun: false }
@@ -55,8 +60,12 @@ const run = (args, env) => {
 
 const main = () => {
   const options = parseArgs(process.argv.slice(2))
-  if (options.platform !== 'mac' && options.platform !== 'win') {
+  const platformSpec = BETA_PLATFORMS[options.platform]
+  if (!platformSpec) {
     throw new Error(`Unsupported platform: ${options.platform}`)
+  }
+  if (!existsSync(join(REPO_ROOT, platformSpec.icon))) {
+    throw new Error(`Missing ${platformSpec.icon}; run pnpm icons:beta first`)
   }
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
   const baseVersion = String(pkg.version).split('-')[0]
@@ -75,10 +84,10 @@ const main = () => {
   }
   const builderArgs = [
     'electron-builder',
-    options.platform === 'win' ? '--win' : '--mac',
+    platformSpec.flag,
     ...(options.target === 'default' ? [] : [options.target]),
     '--config',
-    'electron-builder.yml',
+    'electron-builder-beta.yml',
     `-c.appId=${BETA_APP_ID}`,
     `-c.productName=${BETA_PRODUCT_NAME}`,
     `-c.directories.output=${outDir}`,

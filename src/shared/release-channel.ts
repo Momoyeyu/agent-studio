@@ -36,6 +36,16 @@ export const resolveReleaseIdentity = (channel: ReleaseChannel): ReleaseIdentity
   }
 }
 
+export const resolveAppIconNames = (
+  isBeta: boolean,
+  platform: NodeJS.Platform | string
+): readonly string[] => {
+  const stableNames = platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png']
+  if (!isBeta) return stableNames
+  const betaNames = platform === 'win32' ? ['icon-beta.ico', 'icon-beta.png'] : ['icon-beta.png']
+  return [...betaNames, ...stableNames]
+}
+
 export const BUILD_CHANNEL: ReleaseChannel = resolveReleaseChannel(
   typeof __AGENT_STUDIO_CHANNEL__ === 'string' ? __AGENT_STUDIO_CHANNEL__ : undefined
 )
