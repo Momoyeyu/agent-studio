@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { cn } from '@/ui'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
 import { type SegmentDividerData, segmentDividerTitle } from './chat-segment-divider.ts'
 
 const SegmentNoteCard = ({ note }: { note: string }) => {
@@ -18,8 +19,14 @@ const SegmentNoteCard = ({ note }: { note: string }) => {
   )
 }
 
-export const SegmentDivider = ({ segment }: { segment: SegmentDividerData }) => {
-  const [open, setOpen] = useState(false)
+export const SegmentDivider = ({
+  segment,
+  disclosureKey,
+}: {
+  segment: SegmentDividerData
+  disclosureKey?: string
+}) => {
+  const { open, toggle } = useChatRowDisclosure(disclosureKey)
   const note = segment.note?.trim() ? segment.note : null
   return (
     <div className="my-3 flex flex-col items-center gap-2">
@@ -27,7 +34,7 @@ export const SegmentDivider = ({ segment }: { segment: SegmentDividerData }) => 
         type="button"
         disabled={!note}
         aria-expanded={note ? open : undefined}
-        onClick={() => note && setOpen((v) => !v)}
+        onClick={() => note && toggle()}
         className={cn(
           'flex items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-faint select-none',
           note ? 'cursor-pointer hover:text-muted' : 'cursor-default'

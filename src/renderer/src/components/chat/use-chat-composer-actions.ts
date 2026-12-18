@@ -6,12 +6,11 @@ import { api } from '../../api.ts'
 import {
   addChatAttachment,
   type ChatAttachment,
-  clearChatAttachments,
-  enqueueChatEcho,
-  getNodeChatState,
+  getChatAttachments,
   setChatDraft,
 } from '../../store-chat.ts'
-import { insertImageRef, serializeDraftWithImages } from './chat-image-refs.ts'
+import { insertImageRef } from './chat-image-refs.ts'
+import { submitChatDraft } from './composer-send.ts'
 
 export const formatAttachmentPath = (
   att: ChatAttachment,
@@ -37,20 +36,14 @@ export const useChatComposerActions = ({
   preset,
   projectRootDir,
   draft,
-  attachments,
   disabled,
-  sending,
-  setSending,
   textareaRef,
 }: {
   node: AgentNode
   preset: CommandPreset | undefined
   projectRootDir: string | null
   draft: string
-  attachments: ChatAttachment[]
   disabled: boolean
-  sending: boolean
-  setSending: (next: boolean) => void
   textareaRef: RefObject<HTMLTextAreaElement | null>
 }) => {
   const toast = useToast()
@@ -86,34 +79,18 @@ export const useChatComposerActions = ({
     })
   }
 
-  const send = async () => {
-    if (disabled || sending) return
-    const imagePaths = attachments.map((att) =>
+  const send = async (): Promise<void> => {
+    if (disabled) return
+    const imagePaths = getChatAttachments(node.id).map((att) =>
       formatAttachmentPath(att, node, preset, projectRootDir)
     )
-    const body = serializeDraftWithImages(draft, imagePaths)
-    if (!body) return
-    setSending(true)
-    if (getNodeChatState(node.id).capability !== 'terminal_fallback') {
-      enqueueChatEcho(node.id, body)
-    }
-    setChatDraft(node.id, '')
-    clearChatAttachments(node.id)
-    try {
-      await api.sendMessage({
-        task_id: node.task_id,
-        from_node_id: null,
-        targets: [node.id],
-        body,
-        kind: 'user',
-        auto_start: true,
-      })
-    } catch {
-      toast.error('消息发送失败，请重试')
-      if (!getNodeChatState(node.id).draft) setChatDraft(node.id, draft)
-    } finally {
-      setSending(false)
-    }
+    await submitChatDraft({
+      taskId: node.task_id,
+      nodeId: node.id,
+      imagePaths,
+      sendMessage: (input) => api.sendMessage({ ...input }),
+      onError: () => toast.error('消息发送失败，请重试'),
+    })
   }
 
   return { captureClipboardImage, mentionImage, send }

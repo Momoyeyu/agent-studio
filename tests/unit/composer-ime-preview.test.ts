@@ -10,6 +10,7 @@ import {
   tokenizeComposerInline,
 } from '../../src/renderer/src/components/chat/composer-markdown.ts'
 import {
+  COMPOSER_COMPOSING_SEGMENT_CLASS,
   COMPOSER_MIN_HEIGHT,
   composerTextareaOverlayClass,
   measureTextareaHeight,
@@ -261,10 +262,8 @@ describe('composer IME anti-flicker source contracts', () => {
   })
 
   it('masks the native marked-text highlight with an opaque background without shifting glyph metrics', () => {
-    const match = previewSource.match(/COMPOSING_SEGMENT_CLASS\s*=\s*'([^']+)'/)
-    expect(match).not.toBeNull()
-    const classes = match?.[1] ?? ''
-    const tokens = classes.split(/\s+/)
+    expect(previewSource).toContain('COMPOSER_COMPOSING_SEGMENT_CLASS')
+    const tokens = COMPOSER_COMPOSING_SEGMENT_CLASS.split(/\s+/)
     expect(tokens).toContain('underline')
     expect(tokens).toContain('bg-selected')
     expect(tokens).toContain('text-ink')

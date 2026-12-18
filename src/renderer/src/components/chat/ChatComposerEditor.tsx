@@ -1,8 +1,13 @@
-import type { RefObject } from 'react'
+import { type RefObject, useState } from 'react'
 import { cn, Textarea } from '@/ui'
 import { ChatComposerPreview } from './ChatComposerPreview.tsx'
 import { ChatImageMentionPopup } from './ChatImageMentionPopup.tsx'
-import { composerTextareaOverlayClass } from './composer-preview.ts'
+import {
+  COMPOSER_FIELD_SIZING_CLASS,
+  COMPOSER_TEXT_METRICS_CLASS,
+  composerTextareaOverlayClass,
+  supportsFieldSizing,
+} from './composer-preview.ts'
 import { useComposerEditor } from './use-composer-editor.ts'
 
 interface ChatComposerEditorProps {
@@ -30,6 +35,7 @@ export const ChatComposerEditor = ({
   onPasteImage,
   onSend,
 }: ChatComposerEditorProps) => {
+  const [nativeFieldSizing] = useState(supportsFieldSizing)
   const { previewRef, height, showPreview, compositionRange, mentions, textareaHandlers } =
     useComposerEditor({
       draft,
@@ -37,6 +43,7 @@ export const ChatComposerEditor = ({
       readOnly,
       canSend,
       attachmentCount,
+      nativeFieldSizing,
       textareaRef,
       onDraftChange,
       onPasteImage,
@@ -62,7 +69,9 @@ export const ChatComposerEditor = ({
         style={height ? { height: `${height}px` } : undefined}
         {...textareaHandlers}
         className={cn(
-          'as-scroll relative min-h-[44px] resize-none whitespace-pre-wrap break-words border-0 bg-transparent px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal shadow-none focus:ring-0',
+          'as-scroll relative block min-h-[44px] resize-none overflow-y-auto border-0 bg-transparent shadow-none focus:ring-0 disabled:opacity-100',
+          COMPOSER_TEXT_METRICS_CLASS,
+          nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS,
           composerTextareaOverlayClass(draft)
         )}
       />

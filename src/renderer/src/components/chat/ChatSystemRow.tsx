@@ -1,10 +1,17 @@
 import { ChevronDown, ChevronRight, Mail } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { cn } from '@/ui'
+import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
 import { parseSystemDelivery } from './chat-system.ts'
 
-export const ChatSystemRow = ({ text }: { text: string }) => {
-  const [open, setOpen] = useState(false)
+export const ChatSystemRow = ({
+  text,
+  disclosureKey,
+}: {
+  text: string
+  disclosureKey?: string
+}) => {
+  const { open, toggle } = useChatRowDisclosure(disclosureKey)
   const delivery = useMemo(() => parseSystemDelivery(text), [text])
 
   if (!delivery) {
@@ -20,7 +27,7 @@ export const ChatSystemRow = ({ text }: { text: string }) => {
     <div className="max-w-full text-[12px]">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         aria-expanded={open}
         className="flex w-full min-w-0 items-center gap-1.5 rounded-[var(--as-radius-sm)] px-1 py-0.5 text-left text-faint transition-colors select-none hover:bg-fill-1 hover:text-muted"
       >
