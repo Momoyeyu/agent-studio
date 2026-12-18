@@ -8,6 +8,7 @@ import { createClaudeLineParser } from '../../src/kernel/chat-parser-claude.ts'
 import {
   createToolCall,
   extractOversizedLineHint,
+  hashId,
   MAX_DELIVERY_BODY_BYTES,
 } from '../../src/kernel/chat-parser-utils.ts'
 import { ChatTimelineService } from '../../src/kernel/chat-timeline.ts'
@@ -151,6 +152,121 @@ describe('Bug B: Claude attachment, queue-operation, oversized lines, outgoing b
     )
     expect(directAbsorb[0]).toMatchObject({ kind: 'user', text: '直接插入当前轮次' })
     expect(parser(userLine('u-formal-4', '直接插入当前轮次'))).toEqual([])
+  })
+
+  it('aligns <pasted_content> queue keys across queued_command, remove/cancel, and absorbed_mid_turn', () => {
+    const parser = createClaudeLineParser()
+    const originalA = 'BURST-4 code block:\n\nts\nconst x = 1\nexport default x'
+    const wrappedA = `<pasted_content id="ad69">\n${originalA}\n</pasted_content id="ad69">`
+    const excerptA = originalA.replace(/\s+/g, ' ')
+
+    const queued = parser(
+      JSON.stringify({
+        type: 'attachment',
+        uuid: '11111111-1111-4111-8111-111111111111',
+        timestamp: TS,
+        attachment: { type: 'queued_command', command: wrappedA },
+      })
+    )
+    expect(queued).toEqual([
+      expect.objectContaining({
+        sourceId: 'queue:11111111-1111-4111-8111-111111111111',
+        kind: 'user',
+        text: originalA,
+      }),
+    ])
+
+    const removed = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'remove',
+        uuid: '22222222-2222-4222-8222-222222222222',
+        timestamp: TS,
+        content: wrappedA,
+      })
+    )
+    expect(removed).toEqual([
+      expect.objectContaining({
+        sourceId: 'queue-op:22222222-2222-4222-8222-222222222222',
+        kind: 'system',
+        text: `已取消排队消息：${excerptA}`,
+      }),
+    ])
+
+    // Re-enqueue after remove must not reuse the removed queued_command sourceId.
+    const requeued = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'enqueue',
+        id: 'q-retry',
+        timestamp: TS,
+        content: wrappedA,
+      })
+    )
+    expect(requeued).toEqual([
+      expect.objectContaining({ sourceId: 'queue:q-retry', kind: 'user', text: originalA }),
+    ])
+
+    // Cancel without an explicit id derives opId from the unwrapped clean key.
+    const cancelled = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'cancel',
+        timestamp: TS,
+        content: wrappedA,
+      })
+    )
+    expect(cancelled[0]).toMatchObject({
+      sourceId: `queue-op:${hashId(excerptA)}`,
+      kind: 'system',
+      text: `已取消排队消息：${excerptA}`,
+    })
+
+    // Empty text with an explicit id still cancels with an excerpt-free system row.
+    const emptyCancel = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'remove',
+        id: 'q-empty',
+        timestamp: TS,
+        content: '',
+      })
+    )
+    expect(emptyCancel[0]).toMatchObject({
+      sourceId: 'queue-op:q-empty',
+      kind: 'system',
+      text: '已取消排队消息',
+    })
+
+    const originalB = '前缀说明\nconst b = 2\n后缀'
+    const wrappedB = `<pasted_content id="p2">\n${originalB}\n</pasted_content id="p2">`
+    const absorbed = parser(
+      JSON.stringify({
+        type: 'queue-operation',
+        operation: 'absorbed_mid_turn',
+        id: 'q-abs',
+        timestamp: TS,
+        content: wrappedB,
+      })
+    )
+    expect(absorbed).toEqual([
+      expect.objectContaining({ sourceId: 'queue:q-abs', kind: 'user', text: originalB }),
+    ])
+    expect(parser(userLine('33333333-3333-4333-8333-333333333333', wrappedB))).toEqual([])
+
+    // queued_command landing directly as a formal user record dedupes by the same clean key.
+    const originalC = '直接落座\nconst c = 3'
+    const wrappedC = `<pasted_content id="p3">\n${originalC}\n</pasted_content>`
+    const queuedC = parser(
+      JSON.stringify({
+        type: 'attachment',
+        uuid: '44444444-4444-4444-8444-444444444444',
+        timestamp: TS,
+        attachment: { type: 'queued_command', command: wrappedC },
+      })
+    )
+    expect(queuedC[0]).toMatchObject({ kind: 'user', text: originalC })
+    expect(parser(userLine('55555555-5555-4555-8555-555555555555', wrappedC))).toEqual([])
   })
 
   it('extracts a redacted hint for >512KB user lines without emitting base64', () => {

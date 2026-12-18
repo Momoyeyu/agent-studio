@@ -4,6 +4,7 @@ import { parseCodexLine } from '../../src/kernel/chat-parser-codex.ts'
 import { parseGeminiDocument, parseGeminiLine } from '../../src/kernel/chat-parser-gemini.ts'
 import {
   cleanCompactSummary,
+  cleanUserText,
   extractOversizedLineHint,
   MAX_FIELD_BYTES,
 } from '../../src/kernel/chat-parser-utils.ts'
@@ -127,6 +128,104 @@ describe('Claude transcript parser', () => {
         divider: { kind: 'compact' },
       },
     ])
+  })
+
+  it('unwraps <pasted_content> across pure, mixed, multi, CRLF, unclosed, and literal-tag inputs', () => {
+    const burst = 'BURST-4 code block:\n\nts\nconst x = 1\nexport default x'
+    const wrapped = `<pasted_content id="ad69">\n${burst}\n</pasted_content id="ad69">`
+    expect(cleanUserText(wrapped)).toEqual({ kind: 'user', text: burst })
+
+    const mixed = `请解释：\n<pasted_content id="p1">\n  const a = 1\n\n  export { a }\n</pasted_content id="p1">\n谢谢`
+    expect(cleanUserText(mixed)?.text).toBe('请解释：\n  const a = 1\n\n  export { a }\n谢谢')
+    expect(cleanUserText('看 <PASTED_CONTENT>inline</PASTED_CONTENT> 这里')?.text).toBe(
+      '看 inline 这里'
+    )
+
+    const paddedMixed = `A\n<pasted_content id="pad">\n\nfirst\n\n\n</pasted_content>\nB`
+    expect(cleanUserText(paddedMixed)?.text).toBe('A\n\nfirst\n\n\nB')
+
+    const multi =
+      '<pasted_content id="1">\nfirst\n</pasted_content>\n中间\n' +
+      '<pasted_content id="2">\nsecond\n</pasted_content id="2">'
+    expect(cleanUserText(multi)?.text).toBe('first\n中间\nsecond')
+
+    const crlf = '<pasted_content id="w">\r\nline1\r\n\r\n  line2\r\n</pasted_content id="w">'
+    expect(cleanUserText(crlf)?.text).toBe('line1\n\n  line2')
+
+    const unclosed = '展示未闭合 <pasted_content id="x">\nconst y = 2'
+    expect(cleanUserText(unclosed)?.text).toBe(unclosed)
+
+    const literalCode = 'const s = "<pasted_content id=\\"fake\\">"\nconst end = 1'
+    expect(
+      cleanUserText(`<pasted_content id="real">\n${literalCode}\n</pasted_content id="real">`)?.text
+    ).toBe(literalCode)
+  })
+
+  it('keeps environment_context, user_instructions, CLI noise, and studio envelopes intact with pasted content', () => {
+    expect(
+      cleanUserText(
+        '<environment_context><cwd>/repo</cwd></environment_context>\n' +
+          '<user_instructions>rule</user_instructions>\n' +
+          '<pasted_content id="a">\nconst x = 1\n</pasted_content id="a">'
+      )?.text
+    ).toBe('const x = 1')
+    expect(
+      cleanUserText(
+        '<command-message>compact</command-message><command-name>/compact</command-name>' +
+          '<command-args></command-args><local-command-stdout>ok</local-command-stdout>' +
+          '<local-command-caveat>c</local-command-caveat>'
+      )
+    ).toBeNull()
+    expect(cleanUserText('<local-command>ls</local-command>')).toBeNull()
+    const envelope = cleanUserText(
+      '<studio-message from="Boss" from_id="n-1" kind="send">关注 <pasted_content> 标签</studio-message>'
+    )
+    expect(envelope?.kind).toBe('system')
+    expect(envelope?.text).toBe('消息投递（Boss）：关注 <pasted_content> 标签')
+    expect(envelope?.deliveries).toHaveLength(1)
+  })
+
+  it('parses single-turn string and array text blocks with <pasted_content> back to original text', () => {
+    const original = 'BURST-4 code block:\n\nts\nconst x = 1\nexport default x'
+    const wrapped = `<pasted_content id="ad69">\n${original}\n</pasted_content id="ad69">`
+    const stringItems = parseClaudeLine(
+      JSON.stringify({
+        type: 'user',
+        uuid: '11111111-1111-4111-8111-111111111111',
+        timestamp: TS,
+        message: { role: 'user', content: wrapped },
+      })
+    )
+    expect(stringItems).toEqual([
+      {
+        sourceId: '11111111-1111-4111-8111-111111111111',
+        kind: 'user',
+        created_at: Date.parse(TS),
+        text: original,
+      },
+    ])
+
+    const arrayItems = parseClaudeLine(
+      JSON.stringify({
+        type: 'user',
+        uuid: '22222222-2222-4222-8222-222222222222',
+        timestamp: TS,
+        message: {
+          role: 'user',
+          content: [
+            { type: 'text', text: wrapped },
+            { type: 'image', source: { type: 'base64', data: 'REDACTED_BASE64' } },
+          ],
+        },
+      })
+    )
+    expect(arrayItems).toHaveLength(1)
+    expect(arrayItems[0]).toMatchObject({
+      sourceId: '22222222-2222-4222-8222-222222222222',
+      kind: 'user',
+      text: `${original}\n\n[image]`,
+    })
+    expect(JSON.stringify(arrayItems)).not.toContain('REDACTED_BASE64')
   })
 
   it('pairs compact_boundary with the continuation summary and strips harness meta blocks', () => {
