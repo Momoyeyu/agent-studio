@@ -4,6 +4,7 @@ import { stripAnsi } from '../../src/kernel/ansi.ts'
 import { probeComposerDraft } from '../../src/kernel/composer-draft-probe.ts'
 import { extractHeadlessViewportText } from '../../src/kernel/headless-text.ts'
 import { analyzeRenderedScreen } from '../../src/kernel/interaction-prompt.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 const COLS = 56
 
@@ -55,6 +56,35 @@ describe('probeComposerDraft', () => {
 
   it('detects plain default-foreground unsubmitted text', async () => {
     const term = await render(boxedComposer([pad(' ❯ fix the flaky reconnect test')]))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
+  })
+
+  it('ignores canonical-mode ECHOCTL caret echoes from standalone Esc and control keys', async () => {
+    const cooked = await render(
+      `\r\nADV_READY[recent-key] 11111111-2222-3333-4444-555555555555\r\n❯ ${'^['.repeat(18)}`
+    )
+    expect(probeComposerDraft(cooked)).toEqual({ hasDraft: false })
+    expect(
+      analyzeRenderedScreen(
+        extractHeadlessViewportText(cooked),
+        PUBLIC_CLI_CAPABILITIES.claude ?? null
+      ).ready
+    ).toBe(true)
+
+    const mixedControls = await render(boxedComposer([pad(' ❯ ^C^[^?')]))
+    expect(probeComposerDraft(mixedControls)).toEqual({ hasDraft: false })
+  })
+
+  it('ignores caret echoes split across a wrapped composer line', async () => {
+    const term = await render(`\r\nADV_READY[narrow]\r\n❯  ${'^['.repeat(30)}`)
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+  })
+
+  it.each([
+    ['regex anchor after caret', '^[a-z]+$'],
+    ['typed draft before Esc echo', 'hello^['],
+  ])('still detects real text mixed with caret pairs (%s)', async (_label, draft) => {
+    const term = await render(`\r\nADV_READY[recent-key]\r\n❯ ${draft}`)
     expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'text' })
   })
 

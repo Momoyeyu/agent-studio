@@ -23,6 +23,9 @@ const PROMPT_CHAR_RE = /^[>❯›]$/
 const COMPOSER_FRAME_CHAR_RE = /^[╭│]$/
 const QUEUED_HINT_RE =
   /(?:\bqueued\b|\bqueue[ds]?\s+(?:message|prompt|for)|press\s+ctrl[+-]x|ctrl[+-]s\s+to\s+(?:queue|send))/i
+// Canonical-mode PTYs (ECHOCTL) echo control keys such as Esc/Ctrl+C as literal caret pairs
+// (`^[`, `^C`, `^?`) after the prompt; a composer holding only those echoes has no real draft.
+const CARET_CONTROL_ECHO_ONLY_RE = /^(?:\^[@-_?])+$/
 
 const isGrayPlaceholderColor = (mode: number, color: number): boolean => {
   if (mode === CM_P16) return color === 8
@@ -89,17 +92,19 @@ const scanComposerLine = (
   startCol: number,
   endCol: number,
   skipTrailingPipe: boolean,
-  composerDimmed: boolean
-): ComposerDraftReason | null => {
+  composerDimmed: boolean,
+  textParts: string[]
+): 'chip' | null => {
   if (!line) return null
   for (let x = startCol; x < endCol; x += 1) {
     const cell = line.getCell(x)
     if (!cell) break
     const chars = cell.getChars()
     const width = Math.max(1, cell.getWidth())
-    if (skipTrailingPipe && isTrailingPipe(line, x, width, chars)) return null
+    if (skipTrailingPipe && isTrailingPipe(line, x, width, chars)) break
     const reason = isRealInputCell(cell, chars, composerDimmed)
-    if (reason) return reason
+    if (reason === 'chip') return 'chip'
+    if (reason === 'text') textParts.push(chars)
     x += width - 1
   }
   return null
@@ -196,6 +201,7 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
     if (QUEUED_HINT_RE.test(nonEmpty[i] ?? '')) return { hasDraft: true, reason: 'queued' }
   }
   const composerDimmed = detectComposerDimmed(window, nonEmpty, lineAt, screen.cols)
+  const textParts: string[] = []
   for (let i = window.start; i <= window.end; i += 1) {
     const line = lineAt(i)
     const text = nonEmpty[i] ?? ''
@@ -203,8 +209,11 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
     const boxed = window.rightCol > window.leftCol && window.leftCol >= 0
     const startCol = boxed ? Math.max(promptCol, window.leftCol + 1) : promptCol
     const endCol = boxed ? Math.min(screen.cols, window.rightCol) : screen.cols
-    const reason = scanComposerLine(line, startCol, endCol, !boxed, composerDimmed)
-    if (reason) return { hasDraft: true, reason }
+    if (scanComposerLine(line, startCol, endCol, !boxed, composerDimmed, textParts)) {
+      return { hasDraft: true, reason: 'chip' }
+    }
   }
-  return { hasDraft: false }
+  const draftText = textParts.join('').replace(/\s+/g, '')
+  if (!draftText || CARET_CONTROL_ECHO_ONLY_RE.test(draftText)) return { hasDraft: false }
+  return { hasDraft: true, reason: 'text' }
 }
