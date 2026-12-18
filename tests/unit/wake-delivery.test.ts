@@ -269,9 +269,9 @@ describe('WakeDelivery on-demand lifecycle', () => {
     const { delivery } = makeDelivery(db, pty)
 
     const pending = [
-      delivery.sendTerminalInput(worker.id, 'x'.repeat(2000), { allowSessionIssue: true }),
-      delivery.sendTerminalInput(worker.id, 'y'.repeat(2000), { allowSessionIssue: true }),
-      delivery.sendTerminalInput(worker.id, 'z'.repeat(2000), { allowSessionIssue: true }),
+      delivery.sendTerminalInput(worker.id, 'x'.repeat(2000)),
+      delivery.sendTerminalInput(worker.id, 'y'.repeat(2000)),
+      delivery.sendTerminalInput(worker.id, 'z'.repeat(2000)),
     ]
     await Promise.resolve()
     expect(pty.writeInput).not.toHaveBeenCalled()
@@ -284,14 +284,74 @@ describe('WakeDelivery on-demand lifecycle', () => {
     pty.writeInput = vi.fn()
     db.updateNode(worker.id, { session_issue: 'missing_transcript' })
     const failing = makeDelivery(db, { ...pty, isLive: () => false }).delivery
-    await expect(
-      failing.sendTerminalInput(worker.id, 'keystroke', { allowSessionIssue: false })
-    ).rejects.toThrow('session_issue:missing_transcript')
+    await expect(failing.sendTerminalInput(worker.id, 'keystroke')).rejects.toThrow(
+      'session_issue:missing_transcript'
+    )
     expect(pty.writeInput).not.toHaveBeenCalled()
     expect(pty.appendNotice).toHaveBeenCalledWith(
       expect.objectContaining({ id: worker.id }),
       expect.stringContaining('session_issue:missing_transcript')
     )
+  })
+
+  it('blocks terminal input on spawn_fault nodes, keeps the issue, and writes a clear unsent notice', async () => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const detail =
+      'API Error: connect ECONNREFUSED 127.0.0.1:18765\nCheck that the local daemon is running.'
+    db.updateNode(worker.id, { session_issue: 'spawn_fault', session_issue_detail: detail })
+    const { pty } = makePty(db)
+    const { delivery } = makeDelivery(db, pty)
+
+    await expect(delivery.sendTerminalInput(worker.id, 'echo RC\r')).rejects.toThrow(
+      'session_issue:spawn_fault'
+    )
+    expect(pty.start).not.toHaveBeenCalled()
+    expect(pty.writeInput).not.toHaveBeenCalled()
+    expect(pty.submitPrompt).not.toHaveBeenCalled()
+    expect(db.getNode(worker.id)).toMatchObject({
+      status: 'stopped',
+      session_issue: 'spawn_fault',
+      session_issue_detail: detail,
+    })
+    expect(pty.appendNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ id: worker.id }),
+      expect.stringMatching(/唤醒失败：.*session_issue:spawn_fault.*未发送本次输入/)
+    )
+    expect(pty.appendNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ id: worker.id }),
+      expect.stringContaining('重试启动')
+    )
+  })
+
+  it('blocks human and agent chat messages on every session_issue without starting or clearing it', async () => {
+    const issues = ['spawn_fault', 'missing_transcript', 'owner_conflict'] as const
+    for (const issue of issues) {
+      const db = newDb()
+      const { leader, worker } = seed(db)
+      db.updateNode(worker.id, { session_issue: issue, session_issue_detail: `detail-${issue}` })
+      const { delivery, pty } = makeDelivery(db)
+      const target = db.getNode(worker.id) ?? worker
+
+      const human = await sendVia(db, delivery, target, null, 'user', 'hello from user')
+      expect(human, `human on ${issue}`).toMatchObject({
+        delivery: 'failed',
+        reason: `session_issue:${issue}`,
+      })
+      const agent = await sendVia(db, delivery, target, leader, 'send', 'hello from agent')
+      expect(agent, `agent on ${issue}`).toMatchObject({
+        delivery: 'failed',
+        reason: `session_issue:${issue}`,
+      })
+      expect(pty.start).not.toHaveBeenCalled()
+      expect(pty.submitPrompt).not.toHaveBeenCalled()
+      expect(db.getNode(worker.id), `issue ${issue}`).toMatchObject({
+        status: 'stopped',
+        session_issue: issue,
+        session_issue_detail: `detail-${issue}`,
+      })
+      expect(db.listMessages('t-1', worker.id).every((m) => m.delivery === 'failed')).toBe(true)
+    }
   })
 })
 

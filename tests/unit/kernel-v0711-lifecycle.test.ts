@@ -209,4 +209,93 @@ describe('v0.7.11 kernel manual-stop retirement', () => {
       db.close()
     }
   })
+
+  it('blocks desktop terminal input and human sends on spawn_fault while explicit recovery still starts', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-v0711-spawn-fault-'))
+    tempDirs.push(dir)
+    const db = new StudioDb(':memory:')
+    try {
+      const { pty, service, startSpy, stopSpy, submitSpy } = bindService(db)
+      const project = service.createProject({ name: 'terminal-fault', root_dir: dir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'terminal-fault-task',
+        preset_id: 'claude',
+      })
+      const worker = await service.recruit(
+        {
+          task_id: task.id,
+          parent_id: root.id,
+          name: 'worker',
+          preset_id: 'claude',
+          start: false,
+        },
+        root.id
+      )
+      const detail = 'API Error: connect ECONNREFUSED 127.0.0.1:18765'
+      db.updateNode(worker.id, {
+        status: 'stopped',
+        session_issue: 'spawn_fault',
+        session_issue_detail: detail,
+      })
+      startSpy.mockClear()
+      const noticeSpy = vi.spyOn(pty, 'appendNotice')
+
+      await expect(service.terminalInput(worker.id, 'echo RC\r', null)).rejects.toThrow(
+        'session_issue:spawn_fault'
+      )
+      expect(startSpy).not.toHaveBeenCalled()
+      expect(noticeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: worker.id }),
+        expect.stringMatching(/唤醒失败：.*session_issue:spawn_fault.*未发送本次输入/)
+      )
+      expect(noticeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ id: worker.id }),
+        expect.stringContaining('重试启动')
+      )
+      expect(db.getNode(worker.id)).toMatchObject({
+        status: 'stopped',
+        session_issue: 'spawn_fault',
+        session_issue_detail: detail,
+      })
+      await expect(service.terminalInput(worker.id, 'echo RC\r', root.id)).rejects.toThrow(
+        'session_issue:spawn_fault'
+      )
+      expect(startSpy).not.toHaveBeenCalled()
+      expect(db.getNode(worker.id)).toMatchObject({
+        status: 'stopped',
+        session_issue: 'spawn_fault',
+        session_issue_detail: detail,
+      })
+
+      const human = await service.send({
+        task_id: task.id,
+        from_node_id: null,
+        targets: [worker.id],
+        body: 'hello',
+        kind: 'user',
+      })
+      expect(human[0]).toMatchObject({
+        node_id: worker.id,
+        delivery: 'failed',
+        reason: 'session_issue:spawn_fault',
+      })
+      expect(startSpy).not.toHaveBeenCalled()
+      expect(submitSpy).not.toHaveBeenCalled()
+      expect(db.getNode(worker.id)).toMatchObject({
+        status: 'stopped',
+        session_issue: 'spawn_fault',
+        session_issue_detail: detail,
+      })
+
+      await service.startNode(task.id, worker.id)
+      expect(startSpy).toHaveBeenCalledWith(worker.id)
+      startSpy.mockClear()
+      await service.restartNode(task.id, worker.id)
+      expect(stopSpy).toHaveBeenCalledWith(worker.id)
+      expect(startSpy).toHaveBeenCalledWith(worker.id, undefined)
+    } finally {
+      db.close()
+    }
+  })
 })
