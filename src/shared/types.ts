@@ -1,5 +1,6 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
+import type { ReleaseChannel } from './release-channel.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
 
 export * from './chat-types.ts'
@@ -11,6 +12,14 @@ export * from './worktree.ts'
 export type NodeRole = 'leader' | 'worker'
 export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
 export type DetectedModelSource = 'config' | 'session'
+
+export interface AppInfo {
+  version: string
+  display_version: string
+  channel: ReleaseChannel
+  app_name: string
+  platform: string
+}
 
 export type PermissionMode =
   | 'default'
