@@ -178,6 +178,7 @@ export const migrateSessionIssue = (db: DatabaseSync): void => {
   if (!cols.some((col) => col.name === 'keep_awake')) {
     db.exec('ALTER TABLE nodes ADD COLUMN keep_awake INTEGER NOT NULL DEFAULT 0')
   }
+  db.prepare('UPDATE nodes SET user_stopped = 0 WHERE user_stopped != 0').run()
 }
 
 export const migrateUniqueNodeSession = (db: StudioDb): void => {
