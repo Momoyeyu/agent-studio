@@ -1,11 +1,6 @@
 import { availableParallelism } from 'node:os'
-import type {
-  AgentNode,
-  RecoveryPhase,
-  RecoverySettings,
-  RecoverySource,
-  RecoveryStatus,
-} from '../shared/types.ts'
+import { countRecoveryStatus } from '../shared/recovery-types.ts'
+import type { AgentNode, RecoveryPhase, RecoverySettings, RecoveryStatus } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { deliverRecoveredHandoff, getPendingHandoff } from './handoff-recovery.ts'
@@ -78,34 +73,15 @@ export class RecoveryManager {
 
   getStatus(): RecoveryStatus {
     const items = this.db.listRecoveryEntries()
-    let restored = 0
-    let continueTargets = 0
-    let continued = 0
-    let failed = 0
-    let skipped = 0
-    let source: RecoverySource | null = null
-    for (const item of items) {
-      if (!source && (item.state === 'pending' || item.state === 'starting')) {
-        source = item.source
-      }
-      if (item.state === 'restored' || item.state === 'continuing' || item.state === 'continued') {
-        restored += 1
-      }
-      if (item.needs_continue && item.state !== 'skipped') continueTargets += 1
-      if (item.state === 'continued') continued += 1
-      if (item.state === 'failed') failed += 1
-      if (item.state === 'skipped') skipped += 1
-    }
-    if (!source && items.length > 0) source = items[0]?.source ?? null
+    const source =
+      items.find((item) => item.state === 'pending' || item.state === 'starting')?.source ??
+      items[0]?.source ??
+      null
     return {
       phase: items.length === 0 && this.phase !== 'running' ? 'idle' : this.phase,
       source,
       total: items.length,
-      restored,
-      continue_targets: continueTargets,
-      continued,
-      failed,
-      skipped,
+      ...countRecoveryStatus(items),
       started_at: items.length === 0 ? null : this.startedAt,
       finished_at: items.length === 0 ? null : this.finishedAt,
       items,
@@ -244,7 +220,7 @@ export class RecoveryManager {
         !alreadyActive &&
         isIdleSleepRecovery(this.db, entry, Boolean(getPendingHandoff(this.db, nodeId)))
       ) {
-        this.db.updateRecoveryEntry(nodeId, { state: 'restored', error: null })
+        this.db.updateRecoveryEntry(nodeId, { state: 'dormant', error: null })
         this.emit()
         return
       }

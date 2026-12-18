@@ -665,9 +665,19 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     await sleep(250)
     expect(countContinues(k2, busy.id, 'crash-busy')).toBe(1)
     expect(k2.db.getRecoveryEntry(busy.id)).toMatchObject({ source: 'crash', state: 'continued' })
-    expect(k2.pty.isLive(idle.id)).toBe(true)
+    expect(k2.pty.isLive(idle.id)).toBe(false)
     expect(countContinues(k2, idle.id, 'crash-idle')).toBe(0)
-    expect(k2.db.getRecoveryEntry(idle.id)).toMatchObject({ source: 'crash', state: 'restored' })
+    expect(k2.db.getRecoveryEntry(idle.id)).toMatchObject({
+      source: 'crash',
+      state: 'dormant',
+      needs_continue: false,
+    })
+    expect(status.dormant).toBe(1)
+    expect(status.restored).toBe(1)
+    expect(k2.db.getNode(idle.id)).toMatchObject({
+      status: 'stopped',
+      session_id: 'crash-sess-i',
+    })
   }, 30000)
 
   it('honors auto_restore_on_startup=false and auto_continue_interrupted=false', async () => {

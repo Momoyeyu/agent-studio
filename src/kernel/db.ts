@@ -1127,7 +1127,7 @@ export class StudioDb {
   }
 
   clearFinishedRecoveryEntries() {
-    const states = "'restored', 'continued', 'skipped', 'failed', 'cancelled'"
+    const states = "'restored', 'continued', 'skipped', 'failed', 'cancelled', 'dormant'"
     this.prepare(`DELETE FROM recovery_entries WHERE state IN (${states})`).run()
   }
 }
