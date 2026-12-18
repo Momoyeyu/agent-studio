@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoSleepController } from '../../src/kernel/auto-sleep.ts'
+import { AutoSleepController, type AutoSleepOptions } from '../../src/kernel/auto-sleep.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
 import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
@@ -91,7 +91,7 @@ const createControllableProc = () => {
 const tempDirs: string[] = []
 const openDbs: StudioDb[] = []
 
-const setup = async (initialProc?: IPty) => {
+const setup = async (initialProc?: IPty, options?: AutoSleepOptions) => {
   const dir = mkdtempSync(join(tmpdir(), 'as-autosleep-'))
   tempDirs.push(dir)
   const db = new StudioDb(':memory:')
@@ -189,17 +189,20 @@ const setup = async (initialProc?: IPty) => {
     return live
   }
   const live = await attach(worker, T0, initialProc ?? createFakeProc())
-  const controller = new AutoSleepController({
-    db,
-    liveNodes: pty.liveNodes,
-    screen: pty.screen,
-    lifecycle: pty.lifecycle,
-    sessions: pty.sessions,
-    wakes: pty.wakes,
-    disconnects: pty.disconnects,
-    stopNode: (id) => pty.stop(id),
-    getSettings: () => db.getRecoverySettings(),
-  })
+  const controller = new AutoSleepController(
+    {
+      db,
+      liveNodes: pty.liveNodes,
+      screen: pty.screen,
+      lifecycle: pty.lifecycle,
+      sessions: pty.sessions,
+      wakes: pty.wakes,
+      disconnects: pty.disconnects,
+      stopNode: (id) => pty.stop(id),
+      getSettings: () => db.getRecoverySettings(),
+    },
+    options
+  )
   return { db, pty, project, worker, peer, live, attach, controller, restoredDrafts }
 }
 
@@ -628,6 +631,124 @@ describe('AutoSleepController', () => {
     expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
     await controller.tick()
     expect(pty.isLive(worker.id)).toBe(false)
+    controller.stop()
+  })
+
+  it('15. sleeps after a standalone Esc keeper stops even when a canonical PTY echoes ^[', async () => {
+    const logs: string[] = []
+    const { db, pty, worker, controller } = await setup(undefined, {
+      debugLog: (line) => logs.push(line),
+    })
+    db.updateRecoverySettings({ auto_sleep_idle_minutes: 1 })
+    const recentSessionId = '44444444-4444-4444-8444-444444444444'
+    const { node: recent } = db.createNode({
+      task_id: worker.task_id,
+      parent_id: worker.id,
+      name: 'recent-key',
+      role: 'worker',
+      status: 'stopped',
+      emoji: null,
+      preset_id: 'claude',
+      model: null,
+      mode: 'default',
+      startup_command: null,
+      cwd: worker.cwd,
+      sort_order: 1,
+      last_active_at: null,
+      exit_code: null,
+      session_id: recentSessionId,
+    })
+    const spawned = createControllableProc()
+    vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockResolvedValue(spawned.proc)
+    await pty.start(recent.id)
+    const recentLive = pty.liveNodes.get(recent.id) as LiveNode
+    spawned.emitData(`\r\nADV_READY[recent-key] ${recentSessionId}\r\n❯ `)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(recentLive.status).toBe('idle')
+    expect(db.getNode(recent.id)?.status).toBe('idle')
+
+    for (let i = 0; i < 18; i += 1) {
+      pty.writeInput(recent.id, '\x1b')
+      spawned.emitData('^[')
+      await vi.advanceTimersByTimeAsync(3_500)
+    }
+    expect(spawned.writes).toEqual(Array.from({ length: 18 }, () => '\x1b'))
+    expect(recentLive.promptDraft).toBe('')
+    expect(recentLive.userDraftChars).toBe(0)
+    expect(recentLive.userTyping).toBe(false)
+    expect(recentLive.lastSessionSignalAt).toBe(0)
+    expect(recentLive.pendingSwitchAt).toBe(0)
+    expect(controller.checkBlocker(recentLive, Date.now(), 60_000)).toBe('output_active')
+    expect(controller.checkBlocker(recentLive, Date.now(), 1_000)).toBe('recent_key')
+    await controller.tick()
+    expect(pty.isLive(recent.id)).toBe(true)
+
+    for (let i = 0; i < 4; i += 1) {
+      await vi.advanceTimersByTimeAsync(15_000)
+      await controller.tick()
+    }
+    expect(pty.isLive(recent.id)).toBe(false)
+    expect(db.getNode(recent.id)?.status).toBe('stopped')
+    expect(db.getNode(recent.id)?.user_stopped).toBe(0)
+    expect(logs.filter((line) => line.includes(`node=${recent.id} `))).toEqual([
+      `[auto-sleep] debug blocker node=${recent.id} null -> output_active`,
+      `[auto-sleep] debug blocker node=${recent.id} output_active -> null`,
+    ])
+    await pty.stopAll()
+  })
+
+  it('16. logs blocker transitions once per change, stays quiet on repeats, and logs -> null on release', async () => {
+    const logs: string[] = []
+    const { db, controller, pty, live, worker } = await setup(undefined, {
+      debugLog: (line) => logs.push(line),
+    })
+    advanceToIdleTtl()
+    db.updateNode(worker.id, { keep_awake: 1 })
+    await controller.tick()
+    await controller.tick()
+    expect(logs).toEqual([`[auto-sleep] debug blocker node=${worker.id} null -> keep_awake`])
+
+    db.updateNode(worker.id, { keep_awake: 0 })
+    live.lastUserKeyAt = Date.now() - 1_000
+    await controller.tick()
+    await controller.tick()
+    expect(logs).toEqual([
+      `[auto-sleep] debug blocker node=${worker.id} null -> keep_awake`,
+      `[auto-sleep] debug blocker node=${worker.id} keep_awake -> recent_key`,
+    ])
+
+    vi.setSystemTime(Date.now() + 6_000)
+    await controller.tick()
+    expect(logs.at(-1)).toBe(`[auto-sleep] debug blocker node=${worker.id} recent_key -> null`)
+    expect(pty.isLive(worker.id)).toBe(false)
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const defaultLogger = new AutoSleepController({
+      db,
+      liveNodes: pty.liveNodes,
+      screen: pty.screen,
+      lifecycle: pty.lifecycle,
+      sessions: pty.sessions,
+      wakes: pty.wakes,
+      disconnects: pty.disconnects,
+      stopNode: (id) => pty.stop(id),
+      getSettings: () => db.getRecoverySettings(),
+    })
+    const { node: kept } = db.createNode({
+      ...worker,
+      id: 'n-kept',
+      name: 'kept',
+      parent_id: worker.id,
+      role: 'worker',
+      status: 'idle',
+      session_id: '55555555-5555-4555-8555-555555555555',
+    })
+    db.updateNode(kept.id, { keep_awake: 1 })
+    pty.liveNodes.set(kept.id, { ...live, nodeId: kept.id, userStopped: false })
+    await defaultLogger.tick()
+    expect(errorSpy).toHaveBeenCalledWith(
+      `[auto-sleep] debug blocker node=${kept.id} null -> keep_awake`
+    )
     controller.stop()
   })
 })
