@@ -83,13 +83,18 @@ export const makeText = (
   }
 }
 
+export const asTurnId = (value: unknown): string => {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return asString(value)
+}
+
 export const beginTurn = (
   rec: JsonObject,
   payload: JsonObject,
   state: KimiParseState,
   fallbackSeed: string
 ): string => {
-  const explicit = asString(
+  const explicit = asTurnId(
     rec.turnId ?? rec.turn_id ?? payload.turnId ?? payload.turn_id ?? payload.id
   )
   const turnId = explicit || `kimi-turn-${hashId(fallbackSeed)}-${++state.turnSeq}`
