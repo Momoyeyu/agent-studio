@@ -6,7 +6,7 @@ import type { IPty } from '@lydell/node-pty'
 export const isValidSpawnedPid = (pid: number): boolean =>
   Number.isInteger(pid) && pid > 1 && pid !== process.pid
 
-const isEsrchError = (error: unknown): boolean =>
+export const isEsrchError = (error: unknown): boolean =>
   (error as NodeJS.ErrnoException | undefined)?.code === 'ESRCH'
 
 // POSIX force-kill: target the leader's process group so same-pgid descendants die with it. ESRCH
