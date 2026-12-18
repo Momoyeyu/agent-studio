@@ -289,7 +289,7 @@ export class StudioService {
   assertInteractionTargetAccess(
     callerId: string | null | undefined,
     target: AgentNode,
-    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'stop' | 'restart',
+    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'restart',
     options: { allowSelf?: boolean } = {}
   ) {
     if (!callerId) return
@@ -706,17 +706,6 @@ export class StudioService {
     this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
     await this.pty.start(node.id, options)
-    return this.requireNode(node.id)
-  }
-
-  async stopNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
-    const node = this.resolveNode(taskId, target, callerId)
-    this.assertInteractionTargetAccess(callerId, node, 'stop')
-    this.wakeDelivery.cancel(node.id)
-    await this.pty.stop(node.id)
-    this.db.updateNode(node.id, { status: 'stopped', user_stopped: 1 })
-    this.clearInteractionState(node.id)
-    this.emit.nodes(node.task_id)
     return this.requireNode(node.id)
   }
 
