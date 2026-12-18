@@ -19,6 +19,10 @@ import {
 } from '../../src/kernel/db-session-segments.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
+import {
+  type LocalChatEcho,
+  reconcileChatEchoes,
+} from '../../src/renderer/src/components/chat/chat-echo.ts'
 import type { AgentNode, StudioEvent } from '../../src/shared/types.ts'
 
 const SESSION_A = '11111111-2222-4333-8444-555555555555'
@@ -43,23 +47,30 @@ afterEach(() => {
 const claudeUser = (uuid: string, text: string) =>
   `${JSON.stringify({ type: 'user', uuid, timestamp: TS, message: { role: 'user', content: text } })}\n`
 
-const createHarness = async () => {
+const createHarness = async (brand: 'claude' | 'kimi' = 'claude') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-timeline-'))
   tempDirs.push(rootDir)
   const sandboxHome = join(rootDir, 'sandbox-home')
   const claudeConfig = join(rootDir, 'sandbox-claude')
+  const kimiHome = join(rootDir, 'sandbox-kimi')
   mkdirSync(sandboxHome, { recursive: true })
   mkdirSync(claudeConfig, { recursive: true })
+  mkdirSync(kimiHome, { recursive: true })
 
   const db = new StudioDb(':memory:')
   openDbs.push(db)
+  const env: Record<string, string> =
+    brand === 'kimi'
+      ? { HOME: sandboxHome, KIMI_CODE_HOME: kimiHome }
+      : { HOME: sandboxHome, CLAUDE_CONFIG_DIR: claudeConfig }
   db.upsertPreset({
-    id: 'test-claude',
-    base_preset_id: 'claude',
-    display_name: 'Test Claude',
+    id: brand === 'kimi' ? 'test-kimi' : 'test-claude',
+    base_preset_id: brand,
+    display_name: brand === 'kimi' ? 'Test Kimi' : 'Test Claude',
     command: 'echo',
-    env: { HOME: sandboxHome, CLAUDE_CONFIG_DIR: claudeConfig },
+    env,
   })
+  const presetId = brand === 'kimi' ? 'test-kimi' : 'test-claude'
   const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
   pty.start = async () => {}
   const service = new StudioService(db, pty, {
@@ -72,13 +83,24 @@ const createHarness = async () => {
   const { root } = await service.createTask({
     project_id: project.id,
     name: 'timeline',
-    preset_id: 'test-claude',
+    preset_id: presetId,
   })
   const events: StudioEvent[] = []
   const timeline = new ChatTimelineService(service, (event) => events.push(event))
   services.push(timeline)
 
   const transcriptPath = (sessionId: string, node: AgentNode = root) => {
+    if (brand === 'kimi') {
+      return join(
+        kimiHome,
+        'sessions',
+        'wd_synthetic',
+        `session_${sessionId}`,
+        'agents',
+        'main',
+        'wire.jsonl'
+      )
+    }
     const slug = node.cwd.replace(/[^a-zA-Z0-9]/g, '-')
     return join(claudeConfig, 'projects', slug, `${sessionId}.jsonl`)
   }
@@ -359,5 +381,131 @@ describe('ChatTimelineService', () => {
     await tick(1200)
     const latest = await timeline.history(root.id, undefined, 10)
     expect(latest.items.find((i) => i.divider?.kind === 'summary')?.text).toBe('resumed context')
+  })
+
+  it('broadcasts first-turn Kimi items loaded by history() before the first poll (BUG-V0710-04)', async () => {
+    const { root, timeline, events, transcriptPath, bindSession } = await createHarness('kimi')
+    const node = bindSession(SESSION_A)
+    const sub = await timeline.subscribe(root.id)
+    expect(sub.capability).toBe('waiting')
+    expect(sub.page.items).toEqual([])
+    events.length = 0
+
+    const base = Date.parse(TS)
+    const firstPrompt = 'KIMI_FIRST_PROMPT synthetic timeline'
+    const followPrompt = 'KIMI_FOLLOWUP_PROMPT synthetic timeline'
+    const wireLine = (rec: Record<string, unknown>) => `${JSON.stringify(rec)}\n`
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      [
+        { type: 'metadata', protocol_version: '1.5', created_at: base },
+        {
+          type: 'turn.prompt',
+          agentId: 'main',
+          input: [{ type: 'text', text: firstPrompt }],
+          origin: { kind: 'user' },
+          promptId: '33333333-3333-4333-8333-333333333331',
+          turnId: 0,
+          time: base + 10,
+        },
+        {
+          type: 'context.append_message',
+          agentId: 'main',
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text: firstPrompt }],
+            origin: { kind: 'user' },
+          },
+          time: base + 11,
+        },
+        {
+          type: 'context.append_message',
+          agentId: 'main',
+          message: {
+            role: 'user',
+            content: [
+              { type: 'text', text: '<system-reminder>synthetic injection</system-reminder>' },
+            ],
+            origin: { kind: 'injection', variant: 'date_change' },
+          },
+          time: base + 12,
+        },
+        {
+          type: 'context.append_loop_event',
+          agentId: 'main',
+          event: {
+            type: 'content.part',
+            turnId: '0',
+            part: { type: 'text', text: 'First reply.' },
+          },
+          time: base + 20,
+        },
+      ]
+        .map(wireLine)
+        .join('')
+    )
+
+    // Probe polls history before the 500ms poll attaches the tailer.
+    await tick(40)
+    const probe = await timeline.history(root.id, undefined, 200)
+    expect(probe.items.map((i) => i.kind)).toEqual(['user', 'assistant'])
+    await tick(1200)
+
+    appendFileSync(
+      file,
+      [
+        { type: 'turn.ended', agentId: 'main', turnId: 0, reason: 'completed', time: base + 30 },
+        {
+          type: 'turn.prompt',
+          agentId: 'main',
+          input: [{ type: 'text', text: followPrompt }],
+          origin: { kind: 'user' },
+          promptId: '33333333-3333-4333-8333-333333333332',
+          turnId: 1,
+          time: base + 100,
+        },
+      ]
+        .map(wireLine)
+        .join('')
+    )
+    await tick(1200)
+
+    const deltaItems = events
+      .filter((e) => e.type === 'chat_delta')
+      .flatMap((e) => (e.type === 'chat_delta' ? e.items : []))
+    expect(deltaItems.filter((i) => i.kind === 'user').map((i) => i.text)).toEqual([
+      firstPrompt,
+      followPrompt,
+    ])
+    expect(deltaItems.some((i) => i.kind === 'assistant' && i.text === 'First reply.')).toBe(true)
+    expect(deltaItems.some((i) => i.text.includes('<system-reminder>'))).toBe(false)
+    expect(new Set(deltaItems.map((i) => i.id)).size).toBe(deltaItems.length)
+
+    const echoes: LocalChatEcho[] = [
+      { local_id: 'e-1', text: firstPrompt, sent_at: base + 5, status: 'pending_sync' },
+      { local_id: 'e-2', text: followPrompt, sent_at: base + 95, status: 'sending' },
+    ]
+    expect(reconcileChatEchoes(echoes, deltaItems, new Set(), base + 200).echoes).toEqual([])
+  })
+
+  it('does not broadcast older pages loaded through history(beforeSeq) as chat_delta', async () => {
+    const { root, timeline, events, transcriptPath, bindSession } = await createHarness()
+    const node = bindSession(SESSION_A)
+    const file = transcriptPath(SESSION_A, node)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      Array.from({ length: 120 }, (_, i) => claudeUser(`u-${i}`, `msg-${i}`)).join('')
+    )
+    const sub = await timeline.subscribe(root.id)
+    events.length = 0
+
+    const older = await timeline.history(root.id, sub.page.oldest_seq ?? undefined, 50)
+    expect(older.items).toHaveLength(50)
+    expect(older.items[0]?.text).toBe('msg-20')
+    await tick(1200)
+    expect(events.filter((e) => e.type === 'chat_delta')).toEqual([])
   })
 })
