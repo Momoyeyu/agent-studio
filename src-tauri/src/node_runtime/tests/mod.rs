@@ -1,3 +1,4 @@
+mod bundled;
 mod candidates;
 mod exec;
 mod normalize;
@@ -22,6 +23,7 @@ pub(super) struct FakeHost {
     pub where_calls: Cell<usize>,
     pub versions: HashMap<String, u32>,
     pub probed: RefCell<Vec<String>>,
+    pub resource_dir: Option<String>,
 }
 
 impl FakeHost {
@@ -71,6 +73,10 @@ impl NodeHost for FakeHost {
     fn probe_major(&self, candidate: &str) -> u32 {
         self.probed.borrow_mut().push(candidate.to_string());
         self.versions.get(candidate).copied().unwrap_or(0)
+    }
+
+    fn resource_dir(&self) -> Option<&str> {
+        self.resource_dir.as_deref()
     }
 }
 

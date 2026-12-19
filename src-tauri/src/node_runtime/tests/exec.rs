@@ -42,6 +42,7 @@ impl Drop for TempDir {
 struct RealFsHost {
     home: String,
     env: HashMap<String, String>,
+    resource_dir: Option<String>,
 }
 
 impl NodeHost for RealFsHost {
@@ -62,7 +63,7 @@ impl NodeHost for RealFsHost {
     }
 
     fn list_dir(&self, path: &str) -> Option<Vec<String>> {
-        SystemHost::new().list_dir(path)
+        SystemHost::new(None).list_dir(path)
     }
 
     fn where_node(&self) -> Vec<String> {
@@ -71,6 +72,10 @@ impl NodeHost for RealFsHost {
 
     fn probe_major(&self, candidate: &str) -> u32 {
         probe_node_major(candidate, PROBE_TIMEOUT)
+    }
+
+    fn resource_dir(&self) -> Option<&str> {
+        self.resource_dir.as_deref()
     }
 }
 
@@ -101,6 +106,7 @@ fn finds_node_through_symlink_in_path_with_spaces_and_cjk() {
             ("AGENT_STUDIO_NODE", dangling.to_str().expect("utf8")),
             ("PATH", bin_dir.to_str().expect("utf8")),
         ]),
+        resource_dir: None,
     };
     assert_eq!(
         find_node24_with(&host).ok(),
@@ -121,11 +127,41 @@ fn discovers_symlinked_nvm_version_directory_via_real_readdir() {
     let host = RealFsHost {
         home: dir.0.to_string_lossy().into_owned(),
         env: HashMap::new(),
+        resource_dir: None,
     };
     let expected = nvm_root.join("v24.3.0/bin/node");
     assert_eq!(
         find_node24_with(&host).ok(),
         expected.to_str().map(str::to_string)
+    );
+}
+
+#[test]
+fn prefers_real_bundled_node_under_spaced_cjk_resource_dir_and_falls_back_when_non_exec() {
+    let dir = TempDir::new();
+    let resources = dir
+        .0
+        .join("with space 中文/Agent Studio.app/Contents/Resources");
+    let bundled = dir.write_script(
+        "with space 中文/Agent Studio.app/Contents/Resources/runtime/node/bin/node",
+        r#"[ "$1" = "-p" ] && [ "$2" = 'process.versions.node.split(".")[0]' ] && echo 24"#,
+        0o755,
+    );
+    let path_node = dir.write_script("path-bin/node", "echo 25", 0o755);
+    let host = RealFsHost {
+        home: dir.0.to_string_lossy().into_owned(),
+        env: env_map(&[("PATH", dir.0.join("path-bin").to_str().expect("utf8"))]),
+        resource_dir: Some(resources.to_string_lossy().into_owned()),
+    };
+    assert_eq!(
+        find_node24_with(&host).ok(),
+        bundled.to_str().map(str::to_string)
+    );
+
+    fs::set_permissions(&bundled, fs::Permissions::from_mode(0o644)).expect("chmod 0644");
+    assert_eq!(
+        find_node24_with(&host).ok(),
+        path_node.to_str().map(str::to_string)
     );
 }
 

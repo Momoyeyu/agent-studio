@@ -3,6 +3,26 @@ use std::cmp::Ordering;
 use super::normalize::join_path;
 use super::{HostPlatform, NodeHost};
 
+// `scripts/stage-tauri-runtime.mjs` stages `runtime/node/bin/<node|node.exe>` on every platform;
+// Windows also accepts the official Node zip layout (`runtime/node/node.exe`) as a fallback.
+pub(super) fn push_bundled_candidates(
+    platform: HostPlatform,
+    resource_dir: Option<&str>,
+    candidates: &mut Vec<String>,
+) {
+    let Some(dir) = resource_dir.filter(|dir| !dir.is_empty()) else {
+        return;
+    };
+    candidates.push(join_path(
+        platform,
+        dir,
+        &["runtime", "node", "bin", platform.node_binary()],
+    ));
+    if platform.is_windows() {
+        candidates.push(join_path(platform, dir, &["runtime", "node", "node.exe"]));
+    }
+}
+
 pub(super) fn push_windows_candidates(host: &impl NodeHost, candidates: &mut Vec<String>) {
     let platform = HostPlatform::Windows;
     let home = host.home();
