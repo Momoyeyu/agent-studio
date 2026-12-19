@@ -4,6 +4,7 @@ import { Button, ErrorAlert, Field, Input, Select } from '@/ui'
 import type { CommandPreset } from '../../../../shared/types.ts'
 import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
 import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
+import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { SettingGroup } from './SettingGroup.tsx'
 import type { AliasFormState } from './settings-sections.ts'
 
@@ -35,10 +36,21 @@ export const PresetAliasForm = ({
     [form.command, form.basePresetId, baseOptions]
   )
   const modelWarning = useModelMismatchWarning(form.basePresetId, commandModel)
+  const ime = useImeFormGuard()
 
   return (
     <SettingGroup caption={form.editingId ? `编辑别名 · ${form.editingId}` : '新建别名'}>
-      <form onSubmit={onSubmit} className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2">
+      <form
+        onSubmit={(e) => {
+          if (ime.isBlocked()) {
+            e.preventDefault()
+            return
+          }
+          onSubmit(e)
+        }}
+        {...ime.formProps}
+        className="grid grid-cols-1 gap-4 px-5 py-5 sm:grid-cols-2"
+      >
         <Field
           label="Alias ID"
           htmlFor={aliasIdField}

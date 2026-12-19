@@ -7,6 +7,7 @@ import { Button } from './Button.tsx'
 import { cn } from './cn.ts'
 import { formatErrorMessage } from './format-error.ts'
 import { IconButton } from './IconButton.tsx'
+import { useImeCompositionGuard } from './useImeCompositionGuard.ts'
 
 export interface ModalProps {
   open: boolean
@@ -32,9 +33,13 @@ export const Modal = ({
   className,
 }: ModalProps) => {
   const restoreFocusRef = useRef<HTMLElement | null>(null)
+  const ime = useImeCompositionGuard()
 
   useLayoutEffect(() => {
-    if (!open) return
+    if (!open) {
+      ime.reset()
+      return
+    }
     const active = document.activeElement
     if (
       active instanceof HTMLElement &&
@@ -47,7 +52,7 @@ export const Modal = ({
       // blocking aria-hidden on an ancestor of document.activeElement.
       active.blur()
     }
-  }, [open])
+  }, [open, ime])
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -60,6 +65,12 @@ export const Modal = ({
             width,
             className
           )}
+          onCompositionStartCapture={ime.onCompositionStart}
+          onCompositionEndCapture={ime.onCompositionEnd}
+          onEscapeKeyDown={(event) => {
+            // Radix only checks isComposing/229; also honor the 100ms post-compositionend grace (WebKit).
+            if (ime.isImeKey(event)) event.preventDefault()
+          }}
           onCloseAutoFocus={(event) => {
             const previous = restoreFocusRef.current
             restoreFocusRef.current = null
