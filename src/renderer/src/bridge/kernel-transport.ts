@@ -291,8 +291,8 @@ const createWsClient = (deps: WsClientDeps) => {
 }
 
 /**
- * Direct Kernel HTTP RPC + WebSocket client used by the Tauri renderer bridge (mirrors
- * `src/main/kernel-client.ts` semantics without Electron Main). Never logs the token or full WS URL.
+ * Direct Kernel HTTP RPC + WebSocket client used by the Tauri renderer bridge.
+ * Never logs the token or full WS URL.
  */
 export const createKernelTransport = (options: KernelTransportOptions): KernelTransport => {
   const normalizeUrl = (url: string) => url.replace(/\/+$/, '')

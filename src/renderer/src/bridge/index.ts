@@ -1,7 +1,6 @@
-export { createElectronBridge, normalizeHostPlatform } from './electron-bridge.ts'
 export type {
   AgentStudioBridge,
-  BridgeKind,
+  AgentStudioPlatform,
   HostNotificationClick,
   HostNotificationPorts,
   HostNotificationRequest,
@@ -9,6 +8,7 @@ export type {
   StudioHostBridge,
   Unsubscribe,
 } from './host-bridge.ts'
+export { normalizeHostPlatform } from './host-bridge.ts'
 export {
   buildKernelWsUrl,
   createKernelTransport,
@@ -17,7 +17,7 @@ export {
   redactKernelToken,
 } from './kernel-transport.ts'
 export { installProductionRefreshGuard, shouldBlockRefreshShortcut } from './refresh-guard.ts'
-export { getHostBridge, isTauriRuntime, onKernelReconnect, setHostBridge } from './runtime.ts'
+export { getHostBridge, onKernelReconnect, setHostBridge } from './runtime.ts'
 export {
   createTauriBridge,
   detectHostPlatformFromUserAgent,

@@ -49,11 +49,7 @@ export interface RendererDecisionNotificationsOptions {
   hydrationRetryDelaysMs?: readonly number[]
 }
 
-/**
- * Renderer-side notification controller built on the shared `DecisionNotificationsCore`.
- * Active only when the host bridge exposes native notification ports (Tauri); on Electron it stays
- * completely inert (no snapshot fetch, no subscriptions, no notifications) because Main owns them.
- */
+/** Renderer-side notification controller built on the shared `DecisionNotificationsCore`. */
 export class RendererDecisionNotificationsController {
   private readonly timers: NotificationTimers
   private readonly pendingBatches = new Map<string, () => void>()
@@ -76,7 +72,7 @@ export class RendererDecisionNotificationsController {
   }
 
   get active(): boolean {
-    return this.bridge.notifications !== null
+    return !this.disposed
   }
 
   start(): Promise<void> {
@@ -93,7 +89,6 @@ export class RendererDecisionNotificationsController {
 
   private async activate(): Promise<void> {
     const ports = this.bridge.notifications
-    if (!ports) return
     const core = new DecisionNotificationsCore({
       platform: this.bridge.platform,
       getSnapshot: async () => {
@@ -244,7 +239,7 @@ export class RendererDecisionNotificationsController {
   }
 }
 
-/** Mounts the renderer controller and returns its cleanup; a no-op on Electron bridges. */
+/** Mounts the renderer controller and returns its cleanup. */
 export const startRendererDecisionNotifications = (
   bridge: StudioHostBridge,
   options?: RendererDecisionNotificationsOptions
@@ -255,8 +250,8 @@ export const startRendererDecisionNotifications = (
 }
 
 /**
- * Mounts the Tauri notification controller (inert on Electron) and rehydrates it after direct Kernel
- * WS reconnects. Register after `useStudioStore()` so the store drains pre-mount buffered events first.
+ * Mounts the renderer notification controller and rehydrates it after direct Kernel WS reconnects.
+ * Register after `useStudioStore()` so the store drains pre-mount buffered events first.
  */
 export const useRendererDecisionNotifications = (): void => {
   useEffect(() => {

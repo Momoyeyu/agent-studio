@@ -9,7 +9,7 @@ export const COMPOSER_MAX_HEIGHT = 260
 export const COMPOSER_TEXT_METRICS_CLASS =
   'whitespace-pre-wrap break-words px-4 py-2.5 font-sans text-[13.5px] leading-relaxed font-normal [scrollbar-gutter:stable]'
 
-// Chromium 123+ (Electron 43) sizes the textarea to its content natively: zero per-keystroke
+// Chromium 123+ (Windows WebView2) sizes the textarea to its content natively: zero per-keystroke
 // height='auto' forced reflow. Older engines fall back to measureTextareaHeight.
 // Literal class string so Tailwind v4's scanner emits it (keep max-h in sync with COMPOSER_MAX_HEIGHT).
 export const COMPOSER_FIELD_SIZING_CLASS = 'max-h-[260px] [field-sizing:content]'

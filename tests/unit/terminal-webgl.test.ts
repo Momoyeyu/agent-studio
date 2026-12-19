@@ -5,8 +5,6 @@ import type {
   WebglSessionTarget,
 } from '../../src/renderer/src/components/terminal-webgl.ts'
 
-const ELECTRON_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) agent-studio/0.8.0 Chrome/142.0.0.0 Electron/43.7.7 Safari/537.36'
 const WKWEBVIEW_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
 const WEBVIEW2_UA =
@@ -126,8 +124,8 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     vi.resetModules()
   })
 
-  it('attaches WebGL on Electron, keeps a single live context, and notifies renderer changes', async () => {
-    vi.stubGlobal('navigator', { userAgent: ELECTRON_UA })
+  it('attaches WebGL on WebView2, keeps a single live context, and notifies renderer changes', async () => {
+    vi.stubGlobal('navigator', { userAgent: WEBVIEW2_UA })
     const addon = createAddonModule()
     const { attachWebgl } = await loadTerminalWebgl(() => addon.module)
     const a = createSession('node-a')
@@ -151,8 +149,8 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     expect(onChangedA).toHaveBeenCalledTimes(1)
   })
 
-  it('disposes partial addon state and orphan canvases when loadAddon throws on Electron', async () => {
-    vi.stubGlobal('navigator', { userAgent: ELECTRON_UA })
+  it('disposes partial addon state and orphan canvases when loadAddon throws, then trips the breaker on WebView2', async () => {
+    vi.stubGlobal('navigator', { userAgent: WEBVIEW2_UA })
     const addon = createAddonModule({ disposeError: true })
     const { attachWebgl } = await loadTerminalWebgl(() => addon.module)
     const session = createSession('node-a', {
@@ -171,14 +169,14 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     expect(refs.activeWebglSessionRef.current).toBeNull()
     expect(onChanged).toHaveBeenCalledTimes(1)
 
-    // Electron keeps retrying on later attaches (no circuit breaker).
+    // Circuit breaker applies on every Tauri webview (no __TAURI_INTERNALS__ check needed).
     await attachWebgl(session, 'node-a', refs, onChanged)
-    expect(addon.instances).toHaveLength(2)
-    expect(onChanged).toHaveBeenCalledTimes(2)
+    expect(addon.instances).toHaveLength(1)
+    expect(onChanged).toHaveBeenCalledTimes(1)
   })
 
   it('removes orphan canvases when the WebglAddon constructor throws', async () => {
-    vi.stubGlobal('navigator', { userAgent: ELECTRON_UA })
+    vi.stubGlobal('navigator', { userAgent: WEBVIEW2_UA })
     const addon = createAddonModule({ constructError: () => new Error('WebGL2 not supported') })
     const { attachWebgl } = await loadTerminalWebgl(() => addon.module)
     const session = createSession('node-a')
@@ -192,8 +190,8 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     expect(onChanged).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps Electron webglRetries < 2 context-loss retries and re-syncs on final DOM fallback', async () => {
-    vi.stubGlobal('navigator', { userAgent: ELECTRON_UA })
+  it('opens the WebView2 circuit on the 2nd context loss within 60s and falls back to DOM', async () => {
+    vi.stubGlobal('navigator', { userAgent: WEBVIEW2_UA })
     const frames = stubAnimationFrames()
     const addon = createAddonModule()
     const { attachWebgl } = await loadTerminalWebgl(() => addon.module)
@@ -213,23 +211,17 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     expect(onChanged).toHaveBeenCalledTimes(2)
 
     addon.instances[1]?.triggerContextLoss()
-    expect(session.webglRetries).toBe(2)
-    await frames.flush()
-    expect(addon.instances).toHaveLength(3)
-    expect(onChanged).toHaveBeenCalledTimes(3)
-
-    addon.instances[2]?.triggerContextLoss()
     expect(frames.queue).toHaveLength(0)
     expect(session.webgl).toBeNull()
-    expect(onChanged).toHaveBeenCalledTimes(4)
+    expect(onChanged).toHaveBeenCalledTimes(3)
 
-    // No circuit breaker on Electron: a fresh attach still attempts WebGL.
     await attachWebgl(session, 'node-a', refs, onChanged)
-    expect(addon.instances).toHaveLength(4)
+    expect(addon.instances).toHaveLength(2)
+    expect(onChanged).toHaveBeenCalledTimes(3)
   })
 
-  it('skips WebGL on Electron when terminalRenderer=dom override is set', async () => {
-    vi.stubGlobal('navigator', { userAgent: ELECTRON_UA })
+  it('skips WebGL when terminalRenderer=dom override is set', async () => {
+    vi.stubGlobal('navigator', { userAgent: WEBVIEW2_UA })
     vi.stubGlobal('window', { location: { search: '?terminalRenderer=dom' } })
     const addon = createAddonModule()
     const { attachWebgl } = await loadTerminalWebgl(() => addon.module)
@@ -314,19 +306,6 @@ describe('terminal-webgl cleanup, fallback, and WKWebView circuit breaker', () =
     await attachWebgl(session, 'node-a', refs, onChanged)
     expect(addon.instances).toHaveLength(3)
     expect(onChanged).toHaveBeenCalledTimes(4)
-  })
-
-  it('gates the circuit breaker on Tauri runtime even when the UA is WebView2 (not WKWebView)', async () => {
-    vi.stubGlobal('navigator', { userAgent: WEBVIEW2_UA })
-    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} })
-    const addon = createAddonModule()
-    const { attachWebgl } = await loadTerminalWebgl(() => addon.module)
-    const session = createSession('node-a', { loadAddonError: () => new Error('no gpu') })
-    const refs = createRefs([session])
-
-    await attachWebgl(session, 'node-a', refs, () => undefined)
-    await attachWebgl(session, 'node-a', refs, () => undefined)
-    expect(addon.instances).toHaveLength(1)
   })
 })
 

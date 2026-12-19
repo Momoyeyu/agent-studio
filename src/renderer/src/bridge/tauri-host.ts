@@ -263,7 +263,7 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
 
 export type TauriHost = ReturnType<typeof createTauriHost>
 
-/** Lazy-loads `@tauri-apps/api` only inside the Tauri runtime so Electron bundles stay untouched. */
+/** Lazy-loads `@tauri-apps/api` so this module stays the sole importer of Tauri JS APIs. */
 export const loadDefaultTauriHost = async (): Promise<TauriHost> => {
   const [{ invoke }, { listen }] = await Promise.all([
     import('@tauri-apps/api/core'),

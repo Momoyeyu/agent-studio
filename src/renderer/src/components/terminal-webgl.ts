@@ -3,8 +3,6 @@ import type { Terminal } from '@xterm/xterm'
 import { isWKWebView } from '../bridge/web-engine.ts'
 import {
   canAttemptWebgl,
-  isTauriWebViewRuntime,
-  type RendererRuntime,
   readTerminalRendererOverride,
   recordWebglFailure,
   resolveRendererMode,
@@ -28,12 +26,6 @@ export interface WebglSessionRefs<Session extends WebglSessionTarget> {
   sessionsRef: { current: Map<string, Session> }
 }
 
-interface RendererEnvironment {
-  runtime: RendererRuntime
-  wkWebView: boolean
-  gated: boolean
-}
-
 const MAX_WEBGL_RETRIES = 2
 
 let webglModulePromise: Promise<typeof import('@xterm/addon-webgl')> | null = null
@@ -46,18 +38,11 @@ const loadWebglModule = () => {
   return webglModulePromise
 }
 
-const detectRendererEnvironment = (): RendererEnvironment => {
-  const wkWebView = isWKWebView()
-  const gated = wkWebView || isTauriWebViewRuntime()
-  return { runtime: gated ? 'tauri' : 'electron', wkWebView, gated }
-}
-
-const shouldAttemptWebgl = (env: RendererEnvironment): boolean =>
+const shouldAttemptWebgl = (wkWebView: boolean): boolean =>
   resolveRendererMode({
-    runtime: env.runtime,
     override: readTerminalRendererOverride(),
-    wkWebView: env.wkWebView,
-    circuitOpen: env.gated && !canAttemptWebgl(),
+    wkWebView,
+    circuitOpen: !canAttemptWebgl(),
   }) === 'webgl'
 
 const disposeQuietly = (disposable: { dispose: () => void } | null) => {
@@ -101,14 +86,14 @@ const recoverFromContextLoss = <Session extends WebglSessionTarget>(
   session: Session,
   id: string,
   refs: WebglSessionRefs<Session>,
-  env: RendererEnvironment,
+  wkWebView: boolean,
   onRendererChanged: () => void
 ) => {
   detachWebgl(session, refs.activeWebglSessionRef)
-  if (env.gated) recordWebglFailure('context-loss')
+  recordWebglFailure('context-loss')
   const isCurrent = () =>
     refs.activeIdRef.current === id && refs.sessionsRef.current.get(id) === session
-  if (!isCurrent() || session.webglRetries >= MAX_WEBGL_RETRIES || !shouldAttemptWebgl(env)) {
+  if (!isCurrent() || session.webglRetries >= MAX_WEBGL_RETRIES || !shouldAttemptWebgl(wkWebView)) {
     onRendererChanged()
     return
   }
@@ -125,13 +110,13 @@ export const attachWebgl = async <Session extends WebglSessionTarget>(
   onRendererChanged: () => void
 ) => {
   if (session.webgl || !session.host.isConnected) return
-  const env = detectRendererEnvironment()
-  if (!shouldAttemptWebgl(env)) return
+  const wkWebView = isWKWebView()
+  if (!shouldAttemptWebgl(wkWebView)) return
   let WebglAddonCtor: typeof WebglAddon
   try {
     ;({ WebglAddon: WebglAddonCtor } = await loadWebglModule())
   } catch {
-    if (env.gated) recordWebglFailure('import')
+    recordWebglFailure('import')
     return
   }
   if (session.webgl || !session.host.isConnected || refs.sessionsRef.current.get(id) !== session) {
@@ -147,7 +132,7 @@ export const attachWebgl = async <Session extends WebglSessionTarget>(
   try {
     addon = new WebglAddonCtor({ customGlyphs: true })
     lossSub = addon.onContextLoss(() =>
-      recoverFromContextLoss(session, id, refs, env, onRendererChanged)
+      recoverFromContextLoss(session, id, refs, wkWebView, onRendererChanged)
     )
     session.term.loadAddon(addon)
     session.webgl = { addon, lossSub }
@@ -158,7 +143,7 @@ export const attachWebgl = async <Session extends WebglSessionTarget>(
     disposeQuietly(lossSub)
     disposeQuietly(addon)
     if (!session.webgl) removeOrphanWebglCanvases(session.host)
-    if (env.gated) recordWebglFailure('activate')
+    recordWebglFailure('activate')
     onRendererChanged()
   }
 }
