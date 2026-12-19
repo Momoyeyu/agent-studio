@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
 
@@ -46,6 +47,8 @@ export const TaskDialog = ({
     setStartupCommand,
   } = config
 
+  const ime = useImeFormGuard(open)
+
   useEffect(() => {
     if (open) {
       setPresetId(defaultPreset)
@@ -58,7 +61,7 @@ export const TaskDialog = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || busy) return
+    if (ime.isBlocked() || !name.trim() || busy) return
     setBusy(true)
     setError('')
     try {
@@ -102,7 +105,7 @@ export const TaskDialog = ({
         </>
       }
     >
-      <form id={formId} onSubmit={submit} className="space-y-4">
+      <form id={formId} onSubmit={submit} {...ime.formProps} className="space-y-4">
         <div className="grid grid-cols-2 gap-3.5">
           <Field label="任务名称" htmlFor={nameId} required>
             <Input

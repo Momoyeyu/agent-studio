@@ -2,6 +2,8 @@ import type * as React from 'react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ComboboxOption, ResolvedItem } from './ComboboxListbox.tsx'
 import { nextComboboxActiveIndex } from './combobox-navigation.ts'
+import type { ImeKeyEventLike } from './ime-guard.ts'
+import { useImeCompositionGuard } from './useImeCompositionGuard.ts'
 
 const resolveComboboxItems = (
   options: ComboboxOption[],
@@ -45,7 +47,8 @@ const useComboboxDismiss = (
   rootRef: React.RefObject<HTMLDivElement | null>,
   inputRef: React.RefObject<HTMLInputElement | null>,
   open: boolean,
-  closeList: () => void
+  closeList: () => void,
+  isImeKey: (event: ImeKeyEventLike) => boolean
 ) => {
   useEffect(() => {
     if (!open) return
@@ -55,7 +58,7 @@ const useComboboxDismiss = (
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (
         event.key === 'Escape' &&
-        !event.isComposing &&
+        !isImeKey(event) &&
         rootRef.current?.contains(event.target as Node)
       ) {
         event.preventDefault()
@@ -70,7 +73,7 @@ const useComboboxDismiss = (
       document.removeEventListener('pointerdown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDownCapture, true)
     }
-  }, [open, closeList, rootRef, inputRef])
+  }, [open, closeList, rootRef, inputRef, isImeKey])
 }
 
 const handleComboboxKeyDown = (
@@ -83,6 +86,7 @@ const handleComboboxKeyDown = (
     setActiveIndex,
     pick,
     closeList,
+    isImeKey,
   }: {
     open: boolean
     items: ResolvedItem[]
@@ -91,8 +95,14 @@ const handleComboboxKeyDown = (
     setActiveIndex: React.Dispatch<React.SetStateAction<number>>
     pick: (value: string) => void
     closeList: () => void
+    isImeKey: (event: ImeKeyEventLike) => boolean
   }
 ) => {
+  if (e.key === 'Tab') {
+    closeList()
+    return
+  }
+  if (isImeKey(e.nativeEvent)) return
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
     if (!open) {
@@ -111,8 +121,6 @@ const handleComboboxKeyDown = (
   } else if (e.key === 'Escape' && open) {
     e.preventDefault()
     e.stopPropagation()
-    closeList()
-  } else if (e.key === 'Tab') {
     closeList()
   }
 }
@@ -139,6 +147,7 @@ export const useComboboxController = ({
   const rootRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const listId = useId()
+  const ime = useImeCompositionGuard()
 
   const items = useMemo(
     () => resolveComboboxItems(options, filter, value, allowCustom, customTag),
@@ -179,7 +188,7 @@ export const useComboboxController = ({
     inputRef.current?.focus()
   }
 
-  useComboboxDismiss(rootRef, inputRef, open, closeList)
+  useComboboxDismiss(rootRef, inputRef, open, closeList, ime.isImeKey)
 
   useEffect(() => {
     if (!open || activeIndex < 0) return
@@ -213,6 +222,7 @@ export const useComboboxController = ({
       setActiveIndex,
       pick,
       closeList,
+      isImeKey: ime.isImeKey,
     })
 
   return {
@@ -231,5 +241,7 @@ export const useComboboxController = ({
     handleTrigger,
     handleToggleClick,
     handleKeyDown,
+    handleCompositionStart: ime.onCompositionStart,
+    handleCompositionEnd: ime.onCompositionEnd,
   }
 }

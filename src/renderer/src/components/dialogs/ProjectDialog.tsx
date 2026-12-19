@@ -2,6 +2,7 @@ import { FolderOpen } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal } from '@/ui'
 import { api } from '../../api.ts'
+import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 
 export const ProjectDialog = ({
   open,
@@ -17,6 +18,7 @@ export const ProjectDialog = ({
   const [dir, setDir] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const ime = useImeFormGuard(open)
 
   const pick = async () => {
     const res = await api.pickDirectory({ title: '选择项目根目录' })
@@ -28,7 +30,7 @@ export const ProjectDialog = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || !dir) return
+    if (ime.isBlocked() || !name.trim() || !dir) return
     setBusy(true)
     setError('')
     try {
@@ -60,7 +62,7 @@ export const ProjectDialog = ({
         </>
       }
     >
-      <form id={formId} onSubmit={submit} className="space-y-4">
+      <form id={formId} onSubmit={submit} {...ime.formProps} className="space-y-4">
         <Field label="项目名称" htmlFor={nameId} required>
           <Input
             id={nameId}
