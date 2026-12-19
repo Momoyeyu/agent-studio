@@ -90,6 +90,7 @@ const createShellHostCommands = (invoke: TauriInvoke) => ({
         batchId: request.batchId,
         title: request.title,
         body: request.body,
+        ...(request.payload ? { payload: request.payload } : {}),
       })
     )
   },

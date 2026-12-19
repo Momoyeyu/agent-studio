@@ -15,6 +15,8 @@ export interface HostNotificationRequest {
   batchId: string
   title: string
   body: string
+  /** Best-known target at show time; Tauri persists it so clicks after WebView recreation still navigate. */
+  payload?: NotificationNavigatePayload
 }
 
 /**
