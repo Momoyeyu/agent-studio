@@ -8,7 +8,10 @@ import type {
   HostNotificationRequest,
 } from '../../src/renderer/src/bridge/index.ts'
 import {
+  bootstrapTauriBridge,
+  createKernelTransport,
   createTauriBridge,
+  createTauriHost,
   detectHostPlatformFromUserAgent,
   isWKWebViewUserAgent,
   normalizeHostPlatform,
@@ -132,8 +135,17 @@ const createFakeBridgeApi = (platform: AgentStudioBridge['platform'] = 'darwin')
       return Promise.resolve({ from: name, args })
     })
   }
-  return { preload: record as unknown as AgentStudioBridge, calls, unsubs }
+  return { bridgeApi: record as unknown as AgentStudioBridge, calls, unsubs }
 }
+
+type FrozenMember = (typeof FROZEN_BRIDGE_MEMBERS)[number]
+// Compile-time exact key parity between `AgentStudioBridge` (host-bridge.ts) and the frozen contract.
+const BRIDGE_TYPE_KEY_PARITY: [
+  Exclude<FrozenMember, keyof AgentStudioBridge>,
+  Exclude<keyof AgentStudioBridge, FrozenMember>,
+] extends [never, never]
+  ? true
+  : never = true
 
 const createMinimalTransport = (
   bridgeApi: AgentStudioBridge,
@@ -152,18 +164,46 @@ const createMinimalTransport = (
 
 describe('bridge 67-member parity & api.ts surface', () => {
   it('exposes the exact frozen 67-member AgentStudioBridge surface through createTauriBridge', () => {
+    expect(BRIDGE_TYPE_KEY_PARITY).toBe(true)
     expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(67)
-    const { preload } = createFakeBridgeApi('darwin')
-    const bridge = createTauriBridge(createMinimalTransport(preload, 'darwin'))
+    const { bridgeApi } = createFakeBridgeApi('darwin')
+    const bridge = createTauriBridge(createMinimalTransport(bridgeApi, 'darwin'))
     expect(bridge.platform).toBe('darwin')
     expect(bridge.notifications).toBeDefined()
-    expect(bridge.api).toBe(preload)
+    expect(bridge.api).toBe(bridgeApi)
     expect(Object.keys(bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
   })
 
+  it('composes the real bootstrapTauriBridge api (51 RPC + 4 WS + 12 host) to the exact 67 keys', async () => {
+    const host = createTauriHost(
+      (async (command: string) =>
+        command === 'host_get_kernel_info'
+          ? { url: 'http://127.0.0.1:41999', token: 'a'.repeat(64) }
+          : undefined) as never,
+      (async () => () => undefined) as never
+    )
+    const runtime = await bootstrapTauriBridge({
+      loadHost: async () => host,
+      createKernel: (opts) =>
+        createKernelTransport({
+          ...opts,
+          autoConnect: false,
+          fetchFn: (async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true }),
+          })) as never,
+        }),
+      userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15',
+      initialFocus: { focused: true, visible: true },
+    })
+    expect(Object.keys(runtime.bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
+    runtime.dispose()
+  })
+
   it('delegates every method verbatim and keeps synchronous unsubscribe for all on* streams', async () => {
-    const { preload, calls, unsubs } = createFakeBridgeApi('win32')
-    const { api } = createTauriBridge(createMinimalTransport(preload, 'win32'))
+    const { bridgeApi, calls, unsubs } = createFakeBridgeApi('win32')
+    const { api } = createTauriBridge(createMinimalTransport(bridgeApi, 'win32'))
     expect(api.platform).toBe('win32')
 
     for (const name of FROZEN_BRIDGE_MEMBERS) {
@@ -369,7 +409,7 @@ const createTauriHarness = (
   } = {}
 ) => {
   const clock = createManualTimers()
-  const { preload } = createFakeBridgeApi('darwin')
+  const { bridgeApi } = createFakeBridgeApi('darwin')
   const listeners: {
     event?: (event: StudioEvent) => void
     click?: (click: HostNotificationClick) => void
@@ -382,19 +422,19 @@ const createTauriHarness = (
     focus: vi.fn(overrides.unlistenFocus),
     settings: vi.fn(),
   }
-  preload.onEvent = vi.fn((cb) => {
+  bridgeApi.onEvent = vi.fn((cb) => {
     listeners.event = cb
     return unlisten.event
   })
-  preload.getSnapshot = vi.fn(overrides.getSnapshot ?? (async () => syntheticSnapshot()))
-  preload.getUiSettings = vi.fn(async () => ({ ...DEFAULT_UI_SETTINGS }))
+  bridgeApi.getSnapshot = vi.fn(overrides.getSnapshot ?? (async () => syntheticSnapshot()))
+  bridgeApi.getUiSettings = vi.fn(async () => ({ ...DEFAULT_UI_SETTINGS }))
   const shown: HostNotificationRequest[] = []
   const badges: string[] = []
   const focusMainWindow = vi.fn()
   const state = { unfocused: true }
   const bridge = createTauriBridge({
     platform: 'darwin',
-    api: preload,
+    api: bridgeApi,
     showNotification: overrides.showNotification ?? ((request) => shown.push(request)),
     presentBadge: (presentation) => badges.push(presentation.badgeText),
     focusMainWindow,
@@ -414,7 +454,7 @@ const createTauriHarness = (
       return unlisten.settings
     },
   })
-  return { clock, preload, listeners, unlisten, shown, badges, focusMainWindow, state, bridge }
+  return { clock, bridgeApi, listeners, unlisten, shown, badges, focusMainWindow, state, bridge }
 }
 
 describe('RendererDecisionNotificationsController', () => {
@@ -563,12 +603,12 @@ describe('RendererDecisionNotificationsController', () => {
       hydrationRetryDelaysMs: [500],
     })
     await controller.start()
-    expect(h.preload.getSnapshot).toHaveBeenCalledTimes(1)
+    expect(h.bridgeApi.getSnapshot).toHaveBeenCalledTimes(1)
 
     // Buffered before hydration; flushed once the retry succeeds.
     h.listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
     await h.clock.advance(500)
-    expect(h.preload.getSnapshot).toHaveBeenCalledTimes(2)
+    expect(h.bridgeApi.getSnapshot).toHaveBeenCalledTimes(2)
     await h.clock.advance(3_000)
     expect(h.shown).toHaveLength(1)
 
@@ -581,7 +621,7 @@ describe('RendererDecisionNotificationsController', () => {
       boot_id: 'boot-2',
     })
     await flushAll()
-    expect(h.preload.getSnapshot).toHaveBeenCalledTimes(3)
+    expect(h.bridgeApi.getSnapshot).toHaveBeenCalledTimes(3)
     controller.dispose()
   })
 

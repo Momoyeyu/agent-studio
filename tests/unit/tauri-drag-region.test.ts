@@ -321,7 +321,7 @@ describe('header inline overlay & interactive element Tauri drag contract', () =
     }
     expect(overlays).toBeGreaterThanOrEqual(2)
     // Guards the explicit `data-tauri-drag-region="false"` attributes that replaced `.titlebar-no-drag`.
-    expect(exemptions).toBeGreaterThanOrEqual(18)
+    expect(exemptions).toBeGreaterThanOrEqual(21)
     expect(violations).toEqual([])
   })
 
