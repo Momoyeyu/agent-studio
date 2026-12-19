@@ -11,6 +11,15 @@ use crate::window;
 pub const QUIT_BUDGET: Duration = Duration::from_millis(11_000);
 const STOP_BUDGET_RESERVE: Duration = Duration::from_millis(250);
 const LAST_RESORT_STOP_BUDGET: Duration = Duration::from_millis(3_000);
+const HARD_EXIT_GRACE: Duration = Duration::from_millis(250);
+
+// Process-wide mirror of `QuitState::started` so non-managed helpers (navigation opener, window
+// recreation, notification clicks) can refuse work once shutdown begins.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
 
 #[derive(Default)]
 pub struct QuitState {
@@ -23,15 +32,18 @@ impl QuitState {
     }
 
     // Single graceful quit path (no modal, exit code 0). Re-entrant calls are ignored while the
-    // first shutdown runs; a hard watchdog guarantees `app.exit(0)` within `QUIT_BUDGET`.
+    // first shutdown runs; a watchdog enforces the 11s hard cap even if the main loop is wedged.
     pub fn request_quit(self: &Arc<Self>, app: &AppHandle<Wry>, kernel: &Arc<KernelManager>) {
         if self.started.swap(true, Ordering::SeqCst) {
             return;
         }
+        QUITTING.store(true, Ordering::SeqCst);
         let watchdog_app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(QUIT_BUDGET);
             watchdog_app.exit(0);
+            std::thread::sleep(HARD_EXIT_GRACE);
+            std::process::exit(0);
         });
         let worker_app = app.clone();
         let worker_kernel = Arc::clone(kernel);
@@ -58,9 +70,12 @@ pub fn handle_run_event(
             quit.request_quit(app, kernel);
         }
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { .. } if !quit.has_started() => window::reopen_or_focus(app),
+        RunEvent::Reopen { .. } if !quit.has_started() => {
+            window::reopen_or_focus(app);
+        }
         // Last resort for Dock Quit / OS logout paths that bypass `ExitRequested`.
         RunEvent::Exit if !quit.has_started() => {
+            QUITTING.store(true, Ordering::SeqCst);
             kernel.stop(Instant::now() + LAST_RESORT_STOP_BUDGET);
         }
         _ => {}
