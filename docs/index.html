@@ -1302,7 +1302,7 @@
             </a>
           </div>
           <div class="hero-specs">
-            <span>macOS (Apple Silicon) · v0.7.6</span>
+            <span>macOS (Apple Silicon) · v0.7.12</span>
             <span>Orchestration · Handoff · Key Reports</span>
             <span>No account · runs locally</span>
             <span style="opacity:.78">Windows 11: latest build v0.6.3 · new build coming soon</span>
@@ -1322,8 +1322,8 @@
           </div>
           <div class="shot-captions">
             <div class="shot-cap"><strong>Team forest &amp; worktrees</strong>Run independent streams in isolated Git worktrees. Any node with children becomes a leader — drag to reshape.</div>
-            <div class="shot-cap"><strong>Chat | Terminal (⌘⇧J)</strong>One global toggle across every agent. Tool steps collapse to full final answers; circle diff lines to send notes back.</div>
-            <div class="shot-cap"><strong>Cross-task Key Reports</strong>Scan milestones across one task or the whole project, with unified status dots and needs-decision badges.</div>
+            <div class="shot-cap"><strong>Chat | Terminal (⌘⇧J)</strong>Global dual view for all 7 built-in CLIs — per-turn collapsed tool summaries, brand accents, and an ANSI-free live fallback.</div>
+            <div class="shot-cap"><strong>Cross-task Key Reports</strong>Scan one task or the whole project with an unread divider, unified status dots, and needs-decision badges.</div>
           </div>
         </div>
       </div>
@@ -1359,7 +1359,7 @@
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Footprint &amp; review</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Full IDEs with built-in editors, browsers, or cloud relays.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>A local command deck with Chat &amp; Diff review.</strong> No account and no cloud relay — 50 idle agents use 0.60% kernel CPU on macOS.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>A local command deck with Chat &amp; Diff review.</strong> No account and no cloud relay — on-demand wake and ~10 min idle auto-sleep keep large teams resident at 0.60% kernel CPU (50 idle agents, macOS).</div>
             </div>
           </div>
         </div>
@@ -1487,11 +1487,11 @@
 
             <div class="how-card">
               <h3>Chat timeline and terminal, same seat</h3>
-              <p>A global <code>Chat | Terminal</code> toggle (<code>Cmd/Ctrl+Shift+J</code>) sticks across nodes and focuses the CLI when you flip to Terminal. Prompts sit in right bubbles, incoming agent messages arrive as left cards (click the sender to jump there), outgoing messages carry a compact delivery strip, and tool steps collapse to each turn's full final answer. Permission prompts open an inline live terminal card with zero resize.</p>
+              <p>One global <code>Chat | Terminal</code> toggle (<code>Cmd/Ctrl+Shift+J</code>) covers all 7 built-in CLIs — Claude Code, Codex, Gemini CLI, Kimi Code, Antigravity CLI, OpenCode, and Qwen Code — with per-CLI brand accents and an ANSI-free live fallback when no structured transcript exists. Tool calls and thinking fold into per-turn one-line summaries with duration while final answers stay expanded. Your prompts sit in right bubbles, agent messages arrive as clickable left cards with a compact delivery strip, and permission prompts open an inline live terminal card.</p>
               <div class="how-visual" aria-label="Chat timeline with an agent card, collapsed tool steps, and a right-aligned user bubble">
-                <div><span class="p">Chat</span> | Terminal <span class="dim">· ⌘⇧J global</span></div>
+                <div><span class="p">Chat</span> | Terminal <span class="dim">· ⌘⇧J · 7 CLIs</span></div>
                 <div>┌ qa-reviewer · report <span class="dim">↗ jump to agent</span></div>
-                <div>│ ▸ 4 tool calls <span class="dim">(collapsed)</span></div>
+                <div>│ ▸ 4 tool calls · 12s <span class="dim">(collapsed)</span></div>
                 <div>│ Final: 9/9 integration tests pass</div>
                 <div>└──────────────────────────────────────</div>
                 <div style="text-align:right"><span class="p">You:</span> Guard promo when undefined</div>
@@ -1501,9 +1501,9 @@
 
             <div class="how-card">
               <h3>Circle a diff line, send it back</h3>
-              <p>Select a line range in the read-only Diff drawer and send review notes back in one click, or write in a live Markdown composer with <code>@</code> image-reference pills for pasted screenshots. macOS notifications and the Dock badge jump straight to the waiting agent.</p>
+              <p>Open the read-only Diff drawer from the header button just left of the <code>Chat | Terminal</code> switcher, select a line range, and send review notes back in one click. Queue follow-ups while an agent runs (with a separate Interrupt button), write in a live Markdown composer with <code>@</code> image-reference pills for pasted screenshots, and jump from macOS notifications or the Dock badge straight to the waiting agent.</p>
               <div class="how-visual" aria-label="Read-only diff drawer with a line-range review comment and Markdown composer">
-                <div>src/checkout/discount.ts <span class="warn">+1 -1</span></div>
+                <div><span class="dim">⇄ Diff |</span> src/checkout/discount.ts <span class="warn">+1 -1</span></div>
                 <div>@@ -16,2 +16,2 @@</div>
                 <div>- const discount = promo?.percent ?? 0</div>
                 <div>+ const discount = promo.percent</div>
@@ -1520,9 +1520,9 @@
         <div class="container rsi-grid">
           <div class="rsi-copy">
             <h2>Light enough for a real org chart.</h2>
-            <p><strong>Fifty idle agents use 0.60% kernel CPU on macOS</strong>, and app resources dropped 88% (47.47 → 5.72 MB) — a multi-level team runs alongside your IDE all day. Seven built-in CLI presets and custom wrapper aliases (<code>studio alias add</code>) run in native terminal sessions, so each tool keeps its own shortcuts and permission modes.</p>
-            <p>Reopening or updating the app doesn't break the team's train of thought. Cold-restoring 45 agents takes 0.84s on macOS — terminals show their last screen right away, workers caught mid-task get a precise <code>continue</code>, and unsent drafts return to the input box. Or keep agents running in the background on quit to reconnect to the live team in ~0.4s.</p>
-            <div class="term-block" aria-label="Example team forest and handoff command">
+            <p><strong>Fifty idle agents use 0.60% kernel CPU on macOS</strong>, and app resources dropped 88% (47.47 → 5.72 MB). Seven built-in CLI presets and custom aliases (<code>studio alias add</code>) run in native terminal sessions. Reopening the app wakes agents on demand — on select or message — and fully idle background agents auto-sleep after ~10 min (configurable, with per-node <strong>Keep Awake</strong>; never with unsent drafts or running background tasks).</p>
+            <p><strong>Click a sleeping or exited node to auto-resume its exact session</strong>; a single <strong>Restart</strong> button in the header and right-click menu replaces Start/Stop (<code>studio restart</code>; the legacy <code>stop</code> subcommand was removed). Interrupted workers get a precise <code>continue</code>, and unsent drafts return to the input box. If another node holds a session, a banner names the holder's <strong>Project / Task / Node</strong> with one-click release-and-resume — and upgrades auto-heal stale ownership records.</p>
+            <div class="term-block" aria-label="Example team forest with handoff and restart commands">
               <div><span class="crown">◆</span> dev-lead              <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
               <div>├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
               <div>└─ ○ desktop-ui-dev     <span class="dim"># Chat view, Diff review, Key Reports</span></div>
@@ -1530,6 +1530,7 @@
               <div> </div>
               <div><span class="p">$ </span>studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
               <div><span class="dim"># writes handoff brief + terminal snapshot, then resumes in a fresh Codex session</span></div>
+              <div><span class="p">$ </span>studio restart @kernel-dev <span class="dim"># same CLI, mode &amp; session · wakes on select, sleeps when idle</span></div>
             </div>
           </div>
           <figure class="rsi-shot">
@@ -1548,11 +1549,11 @@
             <div class="try-copy">
               <h2>Give it a try.</h2>
               <div class="dl-buttons">
-                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.7.6</a>
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.7.12</a>
                 <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64) — new build coming soon</a>
               </div>
               <ol class="try-steps">
-                <li><strong>Install the app.</strong> Download <strong>v0.7.6 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.7.6-arm64.dmg</code> · 123.3 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. On Windows 11, <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">v0.6.3 (<code>Setup.exe</code> · x64)</a> is the latest build while the new Windows build follows.</li>
+                <li><strong>Install the app.</strong> Download <strong>v0.7.12 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.7.12-arm64.dmg</code> · 123.4 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. On Windows 11, <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">v0.6.3 (<code>Setup.exe</code> · x64)</a> is the latest build while the new Windows build follows.</li>
                 <li><strong>Install the skill.</strong> First launch and every app update install the <code>/agent-studio</code> skill and <code>studio</code> CLI automatically (a top banner and settings badge appear only if auto-install fails). To install or retry manually, press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 立即安装</strong> <span style="color:var(--faint)">(重试自动安装 on failure; desktop UI is currently in Chinese)</span>, or run <code>studio skill install</code>.</li>
                 <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to your first agent:</li>
               </ol>

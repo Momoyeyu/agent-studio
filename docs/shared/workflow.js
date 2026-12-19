@@ -136,7 +136,7 @@
             'Right-click any node in the Org Tree to copy its immutable Node ID (`n-wui1`), or choose Handoff to pass its context to another CLI.',
             'Default communication stays parent <-> child, yet Root (or Human) can message any tier directly via `studio send @n-wui1 "..."`.',
             'Orchestration Service routes the cross-level envelope directly into `ui-worker` with a direct reply hint back to `n-root01`.',
-            'Relaunch the app or click Restart: captured session IDs resume automatically (with `continue` for interrupted nodes), while monotonic offsets prevent dropped output.',
+            'Select a node, message it, or click Restart: captured session IDs resume automatically (with `continue` for interrupted nodes), while monotonic offsets prevent dropped output.',
           ],
         },
       },
@@ -676,7 +676,7 @@
           chip: [['tree-ui', 'Copied n-wui1', 'cross'], ['w-3d', 'id: n-wui1', 'cross']],
           fsm: 'align',
           fr: F('desktop right-click', [
-            ['menu', 'Recruit · Rename · Handoff · Copy @mention · Copy Session ID · Restart · Stop · Delete'],
+            ['menu', 'Recruit · Rename · Node Settings · Handoff · Copy @mention · Copy Node/Session ID · Restart · Delete'],
             ['immutable', 'Node ID (n-wui1) stays valid even after inline F2 rename'],
           ]),
         },
@@ -708,7 +708,7 @@
           log: 'restart',
           fsm: 'synthesize',
           fr: F('restart & resume', [
-            ['resume', 'App relaunch auto-resumes captured session IDs + sends continue to interrupted nodes'],
+            ['resume', 'On-demand wake (on select or message) resumes captured session IDs + sends continue to interrupted nodes'],
             ['handoff', 'studio handoff --preset codex → handoff.md + fresh CLI session'],
             ['watermark', 'PtyManager.offsets monotonic → xterm never drops new output'],
           ]),
