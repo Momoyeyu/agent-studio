@@ -27,6 +27,17 @@ interface WsClient {
   subscribedNodeId: string | null
 }
 
+const ALLOWED_ORIGINS = new Set([
+  'tauri://localhost',
+  'http://tauri.localhost',
+  'http://localhost:5173',
+])
+
+const allowedRequestOrigin = (req: IncomingMessage): string | null => {
+  const origin = req.headers.origin
+  return typeof origin === 'string' && ALLOWED_ORIGINS.has(origin) ? origin : null
+}
+
 const readBody = async (req: IncomingMessage): Promise<RpcBody> => {
   const chunks: Buffer[] = []
   let size = 0
@@ -63,6 +74,18 @@ const handleHttpRequest = async (
   rpcDeps: RpcDeps
 ): Promise<void> => {
   try {
+    const origin = allowedRequestOrigin(req)
+    if (origin) {
+      res.setHeader('access-control-allow-origin', origin)
+      res.setHeader('vary', 'Origin')
+    }
+    if (req.method === 'OPTIONS' && origin) {
+      res.statusCode = 204
+      res.setHeader('access-control-allow-methods', 'POST, OPTIONS')
+      res.setHeader('access-control-allow-headers', 'authorization, content-type')
+      res.end()
+      return
+    }
     const url = new URL(req.url ?? '/', `http://${host}`)
     if (req.method !== 'POST') {
       sendJson(res, 404, { ok: false, error: 'Not found' })
@@ -202,6 +225,14 @@ const handleUpgrade = (
     const url = new URL(req.url ?? '/', `http://${host}`)
     if (url.pathname !== '/ws') {
       socket.destroy()
+      return
+    }
+    const origin = req.headers.origin
+    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+      socket.on('error', () => undefined)
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n', () =>
+        socket.destroy()
+      )
       return
     }
     const ctx = authenticate(bearerToken(req, url))
