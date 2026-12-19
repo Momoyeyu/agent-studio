@@ -96,7 +96,11 @@ pub fn run() {
             menu::install(handle, &setup_identity, is_dev)?;
             // Register before the window exists so every notification shown later tracks clicks.
             notify::install(handle, Arc::clone(&setup_clicks));
-            let resource_dir = handle.path().resource_dir().ok();
+            let resource_dir = handle
+                .path()
+                .resource_dir()
+                .ok()
+                .map(process_util::simplify_verbatim_path);
             setup_kernel.start_boot(KernelBootConfig::from_identity(
                 &setup_identity,
                 resource_dir.as_deref(),

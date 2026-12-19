@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use normalize::join_path;
-use paths::{push_unix_candidates, push_windows_candidates, requires_existing_path};
+use paths::{
+    push_bundled_candidates, push_unix_candidates, push_windows_candidates, requires_existing_path,
+};
 
 pub const NODE_NOT_FOUND_MESSAGE: &str = "Agent Studio requires Node.js 24+ to run its local kernel. Install Node 24 or set AGENT_STUDIO_NODE.";
 
@@ -73,20 +75,27 @@ trait NodeHost {
     fn list_dir(&self, path: &str) -> Option<Vec<String>>;
     fn where_node(&self) -> Vec<String>;
     fn probe_major(&self, candidate: &str) -> u32;
+    fn resource_dir(&self) -> Option<&str> {
+        None
+    }
 }
 
 struct SystemHost {
     platform: HostPlatform,
     home: String,
+    resource_dir: Option<String>,
 }
 
 impl SystemHost {
-    fn new() -> Self {
+    fn new(resource_dir: Option<&Path>) -> Self {
         Self {
             platform: HostPlatform::current(),
             home: std::env::home_dir()
                 .map(|path| path.to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            resource_dir: resource_dir
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(|path| path.to_string_lossy().into_owned()),
         }
     }
 }
@@ -125,10 +134,14 @@ impl NodeHost for SystemHost {
     fn probe_major(&self, candidate: &str) -> u32 {
         probe_node_major(candidate, PROBE_TIMEOUT)
     }
+
+    fn resource_dir(&self) -> Option<&str> {
+        self.resource_dir.as_deref()
+    }
 }
 
-pub fn find_node24() -> Result<String, String> {
-    find_node24_with(&SystemHost::new())
+pub fn find_node24(resource_dir: Option<&Path>) -> Result<String, String> {
+    find_node24_with(&SystemHost::new(resource_dir))
 }
 
 fn find_node24_with(host: &impl NodeHost) -> Result<String, String> {
@@ -191,6 +204,7 @@ fn candidate_node_paths(host: &impl NodeHost) -> Vec<String> {
     {
         candidates.push(explicit);
     }
+    push_bundled_candidates(platform, host.resource_dir(), &mut candidates);
     let path_value = host.env("PATH").unwrap_or_default();
     for dir in path_value
         .split(platform.path_delimiter())

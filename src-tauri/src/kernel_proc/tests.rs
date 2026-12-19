@@ -130,6 +130,7 @@ mod unix_boot {
                 db_path: self.0.join("studio.db"),
                 studio_home: Some(self.0.clone()),
                 kernel_entry: entry,
+                resource_dir: None,
                 base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
                 ready_timeout: Duration::from_secs(3),
                 lock_deadline: Duration::from_secs(3),

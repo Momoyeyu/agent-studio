@@ -196,6 +196,26 @@ fn strip_unc_prefix(path: PathBuf) -> PathBuf {
     path
 }
 
+// Tauri's `resource_dir()` canonicalizes the exe path on Windows (`\\?\C:\...`). Spawning the
+// bundled Node by a verbatim path leaks `\\?\` into `process.execPath` and the generated
+// `studio.cmd` shim, which `cmd.exe` cannot run. Strip it only for short drive-letter paths:
+// `\\?\UNC\` and >= MAX_PATH paths keep the prefix because the executable is not `longPathAware`.
+pub(crate) fn simplify_verbatim_path(path: PathBuf) -> PathBuf {
+    const MAX_LEGACY_PATH_UTF16: usize = 260;
+    let Some(stripped) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {
+        return path;
+    };
+    let bytes = stripped.as_bytes();
+    let is_drive_absolute = bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/');
+    if is_drive_absolute && stripped.encode_utf16().count() < MAX_LEGACY_PATH_UTF16 {
+        return PathBuf::from(stripped);
+    }
+    path
+}
+
 pub fn sleep_until(deadline: std::time::Instant, step: Duration) -> bool {
     let now = std::time::Instant::now();
     if now >= deadline {
@@ -239,6 +259,46 @@ mod tests {
         assert_eq!(
             registration_dir(Path::new("relative/studio.db")),
             std::env::current_dir().expect("cwd").join("relative")
+        );
+    }
+}
+
+#[cfg(test)]
+mod verbatim_tests {
+    use super::simplify_verbatim_path;
+    use std::path::PathBuf;
+
+    #[test]
+    fn strips_verbatim_prefix_only_for_short_drive_paths() {
+        assert_eq!(
+            simplify_verbatim_path(PathBuf::from(
+                r"\\?\C:\Users\中文 用户\AppData\Local\Agent Studio"
+            )),
+            PathBuf::from(r"C:\Users\中文 用户\AppData\Local\Agent Studio")
+        );
+        for kept in [
+            r"\\?\UNC\server\share\Agent Studio",
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\App",
+            r"\\?\C:relative",
+            r"C:\Program Files\Agent Studio",
+            "/Applications/Agent Studio.app/Contents/Resources",
+        ] {
+            assert_eq!(
+                simplify_verbatim_path(PathBuf::from(kept)),
+                PathBuf::from(kept),
+                "{kept}"
+            );
+        }
+        let long = format!(r"\\?\C:\{}", "a".repeat(260));
+        assert_eq!(
+            simplify_verbatim_path(PathBuf::from(&long)),
+            PathBuf::from(&long)
+        );
+        let boundary = format!(r"\\?\C:\{}", "a".repeat(256));
+        assert_eq!(boundary.encode_utf16().count() - 4, 259);
+        assert_eq!(
+            simplify_verbatim_path(PathBuf::from(&boundary)),
+            PathBuf::from(boundary.trim_start_matches(r"\\?\"))
         );
     }
 }

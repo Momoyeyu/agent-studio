@@ -179,7 +179,7 @@ mod unix_live {
     fn escalates_to_sigterm_for_verified_stubborn_kernel_process() {
         let dir = TempDir::new();
         let db = dir.0.join("studio.db");
-        let node = crate::node_runtime::find_node24().expect("node 24");
+        let node = crate::node_runtime::find_node24(None).expect("node 24");
         let fake_kernel_dir = dir.0.join("kernel");
         std::fs::create_dir_all(&fake_kernel_dir).expect("mkdir");
         let entry = fake_kernel_dir.join("index.js");

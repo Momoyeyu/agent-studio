@@ -214,7 +214,7 @@ impl KernelManager {
         if self.is_stopping() {
             return Err(KernelError::internal("Shell is quitting"));
         }
-        let node_path = find_node24()
+        let node_path = find_node24(config.resource_dir.as_deref())
             .map_err(|message| KernelError::new(KernelErrorCode::NodeNotFound, message))?;
         let token = generate_master_token()?;
         let lock_deadline = Instant::now() + config.lock_deadline;
