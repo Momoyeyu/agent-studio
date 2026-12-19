@@ -6,6 +6,7 @@ import type {
   ChatTimelineItem,
 } from '../../shared/chat-types.ts'
 import { api } from './api.ts'
+import { onKernelReconnect } from './bridge/runtime.ts'
 import {
   readStoredDraft,
   scheduleDraftPersist,
@@ -66,6 +67,7 @@ let byNode: Record<string, NodeChatState> = {}
 const listeners = new Set<() => void>()
 const refCounts = new Map<string, number>()
 let unsubscribeEvents: (() => void) | null = null
+let unsubscribeReconnect: (() => void) | null = null
 let echoTimer: ReturnType<typeof setInterval> | null = null
 
 const emit = (next: Record<string, NodeChatState>) => {
@@ -196,6 +198,20 @@ export const acquireChatSubscription = (nodeId: string): void => {
       handleChatEvent(event as { type: string; node_id?: string } & Record<string, unknown>)
     )
   }
+  if (!unsubscribeReconnect) {
+    // Tauri direct-WS reconnect: re-subscribe active chats so deltas missed in the gap are caught up.
+    unsubscribeReconnect = onKernelReconnect(() => {
+      for (const id of refCounts.keys()) {
+        if ((refCounts.get(id) ?? 0) <= 0) continue
+        void api
+          .subscribeChat(id)
+          .then((result) => {
+            if ((refCounts.get(id) ?? 0) > 0) applySubscribeResult(id, result)
+          })
+          .catch(() => undefined)
+      }
+    })
+  }
   if (count > 1) return
   syncStoredChatDrafts(nodeId, getChatDraft(nodeId))
   patchNode(nodeId, { loading: getNodeChatState(nodeId).items.length === 0 })
@@ -227,6 +243,10 @@ export const releaseChatSubscription = (nodeId: string): void => {
   if (refCounts.size === 0 && unsubscribeEvents) {
     unsubscribeEvents()
     unsubscribeEvents = null
+  }
+  if (refCounts.size === 0 && unsubscribeReconnect) {
+    unsubscribeReconnect()
+    unsubscribeReconnect = null
   }
 }
 

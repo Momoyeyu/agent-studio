@@ -10,6 +10,7 @@ import type {
   Task,
 } from '../../shared/types.ts'
 import { api } from './api.ts'
+import { onKernelReconnect } from './bridge/runtime.ts'
 import { reconcileStoredChatDrafts } from './chat-draft-storage.ts'
 import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import {
@@ -39,34 +40,40 @@ const subscribeToStudio = (
   const unsubscribe = api.onEvent((event) => {
     dispatchStudioEvent(collections, event, handlers)
   })
-  const startRecoveryRev = recoveryRevRef.current
-  void api
-    .getRecoveryStatus()
-    .then((status) => {
-      if (disposed || recoveryRevRef.current !== startRecoveryRev || !status) return
-      handlers.setRecoveryStatus(status)
-    })
-    .catch(() => undefined)
+  const hydrate = () => {
+    const startRecoveryRev = recoveryRevRef.current
+    void api
+      .getRecoveryStatus()
+      .then((status) => {
+        if (disposed || recoveryRevRef.current !== startRecoveryRev || !status) return
+        handlers.setRecoveryStatus(status)
+      })
+      .catch(() => undefined)
 
-  const startRev = { ...collections.revisions }
-  api
-    .getSnapshot()
-    .then((snapshot: StudioSnapshot) => {
-      if (disposed) return
-      const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
-      applySnapshotPatch(patch, handlers)
-      const bootId = (snapshot as { kernel_boot_id?: unknown }).kernel_boot_id
-      if (typeof bootId === 'string' && bootId) onBootId(bootId)
-      handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
-      onReady()
-    })
-    .catch((err: unknown) => {
-      if (!disposed) onError(err instanceof Error ? err.message : String(err))
-    })
+    const startRev = { ...collections.revisions }
+    api
+      .getSnapshot()
+      .then((snapshot: StudioSnapshot) => {
+        if (disposed) return
+        const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
+        applySnapshotPatch(patch, handlers)
+        const bootId = (snapshot as { kernel_boot_id?: unknown }).kernel_boot_id
+        if (typeof bootId === 'string' && bootId) onBootId(bootId)
+        handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
+        onReady()
+      })
+      .catch((err: unknown) => {
+        if (!disposed) onError(err instanceof Error ? err.message : String(err))
+      })
+  }
+  hydrate()
+  // Tauri direct-WS reconnect re-pulls snapshot + recovery with the same revision guards (no-op on Electron).
+  const unsubscribeReconnect = onKernelReconnect(hydrate)
 
   return () => {
     disposed = true
     unsubscribe()
+    unsubscribeReconnect()
   }
 }
 

@@ -194,7 +194,7 @@ describe('bridge Electron adapter & 67-member parity', () => {
   it('routes window.agentStudio only through api.ts -> createElectronBridge', () => {
     const apiSource = readFileSync(join(REPO_ROOT, 'src/renderer/src/api.ts'), 'utf8')
     expect(apiSource).toContain('createElectronBridge(window.agentStudio)')
-    expect(apiSource).toContain('export const api = hostBridge.api')
+    expect(apiSource).toContain('electronBridge ? electronBridge.api : createLazyTauriApi()')
     expect(normalizeHostPlatform('darwin')).toBe('darwin')
     expect(normalizeHostPlatform('win32')).toBe('win32')
     expect(normalizeHostPlatform('freebsd')).toBe('linux')
