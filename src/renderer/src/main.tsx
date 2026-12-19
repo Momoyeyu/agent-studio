@@ -45,17 +45,20 @@ const BootErrorView = ({
   </div>
 )
 
-// Tauri-only guardian layer: one-time DB restore toast (one-shot read is StrictMode-safe) and a
-// full-window overlay when the shell guardian trips (`host://kernel-error`, e.g. `kernel_crash_loop`).
+// Tauri-only guardian layer: DB restore toast (boot-time buffered replay or restart-time restore) and
+// a full-window overlay when the shell guardian trips (`host://kernel-error`, e.g. `kernel_crash_loop`).
 const TauriGuardianLayer = ({ runtime }: { runtime: TauriRuntimeBridge }) => {
   const toast = useToast()
   const [kernelError, setKernelError] = useState<KernelBootError | null>(null)
   useEffect(() => {
-    const restored = runtime.takeRestoredFromBackup()
-    if (restored) {
+    const unsubRestored = runtime.subscribeRestoredFromBackup((restored) => {
       toast.info(formatRestoredBackupToast(restored), { duration: RESTORE_TOAST_DURATION_MS })
+    })
+    const unsubError = runtime.subscribeKernelError(setKernelError)
+    return () => {
+      unsubRestored()
+      unsubError()
     }
-    return runtime.subscribeKernelError(setKernelError)
   }, [runtime, toast])
   if (!kernelError) return null
   return (

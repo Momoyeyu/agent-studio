@@ -3,6 +3,11 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import {
+  createKernelTransport,
+  KERNEL_WS_RECONNECT_MS,
+  type WebSocketLike,
+} from '../../src/renderer/src/bridge/kernel-transport.ts'
+import {
   createTauriHost,
   formatRestoredBackupToast,
   kernelBootErrorTitle,
@@ -36,6 +41,7 @@ const createHarness = (kernelInfo: unknown) => {
   const reconnects = new Set<() => void>()
   const kernel = {
     api: {},
+    setEndpoint: vi.fn(),
     onReconnect: vi.fn((cb: () => void) => {
       reconnects.add(cb)
       return () => reconnects.delete(cb)
@@ -47,12 +53,69 @@ const createHarness = (kernelInfo: unknown) => {
       invoke as unknown as Parameters<typeof createTauriHost>[0],
       listen as unknown as Parameters<typeof createTauriHost>[1]
     ),
+    invoke,
     listeners,
     kernel,
-    fireWsReconnect: () => {
-      for (const cb of [...reconnects]) cb()
-    },
   }
+}
+
+class FakeWebSocket implements WebSocketLike {
+  readyState = 0
+  sent: string[] = []
+  closed = false
+  onopen: (() => void) | null = null
+  onmessage: ((event: { data: unknown }) => void) | null = null
+  onerror: (() => void) | null = null
+  onclose: (() => void) | null = null
+  constructor(readonly url: string) {}
+  send(data: string) {
+    this.sent.push(data)
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    this.readyState = 3
+    this.onclose?.()
+  }
+  open() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+}
+
+const createRealKernelFactory = () => {
+  const sockets: FakeWebSocket[] = []
+  const rpcs: Array<{ url: string; auth: string }> = []
+  const timers = new Map<number, { fn: () => void; ms: number }>()
+  let timerSeq = 0
+  const createKernel = (opts: { url: string; token: string }) =>
+    createKernelTransport({
+      url: opts.url,
+      token: opts.token,
+      fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const headers = init?.headers as Record<string, string>
+        rpcs.push({ url: String(input), auth: headers.authorization ?? '' })
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, data: { projects: [], tasks: [], nodes: [] } }),
+        } as Response
+      }) as unknown as typeof fetch,
+      createWebSocket: (url) => {
+        const ws = new FakeWebSocket(url)
+        sockets.push(ws)
+        return ws
+      },
+      setTimeoutFn: (fn, ms) => {
+        timerSeq += 1
+        timers.set(timerSeq, { fn, ms })
+        return timerSeq
+      },
+      clearTimeoutFn: (handle) => {
+        timers.delete(handle as number)
+      },
+    })
+  return { createKernel, sockets, rpcs, timers }
 }
 
 const KERNEL_INFO = { url: 'http://127.0.0.1:42000', token: 't'.repeat(64) }
@@ -118,15 +181,20 @@ describe('restored_from_backup normalization and toast copy', () => {
     expect(defaultText).toMatch(/（备份时间 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}）$/)
   })
 
-  it('exposes restored_from_backup once and returns null when absent', async () => {
+  it('replays boot-time restored_from_backup once to the first subscriber and stays silent when absent', async () => {
     const restored = { backup_file: 'studio-1.db', created_at: 1_766_000_000_000 }
     const h = createHarness({ ...KERNEL_INFO, restored_from_backup: restored })
     const runtime = await bootstrapTauriBridge({
       loadHost: async () => h.host,
       createKernel: (() => h.kernel) as never,
     })
-    expect(runtime.takeRestoredFromBackup()).toEqual(restored)
-    expect(runtime.takeRestoredFromBackup()).toBeNull()
+    const first = vi.fn()
+    const second = vi.fn()
+    runtime.subscribeRestoredFromBackup(first)
+    runtime.subscribeRestoredFromBackup(second)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(first).toHaveBeenCalledWith(restored)
+    expect(second).not.toHaveBeenCalled()
     runtime.dispose()
 
     const plain = createHarness(KERNEL_INFO)
@@ -134,13 +202,15 @@ describe('restored_from_backup normalization and toast copy', () => {
       loadHost: async () => plain.host,
       createKernel: (() => plain.kernel) as never,
     })
-    expect(plainRuntime.takeRestoredFromBackup()).toBeNull()
+    const none = vi.fn()
+    plainRuntime.subscribeRestoredFromBackup(none)
+    expect(none).not.toHaveBeenCalled()
     plainRuntime.dispose()
   })
 })
 
 describe('host://kernel-error and host://kernel-restarted wiring', () => {
-  it('buffers host://kernel-error before mount, parses payload, and unlistens on dispose', async () => {
+  it('buffers host://kernel-error before mount, parses payload, stops the kernel, and unlistens on dispose', async () => {
     const h = createHarness(KERNEL_INFO)
     const runtime = await bootstrapTauriBridge({
       loadHost: async () => h.host,
@@ -154,35 +224,97 @@ describe('host://kernel-error and host://kernel-restarted wiring', () => {
     const seen: Array<{ code: string; message: string }> = []
     const unsub = runtime.subscribeKernelError((err) => seen.push(err))
     expect(seen).toEqual([{ code: 'kernel_crash_loop', message: '60s 内崩溃 3 次' }])
+    expect(h.kernel.dispose).toHaveBeenCalledTimes(1)
 
     emitError?.({ payload: { code: 'mystery', message: 'x' } })
-    expect(seen[1]).toEqual({ code: 'spawn_failed', message: 'x' })
+    expect(seen).toHaveLength(1)
     unsub()
 
     runtime.dispose()
     await flushAll()
     expect(h.listeners.size).toBe(0)
-    expect(h.kernel.dispose).toHaveBeenCalledTimes(1)
   })
 
-  it('triggers the existing onReconnect rehydration path on host://kernel-restarted and WS reconnect', async () => {
-    const h = createHarness(KERNEL_INFO)
+  it('refreshes the endpoint from host_get_kernel_info on host://kernel-restarted before reconnecting and rehydrating', async () => {
+    const oldInfo = KERNEL_INFO
+    const restarted = {
+      url: 'http://127.0.0.1:43999',
+      token: 'b'.repeat(64),
+      restored_from_backup: { backup_file: 'studio-restart.db', created_at: 1_766_000_123_000 },
+    }
+    let infoCalls = 0
+    const h = createHarness(() => {
+      infoCalls += 1
+      return infoCalls === 1 ? oldInfo : restarted
+    })
+    const net = createRealKernelFactory()
     const runtime = await bootstrapTauriBridge({
       loadHost: async () => h.host,
-      createKernel: (() => h.kernel) as never,
+      createKernel: net.createKernel as never,
     })
-    const rehydrate = vi.fn()
-    const unsub = runtime.onReconnect(rehydrate)
+    const rehydrate = vi.fn(() => {
+      void runtime.bridge.api.getSnapshot()
+    })
+    const restoredToasts: unknown[] = []
+    runtime.onReconnect(rehydrate)
+    runtime.subscribeRestoredFromBackup((info) => restoredToasts.push(info))
+    await runtime.bridge.api.setActiveTerminal('n-42')
+
+    const firstSocket = net.sockets[0]
+    expect(firstSocket?.url).toContain('127.0.0.1:42000')
+    firstSocket?.open()
+    expect(rehydrate).not.toHaveBeenCalled()
+
+    // Old kernel died; reconnect timer is pending against the dead port.
+    firstSocket?.close()
+    expect(net.timers.size).toBe(1)
+    expect([...net.timers.values()][0]?.ms).toBe(KERNEL_WS_RECONNECT_MS)
 
     h.listeners.get('host://kernel-restarted')?.({ payload: null })
+    await flushAll()
+    expect(infoCalls).toBe(2)
+    expect(net.timers.size).toBe(0)
+    expect(restoredToasts).toEqual([restarted.restored_from_backup])
+
+    const secondSocket = net.sockets[1]
+    expect(secondSocket?.url).toBe(`ws://127.0.0.1:43999/ws?token=${'b'.repeat(64)}&subscribe=n-42`)
+    secondSocket?.open()
+    expect(JSON.parse(secondSocket?.sent[0] ?? '{}')).toEqual({
+      type: 'subscribe_terminal',
+      node_id: 'n-42',
+    })
     expect(rehydrate).toHaveBeenCalledTimes(1)
-    h.fireWsReconnect()
-    expect(rehydrate).toHaveBeenCalledTimes(2)
+    await flushAll()
+    expect(net.rpcs.at(-1)).toEqual({
+      url: 'http://127.0.0.1:43999/rpc/snapshot',
+      auth: `Bearer ${'b'.repeat(64)}`,
+    })
+    runtime.dispose()
+  })
 
-    unsub()
+  it('stops reconnecting and surfaces the error when crash loop hits during restart refresh', async () => {
+    let infoCalls = 0
+    const h = createHarness(() => {
+      infoCalls += 1
+      if (infoCalls === 1) return KERNEL_INFO
+      return Promise.reject({ code: 'kernel_crash_loop', message: '60s 内异常退出 3 次' })
+    })
+    const net = createRealKernelFactory()
+    const runtime = await bootstrapTauriBridge({
+      loadHost: async () => h.host,
+      createKernel: net.createKernel as never,
+    })
+    const errors: Array<{ code: string; message: string }> = []
+    runtime.subscribeKernelError((err) => errors.push(err))
+    net.sockets[0]?.open()
+    net.sockets[0]?.close()
+    expect(net.timers.size).toBe(1)
+
     h.listeners.get('host://kernel-restarted')?.({ payload: null })
-    h.fireWsReconnect()
-    expect(rehydrate).toHaveBeenCalledTimes(2)
+    await flushAll()
+    expect(errors).toEqual([{ code: 'kernel_crash_loop', message: '60s 内异常退出 3 次' }])
+    expect(net.timers.size).toBe(0)
+    expect(net.sockets).toHaveLength(1)
     runtime.dispose()
   })
 
@@ -203,7 +335,7 @@ describe('main.tsx guardian wiring and Electron parity', () => {
   it('wires guardian layer only under Tauri and leaves Electron renderApp unchanged', () => {
     const main = readFileSync(join(REPO_ROOT, 'src/renderer/src/main.tsx'), 'utf8')
     expect(main).toContain('kernelBootErrorTitle(code)')
-    expect(main).toContain('runtime.takeRestoredFromBackup()')
+    expect(main).toContain('runtime.subscribeRestoredFromBackup(')
     expect(main).toContain('runtime.subscribeKernelError(setKernelError)')
     expect(main).toContain(
       'installHostBridge(runtime.bridge, runtime.onReconnect, runtime.dispatchNavigate)'

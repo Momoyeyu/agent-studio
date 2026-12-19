@@ -40,8 +40,15 @@ export interface KernelTransport {
   readonly call: KernelRpcCall
   readonly getActiveTerminalId: () => string | null
   readonly connect: () => void
+  /** Points HTTP RPC and WS at a restarted kernel and reconnects immediately (re-subscribes active terminal). */
+  readonly setEndpoint: (url: string, token: string) => void
   readonly onReconnect: (callback: () => void) => Unsubscribe
   readonly dispose: () => void
+}
+
+interface KernelEndpoint {
+  url: string
+  token: string
 }
 
 export const redactKernelToken = (text: string, token: string): string => {
@@ -52,24 +59,25 @@ export const redactKernelToken = (text: string, token: string): string => {
 export const buildKernelWsUrl = (baseUrl: string, token: string, activeTerminalId: string | null) =>
   `${baseUrl.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}&subscribe=${encodeURIComponent(activeTerminalId ?? '__none__')}`
 
-const createRpcCaller = (baseUrl: string, token: string, fetchFn: typeof fetch): KernelRpcCall => {
+const createRpcCaller = (endpoint: KernelEndpoint, fetchFn: typeof fetch): KernelRpcCall => {
   return async <T>(method: string, body: Record<string, unknown> = {}): Promise<T> => {
-    const res = await fetchFn(`${baseUrl}/rpc/${encodeURIComponent(method)}`, {
+    const res = await fetchFn(`${endpoint.url}/rpc/${encodeURIComponent(method)}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.token}` },
       body: JSON.stringify(body),
     })
     const payload = (await res.json()) as { ok: boolean; data?: T; error?: string }
     if (!res.ok || !payload.ok) {
-      throw new Error(redactKernelToken(payload.error ?? `Kernel error (${res.status})`, token))
+      throw new Error(
+        redactKernelToken(payload.error ?? `Kernel error (${res.status})`, endpoint.token)
+      )
     }
     return payload.data as T
   }
 }
 
 interface WsClientDeps {
-  baseUrl: string
-  token: string
+  endpoint: KernelEndpoint
   createWs: WebSocketFactory
   setTimeoutFn: (callback: () => void, ms: number) => unknown
   clearTimeoutFn: (handle: unknown) => void
@@ -218,7 +226,9 @@ const createWsClient = (deps: WsClientDeps) => {
     closeSocketQuietly(previous)
     let socket: WebSocketLike
     try {
-      socket = deps.createWs(buildKernelWsUrl(deps.baseUrl, deps.token, activeTerminalId))
+      socket = deps.createWs(
+        buildKernelWsUrl(deps.endpoint.url, deps.endpoint.token, activeTerminalId)
+      )
     } catch {
       scheduleReconnect()
       return
@@ -285,12 +295,12 @@ const createWsClient = (deps: WsClientDeps) => {
  * `src/main/kernel-client.ts` semantics without Electron Main). Never logs the token or full WS URL.
  */
 export const createKernelTransport = (options: KernelTransportOptions): KernelTransport => {
-  const baseUrl = options.url.replace(/\/+$/, '')
+  const normalizeUrl = (url: string) => url.replace(/\/+$/, '')
+  const endpoint: KernelEndpoint = { url: normalizeUrl(options.url), token: options.token }
   const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis)
-  const call = createRpcCaller(baseUrl, options.token, fetchFn)
+  const call = createRpcCaller(endpoint, fetchFn)
   const client = createWsClient({
-    baseUrl,
-    token: options.token,
+    endpoint,
     createWs: options.createWebSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike),
     setTimeoutFn: options.setTimeoutFn ?? ((fn, ms) => setTimeout(fn, ms)),
     clearTimeoutFn:
@@ -307,6 +317,11 @@ export const createKernelTransport = (options: KernelTransportOptions): KernelTr
     call,
     getActiveTerminalId: client.getActiveTerminalId,
     connect: client.connectWs,
+    setEndpoint: (url, token) => {
+      endpoint.url = normalizeUrl(url)
+      endpoint.token = token
+      client.connectWs()
+    },
     onReconnect: client.onReconnect,
     dispose: client.dispose,
   }
