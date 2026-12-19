@@ -102,6 +102,7 @@ fn shell_boots_kernel_with_sanitized_env_and_sigkill_triggers_stdin_eof_shutdown
         r#"import fs from 'node:fs'
 const keys = ["CLAUDE_CODE_CHILD_SESSION","KIMI_SESSION_ID","AGENT_STUDIO_NODE_ID","AGENT_STUDIO_TOKEN","NO_COLOR","HTTP_PROXY","http_proxy","CLAUDE_CONFIG_DIR","AGENT_STUDIO_MASTER_TOKEN","AGENT_STUDIO_DB","AGENT_STUDIO_HOME","NO_PROXY","no_proxy"]
 const present = Object.fromEntries(keys.map((k) => [k, Object.prototype.hasOwnProperty.call(process.env, k)]))
+present.build = {{ version: process.env.AGENT_STUDIO_APP_VERSION ?? null, channel: process.env.AGENT_STUDIO_CHANNEL ?? null }}
 fs.writeFileSync({report}, JSON.stringify(present))
 "#,
         report = serde_json::to_string(&env_probe_report.to_string_lossy()).expect("quote")
@@ -208,6 +209,14 @@ fs.writeFileSync({report}, JSON.stringify(present))
     ] {
         assert_eq!(probe[kept], true, "{kept} missing from kernel");
     }
+    // G1 build identity is shell-injected from compile-time identity, overriding inherited `beta`.
+    assert_eq!(probe["build"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        probe["build"]["channel"],
+        agent_studio_lib::release_channel::ReleaseIdentity::current()
+            .channel
+            .as_str()
+    );
 
     let lock_pid = read_lock_pid(&studio_home, Duration::from_secs(5)).expect("kernel.lock pid");
     assert_eq!(lock_pid, shell_kernel_pid);
