@@ -115,6 +115,16 @@ impl KernelManager {
             .unwrap_or_else(|| Err(KernelError::internal("Local kernel failed to start")))
     }
 
+    // Non-blocking accessors: callers on hot paths (clipboard paste, steady-state info queries)
+    // never wait on boot.
+    pub fn cached_result(&self) -> Option<Result<KernelInfo, KernelError>> {
+        self.lock_state().result.clone()
+    }
+
+    pub fn ready_info(&self) -> Option<KernelInfo> {
+        self.lock_state().result.clone().and_then(Result::ok)
+    }
+
     pub fn kernel_pid(&self) -> Option<u32> {
         self.lock_state().slot.as_ref().map(|slot| slot.pid)
     }

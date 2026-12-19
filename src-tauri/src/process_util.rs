@@ -65,13 +65,14 @@ mod sys {
     use std::ffi::c_void;
 
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const STILL_ACTIVE: u32 = 259;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_TIMEOUT: u32 = 0x0000_0102;
     const ERROR_ACCESS_DENIED: u32 = 5;
 
     #[link(name = "kernel32")]
     extern "system" {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn GetExitCodeProcess(handle: *mut c_void, exit_code: *mut u32) -> i32;
+        fn WaitForSingleObject(handle: *mut c_void, milliseconds: u32) -> u32;
         fn CloseHandle(handle: *mut c_void) -> i32;
         fn GetLastError() -> u32;
     }
@@ -79,15 +80,15 @@ mod sys {
     pub fn is_running(pid: u32) -> bool {
         // SAFETY: handle is checked for null and always closed before returning.
         unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
             if handle.is_null() {
                 // Match Node `process.kill(pid, 0)` mapping access-denied to EPERM (alive).
                 return GetLastError() == ERROR_ACCESS_DENIED;
             }
-            let mut code = 0_u32;
-            let ok = GetExitCodeProcess(handle, &mut code);
+            // Signaled => exited; avoids confusing exit code 259 (STILL_ACTIVE) with a live process.
+            let status = WaitForSingleObject(handle, 0);
             CloseHandle(handle);
-            ok != 0 && code == STILL_ACTIVE
+            status == WAIT_TIMEOUT
         }
     }
 }
@@ -142,7 +143,7 @@ pub fn canonicalize_for_compare(path: &Path) -> PathBuf {
     }
 }
 
-fn absolutize(path: &Path) -> PathBuf {
+pub(crate) fn absolutize(path: &Path) -> PathBuf {
     if path.is_absolute() {
         return path.to_path_buf();
     }
@@ -151,7 +152,7 @@ fn absolutize(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn normalize_lexically(path: &Path) -> PathBuf {
+pub(crate) fn normalize_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

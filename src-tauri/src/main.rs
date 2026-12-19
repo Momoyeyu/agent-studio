@@ -1,4 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(not(debug_assertions), not(feature = "kernel-smoke")),
+    windows_subsystem = "windows"
+)]
 
 fn main() {
     #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
