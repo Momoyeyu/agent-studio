@@ -56,6 +56,7 @@ pub struct KernelManager {
     state: Mutex<BootState>,
     ready_cv: Condvar,
     stopping: Arc<AtomicBool>,
+    boot_thread: Mutex<Option<std::thread::ThreadId>>,
 }
 
 impl Default for KernelManager {
@@ -74,6 +75,7 @@ impl KernelManager {
             }),
             ready_cv: Condvar::new(),
             stopping: Arc::new(AtomicBool::new(false)),
+            boot_thread: Mutex::new(None),
         }
     }
 
@@ -82,7 +84,18 @@ impl KernelManager {
             return;
         }
         let manager = Arc::clone(self);
-        std::thread::spawn(move || manager.run_boot(&config));
+        // Legacy cleanup, Node discovery, and lock retries block; keep them off the UI thread.
+        let _ = std::thread::Builder::new()
+            .name("kernel-boot".into())
+            .spawn(move || manager.run_boot(&config));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn boot_thread_id(&self) -> Option<std::thread::ThreadId> {
+        *self
+            .boot_thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn boot_blocking(&self, config: &KernelBootConfig) -> Result<KernelInfo, KernelError> {
@@ -161,6 +174,10 @@ impl KernelManager {
     }
 
     fn run_boot(&self, config: &KernelBootConfig) {
+        *self
+            .boot_thread
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::thread::current().id());
         let mut finish = BootFinishGuard {
             manager: self,
             completed: false,
@@ -188,7 +205,12 @@ impl KernelManager {
             return Err(KernelError::internal("Shell is quitting"));
         }
         let cleanup_agent = loopback_http_agent(config.legacy_timeouts.rpc);
-        cleanup_legacy_kernel_daemon(&config.db_path, &cleanup_agent, config.legacy_timeouts);
+        cleanup_legacy_kernel_daemon(
+            &config.db_path,
+            &cleanup_agent,
+            config.legacy_timeouts,
+            &self.stopping,
+        );
         if self.is_stopping() {
             return Err(KernelError::internal("Shell is quitting"));
         }

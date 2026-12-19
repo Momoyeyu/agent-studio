@@ -93,7 +93,7 @@ fn removes_malformed_and_dead_registrations_but_keeps_other_db() {
     let agent = crate::kernel_proc::loopback_http_agent(Duration::from_millis(200));
 
     std::fs::write(&reg_path, "{broken").expect("write");
-    cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts());
+    cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts(), &AtomicBool::new(false));
     assert!(!reg_path.exists());
 
     write_registration(
@@ -105,7 +105,7 @@ fn removes_malformed_and_dead_registrations_but_keeps_other_db() {
             "db_path": dir.0.join("other.db").to_string_lossy(),
         }),
     );
-    cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts());
+    cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts(), &AtomicBool::new(false));
     assert!(
         reg_path.exists(),
         "registration for another DB must stay untouched"
@@ -120,7 +120,7 @@ fn removes_malformed_and_dead_registrations_but_keeps_other_db() {
             "db_path": db.to_string_lossy(),
         }),
     );
-    cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts());
+    cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts(), &AtomicBool::new(false));
     assert!(
         !reg_path.exists(),
         "dead pid registration should be removed"
@@ -164,7 +164,7 @@ mod unix_live {
             }),
         );
         let agent = crate::kernel_proc::loopback_http_agent(Duration::from_millis(500));
-        cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts());
+        cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts(), &AtomicBool::new(false));
         server.join().expect("server thread");
         let request = rx.recv().expect("request");
         assert!(request.starts_with("POST /rpc/shutdown HTTP/1.1"));
@@ -212,7 +212,7 @@ mod unix_live {
             }),
         );
         let agent = crate::kernel_proc::loopback_http_agent(Duration::from_millis(200));
-        cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts());
+        cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts(), &AtomicBool::new(false));
         if reaped_rx.recv_timeout(Duration::from_secs(3)).is_err() {
             let _ = Command::new("/bin/kill")
                 .args(["-9", &pid.to_string()])
@@ -249,7 +249,7 @@ mod unix_live {
             }),
         );
         let agent = crate::kernel_proc::loopback_http_agent(Duration::from_millis(100));
-        cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts());
+        cleanup_legacy_kernel_daemon(&db, &agent, fast_timeouts(), &AtomicBool::new(false));
         let alive_after_cleanup = pid_is_alive(pid);
         let _ = child.kill();
         let _ = child.wait();
@@ -259,4 +259,56 @@ mod unix_live {
         );
         assert!(reg_path.exists());
     }
+
+    #[test]
+    fn stopping_aborts_polling_promptly_without_signaling() {
+        let dir = TempDir::new();
+        let db = dir.0.join("studio.db");
+        let mut child = Command::new("/bin/sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn sleep");
+        let pid = child.id();
+        let reg_path = legacy_daemon_registration_path(&db);
+        write_registration(
+            &reg_path,
+            &serde_json::json!({
+                "pid": pid,
+                "url": "http://127.0.0.1:1",
+                "token": "tok",
+                "db_path": db.to_string_lossy(),
+            }),
+        );
+        let timeouts = LegacyCleanupTimeouts {
+            exit_poll: Duration::from_secs(9),
+            ..fast_timeouts()
+        };
+        let agent = crate::kernel_proc::loopback_http_agent(Duration::from_millis(100));
+        let stopping = AtomicBool::new(true);
+        let started = Instant::now();
+        cleanup_legacy_kernel_daemon(&db, &agent, timeouts, &stopping);
+        let elapsed = started.elapsed();
+        let alive = pid_is_alive(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(elapsed < Duration::from_millis(200), "took {elapsed:?}");
+        assert!(alive, "must not signal while quitting");
+        assert!(reg_path.exists());
+    }
+}
+
+#[test]
+fn zero_remaining_probe_budget_fails_closed_without_probing() {
+    let timeouts = fast_timeouts();
+    let started = Instant::now();
+    assert!(!is_legacy_kernel_process(
+        std::process::id().wrapping_add(1),
+        timeouts,
+        Duration::ZERO,
+        &AtomicBool::new(false),
+    ));
+    assert!(started.elapsed() < Duration::from_millis(50));
 }
