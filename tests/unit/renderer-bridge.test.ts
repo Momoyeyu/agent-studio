@@ -11,6 +11,7 @@ import {
   createElectronBridge,
   createTauriBridge,
   detectHostPlatformFromUserAgent,
+  isWKWebViewUserAgent,
   normalizeHostPlatform,
   wrapAsyncUnlisten,
 } from '../../src/renderer/src/bridge/index.ts'
@@ -27,6 +28,10 @@ import type {
 import { DEFAULT_UI_SETTINGS } from '../../src/shared/ui-settings.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+
+const flushAll = async () => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+}
 
 // Frozen 67-member surface from $TD/tauri-v080/contracts/02-agent-studio-bridge.d.ts @ c19218c.
 const FROZEN_BRIDGE_MEMBERS = [
@@ -222,6 +227,17 @@ describe('tauri bridge placeholder helpers (no @tauri-apps/api)', () => {
     const unsubRejected = wrapAsyncUnlisten(() => Promise.reject(new Error('listen failed')))
     await Promise.resolve()
     expect(() => unsubRejected()).not.toThrow()
+
+    const unsubSyncThrow = wrapAsyncUnlisten(() => {
+      throw new Error('sync subscribe failure')
+    })
+    expect(() => unsubSyncThrow()).not.toThrow()
+
+    const unsubThrowingLate = wrapAsyncUnlisten(async () => () => {
+      throw new Error('late unlisten failure')
+    })
+    unsubThrowingLate()
+    await flushAll()
   })
 
   it('detects host platform from WKWebView and WebView2 user agents', () => {
@@ -238,6 +254,31 @@ describe('tauri bridge placeholder helpers (no @tauri-apps/api)', () => {
     expect(
       detectHostPlatformFromUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15')
     ).toBe('linux')
+  })
+
+  it('detects WKWebView by AppleWebKit without Chrome/ (Electron and WebView2 are false)', () => {
+    const cases: Array<[string, boolean]> = [
+      [
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)',
+        true,
+      ],
+      [
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15',
+        true,
+      ],
+      [
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) agent-studio/0.8.0 Chrome/142.0.0.0 Electron/43.7.7 Safari/537.36',
+        false,
+      ],
+      [
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0',
+        false,
+      ],
+      ['', false],
+    ]
+    for (const [ua, expected] of cases) {
+      expect(isWKWebViewUserAgent(ua), ua).toBe(expected)
+    }
   })
 })
 
@@ -314,6 +355,65 @@ const escalatedRootInteraction = (): NodeInteractionState => ({
   escalation_note: null,
 })
 
+const createTauriHarness = (
+  overrides: {
+    getSnapshot?: () => Promise<StudioSnapshot>
+    listenNotificationClick?: (
+      handler: (click: HostNotificationClick) => void
+    ) => Promise<() => void>
+    showNotification?: (request: HostNotificationRequest) => void
+    unlistenFocus?: () => void
+  } = {}
+) => {
+  const clock = createManualTimers()
+  const { preload } = createFakePreload('darwin')
+  const listeners: {
+    event?: (event: StudioEvent) => void
+    click?: (click: HostNotificationClick) => void
+    focus?: (focused: boolean) => void
+    settings?: (settings: UiSettings) => void
+  } = {}
+  const unlisten = {
+    event: vi.fn(),
+    click: vi.fn(),
+    focus: vi.fn(overrides.unlistenFocus),
+    settings: vi.fn(),
+  }
+  preload.onEvent = vi.fn((cb) => {
+    listeners.event = cb
+    return unlisten.event
+  })
+  preload.getSnapshot = vi.fn(overrides.getSnapshot ?? (async () => syntheticSnapshot()))
+  preload.getUiSettings = vi.fn(async () => ({ ...DEFAULT_UI_SETTINGS }))
+  const shown: HostNotificationRequest[] = []
+  const badges: string[] = []
+  const focusMainWindow = vi.fn()
+  const state = { unfocused: true }
+  const bridge = createTauriBridge({
+    platform: 'darwin',
+    api: preload,
+    showNotification: overrides.showNotification ?? ((request) => shown.push(request)),
+    presentBadge: (presentation) => badges.push(presentation.badgeText),
+    focusMainWindow,
+    listenNotificationClick:
+      overrides.listenNotificationClick ??
+      (async (handler) => {
+        listeners.click = handler
+        return unlisten.click
+      }),
+    listenWindowFocus: async (handler) => {
+      listeners.focus = handler
+      return unlisten.focus
+    },
+    isUnfocused: () => state.unfocused,
+    onUiSettingsChanged: (cb) => {
+      listeners.settings = cb
+      return unlisten.settings
+    },
+  })
+  return { clock, preload, listeners, unlisten, shown, badges, focusMainWindow, state, bridge }
+}
+
 describe('RendererDecisionNotificationsController activation by bridge kind', () => {
   it('stays completely inert on the Electron bridge (Main owns notifications)', async () => {
     const { preload, calls } = createFakePreload('darwin')
@@ -324,101 +424,191 @@ describe('RendererDecisionNotificationsController activation by bridge kind', ()
     controller.dispose()
   })
 
-  it('drives the shared core through simulated Tauri ports and disposes every subscription', async () => {
-    const clock = createManualTimers()
-    const { preload } = createFakePreload('darwin')
-    const listeners: {
-      event?: (event: StudioEvent) => void
-      click?: (click: HostNotificationClick) => void
-      focus?: (focused: boolean) => void
-      settings?: (settings: UiSettings) => void
-    } = {}
-    const unlistenEvent = vi.fn()
-    const unlistenClick = vi.fn()
-    const unlistenFocus = vi.fn()
-    const unlistenSettings = vi.fn()
-    preload.onEvent = vi.fn((cb) => {
-      listeners.event = cb
-      return unlistenEvent
-    })
-    preload.getSnapshot = vi.fn(async () => syntheticSnapshot())
-    preload.getUiSettings = vi.fn(async () => ({ ...DEFAULT_UI_SETTINGS }))
-
-    const shown: HostNotificationRequest[] = []
-    const badges: string[] = []
-    const focusMainWindow = vi.fn()
-    let unfocused = true
-    const bridge = createTauriBridge({
-      platform: 'darwin',
-      api: preload,
-      showNotification: (request) => shown.push(request),
-      presentBadge: (presentation) => badges.push(presentation.badgeText),
-      focusMainWindow,
-      listenNotificationClick: async (handler) => {
-        listeners.click = handler
-        return unlistenClick
-      },
-      listenWindowFocus: async (handler) => {
-        listeners.focus = handler
-        return unlistenFocus
-      },
-      isUnfocused: () => unfocused,
-      onUiSettingsChanged: (cb) => {
-        listeners.settings = cb
-        return unlistenSettings
-      },
-    })
-
-    const controller = new RendererDecisionNotificationsController(bridge, {
-      now: clock.now,
-      timers: clock.timers,
-    })
+  it('drives the shared core through simulated Tauri ports with a single navigation channel', async () => {
+    const h = createTauriHarness()
     const navigated: NotificationNavigatePayload[] = []
-    const stopNavigate = controller.onNavigate((target) => navigated.push(target))
+    const controller = new RendererDecisionNotificationsController(h.bridge, {
+      now: h.clock.now,
+      timers: h.clock.timers,
+      onNavigate: (target) => navigated.push(target),
+    })
     expect(controller.active).toBe(true)
     await controller.start()
 
-    listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
-    expect(badges.at(-1)).toBe('1')
-    await clock.advance(3_000)
-    expect(shown).toEqual([
-      {
-        batchId: 'batch-1',
-        title: '需要你的决策',
-        body: 'Synthetic Task · Root\nAllow synthetic command',
-      },
-    ])
+    h.listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
+    expect(h.badges.at(-1)).toBe('1')
+    await h.clock.advance(3_000)
+    expect(h.shown).toHaveLength(1)
+    expect(h.shown[0]).toMatchObject({
+      title: '需要你的决策',
+      body: 'Synthetic Task · Root\nAllow synthetic command',
+    })
+    const batchId = h.shown[0]?.batchId ?? ''
+    expect(batchId.length).toBeGreaterThan(8)
 
-    // Frozen §2.9 payload click path.
-    listeners.click?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'root' } })
-    expect(focusMainWindow).toHaveBeenCalledTimes(1)
+    // Frozen §2.9 payload click: focus + focus sync only (UI navigation arrives via api.onNotificationNavigate).
+    h.listeners.click?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'root' } })
+    expect(h.focusMainWindow).toHaveBeenCalledTimes(1)
+    expect(navigated).toEqual([])
+
+    // Unknown / evicted batchId still focuses the window.
+    h.listeners.click?.({ batchId: 'unknown-batch' })
+    expect(h.focusMainWindow).toHaveBeenCalledTimes(2)
+    expect(navigated).toEqual([])
+
+    // batchId-only echo resolves lazily through the core and emits once on onNavigate.
+    h.listeners.click?.({ batchId })
+    expect(h.focusMainWindow).toHaveBeenCalledTimes(3)
     expect(navigated).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'root' }])
 
-    // batchId echo path resolves lazily via the core.
-    listeners.click?.({ batchId: 'batch-1' })
-    expect(navigated).toHaveLength(2)
-
     // Settings change through the bridge cancels pending batches.
-    listeners.event?.({
+    h.listeners.event?.({
       type: 'interaction',
       interaction: { ...escalatedRootInteraction(), id: 'ix-root-2', updated_at: T0 + 10_000 },
     })
-    await clock.advance(1_000)
-    listeners.settings?.({ ...DEFAULT_UI_SETTINGS, desktop_notifications: false })
-    await clock.advance(5_000)
-    expect(shown).toHaveLength(1)
+    await h.clock.advance(1_000)
+    h.listeners.settings?.({ ...DEFAULT_UI_SETTINGS, desktop_notifications: false })
+    await h.clock.advance(5_000)
+    expect(h.shown).toHaveLength(1)
 
-    // Focus change through the bridge reaches the core (badge flash/unfocused recomputation).
-    unfocused = false
-    listeners.focus?.(true)
-    expect(badges.at(-1)).toBe('1')
+    h.state.unfocused = false
+    h.listeners.focus?.(true)
+    expect(h.badges.at(-1)).toBe('1')
 
-    stopNavigate()
     controller.dispose()
-    expect(unlistenEvent).toHaveBeenCalledTimes(1)
-    expect(unlistenClick).toHaveBeenCalledTimes(1)
-    expect(unlistenFocus).toHaveBeenCalledTimes(1)
-    expect(unlistenSettings).toHaveBeenCalledTimes(1)
-    expect(clock.pending()).toBe(0)
+    for (const fn of Object.values(h.unlisten)) expect(fn).toHaveBeenCalledTimes(1)
+    expect(h.clock.pending()).toBe(0)
+  })
+
+  it('rolls back earlier subscriptions when a later subscribe throws synchronously', async () => {
+    const h = createTauriHarness()
+    const ports = h.bridge.notifications
+    if (!ports) throw new Error('expected tauri notification ports')
+    const throwingBridge = {
+      ...h.bridge,
+      notifications: {
+        ...ports,
+        onUiSettingsChanged: () => {
+          throw new Error('synthetic sync subscribe failure')
+        },
+      },
+    }
+    const controller = new RendererDecisionNotificationsController(throwingBridge, {
+      now: h.clock.now,
+      timers: h.clock.timers,
+    })
+    await expect(controller.start()).rejects.toThrow('synthetic sync subscribe failure')
+    await flushAll()
+    // Subscriptions registered before the throw are rolled back; later ones are never created.
+    expect(h.unlisten.event).toHaveBeenCalledTimes(1)
+    expect(h.unlisten.focus).toHaveBeenCalledTimes(1)
+    expect(h.listeners.click).toBeUndefined()
+    expect(h.unlisten.click).not.toHaveBeenCalled()
+    expect(h.clock.pending()).toBe(0)
+  })
+
+  it('absorbs a synchronous Tauri listen() throw inside wrapAsyncUnlisten without leaking', async () => {
+    const h = createTauriHarness({
+      listenNotificationClick: () => {
+        throw new Error('synthetic sync listen failure')
+      },
+    })
+    const controller = new RendererDecisionNotificationsController(h.bridge, {
+      now: h.clock.now,
+      timers: h.clock.timers,
+    })
+    await expect(controller.start()).resolves.toBeUndefined()
+    controller.dispose()
+    await flushAll()
+    expect(h.unlisten.event).toHaveBeenCalledTimes(1)
+    expect(h.unlisten.focus).toHaveBeenCalledTimes(1)
+    expect(h.unlisten.settings).toHaveBeenCalledTimes(1)
+    expect(h.clock.pending()).toBe(0)
+  })
+
+  it('disposes the core and remaining unsubscribers even if one unsubscriber throws', async () => {
+    const h = createTauriHarness({
+      unlistenFocus: () => {
+        throw new Error('synthetic unlisten failure')
+      },
+    })
+    const controller = new RendererDecisionNotificationsController(h.bridge, {
+      now: h.clock.now,
+      timers: h.clock.timers,
+    })
+    await controller.start()
+    h.listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
+    expect(h.clock.pending()).toBeGreaterThan(0)
+    const badgesBefore = h.badges.length
+
+    expect(() => controller.dispose()).not.toThrow()
+    expect(h.unlisten.event).toHaveBeenCalledTimes(1)
+    expect(h.unlisten.settings).toHaveBeenCalledTimes(1)
+    expect(h.unlisten.click).toHaveBeenCalledTimes(1)
+    expect(h.clock.pending()).toBe(0)
+    await h.clock.advance(5_000)
+    expect(h.badges.length).toBe(badgesBefore)
+  })
+
+  it('rehydrates on kernel boot_id change and retries after a failed initial snapshot', async () => {
+    let bootId = 'boot-1'
+    let failFirst = true
+    const h = createTauriHarness({
+      getSnapshot: async () => {
+        if (failFirst) {
+          failFirst = false
+          throw new Error('synthetic snapshot failure')
+        }
+        return { ...syntheticSnapshot(), kernel_boot_id: bootId }
+      },
+    })
+    const controller = new RendererDecisionNotificationsController(h.bridge, {
+      now: h.clock.now,
+      timers: h.clock.timers,
+      hydrationRetryDelaysMs: [500],
+    })
+    await controller.start()
+    expect(h.preload.getSnapshot).toHaveBeenCalledTimes(1)
+
+    // Buffered before hydration; flushed once the retry succeeds.
+    h.listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
+    await h.clock.advance(500)
+    expect(h.preload.getSnapshot).toHaveBeenCalledTimes(2)
+    await h.clock.advance(3_000)
+    expect(h.shown).toHaveLength(1)
+
+    bootId = 'boot-2'
+    h.listeners.event?.({
+      type: 'terminal',
+      node_id: 'root',
+      data: 'x',
+      end_offset: 1,
+      boot_id: 'boot-2',
+    })
+    await flushAll()
+    expect(h.preload.getSnapshot).toHaveBeenCalledTimes(3)
+    controller.dispose()
+  })
+
+  it('generates unique default batchIds across instances and survives throwing host ports', async () => {
+    const ids: string[] = []
+    for (let i = 0; i < 2; i += 1) {
+      const h = createTauriHarness({
+        showNotification: (request) => {
+          ids.push(request.batchId)
+          throw new Error('synthetic host show failure')
+        },
+      })
+      const controller = new RendererDecisionNotificationsController(h.bridge, {
+        now: h.clock.now,
+        timers: h.clock.timers,
+      })
+      await controller.start()
+      h.listeners.event?.({ type: 'interaction', interaction: escalatedRootInteraction() })
+      await expect(h.clock.advance(3_000)).resolves.toBeUndefined()
+      controller.dispose()
+    }
+    expect(ids).toHaveLength(2)
+    expect(ids[0]).not.toBe(ids[1])
   })
 })

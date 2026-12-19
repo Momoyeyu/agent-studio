@@ -56,6 +56,10 @@ export class DecisionNotificationsCore {
     return this.disposed
   }
 
+  get isHydrated(): boolean {
+    return this.tracker.isHydrated
+  }
+
   private now(): number {
     return this.deps.now ? this.deps.now() : Date.now()
   }
@@ -85,7 +89,11 @@ export class DecisionNotificationsCore {
   handleEvent(event: StudioEvent): void {
     if (this.disposed || event.type === 'terminal') return
     if (!this.tracker.isHydrated) {
-      if (event.type !== 'recovery') this.bufferedEvents.push(event)
+      if (event.type !== 'recovery') {
+        this.bufferedEvents.push(event)
+        const cap = this.deps.maxBufferedEvents ?? Number.POSITIVE_INFINITY
+        while (this.bufferedEvents.length > cap) this.bufferedEvents.shift()
+      }
       return
     }
     if (event.type === 'reports') {

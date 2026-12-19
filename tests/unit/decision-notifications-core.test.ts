@@ -274,4 +274,43 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     coreWithReports.dispose()
     h.core.dispose()
   })
+
+  it('caps pre-hydration buffered events when maxBufferedEvents is set (oldest dropped)', async () => {
+    const clock = createFakeClock()
+    let allowSnapshot = false
+    const badges: BadgePresentation[] = []
+    const core = new DecisionNotificationsCore({
+      platform: 'darwin',
+      getSnapshot: async () => {
+        if (!allowSnapshot) throw new Error('synthetic offline')
+        return makeSnapshot()
+      },
+      getUiSettings: async () => ({ ...DEFAULT_UI_SETTINGS }),
+      listReports: async () => ({ items: [] }),
+      isUnfocused: () => false,
+      showNotification: () => undefined,
+      presentBadge: (presentation) => badges.push(presentation),
+      onNavigate: () => undefined,
+      now: clock.now,
+      timers: clock.timers,
+      maxBufferedEvents: 2,
+    })
+    await core.start()
+    expect(core.isHydrated).toBe(false)
+    core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('root', { id: 'ix-1', escalated_to_user: true }),
+    })
+    core.handleEvent({ type: 'interaction_cleared', node_id: 'root', task_id: 't1' })
+    core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('worker', { id: 'ix-3', escalated_to_user: true }),
+    })
+    allowSnapshot = true
+    await core.rehydrate()
+    expect(core.isHydrated).toBe(true)
+    // 'ix-1' was dropped, so only the clear + worker interaction replay: count ends at 1 (worker).
+    expect(badges.at(-1)?.badgeText).toBe('1')
+    core.dispose()
+  })
 })
