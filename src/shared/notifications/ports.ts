@@ -23,7 +23,6 @@ export const systemNotificationTimers: NotificationTimers = {
 /**
  * `fallbackTarget` is the best-known target at show time. Shells that persist `batchId → payload`
  * (Tauri) use it only when a click outlives the WebView; live clicks still re-pick lazily via `onClick`.
- * Electron Main ignores it.
  */
 export type ShowNotificationPort = (
   content: NotificationBatchContent,
@@ -47,6 +46,6 @@ export interface DecisionNotificationsCoreDeps {
   now?: NotificationClock
   timers?: NotificationTimers
   coalesceWindowMs?: number
-  /** Cap pre-hydration buffered events (default: unbounded, matching Electron Main). */
+  /** Cap pre-hydration buffered events (default: unbounded). */
   maxBufferedEvents?: number
 }
