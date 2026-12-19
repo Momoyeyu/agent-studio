@@ -29,7 +29,7 @@ fn fixed_time() -> OffsetDateTime {
 #[test]
 fn sanitizes_task_ids_per_safe_id_regex() {
     for valid in [
-        "1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e",
+        "123e4567-e89b-42d3-a456-426614174000",
         " t-abc_123 ",
         "a",
         &"a".repeat(80),

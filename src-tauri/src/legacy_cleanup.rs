@@ -7,7 +7,9 @@ use serde::Deserialize;
 #[cfg(windows)]
 use crate::node_runtime::kill_process_tree_windows_with_timeout;
 use crate::node_runtime::run_with_timeout;
-use crate::process_util::{pid_is_alive, registration_dir, send_sigterm, sleep_until};
+#[cfg(not(windows))]
+use crate::process_util::send_sigterm;
+use crate::process_util::{pid_is_alive, registration_dir, sleep_until};
 
 mod win_cmdline;
 
