@@ -43,7 +43,7 @@ const HeaderBetaBadge = () => {
       title={BETA_BADGE_TOOLTIP}
       aria-label={BETA_BADGE_TOOLTIP}
       data-tauri-drag-region="false"
-      className="titlebar-no-drag border border-warning/30 bg-warning/10 tracking-wide uppercase"
+      className="border border-warning/30 bg-warning/10 tracking-wide uppercase"
     >
       {BETA_BADGE_LABEL}
     </Badge>
@@ -103,7 +103,7 @@ const ExpandSidebarButton = ({
     aria-label="展开侧栏"
     onClick={onClick}
     data-tauri-drag-region="false"
-    className={cn('titlebar-no-drag -ml-1 shrink-0', className)}
+    className={cn('-ml-1 shrink-0', className)}
   >
     <PanelLeft />
   </IconButton>
@@ -129,7 +129,7 @@ const SettingsHeader = ({
         size="sm"
         onClick={onCloseSettings}
         data-tauri-drag-region="false"
-        className="titlebar-no-drag -ml-1.5 gap-1.5 px-2.5 text-[14px] font-semibold text-ink hover:bg-fill-2"
+        className="-ml-1.5 gap-1.5 px-2.5 text-[14px] font-semibold text-ink hover:bg-fill-2"
       >
         <ArrowLeft />
         设置
@@ -145,7 +145,6 @@ const SettingsHeader = ({
         size="sm"
         onClick={onCloseSettings}
         data-tauri-drag-region="false"
-        className="titlebar-no-drag"
       >
         完成
       </Button>
@@ -298,10 +297,7 @@ const HeaderStage = ({
               className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
             />
           </div>
-          <div
-            data-tauri-drag-region="false"
-            className="titlebar-no-drag flex shrink-0 items-center gap-1.5"
-          >
+          <div data-tauri-drag-region="false" className="flex shrink-0 items-center gap-1.5">
             <NodeViewSwitcher node={node} />
             <NodeActions
               node={node}
@@ -322,10 +318,7 @@ const HeaderStage = ({
             </span>
           </div>
           {reportsToggle && (
-            <div
-              data-tauri-drag-region="false"
-              className="titlebar-no-drag flex shrink-0 items-center gap-1.5"
-            >
+            <div data-tauri-drag-region="false" className="flex shrink-0 items-center gap-1.5">
               {reportsToggle}
             </div>
           )}
@@ -368,7 +361,7 @@ export const AppHeader = memo(function AppHeader(props: AppHeaderProps) {
   return (
     <header
       data-tauri-drag-region="deep"
-      className="titlebar-drag flex h-[48px] shrink-0 items-center border-b border-line bg-panel"
+      className="flex h-[48px] shrink-0 items-center border-b border-line bg-panel"
     >
       {props.settingsOpen ? (
         <SettingsHeader onCloseSettings={props.onCloseSettings} rightInsetStyle={rightInsetStyle} />
