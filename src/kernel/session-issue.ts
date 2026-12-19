@@ -1,14 +1,19 @@
 import type { AgentNode, ResolvedLaunch, SessionIssue } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { type ActiveSessionHolder, findSessionOwnerConflict } from './db-session-guard.ts'
 import { ensureNodeSessionSegment, hasMaterializedSegment } from './db-session-segments.ts'
 import type { PtyManagerEvents } from './pty-types.ts'
 import { extractSessionIdFromCommand } from './session-capture.ts'
+import {
+  type ActiveSessionHolder,
+  closeForeignOpenSegments,
+  describeSessionOwnerConflict,
+} from './session-conflict.ts'
 import { hasSessionTranscriptOnDisk } from './session-resume-guard.ts'
 
 export interface SessionLaunchBlock {
   issue: SessionIssue
   holder?: ActiveSessionHolder
+  detail?: string
 }
 
 export const inspectSessionLaunchBlock = (
@@ -19,8 +24,14 @@ export const inspectSessionLaunchBlock = (
   const boundId = node.session_id?.trim() || null
   const targetId = boundId ?? extractSessionIdFromCommand(node.startup_command)
   if (!targetId) return null
-  const holder = findSessionOwnerConflict(db, node.id, targetId)
-  if (holder) return { issue: 'owner_conflict', holder }
+  const conflict = describeSessionOwnerConflict(db.db, node.id, targetId)
+  if (conflict) {
+    return {
+      issue: 'owner_conflict',
+      holder: { id: conflict.primary.id, name: conflict.primary.name },
+      detail: conflict.detail,
+    }
+  }
   if (
     boundId &&
     launch.capabilities?.resume_args &&
@@ -51,7 +62,7 @@ export const blockSessionLaunchIfNeeded = (
   db.updateNode(node.id, {
     status: 'stopped',
     session_issue: block.issue,
-    session_issue_detail: null,
+    session_issue_detail: block.detail ?? null,
   })
   if (node.session_issue !== block.issue) {
     events.onSessionIssue?.(node.id, block.issue, block.holder?.name)
@@ -76,10 +87,11 @@ export const clearSpawnFaultAfterSpawn = (
 
 export const clearNodeSessionForFreshStart = (db: StudioDb, node: AgentNode): void => {
   db.updateNode(node.id, { session_id: null, session_issue: null, session_issue_detail: null })
-  ensureNodeSessionSegment(db.db, { ...node, session_id: null })
   db.prepare(
     'UPDATE recovery_entries SET session_id = NULL, updated_at = ? WHERE node_id = ? AND session_id IS NOT NULL'
   ).run(Date.now(), node.id)
+  closeForeignOpenSegments(db.db, node.id)
+  ensureNodeSessionSegment(db.db, { ...node, session_id: null })
 }
 
 export const notifyParentSessionIssue = (
@@ -94,7 +106,8 @@ export const notifyParentSessionIssue = (
   let hint =
     '请检查本地服务是否正常运行后点击提示条「重试启动」，或使用节点「重启」，必要时选择「以新会话启动」。'
   if (issue === 'owner_conflict') {
-    reason = `会话归属冲突（当前属主：${holderName ?? '其他节点'}），已保持停止以免串会话`
+    const conflict = detail || (holderName ? `当前属主：${holderName}` : '其他节点')
+    reason = `会话归属冲突（${conflict}），已保持停止以免串会话`
     hint = '可在界面等待或处理占用后点击「重试恢复」，或选择「以新会话启动」。'
   } else if (issue === 'missing_transcript') {
     reason = '原会话转录文件已丢失，已保持停止以免静默覆盖会话'
