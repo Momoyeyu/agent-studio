@@ -104,7 +104,8 @@ export class RendererDecisionNotificationsController {
       getUiSettings: () => this.bridge.api.getUiSettings(),
       listReports: (taskId) => this.bridge.api.listReports(taskId),
       isUnfocused: ports.isUnfocused,
-      showNotification: (content, onClick) => this.showBatch(ports, content, onClick),
+      showNotification: (content, onClick, fallbackTarget) =>
+        this.showBatch(ports, content, onClick, fallbackTarget),
       presentBadge: (presentation) => safeCall(() => ports.presentBadge(presentation)),
       onNavigate: (target) => this.emitNavigate(target),
       now: this.options.now,
@@ -155,7 +156,8 @@ export class RendererDecisionNotificationsController {
   private showBatch(
     ports: HostNotificationPorts,
     content: NotificationBatchContent,
-    onClick: () => void
+    onClick: () => void,
+    fallbackTarget?: NotificationNavigatePayload
   ): void {
     const batchId = this.nextBatchId()
     this.pendingBatches.delete(batchId)
@@ -165,7 +167,14 @@ export class RendererDecisionNotificationsController {
       if (oldest === undefined) break
       this.pendingBatches.delete(oldest)
     }
-    safeCall(() => ports.showNotification({ batchId, title: content.title, body: content.body }))
+    safeCall(() =>
+      ports.showNotification({
+        batchId,
+        title: content.title,
+        body: content.body,
+        ...(fallbackTarget ? { payload: fallbackTarget } : {}),
+      })
+    )
   }
 
   private handleHostClick(ports: HostNotificationPorts, click: HostNotificationClick): void {

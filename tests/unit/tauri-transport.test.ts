@@ -132,6 +132,20 @@ describe('tauri-host command wrappers & boot error parsing', () => {
       flash: null,
     })
     expect(byCmd.get('host_show_notification')).toEqual({ batchId: 'b1', title: 'T', body: 'B' })
+    expect(byCmd.get('host_show_notification')).not.toHaveProperty('payload')
+    h.host.showNotification({
+      batchId: 'b2',
+      title: 'T2',
+      body: 'B2',
+      payload: { project_id: 'p1', task_id: 't1', node_id: 'n1' },
+    })
+    await flushAll()
+    expect(h.calls.filter((c) => c.command === 'host_show_notification').at(-1)?.args).toEqual({
+      batchId: 'b2',
+      title: 'T2',
+      body: 'B2',
+      payload: { project_id: 'p1', task_id: 't1', node_id: 'n1' },
+    })
     expect(byCmd.get('host_report_window_focus')).toEqual({ focused: true, visible: false })
     for (const cmd of [
       'host_window_minimize',
@@ -288,11 +302,13 @@ describe('bootstrapTauriBridge', () => {
       await flushAll()
     }
 
-    const shown: string[] = []
+    const shown: Array<{ batchId: string; payload?: unknown }> = []
     const h = createHostHarness((command, args) => {
       if (command === 'host_get_kernel_info')
         return { url: 'http://127.0.0.1:41000', token: 't'.repeat(64) }
-      if (command === 'host_show_notification') shown.push(String(args?.batchId))
+      if (command === 'host_show_notification') {
+        shown.push({ batchId: String(args?.batchId), payload: args?.payload })
+      }
       return undefined
     })
     const kernelEvents: { emit?: (event: StudioEvent) => void } = {}
@@ -366,7 +382,8 @@ describe('bootstrapTauriBridge', () => {
     })
     await advance(3_000)
     expect(shown).toHaveLength(1)
-    const batchId = shown[0] ?? ''
+    expect(shown[0]?.payload).toEqual({ project_id: 'p1', task_id: 't1', node_id: 'root' })
+    const batchId = shown[0]?.batchId ?? ''
 
     // Frozen `{ batchId }` contract shape: resolved by the controller and dispatched once to the UI.
     navHandler?.({ payload: { batchId } })
@@ -391,7 +408,7 @@ describe('bootstrapTauriBridge', () => {
       },
     })
     await advance(3_000)
-    const secondBatch = shown[1] ?? ''
+    const secondBatch = shown[1]?.batchId ?? ''
     navHandler?.({
       payload: { batchId: secondBatch, project_id: 'p1', task_id: 't1', node_id: 'root' },
     })

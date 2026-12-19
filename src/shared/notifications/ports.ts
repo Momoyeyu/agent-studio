@@ -20,7 +20,16 @@ export const systemNotificationTimers: NotificationTimers = {
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
 
-export type ShowNotificationPort = (content: NotificationBatchContent, onClick: () => void) => void
+/**
+ * `fallbackTarget` is the best-known target at show time. Shells that persist `batchId → payload`
+ * (Tauri) use it only when a click outlives the WebView; live clicks still re-pick lazily via `onClick`.
+ * Electron Main ignores it.
+ */
+export type ShowNotificationPort = (
+  content: NotificationBatchContent,
+  onClick: () => void,
+  fallbackTarget?: NotificationNavigatePayload
+) => void
 export type PresentBadgePort = (presentation: BadgePresentation) => void
 export type WindowFocusPort = () => boolean
 export type NotificationNavigatePort = (target: NotificationNavigatePayload | null) => void
