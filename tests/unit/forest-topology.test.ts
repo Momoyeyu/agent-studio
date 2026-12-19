@@ -136,7 +136,7 @@ describe('multi-root forest & topology-derived roles', () => {
     }
   })
 
-  it('promotes a child to the start or end of the top-level forest via a null root zone target', async () => {
+  it('promotes a child to the alphabetical top-level forest and keeps a creation-ordered anchor', async () => {
     const { db, service, project } = createHarness()
     try {
       const { task, root } = await service.createTask({
@@ -156,20 +156,24 @@ describe('multi-root forest & topology-derived roles', () => {
         db
           .listNodes(task.id)
           .filter((n) => n.parent_id === null)
-          .sort((a, b) => a.sort_order - b.sort_order)
-          .map((n) => n.id)
+          .map((n) => n.name)
 
-      expect(() => service.moveNode(task.id, child.id, null, null, 'inside')).toThrow(
-        /before or after/i
-      )
+      expect(service.moveNode(task.id, root.id, null)).toMatchObject({ promoted_root: false })
 
-      service.moveNode(task.id, child.id, null, null, 'before')
-      expect(roots()).toEqual([child.id, root.id, peer.id])
+      expect(service.moveNode(task.id, child.id, null)).toMatchObject({ promoted_root: true })
+      expect(roots()).toEqual(['child', 'peer', 'worker'])
       expect(db.getNode(peer.id)?.role).toBe('worker')
       expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
 
-      service.moveNode(task.id, child.id, null, null, 'after')
-      expect(roots()).toEqual([root.id, peer.id, child.id])
+      // Renaming the earliest-created root keeps it as the stable task anchor.
+      await service.renameNode(task.id, root.id, 'zebra')
+      expect(roots()).toEqual(['child', 'peer', 'zebra'])
+      expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
+
+      // Nesting the anchor under another root migrates root_node_id by creation order, not alphabet.
+      service.moveNode(task.id, root.id, peer.id)
+      expect(roots()).toEqual(['child', 'peer'])
+      expect(db.getTask(task.id)?.root_node_id).toBe(peer.id)
     } finally {
       db.close()
     }

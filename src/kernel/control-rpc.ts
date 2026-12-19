@@ -2,12 +2,13 @@ import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { inspectionRoutes } from './chat-diff-rpc.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { updateNodeSettings } from './node-settings.ts'
-import { resolvePreset } from './presets.ts'
+import { assertPresetModelSaveAllowed, resolvePreset } from './presets.ts'
 import {
   assertMaster,
   type CallerContext,
   master,
   nullableString,
+  optionalBoolean,
   optionalString,
   type RpcBody,
   type RpcDeps,
@@ -119,33 +120,35 @@ const nodeRoutes: Record<string, RpcHandler> = {
       ctx.node?.id ?? null
     ),
   'node.updateSettings': master((body, { service }) =>
-    updateNodeSettings(service, {
-      task_id: String(body.task_id ?? ''),
-      target: targetOf(body),
-      name: optionalString(body.name),
-      emoji: body.emoji === null ? null : optionalString(body.emoji),
-      preset_id: optionalString(body.preset_id),
-      model: body.model === null ? null : optionalString(body.model),
-      mode: optionalString(body.mode),
-      startup_command: body.startup_command === null ? null : optionalString(body.startup_command),
-    })
+    updateNodeSettings(
+      service,
+      {
+        task_id: String(body.task_id ?? ''),
+        target: targetOf(body),
+        name: optionalString(body.name),
+        emoji: body.emoji === null ? null : optionalString(body.emoji),
+        preset_id: optionalString(body.preset_id),
+        model: body.model === null ? null : optionalString(body.model),
+        mode: optionalString(body.mode),
+        startup_command:
+          body.startup_command === null ? null : optionalString(body.startup_command),
+        keep_awake: optionalBoolean(body.keep_awake),
+      },
+      null,
+      { modelBackendError: body.model_probe_error }
+    )
   ),
-  'node.move': (ctx, body, { service }) => {
-    const rawPos = body.position
-    const position =
-      rawPos === 'before' || rawPos === 'after' || rawPos === 'inside' ? rawPos : 'inside'
-    return service.moveNode(
+  'node.move': (ctx, body, { service }) =>
+    service.moveNode(
       resolveTaskScope(ctx, body),
       targetOf(body),
-      body.parent === null ? null : String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
-      ctx.node?.id ?? null,
-      position
-    )
-  },
+      body.parent === null || body.root === true
+        ? null
+        : String(body.parent ?? body.parent_id ?? body.anchor ?? ''),
+      ctx.node?.id ?? null
+    ),
   'node.start': (ctx, body, { service }) =>
     service.startNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
-  'node.stop': (ctx, body, { service }) =>
-    service.stopNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null),
   'node.restart': (ctx, body, { service }) =>
     service.restartNode(resolveTaskScope(ctx, body), targetOf(body), ctx.node?.id ?? null, {
       applyModelOverride: body.apply_model_override === true,
@@ -164,6 +167,10 @@ const nodeRoutes: Record<string, RpcHandler> = {
       typeof body.session_id === 'string' && body.session_id.trim() ? body.session_id.trim() : null,
       body.restart === true
     )
+  },
+  'node.releaseSessionConflict': (ctx, body, { service }) => {
+    assertMaster(ctx)
+    return service.releaseSessionConflict(resolveTaskScope(ctx, body), targetOf(body))
   },
   'node.switch': (ctx, body, { service }) =>
     service.handoffNode(
@@ -240,7 +247,7 @@ const collaborationRoutes: Record<string, RpcHandler> = {
             : 'send',
         interrupt: body.interrupt === true,
       },
-      { autoStart: body.auto_start === true }
+      { autoStart: typeof body.auto_start === 'boolean' ? body.auto_start : undefined }
     )
   },
   'message.inbox': (ctx, body, { service }) =>
@@ -270,6 +277,17 @@ const collaborationRoutes: Record<string, RpcHandler> = {
     broadcast({ type: 'reports', task_id: taskId })
     return { ok: true }
   }),
+  'chat.draftSync': master((body, { service }) => {
+    service.syncChatDraft(String(body.node_id ?? ''), body.has_draft === true)
+    return { ok: true }
+  }),
+  'chat.draftReconcile': master((body, { service }) => {
+    const nodeIds = Array.isArray(body.node_ids)
+      ? body.node_ids.filter((id): id is string => typeof id === 'string')
+      : []
+    service.reconcileChatDrafts(nodeIds)
+    return { ok: true }
+  }),
 }
 
 const terminalPresetRoutes: Record<string, RpcHandler> = {
@@ -287,7 +305,12 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
     ),
   'terminal.resize': (ctx, body, deps) => {
     const node = resolveScopedNode(ctx, body, deps)
-    deps.service.pty.resize(node.id, Number(body.cols ?? 0), Number(body.rows ?? 0))
+    deps.service.pty.resize(
+      node.id,
+      Number(body.cols ?? 0),
+      Number(body.rows ?? 0),
+      body.settled !== false
+    )
     return { ok: true }
   },
   'terminal.history': (ctx, body, deps) =>
@@ -300,8 +323,11 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
       recentModels: service.db.listRecentModels(preset.id),
     })
   },
-  'preset.upsert': (_ctx, body, { service }) =>
-    service.upsertPreset(body as unknown as CommandPresetInput),
+  'preset.upsert': (_ctx, body, { service }) => {
+    const input = body as unknown as CommandPresetInput
+    assertPresetModelSaveAllowed(input, body.model_probe_error)
+    return service.upsertPreset(input)
+  },
   'preset.delete': master((body, { service }) => service.deletePreset(String(body.id ?? ''))),
 }
 

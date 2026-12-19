@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync } fr
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 import type { CommandPreset, RuntimeSyncFailure, SkillStatus } from '../shared/types.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
 import {
@@ -12,6 +13,7 @@ import {
   getCliShimStatus,
   isFileUpToDate,
   resolveCliEntry,
+  studioHome,
   writeFileAtomicSync,
 } from './paths.ts'
 
@@ -104,15 +106,24 @@ const lastSyncState: {
   sync_errors: [],
 }
 
+const hasExplicitSkillHome = (home?: string): boolean =>
+  Boolean(home ?? process.env.AGENT_STUDIO_SKILL_HOME)
+
 const resolveSkillHome = (home?: string): string => {
   const explicit = home ?? process.env.AGENT_STUDIO_SKILL_HOME
   if (explicit) return resolve(explicit)
+  if (BUILD_IDENTITY.isBeta) return join(studioHome(), 'skill-home')
   if (process.platform === 'win32') {
     const windowsHome = process.env.USERPROFILE ?? process.env.HOME
     if (windowsHome) return resolve(windowsHome)
   }
   return homedir()
 }
+
+const resolveRuntimePresets = (
+  home: string | undefined,
+  presets: CommandPreset[]
+): CommandPreset[] => (BUILD_IDENTITY.isBeta && !hasExplicitSkillHome(home) ? [] : presets)
 
 const buildSkillArtifacts = (
   home: string,
@@ -322,7 +333,7 @@ const buildRuntimeStatus = (
 
 export const syncAgentStudioRuntime = (options: SyncRuntimeOptions = {}): SkillStatus => {
   const resolvedHome = resolveSkillHome(options.home)
-  const presets = options.presets ?? []
+  const presets = resolveRuntimePresets(options.home, options.presets ?? [])
   const binDir = options.binDir ?? cliBinDir()
   const syncErrors: RuntimeSyncFailure[] = []
   let changed = false
@@ -358,13 +369,22 @@ export const getAgentStudioSkillStatus = (
   presets: CommandPreset[] = [],
   cliEntryPath?: string,
   binDir?: string
-): SkillStatus => buildRuntimeStatus(resolveSkillHome(home), presets, cliEntryPath, binDir)
+): SkillStatus =>
+  buildRuntimeStatus(
+    resolveSkillHome(home),
+    resolveRuntimePresets(home, presets),
+    cliEntryPath,
+    binDir
+  )
 
 export const installAgentStudioSkill = (
   home?: string,
   presets: CommandPreset[] = []
 ): SkillInstallResult => {
-  const { artifacts, skillDirs } = buildSkillArtifacts(resolveSkillHome(home), presets)
+  const { artifacts, skillDirs } = buildSkillArtifacts(
+    resolveSkillHome(home),
+    resolveRuntimePresets(home, presets)
+  )
   const errors: RuntimeSyncFailure[] = []
   syncArtifacts(artifacts, errors)
   pruneStaleSkillFiles(skillDirs, new Set(artifacts.map((a) => a.path)), errors)

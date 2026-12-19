@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, Image as ImageIcon } from 'lucide-react'
 import { cn, IconButton, useCopy } from '@/ui'
 import type { MarkdownBlock, MarkdownInline } from '../report-markdown.ts'
 
@@ -19,15 +19,48 @@ const CodeCopyButton = ({ code }: { code: string }) => {
 interface InlineContentProps {
   nodes: MarkdownInline[]
   onOpenLink: (url: string) => void
+  imageCount?: number
 }
 
-const InlineContent = ({ nodes, onOpenLink }: InlineContentProps) => (
+export const ImageRefPill = ({
+  index,
+  label,
+  imageCount,
+  compact = false,
+}: {
+  index: number
+  label: string
+  imageCount?: number
+  compact?: boolean
+}) => {
+  if (imageCount !== undefined && index > imageCount) {
+    return <>{compact ? `@[图片 ${index}]` : label}</>
+  }
+  return (
+    <span
+      data-image-ref={String(index)}
+      className={cn(
+        'inline-flex items-center gap-1 rounded-full border border-accent/30 bg-panel/85 py-0 align-baseline text-[0.92em] leading-snug font-medium text-accent',
+        compact ? '-mx-0.5 px-1.5' : 'mx-0.5 px-2'
+      )}
+    >
+      <ImageIcon size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+      {label}
+    </span>
+  )
+}
+
+const InlineContent = ({ nodes, onOpenLink, imageCount }: InlineContentProps) => (
   <>
     {nodes.map((node, index) => {
       const key = `${node.type}:${index}`
       switch (node.type) {
         case 'text':
           return node.text
+        case 'image_ref':
+          return (
+            <ImageRefPill key={key} index={node.index} label={node.label} imageCount={imageCount} />
+          )
         case 'code':
           return (
             <code
@@ -40,19 +73,31 @@ const InlineContent = ({ nodes, onOpenLink }: InlineContentProps) => (
         case 'strong':
           return (
             <strong key={key} className="font-semibold text-ink">
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+              <InlineContent
+                nodes={node.children}
+                onOpenLink={onOpenLink}
+                imageCount={imageCount}
+              />
             </strong>
           )
         case 'emphasis':
           return (
             <em key={key}>
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+              <InlineContent
+                nodes={node.children}
+                onOpenLink={onOpenLink}
+                imageCount={imageCount}
+              />
             </em>
           )
         case 'strikethrough':
           return (
             <del key={key} className="text-muted line-through">
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+              <InlineContent
+                nodes={node.children}
+                onOpenLink={onOpenLink}
+                imageCount={imageCount}
+              />
             </del>
           )
         case 'link':
@@ -66,7 +111,11 @@ const InlineContent = ({ nodes, onOpenLink }: InlineContentProps) => (
               }}
               className="cursor-pointer break-all text-accent underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent"
             >
-              <InlineContent nodes={node.children} onOpenLink={onOpenLink} />
+              <InlineContent
+                nodes={node.children}
+                onOpenLink={onOpenLink}
+                imageCount={imageCount}
+              />
             </a>
           )
         default:
@@ -138,29 +187,33 @@ const BlockRenderer = ({
   inListItem,
   singleBlock,
   showCodeCopy,
+  imageCount,
 }: {
   block: MarkdownBlock
   onOpenLink: (url: string) => void
   inListItem: boolean
   singleBlock: boolean
   showCodeCopy?: boolean
+  imageCount?: number
 }) => {
   switch (block.type) {
     case 'heading': {
       const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
       return (
         <Tag className={cn('break-words', HEADING_CLASSES[block.level])}>
-          <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
+          <InlineContent nodes={block.children} onOpenLink={onOpenLink} imageCount={imageCount} />
         </Tag>
       )
     }
     case 'paragraph':
       if (inListItem && singleBlock) {
-        return <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
+        return (
+          <InlineContent nodes={block.children} onOpenLink={onOpenLink} imageCount={imageCount} />
+        )
       }
       return (
         <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-          <InlineContent nodes={block.children} onOpenLink={onOpenLink} />
+          <InlineContent nodes={block.children} onOpenLink={onOpenLink} imageCount={imageCount} />
         </p>
       )
     case 'code':
@@ -184,6 +237,7 @@ const BlockRenderer = ({
             blocks={block.children}
             onOpenLink={onOpenLink}
             showCodeCopy={showCodeCopy}
+            imageCount={imageCount}
           />
         </blockquote>
       )
@@ -210,6 +264,7 @@ const BlockRenderer = ({
                   onOpenLink={onOpenLink}
                   inListItem
                   showCodeCopy={showCodeCopy}
+                  imageCount={imageCount}
                 />
               </div>
             </li>
@@ -231,11 +286,13 @@ export const BlockContent = ({
   onOpenLink,
   inListItem = false,
   showCodeCopy = false,
+  imageCount,
 }: {
   blocks: MarkdownBlock[]
   onOpenLink: (url: string) => void
   inListItem?: boolean
   showCodeCopy?: boolean
+  imageCount?: number
 }) => (
   <>
     {blocks.map((block, index) => {
@@ -248,6 +305,7 @@ export const BlockContent = ({
           inListItem={inListItem}
           singleBlock={blocks.length === 1}
           showCodeCopy={showCodeCopy}
+          imageCount={imageCount}
         />
       )
     })}

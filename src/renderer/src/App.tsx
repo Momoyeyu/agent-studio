@@ -5,6 +5,7 @@ import { preloadWorkspaceDialogs, WorkspaceContent } from './components/Workspac
 import { WorkspaceHeader } from './components/WorkspaceHeader.tsx'
 import { loadSettingsView } from './components/WorkspaceSettings.tsx'
 import { loadTerminalView } from './components/WorkspaceStage.tsx'
+import { useAutoStartSelectedNode } from './hooks/useAutoStartSelectedNode.ts'
 import { useIdlePreload } from './hooks/useIdlePreload.ts'
 import { useNodeLifecycleActions } from './hooks/useNodeLifecycleActions.ts'
 import { useReportsSync } from './hooks/useReportsSync.ts'
@@ -29,10 +30,22 @@ export const App = () => {
   const dialogs = useWorkspaceDialogs()
   const theme = useTheme()
   const settings = useSettingsView()
-  const panels = useWorkspacePanels(toast, store.selectedProjectId)
+  const panels = useWorkspacePanels(
+    toast,
+    store.selectedProjectId,
+    store.selectedTaskId,
+    store.reportsLastReadByTask
+  )
   const skillReminder = useSkillSyncReminder(store.ready)
-  const lifecycle = useNodeLifecycleActions(store.upsertNode)
+  const lifecycle = useNodeLifecycleActions()
   const selection = useWorkspaceSelection(store, dialogs.handoffDetailNodeId)
+  useAutoStartSelectedNode({
+    ready: store.ready,
+    selectedNodeId: store.selectedNodeId,
+    node: selection.node,
+    recoveryStatus: store.recoveryStatus,
+    upsertNode: store.upsertNode,
+  })
   const projectTaskIds = useMemo(() => store.tasks.map((task) => task.id), [store.tasks])
   const { attentionByTask, attentionByProject } = useWorkspaceAttention(store)
 
@@ -66,7 +79,6 @@ export const App = () => {
     settings,
     dialogs,
     rootNode: selection.rootNode,
-    startNode: lifecycle.startNode,
     toast,
   })
 

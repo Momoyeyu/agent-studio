@@ -32,7 +32,6 @@ interface WorkspaceBodyProps {
   rootNode: AgentNode | null
   handoff: NodeHandoffState | undefined
   interaction: NodeInteractionState | undefined
-  startingNodeId: string | null
   retryingHandoffNodeId: string | null
   error: string | null
   ready: boolean
@@ -42,7 +41,6 @@ interface WorkspaceBodyProps {
   reportsLoadingByTask: Readonly<Record<string, boolean>>
   onSelectTask: (taskId: string) => void
   onSelectNode: (nodeId: string) => void
-  onStartNode: (node: AgentNode) => void
   onRetryHandoff: (node: AgentNode) => void
   onRecruitNode: (node: AgentNode) => void
   onRecruitTopLevel: (task: Task) => void
@@ -77,7 +75,6 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   rootNode,
   handoff,
   interaction,
-  startingNodeId,
   retryingHandoffNodeId,
   error,
   ready,
@@ -87,7 +84,6 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   reportsLoadingByTask,
   onSelectTask,
   onSelectNode,
-  onStartNode,
   onRetryHandoff,
   onRecruitNode,
   onRecruitTopLevel,
@@ -123,7 +119,6 @@ export const WorkspaceBody = memo(function WorkspaceBody({
           onCollapseSidebar={panels.collapseSidebar}
           isMac={api.platform === 'darwin'}
           onSelectNode={onSelectNode}
-          onStartNode={onStartNode}
           onRecruitNode={onRecruitNode}
           onRecruitTopLevel={onRecruitTopLevel}
           onOpenNodeSettings={onOpenNodeSettings}
@@ -138,20 +133,20 @@ export const WorkspaceBody = memo(function WorkspaceBody({
       <div data-stage-region className="relative flex min-w-0 flex-1">
         <WorkspaceStage
           node={node}
+          nodes={nodes}
           handoff={handoff}
           interaction={interaction}
           presets={presets}
           recoveryStatus={recoveryStatus}
           kernelBootId={kernelBootId}
           projectRootDir={project?.root_dir ?? null}
-          starting={node ? startingNodeId === node.id : false}
           retryingHandoff={node ? retryingHandoffNodeId === node.id : false}
           error={error}
           ready={ready}
           hasProject={Boolean(project)}
           hasTask={Boolean(task)}
           hasRootNode={Boolean(rootNode)}
-          onStartNode={onStartNode}
+          onSelectNode={onSelectNode}
           onShowHandoffDetail={onShowHandoffDetail}
           onRetryHandoff={onRetryHandoff}
           onError={onError}

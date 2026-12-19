@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
-import { isQuitBehavior } from '../shared/daemon.ts'
+import { sortAgentNodes } from '../shared/node-sort.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
@@ -10,7 +10,6 @@ import type {
   CommandPresetInput,
   MessageDelivery,
   MessageKind,
-  NodeMovePosition,
   NodeRole,
   NodeStatus,
   Project,
@@ -38,11 +37,13 @@ import {
 } from './db-rows.ts'
 import {
   clearConflictingSessionOnActivation,
+  migrateSessionIssue,
   migrateUniqueNodeSession,
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
 import { ensureNodeSessionSegment, migrateSessionSegments } from './db-session-segments.ts'
 import { migrateWorktreeColumns } from './db-worktree.ts'
+import { migrateZombieSessionSegments } from './session-conflict.ts'
 import { normalizeTopologyRoles, reparentNodeInForest } from './topology-roles.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
@@ -50,8 +51,11 @@ export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 export const DEFAULT_RECOVERY_SETTINGS: RecoverySettings = {
   auto_restore_on_startup: true,
   auto_continue_interrupted: true,
-  quit_behavior: 'ask',
+  auto_sleep_idle_minutes: 10,
 }
+
+const validSleepMinutes = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
 
 export const recoveryPriority = (node: Pick<AgentNode, 'role'>, needsContinue: boolean): number =>
   (needsContinue ? 100 : 0) + (node.role === 'leader' ? 10 : 0)
@@ -102,6 +106,10 @@ CREATE TABLE IF NOT EXISTS nodes (
   cwd TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'stopped',
   session_id TEXT,
+  session_issue TEXT,
+  session_issue_detail TEXT,
+  user_stopped INTEGER NOT NULL DEFAULT 0,
+  keep_awake INTEGER NOT NULL DEFAULT 0,
   sort_order INTEGER NOT NULL DEFAULT 0,
   unread_count INTEGER NOT NULL DEFAULT 0,
   last_active_at INTEGER,
@@ -218,11 +226,13 @@ export class StudioDb {
     this.migrateDetectedModel()
     this.migrateSortOrder()
     this.migrateReportsNodeRole()
+    migrateSessionIssue(this.db)
+    migrateSessionSegments(this.db)
     migrateUniqueNodeSession(this)
+    migrateZombieSessionSegments(this.db)
     migrateWorktreeColumns(this.db)
     this.db.exec(SCHEMA_INDEXES)
     migrateNodeDrafts(this.db)
-    migrateSessionSegments(this.db)
     normalizeTopologyRoles(this)
     this.seedBuiltinPresets()
     if (options.resetActiveStatuses) {
@@ -564,9 +574,9 @@ export class StudioDb {
     this.prepare(
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
-          mode, startup_command, cwd, status, session_id, sort_order, unread_count, last_active_at, exit_code,
+          mode, startup_command, cwd, status, session_id, session_issue, session_issue_detail, user_stopped, keep_awake, sort_order, unread_count, last_active_at, exit_code,
           worktree_managed, worktree_branch, worktree_base, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       node.id,
       node.task_id,
@@ -583,6 +593,10 @@ export class StudioDb {
       node.cwd,
       node.status,
       safe.session_id,
+      node.session_issue ?? null,
+      node.session_issue_detail ?? null,
+      node.user_stopped ?? 0,
+      node.keep_awake ?? 0,
       node.sort_order,
       node.unread_count,
       node.last_active_at,
@@ -597,19 +611,6 @@ export class StudioDb {
     ensureNodeSessionSegment(this.db, { ...node, session_id: safe.session_id }, node.created_at)
   }
 
-  private nextSiblingOrder(taskId: string, parentId: string | null): number {
-    const row = (
-      parentId === null
-        ? this.prepare(
-            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id IS NULL'
-          ).get(taskId)
-        : this.prepare(
-            'SELECT COALESCE(MAX(sort_order), -1) AS max_order FROM nodes WHERE task_id = ? AND parent_id = ?'
-          ).get(taskId, parentId)
-    ) as { max_order: number } | undefined
-    return Number(row?.max_order ?? -1) + 1
-  }
-
   createNode(
     input: Omit<AgentNode, 'id' | 'created_at' | 'updated_at' | 'unread_count' | 'sort_order'> & {
       id?: string
@@ -619,11 +620,10 @@ export class StudioDb {
     return this.transaction(() => {
       const now = Date.now()
       const authToken = randomBytes(24).toString('hex')
-      const sortOrder = input.sort_order ?? this.nextSiblingOrder(input.task_id, input.parent_id)
       const node: AgentNode = {
         ...input,
         id: input.id ?? shortNodeId(),
-        sort_order: sortOrder,
+        sort_order: input.sort_order ?? 0,
         unread_count: 0,
         created_at: now,
         updated_at: now,
@@ -639,21 +639,17 @@ export class StudioDb {
   }
 
   listNodes(taskId?: string): AgentNode[] {
-    return taskId
-      ? this.rows(
-          `SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ? ORDER BY sort_order ASC, created_at ASC`,
-          toNode,
-          taskId
-        )
-      : this.rows(
-          `SELECT ${NODE_COLUMNS} FROM nodes ORDER BY sort_order ASC, created_at ASC`,
-          toNode
-        )
+    return sortAgentNodes(
+      taskId
+        ? this.rows(`SELECT ${NODE_COLUMNS} FROM nodes WHERE task_id = ?`, toNode, taskId)
+        : this.rows(`SELECT ${NODE_COLUMNS} FROM nodes`, toNode)
+    )
   }
 
   listChildren(parentId: string): AgentNode[] {
-    const sql = `SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ? ORDER BY sort_order ASC, created_at ASC`
-    return this.rows(sql, toNode, parentId)
+    return sortAgentNodes(
+      this.rows(`SELECT ${NODE_COLUMNS} FROM nodes WHERE parent_id = ?`, toNode, parentId)
+    )
   }
 
   getNode(id: string): AgentNode | undefined {
@@ -726,6 +722,10 @@ export class StudioDb {
         | 'preset_id'
         | 'status'
         | 'session_id'
+        | 'session_issue'
+        | 'session_issue_detail'
+        | 'user_stopped'
+        | 'keep_awake'
         | 'last_active_at'
         | 'exit_code'
         | 'cwd'
@@ -737,16 +737,19 @@ export class StudioDb {
       >
     >
   ) {
-    const sets: string[] = []
-    const values: (string | number | null)[] = []
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) continue
-      sets.push(`${k} = ?`)
-      values.push(v)
-    }
-    if (sets.length === 0) return
     this.transaction(() => {
-      clearConflictingSessionOnActivation(this, id, patch.status)
+      const blocked = clearConflictingSessionOnActivation(this, id, patch.status)
+      const effective = blocked
+        ? { ...patch, status: 'stopped' as const, session_issue: 'owner_conflict' as const }
+        : patch
+      const sets: string[] = []
+      const values: (string | number | null)[] = []
+      for (const [k, v] of Object.entries(effective)) {
+        if (v === undefined) continue
+        sets.push(`${k} = ?`)
+        values.push(v)
+      }
+      if (sets.length === 0) return
       this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(
         ...values,
         Date.now(),
@@ -789,16 +792,14 @@ export class StudioDb {
   reparentNode(
     taskId: string,
     nodeId: string,
-    targetId: string | null,
-    position: NodeMovePosition = 'inside'
+    targetId: string | null
   ): {
     task: Task
     node: AgentNode
     promotedRoot: boolean
-    reorderedOnly: boolean
     anchorChanged: boolean
   } {
-    return reparentNodeInForest(this, taskId, nodeId, targetId, position)
+    return reparentNodeInForest(this, taskId, nodeId, targetId)
   }
 
   listPresets(): CommandPreset[] {
@@ -1000,9 +1001,10 @@ export class StudioDb {
         typeof parsed.auto_continue_interrupted === 'boolean'
           ? parsed.auto_continue_interrupted
           : DEFAULT_RECOVERY_SETTINGS.auto_continue_interrupted,
-      quit_behavior: isQuitBehavior(parsed.quit_behavior)
-        ? parsed.quit_behavior
-        : DEFAULT_RECOVERY_SETTINGS.quit_behavior,
+      auto_sleep_idle_minutes: validSleepMinutes(
+        parsed.auto_sleep_idle_minutes,
+        DEFAULT_RECOVERY_SETTINGS.auto_sleep_idle_minutes ?? 10
+      ),
     }
   }
 
@@ -1017,9 +1019,10 @@ export class StudioDb {
         typeof patch.auto_continue_interrupted === 'boolean'
           ? patch.auto_continue_interrupted
           : current.auto_continue_interrupted,
-      quit_behavior: isQuitBehavior(patch.quit_behavior)
-        ? patch.quit_behavior
-        : current.quit_behavior,
+      auto_sleep_idle_minutes: validSleepMinutes(
+        patch.auto_sleep_idle_minutes,
+        current.auto_sleep_idle_minutes ?? 10
+      ),
     }
     this.prepare(
       `INSERT INTO app_settings (key, value, updated_at) VALUES ('recovery', ?, ?)
@@ -1126,7 +1129,7 @@ export class StudioDb {
   }
 
   clearFinishedRecoveryEntries() {
-    const states = "'restored', 'continued', 'skipped', 'failed', 'cancelled'"
+    const states = "'restored', 'continued', 'skipped', 'failed', 'cancelled', 'dormant'"
     this.prepare(`DELETE FROM recovery_entries WHERE state IN (${states})`).run()
   }
 }

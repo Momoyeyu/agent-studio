@@ -10,6 +10,33 @@ export interface ChatToolCallInfo {
   output_tail?: string
 }
 
+export interface ChatDeliveryInfo {
+  from: string
+  from_id: string | null
+  kind: 'send' | 'report' | 'user' | 'system'
+  body: string
+}
+
+export interface ChatOutgoingMessageInfo {
+  message_id: string | null
+  to: string
+  to_id: string | null
+  kind: 'send' | 'report'
+  body: string
+  delivery: 'pending' | 'delivered' | 'failed' | null
+}
+
+export type ChatDividerKind = 'compact' | 'summary'
+
+export interface ChatDividerInfo {
+  kind: ChatDividerKind
+}
+
+export interface ChatErrorInfo {
+  title: string
+  detail?: string
+}
+
 export interface ChatTimelineItem {
   id: string
   segment_id: string
@@ -18,7 +45,12 @@ export interface ChatTimelineItem {
   created_at: number | null
   text: string
   tool?: ChatToolCallInfo
+  deliveries?: ChatDeliveryInfo[]
+  outgoing?: ChatOutgoingMessageInfo
+  divider?: ChatDividerInfo
+  error?: ChatErrorInfo
   group_id?: string
+  turn_role?: 'final' | 'process'
   truncated?: boolean
   original_bytes?: number
 }
@@ -56,6 +88,7 @@ export interface ChatSubscribeResult {
   reason?: string
   segments: ChatSessionSegment[]
   page: ChatHistoryPage
+  fallback_screen?: string
 }
 
 export interface ChatDeltaEvent {
@@ -64,6 +97,7 @@ export interface ChatDeltaEvent {
   task_id: string
   items: ChatTimelineItem[]
   segments?: ChatSessionSegment[]
+  fallback_screen?: string
 }
 
 export interface ChatResetEvent {

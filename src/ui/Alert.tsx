@@ -11,7 +11,7 @@ export const ErrorAlert = ({ message, className }: ErrorAlertProps) => {
     <p
       role="alert"
       className={cn(
-        'rounded-as-sm bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger',
+        'rounded-as-sm bg-danger-soft px-3.5 py-2.5 text-[13px] text-danger select-text',
         className
       )}
     >

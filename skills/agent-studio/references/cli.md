@@ -148,16 +148,17 @@ studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> de
 
 ```bash
 studio start <target>              # Start a stopped node's PTY
-studio stop <target>               # Stop a node's PTY
+studio restart <target>            # Restart a node's PTY in place (same preset, mode, and session)
 studio rename <target> <new-name>  # Rename a node
-studio move <target> --parent <new-parent>   # (alias: reparent)
-studio move <target> --before <sibling>   # Reorder among siblings
-studio move <target> --after <sibling>
+studio move <target> --parent <new-parent>   # (alias: reparent) Move under a new parent
+studio move <target> --root                  # Promote to a top-level node
 studio delete <target>             # Delete a leaf node (refuses if it has children)
 studio delete <target> --recursive # Delete an entire subtree
 ```
 
 The root node can only be removed by deleting the task.
+
+- `start` and `restart`: Agents may only target their own descendants; the desktop user can target any node.
 
 ## Skill installation
 

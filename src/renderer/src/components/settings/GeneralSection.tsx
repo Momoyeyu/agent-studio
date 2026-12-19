@@ -9,15 +9,15 @@ import {
   useCopy,
   useToast,
 } from '@/ui'
-import type { DaemonStatus, RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
+import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { formatNotificationPermissionHint } from '../../release-identity-ui.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
-import { QuitAndBackgroundGroup } from './QuitAndBackgroundGroup.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
 import { SettingRow } from './SettingRow.tsx'
+import { SkillInstallPathsPanel } from './SkillInstallPathsPanel.tsx'
 import {
   collectSkillSyncFailures,
-  formatSkillHashLabel,
   hasSkillSyncFailure,
   isSkillSyncHealthy,
   SKILL_INSTALL_COMMAND,
@@ -31,12 +31,12 @@ const DefaultNodeViewGroup = () => {
     <SettingGroup caption="工作区视图">
       <SettingRow
         controlId="setting-default-node-view"
-        title="新节点默认视图"
-        description="选择节点打开时默认展示的视图；单个节点的视图偏好可通过顶栏或 ⌘⇧J / Ctrl+Shift+J 单独切换。"
+        title="默认视图"
+        description="全局切换工作区的对话 / 终端视图，也可通过顶栏或 ⌘⇧J / Ctrl+Shift+J 切换。"
         control={
           <SegmentedControl
             size="sm"
-            aria-label="新节点默认视图"
+            aria-label="默认视图"
             value={uiSettings.default_node_view}
             onChange={(value) => {
               const next = value === 'chat' ? 'chat' : 'terminal'
@@ -60,9 +60,6 @@ export interface GeneralSectionProps {
   onSkillStatusChange: (skillStatus: SkillStatus) => void
   reminderEnabled: boolean
   onReminderEnabledChange: (enabled: boolean) => void
-  daemonStatus: DaemonStatus | null
-  liveAgentCount: number
-  onRefreshDaemonStatus: () => Promise<void>
 }
 
 const SkillStatusBadge = ({ skillStatus }: { skillStatus: SkillStatus | null }) => {
@@ -105,43 +102,6 @@ const SkillFailureList = ({
   </ul>
 )
 
-const SkillInstallPathsGroup = ({ skillStatus }: { skillStatus: SkillStatus | null }) => {
-  const targets = skillStatus?.targets ?? []
-  const cliShim = skillStatus?.cli_shim ?? null
-  if (targets.length === 0 && !cliShim) return null
-  const installedSet = new Set(skillStatus?.installed_paths ?? [])
-
-  return (
-    <SettingGroup caption="全局安装路径">
-      <div className="px-5 py-3">
-        <ul className="space-y-1.5">
-          {targets.map((target) => {
-            const ok = installedSet.has(target)
-            return (
-              <li key={target} className="flex items-center justify-between gap-3 py-0.5">
-                <code className="truncate font-mono text-[12px] text-ink/85" title={target}>
-                  {shortenHomePath(target)}
-                </code>
-                <Badge tone={ok ? 'success' : 'neutral'}>{ok ? '已安装' : '待安装'}</Badge>
-              </li>
-            )
-          })}
-          {cliShim && (
-            <li className="flex items-center justify-between gap-3 py-0.5">
-              <code className="truncate font-mono text-[12px] text-ink/85" title={cliShim.bin_dir}>
-                {shortenHomePath(cliShim.bin_dir)}（CLI shim）
-              </code>
-              <Badge tone={cliShim.up_to_date ? 'success' : 'danger'}>
-                {cliShim.up_to_date ? '已同步' : '同步失败'}
-              </Badge>
-            </li>
-          )}
-        </ul>
-      </div>
-    </SettingGroup>
-  )
-}
-
 const renderInstallIcon = (healthy: boolean, syncFailed: boolean) => {
   if (healthy) return <Check />
   return syncFailed ? <RotateCw /> : <Sparkles />
@@ -171,7 +131,7 @@ const NotificationsGroup = () => {
   }
 
   const desktopDescription = denied
-    ? '系统通知权限未开启，请在系统设置中允许 Agent Studio 发送通知；Dock 角标仍会正常显示。'
+    ? formatNotificationPermissionHint()
     : 'Agent 等待权限、登录或上级升级决策时合并为一条系统通知；仅在窗口失焦时提醒。'
 
   return (
@@ -224,9 +184,6 @@ export const GeneralSection = ({
   onSkillStatusChange,
   reminderEnabled,
   onReminderEnabledChange,
-  daemonStatus,
-  liveAgentCount,
-  onRefreshDaemonStatus,
 }: GeneralSectionProps) => {
   const toast = useToast()
   const { copy } = useCopy()
@@ -258,17 +215,14 @@ export const GeneralSection = ({
   const copyInstallCommand = () =>
     copy(SKILL_INSTALL_COMMAND, `已复制安装命令：${SKILL_INSTALL_COMMAND}`)
 
-  const hashLabel = formatSkillHashLabel(skillStatus?.skill_hash)
-  const statusDescription = healthy
-    ? `随版本更新自动安装到各 CLI 全局目录，Agent 可在终端内使用 studio 命令协作。${hashLabel} · CLI 已同步`
-    : `随版本更新默认自动安装新版 Skill 与 CLI。${skillStatus ? `${hashLabel} · ` : ''}Agent 可在终端内使用 studio 命令协作。`
+  const statusDescription =
+    '随版本更新自动安装到各 CLI 全局目录，Agent 可在终端内使用 studio 命令协作。'
 
   return (
     <>
       <SettingGroup caption="全局协作 Skill 与 CLI">
         <div data-testid="skill-sync-status">
           <SettingRow
-            className={failures.length > 0 ? 'items-start' : undefined}
             title="/agent-studio Skill"
             badge={<SkillStatusBadge skillStatus={skillStatus} />}
             description={statusDescription}
@@ -304,17 +258,10 @@ export const GeneralSection = ({
                 onCopyCommand={() => void copyInstallCommand()}
               />
             )}
+            <SkillInstallPathsPanel skillStatus={skillStatus} />
           </SettingRow>
         </div>
       </SettingGroup>
-
-      <SkillInstallPathsGroup skillStatus={skillStatus} />
-
-      <QuitAndBackgroundGroup
-        daemonStatus={daemonStatus}
-        liveAgentCount={liveAgentCount}
-        onRefreshDaemonStatus={onRefreshDaemonStatus}
-      />
 
       <NotificationsGroup />
 

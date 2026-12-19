@@ -14,6 +14,8 @@ export const PICKER_BLOCKER_RE =
   /(?:↑↓|↑\/↓)\s*(?:to\s*)?navigate.*(?:Enter|enter)\s*(?:to\s*)?(?:select|confirm)|(?:Press\s+)?Enter to (?:confirm|select)/i
 export const ESC_TO_CANCEL_RE = /(?:^|[\s(·•|│┃])(?:Press\s+)?Esc to cancel(?:$|[\s)·•|│┃,;])/i
 export const STATUS_MODEL_BAR_RE = /\b(?:auto|default|fast|plan)\s*[·•|]\s*\S/i
+export const LOGIN_BLOCKER_RE =
+  /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
 export const YES_NO_PROMPT_RE =
   /(?:\((?:y\/n|Y\/n|y\/N|Y\/N)\)|\[(?:y\/n|Y\/n|y\/N|Y\/N)\])\s*:?\s*$/i
 
@@ -30,8 +32,8 @@ export const HORIZONTAL_RULE_RE = /^\s*[─━]{4,}\s*$/
 export const PRIMARY_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\S/
 export const BULLET_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[●◉▸▶]\s+\S/
 export const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s+\S/
-const BOX_TOP_BORDER_RE = /^\s*[╭┌]([─━]{2,})[╮┐]\s*$/
-const BOX_BOTTOM_BORDER_RE = /^\s*[╰└]([─━]{2,})[╯┘]\s*$/
+export const BOX_TOP_BORDER_RE = /^\s*[╭┌]([─━]{2,})[╮┐]\s*$/
+export const BOX_BOTTOM_BORDER_RE = /^\s*[╰└]([─━]{2,})[╯┘]\s*$/
 export const HORIZONTAL_BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘])\s*$/
 export const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘]|[│┃].*[│┃])\s*$/
 export const TIP_OR_TOOL_SUBLINE_RE = /^\s*(?:[│┃]\s*)?[└├⎿↳]\s/
@@ -103,7 +105,7 @@ export const isDismissedCancelHint = (line: string, index: number, composerTop: 
   !ESC_INTERRUPT_RE.test(line) &&
   !/ctrl\s*\+\s*c/i.test(line)
 
-const isDialogFooterLine = (line: string): boolean =>
+export const isDialogFooterLine = (line: string): boolean =>
   !ASSISTANT_PROSE_LINE_RE.test(line) &&
   !ESC_INTERRUPT_RE.test(line) &&
   !/ctrl\s*\+\s*c/i.test(line) &&
@@ -226,6 +228,56 @@ export const findBottomRegion = (nonEmpty: string[]): BottomRegion => {
     }
   }
   return none
+}
+
+export interface PersistentComposer {
+  top: number
+  prompt: number
+  bottom: number
+}
+
+const matchPersistentComposerAt = (
+  nonEmpty: string[],
+  bottom: number
+): PersistentComposer | null => {
+  const bottomBox = BOX_BOTTOM_BORDER_RE.exec(nonEmpty[bottom] ?? '')
+  if (!bottomBox && !HORIZONTAL_RULE_RE.test(nonEmpty[bottom] ?? '')) return null
+  for (let top = bottom - 2; top >= Math.max(0, bottom - 5); top -= 1) {
+    const topLine = nonEmpty[top] ?? ''
+    const topBox = BOX_TOP_BORDER_RE.exec(topLine)
+    if (bottomBox) {
+      if (!topBox || Math.abs((topBox[1] ?? '').length - (bottomBox[1] ?? '').length) > 6) continue
+    } else if (!HORIZONTAL_RULE_RE.test(topLine)) {
+      continue
+    }
+    const inner = nonEmpty.slice(top + 1, bottom)
+    const first = inner[0] ?? ''
+    if (!COMPOSER_PROMPT_LINE_RE.test(first) || NUMBERED_CURSOR_RE.test(first)) continue
+    if (
+      inner
+        .slice(1)
+        .some((l) => PRIMARY_OPTION_CURSOR_RE.test(l) || BULLET_OPTION_CURSOR_RE.test(l)) ||
+      looksLikeBoxedMenu(nonEmpty, top, inner) ||
+      inner.some((l) => isDialogFooterLine(l))
+    ) {
+      continue
+    }
+    return { top, prompt: top + 1, bottom }
+  }
+  return null
+}
+
+// Claude Code v2 keeps its persistent composer (`──── / > / ────` or boxed) below an open menu,
+// with `? for shortcuts` or the menu's own key hints in the footer slot underneath it.
+export const findPersistentComposer = (nonEmpty: string[]): PersistentComposer | null => {
+  const lastIdx = nonEmpty.length - 1
+  for (let bottom = lastIdx; bottom >= Math.max(2, lastIdx - 4); bottom -= 1) {
+    const line = nonEmpty[bottom] ?? ''
+    if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line)) return null
+    const match = matchPersistentComposerAt(nonEmpty, bottom)
+    if (match) return match
+  }
+  return null
 }
 
 const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {

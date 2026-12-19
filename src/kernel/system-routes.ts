@@ -1,13 +1,7 @@
-import { isQuitBehavior } from '../shared/daemon.ts'
 import { resolveCliEntry } from './paths.ts'
-import { master, optionalBoolean, type RpcDeps, type RpcHandler } from './rpc-helpers.ts'
+import { master, optionalBoolean, type RpcHandler } from './rpc-helpers.ts'
 import { getAgentStudioSkillStatus, syncAgentStudioRuntime } from './skill.ts'
 import { getUiSettings, updateUiSettings } from './ui-settings.ts'
-
-const requireDaemon = (deps: RpcDeps) => {
-  if (!deps.daemon) throw new Error('Daemon controller is not available')
-  return deps.daemon
-}
 
 export const systemRoutes: Record<string, RpcHandler> = {
   snapshot: master((_body, { service }) => service.snapshot()),
@@ -16,7 +10,12 @@ export const systemRoutes: Record<string, RpcHandler> = {
     service.updateSettings({
       auto_restore_on_startup: optionalBoolean(body.auto_restore_on_startup),
       auto_continue_interrupted: optionalBoolean(body.auto_continue_interrupted),
-      quit_behavior: isQuitBehavior(body.quit_behavior) ? body.quit_behavior : undefined,
+      auto_sleep_idle_minutes:
+        typeof body.auto_sleep_idle_minutes === 'number' &&
+        Number.isFinite(body.auto_sleep_idle_minutes) &&
+        body.auto_sleep_idle_minutes >= 0
+          ? body.auto_sleep_idle_minutes
+          : undefined,
     })
   ),
   'uiSettings.get': master((_body, { service }) => getUiSettings(service.db)),
@@ -40,10 +39,6 @@ export const systemRoutes: Record<string, RpcHandler> = {
   'recovery.cancel': master((_body, { service }) => service.cancelRecovery()),
   'recovery.retryFailed': master((_body, { service }) => service.retryFailedRecovery()),
   'recovery.dismiss': master((_body, { service }) => service.dismissRecovery()),
-  'daemon.status': master((_body, deps) => requireDaemon(deps).status()),
-  'daemon.attach': master((_body, deps) => requireDaemon(deps).attach()),
-  'daemon.detach': master((_body, deps) => requireDaemon(deps).detach()),
-  'daemon.stopAllAgents': master((_body, deps) => requireDaemon(deps).stopAllAgents()),
   shutdown: master((_body, { onShutdown }) => {
     setImmediate(() => onShutdown?.())
     return { ok: true }

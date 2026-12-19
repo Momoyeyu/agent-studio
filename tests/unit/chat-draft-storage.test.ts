@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ChatSubscribeResult } from '../../src/shared/chat-types.ts'
+
+const harness = vi.hoisted(() => {
+  const storage = new Map<string, string>()
+  const sessionStorage = {
+    get length() {
+      return storage.size
+    },
+    key: (index: number) => [...storage.keys()][index] ?? null,
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      storage.set(key, String(value))
+    },
+    removeItem: (key: string) => {
+      storage.delete(key)
+    },
+  }
+  const api = {
+    onEvent: vi.fn(() => () => undefined),
+    subscribeChat: vi.fn(
+      async (nodeId: string): Promise<ChatSubscribeResult> => ({
+        node_id: nodeId,
+        capability: 'jsonl',
+        segments: [],
+        page: { node_id: nodeId, items: [], has_more: false, oldest_seq: null },
+      })
+    ),
+    unsubscribeChat: vi.fn(async () => ({ ok: true })),
+    releaseClipboardImage: vi.fn(async () => true),
+    syncChatDraft: vi.fn(async (_nodeId: string, _hasDraft: boolean) => ({ ok: true })),
+    reconcileChatDrafts: vi.fn(async (_nodeIds: string[]) => ({ ok: true })),
+  }
+  return { api, storage, sessionStorage }
+})
+
+vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
+
+import { submitChatDraft } from '../../src/renderer/src/components/chat/composer-send.ts'
+import {
+  acquireChatSubscription,
+  getChatDraft,
+  releaseChatSubscription,
+  setChatDraft,
+} from '../../src/renderer/src/store-chat.ts'
+
+const flushMicrotasks = async () => {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+}
+
+describe('Chat draft presence sync (auto-sleep guard)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('window', { sessionStorage: harness.sessionStorage })
+    harness.storage.clear()
+    vi.clearAllMocks()
+    harness.api.syncChatDraft.mockImplementation(async () => ({ ok: true }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('syncs boolean presence immediately on empty <-> non-empty transitions without per-keystroke IPC', async () => {
+    const nodeId = 'n-transitions'
+    setChatDraft(nodeId, 'h')
+    expect(harness.api.syncChatDraft).toHaveBeenCalledTimes(1)
+    expect(harness.api.syncChatDraft).toHaveBeenLastCalledWith(nodeId, true)
+    expect(harness.storage.get(`agent-studio:chat-draft:${nodeId}`)).toBeUndefined()
+
+    setChatDraft(nodeId, 'he')
+    setChatDraft(nodeId, 'hello world')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(harness.storage.get(`agent-studio:chat-draft:${nodeId}`)).toBe('hello world')
+    expect(harness.api.syncChatDraft).toHaveBeenCalledTimes(1)
+
+    setChatDraft(nodeId, '')
+    expect(harness.api.syncChatDraft).toHaveBeenCalledTimes(2)
+    expect(harness.api.syncChatDraft).toHaveBeenLastCalledWith(nodeId, false)
+    expect(harness.storage.has(`agent-studio:chat-draft:${nodeId}`)).toBe(false)
+
+    for (const call of harness.api.syncChatDraft.mock.calls) {
+      expect(call).toHaveLength(2)
+      expect(typeof call[1]).toBe('boolean')
+    }
+  })
+
+  it('serializes a rapid type-then-clear so the clear cannot be overtaken', async () => {
+    const nodeId = 'n-order'
+    let releaseFirst: (() => void) | undefined
+    harness.api.syncChatDraft.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: boolean }>((resolve) => {
+          releaseFirst = () => resolve({ ok: true })
+        })
+    )
+
+    setChatDraft(nodeId, 'draft')
+    setChatDraft(nodeId, '')
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([[nodeId, true]])
+
+    releaseFirst?.()
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([
+      [nodeId, true],
+      [nodeId, false],
+    ])
+  })
+
+  it('releases the guard on send and re-arms it when sending fails and restores the draft', async () => {
+    const nodeId = 'n-send'
+    setChatDraft(nodeId, 'please review')
+    await flushMicrotasks()
+
+    const ok = await submitChatDraft({
+      taskId: 'task-1',
+      nodeId,
+      imagePaths: [],
+      sendMessage: async () => {
+        throw new Error('offline')
+      },
+    })
+    await flushMicrotasks()
+
+    expect(ok).toBe(false)
+    expect(getChatDraft(nodeId)).toBe('please review')
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([
+      [nodeId, true],
+      [nodeId, false],
+      [nodeId, true],
+    ])
+  })
+
+  it('re-announces sessionStorage drafts once when Chat mounts after a reload', async () => {
+    harness.storage.set('agent-studio:chat-draft:n-restored', '52 chars of unsent draft')
+    harness.storage.set('agent-studio:chat-draft:n-empty', '')
+    harness.storage.set('unrelated-key', 'ignore me')
+
+    acquireChatSubscription('n-opened')
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([['n-restored', true]])
+
+    releaseChatSubscription('n-opened')
+    acquireChatSubscription('n-restored')
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft).toHaveBeenCalledTimes(1)
+    releaseChatSubscription('n-restored')
+  })
+
+  it('retries presence sync on the next draft update after a transient IPC failure', async () => {
+    const nodeId = 'n-retry'
+    harness.api.syncChatDraft.mockRejectedValueOnce(new Error('kernel restarting'))
+
+    setChatDraft(nodeId, 'a')
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([[nodeId, true]])
+
+    setChatDraft(nodeId, 'ab')
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([
+      [nodeId, true],
+      [nodeId, true],
+    ])
+  })
+})
+
+describe('startup Chat draft reconciliation', () => {
+  const loadStorageModule = async () => {
+    vi.resetModules()
+    return import('../../src/renderer/src/chat-draft-storage.ts')
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('window', { sessionStorage: harness.sessionStorage })
+    harness.storage.clear()
+    vi.clearAllMocks()
+    harness.api.syncChatDraft.mockImplementation(async () => ({ ok: true }))
+    harness.api.reconcileChatDrafts.mockImplementation(async () => ({ ok: true }))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('sends only non-empty sessionStorage draft node ids once and dedupes later per-node syncs', async () => {
+    harness.storage.set('agent-studio:chat-draft:n-a', 'kept draft')
+    harness.storage.set('agent-studio:chat-draft:n-empty', '')
+    harness.storage.set('unrelated-key', 'ignore me')
+    const { reconcileStoredChatDrafts, syncChatDraftPresence } = await loadStorageModule()
+
+    await reconcileStoredChatDrafts()
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-a']]])
+
+    syncChatDraftPresence('n-a', true)
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft).not.toHaveBeenCalled()
+  })
+
+  it('sends an empty list after a full app quit so leftover DB markers are cleared', async () => {
+    const { reconcileStoredChatDrafts } = await loadStorageModule()
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[[]]])
+  })
+
+  it('includes drafts typed before ready even before the 200ms sessionStorage flush', async () => {
+    const { reconcileStoredChatDrafts, syncChatDraftPresence } = await loadStorageModule()
+    syncChatDraftPresence('n-early', true)
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-early']]])
+  })
+
+  it('skips reconciliation without calling IPC when sessionStorage throws', async () => {
+    const { reconcileStoredChatDrafts } = await loadStorageModule()
+    vi.stubGlobal('window', {
+      get sessionStorage(): Storage {
+        throw new Error('storage disabled')
+      },
+    })
+
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts).not.toHaveBeenCalled()
+
+    vi.stubGlobal('window', { sessionStorage: harness.sessionStorage })
+    harness.storage.set('agent-studio:chat-draft:n-later', 'draft')
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-later']]])
+  })
+
+  it('allows retrying when the reconcile IPC fails', async () => {
+    const { reconcileStoredChatDrafts } = await loadStorageModule()
+    harness.api.reconcileChatDrafts.mockRejectedValueOnce(new Error('kernel restarting'))
+
+    await reconcileStoredChatDrafts()
+    await reconcileStoredChatDrafts()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[[]], [[]]])
+  })
+})

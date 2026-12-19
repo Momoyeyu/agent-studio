@@ -30,6 +30,8 @@ import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 const ESC = '\u001b'
 
 export interface SubmitPromptOptions {
+  // Human Chat sends write immediately so the CLI can queue/steer mid-turn; agent sends wait for ready.
+  direct?: boolean
   interrupt?: boolean
   readyTimeoutMs?: number
   strictReady?: boolean
@@ -64,6 +66,13 @@ export class PtyInputController {
     liveNode.promptDraft = ''
     liveNode.userDraftChars = 0
     if (hadDraft) this.onDraftChange?.(liveNode, 'submit')
+  }
+
+  private markSubmitted(nodeId: string, liveNode: LiveNode): void {
+    this.clearSubmittedDraft(liveNode)
+    liveNode.lastSubmitAt = Date.now()
+    liveNode.activeOutputChars = 0
+    this.readiness.setStatus(nodeId, 'running')
   }
 
   attachWriter(liveNode: LiveNode, output: PtyOutputPipeline): void {
@@ -180,10 +189,7 @@ export class PtyInputController {
         await liveNode.writer.waitForPrompt(8000)
         if (this.isUserTyping(nodeId)) return 'deferred' as const
         await liveNode.writer.submitPromptNow(text)
-        this.clearSubmittedDraft(liveNode)
-        liveNode.lastSubmitAt = Date.now()
-        liveNode.activeOutputChars = 0
-        this.readiness.setStatus(nodeId, 'running')
+        this.markSubmitted(nodeId, liveNode)
         return 'sent' as const
       })
       return { status }
@@ -229,6 +235,18 @@ export class PtyInputController {
       if (!isCurrentLiveNode(this.live, liveNode)) {
         throw new Error('Agent is not running; start it first')
       }
+      if (options.direct && !options.interrupt) {
+        if (this.isUserTyping(nodeId) || liveNode.writer.currentBlocker()) {
+          this.enqueueDeferred(liveNode, text, options)
+          if (!this.isUserTyping(nodeId)) this.scheduleDeferredFlush(nodeId, 500)
+          result = 'queued'
+          return
+        }
+        options.onSending?.()
+        await liveNode.writer.submitPromptNow(text)
+        this.markSubmitted(nodeId, liveNode)
+        return
+      }
       if (options.interrupt) {
         liveNode.writer.writeRaw('\u001b')
         await new Promise((r) => setTimeout(r, 300))
@@ -253,10 +271,7 @@ export class PtyInputController {
           verifySubmit: options.verifySubmit,
         })
         if (!submitResult.blockedBy) {
-          this.clearSubmittedDraft(liveNode)
-          liveNode.lastSubmitAt = Date.now()
-          liveNode.activeOutputChars = 0
-          this.readiness.setStatus(nodeId, 'running')
+          this.markSubmitted(nodeId, liveNode)
           return
         }
         options.onBlockerChange?.(submitResult.blockedBy)

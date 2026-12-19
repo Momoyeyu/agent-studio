@@ -60,7 +60,7 @@ export const probeAgyLastConversations = (
       const mtimeMs = statSync(file).mtimeMs
       if (mtimeMs < hooks.startedAt - 2000) continue
       if (hooks.isStaleCandidate(current, mtimeMs)) continue
-      if (hooks.shouldDeferNewSession?.({ id: current, mtimeMs })) continue
+      if (hooks.shouldDeferNewSession?.({ id: current, mtimeMs, source: 'registry' })) continue
       lastSeen.set(file, current)
       const emitted = hooks.emit(current, undefined, mtimeMs)
       if (emitted) return emitted
@@ -72,14 +72,12 @@ export const probeAgyLastConversations = (
 export const locateAgyTranscripts = (root: string, sessionId: string, sink: TranscriptSink) => {
   const agyBases = [join(root, '.gemini', 'antigravity-cli'), join(root, 'antigravity-cli'), root]
   for (const base of agyBases) {
-    sink.addFile(join(base, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl'))
-    sink.addFile(
-      join(base, 'brain', sessionId, '.system_generated', 'logs', 'transcript_full.jsonl')
-    )
+    sink.addFile(join(base, 'conversations', `${sessionId}.db`))
   }
-  if (sink.found.length === 0) {
-    for (const base of agyBases) {
-      sink.addFile(join(base, 'conversations', `${sessionId}.db`))
-    }
+  for (const base of agyBases) {
+    const logsDir = join(base, 'brain', sessionId, '.system_generated', 'logs')
+    sink.addFile(join(logsDir, 'transcript.jsonl'))
+    sink.addFile(join(logsDir, 'transcript_full.jsonl'))
+    sink.addGlob(join(logsDir, 'transcript*.jsonl'))
   }
 }

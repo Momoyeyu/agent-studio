@@ -222,30 +222,41 @@ describe('StudioDb recovery persistence & crash fallback', () => {
     expect(db1.updateRecoverySettings({ auto_continue_interrupted: false })).toEqual({
       auto_restore_on_startup: true,
       auto_continue_interrupted: false,
-      quit_behavior: 'ask',
+      auto_sleep_idle_minutes: 10,
     })
-    db1.updateRecoverySettings({ auto_restore_on_startup: false, quit_behavior: 'keep_running' })
+    db1.updateRecoverySettings({ auto_restore_on_startup: false, auto_sleep_idle_minutes: 15 })
     expect(db1.getRecoverySettings()).toEqual({
       auto_restore_on_startup: false,
       auto_continue_interrupted: false,
-      quit_behavior: 'keep_running',
+      auto_sleep_idle_minutes: 15,
     })
+    db1.updateRecoverySettings({ auto_sleep_idle_minutes: 0 })
+    expect(db1.getRecoverySettings()).toMatchObject({ auto_sleep_idle_minutes: 0 })
     db1.close()
 
     const db2 = openDb(dbPath, { resetActiveStatuses: true })
     expect(db2.getRecoverySettings()).toEqual({
       auto_restore_on_startup: false,
       auto_continue_interrupted: false,
-      quit_behavior: 'keep_running',
+      auto_sleep_idle_minutes: 0,
     })
     db2.db
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
       .run(
         'recovery',
-        JSON.stringify({ auto_restore_on_startup: false, quit_behavior: 'invalid' }),
+        JSON.stringify({ auto_restore_on_startup: true, quit_behavior: 'keep_running' }),
         Date.now()
       )
-    expect(db2.getRecoverySettings().quit_behavior).toBe('ask')
+    expect(db2.getRecoverySettings()).toEqual({
+      auto_restore_on_startup: true,
+      auto_continue_interrupted: true,
+      auto_sleep_idle_minutes: 10,
+    })
+    expect(db2.updateRecoverySettings({ auto_continue_interrupted: false })).toEqual({
+      auto_restore_on_startup: true,
+      auto_continue_interrupted: false,
+      auto_sleep_idle_minutes: 10,
+    })
     db2.db
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
       .run('recovery', '{broken json', Date.now())
@@ -426,6 +437,58 @@ describe('StudioDb recovery persistence & crash fallback', () => {
       needs_continue: true,
       error: null,
     })
+  })
+
+  it('clears dormant entries on dismiss while keeping pending, starting, and continuing rows', () => {
+    const db = openDb()
+    const { project, taskId, root } = seedTaskWithRoot(db)
+    const states = [
+      'pending',
+      'starting',
+      'restored',
+      'continuing',
+      'continued',
+      'skipped',
+      'failed',
+      'cancelled',
+      'dormant',
+    ] as const
+    const nodes = states.map((state) => addWorker(db, taskId, root.id, `state-${state}`))
+    db.replaceRecoveryEntries(
+      states.map((state, index) => {
+        const node = nodes[index]
+        if (!node) throw new Error(`missing node for ${state}`)
+        return makeRecoveryEntry(node, project.id, { state, needs_continue: false })
+      })
+    )
+    db.clearFinishedRecoveryEntries()
+    expect(
+      db
+        .listRecoveryEntries()
+        .map((entry) => entry.state)
+        .sort()
+    ).toEqual(['continuing', 'pending', 'starting'])
+  })
+
+  it('replaces dormant entries with the next snapshot while preserving unresolved failed entries', () => {
+    const db = openDb()
+    const { project, taskId, root } = seedTaskWithRoot(db)
+    const dormantWorker = addWorker(db, taskId, root.id, 'dormant-worker')
+    const failedWorker = addWorker(db, taskId, root.id, 'failed-worker')
+    db.replaceRecoveryEntries([
+      makeRecoveryEntry(dormantWorker, project.id, { state: 'dormant', needs_continue: false }),
+      makeRecoveryEntry(failedWorker, project.id, { state: 'failed', error: 'spawn failed' }),
+    ])
+
+    db.replaceRecoveryEntries([], { preserveUnresolvedFailed: true })
+    expect(db.listRecoveryEntries().map((entry) => entry.node_id)).toEqual([failedWorker.id])
+
+    db.replaceRecoveryEntries(
+      [makeRecoveryEntry(dormantWorker, project.id, { state: 'pending', needs_continue: false })],
+      { preserveUnresolvedFailed: true }
+    )
+    expect(db.getRecoveryEntry(dormantWorker.id)).toMatchObject({ state: 'pending' })
+    expect(db.getRecoveryEntry(failedWorker.id)).toMatchObject({ state: 'failed' })
   })
 
   it('cascades recovery_entries cleanup when nodes or tasks are deleted', () => {

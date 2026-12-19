@@ -9,8 +9,8 @@ import {
   ipcMain,
   shell,
 } from 'electron'
-import { isQuitBehavior } from '../shared/daemon.ts'
 import { classifyExternalUrl, IPC, isExecutableFilePath } from '../shared/ipc.ts'
+import { BUILD_CHANNEL, BUILD_IDENTITY, formatChannelVersion } from '../shared/release-channel.ts'
 import type {
   ClipboardImageResult,
   RecoverySettings,
@@ -95,9 +95,9 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.NODE_MOVE, 'node.move'],
   [IPC.NODE_START, 'node.start'],
   [IPC.NODE_RESTART, 'node.restart'],
-  [IPC.NODE_STOP, 'node.stop'],
   [IPC.NODE_DELETE, 'node.delete'],
   [IPC.NODE_SET_SESSION, 'node.setSession'],
+  [IPC.NODE_RELEASE_SESSION_CONFLICT, 'node.releaseSessionConflict'],
   [IPC.NODE_SWITCH, 'node.switch'],
   [IPC.NODE_RETRY_HANDOFF, 'node.retryHandoff'],
   [IPC.NODE_DISMISS_HANDOFF, 'node.dismissHandoff'],
@@ -122,14 +122,14 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.CHAT_SUBSCRIBE, 'chat.subscribe'],
   [IPC.CHAT_UNSUBSCRIBE, 'chat.unsubscribe'],
   [IPC.CHAT_HISTORY, 'chat.history'],
+  [IPC.CHAT_DRAFT_SYNC, 'chat.draftSync'],
+  [IPC.CHAT_DRAFT_RECONCILE, 'chat.draftReconcile'],
   [IPC.NODE_DIFF_SUMMARY, 'node.diffSummary'],
   [IPC.NODE_DIFF_FILE, 'node.diffFile'],
   [IPC.RECOVERY_GET_STATUS, 'recovery.status'],
   [IPC.RECOVERY_CANCEL, 'recovery.cancel'],
   [IPC.RECOVERY_RETRY_FAILED, 'recovery.retryFailed'],
   [IPC.RECOVERY_DISMISS, 'recovery.dismiss'],
-  [IPC.DAEMON_STATUS, 'daemon.status'],
-  [IPC.DAEMON_STOP_ALL, 'daemon.stopAllAgents'],
 ] as const
 
 const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<RecoverySettings> => ({
@@ -139,13 +139,25 @@ const pickRecoverySettings = (input: Partial<RecoverySettings>): Partial<Recover
   ...(typeof input?.auto_continue_interrupted === 'boolean'
     ? { auto_continue_interrupted: input.auto_continue_interrupted }
     : {}),
-  ...(isQuitBehavior(input?.quit_behavior) ? { quit_behavior: input.quit_behavior } : {}),
+  ...(typeof input?.auto_sleep_idle_minutes === 'number' &&
+  Number.isFinite(input.auto_sleep_idle_minutes) &&
+  input.auto_sleep_idle_minutes >= 0
+    ? { auto_sleep_idle_minutes: input.auto_sleep_idle_minutes }
+    : {}),
 })
 
 export interface MainIpcHooks {
   onUiSettingsChanged?: (settings: UiSettings) => void
   onWindowFocusReported?: (focused: boolean | undefined, visible: boolean | undefined) => void
 }
+
+const buildAppInfo = () => ({
+  version: app.getVersion(),
+  display_version: formatChannelVersion(BUILD_CHANNEL, app.getVersion()),
+  channel: BUILD_CHANNEL,
+  app_name: BUILD_IDENTITY.appName,
+  platform: process.platform,
+})
 
 export const registerIpcHandlers = (
   kernel: KernelClient,
@@ -182,7 +194,7 @@ export const registerIpcHandlers = (
     kernel.setActiveTerminal(typeof input?.node_id === 'string' ? input.node_id : null)
   })
 
-  guarded(IPC.APP_INFO, async () => ({ version: app.getVersion(), platform: process.platform }))
+  guarded(IPC.APP_INFO, async () => buildAppInfo())
   guarded(IPC.SETTINGS_UPDATE, (_e, input: Partial<RecoverySettings>) =>
     kernel.call('settings.update', pickRecoverySettings(input))
   )

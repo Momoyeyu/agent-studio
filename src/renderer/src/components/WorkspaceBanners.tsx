@@ -7,12 +7,14 @@ import {
   MessageSquareWarning,
   RotateCw,
   Undo2,
+  Unlink,
   X,
 } from 'lucide-react'
 import { Button, cn, IconButton } from '@/ui'
-import type { NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
+import type { AgentNode, NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { DraftRestoredNotice } from '../hooks/useDecisionNotifications.ts'
+import { describeSessionIssue } from '../session-issue.ts'
 import { formatHandoffBannerText } from './handoff-status.ts'
 
 const handoffSurfaceClass = (handoffStatus: NodeHandoffState['status']): string => {
@@ -65,7 +67,7 @@ export const HandoffBanner = ({
         handoffSurfaceClass(handoff.status)
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 select-text">
         <HandoffStatusIcon handoffStatus={handoff.status} />
         <span className="shrink-0 font-medium text-ink">
           {handoff.from_label} → {handoff.to_label}
@@ -105,6 +107,69 @@ export const HandoffBanner = ({
   )
 }
 
+export const SessionIssueBanner = ({
+  node,
+  busy,
+  onRetry,
+  onFreshStart,
+  onReleaseConflict,
+}: {
+  node: AgentNode
+  busy: boolean
+  onRetry: () => void
+  onFreshStart: () => void
+  onReleaseConflict: () => void
+}) => {
+  const info = describeSessionIssue(node.session_issue, node.session_issue_detail, node.session_id)
+  if (!info) return null
+  const danger = info.tone === 'danger'
+  const releaseConflict = info.primaryAction === 'release_conflict'
+  return (
+    <div
+      role="alert"
+      data-session-issue={node.session_issue}
+      className={cn(
+        'flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2 text-[12.5px] text-ink',
+        danger ? 'border-danger/25 bg-danger/10' : 'border-warning/25 bg-warning/10'
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2 select-text">
+        <AlertCircle
+          size={14}
+          className={cn('shrink-0', danger ? 'text-danger' : 'text-warning')}
+        />
+        <span className="shrink-0 font-medium">{info.bannerTitle}</span>
+        <span className="min-w-0 truncate text-muted" title={info.description}>
+          {info.description}
+        </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {info.canFreshStart && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2.5 text-[12px]"
+            disabled={busy}
+            onClick={onFreshStart}
+          >
+            以新会话启动
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          size="sm"
+          className="h-7 px-2.5 text-[12px]"
+          loading={busy}
+          onClick={releaseConflict ? onReleaseConflict : onRetry}
+        >
+          {releaseConflict ? <Unlink /> : <RotateCw />}
+          {info.primaryLabel}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 export const InteractionBanner = ({
   interaction,
   onDismiss,
@@ -128,7 +193,7 @@ export const InteractionBanner = ({
         escalated ? 'border-warning/25 bg-warning/10 text-ink' : 'border-line bg-panel text-ink'
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 select-text">
         {escalated ? (
           <MessageSquareWarning size={14} strokeWidth={1.85} className="shrink-0 text-warning" />
         ) : (

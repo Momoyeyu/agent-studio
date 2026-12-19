@@ -175,7 +175,7 @@ pnpm dev
 | `studio interrupt <target> [--message "..."]` | 发送 `Esc` 中断跑偏，可附带纠偏指令 |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
 | `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
-| `studio move <target> --parent <new-parent> \| --before <sibling> \| --after <sibling>` | 调整节点父子层级或同层排序 |
+| `studio move <target> --parent <new-parent> \| --root` | 调整节点父子层级或提升为顶层节点 |
 | `studio start <t>` / `stop <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | 管理节点生命周期 |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | 注册继承基础 CLI 能力的自定义包装命令别名 |
 | `studio skill install` | 安装或同步全局 `/agent-studio` Skill |

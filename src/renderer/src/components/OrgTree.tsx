@@ -39,29 +39,26 @@ const useOrgTreeIndex = (nodes: AgentNode[], rootNodeId: string | undefined) => 
 }
 
 const RootDropZone = ({
-  edge,
   active,
   dragging,
   onHover,
   onLeave,
   onDrop,
 }: {
-  edge: 'before' | 'after'
   active: boolean
   dragging: boolean
   onHover: (event: React.DragEvent) => void
   onLeave: (event: React.DragEvent) => void
   onDrop: (event: React.DragEvent) => void
 }) => (
-  // biome-ignore lint/a11y/noStaticElementInteractions: HTML5 drag-and-drop strip for promoting nodes to top-level roots
+  // biome-ignore lint/a11y/noStaticElementInteractions: HTML5 drag-and-drop zone for promoting nodes to top-level roots
   <div
     onDragOver={onHover}
     onDragLeave={onLeave}
     onDrop={onDrop}
     className={cn(
-      'relative mx-2 flex items-center justify-center rounded transition-colors',
-      edge === 'before' ? 'h-2.5' : 'min-h-[56px] flex-1',
-      dragging && edge === 'after' && 'border border-dashed border-line/70',
+      'relative mx-2 flex min-h-[56px] flex-1 items-center justify-center rounded transition-colors',
+      dragging && 'border border-dashed border-line/70',
       active && 'bg-accent-soft/70 ring-1 ring-accent'
     )}
   >
@@ -82,7 +79,7 @@ interface BranchRenderContext {
   controller: OrgTreeRowController
   dragEnabled: boolean
   draggingId: string | null
-  dropIndicator: ReturnType<typeof useOrgTreeDrag>['dropIndicator']
+  dropTarget: ReturnType<typeof useOrgTreeDrag>['dropTarget']
   renamingId: string | null
   draftName: string
 }
@@ -114,10 +111,8 @@ const renderTreeBranch = (
       editValue={isEditing ? ctx.draftName : ''}
       dragEnabled={ctx.dragEnabled}
       isDragging={ctx.dragEnabled && ctx.draggingId === node.id}
-      activeDrop={
-        ctx.dragEnabled && ctx.dropIndicator?.targetId === node.id
-          ? ctx.dropIndicator.position
-          : null
+      isDropTarget={
+        ctx.dragEnabled && ctx.dropTarget?.kind === 'node' && ctx.dropTarget.id === node.id
       }
     >
       {hasChildren &&
@@ -170,8 +165,6 @@ export const OrgTree = memo(function OrgTree({
       openSettings: (node) => handlersRef.current.onOpenSettings(node),
       handoff: (node) => handlersRef.current.onHandoffNode(node),
       restart: (node) => handlersRef.current.onRestart(node),
-      stop: (node) => handlersRef.current.onStop(node),
-      start: (node) => handlersRef.current.onStart(node),
       remove: (node) => handlersRef.current.onDelete(node),
       copy,
     }),
@@ -191,24 +184,15 @@ export const OrgTree = memo(function OrgTree({
     controller,
     dragEnabled,
     draggingId: drag.draggingId,
-    dropIndicator: drag.dropIndicator,
+    dropTarget: drag.dropTarget,
     renamingId: rename.renamingId,
     draftName: rename.draftName,
   }
   const isDragging = dragEnabled && drag.draggingId !== null
-  const rootDropPosition =
-    dragEnabled && drag.dropIndicator?.targetId === null ? drag.dropIndicator.position : null
+  const isRootDropActive = dragEnabled && drag.dropTarget?.kind === 'root'
 
   return (
     <div className="flex min-h-full flex-col">
-      <RootDropZone
-        edge="before"
-        dragging={isDragging}
-        active={rootDropPosition === 'before'}
-        onHover={(e) => dragEnabled && drag.handlers.hoverRootZone('before', e)}
-        onLeave={(e) => dragEnabled && drag.handlers.leaveDrag(null, e)}
-        onDrop={(e) => dragEnabled && drag.handlers.dropRootZone('before', e)}
-      />
       <div
         ref={rename.treeRef}
         role="tree"
@@ -218,12 +202,11 @@ export const OrgTree = memo(function OrgTree({
         {index.roots.map((root) => renderTreeBranch(root, 0, '/', branchCtx))}
       </div>
       <RootDropZone
-        edge="after"
         dragging={isDragging}
-        active={rootDropPosition === 'after'}
-        onHover={(e) => dragEnabled && drag.handlers.hoverRootZone('after', e)}
+        active={isRootDropActive}
+        onHover={(e) => dragEnabled && drag.handlers.hoverRootZone(e)}
         onLeave={(e) => dragEnabled && drag.handlers.leaveDrag(null, e)}
-        onDrop={(e) => dragEnabled && drag.handlers.dropRootZone('after', e)}
+        onDrop={(e) => dragEnabled && drag.handlers.dropRootZone(e)}
       />
     </div>
   )

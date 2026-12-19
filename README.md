@@ -175,7 +175,7 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio interrupt <target> [--message "..."]` | Send `Esc` to stop drift, optionally followed by a course correction |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
 | `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
-| `studio move <target> --parent <new-parent> \| --before <sibling> \| --after <sibling>` | Reparent a node/subtree or reorder siblings |
+| `studio move <target> --parent <new-parent> \| --root` | Reparent a node/subtree or promote it to a top-level node |
 | `studio start <t>` / `stop <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | Manage node lifecycle |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a custom wrapper alias inheriting a base CLI |
 | `studio skill install` | Install or sync the global `/agent-studio` skill |

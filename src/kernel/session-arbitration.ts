@@ -1,4 +1,6 @@
+import { inferPresetFromStartupCommand } from '../shared/presets.ts'
 import { matchRecentSessionPrompt, type RecentPromptRecord } from '../shared/session-prompts.ts'
+import type { StudioDb } from './db.ts'
 import type { LiveNode } from './pty-types.ts'
 import { SESSION_SWITCH_WINDOW_MS } from './pty-types.ts'
 import type { SessionCaptureCandidate } from './session-capture.ts'
@@ -141,6 +143,121 @@ const summarizePromptMatch = (
   }
 }
 
+const deferByPrompts = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[],
+  pendingPeers: readonly SessionPeerState[],
+  userPrompts: readonly string[],
+  selfInitial: boolean,
+  selfStartupResume: boolean,
+  now: number
+): boolean => {
+  // Exclusive user prompts prove ownership. Auto-recovery "continue" is identical across every
+  // restored node, so it only breaks ties when no peer is waiting on its own distinct prompt.
+  const match = summarizePromptMatch(self, peers, pendingPeers, userPrompts, now)
+  if (match.peerExclusive) return true
+  if (match.selfExclusive) return false
+  if (
+    match.selfAuto &&
+    !match.pendingExclusivePeer &&
+    (match.competingAutoPeers === 0 ||
+      selfInitial ||
+      now - self.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) &&
+    !(selfStartupResume && hasEarlierStartupResumePeer(self, peers))
+  ) {
+    return false
+  }
+  if (!match.selfExclusive && !match.selfAuto) return true
+  return selfStartupResume || pendingPeers.length > 0
+}
+
+const hasExclusiveUserPrompt = (
+  self: SessionPeerState,
+  peers: readonly SessionPeerState[],
+  userPrompts: readonly string[] | undefined
+): boolean => {
+  if (!userPrompts || userPrompts.length === 0) return false
+  const exclusive = (peer: SessionPeerState) =>
+    peer.recentPrompts?.filter((item) => !item.autoRecovery)
+  if (
+    peers.some((peer) =>
+      matchRecentSessionPrompt(userPrompts, exclusive(peer), peer.startedAt - SESSION_CLOCK_SKEW_MS)
+    )
+  ) {
+    return false
+  }
+  return matchRecentSessionPrompt(
+    userPrompts,
+    exclusive(self),
+    self.startedAt - SESSION_CLOCK_SKEW_MS
+  )
+}
+
+const isSelfEmittedCandidate = (candidate: SessionCaptureCandidate): boolean =>
+  candidate.source === 'stdout' || candidate.source === 'registry'
+
+const shouldDeferWithoutPeers = (
+  self: SessionPeerState,
+  selfSwitch: boolean,
+  candidate: SessionCaptureCandidate
+): boolean => {
+  const anchor = selfSwitch ? self.lastSessionSignalAt : self.startedAt
+  if (candidate.mtimeMs < anchor - SESSION_CLOCK_SKEW_MS) return true
+  if (!self.boundSessionId || selfSwitch) return false
+  // A bound node never adopts an unrelated file on mtime alone, even with no live peers:
+  // only a verified fork/compact of its own transcript advances session_id without /clear.
+  if (candidate.source === 'stdout') return true
+  return !(candidate.lineageMatch && Boolean(self.boundSessionId))
+}
+
+// After a daemon restart, live/provisional maps are empty while same-cwd siblings are still
+// active or queued in recovery_entries. Include those DB peers so cold-restored unbound nodes
+// cannot claim a sibling's transcript by directory mtime.
+export const collectDbSameCwdPeers = (
+  db: StudioDb,
+  selfNodeId: string,
+  cwd: string,
+  brand: string,
+  excludeIds: ReadonlySet<string>,
+  normalize: (value: string) => string
+): SessionPeerState[] => {
+  const cwdKey = normalize(cwd)
+  const presets = db.listPresets()
+  const presetBrands = new Map(presets.map((p) => [p.id, p.base_preset_id ?? p.id]))
+  const recoveryByNode = new Map(
+    db
+      .listRecoveryEntries()
+      .filter((item) => item.state === 'pending' || item.state === 'starting')
+      .map((item) => [item.node_id, item])
+  )
+  const peers: SessionPeerState[] = []
+  for (const node of db.listNodes()) {
+    if (node.id === selfNodeId || excludeIds.has(node.id)) continue
+    const recovery = recoveryByNode.get(node.id)
+    if (node.status === 'stopped' && !recovery) continue
+    if (normalize(node.cwd) !== cwdKey) continue
+    const inferred = node.startup_command
+      ? inferPresetFromStartupCommand(presets, node.startup_command).capabilities?.brand
+      : null
+    const peerBrand = inferred ?? presetBrands.get(node.preset_id) ?? node.preset_id
+    if (peerBrand !== brand) continue
+    const startedAt =
+      recovery && node.status === 'stopped'
+        ? recovery.captured_at
+        : (node.last_active_at ?? node.updated_at)
+    peers.push({
+      nodeId: node.id,
+      brand: peerBrand,
+      startedAt,
+      boundSessionId: node.session_id ?? recovery?.session_id ?? null,
+      boundAt: startedAt,
+      hasCapturedSessionSinceStart: false,
+      lastSessionSignalAt: 0,
+    })
+  }
+  return peers
+}
+
 export const shouldDeferSameCwdSessionCandidate = (
   self: SessionPeerState,
   peers: readonly SessionPeerState[],
@@ -149,17 +266,29 @@ export const shouldDeferSameCwdSessionCandidate = (
 ): boolean => {
   if (candidate.id === self.boundSessionId) return false
   if (peers.some((peer) => isPeerExpectingSession(peer, candidate.id, now))) return true
-  if (peers.length === 0) return false
-
-  // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
-  // waiting for the initial bind; if a wrapper dropped the flag, fall back to content matching.
-  if (self.expectedInitialSessionId && !self.boundSessionId && !self.hasCapturedSessionSinceStart) {
-    if (candidate.id === self.expectedInitialSessionId) return false
-    if (now - self.startedAt < EXPECTED_SESSION_GRACE_MS) return true
-  }
 
   const selfInitial = !self.boundSessionId && !self.hasCapturedSessionSinceStart
   const selfSwitch = isPeerSwitchPending(self, now)
+
+  // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
+  // waiting for the initial bind; if a wrapper dropped the flag, fall back to exclusive user
+  // prompt proof after the grace window, never to directory mtime.
+  if (self.expectedInitialSessionId && selfInitial && self.lastSessionSignalAt <= self.startedAt) {
+    if (candidate.id === self.expectedInitialSessionId) return false
+    if (now - self.startedAt >= EXPECTED_SESSION_GRACE_MS && peers.length > 0) {
+      return !hasExclusiveUserPrompt(self, peers, candidate.userPrompts)
+    }
+    return true
+  }
+
+  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
+  if (candidate.parentId) {
+    if (candidate.parentId === self.boundSessionId) return false
+    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
+  }
+
+  if (peers.length === 0) return shouldDeferWithoutPeers(self, selfSwitch, candidate)
+
   // Sharing a cwd: transcript-lineage forks (--resume, auto-compact) provably belong to this
   // node. agy/gemini/qwen/kimi/opencode resume the exact same session in place rather than
   // forking on startup, so bound nodes on those brands never adopt a sibling's new session.
@@ -169,19 +298,17 @@ export const shouldDeferSameCwdSessionCandidate = (
     !self.hasCapturedSessionSinceStart &&
     !selfSwitch
 
-  // Transcript formats that record their fork origin (Codex session_meta) identify the source node.
-  if (candidate.parentId) {
-    if (candidate.parentId === self.boundSessionId) return false
-    if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
-  }
   // A settled node must not claim a fork of its own file that another node resumed; startup-resume
-  // siblings sharing a tipUuid fall through to prompt evidence instead of mutually vetoing.
-  const bothStartupResuming = selfStartupResume && peers.some(isStartupResuming)
+  // siblings whose bound files share the candidate's tip fall through to prompt evidence instead
+  // of mutually vetoing. An exclusive lineage match (no startup-resuming sibling shares the tip)
+  // belongs unambiguously to this node, even when no sibling has spawned yet or prompts are absent.
+  const sharedStartupTip = candidate.sharedLineageMatch ?? peers.some(isStartupResuming)
+  const bothStartupResuming = selfStartupResume && sharedStartupTip
   if (
     candidate.lineageMatch &&
     self.boundSessionId &&
-    expectsSessionContinuation(self, now) &&
-    !bothStartupResuming
+    ((selfStartupResume && !sharedStartupTip) ||
+      (expectsSessionContinuation(self, now) && !bothStartupResuming))
   ) {
     return false
   }
@@ -203,23 +330,9 @@ export const shouldDeferSameCwdSessionCandidate = (
       isPeerStartupResumePending(peer, now)
   )
 
-  if ((candidate.userPrompts?.length ?? 0) > 0) {
-    // Exclusive user prompts prove ownership. Auto-recovery "continue" is identical across every
-    // restored node, so it only breaks ties when no peer is waiting on its own distinct prompt.
-    const match = summarizePromptMatch(self, peers, pendingPeers, candidate.userPrompts, now)
-    if (match.peerExclusive) return true
-    if (match.selfExclusive) return false
-    if (
-      match.selfAuto &&
-      !match.pendingExclusivePeer &&
-      (match.competingAutoPeers === 0 ||
-        selfInitial ||
-        now - self.startedAt >= STARTUP_SESSION_BIND_WINDOW_MS) &&
-      !(selfStartupResume && hasEarlierStartupResumePeer(self, peers))
-    ) {
-      return false
-    }
-    return selfStartupResume || pendingPeers.length > 0
+  const prompts = candidate.userPrompts
+  if (prompts && prompts.length > 0) {
+    return deferByPrompts(self, peers, pendingPeers, prompts, selfInitial, selfStartupResume, now)
   }
 
   // Startup-resumed nodes hold back briefly for a peer's distinct prompt when there is no lineage,
@@ -253,5 +366,8 @@ export const shouldDeferSameCwdSessionCandidate = (
     return true
   }
 
+  // Unbound nodes sharing a cwd with active/recovering peers never adopt a promptless file on
+  // mtime alone; bound nodes clearing their own session bind once competing peers settle.
+  if (!self.boundSessionId) return !isSelfEmittedCandidate(candidate)
   return false
 }

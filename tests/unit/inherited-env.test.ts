@@ -178,4 +178,52 @@ describe('sanitizeInheritedEnv', () => {
       PATH: '/usr/bin',
     })
   })
+
+  it('strips inherited loopback HTTP/HTTPS/SOCKS5 proxies across key cases, schemes, and IPv4/IPv6 forms', () => {
+    const cleaned = sanitizeInheritedEnv({
+      PATH: '/usr/bin',
+      HTTP_PROXY: 'http://127.0.0.1:7890',
+      http_proxy: 'localhost:8080',
+      HTTPS_PROXY: 'https://localhost:8443',
+      https_proxy: 'socks5://127.0.0.2:1080',
+      ALL_PROXY: 'socks5://[::1]:1080',
+      all_proxy: 'http://[::1]:3128',
+      Http_Proxy: 'http://user:pass@127.0.0.1:9000',
+      HTTPS_proxy: 'http://LOCALHOST.:8080',
+      NO_PROXY: 'localhost,127.0.0.1',
+      no_proxy: '::1',
+    })
+
+    expect(cleaned).toEqual({
+      PATH: '/usr/bin',
+      NO_PROXY: 'localhost,127.0.0.1',
+      no_proxy: '::1',
+    })
+  })
+
+  it('strips bare IPv6 loopback proxies and leaves remote proxies and no-proxy env untouched', () => {
+    expect(
+      sanitizeInheritedEnv({
+        HTTP_PROXY: '::1',
+        https_proxy: '[::1]',
+        ALL_PROXY: '[::1]:1080',
+      })
+    ).toEqual({})
+
+    const remote = {
+      PATH: '/usr/bin',
+      HTTP_PROXY: 'http://proxy.example.com:8080',
+      http_proxy: 'http://localhost.evil.example:8080',
+      HTTPS_PROXY: 'https://10.0.0.5:3128',
+      https_proxy: 'https://192.168.1.10:8443',
+      ALL_PROXY: 'socks5://[2001:db8::1]:1080',
+      all_proxy: 'not a valid url',
+      NO_PROXY: '.example.com,10.0.0.0/8',
+    }
+    expect(sanitizeInheritedEnv(remote)).toEqual(remote)
+    expect(sanitizeInheritedEnv({ PATH: '/bin', HOME: '/Users/tester' })).toEqual({
+      PATH: '/bin',
+      HOME: '/Users/tester',
+    })
+  })
 })

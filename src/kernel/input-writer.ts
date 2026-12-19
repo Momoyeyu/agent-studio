@@ -247,7 +247,7 @@ export class NodeInputWriter {
     await this.enqueue(() => this.submitPromptNow(text))
   }
 
-  private currentBlocker(): string | null {
+  currentBlocker(): string | null {
     const { text, preRendered } = this.readRendered()
     return detectInteractiveBlocker(text, { preRendered })
   }

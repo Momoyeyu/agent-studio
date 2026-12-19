@@ -10,6 +10,13 @@ import {
 } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
 import { Button, cn, IconButton } from '@/ui'
+import {
+  formatRecoverySuccessSummary,
+  getRecoveryProgress,
+  resolveRecoveryBannerKind,
+  selectRecoveryDetailEntries,
+  shouldAutoDismissRecovery,
+} from '../../../shared/recovery-types.ts'
 import type { RecoveryEntry, RecoveryStatus } from '../../../shared/types.ts'
 
 const AUTO_DISMISS_MS = 8000
@@ -23,6 +30,7 @@ const RECOVERY_ENTRY_STATE_LABEL: Record<RecoveryEntry['state'], string> = {
   skipped: '已跳过',
   failed: '恢复失败',
   cancelled: '已取消',
+  dormant: '休眠',
 }
 
 export interface RecoveryBannerProps {
@@ -42,9 +50,7 @@ const RunningRecoveryBanner = ({
   busy: boolean
   onCancel: () => void
 }) => {
-  const totalSteps = Math.max(1, status.total + status.continue_targets)
-  const doneSteps = Math.min(totalSteps, status.restored + status.continued)
-  const progressPct = Math.round((doneSteps / totalSteps) * 100)
+  const { progressPct } = getRecoveryProgress(status)
   const headline =
     status.source === 'crash' ? '检测到异常退出，正在恢复上次会话…' : '正在恢复上次运行中的 Agent…'
 
@@ -54,7 +60,7 @@ const RunningRecoveryBanner = ({
       data-phase={status.phase}
       className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-accent-soft/45 px-4 py-2 text-[12.5px] text-ink"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 select-text">
         <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
         <span className="shrink-0 font-medium text-ink">{headline}</span>
         <div
@@ -101,17 +107,14 @@ const SuccessRecoveryBanner = ({
   status: RecoveryStatus
   onDismiss: () => void
 }) => {
-  const summary =
-    status.continue_targets > 0
-      ? `已恢复 ${status.restored} 个 Agent，其中 ${status.continued} 个已自动发送 continue 续跑`
-      : `已恢复 ${status.restored} 个 Agent`
+  const summary = formatRecoverySuccessSummary(status)
   return (
     <div
       data-testid="recovery-banner"
       data-phase={status.phase}
       className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-success-soft/70 px-4 py-2 text-[12.5px] text-ink"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 select-text">
         <CheckCircle2 size={14} className="shrink-0 text-success" />
         <span className="truncate text-ink" title={summary}>
           {summary}
@@ -131,12 +134,6 @@ const SuccessRecoveryBanner = ({
   )
 }
 
-const selectDetailEntries = (items: RecoveryEntry[]) => {
-  const failed = items.filter((entry) => entry.state === 'failed')
-  if (failed.length > 0) return failed
-  return items.filter((entry) => entry.state === 'cancelled' || entry.state === 'skipped')
-}
-
 const FailedRecoveryBanner = ({
   status,
   expanded,
@@ -153,7 +150,7 @@ const FailedRecoveryBanner = ({
   onDismiss: () => void
 }) => {
   const failed = status.failed
-  const detailEntries = selectDetailEntries(status.items)
+  const detailEntries = selectRecoveryDetailEntries(status.items)
   const headline =
     status.phase === 'cancelled'
       ? `已停止恢复：已启动 ${status.restored}/${status.total} 个 Agent${
@@ -171,7 +168,7 @@ const FailedRecoveryBanner = ({
       )}
     >
       <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 select-text">
           <AlertCircle
             size={14}
             className={cn('shrink-0', failed > 0 ? 'text-danger' : 'text-warning')}
@@ -226,7 +223,7 @@ const FailedRecoveryBanner = ({
       {expanded && detailEntries.length > 0 && (
         <ul
           data-testid="recovery-details-list"
-          className="as-scroll mt-2 max-h-36 space-y-1 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px]"
+          className="as-scroll mt-2 max-h-36 space-y-1 overflow-y-auto rounded-[var(--as-radius-sm)] border border-line bg-panel/80 px-3 py-2 text-[12px] select-text"
         >
           {detailEntries.map((recoveryEntry) => {
             const reason =
@@ -258,10 +255,10 @@ export const RecoveryBanner = memo(function RecoveryBanner({
   const [autoDismissedRun, setAutoDismissedRun] = useState<number | null>(null)
 
   const phase = recoveryStatus?.phase ?? 'idle'
-  const failed = recoveryStatus?.failed ?? 0
   const startedAt = recoveryStatus?.started_at ?? null
   const finishedAt = recoveryStatus?.finished_at ?? null
-  const isSuccess = phase === 'completed' && failed === 0
+  const bannerKind = resolveRecoveryBannerKind(recoveryStatus, autoDismissedRun)
+  const autoDismiss = shouldAutoDismissRecovery(recoveryStatus)
 
   useEffect(() => {
     if (phase === 'running') {
@@ -272,7 +269,7 @@ export const RecoveryBanner = memo(function RecoveryBanner({
   }, [phase])
 
   useEffect(() => {
-    if (!isSuccess || startedAt === null) return
+    if (!autoDismiss || startedAt === null) return
     const elapsed = finishedAt ? Math.max(0, Date.now() - finishedAt) : 0
     const remaining = Math.max(0, AUTO_DISMISS_MS - elapsed)
     const timer = window.setTimeout(() => {
@@ -280,10 +277,9 @@ export const RecoveryBanner = memo(function RecoveryBanner({
       void Promise.resolve(onDismiss()).catch((err) => onError?.(err))
     }, remaining)
     return () => window.clearTimeout(timer)
-  }, [isSuccess, startedAt, finishedAt, onDismiss, onError])
+  }, [autoDismiss, startedAt, finishedAt, onDismiss, onError])
 
-  if (!recoveryStatus || phase === 'idle' || recoveryStatus.total === 0) return null
-  if (isSuccess && startedAt !== null && autoDismissedRun === startedAt) return null
+  if (!recoveryStatus || bannerKind === 'hidden') return null
 
   const runAction = (kind: 'cancel' | 'retry', action: () => Promise<void> | void) => {
     if (busyAction) return
@@ -297,7 +293,7 @@ export const RecoveryBanner = memo(function RecoveryBanner({
     void Promise.resolve(onDismiss()).catch((err) => onError?.(err))
   }
 
-  if (phase === 'running') {
+  if (bannerKind === 'running') {
     return (
       <RunningRecoveryBanner
         status={recoveryStatus}
@@ -306,7 +302,7 @@ export const RecoveryBanner = memo(function RecoveryBanner({
       />
     )
   }
-  if (isSuccess) {
+  if (bannerKind === 'success') {
     return <SuccessRecoveryBanner status={recoveryStatus} onDismiss={handleDismiss} />
   }
   return (

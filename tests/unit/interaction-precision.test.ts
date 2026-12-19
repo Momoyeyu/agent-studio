@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
-import { analyzeRenderedScreen, detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
+import {
+  analyzeRenderedScreen,
+  detectInteractivePrompt,
+  isPromptReady,
+} from '../../src/kernel/input-writer.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 const BOX_OPEN = '╭────────────────────────────────────────────────────╮'
@@ -484,6 +488,194 @@ describe('interaction detection precision (false-positive regressions)', () => {
         expect(result.ready, sample).toBe(false)
         expect(result.busy, sample).toBe(false)
       }
+    }
+  })
+
+  it('ignores local CLI settings pickers for interaction alerts while keeping prompt unready', () => {
+    const claude = PUBLIC_CLI_CAPABILITIES.claude
+    const codex = PUBLIC_CLI_CAPABILITIES.codex
+    const localPickers: Array<[string, string, typeof claude]> = [
+      [
+        'claude /model selector with Esc footer',
+        screen([
+          '> /model',
+          'Select model',
+          'Switch between Claude models. Applies to this session and future Claude Code sessions.',
+          '❯ 1. Default (recommended) · Opus 4.5',
+          '  2. Opus · Opus 4.5 for complex tasks',
+          '  3. Sonnet · Sonnet 4.5 for everyday tasks',
+          '  4. Haiku · Haiku 4.5 for quick tasks',
+          '  5. Sonnet (1M context)',
+          '  6. Opus (1M context)',
+          '  7. Model A (preview)',
+          '  8. Model B Flash',
+          '  9. Model C Flash',
+          'Esc to cancel',
+        ]),
+        claude,
+      ],
+      [
+        'claude /model selector with navigate/select footer',
+        screen([
+          'Choose a model',
+          '❯ 1. Opus 4.5',
+          '  2. Sonnet 4.5',
+          '  3. Haiku 4.5',
+          '↑/↓ to navigate · Enter to select',
+        ]),
+        claude,
+      ],
+      [
+        'claude /model selector with AskUserQuestion-style footer',
+        screen([
+          'Select model',
+          '❯ 1. Default (recommended)',
+          '  2. Opus',
+          '  3. Sonnet',
+          'Enter to select · ↑/↓ to navigate · Esc to cancel',
+        ]),
+        claude,
+      ],
+      [
+        'claude /theme selector',
+        screen([
+          'Choose theme',
+          '❯ 1. Dark',
+          '  2. Light',
+          '  3. Dark (colorblind-friendly)',
+          '  4. Light (colorblind-friendly)',
+          'Esc to cancel',
+        ]),
+        claude,
+      ],
+      [
+        'claude /config settings menu',
+        screen([
+          'Settings',
+          '❯ 1. Auto-compact',
+          '  2. Theme',
+          '  3. Notifications',
+          '  4. Verbose output',
+          'Enter to select · ↑/↓ to navigate · Esc to cancel',
+        ]),
+        claude,
+      ],
+      [
+        'claude /permissions local rules manager',
+        screen([
+          'Permissions',
+          'Manage permission rules for tools and commands.',
+          '❯ 1. Allow rules',
+          '  2. Ask rules',
+          '  3. Deny rules',
+          'Esc to cancel',
+        ]),
+        claude,
+      ],
+      [
+        'claude /output-style selector',
+        screen([
+          'Select output style',
+          '❯ 1. Default',
+          '  2. Explanatory',
+          '  3. Learning',
+          'Esc to cancel',
+        ]),
+        claude,
+      ],
+      [
+        'codex /model selector',
+        screen([
+          'Select model and reasoning effort',
+          '› 1. gpt-5.2-codex (current)',
+          '  2. gpt-5.2',
+          '  3. gpt-5.1-codex-mini',
+          'Press enter to confirm or esc to cancel',
+        ]),
+        codex,
+      ],
+      [
+        'claude /model overlay above visible idle composer',
+        screen([
+          'Select model',
+          '❯ 1. Default (recommended)',
+          '  2. Opus',
+          '  3. Sonnet',
+          'Esc to cancel',
+          BOX_OPEN,
+          '│ >                                                  │',
+          BOX_CLOSE,
+          '  ? for shortcuts',
+        ]),
+        claude,
+      ],
+    ]
+    for (const [name, sample, caps] of localPickers) {
+      const analysis = analyzeRenderedScreen(sample, caps)
+      expect(analysis.prompt, name).toBeNull()
+      expect(analysis.busy, name).toBe(false)
+      expect(analysis.ready, name).toBe(false)
+      expect(isPromptReady(sample, caps, { preRendered: true }), name).toBe(false)
+    }
+  })
+
+  it('still reports decision menus that mention models, themes, or settings', () => {
+    const claude = PUBLIC_CLI_CAPABILITIES.claude
+    const decisionMenus: Array<[string, string, string]> = [
+      [
+        'AskUserQuestion asking which model to use',
+        'question',
+        screen([
+          'Question 1 of 2',
+          'Which model should we use for this task?',
+          '❯ 1. Sonnet 4.5 (Recommended)',
+          '  2. Opus 4.5',
+          '  3. Type something.',
+          'Enter to select · ↑/↓ to navigate',
+        ]),
+      ],
+      [
+        'model migration prompt with model choices',
+        'migration',
+        screen([
+          'Model migration available',
+          'Select model',
+          '❯ 1. Migrate to the new model',
+          '  2. Keep current model',
+          'Enter to confirm · Esc to cancel',
+        ]),
+      ],
+      [
+        'login method picker',
+        'login',
+        screen([
+          'Select a login method',
+          '❯ 1. Sign in with account',
+          '  2. Enter your API key',
+          'Esc to cancel',
+        ]),
+      ],
+      [
+        'permission request inside settings context',
+        'permission',
+        screen(['Settings', 'Do you want to proceed?', '❯ 1. Yes', '  2. No', 'Esc to cancel']),
+      ],
+      [
+        'unboxed question asking to select a theme for the app UI',
+        'question',
+        screen([
+          'Choose a theme for the landing page?',
+          '❯ 1. Minimal',
+          '  2. Editorial',
+          '  3. Type something.',
+          'Enter to select · ↑/↓ to navigate',
+        ]),
+      ],
+    ]
+    for (const [name, kind, sample] of decisionMenus) {
+      const analysis = analyzeRenderedScreen(sample, claude)
+      expect(analysis.prompt?.kind, name).toBe(kind)
+      expect(analysis.ready, name).toBe(false)
     }
   })
 

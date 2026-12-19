@@ -1,4 +1,5 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
+import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
 import {
   ACTIVE_PROGRESS_LINE_RE,
   ACTIVE_SPINNER_RE,
@@ -12,6 +13,7 @@ import {
   ESC_INTERRUPT_RE,
   ESC_TO_CANCEL_RE,
   findBottomRegion,
+  findPersistentComposer,
   HORIZONTAL_BOX_BORDER_RE,
   HORIZONTAL_RULE_RE,
   IDLE_HINT_RE,
@@ -20,6 +22,7 @@ import {
   isBusyFooterHint,
   isDismissedCancelHint,
   isShellPromptLine,
+  LOGIN_BLOCKER_RE,
   MIGRATION_BLOCKER_RE,
   matchesPromptRegion,
   NUMBERED_CURSOR_RE,
@@ -40,9 +43,10 @@ import {
 
 export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 
-const LOGIN_BLOCKER_RE =
-  /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
+const COMMAND_ECHO_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?>\s*\/\S/
+const DECISION_OPTION_ROW_RE =
+  /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Update\b|Type something|Sign in\b|Log in\b)/i
 
 const INTERACTION_LABELS: Record<NodeInteractionKind, string> = {
   trust: '信任目录确认',
@@ -73,6 +77,7 @@ interface DialogScan {
   sawActiveExecutionAbove: boolean
   bestBareYesNo: boolean
   shortNumberedOptions: number
+  decisionOptions: number
   menuCursorIndex: number
   best: { kind: NodeInteractionKind; priority: number; index: number } | null
 }
@@ -90,6 +95,13 @@ const considerPrompt = (
   }
 }
 
+const isTurnBoundaryLine = (line: string): boolean =>
+  STUDIO_MESSAGE_BOUNDARY_RE.test(line) ||
+  IDLE_HINT_RE.test(line) ||
+  INTERRUPTED_BOUNDARY_RE.test(line) ||
+  BARE_INPUT_PROMPT_RE.test(line) ||
+  COMMAND_ECHO_RE.test(line)
+
 const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
   if (ACTIVE_SPINNER_RE.test(line) || ESC_INTERRUPT_RE.test(line)) {
     if (
@@ -101,12 +113,7 @@ const isHardScanBoundary = (line: string, scan: DialogScan): boolean => {
     }
     return true
   }
-  return (
-    STUDIO_MESSAGE_BOUNDARY_RE.test(line) ||
-    IDLE_HINT_RE.test(line) ||
-    INTERRUPTED_BOUNDARY_RE.test(line) ||
-    BARE_INPUT_PROMPT_RE.test(line)
-  )
+  return isTurnBoundaryLine(line)
 }
 
 const noteBoxBorder = (line: string, depth: number, scan: DialogScan): void => {
@@ -208,11 +215,12 @@ const matchDialogPrompt = (
     considerPrompt(scan, kind, 3, i, streamedToolOutput)
   }
   if (isAssistantProse) return false
+  // Picker/cancel footers are shared by local menus (/model, /help, autocomplete), so they only
+  // supply dialog context; trust, permission, login, question, or decision options decide the kind.
   if (PICKER_BLOCKER_RE.test(line)) {
     scan.sawDialogCue = true
     scan.sawStrongDialogCue = true
     scan.sawPickerCue = true
-    considerPrompt(scan, 'modal', 1, i)
   } else if (ESC_TO_CANCEL_RE.test(line)) {
     const dialogAbove = hasDialogContextAbove(recent, i, minIndex)
     if (
@@ -225,7 +233,6 @@ const matchDialogPrompt = (
     scan.sawDialogCue = true
     scan.sawPickerCue = true
     if (dialogAbove) scan.sawStrongDialogCue = true
-    considerPrompt(scan, 'modal', 1, i)
   }
   return false
 }
@@ -248,6 +255,9 @@ const noteOptionLine = (line: string, i: number, scan: DialogScan): void => {
   ) {
     scan.sawDialogCue = true
   }
+  if (DECISION_OPTION_ROW_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
+    scan.decisionOptions += 1
+  }
   if (OPTION_LIKE_LINE_RE.test(line) && !TIP_OR_TOOL_SUBLINE_RE.test(line)) {
     scan.sawSiblingOption = true
     if (/^\s*(?:[│┃]\s*)?\d+[.)]\s+\S/.test(line) && line.trim().length < 60) {
@@ -262,10 +272,13 @@ const detectInteractivePromptLines = (
 ): InteractivePromptMatch | null => {
   if (nonEmpty.length === 0 || busyScreen) return null
   const recent = nonEmpty.slice(-28)
-  const lastIndex = recent.length - 1
-  if (lastIndex < 0) return null
   const { composerTop, scanEnd } = findBottomRegion(recent)
   if (composerTop >= 0 || scanEnd < 0) return null
+  if (hasComposerAutocomplete(recent, composerTop) || hasLocalSettingsMenu(recent, scanEnd)) {
+    return null
+  }
+  const composer = findPersistentComposer(recent)
+  const composerBelowMenu = composer && composer.bottom < scanEnd ? composer : null
   const minIndex = Math.max(0, scanEnd - 22)
 
   const scan: DialogScan = {
@@ -276,11 +289,16 @@ const detectInteractivePromptLines = (
     sawActiveExecutionAbove: false,
     bestBareYesNo: false,
     shortNumberedOptions: 0,
+    decisionOptions: 0,
     menuCursorIndex: -1,
     best: null,
   }
 
   for (let i = scanEnd; i >= minIndex; i -= 1) {
+    if (composerBelowMenu && i === composerBelowMenu.bottom) {
+      i = composerBelowMenu.top
+      continue
+    }
     const line = recent[i] ?? ''
     const depth = scanEnd - i
     if (isHardScanBoundary(line, scan)) break
@@ -298,8 +316,10 @@ const detectInteractivePromptLines = (
   ) {
     scan.best = null
   }
-  if (!scan.best && scan.menuCursorIndex >= 0)
-    considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)
+  // Generic modal fallback requires decision-style choices; bare numbered/cursor lists stay silent.
+  const hasDecisionMenu =
+    scan.menuCursorIndex >= 0 && scan.sawStrongDialogCue && scan.decisionOptions >= 2
+  if (!scan.best && hasDecisionMenu) considerPrompt(scan, 'modal', 1, scan.menuCursorIndex)
   const match = scan.best
   if (!match) return null
 
@@ -341,7 +361,11 @@ const isPromptReadyLines = (
   ) {
     return false
   }
-  const { composerTop } = findBottomRegion(nonEmpty)
+  const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
+  const menuEnd = composerTop >= 0 ? composerTop - 1 : scanEnd
+  if (hasComposerAutocomplete(nonEmpty, composerTop) || hasLocalSettingsMenu(nonEmpty, menuEnd)) {
+    return false
+  }
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
@@ -357,11 +381,7 @@ export const isPromptReady = (
   options: { preRendered?: boolean } = {}
 ): boolean =>
   isPromptReadyLines(
-    normalizeScreenLines(tailRaw, {
-      preRendered: options.preRendered,
-      lines: 30,
-      maxBytes: 8192,
-    }),
+    normalizeScreenLines(tailRaw, { preRendered: options.preRendered, lines: 30, maxBytes: 8192 }),
     capabilities
   )
 

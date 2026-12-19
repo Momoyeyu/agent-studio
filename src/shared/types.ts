@@ -1,19 +1,25 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
-import type { DaemonStatus } from './daemon.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
+import type { ReleaseChannel } from './release-channel.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
 
 export * from './chat-types.ts'
-export * from './daemon.ts'
 export * from './diff-types.ts'
 export * from './recovery-types.ts'
 export * from './ui-settings.ts'
 export * from './worktree.ts'
 
 export type NodeRole = 'leader' | 'worker'
-export type NodeMovePosition = 'inside' | 'before' | 'after'
 export type NodeStatus = 'starting' | 'running' | 'idle' | 'stopped' | 'exited'
 export type DetectedModelSource = 'config' | 'session'
+
+export interface AppInfo {
+  version: string
+  display_version: string
+  channel: ReleaseChannel
+  app_name: string
+  platform: string
+}
 
 export type PermissionMode =
   | 'default'
@@ -85,6 +91,8 @@ export interface Task {
   updated_at: number
 }
 
+export type SessionIssue = 'missing_transcript' | 'owner_conflict' | 'spawn_fault'
+
 export interface AgentNode extends NodeWorktreeFields {
   id: string
   task_id: string
@@ -101,6 +109,10 @@ export interface AgentNode extends NodeWorktreeFields {
   cwd: string
   status: NodeStatus
   session_id: string | null
+  session_issue?: SessionIssue | null
+  session_issue_detail?: string | null
+  user_stopped?: number
+  keep_awake?: number
   sort_order: number
   unread_count: number
   last_active_at: number | null
@@ -186,7 +198,6 @@ export interface StudioSnapshot {
   presets: CommandPreset[]
   handoffs?: NodeHandoffState[]
   interactions?: NodeInteractionState[]
-  daemon?: DaemonStatus
   kernel_boot_id?: string
 }
 
@@ -220,7 +231,6 @@ export type StudioEvent =
   | { type: 'interaction'; interaction: NodeInteractionState }
   | { type: 'interaction_cleared'; node_id: string; task_id?: string }
   | { type: 'recovery'; status: RecoveryStatus }
-  | { type: 'daemon'; status: DaemonStatus }
   | { type: 'reports'; task_id: string }
   | { type: 'draft_restored'; node_id: string; task_id: string; chars: number }
   | ChatDeltaEvent
@@ -278,6 +288,7 @@ export interface UpdateNodeSettingsInput {
   model?: string | null
   mode?: PermissionMode
   startup_command?: string | null
+  keep_awake?: boolean
 }
 
 export interface HandoffNodeInput {

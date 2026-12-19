@@ -1,25 +1,8 @@
 import { memo, useEffect, useRef } from 'react'
 import type { AgentNode, CommandPreset, RecoveryStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
-import { hydrateTerminalSession } from './terminal-hydration.ts'
-import {
-  attachTerminalInput,
-  focusTerminal,
-  observeTerminalComposition,
-  sendTerminalInput,
-  type TerminalInputTarget,
-} from './terminal-input.ts'
-import { createTerminalResizeSync } from './terminal-resize.ts'
-import {
-  createTerminalSession,
-  disposeSession,
-  evictLruSessions,
-  isSameTerminalTarget,
-  resetForRehydrate,
-  syncSessionBoot,
-  type TerminalSession,
-} from './terminal-session.ts'
+import { clearReadSurface } from '../read-state.ts'
+import { disposeSession, isSameTerminalTarget, type TerminalSession } from './terminal-session.ts'
 import {
   type NodeLifecycleSubscriber,
   type TerminalDataSubscriber,
@@ -29,10 +12,11 @@ import {
   useTerminalStream,
   useTerminalTheme,
 } from './terminal-stream.ts'
-import { attachWebgl, detachWebgl } from './terminal-webgl.ts'
+import { attachActiveTerminal } from './terminal-view-attach.ts'
 
 export interface TerminalViewProps {
   node: AgentNode | null
+  visible?: boolean
   presets?: CommandPreset[]
   projectRootDir?: string | null
   recoveryStatus?: RecoveryStatus | null
@@ -41,183 +25,9 @@ export interface TerminalViewProps {
   onNodeLifecycle: NodeLifecycleSubscriber
 }
 
-interface ActiveTerminalOptions {
-  nodeId: string
-  node: AgentNode | null
-  container: HTMLElement
-  refs: TerminalRefs
-  getTarget: () => TerminalInputTarget | null
-  getPresets: () => CommandPreset[] | undefined
-  getProjectRootDir: () => string | null | undefined
-}
-
-const reportResize = (session: TerminalSession, cols: number, rows: number, force: boolean) => {
-  if (
-    cols > 1 &&
-    rows > 1 &&
-    (force || cols !== session.lastSentCols || rows !== session.lastSentRows)
-  ) {
-    session.lastSentCols = cols
-    session.lastSentRows = rows
-    void api.terminalResize(session.nodeId, cols, rows).catch(() => undefined)
-  }
-}
-
-interface ActiveTerminalBinding {
-  nodeId: string
-  session: TerminalSession
-  refs: TerminalRefs
-  sendInput: (data: string) => void
-  syncHandle: () => void
-  startHydration: () => void
-  resizeSync: { dispose: () => void }
-  stopObservingComposition: () => void
-  cancelFrame: () => void
-  disconnectObserver: () => void
-}
-
-const detachActiveTerminal = (binding: ActiveTerminalBinding) => {
-  const { nodeId, session, refs, sendInput, syncHandle, startHydration } = binding
-  const { activeIdRef, activeWebglSessionRef, syncActiveSizeRef, sendInputRef, hydrateActiveRef } =
-    refs
-  binding.resizeSync.dispose()
-  const buf = session.term.buffer.active
-  session.wasAtBottom = buf.viewportY >= buf.baseY
-  session.savedViewportY = buf.viewportY
-  if (session.hydrated) session.stale = true
-  if (activeIdRef.current === nodeId) activeIdRef.current = null
-  if (sendInputRef.current === sendInput) sendInputRef.current = null
-  if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
-  detachWebgl(session, activeWebglSessionRef)
-  if (syncActiveSizeRef.current === syncHandle) syncActiveSizeRef.current = null
-  binding.stopObservingComposition()
-  binding.cancelFrame()
-  binding.disconnectObserver()
-}
-
-const getOrCreateSession = (nodeId: string, node: AgentNode | null, refs: TerminalRefs) => {
-  const { sessionsRef, sendInputRef } = refs
-  const existing = sessionsRef.current.get(nodeId)
-  if (existing) return { session: existing, newlyCreated: false }
-  const session = createTerminalSession(nodeId, isNodeLiveStatus(node ?? undefined), (data) =>
-    sendInputRef.current?.(data)
-  )
-  session.shouldDeferReset = () => isNodeRecovering(refs.recoveryStatusRef.current, nodeId)
-  sessionsRef.current.set(nodeId, session)
-  return { session, newlyCreated: true }
-}
-
-const scheduleViewportRestore = (
-  session: TerminalSession,
-  isActive: () => boolean,
-  resizeSync: ReturnType<typeof createTerminalResizeSync>
-) => {
-  if (!session.hydrated) return () => undefined
-  const raf = requestAnimationFrame(() => {
-    if (!isActive()) return
-    resizeSync.run()
-    if (session.wasAtBottom) session.term.scrollToBottom()
-    else session.term.scrollToLine(session.savedViewportY)
-    focusTerminal(session)
-  })
-  return () => cancelAnimationFrame(raf)
-}
-
-const attachActiveTerminal = (options: ActiveTerminalOptions) => {
-  const { nodeId, node, container, refs, getTarget, getPresets, getProjectRootDir } = options
-  const {
-    sessionsRef,
-    activeIdRef,
-    activeWebglSessionRef,
-    syncActiveSizeRef,
-    sendInputRef,
-    kernelBootIdRef,
-    hydrateActiveRef,
-    lruClockRef,
-  } = refs
-  const { session: current, newlyCreated } = getOrCreateSession(nodeId, node, refs)
-  const isCurrent = () => sessionsRef.current.get(nodeId) === current
-  let disposed = false
-  const isActive = () => !disposed && activeIdRef.current === nodeId && isCurrent()
-  const sendInput = (data: string) => sendTerminalInput(current, isCurrent, data)
-
-  current.lastAccess = ++lruClockRef.current
-  evictLruSessions(sessionsRef.current, nodeId, activeWebglSessionRef)
-  syncSessionBoot(current, kernelBootIdRef.current ?? undefined)
-  // Hidden sessions miss live frames while unsubscribed; rehydrate the exact screen & Kitty state.
-  if (current.stale && !current.hydrating) resetForRehydrate(current)
-  current.webglRetries = 0
-  sendInputRef.current = sendInput
-
-  // Mount host before term.open() & attachWebgl so xterm measures real metrics and renders to GPU.
-  container.replaceChildren(current.host)
-  if (newlyCreated) {
-    current.term.open(current.host)
-    attachTerminalInput({
-      session: current,
-      isCurrent,
-      getTarget,
-      getPresets,
-      getProjectRootDir,
-      sendInput,
-    })
-  }
-
-  const resizeSync = createTerminalResizeSync({
-    container,
-    term: current.term,
-    fit: current.fit,
-    isActive: () => isActive() && current.hydrated,
-    onResize: (cols, rows, force) => reportResize(current, cols, rows, force),
-  })
-  const syncHandle = () => resizeSync.schedule(true)
-  syncActiveSizeRef.current = syncHandle
-  void attachWebgl(current, nodeId, { activeIdRef, activeWebglSessionRef, sessionsRef }, () =>
-    resizeSync.schedule()
-  )
-  const startHydration = () => {
-    hydrateTerminalSession({
-      session: current,
-      container,
-      isCurrent,
-      isActive,
-      bootId: kernelBootIdRef.current,
-      onHydrated: () => {
-        requestAnimationFrame(() => {
-          if (!isActive()) return
-          resizeSync.run(true)
-          focusTerminal(current)
-        })
-      },
-    })
-  }
-  hydrateActiveRef.current = startHydration
-  startHydration()
-
-  const stopObservingComposition = observeTerminalComposition(container, nodeId, activeIdRef)
-  const cancelFrame = scheduleViewportRestore(current, isActive, resizeSync)
-  const observer = new ResizeObserver(() => resizeSync.schedule())
-  observer.observe(container)
-
-  return () => {
-    disposed = true
-    detachActiveTerminal({
-      nodeId,
-      session: current,
-      refs,
-      sendInput,
-      syncHandle,
-      startHydration,
-      resizeSync,
-      stopObservingComposition,
-      cancelFrame,
-      disconnectObserver: () => observer.disconnect(),
-    })
-  }
-}
-
 const TerminalViewComponent = ({
   node,
+  visible = true,
   presets,
   projectRootDir,
   recoveryStatus,
@@ -244,14 +54,17 @@ const TerminalViewComponent = ({
   const nodeRef = useRef(node)
   const presetsRef = useRef(presets)
   const projectRootDirRef = useRef(projectRootDir)
+  const visibleRef = useRef(visible)
   nodeRef.current = node
   presetsRef.current = presets
   projectRootDirRef.current = projectRootDir
+  visibleRef.current = visible
   const nodeId = node?.id ?? null
 
   useEffect(() => {
     const { sessionsRef, activeIdRef, activeWebglSessionRef } = refs
     return () => {
+      if (activeIdRef.current) clearReadSurface(activeIdRef.current, 'terminal')
       activeIdRef.current = null
       void api.setActiveTerminal(null).catch(() => undefined)
       for (const session of sessionsRef.current.values()) {
@@ -268,6 +81,11 @@ const TerminalViewComponent = ({
   useTerminalTheme(refs.sessionsRef)
 
   useEffect(() => {
+    if (visible) refs.syncActiveSizeRef.current?.()
+    else if (nodeId) clearReadSurface(nodeId, 'terminal')
+  }, [visible, nodeId, refs])
+
+  useEffect(() => {
     const container = containerRef.current
     if (!container || !nodeId) return
     void api.setActiveTerminal(nodeId).catch(() => undefined)
@@ -277,6 +95,7 @@ const TerminalViewComponent = ({
       node: nodeRef.current,
       container,
       refs,
+      isVisible: () => visibleRef.current,
       getTarget: () => {
         const current = nodeRef.current
         if (!current || current.id !== nodeId) return null
@@ -306,6 +125,7 @@ export const TerminalView = memo(
   TerminalViewComponent,
   (prev, next) =>
     isSameTerminalTarget(prev.node, next.node) &&
+    (prev.visible ?? true) === (next.visible ?? true) &&
     prev.recoveryStatus === next.recoveryStatus &&
     prev.kernelBootId === next.kernelBootId &&
     prev.onTerminalData === next.onTerminalData &&

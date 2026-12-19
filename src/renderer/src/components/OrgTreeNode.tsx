@@ -5,10 +5,8 @@ import {
   MessageCircleQuestion,
   MessageSquareWarning,
   Pencil,
-  Play,
   RotateCw,
   Settings2,
-  Square,
   Trash2,
   UserPlus,
 } from 'lucide-react'
@@ -22,18 +20,13 @@ import {
   ContextMenuTrigger,
   cn,
   IconButton,
-  StatusDot,
   TreeItem,
 } from '@/ui'
-import type {
-  AgentNode,
-  CommandPreset,
-  NodeInteractionState,
-  NodeMovePosition,
-} from '../../../shared/types.ts'
-import { resolveTopologyRole, topologyRoleLabel } from '../node-settings-form.ts'
+import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
+import { resolveTopologyRole } from '../node-settings-form.ts'
 import { formatBadgeCount } from '../workspace-badges.ts'
-import { CliIcon } from './icons.tsx'
+import { CliIcon, RoleBadge } from './icons.tsx'
+import { NodeStatusDot } from './NodeStatusDot.tsx'
 
 export interface OrgTreeParentHandlers {
   onSelect: (id: string) => void
@@ -41,10 +34,8 @@ export interface OrgTreeParentHandlers {
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
-  onMove: (node: AgentNode, target: AgentNode | null, position: NodeMovePosition) => Promise<void>
-  onStart: (node: AgentNode) => void
+  onMove: (node: AgentNode, target: AgentNode | null) => Promise<void>
   onRestart: (node: AgentNode) => void
-  onStop: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
 
@@ -74,8 +65,6 @@ export interface OrgTreeRowController {
   openSettings: (node: AgentNode) => void
   handoff: (node: AgentNode) => void
   restart: (node: AgentNode) => void
-  stop: (node: AgentNode) => void
-  start: (node: AgentNode) => void
   remove: (node: AgentNode) => void
   copy: (text: string, message?: string) => Promise<boolean>
 }
@@ -92,7 +81,7 @@ interface OrgTreeNodeProps {
   editValue: string
   dragEnabled: boolean
   isDragging: boolean
-  activeDrop: NodeMovePosition | null
+  isDropTarget: boolean
   children?: React.ReactNode
 }
 
@@ -140,11 +129,9 @@ const InteractionBadge = ({ interaction }: { interaction: NodeInteractionState |
 
 const NodeMenuItems = ({
   node,
-  isRunning,
   controller,
 }: {
   node: AgentNode
-  isRunning: boolean
   controller: OrgTreeRowController
 }) => (
   <>
@@ -183,20 +170,9 @@ const NodeMenuItems = ({
       </ContextMenuItem>
     )}
     <ContextMenuSeparator />
-    {isRunning ? (
-      <>
-        <ContextMenuItem icon={<RotateCw />} onSelect={() => controller.restart(node)}>
-          重启
-        </ContextMenuItem>
-        <ContextMenuItem icon={<Square />} onSelect={() => controller.stop(node)}>
-          停止
-        </ContextMenuItem>
-      </>
-    ) : (
-      <ContextMenuItem icon={<Play />} onSelect={() => controller.start(node)}>
-        启动
-      </ContextMenuItem>
-    )}
+    <ContextMenuItem icon={<RotateCw />} onSelect={() => controller.restart(node)}>
+      重启
+    </ContextMenuItem>
     <ContextMenuSeparator />
     <ContextMenuItem icon={<Trash2 />} danger onSelect={() => controller.remove(node)}>
       删除
@@ -245,13 +221,10 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   editValue,
   dragEnabled,
   isDragging,
-  activeDrop,
+  isDropTarget,
   children,
 }: OrgTreeNodeProps) {
-  const isRunning =
-    node.status === 'running' || node.status === 'idle' || node.status === 'starting'
-  const isDropInside = activeDrop === 'inside'
-  const roleLabel = topologyRoleLabel(resolveTopologyRole(node, hasChildren))
+  const role = resolveTopologyRole(node, hasChildren)
 
   return (
     <div>
@@ -261,10 +234,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             data-node-id={node.id}
             data-node-role={node.role}
             data-parent-id={node.parent_id ?? ''}
-            data-sort-order={node.sort_order}
-            data-drop-target={isDropInside ? 'true' : undefined}
-            data-drop-position={activeDrop ?? undefined}
-            dropIndicator={activeDrop === 'before' || activeDrop === 'after' ? activeDrop : null}
+            data-drop-target={isDropTarget ? 'true' : undefined}
             draggable={dragEnabled && !isEditing}
             onDragStart={(e) => {
               if (!dragEnabled || isEditing) {
@@ -285,7 +255,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             onDragEnd={dragEnabled ? controller.endDrag : undefined}
             className={cn(
               isDragging && 'opacity-45',
-              isDropInside && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
+              isDropTarget && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
             )}
             depth={depth}
             selected={isSelected}
@@ -310,11 +280,9 @@ export const OrgTreeNode = memo(function OrgTreeNode({
               />
             }
             label={
-              <span className="flex min-w-0 items-center gap-1.5">
+              <span className="flex min-w-0 items-center gap-1">
                 <span className="truncate">{node.name}</span>
-                <span className="shrink-0 text-[10px] leading-none text-faint select-none">
-                  {roleLabel}
-                </span>
+                {role === 'leader' && <RoleBadge role={role} size={13} />}
               </span>
             }
             editing={isEditing}
@@ -336,13 +304,13 @@ export const OrgTreeNode = memo(function OrgTreeNode({
                 <UserPlus />
               </IconButton>
             }
-            badge={renderRowBadge(node, interaction, isDropInside, '移至其下')}
-            trailing={<StatusDot status={node.status} size="sm" />}
+            badge={renderRowBadge(node, interaction, isDropTarget, '移至其下')}
+            trailing={<NodeStatusDot node={node} size="sm" />}
           />
         </ContextMenuTrigger>
 
         <ContextMenuContent className="min-w-[192px]" onCloseAutoFocus={controller.closeMenu}>
-          <NodeMenuItems node={node} isRunning={isRunning} controller={controller} />
+          <NodeMenuItems node={node} controller={controller} />
         </ContextMenuContent>
       </ContextMenu>
 

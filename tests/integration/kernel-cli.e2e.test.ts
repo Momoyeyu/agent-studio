@@ -451,7 +451,7 @@ setInterval(() => {}, 10000);
     }
 
     // Stop worker and verify disk-log history snapshot strips queries and appends mode reset
-    await kernel.service.stopNode(task.id, worker.id)
+    await kernel.pty.stop(worker.id)
     const diskSnap = await kernel.pty.getSnapshotAsync(worker)
     expect(diskSnap.serialized).toBe(false)
     expect(diskSnap.data).not.toContain('\ufffd')
@@ -760,7 +760,7 @@ process.stdin.on('data', (chunk) => {
     expect(received).toContain('handoff.md')
   })
 
-  it('detects startup trust dialogs, notifies the parent, resolves via studio keys, and resumes messaging', async () => {
+  it('detects startup trust dialogs without auto-injecting the parent, resolves via studio keys, and resumes messaging', async () => {
     const project = kernel.service.createProject({ name: 'trust-e2e', root_dir: rootDir })
     const { task, root } = await kernel.service.createTask({
       project_id: project.id,
@@ -774,22 +774,16 @@ process.stdin.on('data', (chunk) => {
       root.id
     )
 
-    // 1. Kernel detects the startup trust dialog and notifies the parent leader.
+    // 1. Kernel detects the startup trust dialog without injecting text into the parent PTY.
     await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'trust', 6000)
     const detected = kernel.service.getInteraction(worker.id)
     expect(detected?.label).toBe('信任目录确认')
-    expect(detected?.notified_parent_at).not.toBeNull()
-    await waitFor(() =>
+    expect(detected?.notified_parent_at).toBeNull()
+    expect(
       kernel.db
         .listMessages(task.id, root.id)
-        .some(
-          (m) =>
-            m.kind === 'system' &&
-            m.body.includes('[Agent Studio 交互待处理]') &&
-            m.body.includes('@trust-worker') &&
-            m.body.includes('信任目录确认')
-        )
-    )
+        .some((m) => m.kind === 'system' && m.body.includes('[Agent Studio 交互待处理]'))
+    ).toBe(false)
 
     // 2. Parent inspects a clean rendered screen via studio peek (no ANSI escapes).
     const peeked = await runCli(root.id, ['peek', '@trust-worker', '--lines', '20'])
@@ -851,16 +845,15 @@ process.stdin.on('data', (chunk) => {
       root.id
     )
 
-    // 1. Startup question detected and parent notified.
+    // 1. Startup question detected without auto-injecting text into the parent PTY.
     await waitFor(() => kernel.service.getInteraction(worker.id)?.kind === 'question', 6000)
     expect(kernel.service.getInteraction(worker.id)?.label).toBe('等待回答问题')
-    await waitFor(() =>
+    expect(kernel.service.getInteraction(worker.id)?.notified_parent_at).toBeNull()
+    expect(
       kernel.db
         .listMessages(task.id, root.id)
-        .some(
-          (m) => m.body.includes('[Agent Studio 交互待处理]') && m.body.includes('@question-worker')
-        )
-    )
+        .some((m) => m.body.includes('[Agent Studio 交互待处理]'))
+    ).toBe(false)
 
     // 2. Navigate down + enter to pick the second option.
     const menuRes = JSON.parse(

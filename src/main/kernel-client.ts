@@ -3,16 +3,10 @@ import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { app } from 'electron'
 import WebSocket from 'ws'
 import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import type { StudioEvent } from '../shared/types.ts'
-import {
-  DaemonBusyError,
-  discoverRunningDaemon,
-  isPidAlive,
-  waitForRegisteredDaemon,
-} from './daemon-discovery.ts'
+import { cleanupLegacyKernelDaemon } from './legacy-kernel-cleanup.ts'
 import { findNode24, killProcessTreeWindows } from './node-runtime.ts'
 import { sanitizeKernelProxyEnv } from './proxy-env.ts'
 
@@ -28,56 +22,76 @@ const resolveKernelEntry = (): string => {
   return entry
 }
 
-const waitForKernelUrl = (child: ChildProcess, onUnexpectedExit: (code: number | null) => void) =>
+const forwardStdout = (chunk: Buffer) => {
+  try {
+    process.stdout.write(chunk)
+  } catch {
+    // Main stdout may be closed during teardown.
+  }
+}
+
+const waitForKernelUrl = (child: ChildProcess): Promise<string> =>
   new Promise<string>((resolveReady, rejectReady) => {
-    let stdoutBuffer = ''
+    let buffer = ''
     let settled = false
-    const finish = (url: string | null, error?: Error) => {
+    const finish = (url?: string, error?: Error) => {
       if (settled) return
       settled = true
       clearTimeout(timeout)
-      if (url !== null) resolveReady(url)
-      else rejectReady(error ?? new Error('Local kernel failed to start'))
+      child.off('exit', onExit)
+      child.stdout?.off('data', onData)
+      if (url) {
+        // Keep draining kernel stdout after ready so its pipe never fills up.
+        child.stdout?.on('data', forwardStdout)
+        resolveReady(url)
+      } else {
+        rejectReady(error ?? new Error('Local kernel failed to start'))
+      }
     }
     const timeout = setTimeout(() => {
-      finish(null, new Error('Timed out waiting for local kernel to start'))
+      finish(undefined, new Error('Timed out waiting for local kernel to start'))
     }, 15000)
-
-    child.stdout?.on('data', (chunk: Buffer) => {
-      stdoutBuffer += chunk.toString('utf8')
-      let newline = stdoutBuffer.indexOf('\n')
+    const onExit = (code: number | null) => {
+      finish(undefined, new Error(`Local kernel exited during startup (code ${code})`))
+    }
+    const onData = (chunk: Buffer) => {
+      buffer += chunk.toString('utf8')
+      let newline = buffer.indexOf('\n')
       while (newline !== -1) {
-        const line = stdoutBuffer.slice(0, newline).trim()
-        stdoutBuffer = stdoutBuffer.slice(newline + 1)
-        newline = stdoutBuffer.indexOf('\n')
+        const line = buffer.slice(0, newline).trim()
+        buffer = buffer.slice(newline + 1)
+        newline = buffer.indexOf('\n')
         if (!line) continue
         try {
           const msg = JSON.parse(line) as { type?: string; url?: string }
           if (msg.type === 'studio-kernel-ready' && msg.url) {
             finish(msg.url)
-          } else if (msg.type === KERNEL_LOCKED_MARKER) {
-            finish(null, new Error(KERNEL_LOCKED_MARKER))
+            return
+          }
+          if (msg.type === KERNEL_LOCKED_MARKER) {
+            finish(undefined, new Error(KERNEL_LOCKED_MARKER))
+            return
           }
         } catch {
-          // Ignore non-JSON diagnostic lines.
+          // Forward non-JSON diagnostic lines below.
         }
+        forwardStdout(Buffer.from(`${line}\n`))
       }
-    })
+    }
+    child.stdout?.on('data', onData)
+    child.stdout?.on('error', () => undefined)
     child.stderr?.on('data', (chunk: Buffer) => {
       console.error('[kernel]', chunk.toString('utf8').trim())
     })
-    child.once('exit', (code) => {
-      finish(null, new Error(`Local kernel exited during startup (code ${code})`))
-      onUnexpectedExit(code)
-    })
+    child.stderr?.on('error', () => undefined)
+    child.once('exit', onExit)
   })
 
 export class KernelClient {
   private child: ChildProcess | null = null
   private ws: WebSocket | null = null
   private baseUrl = ''
-  private token = randomBytes(32).toString('hex')
-  private daemonPid: number | null = null
+  private readonly token = randomBytes(32).toString('hex')
   private stopping = false
   private readyPromise: Promise<void> | null = null
   private activeTerminalId: string | null = null
@@ -87,7 +101,8 @@ export class KernelClient {
   constructor(
     private readonly dbPath: string,
     private readonly onEvent: (event: StudioEvent) => void,
-    private readonly onReconnect?: () => void
+    private readonly onReconnect?: () => void,
+    private readonly studioHome?: string
   ) {}
 
   start(): Promise<void> {
@@ -96,69 +111,61 @@ export class KernelClient {
   }
 
   private async boot(): Promise<void> {
-    let existing: Awaited<ReturnType<typeof discoverRunningDaemon>>
-    try {
-      existing = await discoverRunningDaemon(this.dbPath)
-    } catch (error) {
-      if (!(error instanceof DaemonBusyError)) throw error
-      const owner = await waitForRegisteredDaemon(this.dbPath, 10_000)
-      if (!owner) throw new Error('Local kernel is busy and did not become ready in time')
-      existing = owner
-    }
+    await cleanupLegacyKernelDaemon(this.dbPath)
     const [nodePath, env] = await Promise.all([findNode24(), sanitizeKernelProxyEnv(process.env)])
     process.env.NO_PROXY = env.NO_PROXY
     process.env.no_proxy = env.no_proxy
-    if (existing) {
-      await this.attachTo(existing.url, existing.token, existing.pid)
-      return
-    }
 
     const kernelEntry = resolveKernelEntry()
-    const child = spawn(nodePath, [kernelEntry, '--daemon'], {
+    const lockDeadline = Date.now() + 10_000
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        this.baseUrl = await this.spawnKernel(nodePath, kernelEntry, env)
+        this.connectWs()
+        return
+      } catch (error) {
+        if (!String((error as Error)?.message ?? error).includes(KERNEL_LOCKED_MARKER)) throw error
+        const remainingMs = lockDeadline - Date.now()
+        if (attempt >= 2 || remainingMs <= 0) throw error
+        await new Promise((r) => setTimeout(r, Math.min(500, remainingMs)))
+      }
+    }
+  }
+
+  private spawnKernel(
+    nodePath: string,
+    kernelEntry: string,
+    env: NodeJS.ProcessEnv
+  ): Promise<string> {
+    const child = spawn(nodePath, [kernelEntry], {
       env: {
         ...sanitizeInheritedEnv(env),
         AGENT_STUDIO_MASTER_TOKEN: this.token,
         AGENT_STUDIO_DB: this.dbPath,
-        AGENT_STUDIO_DAEMON: '1',
-        AGENT_STUDIO_APP_VERSION: app.getVersion(),
+        ...(this.studioHome ? { AGENT_STUDIO_HOME: this.studioHome } : {}),
       },
-      detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
     })
     this.child = child
-    this.daemonPid = child.pid ?? null
-
-    let url: string
-    try {
-      url = await waitForKernelUrl(child, (code) => {
-        if (!this.stopping && !String(code).includes(KERNEL_LOCKED_MARKER)) {
-          console.error(`[kernel] unexpected exit (code ${code})`)
-        }
-      })
-    } catch (error) {
-      if (!String((error as Error)?.message ?? error).includes(KERNEL_LOCKED_MARKER)) throw error
-      // Another kernel already holds the DB lock (e.g. still finishing startup); attach to it.
-      this.child = null
+    child.on('exit', (code) => {
+      if (!this.stopping) console.error(`[kernel] unexpected exit (code ${code})`)
+    })
+    return waitForKernelUrl(child).catch((error: unknown) => {
+      if (this.child === child) this.child = null
+      child.removeAllListeners('exit')
+      child.stdout?.removeAllListeners('data')
+      child.stderr?.removeAllListeners('data')
+      child.stdin?.destroy()
       child.stdout?.destroy()
       child.stderr?.destroy()
-      const owner = await waitForRegisteredDaemon(this.dbPath, 10_000)
-      if (!owner) throw new Error('Local kernel is busy and did not become ready in time')
-      await this.attachTo(owner.url, owner.token, owner.pid)
-      return
-    }
-    this.baseUrl = url
-    child.unref()
-    this.connectWs()
-    await this.rpc('daemon.attach')
-  }
-
-  private async attachTo(url: string, token: string, pid: number): Promise<void> {
-    this.baseUrl = url
-    this.token = token
-    this.daemonPid = pid
-    this.connectWs()
-    await this.rpc('daemon.attach')
+      try {
+        child.kill('SIGKILL')
+      } catch {
+        // Child already exited (e.g. KERNEL_LOCKED_MARKER exit 0).
+      }
+      throw error
+    })
   }
 
   private connectWs() {
@@ -278,38 +285,6 @@ export class KernelClient {
     })
   }
 
-  private terminatePid(pid: number): Promise<void> {
-    if (!isPidAlive(pid)) return Promise.resolve()
-    return new Promise<void>((resolveExit) => {
-      const deadline = Date.now() + 9000
-      const poll = setInterval(() => {
-        if (!isPidAlive(pid)) {
-          clearInterval(poll)
-          resolveExit()
-          return
-        }
-        if (Date.now() < deadline) return
-        clearInterval(poll)
-        if (process.platform === 'win32') {
-          void killProcessTreeWindows(pid).then(() => resolveExit())
-          return
-        }
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {
-          // Already gone.
-        }
-        const killDeadline = Date.now() + 2000
-        const waitKill = setInterval(() => {
-          if (!isPidAlive(pid) || Date.now() >= killDeadline) {
-            clearInterval(waitKill)
-            resolveExit()
-          }
-        }, 100)
-      }, 100)
-    })
-  }
-
   private closeWs(): void {
     if (this.wsReconnectTimer) {
       clearTimeout(this.wsReconnectTimer)
@@ -318,47 +293,31 @@ export class KernelClient {
     this.ws?.close()
   }
 
-  async detach(): Promise<void> {
-    this.stopping = true
-    try {
-      if (this.baseUrl) await this.call('daemon.detach')
-    } catch {
-      // Best-effort detach; a live daemon remains discoverable via its registration file.
-    }
-    this.closeWs()
-    const child = this.child
-    this.child = null
-    if (!child) return
-    child.unref()
-    try {
-      child.stdin?.end()
-    } catch {
-      // Ignore stdin close errors while detaching.
-    }
-    child.stdout?.destroy()
-    child.stderr?.destroy()
-  }
-
   async stop(): Promise<void> {
     this.stopping = true
     this.closeWs()
     const child = this.child
-    const pid = child?.pid ?? this.daemonPid
-    if (!child && !pid) return
+    if (!child) return
     try {
-      if (this.baseUrl) await this.call('shutdown')
-    } catch {
-      // Fall back to signal-based teardown if the daemon is already unreachable.
-    }
-    if (child) {
-      try {
-        child.stdin?.end()
-      } catch {
-        // Ignore stdin close errors during shutdown.
+      if (this.baseUrl) {
+        await fetch(`${this.baseUrl}/rpc/shutdown`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${this.token}`,
+          },
+          body: '{}',
+          signal: AbortSignal.timeout(5000),
+        })
       }
-      await this.terminateChild(child)
-    } else if (pid) {
-      await this.terminatePid(pid)
+    } catch {
+      // Fall back to stdin/signal teardown if the kernel is already unreachable.
     }
+    try {
+      child.stdin?.end()
+    } catch {
+      // Ignore stdin close errors during shutdown.
+    }
+    await this.terminateChild(child)
   }
 }

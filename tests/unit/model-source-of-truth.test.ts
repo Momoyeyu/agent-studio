@@ -223,11 +223,14 @@ describe('model single source of truth', () => {
         () => {}
       )
       const internal = arbiter as unknown as {
-        dropStaleSessionModel: (
-          id: string,
-          node: ReturnType<StudioDb['getNode']>,
-          sid: string
-        ) => void
+        models: {
+          dropStale: (
+            db: StudioDb,
+            id: string,
+            node: ReturnType<StudioDb['getNode']>,
+            sid: string
+          ) => void
+        }
       }
       db.updateNode(nodeId, {
         session_id: sessionA,
@@ -236,13 +239,13 @@ describe('model single source of truth', () => {
       })
       const beforeResume = db.getNode(nodeId)
       if (!beforeResume) throw new Error('missing node')
-      internal.dropStaleSessionModel(nodeId, beforeResume, sessionA)
+      internal.models.dropStale(db, nodeId, beforeResume, sessionA)
       expect(db.getNode(nodeId)?.detected_model).toBe('claude-opus-4-6')
       expect(db.getNode(nodeId)?.detected_model_source).toBe('session')
 
       const switched = db.getNode(nodeId)
       if (!switched) throw new Error('missing node')
-      internal.dropStaleSessionModel(nodeId, switched, sessionB)
+      internal.models.dropStale(db, nodeId, switched, sessionB)
       expect(db.getNode(nodeId)?.detected_model_source).not.toBe('session')
     } finally {
       db.close()

@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
@@ -464,84 +464,69 @@ describe('StudioService hierarchy & workspace isolation', () => {
     }
   })
 
-  it('supports free sibling reordering and cross-parent before/after insertion with task.json sync', async () => {
+  it('sorts siblings alphabetically, reparents and promotes nodes, and syncs task.json', async () => {
     const { rootDir, db, service } = createHarness()
     try {
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
       const { task, root } = await service.createTask({
         project_id: project.id,
-        name: 'reorder',
+        name: 'alphabetical',
         preset_id: 'claude',
       })
 
-      const a = await service.recruit({ task_id: task.id, name: 'a', preset_id: 'codex' }, root.id)
-      const b = await service.recruit({ task_id: task.id, name: 'b', preset_id: 'codex' }, root.id)
-      const c = await service.recruit({ task_id: task.id, name: 'c', preset_id: 'codex' }, root.id)
+      await service.recruit({ task_id: task.id, name: 'worker-10', preset_id: 'codex' }, root.id)
+      const w2 = await service.recruit(
+        { task_id: task.id, name: 'Worker-2', preset_id: 'codex' },
+        root.id
+      )
+      const alpha = await service.recruit(
+        { task_id: task.id, name: 'alpha', preset_id: 'codex' },
+        root.id
+      )
 
-      const childNames = (parentId: string) =>
+      const childNames = (parentId: string | null) =>
         db
           .listNodes(task.id)
           .filter((n) => n.parent_id === parentId)
           .map((n) => n.name)
 
-      expect(childNames(root.id)).toEqual(['a', 'b', 'c'])
+      expect(childNames(root.id)).toEqual(['alpha', 'Worker-2', 'worker-10'])
+      expect(db.listChildren(root.id).map((n) => n.name)).toEqual([
+        'alpha',
+        'Worker-2',
+        'worker-10',
+      ])
 
-      // Reorder sibling c before a -> [c, a, b]
-      const r1 = service.moveNode(task.id, c.id, a.id, root.id, 'before')
-      expect(r1.reordered_only).toBe(true)
-      expect(r1.promoted_root).toBe(false)
-      expect(childNames(root.id)).toEqual(['c', 'a', 'b'])
+      await service.renameNode(task.id, 'worker-10', 'Beta')
+      expect(childNames(root.id)).toEqual(['alpha', 'Beta', 'Worker-2'])
 
-      // Reorder sibling c after b -> [a, b, c]
-      const r2 = service.moveNode(task.id, c.id, b.id, root.id, 'after')
-      expect(r2.reordered_only).toBe(true)
-      expect(childNames(root.id)).toEqual(['a', 'b', 'c'])
+      // Reparent alpha under Worker-2; reparenting onto the same parent is a no-op.
+      const moved = service.moveNode(task.id, alpha.id, w2.id, root.id)
+      expect(moved.promoted_root).toBe(false)
+      expect(childNames(w2.id)).toEqual(['alpha'])
+      expect(childNames(root.id)).toEqual(['Beta', 'Worker-2'])
+      expect(db.getNode(w2.id)?.role).toBe('leader')
+      service.moveNode(task.id, alpha.id, w2.id, root.id)
+      expect(childNames(w2.id)).toEqual(['alpha'])
 
-      // Reorder sibling a after b -> [b, a, c]
-      service.moveNode(task.id, a.id, b.id, root.id, 'after')
-      expect(childNames(root.id)).toEqual(['b', 'a', 'c'])
+      // Cycle and self-move guards.
+      expect(() => service.moveNode(task.id, w2.id, alpha.id, root.id)).toThrow(/descendant/i)
+      expect(() => service.moveNode(task.id, w2.id, w2.id, root.id)).toThrow(/itself/i)
 
-      // Cross-parent slot insert: put x & y under b, then move c before y under b -> [x, c, y]
-      const x = await service.recruit(
-        { task_id: task.id, parent_id: b.id, name: 'x', preset_id: 'codex' },
-        root.id
-      )
-      const y = await service.recruit(
-        { task_id: task.id, parent_id: b.id, name: 'y', preset_id: 'codex' },
-        root.id
-      )
-      const r3 = service.moveNode(task.id, c.id, y.id, root.id, 'before')
-      expect(r3.reordered_only).toBe(false)
-      expect(childNames(b.id)).toEqual([x.name, c.name, y.name])
-      expect(childNames(root.id)).toEqual(['b', 'a'])
-
-      // Top-level before/after inserts move a subtree out as a top-level sibling of root.
-      const topNames = () =>
-        db
-          .listNodes(task.id)
-          .filter((n) => n.parent_id === null)
-          .map((n) => n.name)
-      const r4 = service.moveNode(task.id, a.id, root.id, root.id, 'before')
-      expect(r4.reordered_only).toBe(false)
-      expect(topNames()).toEqual(['a', root.name])
-      service.moveNode(task.id, root.id, a.id, root.id, 'after')
-      expect(topNames()).toEqual(['a', root.name])
-      // Guard against cycle via cross-parent before/after.
-      expect(() => service.moveNode(task.id, b.id, y.id, root.id, 'before')).toThrow(/descendant/i)
+      // Promote alpha to the top-level forest.
+      const promoted = service.moveNode(task.id, alpha.id, null, root.id)
+      expect(promoted.promoted_root).toBe(true)
+      expect(db.getNode(w2.id)?.role).toBe('worker')
+      expect(childNames(null)).toEqual(['alpha', root.name])
+      expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
 
       const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
-        nodes: Array<{ name: string; parent_id: string | null; sort_order: number }>
+        root_node_id: string
+        nodes: Array<{ name: string; parent_id: string | null }>
       }
-      const bChildrenManifest = manifest.nodes
-        .filter((n) => n.parent_id === b.id)
-        .sort((m1, m2) => m1.sort_order - m2.sort_order)
-        .map((n) => [n.name, n.sort_order])
-      expect(bChildrenManifest).toEqual([
-        ['x', 0],
-        ['c', 1],
-        ['y', 2],
-      ])
+      expect(manifest.root_node_id).toBe(root.id)
+      expect(manifest.nodes.map((n) => n.name)).toEqual(['alpha', 'Beta', root.name, 'Worker-2'])
     } finally {
       db.close()
     }
@@ -558,7 +543,7 @@ describe('StudioService interaction escalation state', () => {
       'Enter to confirm · Esc to exit',
     ].join('\r\n')
 
-  it('keeps escalation state and avoids re-notifying the parent when cursor moves or box resizes on the same dialog', async () => {
+  it('keeps escalation state across dialog updates without auto-injecting into the parent PTY', async () => {
     const { rootDir, db, service } = createHarness()
     try {
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
@@ -577,6 +562,7 @@ describe('StudioService interaction escalation state', () => {
       service.handleInteractionChange(worker.id, initial)
       const originalId = service.getInteraction(worker.id)?.id
       expect(originalId).toBeTruthy()
+      expect(service.getInteraction(worker.id)?.notified_parent_at).toBeNull()
 
       const escalated = service.escalateInteraction(
         task.id,
@@ -587,10 +573,10 @@ describe('StudioService interaction escalation state', () => {
       expect(escalated.escalated_to_user).toBe(true)
       expect(escalated.escalation_note).toBe('请确认是否信任该目录')
 
-      const notificationsBefore = db
-        .listMessages(task.id, root.id)
-        .filter((m) => m.body.includes('[Agent Studio 交互待处理]')).length
-      expect(notificationsBefore).toBe(1)
+      const escalationsBefore = db
+        .listMessages(task.id, worker.id)
+        .filter((m) => m.body.includes('[交互上报用户]')).length
+      expect(escalationsBefore).toBe(1)
 
       const moved = detectInteractivePrompt(trustScreen(2), { preRendered: true })
       expect(moved?.kind).toBe('trust')
@@ -601,10 +587,11 @@ describe('StudioService interaction escalation state', () => {
       expect(after?.escalated_to_user).toBe(true)
       expect(after?.escalation_note).toBe('请确认是否信任该目录')
       expect(after?.id).toBe(originalId)
-      const notificationsAfter = db
+      expect(after?.notified_parent_at).toBeNull()
+      const parentAutoAlerts = db
         .listMessages(task.id, root.id)
-        .filter((m) => m.body.includes('[Agent Studio 交互待处理]')).length
-      expect(notificationsAfter).toBe(1)
+        .filter((m) => m.kind === 'system' && m.body.includes('[Agent Studio 交互待处理]')).length
+      expect(parentAutoAlerts).toBe(0)
     } finally {
       db.close()
     }
@@ -662,6 +649,71 @@ describe('StudioService interaction escalation state', () => {
         service.escalateInteraction(task.id, root.id, 'desktop check', null).escalated_to_user
       ).toBe(true)
     } finally {
+      db.close()
+    }
+  })
+
+  it('restricts startNode and restartNode to descendants and cancels wakes before restart', async () => {
+    const { rootDir, db, service, pty } = createHarness()
+    try {
+      const calls: string[] = []
+      vi.spyOn(pty.wakes, 'cancel').mockImplementation((nodeId) => {
+        calls.push(`cancel:${nodeId}`)
+      })
+      const stopSpy = vi.spyOn(pty, 'stop').mockImplementation(async (nodeId) => {
+        calls.push(`stop:${nodeId}`)
+      })
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'lifecycle-acl',
+        preset_id: 'codex',
+      })
+      const team = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'team', preset_id: 'codex' },
+        root.id
+      )
+      const leaf = await service.recruit(
+        { task_id: task.id, parent_id: team.id, name: 'leaf', preset_id: 'codex' },
+        root.id
+      )
+      const sibling = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'sibling', preset_id: 'codex' },
+        root.id
+      )
+
+      for (const forbiddenTarget of [root.id, team.id, sibling.id, leaf.id]) {
+        await expect(service.startNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
+          /descendant/i
+        )
+        await expect(service.restartNode(task.id, forbiddenTarget, leaf.id)).rejects.toThrow(
+          /descendant/i
+        )
+      }
+      await expect(service.startNode(task.id, team.id, sibling.id)).rejects.toThrow(/descendant/i)
+      await expect(service.restartNode(task.id, leaf.id, leaf.id)).rejects.toThrow(/yourself/i)
+      expect(stopSpy).not.toHaveBeenCalled()
+
+      await expect(service.startNode(task.id, leaf.id, team.id)).resolves.toMatchObject({
+        id: leaf.id,
+      })
+
+      calls.length = 0
+      await expect(service.restartNode(task.id, leaf.id, root.id)).resolves.toMatchObject({
+        id: leaf.id,
+      })
+      expect(calls).toEqual([`cancel:${leaf.id}`, `stop:${leaf.id}`])
+
+      for (const desktopCaller of [null, undefined]) {
+        await expect(service.startNode(task.id, root.id, desktopCaller)).resolves.toMatchObject({
+          id: root.id,
+        })
+        await expect(
+          service.restartNode(task.id, sibling.id, desktopCaller)
+        ).resolves.toMatchObject({ id: sibling.id })
+      }
+    } finally {
+      vi.restoreAllMocks()
       db.close()
     }
   })
