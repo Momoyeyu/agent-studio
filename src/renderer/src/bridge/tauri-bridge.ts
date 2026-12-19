@@ -19,18 +19,30 @@ export type TauriListen<T> = (handler: (payload: T) => void) => Promise<TauriUnl
 export const wrapAsyncUnlisten = (subscribe: () => Promise<TauriUnlisten>): Unsubscribe => {
   let cancelled = false
   let unlisten: TauriUnlisten | null = null
-  void subscribe().then(
-    (fn) => {
-      if (cancelled) fn()
-      else unlisten = fn
-    },
-    () => undefined
-  )
+  let pending: Promise<TauriUnlisten>
+  try {
+    pending = subscribe()
+  } catch {
+    return () => undefined
+  }
+  void pending
+    .then(
+      (fn) => {
+        if (cancelled) fn()
+        else unlisten = fn
+      },
+      () => undefined
+    )
+    .catch(() => undefined)
   return () => {
     cancelled = true
     const fn = unlisten
     unlisten = null
-    fn?.()
+    try {
+      fn?.()
+    } catch {
+      // Host listener teardown failures must not break renderer cleanup.
+    }
   }
 }
 

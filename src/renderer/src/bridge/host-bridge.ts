@@ -30,6 +30,17 @@ export interface HostNotificationClick {
 /**
  * Native shell ports used when the Renderer owns notification rules (Tauri, where macOS close hides
  * the WebView instead of destroying it). `null` on Electron, where Main owns notifications.
+ *
+ * Wave 2 (T4) adapter contract:
+ * - `void` ports must swallow IPC rejections internally; `presentBadge` dedupes `flash` (`null` = no
+ *   change), handles `badgeText === '99+'` (`badgeCount === 0`), and updates the native window title.
+ * - Single UI navigation channel: payload clicks are delivered once via `api.onNotificationNavigate`
+ *   (`host://notification-navigate` with `NotificationNavigatePayload`, §2.9); `onNotificationClick`
+ *   only tells the controller to focus the window and sync focus state. Emit `{ batchId }` without
+ *   `payload` only if the host cannot resolve the payload, in which case the controller resolves the
+ *   target lazily at click time and emits it on `controller.onNavigate`.
+ * - `onWindowFocusChange(true)` means focused AND visible (it cancels pending notification batches).
+ * - `onUiSettingsChanged` must fire after `api.updateUiSettings` succeeds.
  */
 export interface HostNotificationPorts {
   showNotification: (request: HostNotificationRequest) => void

@@ -38,4 +38,6 @@ export interface DecisionNotificationsCoreDeps {
   now?: NotificationClock
   timers?: NotificationTimers
   coalesceWindowMs?: number
+  /** Cap pre-hydration buffered events (default: unbounded, matching Electron Main). */
+  maxBufferedEvents?: number
 }
