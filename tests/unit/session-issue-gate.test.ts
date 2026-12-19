@@ -139,7 +139,7 @@ describe('session_issue launch gate helpers', () => {
     expect(db.getNode(node.id)).toMatchObject({
       status: 'stopped',
       session_issue: 'owner_conflict',
-      session_issue_detail: null,
+      session_issue_detail: 'gate / gate-task / holder (n-holder) · 状态：running · 活跃绑定',
     })
     expect(events.onSessionIssue).toHaveBeenCalledWith(node.id, 'owner_conflict', 'holder')
     expect(events.onNodesChanged).toHaveBeenCalledWith(node.task_id)

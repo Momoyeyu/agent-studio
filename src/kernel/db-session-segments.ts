@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ChatSessionSegment, ChatSessionSegmentKind } from '../shared/chat-types.ts'
+import { closeAllOpenSegmentsForNode } from './session-conflict.ts'
 
 interface SegmentRow {
   id: string
@@ -106,7 +107,7 @@ export const migrateSessionSegments = (db: DatabaseSync): void => {
        WHERE id IN (
          SELECT id FROM (
            SELECT id, ROW_NUMBER() OVER (
-             PARTITION BY session_id ORDER BY started_at ASC, rowid ASC
+             PARTITION BY session_id ORDER BY COALESCE((SELECT CASE WHEN n.session_id = node_session_segments.session_id THEN 0 ELSE 1 END FROM nodes n WHERE n.id = node_session_segments.node_id), 2) ASC, started_at ASC, rowid ASC
            ) AS rn
            FROM node_session_segments
            WHERE ended_at IS NULL AND session_id IS NOT NULL
@@ -376,6 +377,7 @@ export const recordHandoffSegment = (
   }
   const sessionId = node.session_id?.trim() || null
   if (sessionId) closeStaleOpenSegments(db, sessionId, nodeId, now)
+  closeAllOpenSegmentsForNode(db, nodeId, now)
   const materialized = Boolean(
     sessionId && sessionId === closed?.session_id && hasMaterializedSegment(db, nodeId, sessionId)
   )

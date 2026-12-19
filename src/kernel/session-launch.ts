@@ -6,6 +6,7 @@ import { resolveSessionCapturePreset } from './presets.ts'
 import type { IncarnationGuard } from './pty-lifecycle.ts'
 import { isCurrentLiveNode, type LiveNode, type LiveNodeLookup } from './pty-types.ts'
 import type { ProvisionalSessionPeer, SessionBindingArbiter } from './session-binding.ts'
+import { closeForeignOpenSegments } from './session-conflict.ts'
 import { hasSessionTranscriptOnDisk } from './session-resume-guard.ts'
 import { launchPinsSession } from './session-startup-lock.ts'
 
@@ -48,6 +49,7 @@ export const prepareSessionLaunch = (
   const presets = db.listPresets()
   const preset = resolveSessionCapturePreset(db, node, launch.brand, presets)
   const initialSessionId = sessions.resolveInitialSessionId(node)
+  closeForeignOpenSegments(db.db, node.id)
   if (initialSessionId && hasSessionTranscriptOnDisk(db, node, launch.brand, initialSessionId)) {
     syncBoundSessionSegment(db.db, node.id, initialSessionId, node.status)
     markSessionSegmentMaterialized(db.db, node.id, initialSessionId)

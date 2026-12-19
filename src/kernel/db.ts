@@ -43,6 +43,7 @@ import {
 } from './db-session-guard.ts'
 import { ensureNodeSessionSegment, migrateSessionSegments } from './db-session-segments.ts'
 import { migrateWorktreeColumns } from './db-worktree.ts'
+import { migrateZombieSessionSegments } from './session-conflict.ts'
 import { normalizeTopologyRoles, reparentNodeInForest } from './topology-roles.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
@@ -228,6 +229,7 @@ export class StudioDb {
     migrateSessionIssue(this.db)
     migrateSessionSegments(this.db)
     migrateUniqueNodeSession(this)
+    migrateZombieSessionSegments(this.db)
     migrateWorktreeColumns(this.db)
     this.db.exec(SCHEMA_INDEXES)
     migrateNodeDrafts(this.db)

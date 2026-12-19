@@ -26,6 +26,7 @@ import {
   startSessionCapture,
 } from './session-capture.ts'
 import { SessionClaimGuard } from './session-claim-guard.ts'
+import { closeForeignOpenSegments } from './session-conflict.ts'
 import { SessionModelTracker } from './session-model-tracker.ts'
 import { createPeerLineageInspector, type PeerLineageSubject } from './session-peer-lineage.ts'
 import { normalizeCwdKey, SameCwdStartupLock } from './session-startup-lock.ts'
@@ -91,6 +92,7 @@ export class SessionBindingArbiter {
 
   cancelProvisionalPeer(nodeId: string): void {
     this.provisional.delete(nodeId)
+    closeForeignOpenSegments(this.db.db, nodeId)
   }
 
   hasProvisionalPeer(nodeId: string): boolean {
@@ -388,11 +390,11 @@ export class SessionBindingArbiter {
   async withSameCwdStartupLock<T>(nodeId: string, cwd: string, run: () => Promise<T>): Promise<T> {
     return this.startupLock.run(nodeId, cwd, run)
   }
-
   stop(liveNode: LiveNode, finalFlush = false): void {
     clearTimer(liveNode, 'sessionFlushTimer')
     clearTimer(liveNode, 'promptProbeTimer')
     liveNode.sessionCapture?.stop(finalFlush)
     liveNode.abortCapture.abort()
+    closeForeignOpenSegments(this.db.db, liveNode.nodeId)
   }
 }
