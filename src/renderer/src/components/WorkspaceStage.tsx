@@ -19,7 +19,7 @@ import {
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
 import { isNodeRecovering } from '../store-events.ts'
 import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
-import { isImeComposingKey } from './ime-guard.ts'
+import { attachCompositionEndListener, createImeCompositionTracker } from './ime-guard.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
@@ -74,15 +74,21 @@ const useDiffDrawerLifecycle = (
 
   useEffect(() => {
     if (!drawerOpen) return
+    const ime = createImeCompositionTracker()
+    const detachIme = attachCompositionEndListener(window, ime)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isImeComposingKey(event)) return
+      if (event.key !== 'Escape' || ime.isImeKey(event)) return
       const target = event.target as HTMLElement | null
-      if (target?.closest('[role="dialog"]')) return
+      // Let the inline comment editor handle its own Esc (cancel draft) instead of closing the drawer.
+      if (target?.closest('[role="dialog"], [data-diff-comment-editor]')) return
       event.stopPropagation()
       closeDiffDrawer()
     }
     window.addEventListener('keydown', onKeyDown, { capture: true })
-    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, { capture: true })
+      detachIme()
+    }
   }, [drawerOpen])
 }
 
