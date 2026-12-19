@@ -80,7 +80,146 @@ fn clicks_during_settling_flush_in_order_with_persisted_payload() {
             },
         ]
     );
-    assert_eq!(queue.enqueue_or_emit("b3".into()), ClickDelivery::EmitNow);
+    assert_eq!(
+        queue.enqueue_or_emit("b3".into()),
+        ClickDelivery::EmitNow(None)
+    );
+}
+
+#[test]
+fn loaded_click_within_startup_window_attaches_remembered_payload() {
+    let queue = ClickQueue::default();
+    queue.remember_payload("b1", payload());
+    let generation = queue.on_page_load_finished().expect("settling");
+    let loaded_at = Instant::now();
+    assert!(queue.finish_settling_at(generation, loaded_at).is_empty());
+
+    let delivery = queue.enqueue_or_emit_at(
+        "b1".into(),
+        loaded_at + STARTUP_PAYLOAD_WINDOW - Duration::from_millis(1),
+    );
+    assert_eq!(delivery, ClickDelivery::EmitNow(Some(payload())));
+    // Non-consuming lookup and saturating `now < loaded_at` skew stay inside the window.
+    assert_eq!(
+        queue.enqueue_or_emit_at(
+            "b1".into(),
+            loaded_at + STARTUP_PAYLOAD_WINDOW - Duration::from_millis(1),
+        ),
+        ClickDelivery::EmitNow(Some(payload()))
+    );
+    assert_eq!(
+        queue.enqueue_or_emit_at("b1".into(), loaded_at - Duration::from_millis(1)),
+        ClickDelivery::EmitNow(Some(payload()))
+    );
+    let ClickDelivery::EmitNow(payload) = delivery else {
+        unreachable!("asserted EmitNow above");
+    };
+    let event = serde_json::to_value(NotificationClickEvent {
+        batch_id: "b1".into(),
+        payload,
+    })
+    .expect("json");
+    assert_eq!(
+        event,
+        serde_json::json!({
+            "batchId": "b1",
+            "project_id": "p1",
+            "task_id": "t1",
+            "node_id": "n1"
+        })
+    );
+}
+
+#[test]
+fn loaded_click_at_or_after_startup_window_emits_batch_id_only() {
+    let queue = ClickQueue::default();
+    queue.remember_payload("b1", payload());
+    let generation = queue.on_page_load_finished().expect("settling");
+    let loaded_at = Instant::now();
+    queue.finish_settling_at(generation, loaded_at);
+
+    for elapsed in [STARTUP_PAYLOAD_WINDOW, Duration::from_secs(30)] {
+        let ClickDelivery::EmitNow(payload) =
+            queue.enqueue_or_emit_at("b1".into(), loaded_at + elapsed)
+        else {
+            panic!("expected immediate delivery at {elapsed:?}");
+        };
+        assert_eq!(payload, None, "elapsed {elapsed:?}");
+        let event = serde_json::to_value(NotificationClickEvent {
+            batch_id: "b1".into(),
+            payload,
+        })
+        .expect("json");
+        assert_eq!(event, serde_json::json!({ "batchId": "b1" }));
+    }
+}
+
+#[test]
+fn loaded_click_within_startup_window_without_payload_emits_none() {
+    let queue = ClickQueue::default();
+    let generation = queue.on_page_load_finished().expect("settling");
+    let loaded_at = Instant::now();
+    queue.finish_settling_at(generation, loaded_at);
+
+    assert_eq!(
+        queue.enqueue_or_emit_at("b-unknown".into(), loaded_at),
+        ClickDelivery::EmitNow(None)
+    );
+}
+
+#[test]
+fn reload_restarts_startup_window_and_stale_settle_keeps_second_loaded_at() {
+    let queue = ClickQueue::default();
+    queue.remember_payload("b1", payload());
+    let first = queue.on_page_load_finished().expect("first");
+    let first_loaded_at = Instant::now();
+    queue.finish_settling_at(first, first_loaded_at);
+    assert_eq!(
+        queue.enqueue_or_emit_at("b1".into(), first_loaded_at + STARTUP_PAYLOAD_WINDOW),
+        ClickDelivery::EmitNow(None),
+        "first window expired"
+    );
+
+    queue.on_page_load_started();
+    assert_eq!(
+        queue.enqueue_or_emit_at("b1".into(), first_loaded_at + STARTUP_PAYLOAD_WINDOW),
+        ClickDelivery::Queued
+    );
+    let second = queue.on_page_load_finished().expect("second");
+    assert_ne!(first, second);
+    let second_loaded_at = first_loaded_at + Duration::from_secs(10);
+    assert_eq!(
+        queue.finish_settling_at(second, second_loaded_at),
+        vec![QueuedClick {
+            batch_id: "b1".into(),
+            payload: Some(payload()),
+        }]
+    );
+
+    assert!(
+        queue.finish_settling_at(first, first_loaded_at).is_empty(),
+        "stale settle must not flush"
+    );
+    assert_eq!(
+        queue.enqueue_or_emit_at(
+            "b1".into(),
+            second_loaded_at + STARTUP_PAYLOAD_WINDOW - Duration::from_millis(1),
+        ),
+        ClickDelivery::EmitNow(Some(payload())),
+        "second window restarted and stale earlier timestamp ignored"
+    );
+
+    assert!(
+        queue
+            .finish_settling_at(first, second_loaded_at + Duration::from_secs(60))
+            .is_empty(),
+        "stale settle must not flush"
+    );
+    assert_eq!(
+        queue.enqueue_or_emit_at("b1".into(), second_loaded_at + STARTUP_PAYLOAD_WINDOW),
+        ClickDelivery::EmitNow(None),
+        "stale later timestamp must not move loaded_at"
+    );
 }
 
 #[test]
