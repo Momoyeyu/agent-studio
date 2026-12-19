@@ -1,59 +1,15 @@
-use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::process_util::send_sigterm;
 
-use super::support::{loopback_http_agent, KernelInfo, LOCKED_LINE_TYPE, READY_LINE_TYPE};
+use super::support::{loopback_http_agent, KernelInfo};
 use super::{SHUTDOWN_RPC_TIMEOUT, TERMINATE_GRACE};
 
 const MONITOR_POLL: Duration = Duration::from_millis(25);
 const CLEANUP_KILL_BUDGET: Duration = Duration::from_secs(1);
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum KernelLine {
-    Ready { url: String, token_matches: bool },
-    Locked,
-    Forward(String),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum ReadyOutcome {
-    Ready(String),
-    Locked,
-}
-
-pub(super) fn parse_kernel_line(raw: &str, expected_token: &str) -> Option<KernelLine> {
-    let line = raw.trim();
-    if line.is_empty() {
-        return None;
-    }
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
-        let kind = value.get("type").and_then(serde_json::Value::as_str);
-        if kind == Some(READY_LINE_TYPE) {
-            if let Some(url) = value
-                .get("url")
-                .and_then(serde_json::Value::as_str)
-                .filter(|url| !url.is_empty())
-            {
-                let token_matches = value
-                    .get("token")
-                    .and_then(serde_json::Value::as_str)
-                    .is_none_or(|token| token == expected_token);
-                return Some(KernelLine::Ready {
-                    url: url.to_string(),
-                    token_matches,
-                });
-            }
-        }
-        if kind == Some(LOCKED_LINE_TYPE) {
-            return Some(KernelLine::Locked);
-        }
-    }
-    Some(KernelLine::Forward(line.to_string()))
-}
 
 pub(super) struct ChildSlot {
     pub pid: u32,
@@ -283,65 +239,4 @@ pub(super) fn post_shutdown(url: &str, token: &str, timeout: Duration) {
         .header("content-type", "application/json")
         .header("authorization", &format!("Bearer {token}"))
         .send("{}");
-}
-
-fn forward_stdout(text: &str) {
-    let mut stdout = std::io::stdout().lock();
-    let _ = stdout.write_all(text.as_bytes());
-    let _ = stdout.flush();
-}
-
-pub(super) fn read_kernel_stdout(
-    stdout: impl Read,
-    expected_token: &str,
-    sender: &mpsc::Sender<ReadyOutcome>,
-) {
-    let mut reader = BufReader::new(stdout);
-    let mut buffer = Vec::new();
-    let mut announced = false;
-    loop {
-        buffer.clear();
-        match reader.read_until(b'\n', &mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let text = String::from_utf8_lossy(&buffer);
-                if announced {
-                    forward_stdout(&text);
-                    continue;
-                }
-                match parse_kernel_line(&text, expected_token) {
-                    None => {}
-                    Some(KernelLine::Forward(line)) => forward_stdout(&format!("{line}\n")),
-                    Some(KernelLine::Ready { url, token_matches }) => {
-                        if !token_matches {
-                            eprintln!(
-                                "[kernel] ready line token mismatch; using shell-injected master token"
-                            );
-                        }
-                        announced = true;
-                        let _ = sender.send(ReadyOutcome::Ready(url));
-                    }
-                    Some(KernelLine::Locked) => {
-                        announced = true;
-                        let _ = sender.send(ReadyOutcome::Locked);
-                    }
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn drain_kernel_stderr(stderr: impl Read) {
-    let mut reader = BufReader::new(stderr);
-    let mut buffer = Vec::new();
-    while let Ok(read) = reader.read_until(b'\n', &mut buffer) {
-        if read == 0 {
-            break;
-        }
-        let trimmed = String::from_utf8_lossy(&buffer).trim().to_string();
-        if !trimmed.is_empty() {
-            eprintln!("[kernel] {trimmed}");
-        }
-        buffer.clear();
-    }
 }

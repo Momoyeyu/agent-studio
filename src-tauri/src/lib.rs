@@ -21,10 +21,12 @@ use std::sync::Arc;
 #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
 use std::time::Duration;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use badge::BadgePresenter;
-use kernel_proc::{KernelBootConfig, KernelManager};
+use kernel_proc::{
+    KernelBootConfig, KernelEvent, KernelManager, KERNEL_ERROR_EVENT, KERNEL_RESTARTED_EVENT,
+};
 use notify::ClickQueue;
 use quit::QuitState;
 use release_channel::ReleaseIdentity;
@@ -101,6 +103,16 @@ pub fn run() {
                 .resource_dir()
                 .ok()
                 .map(process_util::simplify_verbatim_path);
+            let event_app = handle.clone();
+            setup_kernel.set_event_sink(Arc::new(move |event| match event {
+                KernelEvent::Restarted => {
+                    let _ =
+                        event_app.emit_to(window::MAIN_WINDOW_LABEL, KERNEL_RESTARTED_EVENT, ());
+                }
+                KernelEvent::Error(error) => {
+                    let _ = event_app.emit_to(window::MAIN_WINDOW_LABEL, KERNEL_ERROR_EVENT, error);
+                }
+            }));
             setup_kernel.start_boot(KernelBootConfig::from_identity(
                 &setup_identity,
                 resource_dir.as_deref(),
@@ -116,24 +128,58 @@ pub fn run() {
 }
 
 // Headless smoke entry (`agent-studio --kernel-smoke`, debug or `kernel-smoke` feature only):
-// boots the kernel without a GUI window and prints one ready JSON line for lifecycle checks.
+// boots the kernel without a GUI window, prints one ready JSON line per ready generation (with
+// `restarted: true` after a G3 restart), and prints `studio-shell-error` on terminal failure.
+#[cfg(any(debug_assertions, feature = "kernel-smoke"))]
+fn write_smoke_line(line: &serde_json::Value) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "{line}");
+    let _ = stdout.flush();
+}
+
 #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
 pub fn run_kernel_smoke() -> i32 {
     let identity = ReleaseIdentity::current();
     let config = KernelBootConfig::from_identity(&identity, None);
-    let manager = KernelManager::new();
-    match manager.boot_blocking(&config) {
+    let channel = identity.channel.as_str();
+    let manager = Arc::new(KernelManager::new());
+    let weak_manager = Arc::downgrade(&manager);
+    manager.set_event_sink(Arc::new(move |event| {
+        let line = match event {
+            KernelEvent::Restarted => {
+                let Some(manager) = weak_manager.upgrade() else {
+                    return;
+                };
+                let Some(info) = manager.ready_info() else {
+                    return;
+                };
+                serde_json::json!({
+                    "type": "studio-shell-ready",
+                    "url": info.url,
+                    "token": info.token,
+                    "kernel_pid": manager.kernel_pid(),
+                    "channel": channel,
+                    "restarted": true,
+                })
+            }
+            KernelEvent::Error(error) => serde_json::json!({
+                "type": "studio-shell-error",
+                "code": error.code,
+                "message": error.message,
+            }),
+        };
+        write_smoke_line(&line);
+    }));
+    manager.start_boot(config);
+    match manager.kernel_info() {
         Ok(info) => {
-            let line = serde_json::json!({
+            write_smoke_line(&serde_json::json!({
                 "type": "studio-shell-ready",
                 "url": info.url,
                 "token": info.token,
                 "kernel_pid": manager.kernel_pid(),
-                "channel": identity.channel.as_str(),
-            });
-            let mut stdout = std::io::stdout().lock();
-            let _ = writeln!(stdout, "{line}");
-            let _ = stdout.flush();
+                "channel": channel,
+            }));
             loop {
                 std::thread::sleep(Duration::from_secs(3600));
             }

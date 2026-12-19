@@ -1,36 +1,51 @@
 mod child;
+mod guardian;
+mod spawn;
+mod stdio;
 mod support;
 
-use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+pub use guardian::{EventSink, KernelEvent, KERNEL_ERROR_EVENT, KERNEL_RESTARTED_EVENT};
 pub use support::{
     generate_master_token, loopback_http_agent, resolve_kernel_entry, KernelBootConfig,
-    KernelError, KernelErrorCode, KernelInfo, LOCK_MAX_ATTEMPTS, LOCK_RETRY_BACKOFF_MAX,
-    LOCK_RETRY_DEADLINE, READY_TIMEOUT, SHUTDOWN_RPC_TIMEOUT, TERMINATE_GRACE,
+    KernelError, KernelErrorCode, KernelInfo, RestoredFromBackup, LOCK_MAX_ATTEMPTS,
+    LOCK_RETRY_BACKOFF_MAX, LOCK_RETRY_DEADLINE, READY_TIMEOUT, SHUTDOWN_RPC_TIMEOUT,
+    TERMINATE_GRACE,
 };
 
-use child::{
-    drain_kernel_stderr, format_exit_code, read_kernel_stdout, spawn_monitor, stop_slot, ChildSlot,
-    ReadyOutcome,
-};
-use support::LOCKED_LINE_TYPE;
+use child::{stop_slot, ChildSlot};
+use guardian::{supervise_with, BootFailure, SupervisorDeps};
+use spawn::SpawnError;
 
-use crate::env_sanitize::build_kernel_env;
-use crate::legacy_cleanup::cleanup_legacy_kernel_daemon;
-use crate::node_runtime::find_node24;
-
-const READY_TIMEOUT_MESSAGE: &str = "Timed out waiting for local kernel to start";
-const EXIT_GRACE_AFTER_DEATH: Duration = Duration::from_millis(200);
-const WAIT_POLL: Duration = Duration::from_millis(25);
+const ABORTED_READY_STOP_BUDGET: Duration = Duration::from_secs(10);
+const LIVE_RECHECK_INTERVAL: Duration = Duration::from_millis(50);
 
 struct BootState {
     started: bool,
     result: Option<Result<KernelInfo, KernelError>>,
     slot: Option<Arc<ChildSlot>>,
+}
+
+impl BootState {
+    // A published `Ok` whose child already exited (outside quit) is stale: treat it as pending so
+    // `host_get_kernel_info` waits for the guardian's next ready or terminal error.
+    fn live_result(&self, stopping: bool) -> Option<&Result<KernelInfo, KernelError>> {
+        match &self.result {
+            Some(Ok(_)) if !stopping && self.slot.as_ref().is_none_or(|slot| slot.has_exited()) => {
+                None
+            }
+            other => other.as_ref(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct BootCache {
+    legacy_cleaned: bool,
+    node_path: Option<String>,
 }
 
 struct BootFinishGuard<'a> {
@@ -43,13 +58,13 @@ impl Drop for BootFinishGuard<'_> {
         if self.completed {
             return;
         }
-        let mut state = self.manager.lock_state();
-        if state.result.is_none() {
-            state.result = Some(Err(KernelError::internal(
-                "Kernel boot task terminated unexpectedly",
-            )));
-        }
-        self.manager.ready_cv.notify_all();
+        self.manager.publish_terminal(
+            KernelError::new(
+                KernelErrorCode::KernelCrashLoop,
+                "Kernel supervisor terminated unexpectedly",
+            ),
+            true,
+        );
     }
 }
 
@@ -58,6 +73,8 @@ pub struct KernelManager {
     ready_cv: Condvar,
     stopping: Arc<AtomicBool>,
     boot_thread: Mutex<Option<std::thread::ThreadId>>,
+    event_sink: OnceLock<EventSink>,
+    boot_cache: Mutex<BootCache>,
 }
 
 impl Default for KernelManager {
@@ -77,6 +94,19 @@ impl KernelManager {
             ready_cv: Condvar::new(),
             stopping: Arc::new(AtomicBool::new(false)),
             boot_thread: Mutex::new(None),
+            event_sink: OnceLock::new(),
+            boot_cache: Mutex::new(BootCache::default()),
+        }
+    }
+
+    // Installs the host event sink (`host://kernel-restarted` / `host://kernel-error`). First wins.
+    pub fn set_event_sink(&self, sink: EventSink) {
+        let _ = self.event_sink.set(sink);
+    }
+
+    pub(crate) fn emit(&self, event: KernelEvent) {
+        if let Some(sink) = self.event_sink.get() {
+            sink(event);
         }
     }
 
@@ -85,13 +115,37 @@ impl KernelManager {
             return;
         }
         let manager = Arc::clone(self);
-        // Legacy cleanup, Node discovery, and lock retries block; keep them off the UI thread.
+        // Legacy cleanup, Node discovery, lock retries, and guardian backoff block; keep them off
+        // the UI thread.
         let _ = std::thread::Builder::new()
             .name("kernel-boot".into())
-            .spawn(move || manager.run_boot(&config));
+            .spawn(move || {
+                *manager
+                    .boot_thread
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                    Some(std::thread::current().id());
+                let mut finish = BootFinishGuard {
+                    manager: &manager,
+                    completed: false,
+                };
+                match manager.boot_once(&config) {
+                    Ok((info, slot)) => {
+                        manager.publish_ready(info);
+                        let deps = SupervisorDeps {
+                            boot: &|| manager.boot_once(&config),
+                            sleep: &|duration| manager.sleep_unless_stopping(duration),
+                            now: &Instant::now,
+                        };
+                        supervise_with(&manager, &config, slot, &deps);
+                    }
+                    Err(failure) => manager.publish_terminal(failure.into_error(), false),
+                }
+                finish.completed = true;
+            });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn boot_thread_id(&self) -> Option<std::thread::ThreadId> {
         *self
             .boot_thread
@@ -99,12 +153,22 @@ impl KernelManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    // Boots a single generation without supervising it (unit tests and simple callers).
     pub fn boot_blocking(&self, config: &KernelBootConfig) -> Result<KernelInfo, KernelError> {
         if !self.mark_started() {
             return self.kernel_info();
         }
-        self.run_boot(config);
-        self.kernel_info()
+        match self.boot_once(config) {
+            Ok((info, _slot)) => {
+                self.publish_ready(info.clone());
+                Ok(info)
+            }
+            Err(failure) => {
+                let error = failure.into_error();
+                self.publish_terminal(error.clone(), false);
+                Err(error)
+            }
+        }
     }
 
     pub fn kernel_info(&self) -> Result<KernelInfo, KernelError> {
@@ -112,31 +176,31 @@ impl KernelManager {
         if !state.started {
             return Err(KernelError::internal("Kernel boot has not started"));
         }
-        while state.result.is_none() {
+        loop {
+            if let Some(result) = state.live_result(self.is_stopping()) {
+                return result.clone();
+            }
             if self.is_stopping() {
                 return Err(KernelError::internal(
                     "Shell is quitting before the kernel became ready",
                 ));
             }
-            state = self
+            let (next, _) = self
                 .ready_cv
-                .wait(state)
+                .wait_timeout(state, LIVE_RECHECK_INTERVAL)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state = next;
         }
-        state
-            .result
-            .clone()
-            .unwrap_or_else(|| Err(KernelError::internal("Local kernel failed to start")))
     }
 
     // Non-blocking accessors: callers on hot paths (clipboard paste, steady-state info queries)
     // never wait on boot.
     pub fn cached_result(&self) -> Option<Result<KernelInfo, KernelError>> {
-        self.lock_state().result.clone()
+        self.lock_state().live_result(self.is_stopping()).cloned()
     }
 
     pub fn ready_info(&self) -> Option<KernelInfo> {
-        self.lock_state().result.clone().and_then(Result::ok)
+        self.cached_result().and_then(Result::ok)
     }
 
     pub fn kernel_pid(&self) -> Option<u32> {
@@ -174,188 +238,6 @@ impl KernelManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn run_boot(&self, config: &KernelBootConfig) {
-        *self
-            .boot_thread
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::thread::current().id());
-        let mut finish = BootFinishGuard {
-            manager: self,
-            completed: false,
-        };
-        let result = self.boot_inner(config);
-        let aborted_after_ready = result.is_ok() && self.is_stopping();
-        if aborted_after_ready {
-            let slot = self.lock_state().slot.take();
-            if let Some(slot) = slot {
-                stop_slot(&slot, Instant::now() + Duration::from_secs(10));
-            }
-        }
-        let mut state = self.lock_state();
-        state.result = Some(if aborted_after_ready {
-            Err(KernelError::internal("Shell quit during kernel startup"))
-        } else {
-            result
-        });
-        finish.completed = true;
-        self.ready_cv.notify_all();
-    }
-
-    fn boot_inner(&self, config: &KernelBootConfig) -> Result<KernelInfo, KernelError> {
-        if self.is_stopping() {
-            return Err(KernelError::internal("Shell is quitting"));
-        }
-        // Fail before legacy cleanup and Node discovery so a broken install neither stops a working
-        // legacy daemon nor reports a misleading `node_not_found`.
-        let kernel_entry = config.kernel_entry.as_deref().map_err(Clone::clone)?;
-        let cleanup_agent = loopback_http_agent(config.legacy_timeouts.rpc);
-        cleanup_legacy_kernel_daemon(
-            &config.db_path,
-            &cleanup_agent,
-            config.legacy_timeouts,
-            &self.stopping,
-        );
-        if self.is_stopping() {
-            return Err(KernelError::internal("Shell is quitting"));
-        }
-        let node_path = find_node24(config.resource_dir.as_deref())
-            .map_err(|message| KernelError::new(KernelErrorCode::NodeNotFound, message))?;
-        let token = generate_master_token()?;
-        let lock_deadline = Instant::now() + config.lock_deadline;
-        for attempt in 0..LOCK_MAX_ATTEMPTS {
-            if self.is_stopping() {
-                return Err(KernelError::internal("Shell is quitting"));
-            }
-            match self.spawn_kernel(config, kernel_entry, &node_path, &token) {
-                Ok(url) => return Ok(KernelInfo { url, token }),
-                Err(error) if error.code == KernelErrorCode::KernelLocked => {
-                    let remaining = lock_deadline.saturating_duration_since(Instant::now());
-                    if attempt + 1 >= LOCK_MAX_ATTEMPTS || remaining.is_zero() {
-                        return Err(error);
-                    }
-                    std::thread::sleep(LOCK_RETRY_BACKOFF_MAX.min(remaining));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(KernelError::new(
-            KernelErrorCode::KernelLocked,
-            LOCKED_LINE_TYPE,
-        ))
-    }
-
-    fn spawn_kernel(
-        &self,
-        config: &KernelBootConfig,
-        kernel_entry: &Path,
-        node_path: &str,
-        token: &str,
-    ) -> Result<String, KernelError> {
-        let env = build_kernel_env(
-            &config.base_env,
-            token,
-            &config.db_path.to_string_lossy(),
-            config
-                .studio_home
-                .as_deref()
-                .map(|home| home.to_string_lossy())
-                .as_deref(),
-        );
-        let mut command = Command::new(node_path);
-        command
-            .arg(kernel_entry)
-            .env_clear()
-            .envs(env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = command.spawn().map_err(|error| {
-            KernelError::new(
-                KernelErrorCode::SpawnFailed,
-                format!("Failed to spawn local kernel: {error}"),
-            )
-        })?;
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let slot = ChildSlot::new(child, stdin);
-        self.lock_state().slot = Some(Arc::clone(&slot));
-        spawn_monitor(&slot, &self.stopping);
-        let (sender, receiver) = mpsc::channel();
-        if let Some(stdout) = stdout {
-            let expected_token = token.to_string();
-            std::thread::spawn(move || read_kernel_stdout(stdout, &expected_token, &sender));
-        }
-        if let Some(stderr) = stderr {
-            std::thread::spawn(move || drain_kernel_stderr(stderr));
-        }
-        match self.wait_ready(&slot, &receiver, config.ready_timeout) {
-            Ok(url) => {
-                slot.mark_ready(KernelInfo {
-                    url: url.clone(),
-                    token: token.to_string(),
-                });
-                Ok(url)
-            }
-            Err(error) => {
-                self.discard_slot(&slot);
-                slot.cleanup_after_failed_start();
-                Err(error)
-            }
-        }
-    }
-
-    fn wait_ready(
-        &self,
-        slot: &Arc<ChildSlot>,
-        receiver: &mpsc::Receiver<ReadyOutcome>,
-        timeout: Duration,
-    ) -> Result<String, KernelError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if self.is_stopping() {
-                return Err(KernelError::internal("Shell is quitting"));
-            }
-            if slot.has_exited() {
-                // Give the stdout reader a brief moment to deliver a final ready/locked line.
-                return match receiver.recv_timeout(EXIT_GRACE_AFTER_DEATH) {
-                    Ok(ReadyOutcome::Ready(url)) => Ok(url),
-                    Ok(ReadyOutcome::Locked) => Err(locked_error()),
-                    _ => Err(exited_error(slot.exit_code())),
-                };
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return match receiver.try_recv() {
-                    Ok(ReadyOutcome::Ready(url)) => Ok(url),
-                    Ok(ReadyOutcome::Locked) => Err(locked_error()),
-                    _ => Err(KernelError::new(
-                        KernelErrorCode::ReadyTimeout,
-                        READY_TIMEOUT_MESSAGE,
-                    )),
-                };
-            }
-            match receiver.recv_timeout(WAIT_POLL.min(deadline - now)) {
-                Ok(ReadyOutcome::Ready(url)) => return Ok(url),
-                Ok(ReadyOutcome::Locked) => return Err(locked_error()),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let code = slot
-                        .wait_for_exit(EXIT_GRACE_AFTER_DEATH)
-                        .and_then(|status| status.code())
-                        .or_else(|| slot.exit_code());
-                    return Err(exited_error(code));
-                }
-            }
-        }
-    }
-
     fn discard_slot(&self, slot: &Arc<ChildSlot>) {
         let mut state = self.lock_state();
         if state
@@ -366,21 +248,113 @@ impl KernelManager {
             state.slot = None;
         }
     }
+
+    // Drops the dead generation before backoff so `kernel_pid()` and `cached_result()` never
+    // expose a crashed kernel while the guardian restarts it.
+    fn clear_exited_slot(&self, slot: &Arc<ChildSlot>) {
+        let mut state = self.lock_state();
+        if state
+            .slot
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            state.slot = None;
+        }
+        if matches!(state.result, Some(Ok(_))) {
+            state.result = None;
+        }
+        self.ready_cv.notify_all();
+    }
+
+    fn publish_ready(&self, info: KernelInfo) {
+        let mut state = self.lock_state();
+        state.result = Some(Ok(info));
+        self.ready_cv.notify_all();
+    }
+
+    // Publishes a terminal error and wakes waiters before emitting outside the lock. Initial-boot
+    // errors skip emitting because the renderer receives them from `host_get_kernel_info`.
+    fn publish_terminal(&self, error: KernelError, emit_event: bool) {
+        {
+            let mut state = self.lock_state();
+            state.result = Some(Err(error.clone()));
+            self.ready_cv.notify_all();
+        }
+        if emit_event && !self.is_stopping() {
+            self.emit(KernelEvent::Error(error));
+        }
+    }
+
+    fn boot_once(
+        &self,
+        config: &KernelBootConfig,
+    ) -> Result<(KernelInfo, Arc<ChildSlot>), BootFailure> {
+        if self.is_stopping() {
+            return Err(BootFailure::Stopping(KernelError::internal(
+                "Shell is quitting",
+            )));
+        }
+        // Fail before legacy cleanup and Node discovery so a broken install neither stops a working
+        // legacy daemon nor reports a misleading `node_not_found`.
+        let kernel_entry = config
+            .kernel_entry
+            .as_deref()
+            .map_err(|error| BootFailure::FailClosed(error.clone()))?;
+        self.ensure_legacy_cleaned(config);
+        if self.is_stopping() {
+            return Err(BootFailure::Stopping(KernelError::internal(
+                "Shell is quitting",
+            )));
+        }
+        let node_path = self
+            .resolve_node_path(config)
+            .map_err(BootFailure::FailClosed)?;
+        let token = generate_master_token().map_err(BootFailure::FailClosed)?;
+        let lock_deadline = Instant::now() + config.lock_deadline;
+        for attempt in 0..LOCK_MAX_ATTEMPTS {
+            if self.is_stopping() {
+                return Err(BootFailure::Stopping(KernelError::internal(
+                    "Shell is quitting",
+                )));
+            }
+            match self.spawn_kernel(config, kernel_entry, &node_path, &token) {
+                Ok((info, slot)) => {
+                    if self.is_stopping() {
+                        self.discard_slot(&slot);
+                        stop_slot(&slot, Instant::now() + ABORTED_READY_STOP_BUDGET);
+                        return Err(BootFailure::Stopping(KernelError::internal(
+                            "Shell quit during kernel startup",
+                        )));
+                    }
+                    return Ok((info, slot));
+                }
+                Err(SpawnError { error, .. }) if error.code == KernelErrorCode::KernelLocked => {
+                    let remaining = lock_deadline.saturating_duration_since(Instant::now());
+                    if attempt + 1 >= LOCK_MAX_ATTEMPTS || remaining.is_zero() {
+                        return Err(BootFailure::FailClosed(error));
+                    }
+                    if !self.sleep_unless_stopping(LOCK_RETRY_BACKOFF_MAX.min(remaining)) {
+                        return Err(BootFailure::Stopping(KernelError::internal(
+                            "Shell is quitting",
+                        )));
+                    }
+                }
+                Err(SpawnError { error, fail_closed }) => {
+                    return Err(match (self.is_stopping(), fail_closed) {
+                        (true, _) => BootFailure::Stopping(error),
+                        (false, true) => BootFailure::FailClosed(error),
+                        (false, false) => BootFailure::Crash(error),
+                    });
+                }
+            }
+        }
+        Err(BootFailure::FailClosed(spawn::locked_error()))
+    }
 }
 
-fn locked_error() -> KernelError {
-    KernelError::new(KernelErrorCode::KernelLocked, LOCKED_LINE_TYPE)
-}
-
-fn exited_error(code: Option<i32>) -> KernelError {
-    KernelError::new(
-        KernelErrorCode::SpawnFailed,
-        format!(
-            "Local kernel exited during startup (code {})",
-            format_exit_code(code)
-        ),
-    )
-}
-
+#[cfg(all(test, unix))]
+mod boot_tests;
+#[cfg(test)]
+mod guardian_tests;
 #[cfg(test)]
 mod tests;
