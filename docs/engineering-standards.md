@@ -42,7 +42,6 @@ Suggested `package.json` script: `"check:standards": "node scripts/check-code-st
 **How to split**: by **single responsibility** and **process boundary**, never by arbitrary line ranges. Shipped examples (v0.6.2):
 - `src/kernel/pty-manager.ts` → a 616-line facade composing single-purpose collaborators: `pty-process.ts` (spawn/exit), `pty-output.ts` (offsets & disk-log hydration), `pty-input.ts` (input queuing), `pty-readiness.ts` (prompt/quiet detection), `pty-types.ts` (shared session types & guards), `session-binding.ts` / `session-arbitration.ts` (CLI session IDs), and `headless-screen.ts` / `headless-text.ts` (lazy xterm rendering).
 - `src/kernel/server.ts` (315 lines) → HTTP/WebSocket transport and bearer auth, delegating the RPC method table to `control-rpc.ts` (397 lines).
-- `src/main/` → `main-window.ts` (window, menu, navigation guards), `kernel-client.ts` (kernel child-process lifecycle & handshake), `node-runtime.ts` (Node 24 discovery), and `proxy-env.ts` (loopback proxy sanitization), leaving `index.ts` (86 lines) as pure app wiring.
 - `src/shared/cli-flags.ts` ← CLI flag/model/mode/brand inference extracted from `node-config.ts` (119 lines), re-exported from `node-config.ts` so kernel and renderer callers stay unchanged.
 
 Next split candidates:
@@ -58,11 +57,11 @@ When you split a file, **lower or remove** its entry in `FILE_LINE_BASELINE` so 
 
 - **Ca (afferent coupling)**: how many modules import this module. High Ca = wide blast radius; keep high-Ca modules small, stable, and dependency-free (e.g. `src/shared/types.ts`, Ca=73).
 - **Ce (efferent coupling)**: how many modules this module imports. High Ce (>12) = orchestrator/god-module; split by feature.
-- **Instability `I = Ce / (Ca + Ce)`**: `0` = maximally stable, `1` = maximally unstable. Dependencies must point **toward stability** (`shared` → `kernel`/`ui`/`preload` → `main`/`renderer`/`cli`).
+- **Instability `I = Ce / (Ca + Ce)`**: `0` = maximally stable, `1` = maximally unstable. Dependencies must point **toward stability** (`shared` → `kernel`/`ui` → `renderer`/`cli`).
 
-Baseline snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-code-standards.mjs --metrics`):
+Historical snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-code-standards.mjs --metrics`; v0.8.0 removed the Electron `preload`/`main` areas — see `AGENTS.md` for current area rules):
 
-| Area | Modules | Ca | Ce | Avg I | Rule |
+| Area | Modules | Ca | Ce | Avg I | Rule (v0.6.2) |
 | --- | ---: | ---: | ---: | ---: | --- |
 | `shared` | 14 | 130 | 12 | 0.18 | Pure TS/types. Zero `electron`, zero `node:*`, zero cross-area imports. |
 | `kernel` | 29 | 87 | 131 | 0.57 | Plain Node 24. Never import `electron`, `main`, `preload`, `renderer`, `ui`, `cli`. |
@@ -75,19 +74,19 @@ Baseline snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-code
 **Hard architectural invariants (errors)**:
 1. **Zero runtime import cycles** (Biome `noImportCycles` + Tarjan SCC in `check-code-standards.mjs`).
 2. **Process boundaries** match the table above and `tests/unit/process-boundaries.test.ts`.
-3. **Single preload gateway**: `window.agentStudio` may only be referenced in `src/renderer/src/api.ts` (and ambient `.d.ts` types).
+3. **No preload global**: `window.agentStudio` is forbidden across `src/**` (enforced by `scripts/check-code-standards.mjs`); renderer code reaches the Kernel and Tauri host via `src/renderer/src/bridge/`, and only `src/renderer/src/bridge/tauri-host.ts` may import `@tauri-apps/api`.
 
 **Cohesion heuristic**: one file owns one concept or aggregate. If a module mixes unrelated concerns (e.g. PTY lifecycle + HTTP routing + SQLite), it has low cohesion — extract cohesive modules and unit-test the pure logic in `src/shared/` or plain Node helpers.
 
 ### 2.4 Packaging & Dependency Boundaries
 
-`electron-builder` ships `dependencies` into `Resources/app/node_modules` (with `asar: false`). Every unused package there adds megabytes and thousands of loose files, slowing installs, startup, and Windows antivirus scans.
+`scripts/stage-tauri-runtime.mjs` stages `dependencies` as loose files under `runtime/node_modules` for the Tauri desktop shell. Every unused package there adds megabytes and thousands of loose files, slowing installs, startup, and Windows antivirus scans.
 
-1. **Renderer packages belong in `devDependencies`**: Vite already bundles React, Radix, Tailwind, `lucide-react`, and `@xterm/xterm` into `out/renderer`. Keep `dependencies` limited to the 4 Node runtime packages: `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` (~0.64 MB / 38 files total in `Resources/app`).
-2. **Keep `asar: false`**: `out/main/kernel/index.js` and `out/main/cli/studio.js` are executed directly by system Node 24, which cannot read inside `app.asar`. `electron-builder.yml` strips `*.map` and `node_modules/**/src/**` instead.
-3. **Keep `ws` external (do not add it to `externalizeDepsPlugin({ exclude })`)**: when bundled, `electron-vite` replaces `ws`'s uninstalled optional peer `bufferutil` with `{}`, defeating `ws`'s `try/catch` fallback and crashing `bufferUtil.unmask` on WebSocket frames ≥ 32 bytes.
+1. **Renderer packages belong in `devDependencies`**: Vite already bundles React, Radix, Tailwind, `lucide-react`, and `@xterm/xterm` into `out/renderer`. Keep `dependencies` limited to the 4 Node runtime packages: `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` (~0.64 MB / 38 files total in `runtime/node_modules`).
+2. **Stage loose runtime files**: `out/main/kernel/index.js` and `out/main/cli/studio.js` run directly under Node 24 from `runtime/out/main/`. Staging strips `*.map` and `node_modules/**/src/**` and forbids `out/main/index.js` and `out/preload/`.
+3. **Keep `ws` in `RUNTIME_EXTERNALS` in `vite.node.config.ts`**: bundlers can stub `ws`'s uninstalled optional peer `bufferutil` with `{}`, defeating `ws`'s `try/catch` fallback and crashing `bufferUtil.unmask` on WebSocket frames ≥ 32 bytes.
 4. **Keep `@xterm/headless` and `@xterm/addon-serialize` external**: `headless-screen.ts` lazily `require()`s them on the first PTY start, avoiding eager parsing during kernel cold start.
-5. **Never bundle `electron` into the kernel or CLI**: verify with `pnpm audit:boundaries` after changing `dependencies` or `electron.vite.config.ts`.
+5. **Never bundle `electron` into the kernel or CLI**: run `pnpm build && pnpm audit:boundaries` after changing `dependencies` or `vite.node.config.ts`.
 
 ## 3. Naming Conventions
 
@@ -113,7 +112,7 @@ Baseline snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-code
 
 | # | Canonical concept (Glossary) | Divergent names today | Unified internal name | Wire / CLI contract (keep compatible) |
 | --- | --- | --- | --- | --- |
-| 1 | **Handoff** (switch active terminal to another node) | `handoff` (UI), `switchNode` / `SwitchNodeInput` (`service.ts:866`, `preload/index.ts:67`), `onSwitchAgent` (`OrgTree.tsx:48`) | `handoffNode`, `HandoffNodeInput`, `onHandoffNode` | Keep `studio switch` alias + `IPC.NODE_SWITCH` channel string; never call it 切换/Handoff |
+| 1 | **Handoff** (switch active terminal to another node) | `handoff` (UI), `switchNode` / `SwitchNodeInput` (`service.ts:866`), `onSwitchAgent` (`OrgTree.tsx:48`) | `handoffNode`, `HandoffNodeInput`, `onHandoffNode` | Keep `studio switch` alias + `IPC.NODE_SWITCH` channel string; never call it 切换/Handoff |
 | 2 | **Cumulative terminal character cursor** | `entry.totalChars` (`pty-manager.ts:404`), `end_offset` / `total_chars` (wire), `endOffset` / `baseOffset` (`TerminalView.tsx:135-154`), `this.offsets` (`pty-manager.ts:466`) | `totalCharOffset` (emitted total), `consumedCharOffset` (renderer `baseOffset`), `charOffsetsByNodeId` | Keep `end_offset` / `total_chars` on wire |
 | 3 | **CLI family** (claude, codex, gemini…) | `brand` (`types.ts:27,333`), `PUBLIC_CLI_CAPABILITIES` (`shared/presets.ts:7`), `base_preset_id` | `cliFamily` (internal), `CLI_CAPABILITIES_BY_FAMILY` | Keep `brand` / `base_preset_id` on wire |
 | 4 | **Preset definition vs. preset capabilities** | Both called `preset` (`presetLaunchString(capabilities)` in `kernel/presets.ts:30`) | `preset: CommandPreset` vs. `capabilities: PresetCapabilities` | Never name a `PresetCapabilities` value `preset` |

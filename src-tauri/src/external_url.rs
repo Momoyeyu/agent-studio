@@ -100,8 +100,9 @@ pub fn file_url_to_local_path(href: &str) -> Option<PathBuf> {
 static OPENER_QUEUE: OnceLock<Option<mpsc::SyncSender<String>>> = OnceLock::new();
 
 // Navigation hooks only forward `external` targets (http/https/mailto); `file:` popups are dropped,
-// matching `guardRendererNavigation` (`src/main/main-window.ts:86-103`). A single bounded worker
-// with short-window dedup prevents thread/browser floods from rapid or iframe navigations.
+// as wired by `guard_navigation` and `guard_new_window` (`src-tauri/src/navigation.rs:120-131`). A
+// single bounded worker with short-window dedup prevents thread/browser floods from rapid or iframe
+// navigations.
 pub fn open_denied_if_external(url: &Url) {
     if crate::quit::is_quitting() {
         return;
