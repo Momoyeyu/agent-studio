@@ -1,10 +1,12 @@
 import { type RefObject, useEffect } from 'react'
 import { TERMINAL_MODE_RESET } from '../../../shared/terminal.ts'
 import type { RecoveryStatus } from '../../../shared/types.ts'
+import { onKernelReconnect } from '../bridge/runtime.ts'
 import {
   disposeSession,
   enqueueTerminalWrite,
   readTerminalTheme,
+  resetForRehydrate,
   syncSessionBoot,
   type TerminalSession,
 } from './terminal-session.ts'
@@ -69,6 +71,41 @@ export const useKernelBootSync = (
       else syncActiveSizeRef.current?.()
     }
   }, [bootId, sessionsRef, activeIdRef, hydrateActiveRef, syncActiveSizeRef])
+}
+
+/**
+ * Same-boot WS reconnect (Tauri): `terminal` frames emitted during the gap are lost, so re-pull the
+ * active session's snapshot and mark inactive cached sessions stale for their next attach.
+ */
+export const resyncSessionsAfterReconnect = (
+  sessions: Map<string, TerminalSession>,
+  activeId: string | null,
+  hydrateActive: ((session: TerminalSession) => void) | null
+): void => {
+  for (const [id, session] of sessions) {
+    if (id !== activeId || session.hydrating) {
+      if (session.hydrated || session.hydrating) session.stale = true
+      continue
+    }
+    if (session.hydrated) resetForRehydrate(session)
+    hydrateActive?.(session)
+  }
+}
+
+export const useKernelReconnectResync = ({
+  sessionsRef,
+  activeIdRef,
+  hydrateActiveRef,
+}: TerminalRefs) => {
+  useEffect(() => {
+    return onKernelReconnect(() => {
+      resyncSessionsAfterReconnect(
+        sessionsRef.current,
+        activeIdRef.current,
+        hydrateActiveRef.current
+      )
+    })
+  }, [sessionsRef, activeIdRef, hydrateActiveRef])
 }
 
 export const useNodeLifecycleSync = (

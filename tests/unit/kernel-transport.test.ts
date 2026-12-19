@@ -448,6 +448,40 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
+  it('routes escape-heavy input whose serialized WS frame exceeds 1 MiB over HTTP', async () => {
+    const { transport, requests } = createHarness()
+    const ws = FakeWebSocket.instances[0]
+    ws?.open()
+    // Raw length ~200 KiB (< 1 MiB), but each ESC expands to 6 chars in JSON (~1.2 MiB frame).
+    const escapeHeavy = '\u001b'.repeat(200 * 1024)
+    await transport.api.terminalInput('n-1', escapeHeavy)
+    expect(ws?.sent.filter((frame) => frame.includes('terminal_input'))).toHaveLength(0)
+    expect(requests.map((r) => r.method)).toEqual(['terminal.input'])
+    expect(requests[0]?.body).toEqual({ node_id: 'n-1', data: escapeHeavy })
+    transport.dispose()
+  })
+
+  it('clears a pending reconnect timer and closes the previous socket when connect() is called again', () => {
+    const { transport, timers } = createHarness()
+    const first = FakeWebSocket.instances[0]
+    first?.open()
+    first?.close()
+    expect(timers.size).toBe(1)
+
+    transport.connect()
+    expect(timers.size).toBe(0)
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    const second = FakeWebSocket.instances[1]
+    second?.open()
+
+    // Calling connect() while open closes the prior socket without scheduling a stray reconnect.
+    transport.connect()
+    expect(second?.closed).toBe(true)
+    expect(timers.size).toBe(0)
+    expect(FakeWebSocket.instances).toHaveLength(3)
+    transport.dispose()
+  })
+
   it('reconnects after a fixed 500ms, resends subscribe_terminal, then fires onReconnect once per reconnect', () => {
     const { transport, timers, runNextTimer } = createHarness()
     const onReconnect = vi.fn()

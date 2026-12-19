@@ -9,6 +9,15 @@ import type {
   Task,
 } from '../../shared/types.ts'
 
+import { isNodeLiveStatus, isSameNode, reconcileNodesEvent } from './store-nodes.ts'
+import {
+  bumpScopedRevision,
+  type CollectionRevisions,
+  createCollectionRevisions,
+  createScopedRevisions,
+} from './store-revisions.ts'
+
+export { isNodeLiveStatus } from './store-nodes.ts'
 export {
   isNodeDormant,
   isNodeWakeable,
@@ -17,19 +26,10 @@ export {
   resolveNodePresence,
 } from './workspace-badges.ts'
 
-// Per-collection revisions guard snapshot hydration against newer live events;
-// high-frequency `terminal` events intentionally never touch these counters (AGENTS.md invariant 6).
-export interface CollectionRevisions {
-  projects: number
-  tasks: number
-  nodes: number
-  presets: number
-  handoffs: number
-  interactions: number
-}
-
 export interface StoreCollections {
   revisions: CollectionRevisions
+  taskRevisionsByProject: Map<string, number>
+  nodeRevisionsByTask: Map<string, number>
   projects: Project[]
   tasks: Task[]
   nodes: AgentNode[]
@@ -37,7 +37,8 @@ export interface StoreCollections {
 }
 
 export const createStoreCollections = (): StoreCollections => ({
-  revisions: { projects: 0, tasks: 0, nodes: 0, presets: 0, handoffs: 0, interactions: 0 },
+  revisions: createCollectionRevisions(),
+  ...createScopedRevisions(),
   projects: [],
   tasks: [],
   nodes: [],
@@ -120,6 +121,10 @@ const applyProjectsEvent = (
   const projectIds = new Set(event.projects.map((p) => p.id))
   const removedTaskIds = findRemovedTaskIds(collections.tasks, (t) => projectIds.has(t.project_id))
   if (removedTaskIds.size > 0) {
+    for (const task of collections.tasks) {
+      if (removedTaskIds.has(task.id))
+        bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
+    }
     const nextTasks = collections.tasks.filter((t) => projectIds.has(t.project_id))
     collections.tasks = nextTasks
     handlers.setTasks(nextTasks)
@@ -139,6 +144,7 @@ const applyTasksEvent = (
   handlers: StoreEventHandlers
 ) => {
   collections.revisions.tasks += 1
+  bumpScopedRevision(collections.taskRevisionsByProject, event.project_id)
   const remainingTaskIds = new Set(event.tasks.map((t) => t.id))
   const removedTaskIds = findRemovedTaskIds(
     collections.tasks,
@@ -161,10 +167,6 @@ const applyTasksEvent = (
   handlers.syncPrunedMemory(collections.projects, nextTasks, collections.nodes)
 }
 
-// Physical PTY residency only: terminal attach, scrollback and process teardown depend on this.
-export const isNodeLiveStatus = (node: Pick<AgentNode, 'status'> | undefined): boolean =>
-  node?.status === 'starting' || node?.status === 'running' || node?.status === 'idle'
-
 export const isNodeRecovering = (
   recovery: Pick<RecoveryStatus, 'phase' | 'items'> | null | undefined,
   nodeId: string
@@ -174,73 +176,13 @@ export const isNodeRecovering = (
     (item) => item.node_id === nodeId && (item.state === 'pending' || item.state === 'starting')
   )
 
-const isSameNode = (a: AgentNode, b: AgentNode): boolean => {
-  if (a === b) return true
-  const keys = Object.keys(a) as (keyof AgentNode)[]
-  if (keys.length !== Object.keys(b).length) return false
-  return keys.every((key) => a[key] === b[key])
-}
-
-// Preserve per-node object identity across task broadcasts so memoized rows, headers, and
-// terminals skip the ~49 unchanged nodes whenever a single node's status or unread count flips.
-const reconcileNodesEvent = (
-  collections: StoreCollections,
-  taskId: string,
-  incoming: AgentNode[],
-  notifyLifecycle: StoreEventHandlers['notifyNodeLifecycle']
-): { nodes: AgentNode[]; membershipChanged: boolean } => {
-  const prevById = new Map<string, AgentNode>()
-  const otherNodes: AgentNode[] = []
-  let prevTaskCount = 0
-  for (const node of collections.nodes) {
-    if (node.task_id === taskId) {
-      prevById.set(node.id, node)
-      prevTaskCount += 1
-    } else {
-      otherNodes.push(node)
-    }
-  }
-
-  let membershipChanged = prevById.size !== incoming.length
-  const taskNodes = incoming.map((node) => {
-    const prev = prevById.get(node.id)
-    if (!prev) {
-      membershipChanged = true
-      if (isNodeLiveStatus(node)) notifyLifecycle?.(node.id, true)
-      return node
-    }
-    prevById.delete(node.id)
-    const live = isNodeLiveStatus(node)
-    if (live !== isNodeLiveStatus(prev)) notifyLifecycle?.(node.id, live)
-    return isSameNode(prev, node) ? prev : node
-  })
-
-  for (const removedId of prevById.keys()) {
-    notifyLifecycle?.(removedId, null)
-  }
-
-  let unchanged = prevTaskCount === incoming.length && prevById.size === 0
-  if (unchanged) {
-    let taskIndex = 0
-    for (const node of collections.nodes) {
-      if (node.task_id !== taskId) continue
-      if (taskNodes[taskIndex] !== node) {
-        unchanged = false
-        break
-      }
-      taskIndex += 1
-    }
-  }
-  if (unchanged) return { nodes: collections.nodes, membershipChanged }
-  return { nodes: [...otherNodes, ...taskNodes], membershipChanged }
-}
-
 const applyNodesEvent = (
   collections: StoreCollections,
   event: Extract<StudioEvent, { type: 'nodes' }>,
   handlers: StoreEventHandlers
 ) => {
   collections.revisions.nodes += 1
+  bumpScopedRevision(collections.nodeRevisionsByTask, event.task_id)
   const { nodes: nextNodes, membershipChanged } = reconcileNodesEvent(
     collections,
     event.task_id,
@@ -362,6 +304,8 @@ export const insertCreatedTask = (
 ): { tasks: Task[]; nodes: AgentNode[] } => {
   collections.revisions.tasks += 1
   collections.revisions.nodes += 1
+  bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
+  bumpScopedRevision(collections.nodeRevisionsByTask, task.id)
   const tasks = collections.tasks.some((t) => t.id === task.id)
     ? collections.tasks
     : [...collections.tasks, task]
@@ -379,6 +323,7 @@ export const upsertNodeInCollections = (
   notifyLifecycle?: StoreEventHandlers['notifyNodeLifecycle']
 ) => {
   collections.revisions.nodes += 1
+  bumpScopedRevision(collections.nodeRevisionsByTask, updated.task_id)
   const idx = collections.nodes.findIndex((n) => n.id === updated.id)
   const prev = idx === -1 ? undefined : collections.nodes[idx]
   if (prev) {

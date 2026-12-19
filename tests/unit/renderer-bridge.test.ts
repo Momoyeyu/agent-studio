@@ -590,6 +590,52 @@ describe('RendererDecisionNotificationsController activation by bridge kind', ()
     controller.dispose()
   })
 
+  it('serializes overlapping rehydrates so an older snapshot never overwrites a newer one', async () => {
+    const slow: { release?: (snapshot: StudioSnapshot) => void } = {}
+    let calls = 0
+    let inFlight = 0
+    let maxInFlight = 0
+    const h = createTauriHarness({
+      getSnapshot: () => {
+        calls += 1
+        if (calls === 1) return Promise.resolve(syntheticSnapshot())
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        const finish = (snapshot: StudioSnapshot) => {
+          inFlight -= 1
+          return snapshot
+        }
+        if (calls === 2) {
+          return new Promise<StudioSnapshot>((resolve) => {
+            slow.release = (snapshot) => resolve(finish(snapshot))
+          })
+        }
+        return Promise.resolve(finish(syntheticSnapshot()))
+      },
+    })
+    const controller = new RendererDecisionNotificationsController(h.bridge, {
+      now: h.clock.now,
+      timers: h.clock.timers,
+    })
+    await controller.start()
+    expect(calls).toBe(1)
+
+    const first = controller.rehydrate()
+    // Coalesced: arrives before the first fetch starts, so no extra snapshot is needed.
+    void controller.rehydrate()
+    await flushAll()
+    expect(calls).toBe(2)
+    // Arrives while call #2 is in flight: must schedule exactly one serialized follow-up (call #3).
+    const second = controller.rehydrate()
+    await flushAll()
+    expect(calls).toBe(2)
+    slow.release?.(syntheticSnapshot())
+    await Promise.all([first, second])
+    expect(calls).toBe(3)
+    expect(maxInFlight).toBe(1)
+    controller.dispose()
+  })
+
   it('generates unique default batchIds across instances and survives throwing host ports', async () => {
     const ids: string[] = []
     for (let i = 0; i < 2; i += 1) {

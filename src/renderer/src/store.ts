@@ -24,51 +24,69 @@ import {
   upsertNodeInCollections,
 } from './store-events.ts'
 import { useReportsStore } from './store-reports.ts'
+import { captureSnapshotStartRevisions } from './store-revisions.ts'
 import { useSelectionActions, useSelectionMemory, useSelectionSync } from './store-selection.ts'
 import { applySnapshotPatch, reconcileStudioSnapshot } from './store-snapshot.ts'
 import { ensureUiSettingsLoaded, markWorkspaceHasTasks } from './ui-settings-store.ts'
 
-const subscribeToStudio = (
+export interface StudioHydrateCallbacks {
+  onReady: () => void
+  onError: (message: string | null) => void
+  onBootId: (bootId: string) => void
+  onReconnectHydrated?: (tasks: Task[]) => void
+}
+
+export const subscribeToStudio = (
   collections: StoreCollections,
   handlers: StoreEventHandlers,
   recoveryRevRef: RefObject<number>,
-  onReady: () => void,
-  onError: (message: string) => void,
-  onBootId: (bootId: string) => void
+  callbacks: StudioHydrateCallbacks
 ): (() => void) => {
+  const { onReady, onError, onBootId, onReconnectHydrated } = callbacks
   let disposed = false
+  // Overlapping initial/reconnect hydrations: only the newest request may apply its results.
+  let hydrateSeq = 0
   const unsubscribe = api.onEvent((event) => {
     dispatchStudioEvent(collections, event, handlers)
   })
-  const hydrate = () => {
+  const hydrate = (isReconnect: boolean) => {
+    const seq = ++hydrateSeq
+    const isStale = () => disposed || seq !== hydrateSeq
     const startRecoveryRev = recoveryRevRef.current
     void api
       .getRecoveryStatus()
       .then((status) => {
-        if (disposed || recoveryRevRef.current !== startRecoveryRev || !status) return
+        if (isStale() || recoveryRevRef.current !== startRecoveryRev || !status) return
         handlers.setRecoveryStatus(status)
       })
       .catch(() => undefined)
 
-    const startRev = { ...collections.revisions }
+    const startRev = captureSnapshotStartRevisions(collections.revisions, collections)
     api
       .getSnapshot()
       .then((snapshot: StudioSnapshot) => {
-        if (disposed) return
-        const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
+        if (isStale()) return
+        const patch = reconcileStudioSnapshot(
+          collections,
+          snapshot,
+          startRev,
+          handlers.notifyNodeLifecycle
+        )
         applySnapshotPatch(patch, handlers)
         const bootId = (snapshot as { kernel_boot_id?: unknown }).kernel_boot_id
         if (typeof bootId === 'string' && bootId) onBootId(bootId)
         handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
+        onError(null)
+        if (isReconnect) onReconnectHydrated?.(collections.tasks)
         onReady()
       })
       .catch((err: unknown) => {
-        if (!disposed) onError(err instanceof Error ? err.message : String(err))
+        if (!isStale()) onError(err instanceof Error ? err.message : String(err))
       })
   }
-  hydrate()
+  hydrate(false)
   // Tauri direct-WS reconnect re-pulls snapshot + recovery with the same revision guards (no-op on Electron).
-  const unsubscribeReconnect = onKernelReconnect(hydrate)
+  const unsubscribeReconnect = onKernelReconnect(() => hydrate(true))
 
   return () => {
     disposed = true
@@ -115,12 +133,14 @@ interface StudioSubscriptionOptions {
   syncPrunedMemory: StoreEventHandlers['syncPrunedMemory']
   pruneReportsForTasks: StoreEventHandlers['pruneReportsForTasks']
   refreshReports: StoreEventHandlers['refreshReports']
+  onReconnectHydrated?: (tasks: Task[]) => void
 }
 
 const useStudioSubscription = ({
   syncPrunedMemory,
   pruneReportsForTasks,
   refreshReports,
+  onReconnectHydrated,
 }: StudioSubscriptionOptions) => {
   const [projects, setProjects] = useState<Project[]>([])
   const [tasks, setTasks] = useState<Task[]>([])
@@ -173,15 +193,20 @@ const useStudioSubscription = ({
       pruneReportsForTasks,
       syncPrunedMemory,
     }
-    return subscribeToStudio(
-      collectionsRef.current,
-      handlers,
-      recoveryRevRef,
-      () => setReady(true),
-      setError,
-      setKernelBootId
-    )
-  }, [listeners, setRecoveryStatus, syncPrunedMemory, pruneReportsForTasks, refreshReports])
+    return subscribeToStudio(collectionsRef.current, handlers, recoveryRevRef, {
+      onReady: () => setReady(true),
+      onError: setError,
+      onBootId: setKernelBootId,
+      onReconnectHydrated,
+    })
+  }, [
+    listeners,
+    setRecoveryStatus,
+    syncPrunedMemory,
+    pruneReportsForTasks,
+    refreshReports,
+    onReconnectHydrated,
+  ])
 
   return {
     ready,
@@ -242,12 +267,20 @@ export const useStudioStore = () => {
   selectedProjectIdRef.current = selectedProjectId
   selectedTaskIdRef.current = selectedTaskId
 
-  const { pruneReportsForTasks, refreshReports, ...reports } = useReportsStore(selectedTaskId)
+  const { pruneReportsForTasks, refreshReports, syncReportsAfterReconnect, ...reports } =
+    useReportsStore(selectedTaskId)
+  const handleReconnectHydrated = useCallback(
+    (tasks: Task[]) => {
+      syncReportsAfterReconnect(new Set(tasks.map((task) => task.id)), selectedTaskIdRef.current)
+    },
+    [syncReportsAfterReconnect]
+  )
   const { collectionsRef, setTasks, setNodes, notifyNodeLifecycle, ...studio } =
     useStudioSubscription({
       syncPrunedMemory: memory.syncPrunedMemory,
       pruneReportsForTasks,
       refreshReports,
+      onReconnectHydrated: handleReconnectHydrated,
     })
   const { ready, projects, tasks, nodes } = studio
 

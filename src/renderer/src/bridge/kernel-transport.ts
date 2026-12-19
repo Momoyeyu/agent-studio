@@ -79,6 +79,7 @@ interface WsClientDeps {
 const createWsMembers = (ctx: {
   call: KernelRpcCall
   sendWs: (message: Record<string, unknown>) => boolean
+  sendFrame: (frame: string) => boolean
   setActiveTerminal: (nodeId: string | null) => Promise<void>
   eventListeners: Set<(event: StudioEvent) => void>
   preListenerBuffer: StudioEvent[]
@@ -87,10 +88,9 @@ const createWsMembers = (ctx: {
     if (typeof node_id !== 'string' || typeof data !== 'string' || !node_id || !data) {
       return Promise.resolve()
     }
-    if (
-      data.length > MAX_WS_INBOUND_CHARS ||
-      !ctx.sendWs({ type: 'terminal_input', node_id, data })
-    ) {
+    // The kernel caps the raw WS text frame at 1 MiB (JSON escaping expands \x1b 6x), so measure the frame.
+    const frame = JSON.stringify({ type: 'terminal_input', node_id, data })
+    if (frame.length > MAX_WS_INBOUND_CHARS || !ctx.sendFrame(frame)) {
       void ctx.call('terminal.input', { node_id, data }).catch(() => undefined)
     }
     return Promise.resolve()
@@ -115,6 +115,41 @@ const createWsMembers = (ctx: {
   },
 })
 
+interface WsSocketHandlers {
+  isCurrent: (socket: WebSocketLike) => boolean
+  onOpen: () => void
+  onMessage: (raw: unknown) => void
+  onClose: (socket: WebSocketLike) => void
+}
+
+const bindSocket = (socket: WebSocketLike, handlers: WsSocketHandlers) => {
+  socket.onopen = () => {
+    if (handlers.isCurrent(socket)) handlers.onOpen()
+  }
+  socket.onmessage = (event) => {
+    if (handlers.isCurrent(socket)) handlers.onMessage(event.data)
+  }
+  socket.onerror = () => {
+    if (!handlers.isCurrent(socket)) return
+    try {
+      socket.close()
+    } catch {
+      // onclose drives reconnect.
+    }
+  }
+  socket.onclose = () => {
+    if (handlers.isCurrent(socket)) handlers.onClose(socket)
+  }
+}
+
+const closeSocketQuietly = (socket: WebSocketLike | null) => {
+  try {
+    socket?.close()
+  } catch {
+    // Ignore close errors during replacement or teardown.
+  }
+}
+
 const createWsClient = (deps: WsClientDeps) => {
   const eventListeners = new Set<(event: StudioEvent) => void>()
   const reconnectListeners = new Set<() => void>()
@@ -125,14 +160,22 @@ const createWsClient = (deps: WsClientDeps) => {
   let disposed = false
   let activeTerminalId: string | null = null
 
-  const sendWs = (message: Record<string, unknown>): boolean => {
+  const sendFrame = (frame: string): boolean => {
     if (!ws || ws.readyState !== WS_OPEN) return false
     try {
-      ws.send(JSON.stringify(message))
+      ws.send(frame)
       return true
     } catch {
       return false
     }
+  }
+
+  const sendWs = (message: Record<string, unknown>): boolean => sendFrame(JSON.stringify(message))
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer === null) return
+    deps.clearTimeoutFn(reconnectTimer)
+    reconnectTimer = null
   }
 
   const scheduleReconnect = () => {
@@ -162,6 +205,10 @@ const createWsClient = (deps: WsClientDeps) => {
 
   function connectWs(): void {
     if (disposed) return
+    clearReconnectTimer()
+    const previous = ws
+    ws = null
+    closeSocketQuietly(previous)
     let socket: WebSocketLike
     try {
       socket = deps.createWs(buildKernelWsUrl(deps.baseUrl, deps.token, activeTerminalId))
@@ -170,29 +217,20 @@ const createWsClient = (deps: WsClientDeps) => {
       return
     }
     ws = socket
-    socket.onopen = () => {
-      if (disposed || ws !== socket) return
-      sendWs({ type: 'subscribe_terminal', node_id: activeTerminalId })
-      const isReconnect = connectedOnce
-      connectedOnce = true
-      if (isReconnect) for (const listener of [...reconnectListeners]) listener()
-    }
-    socket.onmessage = (event) => {
-      if (!disposed && ws === socket) dispatch(event.data)
-    }
-    socket.onerror = () => {
-      if (ws !== socket) return
-      try {
-        socket.close()
-      } catch {
-        // onclose drives reconnect.
-      }
-    }
-    socket.onclose = () => {
-      if (ws !== socket) return
-      ws = null
-      scheduleReconnect()
-    }
+    bindSocket(socket, {
+      isCurrent: (candidate) => !disposed && ws === candidate,
+      onOpen: () => {
+        sendWs({ type: 'subscribe_terminal', node_id: activeTerminalId })
+        const isReconnect = connectedOnce
+        connectedOnce = true
+        if (isReconnect) for (const listener of [...reconnectListeners]) listener()
+      },
+      onMessage: dispatch,
+      onClose: (closed) => {
+        if (ws === closed) ws = null
+        scheduleReconnect()
+      },
+    })
   }
 
   const setActiveTerminal = (node_id: string | null): Promise<void> => {
@@ -206,6 +244,7 @@ const createWsClient = (deps: WsClientDeps) => {
   const wsMembers = createWsMembers({
     call: deps.call,
     sendWs,
+    sendFrame,
     setActiveTerminal,
     eventListeners,
     preListenerBuffer,
@@ -223,17 +262,10 @@ const createWsClient = (deps: WsClientDeps) => {
     },
     dispose: () => {
       disposed = true
-      if (reconnectTimer !== null) {
-        deps.clearTimeoutFn(reconnectTimer)
-        reconnectTimer = null
-      }
+      clearReconnectTimer()
       const socket = ws
       ws = null
-      try {
-        socket?.close()
-      } catch {
-        // Ignore close errors during teardown.
-      }
+      closeSocketQuietly(socket)
       eventListeners.clear()
       reconnectListeners.clear()
       preListenerBuffer.length = 0
