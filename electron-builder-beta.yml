@@ -1,0 +1,16 @@
+# Beta packaging overlay: extends the stable config so electron-builder.yml stays untouched.
+extends: file:./electron-builder.yml
+appId: dev.agentstudio.app.beta
+productName: Agent Studio Beta
+files:
+  - resources/icon-beta.png
+  - resources/icon-beta.icns
+  - resources/icon-beta.ico
+mac:
+  icon: resources/icon-beta.icns
+win:
+  icon: resources/icon-beta.ico
+linux:
+  icon: resources/icon-beta.png
+nsis:
+  shortcutName: Agent Studio Beta

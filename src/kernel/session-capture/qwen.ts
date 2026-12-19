@@ -73,7 +73,10 @@ export const probeQwenRegistry = (
     if (hooks.isStaleCandidate(record.sessionId, mtimeMs)) continue
     const childPid = hooks.getChildPid?.() ?? null
     const isOwnPid = childPid != null && record.pid != null && record.pid === childPid
-    if (!isOwnPid && hooks.shouldDeferNewSession?.({ id: record.sessionId, mtimeMs })) {
+    if (
+      !isOwnPid &&
+      hooks.shouldDeferNewSession?.({ id: record.sessionId, mtimeMs, source: 'registry' })
+    ) {
       continue
     }
     if (isOwnPid) {

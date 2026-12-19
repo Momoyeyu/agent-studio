@@ -1,11 +1,10 @@
 import { FolderClosed, Plus } from 'lucide-react'
-import { memo, type RefObject, useCallback, useRef } from 'react'
+import { memo, type RefObject, useCallback } from 'react'
 import { Button, ResizeHandle, useToast } from '@/ui'
 import type {
   AgentNode,
   CommandPreset,
   NodeInteractionState,
-  NodeMovePosition,
   Project,
   Task,
 } from '../../../shared/types.ts'
@@ -32,7 +31,6 @@ interface AgentSidebarProps {
   onCollapseSidebar: () => void
   isMac: boolean
   onSelectNode: (nodeId: string) => void
-  onStartNode: (node: AgentNode) => void
   onRecruitNode: (node: AgentNode) => void
   onRecruitTopLevel: (task: Task) => void
   onOpenNodeSettings: (node: AgentNode) => void
@@ -81,7 +79,6 @@ type SidebarTaskContentProps = Pick<
   | 'onCollapseSidebar'
   | 'isMac'
   | 'onSelectNode'
-  | 'onStartNode'
   | 'onRecruitNode'
   | 'onRecruitTopLevel'
   | 'onOpenNodeSettings'
@@ -104,7 +101,6 @@ const SidebarTaskContent = ({
   onCollapseSidebar,
   isMac,
   onSelectNode,
-  onStartNode,
   onRecruitNode,
   onRecruitTopLevel,
   onOpenNodeSettings,
@@ -113,28 +109,18 @@ const SidebarTaskContent = ({
   onError,
 }: SidebarTaskContentProps) => {
   const toast = useToast()
-  const nodesRef = useRef(nodes)
-  nodesRef.current = nodes
   const taskId = task.id
   const { query, setQuery, attentionOnly, toggleAttention, filter, clearFilter } =
     useAgentSidebarFilter(taskId, nodes, presets, interactionsByNode)
   const collapse = useOrgTreeCollapse(taskId, nodes, interactionsByNode)
 
   const handleMove = useCallback(
-    async (node: AgentNode, target: AgentNode | null, position: NodeMovePosition) => {
-      const result = await api.moveNode(node.task_id, node.id, target ? target.id : null, position)
-      const movedToRoot =
-        !target || (position !== 'inside' && target.parent_id === null && node.parent_id !== null)
-      if (result.reordered_only) {
-        toast.success(`已调整 ${node.name} 的顺序`)
-      } else if (result.promoted_root || movedToRoot) {
+    async (node: AgentNode, target: AgentNode | null) => {
+      await api.moveNode(node.task_id, node.id, target ? target.id : null)
+      if (!target) {
         toast.success(`已将 ${node.name} 提升为顶层节点`)
       } else {
-        const parentName =
-          position === 'inside'
-            ? target.name
-            : (nodesRef.current.find((n) => n.id === target.parent_id)?.name ?? target.name)
-        toast.success(`已将 ${node.name} 移至 ${parentName} 下`)
+        toast.success(`已将 ${node.name} 移至 ${target.name} 下`)
       }
     },
     [toast]
@@ -144,10 +130,6 @@ const SidebarTaskContent = ({
   }, [])
   const handleRestart = useCallback(
     (node: AgentNode) => void api.restartNode(node.task_id, node.id).catch(onError),
-    [onError]
-  )
-  const handleStop = useCallback(
-    (node: AgentNode) => void api.stopNode(node.task_id, node.id).catch(onError),
     [onError]
   )
 
@@ -188,9 +170,7 @@ const SidebarTaskContent = ({
         onHandoffNode={onHandoffNode}
         onRename={handleRename}
         onMove={handleMove}
-        onStart={onStartNode}
         onRestart={handleRestart}
-        onStop={handleStop}
         onDelete={onDeleteNode}
       />
     </>

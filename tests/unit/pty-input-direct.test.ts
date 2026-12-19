@@ -1,0 +1,212 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { IPty } from '@lydell/node-pty'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StudioDb } from '../../src/kernel/db.ts'
+import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
+import { StudioService } from '../../src/kernel/service.ts'
+
+const BUSY_SCREEN = '✶ Thinking…\r\n❯ \r\n  esc to interrupt'
+const IDLE_SCREEN = '❯ '
+const TRUST_SCREEN = [
+  'Do you trust the files in this folder?',
+  '/workspace/demo',
+  '❯ 1. Yes, I trust this folder',
+  '  2. No, exit',
+  'Enter to confirm · Esc to exit',
+].join('\r\n')
+
+const dirs: string[] = []
+const dbs: StudioDb[] = []
+const managers: PtyManager[] = []
+
+const createHarness = async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'studio-direct-input-'))
+  dirs.push(rootDir)
+  const db = new StudioDb(':memory:')
+  dbs.push(db)
+  const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  managers.push(pty)
+  const service = new StudioService(db, pty, {
+    projects: () => {},
+    tasks: () => {},
+    nodes: () => {},
+    presets: () => {},
+  })
+  const written: string[] = []
+  let emitData: (data: string) => void = () => {}
+  vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockImplementation(async () => {
+    const proc = {
+      pid: process.pid,
+      cols: 100,
+      rows: 30,
+      resize: vi.fn(),
+      write: vi.fn((data: string) => {
+        written.push(data)
+      }),
+      kill: vi.fn(),
+      onData: vi.fn((cb: (data: string) => void) => {
+        emitData = cb
+        return { dispose: () => {} }
+      }),
+      onExit: vi.fn(() => ({ dispose: () => {} })),
+    }
+    return proc as unknown as IPty
+  })
+
+  const project = service.createProject({ name: 'direct', root_dir: rootDir })
+  const { task, root } = await service.createTask({
+    project_id: project.id,
+    name: 'direct-input',
+    preset_id: 'claude',
+  })
+  const worker = await service.recruit(
+    {
+      task_id: task.id,
+      parent_id: root.id,
+      name: 'worker',
+      preset_id: 'claude',
+      start: false,
+    },
+    root.id
+  )
+  written.length = 0
+  await pty.start(worker.id)
+
+  const renderScreen = async (screen: string) => {
+    emitData(`\x1b[2J\x1b[H\x1b[?2004h${screen}`)
+    await vi.advanceTimersByTimeAsync(40)
+  }
+
+  return { db, pty, service, task, root, worker, written, renderScreen }
+}
+
+describe('human direct PTY submit vs agent reliable submit', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(PtyProcessSupervisor.prototype, 'stop').mockResolvedValue()
+    vi.spyOn(PtyProcessSupervisor.prototype, 'killOrphan').mockImplementation(async () => {})
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    for (const pty of managers.splice(0)) await pty.stopAll()
+    for (const db of dbs.splice(0)) db.close()
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+    vi.restoreAllMocks()
+  })
+
+  it('writes a human Chat message to a busy node without waiting for prompt-ready and leaves unread at 0', async () => {
+    const { db, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(BUSY_SCREEN)
+
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '顺便补一条边界用例',
+    })
+    await vi.advanceTimersByTimeAsync(800)
+    const result = await pending
+
+    expect(result[0]?.delivery).toBe('delivered')
+    expect(written).toEqual(['\x1b[200~顺便补一条边界用例\x1b[201~', '\r'])
+    expect(db.getNode(worker.id)?.unread_count).toBe(0)
+  })
+
+  it('queues a human Chat message instead of writing when an interactive confirmation is open', async () => {
+    const { db, pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(TRUST_SCREEN)
+
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '确认后再看这个',
+    })
+    await vi.advanceTimersByTimeAsync(200)
+    const result = await pending
+
+    expect(result[0]?.delivery).toBe('queued')
+    expect(written).toEqual([])
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
+    expect(db.getNode(worker.id)?.unread_count).toBe(0)
+  })
+
+  it('queues a human Chat message while the user is composing in that terminal, then flushes after composing ends', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.setUserComposing(worker.id, true)
+
+    const result = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '等你打完字',
+    })
+    expect(result[0]?.delivery).toBe('queued')
+    expect(written).toEqual([])
+
+    pty.setUserComposing(worker.id, false)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(written).toEqual(['\x1b[200~等你打完字\x1b[201~', '\r'])
+  })
+
+  it('queues a human Chat message while the user has an in-progress draft in that terminal', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, 'git status')
+
+    const result = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '不要覆盖我的草稿',
+    })
+    expect(result[0]?.delivery).toBe('queued')
+    expect(written).toEqual(['git status'])
+  })
+
+  it('keeps agent-to-agent sends waiting for prompt readiness, wrapped in an envelope, and increments unread', async () => {
+    const { db, service, task, root, worker, written, renderScreen } = await createHarness()
+    await renderScreen(BUSY_SCREEN)
+
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: root.id,
+      targets: [worker.id],
+      kind: 'send',
+      body: '请汇报当前进度',
+    })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(written).toEqual([])
+
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(1000)
+    const result = await pending
+
+    expect(result[0]?.delivery).toBe('delivered')
+    expect(written).toHaveLength(2)
+    expect(written[0]?.startsWith('\x1b[200~<studio-message ')).toBe(true)
+    expect(written[0]).toContain('请汇报当前进度')
+    expect(written[1]).toBe('\r')
+    expect(db.getNode(worker.id)?.unread_count).toBe(1)
+
+    const systemPending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'system',
+      targets: [worker.id],
+      body: '[Agent Studio 交互待处理]',
+    })
+    await vi.advanceTimersByTimeAsync(800)
+    await systemPending
+    expect(db.getNode(worker.id)?.unread_count).toBe(2)
+  })
+})

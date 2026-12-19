@@ -65,6 +65,31 @@ export const resolveModelBadgeSummary = (
   return { display, sessionModel, startupDefault, startupLabel, explanation }
 }
 
+export interface ModelPickerRowState {
+  isSession: boolean
+  isStartupDefault: boolean
+  showStartupPin: boolean
+}
+
+export const resolveModelPickerRowState = (
+  rowId: string,
+  sessionModel: string | null,
+  startupDefault: string | null
+): ModelPickerRowState => {
+  const startupId = startupDefault ?? ''
+  const isSession = rowId === (sessionModel ?? startupId)
+  const isStartupDefault = rowId === startupId
+  return { isSession, isStartupDefault, showStartupPin: isStartupDefault && !isSession }
+}
+
+export const formatModelIdLabel = (id: string, maxLength = 30): string => {
+  const chars = [...id]
+  if (chars.length <= maxLength || maxLength < 3) return id
+  const headLength = Math.floor((maxLength - 1) * 0.45)
+  const tailLength = maxLength - 1 - headLength
+  return `${chars.slice(0, headLength).join('')}…${chars.slice(-tailLength).join('')}`
+}
+
 export const startupCommandSpecifiesModel = (
   command: string | null | undefined,
   brand = ''
@@ -86,9 +111,13 @@ export interface NodeSettingsDraft {
   model: string
   mode: PermissionMode
   startupCommand: string
+  keepAwake: boolean
 }
 
 export type NodeSettingsPatch = Omit<UpdateNodeSettingsInput, 'task_id' | 'target'>
+
+export const isNodeKeepAwake = (node: Pick<AgentNode, 'keep_awake'>): boolean =>
+  node.keep_awake === 1
 
 export const buildNodeSettingsPatch = (draft: NodeSettingsDraft): NodeSettingsPatch => {
   const startupCommand = draft.startupCommand.trim() || null
@@ -100,6 +129,7 @@ export const buildNodeSettingsPatch = (draft: NodeSettingsDraft): NodeSettingsPa
     model: usingCustomCommand ? null : draft.model.trim() || null,
     mode: usingCustomCommand ? 'default' : draft.mode,
     startup_command: startupCommand,
+    keep_awake: draft.keepAwake,
   }
 }
 

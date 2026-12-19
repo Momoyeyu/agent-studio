@@ -22,6 +22,7 @@ import {
 import { clearPendingHandoff, savePendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { locateSessionTranscripts } from './session-capture.ts'
+import { closeForeignOpenSegments } from './session-conflict.ts'
 
 const AGENT_HANDOFF_COOLDOWN_MS = 30_000
 
@@ -41,7 +42,7 @@ export interface HandoffHost {
   assertInteractionTargetAccess(
     callerId: string | null | undefined,
     target: AgentNode,
-    action: 'send keys to' | 'escalate' | 'switch',
+    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'restart',
     options?: { allowSelf?: boolean }
   ): void
   resolvePresetId(
@@ -263,6 +264,7 @@ export class HandoffCoordinator {
           ...restRollback,
           ...(rolledSession ? {} : { session_id: null }),
         })
+        closeForeignOpenSegments(host.db.db, prevNode.id)
         host.emit.nodes(plan.task.id, host.syncTaskManifest(plan.task))
         throw error
       }

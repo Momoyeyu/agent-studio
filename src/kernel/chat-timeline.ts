@@ -1,15 +1,22 @@
 import { type FSWatcher, watch } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
   ChatCapability,
   ChatHistoryPage,
   ChatSubscribeResult,
+  ChatTimelineItem,
   StudioEvent,
 } from '../shared/types.ts'
 import { ChatNodeState } from './chat-node-state.ts'
 import type { ParsedChatItem } from './chat-parsers.ts'
-import { locateSegmentTranscript, SUPPORTED_CHAT_BRANDS } from './chat-source.ts'
+import {
+  locateSegmentTranscript,
+  type SafeTranscriptFile,
+  SUPPORTED_CHAT_BRANDS,
+} from './chat-source.ts'
+import { isSqliteChatPath } from './chat-sqlite.ts'
 import { ensureNodeSessionSegment, onSessionSegmentTransition } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
 
@@ -18,11 +25,17 @@ const MAX_PAGE_SIZE = 200
 const POLL_MS = 500
 const DEBOUNCE_MS = 200
 const FLUSH_MS = 100
+const FALLBACK_SCREEN_LINES = 120
+
+const usesFallbackScreen = (capability: ChatCapability): boolean =>
+  capability === 'terminal_fallback' || capability === 'waiting'
 
 interface NodeWatchers {
   watcher: FSWatcher | null
   debounceTimer: NodeJS.Timeout | null
   flushTimer: NodeJS.Timeout | null
+  capability: ChatCapability
+  lastScreen: string
 }
 
 export class ChatTimelineService {
@@ -64,7 +77,13 @@ export class ChatTimelineService {
     if (!state) {
       state = new ChatNodeState(nodeId, node.task_id, this.service)
       this.states.set(nodeId, state)
-      this.watchers.set(nodeId, { watcher: null, debounceTimer: null, flushTimer: null })
+      this.watchers.set(nodeId, {
+        watcher: null,
+        debounceTimer: null,
+        flushTimer: null,
+        capability: 'unsupported',
+        lastScreen: '',
+      })
       state.loadOlder(DEFAULT_PAGE_SIZE)
       this.startPolling()
     } else {
@@ -77,12 +96,24 @@ export class ChatTimelineService {
     }
     this.pollNode(state)
     const { capability, reason } = this.detectCapability(node, state)
+    const entry = this.watchers.get(nodeId)
+    if (entry) entry.capability = capability
+    const fallbackScreen = this.readFallbackScreen(nodeId, capability)
+    if (entry) entry.lastScreen = fallbackScreen
+    state.segmentsDirty = false
+    state.pending = []
+    state.pendingIds.clear()
+    if (entry?.flushTimer) {
+      clearTimeout(entry.flushTimer)
+      entry.flushTimer = null
+    }
     return {
       node_id: nodeId,
       capability,
       ...(reason ? { reason } : {}),
       segments: state.segments,
       page: state.tailPage(),
+      ...(fallbackScreen ? { fallback_screen: fallbackScreen } : {}),
     }
   }
 
@@ -97,7 +128,13 @@ export class ChatTimelineService {
     ensureNodeSessionSegment(this.service.db.db, node)
     const state = this.states.get(nodeId) ?? new ChatNodeState(nodeId, node.task_id, this.service)
     const count = Math.min(Math.max(limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE)
-    return state.historyPage(beforeSeq, count)
+    const hadItems = state.items.length > 0
+    const page = state.historyPage(beforeSeq, count)
+    if (!hadItems && this.states.has(nodeId) && state.items.length > 0) {
+      this.enqueuePending(state, state.items)
+      this.scheduleFlush(state)
+    }
+    return page
   }
 
   dispose(): void {
@@ -123,18 +160,37 @@ export class ChatTimelineService {
       state.switchSegment(latest)
       this.scheduleFlush(state)
     }
+    if (state.refreshOutgoingDeliveries()) this.scheduleFlush(state)
+    const entry = this.watchers.get(state.nodeId)
     const active = state.activeSegment
-    if (!active) return
-    if (!state.tailer) {
-      const file = locateSegmentTranscript(this.service.db, node, active)
-      if (file) {
-        if (state.items.length === 0) state.loadOlder(DEFAULT_PAGE_SIZE)
-        else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
-        state.attachTailer(active, file)
-        this.watchFile(state, file.path)
+    if (active) {
+      if (!state.tailer) {
+        const file = locateSegmentTranscript(this.service.db, node, active)
+        if (file) {
+          if (state.items.length === 0) {
+            const loaded = state.loadOlder(DEFAULT_PAGE_SIZE)
+            this.enqueuePending(state, loaded)
+            if (loaded.length > 0) this.scheduleFlush(state)
+          } else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
+          state.attachTailer(active, file)
+          if (entry) entry.capability = 'jsonl'
+          this.watchFile(state, file)
+        }
       }
+      this.flushTailer(state)
     }
-    this.flushTailer(state)
+    if (entry?.capability === 'unsupported') {
+      entry.capability = this.detectCapability(node, state).capability
+    }
+    if (entry && usesFallbackScreen(entry.capability)) {
+      if (this.readFallbackScreen(state.nodeId, entry.capability) !== entry.lastScreen)
+        this.scheduleFlush(state)
+    }
+  }
+
+  private readFallbackScreen(nodeId: string, capability: ChatCapability): string {
+    if (!usesFallbackScreen(capability) || !this.service.pty.liveNodes.has(nodeId)) return ''
+    return this.service.pty.getRenderedScreen(nodeId, FALLBACK_SCREEN_LINES)
   }
 
   private flushTailer(state: ChatNodeState): void {
@@ -142,14 +198,13 @@ export class ChatTimelineService {
     if (!state.tailer || !active) return
     const inc = state.tailer.readIncrement()
     if (inc.reset) {
+      const isCompact = inc.reset === 'compact'
       const divider: ParsedChatItem = {
         sourceId: `reset-${Date.now()}`,
         kind: 'system',
         created_at: Date.now(),
-        text:
-          inc.reset === 'compact'
-            ? '会话已被压缩，继续展示最新记录'
-            : '会话记录已被重写，继续展示最新记录',
+        text: isCompact ? '' : '会话记录已被重写，继续展示最新记录',
+        ...(isCompact ? { divider: { kind: 'compact' as const } } : {}),
       }
       state.appendParsed(active, [divider, ...inc.items])
       this.flushPending(state)
@@ -192,20 +247,40 @@ export class ChatTimelineService {
       : { capability: 'unsupported', reason: '当前节点没有可识别的结构化对话记录' }
   }
 
-  private watchFile(state: ChatNodeState, filePath: string): void {
+  private watchFile(state: ChatNodeState, file: SafeTranscriptFile): void {
     const entry = this.watchers.get(state.nodeId)
     if (!entry) return
+    entry.watcher?.close()
+    entry.watcher = null
+    const schedulePoll = () => {
+      if (entry.debounceTimer) return
+      entry.debounceTimer = setTimeout(() => {
+        entry.debounceTimer = null
+        if (this.states.get(state.nodeId) === state) this.pollNode(state)
+      }, DEBOUNCE_MS)
+      entry.debounceTimer.unref()
+    }
     try {
-      entry.watcher = watch(filePath, { persistent: false }, () => {
-        if (entry.debounceTimer) return
-        entry.debounceTimer = setTimeout(() => {
-          entry.debounceTimer = null
-          if (this.states.get(state.nodeId) === state) this.pollNode(state)
-        }, DEBOUNCE_MS)
-        entry.debounceTimer.unref()
+      if (!isSqliteChatPath(file.realPath)) {
+        entry.watcher = watch(file.path, { persistent: false }, schedulePoll)
+        return
+      }
+      const base = basename(file.realPath)
+      const watchedNames = new Set([base, `${base}-wal`, `${base}-shm`])
+      entry.watcher = watch(dirname(file.realPath), { persistent: false }, (_event, filename) => {
+        if (filename !== null && !watchedNames.has(filename.toString())) return
+        schedulePoll()
       })
     } catch {
       entry.watcher = null
+    }
+  }
+
+  private enqueuePending(state: ChatNodeState, items: readonly ChatTimelineItem[]): void {
+    for (const item of items) {
+      if (state.pendingIds.has(item.id)) continue
+      state.pendingIds.add(item.id)
+      state.pending.push(item)
     }
   }
 
@@ -227,7 +302,12 @@ export class ChatTimelineService {
     }
     const segmentsDirty = state.segmentsDirty
     state.segmentsDirty = false
-    if (state.pending.length === 0 && !segmentsDirty) return
+    const capability = entry?.capability ?? 'unsupported'
+    const screen = entry ? this.readFallbackScreen(state.nodeId, capability) : ''
+    const screenChanged =
+      entry !== undefined && usesFallbackScreen(capability) && screen !== entry.lastScreen
+    if (screenChanged && entry) entry.lastScreen = screen
+    if (state.pending.length === 0 && !segmentsDirty && !screenChanged) return
     const items = [...state.pending]
     state.pending = []
     state.pendingIds.clear()
@@ -237,6 +317,7 @@ export class ChatTimelineService {
       task_id: state.taskId,
       items,
       ...(segmentsDirty ? { segments: state.segments } : {}),
+      ...(screenChanged ? { fallback_screen: screen } : {}),
     })
   }
 

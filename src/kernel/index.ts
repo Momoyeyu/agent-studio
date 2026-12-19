@@ -4,9 +4,10 @@ import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AgentNode, StudioEvent } from '../shared/types.ts'
+import { AutoSleepController } from './auto-sleep.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
-import { DaemonController, isDaemonMode } from './daemon-state.ts'
 import { StudioDb } from './db.ts'
+import { createInitialViewportGate } from './initial-viewport.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
 import {
   cliBinDir,
@@ -54,7 +55,6 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
     interactionCleared: (nodeId, taskId) =>
       broadcast({ type: 'interaction_cleared', node_id: nodeId, task_id: taskId }),
     recovery: (status) => broadcast({ type: 'recovery', status }),
-    daemon: (status) => broadcast({ type: 'daemon', status }),
   }
   return {
     events,
@@ -70,20 +70,18 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
 const createShutdown = (input: {
   db: StudioDb
   pty: PtyManager
+  autoSleep: AutoSleepController
   service: StudioService
   recovery: RecoveryManager
-  daemon: DaemonController
   server: ControlServerHandle
   releaseLock: () => void
 }): (() => Promise<void>) => {
   let shutdownPromise: Promise<void> | null = null
   return () => {
     shutdownPromise ??= (async () => {
-      input.daemon.close()
-      input.recovery.stop()
-      disposeInspectionServices(input.service)
-      // Stop accepting new RPC/WS connections and reject new PTY starts before tearing down.
-      const closingServer = input.server.close()
+      // Flip the shutdown guard and capture the recovery snapshot in the same synchronous turn
+      // so no PTY onExit can slip between the snapshot and stopAll and be misrecorded as a crash.
+      input.autoSleep.stop()
       input.pty.lifecycle.beginShutdown()
       let snapshot: ReturnType<PtyManager['captureShutdownRecoverySnapshot']> = []
       try {
@@ -93,14 +91,11 @@ const createShutdown = (input: {
       } catch {
         // Best-effort recovery snapshot before graceful teardown.
       }
+      input.recovery.stop()
+      disposeInspectionServices(input.service)
+      // Stop accepting new RPC/WS connections before tearing down PTYs.
+      const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })
-      // Graceful stop flushes late /clear or newly captured transcripts; persist the final IDs.
-      for (const entry of snapshot) {
-        const finalSessionId = input.db.getNode(entry.node_id)?.session_id ?? null
-        if (finalSessionId !== entry.session_id) {
-          input.db.updateRecoveryEntry(entry.node_id, { session_id: finalSessionId })
-        }
-      }
       await closingServer
       input.pty.lifecycle.markClosed()
       input.db.close()
@@ -135,9 +130,8 @@ export const bootstrapKernel = async (
     dbPath?: string
     masterToken?: string
     autoRestore?: boolean
-    daemonMode?: boolean
     recoveryOptions?: RecoveryManagerOptions
-    onDetachStdin?: () => void
+    initialViewportWaitMs?: number
     onShutdownRequest?: () => void
   } = {}
 ) => {
@@ -170,6 +164,7 @@ export const bootstrapKernel = async (
   syncRuntime()
 
   const bus = createEventBroadcaster(db, syncRuntime)
+  const initialViewport = createInitialViewportGate(options.initialViewportWaitMs)
   let serverUrl = ''
   let service!: StudioService
   const pty = new PtyManager(
@@ -187,6 +182,9 @@ export const bootstrapKernel = async (
       onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
       onDraftRestored: (nodeId, taskId, chars) =>
         bus.broadcast({ type: 'draft_restored', node_id: nodeId, task_id: taskId, chars }),
+      onTerminalResize: () => initialViewport.notifyResize(),
+      onSessionIssue: (nodeId, issue, holderName) =>
+        service.handleSessionIssue(nodeId, issue, holderName),
     },
     createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl)
   )
@@ -197,46 +195,47 @@ export const bootstrapKernel = async (
     options.recoveryOptions
   )
   service = new StudioService(db, pty, bus.events, recovery)
-  const daemon = new DaemonController({
+  const autoSleep = new AutoSleepController({
     db,
-    pty,
-    recovery,
-    dbPath,
-    broadcast: (status) => bus.events.daemon?.(status),
-    onNodesChanged: (taskId) => bus.events.nodes(taskId),
-    onDetach: options.onDetachStdin,
-    requestShutdown: () => options.onShutdownRequest?.(),
+    liveNodes: pty.liveNodes,
+    screen: pty.screen,
+    lifecycle: pty.lifecycle,
+    sessions: pty.sessions,
+    wakes: pty.wakes,
+    disconnects: pty.disconnects,
+    stopNode: (nodeId) => pty.stop(nodeId),
+    getSettings: () => db.getRecoverySettings(),
   })
-  service.daemonStatus = () => daemon.status()
+  autoSleep.start()
 
   const server = await startControlServer({
     service,
     masterToken,
-    daemon,
     onShutdown: () => options.onShutdownRequest?.(),
   })
   serverUrl = server.url
   bus.bind(server)
-  if (options.daemonMode) {
-    daemon.register(server.url, masterToken)
-  }
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {
-      void recovery.start({ auto: true })
+      const startAutoRecovery = async () => {
+        if (db.listRecoveryEntries().length > 0) await initialViewport.wait()
+        await recovery.start({ auto: true })
+      }
+      void startAutoRecovery()
     })
   }
 
   return {
     db,
     pty,
+    autoSleep,
     service,
     recovery,
-    daemon,
     server,
     masterToken,
     binDir: shimDir,
-    shutdown: createShutdown({ db, pty, service, recovery, daemon, server, releaseLock }),
+    shutdown: createShutdown({ db, pty, autoSleep, service, recovery, server, releaseLock }),
   }
 }
 
@@ -256,10 +255,8 @@ export const isKernelMainEntry = (argv1: string | undefined, importMetaUrl: stri
 const isMain = isKernelMainEntry(process.argv[1], import.meta.url)
 
 if (isMain) {
-  const daemonMode = isDaemonMode()
   let shuttingDown = false
   let shutdownFn: () => Promise<void> = async () => {}
-  let detachStdin: (() => void) | undefined
   const shutdown = async () => {
     if (shuttingDown) return
     shuttingDown = true
@@ -275,8 +272,6 @@ if (isMain) {
   let kernel: Awaited<ReturnType<typeof bootstrapKernel>>
   try {
     kernel = await bootstrapKernel({
-      daemonMode,
-      onDetachStdin: () => detachStdin?.(),
       onShutdownRequest: () => void shutdown(),
     })
   } catch (error) {
@@ -287,27 +282,18 @@ if (isMain) {
     throw error
   }
   shutdownFn = kernel.shutdown
-  if (daemonMode) {
-    // Parent Electron may exit while the daemon stays resident; never crash on EPIPE.
-    process.stdout.on('error', () => undefined)
-    process.stderr.on('error', () => undefined)
-  }
+  process.stdout.on('error', () => undefined)
   process.stdout.write(
     `${JSON.stringify({
       type: 'studio-kernel-ready',
       url: kernel.server.url,
-      ...(daemonMode ? {} : { token: kernel.masterToken }),
+      token: kernel.masterToken,
     })}\n`
   )
   process.on('SIGINT', () => void shutdown())
   process.on('SIGTERM', () => void shutdown())
   if (process.stdin instanceof Socket) {
     const onStdinEnd = () => void shutdown()
-    detachStdin = () => {
-      process.stdin.off('end', onStdinEnd)
-      process.stdin.off('close', onStdinEnd)
-      process.stdin.pause()
-    }
     process.stdin.on('end', onStdinEnd)
     process.stdin.on('close', onStdinEnd)
     process.stdin.resume()

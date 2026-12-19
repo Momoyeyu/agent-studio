@@ -7,7 +7,6 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
-  DaemonStatus,
   HandoffNodeInput,
   HandoffNodeResult,
   MessageKind,
@@ -15,7 +14,6 @@ import type {
   NodeInteractionState,
   NodeKeyInput,
   NodeKeyResult,
-  NodeMovePosition,
   PermissionMode,
   Project,
   ProjectGitInfo,
@@ -24,6 +22,7 @@ import type {
   RecoveryStatus,
   RecruitInput,
   SendMessageInput,
+  SessionIssue,
   StudioMessage,
   StudioSnapshot,
   Task,
@@ -31,6 +30,7 @@ import type {
   WorktreeInspectResult,
 } from '../shared/types.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
+import { reconcileChatDraftPresence, setChatDraftPresence } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
@@ -40,6 +40,8 @@ import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
+import { releaseNodeSessionConflict } from './session-conflict-release.ts'
+import { clearNodeSessionForFreshStart, notifyParentSessionIssue } from './session-issue.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
 import { finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
@@ -51,6 +53,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
+import type { WakeDelivery } from './wake-delivery.ts'
 import { cleanupManagedWorktrees, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
@@ -83,7 +86,6 @@ export class StudioService {
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
-  daemonStatus?: () => DaemonStatus
 
   constructor(
     readonly db: StudioDb,
@@ -98,7 +100,6 @@ export class StudioService {
       interaction?: (state: NodeInteractionState) => void
       interactionCleared?: (nodeId: string, taskId?: string) => void
       recovery?: (status: RecoveryStatus) => void
-      daemon?: (status: DaemonStatus) => void
     },
     private readonly recoveryManager?: RecoveryManager
   ) {}
@@ -111,6 +112,10 @@ export class StudioService {
       )
     }
     return this.fallbackRecovery
+  }
+
+  private get wakeDelivery(): WakeDelivery {
+    return this.pty.wakes
   }
 
   private get handoffCoordinator(): HandoffCoordinator {
@@ -154,10 +159,9 @@ export class StudioService {
     return node
   }
 
-  terminalInput(nodeId: string, data: string, callerId?: string | null): { ok: true } {
+  terminalInput(nodeId: string, data: string, callerId?: string | null): Promise<{ ok: true }> {
     this.assertNodeInCallerScope(nodeId, callerId)
-    this.pty.writeInput(nodeId, data)
-    return { ok: true }
+    return this.wakeDelivery.sendTerminalInput(nodeId, data)
   }
 
   setTerminalComposing(nodeId: string, composing: boolean, callerId?: string | null): { ok: true } {
@@ -225,7 +229,6 @@ export class StudioService {
       presets,
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
-      ...(this.daemonStatus ? { daemon: this.daemonStatus() } : {}),
       kernel_boot_id: this.pty.kernelBootId,
     }
   }
@@ -265,14 +268,6 @@ export class StudioService {
     const existing = this.interactions.get(nodeId)
     const samePrompt = this.activeInteractionKeys.get(nodeId) === key && Boolean(existing)
     const now = Date.now()
-    const shouldNotifyParent =
-      Boolean(node.parent_id) && !(samePrompt && existing?.notified_parent_at)
-    let notifiedParentAt: number | null = null
-    if (samePrompt && existing) {
-      notifiedParentAt = existing.notified_parent_at
-    } else if (shouldNotifyParent) {
-      notifiedParentAt = now
-    }
     const next: NodeInteractionState = {
       id: samePrompt && existing ? existing.id : randomUUID(),
       task_id: node.task_id,
@@ -282,40 +277,20 @@ export class StudioService {
       excerpt: detected.excerpt,
       detected_at: samePrompt && existing ? existing.detected_at : now,
       updated_at: now,
-      notified_parent_at: notifiedParentAt,
+      // Never auto-inject interaction alerts into a parent PTY; parents inspect via status/peek.
+      notified_parent_at: null,
       escalated_to_user: samePrompt && existing ? existing.escalated_to_user : false,
       escalation_note: samePrompt && existing ? existing.escalation_note : null,
     }
     this.activeInteractionKeys.set(nodeId, key)
     this.interactions.set(nodeId, next)
     this.emit.interaction?.(next)
-
-    if (shouldNotifyParent && node.parent_id) {
-      const summary = detected.excerpt.split('\n').slice(0, 3).join(' / ').slice(0, 220)
-      const body = [
-        `[Agent Studio 交互待处理] 下级节点 @${node.name} (${node.id}) 正在等待交互：${detected.label}。`,
-        `画面摘要：${summary}`,
-        `请先运行 \`studio peek @${node.name}\` 查看完整画面，再按任务上下文自主判断：`,
-        `- 若可安全代为确认/回答：使用 \`studio keys @${node.name} <key...>\` 或 \`studio respond @${node.name} "<回答>"\`（可加 --keys "down,enter" 先导航）。`,
-        `- 若涉及登录认证、目录信任、敏感权限或需要用户拍板：运行 \`studio escalate @${node.name} "<原因>"\` 上报用户。`,
-      ].join('\n')
-      void this.send(
-        {
-          task_id: node.task_id,
-          from_node_id: null,
-          targets: [node.parent_id],
-          body,
-          kind: 'system',
-        },
-        { autoStart: false }
-      ).catch(() => {})
-    }
   }
 
   assertInteractionTargetAccess(
     callerId: string | null | undefined,
     target: AgentNode,
-    action: 'send keys to' | 'escalate' | 'switch',
+    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'restart',
     options: { allowSelf?: boolean } = {}
   ) {
     if (!callerId) return
@@ -698,25 +673,24 @@ export class StudioService {
     taskId: string,
     target: string,
     destination: string | null,
-    callerId?: string | null,
-    position: NodeMovePosition = 'inside'
-  ): { task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean } {
+    callerId?: string | null
+  ): { task: Task; node: AgentNode; promoted_root: boolean } {
     const source = this.resolveNode(taskId, target, callerId)
     const dest = destination ? this.resolveNode(taskId, destination, callerId) : null
-    const { task, node, promotedRoot, reorderedOnly, anchorChanged } = this.db.reparentNode(
+    const { task, node, promotedRoot, anchorChanged } = this.db.reparentNode(
       taskId,
       source.id,
-      dest?.id ?? null,
-      position
+      dest?.id ?? null
     )
     this.emit.nodes(taskId, this.syncTaskManifest(task))
     if (anchorChanged) this.emit.tasks(task.project_id)
-    return { task, node, promoted_root: promotedRoot, reordered_only: reorderedOnly }
+    return { task, node, promoted_root: promotedRoot }
   }
 
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
-    await this.pty.start(node.id)
+    this.assertInteractionTargetAccess(callerId, node, 'start')
+    await this.wakeDelivery.wake(node.id, { allowSessionIssue: true, waitReady: false })
     const updated = this.requireNode(node.id)
     this.emit.nodes(node.task_id)
     return updated
@@ -729,16 +703,22 @@ export class StudioService {
     options?: { applyModelOverride?: boolean }
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
+    this.assertInteractionTargetAccess(callerId, node, 'restart')
+    this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
     await this.pty.start(node.id, options)
     return this.requireNode(node.id)
   }
 
-  async stopNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
-    const node = this.resolveNode(taskId, target, callerId)
-    await this.pty.stop(node.id)
-    this.clearInteractionState(node.id)
-    return this.requireNode(node.id)
+  handleSessionIssue(nodeId: string, issue: SessionIssue, holderName?: string): void {
+    const node = this.db.getNode(nodeId)
+    if (!node) return
+    notifyParentSessionIssue(this.db, node, issue, holderName)
+    this.emit.nodes(node.task_id)
+  }
+
+  async releaseSessionConflict(taskId: string, target: string): Promise<AgentNode> {
+    return releaseNodeSessionConflict(this, taskId, target)
   }
 
   async setNodeSession(
@@ -749,20 +729,23 @@ export class StudioService {
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target)
     const nextSessionId = sessionId?.trim() || null
+    const wasLive = this.pty.isLive(node.id)
     // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
-    if (restart || this.pty.isLive(node.id)) await this.pty.stop(node.id)
+    if (restart || wasLive) await this.pty.stop(node.id)
     const claim = nextSessionId
-      ? claimNodeSession(this.db, node.id, nextSessionId)
+      ? claimNodeSession(this.db, node.id, nextSessionId, { transfer: true })
       : { ok: true as const, changed: false }
     if (!claim.ok) {
       if (claim.reason === 'claimed') {
         this.pty.appendNotice(node, `该会话正被节点 ${claim.holder.name} 使用，已保留原归属`)
       }
-      if (restart) await this.pty.start(node.id)
+      if (restart || wasLive) await this.pty.start(node.id)
       return this.requireNode(node.id)
     }
-    const patch: Parameters<StudioDb['updateNode']>[1] = nextSessionId ? {} : { session_id: null }
-    if (nextSessionId) {
+    const patch: Parameters<StudioDb['updateNode']>[1] = {}
+    if (!nextSessionId) {
+      clearNodeSessionForFreshStart(this.db, node)
+    } else {
       const synced = syncStartupCommandSessionId(this.db, node, nextSessionId)
       if (synced) patch.startup_command = synced
     }
@@ -772,7 +755,7 @@ export class StudioService {
     if (Object.keys(patch).length > 0) this.db.updateNode(node.id, patch)
     const task = this.db.getTask(taskId)
     this.emit.nodes(taskId, task ? this.syncTaskManifest(task) : null)
-    if (restart) await this.pty.start(node.id)
+    if (restart || wasLive) await this.pty.start(node.id)
     return this.requireNode(node.id)
   }
 
@@ -900,54 +883,18 @@ export class StudioService {
         kind,
         body: input.body,
       })
-      this.db.incrementUnread(target.id, 1)
-      if (input.interrupt && this.pty.isLive(target.id)) {
-        await this.pty.interrupt(target.id)
-      }
-      if (!this.pty.isLive(target.id) && options.autoStart) {
-        await this.pty.start(target.id)
-      }
-      if (!this.pty.isLive(target.id)) {
-        results.push({
-          node_id: target.id,
-          name: target.name,
-          delivery: 'queued',
-          reason: 'node_not_running',
-        })
-        continue
-      }
-      try {
-        const delivery = await this.pty.submitPrompt(target.id, payload, {
+      if (fromNode || kind === 'system') this.db.incrementUnread(target.id, 1)
+      results.push(
+        await this.wakeDelivery.deliverMessage({
+          target,
+          messageId: msg.id,
+          payload,
+          fromNode,
+          kind,
           interrupt: input.interrupt === true,
-          onDelivered: () => {
-            this.db.setMessageDelivery(msg.id, 'delivered')
-            this.emit.nodes(input.task_id)
-          },
-          onFailed: () => {
-            this.db.setMessageDelivery(msg.id, 'failed')
-            this.emit.nodes(input.task_id)
-          },
+          autoStart: options.autoStart,
         })
-        if (delivery === 'delivered') {
-          this.db.setMessageDelivery(msg.id, 'delivered')
-          results.push({ node_id: target.id, name: target.name, delivery: 'delivered' })
-        } else {
-          results.push({
-            node_id: target.id,
-            name: target.name,
-            delivery: 'queued',
-            reason: 'user_typing',
-          })
-        }
-      } catch (error) {
-        this.db.setMessageDelivery(msg.id, 'failed')
-        results.push({
-          node_id: target.id,
-          name: target.name,
-          delivery: 'failed',
-          reason: error instanceof Error ? error.message : String(error),
-        })
-      }
+      )
     }
     this.emit.nodes(input.task_id)
     return results
@@ -964,6 +911,20 @@ export class StudioService {
   markRead(taskId: string, nodeId: string) {
     this.db.markNodeRead(nodeId)
     this.emit.nodes(taskId)
+  }
+
+  syncChatDraft(nodeId: string, hasDraft: boolean): void {
+    const node = this.requireNode(nodeId)
+    setChatDraftPresence(this.db.db, node.id, node.task_id, hasDraft)
+  }
+
+  reconcileChatDrafts(nodeIds: readonly string[]): void {
+    const present = new Map<string, string>()
+    for (const nodeId of nodeIds) {
+      const node = this.db.getNode(nodeId)
+      if (node) present.set(node.id, node.task_id)
+    }
+    reconcileChatDraftPresence(this.db.db, present)
   }
 
   listProjectTaskSummaries(projectId: string, currentTaskId: string | null): ProjectTaskListResult {

@@ -18,13 +18,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
+  StatusDot,
 } from '@/ui'
 import type { Project, Task } from '../../../shared/types.ts'
 import {
+  type AggregateDotStatus,
   formatBadgeCount,
-  getTaskStatusSlot,
+  resolveAggregateStatus,
   type TaskAttentionSummary,
 } from '../workspace-badges.ts'
+
+const AGGREGATE_STATUS_LABELS: Record<AggregateDotStatus, string> = {
+  escalated: '有 Agent 需要决策',
+  exited: '有 Agent 出错退出',
+  running: '有 Agent 工作中',
+  starting: '有 Agent 正在启动',
+  idle: '全部空闲',
+  stopped: '全部离线',
+}
 
 interface TaskSwitcherProps {
   project: Project
@@ -39,43 +50,29 @@ interface TaskSwitcherProps {
 
 const TaskStatusIndicator = ({ summary }: { summary: TaskAttentionSummary | undefined }) => {
   if (!summary) return null
-  const slot = getTaskStatusSlot(summary)
-  if (!slot) return null
-  if (slot === 'escalated') {
-    return (
-      <span title={`${summary.escalated} 个 Agent 需要你决策`} className="inline-flex shrink-0">
-        <span aria-hidden="true" className="h-2 w-2 rounded-full bg-warning" />
-        <span className="sr-only">有 Agent 需要决策</span>
-      </span>
-    )
-  }
-  if (slot === 'interaction') {
-    return (
-      <span title={`${summary.interaction} 个 Agent 等待交互`} className="inline-flex shrink-0">
+  const status = resolveAggregateStatus(summary)
+  if (!status) return null
+  const label =
+    status === 'escalated'
+      ? `${summary.escalated} 个 Agent 需要你决策`
+      : AGGREGATE_STATUS_LABELS[status]
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5" title={label}>
+      {summary.interaction > 0 && status !== 'escalated' && (
         <MessageCircleQuestion
           size={13}
           strokeWidth={1.75}
           aria-hidden="true"
           className="text-muted"
         />
-        <span className="sr-only">有 Agent 等待交互</span>
-      </span>
-    )
-  }
-  if (slot === 'exited') {
-    return (
-      <span title={`${summary.exited} 个 Agent 异常退出`} className="inline-flex shrink-0">
-        <span aria-hidden="true" className="h-2 w-2 rounded-full bg-exited" />
-        <span className="sr-only">有 Agent 异常退出</span>
-      </span>
-    )
-  }
-  return (
-    <span
-      title="运行中"
-      aria-hidden="true"
-      className="h-1.5 w-1.5 shrink-0 rounded-full bg-running"
-    />
+      )}
+      {status === 'escalated' ? (
+        <span aria-hidden="true" className="h-2 w-2 rounded-full bg-warning" />
+      ) : (
+        <StatusDot status={status} size="sm" title={label} />
+      )}
+      <span className="sr-only">{label}</span>
+    </span>
   )
 }
 

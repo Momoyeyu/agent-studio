@@ -1,5 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -13,6 +21,7 @@ import type { AgentNode, Project, RecoveryStatus, Task } from '../../src/shared/
 type Kernel = Awaited<ReturnType<typeof bootstrapKernel>>
 
 const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
+const fakeClaudePath = resolve(import.meta.dirname, '../fixtures/fake-claude-cli.mjs')
 const kernelEntry = resolve(import.meta.dirname, '../../src/kernel/index.ts')
 
 const tempDirs: string[] = []
@@ -108,6 +117,7 @@ const bootKernel = async (
     dbPath,
     masterToken: 'rec-e2e-master-token',
     autoRestore: options.autoRestore ?? true,
+    initialViewportWaitMs: 0,
     recoveryOptions: options.recoveryOptions ?? {
       concurrency: 3,
       staggerMs: 20,
@@ -355,6 +365,166 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     expect(k2.db.getRecoveryEntry(busyNoSession.id)?.state).toBe('restored')
   }, 30000)
 
+  it('same-cwd multi-task and shared-worktree nodes keep their own session_id across stop_all shutdown and recovery', async () => {
+    const home = makeDir('studio-rec-samecwd-home-')
+    const rootDir = realpathSync(makeDir('studio-rec-samecwd-root-'))
+    const worktreeDir = realpathSync(makeDir('studio-rec-samecwd-wt-'))
+    const stateDir = makeDir('studio-rec-samecwd-state-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    const dbPath = join(home, 'same-cwd.db')
+
+    const k1 = await bootKernel(dbPath, stateDir, { autoRestore: false })
+    k1.service.upsertPreset({
+      id: 'rec-claude',
+      base_preset_id: 'claude',
+      display_name: 'rec-claude',
+      command: process.execPath,
+      args: [fakeClaudePath],
+      env: {
+        HOME: home,
+        FAKE_CLAUDE_SKIP_WRITE: JSON.stringify(['gamma-unbound']),
+        FAKE_CLAUDE_EXIT_DELAYS: JSON.stringify({
+          'alpha-owner': 10,
+          'wt-owner': 10,
+          'beta-peer': 250,
+          'gamma-unbound': 250,
+          'wt-peer': 250,
+        }),
+      },
+    })
+
+    const project = k1.service.createProject({ name: 'same-cwd-p', root_dir: rootDir })
+    const { task: t1, root: alpha } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'task-alpha',
+      preset_id: 'rec-claude',
+      root_name: 'alpha-owner',
+    })
+    await waitFor(() => Boolean(k1.db.getNode(alpha.id)?.session_id))
+
+    const { root: beta } = await k1.service.createTask({
+      project_id: project.id,
+      name: 'task-beta',
+      preset_id: 'rec-claude',
+      root_name: 'beta-peer',
+    })
+    await waitFor(() => Boolean(k1.db.getNode(beta.id)?.session_id))
+
+    const gamma = await k1.service.recruit({
+      task_id: t1.id,
+      parent_id: alpha.id,
+      name: 'gamma-unbound',
+      preset_id: 'rec-claude',
+    })
+    const wtOwner = await k1.service.recruit({
+      task_id: t1.id,
+      parent_id: alpha.id,
+      name: 'wt-owner',
+      preset_id: 'rec-claude',
+      cwd: worktreeDir,
+    })
+    const wtPeer = await k1.service.recruit({
+      task_id: t1.id,
+      parent_id: alpha.id,
+      name: 'wt-peer',
+      preset_id: 'rec-claude',
+      cwd: worktreeDir,
+    })
+    const delta = await k1.service.recruit({
+      task_id: t1.id,
+      parent_id: alpha.id,
+      name: 'delta-stopped',
+      preset_id: 'rec-claude',
+    })
+
+    const liveNodes = [alpha, beta, gamma, wtOwner, wtPeer, delta]
+    await waitFor(() =>
+      liveNodes.every((n) => n.id === gamma.id || Boolean(k1.db.getNode(n.id)?.session_id))
+    )
+    await waitFor(() =>
+      liveNodes.every((n) => k1.pty.getHistory(n).includes(`FAKE CLAUDE READY ${n.name}`))
+    )
+    expect(k1.db.getNode(gamma.id)?.session_id ?? null).toBeNull()
+
+    await k1.pty.stop(delta.id, { graceful: true })
+    const deltaSession = k1.db.getNode(delta.id)?.session_id
+    expect(deltaSession).toBeTruthy()
+    const deltaTranscript = join(
+      home,
+      '.claude',
+      'projects',
+      rootDir.replace(/[^a-zA-Z0-9]/g, '-'),
+      `${deltaSession}.jsonl`
+    )
+    // A stopped sibling's transcript updated after peers started must never be adopted during teardown.
+    appendFileSync(
+      deltaTranscript,
+      `${JSON.stringify({ type: 'assistant', cwd: rootDir, sessionId: deltaSession, message: { role: 'assistant', content: 'LATE_FLUSH_DELTA' } })}\n`
+    )
+    k1.pty.writeInput(beta.id, 'CHECK_BETA\r')
+    await waitFor(() => k1.pty.getHistory(beta).includes('INPUT[CHECK_BETA]'))
+    await sleep(200)
+
+    const tracked = [alpha, beta, gamma, wtOwner, wtPeer, delta]
+    const beforeSessions = new Map(
+      tracked.map((n) => [n.name, k1.db.getNode(n.id)?.session_id ?? null])
+    )
+    const boundSessions = [...beforeSessions.values()].filter((id): id is string => Boolean(id))
+    expect(new Set(boundSessions).size).toBe(5)
+    expect(beforeSessions.get('gamma-unbound')).toBeNull()
+    expect(existsSync(deltaTranscript)).toBe(true)
+
+    const segmentsBefore = (
+      k1.db.db.prepare('SELECT COUNT(*) AS count FROM node_session_segments').get() as {
+        count: number
+      }
+    ).count
+
+    await shutdownKernel(k1)
+
+    const offlineDb = new StudioDb(dbPath)
+    try {
+      const segmentsAfterShutdown = (
+        offlineDb.db.prepare('SELECT COUNT(*) AS count FROM node_session_segments').get() as {
+          count: number
+        }
+      ).count
+      expect(segmentsAfterShutdown).toBe(segmentsBefore)
+      for (const node of tracked) {
+        expect(offlineDb.getNode(node.id)?.session_id ?? null, `post-shutdown ${node.name}`).toBe(
+          beforeSessions.get(node.name)
+        )
+      }
+    } finally {
+      offlineDb.close()
+    }
+
+    const k2 = await bootKernel(dbPath, stateDir, { autoRestore: true })
+    const status = await waitRecoveryFinished(k2)
+    expect(status.failed).toBe(0)
+    await waitFor(() =>
+      [alpha, beta, gamma, wtOwner, wtPeer].every(
+        (n) => k2.pty.isLive(n.id) && k2.pty.getHistory(n).includes(`FAKE CLAUDE READY ${n.name}`)
+      )
+    )
+    await sleep(400)
+
+    for (const node of [alpha, beta, gamma, wtOwner, wtPeer]) {
+      const expected = beforeSessions.get(node.name)
+      expect(k2.db.getNode(node.id)?.session_id ?? null, `post-recovery ${node.name}`).toBe(
+        expected
+      )
+      if (!expected) continue
+      k2.pty.writeInput(node.id, 'RECALL\r')
+      await waitFor(() =>
+        k2.pty.getHistory(node).includes(`ECHO[${node.name}] SESSION[${expected}] INPUT[RECALL]`)
+      )
+    }
+    expect(k2.db.getNode(delta.id)?.status).toBe('stopped')
+    expect(k2.db.getNode(delta.id)?.session_id).toBe(deltaSession)
+  }, 30000)
+
   it('crash fallback: SIGKILLed kernel + PTYs produce source=crash recovery plan and precise continue', async () => {
     const home = makeDir('studio-rec-crash-home-')
     const rootDir = makeDir('studio-rec-crash-root-')
@@ -440,7 +610,6 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       name: 'crash-task',
       preset_id: 'rec-idle',
     })
-    await rpc('node.stop', { task_id: task.id, target: root.id })
     const busy = await rpc<AgentNode>('node.recruit', {
       task_id: task.id,
       parent_id: root.id,
@@ -465,13 +634,14 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     })
     const busyPid = await queryPid(stateDir, busy.id)
     const idlePid = await queryPid(stateDir, idle.id)
+    const rootPid = await queryPid(stateDir, root.id)
 
     // Abrupt crash: SIGKILL kernel first so it cannot run graceful shutdown handlers, then kill PTY groups.
     if (child.pid) {
       child.kill('SIGKILL')
       await new Promise<void>((r) => child.once('exit', () => r()))
     }
-    for (const pid of [busyPid, idlePid]) {
+    for (const pid of [rootPid, busyPid, idlePid]) {
       try {
         if (process.platform !== 'win32') process.kill(-pid, 'SIGKILL')
         else process.kill(pid, 'SIGKILL')
@@ -479,7 +649,11 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
         // Already dead.
       }
     }
-    await waitFor(() => !isPidAlive(busyPid) && !isPidAlive(idlePid), 5000)
+    await waitFor(() => !isPidAlive(rootPid) && !isPidAlive(busyPid) && !isPidAlive(idlePid), 5000)
+    // The manual node.stop RPC is gone; mark the idle root stopped so crash recovery only counts busy + idle.
+    const crashDb = new StudioDb(dbPath)
+    crashDb.db.prepare("UPDATE nodes SET status = 'stopped' WHERE id = ?").run(root.id)
+    crashDb.close()
 
     const k2 = await bootKernel(dbPath, stateDir, { autoRestore: true })
     const status = await waitRecoveryFinished(k2)
@@ -491,9 +665,19 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     await sleep(250)
     expect(countContinues(k2, busy.id, 'crash-busy')).toBe(1)
     expect(k2.db.getRecoveryEntry(busy.id)).toMatchObject({ source: 'crash', state: 'continued' })
-    expect(k2.pty.isLive(idle.id)).toBe(true)
+    expect(k2.pty.isLive(idle.id)).toBe(false)
     expect(countContinues(k2, idle.id, 'crash-idle')).toBe(0)
-    expect(k2.db.getRecoveryEntry(idle.id)).toMatchObject({ source: 'crash', state: 'restored' })
+    expect(k2.db.getRecoveryEntry(idle.id)).toMatchObject({
+      source: 'crash',
+      state: 'dormant',
+      needs_continue: false,
+    })
+    expect(status.dormant).toBe(1)
+    expect(status.restored).toBe(1)
+    expect(k2.db.getNode(idle.id)).toMatchObject({
+      status: 'stopped',
+      session_id: 'crash-sess-i',
+    })
   }, 30000)
 
   it('honors auto_restore_on_startup=false and auto_continue_interrupted=false', async () => {

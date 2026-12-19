@@ -3,13 +3,13 @@ import {
   Copy,
   Ellipsis,
   FolderOpen,
-  Play,
   RotateCw,
   Settings2,
-  Square,
   Trash2,
 } from 'lucide-react'
+import { useState } from 'react'
 import {
+  cn,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -22,7 +22,8 @@ import {
 } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { resolveRestartPlacement } from './header-layout.ts'
+import { isRestartBusy, requestNodeRestart } from '../node-actions-restart.ts'
+import { resolveHandoffPlacement } from './header-layout.ts'
 
 const openInFileManagerLabel = (): string => {
   if (api.platform === 'win32') return '在文件资源管理器中打开'
@@ -32,89 +33,54 @@ const openInFileManagerLabel = (): string => {
 
 export interface NodeActionsProps {
   node: AgentNode
-  starting?: boolean
   isCompactHeader: boolean
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
-  onStart: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
 
 export const NodeActions = ({
   node,
-  starting,
   isCompactHeader,
   onOpenSettings,
   onHandoffNode,
-  onStart,
   onDelete,
 }: NodeActionsProps) => {
   const toast = useToast()
   const { copy } = useCopy()
-  const isLive = node.status === 'running' || node.status === 'idle' || node.status === 'starting'
-  const { isInlineRestartVisible, isMenuRestartVisible } = resolveRestartPlacement(
-    isLive,
-    isCompactHeader
-  )
+  const [restartBusyNodeId, setRestartBusyNodeId] = useState<string | null>(null)
+  const restartBusy = isRestartBusy(node, restartBusyNodeId)
+  const { isInlineHandoffVisible, isMenuHandoffVisible } = resolveHandoffPlacement(isCompactHeader)
   const folderLabel = openInFileManagerLabel()
 
   const run = (action: () => Promise<unknown>) => {
     void action().catch((err) => toast.error(formatErrorMessage(err)))
   }
 
+  const handleRestart = () => {
+    requestNodeRestart(node, restartBusyNodeId, {
+      restartNode: (taskId, target) => api.restartNode(taskId, target),
+      onBusyNodeChange: setRestartBusyNodeId,
+      onError: (err) => toast.error(formatErrorMessage(err)),
+    })
+  }
+
   return (
     <div className="titlebar-no-drag flex shrink-0 items-center gap-1">
-      <IconButton
-        size="md"
-        tooltip={folderLabel}
-        onClick={() => run(() => api.openPath(node.cwd))}
-        className="hidden @[896px]:inline-flex"
-      >
-        <FolderOpen />
-      </IconButton>
-      <IconButton
-        size="md"
-        tooltip="接力"
-        onClick={() => onHandoffNode(node)}
-        className="hidden @[896px]:inline-flex"
-      >
-        <ArrowLeftRight />
-      </IconButton>
-
-      {isLive ? (
-        <>
-          {isInlineRestartVisible && (
-            <IconButton
-              size="md"
-              tooltip="重启"
-              onClick={() => run(() => api.restartNode(node.task_id, node.id))}
-            >
-              <RotateCw />
-            </IconButton>
-          )}
-          <IconButton
-            size="md"
-            tooltip="停止"
-            onClick={() => run(() => api.stopNode(node.task_id, node.id))}
-            className="hover:text-danger"
-          >
-            <Square />
-          </IconButton>
-        </>
-      ) : (
-        <IconButton size="md" tooltip="启动" disabled={starting} onClick={() => onStart(node)}>
-          <Play />
+      {isInlineHandoffVisible && (
+        <IconButton size="md" tooltip="接力" onClick={() => onHandoffNode(node)}>
+          <ArrowLeftRight />
         </IconButton>
       )}
 
-      <div aria-hidden="true" className="mx-1 hidden h-4 w-px bg-line @[896px]:block" />
       <IconButton
         size="md"
-        tooltip="删除节点"
-        onClick={() => onDelete(node)}
-        className="hidden hover:text-danger @[896px]:inline-flex"
+        tooltip="重启"
+        aria-label="重启"
+        disabled={restartBusy}
+        onClick={handleRestart}
       >
-        <Trash2 />
+        <RotateCw className={cn(restartBusy && 'motion-safe:animate-spin')} />
       </IconButton>
 
       <DropdownMenu>
@@ -124,27 +90,21 @@ export const NodeActions = ({
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
-          <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
-            节点设置…
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {isMenuRestartVisible && (
-            <DropdownMenuItem
-              icon={<RotateCw />}
-              onSelect={() => run(() => api.restartNode(node.task_id, node.id))}
-            >
-              重启
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
-            接力
-          </DropdownMenuItem>
           <DropdownMenuItem
             icon={<FolderOpen />}
             onSelect={() => run(() => api.openPath(node.cwd))}
           >
             {folderLabel}
           </DropdownMenuItem>
+          {isMenuHandoffVisible && (
+            <DropdownMenuItem icon={<ArrowLeftRight />} onSelect={() => onHandoffNode(node)}>
+              接力
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
+            节点设置…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem icon={<Copy />} onSelect={() => void copy(node.id, '已复制 Node ID')}>
             复制 Node ID
           </DropdownMenuItem>

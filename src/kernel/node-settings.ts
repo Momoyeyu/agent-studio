@@ -1,5 +1,6 @@
 import type { AgentNode, UpdateNodeSettingsInput } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { assertModelSaveAllowed } from './model-validation.ts'
 import { resolvePreset } from './presets.ts'
 import type { StudioService } from './service.ts'
 
@@ -9,7 +10,8 @@ const optionalTrimmed = (value: string | null | undefined): string | null | unde
 export const updateNodeSettings = (
   service: StudioService,
   input: UpdateNodeSettingsInput,
-  callerId?: string | null
+  callerId?: string | null,
+  options: { modelBackendError?: unknown } = {}
 ): AgentNode => {
   const db: StudioDb = service.db
   const node = service.resolveNode(input.task_id, input.target, callerId)
@@ -24,6 +26,7 @@ export const updateNodeSettings = (
     patch.name = name
   }
   if (input.emoji !== undefined) patch.emoji = optionalTrimmed(input.emoji)
+  if (input.keep_awake !== undefined) patch.keep_awake = input.keep_awake ? 1 : 0
 
   const startupCommand = optionalTrimmed(input.startup_command)
   const nextStartupCommand = startupCommand === undefined ? node.startup_command : startupCommand
@@ -58,6 +61,7 @@ export const updateNodeSettings = (
     )
   }
 
+  assertModelSaveAllowed(nextModel, options.modelBackendError)
   db.updateNode(node.id, patch)
   const task = db.getTask(node.task_id)
   service.emit.nodes(node.task_id, task ? service.syncTaskManifest(task) : null)

@@ -2,8 +2,9 @@ import { normalizeSessionPromptText } from '../shared/session-prompts.ts'
 import { stripTerminalInputControls } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { claimNodeSession, findActiveSessionHolder } from './db-session-guard.ts'
-import { staticModelFields } from './model-discovery.ts'
+import { claimNodeSession } from './db-session-guard.ts'
+import { markSessionSegmentMaterialized } from './db-session-segments.ts'
+import type { PtyLifecycle } from './pty-lifecycle.ts'
 import {
   clearTimer,
   isCurrentLiveNode,
@@ -12,13 +13,11 @@ import {
   SESSION_SWITCH_WINDOW_MS,
 } from './pty-types.ts'
 import {
-  isPeerExpectingSession,
+  collectDbSameCwdPeers,
   type SessionPeerState,
   shouldDeferSameCwdSessionCandidate,
-  shouldYieldLineageToPeer,
   toSessionPeerState,
 } from './session-arbitration.ts'
-import { createClaudeLineageTracker } from './session-capture/claude.ts'
 import {
   extractSessionIdFromCommand,
   type SessionCaptureCandidate,
@@ -26,17 +25,22 @@ import {
   type SessionCaptureInput,
   startSessionCapture,
 } from './session-capture.ts'
+import { SessionClaimGuard } from './session-claim-guard.ts'
+import { closeForeignOpenSegments } from './session-conflict.ts'
+import { SessionModelTracker } from './session-model-tracker.ts'
+import { createPeerLineageInspector, type PeerLineageSubject } from './session-peer-lineage.ts'
 import { normalizeCwdKey, SameCwdStartupLock } from './session-startup-lock.ts'
 
 const SESSION_SIGNAL_FLUSH_MS = 350
 const RECENT_PROMPT_LIMIT = 6
 const MAX_PROMPT_DRAFT_CHARS = 16384
-const CLAIM_NOTICE_DEDUPE_MS = 60_000
 
 export interface ProvisionalSessionPeer extends SessionPeerState {
   cwd: string
   capabilities: PresetCapabilities | null
+  boundFile?: string | null
   pinnedInitialSession?: boolean
+  flushNow?: () => void
 }
 
 type CaptureOverrides = Omit<
@@ -46,10 +50,13 @@ type CaptureOverrides = Omit<
   | 'getOutput'
   | 'getOutputLength'
   | 'isSessionClaimed'
+  | 'onProbeStart'
   | 'shouldDeferNewSession'
   | 'checkPeerLineage'
   | 'onClaimedCandidate'
   | 'hasResumeSignal'
+  | 'hasModelCommandSignal'
+  | 'initialModel'
   | 'onCapture'
   | 'onModelDetected'
 >
@@ -57,18 +64,23 @@ type CaptureOverrides = Omit<
 export class SessionBindingArbiter {
   private readonly provisional = new Map<string, ProvisionalSessionPeer>()
   private readonly startupLock: SameCwdStartupLock
-  private readonly peerLineage = createClaudeLineageTracker()
-  private readonly claimNotices = new Map<string, number>()
-  private readonly modelSessionIds = new Map<string, string>()
+  private readonly peerLineage = createPeerLineageInspector()
+  private readonly claims: SessionClaimGuard
+  private readonly models = new SessionModelTracker()
+  private readonly probeExpectations = new Map<string, string | null>()
 
   constructor(
     private readonly db: StudioDb,
     private readonly live: LiveNodeLookup,
     private readonly getOutput: (entry: LiveNode) => string,
     private readonly onNodesChanged: (taskId: string) => void,
-    private readonly onNotice?: (node: AgentNode, text: string) => void
+    onNotice?: (node: AgentNode, text: string) => void,
+    private readonly lifecycle?: Pick<PtyLifecycle, 'isShuttingDown' | 'startingNodeIds'>
   ) {
-    this.startupLock = new SameCwdStartupLock(db, live, () => this.provisional.values())
+    const provisionalPeers = () => this.provisional.values()
+    const getStarting = () => this.lifecycle?.startingNodeIds() ?? []
+    this.startupLock = new SameCwdStartupLock(db, live, provisionalPeers, getStarting)
+    this.claims = new SessionClaimGuard(db, live, () => this.provisional.entries(), onNotice)
   }
 
   registerProvisionalPeer(peer: ProvisionalSessionPeer): () => void {
@@ -80,6 +92,11 @@ export class SessionBindingArbiter {
 
   cancelProvisionalPeer(nodeId: string): void {
     this.provisional.delete(nodeId)
+    closeForeignOpenSegments(this.db.db, nodeId)
+  }
+
+  hasProvisionalPeer(nodeId: string): boolean {
+    return this.provisional.has(nodeId)
   }
 
   noteSessionSwitchSignal(liveNode: LiveNode): void {
@@ -121,7 +138,11 @@ export class SessionBindingArbiter {
     const now = Date.now()
     liveNode.lastPromptSubmitAt = now
     const normalized = normalizeSessionPromptText(rawText)
-    if (rawText.trimStart().startsWith('/') || normalized.startsWith('/')) {
+    const trimmed = rawText.trimStart()
+    if (trimmed.startsWith('/') || normalized.startsWith('/')) {
+      if (/^\/model(?:\s|$)/i.test(trimmed) || /^\/model(?:\s|$)/i.test(normalized)) {
+        this.models.noteModelCommand(liveNode.nodeId, now)
+      }
       this.noteSessionSwitchSignal(liveNode)
     } else if (normalized.length >= 2) {
       liveNode.sessionCapture?.noteSessionSignal()
@@ -154,7 +175,7 @@ export class SessionBindingArbiter {
       const claim = claimNodeSession(this.db, node.id, initialFromCmd)
       if (claim.ok && claim.changed) this.onNodesChanged(node.task_id)
       if (!claim.ok && claim.reason === 'claimed') {
-        this.notifyClaimedHolder(node.id, initialFromCmd, claim.holder.name)
+        this.claims.notifyClaimedHolder(node.id, initialFromCmd, claim.holder.name)
       }
     }
     return initialSessionId
@@ -169,62 +190,53 @@ export class SessionBindingArbiter {
     }
   ): SessionCaptureHandle | null {
     const nodeId = node.id
-    const isEntryActive = () => !options.signal.aborted && options.isActive()
+    const isEntryActive = () =>
+      !options.signal.aborted && !this.lifecycle?.isShuttingDown && options.isActive()
+    const initialModel = options.trackModel
+      ? this.models.buildInitialModel(this.db, node, options.initialSessionId?.trim() || null)
+      : null
     return startSessionCapture({
       ...options,
       cwd: node.cwd,
+      initialModel,
+      onProbeStart: () => {
+        this.probeExpectations.set(nodeId, this.db.getNode(nodeId)?.session_id ?? null)
+      },
       getChildPid: () => options.getLiveRef()?.proc.pid,
       getOutput: () => {
         const entry = options.getLiveRef()
         return entry ? this.getOutput(entry) : ''
       },
       getOutputLength: () => options.getLiveRef()?.totalCharOffset ?? 0,
-      isSessionClaimed: (sessionId) => this.isSessionClaimedByOther(nodeId, sessionId),
+      isSessionClaimed: (sessionId) => this.claims.isClaimedByOther(nodeId, sessionId),
       shouldDeferNewSession: (candidate) =>
         this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),
-      checkPeerLineage: (file) => this.checkPeerLineage(nodeId, node.cwd, file),
-      onClaimedCandidate: (sessionId) => this.notifyClaimedSession(nodeId, sessionId),
+      checkPeerLineage: (file) => this.inspectPeerLineage(nodeId, node.cwd, file),
+      onClaimedCandidate: (sessionId) => this.claims.notifyClaimedSession(nodeId, sessionId),
       hasResumeSignal: () => {
         const entry = options.getLiveRef()
         return Boolean(entry && entry.lastSessionSignalAt >= entry.startedAt)
       },
+      hasModelCommandSignal: () => this.models.hasModelCommandSignal(nodeId),
       onCapture: (sessionId, file) => {
-        if (!isEntryActive()) return
-        const claim = claimNodeSession(this.db, nodeId, sessionId)
-        if (!claim.ok) {
-          if (claim.reason === 'claimed') {
-            this.notifyClaimedHolder(nodeId, sessionId, claim.holder.name)
-          }
-          return
-        }
-        const entry = options.getLiveRef()
-        if (entry) {
-          const changed = entry.boundSessionId !== sessionId
-          entry.boundSessionId = sessionId
-          if (file) entry.boundFile = file
-          entry.boundAt = Date.now()
-          entry.hasCapturedSessionSinceStart = true
-          if (changed) entry.pendingSwitchAt = 0
-        }
-        if (claim.changed) {
-          const current = this.db.getNode(nodeId)
-          if (current) {
-            this.dropStaleSessionModel(nodeId, current, sessionId)
-            this.onNodesChanged(current.task_id)
-          }
-        }
-        this.wakeUncapturedSameCwdPeers(nodeId, node.cwd)
+        if (isEntryActive())
+          this.handleSessionCapture(nodeId, node.cwd, sessionId, file, options.getLiveRef)
       },
       onModelDetected: options.trackModel
-        ? (model) => {
+        ? (model, meta) => {
             if (!isEntryActive()) return
             const current = this.db.getNode(nodeId)
-            if (!current) return
-            const sessionId = options.getLiveRef()?.boundSessionId ?? current.session_id
-            if (sessionId) this.modelSessionIds.set(nodeId, sessionId)
-            if (current.detected_model === model && current.detected_model_source === 'session') {
+            if (
+              !current ||
+              (current.detected_model === model && current.detected_model_source === 'session')
+            ) {
               return
             }
+            this.models.recordDetected(
+              nodeId,
+              options.getLiveRef()?.boundSessionId ?? current.session_id,
+              meta
+            )
             this.db.updateNode(nodeId, {
               detected_model: model,
               detected_model_source: 'session',
@@ -235,73 +247,51 @@ export class SessionBindingArbiter {
     })
   }
 
-  private dropStaleSessionModel(nodeId: string, node: AgentNode, nextSessionId: string): void {
-    if (node.detected_model_source !== 'session') return
-    const ownerSession = this.modelSessionIds.get(nodeId) ?? node.session_id?.trim()
-    if (ownerSession && ownerSession === nextSessionId) {
-      this.modelSessionIds.set(nodeId, nextSessionId)
+  private handleSessionCapture(
+    nodeId: string,
+    cwd: string,
+    sessionId: string,
+    file: string | undefined,
+    getLiveRef: () => LiveNode | null
+  ): void {
+    // Freeze session binding once teardown starts: a stopping node must never adopt a new session.
+    if (this.lifecycle?.isShuttingDown) return
+    const entry = getLiveRef()
+    if (entry && (entry.userStopped || entry.disposed)) return
+    // Re-verify ownership synchronously right before the DB claim; candidate scanning may have
+    // woken peers via lineage checks since the first isUnavailable check.
+    if (this.claims.isClaimedByOther(nodeId, sessionId)) {
+      this.claims.notifyClaimedSession(nodeId, sessionId)
       return
     }
-    this.modelSessionIds.delete(nodeId)
-    this.db.updateNode(nodeId, staticModelFields(this.db, node))
-  }
-
-  private isSessionClaimedByOther(nodeId: string, sessionId: string): boolean {
-    for (const [otherId, other] of this.live.entries()) {
-      if (otherId !== nodeId && other.boundSessionId === sessionId) return true
+    const claim = claimNodeSession(this.db, nodeId, sessionId, {
+      autoCapture: true,
+      expectedSessionId: this.probeExpectations.get(nodeId) ?? null,
+    })
+    if (!claim.ok) {
+      if (claim.reason === 'claimed') {
+        this.claims.notifyClaimedHolder(nodeId, sessionId, claim.holder.name)
+      }
+      return
     }
-    if (findActiveSessionHolder(this.db, sessionId, nodeId)) return true
-    const node = this.db.getNode(nodeId)
-    if (!node) return false
-    const cwdKey = normalizeCwdKey(node.cwd)
-    const sharesScope = (peerTaskId: string | undefined, peerCwd: string) =>
-      peerTaskId === node.task_id || normalizeCwdKey(peerCwd) === cwdKey
-    const now = Date.now()
-    for (const [otherId, other] of this.live.entries()) {
-      if (otherId === nodeId || other.userStopped || other.disposed) continue
-      const peerNode = this.db.getNode(otherId)
-      if (!peerNode || !sharesScope(peerNode.task_id, peerNode.cwd)) continue
-      const peerState = toSessionPeerState(other, other.capabilities?.brand ?? 'generic')
-      if (isPeerExpectingSession(peerState, sessionId, now)) return true
+    markSessionSegmentMaterialized(this.db.db, nodeId, sessionId)
+    const target = entry ?? this.provisional.get(nodeId)
+    if (target) {
+      const changed = target.boundSessionId !== sessionId
+      target.boundSessionId = sessionId
+      if (file) target.boundFile = file
+      target.boundAt = Date.now()
+      target.hasCapturedSessionSinceStart = true
+      if (changed && entry) entry.pendingSwitchAt = 0
     }
-    for (const [otherId, other] of this.provisional.entries()) {
-      if (otherId === nodeId || this.live.has(otherId)) continue
-      if (sharesScope(undefined, other.cwd) && isPeerExpectingSession(other, sessionId, now)) {
-        return true
+    if (claim.changed) {
+      const current = this.db.getNode(nodeId)
+      if (current) {
+        this.models.dropStale(this.db, nodeId, current, sessionId)
+        this.onNodesChanged(current.task_id)
       }
     }
-    for (const other of this.db.listNodes()) {
-      if (other.id === nodeId || other.status === 'stopped') continue
-      if (other.task_id !== node.task_id && normalizeCwdKey(other.cwd) !== cwdKey) continue
-      if (other.session_id?.trim() === sessionId) return true
-    }
-    return false
-  }
-
-  private notifyClaimedSession(nodeId: string, sessionId: string): void {
-    let holderName = findActiveSessionHolder(this.db, sessionId, nodeId)?.name ?? null
-    if (!holderName) {
-      for (const [otherId, other] of this.live.entries()) {
-        if (otherId !== nodeId && other.boundSessionId === sessionId) {
-          holderName = this.db.getNode(otherId)?.name ?? otherId
-          break
-        }
-      }
-    }
-    if (holderName) this.notifyClaimedHolder(nodeId, sessionId, holderName)
-  }
-
-  private notifyClaimedHolder(nodeId: string, sessionId: string, holderName: string): void {
-    const key = `${nodeId}\0${sessionId}`
-    const now = Date.now()
-    const last = this.claimNotices.get(key) ?? 0
-    if (now - last < CLAIM_NOTICE_DEDUPE_MS) return
-    this.claimNotices.set(key, now)
-    if (this.claimNotices.size > 256) this.claimNotices.clear()
-    const node = this.db.getNode(nodeId)
-    if (node) {
-      this.onNotice?.(node, `该会话正被节点 ${holderName} 使用，已保留原归属`)
-    }
+    this.wakeUncapturedSameCwdPeers(nodeId, cwd)
   }
 
   private wakeUncapturedSameCwdPeers(selfNodeId: string, cwd: string): void {
@@ -314,37 +304,51 @@ export class SessionBindingArbiter {
     }
   }
 
-  private checkPeerLineage(selfNodeId: string, cwd: string, candidateFile: string): boolean {
-    const self = this.live.get(selfNodeId)
-    if (!self) return false
-    const now = Date.now()
-    const cwdKey = normalizeCwdKey(cwd)
-    const selfState = toSessionPeerState(self, self.capabilities?.brand ?? 'generic')
-    const selfLineageMatch = Boolean(
-      self.boundFile && this.peerLineage.matches(self.boundFile, candidateFile, cwdKey)
-    )
+  private *peerLineageSubjects(selfNodeId: string): Generator<PeerLineageSubject> {
     for (const [peerId, peer] of this.live.entries()) {
-      if (peerId === selfNodeId || peer.userStopped || peer.disposed) continue
-      if ((peer.capabilities?.brand ?? 'generic') !== 'claude') continue
-      if (!peer.boundSessionId || !peer.boundFile) continue
+      if (peerId === selfNodeId || peer.disposed) continue
       const peerNode = this.db.getNode(peerId)
-      if (!peerNode || normalizeCwdKey(peerNode.cwd) !== cwdKey) continue
-      if (!this.peerLineage.matches(peer.boundFile, candidateFile, cwdKey)) continue
-      if (
-        !shouldYieldLineageToPeer(
-          selfState,
-          toSessionPeerState(peer, 'claude'),
-          selfLineageMatch,
-          now
-        )
-      ) {
-        continue
+      if (!peerNode) continue
+      yield {
+        state: toSessionPeerState(peer, peer.capabilities?.brand ?? 'generic'),
+        cwd: peerNode.cwd,
+        boundFile: peer.boundFile,
+        active: true,
+        flushNow: peer.userStopped ? undefined : () => peer.sessionCapture?.flushNow(),
       }
-      // Wake the rightful owner so it binds its own continuation on this tick.
-      peer.sessionCapture?.flushNow()
-      return true
     }
-    return false
+    for (const [peerId, peer] of this.provisional.entries()) {
+      if (peerId === selfNodeId || this.live.has(peerId)) continue
+      yield {
+        state: peer,
+        cwd: peer.cwd,
+        boundFile: peer.boundFile ?? null,
+        active: true,
+        flushNow: peer.flushNow,
+      }
+    }
+  }
+
+  private selfSubject(
+    nodeId: string
+  ): { state: SessionPeerState; boundFile: string | null } | null {
+    const live = this.live.get(nodeId)
+    if (live) {
+      return {
+        state: toSessionPeerState(live, live.capabilities?.brand ?? 'generic'),
+        boundFile: live.boundFile,
+      }
+    }
+    const provisional = this.provisional.get(nodeId)
+    if (!provisional) return null
+    return { state: provisional, boundFile: provisional.boundFile ?? null }
+  }
+
+  private inspectPeerLineage(selfNodeId: string, cwd: string, candidateFile: string) {
+    const self = this.selfSubject(selfNodeId)
+    if (!self) return { peerLineageMatch: false, sharedLineageMatch: false }
+    const subject: PeerLineageSubject = { ...self, cwd, active: true }
+    return this.peerLineage(subject, this.peerLineageSubjects(selfNodeId), candidateFile)
   }
 
   private shouldDeferSessionCandidate(
@@ -352,31 +356,31 @@ export class SessionBindingArbiter {
     cwd: string,
     candidate: SessionCaptureCandidate
   ): boolean {
-    const self = this.live.get(nodeId)
+    const self = this.selfSubject(nodeId)
     if (!self) return false
-    const brand = self.capabilities?.brand ?? 'generic'
+    const { brand } = self.state
     const cwdKey = normalizeCwdKey(cwd)
+    const matches = (id: string, peerCwd: string, peerBrand?: string) =>
+      id !== nodeId && (peerBrand ?? 'generic') === brand && normalizeCwdKey(peerCwd) === cwdKey
     const peers: SessionPeerState[] = []
-    const pushPeer = (peer: SessionPeerState, peerCwd: string, peerBrand: string) => {
-      if (peerBrand !== brand || normalizeCwdKey(peerCwd) !== cwdKey) return
-      peers.push(peer)
-    }
-    for (const [peerId, peer] of this.live.entries()) {
-      if (peerId === nodeId || peer.userStopped || !peer.capabilities) continue
-      const peerNode = this.db.getNode(peerId)
-      if (peerNode) {
-        pushPeer(
-          toSessionPeerState(peer, brand),
-          peerNode.cwd,
-          peer.capabilities.brand ?? 'generic'
-        )
+    for (const [id, peer] of this.live.entries()) {
+      const peerNode = peer.disposed ? undefined : this.db.getNode(id)
+      if (peer.capabilities && peerNode && matches(id, peerNode.cwd, peer.capabilities.brand)) {
+        peers.push(toSessionPeerState(peer, brand))
       }
     }
-    for (const [peerId, peer] of this.provisional.entries()) {
-      if (peerId === nodeId || this.live.has(peerId)) continue
-      pushPeer(peer, peer.cwd, peer.brand)
+    for (const [id, peer] of this.provisional.entries()) {
+      if (!this.live.has(id) && matches(id, peer.cwd, peer.brand)) peers.push(peer)
     }
-    return shouldDeferSameCwdSessionCandidate(toSessionPeerState(self, brand), peers, candidate)
+    const dbPeers = collectDbSameCwdPeers(
+      this.db,
+      nodeId,
+      cwd,
+      brand,
+      new Set(peers.map((p) => p.nodeId)),
+      normalizeCwdKey
+    )
+    return shouldDeferSameCwdSessionCandidate(self.state, peers.concat(dbPeers), candidate)
   }
 
   needsSameCwdStartupLock(node: AgentNode, launch?: ResolvedLaunch): boolean {
@@ -386,11 +390,11 @@ export class SessionBindingArbiter {
   async withSameCwdStartupLock<T>(nodeId: string, cwd: string, run: () => Promise<T>): Promise<T> {
     return this.startupLock.run(nodeId, cwd, run)
   }
-
   stop(liveNode: LiveNode, finalFlush = false): void {
     clearTimer(liveNode, 'sessionFlushTimer')
     clearTimer(liveNode, 'promptProbeTimer')
     liveNode.sessionCapture?.stop(finalFlush)
     liveNode.abortCapture.abort()
+    closeForeignOpenSegments(this.db.db, liveNode.nodeId)
   }
 }

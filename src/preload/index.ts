@@ -2,6 +2,7 @@ import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
 import { IPC } from '../shared/ipc.ts'
 import type {
   AgentNode,
+  AppInfo,
   ChatHistoryPage,
   ChatSubscribeResult,
   ClipboardImageResult,
@@ -9,14 +10,12 @@ import type {
   CommandPresetInput,
   CreateProjectInput,
   CreateTaskInput,
-  DaemonStatus,
   DiffMode,
   HandoffNodeInput,
   HandoffNodeResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
-  NodeMovePosition,
   NodeViewKind,
   NodeViewMap,
   NotificationNavigatePayload,
@@ -60,21 +59,12 @@ const api = {
     invoke<AgentNode>(IPC.NODE_RENAME, { task_id, target, name }),
   updateNodeSettings: (input: UpdateNodeSettingsInput) =>
     invoke<AgentNode>(IPC.NODE_UPDATE_SETTINGS, input),
-  moveNode: (
-    task_id: string,
-    target: string,
-    parent: string | null,
-    position: NodeMovePosition = 'inside'
-  ) =>
-    invoke<{ task: Task; node: AgentNode; promoted_root: boolean; reordered_only: boolean }>(
-      IPC.NODE_MOVE,
-      {
-        task_id,
-        target,
-        parent,
-        position,
-      }
-    ),
+  moveNode: (task_id: string, target: string, parent: string | null) =>
+    invoke<{ task: Task; node: AgentNode; promoted_root: boolean }>(IPC.NODE_MOVE, {
+      task_id,
+      target,
+      parent,
+    }),
   startNode: (task_id: string, target: string) =>
     invoke<AgentNode>(IPC.NODE_START, { task_id, target }),
   restartNode: (task_id: string, target: string, applyModelOverride = false) =>
@@ -83,8 +73,6 @@ const api = {
       target,
       apply_model_override: applyModelOverride,
     }),
-  stopNode: (task_id: string, target: string) =>
-    invoke<AgentNode>(IPC.NODE_STOP, { task_id, target }),
   deleteNode: (task_id: string, target: string, recursive = false, cleanupWorktrees = false) =>
     invoke<{ deleted_ids: string[] }>(IPC.NODE_DELETE, {
       task_id,
@@ -94,6 +82,8 @@ const api = {
     }),
   setNodeSession: (task_id: string, target: string, session_id: string | null, restart = false) =>
     invoke<AgentNode>(IPC.NODE_SET_SESSION, { task_id, target, session_id, restart }),
+  releaseSessionConflict: (task_id: string, target: string) =>
+    invoke<AgentNode>(IPC.NODE_RELEASE_SESSION_CONFLICT, { task_id, target }),
   handoffNode: (input: HandoffNodeInput) => invoke<HandoffNodeResult>(IPC.NODE_SWITCH, input),
   retryHandoff: (task_id: string, target: string) =>
     invoke<NodeHandoffState>(IPC.NODE_RETRY_HANDOFF, { task_id, target }),
@@ -110,8 +100,8 @@ const api = {
     ipcRenderer.send(IPC.TERMINAL_COMPOSING, { node_id, composing })
     return Promise.resolve()
   },
-  terminalResize: (node_id: string, cols: number, rows: number) =>
-    invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows }),
+  terminalResize: (node_id: string, cols: number, rows: number, settled = true) =>
+    invoke(IPC.TERMINAL_RESIZE, { node_id, cols, rows, settled }),
   terminalHistory: (node_id: string) => invoke<TerminalSnapshot>(IPC.TERMINAL_HISTORY, { node_id }),
   setActiveTerminal: (node_id: string | null) => invoke<void>(IPC.TERMINAL_SUBSCRIBE, { node_id }),
   upsertPreset: (input: CommandPresetInput) => invoke<CommandPreset>(IPC.PRESET_UPSERT, input),
@@ -132,6 +122,10 @@ const api = {
   unsubscribeChat: (node_id: string) => invoke<{ ok: boolean }>(IPC.CHAT_UNSUBSCRIBE, { node_id }),
   getChatHistory: (node_id: string, before_seq?: number, limit?: number) =>
     invoke<ChatHistoryPage>(IPC.CHAT_HISTORY, { node_id, before_seq, limit }),
+  syncChatDraft: (node_id: string, has_draft: boolean) =>
+    invoke<{ ok: boolean }>(IPC.CHAT_DRAFT_SYNC, { node_id, has_draft }),
+  reconcileChatDrafts: (node_ids: string[]) =>
+    invoke<{ ok: boolean }>(IPC.CHAT_DRAFT_RECONCILE, { node_ids }),
   getNodeDiffSummary: (node_id: string, mode?: DiffMode, force?: boolean) =>
     invoke<NodeDiffSummary>(IPC.NODE_DIFF_SUMMARY, { node_id, mode, force }),
   getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) =>
@@ -149,7 +143,7 @@ const api = {
       ipcRenderer.removeListener(IPC.NOTIFICATION_NAVIGATE, listener)
     }
   },
-  getAppInfo: () => invoke<{ version: string; platform: string }>(IPC.APP_INFO),
+  getAppInfo: () => invoke<AppInfo>(IPC.APP_INFO),
   onOpenSettings: (callback: () => void): (() => void) => {
     const listener = () => callback()
     ipcRenderer.on(IPC.SETTINGS_OPEN, listener)
@@ -161,8 +155,6 @@ const api = {
   cancelRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_CANCEL),
   retryFailedRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_RETRY_FAILED),
   dismissRecovery: () => invoke<RecoveryStatus>(IPC.RECOVERY_DISMISS),
-  getDaemonStatus: () => invoke<DaemonStatus>(IPC.DAEMON_STATUS),
-  stopAllBackgroundAgents: () => invoke<{ stopped: number }>(IPC.DAEMON_STOP_ALL),
   syncTheme: (theme: 'dark' | 'light') => invoke<void>(IPC.THEME_CHANGE, { theme }),
   pickDirectory: (input?: { title?: string; defaultPath?: string }) =>
     invoke<{ canceled: boolean; path?: string }>(IPC.DIALOG_PICK_DIR, input),

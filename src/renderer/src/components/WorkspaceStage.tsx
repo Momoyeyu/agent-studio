@@ -1,6 +1,7 @@
-import { LoaderCircle, Play } from 'lucide-react'
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
-import { Button, cn } from '@/ui'
+import { LoaderCircle } from 'lucide-react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { cn } from '@/ui'
+import type { NodeViewKind } from '../../../shared/diff-types.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -10,10 +11,16 @@ import type {
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { useNodeView } from '../node-view-store.ts'
+import {
+  releaseSessionConflictFromBanner,
+  runSessionIssueAction,
+  type SessionIssueActionRunner,
+} from '../session-issue-actions.ts'
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
-import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
+import { isNodeRecovering } from '../store-events.ts'
+import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
-import { HandoffBanner, InteractionBanner } from './WorkspaceBanners.tsx'
+import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
 
 export const loadTerminalView = () => import('./TerminalView.tsx')
@@ -21,28 +28,6 @@ const TerminalView = lazy(() => loadTerminalView().then((m) => ({ default: m.Ter
 const ChatView = lazy(() => import('./chat/ChatView.tsx').then((m) => ({ default: m.ChatView })))
 const DiffDrawer = lazy(() =>
   import('./diff/DiffDrawer.tsx').then((m) => ({ default: m.DiffDrawer }))
-)
-
-const InactiveNodeOverlay = ({
-  node,
-  starting,
-  onStart,
-}: {
-  node: AgentNode
-  starting: boolean
-  onStart: (node: AgentNode) => void
-}) => (
-  <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-terminal/45 p-6 backdrop-blur-[1px]">
-    <div className="pointer-events-auto relative z-10 flex flex-col items-center gap-4 rounded-[var(--as-radius-lg)] border border-line bg-panel/95 px-6 py-5 text-center shadow-popover">
-      <p className="text-[13.5px] text-muted">
-        {node.status === 'exited' ? `进程已退出 (code ${node.exit_code ?? 0})` : 'Agent 尚未运行'}
-      </p>
-      <Button variant="secondary" loading={starting} onClick={() => void onStart(node)}>
-        <Play />
-        启动 Agent
-      </Button>
-    </div>
-  </div>
 )
 
 const RecoveryPendingHint = () => (
@@ -59,6 +44,20 @@ const RecoveryPendingHint = () => (
     正在恢复会话…
   </div>
 )
+
+const TerminalRecoveryLayer = ({ recovering }: { recovering: boolean }) =>
+  recovering ? <RecoveryPendingHint /> : null
+
+const shouldShowInteractionBanner = (
+  chatActive: boolean,
+  interaction: NodeInteractionState | undefined,
+  handoff: NodeHandoffState | undefined
+): boolean =>
+  Boolean(
+    !chatActive &&
+      interaction &&
+      (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
+  )
 
 const useDiffDrawerLifecycle = (
   nodeId: string | null,
@@ -86,22 +85,159 @@ const useDiffDrawerLifecycle = (
   }, [drawerOpen])
 }
 
+const useStageViewFocus = (
+  nodeId: string | null,
+  terminalWrapRef: React.RefObject<HTMLDivElement | null>,
+  chatWrapRef: React.RefObject<HTMLDivElement | null>
+) => {
+  const nodeIdRef = useRef(nodeId)
+  nodeIdRef.current = nodeId
+  const cancelRef = useRef<(() => void) | null>(null)
+
+  const focusView = useCallback(
+    (targetView: NodeViewKind) => {
+      cancelRef.current?.()
+      const expectedNodeId = nodeIdRef.current
+      if (!expectedNodeId) return
+      cancelRef.current = scheduleViewFocus({
+        isCurrent: () =>
+          nodeIdRef.current === expectedNodeId &&
+          !document.querySelector('[role="dialog"][data-state="open"]'),
+        getRoot: () => (targetView === 'terminal' ? terminalWrapRef.current : chatWrapRef.current),
+        syncTerminal:
+          targetView === 'terminal'
+            ? () => void api.setActiveTerminal(expectedNodeId).catch(() => undefined)
+            : undefined,
+      })
+    },
+    [chatWrapRef, terminalWrapRef]
+  )
+
+  useEffect(() => {
+    const unsubscribe = onNodeViewFocusRequest(focusView)
+    return () => {
+      unsubscribe()
+      cancelRef.current?.()
+      cancelRef.current = null
+    }
+  }, [focusView])
+
+  return focusView
+}
+
+const useSessionIssueActions = (node: AgentNode | null, onError: (err: unknown) => void) => {
+  const [busyNodeId, setBusyNodeId] = useState<string | null>(null)
+  const inFlightRef = useRef(false)
+  const runGuarded = useCallback(
+    (nodeId: string, start: (runner: SessionIssueActionRunner) => Promise<unknown>) => {
+      if (inFlightRef.current) return
+      inFlightRef.current = true
+      void start({
+        onBusyChange: (next) => setBusyNodeId(next ? nodeId : null),
+        onError,
+      }).finally(() => {
+        inFlightRef.current = false
+      })
+    },
+    [onError]
+  )
+  const busy = node !== null && busyNodeId === node.id
+  if (!node) {
+    return {
+      busy,
+      retry: () => undefined,
+      freshStart: () => undefined,
+      releaseConflict: () => undefined,
+    }
+  }
+  return {
+    busy,
+    retry: () =>
+      runGuarded(node.id, (runner) =>
+        runSessionIssueAction(() => api.startNode(node.task_id, node.id), runner)
+      ),
+    freshStart: () =>
+      runGuarded(node.id, (runner) =>
+        runSessionIssueAction(() => api.setNodeSession(node.task_id, node.id, null, true), runner)
+      ),
+    releaseConflict: () =>
+      runGuarded(node.id, (runner) =>
+        releaseSessionConflictFromBanner(
+          node,
+          (taskId, target) => api.releaseSessionConflict(taskId, target),
+          runner
+        )
+      ),
+  }
+}
+
+interface StageBannersProps {
+  node: AgentNode
+  handoff: NodeHandoffState | undefined
+  interaction: NodeInteractionState | undefined
+  showInteraction: boolean
+  retryingHandoff: boolean
+  onShowHandoffDetail: (nodeId: string) => void
+  onRetryHandoff: (node: AgentNode) => void
+  onError: (err: unknown) => void
+}
+
+const StageBanners = ({
+  node,
+  handoff,
+  interaction,
+  showInteraction,
+  retryingHandoff,
+  onShowHandoffDetail,
+  onRetryHandoff,
+  onError,
+}: StageBannersProps) => {
+  const sessionIssue = useSessionIssueActions(node, onError)
+  return (
+    <>
+      {handoff && (
+        <HandoffBanner
+          handoff={handoff}
+          retrying={retryingHandoff}
+          onShowDetail={() => onShowHandoffDetail(node.id)}
+          onRetry={() => onRetryHandoff(node)}
+        />
+      )}
+      {interaction && showInteraction && (
+        <InteractionBanner
+          interaction={interaction}
+          onDismiss={() => void api.dismissInteraction(node.id).catch(onError)}
+        />
+      )}
+      {node.session_issue && (
+        <SessionIssueBanner
+          node={node}
+          busy={sessionIssue.busy}
+          onRetry={sessionIssue.retry}
+          onFreshStart={sessionIssue.freshStart}
+          onReleaseConflict={sessionIssue.releaseConflict}
+        />
+      )}
+    </>
+  )
+}
+
 interface WorkspaceStageProps {
   node: AgentNode | null
+  nodes: AgentNode[]
   handoff: NodeHandoffState | undefined
   interaction: NodeInteractionState | undefined
   presets: CommandPreset[]
   recoveryStatus: RecoveryStatus | null
   kernelBootId: string | null
   projectRootDir: string | null
-  starting: boolean
   retryingHandoff: boolean
   error: string | null
   ready: boolean
   hasProject: boolean
   hasTask: boolean
   hasRootNode: boolean
-  onStartNode: (node: AgentNode) => void
+  onSelectNode: (nodeId: string) => void
   onShowHandoffDetail: (nodeId: string) => void
   onRetryHandoff: (node: AgentNode) => void
   onError: (err: unknown) => void
@@ -114,20 +250,20 @@ interface WorkspaceStageProps {
 
 export const WorkspaceStage = memo(function WorkspaceStage({
   node,
+  nodes,
   handoff,
   interaction,
   presets,
   recoveryStatus,
   kernelBootId,
   projectRootDir,
-  starting,
   retryingHandoff,
   error,
   ready,
   hasProject,
   hasTask,
   hasRootNode,
-  onStartNode,
+  onSelectNode,
   onShowHandoffDetail,
   onRetryHandoff,
   onError,
@@ -138,48 +274,39 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   onNodeLifecycle,
 }: WorkspaceStageProps) {
   const nodeId = node?.id ?? null
-  const { view, setView } = useNodeView(nodeId)
+  const { view, setView } = useNodeView()
   const diff = useDiffStore(nodeId)
   const terminalWrapRef = useRef<HTMLDivElement | null>(null)
+  const chatWrapRef = useRef<HTMLDivElement | null>(null)
   const chatActive = Boolean(node) && view === 'chat'
   const preset = useMemo(
     () => (node ? presets.find((p) => p.id === node.preset_id) : undefined),
     [node, presets]
   )
   useDiffDrawerLifecycle(nodeId, node?.status, diff.open)
+  const focusView = useStageViewFocus(nodeId, terminalWrapRef, chatWrapRef)
 
   const openTerminalView = useCallback(() => {
     if (!nodeId) return
     void setView('terminal').catch(() => undefined)
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        void api.setActiveTerminal(nodeId).catch(() => undefined)
-        terminalWrapRef.current?.querySelector('textarea')?.focus()
-      })
-    })
-  }, [nodeId, setView])
+    focusView('terminal')
+  }, [nodeId, setView, focusView])
 
-  const showInteractionBanner = Boolean(
-    !chatActive &&
-      interaction &&
-      (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
-  )
+  const showInteractionBanner = shouldShowInteractionBanner(chatActive, interaction, handoff)
   const recovering = node ? isNodeRecovering(recoveryStatus, node.id) : false
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-terminal">
-      {node && handoff && (
-        <HandoffBanner
+      {node && (
+        <StageBanners
+          node={node}
           handoff={handoff}
-          retrying={retryingHandoff}
-          onShowDetail={() => onShowHandoffDetail(node.id)}
-          onRetry={() => onRetryHandoff(node)}
-        />
-      )}
-      {node && interaction && showInteractionBanner && (
-        <InteractionBanner
           interaction={interaction}
-          onDismiss={() => void api.dismissInteraction(node.id).catch(onError)}
+          showInteraction={showInteractionBanner}
+          retryingHandoff={retryingHandoff}
+          onShowHandoffDetail={onShowHandoffDetail}
+          onRetryHandoff={onRetryHandoff}
+          onError={onError}
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
@@ -188,12 +315,13 @@ export const WorkspaceStage = memo(function WorkspaceStage({
             <>
               <div
                 ref={terminalWrapRef}
-                className={cn('absolute inset-0', chatActive && 'hidden')}
+                className={cn('absolute inset-0', chatActive && 'invisible pointer-events-none')}
                 aria-hidden={chatActive}
               >
                 <Suspense fallback={<div className="h-full w-full bg-terminal" />}>
                   <TerminalView
                     node={node}
+                    visible={!chatActive}
                     presets={presets}
                     projectRootDir={projectRootDir}
                     recoveryStatus={recoveryStatus}
@@ -204,24 +332,21 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 </Suspense>
               </div>
               {chatActive && (
-                <div className="absolute inset-0 z-10">
+                <div ref={chatWrapRef} className="absolute inset-0 z-10">
                   <Suspense fallback={<div className="h-full w-full bg-panel" />}>
                     <ChatView
                       node={node}
+                      nodes={nodes}
                       preset={preset}
                       interaction={interaction}
                       projectRootDir={projectRootDir}
-                      starting={starting}
-                      onStartNode={onStartNode}
                       onOpenTerminal={openTerminalView}
+                      onSelectNode={onSelectNode}
                     />
                   </Suspense>
                 </div>
               )}
-              {!chatActive && recovering && <RecoveryPendingHint />}
-              {!chatActive && !isNodeLiveStatus(node) && !recovering && (
-                <InactiveNodeOverlay node={node} starting={starting} onStart={onStartNode} />
-              )}
+              {!chatActive && <TerminalRecoveryLayer recovering={recovering} />}
             </>
           ) : (
             <WorkspaceEmptyState

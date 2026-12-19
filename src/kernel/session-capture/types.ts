@@ -1,14 +1,31 @@
 import type { CommandPreset, SessionCaptureSpec } from '../../shared/types.ts'
 
+export interface PeerLineageVerdict {
+  peerLineageMatch: boolean
+  sharedLineageMatch: boolean
+}
+
 export interface SessionCaptureCandidate {
   id: string
   mtimeMs: number
   lineageMatch?: boolean
   peerLineageMatch?: boolean
+  sharedLineageMatch?: boolean
   parentId?: string | null
   userPrompts?: string[]
   ambiguousBatch?: boolean
   source?: 'stdout' | 'file' | 'registry'
+}
+
+export interface InitialSessionModel {
+  sessionId: string
+  model: string
+  switchedAt: number
+}
+
+export interface DetectedModelMeta {
+  explicit?: boolean
+  switchedAt?: number
 }
 
 export interface SessionCaptureInput {
@@ -18,23 +35,27 @@ export interface SessionCaptureInput {
   cwd: string
   startedAt: number
   initialSessionId?: string | null
+  initialModel?: InitialSessionModel | null
   expectedInitialSessionId?: string | null
   getChildPid?: () => number | null | undefined
   getOutput: () => string
   getOutputLength?: () => number
   signal: AbortSignal
+  onProbeStart?: () => void
   onCapture: (sessionId: string, file?: string) => void
   timeoutMs?: number
   excludeSessionIds?: Iterable<string>
   isSessionClaimed?: (sessionId: string) => boolean
   shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
-  checkPeerLineage?: (file: string, id: string, mtimeMs: number) => boolean
+  checkPeerLineage?: (file: string, id: string, mtimeMs: number) => PeerLineageVerdict
   onClaimedCandidate?: (sessionId: string) => void
   hasResumeSignal?: () => boolean
-  onModelDetected?: (model: string) => void
+  hasModelCommandSignal?: () => boolean
+  onModelDetected?: (model: string, meta?: DetectedModelMeta) => void
 }
 
 export interface SessionCaptureHandle {
+  readonly initialBoundFile: string | null
   flushNow: () => string | null
   noteOutput: () => void
   noteSessionSignal: () => void
@@ -66,7 +87,7 @@ export interface SessionProbeHooks {
   isUnavailable: (id: string) => boolean
   isStaleCandidate: (id: string, mtimeMs: number) => boolean
   shouldDeferNewSession?: (candidate: SessionCaptureCandidate) => boolean
-  checkPeerLineage?: (file: string, id: string, mtimeMs: number) => boolean
+  checkPeerLineage?: (file: string, id: string, mtimeMs: number) => PeerLineageVerdict
   onClaimedCandidate?: (sessionId: string) => void
   hasResumeSignal?: () => boolean
   noteBoundFile?: (file: string, mtimeMs: number) => void

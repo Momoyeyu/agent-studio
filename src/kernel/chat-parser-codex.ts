@@ -1,4 +1,4 @@
-import type { ChatItemKind } from '../shared/chat-types.ts'
+import type { ChatDeliveryInfo, ChatItemKind } from '../shared/chat-types.ts'
 import {
   asObject,
   asString,
@@ -19,6 +19,7 @@ import {
 interface CodexState {
   messageCounts: Map<string, number>
   seenCalls: Set<string>
+  lastAssistant: ParsedChatItem | null
 }
 
 const extractContentText = (content: unknown): string => {
@@ -121,7 +122,9 @@ const textItem = (
   kind: ChatItemKind,
   text: string,
   createdAt: number | null,
-  stepGroup = false
+  stepGroup = false,
+  deliveries?: ChatDeliveryInfo[],
+  turnRole?: ParsedChatItem['turnRole']
 ): ParsedChatItem => {
   const capped = capField(text)
   return {
@@ -129,9 +132,16 @@ const textItem = (
     kind,
     created_at: createdAt,
     text: capped.text,
+    ...(deliveries ? { deliveries } : {}),
     ...(stepGroup ? { stepGroup: true } : {}),
+    ...(turnRole ? { turnRole } : {}),
     ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
   }
+}
+
+const codexPhaseRole = (phase: string): ParsedChatItem['turnRole'] => {
+  if (phase === 'final_answer') return 'final'
+  return phase === 'commentary' ? 'process' : undefined
 }
 
 const parseResponseText = (
@@ -146,11 +156,22 @@ const parseResponseText = (
     const raw = extractContentText(payload.content)
     if (role === 'assistant') {
       if (!raw.trim() || dedupeMessage(state, raw)) return []
-      return [textItem(sourceId, 'assistant', raw, createdAt)]
+      const item = textItem(
+        sourceId,
+        'assistant',
+        raw,
+        createdAt,
+        false,
+        undefined,
+        codexPhaseRole(asString(payload.phase))
+      )
+      state.lastAssistant = item
+      return [item]
     }
+    state.lastAssistant = null
     const cleaned = cleanUserText(raw)
     if (!cleaned || dedupeMessage(state, cleaned.text)) return []
-    return [textItem(sourceId, cleaned.kind, cleaned.text, createdAt)]
+    return [textItem(sourceId, cleaned.kind, cleaned.text, createdAt, false, cleaned.deliveries)]
   }
   const summary = Array.isArray(payload.summary)
     ? payload.summary
@@ -216,17 +237,30 @@ const parseEventMessage = (
   createdAt: number | null,
   lineHash: string
 ): ParsedChatItem[] => {
-  if (payload.type === 'user_message') {
+  const type = asString(payload.type)
+  if (type === 'task_complete') {
+    const last = state.lastAssistant
+    state.lastAssistant = null
+    return last ? [{ ...last, turnRole: 'final' }] : []
+  }
+  if (type === 'turn_aborted') {
+    state.lastAssistant = null
+    return []
+  }
+  if (type === 'user_message') {
+    state.lastAssistant = null
     const cleaned = cleanUserText(asString(payload.message))
     if (!cleaned || dedupeMessage(state, cleaned.text)) return []
-    return [textItem(lineHash, cleaned.kind, cleaned.text, createdAt)]
+    return [textItem(lineHash, cleaned.kind, cleaned.text, createdAt, false, cleaned.deliveries)]
   }
-  if (payload.type === 'agent_message') {
+  if (type === 'agent_message') {
     const raw = asString(payload.message).trim()
     if (!raw || dedupeMessage(state, raw)) return []
-    return [textItem(lineHash, 'assistant', raw, createdAt)]
+    const item = textItem(lineHash, 'assistant', raw, createdAt)
+    state.lastAssistant = item
+    return [item]
   }
-  if (payload.type === 'agent_reasoning') {
+  if (type === 'agent_reasoning') {
     const raw = asString(payload.text).trim()
     if (!raw || dedupeMessage(state, raw)) return []
     return [textItem(lineHash, 'thinking', raw, createdAt, true)]
@@ -235,7 +269,7 @@ const parseEventMessage = (
 }
 
 export const parseCodexLine = (): ((line: string) => ParsedChatItem[]) => {
-  const state: CodexState = { messageCounts: new Map(), seenCalls: new Set() }
+  const state: CodexState = { messageCounts: new Map(), seenCalls: new Set(), lastAssistant: null }
   return (line: string): ParsedChatItem[] => {
     const trimmed = line.trim()
     if (!trimmed || trimmed.charCodeAt(0) !== 123) return []

@@ -1,11 +1,31 @@
-import { ChevronDown, ChevronRight, Image as ImageIcon, Sparkles, Wrench } from 'lucide-react'
-import { memo, useEffect, useMemo, useState } from 'react'
-import { cn } from '@/ui'
+import { Check, Image as ImageIcon, LoaderCircle, Pencil } from 'lucide-react'
+import { memo, useMemo } from 'react'
+import { IconButton } from '@/ui'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { ChatErrorRow } from './ChatErrorRow.tsx'
+import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
+import { ChatNodeMessageCard, OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
+import { ChatProcessGroup } from './ChatProcessGroup.tsx'
+import { SegmentDivider } from './ChatSegmentDivider.tsx'
+import { ChatSystemRow } from './ChatSystemRow.tsx'
+import { ChatThinkingIndicator } from './ChatThinkingIndicator.tsx'
+import { ChatWorkFold } from './ChatWorkFold.tsx'
+import { type ChatBrandProfile, resolveChatBrandProfile } from './chat-brand.ts'
+import { ChatNodeScopeContext } from './chat-disclosure-scope.ts'
 import type { LocalChatEcho } from './chat-echo.ts'
+import { CHAT_STATUS_SLOT_CLASS } from './chat-layout.ts'
+import {
+  type ChatNodeLookup,
+  type ChatTimelineEntry,
+  chatDeliveryKey,
+  shouldShowTurnIndicator,
+} from './chat-node-messages.ts'
+import { timelineDividerData } from './chat-segment-divider.ts'
+import { buildChatTurns, type ChatTurn, flattenTurnEntries } from './chat-turns.ts'
+import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const CLIPBOARD_REL_RE =
   /(?:^|[\s"'`(])(\.agent-studio\/tasks\/[A-Za-z0-9_-]+\/clipboard\/\d{8}-\d{6}-[a-z0-9]{4,16}\.png)/gi
@@ -18,39 +38,9 @@ export const extractClipboardPaths = (text: string): string[] => {
   return [...found]
 }
 
-type PreviewFn = (input: { filePath: string }) => Promise<{ dataUrl: string | null }>
-
-const loadPreview = async (filePath: string): Promise<string | null> => {
-  const fn = (api as unknown as { previewClipboardImage?: PreviewFn }).previewClipboardImage
-  if (typeof fn !== 'function') return null
-  try {
-    const result = await fn({ filePath })
-    return result?.dataUrl ?? null
-  } catch {
-    return null
-  }
-}
-
-export const ClipboardImageThumb = ({
-  filePath,
-  label,
-  onRemove,
-}: {
-  filePath: string
-  label?: string
-  onRemove?: () => void
-}) => {
-  const [dataUrl, setDataUrl] = useState<string | null>(null)
+const ClipboardImageThumb = ({ filePath, label }: { filePath: string; label?: string }) => {
+  const dataUrl = useClipboardImagePreview(filePath)
   const fileName = filePath.split(/[\\/]/).pop() ?? filePath
-  useEffect(() => {
-    let active = true
-    void loadPreview(filePath).then((url) => {
-      if (active && url) setDataUrl(url)
-    })
-    return () => {
-      active = false
-    }
-  }, [filePath])
   return (
     <div className="relative inline-flex max-w-[220px] items-center gap-2 overflow-hidden rounded-[var(--as-radius-sm)] border border-line bg-panel p-1.5">
       {dataUrl ? (
@@ -67,296 +57,331 @@ export const ClipboardImageThumb = ({
       <span className="truncate font-mono text-[11px] text-muted" title={filePath}>
         {label ?? fileName}
       </span>
-      {onRemove && (
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label="移除图片"
-          className="rounded-[4px] px-1.5 py-0.5 text-[11px] text-muted hover:bg-fill-2 hover:text-ink"
-        >
-          ×
-        </button>
-      )}
     </div>
   )
 }
 
-const segmentTitle = (segment: ChatSessionSegment): string => {
-  if (segment.kind === 'handoff') {
-    const from = segment.from_preset_id ?? '上一会话'
-    return `接力 · ${from} → ${segment.preset_id}`
-  }
-  if (segment.kind === 'compact') return '上下文已压缩'
-  if (segment.kind === 'clear') return '会话已清空，开始新对话'
-  if (segment.kind === 'resume') return `已恢复会话 · ${segment.preset_id}`
-  return `会话开始 · ${segment.preset_id}`
-}
+const EchoStatusIcon = ({ status }: { status: LocalChatEcho['status'] }) => (
+  <span
+    role="status"
+    aria-label={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
+    title={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
+    className="inline-flex items-center text-faint select-none"
+  >
+    {status === 'sending' ? (
+      <LoaderCircle size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+    ) : (
+      <Check size={12} aria-hidden="true" />
+    )}
+  </span>
+)
 
-const SegmentDivider = ({ segment }: { segment: ChatSessionSegment }) => {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="my-3 flex flex-col items-center gap-1">
-      <button
-        type="button"
-        onClick={() => segment.note && setOpen((v) => !v)}
-        className={cn(
-          'flex items-center gap-1.5 rounded-full border border-line bg-fill-1 px-3 py-1 text-[11.5px] text-faint',
-          segment.note && 'cursor-pointer hover:text-muted'
-        )}
+const PromptActions = ({
+  text,
+  status,
+  onEditPrompt,
+}: {
+  text: string
+  status?: LocalChatEcho['status']
+  onEditPrompt?: (text: string) => void
+}) => (
+  <div className="flex items-center gap-0.5 select-none">
+    {status && <EchoStatusIcon status={status} />}
+    {onEditPrompt && (
+      <IconButton
+        size="xs"
+        tooltip="重新编辑"
+        tooltipSide="top"
+        aria-label="重新编辑"
+        onClick={() => onEditPrompt(text)}
+        className="h-6 w-6 text-faint hover:text-ink"
       >
-        <Sparkles size={11} aria-hidden="true" />
-        <span>{segmentTitle(segment)}</span>
-        {segment.note && (open ? <ChevronDown size={11} /> : <ChevronRight size={11} />)}
-      </button>
-      {open && segment.note && (
-        <div className="max-w-xl rounded-[var(--as-radius-sm)] border border-line bg-panel px-3 py-2 text-[12px] whitespace-pre-wrap text-muted">
-          {segment.note}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const AssistantMessage = ({ text, truncated }: { text: string; truncated?: boolean }) => {
-  const [expanded, setExpanded] = useState(false)
-  const blocks = useMemo(() => parseMarkdown(text), [text])
-  const isLong = text.length > 1200 || text.split('\n').length > 18
-  const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
-  return (
-    <div className="relative">
-      <div
-        className={cn(
-          'space-y-2.5 text-[13.5px] leading-relaxed text-ink',
-          isLong && !expanded && 'max-h-[280px] overflow-hidden'
-        )}
-      >
-        <BlockContent blocks={blocks} onOpenLink={openLink} showCodeCopy />
-      </div>
-      {isLong && !expanded && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 h-14 bg-gradient-to-t from-panel to-transparent" />
-      )}
-      {(isLong || truncated) && (
-        <div className="mt-1.5 flex items-center gap-3">
-          {isLong && (
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              className="text-[12px] text-accent hover:underline"
-            >
-              {expanded ? '收起' : '展开全文'}
-            </button>
-          )}
-          {truncated && <span className="text-[11px] text-faint">内容较长，已截断显示</span>}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const toolStatusLabel = (status: string | undefined): string => {
-  if (status === 'running') return '运行中'
-  if (status === 'error') return '失败'
-  return ''
-}
-
-const ToolStepDetail = ({ item }: { item: ChatTimelineItem }) => {
-  const tool = item.tool
-  const statusText = toolStatusLabel(tool?.status)
-  return (
-    <div className="space-y-1 border-l border-line pl-3">
-      <div className="flex items-center gap-2 text-[12px]">
-        <span className={cn('font-mono', tool?.status === 'error' ? 'text-danger' : 'text-ink')}>
-          {tool?.name ?? 'tool'}
-        </span>
-        {statusText && <span className="text-faint">{statusText}</span>}
-      </div>
-      {tool?.summary && <div className="text-[12px] break-words text-muted">{tool.summary}</div>}
-      {tool?.input_excerpt && (
-        <pre className="as-scroll overflow-x-auto rounded-[4px] bg-fill-1 p-2 font-mono text-[11.5px] text-muted">
-          {tool.input_excerpt}
-        </pre>
-      )}
-      {tool?.output_tail && (
-        <pre className="as-scroll overflow-x-auto rounded-[4px] bg-fill-1 p-2 font-mono text-[11.5px] text-faint">
-          {tool.output_tail}
-        </pre>
-      )}
-    </div>
-  )
-}
-
-const ToolGroup = ({ items }: { items: ChatTimelineItem[] }) => {
-  const [open, setOpen] = useState(false)
-  const runningCount = items.filter((i) => i.tool?.status === 'running').length
-  const label =
-    items.length === 1
-      ? items[0]?.tool?.summary || items[0]?.tool?.name || '1 个步骤'
-      : `${items.length} 个步骤`
-  return (
-    <div className="rounded-[var(--as-radius-sm)] border border-line/80 bg-fill-1/60">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12px] text-muted hover:text-ink"
-      >
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <Wrench size={12} aria-hidden="true" className="text-faint" />
-        <span className="min-w-0 flex-1 truncate">{label}</span>
-        {runningCount > 0 && <span className="text-[11px] text-accent">执行中…</span>}
-      </button>
-      {open && (
-        <div className="space-y-2.5 border-t border-line/70 px-3 py-2.5">
-          {items.map((item) => (
-            <ToolStepDetail key={item.id} item={item} />
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-const ThinkingRow = ({ text }: { text: string }) => {
-  const [open, setOpen] = useState(false)
-  const firstLine = text.trim().split('\n')[0] ?? ''
-  return (
-    <div className="text-[12px] text-faint">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-1.5 text-left hover:text-muted"
-      >
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <span className="truncate italic">{firstLine ? `思考：${firstLine}` : '思考过程'}</span>
-      </button>
-      {open && (
-        <div className="mt-1 border-l border-line pl-3 whitespace-pre-wrap text-muted">{text}</div>
-      )}
-    </div>
-  )
-}
+        <Pencil />
+      </IconButton>
+    )}
+    <ChatCopyButton text={text} />
+  </div>
+)
 
 const UserBubble = ({
   text,
   status,
   projectRootDir,
+  brand,
+  onEditPrompt,
 }: {
   text: string
-  status?: string
+  status?: LocalChatEcho['status']
   projectRootDir: string | null
+  brand: ChatBrandProfile
+  onEditPrompt?: (text: string) => void
 }) => {
   const images = useMemo(() => extractClipboardPaths(text), [text])
-  return (
-    <div className="flex flex-col items-end gap-1.5">
-      <div className="max-w-[85%] rounded-[var(--as-radius-lg)] border border-line bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words whitespace-pre-wrap text-ink">
-        {text}
-      </div>
-      {images.length > 0 && (
-        <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
-          {images.map((rel) => (
-            <ClipboardImageThumb
-              key={rel}
-              filePath={projectRootDir ? `${projectRootDir}/${rel}` : rel}
-              label={rel}
-            />
-          ))}
+  const blocks = useMemo(() => parseMarkdown(text), [text])
+  const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
+  const thumbs = images.length > 0 && (
+    <div className="flex flex-wrap gap-2 select-none">
+      {images.map((rel) => (
+        <ClipboardImageThumb
+          key={rel}
+          filePath={projectRootDir ? `${projectRootDir}/${rel}` : rel}
+          label={rel}
+        />
+      ))}
+    </div>
+  )
+  if (brand.userStyle === 'prompt-strip') {
+    return (
+      <div
+        className="group/prompt flex flex-col gap-1.5 rounded-[var(--as-radius-md)] bg-fill-1 px-3 py-2"
+        data-chat-prompt-style="prompt-strip"
+      >
+        <div className="flex items-start gap-2">
+          <span
+            aria-hidden="true"
+            className="mt-[1px] shrink-0 font-mono text-[14px] leading-relaxed text-[var(--chat-brand)] select-none"
+          >
+            {brand.promptGlyph}
+          </span>
+          <div className="min-w-0 flex-1 space-y-2 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+            <BlockContent blocks={blocks} onOpenLink={openLink} />
+          </div>
         </div>
-      )}
-      {status && <span className="text-[11px] text-faint">{status}</span>}
+        {thumbs && <div className="pl-5">{thumbs}</div>}
+        <div className="flex justify-end pl-5 opacity-70 transition-opacity group-hover/prompt:opacity-100">
+          <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-col items-end gap-1" data-chat-prompt-style="card">
+      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+        <BlockContent blocks={blocks} onOpenLink={openLink} />
+      </div>
+      {thumbs && <div className="flex max-w-[85%] justify-end">{thumbs}</div>}
+      <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
     </div>
   )
 }
 
-type TimelineEntry =
-  | { key: string; kind: 'item'; item: ChatTimelineItem }
-  | { key: string; kind: 'tools'; items: ChatTimelineItem[] }
+const AssistantResult = ({ item }: { item: ChatTimelineItem }) => {
+  const isCommentary = item.turn_role === 'process'
+  return (
+    <div className="group/msg">
+      <ChatMarkdown text={item.text} truncated={item.truncated} showCodeCopy={!isCommentary} />
+      {!isCommentary && (
+        <div className="mt-1 flex items-center opacity-0 transition-opacity select-none focus-within:opacity-100 group-hover/msg:opacity-100">
+          <ChatCopyButton text={item.text} />
+        </div>
+      )}
+    </div>
+  )
+}
 
-const buildEntries = (items: ChatTimelineItem[]): TimelineEntry[] => {
-  const entries: TimelineEntry[] = []
-  let toolBucket: ChatTimelineItem[] = []
-  let toolGroupKey: string | null = null
-  const flushTools = () => {
-    if (toolBucket.length === 0) return
-    entries.push({
-      key: `tools:${toolBucket[0]?.id ?? entries.length}`,
-      kind: 'tools',
-      items: toolBucket,
-    })
-    toolBucket = []
-    toolGroupKey = null
-  }
-  for (const item of items) {
-    if (item.kind === 'tool_call') {
-      const groupKey = item.group_id ?? `solo:${item.id}`
-      if (toolGroupKey && toolGroupKey !== groupKey) flushTools()
-      toolGroupKey = groupKey
-      toolBucket.push(item)
-      continue
-    }
-    flushTools()
-    entries.push({ key: item.id, kind: 'item', item })
-  }
-  flushTools()
-  return entries
+interface EntryBodyProps {
+  entry: ChatTimelineEntry
+  projectRootDir: string | null
+  nodes: readonly ChatNodeLookup[]
+  brand: ChatBrandProfile
+  live: boolean
+  onSelectNode?: (nodeId: string) => void
+  onEditPrompt?: (text: string) => void
 }
 
 const EntryBody = ({
   entry,
   projectRootDir,
-}: {
-  entry: TimelineEntry
-  projectRootDir: string | null
-}) => {
-  if (entry.kind === 'tools') return <ToolGroup items={entry.items} />
+  nodes,
+  brand,
+  live,
+  onSelectNode,
+  onEditPrompt,
+}: EntryBodyProps) => {
+  if (entry.kind === 'process') {
+    return (
+      <ChatProcessGroup
+        items={entry.items}
+        hasTrailingError={entry.hasTrailingError}
+        nodes={nodes}
+        onSelectNode={onSelectNode}
+        disclosureKey={entry.key}
+        live={live}
+      />
+    )
+  }
   const { item } = entry
+  if (item.error) return <ChatErrorRow error={item.error} />
+  const divider = timelineDividerData(item)
+  if (divider) return <SegmentDivider segment={divider} disclosureKey={`divider:${item.id}`} />
+  if (item.outgoing) {
+    return (
+      <OutgoingMessageRow
+        outgoing={item.outgoing}
+        nodes={nodes}
+        onSelectNode={onSelectNode}
+        disclosureKey={`outgoing:${item.id}`}
+      />
+    )
+  }
   if (item.kind === 'user') {
-    return <UserBubble text={item.text} projectRootDir={projectRootDir} />
+    return (
+      <UserBubble
+        text={item.text}
+        projectRootDir={projectRootDir}
+        brand={brand}
+        onEditPrompt={onEditPrompt}
+      />
+    )
   }
-  if (item.kind === 'assistant') {
-    return <AssistantMessage text={item.text} truncated={item.truncated} />
+  if (item.kind === 'assistant') return <AssistantResult item={item} />
+  if (item.deliveries?.length) {
+    return (
+      <div className="space-y-2">
+        {item.deliveries.map((delivery) => (
+          <ChatNodeMessageCard
+            key={chatDeliveryKey(item.id, delivery)}
+            delivery={delivery}
+            createdAt={item.created_at}
+            nodes={nodes}
+            onSelectNode={onSelectNode}
+          />
+        ))}
+      </div>
+    )
   }
-  if (item.kind === 'thinking') return <ThinkingRow text={item.text} />
-  return <div className="text-center text-[11.5px] whitespace-pre-wrap text-faint">{item.text}</div>
+  return <ChatSystemRow text={item.text} disclosureKey={`system:${item.id}`} />
 }
 
+const TurnView = ({
+  turn,
+  projectRootDir,
+  nodes,
+  brand,
+  onSelectNode,
+  onEditPrompt,
+}: {
+  turn: ChatTurn
+  projectRootDir: string | null
+  nodes: readonly ChatNodeLookup[]
+  brand: ChatBrandProfile
+  onSelectNode?: (nodeId: string) => void
+  onEditPrompt?: (text: string) => void
+}) => (
+  <div className="space-y-3" data-chat-turn={turn.kind}>
+    {turn.prompt && (
+      <EntryBody
+        entry={{ key: turn.prompt.id, kind: 'item', item: turn.prompt }}
+        projectRootDir={projectRootDir}
+        nodes={nodes}
+        brand={brand}
+        live={false}
+        onSelectNode={onSelectNode}
+        onEditPrompt={onEditPrompt}
+      />
+    )}
+    {turn.blocks.map((block) =>
+      block.kind === 'work-fold' ? (
+        <ChatWorkFold
+          key={block.key}
+          entries={block.entries}
+          summary={block.summary}
+          workedMs={turn.workedMs}
+          disclosureKey={block.key}
+          nodes={nodes}
+          onSelectNode={onSelectNode}
+        />
+      ) : (
+        <EntryBody
+          key={block.key}
+          entry={block.entry}
+          projectRootDir={projectRootDir}
+          nodes={nodes}
+          brand={brand}
+          live={turn.isLive}
+          onSelectNode={onSelectNode}
+          onEditPrompt={onEditPrompt}
+        />
+      )
+    )}
+  </div>
+)
+
 interface ChatTimelineProps {
+  nodeId?: string
   items: ChatTimelineItem[]
   segments: ChatSessionSegment[]
   echoes: LocalChatEcho[]
   projectRootDir: string | null
+  nodes: readonly ChatNodeLookup[]
+  cliFamily?: string | null
+  turnActive?: boolean
+  onSelectNode?: (nodeId: string) => void
+  onEditPrompt?: (text: string) => void
 }
 
 export const ChatTimeline = memo(function ChatTimeline({
+  nodeId,
   items,
   segments,
   echoes,
   projectRootDir,
+  nodes,
+  cliFamily,
+  turnActive = false,
+  onSelectNode,
+  onEditPrompt,
 }: ChatTimelineProps) {
-  const entries = useMemo(() => buildEntries(items), [items])
+  const turns = useMemo(() => buildChatTurns(items, { turnActive }), [items, turnActive])
+  const brand = useMemo(
+    () => resolveChatBrandProfile({ cliFamily, segments }),
+    [cliFamily, segments]
+  )
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
+  const showTurnIndicator = shouldShowTurnIndicator(flattenTurnEntries(turns), turnActive)
   let lastSegmentId: string | null = null
 
   return (
-    <div className="space-y-3.5">
-      {entries.map((entry) => {
-        const first = entry.kind === 'item' ? entry.item : entry.items[0]
-        const segId = first?.segment_id ?? null
-        const segment = segId && segId !== lastSegmentId ? segmentById.get(segId) : undefined
-        if (segId) lastSegmentId = segId
-        return (
-          <div key={entry.key}>
-            {segment && <SegmentDivider segment={segment} />}
-            <EntryBody entry={entry} projectRootDir={projectRootDir} />
+    <ChatNodeScopeContext.Provider value={nodeId ?? null}>
+      <div className="space-y-4 select-text" data-chat-brand={brand.family}>
+        {turns.map((turn) => {
+          const segment =
+            turn.segmentId && turn.segmentId !== lastSegmentId
+              ? segmentById.get(turn.segmentId)
+              : undefined
+          if (turn.segmentId) lastSegmentId = turn.segmentId
+          return (
+            <div key={turn.key} className="space-y-3">
+              {segment && (
+                <SegmentDivider segment={segment} disclosureKey={`segment:${segment.id}`} />
+              )}
+              <TurnView
+                turn={turn}
+                projectRootDir={projectRootDir}
+                nodes={nodes}
+                brand={brand}
+                onSelectNode={onSelectNode}
+                onEditPrompt={onEditPrompt}
+              />
+            </div>
+          )
+        })}
+        {echoes.map((echo) => (
+          <UserBubble
+            key={echo.local_id}
+            text={echo.text}
+            status={echo.status}
+            projectRootDir={projectRootDir}
+            brand={brand}
+            onEditPrompt={onEditPrompt}
+          />
+        ))}
+        {turnActive && (
+          <div className={CHAT_STATUS_SLOT_CLASS} data-chat-status-slot="tail">
+            {showTurnIndicator && <ChatThinkingIndicator />}
           </div>
-        )
-      })}
-      {echoes.map((echo) => (
-        <UserBubble
-          key={echo.local_id}
-          text={echo.text}
-          status={echo.status === 'sending' ? '发送中…' : '已写入终端，等待记录同步'}
-          projectRootDir={projectRootDir}
-        />
-      ))}
-    </div>
+        )}
+      </div>
+    </ChatNodeScopeContext.Provider>
   )
 })

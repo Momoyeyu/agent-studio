@@ -9,6 +9,22 @@ import {
   READ_WINDOW_BYTES,
 } from './chat-parsers.ts'
 import type { SafeTranscriptFile } from './chat-source.ts'
+import { isSqliteChatPath, readSqliteChatDocument } from './chat-sqlite.ts'
+
+export const resolveDocumentReader = (
+  file: SafeTranscriptFile,
+  parser: ChatBrandParser,
+  brand: string,
+  sessionId: string | null
+): (() => ParsedChatItem[]) | undefined => {
+  if (isSqliteChatPath(file.realPath)) {
+    return () => readSqliteChatDocument(file.realPath, brand, sessionId ?? '')
+  }
+  if (file.path.toLowerCase().endsWith('.json') && parser.parseDocument) {
+    return () => readGeminiDocumentWindow(file.realPath, parser)
+  }
+  return undefined
+}
 
 export interface HistoryWindow {
   items: ParsedChatItem[]
@@ -110,6 +126,15 @@ export interface TailIncrement {
   reset?: 'compact' | 'truncated'
 }
 
+const statStamp = (path: string): string => {
+  try {
+    const st = statSync(path)
+    return `${st.mtimeMs}:${st.size}`
+  } catch {
+    return ''
+  }
+}
+
 export class TranscriptTailer {
   private fd: number | null = null
   private dev = 0
@@ -117,18 +142,22 @@ export class TranscriptTailer {
   private offset: number
   private partial = ''
   private droppingPartial = false
-  private readonly isJsonDoc: boolean
-  private readonly seenDocIds = new Set<string>()
+  private readonly isDoc: boolean
+  private readonly isSqlite: boolean
+  private readonly seenDocItems = new Map<string, string>()
+  private lastDocStamp = ''
 
   constructor(
     private readonly file: SafeTranscriptFile,
     private readonly parser: ChatBrandParser,
-    startOffset: number
+    startOffset: number,
+    private readonly readDoc?: () => ParsedChatItem[]
   ) {
-    this.isJsonDoc = file.path.toLowerCase().endsWith('.json')
+    this.isDoc = Boolean(readDoc) || file.path.toLowerCase().endsWith('.json')
+    this.isSqlite = isSqliteChatPath(file.realPath)
     this.dev = file.stat.dev
     this.ino = file.stat.ino
-    this.offset = this.isJsonDoc ? 0 : startOffset
+    this.offset = this.isDoc ? 0 : startOffset
   }
 
   get currentOffset(): number {
@@ -136,6 +165,7 @@ export class TranscriptTailer {
   }
 
   private ensureOpen(): boolean {
+    if (this.readDoc) return true
     if (this.fd !== null) return true
     try {
       this.fd = openSync(this.file.realPath, constants.O_RDONLY)
@@ -153,10 +183,12 @@ export class TranscriptTailer {
     this.close()
     this.partial = ''
     this.droppingPartial = false
-    this.seenDocIds.clear()
+    this.seenDocItems.clear()
+    this.lastDocStamp = ''
+    if (this.readDoc) return
     if (!this.ensureOpen() || this.fd === null) return
     const size = fstatSync(this.fd).size
-    this.offset = this.isJsonDoc ? 0 : Math.max(0, size - READ_WINDOW_BYTES)
+    this.offset = this.isDoc ? 0 : Math.max(0, size - READ_WINDOW_BYTES)
     if (this.offset > 0) {
       const buf = Buffer.allocUnsafe(Math.min(4096, size - this.offset))
       const n = readSync(this.fd, buf, 0, buf.length, this.offset)
@@ -166,15 +198,26 @@ export class TranscriptTailer {
   }
 
   private readJsonDoc(): ParsedChatItem[] {
-    const parsed = readGeminiDocumentWindow(this.file.realPath, this.parser)
+    const parsed = this.readDoc
+      ? this.readDoc()
+      : readGeminiDocumentWindow(this.file.realPath, this.parser)
     const fresh: ParsedChatItem[] = []
     for (const item of parsed) {
       const key = item.toolUseId && item.isToolResult ? `${item.toolUseId}:result` : item.sourceId
-      if (this.seenDocIds.has(key)) continue
-      this.seenDocIds.add(key)
+      const tool = item.tool
+      const sig = [
+        item.turnRole ?? '',
+        item.text,
+        tool?.name ?? '',
+        tool?.status ?? '',
+        tool?.summary ?? '',
+        tool?.output_tail ?? '',
+      ].join('\u0000')
+      if (this.seenDocItems.get(key) === sig) continue
+      this.seenDocItems.set(key, sig)
       fresh.push(item)
     }
-    if (this.seenDocIds.size > 4096) this.seenDocIds.clear()
+    if (this.seenDocItems.size > 4096) this.seenDocItems.clear()
     return fresh
   }
 
@@ -211,16 +254,21 @@ export class TranscriptTailer {
     }
     if (st.dev !== this.dev || st.ino !== this.ino) {
       this.reopen()
-      if (this.fd === null) return { items: [], reset: 'compact' }
-      return { items: this.isJsonDoc ? this.readJsonDoc() : this.readAvailable(), reset: 'compact' }
+      if (this.fd === null && !this.readDoc) return { items: [], reset: 'compact' }
+      return { items: this.isDoc ? this.readJsonDoc() : this.readAvailable(), reset: 'compact' }
     }
-    if (!this.isJsonDoc && st.size < this.offset) {
+    if (this.isDoc) {
+      const stamp = `${st.mtimeMs}:${st.size}:${this.isSqlite ? statStamp(`${this.file.realPath}-wal`) : ''}`
+      if (stamp === this.lastDocStamp) return { items: [] }
+      this.lastDocStamp = stamp
+    }
+    if (!this.isDoc && st.size < this.offset) {
       this.reopen()
       if (this.fd === null) return { items: [], reset: 'truncated' }
       return { items: this.readAvailable(), reset: 'truncated' }
     }
     if (!this.ensureOpen()) return { items: [] }
-    return { items: this.isJsonDoc ? this.readJsonDoc() : this.readAvailable() }
+    return { items: this.isDoc ? this.readJsonDoc() : this.readAvailable() }
   }
 
   private readAvailable(): ParsedChatItem[] {

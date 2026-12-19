@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { listFilesMatching, normalizePathKey } from './fs.ts'
 import type { SessionProbeHooks } from './types.ts'
 
-const openCodeDataDirs = (roots: string[], presetEnv?: Record<string, string>): string[] => {
+export const openCodeDataDirs = (roots: string[], presetEnv?: Record<string, string>): string[] => {
   const dirs: string[] = []
   const add = (p: string | undefined) => {
     const trimmed = p?.trim()
@@ -162,7 +162,7 @@ export const probeOpenCodeSessions = (
       seenIds.add(candidate.id)
       continue
     }
-    if (hooks.shouldDeferNewSession?.(candidate)) continue
+    if (hooks.shouldDeferNewSession?.({ ...candidate, source: 'registry' })) continue
     seenIds.add(candidate.id)
     const emitted = hooks.emit(candidate.id, undefined, candidate.mtimeMs)
     if (emitted) return emitted

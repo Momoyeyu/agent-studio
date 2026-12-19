@@ -1,6 +1,6 @@
 {
   "name": "agent-studio",
-  "version": "0.7.0",
+  "version": "0.7.12",
   "private": true,
   "license": "MIT",
   "description": "AI-native hierarchical agent workspace for desktop",
@@ -25,7 +25,12 @@
     "package:mac:dir": "pnpm build && electron-builder --mac dir --config electron-builder.yml",
     "package:mac": "pnpm build && electron-builder --mac dmg --config electron-builder.yml",
     "package:win:dir": "pnpm build && electron-builder --win dir --config electron-builder.yml",
-    "package:win": "pnpm build && electron-builder --win --config electron-builder.yml"
+    "package:win": "pnpm build && electron-builder --win --config electron-builder.yml",
+    "icons:beta": "node scripts/generate-beta-icon.mjs",
+    "dist:mac:beta": "node scripts/package-beta.mjs --platform mac",
+    "dist:mac:beta:dir": "node scripts/package-beta.mjs --platform mac --target dir",
+    "dist:win:beta": "node scripts/package-beta.mjs --platform win",
+    "dist:linux:beta": "node scripts/package-beta.mjs --platform linux"
   },
   "dependencies": {
     "@lydell/node-pty": "1.2.0-beta.15",

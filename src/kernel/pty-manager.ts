@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { normalizePtyExitCode } from '../shared/node-status.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
@@ -7,12 +8,10 @@ import type { StudioDb } from './db.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
 import { isPromptReady } from './input-writer.ts'
-import { refreshStaticNodeModel } from './model-discovery.ts'
 import { NodeDraftStore } from './node-drafts.ts'
-import { resolveSessionCapturePreset } from './presets.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
-import { type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
-import { createLiveNode } from './pty-live-node.ts'
+import { createSpawnFaultHandler, type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
+import { createLiveNode, waitForLiveExit } from './pty-live-node.ts'
 import { PtyOutputPipeline } from './pty-output.ts'
 import { buildSpawnEnv, isPidAlive, PtyProcessSupervisor } from './pty-process.ts'
 import { PtyReadinessMonitor } from './pty-readiness.ts'
@@ -25,8 +24,17 @@ import {
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
+import { blockSessionLaunchIfNeeded, clearSpawnFaultAfterSpawn } from './session-issue.ts'
+import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
-import { launchPinsSession } from './session-startup-lock.ts'
+import { SpawnScheduler, type SpawnSchedulerOptions } from './spawn-scheduler.ts'
+import {
+  applyLivePtySize,
+  convergeLiveViewportCols,
+  createViewportWidthSync,
+  normalizeGridSize,
+} from './viewport-width-sync.ts'
+import { DisconnectRecovery, WakeDelivery } from './wake-delivery.ts'
 
 export type { RecentPromptRecord } from '../shared/session-prompts.ts'
 export { shouldAutoContinueNode } from './pty-readiness.ts'
@@ -42,33 +50,45 @@ export class PtyManager {
   readonly readiness: PtyReadinessMonitor
   private readonly input: PtyInputController
   private readonly drafts: NodeDraftStore
-  private readonly processes = new PtyProcessSupervisor()
+  private readonly processes: PtyProcessSupervisor
   readonly lifecycle = new PtyLifecycle()
+  readonly spawnScheduler: SpawnScheduler
+  readonly disconnects: DisconnectRecovery
+  readonly wakes: WakeDelivery
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
-  private lastKnownSize: { cols: number; rows: number } = {
-    cols: DEFAULT_COLS,
-    rows: DEFAULT_ROWS,
-  }
+  private lastKnownSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
+  private readonly syncViewportWidth = createViewportWidthSync(this)
 
   constructor(
     private readonly db: StudioDb,
     private readonly events: PtyManagerEvents,
     private readonly getEnvForNode: (
       node: AgentNode
-    ) => Record<string, string> | Promise<Record<string, string>>
+    ) => Record<string, string> | Promise<Record<string, string>>,
+    options: { spawnScheduler?: SpawnSchedulerOptions } = {}
   ) {
+    this.processes = new PtyProcessSupervisor({
+      onSpawnFault: createSpawnFaultHandler(db, this.lifecycle, events.onNodesChanged),
+    })
+    this.spawnScheduler = new SpawnScheduler(options.spawnScheduler)
+    const recoveryDeps = { db, liveNodes: this.liveNodes, lifecycle: this.lifecycle, manager: this }
+    this.disconnects = new DisconnectRecovery(recoveryDeps)
+    this.wakes = new WakeDelivery({
+      db,
+      pty: this,
+      emitNodes: events.onNodesChanged,
+      onSessionIssue: (id, issue, holder) => events.onSessionIssue?.(id, issue, holder),
+    })
     this.output = new PtyOutputPipeline(db, events.onTerminal, (id) => this.liveNodes.get(id))
-    this.screen = new HeadlessScreenManager(
-      this.liveNodes,
-      (entry) => this.output.bufferText(entry),
-      stripTerminalQueries
-    )
+    const bufferText = (entry: LiveNode) => this.output.bufferText(entry)
+    this.screen = new HeadlessScreenManager(this.liveNodes, bufferText, stripTerminalQueries)
     this.sessions = new SessionBindingArbiter(
       db,
       this.liveNodes,
-      (entry) => this.output.bufferText(entry),
+      bufferText,
       events.onNodesChanged,
-      (node, text) => this.output.appendNotice(node, text)
+      (node, text) => this.output.appendNotice(node, text),
+      this.lifecycle
     )
     this.readiness = new PtyReadinessMonitor(
       db,
@@ -89,11 +109,18 @@ export class PtyManager {
       this.readiness,
       (entry, kind) => this.drafts.onDraftChange(entry, kind)
     )
+    this.readiness.setStatus = this.disconnects.wrapSetStatus(
+      this.readiness.setStatus.bind(this.readiness)
+    )
   }
 
   isLive(nodeId: string): boolean {
     const liveNode = this.liveNodes.get(nodeId)
     return Boolean(liveNode && !liveNode.userStopped)
+  }
+
+  isStopping(nodeId: string): boolean {
+    return Boolean(this.liveNodes.get(nodeId)?.userStopped)
   }
 
   get kernelBootId(): string {
@@ -220,23 +247,21 @@ export class PtyManager {
     this.input.writeInput(nodeId, data)
   }
 
-  resize(nodeId: string, cols: number, rows: number): void {
-    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 2 || rows < 2) return
-    const nextCols = Math.floor(cols)
-    const nextRows = Math.floor(rows)
-    this.nodeSizes.set(nodeId, { cols: nextCols, rows: nextRows })
-    this.lastKnownSize = { cols: nextCols, rows: nextRows }
+  resize(nodeId: string, cols: number, rows: number, settled = true): void {
+    const size = normalizeGridSize(cols, rows)
+    if (!size) return
+    this.nodeSizes.set(nodeId, size)
+    this.lastKnownSize = size
+    this.events.onTerminalResize?.(nodeId, size.cols, size.rows)
     const liveNode = this.liveNodes.get(nodeId)
-    if (!liveNode || (liveNode.cols === nextCols && liveNode.rows === nextRows)) return
-    liveNode.cols = nextCols
-    liveNode.rows = nextRows
-    liveNode.lastResizeAt = Date.now()
-    this.screen.resize(liveNode, nextCols, nextRows)
-    try {
-      liveNode.proc.resize(nextCols, nextRows)
-    } catch {
-      // Process may have exited between isLive and resize.
-    }
+    if (liveNode) applyLivePtySize(liveNode, size.cols, size.rows, this.screen)
+    this.syncViewportWidth(size.cols, settled)
+  }
+
+  // Background-only width convergence: never overwrites lastKnownSize rows, re-enters
+  // syncViewportWidth, or fires onTerminalResize.
+  convergeViewportCols(nodeId: string, cols: number): void {
+    convergeLiveViewportCols(this.liveNodes.get(nodeId), cols, this.nodeSizes, this.screen)
   }
 
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {
@@ -256,6 +281,14 @@ export class PtyManager {
       return { ready: false, reason: 'stopped', incarnation: 0 }
     const result = await this.readiness.waitUntilReadyForRecovery(liveNode, timeoutMs)
     return { ...result, incarnation: liveNode.incarnation }
+  }
+
+  async waitForProcessExit(nodeId: string, timeoutMs: number): Promise<'exited' | 'survived'> {
+    const liveNode = this.liveNodes.get(nodeId)
+    if (!liveNode) return 'exited'
+    const result = await waitForLiveExit(liveNode, timeoutMs)
+    if (liveNode.userStopped) return 'survived'
+    return this.liveNodes.get(nodeId) === liveNode && result === 'survived' ? 'survived' : 'exited'
   }
 
   async sendRecoveryContinue(nodeId: string, expectedIncarnation?: number): Promise<boolean> {
@@ -288,31 +321,37 @@ export class PtyManager {
     nodeId: string,
     options?: { excludeSessionIds?: string[]; applyModelOverride?: boolean }
   ): Promise<void> {
-    const node = this.db.getNode(nodeId)
-    if (!node) throw new Error(`Node not found: ${nodeId}`)
-    const guard = this.lifecycle.beginStart(nodeId)
-    const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
-    const launchAndStart = () => {
-      if (!guard.isCurrent()) return Promise.resolve()
-      const current = this.db.getNode(nodeId)
-      if (!current) throw new Error(`Node not found: ${nodeId}`)
-      return this.startNodeProcess(
-        current,
-        buildLaunchWithTranscriptGuard(this.db, current, launchOptions),
-        guard,
-        options
+    if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
+    return this.spawnScheduler.run(nodeId, async () => {
+      const stopping = this.liveNodes.get(nodeId)?.stopPromise
+      if (stopping) await stopping
+      if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
+      const node = this.db.getNode(nodeId)
+      if (!node) throw new Error(`Node not found: ${nodeId}`)
+      const guard = this.lifecycle.beginStart(nodeId)
+      const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
+      const launchAndStart = () => {
+        if (!guard.isCurrent()) return Promise.resolve()
+        const current = this.db.getNode(nodeId)
+        if (!current) throw new Error(`Node not found: ${nodeId}`)
+        const launch = buildLaunchWithTranscriptGuard(this.db, current, launchOptions)
+        if (blockSessionLaunchIfNeeded(this.db, current, launch, this.events)) {
+          this.lifecycle.clear(nodeId, guard.incarnation)
+          return Promise.resolve()
+        }
+        return this.startNodeProcess(current, launch, guard, options)
+      }
+      const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
+      const needsLock =
+        Boolean(launch.capabilities?.resume_args) &&
+        !launch.freshSessionId &&
+        this.sessions.needsSameCwdStartupLock(node, launch)
+      return this.lifecycle.trackStart(
+        needsLock
+          ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
+          : launchAndStart()
       )
-    }
-    const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
-    const needsLock =
-      Boolean(launch.capabilities?.resume_args) &&
-      !launch.freshSessionId &&
-      this.sessions.needsSameCwdStartupLock(node, launch)
-    return this.lifecycle.trackStart(
-      needsLock
-        ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
-        : launchAndStart()
-    )
+    })
   }
 
   private async startNodeProcess(
@@ -331,7 +370,13 @@ export class PtyManager {
       mkdirSync(dirname(logPath), { recursive: true })
 
       const liveRef: { current: LiveNode | null } = { current: null }
-      const prepared = this.prepareSessionLaunch(node, launch, liveRef, guard, options)
+      const launchDeps: SessionLaunchDeps = {
+        db: this.db,
+        sessions: this.sessions,
+        liveNodes: this.liveNodes,
+        onNodesChanged: this.events.onNodesChanged,
+      }
+      const prepared = prepareSessionLaunch(launchDeps, node, launch, liveRef, guard, options)
       abortPrepared = prepared.abort
       const abortPreSpawn = () => {
         prepared.abort()
@@ -344,6 +389,7 @@ export class PtyManager {
       }
       const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
       const proc = await this.processes.spawn({
+        nodeId: node.id,
         launch,
         startupCommand: node.startup_command,
         cwd: node.cwd,
@@ -353,9 +399,10 @@ export class PtyManager {
       })
       if (!guard.isCurrent()) {
         abortPreSpawn()
-        this.processes.killOrphan(proc)
+        await this.processes.killOrphan(proc)
         return
       }
+      const peerState = prepared.provisionalPeer
       liveRef.current = createLiveNode(this.screen, {
         node,
         incarnation: guard.incarnation,
@@ -368,11 +415,15 @@ export class PtyManager {
         startedAt: prepared.startedAt,
         abortCapture: prepared.abortCapture,
         sessionCapture: prepared.sessionCapture,
-        initialSessionId: prepared.initialSessionId,
+        initialSessionId: peerState.boundSessionId,
+        initialBoundFile: peerState.boundFile ?? prepared.initialBoundFile,
+        boundAt: peerState.boundAt,
+        hasCapturedSessionSinceStart: peerState.hasCapturedSessionSinceStart,
         pinnedInitialSession: prepared.pinnedInitialSession,
       })
       prepared.releaseProvisional()
-      this.registerSpawnedNode(liveRef.current, prepared.startedAt)
+      this.registerSpawnedNode(liveRef.current, prepared.startedAt, prepared.launchNotice)
+      clearSpawnFaultAfterSpawn(this.db, nodeId, this.events)
     } catch (error) {
       abortPrepared?.()
       this.lifecycle.clear(nodeId, guard.incarnation)
@@ -384,79 +435,19 @@ export class PtyManager {
     }
   }
 
-  private prepareSessionLaunch(
-    node: AgentNode,
-    launch: ResolvedLaunch,
-    liveRef: { current: LiveNode | null },
-    guard: IncarnationGuard,
-    options?: { excludeSessionIds?: string[] }
-  ) {
-    // Resolve preset (or synthetic wrapper preset from startup_command) so session capture can
-    // discover wrapper-isolated homes such as harness config dirs.
-    const presets = this.db.listPresets()
-    const preset = resolveSessionCapturePreset(this.db, node, launch.brand, presets)
-    const initialSessionId = this.sessions.resolveInitialSessionId(node)
-    if (refreshStaticNodeModel(this.db, node, Boolean(initialSessionId), presets)) {
-      this.events.onNodesChanged(node.task_id)
-    }
-    const pinnedInitialSession = initialSessionId
-      ? launchPinsSession(this.db, node, initialSessionId, launch)
-      : false
-    const startedAt = Date.now()
-    const abortCapture = new AbortController()
-    const releaseProvisional = this.sessions.registerProvisionalPeer({
-      nodeId: node.id,
-      cwd: node.cwd,
-      capabilities: launch.capabilities,
-      brand: launch.brand,
-      startedAt,
-      boundSessionId: initialSessionId,
-      boundAt: startedAt,
-      hasCapturedSessionSinceStart: false,
-      lastSessionSignalAt: 0,
-      expectedInitialSessionId: launch.freshSessionId ?? null,
-      pinnedInitialSession,
-    })
-    // Snapshot pre-existing session files BEFORE spawning the PTY to eliminate startup races,
-    // and keep tracking for the whole PTY lifetime so --resume forks and /clear update session_id.
-    const sessionCapture = this.sessions.startCapture(node, {
-      spec: launch.capabilities?.session_capture,
-      brand: launch.brand,
-      preset,
-      startedAt,
-      initialSessionId,
-      expectedInitialSessionId: launch.freshSessionId ?? null,
-      signal: abortCapture.signal,
-      excludeSessionIds: options?.excludeSessionIds,
-      getLiveRef: () => liveRef.current,
-      isActive: () =>
-        liveRef.current ? isCurrentLiveNode(this.liveNodes, liveRef.current) : guard.isCurrent(),
-      trackModel: true,
-    })
-    return {
-      startedAt,
-      initialSessionId,
-      pinnedInitialSession,
-      abortCapture,
-      sessionCapture,
-      releaseProvisional,
-      abort: () => {
-        releaseProvisional()
-        sessionCapture?.stop(false)
-        abortCapture.abort()
-      },
-    }
+  private syncLatestSize(nodeId: string, expected: LiveNode): void {
+    const latest = this.liveNodes.get(nodeId) === expected ? this.nodeSizes.get(nodeId) : null
+    if (latest) this.resize(nodeId, latest.cols, latest.rows)
   }
 
-  private registerSpawnedNode(liveNode: LiveNode, startedAt: number): void {
+  private registerSpawnedNode(liveNode: LiveNode, startedAt: number, notice?: string | null): void {
     const { nodeId, logPath } = liveNode
     this.screen.attach(liveNode)
     this.input.attachWriter(liveNode, this.output)
     this.liveNodes.set(nodeId, liveNode)
-    appendFileSync(
-      logPath,
-      `\r\n\x1b[2m── agent-studio started ${new Date(startedAt).toISOString()} ──\x1b[0m\r\n`
-    )
+    const stamp = new Date(startedAt).toISOString()
+    appendFileSync(logPath, `\r\n\x1b[2m── agent-studio started ${stamp} ──\x1b[0m\r\n`)
+    if (notice) this.output.emitLiveNotice(liveNode, notice)
     liveNode.emittedReset = true
     this.screen.queueWrite(liveNode, TERMINAL_SESSION_RESET)
     this.screen.flushWrite(liveNode)
@@ -465,8 +456,10 @@ export class PtyManager {
     this.output.recordOffset(nodeId, liveNode.totalCharOffset)
     this.events.onTerminal(nodeId, TERMINAL_SESSION_RESET, liveNode.totalCharOffset)
     this.readiness.setStatus(nodeId, 'starting', null)
+    this.disconnects.attach(liveNode)
     this.attachPtyListeners(liveNode)
     this.drafts.scheduleRestore(liveNode)
+    this.syncLatestSize(nodeId, liveNode)
   }
 
   private reuseRunningProcess(node: AgentNode): boolean {
@@ -486,13 +479,16 @@ export class PtyManager {
         last_active_at: Date.now(),
       })
       this.events.onNodesChanged(node.task_id)
+      this.syncLatestSize(node.id, existing)
       return true
     }
-    // Take over from a stale or user-stopping liveNode; its isCurrentLiveNode guard is now void.
-    this.sessions.stop(existing, true)
+    // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
+    // in-flight start() guard registered by beginStart() stays valid for the replacement PTY.
+    const staleIncarnation = existing.incarnation
+    this.sessions.stop(existing, false)
     if (isCurrentLiveNode(this.liveNodes, existing)) {
       this.liveNodes.delete(node.id)
-      this.lifecycle.clear(node.id)
+      this.lifecycle.clear(node.id, staleIncarnation)
     }
     this.readiness.clearInteraction(node.id, existing)
     this.cleanupEntry(existing)
@@ -505,6 +501,7 @@ export class PtyManager {
     proc.onData((data) => {
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
       liveNode.hasPtyOutput = true
+      liveNode.lastOutputAt = Date.now()
       const out = liveNode.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
       liveNode.emittedReset = true
       this.screen.queueWrite(liveNode, out)
@@ -515,10 +512,12 @@ export class PtyManager {
       this.output.queueTerminalEmit(liveNode, out)
       if (liveNode.userStopped) return
       liveNode.sessionCapture?.noteOutput()
+      this.disconnects.noteOutput(nodeId, data)
       this.readiness.noteOutput(nodeId, liveNode, data)
     })
 
-    proc.onExit(({ exitCode }) => {
+    proc.onExit(({ exitCode: rawExitCode, signal }) => {
+      const exitCode = normalizePtyExitCode(rawExitCode, signal as number | string | undefined)
       liveNode.exitCode = exitCode
       liveNode.resolveExit()
       this.output.flushTerminalEmit(liveNode)
@@ -536,7 +535,9 @@ export class PtyManager {
         liveNode,
         `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
       )
-      if (liveNode.userStopped) {
+      // Shutdown snapshots are captured synchronously right after beginShutdown(), so any exit
+      // during teardown is an expected app-close stop rather than a crash.
+      if (liveNode.userStopped || this.lifecycle.isShuttingDown) {
         if (!liveNode.stopPromise) this.finalizeStoppedEntry(nodeId, liveNode)
         return
       }
@@ -553,7 +554,8 @@ export class PtyManager {
   }
 
   private cleanupEntry(liveNode: LiveNode): void {
-    this.drafts.cancelRestore(liveNode.nodeId)
+    this.disconnects.release(liveNode)
+    this.drafts.cancelRestore(liveNode)
     this.drafts.flush(liveNode)
     this.output.flushTerminalEmit(liveNode)
     this.output.flushLog(liveNode)
@@ -570,7 +572,7 @@ export class PtyManager {
       this.cleanupEntry(liveNode)
       return
     }
-    this.sessions.stop(liveNode, true)
+    this.sessions.stop(liveNode, false)
     this.liveNodes.delete(nodeId)
     this.lifecycle.clear(nodeId)
     this.readiness.clearInteraction(nodeId, liveNode)
@@ -598,11 +600,15 @@ export class PtyManager {
       return
     }
     if (liveNode.stopPromise) return liveNode.stopPromise
+    // Settle a just-submitted /clear before freezing capture while peer arbitration is still
+    // intact; shutdown snapshots already flushed every node prior to stopAll().
+    if (!this.lifecycle.isShuttingDown && liveNode.pendingSwitchAt > 0) {
+      liveNode.sessionCapture?.flushNow()
+    }
     liveNode.userStopped = true
     this.readiness.clearTimers(liveNode)
     this.readiness.clearInteraction(nodeId, liveNode)
     this.input.failDeferredPrompts(liveNode, new Error('Agent stopped'))
-    liveNode.sessionCapture?.flushNow()
     const run = this.processes
       .stop(liveNode, options)
       .then(() => this.finalizeStoppedEntry(nodeId, liveNode))

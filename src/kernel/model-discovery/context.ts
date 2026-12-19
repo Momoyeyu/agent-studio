@@ -96,8 +96,13 @@ const wrapperRoots = (
   ])
 }
 
+export type PresetModelSource = Pick<
+  CommandPreset,
+  'id' | 'base_preset_id' | 'command' | 'args' | 'env'
+>
+
 export const resolveDiscoveryPaths = (
-  preset: CommandPreset,
+  preset: PresetModelSource,
   brand: string
 ): { paths: DiscoveryPaths; cliModel: string | null } => {
   const cwd = process.cwd()

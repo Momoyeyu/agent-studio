@@ -1,4 +1,4 @@
-import { Check, Loader2, Search, Terminal } from 'lucide-react'
+import { Check, Loader2, Pin, Search, Terminal } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cn, formatErrorMessage, Input, useToast } from '@/ui'
 import type {
@@ -10,14 +10,16 @@ import type {
 import { api } from '../api.ts'
 import {
   buildSlashModelInput,
+  formatModelIdLabel,
   resolveModelBadgeSummary,
+  resolveModelPickerRowState,
   resolvePresetPasteStyle,
   resolveSessionModelSendGuard,
   type SessionModelSendGuard,
   supportsSessionModelSlashCommand,
 } from '../node-settings-form.ts'
 
-const POPOVER_WIDTH = 268
+const POPOVER_WIDTH = 340
 
 const usePopoverPosition = (anchorEl: HTMLElement | null) => {
   const [style, setStyle] = useState<{ top: number; left: number } | null>(null)
@@ -97,19 +99,47 @@ const useDiscoveredModels = (presetId: string) => {
   return { models, defaultModel, loading }
 }
 
+const useRevealSessionRow = (loading: boolean) => {
+  const sessionRowRef = useRef<HTMLDivElement>(null)
+  const revealedRef = useRef(false)
+  useEffect(() => {
+    if (loading || revealedRef.current) return
+    revealedRef.current = true
+    sessionRowRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [loading])
+  return sessionRowRef
+}
+
+const useFilteredModels = (models: DiscoveredModel[], startup: string | null, query: string) =>
+  useMemo(() => {
+    const current = startup ?? ''
+    const all =
+      current && !models.some((m) => m.id === current)
+        ? [{ id: current, source: 'config' as const, description: '当前指定' }, ...models]
+        : models
+    const q = query.trim().toLowerCase()
+    return q
+      ? all.filter((m) => [m.id, m.label, m.description].some((s) => s?.toLowerCase().includes(q)))
+      : all
+  }, [models, startup, query])
+
 const ModelRow = ({
+  rowRef,
   label,
   sublabel,
-  selected,
+  isSession,
+  showStartupPin,
   slashCommand,
   guard,
   sending,
   onSelect,
   onSendSlash,
 }: {
+  rowRef?: React.Ref<HTMLDivElement>
   label: string
   sublabel?: string
-  selected: boolean
+  isSession: boolean
+  showStartupPin: boolean
   slashCommand?: string
   guard?: SessionModelSendGuard
   sending: boolean
@@ -117,20 +147,50 @@ const ModelRow = ({
   onSendSlash?: () => void
 }) => (
   <div
+    ref={rowRef}
     className={cn(
-      'group flex items-center gap-1 rounded-[var(--as-radius-sm)] px-1.5 py-1 hover:bg-fill-2',
-      selected && 'bg-fill-1'
+      'group flex w-full min-w-0 items-center gap-1.5 rounded-[var(--as-radius-sm)] px-1.5 py-1',
+      isSession ? 'bg-accent-soft/80 hover:bg-accent-soft' : 'hover:bg-fill-2'
     )}
   >
     <button
       type="button"
       onClick={onSelect}
-      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+      aria-current={isSession ? 'true' : undefined}
+      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden text-left"
     >
-      <Check size={13} className={cn('shrink-0 text-accent', !selected && 'opacity-0')} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-mono text-[12px] text-ink">{label}</span>
-        {sublabel && <span className="block truncate text-[11px] text-faint">{sublabel}</span>}
+      <Check
+        size={14}
+        role={isSession ? 'img' : undefined}
+        aria-hidden={!isSession}
+        aria-label={isSession ? '当前会话模型' : undefined}
+        className={cn('shrink-0 text-accent', !isSession && 'opacity-0')}
+      />
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span
+            title={label}
+            className={cn(
+              'min-w-0 overflow-hidden whitespace-nowrap font-mono text-[12px] leading-snug',
+              isSession ? 'font-medium text-accent' : 'text-ink'
+            )}
+          >
+            {formatModelIdLabel(label, 24)}
+          </span>
+          {showStartupPin && (
+            <span
+              title="启动默认（下次新建会话或接力时生效）"
+              className="inline-flex shrink-0 text-faint"
+            >
+              <Pin size={11} strokeWidth={1.75} role="img" aria-label="启动默认" />
+            </span>
+          )}
+        </span>
+        {sublabel && (
+          <span title={sublabel} className="block truncate text-[11px] leading-snug text-faint">
+            {sublabel}
+          </span>
+        )}
       </span>
     </button>
     {slashCommand && guard?.visible && onSendSlash && (
@@ -159,28 +219,6 @@ const resolveSlashModelFeedback = (
   return '已发送 /model，可在终端查看是否生效'
 }
 
-const ModelSearchInput = ({
-  query,
-  onChange,
-}: {
-  query: string
-  onChange: (value: string) => void
-}) => (
-  <div className="relative py-1.5">
-    <Search
-      size={12}
-      className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
-    />
-    <Input
-      value={query}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder="筛选模型…"
-      aria-label="筛选模型"
-      className="h-7 pl-7 text-[12px]"
-    />
-  </div>
-)
-
 const PopoverFooterNote = ({
   feedback,
   guard,
@@ -202,16 +240,36 @@ const PopoverFooterNote = ({
   )
 }
 
+const useSaveStartupDefault = (node: AgentNode, onClose: () => void) => {
+  const toast = useToast()
+  const [saving, setSaving] = useState(false)
+  return async (model: string | null) => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await api.updateNodeSettings({ task_id: node.task_id, target: node.id, model })
+      onClose()
+      toast.success('已设为启动默认模型，下次新建会话或接力时生效')
+    } catch (err) {
+      toast.error(formatErrorMessage(err))
+      setSaving(false)
+    }
+  }
+}
+
 const useSlashModelSender = (
   node: AgentNode,
   preset: CommandPreset | null | undefined,
   presets: CommandPreset[],
-  guard: SessionModelSendGuard
+  interaction: NodeInteractionState | null | undefined,
+  sessionModel: string | null
 ) => {
   const toast = useToast()
   const [sending, setSending] = useState(false)
   const [sentModel, setSentModel] = useState<string | null>(null)
   const [sendStatus, setSendStatus] = useState<'idle' | 'waiting' | 'settled'>('idle')
+  const supported = supportsSessionModelSlashCommand(node, preset ?? undefined, presets)
+  const guard = resolveSessionModelSendGuard({ status: node.status, interaction, supported })
 
   useEffect(() => {
     if (sendStatus !== 'waiting') return
@@ -240,7 +298,8 @@ const useSlashModelSender = (
     }
   }
 
-  return { sending, sentModel, sendStatus, sendSlash }
+  const feedback = resolveSlashModelFeedback(sendStatus, sentModel, sessionModel)
+  return { guard, sending, sentModel, feedback, sendSlash }
 }
 
 export const ModelPickerPopover = ({
@@ -258,57 +317,18 @@ export const ModelPickerPopover = ({
   anchorEl: HTMLElement | null
   onClose: () => void
 }) => {
-  const toast = useToast()
   const rootRef = useRef<HTMLDivElement>(null)
   const style = usePopoverPosition(anchorEl)
   useDismissOnOutside(rootRef, anchorEl, onClose)
   const { models, defaultModel, loading } = useDiscoveredModels(node.preset_id)
+  const sessionRowRef = useRevealSessionRow(loading)
   const [query, setQuery] = useState('')
-  const [saving, setSaving] = useState(false)
-
   const summary = resolveModelBadgeSummary(node, preset, presets)
-  const supported = supportsSessionModelSlashCommand(node, preset ?? undefined, presets)
-  const guard = resolveSessionModelSendGuard({ status: node.status, interaction, supported })
-  const { sending, sentModel, sendStatus, sendSlash } = useSlashModelSender(
-    node,
-    preset,
-    presets,
-    guard
-  )
-
-  const items = useMemo(() => {
-    const current = node.model?.trim() || ''
-    const known = models.some((m) => m.id === current)
-    const all =
-      current && !known
-        ? [{ id: current, source: 'config' as const, description: '当前指定' }, ...models]
-        : models
-    const q = query.trim().toLowerCase()
-    return q
-      ? all.filter(
-          (m) =>
-            m.id.toLowerCase().includes(q) ||
-            m.label?.toLowerCase().includes(q) ||
-            m.description?.toLowerCase().includes(q)
-        )
-      : all
-  }, [models, node.model, query])
-
-  const selectDefault = async (model: string | null) => {
-    if (saving) return
-    setSaving(true)
-    try {
-      await api.updateNodeSettings({ task_id: node.task_id, target: node.id, model })
-      onClose()
-      toast.success('已设为启动默认模型，下次新建会话或接力时生效')
-    } catch (err) {
-      toast.error(formatErrorMessage(err))
-      setSaving(false)
-    }
-  }
-
-  const feedback = resolveSlashModelFeedback(sendStatus, sentModel, summary.sessionModel)
-  const explicitModel = node.model?.trim() || ''
+  const items = useFilteredModels(models, summary.startupDefault, query)
+  const selectDefault = useSaveStartupDefault(node, onClose)
+  const slash = useSlashModelSender(node, preset, presets, interaction, summary.sessionModel)
+  const cliRow = resolveModelPickerRowState('', summary.sessionModel, summary.startupDefault)
+  const sessionHeader = summary.sessionModel ?? summary.display.model
 
   return (
     <div
@@ -319,17 +339,35 @@ export const ModelPickerPopover = ({
       className="fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-lg"
     >
       <div className="border-b border-line px-2 pb-2 text-[11px] leading-relaxed text-muted">
-        <div className="truncate">
-          当前会话：{summary.sessionModel ?? summary.display.model ?? '待会话上报'}
+        <div className="truncate" title={sessionHeader ?? undefined}>
+          当前会话：{sessionHeader ?? '待会话上报'}
         </div>
-        <div className="truncate text-faint">启动默认：{summary.startupLabel}</div>
+        <div className="truncate text-faint" title={`启动默认：${summary.startupLabel}`}>
+          启动默认：{summary.startupLabel}
+        </div>
       </div>
-      {models.length > 8 && <ModelSearchInput query={query} onChange={setQuery} />}
+      {models.length > 8 && (
+        <div className="relative py-1.5">
+          <Search
+            size={12}
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint"
+          />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="筛选模型…"
+            aria-label="筛选模型"
+            className="h-7 pl-7 text-[12px]"
+          />
+        </div>
+      )}
       <div className="max-h-[240px] space-y-0.5 overflow-y-auto py-1">
         <ModelRow
+          rowRef={cliRow.isSession ? sessionRowRef : undefined}
           label="跟随 CLI 默认"
           sublabel={defaultModel ?? '使用预设默认模型'}
-          selected={!explicitModel}
+          isSession={cliRow.isSession}
+          showStartupPin={cliRow.showStartupPin}
           sending={false}
           onSelect={() => void selectDefault(null)}
         />
@@ -337,21 +375,26 @@ export const ModelPickerPopover = ({
         {!loading && items.length === 0 && (
           <div className="px-3 py-2 text-[12px] text-faint">未找到匹配的本地模型</div>
         )}
-        {items.map((m) => (
-          <ModelRow
-            key={m.id}
-            label={m.label && m.label !== m.id ? `${m.id}` : m.id}
-            sublabel={m.label && m.label !== m.id ? m.label : m.description}
-            selected={explicitModel === m.id}
-            slashCommand={`/model ${m.id}`}
-            guard={guard}
-            sending={sending && sentModel === m.id}
-            onSelect={() => void selectDefault(m.id)}
-            onSendSlash={() => void sendSlash(m.id)}
-          />
-        ))}
+        {items.map((m) => {
+          const row = resolveModelPickerRowState(m.id, summary.sessionModel, summary.startupDefault)
+          return (
+            <ModelRow
+              key={m.id}
+              rowRef={row.isSession ? sessionRowRef : undefined}
+              label={m.id}
+              sublabel={m.label && m.label !== m.id ? m.label : m.description}
+              isSession={row.isSession}
+              showStartupPin={row.showStartupPin}
+              slashCommand={`/model ${m.id}`}
+              guard={slash.guard}
+              sending={slash.sending && slash.sentModel === m.id}
+              onSelect={() => void selectDefault(m.id)}
+              onSendSlash={() => void slash.sendSlash(m.id)}
+            />
+          )
+        })}
       </div>
-      <PopoverFooterNote feedback={feedback} guard={guard} />
+      <PopoverFooterNote feedback={slash.feedback} guard={slash.guard} />
     </div>
   )
 }

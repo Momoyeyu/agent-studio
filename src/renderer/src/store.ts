@@ -2,7 +2,6 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import type {
   AgentNode,
   CommandPreset,
-  DaemonStatus,
   NodeHandoffState,
   NodeInteractionState,
   Project,
@@ -11,7 +10,8 @@ import type {
   Task,
 } from '../../shared/types.ts'
 import { api } from './api.ts'
-import { fetchDaemonStatus } from './daemon-status.ts'
+import { reconcileStoredChatDrafts } from './chat-draft-storage.ts'
+import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import {
   createListenerSet,
   createStoreCollections,
@@ -36,14 +36,8 @@ const subscribeToStudio = (
   onBootId: (bootId: string) => void
 ): (() => void) => {
   let disposed = false
-  let daemonRev = 0
-  const setDaemonStatus = handlers.setDaemonStatus
   const unsubscribe = api.onEvent((event) => {
-    if (event.type === 'daemon') daemonRev += 1
     dispatchStudioEvent(collections, event, handlers)
-  })
-  void fetchDaemonStatus().then((status) => {
-    if (!disposed && daemonRev === 0 && status) setDaemonStatus?.(status)
   })
   const startRecoveryRev = recoveryRevRef.current
   void api
@@ -61,7 +55,6 @@ const subscribeToStudio = (
       if (disposed) return
       const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
       applySnapshotPatch(patch, handlers)
-      if (daemonRev === 0 && snapshot.daemon) setDaemonStatus?.(snapshot.daemon)
       const bootId = (snapshot as { kernel_boot_id?: unknown }).kernel_boot_id
       if (typeof bootId === 'string' && bootId) onBootId(bootId)
       handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
@@ -132,12 +125,7 @@ const useStudioSubscription = ({
   >({})
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null)
   const [kernelBootId, setKernelBootId] = useState<string | null>(null)
-  const refreshDaemonStatus = useCallback(async () => {
-    const status = await fetchDaemonStatus()
-    if (status) setDaemonStatus(status)
-  }, [])
 
   const collectionsRef = useRef<StoreCollections>(createStoreCollections())
   const recoveryRevRef = useRef(0)
@@ -161,7 +149,6 @@ const useStudioSubscription = ({
       setHandoffs,
       setInteractions: setInteractionsByNode,
       setRecoveryStatus,
-      setDaemonStatus,
       bumpRecoveryRevision: () => {
         recoveryRevRef.current += 1
       },
@@ -199,9 +186,7 @@ const useStudioSubscription = ({
     handoffs,
     interactionsByNode,
     recoveryStatus,
-    daemonStatus,
     kernelBootId,
-    refreshDaemonStatus,
     ...recoveryActions,
     onTerminalData: listeners.terminal.subscribe,
     onHandoffEvent: listeners.handoff.subscribe,
@@ -261,6 +246,7 @@ export const useStudioStore = () => {
 
   useEffect(() => {
     if (!ready) return
+    void reconcileStoredChatDrafts()
     void ensureUiSettingsLoaded().then(() => {
       if (tasks.length > 0) markWorkspaceHasTasks()
     })
@@ -274,11 +260,8 @@ export const useStudioStore = () => {
   const projectTasks = useScopedCollection(tasks, selectedProjectId, matchesProject)
   const taskNodes = useScopedCollection(nodes, selectedTaskId, matchesTask)
   const liveAgentCount = useMemo(
-    () =>
-      ready
-        ? nodes.reduce((count, node) => count + (isNodeLiveStatus(node) ? 1 : 0), 0)
-        : (studio.daemonStatus?.active_agents ?? 0),
-    [ready, nodes, studio.daemonStatus]
+    () => nodes.reduce((count, node) => count + (isNodeLiveStatus(node) ? 1 : 0), 0),
+    [nodes]
   )
   const selection = {
     projectId: selectedProjectId,
@@ -292,6 +275,7 @@ export const useStudioStore = () => {
   }
 
   useSelectionSync(ready, projects, tasks, nodes, selection, memory)
+  useAutoMarkRead(nodes)
 
   const actions = useSelectionActions(
     collectionsRef,

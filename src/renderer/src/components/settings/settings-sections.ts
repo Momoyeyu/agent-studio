@@ -27,7 +27,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'general',
     group: '偏好',
     label: '通用',
-    subtitle: '管理全局协作 Skill 与 CLI 安装、应用退出行为与后台 Agent',
+    subtitle: '管理全局协作 Skill 与 CLI 安装、桌面通知与默认视图',
     keywords: [
       'general',
       'skill',
@@ -43,11 +43,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       '引导',
       '上手',
       '启动提示',
-      '退出',
-      '后台',
-      '守护',
-      'quit',
-      'daemon',
+      '视图',
     ],
   },
   {
@@ -107,8 +103,21 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: 'recovery',
     group: 'Agent 与 CLI',
     label: '启动与恢复',
-    subtitle: '应用重启后的 Agent 会话恢复与中断续跑',
-    keywords: ['recovery', 'startup', 'restore', 'continue', '恢复', '续跑', '中断', '重试'],
+    subtitle: '应用重启后的会话恢复、中断续跑与空闲自动休眠',
+    keywords: [
+      'recovery',
+      'startup',
+      'restore',
+      'continue',
+      'sleep',
+      '恢复',
+      '续跑',
+      '中断',
+      '重试',
+      '休眠',
+      '自动休眠',
+      '空闲',
+    ],
   },
   {
     id: 'about',
@@ -163,8 +172,14 @@ export const isSkillStartupPromptEnabled = (raw: string | null): boolean => raw 
 export const serializeSkillStartupPromptEnabled = (enabled: boolean): string =>
   enabled ? '0' : '1'
 
-export const shortenHomePath = (target: string): string =>
-  target.replace(/^\/(?:Users|home)\/[^/]+/, '~').replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~')
+export {
+  formatSkillHashLabel,
+  groupSkillInstallTargets,
+  type SkillInstallDirectoryRow,
+  type SkillInstallDirectoryState,
+  type SkillInstallTargetsSummary,
+  shortenHomePath,
+} from './skill-install-targets.ts'
 
 export const SKILL_INSTALL_COMMAND = 'studio skill install'
 
@@ -205,11 +220,6 @@ export const collectSkillSyncFailures = (
   return failures
 }
 
-export const formatSkillHashLabel = (hash: string | null | undefined): string => {
-  const trimmed = hash?.trim()
-  return trimmed ? `Skill hash: ${trimmed}` : 'Skill hash: 未知'
-}
-
 export const formatRecoveryPhaseLabel = (
   phase: 'idle' | 'running' | 'completed' | 'cancelled' | null | undefined
 ): string => {
@@ -222,6 +232,51 @@ export const formatRecoveryPhaseLabel = (
       return '已取消'
     default:
       return '空闲'
+  }
+}
+
+export const DEFAULT_AUTO_SLEEP_IDLE_MINUTES = 10
+
+export const normalizeAutoSleepIdleMinutes = (
+  value: unknown,
+  fallback = DEFAULT_AUTO_SLEEP_IDLE_MINUTES
+): number => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback)
+
+const DECIMAL_MINUTES_PATTERN = /^(?:\d+(?:\.\d*)?|\.\d+)$/
+
+export const parseAutoSleepMinutesInput = (raw: string): number | null => {
+  const trimmed = raw.trim()
+  if (!DECIMAL_MINUTES_PATTERN.test(trimmed)) return null
+  const value = Number(trimmed)
+  return Number.isFinite(value) ? value : null
+}
+
+export const formatAutoSleepIdleMinutes = (value: unknown): string =>
+  String(normalizeAutoSleepIdleMinutes(value))
+
+export interface AutoSleepMinutesCommit {
+  minutes: number
+  draft: string
+  shouldSave: boolean
+}
+
+export const resolveAutoSleepMinutesCommit = (
+  raw: string,
+  current: unknown
+): AutoSleepMinutesCommit => {
+  const currentMinutes = normalizeAutoSleepIdleMinutes(current)
+  const parsed = parseAutoSleepMinutesInput(raw)
+  if (parsed === null) {
+    return {
+      minutes: currentMinutes,
+      draft: formatAutoSleepIdleMinutes(currentMinutes),
+      shouldSave: false,
+    }
+  }
+  return {
+    minutes: parsed,
+    draft: formatAutoSleepIdleMinutes(parsed),
+    shouldSave: parsed !== currentMinutes,
   }
 }
 

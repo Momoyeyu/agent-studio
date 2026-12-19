@@ -39,6 +39,8 @@ const makeFakePty = (liveIds = new Set<string>()): FakePtyDriver => {
   let activeStarts = 0
   driver.pty = {
     isLive: (id: string) => liveIds.has(id),
+    isStopping: () => false,
+    waitForProcessExit: async () => 'survived',
     start: async (id: string) => {
       activeStarts += 1
       driver.maxConcurrentStarts = Math.max(driver.maxConcurrentStarts, activeStarts)
@@ -54,6 +56,7 @@ const makeFakePty = (liveIds = new Set<string>()): FakePtyDriver => {
     waitUntilReadyForRecovery: async (id: string) => {
       driver.calls.waitReady.push(id)
       const reason = driver.readyReasonByNode.get(id)
+      if (reason === 'stopped') liveIds.delete(id)
       return reason ? { ready: false, reason } : { ready: true }
     },
     sendRecoveryContinue: async (id: string) => {
@@ -113,9 +116,11 @@ const seedTaskWithRoot = (db: StudioDb, rootStatus: NodeStatus = 'stopped') => {
   return { project, taskId, root }
 }
 
-const addWorker = (db: StudioDb, taskId: string, parentId: string, name: string): AgentNode =>
-  db.createNode({
-    id: `n-${name}-${Math.random().toString(36).slice(2, 6)}`,
+let workerSeq = 0
+const addWorker = (db: StudioDb, taskId: string, parentId: string, name: string): AgentNode => {
+  const suffix = `${name}-${++workerSeq}`
+  return db.createNode({
+    id: `n-${suffix}`,
     task_id: taskId,
     parent_id: parentId,
     name,
@@ -127,10 +132,11 @@ const addWorker = (db: StudioDb, taskId: string, parentId: string, name: string)
     startup_command: null,
     cwd: '/tmp/recovery-project',
     status: 'stopped',
-    session_id: 'sess-1',
+    session_id: `sess-${suffix}`,
     last_active_at: null,
     exit_code: null,
   }).node
+}
 
 const makeRecoveryEntry = (
   node: AgentNode,
