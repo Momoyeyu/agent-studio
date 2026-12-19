@@ -1,7 +1,8 @@
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Wry};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
 
@@ -9,14 +10,36 @@ use crate::window::{self, MAIN_WINDOW_LABEL};
 
 pub const NOTIFICATION_NAVIGATE_EVENT: &str = "host://notification-navigate";
 const MAX_PENDING_CLICKS: usize = 32;
+const MAX_REMEMBERED_PAYLOADS: usize = 128;
 // Grace period after `PageLoadEvent::Finished` so React mounts (StrictMode double-mount included)
 // and registers `listen()` before clicks for a freshly loaded/recreated window are delivered.
 const PAGE_SETTLE_DELAY: Duration = Duration::from_millis(400);
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationNavigatePayload {
+    pub project_id: String,
+    pub task_id: String,
+    pub node_id: String,
+}
+
+impl NotificationNavigatePayload {
+    pub fn from_value(value: Option<&serde_json::Value>) -> Option<Self> {
+        let payload: Self = serde_json::from_value(value?.clone()).ok()?;
+        let valid = [&payload.project_id, &payload.task_id, &payload.node_id]
+            .iter()
+            .all(|field| !field.is_empty());
+        valid.then_some(payload)
+    }
+}
+
+// Flattened to match T4 `normalizeNotificationClick`: `{ batchId }` or
+// `{ batchId, project_id, task_id, node_id }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationClickEvent {
     pub batch_id: String,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub payload: Option<NotificationNavigatePayload>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,11 +49,36 @@ enum LoadPhase {
     Loaded,
 }
 
+#[derive(Debug, Default)]
+struct PayloadStore {
+    by_batch: HashMap<String, NotificationNavigatePayload>,
+    order: VecDeque<String>,
+}
+
+impl PayloadStore {
+    fn remember(&mut self, batch_id: String, payload: NotificationNavigatePayload) {
+        if !self.by_batch.contains_key(&batch_id) {
+            self.order.push_back(batch_id.clone());
+            while self.order.len() > MAX_REMEMBERED_PAYLOADS {
+                if let Some(evicted) = self.order.pop_front() {
+                    self.by_batch.remove(&evicted);
+                }
+            }
+        }
+        self.by_batch.insert(batch_id, payload);
+    }
+
+    fn get(&self, batch_id: &str) -> Option<NotificationNavigatePayload> {
+        self.by_batch.get(batch_id).cloned()
+    }
+}
+
 #[derive(Debug)]
 struct QueueState {
     phase: LoadPhase,
     generation: u64,
     pending: Vec<String>,
+    payloads: PayloadStore,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,8 +87,16 @@ pub enum ClickDelivery {
     Queued,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct QueuedClick {
+    pub batch_id: String,
+    pub payload: Option<NotificationNavigatePayload>,
+}
+
 // Generation-tracked readiness queue: clicks arriving before the page settles stay queued and are
-// flushed in order only if no newer navigation/reload started in the meantime.
+// flushed in order only if no newer navigation/reload started in the meantime. Live clicks emit
+// `{ batchId }` only so the renderer re-picks lazily via `isAttentionActive`; clicks flushed after a
+// page load carry the persisted show-time `payload` because a reload wipes renderer batch memory.
 #[derive(Debug)]
 pub struct ClickQueue {
     state: Mutex<QueueState>,
@@ -53,6 +109,7 @@ impl Default for ClickQueue {
                 phase: LoadPhase::Unloaded,
                 generation: 0,
                 pending: Vec::new(),
+                payloads: PayloadStore::default(),
             }),
         }
     }
@@ -63,6 +120,10 @@ impl ClickQueue {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn remember_payload(&self, batch_id: &str, payload: NotificationNavigatePayload) {
+        self.lock().payloads.remember(batch_id.to_string(), payload);
     }
 
     pub fn enqueue_or_emit(&self, batch_id: String) -> ClickDelivery {
@@ -95,13 +156,20 @@ impl ClickQueue {
         Some(generation)
     }
 
-    pub fn finish_settling(&self, generation: u64) -> Vec<String> {
+    pub fn finish_settling(&self, generation: u64) -> Vec<QueuedClick> {
         let mut state = self.lock();
         if state.phase != LoadPhase::Settling(generation) {
             return Vec::new();
         }
         state.phase = LoadPhase::Loaded;
-        std::mem::take(&mut state.pending)
+        let pending = std::mem::take(&mut state.pending);
+        pending
+            .into_iter()
+            .map(|batch_id| {
+                let payload = state.payloads.get(&batch_id);
+                QueuedClick { batch_id, payload }
+            })
+            .collect()
     }
 }
 
@@ -144,7 +212,13 @@ pub fn handle_click(app: &AppHandle<Wry>, queue: &ClickQueue, batch_id: String) 
         return;
     }
     if queue.enqueue_or_emit(batch_id.clone()) == ClickDelivery::EmitNow {
-        emit_click(app, batch_id);
+        emit_click(
+            app,
+            NotificationClickEvent {
+                batch_id,
+                payload: None,
+            },
+        );
     }
 }
 
@@ -160,21 +234,33 @@ pub fn on_page_load_finished(app: &AppHandle<Wry>, queue: &Arc<ClickQueue>) {
     let queue = Arc::clone(queue);
     let _ = std::thread::Builder::new().spawn(move || {
         std::thread::sleep(PAGE_SETTLE_DELAY);
-        for batch_id in queue.finish_settling(generation) {
-            emit_click(&handle, batch_id);
+        for click in queue.finish_settling(generation) {
+            emit_click(
+                &handle,
+                NotificationClickEvent {
+                    batch_id: click.batch_id,
+                    payload: click.payload,
+                },
+            );
         }
     });
 }
 
-fn emit_click(app: &AppHandle<Wry>, batch_id: String) {
-    let _ = app.emit_to(
-        MAIN_WINDOW_LABEL,
-        NOTIFICATION_NAVIGATE_EVENT,
-        NotificationClickEvent { batch_id },
-    );
+fn emit_click(app: &AppHandle<Wry>, event: NotificationClickEvent) {
+    let _ = app.emit_to(MAIN_WINDOW_LABEL, NOTIFICATION_NAVIGATE_EVENT, event);
 }
 
-pub fn show(app: &AppHandle<Wry>, batch_id: &str, title: &str, body: &str) {
+pub fn show(
+    app: &AppHandle<Wry>,
+    queue: &ClickQueue,
+    batch_id: &str,
+    title: &str,
+    body: &str,
+    payload: Option<NotificationNavigatePayload>,
+) {
+    if let Some(payload) = payload {
+        queue.remember_payload(batch_id, payload);
+    }
     let builder = app
         .notification()
         .builder()
