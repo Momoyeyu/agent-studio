@@ -3,9 +3,13 @@ import { api } from '../api.ts'
 import {
   getHostBridgeOrNull,
   isTauriRuntime,
+  shouldCaptureSettingsShortcut,
   shouldDeferSettingsShortcutToNativeMenu,
 } from '../bridge/runtime.ts'
-import { isImeComposingKey } from '../components/ime-guard.ts'
+import {
+  attachCompositionEndListener,
+  createImeCompositionTracker,
+} from '../components/ime-guard.ts'
 import type { SettingsSectionId } from '../components/settings/settings-sections.ts'
 
 const hasOpenOverlayLayer = () =>
@@ -21,12 +25,6 @@ const focusWorkspaceTarget = (fallback: HTMLElement | null) => {
   ;(visibleTextarea ?? fallback)?.focus({ preventScroll: true })
 }
 
-const isSettingsShortcut = (event: KeyboardEvent) =>
-  (event.metaKey || event.ctrlKey) &&
-  !event.altKey &&
-  !event.shiftKey &&
-  (event.key === ',' || event.code === 'Comma')
-
 const useSettingsShortcuts = (
   settingsOpen: boolean,
   settingsGearRef: RefObject<HTMLButtonElement | null>,
@@ -37,13 +35,15 @@ const useSettingsShortcuts = (
   useEffect(() => api.onOpenSettings(() => toggleSettings()), [toggleSettings])
 
   // xterm's helper textarea stops keydown propagation in bubble phase; intercept Cmd/Ctrl+, in capture phase.
-  // Under Tauri on macOS the native menu owns CmdOrCtrl+, and emits `host://open-settings`, so skip the
-  // renderer capture there to avoid a double toggle (Windows/Linux Tauri builds have no menu).
+  // Under Tauri on macOS the native menu owns Cmd+, and emits `host://open-settings`, so only Cmd+, is
+  // skipped here (Ctrl+, stays captured); Electron and Windows/Linux Tauri capture both.
   useEffect(() => {
-    if (shouldDeferSettingsShortcutToNativeMenu(isTauriRuntime(), getHostBridgeOrNull()?.platform))
-      return
+    const deferCmdToNativeMenu = shouldDeferSettingsShortcutToNativeMenu(
+      isTauriRuntime(),
+      getHostBridgeOrNull()?.platform
+    )
     const onKeyDownCapture = (event: KeyboardEvent) => {
-      if (!isSettingsShortcut(event)) return
+      if (!shouldCaptureSettingsShortcut(event, deferCmdToNativeMenu)) return
       if (!settingsOpen && hasOpenOverlayLayer()) return
       event.preventDefault()
       event.stopPropagation()
@@ -53,16 +53,27 @@ const useSettingsShortcuts = (
     return () => window.removeEventListener('keydown', onKeyDownCapture, true)
   }, [settingsOpen, toggleSettings])
 
+  // Attached only while Settings is open so no global listeners linger. `requestCloseSettings` changes
+  // identity when the form dirty flag flips (e.g. first IME keystroke), so read it via ref and keep the
+  // tracker alive across dirty toggles.
+  const requestCloseRef = useRef(requestCloseSettings)
+  requestCloseRef.current = requestCloseSettings
   useEffect(() => {
+    if (!settingsOpen) return
+    const ime = createImeCompositionTracker()
+    const detachIme = attachCompositionEndListener(window, ime)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!settingsOpen || event.key !== 'Escape' || event.defaultPrevented) return
-      if (isImeComposingKey(event) || hasOpenOverlayLayer()) return
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (ime.isImeKey(event) || hasOpenOverlayLayer()) return
       event.preventDefault()
-      requestCloseSettings()
+      requestCloseRef.current()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [settingsOpen, requestCloseSettings])
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      detachIme()
+    }
+  }, [settingsOpen])
 
   useEffect(() => {
     if (wasSettingsOpenRef.current && !settingsOpen) {

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { memo, type RefObject, useEffect } from 'react'
 import { Badge, IconButton, Input } from '@/ui'
-import { isImeComposingKey } from './ime-guard.ts'
+import { useImeCompositionGuard } from './use-ime-composition-guard.ts'
 
 interface AgentSidebarHeaderProps {
   totalCount: number
@@ -52,6 +52,10 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
   useEffect(() => {
     if (searchOpen) searchInputRef.current?.focus()
   }, [searchOpen, searchInputRef])
+  const ime = useImeCompositionGuard()
+  useEffect(() => {
+    if (!searchOpen) ime.reset()
+  }, [searchOpen, ime])
 
   const searchShortcut = isMac ? '⌘⇧F' : 'Ctrl+Shift+F'
   const sidebarShortcut = isMac ? '⌘B' : 'Ctrl+Shift+B'
@@ -129,8 +133,10 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
               type="search"
               value={query}
               onChange={(event) => onQueryChange(event.target.value)}
+              onCompositionStart={ime.onCompositionStart}
+              onCompositionEnd={ime.onCompositionEnd}
               onKeyDown={(event) => {
-                if (event.key !== 'Escape' || isImeComposingKey(event.nativeEvent)) return
+                if (event.key !== 'Escape' || ime.isImeKey(event.nativeEvent)) return
                 event.preventDefault()
                 event.stopPropagation()
                 if (query) {
