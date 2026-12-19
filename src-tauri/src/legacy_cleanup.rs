@@ -1,10 +1,21 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
-use crate::node_runtime::{kill_process_tree_windows, run_with_timeout};
+#[cfg(windows)]
+use crate::node_runtime::kill_process_tree_windows_with_timeout;
+use crate::node_runtime::run_with_timeout;
 use crate::process_util::{pid_is_alive, registration_dir, send_sigterm, sleep_until};
+
+mod win_cmdline;
+
+// Caps `rpc + exit_poll + process verification` so a slow PowerShell fallback or hung legacy
+// daemon can never stall kernel boot indefinitely.
+const VERIFY_BUDGET: Duration = Duration::from_secs(20);
+#[cfg(windows)]
+const WINDOWS_TASKKILL_BUDGET: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy)]
 pub struct LegacyCleanupTimeouts {
@@ -65,11 +76,13 @@ pub fn read_legacy_daemon_registration(
 
 // Stops a pre-0.7.7 detached kernel registered for this exact DB before spawning our child kernel.
 // Never attaches, never touches registrations for another db_path, and only signals after
-// confirming the pid is still a kernel process (guards against recycled PIDs).
+// confirming the pid is still a kernel process (guards against recycled PIDs). Runs on the
+// background kernel-boot thread, never on the Tauri UI thread; aborts promptly when `stopping`.
 pub fn cleanup_legacy_kernel_daemon(
     db_path: &Path,
     agent: &ureq::Agent,
     timeouts: LegacyCleanupTimeouts,
+    stopping: &AtomicBool,
 ) {
     let file_path = legacy_daemon_registration_path(db_path);
     let Some((registration, pid)) = read_legacy_daemon_registration(&file_path) else {
@@ -83,52 +96,91 @@ pub fn cleanup_legacy_kernel_daemon(
         let _ = std::fs::remove_file(&file_path);
         return;
     }
+    if stopping.load(Ordering::SeqCst) {
+        return;
+    }
+    let verify_deadline = Instant::now() + VERIFY_BUDGET;
     let shutdown_url = format!("{}/rpc/shutdown", registration.url.trim_end_matches('/'));
     let _ = agent
         .post(&shutdown_url)
         .header("content-type", "application/json")
         .header("authorization", &format!("Bearer {}", registration.token))
         .send("{}");
-    let exited = wait_for_pid_exit(pid, timeouts.exit_poll, timeouts.poll_interval);
-    if !exited && pid_is_alive(pid) && is_legacy_kernel_process(pid, timeouts.cmdline_probe) {
-        if cfg!(windows) {
-            kill_process_tree_windows(pid);
-        } else {
+    let exited = wait_for_pid_exit(pid, timeouts.exit_poll, timeouts.poll_interval, stopping);
+    if stopping.load(Ordering::SeqCst) {
+        return;
+    }
+    if !exited && pid_is_alive(pid) {
+        let remaining = verify_deadline.saturating_duration_since(Instant::now());
+        if is_legacy_kernel_process(pid, timeouts, remaining, stopping) && pid_is_alive(pid) {
+            #[cfg(windows)]
+            kill_process_tree_windows_with_timeout(pid, WINDOWS_TASKKILL_BUDGET);
+            #[cfg(not(windows))]
             send_sigterm(pid);
+            let _ = wait_for_pid_exit(pid, timeouts.post_signal, timeouts.poll_interval, stopping);
         }
-        let _ = wait_for_pid_exit(pid, timeouts.post_signal, timeouts.poll_interval);
     }
     if !pid_is_alive(pid) {
         let _ = std::fs::remove_file(&file_path);
     }
 }
 
-fn wait_for_pid_exit(pid: u32, timeout: Duration, poll_interval: Duration) -> bool {
+fn wait_for_pid_exit(
+    pid: u32,
+    timeout: Duration,
+    poll_interval: Duration,
+    stopping: &AtomicBool,
+) -> bool {
     let deadline = Instant::now() + timeout;
     while pid_is_alive(pid) {
-        if !sleep_until(deadline, poll_interval) {
+        if stopping.load(Ordering::SeqCst) || !sleep_until(deadline, poll_interval) {
             return false;
         }
     }
     true
 }
 
-fn is_legacy_kernel_process(pid: u32, timeout: Duration) -> bool {
-    let output = if cfg!(windows) {
-        let script =
-            format!("(Get-CimInstance Win32_Process -Filter \"ProcessId = {pid}\").CommandLine");
-        run_with_timeout(
-            "powershell.exe",
-            &["-NoProfile", "-Command", &script],
-            timeout,
-        )
-    } else {
+fn is_legacy_kernel_process(
+    pid: u32,
+    timeouts: LegacyCleanupTimeouts,
+    remaining: Duration,
+    stopping: &AtomicBool,
+) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = timeouts;
+        let probe = win_cmdline::native::NativeProbe::open(pid);
+        return win_cmdline::verify_legacy_kernel(
+            pid,
+            std::process::id(),
+            remaining,
+            stopping,
+            |_| probe.check_image(),
+            |_| probe.read_command_line(),
+            run_powershell_probe,
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let budget = timeouts.cmdline_probe.min(remaining);
+        if budget.is_zero() || stopping.load(Ordering::SeqCst) {
+            return false;
+        }
         let pid_arg = pid.to_string();
-        run_with_timeout("ps", &["-p", &pid_arg, "-o", "command="], timeout)
-    };
-    output
-        .map(|command| is_legacy_kernel_command(&command))
-        .unwrap_or(false)
+        run_with_timeout("ps", &["-p", &pid_arg, "-o", "command="], budget)
+            .map(|command| is_legacy_kernel_command(&command))
+            .unwrap_or(false)
+    }
+}
+
+#[cfg(windows)]
+fn run_powershell_probe(pid: u32, timeout: Duration) -> Option<String> {
+    let script = win_cmdline::powershell_command(pid);
+    run_with_timeout(
+        "powershell.exe",
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+        timeout,
+    )
 }
 
 fn is_legacy_kernel_command(command: &str) -> bool {

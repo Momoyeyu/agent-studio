@@ -322,4 +322,67 @@ setTimeout(() => {
         assert!(manager.kernel_info().is_err());
         assert!(!pid_is_alive(pid));
     }
+
+    #[test]
+    fn start_boot_runs_legacy_cleanup_off_calling_thread_without_holding_lock() {
+        use std::net::TcpListener;
+
+        let dir = TempDir::new();
+        // Accept the legacy shutdown RPC and never answer so cleanup blocks for the full RPC timeout.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().take(2).flatten() {
+                held.push(stream);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        });
+        std::fs::write(
+            dir.0.join("kernel-daemon.json"),
+            serde_json::json!({
+                "pid": std::process::id(),
+                "url": format!("http://127.0.0.1:{port}"),
+                "token": "legacy-token",
+                "db_path": dir.0.join("studio.db").to_string_lossy(),
+            })
+            .to_string(),
+        )
+        .expect("registration");
+        let entry = dir.script("never-ready.cjs", "setInterval(() => {}, 1000);");
+        let mut config = dir.config(entry);
+        config.legacy_timeouts.rpc = Duration::from_millis(800);
+        config.legacy_timeouts.exit_poll = Duration::from_millis(200);
+        let manager = Arc::new(KernelManager::new());
+        let caller = std::thread::current().id();
+
+        let started = Instant::now();
+        manager.start_boot(config);
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "start_boot blocked caller: {:?}",
+            started.elapsed()
+        );
+        let wait_thread = Instant::now() + Duration::from_secs(2);
+        let boot_thread = loop {
+            if let Some(id) = manager.boot_thread_id() {
+                break id;
+            }
+            assert!(Instant::now() < wait_thread, "boot thread never started");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_ne!(
+            boot_thread, caller,
+            "cleanup must not run on the calling thread"
+        );
+
+        // While cleanup is blocked in the hung RPC, state accessors must not block on a lock.
+        let probe_started = Instant::now();
+        assert_eq!(manager.ready_info(), None);
+        assert!(manager.cached_result().is_none());
+        assert!(probe_started.elapsed() < Duration::from_millis(100));
+
+        manager.stop(Instant::now() + Duration::from_secs(2));
+        assert!(manager.kernel_info().is_err());
+    }
 }
