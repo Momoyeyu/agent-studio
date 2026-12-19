@@ -12,7 +12,7 @@ import {
   detectHostPlatformFromUserAgent,
   type TauriBridgeTransport,
 } from './tauri-bridge.ts'
-import { loadDefaultTauriHost, type TauriHost } from './tauri-host.ts'
+import { type KernelInfo, loadDefaultTauriHost, type TauriHost } from './tauri-host.ts'
 
 export interface FocusAggregator {
   readonly isUnfocused: () => boolean
@@ -49,6 +49,7 @@ export const createFocusAggregator = (initialFocused: boolean, initialVisible: b
 
 const MAX_PENDING_NAVIGATES = 16
 const MAX_PENDING_CLICKS = 16
+const MAX_PENDING_OPEN_SETTINGS = 4
 
 // Buffers items that arrive before the first subscriber attaches (e.g. right after window recreation),
 // then replays them in order to that first subscriber.
@@ -104,17 +105,58 @@ const resolvePlatform = (appPlatform: string | undefined, userAgent: string): Ho
   return detectHostPlatformFromUserAgent(userAgent)
 }
 
+interface HostEventChannels {
+  clicks: ReturnType<typeof createBufferedChannel<HostNotificationClick>>
+  navigate: ReturnType<typeof createBufferedChannel<NotificationNavigatePayload>>
+  openSettings: ReturnType<typeof createBufferedChannel<null>>
+}
+
+// Subscribed before `getKernelInfo()` so `Cmd+,` or a notification click during kernel startup lands
+// in the bounded buffers instead of being dropped before the App mounts.
+const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
+  const unlistenNavigate = host
+    .listenNotificationNavigate((click) => {
+      // Single navigation channel: payload clicks dispatch here (after the controller focuses the window);
+      // `{ batchId }`-only clicks are resolved by the controller and fed back through `dispatchNavigate`.
+      channels.clicks.dispatch(click)
+      if (click.payload) channels.navigate.dispatch(click.payload)
+    })
+    .catch(() => () => undefined)
+  const unlistenOpenSettings = host
+    .listenOpenSettings(() => channels.openSettings.dispatch(null))
+    .catch(() => () => undefined)
+  const pending = [unlistenNavigate, unlistenOpenSettings] as const
+  return {
+    settle: () => Promise.all(pending),
+    abort: () => {
+      for (const item of pending) void item.then((unlisten) => unlisten()).catch(() => undefined)
+    },
+  }
+}
+
 /**
- * Boots the Tauri host bridge: reads `{ url, token }` from `host_get_kernel_info`, connects the
- * renderer directly to Kernel HTTP/WS, and wires the 16 host commands + 2 host events.
- * Notification clicks: payload clicks dispatch once via `api.onNotificationNavigate`; batchId-only
- * clicks are left to `RendererDecisionNotificationsController` (single navigation channel).
+ * Boots the Tauri host bridge: subscribes host events, reads `{ url, token }` from
+ * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 16 host
+ * commands + 2 host events.
  */
 export const bootstrapTauriBridge = async (
   options: BootstrapTauriBridgeOptions = {}
 ): Promise<TauriRuntimeBridge> => {
   const host = await (options.loadHost ?? loadDefaultTauriHost)()
-  const kernelInfo = await host.getKernelInfo()
+  const uiSettingsListeners = new Set<(settings: UiSettings) => void>()
+  const clicks = createBufferedChannel<HostNotificationClick>(MAX_PENDING_CLICKS)
+  const navigate = createBufferedChannel<NotificationNavigatePayload>(MAX_PENDING_NAVIGATES)
+  const openSettings = createBufferedChannel<null>(MAX_PENDING_OPEN_SETTINGS)
+  const hostEvents = subscribeHostEvents(host, { clicks, navigate, openSettings })
+
+  let kernelInfo: KernelInfo
+  try {
+    kernelInfo = await host.getKernelInfo()
+  } catch (err) {
+    hostEvents.abort()
+    throw err
+  }
+  const [unlistenNavigate, unlistenOpenSettings] = await hostEvents.settle()
   const userAgent =
     options.userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent)
   const appInfo = await host.getAppInfo().catch(() => null)
@@ -125,10 +167,6 @@ export const bootstrapTauriBridge = async (
     options.initialFocus?.visible ??
       (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
   )
-  const uiSettingsListeners = new Set<(settings: UiSettings) => void>()
-  const clicks = createBufferedChannel<HostNotificationClick>(MAX_PENDING_CLICKS)
-  const openSettingsListeners = new Set<() => void>()
-  const navigate = createBufferedChannel<NotificationNavigatePayload>(MAX_PENDING_NAVIGATES)
 
   const createKernel = options.createKernel ?? createKernelTransport
   const kernel = createKernel({
@@ -138,20 +176,6 @@ export const bootstrapTauriBridge = async (
       for (const listener of [...uiSettingsListeners]) listener(settings)
     },
   })
-
-  const unlistenNavigate = await host
-    .listenNotificationNavigate((click) => {
-      // Single navigation channel: payload clicks dispatch here (after the controller focuses the window);
-      // `{ batchId }`-only clicks are resolved by the controller and fed back through `dispatchNavigate`.
-      clicks.dispatch(click)
-      if (click.payload) navigate.dispatch(click.payload)
-    })
-    .catch(() => () => undefined)
-  const unlistenOpenSettings = await host
-    .listenOpenSettings(() => {
-      for (const listener of [...openSettingsListeners]) listener()
-    })
-    .catch(() => () => undefined)
 
   const api: AgentStudioBridge = {
     ...kernel.api,
@@ -168,12 +192,7 @@ export const bootstrapTauriBridge = async (
       focus.report(focused, visible)
       host.reportWindowFocus(focused, visible)
     },
-    onOpenSettings: (callback) => {
-      openSettingsListeners.add(callback)
-      return () => {
-        openSettingsListeners.delete(callback)
-      }
-    },
+    onOpenSettings: (callback) => openSettings.subscribe(() => callback()),
     onNotificationNavigate: (callback) => navigate.subscribe(callback),
   }
 
@@ -209,8 +228,8 @@ export const bootstrapTauriBridge = async (
       unlistenOpenSettings()
       clicks.dispose()
       navigate.dispose()
+      openSettings.dispose()
       focus.dispose()
-      openSettingsListeners.clear()
       uiSettingsListeners.clear()
       kernel.dispose()
     },
