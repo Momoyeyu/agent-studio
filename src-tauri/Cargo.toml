@@ -33,6 +33,11 @@ time = { version = "0.3", features = ["local-offset", "formatting", "macros"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 url = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Already in the dependency graph via arboard/tauri; used for a metadata-only image-type preflight
+# before arboard::get_image() (arboard#256 SIGBUS risk on non-image pasteboards).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
+
 [profile.release]
 lto = "thin"
 opt-level = "s"
