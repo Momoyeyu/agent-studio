@@ -14,7 +14,7 @@ use crate::external_url::{
     classify_external_url, file_url_to_local_path, is_executable_file_path, ExternalUrlTarget,
 };
 use crate::kernel_proc::{KernelError, KernelInfo, KernelManager};
-use crate::notify;
+use crate::notify::{self, ClickQueue};
 use crate::release_channel::{build_app_info, AppInfo, ReleaseIdentity};
 use crate::window::MAIN_WINDOW_LABEL;
 use crate::window_state::WindowFocusState;
@@ -243,14 +243,17 @@ pub fn host_release_clipboard_image(
 pub fn host_show_notification(
     webview: WebviewWindow<Wry>,
     app: AppHandle<Wry>,
+    clicks: State<'_, Arc<ClickQueue>>,
     batch_id: String,
     title: String,
     body: String,
+    payload: Option<serde_json::Value>,
 ) {
     if !is_main_window(&webview) {
         return;
     }
-    notify::show(&app, &batch_id, &title, &body);
+    let payload = notify::NotificationNavigatePayload::from_value(payload.as_ref());
+    notify::show(&app, &clicks, &batch_id, &title, &body, payload);
 }
 
 // Flat 5-key `BadgePresentation` invoke contract (`04-native-commands.json:283-297`) plus 3 injected args.
