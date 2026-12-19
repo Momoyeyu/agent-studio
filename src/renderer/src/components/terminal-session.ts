@@ -6,6 +6,7 @@ import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { TerminalImeContextHandle } from './ime-context.ts'
+import { TERMINAL_FONT_FAMILY } from './terminal-font.ts'
 import {
   applyKittyKeyboardPop,
   applyKittyKeyboardPush,
@@ -132,7 +133,7 @@ export const createTerminalSession = (
     void api.openExternal(uri).catch(() => undefined)
   }
   const term = new Terminal({
-    fontFamily: "'SF Mono', 'JetBrains Mono', Menlo, 'Cascadia Mono', Consolas, monospace",
+    fontFamily: TERMINAL_FONT_FAMILY,
     fontSize: 14,
     lineHeight: 1.45,
     cursorBlink: true,

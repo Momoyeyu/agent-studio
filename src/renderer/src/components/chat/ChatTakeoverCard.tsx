@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, cn, IconButton } from '@/ui'
 import type { NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { TERMINAL_FONT_FAMILY } from '../terminal-font.ts'
 import { readTerminalTheme } from '../terminal-session.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 
@@ -62,7 +63,7 @@ const useTakeoverMirror = (
       cursorBlink: false,
       scrollback: 120,
       fontSize: 12,
-      fontFamily: 'var(--as-font-mono, monospace)',
+      fontFamily: TERMINAL_FONT_FAMILY,
       theme: readTerminalTheme(),
     })
     term.open(host)
