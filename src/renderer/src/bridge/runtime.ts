@@ -45,11 +45,35 @@ export const dispatchNotificationNavigate = (target: NotificationNavigatePayload
   navigateDispatcher?.(target)
 }
 
-/** macOS Tauri menu owns `CmdOrCtrl+,` and emits `host://open-settings`; Windows/Linux Tauri have no menu. */
+/** macOS Tauri menu owns `CmdOrCtrl+,` (Command on macOS) and emits `host://open-settings`; Win/Linux Tauri have no menu. */
 export const shouldDeferSettingsShortcutToNativeMenu = (
   tauri: boolean,
   platform: string | undefined
 ): boolean => tauri && platform === 'darwin'
+
+export interface SettingsShortcutEventLike {
+  key?: string
+  code?: string
+  metaKey?: boolean
+  ctrlKey?: boolean
+  altKey?: boolean
+  shiftKey?: boolean
+}
+
+/**
+ * Renderer capture policy for Cmd/Ctrl+, (xterm's textarea stops bubble-phase keydown). When the Tauri
+ * macOS menu owns Cmd+, (`deferCmdToNativeMenu`), only Cmd+, is skipped to avoid a double toggle;
+ * Ctrl+, is not bound by the macOS menu and stays captured by the renderer.
+ */
+export const shouldCaptureSettingsShortcut = (
+  event: SettingsShortcutEventLike,
+  deferCmdToNativeMenu: boolean
+): boolean => {
+  if (event.altKey || event.shiftKey) return false
+  if (event.key !== ',' && event.code !== 'Comma') return false
+  if (event.metaKey) return !deferCmdToNativeMenu
+  return Boolean(event.ctrlKey)
+}
 
 export const shouldRenderTauriWindowControls = (
   kind: string | undefined,

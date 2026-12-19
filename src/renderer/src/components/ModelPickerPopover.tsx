@@ -14,6 +14,7 @@ import {
   resolveModelPickerRowState,
   type SessionModelSendGuard,
 } from '../node-settings-form.ts'
+import { useImeCompositionGuard } from './use-ime-composition-guard.ts'
 import { useSlashModelSender } from './use-slash-model-sender.ts'
 
 const POPOVER_WIDTH = 340
@@ -46,7 +47,8 @@ const usePopoverPosition = (anchorEl: HTMLElement | null) => {
 const useDismissOnOutside = (
   rootRef: React.RefObject<HTMLDivElement | null>,
   anchorEl: HTMLElement | null,
-  onClose: () => void
+  onClose: () => void,
+  isImeKey: (event: KeyboardEvent) => boolean
 ) => {
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -56,10 +58,9 @@ const useDismissOnOutside = (
       onClose()
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation()
-        onClose()
-      }
+      if (event.key !== 'Escape' || event.defaultPrevented || isImeKey(event)) return
+      event.stopPropagation()
+      onClose()
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -67,7 +68,7 @@ const useDismissOnOutside = (
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [rootRef, anchorEl, onClose])
+  }, [rootRef, anchorEl, onClose, isImeKey])
 }
 
 const useDiscoveredModels = (presetId: string) => {
@@ -261,7 +262,8 @@ export const ModelPickerPopover = ({
 }) => {
   const rootRef = useRef<HTMLDivElement>(null)
   const style = usePopoverPosition(anchorEl)
-  useDismissOnOutside(rootRef, anchorEl, onClose)
+  const ime = useImeCompositionGuard()
+  useDismissOnOutside(rootRef, anchorEl, onClose, ime.isImeKey)
   const { models, defaultModel, loading } = useDiscoveredModels(node.preset_id)
   const sessionRowRef = useRevealSessionRow(loading)
   const [query, setQuery] = useState('')
@@ -277,8 +279,11 @@ export const ModelPickerPopover = ({
       ref={rootRef}
       role="dialog"
       aria-label="模型选择"
+      data-tauri-drag-region="false"
+      onCompositionStartCapture={ime.onCompositionStart}
+      onCompositionEndCapture={ime.onCompositionEnd}
       style={{ width: POPOVER_WIDTH, top: style?.top ?? -9999, left: style?.left ?? -9999 }}
-      className="fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-lg"
+      className="titlebar-no-drag fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-lg"
     >
       <div className="border-b border-line px-2 pb-2 text-[11px] leading-relaxed text-muted">
         <div className="truncate" title={sessionHeader ?? undefined}>

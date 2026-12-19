@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 import { shouldBlockRefreshShortcut } from '../../src/renderer/src/bridge/refresh-guard.ts'
 import {
+  shouldCaptureSettingsShortcut,
   shouldDeferSettingsShortcutToNativeMenu,
   shouldRenderTauriWindowControls,
 } from '../../src/renderer/src/bridge/runtime.ts'
@@ -501,14 +502,102 @@ describe('production refresh guard, settings shortcut, window controls, CSP & dr
     expect(shouldBlockRefreshShortcut(key('r', { meta: true }), { isDev: true })).toBe(false)
   })
 
-  it('defers Cmd+, to the native menu only on Tauri macOS and renders caption buttons only on Tauri Windows', () => {
-    expect(shouldDeferSettingsShortcutToNativeMenu(true, 'darwin')).toBe(true)
-    expect(shouldDeferSettingsShortcutToNativeMenu(false, 'darwin')).toBe(false)
-    expect(shouldDeferSettingsShortcutToNativeMenu(true, 'win32')).toBe(false)
-    expect(shouldDeferSettingsShortcutToNativeMenu(true, 'linux')).toBe(false)
+  it('captures Cmd/Ctrl+, per shell/platform matrix: Tauri macOS defers only Cmd+, to the native menu', () => {
+    const cmd = key(',', { meta: true })
+    const ctrl = key(',', { ctrl: true })
+    const cmdCtrl = key(',', { meta: true, ctrl: true })
+    const cases: Array<{
+      label: string
+      tauri: boolean
+      platform: string
+      deferCmd: boolean
+      captureCmd: boolean
+      captureCtrl: boolean
+    }> = [
+      {
+        label: 'tauri macOS',
+        tauri: true,
+        platform: 'darwin',
+        deferCmd: true,
+        captureCmd: false,
+        captureCtrl: true,
+      },
+      {
+        label: 'electron macOS',
+        tauri: false,
+        platform: 'darwin',
+        deferCmd: false,
+        captureCmd: true,
+        captureCtrl: true,
+      },
+      {
+        label: 'tauri windows',
+        tauri: true,
+        platform: 'win32',
+        deferCmd: false,
+        captureCmd: true,
+        captureCtrl: true,
+      },
+      {
+        label: 'electron windows',
+        tauri: false,
+        platform: 'win32',
+        deferCmd: false,
+        captureCmd: true,
+        captureCtrl: true,
+      },
+      {
+        label: 'tauri linux',
+        tauri: true,
+        platform: 'linux',
+        deferCmd: false,
+        captureCmd: true,
+        captureCtrl: true,
+      },
+      {
+        label: 'electron linux',
+        tauri: false,
+        platform: 'linux',
+        deferCmd: false,
+        captureCmd: true,
+        captureCtrl: true,
+      },
+    ]
+    for (const c of cases) {
+      const defer = shouldDeferSettingsShortcutToNativeMenu(c.tauri, c.platform)
+      expect(defer, `${c.label} defer`).toBe(c.deferCmd)
+      expect(shouldCaptureSettingsShortcut(cmd, defer), `${c.label} Cmd+,`).toBe(c.captureCmd)
+      expect(shouldCaptureSettingsShortcut(ctrl, defer), `${c.label} Ctrl+,`).toBe(c.captureCtrl)
+      expect(shouldCaptureSettingsShortcut(cmdCtrl, defer), `${c.label} Cmd+Ctrl+,`).toBe(
+        c.captureCmd
+      )
+      expect(
+        shouldCaptureSettingsShortcut({ code: 'Comma', ...ctrl }, defer),
+        `${c.label} code`
+      ).toBe(true)
+      for (const blocked of [
+        key(','),
+        key(',', { meta: true, shift: true }),
+        key(',', { ctrl: true, shift: true }),
+        key(',', { meta: true, alt: true }),
+        key(',', { ctrl: true, alt: true }),
+      ]) {
+        expect(shouldCaptureSettingsShortcut(blocked, defer), `${c.label} modifiers`).toBe(false)
+      }
+    }
+  })
+
+  it('renders caption buttons only on Tauri Windows', () => {
     expect(shouldRenderTauriWindowControls('tauri', 'win32')).toBe(true)
     expect(shouldRenderTauriWindowControls('electron', 'win32')).toBe(false)
     expect(shouldRenderTauriWindowControls('tauri', 'darwin')).toBe(false)
+  })
+
+  it('wires useSettingsView capture through the shell/platform policy instead of skipping capture', () => {
+    const hook = readRepo('src/renderer/src/hooks/useSettingsView.ts')
+    expect(hook).toContain('shouldDeferSettingsShortcutToNativeMenu(')
+    expect(hook).toContain('shouldCaptureSettingsShortcut(event, deferCmdToNativeMenu)')
+    expect(hook).toContain("window.addEventListener('keydown', onKeyDownCapture, true)")
   })
 
   it('updates CSP connect-src, deep Tauri drag region, and Tauri title skip', () => {
