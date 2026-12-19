@@ -324,6 +324,26 @@ describe('WakeDelivery on-demand lifecycle', () => {
     )
   })
 
+  it('points owner_conflict terminal notices to 解除占用并恢复 while missing_transcript keeps 重试恢复', async () => {
+    for (const issue of ['owner_conflict', 'missing_transcript'] as const) {
+      const db = newDb()
+      const { worker } = seed(db)
+      db.updateNode(worker.id, { session_issue: issue, session_issue_detail: 'detail' })
+      const { delivery, pty } = makeDelivery(db)
+      await expect(delivery.sendTerminalInput(worker.id, 'echo hi\r')).rejects.toThrow(
+        `session_issue:${issue}`
+      )
+      const notice = String(vi.mocked(pty.appendNotice).mock.calls[0]?.[1] ?? '')
+      expect(notice).toContain('以新会话启动')
+      if (issue === 'owner_conflict') {
+        expect(notice).toContain('解除占用并恢复')
+        expect(notice).not.toContain('重试恢复')
+      } else {
+        expect(notice).toContain('重试恢复')
+      }
+    }
+  })
+
   it('blocks human and agent chat messages on every session_issue without starting or clearing it', async () => {
     const issues = ['spawn_fault', 'missing_transcript', 'owner_conflict'] as const
     for (const issue of issues) {
