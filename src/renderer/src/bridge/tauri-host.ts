@@ -18,10 +18,19 @@ export type KernelBootErrorCode =
   | 'kernel_locked'
   | 'ready_timeout'
   | 'spawn_failed'
+  | 'backup_failed'
+  | 'db_corrupt'
+  | 'kernel_crash_loop'
+
+export interface RestoredFromBackup {
+  backup_file: string
+  created_at: number
+}
 
 export interface KernelInfo {
   url: string
   token: string
+  restored_from_backup?: RestoredFromBackup | null
 }
 
 export interface KernelBootError {
@@ -36,20 +45,29 @@ const BOOT_ERROR_CODES = new Set<KernelBootErrorCode>([
   'kernel_locked',
   'ready_timeout',
   'spawn_failed',
+  'backup_failed',
+  'db_corrupt',
+  'kernel_crash_loop',
 ])
+
+const BOOT_ERROR_TITLES: Partial<Record<KernelBootErrorCode, string>> = {
+  backup_failed: '备份失败，已停止启动',
+  db_corrupt: '数据库损坏且无可用备份',
+  kernel_crash_loop: '内核反复崩溃，已停止自动重启',
+}
+
+export const kernelBootErrorTitle = (code: string): string =>
+  BOOT_ERROR_TITLES[code as KernelBootErrorCode] ?? '本地内核启动失败'
 
 /** Tauri rejects `invoke` with the deserialized plain object `{ code, message }`, not an `Error`. */
 export const parseKernelBootError = (err: unknown): KernelBootError => {
-  if (err && typeof err === 'object') {
-    const record = err as Record<string, unknown>
-    const code = record.code
-    const message = record.message
-    if (typeof code === 'string' && BOOT_ERROR_CODES.has(code as KernelBootErrorCode)) {
-      return {
-        code: code as KernelBootErrorCode,
-        message: typeof message === 'string' && message ? message : code,
-      }
+  if (isRecord(err)) {
+    const code = typeof err.code === 'string' ? err.code : ''
+    const message = typeof err.message === 'string' && err.message ? err.message : ''
+    if (BOOT_ERROR_CODES.has(code as KernelBootErrorCode)) {
+      return { code: code as KernelBootErrorCode, message: message || code }
     }
+    if (message) return { code: 'spawn_failed', message }
   }
   return {
     code: 'spawn_failed',
@@ -59,6 +77,29 @@ export const parseKernelBootError = (err: unknown): KernelBootError => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object'
+
+/** Ready-line `restored_from_backup` (file name + epoch ms only); malformed/absent values yield null. */
+export const normalizeRestoredFromBackup = (value: unknown): RestoredFromBackup | null => {
+  if (!isRecord(value)) return null
+  const { backup_file, created_at } = value
+  if (typeof backup_file !== 'string' || !backup_file.trim()) return null
+  if (typeof created_at !== 'number' || !Number.isFinite(created_at) || created_at <= 0) return null
+  return { backup_file, created_at }
+}
+
+const pad2 = (value: number): string => String(value).padStart(2, '0')
+
+const formatLocalTimestamp = (epochMs: number): string => {
+  const d = new Date(epochMs)
+  const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+  return `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}
+
+export const formatRestoredBackupToast = (
+  info: RestoredFromBackup,
+  formatTime: (epochMs: number) => string = formatLocalTimestamp
+): string =>
+  `检测到数据库异常，已自动从备份恢复：${info.backup_file}（备份时间 ${formatTime(info.created_at)}）`
 
 /** Accepts both frozen §2.9 `NotificationNavigatePayload` and legacy `{ batchId }` (or both). */
 export const normalizeNotificationClick = (raw: unknown): HostNotificationClick | null => {
@@ -122,6 +163,20 @@ const createShellHostCommands = (invoke: TauriInvoke) => ({
   windowMinimize: () => swallow(invoke('host_window_minimize')),
   windowToggleMaximize: () => swallow(invoke('host_window_toggle_maximize')),
   windowClose: () => swallow(invoke('host_window_close')),
+})
+
+const createHostEventListeners = (listen: TauriEventListen) => ({
+  listenOpenSettings: (handler: () => void) =>
+    listen<unknown>('host://open-settings', () => handler()),
+  listenNotificationNavigate: (handler: (click: HostNotificationClick) => void) =>
+    listen<unknown>('host://notification-navigate', (event) => {
+      const click = normalizeNotificationClick(event.payload)
+      if (click) handler(click)
+    }),
+  listenKernelError: (handler: (error: KernelBootError) => void) =>
+    listen<unknown>('host://kernel-error', (event) => handler(parseKernelBootError(event.payload))),
+  listenKernelRestarted: (handler: () => void) =>
+    listen<unknown>('host://kernel-restarted', () => handler()),
 })
 
 export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) => ({
@@ -196,13 +251,7 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
       )
     }
   },
-  listenOpenSettings: (handler: () => void) =>
-    listen<unknown>('host://open-settings', () => handler()),
-  listenNotificationNavigate: (handler: (click: HostNotificationClick) => void) =>
-    listen<unknown>('host://notification-navigate', (event) => {
-      const click = normalizeNotificationClick(event.payload)
-      if (click) handler(click)
-    }),
+  ...createHostEventListeners(listen),
 })
 
 export type TauriHost = ReturnType<typeof createTauriHost>

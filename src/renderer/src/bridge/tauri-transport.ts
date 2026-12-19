@@ -12,7 +12,14 @@ import {
   detectHostPlatformFromUserAgent,
   type TauriBridgeTransport,
 } from './tauri-bridge.ts'
-import { type KernelInfo, loadDefaultTauriHost, type TauriHost } from './tauri-host.ts'
+import {
+  type KernelBootError,
+  type KernelInfo,
+  loadDefaultTauriHost,
+  normalizeRestoredFromBackup,
+  type RestoredFromBackup,
+  type TauriHost,
+} from './tauri-host.ts'
 
 export interface FocusAggregator {
   readonly isUnfocused: () => boolean
@@ -50,6 +57,7 @@ export const createFocusAggregator = (initialFocused: boolean, initialVisible: b
 const MAX_PENDING_NAVIGATES = 16
 const MAX_PENDING_CLICKS = 16
 const MAX_PENDING_OPEN_SETTINGS = 4
+const MAX_PENDING_KERNEL_EVENTS = 4
 
 // Buffers items that arrive before the first subscriber attaches (e.g. right after window recreation),
 // then replays them in order to that first subscriber.
@@ -88,6 +96,11 @@ export interface TauriRuntimeBridge {
   readonly focus: FocusAggregator
   readonly transport: TauriBridgeTransport
   readonly dispatchNavigate: (payload: NotificationNavigatePayload) => void
+  /** Fires on direct WS reconnect and on explicit `host://kernel-restarted` from the shell guardian. */
+  readonly onReconnect: (callback: () => void) => Unsubscribe
+  /** One-shot read of ready-line `restored_from_backup` (null after the first call or when absent). */
+  readonly takeRestoredFromBackup: () => RestoredFromBackup | null
+  readonly subscribeKernelError: (callback: (error: KernelBootError) => void) => Unsubscribe
   readonly dispose: () => void
 }
 
@@ -109,10 +122,12 @@ interface HostEventChannels {
   clicks: ReturnType<typeof createBufferedChannel<HostNotificationClick>>
   navigate: ReturnType<typeof createBufferedChannel<NotificationNavigatePayload>>
   openSettings: ReturnType<typeof createBufferedChannel<null>>
+  kernelError: ReturnType<typeof createBufferedChannel<KernelBootError>>
+  kernelRestarted: ReturnType<typeof createBufferedChannel<null>>
 }
 
-// Subscribed before `getKernelInfo()` so `Cmd+,` or a notification click during kernel startup lands
-// in the bounded buffers instead of being dropped before the App mounts.
+// Subscribed before `getKernelInfo()` so `Cmd+,`, notification clicks, or guardian events during kernel
+// startup land in the bounded buffers instead of being dropped before the App mounts.
 const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
   const unlistenNavigate = host
     .listenNotificationNavigate((click) => {
@@ -125,7 +140,18 @@ const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
   const unlistenOpenSettings = host
     .listenOpenSettings(() => channels.openSettings.dispatch(null))
     .catch(() => () => undefined)
-  const pending = [unlistenNavigate, unlistenOpenSettings] as const
+  const unlistenKernelError = host
+    .listenKernelError((error) => channels.kernelError.dispatch(error))
+    .catch(() => () => undefined)
+  const unlistenKernelRestarted = host
+    .listenKernelRestarted(() => channels.kernelRestarted.dispatch(null))
+    .catch(() => () => undefined)
+  const pending = [
+    unlistenNavigate,
+    unlistenOpenSettings,
+    unlistenKernelError,
+    unlistenKernelRestarted,
+  ] as const
   return {
     settle: () => Promise.all(pending),
     abort: () => {
@@ -134,10 +160,90 @@ const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
   }
 }
 
+const createKernelGuardian = () => {
+  const kernelError = createBufferedChannel<KernelBootError>(MAX_PENDING_KERNEL_EVENTS)
+  const kernelRestarted = createBufferedChannel<null>(MAX_PENDING_KERNEL_EVENTS)
+  let restored: RestoredFromBackup | null = null
+  return {
+    kernelError,
+    kernelRestarted,
+    captureRestored: (raw: unknown) => {
+      restored = normalizeRestoredFromBackup(raw)
+    },
+    takeRestoredFromBackup: (): RestoredFromBackup | null => {
+      const value = restored
+      restored = null
+      return value
+    },
+    onReconnect:
+      (kernel: KernelTransport) =>
+      (callback: () => void): Unsubscribe => {
+        const unsubKernel = kernel.onReconnect(callback)
+        const unsubRestarted = kernelRestarted.subscribe(() => callback())
+        return () => {
+          unsubKernel()
+          unsubRestarted()
+        }
+      },
+    dispose: () => {
+      kernelError.dispose()
+      kernelRestarted.dispose()
+    },
+  }
+}
+
+const createHostTransport = (deps: {
+  host: TauriHost
+  kernel: KernelTransport
+  platform: HostPlatform
+  focus: FocusAggregator
+  channels: Pick<HostEventChannels, 'clicks' | 'navigate' | 'openSettings'>
+  uiSettingsListeners: Set<(settings: UiSettings) => void>
+}): TauriBridgeTransport => {
+  const { host, kernel, platform, focus, channels, uiSettingsListeners } = deps
+  const api: AgentStudioBridge = {
+    ...kernel.api,
+    platform,
+    getAppInfo: () => host.getAppInfo(),
+    pickDirectory: (input) => host.pickDirectory(input),
+    openPath: (path) => host.openPath(path),
+    openExternal: (url) => host.openExternal(url),
+    readClipboardImage: (input) => host.readClipboardImage(input),
+    previewClipboardImage: (input) => host.previewClipboardImage(input),
+    releaseClipboardImage: (input) => host.releaseClipboardImage(input),
+    syncTheme: (theme) => host.syncTheme(theme),
+    reportWindowFocus: (focused, visible) => {
+      focus.report(focused, visible)
+      host.reportWindowFocus(focused, visible)
+    },
+    onOpenSettings: (callback) => channels.openSettings.subscribe(() => callback()),
+    onNotificationNavigate: (callback) => channels.navigate.subscribe(callback),
+  }
+  return {
+    platform,
+    api,
+    showNotification: (request) => host.showNotification(request),
+    presentBadge: (presentation) => host.presentBadge(presentation),
+    // Rust focuses/restores the main window before emitting `host://notification-navigate`.
+    focusMainWindow: () => {
+      if (typeof window !== 'undefined') window.focus()
+    },
+    listenNotificationClick: async (handler) => channels.clicks.subscribe(handler),
+    listenWindowFocus: async (handler) => focus.subscribe(handler),
+    isUnfocused: () => focus.isUnfocused(),
+    onUiSettingsChanged: (callback) => {
+      uiSettingsListeners.add(callback)
+      return () => {
+        uiSettingsListeners.delete(callback)
+      }
+    },
+  }
+}
+
 /**
  * Boots the Tauri host bridge: subscribes host events, reads `{ url, token }` from
  * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 16 host
- * commands + 2 host events.
+ * commands + host events (settings, notification click, guardian error/restart).
  */
 export const bootstrapTauriBridge = async (
   options: BootstrapTauriBridgeOptions = {}
@@ -147,7 +253,14 @@ export const bootstrapTauriBridge = async (
   const clicks = createBufferedChannel<HostNotificationClick>(MAX_PENDING_CLICKS)
   const navigate = createBufferedChannel<NotificationNavigatePayload>(MAX_PENDING_NAVIGATES)
   const openSettings = createBufferedChannel<null>(MAX_PENDING_OPEN_SETTINGS)
-  const hostEvents = subscribeHostEvents(host, { clicks, navigate, openSettings })
+  const guardian = createKernelGuardian()
+  const hostEvents = subscribeHostEvents(host, {
+    clicks,
+    navigate,
+    openSettings,
+    kernelError: guardian.kernelError,
+    kernelRestarted: guardian.kernelRestarted,
+  })
 
   let kernelInfo: KernelInfo
   try {
@@ -156,7 +269,9 @@ export const bootstrapTauriBridge = async (
     hostEvents.abort()
     throw err
   }
-  const [unlistenNavigate, unlistenOpenSettings] = await hostEvents.settle()
+  guardian.captureRestored(kernelInfo.restored_from_backup)
+  const [unlistenNavigate, unlistenOpenSettings, unlistenKernelError, unlistenKernelRestarted] =
+    await hostEvents.settle()
   const userAgent =
     options.userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent)
   const appInfo = await host.getAppInfo().catch(() => null)
@@ -177,44 +292,14 @@ export const bootstrapTauriBridge = async (
     },
   })
 
-  const api: AgentStudioBridge = {
-    ...kernel.api,
+  const transport = createHostTransport({
+    host,
+    kernel,
     platform,
-    getAppInfo: () => host.getAppInfo(),
-    pickDirectory: (input) => host.pickDirectory(input),
-    openPath: (path) => host.openPath(path),
-    openExternal: (url) => host.openExternal(url),
-    readClipboardImage: (input) => host.readClipboardImage(input),
-    previewClipboardImage: (input) => host.previewClipboardImage(input),
-    releaseClipboardImage: (input) => host.releaseClipboardImage(input),
-    syncTheme: (theme) => host.syncTheme(theme),
-    reportWindowFocus: (focused, visible) => {
-      focus.report(focused, visible)
-      host.reportWindowFocus(focused, visible)
-    },
-    onOpenSettings: (callback) => openSettings.subscribe(() => callback()),
-    onNotificationNavigate: (callback) => navigate.subscribe(callback),
-  }
-
-  const transport: TauriBridgeTransport = {
-    platform,
-    api,
-    showNotification: (request) => host.showNotification(request),
-    presentBadge: (presentation) => host.presentBadge(presentation),
-    // Rust focuses/restores the main window before emitting `host://notification-navigate`.
-    focusMainWindow: () => {
-      if (typeof window !== 'undefined') window.focus()
-    },
-    listenNotificationClick: async (handler) => clicks.subscribe(handler),
-    listenWindowFocus: async (handler) => focus.subscribe(handler),
-    isUnfocused: () => focus.isUnfocused(),
-    onUiSettingsChanged: (callback) => {
-      uiSettingsListeners.add(callback)
-      return () => {
-        uiSettingsListeners.delete(callback)
-      }
-    },
-  }
+    focus,
+    channels: { clicks, navigate, openSettings },
+    uiSettingsListeners,
+  })
 
   return {
     bridge: createTauriBridge(transport),
@@ -223,12 +308,18 @@ export const bootstrapTauriBridge = async (
     focus,
     transport,
     dispatchNavigate: navigate.dispatch,
+    onReconnect: guardian.onReconnect(kernel),
+    takeRestoredFromBackup: guardian.takeRestoredFromBackup,
+    subscribeKernelError: guardian.kernelError.subscribe,
     dispose: () => {
       unlistenNavigate()
       unlistenOpenSettings()
+      unlistenKernelError()
+      unlistenKernelRestarted()
       clicks.dispose()
       navigate.dispose()
       openSettings.dispose()
+      guardian.dispose()
       focus.dispose()
       uiSettingsListeners.clear()
       kernel.dispose()
