@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import type { NotificationBatchContent } from '../../../shared/notification-batch.ts'
 import { DecisionNotificationsCore } from '../../../shared/notifications/decision-notifications-core.ts'
 import {
@@ -12,6 +13,11 @@ import type {
   StudioHostBridge,
   Unsubscribe,
 } from '../bridge/host-bridge.ts'
+import {
+  dispatchNotificationNavigate,
+  getHostBridgeOrNull,
+  onKernelReconnect,
+} from '../bridge/runtime.ts'
 
 const MAX_PENDING_BATCHES = 64
 const MAX_BUFFERED_EVENTS = 512
@@ -56,6 +62,8 @@ export class RendererDecisionNotificationsController {
   private core: DecisionNotificationsCore | null = null
   private startPromise: Promise<void> | null = null
   private retryTimer: unknown = null
+  private rehydrateChain: Promise<void> | null = null
+  private rehydrateRequested = 0
   private kernelBootId: string | null = null
   private disposed = false
 
@@ -121,7 +129,7 @@ export class RendererDecisionNotificationsController {
     if (event.type === 'terminal' && typeof event.boot_id === 'string' && event.boot_id) {
       const changed = this.kernelBootId !== null && this.kernelBootId !== event.boot_id
       this.kernelBootId = event.boot_id
-      if (changed) void core.rehydrate().catch(() => undefined)
+      if (changed) void this.rehydrate()
     }
     core.handleEvent(event)
   }
@@ -134,12 +142,9 @@ export class RendererDecisionNotificationsController {
       this.retryTimer = null
       const core = this.core
       if (this.disposed || !core) return
-      void core
-        .rehydrate()
-        .catch(() => undefined)
-        .finally(() => {
-          if (!this.disposed && !core.isHydrated) this.scheduleHydrationRetry(attempt + 1)
-        })
+      void this.rehydrate().finally(() => {
+        if (!this.disposed && !core.isHydrated) this.scheduleHydrationRetry(attempt + 1)
+      })
     }, delay)
   }
 
@@ -169,9 +174,10 @@ export class RendererDecisionNotificationsController {
     this.core?.handleWindowFocus(true)
     if (!click.batchId) return
     const onClick = this.pendingBatches.get(click.batchId)
-    if (!onClick) return
     this.pendingBatches.delete(click.batchId)
-    onClick()
+    // Payload clicks already went through `api.onNotificationNavigate`; resolving the batch too would double-jump.
+    if (click.payload) return
+    onClick?.()
   }
 
   private emitNavigate(target: NotificationNavigatePayload | null): void {
@@ -186,8 +192,27 @@ export class RendererDecisionNotificationsController {
     }
   }
 
+  // Serializes start/reconnect/boot-change rehydrates so an older snapshot never overwrites a newer one.
+  // Requests arriving before the fetch starts coalesce; one arriving mid-flight schedules one follow-up.
   rehydrate(): Promise<void> {
-    return this.core ? this.core.rehydrate() : Promise.resolve()
+    if (this.disposed || !this.core) return Promise.resolve()
+    this.rehydrateRequested += 1
+    if (this.rehydrateChain) return this.rehydrateChain
+    const run = async () => {
+      if (this.startPromise) await this.startPromise.catch(() => undefined)
+      let applied = 0
+      while (!this.disposed && applied < this.rehydrateRequested) {
+        const target = this.rehydrateRequested
+        const core = this.core
+        if (!core) return
+        await core.rehydrate().catch(() => undefined)
+        applied = target
+      }
+    }
+    this.rehydrateChain = run().finally(() => {
+      this.rehydrateChain = null
+    })
+    return this.rehydrateChain
   }
 
   updateUiSettings(settings: UiSettings): void {
@@ -218,4 +243,26 @@ export const startRendererDecisionNotifications = (
   const controller = new RendererDecisionNotificationsController(bridge, options)
   void controller.start().catch(() => undefined)
   return () => controller.dispose()
+}
+
+/**
+ * Mounts the Tauri notification controller (inert on Electron) and rehydrates it after direct Kernel
+ * WS reconnects. Register after `useStudioStore()` so the store drains pre-mount buffered events first.
+ */
+export const useRendererDecisionNotifications = (): void => {
+  useEffect(() => {
+    const bridge = getHostBridgeOrNull()
+    if (!bridge) return
+    const controller = new RendererDecisionNotificationsController(bridge, {
+      onNavigate: dispatchNotificationNavigate,
+    })
+    void controller.start().catch(() => undefined)
+    const unsubscribeReconnect = onKernelReconnect(() => {
+      void controller.rehydrate()
+    })
+    return () => {
+      unsubscribeReconnect()
+      controller.dispose()
+    }
+  }, [])
 }

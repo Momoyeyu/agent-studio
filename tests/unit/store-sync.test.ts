@@ -4,6 +4,7 @@ import {
   dispatchStudioEvent,
   type StoreEventHandlers,
 } from '../../src/renderer/src/store-events.ts'
+import { captureSnapshotStartRevisions } from '../../src/renderer/src/store-revisions.ts'
 import { reconcileStudioSnapshot } from '../../src/renderer/src/store-snapshot.ts'
 import type {
   AgentNode,
@@ -109,7 +110,7 @@ describe('reconcileStudioSnapshot', () => {
   it('skips collections updated by live events while hydrating the rest', () => {
     const collections = createStoreCollections()
     const handlers = makeHandlers()
-    const startRev = { ...collections.revisions }
+    const startRev = captureSnapshotStartRevisions(collections.revisions, collections)
     const liveNodes = [{ id: 'live-node', task_id: 't1' } as AgentNode]
     dispatchStudioEvent(collections, { type: 'nodes', task_id: 't1', nodes: liveNodes }, handlers)
 
@@ -123,10 +124,76 @@ describe('reconcileStudioSnapshot', () => {
     }
     const patch = reconcileStudioSnapshot(collections, snapshot, startRev)
 
-    expect(patch.nodes).toBeUndefined()
+    // t1 raced with a live event: its live node is kept (identity preserved) while untouched scopes still merge.
+    expect(patch.nodes).toEqual(liveNodes)
+    expect(patch.nodes?.[0]).toBe(liveNodes[0])
     expect(collections.nodes).toEqual(liveNodes)
     expect(patch.projects).toEqual(snapshot.projects)
     expect(patch.tasks).toEqual(snapshot.tasks)
     expect(patch.presets).toEqual([])
+  })
+
+  it('merges untouched tasks and projects from the snapshot when another scope raced hydration', () => {
+    const collections = createStoreCollections()
+    const handlers = makeHandlers()
+    const notifyLifecycle = vi.fn()
+    const t1Node = { id: 'n-t1', task_id: 't1', status: 'running' } as AgentNode
+    const t2OldNode = { id: 'n-t2-old', task_id: 't2', status: 'stopped' } as AgentNode
+    const t2GoneNode = { id: 'n-t2-gone', task_id: 't2', status: 'running' } as AgentNode
+    collections.projects = [{ id: 'p1' } as Project, { id: 'p2' } as Project]
+    collections.tasks = [
+      { id: 't1', project_id: 'p1', name: 'T1' } as Task,
+      { id: 't2', project_id: 'p2', name: 'T2 old' } as Task,
+      { id: 't-p3-gone', project_id: 'p3', name: 'Gone' } as Task,
+    ]
+    collections.nodes = [t1Node, t2OldNode, t2GoneNode]
+    collections.interactions = {
+      'n-t2-gone': { node_id: 'n-t2-gone', task_id: 't2' } as NodeInteractionState,
+      'n-t1': { node_id: 'n-t1', task_id: 't1' } as NodeInteractionState,
+    }
+
+    const startRev = captureSnapshotStartRevisions(collections.revisions, collections)
+    // Live events for t1 (task p1) arrive while the reconnect snapshot is in flight.
+    dispatchStudioEvent(
+      collections,
+      { type: 'nodes', task_id: 't1', nodes: [{ ...t1Node, unread_count: 3 } as AgentNode] },
+      handlers
+    )
+    dispatchStudioEvent(
+      collections,
+      {
+        type: 'tasks',
+        project_id: 'p1',
+        tasks: [{ id: 't1', project_id: 'p1', name: 'T1 live' } as Task],
+      },
+      handlers
+    )
+    const liveT1Node = collections.nodes.find((n) => n.id === 'n-t1')
+
+    // Snapshot captured during the gap: t2 renamed + n-t2-old now running + n-t2-gone deleted + p3 deleted.
+    const t2NewNode = { id: 'n-t2-old', task_id: 't2', status: 'running' } as AgentNode
+    const snapshot: StudioSnapshot = {
+      projects: [{ id: 'p1' } as Project, { id: 'p2' } as Project],
+      tasks: [
+        { id: 't1', project_id: 'p1', name: 'T1 stale' } as Task,
+        { id: 't2', project_id: 'p2', name: 'T2 renamed' } as Task,
+      ],
+      nodes: [{ id: 'n-t1', task_id: 't1', status: 'running' } as AgentNode, t2NewNode],
+      presets: [],
+      handoffs: [],
+      interactions: [],
+    }
+    const patch = reconcileStudioSnapshot(collections, snapshot, startRev, notifyLifecycle)
+
+    expect(Object.fromEntries((patch.tasks ?? []).map((t) => [t.id, t.name]))).toEqual({
+      t1: 'T1 live',
+      t2: 'T2 renamed',
+    })
+    expect(patch.nodes?.find((n) => n.id === 'n-t1')).toBe(liveT1Node)
+    expect(patch.nodes?.find((n) => n.id === 'n-t2-old')).toBe(t2NewNode)
+    expect(patch.nodes?.some((n) => n.id === 'n-t2-gone')).toBe(false)
+    expect(patch.interactions).toEqual({})
+    expect(notifyLifecycle).toHaveBeenCalledWith('n-t2-old', true)
+    expect(notifyLifecycle).toHaveBeenCalledWith('n-t2-gone', null)
   })
 })

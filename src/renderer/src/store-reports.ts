@@ -89,6 +89,20 @@ export const useReportsStore = (selectedTaskId: string | null) => {
     }
   }, [])
 
+  // After a Tauri WS reconnect: drop cached reports for tasks deleted during the gap and re-pull
+  // reports for cached/selected tasks whose `reports` events may have been missed.
+  const syncReportsAfterReconnect = useCallback(
+    (validTaskIds: ReadonlySet<string>, selectedTaskId: string | null) => {
+      const cached = Object.keys(reportsByTaskRef.current)
+      const removed = cached.filter((taskId) => !validTaskIds.has(taskId))
+      if (removed.length > 0) pruneReportsForTasks(new Set(removed))
+      const toRefresh = new Set(cached.filter((taskId) => validTaskIds.has(taskId)))
+      if (selectedTaskId && validTaskIds.has(selectedTaskId)) toRefresh.add(selectedTaskId)
+      for (const taskId of toRefresh) void refreshReports(taskId)
+    },
+    [pruneReportsForTasks, refreshReports]
+  )
+
   const markReportsRead = useCallback(async (taskId: string) => {
     if (!taskId) return
     const items = reportsByTaskRef.current[taskId] ?? EMPTY_REPORTS
@@ -124,6 +138,7 @@ export const useReportsStore = (selectedTaskId: string | null) => {
     reportsLoadingByTask,
     refreshReports,
     pruneReportsForTasks,
+    syncReportsAfterReconnect,
     markReportsRead,
     deleteReport,
   }

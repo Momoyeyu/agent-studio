@@ -5,6 +5,7 @@ import {
   isTauriRuntime,
   shouldDeferSettingsShortcutToNativeMenu,
 } from '../bridge/runtime.ts'
+import { isImeComposingKey } from '../components/ime-guard.ts'
 import type { SettingsSectionId } from '../components/settings/settings-sections.ts'
 
 const hasOpenOverlayLayer = () =>
@@ -55,7 +56,7 @@ const useSettingsShortcuts = (
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!settingsOpen || event.key !== 'Escape' || event.defaultPrevented) return
-      if (hasOpenOverlayLayer()) return
+      if (isImeComposingKey(event) || hasOpenOverlayLayer()) return
       event.preventDefault()
       requestCloseSettings()
     }

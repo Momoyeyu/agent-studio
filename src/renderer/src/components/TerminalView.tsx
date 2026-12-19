@@ -8,6 +8,7 @@ import {
   type TerminalDataSubscriber,
   type TerminalRefs,
   useKernelBootSync,
+  useKernelReconnectResync,
   useNodeLifecycleSync,
   useTerminalStream,
   useTerminalTheme,
@@ -77,6 +78,7 @@ const TerminalViewComponent = ({
 
   useTerminalStream(refs, onTerminalData)
   useKernelBootSync(refs, kernelBootId)
+  useKernelReconnectResync(refs)
   useNodeLifecycleSync(refs, onNodeLifecycle)
   useTerminalTheme(refs.sessionsRef)
 

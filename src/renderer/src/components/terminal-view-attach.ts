@@ -1,6 +1,5 @@
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { clearReadSurface, setReadSurface } from '../read-state.ts'
 import { isNodeLiveStatus, isNodeRecovering } from '../store-events.ts'
 import { hydrateTerminalSession } from './terminal-hydration.ts'
 import {
@@ -10,6 +9,11 @@ import {
   sendTerminalInput,
   type TerminalInputTarget,
 } from './terminal-input.ts'
+import {
+  observeTerminalReadSurface,
+  saveTerminalViewport,
+  syncTerminalReadSurface,
+} from './terminal-read-surface.ts'
 import {
   createStageLayoutSettleGuard,
   createTerminalResizeSync,
@@ -113,19 +117,6 @@ const getOrCreateSession = (nodeId: string, node: AgentNode | null, refs: Termin
   return { session, newlyCreated: true }
 }
 
-// The terminal keeps its layout box under Chat (visibility:hidden) so PTY size tracks the Stage;
-// visual visibility must come from the active view, not offsetParent or IntersectionObserver.
-const syncTerminalReadSurface = (
-  session: TerminalSession,
-  container: HTMLElement,
-  active: boolean,
-  isVisible: () => boolean
-) => {
-  const buf = session.term.buffer.active
-  if (!active || !isVisible() || container.offsetParent === null) return
-  setReadSurface(session.nodeId, 'terminal', buf.viewportY >= buf.baseY)
-}
-
 const scheduleViewportRestore = (
   session: TerminalSession,
   container: HTMLElement,
@@ -143,23 +134,6 @@ const scheduleViewportRestore = (
     syncTerminalReadSurface(session, container, isActive(), isVisible)
   })
   return () => cancelAnimationFrame(raf)
-}
-
-const observeTerminalReadSurface = (
-  session: TerminalSession,
-  container: HTMLElement,
-  isActive: () => boolean,
-  isVisible: () => boolean
-) => {
-  const sync = () => syncTerminalReadSurface(session, container, isActive(), isVisible)
-  const scrollListener = session.term.onScroll(sync)
-  const writeListener = session.term.onWriteParsed(sync)
-  sync()
-  return () => {
-    clearReadSurface(session.nodeId, 'terminal')
-    scrollListener.dispose()
-    writeListener.dispose()
-  }
 }
 
 const observeTerminalLayout = (container: HTMLElement, onLayout: () => void) => {
@@ -258,13 +232,6 @@ const createHydrationController = (
   }
 }
 
-const saveTerminalViewport = (session: TerminalSession) => {
-  const buf = session.term.buffer.active
-  session.wasAtBottom = buf.viewportY >= buf.baseY
-  session.savedViewportY = buf.viewportY
-  if (session.hydrated) session.stale = true
-}
-
 const attachViewportResizeSync = (
   current: TerminalSession,
   container: HTMLElement,
@@ -355,12 +322,27 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   }
 
   const viewport = attachViewportResizeSync(current, container, isActive, isVisible, refs)
+  const postHydrationSync = createPostHydrationSync(
+    current,
+    container,
+    isActive,
+    isVisible,
+    viewport.resizeSync
+  )
   const hydration = createHydrationController(
     current,
     container,
     isCurrent,
     isActive,
-    createPostHydrationSync(current, container, isActive, isVisible, viewport.resizeSync),
+    () => {
+      // A reconnect landed while terminalHistory was in flight: the snapshot may predate the gap.
+      if (current.stale && isActive()) {
+        resetForRehydrate(current)
+        hydrateActiveRef.current?.(current)
+        return
+      }
+      postHydrationSync()
+    },
     () => kernelBootIdRef.current
   )
   const startHydration = hydration.start

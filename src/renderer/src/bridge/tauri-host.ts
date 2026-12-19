@@ -92,7 +92,9 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
         'host_pick_directory',
         { title: input?.title ?? null, defaultPath: input?.defaultPath ?? null }
       )
-      return result.path ? { canceled: result.canceled, path: result.path } : { canceled: true }
+      return !result.canceled && result.path
+        ? { canceled: false, path: result.path }
+        : { canceled: true }
     } catch {
       return { canceled: true }
     }
@@ -105,9 +107,10 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
     }
   },
   openExternal: async (url: string): Promise<boolean> => {
-    if (typeof url !== 'string' || !classifyExternalUrl(url)) return false
+    const target = classifyExternalUrl(url)
+    if (!target) return false
     try {
-      return (await invoke<boolean>('host_open_external', { url })) === true
+      return (await invoke<boolean>('host_open_external', { url: target.url })) === true
     } catch {
       return false
     }
@@ -163,7 +166,12 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
     )
   },
   reportWindowFocus: (focused: boolean, visible: boolean) => {
-    swallow(invoke('host_report_window_focus', { focused, visible }))
+    swallow(
+      invoke('host_report_window_focus', {
+        focused: typeof focused === 'boolean' ? focused : null,
+        visible: typeof visible === 'boolean' ? visible : null,
+      })
+    )
   },
   syncTheme: async (theme: 'dark' | 'light'): Promise<void> => {
     await invoke('host_sync_theme', { theme }).then(

@@ -1,7 +1,9 @@
+import type { NotificationNavigatePayload } from '../../../shared/types.ts'
 import type { StudioHostBridge, Unsubscribe } from './host-bridge.ts'
 
 let activeBridge: StudioHostBridge | null = null
 let reconnectSubscriber: ((callback: () => void) => Unsubscribe) | null = null
+let navigateDispatcher: ((target: NotificationNavigatePayload) => void) | null = null
 
 export const isTauriRuntime = (
   target: Record<string, unknown> | undefined = typeof window === 'undefined'
@@ -11,10 +13,12 @@ export const isTauriRuntime = (
 
 export const setHostBridge = (
   bridge: StudioHostBridge,
-  onReconnect?: (callback: () => void) => Unsubscribe
+  onReconnect?: (callback: () => void) => Unsubscribe,
+  dispatchNavigate?: (target: NotificationNavigatePayload) => void
 ): void => {
   activeBridge = bridge
   reconnectSubscriber = onReconnect ?? null
+  navigateDispatcher = dispatchNavigate ?? null
 }
 
 export const getHostBridge = (): StudioHostBridge => {
@@ -31,6 +35,14 @@ export const getHostBridgeOrNull = (): StudioHostBridge | null => activeBridge
 export const onKernelReconnect = (callback: () => void): Unsubscribe => {
   if (!reconnectSubscriber) return () => undefined
   return reconnectSubscriber(callback)
+}
+
+/**
+ * Routes a lazily resolved `{ batchId }` notification click into the single UI navigation channel
+ * (`api.onNotificationNavigate`). No-op on Electron, where Main dispatches payloads directly.
+ */
+export const dispatchNotificationNavigate = (target: NotificationNavigatePayload): void => {
+  navigateDispatcher?.(target)
 }
 
 /** macOS Tauri menu owns `CmdOrCtrl+,` and emits `host://open-settings`; Windows/Linux Tauri have no menu. */

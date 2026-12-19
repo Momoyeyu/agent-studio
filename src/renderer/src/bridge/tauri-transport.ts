@@ -18,6 +18,7 @@ export interface FocusAggregator {
   readonly isUnfocused: () => boolean
   readonly report: (focused: boolean, visible: boolean) => void
   readonly subscribe: (callback: (focusedAndVisible: boolean) => void) => Unsubscribe
+  readonly dispose: () => void
 }
 
 /** Aggregates renderer focus + visibility into `focusedAndVisible` (mirrors `src/main/index.ts:34-41`). */
@@ -42,31 +43,39 @@ export const createFocusAggregator = (initialFocused: boolean, initialVisible: b
         listeners.delete(callback)
       }
     },
+    dispose: () => listeners.clear(),
   }
 }
 
 const MAX_PENDING_NAVIGATES = 16
+const MAX_PENDING_CLICKS = 16
 
-const createNavigateDispatcher = () => {
-  const listeners = new Set<(payload: NotificationNavigatePayload) => void>()
-  const pending: NotificationNavigatePayload[] = []
+// Buffers items that arrive before the first subscriber attaches (e.g. right after window recreation),
+// then replays them in order to that first subscriber.
+const createBufferedChannel = <T>(maxPending: number) => {
+  const listeners = new Set<(item: T) => void>()
+  const pending: T[] = []
   return {
-    dispatch: (payload: NotificationNavigatePayload) => {
+    dispatch: (item: T) => {
       if (listeners.size === 0) {
-        pending.push(payload)
-        while (pending.length > MAX_PENDING_NAVIGATES) pending.shift()
+        pending.push(item)
+        while (pending.length > maxPending) pending.shift()
         return
       }
-      for (const listener of [...listeners]) listener(payload)
+      for (const listener of [...listeners]) listener(item)
     },
-    subscribe: (callback: (payload: NotificationNavigatePayload) => void): Unsubscribe => {
+    subscribe: (callback: (item: T) => void): Unsubscribe => {
       listeners.add(callback)
       if (pending.length > 0) {
-        for (const payload of pending.splice(0)) callback(payload)
+        for (const item of pending.splice(0)) callback(item)
       }
       return () => {
         listeners.delete(callback)
       }
+    },
+    dispose: () => {
+      listeners.clear()
+      pending.length = 0
     },
   }
 }
@@ -77,6 +86,7 @@ export interface TauriRuntimeBridge {
   readonly kernel: KernelTransport
   readonly focus: FocusAggregator
   readonly transport: TauriBridgeTransport
+  readonly dispatchNavigate: (payload: NotificationNavigatePayload) => void
   readonly dispose: () => void
 }
 
@@ -116,9 +126,9 @@ export const bootstrapTauriBridge = async (
       (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
   )
   const uiSettingsListeners = new Set<(settings: UiSettings) => void>()
-  const clickListeners = new Set<(click: HostNotificationClick) => void>()
+  const clicks = createBufferedChannel<HostNotificationClick>(MAX_PENDING_CLICKS)
   const openSettingsListeners = new Set<() => void>()
-  const navigate = createNavigateDispatcher()
+  const navigate = createBufferedChannel<NotificationNavigatePayload>(MAX_PENDING_NAVIGATES)
 
   const createKernel = options.createKernel ?? createKernelTransport
   const kernel = createKernel({
@@ -131,7 +141,9 @@ export const bootstrapTauriBridge = async (
 
   const unlistenNavigate = await host
     .listenNotificationNavigate((click) => {
-      for (const listener of [...clickListeners]) listener(click)
+      // Single navigation channel: payload clicks dispatch here (after the controller focuses the window);
+      // `{ batchId }`-only clicks are resolved by the controller and fed back through `dispatchNavigate`.
+      clicks.dispatch(click)
       if (click.payload) navigate.dispatch(click.payload)
     })
     .catch(() => () => undefined)
@@ -174,12 +186,7 @@ export const bootstrapTauriBridge = async (
     focusMainWindow: () => {
       if (typeof window !== 'undefined') window.focus()
     },
-    listenNotificationClick: async (handler) => {
-      clickListeners.add(handler)
-      return () => {
-        clickListeners.delete(handler)
-      }
-    },
+    listenNotificationClick: async (handler) => clicks.subscribe(handler),
     listenWindowFocus: async (handler) => focus.subscribe(handler),
     isUnfocused: () => focus.isUnfocused(),
     onUiSettingsChanged: (callback) => {
@@ -196,10 +203,13 @@ export const bootstrapTauriBridge = async (
     kernel,
     focus,
     transport,
+    dispatchNavigate: navigate.dispatch,
     dispose: () => {
       unlistenNavigate()
       unlistenOpenSettings()
-      clickListeners.clear()
+      clicks.dispose()
+      navigate.dispose()
+      focus.dispose()
       openSettingsListeners.clear()
       uiSettingsListeners.clear()
       kernel.dispose()

@@ -206,7 +206,12 @@ export const acquireChatSubscription = (nodeId: string): void => {
         void api
           .subscribeChat(id)
           .then((result) => {
-            if ((refCounts.get(id) ?? 0) > 0) applySubscribeResult(id, result)
+            // Released mid-flight: compensate like acquireChatSubscription so the kernel drops its watcher.
+            if ((refCounts.get(id) ?? 0) === 0) {
+              void api.unsubscribeChat(id).catch(() => undefined)
+              return
+            }
+            applySubscribeResult(id, result)
           })
           .catch(() => undefined)
       }

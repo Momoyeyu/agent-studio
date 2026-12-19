@@ -13,6 +13,9 @@ import {
   parseKernelBootError,
 } from '../../src/renderer/src/bridge/tauri-host.ts'
 import { bootstrapTauriBridge } from '../../src/renderer/src/bridge/tauri-transport.ts'
+import { RendererDecisionNotificationsController } from '../../src/renderer/src/notifications/renderer-decision-notifications.ts'
+import type { NotificationTimers } from '../../src/shared/notifications/ports.ts'
+import type { StudioEvent, StudioSnapshot } from '../../src/shared/types.ts'
 import { DEFAULT_UI_SETTINGS } from '../../src/shared/ui-settings.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -92,7 +95,7 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     expect(await h.host.pickDirectory({ defaultPath: '/synthetic' })).toEqual({ canceled: true })
     expect(await h.host.openExternal('javascript:alert(1)')).toBe(false)
     expect(h.calls.some((c) => c.command === 'host_open_external')).toBe(false)
-    expect(await h.host.openExternal('https://example.com/docs')).toBe(true)
+    expect(await h.host.openExternal('  https://example.com/docs  ')).toBe(true)
     expect(await h.host.previewClipboardImage({ filePath: '/synthetic/a.png' })).toEqual({
       dataUrl: null,
     })
@@ -137,6 +140,20 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     ]) {
       expect(byCmd.has(cmd)).toBe(true)
     }
+  })
+
+  it('normalizes canceled pickDirectory results, trimmed external URLs, and non-boolean focus flags', async () => {
+    const h = createHostHarness((command) => {
+      if (command === 'host_pick_directory') return { canceled: true, path: '/should-drop' }
+      if (command === 'host_open_external') return true
+      return undefined
+    })
+    expect(await h.host.pickDirectory()).toEqual({ canceled: true })
+    await h.host.openExternal(' https://example.com/a b ')
+    h.host.reportWindowFocus(undefined as unknown as boolean, true)
+    const byCmd = new Map(h.calls.map((c) => [c.command, c.args]))
+    expect(byCmd.get('host_open_external')).toEqual({ url: 'https://example.com/a%20b' })
+    expect(byCmd.get('host_report_window_focus')).toEqual({ focused: null, visible: true })
   })
 })
 
@@ -245,6 +262,145 @@ describe('bootstrapTauriBridge', () => {
     expect(kernel.dispose).toHaveBeenCalledTimes(1)
     await flushAll()
   })
+
+  it('resolves { batchId } and combined clicks through api.onNotificationNavigate exactly once', async () => {
+    const T0 = 1_800_000_000_000
+    let now = T0
+    let seq = 0
+    const queue = new Map<number, { at: number; fn: () => void }>()
+    const timers: NotificationTimers = {
+      setTimeout: (fn, ms) => {
+        seq += 1
+        queue.set(seq, { at: now + Math.max(0, ms), fn })
+        return seq
+      },
+      clearTimeout: (handle) => {
+        queue.delete(handle as number)
+      },
+    }
+    const advance = async (ms: number) => {
+      now += ms
+      for (const [id, item] of [...queue]) {
+        if (item.at > now) continue
+        queue.delete(id)
+        item.fn()
+      }
+      await flushAll()
+    }
+
+    const shown: string[] = []
+    const h = createHostHarness((command, args) => {
+      if (command === 'host_get_kernel_info')
+        return { url: 'http://127.0.0.1:41000', token: 't'.repeat(64) }
+      if (command === 'host_show_notification') shown.push(String(args?.batchId))
+      return undefined
+    })
+    const kernelEvents: { emit?: (event: StudioEvent) => void } = {}
+    const snapshot = {
+      projects: [{ id: 'p1', name: 'Synthetic Project', root_dir: '/synthetic/p1' }],
+      tasks: [{ id: 't1', project_id: 'p1', name: 'Synthetic Task', root_node_id: 'root' }],
+      nodes: [
+        {
+          id: 'root',
+          task_id: 't1',
+          parent_id: null,
+          name: 'Root',
+          role: 'leader',
+          status: 'running',
+          unread_count: 0,
+        },
+      ],
+      presets: [],
+      interactions: [],
+    } as unknown as StudioSnapshot
+    const kernelApi = {
+      onEvent: vi.fn((cb: (event: StudioEvent) => void) => {
+        kernelEvents.emit = cb
+        return () => {
+          kernelEvents.emit = undefined
+        }
+      }),
+      getSnapshot: vi.fn(async () => snapshot),
+      getUiSettings: vi.fn(async () => ({ ...DEFAULT_UI_SETTINGS })),
+      listReports: vi.fn(async () => ({ items: [], lastReadAt: null })),
+    }
+    const runtime = await bootstrapTauriBridge({
+      loadHost: async () => h.host,
+      createKernel: (() => ({
+        api: kernelApi,
+        onReconnect: () => () => undefined,
+        dispose: vi.fn(),
+      })) as never,
+      initialFocus: { focused: false, visible: true },
+    })
+    const navSpy = vi.fn()
+    runtime.bridge.api.onNotificationNavigate(navSpy)
+
+    // Click arriving before the controller subscribes (e.g. right after window recreation) is buffered.
+    const navHandler = h.listeners.get('host://notification-navigate')
+    navHandler?.({ payload: { batchId: 'early-unknown' } })
+
+    const controller = new RendererDecisionNotificationsController(runtime.bridge, {
+      now: () => now,
+      timers,
+      onNavigate: runtime.dispatchNavigate,
+    })
+    await controller.start()
+    expect(navSpy).not.toHaveBeenCalled()
+
+    kernelEvents.emit?.({
+      type: 'interaction',
+      interaction: {
+        id: 'ix-1',
+        task_id: 't1',
+        node_id: 'root',
+        kind: 'permission',
+        label: 'Allow synthetic command',
+        excerpt: 'Allow?',
+        detected_at: T0,
+        updated_at: T0,
+        notified_parent_at: null,
+        escalated_to_user: true,
+        escalation_note: null,
+      },
+    })
+    await advance(3_000)
+    expect(shown).toHaveLength(1)
+    const batchId = shown[0] ?? ''
+
+    // Frozen `{ batchId }` contract shape: resolved by the controller and dispatched once to the UI.
+    navHandler?.({ payload: { batchId } })
+    expect(navSpy).toHaveBeenCalledTimes(1)
+    expect(navSpy).toHaveBeenLastCalledWith({ project_id: 'p1', task_id: 't1', node_id: 'root' })
+
+    // Combined `{ batchId, ...payload }` must navigate exactly once (no double jump).
+    kernelEvents.emit?.({
+      type: 'interaction',
+      interaction: {
+        id: 'ix-2',
+        task_id: 't1',
+        node_id: 'root',
+        kind: 'permission',
+        label: 'Allow again',
+        excerpt: 'Allow?',
+        detected_at: now,
+        updated_at: now,
+        notified_parent_at: null,
+        escalated_to_user: true,
+        escalation_note: null,
+      },
+    })
+    await advance(3_000)
+    const secondBatch = shown[1] ?? ''
+    navHandler?.({
+      payload: { batchId: secondBatch, project_id: 'p1', task_id: 't1', node_id: 'root' },
+    })
+    expect(navSpy).toHaveBeenCalledTimes(2)
+
+    controller.dispose()
+    runtime.dispose()
+    await flushAll()
+  })
 })
 
 describe('production refresh guard, settings shortcut, window controls, CSP & drag region', () => {
@@ -290,5 +446,15 @@ describe('production refresh guard, settings shortcut, window controls, CSP & dr
     expect(main).toContain('if (isTauriRuntime())')
     expect(main).toContain('parseKernelBootError')
     expect(main.indexOf('document.title')).toBeGreaterThan(main.indexOf('} else {'))
+    // Keep App statically imported so packaged Electron renders before did-finish-load (no blank frame),
+    // and gate the renderer refresh guard to Tauri because Electron Main owns app.isPackaged reload policy.
+    expect(main).toContain("import { App } from './App.tsx'")
+    expect(main).not.toContain("import('./App.tsx')")
+    expect(main.indexOf('installProductionRefreshGuard(window')).toBeGreaterThan(
+      main.indexOf('if (isTauriRuntime())')
+    )
+    expect(main.indexOf('installProductionRefreshGuard(window')).toBeLessThan(
+      main.indexOf('} else {')
+    )
   })
 })
