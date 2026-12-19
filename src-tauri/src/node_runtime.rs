@@ -16,8 +16,7 @@ pub const NODE_NOT_FOUND_MESSAGE: &str = "Agent Studio requires Node.js 24+ to r
 const MIN_NODE_MAJOR: u32 = 24;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(3000);
 const WHERE_TIMEOUT: Duration = Duration::from_millis(3000);
-#[cfg(windows)]
-const TASKKILL_TIMEOUT: Duration = Duration::from_millis(5000);
+pub const TASKKILL_TIMEOUT: Duration = Duration::from_millis(5000);
 const NODE_VERSION_SCRIPT: &str = r#"process.versions.node.split(".")[0]"#;
 const MAX_PROBE_STDOUT_BYTES: u64 = 4096;
 const POST_EXIT_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
@@ -211,7 +210,7 @@ fn decode_env(value: &std::ffi::OsStr) -> String {
     value.to_string_lossy().into_owned()
 }
 
-fn trim_js_whitespace(value: &str) -> &str {
+pub(crate) fn trim_js_whitespace(value: &str) -> &str {
     value.trim_matches(|c: char| (c.is_whitespace() && c != '\u{0085}') || c == '\u{FEFF}')
 }
 
@@ -249,17 +248,21 @@ fn taskkill_args(pid: u32) -> Option<[String; 4]> {
 }
 
 pub fn kill_process_tree_windows(pid: u32) {
+    kill_process_tree_windows_with_timeout(pid, TASKKILL_TIMEOUT);
+}
+
+pub fn kill_process_tree_windows_with_timeout(pid: u32, timeout: Duration) {
     let Some(args) = taskkill_args(pid) else {
         return;
     };
     #[cfg(windows)]
     {
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_silent_with_timeout("taskkill", &arg_refs, TASKKILL_TIMEOUT);
+        run_silent_with_timeout("taskkill", &arg_refs, timeout);
     }
     #[cfg(not(windows))]
     {
-        let _ = args;
+        let _ = (args, timeout);
     }
 }
 
@@ -328,7 +331,7 @@ fn run_silent_with_timeout(program: &str, args: &[&str], timeout: Duration) {
     }
 }
 
-fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
+pub(crate) fn run_with_timeout(program: &str, args: &[&str], timeout: Duration) -> Option<String> {
     let mut command = hidden_command(program, args);
     command.stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = command.spawn().ok()?;
