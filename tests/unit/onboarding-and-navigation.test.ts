@@ -246,7 +246,7 @@ describe('onboarding copy and clean-room guardrails', () => {
     const files = [
       'src/shared/decision-attention.ts',
       'src/shared/notification-batch.ts',
-      'src/main/decision-notifications.ts',
+      'src/shared/notifications/decision-notifications-core.ts',
       'src/renderer/src/components/onboarding/onboarding-copy.ts',
     ]
     for (const file of files) {

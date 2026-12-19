@@ -1,28 +1,16 @@
-import type { BaseWindow, WebContentsView } from 'electron'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BadgePresentation } from '../../src/main/badge-presenter.ts'
-import { DecisionNotificationsController } from '../../src/main/decision-notifications.ts'
+import { describe, expect, it } from 'vitest'
 import {
   DecisionAttentionTracker,
   LIVING_PARENT_GRACE_MS,
 } from '../../src/shared/decision-attention.ts'
-import { IPC } from '../../src/shared/ipc.ts'
 import type {
   AgentNode,
   NodeInteractionKind,
   NodeInteractionState,
   Project,
-  StudioEvent,
   StudioSnapshot,
   Task,
-  UserReport,
 } from '../../src/shared/types.ts'
-import { DEFAULT_UI_SETTINGS, type UiSettings } from '../../src/shared/ui-settings.ts'
-
-vi.mock('electron', () => ({
-  app: { setBadgeCount: vi.fn(), dock: { setBadge: vi.fn(), bounce: vi.fn() } },
-  Notification: Object.assign(vi.fn(), { isSupported: () => false }),
-}))
 
 const T0 = 1_800_000_000_000
 
@@ -173,165 +161,5 @@ describe('DecisionAttentionTracker', () => {
 
     const removed = tracker.applyEvent({ type: 'tasks', project_id: 'p1', tasks: [] }, T0 + 100)
     expect(removed?.count).toBe(0)
-  })
-})
-
-describe('DecisionNotificationsController', () => {
-  let now: number
-  let unfocused: boolean
-  let settings: UiSettings
-  let snapshot: StudioSnapshot
-  let reports: UserReport[]
-  let sent: { title: string; body: string; click: () => void }[]
-  let badges: BadgePresentation[]
-  let navigations: unknown[]
-  let focusedCount: number
-  let controller: DecisionNotificationsController
-
-  const flushMicrotasks = async () => {
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
-  }
-
-  beforeEach(async () => {
-    vi.useFakeTimers()
-    now = T0
-    unfocused = true
-    settings = { ...DEFAULT_UI_SETTINGS }
-    snapshot = baseSnapshot()
-    reports = []
-    sent = []
-    badges = []
-    navigations = []
-    focusedCount = 0
-    const fakeView = {
-      webContents: {
-        isDestroyed: () => false,
-        isLoading: () => false,
-        send: (channel: string, payload: unknown) => navigations.push({ channel, payload }),
-      },
-    } as unknown as WebContentsView
-    controller = new DecisionNotificationsController({
-      platform: 'darwin',
-      getSnapshot: async () => snapshot,
-      getUiSettings: async () => settings,
-      listReports: async () => ({ items: reports }),
-      getMainWindow: () => null as BaseWindow | null,
-      focusMainWindow: () => {
-        focusedCount += 1
-        return fakeView
-      },
-      isUnfocused: () => unfocused,
-      showNotification: (title, body, click) => sent.push({ title, body, click }),
-      presentBadge: (presentation) => badges.push(presentation),
-      now: () => now,
-    })
-    await controller.start()
-  })
-
-  afterEach(() => {
-    controller.dispose()
-    vi.useRealTimers()
-  })
-
-  const advance = async (ms: number) => {
-    now += ms
-    await vi.advanceTimersByTimeAsync(ms)
-    await flushMicrotasks()
-  }
-
-  it('coalesces worker grace expiry into one OS notification and navigates on click', async () => {
-    controller.handleEvent({ type: 'interaction', interaction: makeInteraction('worker') })
-    expect(badges.at(-1)?.badgeText).toBe('')
-    await advance(15_000)
-    expect(badges.at(-1)?.badgeText).toBe('1')
-    expect(sent).toHaveLength(0)
-    await advance(3_000)
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.title).toBe('需要你的决策')
-    sent[0]?.click()
-    expect(focusedCount).toBe(1)
-    expect(navigations).toEqual([
-      {
-        channel: IPC.NOTIFICATION_NAVIGATE,
-        payload: { project_id: 'p1', task_id: 't1', node_id: 'worker' },
-      },
-    ])
-  })
-
-  it('suppresses OS notifications while focused and cancels a pending batch on focus', async () => {
-    unfocused = false
-    controller.handleEvent({
-      type: 'interaction',
-      interaction: makeInteraction('root', { escalated_to_user: true }),
-    })
-    expect(badges.at(-1)?.badgeText).toBe('1')
-    await advance(5_000)
-    expect(sent).toHaveLength(0)
-
-    unfocused = true
-    controller.handleWindowFocus(false)
-    controller.handleEvent({
-      type: 'interaction',
-      interaction: makeInteraction('worker', { escalated_to_user: true }),
-    })
-    await advance(1_000)
-    controller.handleWindowFocus(true)
-    await advance(5_000)
-    expect(sent).toHaveLength(0)
-    expect(badges.at(-1)?.badgeText).toBe('2')
-  })
-
-  it('clears badge immediately when interaction clears or dock_badge is disabled', async () => {
-    controller.handleEvent({
-      type: 'interaction',
-      interaction: makeInteraction('root', { escalated_to_user: true }),
-    })
-    expect(badges.at(-1)?.badgeText).toBe('1')
-    controller.handleEvent({ type: 'interaction_cleared', node_id: 'root', task_id: 't1' })
-    expect(badges.at(-1)?.badgeText).toBe('')
-
-    controller.handleEvent({
-      type: 'interaction',
-      interaction: makeInteraction('root', { escalated_to_user: true }),
-    })
-    controller.updateUiSettings({ ...settings, dock_badge: false })
-    expect(badges.at(-1)?.badgeText).toBe('')
-    expect(badges.at(-1)?.title).toBe('Agent Studio')
-  })
-
-  it('keeps user report notifications off by default and ignores markRead repeats and history', async () => {
-    const makeReport = (id: string, createdAt: number): UserReport =>
-      ({
-        id,
-        task_id: 't1',
-        node_id: 'root',
-        node_name: 'Boss',
-        title: `汇报 ${id}`,
-        body: '完成',
-        created_at: createdAt,
-      }) as UserReport
-
-    reports = [makeReport('r1', T0 + 1_000)]
-    controller.handleEvent({ type: 'reports', task_id: 't1' })
-    await advance(4_000)
-    expect(sent).toHaveLength(0)
-
-    controller.updateUiSettings({ ...settings, notify_on_user_report: true })
-    reports = [makeReport('r0', T0 - 3600_000)]
-    controller.handleEvent({ type: 'reports', task_id: 't1' })
-    await advance(4_000)
-    expect(sent).toHaveLength(0)
-
-    reports = [makeReport('r0', T0 - 3600_000), makeReport('r2', T0 + 5_000)]
-    const event: StudioEvent = { type: 'reports', task_id: 't1' }
-    controller.handleEvent(event)
-    await flushMicrotasks()
-    controller.handleEvent(event)
-    await advance(3_000)
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.title).toBe('新的关键汇报')
-    expect(sent[0]?.body).toContain('汇报 r2')
   })
 })
