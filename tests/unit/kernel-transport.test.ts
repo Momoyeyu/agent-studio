@@ -527,6 +527,35 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
+  it('setEndpoint switches RPC + WS to the new url/token, closes the old socket, and re-subscribes on open', async () => {
+    const { transport, requests, timers } = createHarness()
+    const onReconnect = vi.fn()
+    transport.onReconnect(onReconnect)
+    await transport.api.setActiveTerminal('n-9')
+    const first = FakeWebSocket.instances[0]
+    first?.open()
+    first?.close()
+    expect(timers.size).toBe(1)
+
+    transport.setEndpoint('http://127.0.0.1:49999/', 'c'.repeat(64))
+    expect(timers.size).toBe(0)
+    const second = FakeWebSocket.instances[1]
+    expect(second?.url).toBe(`ws://127.0.0.1:49999/ws?token=${'c'.repeat(64)}&subscribe=n-9`)
+    second?.open()
+    expect(JSON.parse(second?.sent[0] ?? '{}')).toEqual({
+      type: 'subscribe_terminal',
+      node_id: 'n-9',
+    })
+    expect(onReconnect).toHaveBeenCalledTimes(1)
+
+    await transport.call('snapshot')
+    expect(requests.at(-1)?.url).toBe('http://127.0.0.1:49999/rpc/snapshot')
+    expect((requests.at(-1)?.init.headers as Record<string, string>).authorization).toBe(
+      `Bearer ${'c'.repeat(64)}`
+    )
+    transport.dispose()
+  })
+
   it('composes with the 12 host members into the exact 67-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<

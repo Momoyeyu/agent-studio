@@ -17,6 +17,7 @@ import {
   type KernelInfo,
   loadDefaultTauriHost,
   normalizeRestoredFromBackup,
+  parseKernelBootError,
   type RestoredFromBackup,
   type TauriHost,
 } from './tauri-host.ts'
@@ -96,10 +97,12 @@ export interface TauriRuntimeBridge {
   readonly focus: FocusAggregator
   readonly transport: TauriBridgeTransport
   readonly dispatchNavigate: (payload: NotificationNavigatePayload) => void
-  /** Fires on direct WS reconnect and on explicit `host://kernel-restarted` from the shell guardian. */
+  /** Fires after WS (re)connect, including the reconnect triggered by a guardian endpoint refresh. */
   readonly onReconnect: (callback: () => void) => Unsubscribe
-  /** One-shot read of ready-line `restored_from_backup` (null after the first call or when absent). */
-  readonly takeRestoredFromBackup: () => RestoredFromBackup | null
+  /** Emits ready-line `restored_from_backup` once at boot (buffered) and after a restart-time restore. */
+  readonly subscribeRestoredFromBackup: (
+    callback: (info: RestoredFromBackup) => void
+  ) => Unsubscribe
   readonly subscribeKernelError: (callback: (error: KernelBootError) => void) => Unsubscribe
   readonly dispose: () => void
 }
@@ -122,8 +125,8 @@ interface HostEventChannels {
   clicks: ReturnType<typeof createBufferedChannel<HostNotificationClick>>
   navigate: ReturnType<typeof createBufferedChannel<NotificationNavigatePayload>>
   openSettings: ReturnType<typeof createBufferedChannel<null>>
-  kernelError: ReturnType<typeof createBufferedChannel<KernelBootError>>
-  kernelRestarted: ReturnType<typeof createBufferedChannel<null>>
+  onKernelError: (error: KernelBootError) => void
+  onKernelRestarted: () => void
 }
 
 // Subscribed before `getKernelInfo()` so `Cmd+,`, notification clicks, or guardian events during kernel
@@ -141,10 +144,10 @@ const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
     .listenOpenSettings(() => channels.openSettings.dispatch(null))
     .catch(() => () => undefined)
   const unlistenKernelError = host
-    .listenKernelError((error) => channels.kernelError.dispatch(error))
+    .listenKernelError(channels.onKernelError)
     .catch(() => () => undefined)
   const unlistenKernelRestarted = host
-    .listenKernelRestarted(() => channels.kernelRestarted.dispatch(null))
+    .listenKernelRestarted(channels.onKernelRestarted)
     .catch(() => () => undefined)
   const pending = [
     unlistenNavigate,
@@ -160,34 +163,65 @@ const subscribeHostEvents = (host: TauriHost, channels: HostEventChannels) => {
   }
 }
 
+// Shell guardian events (G3): on restart re-read `host_get_kernel_info` (new port + token per boot),
+// repoint the transport (its WS open then drives rehydration once), and surface any restart-time DB
+// restore. On crash loop (event or failed refresh) stop the WS reconnect loop and show the error.
 const createKernelGuardian = () => {
   const kernelError = createBufferedChannel<KernelBootError>(MAX_PENDING_KERNEL_EVENTS)
-  const kernelRestarted = createBufferedChannel<null>(MAX_PENDING_KERNEL_EVENTS)
-  let restored: RestoredFromBackup | null = null
+  const restoredBackup = createBufferedChannel<RestoredFromBackup>(MAX_PENDING_KERNEL_EVENTS)
+  let target: { host: TauriHost; kernel: KernelTransport } | null = null
+  let pendingError: KernelBootError | null = null
+  let pendingRestart = false
+  let refreshing = false
+  let stopped = false
+
+  const stop = (error: KernelBootError) => {
+    if (stopped) return
+    stopped = true
+    target?.kernel.dispose()
+    kernelError.dispatch(error)
+  }
+
+  const refreshEndpoint = () => {
+    if (!target || stopped || refreshing) return
+    refreshing = true
+    const { host, kernel } = target
+    void host
+      .getKernelInfo()
+      .then((info) => {
+        if (stopped) return
+        const restored = normalizeRestoredFromBackup(info.restored_from_backup)
+        if (restored) restoredBackup.dispatch(restored)
+        kernel.setEndpoint(info.url, info.token)
+      })
+      .catch((err: unknown) => stop(parseKernelBootError(err)))
+      .finally(() => {
+        refreshing = false
+      })
+  }
+
   return {
     kernelError,
-    kernelRestarted,
-    captureRestored: (raw: unknown) => {
-      restored = normalizeRestoredFromBackup(raw)
+    subscribeRestoredFromBackup: restoredBackup.subscribe,
+    onKernelError: (error: KernelBootError) => {
+      if (target) stop(error)
+      else pendingError = error
     },
-    takeRestoredFromBackup: (): RestoredFromBackup | null => {
-      const value = restored
-      restored = null
-      return value
+    onKernelRestarted: () => {
+      if (target) refreshEndpoint()
+      else pendingRestart = true
     },
-    onReconnect:
-      (kernel: KernelTransport) =>
-      (callback: () => void): Unsubscribe => {
-        const unsubKernel = kernel.onReconnect(callback)
-        const unsubRestarted = kernelRestarted.subscribe(() => callback())
-        return () => {
-          unsubKernel()
-          unsubRestarted()
-        }
-      },
+    bind: (host: TauriHost, kernel: KernelTransport, bootRestored: unknown) => {
+      target = { host, kernel }
+      const restored = normalizeRestoredFromBackup(bootRestored)
+      if (restored) restoredBackup.dispatch(restored)
+      if (pendingError) stop(pendingError)
+      else if (pendingRestart) refreshEndpoint()
+    },
     dispose: () => {
+      stopped = true
       kernelError.dispose()
-      kernelRestarted.dispose()
+      restoredBackup.dispose()
     },
   }
 }
@@ -258,8 +292,8 @@ export const bootstrapTauriBridge = async (
     clicks,
     navigate,
     openSettings,
-    kernelError: guardian.kernelError,
-    kernelRestarted: guardian.kernelRestarted,
+    onKernelError: guardian.onKernelError,
+    onKernelRestarted: guardian.onKernelRestarted,
   })
 
   let kernelInfo: KernelInfo
@@ -269,7 +303,6 @@ export const bootstrapTauriBridge = async (
     hostEvents.abort()
     throw err
   }
-  guardian.captureRestored(kernelInfo.restored_from_backup)
   const [unlistenNavigate, unlistenOpenSettings, unlistenKernelError, unlistenKernelRestarted] =
     await hostEvents.settle()
   const userAgent =
@@ -291,6 +324,7 @@ export const bootstrapTauriBridge = async (
       for (const listener of [...uiSettingsListeners]) listener(settings)
     },
   })
+  guardian.bind(host, kernel, kernelInfo.restored_from_backup)
 
   const transport = createHostTransport({
     host,
@@ -308,8 +342,8 @@ export const bootstrapTauriBridge = async (
     focus,
     transport,
     dispatchNavigate: navigate.dispatch,
-    onReconnect: guardian.onReconnect(kernel),
-    takeRestoredFromBackup: guardian.takeRestoredFromBackup,
+    onReconnect: kernel.onReconnect,
+    subscribeRestoredFromBackup: guardian.subscribeRestoredFromBackup,
     subscribeKernelError: guardian.kernelError.subscribe,
     dispose: () => {
       unlistenNavigate()
