@@ -65,11 +65,14 @@ export const requiredAppResources = (platform = process.platform, { requireNode 
     ? [`runtime/node/bin/${platform === 'win32' ? 'node.exe' : 'node'}`, 'runtime/node/LICENSE']
     : []),
 ]
+// Absolute host/build paths only: the relative runtime template `.agent-studio/tasks/{id}/clipboard/`
+// in src-tauri/src/clipboard.rs is legitimate, so task-dir needles require a leading path separator.
 export const FORBIDDEN_BINARY_NEEDLES = [
   '/Users/',
   'C:\\Users\\',
   'C:\\\\Users\\\\',
-  '.agent-studio/tasks/',
+  '/.agent-studio/tasks/',
+  '\\.agent-studio\\tasks\\',
   'worktrees/',
   '--kernel-smoke',
 ]
