@@ -55,7 +55,8 @@ impl BadgeCache {
     }
 }
 
-// Pure dedup planner mirroring `ElectronBadgePresenter.apply` (`src/main/badge-presenter.ts:12-54`).
+// Pure dedup planner mirroring `computeBadgePresentation`
+// (`src/shared/notifications/badge-presentation.ts`).
 // On macOS, clearing must pass `None` (`set_badge_count(Some(0))` renders a red "0" via tao).
 pub fn plan_badge_actions(
     platform: BadgePlatform,

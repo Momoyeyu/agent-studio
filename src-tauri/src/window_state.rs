@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // Renderer-reported focus/visibility (`document.hasFocus()`, `visibilityState !== 'hidden'`).
-// Non-boolean reports leave the previous values unchanged, matching `src/main/ipc.ts:185-191`.
+// Non-boolean reports leave the previous values unchanged, as filtered by
+// `host_report_window_focus` (`src-tauri/src/commands.rs:288-301`).
 #[derive(Debug)]
 pub struct WindowFocusState {
     renderer_focused: AtomicBool,
