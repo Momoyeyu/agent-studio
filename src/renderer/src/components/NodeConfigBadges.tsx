@@ -47,7 +47,7 @@ const SessionBadge = ({
       title={`已绑定会话 ${sessionId}（重启自动接续，点击复制）`}
       onClick={() => onCopySessionId(sessionId)}
       data-tauri-drag-region="false"
-      className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85 @max-[1200px]:hidden"
+      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85 @max-[1200px]:hidden"
     >
       <Link2 size={11} strokeWidth={2} />
       <span>{formatShortSessionId(sessionId)}</span>
@@ -85,7 +85,7 @@ export const NodeConfigBadges = ({
   const worktreeBranch = node.worktree_branch?.trim() || ''
   const pillSurface = surface === 'fill-2' ? 'bg-fill-2' : 'bg-fill-1'
   const modelClass = cn(
-    'titlebar-no-drag inline-flex max-w-[132px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11.5px] text-muted @max-[760px]:hidden @[1200px]:max-w-[176px]',
+    'inline-flex max-w-[132px] items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11.5px] text-muted @max-[760px]:hidden @[1200px]:max-w-[176px]',
     config.model ? 'font-mono' : 'text-faint',
     pillSurface,
     enableModelPicker && 'cursor-pointer transition-colors hover:bg-fill-2 hover:text-ink'
@@ -133,7 +133,7 @@ export const NodeConfigBadges = ({
           onClick={() => void copy(worktreeBranch, '已复制分支名')}
           data-tauri-drag-region="false"
           className={cn(
-            'titlebar-no-drag inline-flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] text-muted transition-opacity hover:opacity-85 @max-[1200px]:hidden',
+            'inline-flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] text-muted transition-opacity hover:opacity-85 @max-[1200px]:hidden',
             pillSurface
           )}
         >
@@ -146,7 +146,7 @@ export const NodeConfigBadges = ({
         <span
           title={`${issueInfo.bannerTitle}：${issueInfo.description}`}
           data-tauri-drag-region="false"
-          className="titlebar-no-drag inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[11px] text-danger"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[11px] text-danger"
         >
           <TriangleAlert size={11} strokeWidth={2} />
           <span>{issueInfo.badgeLabel}</span>

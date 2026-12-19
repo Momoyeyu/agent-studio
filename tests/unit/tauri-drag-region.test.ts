@@ -20,12 +20,14 @@ const NATIVE_CLICKABLE_TAGS = new Set([
   'summary',
 ])
 
-const listTsxFiles = (dir: string): string[] => {
+const INTERACTIVE_HANDLERS = new Set(['onClick', 'onPointerDown', 'onMouseDown'])
+
+const listSourceFiles = (dir: string): string[] => {
   const files: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
-    if (entry.isDirectory()) files.push(...listTsxFiles(full))
-    else if (entry.name.endsWith('.tsx') && !entry.name.endsWith('.test.tsx')) files.push(full)
+    if (entry.isDirectory()) files.push(...listSourceFiles(full))
+    else if (/\.(tsx?|css)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) files.push(full)
   }
   return files
 }
@@ -96,33 +98,6 @@ const resolveClassText = (
   return parts.join(' ')
 }
 
-// Tauri `drag.js` only auto-exempts clickable elements under `data-tauri-drag-region="deep"`;
-// non-clickable `.titlebar-no-drag` containers/spans need an explicit `data-tauri-drag-region="false"`.
-const findMissingDragExemptions = (fileName: string, text: string): string[] => {
-  const source = parseTsx(fileName, text)
-  const noDragConsts = new Set(
-    collectLocalConsts(source, (t) => t.includes('titlebar-no-drag')).keys()
-  )
-  const violations: string[] = []
-  const visit = (node: ts.Node) => {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-      const className = getJsxAttr(node, source, 'className')
-      const ids = new Set<string>()
-      if (className?.initializer) collectIdentifiers(className.initializer, ids)
-      const hasNoDrag =
-        Boolean(className?.getText(source).includes('titlebar-no-drag')) ||
-        [...ids].some((id) => noDragConsts.has(id))
-      if (hasNoDrag && !hasDragExemption(node, source)) {
-        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
-        violations.push(`${fileName}:${line + 1} <${node.tagName.getText(source)}>`)
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
-  return violations
-}
-
 interface ImportBinding {
   specifier: string
   importedName: string
@@ -179,19 +154,22 @@ const isPortalTag = (tag: string, imports: ReadonlyMap<string, ImportBinding>): 
 }
 
 // Walks one module in the header's inline render graph. Portaled subtrees (`*.Portal`,
-// `createPortal(...)`) leave `<header>`'s DOM and are pruned; overlays already inside a
-// `data-tauri-drag-region="false"` ancestor (same file or every caller) are exempt.
+// `createPortal(...)`) leave `<header>`'s DOM and are pruned. Tauri `drag.js` under
+// `data-tauri-drag-region="deep"` only auto-exempts clickable elements, so inline overlays and
+// non-clickable elements with pointer/click handlers need an explicit `data-tauri-drag-region="false"`
+// (on themselves or an ancestor in every caller).
 const analyzeHeaderModule = (
   fileName: string,
   text: string,
   protectedByCaller: boolean
-): { violations: string[]; overlays: number; edges: ComponentEdge[] } => {
+): { violations: string[]; overlays: number; exemptions: number; edges: ComponentEdge[] } => {
   const source = parseTsx(fileName, text)
   const imports = collectImports(source)
   const localConsts = collectLocalConsts(source, (t) => t.includes('fixed') || t.includes('z-'))
   const violations: string[] = []
   const edges: ComponentEdge[] = []
   let overlays = 0
+  let exemptions = 0
 
   const visitElement = (
     opening: ts.JsxOpeningElement | ts.JsxSelfClosingElement,
@@ -200,19 +178,25 @@ const analyzeHeaderModule = (
   ) => {
     const tag = opening.tagName.getText(source)
     if (isPortalTag(tag, imports)) return
+    const hasAttr = hasDragExemption(opening, source)
+    if (hasAttr) exemptions += 1
     // Only intrinsic elements are guaranteed to put `data-tauri-drag-region` into the DOM; a custom
     // component might drop the prop, so its subtree is not treated as exempt.
     const isIntrinsic = /^[a-z]/.test(tag)
-    const exemptHere = isIntrinsic && hasDragExemption(opening, source)
+    const exemptHere = isIntrinsic && hasAttr
     const childNoDrag = inNoDrag || exemptHere
     if (!protectedByCaller && !inNoDrag) {
-      const reason = overlayReason(opening, source, localConsts)
-      if (reason) {
-        overlays += 1
-        if (!exemptHere && !NATIVE_CLICKABLE_TAGS.has(tag)) {
-          const { line } = source.getLineAndCharacterOfPosition(opening.getStart(source))
-          violations.push(`${fileName}:${line + 1} <${tag}> (${reason})`)
-        }
+      const overlay = overlayReason(opening, source, localConsts)
+      if (overlay) overlays += 1
+      const interactive =
+        isIntrinsic &&
+        opening.attributes.properties.some(
+          (prop) => ts.isJsxAttribute(prop) && INTERACTIVE_HANDLERS.has(prop.name.getText(source))
+        )
+      const reason = overlay ?? (interactive ? 'interactive non-clickable' : null)
+      if (reason && !exemptHere && !NATIVE_CLICKABLE_TAGS.has(tag)) {
+        const { line } = source.getLineAndCharacterOfPosition(opening.getStart(source))
+        violations.push(`${fileName}:${line + 1} <${tag}> (${reason})`)
       }
     }
     const root = tag.split('.')[0] ?? tag
@@ -239,7 +223,7 @@ const analyzeHeaderModule = (
     ts.forEachChild(node, (child) => visit(child, inNoDrag))
   }
   visit(source, false)
-  return { violations, overlays, edges }
+  return { violations, overlays, exemptions, edges }
 }
 
 const resolveFileCandidate = (base: string): string | null => {
@@ -287,6 +271,7 @@ const auditHeaderInlineOverlays = () => {
   const reachedUnprotected = new Set<string>()
   const violations: string[] = []
   let overlays = 0
+  let exemptions = 0
   while (queue.length > 0) {
     const next = queue.shift()
     if (!next) break
@@ -298,52 +283,32 @@ const auditHeaderInlineOverlays = () => {
     const result = analyzeHeaderModule(rel, readFileSync(next.file, 'utf8'), next.prot)
     violations.push(...result.violations)
     overlays += result.overlays
+    exemptions += result.exemptions
     for (const edge of result.edges) {
       const target = resolveImportFile(next.file, edge)
       if (target) queue.push({ file: target, prot: edge.protectedByCaller })
     }
   }
-  return { violations, overlays, reachedUnprotected }
+  return { violations, overlays, exemptions, reachedUnprotected }
 }
 
-describe('titlebar-no-drag Tauri drag exemption contract', () => {
-  it('marks every JSX element using titlebar-no-drag with data-tauri-drag-region="false"', () => {
-    const files = listTsxFiles(RENDERER_SRC)
-    const violations: string[] = []
-    let checkedElements = 0
-    for (const file of files) {
-      const text = readFileSync(file, 'utf8')
-      if (!text.includes('titlebar-no-drag')) continue
-      const rel = relative(RENDERER_SRC, file)
-      const countMatches = text.match(/titlebar-no-drag/g)?.length ?? 0
-      checkedElements += countMatches
-      violations.push(...findMissingDragExemptions(rel, text))
-    }
-    expect(checkedElements).toBeGreaterThan(10)
-    expect(violations).toEqual([])
-  })
-
-  it('detects a missing exemption (direct className and cn(const) indirection)', () => {
-    const sample = `
-      const cls = cn('titlebar-no-drag flex')
-      export const Bad = () => (
-        <div>
-          <span className="titlebar-no-drag" />
-          <div className={cls} />
-          <button data-tauri-drag-region="false" className="titlebar-no-drag" />
-        </div>
+describe('Electron app-region removal contract', () => {
+  it('has zero titlebar-drag / titlebar-no-drag / -webkit-app-region left in renderer and src/ui', () => {
+    const roots = [RENDERER_SRC, join(SRC_ROOT, 'ui')]
+    const files = roots.flatMap(listSourceFiles)
+    expect(files.length).toBeGreaterThan(100)
+    const hits = files
+      .filter((file) =>
+        /titlebar-no-drag|titlebar-drag|-webkit-app-region/.test(readFileSync(file, 'utf8'))
       )
-    `
-    expect(findMissingDragExemptions('sample.tsx', sample)).toEqual([
-      'sample.tsx:5 <span>',
-      'sample.tsx:6 <div>',
-    ])
+      .map((file) => relative(SRC_ROOT, file))
+    expect(hits).toEqual([])
   })
 })
 
-describe('header inline overlay Tauri drag exemption contract', () => {
-  it('keeps every inline overlay reachable from AppHeader portaled or drag-exempt', () => {
-    const { violations, overlays, reachedUnprotected } = auditHeaderInlineOverlays()
+describe('header inline overlay & interactive element Tauri drag contract', () => {
+  it('keeps inline overlays and interactive non-clickable elements in AppHeader drag-exempt', () => {
+    const { violations, overlays, exemptions, reachedUnprotected } = auditHeaderInlineOverlays()
     for (const expected of [
       'renderer/src/components/AppHeader.tsx',
       'renderer/src/components/NodeConfigBadges.tsx',
@@ -355,10 +320,12 @@ describe('header inline overlay Tauri drag exemption contract', () => {
       expect(reachedUnprotected, expected).toContain(expected)
     }
     expect(overlays).toBeGreaterThanOrEqual(2)
+    // Guards the explicit `data-tauri-drag-region="false"` attributes that replaced `.titlebar-no-drag`.
+    expect(exemptions).toBeGreaterThanOrEqual(18)
     expect(violations).toEqual([])
   })
 
-  it('flags unexempt inline dialogs and fixed z-panels while ignoring portals and non-overlays', () => {
+  it('flags unexempt inline dialogs, fixed z-panels, and clickable divs while ignoring portals', () => {
     const sample = `
       import { createPortal } from 'react-dom'
       import * as RadixDropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -367,14 +334,15 @@ describe('header inline overlay Tauri drag exemption contract', () => {
         <header data-tauri-drag-region="deep">
           <div role="dialog" />
           <div className={panelCls} />
-          <div data-tauri-drag-region="false"><div role="menu" /></div>
+          <div onClick={() => undefined} />
+          <div data-tauri-drag-region="false" onClick={() => undefined}><div role="menu" /></div>
           <div role="listbox" data-tauri-drag-region="false" />
           <RadixDropdownMenu.Portal><div role="menu" className="fixed z-[110]" /></RadixDropdownMenu.Portal>
           {createPortal(<div role="dialog" />, document.body)}
           <div role="radiogroup" />
           <span role="status" />
           <span className="absolute -top-1" />
-          <button className="fixed z-50" />
+          <button className="fixed z-50" onClick={() => undefined} />
           <Wrapper data-tauri-drag-region="false"><div role="dialog" /></Wrapper>
         </header>
       )
@@ -383,7 +351,8 @@ describe('header inline overlay Tauri drag exemption contract', () => {
     expect(unprotected.violations).toEqual([
       'sample.tsx:7 <div> (role="dialog")',
       'sample.tsx:8 <div> (fixed z-panel)',
-      'sample.tsx:17 <div> (role="dialog")',
+      'sample.tsx:9 <div> (interactive non-clickable)',
+      'sample.tsx:18 <div> (role="dialog")',
     ])
     expect(analyzeHeaderModule('sample.tsx', sample, true).violations).toEqual([])
   })

@@ -20,14 +20,6 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
-.titlebar-drag {
-  -webkit-app-region: drag;
-}
-
-.titlebar-no-drag {
-  -webkit-app-region: no-drag;
-}
-
 ::selection {
   background: var(--as-accent-soft);
 }
