@@ -10,7 +10,7 @@ const SRC_DIR = join(REPO_ROOT, 'src')
 const NEW_FILE_MAX_LINES = 400
 const WARN_FILE_LINES = 500
 const SPLIT_FILE_LINES = 800
-const AREAS = ['shared', 'kernel', 'cli', 'main', 'preload', 'renderer', 'ui']
+const AREAS = ['shared', 'kernel', 'cli', 'renderer', 'ui']
 const CODE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/
 const HYGIENE_FILE_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|css)$/
 
@@ -149,6 +149,9 @@ const areaOf = (absFile) => {
 
 const isElectron = (spec) => spec === 'electron' || spec.startsWith('electron/')
 const isNodeBuiltin = (spec) => spec.startsWith('node:')
+const isTauriApi = (spec) => spec === '@tauri-apps/api' || spec.startsWith('@tauri-apps/api/')
+const TAURI_HOST_MODULE = 'src/renderer/src/bridge/tauri-host.ts'
+const LEGACY_ELECTRON_BRIDGE = join(SRC_DIR, 'renderer', 'src', 'bridge', 'electron-bridge.ts')
 
 const violatesBoundary = (fromArea, targetArea, ref) => {
   const { spec, typeOnly } = ref
@@ -158,20 +161,14 @@ const violatesBoundary = (fromArea, targetArea, ref) => {
         isElectron(spec) || isNodeBuiltin(spec) || (targetArea !== null && targetArea !== 'shared')
       )
     case 'kernel':
-      return isElectron(spec) || ['main', 'preload', 'renderer', 'ui', 'cli'].includes(targetArea)
-    case 'main':
-      return ['kernel', 'preload', 'renderer', 'ui', 'cli'].includes(targetArea)
+      return isElectron(spec) || ['renderer', 'ui', 'cli'].includes(targetArea)
     case 'cli':
-      return isElectron(spec) || ['main', 'preload', 'renderer', 'ui'].includes(targetArea)
-    case 'preload':
-      return isNodeBuiltin(spec) || (targetArea !== null && targetArea !== 'shared')
+      return isElectron(spec) || ['renderer', 'ui'].includes(targetArea)
     case 'renderer':
     case 'ui':
       return (
         !typeOnly &&
-        (isElectron(spec) ||
-          isNodeBuiltin(spec) ||
-          ['kernel', 'main', 'preload', 'cli'].includes(targetArea))
+        (isElectron(spec) || isNodeBuiltin(spec) || ['kernel', 'cli'].includes(targetArea))
       )
     default:
       return false
@@ -224,21 +221,24 @@ const buildGraph = (codeFiles, errors) => {
   const modules = new Map()
   for (const file of codeFiles) modules.set(file, { allOut: new Set(), runtimeOut: new Set() })
 
+  // Transitional: api.ts keeps window.agentStudio only while the legacy Electron bridge file
+  // exists; once it is deleted, the ban covers every file under src/ with no exceptions.
+  const allowLegacyApiGlobal = existsSync(LEGACY_ELECTRON_BRIDGE)
   for (const file of codeFiles) {
     const rel = relPath(file)
     const fromArea = areaOf(file)
     const text = readFileSync(file, 'utf8')
-    const isApiBridge = rel === 'src/renderer/src/api.ts'
-    const isAmbient = file.endsWith('.d.ts')
-    if ((fromArea === 'renderer' || fromArea === 'ui') && !isApiBridge && !isAmbient) {
-      if (/\bwindow\.agentStudio\b/.test(stripComments(text))) {
-        errors.push(
-          `${rel}: access capabilities via src/renderer/src/api.ts, not window.agentStudio directly`
-        )
-      }
+    const isLegacyApiGlobal = allowLegacyApiGlobal && rel === 'src/renderer/src/api.ts'
+    if (!isLegacyApiGlobal && /\bwindow\.agentStudio\b/.test(stripComments(text))) {
+      errors.push(
+        `${rel}: window.agentStudio is forbidden; use src/renderer/src/bridge/ (Tauri host + direct Kernel transport)`
+      )
     }
 
     for (const ref of extractImports(text)) {
+      if (isTauriApi(ref.spec) && rel !== TAURI_HOST_MODULE) {
+        errors.push(`${rel}: import '@tauri-apps/api' only in ${TAURI_HOST_MODULE}`)
+      }
       const candidate = resolveAliasOrRelative(file, ref.spec)
       const target = resolveCodeModule(candidate)
       const targetArea = target ? areaOf(target) : null
@@ -337,6 +337,11 @@ const main = () => {
 
   const errors = []
   const warnings = []
+  for (const removed of ['main', 'preload']) {
+    if (existsSync(join(SRC_DIR, removed))) {
+      errors.push(`src/${removed}/ was removed; Electron main/preload modules are forbidden`)
+    }
+  }
   checkHygiene(listFiles(SRC_DIR, HYGIENE_FILE_RE), errors)
   const oversized = checkFileSizes(codeFiles, errors, warnings)
   const metrics = buildGraph(codeFiles, errors)

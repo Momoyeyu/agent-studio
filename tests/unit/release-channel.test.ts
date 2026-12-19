@@ -4,10 +4,9 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { formatWindowTitle } from '../../src/main/badge-presenter.ts'
+import { formatWindowTitle } from '../../src/shared/notifications/badge-presentation.ts'
 import {
   formatChannelVersion,
-  resolveAppIconNames,
   resolveReleaseChannel,
   resolveReleaseIdentity,
 } from '../../src/shared/release-channel.ts'
@@ -42,7 +41,6 @@ describe('release channel contract', () => {
       isBeta: false,
       appName: 'Agent Studio',
       appId: 'dev.agentstudio.app',
-      userDataDirName: 'agent-studio',
       homeDirName: '.agent-studio',
     })
     expect(resolveReleaseIdentity('beta')).toEqual({
@@ -50,7 +48,6 @@ describe('release channel contract', () => {
       isBeta: true,
       appName: 'Agent Studio Beta',
       appId: 'dev.agentstudio.app.beta',
-      userDataDirName: 'agent-studio-beta',
       homeDirName: '.agent-studio-beta',
     })
   })
@@ -69,20 +66,6 @@ describe('release channel contract', () => {
     expect(formatWindowTitle(3, true, 'Agent Studio Beta')).toBe('(3) Agent Studio Beta')
     expect(formatWindowTitle(120, true, 'Agent Studio Beta')).toBe('(99+) Agent Studio Beta')
     expect(formatWindowTitle(3, false, 'Agent Studio Beta')).toBe('Agent Studio Beta')
-  })
-
-  it('prefers beta icon assets per platform while keeping stable icon names unchanged', () => {
-    expect(resolveAppIconNames(false, 'darwin')).toEqual(['icon.png'])
-    expect(resolveAppIconNames(false, 'linux')).toEqual(['icon.png'])
-    expect(resolveAppIconNames(false, 'win32')).toEqual(['icon.ico', 'icon.png'])
-    expect(resolveAppIconNames(true, 'darwin')).toEqual(['icon-beta.png', 'icon.png'])
-    expect(resolveAppIconNames(true, 'linux')).toEqual(['icon-beta.png', 'icon.png'])
-    expect(resolveAppIconNames(true, 'win32')).toEqual([
-      'icon-beta.ico',
-      'icon-beta.png',
-      'icon.ico',
-      'icon.png',
-    ])
   })
 })
 
@@ -226,7 +209,7 @@ describe('channel path & runtime isolation', () => {
     const { BUILD_CHANNEL, BUILD_IDENTITY } = await import('../../src/shared/release-channel.ts')
     const paths = await import('../../src/kernel/paths.ts')
     const skill = await import('../../src/kernel/skill.ts')
-    const badges = await import('../../src/main/badge-presenter.ts')
+    const badges = await import('../../src/shared/notifications/badge-presentation.ts')
 
     expect(BUILD_CHANNEL).toBe('beta')
     expect(BUILD_IDENTITY.appName).toBe('Agent Studio Beta')
@@ -269,75 +252,31 @@ describe('channel path & runtime isolation', () => {
   })
 })
 
-describe('beta packaging script contract', () => {
-  const runDry = (args: string[] = []) =>
-    JSON.parse(
-      execFileSync(process.execPath, ['scripts/package-beta.mjs', '--dry-run', ...args], {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          AGENT_STUDIO_BUILD_SHA: 'abc1234def',
-          AGENT_STUDIO_BETA_OUT_DIR: '',
-        },
-      })
-    ) as { betaVersion: string; outDir: string; builderArgs: string[] }
+describe('tauri beta overlay identity contract', () => {
+  interface TauriOverlay {
+    productName?: string
+    identifier?: string
+    app?: { windows?: Array<{ title?: string }> }
+    bundle?: { icon?: string[] }
+  }
+  const readConf = (name: string): TauriOverlay =>
+    JSON.parse(readFileSync(join(REPO_ROOT, 'src-tauri', name), 'utf8')) as TauriOverlay
 
-  it('overrides identity, version, and output dir without mutating electron-builder.yml', () => {
-    const plan = runDry()
-    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
-      version: string
-    }
-    expect(plan.betaVersion).toBe(`${pkg.version.split('-')[0]}-beta.abc1234`)
-    expect(plan.outDir).toBe(join(REPO_ROOT, 'release-beta', plan.betaVersion))
-    expect(plan.builderArgs).toEqual(
-      expect.arrayContaining([
-        '--config',
-        'electron-builder-beta.yml',
-        '-c.appId=dev.agentstudio.app.beta',
-        '-c.productName=Agent Studio Beta',
-        `-c.extraMetadata.version=${plan.betaVersion}`,
-        `-c.directories.output=${plan.outDir}`,
-        '-c.nsis.shortcutName=Agent Studio Beta',
-      ])
-    )
+  it('aligns the beta overlay with the shared beta identity and beta-only icons', () => {
+    const beta = readConf('tauri.beta.conf.json')
+    const identity = resolveReleaseIdentity('beta')
+    expect(beta.productName).toBe(identity.appName)
+    expect(beta.identifier).toBe(identity.appId)
+    expect(beta.app?.windows?.[0]?.title).toBe(identity.appName)
+    expect(beta.bundle?.icon?.length).toBeGreaterThan(0)
+    expect(beta.bundle?.icon?.every((icon) => icon.startsWith('icons-beta/'))).toBe(true)
   })
 
-  it('routes mac, win, and linux Beta builds through Beta icon overlay without touching stable config', () => {
-    const betaConfig = readFileSync(join(REPO_ROOT, 'electron-builder-beta.yml'), 'utf8')
-    const stableConfig = readFileSync(join(REPO_ROOT, 'electron-builder.yml'), 'utf8')
-    expect(betaConfig).toContain('extends: file:./electron-builder.yml')
-    expect(betaConfig).toContain('icon: resources/icon-beta.icns')
-    expect(betaConfig).toContain('icon: resources/icon-beta.ico')
-    expect(betaConfig).toContain('icon: resources/icon-beta.png')
-    expect(stableConfig).not.toContain('icon-beta')
-
-    for (const [platform, flag] of [
-      ['mac', '--mac'],
-      ['win', '--win'],
-      ['linux', '--linux'],
-    ] as const) {
-      const plan = runDry(['--platform', platform])
-      expect(plan.builderArgs[1]).toBe(flag)
-      expect(plan.builderArgs).toContain('electron-builder-beta.yml')
-    }
-  })
-
-  it('refuses Applications dirs, stable data dir, and their subdirectories', () => {
-    for (const dir of [
-      '/Applications',
-      '/Applications/Agent Studio Beta.app',
-      join(homedir(), 'Applications', 'beta'),
-      join(homedir(), '.agent-studio'),
-      join(homedir(), '.agent-studio', 'dist'),
-    ]) {
-      expect(() => runDry(['--out-dir', dir])).toThrow()
-    }
-  })
-
-  it('allows sibling paths that merely share a name prefix with protected dirs', () => {
-    for (const dir of ['/Applications-beta', join(homedir(), '.agent-studio-beta')]) {
-      expect(runDry(['--out-dir', dir]).outDir).toBe(resolve(dir))
-    }
+  it('keeps the stable tauri config on the stable identity without beta icons', () => {
+    const stable = readConf('tauri.conf.json')
+    const identity = resolveReleaseIdentity('stable')
+    expect(stable.productName).toBe(identity.appName)
+    expect(stable.identifier).toBe(identity.appId)
+    expect(JSON.stringify(stable)).not.toContain('icons-beta')
   })
 })
