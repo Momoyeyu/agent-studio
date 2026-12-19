@@ -42,6 +42,7 @@ const HeaderBetaBadge = () => {
       data-testid="header-beta-badge"
       title={BETA_BADGE_TOOLTIP}
       aria-label={BETA_BADGE_TOOLTIP}
+      data-tauri-drag-region="false"
       className="titlebar-no-drag border border-warning/30 bg-warning/10 tracking-wide uppercase"
     >
       {BETA_BADGE_LABEL}
@@ -101,6 +102,7 @@ const ExpandSidebarButton = ({
     tooltip={`展开侧栏（${IS_MAC ? '⌘B' : 'Ctrl+Shift+B'}）`}
     aria-label="展开侧栏"
     onClick={onClick}
+    data-tauri-drag-region="false"
     className={cn('titlebar-no-drag -ml-1 shrink-0', className)}
   >
     <PanelLeft />
@@ -126,6 +128,7 @@ const SettingsHeader = ({
         variant="ghost"
         size="sm"
         onClick={onCloseSettings}
+        data-tauri-drag-region="false"
         className="titlebar-no-drag -ml-1.5 gap-1.5 px-2.5 text-[14px] font-semibold text-ink hover:bg-fill-2"
       >
         <ArrowLeft />
@@ -137,7 +140,13 @@ const SettingsHeader = ({
       className="flex h-full min-w-0 flex-1 items-center justify-end gap-3 bg-app pr-4 pl-4"
       style={rightInsetStyle}
     >
-      <Button variant="secondary" size="sm" onClick={onCloseSettings} className="titlebar-no-drag">
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={onCloseSettings}
+        data-tauri-drag-region="false"
+        className="titlebar-no-drag"
+      >
         完成
       </Button>
     </div>
@@ -289,7 +298,10 @@ const HeaderStage = ({
               className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
             />
           </div>
-          <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+          <div
+            data-tauri-drag-region="false"
+            className="titlebar-no-drag flex shrink-0 items-center gap-1.5"
+          >
             <NodeViewSwitcher node={node} />
             <NodeActions
               node={node}
@@ -310,7 +322,10 @@ const HeaderStage = ({
             </span>
           </div>
           {reportsToggle && (
-            <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+            <div
+              data-tauri-drag-region="false"
+              className="titlebar-no-drag flex shrink-0 items-center gap-1.5"
+            >
               {reportsToggle}
             </div>
           )}

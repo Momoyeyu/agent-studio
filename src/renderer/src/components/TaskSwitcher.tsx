@@ -95,6 +95,7 @@ export const TaskSwitcher = memo(function TaskSwitcher({
             size="sm"
             aria-label="切换任务"
             title={`${project.name} / ${task?.name ?? '选择任务'}`}
+            data-tauri-drag-region="false"
             className="titlebar-no-drag h-8 min-w-0 flex-1 justify-between gap-2 px-2.5 text-[13.5px] font-medium text-ink hover:bg-fill-2"
           >
             <span className="truncate">{task?.name ?? '选择任务'}</span>
@@ -134,6 +135,7 @@ export const TaskSwitcher = memo(function TaskSwitcher({
         tooltip="新建任务"
         tooltipSide="bottom"
         onClick={onNewTask}
+        data-tauri-drag-region="false"
         className="titlebar-no-drag shrink-0"
       >
         <Plus />
@@ -146,6 +148,7 @@ export const TaskSwitcher = memo(function TaskSwitcher({
               size="sm"
               tooltip="任务操作"
               tooltipSide="bottom"
+              data-tauri-drag-region="false"
               className="titlebar-no-drag shrink-0"
             >
               <Ellipsis />

@@ -33,6 +33,7 @@ export const TauriWindowControls = () => {
         type="button"
         aria-label="最小化"
         title="最小化"
+        data-tauri-drag-region="false"
         className={buttonClass}
         onClick={() => withHost((host) => host.windowMinimize())}
       >
@@ -42,6 +43,7 @@ export const TauriWindowControls = () => {
         type="button"
         aria-label={maximized ? '还原' : '最大化'}
         title={maximized ? '还原' : '最大化'}
+        data-tauri-drag-region="false"
         className={buttonClass}
         onClick={() => {
           setMaximized((v) => !v)
@@ -58,6 +60,7 @@ export const TauriWindowControls = () => {
         type="button"
         aria-label="关闭"
         title="关闭"
+        data-tauri-drag-region="false"
         className={cn(buttonClass, 'hover:bg-danger hover:text-white')}
         onClick={() => withHost((host) => host.windowClose())}
       >

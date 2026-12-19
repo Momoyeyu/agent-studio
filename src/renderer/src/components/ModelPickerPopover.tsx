@@ -9,15 +9,12 @@ import type {
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import {
-  buildSlashModelInput,
   formatModelIdLabel,
   resolveModelBadgeSummary,
   resolveModelPickerRowState,
-  resolvePresetPasteStyle,
-  resolveSessionModelSendGuard,
   type SessionModelSendGuard,
-  supportsSessionModelSlashCommand,
 } from '../node-settings-form.ts'
+import { useSlashModelSender } from './use-slash-model-sender.ts'
 
 const POPOVER_WIDTH = 340
 
@@ -199,6 +196,7 @@ const ModelRow = ({
         disabled={!guard.enabled || sending}
         title={guard.enabled ? `在当前会话发送 ${slashCommand}` : (guard.reason ?? undefined)}
         onClick={onSendSlash}
+        data-tauri-drag-region="false"
         className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-muted hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
       >
         {sending ? <Loader2 size={11} className="animate-spin" /> : <Terminal size={11} />}
@@ -207,17 +205,6 @@ const ModelRow = ({
     )}
   </div>
 )
-
-const resolveSlashModelFeedback = (
-  sendStatus: 'idle' | 'waiting' | 'settled',
-  sentModel: string | null,
-  sessionModel: string | null
-) => {
-  if (sendStatus === 'idle' || !sentModel) return null
-  if (sessionModel === sentModel) return `会话已切换到 ${sentModel}`
-  if (sendStatus === 'waiting') return '已在终端发送切换指令，等待会话确认…'
-  return '已发送 /model，可在终端查看是否生效'
-}
 
 const PopoverFooterNote = ({
   feedback,
@@ -255,51 +242,6 @@ const useSaveStartupDefault = (node: AgentNode, onClose: () => void) => {
       setSaving(false)
     }
   }
-}
-
-const useSlashModelSender = (
-  node: AgentNode,
-  preset: CommandPreset | null | undefined,
-  presets: CommandPreset[],
-  interaction: NodeInteractionState | null | undefined,
-  sessionModel: string | null
-) => {
-  const toast = useToast()
-  const [sending, setSending] = useState(false)
-  const [sentModel, setSentModel] = useState<string | null>(null)
-  const [sendStatus, setSendStatus] = useState<'idle' | 'waiting' | 'settled'>('idle')
-  const supported = supportsSessionModelSlashCommand(node, preset ?? undefined, presets)
-  const guard = resolveSessionModelSendGuard({ status: node.status, interaction, supported })
-
-  useEffect(() => {
-    if (sendStatus !== 'waiting') return
-    const timer = window.setTimeout(() => setSendStatus('settled'), 10_000)
-    return () => window.clearTimeout(timer)
-  }, [sendStatus])
-
-  const sendSlash = async (modelId: string) => {
-    if (!guard.enabled || sending) return
-    const payload = buildSlashModelInput(
-      modelId,
-      resolvePresetPasteStyle(node, preset ?? undefined, presets)
-    )
-    if (!payload) return
-    setSending(true)
-    setSentModel(modelId)
-    try {
-      await api.terminalInput(node.id, payload.text)
-      await new Promise((resolve) => window.setTimeout(resolve, 60))
-      await api.terminalInput(node.id, payload.submit)
-      setSendStatus('waiting')
-    } catch (err) {
-      toast.error(formatErrorMessage(err))
-    } finally {
-      setSending(false)
-    }
-  }
-
-  const feedback = resolveSlashModelFeedback(sendStatus, sentModel, sessionModel)
-  return { guard, sending, sentModel, feedback, sendSlash }
 }
 
 export const ModelPickerPopover = ({
