@@ -52,10 +52,8 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Install dependencies (skip Electron binary download)
+      - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
       - name: Lint & format (Biome)
         run: pnpm check

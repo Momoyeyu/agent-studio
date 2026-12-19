@@ -5,15 +5,12 @@
   "license": "MIT",
   "description": "AI-native hierarchical agent workspace for desktop",
   "type": "module",
-  "main": "out/main/index.js",
   "packageManager": "pnpm@10.30.3",
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "postinstall": "node node_modules/electron/install.js",
     "dev": "vite --config vite.config.ts",
-    "start": "electron-vite preview",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "check": "biome check .",
@@ -22,15 +19,7 @@
     "test": "vitest run",
     "test:ci": "vitest run tests/unit tests/integration/service.test.ts tests/integration/recovery-manager.test.ts",
     "audit:boundaries": "node tests/audit-process-boundaries.mjs",
-    "package:mac:dir": "pnpm build && electron-builder --mac dir --config electron-builder.yml",
-    "package:mac": "pnpm build && electron-builder --mac dmg --config electron-builder.yml",
-    "package:win:dir": "pnpm build && electron-builder --win dir --config electron-builder.yml",
-    "package:win": "pnpm build && electron-builder --win --config electron-builder.yml",
     "icons:beta": "node scripts/generate-beta-icon.mjs",
-    "dist:mac:beta": "node scripts/package-beta.mjs --platform mac",
-    "dist:mac:beta:dir": "node scripts/package-beta.mjs --platform mac --target dir",
-    "dist:win:beta": "node scripts/package-beta.mjs --platform win",
-    "dist:linux:beta": "node scripts/package-beta.mjs --platform linux",
     "dist:tauri": "node scripts/package-tauri.mjs",
     "dist:tauri:beta": "node scripts/package-tauri.mjs --channel beta",
     "dist:tauri:dir": "node scripts/package-tauri.mjs --bundles app",
@@ -63,9 +52,6 @@
     "@xterm/addon-webgl": "0.20.0-beta.333",
     "@xterm/xterm": "6.1.0-beta.340",
     "clsx": "^2.1.1",
-    "electron": "43.7.7",
-    "electron-builder": "^26.18.0",
-    "electron-vite": "^5.0.0",
     "lucide-react": "^1.8.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -77,7 +63,6 @@
   },
   "pnpm": {
     "onlyBuiltDependencies": [
-      "electron",
       "esbuild"
     ]
   }

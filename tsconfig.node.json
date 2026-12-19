@@ -15,8 +15,6 @@
   },
   "include": [
     "src/shared/**/*.ts",
-    "src/main/**/*.ts",
-    "src/preload/**/*.ts",
     "src/kernel/**/*.ts",
     "src/cli/**/*.ts",
     "tests/**/*.ts",

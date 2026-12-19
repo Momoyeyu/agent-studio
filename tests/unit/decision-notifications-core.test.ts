@@ -281,6 +281,50 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     h.core.dispose()
   })
 
+  it('keeps report notifications off by default and ignores stale reports when enabled', async () => {
+    const makeReport = (id: string, created_at: number): UserReport => ({
+      id,
+      task_id: 't1',
+      node_id: 'worker',
+      node_name: 'Worker',
+      preset_id: null,
+      emoji: null,
+      title: `Synthetic ${id}`,
+      body: 'done',
+      created_at,
+      node_role: 'worker',
+    })
+    const runReports = async (notifyOnUserReport: boolean, items: UserReport[]) => {
+      const clock = createFakeClock()
+      const titles: string[] = []
+      const core = new DecisionNotificationsCore({
+        platform: 'darwin',
+        getSnapshot: async () => makeSnapshot(),
+        getUiSettings: async () => ({
+          ...DEFAULT_UI_SETTINGS,
+          notify_on_user_report: notifyOnUserReport,
+        }),
+        listReports: async () => ({ items }),
+        isUnfocused: () => true,
+        showNotification: (content) => titles.push(content.title),
+        presentBadge: () => undefined,
+        onNavigate: () => undefined,
+        now: clock.now,
+        timers: clock.timers,
+      })
+      await core.start()
+      core.handleEvent({ type: 'reports', task_id: 't1' })
+      await flushMicrotasks()
+      await clock.advance(3_000)
+      core.dispose()
+      return titles
+    }
+
+    expect(await runReports(false, [makeReport('r-fresh', T0 + 100)])).toEqual([])
+    expect(await runReports(true, [makeReport('r-stale', T0 - 60_000)])).toEqual([])
+    expect(await runReports(true, [makeReport('r-fresh', T0 + 100)])).toEqual(['新的关键汇报'])
+  })
+
   it('passes the highest-priority item as fallbackTarget while live clicks still re-pick lazily', async () => {
     const report: UserReport = {
       id: 'r-newer',

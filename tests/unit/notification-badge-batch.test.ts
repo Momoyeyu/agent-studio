@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { computeBadgePresentation } from '../../src/main/badge-presenter.ts'
 import {
   formatNotificationBatch,
   type NotificationBatchItem,
   pickNotificationTarget,
 } from '../../src/shared/notification-batch.ts'
+import { computeBadgePresentation } from '../../src/shared/notifications/badge-presentation.ts'
 
 const T0 = 1_800_000_000_000
 
@@ -18,7 +18,7 @@ const batchItem = (
   node_id: nodeId,
   task_name: '重构工作台',
   node_name: nodeId,
-  summary: kind === 'report' ? 'Wave 2 门禁全绿' : '允许写入 src/main/index.ts？'.repeat(6),
+  summary: kind === 'report' ? 'Wave 2 门禁全绿' : '允许写入 src/kernel/index.ts？'.repeat(6),
   at: T0,
 })
 

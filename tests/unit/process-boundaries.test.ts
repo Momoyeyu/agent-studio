@@ -1,24 +1,27 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const SRC_DIR = join(REPO_ROOT, 'src')
+const AREAS = ['shared', 'kernel', 'cli', 'renderer', 'ui'] as const
 
-type ProcessArea = 'shared' | 'kernel' | 'cli' | 'main' | 'preload' | 'renderer' | 'ui'
+type ProcessArea = (typeof AREAS)[number]
 
 interface ImportRef {
   spec: string
   typeOnly: boolean
 }
 
-const listSourceFiles = (dir: string): string[] =>
-  readdirSync(dir).flatMap((entry) => {
+const listSourceFiles = (dir: string): string[] => {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).flatMap((entry) => {
     const full = join(dir, entry)
     if (statSync(full).isDirectory()) return listSourceFiles(full)
     return /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/.test(entry) ? [full] : []
   })
+}
 
 const stripComments = (code: string): string =>
   code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
@@ -46,15 +49,13 @@ const resolveArea = (fromFile: string, spec: string): ProcessArea | null => {
   if (!spec.startsWith('.')) return null
   const rel = relative(SRC_DIR, resolve(dirname(fromFile), spec))
   const area = rel.split(/[\\/]/)[0]
-  return area === 'shared' ||
-    area === 'kernel' ||
-    area === 'cli' ||
-    area === 'main' ||
-    area === 'preload' ||
-    area === 'renderer' ||
-    area === 'ui'
-    ? area
-    : null
+  return (AREAS as readonly string[]).includes(area ?? '') ? (area as ProcessArea) : null
+}
+
+const isRendererLike = (fromFile: string, ref: ImportRef): boolean => {
+  if (ref.typeOnly) return false
+  const area = resolveArea(fromFile, ref.spec)
+  return isElectron(ref.spec) || isNodeBuiltin(ref.spec) || area === 'kernel' || area === 'cli'
 }
 
 const RULES: Record<ProcessArea, (fromFile: string, ref: ImportRef) => boolean> = {
@@ -64,58 +65,23 @@ const RULES: Record<ProcessArea, (fromFile: string, ref: ImportRef) => boolean> 
   },
   kernel: (fromFile, ref) => {
     const area = resolveArea(fromFile, ref.spec)
-    return (
-      isElectron(ref.spec) ||
-      area === 'main' ||
-      area === 'preload' ||
-      area === 'renderer' ||
-      area === 'ui' ||
-      area === 'cli'
-    )
+    return isElectron(ref.spec) || area === 'renderer' || area === 'ui' || area === 'cli'
   },
   cli: (fromFile, ref) => {
     const area = resolveArea(fromFile, ref.spec)
-    return (
-      isElectron(ref.spec) ||
-      area === 'main' ||
-      area === 'preload' ||
-      area === 'renderer' ||
-      area === 'ui'
-    )
+    return isElectron(ref.spec) || area === 'renderer' || area === 'ui'
   },
-  main: () => false,
-  preload: (fromFile, ref) => {
-    const area = resolveArea(fromFile, ref.spec)
-    return isNodeBuiltin(ref.spec) || (area !== null && area !== 'shared')
-  },
-  renderer: (fromFile, ref) => {
-    if (ref.typeOnly) return false
-    const area = resolveArea(fromFile, ref.spec)
-    return (
-      isElectron(ref.spec) ||
-      isNodeBuiltin(ref.spec) ||
-      area === 'kernel' ||
-      area === 'main' ||
-      area === 'preload' ||
-      area === 'cli'
-    )
-  },
-  ui: (fromFile, ref) => {
-    if (ref.typeOnly) return false
-    const area = resolveArea(fromFile, ref.spec)
-    return (
-      isElectron(ref.spec) ||
-      isNodeBuiltin(ref.spec) ||
-      area === 'kernel' ||
-      area === 'main' ||
-      area === 'preload' ||
-      area === 'cli'
-    )
-  },
+  renderer: isRendererLike,
+  ui: isRendererLike,
 }
 
 describe('process boundaries (source imports)', () => {
-  for (const area of ['shared', 'kernel', 'cli', 'preload', 'renderer', 'ui'] as const) {
+  it('keeps removed Electron main/preload directories absent', () => {
+    expect(existsSync(join(SRC_DIR, 'main'))).toBe(false)
+    expect(existsSync(join(SRC_DIR, 'preload'))).toBe(false)
+  })
+
+  for (const area of AREAS) {
     it(`enforces runtime import boundaries for src/${area}/`, () => {
       const violations: string[] = []
       for (const file of listSourceFiles(join(SRC_DIR, area))) {
@@ -133,14 +99,14 @@ describe('process boundaries (source imports)', () => {
       // import 'electron'
       /* require('node:fs') */
       import { app } from 'electron'
-      import type { Foo } from "../../preload/index.ts"
+      import type { Foo } from "../../shared/types.ts"
       export * from './local.ts'
       const lazy = await import("ws")
       const cjs = require('node:sqlite')
     `
     expect(extractModuleSpecifiers(sample)).toEqual([
       { spec: 'electron', typeOnly: false },
-      { spec: '../../preload/index.ts', typeOnly: true },
+      { spec: '../../shared/types.ts', typeOnly: true },
       { spec: './local.ts', typeOnly: false },
       { spec: 'ws', typeOnly: false },
       { spec: 'node:sqlite', typeOnly: false },

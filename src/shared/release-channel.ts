@@ -8,7 +8,6 @@ export interface ReleaseIdentity {
   isBeta: boolean
   appName: string
   appId: string
-  userDataDirName: string
   homeDirName: string
 }
 
@@ -22,7 +21,6 @@ export const resolveReleaseIdentity = (channel: ReleaseChannel): ReleaseIdentity
       isBeta: true,
       appName: 'Agent Studio Beta',
       appId: 'dev.agentstudio.app.beta',
-      userDataDirName: 'agent-studio-beta',
       homeDirName: '.agent-studio-beta',
     }
   }
@@ -31,19 +29,8 @@ export const resolveReleaseIdentity = (channel: ReleaseChannel): ReleaseIdentity
     isBeta: false,
     appName: 'Agent Studio',
     appId: 'dev.agentstudio.app',
-    userDataDirName: 'agent-studio',
     homeDirName: '.agent-studio',
   }
-}
-
-export const resolveAppIconNames = (
-  isBeta: boolean,
-  platform: NodeJS.Platform | string
-): readonly string[] => {
-  const stableNames = platform === 'win32' ? ['icon.ico', 'icon.png'] : ['icon.png']
-  if (!isBeta) return stableNames
-  const betaNames = platform === 'win32' ? ['icon-beta.ico', 'icon-beta.png'] : ['icon-beta.png']
-  return [...betaNames, ...stableNames]
 }
 
 export const BUILD_CHANNEL: ReleaseChannel = resolveReleaseChannel(

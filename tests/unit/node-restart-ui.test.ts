@@ -92,9 +92,7 @@ describe('requestNodeRestart (header restart icon)', () => {
 describe('manual start/stop removal and restart replacement contracts', () => {
   const guiAndIpcFiles = [
     ...walkFiles(join(REPO_ROOT, 'src/renderer/src')),
-    ...walkFiles(join(REPO_ROOT, 'src/preload')),
     join(REPO_ROOT, 'src/shared/ipc.ts'),
-    join(REPO_ROOT, 'src/main/ipc.ts'),
   ]
 
   it('removes stopNode IPC and every GUI stop/start/wake entry point', () => {

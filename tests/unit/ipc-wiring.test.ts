@@ -1,63 +1,127 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { IPC } from '../../src/shared/ipc.ts'
+import { createKernelHttpApi } from '../../src/renderer/src/bridge/kernel-rpc-map.ts'
 
 const readSrc = (rel: string) =>
   readFileSync(resolve(import.meta.dirname, '../../src', rel), 'utf8')
 
-const MAIN_TO_RENDERER = new Set(['EVENT', 'SETTINGS_OPEN', 'NOTIFICATION_NAVIGATE'])
+const KERNEL_ROUTE_FILES = [
+  'kernel/control-rpc.ts',
+  'kernel/system-routes.ts',
+  'kernel/chat-diff-rpc.ts',
+]
 
-const matchGroups = (text: string, pattern: RegExp): [string, string][] =>
-  [...text.matchAll(pattern)].map((m) => [m[1] ?? '', m[2] ?? ''])
+// Routes intentionally not called by the renderer: host lifecycle (`shutdown`) and `studio` CLI only.
+const NON_RENDERER_ROUTES = [
+  'message.inbox',
+  'node.escalate',
+  'node.interrupt',
+  'node.keys',
+  'node.peek',
+  'node.status',
+  'node.tree',
+  'node.whoami',
+  'preset.list',
+  'report.create',
+  'shutdown',
+  'task.list',
+]
 
-describe('IPC wiring contracts', () => {
-  it('registers a main-process handler for every renderer-to-main preload channel', () => {
-    const preloadChannels = new Set(
-      matchGroups(readSrc('preload/index.ts'), /\bIPC\.([A-Z_]+)\b/g).map(([key]) => key)
-    )
-    const registered = new Set(
-      matchGroups(readSrc('main/ipc.ts'), /\bIPC\.([A-Z_]+)\b/g).map(([key]) => key)
-    )
-
-    for (const key of preloadChannels) {
-      if (!MAIN_TO_RENDERER.has(key)) {
-        expect(registered.has(key), `missing main handler for IPC.${key}`).toBe(true)
+const extractCanonicalRoutes = (): Set<string> => {
+  const routes = new Set<string>()
+  for (const file of KERNEL_ROUTE_FILES) {
+    const src = readSrc(file)
+    for (const block of src.matchAll(/Record<string, RpcHandler> = \{([\s\S]*?)\n\}/g)) {
+      for (const m of (block[1] ?? '').matchAll(/^ {2}(?:'([\w.]+)'|([A-Za-z_]\w*)):/gm)) {
+        routes.add(m[1] ?? m[2] ?? '')
       }
     }
-  })
+  }
+  return routes
+}
 
-  it('maps every forwarded IPC channel to an existing IPC key and kernel RPC method', () => {
-    const mainIpc = readSrc('main/ipc.ts')
-    const rpcMethods = new Set(
-      ['kernel/control-rpc.ts', 'kernel/system-routes.ts', 'kernel/chat-diff-rpc.ts'].flatMap(
-        (file) =>
-          matchGroups(readSrc(file), /^ {2}(?:case )?'?([a-zA-Z][\w.]*)'?:/gm).map(
-            ([method]) => method
-          )
-      )
-    )
-    const tableBody =
-      mainIpc.match(/const RPC_FORWARD_CHANNELS = \[([\s\S]*?)\] as const/)?.[1] ?? ''
-    const rows = matchGroups(tableBody, /\[IPC\.([A-Z_]+), '([^']+)'\]/g)
+const extractAliases = (): Array<[string, string]> => {
+  const block =
+    readSrc('kernel/control-rpc.ts').match(
+      /RPC_ALIASES = new Map<string, string>\(\[([\s\S]*?)\n\]\)/
+    )?.[1] ?? ''
+  return [...block.matchAll(/\['([^']+)',\s*'([^']+)'\]/g)].map((m) => [m[1] ?? '', m[2] ?? ''])
+}
 
-    expect(rows.length).toBeGreaterThan(20)
-    for (const [ipcKey, method] of rows) {
-      expect(Object.hasOwn(IPC, ipcKey), `unknown IPC.${ipcKey}`).toBe(true)
-      expect(rpcMethods.has(method), `kernel control-rpc.ts has no route '${method}'`).toBe(true)
+const extractRendererRoutes = (): { httpRoutes: string[]; wsFallbackRoutes: string[] } => {
+  const httpRoutes = [
+    ...readSrc('renderer/src/bridge/kernel-rpc-map.ts').matchAll(
+      /\bcall(?:<[^>]*>)?\(\s*'([^']+)'/g
+    ),
+  ].map((m) => m[1] ?? '')
+  const wsFallbackRoutes = [
+    ...readSrc('renderer/src/bridge/kernel-transport.ts').matchAll(/\bctx\.call\(\s*'([^']+)'/g),
+  ].map((m) => m[1] ?? '')
+  return { httpRoutes, wsFallbackRoutes }
+}
+
+describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
+  it('maps every renderer HTTP/WS route to a canonical kernel RPC route', () => {
+    const canonical = extractCanonicalRoutes()
+    const api = createKernelHttpApi({
+      call: async () => undefined as never,
+      onUiSettingsChanged: () => {},
+    })
+    const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
+
+    expect(Object.keys(api)).toHaveLength(51)
+    expect(httpRoutes).toHaveLength(51)
+    expect(new Set(httpRoutes).size).toBe(51)
+    expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
+    for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
+      expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
     }
   })
 
-  it('wires node.releaseSessionConflict through shared IPC, main forwarding, preload, and kernel RPC', () => {
-    expect(IPC.NODE_RELEASE_SESSION_CONFLICT).toBe('studio:node:release-session-conflict')
-    expect(readSrc('main/ipc.ts')).toContain(
-      "[IPC.NODE_RELEASE_SESSION_CONFLICT, 'node.releaseSessionConflict']"
-    )
-    expect(readSrc('kernel/control-rpc.ts')).toMatch(/^ {2}'node\.releaseSessionConflict':/m)
-    const preload = readSrc('preload/index.ts')
-    expect(preload).toContain('releaseSessionConflict: (task_id: string, target: string)')
-    expect(preload).toContain(
-      'invoke<AgentNode>(IPC.NODE_RELEASE_SESSION_CONFLICT, { task_id, target })'
-    )
+  it('keeps RPC_ALIASES pointing at canonical routes without shadowing them', () => {
+    const canonical = extractCanonicalRoutes()
+    const aliases = extractAliases()
+    expect(aliases.length).toBeGreaterThan(0)
+    for (const [alias, target] of aliases) {
+      expect(canonical.has(target), `alias '${alias}' targets unknown route '${target}'`).toBe(true)
+      expect(canonical.has(alias), `alias '${alias}' shadows a canonical route`).toBe(false)
+    }
+  })
+
+  it('leaves only CLI and host-lifecycle routes unmapped by the renderer', () => {
+    const canonical = extractCanonicalRoutes()
+    const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
+    const used = new Set([...httpRoutes, ...wsFallbackRoutes])
+    const unmapped = [...canonical].filter((route) => !used.has(route)).sort()
+    expect(unmapped).toEqual(NON_RENDERER_ROUTES)
+  })
+
+  it('maps bridge method names and payloads onto kernel route names', async () => {
+    const calls: Array<{ method: string; body: Record<string, unknown> | undefined }> = []
+    const api = createKernelHttpApi({
+      call: async (method, body) => {
+        calls.push({ method, body })
+        return undefined as never
+      },
+      onUiSettingsChanged: () => {},
+    })
+
+    await api.releaseSessionConflict('t-1', 'worker-a')
+    await api.handoffNode({ task_id: 't-1', target: 'n-1', handoff: true })
+    await api.updateSettings({ auto_restore_on_startup: false, bogus: 1 } as never)
+
+    expect(calls[0]).toEqual({
+      method: 'node.releaseSessionConflict',
+      body: { task_id: 't-1', target: 'worker-a' },
+    })
+    expect(calls[1]).toEqual({
+      method: 'node.switch',
+      body: { task_id: 't-1', target: 'n-1', handoff: true },
+    })
+    expect(calls[2]).toEqual({
+      method: 'settings.update',
+      body: { auto_restore_on_startup: false },
+    })
   })
 })
