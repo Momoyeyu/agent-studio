@@ -1,6 +1,7 @@
 import { Check, MessageSquarePlus, Trash2 } from 'lucide-react'
 import { Button, IconButton, Textarea } from '@/ui'
 import type { DiffCommentDraft } from '../../../../shared/diff-types.ts'
+import { isImeComposingKey } from '../ime-guard.ts'
 import { formatLineRange, type PendingCommentEditor } from './diff-comments.ts'
 
 export const CommentCard = ({
@@ -69,7 +70,8 @@ export const NewCommentEditor = ({
       placeholder="写下审阅意见（Enter 换行，⌘/Ctrl+Enter 保存）…"
       onChange={(e) => onChangeBody(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+        if (isImeComposingKey(e.nativeEvent)) return
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
           onSave()
         }

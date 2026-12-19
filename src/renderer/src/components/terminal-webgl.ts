@@ -1,5 +1,14 @@
 import type { WebglAddon } from '@xterm/addon-webgl'
 import type { Terminal } from '@xterm/xterm'
+import { isWKWebView } from '../bridge/web-engine.ts'
+import {
+  canAttemptWebgl,
+  isTauriWebViewRuntime,
+  type RendererRuntime,
+  readTerminalRendererOverride,
+  recordWebglFailure,
+  resolveRendererMode,
+} from './terminal-renderer-policy.ts'
 
 export interface WebglBinding {
   addon: WebglAddon
@@ -19,6 +28,14 @@ export interface WebglSessionRefs<Session extends WebglSessionTarget> {
   sessionsRef: { current: Map<string, Session> }
 }
 
+interface RendererEnvironment {
+  runtime: RendererRuntime
+  wkWebView: boolean
+  gated: boolean
+}
+
+const MAX_WEBGL_RETRIES = 2
+
 let webglModulePromise: Promise<typeof import('@xterm/addon-webgl')> | null = null
 
 const loadWebglModule = () => {
@@ -27,6 +44,42 @@ const loadWebglModule = () => {
     throw error
   })
   return webglModulePromise
+}
+
+const detectRendererEnvironment = (): RendererEnvironment => {
+  const wkWebView = isWKWebView()
+  const gated = wkWebView || isTauriWebViewRuntime()
+  return { runtime: gated ? 'tauri' : 'electron', wkWebView, gated }
+}
+
+const shouldAttemptWebgl = (env: RendererEnvironment): boolean =>
+  resolveRendererMode({
+    runtime: env.runtime,
+    override: readTerminalRendererOverride(),
+    wkWebView: env.wkWebView,
+    circuitOpen: env.gated && !canAttemptWebgl(),
+  }) === 'webgl'
+
+const disposeQuietly = (disposable: { dispose: () => void } | null) => {
+  try {
+    disposable?.dispose()
+  } catch {
+    // Ignore teardown errors for partially initialized WebGL resources.
+  }
+}
+
+// WebglAddon.activate() appends `<canvas>` to `.xterm-screen` before shader compile/link, so a
+// throw there leaves an orphan canvas over the DOM renderer holding an un-released WebGL2 context.
+const removeOrphanWebglCanvases = (host: HTMLDivElement) => {
+  for (const canvas of Array.from(host.querySelectorAll?.('.xterm-screen > canvas') ?? [])) {
+    try {
+      const gl = (canvas as HTMLCanvasElement).getContext?.('webgl2')
+      gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch {
+      // Ignore contexts that are already lost or unavailable.
+    }
+    canvas.remove()
+  }
 }
 
 export const detachWebgl = <Session extends WebglSessionTarget>(
@@ -39,29 +92,46 @@ export const detachWebgl = <Session extends WebglSessionTarget>(
   if (activeWebglSessionRef.current === session) {
     activeWebglSessionRef.current = null
   }
-  try {
-    binding.lossSub.dispose()
-  } catch {
-    // Ignore listener teardown errors.
+  disposeQuietly(binding.lossSub)
+  disposeQuietly(binding.addon)
+  removeOrphanWebglCanvases(session.host)
+}
+
+const recoverFromContextLoss = <Session extends WebglSessionTarget>(
+  session: Session,
+  id: string,
+  refs: WebglSessionRefs<Session>,
+  env: RendererEnvironment,
+  onRendererChanged: () => void
+) => {
+  detachWebgl(session, refs.activeWebglSessionRef)
+  if (env.gated) recordWebglFailure('context-loss')
+  const isCurrent = () =>
+    refs.activeIdRef.current === id && refs.sessionsRef.current.get(id) === session
+  if (!isCurrent() || session.webglRetries >= MAX_WEBGL_RETRIES || !shouldAttemptWebgl(env)) {
+    onRendererChanged()
+    return
   }
-  try {
-    binding.addon.dispose()
-  } catch {
-    // Ignore already-disposed WebGL addon.
-  }
+  session.webglRetries += 1
+  requestAnimationFrame(() => {
+    if (isCurrent()) void attachWebgl(session, id, refs, onRendererChanged)
+  })
 }
 
 export const attachWebgl = async <Session extends WebglSessionTarget>(
   session: Session,
   id: string,
   refs: WebglSessionRefs<Session>,
-  onAttached: () => void
+  onRendererChanged: () => void
 ) => {
   if (session.webgl || !session.host.isConnected) return
+  const env = detectRendererEnvironment()
+  if (!shouldAttemptWebgl(env)) return
   let WebglAddonCtor: typeof WebglAddon
   try {
     ;({ WebglAddon: WebglAddonCtor } = await loadWebglModule())
   } catch {
+    if (env.gated) recordWebglFailure('import')
     return
   }
   if (session.webgl || !session.host.isConnected || refs.sessionsRef.current.get(id) !== session) {
@@ -72,28 +142,23 @@ export const attachWebgl = async <Session extends WebglSessionTarget>(
   if (refs.activeWebglSessionRef.current && refs.activeWebglSessionRef.current !== session) {
     detachWebgl(refs.activeWebglSessionRef.current, refs.activeWebglSessionRef)
   }
+  let addon: WebglAddon | null = null
+  let lossSub: { dispose: () => void } | null = null
   try {
-    const addon = new WebglAddonCtor({ customGlyphs: true })
-    const lossSub = addon.onContextLoss(() => {
-      detachWebgl(session, refs.activeWebglSessionRef)
-      if (
-        refs.activeIdRef.current === id &&
-        refs.sessionsRef.current.get(id) === session &&
-        session.webglRetries < 2
-      ) {
-        session.webglRetries += 1
-        requestAnimationFrame(() => {
-          if (refs.activeIdRef.current === id && refs.sessionsRef.current.get(id) === session) {
-            void attachWebgl(session, id, refs, onAttached)
-          }
-        })
-      }
-    })
+    addon = new WebglAddonCtor({ customGlyphs: true })
+    lossSub = addon.onContextLoss(() =>
+      recoverFromContextLoss(session, id, refs, env, onRendererChanged)
+    )
     session.term.loadAddon(addon)
     session.webgl = { addon, lossSub }
     refs.activeWebglSessionRef.current = session
-    onAttached()
+    onRendererChanged()
   } catch {
     // Fall back gracefully to xterm's built-in DOM renderer when WebGL2 is unavailable.
+    disposeQuietly(lossSub)
+    disposeQuietly(addon)
+    if (!session.webgl) removeOrphanWebglCanvases(session.host)
+    if (env.gated) recordWebglFailure('activate')
+    onRendererChanged()
   }
 }

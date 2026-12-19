@@ -19,6 +19,7 @@ import {
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
 import { isNodeRecovering } from '../store-events.ts'
 import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
+import { isImeComposingKey } from './ime-guard.ts'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
@@ -74,7 +75,7 @@ const useDiffDrawerLifecycle = (
   useEffect(() => {
     if (!drawerOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return
+      if (event.key !== 'Escape' || isImeComposingKey(event)) return
       const target = event.target as HTMLElement | null
       if (target?.closest('[role="dialog"]')) return
       event.stopPropagation()

@@ -13,6 +13,7 @@ import {
   useChatStore,
 } from '../../store-chat.ts'
 import { isNodeLiveStatus } from '../../store-events.ts'
+import { isImeComposingKey } from '../ime-guard.ts'
 import { ChatComposer } from './ChatComposer.tsx'
 import { ChatFallbackScreen } from './ChatFallbackScreen.tsx'
 import { ChatTakeoverCard } from './ChatTakeoverCard.tsx'
@@ -99,9 +100,13 @@ const useChatEscapeInterrupt = (
   const nodeId = node.id
   const isLive = isNodeLiveStatus(node)
   const isRunning = node.status === 'running'
+  const lastCompositionEndAtRef = useRef<number | null>(null)
   useEffect(() => {
     const root = rootRef.current
     if (!root) return
+    const onCompositionEnd = () => {
+      lastCompositionEndAtRef.current = Date.now()
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target
       const shouldInterrupt = shouldInterruptOnEscape(event, {
@@ -110,13 +115,20 @@ const useChatEscapeInterrupt = (
         interactionPending,
         focusInChat: target instanceof Node && root.contains(target),
         overlayOpen: hasOpenChatOverlay(document),
+        compositionEndedRecently: isImeComposingKey(event, {
+          lastCompositionEndAt: lastCompositionEndAtRef.current,
+        }),
       })
       if (!shouldInterrupt) return
       event.preventDefault()
       void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
     }
+    root.addEventListener('compositionend', onCompositionEnd, true)
     root.addEventListener('keydown', onKeyDown)
-    return () => root.removeEventListener('keydown', onKeyDown)
+    return () => {
+      root.removeEventListener('compositionend', onCompositionEnd, true)
+      root.removeEventListener('keydown', onKeyDown)
+    }
   }, [interactionPending, isLive, isRunning, nodeId, rootRef])
 }
 

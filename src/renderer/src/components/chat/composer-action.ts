@@ -1,4 +1,5 @@
 import type { AgentNode } from '../../../../shared/types.ts'
+import { isImeComposingKey } from '../ime-guard.ts'
 
 export type ComposerPrimaryAction = 'send' | 'interrupt' | 'disabled'
 
@@ -87,6 +88,7 @@ export interface ComposerEscapeContext {
   interactionPending: boolean
   focusInChat: boolean
   overlayOpen: boolean
+  compositionEndedRecently?: boolean
 }
 
 export const shouldInterruptOnEscape = (
@@ -98,7 +100,9 @@ export const shouldInterruptOnEscape = (
   },
   context: ComposerEscapeContext
 ): boolean => {
-  if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return false
+  if (event.key !== 'Escape' || isImeComposingKey(event) || context.compositionEndedRecently) {
+    return false
+  }
   if (event.defaultPrevented || context.overlayOpen) return false
   if (context.interactionPending) return false
   return context.focusInChat && context.isLive && context.isRunning
