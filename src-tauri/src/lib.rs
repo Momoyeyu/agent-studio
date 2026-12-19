@@ -1,13 +1,19 @@
+pub mod badge;
+pub mod clipboard;
 pub mod commands;
 pub mod env_sanitize;
+pub mod external_url;
 pub mod kernel_proc;
 pub mod legacy_cleanup;
 pub mod menu;
+pub mod navigation;
 pub mod node_runtime;
+pub mod notify;
 pub mod process_util;
 pub mod quit;
 pub mod release_channel;
 pub mod window;
+pub mod window_state;
 
 #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
 use std::io::Write;
@@ -17,9 +23,12 @@ use std::time::Duration;
 
 use tauri::Manager;
 
+use badge::BadgePresenter;
 use kernel_proc::{KernelBootConfig, KernelManager};
+use notify::ClickQueue;
 use quit::QuitState;
 use release_channel::ReleaseIdentity;
+use window_state::WindowFocusState;
 
 pub fn run() {
     #[cfg(not(debug_assertions))]
@@ -32,8 +41,10 @@ pub fn run() {
     let identity = ReleaseIdentity::current();
     let kernel = Arc::new(KernelManager::new());
     let quit_state = Arc::new(QuitState::default());
+    let click_queue = Arc::new(ClickQueue::default());
     let setup_kernel = Arc::clone(&kernel);
     let setup_identity = identity.clone();
+    let setup_clicks = Arc::clone(&click_queue);
     let menu_kernel = Arc::clone(&kernel);
     let menu_quit = Arc::clone(&quit_state);
     let instance_quit = Arc::clone(&quit_state);
@@ -55,9 +66,26 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(identity)
         .manage(Arc::clone(&kernel))
+        .manage(click_queue)
+        .manage(BadgePresenter::default())
+        .manage(WindowFocusState::default())
         .invoke_handler(tauri::generate_handler![
             commands::host_get_kernel_info,
             commands::host_get_app_info,
+            commands::host_pick_directory,
+            commands::host_open_path,
+            commands::host_open_external,
+            commands::host_read_clipboard_image,
+            commands::host_preview_clipboard_image,
+            commands::host_release_clipboard_image,
+            commands::host_show_notification,
+            commands::host_present_badge,
+            commands::host_report_window_focus,
+            commands::host_sync_theme,
+            commands::host_window_minimize,
+            commands::host_window_toggle_maximize,
+            commands::host_window_close,
+            commands::host_get_notification_permission,
         ])
         .on_menu_event(move |app, event| {
             menu::handle_event(app, event.id().as_ref(), &menu_kernel, &menu_quit);
@@ -66,6 +94,8 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle();
             menu::install(handle, &setup_identity, is_dev)?;
+            // Register before the window exists so every notification shown later tracks clicks.
+            notify::install(handle, Arc::clone(&setup_clicks));
             let resource_dir = handle.path().resource_dir().ok();
             setup_kernel.start_boot(KernelBootConfig::from_identity(
                 &setup_identity,
