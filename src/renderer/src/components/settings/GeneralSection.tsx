@@ -1,5 +1,5 @@
 import { Check, Copy, RotateCw, Sparkles } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Badge,
   Button,
@@ -11,6 +11,8 @@ import {
 } from '@/ui'
 import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { isTauriRuntime } from '../../bridge/runtime.ts'
+import { loadDefaultTauriHost } from '../../bridge/tauri-host.ts'
 import { formatNotificationPermissionHint } from '../../release-identity-ui.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
 import { SettingGroup } from './SettingGroup.tsx'
@@ -121,10 +123,28 @@ const isSystemNotificationDenied = (): boolean => {
   }
 }
 
+const useNotificationDenied = (): boolean => {
+  const [tauriDenied, setTauriDenied] = useState(false)
+  useEffect(() => {
+    if (!isTauriRuntime()) return
+    let active = true
+    void loadDefaultTauriHost()
+      .then((host) => host.getNotificationPermission())
+      .then((permission) => {
+        if (active) setTauriDenied(permission === 'denied')
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+  return isTauriRuntime() ? tauriDenied : isSystemNotificationDenied()
+}
+
 const NotificationsGroup = () => {
   const toast = useToast()
   const { uiSettings, updateUiSettings } = useUiSettings()
-  const denied = isSystemNotificationDenied()
+  const denied = useNotificationDenied()
 
   const save = (patch: Parameters<typeof updateUiSettings>[0]) => {
     void updateUiSettings(patch).catch((err) => toast.error(`保存失败：${formatErrorMessage(err)}`))
