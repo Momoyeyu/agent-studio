@@ -66,10 +66,7 @@ export const NodeActions = ({
   }
 
   return (
-    <div
-      data-tauri-drag-region="false"
-      className="titlebar-no-drag flex shrink-0 items-center gap-1"
-    >
+    <div data-tauri-drag-region="false" className="flex shrink-0 items-center gap-1">
       {isInlineHandoffVisible && (
         <IconButton size="md" tooltip="接力" onClick={() => onHandoffNode(node)}>
           <ArrowLeftRight />

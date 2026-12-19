@@ -198,7 +198,7 @@ const ModelRow = ({
         title={guard.enabled ? `在当前会话发送 ${slashCommand}` : (guard.reason ?? undefined)}
         onClick={onSendSlash}
         data-tauri-drag-region="false"
-        className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-muted hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-muted hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
       >
         {sending ? <Loader2 size={11} className="animate-spin" /> : <Terminal size={11} />}
         /model
@@ -283,7 +283,7 @@ export const ModelPickerPopover = ({
       onCompositionStartCapture={ime.onCompositionStart}
       onCompositionEndCapture={ime.onCompositionEnd}
       style={{ width: POPOVER_WIDTH, top: style?.top ?? -9999, left: style?.left ?? -9999 }}
-      className="titlebar-no-drag fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-lg"
+      className="fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-lg"
     >
       <div className="border-b border-line px-2 pb-2 text-[11px] leading-relaxed text-muted">
         <div className="truncate" title={sessionHeader ?? undefined}>
