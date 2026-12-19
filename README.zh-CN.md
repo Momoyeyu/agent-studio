@@ -38,7 +38,7 @@
 | **核心重心** | 以多终端管理和工具集成为主，Orchestration 是附带能力（扁平会话列表或实验性任务 DAG） | **以 Orchestration 为核心的 `Leader / Worker` 森林**：中层吸收 Worker 日志、专员同级直连，加 Agent 放大的是产出，而不是滚动条 |
 | **上下文连续性** | 换模型 / 换工具通常要另开会话或标签页 | **同座位接力（Handoff）**：原地开新会话或换家 CLI 接着干，角色、组织关系、收件箱、工作目录与对话时间线全部保留 |
 | **汇报与决策** | 在终端滚动条和标签页通知里翻找需要你处理的事 | **关键汇报（Key Reports）**：里程碑结论和关键取舍以卡片直达当前任务或整个项目，你不必当传话筒 |
-| **形态与审阅** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台 + 对话 / Diff 审阅**：覆盖 7 款内置 CLI 的对话与终端双视图、Diff 圈行批注与空闲自动休眠；不要账号、无云端中继，macOS 上 50 个节点空闲时内核 CPU 仅 0.60% |
+| **形态与审阅** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台 + 对话 / Diff 审阅**：覆盖 7 款内置 CLI 的对话与终端双视图、Diff 圈行批注与空闲自动休眠；不要账号、无云端中继，macOS 上 50 个节点空闲时内核 CPU 仅 0.60%（v0.6.x 实测） |
 
 ---
 
@@ -61,7 +61,7 @@
 
 ## 2. 关键汇报：只看结论，不翻滚动条
 
-日常推进留在团队内部；只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」。既可按当前任务过滤，也能一键切到整个项目，打开时自动定位未读并用虚线分隔新旧消息；按 `Cmd/Ctrl+.` 展开宽幅浮层，长报告不用挤着终端看。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你拍板的那个 Agent。
+日常推进留在团队内部；只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」。既可按当前任务过滤，也能一键切到整个项目，打开时自动定位未读并用虚线分隔新旧消息；按 `Cmd/Ctrl+.`（Windows 为 `Ctrl+Shift+.`）开关汇报面板，也可点面板上的「展开为宽抽屉阅读」按钮铺开宽幅浮层阅读长报告（`Esc` 还原停靠），不挤占终端空间。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你拍板的那个 Agent。
 
 <p align="center">
   <img src="./assets/readme/reports-wide.png" alt="关键汇报面板：以 Markdown 卡片集中呈现团队的里程碑结论、清单与汇总表格" width="960" /><br/>
@@ -79,7 +79,7 @@
 
 ## 4. 在对话与终端里顺畅审阅和纠偏
 
-全局「对话 | 终端」双视图（`Cmd/Ctrl+Shift+J`）现已覆盖全部 7 款内置 CLI——Claude Code、Codex、Gemini CLI、Kimi Code、Antigravity CLI、OpenCode、Qwen Code——切换节点或任务时保持当前视图，切到终端时键盘焦点直达 CLI。工具调用与思考按轮次折叠为单行摘要（含耗时），每轮最终结论与错误完整展开，并配各家 CLI 专属品牌强调色与提示符样式；暂无结构化记录时显示无 ANSI 乱码的实时画面兜底。Agent 运行中可直接回车排队追问（发送键旁保留独立「中断」按钮），CLI 请求授权时在内嵌实时终端卡片里即点即答、零终端重排；输入框兼容原生输入法、边打字边渲染 Markdown，粘贴截图自动生成缩略图，输入 `@` 可插入指向具体文段的行内图片引用（`@[图片 N]`）。
+全局「对话 | 终端」双视图（`Cmd/Ctrl+Shift+J`）现已覆盖全部 7 款内置 CLI——Claude Code、Codex、Gemini CLI、Kimi Code、Antigravity CLI、OpenCode、Qwen Code——切换节点或任务时保持当前视图，切到终端时键盘焦点直达 CLI。工具调用与思考按轮次折叠为单行摘要（含耗时），每轮最终结论与错误完整展开，并配各家 CLI 专属品牌强调色与提示符样式；暂无结构化记录时显示无 ANSI 乱码的实时画面兜底。Agent 运行中可直接回车排队追问（输入框为空时主按钮显示「中断」，输入后即切换为「发送」，写到一半按 `Esc` 仍可中断），CLI 请求授权时在内嵌实时终端卡片里即点即答、零终端重排；输入框兼容原生输入法、边打字边渲染 Markdown，粘贴截图自动生成缩略图，输入 `@` 可插入指向具体文段的行内图片引用（`@[图片 N]`）。
 
 审代码也不用切窗口：只读「变更 N」Diff 抽屉入口现位于视图切换左侧，可查看工作区改动或相对基准分支的差异，圈选代码行写批注并一键发回给 Agent。重启后未发送的草稿自动回填到输入框，绝不替你按回车。
 
@@ -108,7 +108,7 @@
   </tr>
 </table>
 
-<sub>工程数据（macOS）：45 个节点冷恢复只要 0.84 秒，也可选退出时保留后台运行、重开约 0.4 秒连回团队；应用资源体积缩小 88%。v0.7.12（f452b3c）通过 1,379 项自动化测试（159 个测试文件，1 项跳过），check / standards / typecheck 门禁全绿，内核与 CLI 产物零 electron 依赖；macOS 本机打包版验收通过安装冒烟 12/12、旧版问题复现 7/7、覆盖升级幂等自愈、会话冲突一键解除、全生命周期归属校验、0.7.11 核心回归与安装包/宿主机卫生 14/14，零未闭环 P0/P1/P2；真实数据 v0.7.11 → v0.7.12 覆盖升级后，全部 70 个节点的会话、消息、汇报与接力记录完整保留。</sub>
+<sub>工程数据（macOS）：v0.6.x 实测 50 个空闲节点内核 CPU 约 0.60%、应用资源体积缩小 88%；v0.7.x 退出后通过按需唤醒与空闲自动休眠保持大团队低耗（不再常驻后台守护进程）。v0.7.12（f452b3c）通过 1,379 项自动化测试（159 个测试文件，1 项跳过），check / standards / typecheck 门禁全绿，内核与 CLI 产物零 electron 依赖；macOS 本机打包版验收通过安装冒烟 12/12、旧版问题复现 7/7、覆盖升级幂等自愈、会话冲突一键解除、全生命周期归属校验、0.7.11 核心回归与安装包/宿主机卫生 14/14，零未闭环 P0/P1/P2；真实数据 v0.7.11 → v0.7.12 覆盖升级后，全部 70 个节点的会话、消息、汇报与接力记录完整保留。</sub>
 
 ---
 
@@ -118,7 +118,7 @@
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）— v0.7.12**：打开 `Agent-Studio-0.7.12-arm64.dmg`（123.4 MiB / 129.4 MB），把 **Agent Studio** 拖入「应用程序」。预览版暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
+- **macOS（Apple Silicon）— v0.7.12**：打开 `Agent-Studio-0.7.12-arm64.dmg`（123.4 MiB / 129.4 MB），把 **Agent Studio** 拖入「应用程序」。当前构建暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
 - **Windows 11（x64）**：v0.6.3 仍是最新 Windows 版（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），新版随后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
 
 **源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：
@@ -173,7 +173,7 @@ pnpm dev
 | `studio report --user [--title <title>] [markdown...] [--stdin]` | 将里程碑结论或待决策事项以 Markdown 卡片推送到右侧「关键汇报」栏 |
 | `studio inbox` | 读取最近发给自己的消息并标记已读 |
 | `studio status [target]` / `peek <target> [--lines 60]` | 查看节点状态与待处理交互，或拉取有限行数的终端画面（`peek` 别名：`tail`） |
-| `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | 代替子节点回答 TUI 提示框或澄清问题 |
+| `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | 代替目标节点回答 TUI 提示框或澄清问题 |
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | 发送按键或组合键（`enter`、`esc`、`ctrl+c`、`"ctrl+x ctrl+s"` 等） |
 | `studio escalate <target> [reason...] [--stdin]` | 将节点当前等待的交互连同原因上报给桌面用户 |
 | `studio interrupt <target> [--message "..."]` | 发送 `Esc` 中断跑偏，可附带纠偏指令 |
