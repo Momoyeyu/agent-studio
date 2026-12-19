@@ -39,7 +39,7 @@
         legendBad: 'Drift / Interrupt',
         legendCross: 'Cross-level @id',
         legendPipe: 'PTY / Loopback bus',
-        meterRoot: 'Root leader',
+        meterRoot: 'Root',
         meterSub: 'ui-leader',
         meterWorker: 'ui-worker',
       },
@@ -65,7 +65,7 @@
         writer: ['TUI Input Writer', 'Ready wait · native chords'],
         peek: ['Headless Viewport', 'Live TUI screen · 60 lines'],
         shim: ['studio CLI Shim', 'PATH + AGENT_STUDIO_*'],
-        root: { title: 'leader', sub: 'n-root01 · claude (auto)' },
+        root: { title: 'root', sub: 'n-root01 · claude (auto)' },
         'sub-3d': { title: 'ui', sub: 'n-ui8a · claude (auto)' },
         'sub-pdf': { title: 'api', sub: 'n-api2 · claude (auto)' },
         'sub-ppt': { title: 'core', sub: 'n-cor9 · claude (auto)' },
@@ -90,10 +90,10 @@
           name: 'Zero-Inject Setup',
           steps: [
             'Create task "v2-launch" under a shared workspace folder. Kernel isolates state in .agent-studio/tasks/<id>/ and writes .gitignore (*).',
-            'Root `leader` PTY boots cleanly via node-pty — zero startup prompt injection, only AGENT_STUDIO_* env vars and studio on PATH.',
+            'First node PTY boots cleanly as a `worker` via node-pty — zero startup prompt injection, only AGENT_STUDIO_* env vars and studio on PATH.',
             'Human sends "/agent-studio Create ui, api, core leaders with one worker each" in xterm. Root reads the on-demand Skill.',
-            'Root invokes `studio recruit --name ui --role leader` (and api, core) via loopback HTTP using its per-node bearer token.',
-            'Root uses `--parent ui` to spawn `ui-worker` (and siblings). Service auto-promotes every parent with children to `leader`.',
+            'Root invokes `studio recruit --name ui` (and api, core) via loopback HTTP using its per-node bearer token; each starts as a `worker` and Root auto-promotes to `leader`.',
+            'Root uses `--parent ui` to spawn `ui-worker` (and siblings). Any node with children auto-promotes from `worker` to `leader`.',
             'Kernel broadcasts WebSocket `nodes` events to Electron: IDE Org Tree renders all 3 tiers live with zero clutter.',
           ],
         },
@@ -136,7 +136,7 @@
             'Right-click any node in the Org Tree to copy its immutable Node ID (`n-wui1`), or choose Handoff to pass its context to another CLI.',
             'Default communication stays parent <-> child, yet Root (or Human) can message any tier directly via `studio send @n-wui1 "..."`.',
             'Orchestration Service routes the cross-level envelope directly into `ui-worker` with a direct reply hint back to `n-root01`.',
-            'Relaunch the app or click Restart: captured session IDs resume automatically (with `continue` for interrupted nodes), while monotonic offsets prevent dropped output.',
+            'Select a node, message it, or click Restart to wake it on demand with its captured session ID (startup recovery sends `continue` to interrupted nodes), while monotonic offsets prevent dropped output.',
           ],
         },
       },
@@ -158,7 +158,7 @@
         legendBad: '偏航 / 打断',
         legendCross: '跨层 @id 直连',
         legendPipe: 'PTY / Loopback 总线',
-        meterRoot: '顶层 Leader',
+        meterRoot: '根节点',
         meterSub: 'ui-leader',
         meterWorker: 'ui-worker',
       },
@@ -184,7 +184,7 @@
         writer: ['TUI 输入分发器', '就绪检测 · 原生组合键 · Esc'],
         peek: ['无头终端视口', '实时 TUI 画面 · 默认 60 行'],
         shim: ['studio CLI Shim', 'PATH + AGENT_STUDIO_*'],
-        root: { title: 'leader', sub: 'n-root01 · claude (auto)' },
+        root: { title: 'root', sub: 'n-root01 · claude (auto)' },
         'sub-3d': { title: 'ui', sub: 'n-ui8a · claude (auto)' },
         'sub-pdf': { title: 'api', sub: 'n-api2 · claude (auto)' },
         'sub-ppt': { title: 'core', sub: 'n-cor9 · claude (auto)' },
@@ -209,10 +209,10 @@
           name: '零注入建组',
           steps: [
             '在共享项目目录下新建任务 v2-launch：内核创建 .agent-studio/tasks/<id>/ 并自动写入 .gitignore (*)，不弄脏 git status。',
-            '默认根 `leader` PTY 纯净启动：零启动 prompt 注入，只注入 AGENT_STUDIO_* 环境变量并将 studio 加入 PATH。',
+            '首个节点以 `worker` 身份纯净启动 PTY：零启动 prompt 注入，只注入 AGENT_STUDIO_* 环境变量并将 studio 加入 PATH。',
             '用户在终端输入 "/agent-studio 创建 ui、api、core 三个 leader 及各自 worker"，Agent 按需读取 Skill 理解调度协议。',
-            '根 Leader 通过节点令牌调用 loopback API：`studio recruit --name ui --role leader`（并同步建 api、core）。',
-            '根 Leader 使用 `--parent ui` 挂载子节点 `ui-worker`（及兄弟组）；凡挂载子节点的节点自动升级为 leader。',
+            '根节点通过节点令牌调用 loopback API：`studio recruit --name ui`（并同步建 api、core）；新节点均以 `worker` 启动，根节点因拥有子节点自动升级为 `leader`。',
+            '根 Leader 使用 `--parent ui` 挂载子节点 `ui-worker`（及兄弟组）；凡挂载子节点的节点自动从 `worker` 升级为 `leader`。',
             '内核通过 WebSocket 广播 `nodes` 事件：Electron 左侧 IDE 组织树实时渲染三层架构，点击任意节点即刻对话。',
           ],
         },
@@ -255,7 +255,7 @@
             '在组织树右键任意节点可复制不可变 Node ID（如 `n-wui1`），或选择「接力」将上下文交给另一家 CLI 继续。',
             '默认仅与直属上下级沟通；需要急调时，根 Leader 可直接 `studio send @n-wui1 "..."` 跨层直达任意孙节点。',
             '编排服务将跨层消息直接投递进 `ui-worker` 终端，并在信封内附带 `studio send n-root01` 直回提示。',
-            '重启 App 或点击节点「重启」：自动按捕获的 Session ID 恢复会话，对中断节点精准续跑 `continue`，跨重启单调水位确保新输出不丢失。',
+            '选中节点、发送消息或点击「重启」即可按需唤醒并按捕获的 Session ID 恢复会话；启动恢复会对中断节点精准续跑 `continue`，单调水位确保新输出不丢失。',
           ],
         },
       },
@@ -349,7 +349,7 @@
     bootstrap: {
       init: {
         ghosts: ['sub-3d', 'sub-pdf', 'sub-ppt', 'w-3d', 'w-rev', 'w-pdf', 'w-ppt'],
-        roles: { 'sub-3d': 'worker', 'sub-pdf': 'worker', 'sub-ppt': 'worker' },
+        roles: { root: 'worker', 'sub-3d': 'worker', 'sub-pdf': 'worker', 'sub-ppt': 'worker' },
         ctx: { root: 4, 'sub-3d': 0, 'sub-pdf': 0, 'sub-ppt': 0, 'w-3d': 0, 'w-rev': 0, 'w-pdf': 0, 'w-ppt': 0 },
         fsm: 'align',
       },
@@ -377,6 +377,7 @@
             ['cmd', 'claude --permission-mode acceptEdits'],
             ['env', 'AGENT_STUDIO_NODE_ID=n-root01'],
             ['PATH', '~/.agent-studio/bin:$PATH'],
+            ['role', 'worker (auto-promotes on first child)'],
             ['injection', 'none (skill loaded on demand)'],
           ]),
         },
@@ -385,7 +386,7 @@
           hl: ['human', 'xterm', 'skill', 'root'],
           ctx: { root: 11 },
           fsm: 'align',
-          fr: F('human → leader', [
+          fr: F('human → root', [
             ['prompt', '/agent-studio Create ui, api, core leaders'],
             ['skill', '~/.agents/skills/agent-studio/SKILL.md'],
             ['root_ctx', '11% (clean alignment)'],
@@ -394,19 +395,22 @@
         {
           ch: [C('root-shim shim-rpc rpc-svc', 'req', 'recruit ×3'), C('root-3d', 'ok', 'ui', 620), C('root-pdf', 'ok', 'api', 620), C('root-ppt', 'ok', 'core', 620)],
           unghost: ['sub-3d', 'sub-pdf', 'sub-ppt'],
-          roles: { 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
+          roles: { root: 'leader', 'sub-3d': 'worker', 'sub-pdf': 'worker', 'sub-ppt': 'worker' },
+          chip: [['root', 'auto leader ✓', 'ok']],
           ctx: { root: 12, 'sub-3d': 8, 'sub-pdf': 8, 'sub-ppt': 8 },
           log: 'recruit',
           fsm: 'recruit',
           fr: F('cli → kernel', [
-            ['cmd', 'studio recruit --name ui --role leader --preset claude --mode auto'],
+            ['cmd', 'studio recruit --name ui --preset claude --mode auto'],
             ['auth', 'Bearer <n-root01-token>'],
-            ['result', 'id=n-ui8a role=leader status=idle'],
+            ['result', 'id=n-ui8a role=worker status=idle'],
+            ['promote', 'n-root01.role = leader (automatic)'],
           ]),
         },
         {
           ch: [C('root-shim shim-rpc rpc-svc', 'req', '--parent ui'), C('3d-w3d', 'ok', 'ui-worker', 580), C('pdf-wpdf', 'ok', 'api-worker', 580), C('ppt-wppt', 'ok', 'core-worker', 580)],
           unghost: ['w-3d', 'w-pdf', 'w-ppt'],
+          roles: { root: 'leader', 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
           chip: [['sub-3d', 'auto leader ✓', 'ok']],
           ctx: { root: 13, 'sub-3d': 10, 'sub-pdf': 10, 'sub-ppt': 10, 'w-3d': 9, 'w-pdf': 9, 'w-ppt': 9 },
           log: 'recruit',
@@ -433,7 +437,7 @@
     delegate: {
       init: {
         ghosts: ['w-rev'],
-        roles: { 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
+        roles: { root: 'leader', 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
         ctx: { root: 12, 'sub-3d': 12, 'sub-pdf': 11, 'sub-ppt': 11, 'w-3d': 10, 'w-rev': 0, 'w-pdf': 10, 'w-ppt': 10 },
         fsm: 'align',
       },
@@ -499,7 +503,7 @@
     audit: {
       init: {
         ghosts: ['w-rev'],
-        roles: { 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
+        roles: { root: 'leader', 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
         ctx: { root: 15, 'sub-3d': 21, 'sub-pdf': 20, 'sub-ppt': 19, 'w-3d': 76, 'w-rev': 0, 'w-pdf': 64, 'w-ppt': 58 },
         fsm: 'delegate',
       },
@@ -577,7 +581,7 @@
     review: {
       init: {
         ghosts: ['w-rev'],
-        roles: { 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
+        roles: { root: 'leader', 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
         ctx: { root: 15, 'sub-3d': 23, 'sub-pdf': 20, 'sub-ppt': 19, 'w-3d': 68, 'w-rev': 0, 'w-pdf': 62, 'w-ppt': 55 },
         fsm: 'delegate',
       },
@@ -653,7 +657,7 @@
     cross: {
       init: {
         ghosts: [],
-        roles: { 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
+        roles: { root: 'leader', 'sub-3d': 'leader', 'sub-pdf': 'leader', 'sub-ppt': 'leader' },
         ctx: { root: 18, 'sub-3d': 24, 'sub-pdf': 20, 'sub-ppt': 19, 'w-3d': 48, 'w-rev': 22, 'w-pdf': 42, 'w-ppt': 36 },
         fsm: 'align',
       },
@@ -676,7 +680,7 @@
           chip: [['tree-ui', 'Copied n-wui1', 'cross'], ['w-3d', 'id: n-wui1', 'cross']],
           fsm: 'align',
           fr: F('desktop right-click', [
-            ['menu', 'Recruit · Rename · Handoff · Copy @mention · Copy Session ID · Restart · Stop · Delete'],
+            ['menu', 'Recruit · Rename · Node Settings · Handoff · Copy @mention · Copy Node/Session ID · Restart · Delete'],
             ['immutable', 'Node ID (n-wui1) stays valid even after inline F2 rename'],
           ]),
         },
@@ -708,7 +712,7 @@
           log: 'restart',
           fsm: 'synthesize',
           fr: F('restart & resume', [
-            ['resume', 'App relaunch auto-resumes captured session IDs + sends continue to interrupted nodes'],
+            ['resume', 'On-demand wake (select, message, or Restart) resumes captured session IDs; startup recovery sends continue to interrupted nodes'],
             ['handoff', 'studio handoff --preset codex → handoff.md + fresh CLI session'],
             ['watermark', 'PtyManager.offsets monotonic → xterm never drops new output'],
           ]),
