@@ -1,0 +1,325 @@
+use super::child::{parse_kernel_line, plan_stop_budget, KernelLine};
+use super::*;
+#[cfg(unix)]
+use crate::process_util::pid_is_alive;
+
+#[test]
+fn parses_ready_locked_and_forward_lines() {
+    let token = "a".repeat(64);
+    assert_eq!(
+        parse_kernel_line(
+            &format!("  {{\"type\":\"studio-kernel-ready\",\"url\":\"http://127.0.0.1:1234\",\"token\":\"{token}\"}}\r\n"),
+            &token
+        ),
+        Some(KernelLine::Ready {
+            url: "http://127.0.0.1:1234".into(),
+            token_matches: true
+        })
+    );
+    assert_eq!(
+        parse_kernel_line(
+            "{\"type\":\"studio-kernel-ready\",\"url\":\"http://127.0.0.1:9\",\"token\":\"other\"}",
+            &token
+        ),
+        Some(KernelLine::Ready {
+            url: "http://127.0.0.1:9".into(),
+            token_matches: false
+        })
+    );
+    assert_eq!(
+        parse_kernel_line("{\"type\":\"studio-kernel-locked\"}\n", &token),
+        Some(KernelLine::Locked)
+    );
+    assert_eq!(parse_kernel_line("   \r\n", &token), None);
+    assert_eq!(
+        parse_kernel_line("plain diagnostic", &token),
+        Some(KernelLine::Forward("plain diagnostic".into()))
+    );
+    assert_eq!(
+        parse_kernel_line("{\"type\":\"studio-kernel-ready\"}", &token),
+        Some(KernelLine::Forward(
+            "{\"type\":\"studio-kernel-ready\"}".into()
+        ))
+    );
+}
+
+#[test]
+fn master_token_is_64_lowercase_hex_and_unique() {
+    let first = generate_master_token().expect("token");
+    let second = generate_master_token().expect("token");
+    assert_eq!(first.len(), 64);
+    assert!(first
+        .bytes()
+        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    assert_ne!(first, second);
+}
+
+#[test]
+fn stop_budget_preserves_kernel_grace_and_reserves_kill_time() {
+    // Cmd+Q (11s - 250ms): RPC capped so the kernel keeps its full 9s grace + 300ms kill reserve.
+    let cmd_q = plan_stop_budget(Duration::from_millis(10_750), false);
+    assert_eq!(cmd_q.kill_reserve, Duration::from_millis(300));
+    assert_eq!(cmd_q.rpc_timeout, Duration::from_millis(1_450));
+
+    let generous = plan_stop_budget(Duration::from_secs(20), false);
+    assert_eq!(generous.rpc_timeout, SHUTDOWN_RPC_TIMEOUT);
+
+    // Dock Quit (3s last resort): skip the RPC and hand the whole budget to stdin EOF + SIGTERM.
+    let dock = plan_stop_budget(Duration::from_secs(3), false);
+    assert_eq!(dock.rpc_timeout, Duration::ZERO);
+    assert_eq!(dock.kill_reserve, Duration::from_millis(300));
+
+    let tight = plan_stop_budget(Duration::from_millis(700), false);
+    assert_eq!(tight.rpc_timeout, Duration::ZERO);
+    assert_eq!(tight.kill_reserve, Duration::from_millis(300));
+
+    let windows = plan_stop_budget(Duration::from_secs(11), true);
+    assert_eq!(windows.kill_reserve, Duration::from_millis(1_500));
+    assert_eq!(windows.rpc_timeout, Duration::from_millis(500));
+}
+
+#[test]
+fn kernel_error_serializes_with_contract_codes() {
+    let error = KernelError::new(KernelErrorCode::KernelLocked, LOCKED_LINE_TYPE);
+    let json = serde_json::to_value(&error).expect("json");
+    assert_eq!(json["code"], "kernel_locked");
+    assert_eq!(json["message"], "studio-kernel-locked");
+    for (code, expected) in [
+        (KernelErrorCode::NodeNotFound, "node_not_found"),
+        (KernelErrorCode::ReadyTimeout, "ready_timeout"),
+        (KernelErrorCode::SpawnFailed, "spawn_failed"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(KernelError::new(code, "m")).expect("json")["code"],
+            expected
+        );
+    }
+}
+
+#[cfg(unix)]
+mod unix_boot {
+    use super::*;
+    use crate::legacy_cleanup::LegacyCleanupTimeouts;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+
+    static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let id = NEXT_DIR.fetch_add(1, AtomicOrdering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("as-kernel-proc-{}-{id}", std::process::id()));
+            fs::create_dir_all(&path).expect("mkdir");
+            Self(path)
+        }
+
+        fn script(&self, name: &str, body: &str) -> PathBuf {
+            let path = self.0.join(name);
+            let source =
+                format!("const __file = __filename;\nconst __fs = require('node:fs');\n{body}\n");
+            fs::write(&path, source).expect("write");
+            path
+        }
+
+        fn config(&self, entry: PathBuf) -> KernelBootConfig {
+            KernelBootConfig {
+                db_path: self.0.join("studio.db"),
+                studio_home: Some(self.0.clone()),
+                kernel_entry: entry,
+                base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+                ready_timeout: Duration::from_secs(3),
+                lock_deadline: Duration::from_secs(3),
+                legacy_timeouts: LegacyCleanupTimeouts {
+                    rpc: Duration::from_millis(200),
+                    exit_poll: Duration::from_millis(200),
+                    poll_interval: Duration::from_millis(20),
+                    cmdline_probe: Duration::from_millis(500),
+                    post_signal: Duration::from_millis(200),
+                },
+            }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn read_pid(path: &Path) -> u32 {
+        fs::read_to_string(format!("{}.pid", path.display()))
+            .expect("pid file")
+            .trim()
+            .parse()
+            .expect("pid")
+    }
+
+    #[test]
+    fn boots_from_fragmented_ready_line_and_stops_on_stdin_eof() {
+        let dir = TempDir::new();
+        let entry = dir.script(
+            "ready-kernel.cjs",
+            r#"
+console.log('diagnostic line');
+process.stdout.write('{"type":"studio-kernel-');
+setTimeout(() => {
+  __fs.writeFileSync(`${__file}.pid`, String(process.pid));
+  process.stdout.write(`ready","url":"http://127.0.0.1:1","token":"${process.env.AGENT_STUDIO_MASTER_TOKEN}"}\r\n`);
+  const shutdown = () => {
+    __fs.writeFileSync(`${__file}.stopped`, 'graceful\n');
+    process.exit(0);
+  };
+  process.on('SIGTERM', shutdown);
+  process.stdin.resume();
+  process.stdin.on('end', shutdown);
+}, 50);
+"#,
+        );
+        let manager = KernelManager::new();
+        let info = manager
+            .boot_blocking(&dir.config(entry.clone()))
+            .expect("boot");
+        assert_eq!(info.url, "http://127.0.0.1:1");
+        assert_eq!(info.token.len(), 64);
+        let pid = manager.kernel_pid().expect("pid");
+        assert_eq!(pid, read_pid(&entry));
+        assert!(pid_is_alive(pid));
+
+        let started = Instant::now();
+        manager.stop(Instant::now() + Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!pid_is_alive(pid));
+        assert_eq!(
+            fs::read_to_string(format!("{}.stopped", entry.display())).expect("stopped marker"),
+            "graceful\n"
+        );
+    }
+
+    #[test]
+    fn retries_locked_kernel_until_third_attempt_then_reports_locked() {
+        let dir = TempDir::new();
+        let counter = dir.0.join("attempts");
+        let entry = dir.script(
+            "flaky-kernel.cjs",
+            &format!(
+                r#"
+const counter = {counter:?};
+const n = Number(__fs.existsSync(counter) ? __fs.readFileSync(counter, 'utf8').trim() : '0') + 1;
+__fs.writeFileSync(counter, String(n));
+if (n < 3) {{
+  console.log(JSON.stringify({{ type: 'studio-kernel-locked' }}));
+  process.exit(0);
+}}
+console.log(JSON.stringify({{ type: 'studio-kernel-ready', url: 'http://127.0.0.1:2' }}));
+process.stdin.resume();
+process.stdin.on('end', () => process.exit(0));
+"#,
+                counter = counter.to_string_lossy()
+            ),
+        );
+        let manager = KernelManager::new();
+        let info = manager
+            .boot_blocking(&dir.config(entry))
+            .expect("third attempt succeeds");
+        assert_eq!(info.url, "http://127.0.0.1:2");
+        assert_eq!(fs::read_to_string(&counter).expect("counter").trim(), "3");
+        manager.stop(Instant::now() + Duration::from_secs(2));
+
+        let always_locked = dir.script(
+            "locked-kernel.cjs",
+            "console.log(JSON.stringify({ type: 'studio-kernel-locked' })); process.exit(0);",
+        );
+        let mut config = dir.config(always_locked);
+        config.lock_deadline = Duration::from_secs(5);
+        let error = KernelManager::new().boot_blocking(&config).unwrap_err();
+        assert_eq!(error.code, KernelErrorCode::KernelLocked);
+    }
+
+    #[test]
+    fn reports_ready_timeout_and_reaps_silent_child() {
+        let dir = TempDir::new();
+        let entry = dir.script(
+            "silent-kernel.cjs",
+            "__fs.writeFileSync(`${__file}.pid`, String(process.pid)); setInterval(() => {}, 1000);",
+        );
+        let mut config = dir.config(entry.clone());
+        config.ready_timeout = Duration::from_millis(500);
+        let started = Instant::now();
+        let error = KernelManager::new().boot_blocking(&config).unwrap_err();
+        assert_eq!(error.code, KernelErrorCode::ReadyTimeout);
+        assert_eq!(error.message, "Timed out waiting for local kernel to start");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!pid_is_alive(read_pid(&entry)));
+    }
+
+    #[test]
+    fn reports_early_exit_code_during_startup() {
+        let dir = TempDir::new();
+        let entry = dir.script("crash-kernel.cjs", "process.exit(3);");
+        let error = KernelManager::new()
+            .boot_blocking(&dir.config(entry))
+            .unwrap_err();
+        assert_eq!(error.code, KernelErrorCode::SpawnFailed);
+        assert_eq!(error.message, "Local kernel exited during startup (code 3)");
+    }
+
+    #[test]
+    fn stop_escalates_to_exact_pid_sigkill_within_budget() {
+        let dir = TempDir::new();
+        let entry = dir.script(
+            "stubborn-kernel.cjs",
+            r#"
+process.on('SIGTERM', () => {});
+__fs.writeFileSync(`${__file}.pid`, String(process.pid));
+console.log(JSON.stringify({ type: 'studio-kernel-ready', url: 'http://127.0.0.1:1' }));
+setInterval(() => {}, 1000);
+"#,
+        );
+        let manager = KernelManager::new();
+        manager
+            .boot_blocking(&dir.config(entry.clone()))
+            .expect("boot");
+        let pid = manager.kernel_pid().expect("pid");
+        let started = Instant::now();
+        manager.stop(Instant::now() + Duration::from_millis(900));
+        assert!(
+            started.elapsed() < Duration::from_millis(1_400),
+            "stop overshot deadline: {:?}",
+            started.elapsed()
+        );
+        assert!(!pid_is_alive(pid));
+    }
+
+    #[test]
+    fn stop_during_boot_aborts_ready_wait_and_leaves_no_child() {
+        let dir = TempDir::new();
+        let entry = dir.script(
+            "slow-ready-kernel.cjs",
+            r#"
+__fs.writeFileSync(`${__file}.pid`, String(process.pid));
+setTimeout(() => {
+  console.log(JSON.stringify({ type: 'studio-kernel-ready', url: 'http://127.0.0.1:1' }));
+  process.stdin.resume();
+  process.stdin.on('end', () => process.exit(0));
+}, 400);
+"#,
+        );
+        let manager = Arc::new(KernelManager::new());
+        manager.start_boot(dir.config(entry.clone()));
+        let wait_pid = Instant::now() + Duration::from_secs(3);
+        let pid = loop {
+            if let Some(pid) = manager.kernel_pid() {
+                break pid;
+            }
+            assert!(Instant::now() < wait_pid, "kernel never spawned");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        manager.stop(Instant::now() + Duration::from_secs(2));
+        assert!(manager.kernel_info().is_err());
+        assert!(!pid_is_alive(pid));
+    }
+}

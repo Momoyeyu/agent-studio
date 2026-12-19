@@ -13,6 +13,7 @@ name = "agent-studio"
 version = "0.8.0"
 dependencies = [
  "arboard",
+ "getrandom 0.4.4",
  "png",
  "serde",
  "serde_json",
@@ -23,6 +24,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "ureq",
+ "url",
 ]
 
 [[package]]

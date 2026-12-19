@@ -1,0 +1,81 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tauri::{AppHandle, RunEvent, Window, WindowEvent, Wry};
+
+use crate::kernel_proc::KernelManager;
+#[cfg(target_os = "macos")]
+use crate::window;
+
+pub const QUIT_BUDGET: Duration = Duration::from_millis(11_000);
+const STOP_BUDGET_RESERVE: Duration = Duration::from_millis(250);
+const LAST_RESORT_STOP_BUDGET: Duration = Duration::from_millis(3_000);
+
+#[derive(Default)]
+pub struct QuitState {
+    started: AtomicBool,
+}
+
+impl QuitState {
+    pub fn has_started(&self) -> bool {
+        self.started.load(Ordering::SeqCst)
+    }
+
+    // Single graceful quit path (no modal, exit code 0). Re-entrant calls are ignored while the
+    // first shutdown runs; a hard watchdog guarantees `app.exit(0)` within `QUIT_BUDGET`.
+    pub fn request_quit(self: &Arc<Self>, app: &AppHandle<Wry>, kernel: &Arc<KernelManager>) {
+        if self.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let watchdog_app = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(QUIT_BUDGET);
+            watchdog_app.exit(0);
+        });
+        let worker_app = app.clone();
+        let worker_kernel = Arc::clone(kernel);
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + QUIT_BUDGET.saturating_sub(STOP_BUDGET_RESERVE);
+            worker_kernel.stop(deadline);
+            worker_app.exit(0);
+        });
+    }
+}
+
+pub fn handle_run_event(
+    app: &AppHandle<Wry>,
+    event: RunEvent,
+    kernel: &Arc<KernelManager>,
+    quit: &Arc<QuitState>,
+) {
+    match event {
+        RunEvent::ExitRequested { api, code, .. } => {
+            if code.is_some() {
+                return;
+            }
+            api.prevent_exit();
+            quit.request_quit(app, kernel);
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } if !quit.has_started() => window::reopen_or_focus(app),
+        // Last resort for Dock Quit / OS logout paths that bypass `ExitRequested`.
+        RunEvent::Exit if !quit.has_started() => {
+            kernel.stop(Instant::now() + LAST_RESORT_STOP_BUDGET);
+        }
+        _ => {}
+    }
+}
+
+// macOS red-button close hides the window so the WebView (and renderer-resident notification
+// controller) stays alive in the Dock; Windows/Linux close the last window into the quit flow.
+#[cfg(target_os = "macos")]
+pub fn handle_window_event(window: &Window<Wry>, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        api.prevent_close();
+        let _ = window.hide();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn handle_window_event(_window: &Window<Wry>, _event: &WindowEvent) {}
