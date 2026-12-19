@@ -29,7 +29,7 @@ export interface FocusAggregator {
   readonly dispose: () => void
 }
 
-/** Aggregates renderer focus + visibility into `focusedAndVisible` (mirrors `src/main/index.ts:34-41`). */
+/** Aggregates renderer focus + visibility into `focusedAndVisible` (true only when both hold). */
 export const createFocusAggregator = (initialFocused: boolean, initialVisible: boolean) => {
   let focused = initialFocused
   let visible = initialVisible

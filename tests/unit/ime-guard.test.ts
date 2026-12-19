@@ -6,8 +6,8 @@ import {
   isImeComposingKey,
 } from '../../src/renderer/src/components/ime-guard.ts'
 
-const ELECTRON_UA =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) agent-studio/0.8.0 Chrome/142.0.0.0 Electron/43.7.7 Safari/537.36'
+const WEBVIEW2_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0'
 const WKWEBVIEW_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
 
@@ -227,8 +227,8 @@ describe('attachTerminalInput deferred key routing gate', () => {
     return attachIme.mock.calls[0]
   }
 
-  it('keeps the exact 3-argument call on Electron/Chromium', async () => {
-    const call = await attachWithUserAgent(ELECTRON_UA)
+  it('keeps the exact 3-argument call on Chromium (Windows WebView2)', async () => {
+    const call = await attachWithUserAgent(WEBVIEW2_UA)
     expect(call).toHaveLength(3)
     expect(call?.[1]).toBe(true)
   })

@@ -11,7 +11,6 @@ import {
 } from '@/ui'
 import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import { isTauriRuntime } from '../../bridge/runtime.ts'
 import { loadDefaultTauriHost } from '../../bridge/tauri-host.ts'
 import { formatNotificationPermissionHint } from '../../release-identity-ui.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
@@ -115,30 +114,21 @@ const installLabel = (healthy: boolean, syncFailed: boolean, installed: boolean)
   return installed ? '更新 Skill' : '立即安装'
 }
 
-const isSystemNotificationDenied = (): boolean => {
-  try {
-    return typeof window !== 'undefined' && window.Notification?.permission === 'denied'
-  } catch {
-    return false
-  }
-}
-
 const useNotificationDenied = (): boolean => {
-  const [tauriDenied, setTauriDenied] = useState(false)
+  const [denied, setDenied] = useState(false)
   useEffect(() => {
-    if (!isTauriRuntime()) return
     let active = true
     void loadDefaultTauriHost()
       .then((host) => host.getNotificationPermission())
       .then((permission) => {
-        if (active) setTauriDenied(permission === 'denied')
+        if (active) setDenied(permission === 'denied')
       })
       .catch(() => undefined)
     return () => {
       active = false
     }
   }, [])
-  return isTauriRuntime() ? tauriDenied : isSystemNotificationDenied()
+  return denied
 }
 
 const NotificationsGroup = () => {

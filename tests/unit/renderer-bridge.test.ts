@@ -8,7 +8,6 @@ import type {
   HostNotificationRequest,
 } from '../../src/renderer/src/bridge/index.ts'
 import {
-  createElectronBridge,
   createTauriBridge,
   detectHostPlatformFromUserAgent,
   isWKWebViewUserAgent,
@@ -107,17 +106,7 @@ const FROZEN_BRIDGE_MEMBERS = [
 const ON_MEMBERS = ['onNotificationNavigate', 'onOpenSettings', 'onEvent'] as const
 const VOID_SEND_MEMBERS = ['reportWindowFocus'] as const
 
-const parsePreloadMemberNames = (): string[] => {
-  const source = readFileSync(join(REPO_ROOT, 'src/preload/index.ts'), 'utf8')
-  const body = source.slice(
-    source.indexOf('const api = {'),
-    source.indexOf('export type AgentStudioBridge')
-  )
-  const stripped = body.replace(/\/\/.*$/gm, '')
-  return [...stripped.matchAll(/^\s{2}([a-zA-Z0-9_]+)\s*[:(]/gm)].map((match) => match[1] ?? '')
-}
-
-const createFakePreload = (platform: AgentStudioBridge['platform'] = 'darwin') => {
+const createFakeBridgeApi = (platform: AgentStudioBridge['platform'] = 'darwin') => {
   const calls: Array<{ name: string; args: unknown[] }> = []
   const unsubs: Record<string, ReturnType<typeof vi.fn>> = {}
   const record: Record<string, unknown> = { platform }
@@ -146,23 +135,35 @@ const createFakePreload = (platform: AgentStudioBridge['platform'] = 'darwin') =
   return { preload: record as unknown as AgentStudioBridge, calls, unsubs }
 }
 
-describe('bridge Electron adapter & 67-member parity', () => {
-  it('matches the frozen 67-member contract and src/preload/index.ts key-for-key', () => {
-    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(67)
-    expect(parsePreloadMemberNames().sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
+const createMinimalTransport = (
+  bridgeApi: AgentStudioBridge,
+  platform: 'darwin' | 'win32' | 'linux'
+) => ({
+  platform,
+  api: bridgeApi,
+  showNotification: vi.fn(),
+  presentBadge: vi.fn(),
+  focusMainWindow: vi.fn(),
+  listenNotificationClick: async () => () => undefined,
+  listenWindowFocus: async () => () => undefined,
+  isUnfocused: () => false,
+  onUiSettingsChanged: () => () => undefined,
+})
 
-    const { preload } = createFakePreload('darwin')
-    const bridge = createElectronBridge(preload)
-    expect(bridge.kind).toBe('electron')
+describe('bridge 67-member parity & api.ts surface', () => {
+  it('exposes the exact frozen 67-member AgentStudioBridge surface through createTauriBridge', () => {
+    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(67)
+    const { preload } = createFakeBridgeApi('darwin')
+    const bridge = createTauriBridge(createMinimalTransport(preload, 'darwin'))
     expect(bridge.platform).toBe('darwin')
-    expect(bridge.notifications).toBeNull()
+    expect(bridge.notifications).toBeDefined()
     expect(bridge.api).toBe(preload)
     expect(Object.keys(bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
   })
 
   it('delegates every method verbatim and keeps synchronous unsubscribe for all on* streams', async () => {
-    const { preload, calls, unsubs } = createFakePreload('win32')
-    const { api } = createElectronBridge(preload)
+    const { preload, calls, unsubs } = createFakeBridgeApi('win32')
+    const { api } = createTauriBridge(createMinimalTransport(preload, 'win32'))
     expect(api.platform).toBe('win32')
 
     for (const name of FROZEN_BRIDGE_MEMBERS) {
@@ -191,10 +192,12 @@ describe('bridge Electron adapter & 67-member parity', () => {
     expect(calls).toHaveLength(66)
   })
 
-  it('routes window.agentStudio only through api.ts -> createElectronBridge', () => {
+  it('api.ts always uses the lazy Tauri proxy and keeps its export names without window.agentStudio', () => {
     const apiSource = readFileSync(join(REPO_ROOT, 'src/renderer/src/api.ts'), 'utf8')
-    expect(apiSource).toContain('createElectronBridge(window.agentStudio)')
-    expect(apiSource).toContain('electronBridge ? electronBridge.api : createLazyTauriApi()')
+    expect(apiSource).toContain('export const api: AgentStudioBridge = createLazyTauriApi()')
+    expect(apiSource).toContain('export const installHostBridge = setHostBridge')
+    expect(apiSource).toContain('export { getHostBridge }')
+    expect(apiSource).not.toMatch(/agentStudio|createElectronBridge|electronBridge|isTauriRuntime/)
     expect(normalizeHostPlatform('darwin')).toBe('darwin')
     expect(normalizeHostPlatform('win32')).toBe('win32')
     expect(normalizeHostPlatform('freebsd')).toBe('linux')
@@ -366,7 +369,7 @@ const createTauriHarness = (
   } = {}
 ) => {
   const clock = createManualTimers()
-  const { preload } = createFakePreload('darwin')
+  const { preload } = createFakeBridgeApi('darwin')
   const listeners: {
     event?: (event: StudioEvent) => void
     click?: (click: HostNotificationClick) => void
@@ -414,16 +417,7 @@ const createTauriHarness = (
   return { clock, preload, listeners, unlisten, shown, badges, focusMainWindow, state, bridge }
 }
 
-describe('RendererDecisionNotificationsController activation by bridge kind', () => {
-  it('stays completely inert on the Electron bridge (Main owns notifications)', async () => {
-    const { preload, calls } = createFakePreload('darwin')
-    const controller = new RendererDecisionNotificationsController(createElectronBridge(preload))
-    expect(controller.active).toBe(false)
-    await controller.start()
-    expect(calls).toEqual([])
-    controller.dispose()
-  })
-
+describe('RendererDecisionNotificationsController', () => {
   it('drives the shared core through simulated Tauri ports with a single navigation channel', async () => {
     const h = createTauriHarness()
     const navigated: NotificationNavigatePayload[] = []

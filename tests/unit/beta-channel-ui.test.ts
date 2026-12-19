@@ -120,8 +120,5 @@ describe('beta channel renderer wiring contracts', () => {
     const general = readRendererSrc('components/settings/GeneralSection.tsx')
     expect(general).toContain('formatNotificationPermissionHint()')
     expect(general).not.toContain('允许 Agent Studio 发送通知')
-
-    const main = readRendererSrc('main.tsx')
-    expect(main).toContain('document.title = BUILD_IDENTITY.appName')
   })
 })

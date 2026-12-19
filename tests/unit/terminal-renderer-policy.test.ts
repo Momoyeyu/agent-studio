@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   canAttemptWebgl,
   createRendererCircuitBreaker,
-  isTauriWebViewRuntime,
   readTerminalRendererOverride,
   recordWebglFailure,
   resetWebglCircuitBreaker,
@@ -16,34 +15,17 @@ const createStorage = (entries: Record<string, string>) => ({
 })
 
 describe('resolveRendererMode', () => {
-  it('keeps Electron on WebGL unless explicitly overridden to dom', () => {
-    expect(resolveRendererMode({ runtime: 'electron', platform: 'darwin' })).toBe('webgl')
-    expect(resolveRendererMode({ runtime: 'electron', platform: 'darwin', override: 'auto' })).toBe(
-      'webgl'
-    )
-    expect(
-      resolveRendererMode({
-        runtime: 'electron',
-        platform: 'darwin',
-        override: 'auto',
-        circuitOpen: true,
-      })
-    ).toBe('webgl')
-    expect(resolveRendererMode({ runtime: 'electron', platform: 'win32', override: 'dom' })).toBe(
-      'dom'
-    )
+  it('defaults auto mode to WebGL until the circuit opens, with explicit overrides winning', () => {
+    const wk = { platform: 'darwin', wkWebView: true } as const
+    expect(resolveRendererMode(wk)).toBe('webgl')
+    expect(resolveRendererMode({ ...wk, override: 'auto' })).toBe('webgl')
+    expect(resolveRendererMode({ ...wk, override: 'auto', circuitOpen: true })).toBe('dom')
+    expect(resolveRendererMode({ ...wk, override: 'dom' })).toBe('dom')
+    expect(resolveRendererMode({ ...wk, override: 'webgl', circuitOpen: true })).toBe('webgl')
   })
 
-  it('defaults Tauri WKWebView auto mode to WebGL until the circuit opens', () => {
-    const base = { runtime: 'tauri', platform: 'darwin', wkWebView: true } as const
-    expect(resolveRendererMode({ ...base, override: 'auto' })).toBe('webgl')
-    expect(resolveRendererMode({ ...base, override: 'auto', circuitOpen: true })).toBe('dom')
-    expect(resolveRendererMode({ ...base, override: 'dom' })).toBe('dom')
-    expect(resolveRendererMode({ ...base, override: 'webgl', circuitOpen: true })).toBe('webgl')
-  })
-
-  it('applies the circuit breaker to other Tauri webviews (e.g. Windows WebView2)', () => {
-    const base = { runtime: 'tauri', platform: 'win32', wkWebView: false } as const
+  it('applies the circuit breaker to Chromium webviews (Windows WebView2) too', () => {
+    const base = { platform: 'win32', wkWebView: false } as const
     expect(resolveRendererMode(base)).toBe('webgl')
     expect(resolveRendererMode({ ...base, circuitOpen: true })).toBe('dom')
   })
@@ -146,19 +128,5 @@ describe('readTerminalRendererOverride', () => {
       },
     })
     expect(readTerminalRendererOverride()).toBe('auto')
-  })
-})
-
-describe('isTauriWebViewRuntime', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals()
-  })
-
-  it('detects Tauri via window.__TAURI_INTERNALS__ only', () => {
-    expect(isTauriWebViewRuntime()).toBe(false)
-    vi.stubGlobal('window', {})
-    expect(isTauriWebViewRuntime()).toBe(false)
-    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} })
-    expect(isTauriWebViewRuntime()).toBe(true)
   })
 })

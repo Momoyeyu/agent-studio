@@ -1,22 +1,161 @@
-import type { AgentStudioBridge as PreloadAgentStudioBridge } from '../../../preload/index.ts'
 import type { BadgePresentation } from '../../../shared/notifications/badge-presentation.ts'
-import type { NotificationNavigatePayload, UiSettings } from '../../../shared/types.ts'
-
-/**
- * The 67-member `window.agentStudio` surface (`02-agent-studio-bridge.d.ts`) plus optional
- * host-only capabilities. `readClipboardText` is provided by the Tauri host (WKWebView rejects
- * `navigator.clipboard.readText()`); Electron preload stays unchanged and omits it.
- */
-export type AgentStudioBridge = PreloadAgentStudioBridge & {
-  readClipboardText?: () => Promise<string>
-}
-
-export type BridgeKind = 'electron' | 'tauri'
+import type {
+  AgentNode,
+  AppInfo,
+  ChatHistoryPage,
+  ChatSubscribeResult,
+  ClipboardImageResult,
+  CommandPreset,
+  CommandPresetInput,
+  CreateProjectInput,
+  CreateTaskInput,
+  DiffMode,
+  HandoffNodeInput,
+  HandoffNodeResult,
+  NodeDiffFilePatch,
+  NodeDiffSummary,
+  NodeHandoffState,
+  NodeViewKind,
+  NodeViewMap,
+  NotificationNavigatePayload,
+  PresetModelsResult,
+  Project,
+  ProjectGitInfo,
+  RecoverySettings,
+  RecoveryStatus,
+  RecruitInput,
+  SkillStatus,
+  StudioEvent,
+  StudioSnapshot,
+  Task,
+  TerminalSnapshot,
+  UiSettings,
+  UpdateNodeSettingsInput,
+  UserReport,
+  WorktreeInspectResult,
+} from '../../../shared/types.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
 
+/** Matches `NodeJS.Platform` without coupling renderer types to `@types/node`. */
+export type AgentStudioPlatform =
+  | 'aix'
+  | 'android'
+  | 'cygwin'
+  | 'darwin'
+  | 'freebsd'
+  | 'haiku'
+  | 'linux'
+  | 'netbsd'
+  | 'openbsd'
+  | 'sunos'
+  | 'win32'
+
 export type Unsubscribe = () => void
+
+export const normalizeHostPlatform = (platform: string): HostPlatform => {
+  if (platform === 'darwin' || platform === 'win32') return platform
+  return 'linux'
+}
+
+/** Exact 67-member renderer capability surface (`02-agent-studio-bridge.d.ts`). */
+export interface AgentStudioBridge {
+  platform: AgentStudioPlatform
+  getSnapshot: () => Promise<StudioSnapshot>
+  createProject: (input: CreateProjectInput) => Promise<Project>
+  renameProject: (id: string, name: string) => Promise<void>
+  deleteProject: (id: string) => Promise<void>
+  getProjectGitInfo: (project_id: string) => Promise<ProjectGitInfo>
+  inspectWorktrees: (task_id: string, node_ids?: string[]) => Promise<WorktreeInspectResult>
+  createTask: (input: CreateTaskInput) => Promise<{ task: Task; root: AgentNode }>
+  renameTask: (id: string, name: string) => Promise<void>
+  deleteTask: (id: string, cleanupWorktrees?: boolean) => Promise<void>
+  recruit: (input: RecruitInput) => Promise<AgentNode>
+  renameNode: (task_id: string, target: string, name: string) => Promise<AgentNode>
+  updateNodeSettings: (input: UpdateNodeSettingsInput) => Promise<AgentNode>
+  moveNode: (
+    task_id: string,
+    target: string,
+    parent: string | null
+  ) => Promise<{ task: Task; node: AgentNode; promoted_root: boolean }>
+  startNode: (task_id: string, target: string) => Promise<AgentNode>
+  restartNode: (task_id: string, target: string, applyModelOverride?: boolean) => Promise<AgentNode>
+  deleteNode: (
+    task_id: string,
+    target: string,
+    recursive?: boolean,
+    cleanupWorktrees?: boolean
+  ) => Promise<{ deleted_ids: string[] }>
+  setNodeSession: (
+    task_id: string,
+    target: string,
+    session_id: string | null,
+    restart?: boolean
+  ) => Promise<AgentNode>
+  releaseSessionConflict: (task_id: string, target: string) => Promise<AgentNode>
+  handoffNode: (input: HandoffNodeInput) => Promise<HandoffNodeResult>
+  retryHandoff: (task_id: string, target: string) => Promise<NodeHandoffState>
+  dismissHandoff: (node_id: string) => Promise<void>
+  dismissInteraction: (node_id: string) => Promise<void>
+  markNodeRead: (task_id: string, node_id: string) => Promise<void>
+  sendMessage: (input: Record<string, unknown>) => Promise<unknown>
+  terminalInput: (node_id: string, data: string) => Promise<void>
+  terminalComposing: (node_id: string, composing: boolean) => Promise<void>
+  terminalResize: (
+    node_id: string,
+    cols: number,
+    rows: number,
+    settled?: boolean
+  ) => Promise<unknown>
+  terminalHistory: (node_id: string) => Promise<TerminalSnapshot>
+  setActiveTerminal: (node_id: string | null) => Promise<void>
+  upsertPreset: (input: CommandPresetInput) => Promise<CommandPreset>
+  deletePreset: (id: string) => Promise<void>
+  listModels: (id: string) => Promise<PresetModelsResult>
+  getSkillStatus: () => Promise<SkillStatus>
+  installSkill: () => Promise<SkillStatus>
+  getSettings: () => Promise<RecoverySettings>
+  updateSettings: (settings: Partial<RecoverySettings>) => Promise<RecoverySettings>
+  getUiSettings: () => Promise<UiSettings>
+  updateUiSettings: (settings: Partial<UiSettings>) => Promise<UiSettings>
+  getNodeViews: () => Promise<NodeViewMap>
+  setNodeView: (node_id: string, view: NodeViewKind | null) => Promise<NodeViewMap>
+  subscribeChat: (node_id: string) => Promise<ChatSubscribeResult>
+  unsubscribeChat: (node_id: string) => Promise<{ ok: boolean }>
+  getChatHistory: (node_id: string, before_seq?: number, limit?: number) => Promise<ChatHistoryPage>
+  syncChatDraft: (node_id: string, has_draft: boolean) => Promise<{ ok: boolean }>
+  reconcileChatDrafts: (node_ids: string[]) => Promise<{ ok: boolean }>
+  getNodeDiffSummary: (
+    node_id: string,
+    mode?: DiffMode,
+    force?: boolean
+  ) => Promise<NodeDiffSummary>
+  getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) => Promise<NodeDiffFilePatch>
+  reportWindowFocus: (focused: boolean, visible: boolean) => void
+  onNotificationNavigate: (callback: (payload: NotificationNavigatePayload) => void) => Unsubscribe
+  getAppInfo: () => Promise<AppInfo>
+  onOpenSettings: (callback: () => void) => Unsubscribe
+  getRecoveryStatus: () => Promise<RecoveryStatus>
+  cancelRecovery: () => Promise<RecoveryStatus>
+  retryFailedRecovery: () => Promise<RecoveryStatus>
+  dismissRecovery: () => Promise<RecoveryStatus>
+  syncTheme: (theme: 'dark' | 'light') => Promise<void>
+  pickDirectory: (input?: {
+    title?: string
+    defaultPath?: string
+  }) => Promise<{ canceled: boolean; path?: string }>
+  openPath: (path: string) => Promise<string>
+  openExternal: (url: string) => Promise<boolean>
+  readClipboardImage: (input?: { taskId?: string | null }) => Promise<ClipboardImageResult>
+  readClipboardText: () => Promise<string>
+  previewClipboardImage: (input: { filePath: string }) => Promise<{ dataUrl: string | null }>
+  releaseClipboardImage: (input: { filePath: string }) => Promise<boolean>
+  listReports: (taskId: string) => Promise<{ items: UserReport[]; lastReadAt: number | null }>
+  deleteReport: (reportId: string) => Promise<void>
+  markReportsRead: (taskId: string) => Promise<void>
+  onEvent: (callback: (event: StudioEvent) => void) => Unsubscribe
+}
 
 export interface HostNotificationRequest {
   batchId: string
@@ -37,10 +176,8 @@ export interface HostNotificationClick {
 }
 
 /**
- * Native shell ports used when the Renderer owns notification rules (Tauri, where macOS close hides
- * the WebView instead of destroying it). `null` on Electron, where Main owns notifications.
- *
- * Wave 2 (T4) adapter contract:
+ * Native shell ports used by the Renderer-owned notification rules (on macOS close hides the WebView
+ * instead of destroying it).
  * - `void` ports must swallow IPC rejections internally; `presentBadge` dedupes `flash` (`null` = no
  *   change), handles `badgeText === '99+'` (`badgeCount === 0`), and updates the native window title.
  * - Single UI navigation channel: payload clicks are delivered once via `api.onNotificationNavigate`
@@ -62,9 +199,7 @@ export interface HostNotificationPorts {
 }
 
 export interface StudioHostBridge {
-  readonly kind: BridgeKind
   readonly platform: HostPlatform
-  /** 67-member `window.agentStudio` surface (`02-agent-studio-bridge.d.ts`) + optional host capabilities. */
   readonly api: AgentStudioBridge
-  readonly notifications: HostNotificationPorts | null
+  readonly notifications: HostNotificationPorts
 }

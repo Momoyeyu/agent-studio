@@ -2,7 +2,6 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api } from '../api.ts'
 import {
   getHostBridgeOrNull,
-  isTauriRuntime,
   shouldCaptureSettingsShortcut,
   shouldDeferSettingsShortcutToNativeMenu,
 } from '../bridge/runtime.ts'
@@ -35,11 +34,10 @@ const useSettingsShortcuts = (
   useEffect(() => api.onOpenSettings(() => toggleSettings()), [toggleSettings])
 
   // xterm's helper textarea stops keydown propagation in bubble phase; intercept Cmd/Ctrl+, in capture phase.
-  // Under Tauri on macOS the native menu owns Cmd+, and emits `host://open-settings`, so only Cmd+, is
-  // skipped here (Ctrl+, stays captured); Electron and Windows/Linux Tauri capture both.
+  // On macOS the native menu owns Cmd+, and emits `host://open-settings`, so only Cmd+, is skipped here
+  // (Ctrl+, stays captured); Windows/Linux capture both.
   useEffect(() => {
     const deferCmdToNativeMenu = shouldDeferSettingsShortcutToNativeMenu(
-      isTauriRuntime(),
       getHostBridgeOrNull()?.platform
     )
     const onKeyDownCapture = (event: KeyboardEvent) => {
