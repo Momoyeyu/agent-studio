@@ -1,8 +1,8 @@
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, type ExecFileSyncOptions, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   cleanupLegacyKernelDaemon,
   isPidAlive,
@@ -10,12 +10,47 @@ import {
   readLegacyDaemonRegistration,
 } from '../../src/main/legacy-kernel-cleanup.ts'
 
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return {
+    ...actual,
+    execFileSync: (file: string, args?: readonly string[], options?: ExecFileSyncOptions) => {
+      // isLegacyKernelProcess probes Win32_Process via powershell.exe with a 2s timeout that
+      // cold PowerShell/CIM startup exceeds on loaded Windows CI runners (failing closed and
+      // skipping escalation). Keep ps real on POSIX; stub only the Windows command-line probe.
+      if (file === 'powershell.exe') return `"${process.execPath}" -e stub --daemon`
+      return actual.execFileSync(file, args, options)
+    },
+  }
+})
+
 const tempDirs: string[] = []
 const children: ChildProcess[] = []
 
+const waitForExit = (
+  child: ChildProcess,
+  timeoutMs: number
+): Promise<{ code: number | null; signal: NodeJS.Signals | null }> =>
+  new Promise((resolveExit, rejectExit) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolveExit({ code: child.exitCode, signal: child.signalCode })
+      return
+    }
+    const timer = setTimeout(
+      () => rejectExit(new Error(`child ${child.pid} did not exit within ${timeoutMs}ms`)),
+      timeoutMs
+    )
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer)
+      resolveExit({ code, signal })
+    })
+  })
+
 afterEach(async () => {
   for (const child of children.splice(0)) {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    if (child.exitCode !== null || child.signalCode !== null) continue
+    child.kill('SIGKILL')
+    await waitForExit(child, 2000).catch(() => {})
   }
   for (const dir of tempDirs.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
@@ -183,13 +218,24 @@ describe('cleanupLegacyKernelDaemon', () => {
       token: 'wrong-token-on-stub',
       db_path: resolve(dbPath),
     })
-    const exitPromise = new Promise<NodeJS.Signals | null>((r) =>
-      child.once('exit', (_c, s) => r(s))
-    )
+    const exitPromise = waitForExit(child, 5000)
+    exitPromise.catch(() => {})
 
+    const startedAt = Date.now()
     await cleanupLegacyKernelDaemon(dbPath, { rpcTimeoutMs: 500, exitTimeoutMs: 300 })
+    const exit = await exitPromise
+    const elapsedMs = Date.now() - startedAt
 
-    expect(await exitPromise).toBe('SIGTERM')
+    if (process.platform === 'win32') {
+      // Windows escalates via taskkill /T /F (TerminateProcess): exit code, no POSIX signal.
+      expect(exit.signal).toBeNull()
+      expect(exit.code).not.toBeNull()
+    } else {
+      expect(exit.signal).toBe('SIGTERM')
+      expect(exit.code).toBeNull()
+    }
+    expect(elapsedMs).toBeGreaterThanOrEqual(250)
+    expect(elapsedMs).toBeLessThan(5000)
     expect(isPidAlive(child.pid ?? 0)).toBe(false)
     expect(existsSync(regPath)).toBe(false)
   })
