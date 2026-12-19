@@ -108,7 +108,7 @@ export const notifyParentSessionIssue = (
   if (issue === 'owner_conflict') {
     const conflict = detail || (holderName ? `当前属主：${holderName}` : '其他节点')
     reason = `会话归属冲突（${conflict}），已保持停止以免串会话`
-    hint = '可在界面等待或处理占用后点击「重试恢复」，或选择「以新会话启动」。'
+    hint = '可在提示条点击「解除占用并恢复」释放占用并继续原会话，或选择「以新会话启动」。'
   } else if (issue === 'missing_transcript') {
     reason = '原会话转录文件已丢失，已保持停止以免静默覆盖会话'
     hint = '可在界面选择「以新会话启动」或恢复文件后点击「重试恢复」。'
