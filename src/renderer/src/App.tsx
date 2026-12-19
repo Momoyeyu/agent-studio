@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useToast } from '@/ui'
+import { hostBridge } from './api.ts'
 import { WorkspaceAmbientLayer } from './components/WorkspaceAmbientLayer.tsx'
 import { preloadWorkspaceDialogs, WorkspaceContent } from './components/WorkspaceContent.tsx'
 import { WorkspaceHeader } from './components/WorkspaceHeader.tsx'
@@ -18,6 +19,7 @@ import { useWorkspacePanels } from './hooks/useWorkspacePanels.ts'
 import { useWorkspaceSelection } from './hooks/useWorkspaceSelection.ts'
 import { useWorkspaceShortcuts } from './hooks/useWorkspaceShortcuts.ts'
 import { useWorkspaceToasts } from './hooks/useWorkspaceToasts.ts'
+import { startRendererDecisionNotifications } from './notifications/renderer-decision-notifications.ts'
 import { useStudioStore } from './store.ts'
 import { useTheme } from './theme.ts'
 
@@ -25,6 +27,8 @@ const WORKSPACE_PRELOADERS = [loadTerminalView, loadSettingsView, preloadWorkspa
 
 export const App = () => {
   useIdlePreload(WORKSPACE_PRELOADERS)
+  // Inert on Electron (Main owns notifications); activates when the Tauri host bridge is wired in Wave 2.
+  useEffect(() => startRendererDecisionNotifications(hostBridge), [])
   const store = useStudioStore()
   const toast = useToast()
   const dialogs = useWorkspaceDialogs()
