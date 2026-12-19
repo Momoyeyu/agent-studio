@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { AgentStudioBridge } from '../../preload/index.ts'
+import type { AgentStudioBridge } from './bridge/host-bridge.ts'
 
 declare global {
   interface Window {
