@@ -21,6 +21,7 @@ import {
   startupCommandSpecifiesModel,
 } from '../../node-settings-form.ts'
 import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
+import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { useLaunchConfig } from './LaunchConfigFields.tsx'
 import { NodeSettingsInfo } from './NodeSettingsInfo.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
@@ -298,6 +299,7 @@ export const NodeSettingsDialog = ({
     startupCommand: node.startup_command ?? '',
   })
   const form = useNodeSettingsForm(node, interaction, config, onClose, onSubmit)
+  const ime = useImeFormGuard()
   const commandHasModel = startupCommandSpecifiesModel(
     config.startupCommand,
     config.selectedPreset?.base_preset_id ?? config.selectedPreset?.id ?? ''
@@ -333,8 +335,10 @@ export const NodeSettingsDialog = ({
         id={formId}
         onSubmit={(e) => {
           e.preventDefault()
+          if (ime.isBlocked()) return
           void form.save(false)
         }}
+        {...ime.formProps}
         className="space-y-4"
       >
         <IdentityFields

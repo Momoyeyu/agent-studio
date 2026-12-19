@@ -6,6 +6,7 @@ import { formatShortSessionId } from '../../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import type { HandoffSubmitInput } from '../../handoff-form.ts'
 import { CliIcon } from '../icons.tsx'
+import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { SessionIdField } from './LaunchConfigFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 import { useHandoffForm } from './useHandoffForm.ts'
@@ -60,6 +61,7 @@ export const HandoffDialog = ({
   const modelId = useId()
   const sessionInputId = useId()
   const form = useHandoffForm({ node, presets, onClose, onSubmit })
+  const ime = useImeFormGuard()
 
   return (
     <Modal
@@ -84,8 +86,10 @@ export const HandoffDialog = ({
         id={formId}
         onSubmit={(e) => {
           e.preventDefault()
+          if (ime.isBlocked()) return
           void form.runSubmit()
         }}
+        {...ime.formProps}
         className="space-y-4"
       >
         <HandoffSourceSummary node={node} presets={presets} />

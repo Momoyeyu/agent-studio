@@ -75,6 +75,8 @@ export const Combobox = ({
         onFocus={ctrl.handleTrigger}
         onClick={ctrl.handleTrigger}
         onKeyDown={ctrl.handleKeyDown}
+        onCompositionStart={ctrl.handleCompositionStart}
+        onCompositionEnd={ctrl.handleCompositionEnd}
         className={cn(
           'h-10 w-full rounded-[var(--as-radius-sm)] border border-line bg-app pl-3.5 text-[14px] text-ink transition-colors outline-none',
           showClear ? 'pr-15' : 'pr-9',

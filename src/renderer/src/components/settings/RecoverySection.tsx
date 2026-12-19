@@ -1,6 +1,14 @@
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Badge, Button, formatErrorMessage, Input, Switch, useToast } from '@/ui'
+import {
+  Badge,
+  Button,
+  formatErrorMessage,
+  Input,
+  Switch,
+  useImeCompositionGuard,
+  useToast,
+} from '@/ui'
 import { formatRecoveryStatusSummary } from '../../../../shared/recovery-types.ts'
 import type { RecoverySettings, RecoveryStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
@@ -29,33 +37,37 @@ const AutoSleepMinutesControl = ({
   disabled: boolean
   onChange: (value: string) => void
   onCommit: () => void
-}) => (
-  <div className="relative flex items-center">
-    <Input
-      id="setting-auto-sleep-minutes"
-      data-testid="setting-auto-sleep-minutes"
-      type="number"
-      inputMode="decimal"
-      min={0}
-      step={0.5}
-      value={value}
-      disabled={disabled}
-      invalid={value.trim() !== '' && parseAutoSleepMinutesInput(value) === null}
-      onChange={(e) => onChange(e.target.value)}
-      onBlur={onCommit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
+}) => {
+  const ime = useImeCompositionGuard()
+  return (
+    <div className="relative flex items-center">
+      <Input
+        id="setting-auto-sleep-minutes"
+        data-testid="setting-auto-sleep-minutes"
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step={0.5}
+        value={value}
+        disabled={disabled}
+        invalid={value.trim() !== '' && parseAutoSleepMinutesInput(value) === null}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onCommit}
+        onCompositionStart={ime.onCompositionStart}
+        onCompositionEnd={ime.onCompositionEnd}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || ime.isImeKey(e.nativeEvent)) return
           e.preventDefault()
           e.currentTarget.blur()
-        }
-      }}
-      className="h-8 w-24 pr-10 pl-2.5 text-right font-mono text-[13px]"
-    />
-    <span className="pointer-events-none absolute right-2.5 text-[12px] text-muted select-none">
-      分钟
-    </span>
-  </div>
-)
+        }}
+        className="h-8 w-24 pr-10 pl-2.5 text-right font-mono text-[13px]"
+      />
+      <span className="pointer-events-none absolute right-2.5 text-[12px] text-muted select-none">
+        分钟
+      </span>
+    </div>
+  )
+}
 
 const RecoveryBehaviorGroup = ({
   settings,

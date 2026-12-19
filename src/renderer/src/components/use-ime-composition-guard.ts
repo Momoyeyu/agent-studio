@@ -1,12 +1,23 @@
-import { useRef } from 'react'
-import { createImeCompositionTracker, type ImeCompositionTracker } from './ime-guard.ts'
+import type { CompositionEventHandler } from 'react'
+import { useEffect } from 'react'
+import { useImeCompositionGuard } from '../../../ui/useImeCompositionGuard.ts'
+
+export { useImeCompositionGuard } from '../../../ui/useImeCompositionGuard.ts'
 
 /**
- * Stable per-component IME tracker for element/form-scoped inputs (`onCompositionStart`,
- * `onCompositionEnd`, `isImeKey`). Uses no global listeners; state dies with the component.
+ * Form-level IME guard for implicit Enter submission: spread `formProps` on `<form>` (composition
+ * events bubble from inputs) and early-return from `onSubmit` when `isBlocked()` is true. Pass `open`
+ * for stay-mounted dialogs so closing resets any mid-composition state.
  */
-export const useImeCompositionGuard = (): ImeCompositionTracker => {
-  const trackerRef = useRef<ImeCompositionTracker | null>(null)
-  trackerRef.current ??= createImeCompositionTracker()
-  return trackerRef.current
+export const useImeFormGuard = (open?: boolean) => {
+  const ime = useImeCompositionGuard()
+  useEffect(() => {
+    if (open === false) ime.reset()
+  }, [open, ime])
+  const onCompositionStart: CompositionEventHandler = ime.onCompositionStart
+  const onCompositionEnd: CompositionEventHandler = ime.onCompositionEnd
+  return {
+    formProps: { onCompositionStart, onCompositionEnd },
+    isBlocked: ime.isComposingOrWithinGrace,
+  }
 }
