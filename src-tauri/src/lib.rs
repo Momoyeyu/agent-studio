@@ -1,5 +1,25 @@
+pub mod commands;
+pub mod env_sanitize;
+pub mod kernel_proc;
+pub mod legacy_cleanup;
+pub mod menu;
 pub mod node_runtime;
+pub mod process_util;
+pub mod quit;
+pub mod release_channel;
 pub mod window;
+
+#[cfg(any(debug_assertions, feature = "kernel-smoke"))]
+use std::io::Write;
+use std::sync::Arc;
+#[cfg(any(debug_assertions, feature = "kernel-smoke"))]
+use std::time::Duration;
+
+use tauri::Manager;
+
+use kernel_proc::{KernelBootConfig, KernelManager};
+use quit::QuitState;
+use release_channel::ReleaseIdentity;
 
 pub fn run() {
     #[cfg(not(debug_assertions))]
@@ -9,10 +29,23 @@ pub fn run() {
         );
         std::process::exit(1);
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            window::focus_main(app);
-        }))
+    let identity = ReleaseIdentity::current();
+    let kernel = Arc::new(KernelManager::new());
+    let quit_state = Arc::new(QuitState::default());
+    let setup_kernel = Arc::clone(&kernel);
+    let setup_identity = identity.clone();
+    let menu_kernel = Arc::clone(&kernel);
+    let menu_quit = Arc::clone(&quit_state);
+    let instance_quit = Arc::clone(&quit_state);
+    let is_dev = tauri::is_dev();
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(
+            move |app, _args, _cwd| {
+                if !instance_quit.has_started() {
+                    window::reopen_or_focus(app);
+                }
+            },
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -20,10 +53,65 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
-        .setup(|app| {
-            window::create_main(app.handle())?;
+        .manage(identity)
+        .manage(Arc::clone(&kernel))
+        .invoke_handler(tauri::generate_handler![
+            commands::host_get_kernel_info,
+            commands::host_get_app_info,
+        ])
+        .on_menu_event(move |app, event| {
+            menu::handle_event(app, event.id().as_ref(), &menu_kernel, &menu_quit);
+        })
+        .on_window_event(quit::handle_window_event)
+        .setup(move |app| {
+            let handle = app.handle();
+            menu::install(handle, &setup_identity, is_dev)?;
+            let resource_dir = handle.path().resource_dir().ok();
+            setup_kernel.start_boot(KernelBootConfig::from_identity(
+                &setup_identity,
+                resource_dir.as_deref(),
+            ));
+            window::create_main(handle, &setup_identity)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("failed to run Agent Studio")
+        .build(tauri::generate_context!())
+        .expect("failed to build Agent Studio");
+    app.run(move |handle, event| {
+        quit::handle_run_event(handle, event, &kernel, &quit_state);
+    });
+}
+
+// Headless smoke entry (`agent-studio --kernel-smoke`, debug or `kernel-smoke` feature only):
+// boots the kernel without a GUI window and prints one ready JSON line for lifecycle checks.
+#[cfg(any(debug_assertions, feature = "kernel-smoke"))]
+pub fn run_kernel_smoke() -> i32 {
+    let identity = ReleaseIdentity::current();
+    let config = KernelBootConfig::from_identity(&identity, None);
+    let manager = KernelManager::new();
+    match manager.boot_blocking(&config) {
+        Ok(info) => {
+            let line = serde_json::json!({
+                "type": "studio-shell-ready",
+                "url": info.url,
+                "token": info.token,
+                "kernel_pid": manager.kernel_pid(),
+                "channel": identity.channel.as_str(),
+            });
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "{line}");
+            let _ = stdout.flush();
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
+        Err(error) => {
+            let line = serde_json::json!({
+                "type": "studio-shell-error",
+                "code": error.code,
+                "message": error.message,
+            });
+            eprintln!("{line}");
+            1
+        }
+    }
 }
