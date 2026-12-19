@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-#[cfg(any(debug_assertions, feature = "devtools"))]
-use tauri::Manager;
-use tauri::{AppHandle, Emitter, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::kernel_proc::KernelManager;
 use crate::quit::QuitState;
@@ -110,6 +108,16 @@ pub fn handle_event(
 ) {
     match id {
         MENU_OPEN_SETTINGS => {
+            if quit.has_started() {
+                return;
+            }
+            // Red-button close hides the window on macOS; bring it back before toggling settings.
+            let hidden = app
+                .get_webview_window(MAIN_WINDOW_LABEL)
+                .is_none_or(|window| !window.is_visible().unwrap_or(true));
+            if hidden {
+                crate::window::reopen_or_focus(app);
+            }
             let _ = app.emit_to(MAIN_WINDOW_LABEL, OPEN_SETTINGS_EVENT, ());
         }
         MENU_QUIT => quit.request_quit(app, kernel),
