@@ -12,9 +12,9 @@
   },
   "scripts": {
     "postinstall": "node node_modules/electron/install.js",
-    "dev": "electron-vite dev",
+    "dev": "vite --config vite.config.ts",
     "start": "electron-vite preview",
-    "build": "electron-vite build",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "check": "biome check .",
     "check:standards": "node scripts/check-code-standards.mjs",
