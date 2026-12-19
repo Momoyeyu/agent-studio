@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Wry};
@@ -14,6 +14,9 @@ const MAX_REMEMBERED_PAYLOADS: usize = 128;
 // Grace period after `PageLoadEvent::Finished` so React mounts (StrictMode double-mount included)
 // and registers `listen()` before clicks for a freshly loaded/recreated window are delivered.
 const PAGE_SETTLE_DELAY: Duration = Duration::from_millis(400);
+// After `Loaded`, React may still be mounting; attach the show-time payload for clicks inside this
+// window so a fresh page with empty `pendingBatches` still navigates.
+const STARTUP_PAYLOAD_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationNavigatePayload {
@@ -46,7 +49,7 @@ pub struct NotificationClickEvent {
 enum LoadPhase {
     Unloaded,
     Settling(u64),
-    Loaded,
+    Loaded(Instant),
 }
 
 #[derive(Debug, Default)]
@@ -83,7 +86,7 @@ struct QueueState {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ClickDelivery {
-    EmitNow,
+    EmitNow(Option<NotificationNavigatePayload>),
     Queued,
 }
 
@@ -94,9 +97,10 @@ pub struct QueuedClick {
 }
 
 // Generation-tracked readiness queue: clicks arriving before the page settles stay queued and are
-// flushed in order only if no newer navigation/reload started in the meantime. Live clicks emit
-// `{ batchId }` only so the renderer re-picks lazily via `isAttentionActive`; clicks flushed after a
-// page load carry the persisted show-time `payload` because a reload wipes renderer batch memory.
+// flushed in order only if no newer navigation/reload started in the meantime. Clicks flushed after
+// a page load (or emitted within `STARTUP_PAYLOAD_WINDOW` of `Loaded`) carry the persisted show-time
+// `payload` because a reload wipes renderer batch memory; later live clicks emit `{ batchId }` only
+// so the renderer re-picks lazily via `isAttentionActive`.
 #[derive(Debug)]
 pub struct ClickQueue {
     state: Mutex<QueueState>,
@@ -127,9 +131,15 @@ impl ClickQueue {
     }
 
     pub fn enqueue_or_emit(&self, batch_id: String) -> ClickDelivery {
+        self.enqueue_or_emit_at(batch_id, Instant::now())
+    }
+
+    fn enqueue_or_emit_at(&self, batch_id: String, now: Instant) -> ClickDelivery {
         let mut state = self.lock();
-        if state.phase == LoadPhase::Loaded {
-            return ClickDelivery::EmitNow;
+        if let LoadPhase::Loaded(loaded_at) = state.phase {
+            let in_window = now.saturating_duration_since(loaded_at) < STARTUP_PAYLOAD_WINDOW;
+            let payload = in_window.then(|| state.payloads.get(&batch_id)).flatten();
+            return ClickDelivery::EmitNow(payload);
         }
         if state.pending.len() >= MAX_PENDING_CLICKS {
             state.pending.remove(0);
@@ -157,11 +167,15 @@ impl ClickQueue {
     }
 
     pub fn finish_settling(&self, generation: u64) -> Vec<QueuedClick> {
+        self.finish_settling_at(generation, Instant::now())
+    }
+
+    fn finish_settling_at(&self, generation: u64, now: Instant) -> Vec<QueuedClick> {
         let mut state = self.lock();
         if state.phase != LoadPhase::Settling(generation) {
             return Vec::new();
         }
-        state.phase = LoadPhase::Loaded;
+        state.phase = LoadPhase::Loaded(now);
         let pending = std::mem::take(&mut state.pending);
         pending
             .into_iter()
@@ -211,14 +225,8 @@ pub fn handle_click(app: &AppHandle<Wry>, queue: &ClickQueue, batch_id: String) 
     if crate::quit::is_quitting() {
         return;
     }
-    if queue.enqueue_or_emit(batch_id.clone()) == ClickDelivery::EmitNow {
-        emit_click(
-            app,
-            NotificationClickEvent {
-                batch_id,
-                payload: None,
-            },
-        );
+    if let ClickDelivery::EmitNow(payload) = queue.enqueue_or_emit(batch_id.clone()) {
+        emit_click(app, NotificationClickEvent { batch_id, payload });
     }
 }
 
