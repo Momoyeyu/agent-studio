@@ -14,7 +14,7 @@ export type TauriListen<T> = (handler: (payload: T) => void) => Promise<TauriUnl
 
 /**
  * Converts Tauri `listen()`'s `Promise<UnlistenFn>` into the synchronous `() => void` contract of
- * `window.agentStudio.on*`. Unsubscribing before the promise settles runs the unlisten on arrival.
+ * `AgentStudioBridge.on*`. Unsubscribing before the promise settles runs the unlisten on arrival.
  */
 export const wrapAsyncUnlisten = (subscribe: () => Promise<TauriUnlisten>): Unsubscribe => {
   let cancelled = false
@@ -69,7 +69,6 @@ export interface TauriBridgeTransport {
 }
 
 export const createTauriBridge = (transport: TauriBridgeTransport): StudioHostBridge => ({
-  kind: 'tauri',
   platform: transport.platform,
   api: transport.api,
   notifications: {

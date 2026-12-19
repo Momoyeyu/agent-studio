@@ -85,7 +85,7 @@ export const subscribeToStudio = (
       })
   }
   hydrate(false)
-  // Tauri direct-WS reconnect re-pulls snapshot + recovery with the same revision guards (no-op on Electron).
+  // Direct-WS reconnect re-pulls snapshot + recovery with the same revision guards.
   const unsubscribeReconnect = onKernelReconnect(() => hydrate(true))
 
   return () => {

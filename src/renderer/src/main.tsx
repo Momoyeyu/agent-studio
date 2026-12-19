@@ -1,11 +1,9 @@
 import { type ReactNode, StrictMode, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ToastProvider, TooltipProvider, useToast } from '@/ui'
-import { BUILD_IDENTITY } from '../../shared/release-channel.ts'
 import { App } from './App.tsx'
 import { installHostBridge } from './api.ts'
 import { installProductionRefreshGuard } from './bridge/refresh-guard.ts'
-import { isTauriRuntime } from './bridge/runtime.ts'
 import {
   formatRestoredBackupToast,
   type KernelBootError,
@@ -81,33 +79,26 @@ const renderApp = (guardian?: ReactNode) => {
   )
 }
 
-if (isTauriRuntime()) {
-  // Electron Main already blocks packaged reload shortcuts with `app.isPackaged` (`src/main/main-window.ts`);
-  // only Tauri needs the renderer-side guard, so unpackaged Electron dev runs keep their reload keys.
-  installProductionRefreshGuard(window, { isDev: import.meta.env.DEV })
-  // Under Tauri the native window title is owned by `host_present_badge` (T0 §2.8).
-  void bootstrapTauriBridge().then(
-    (runtime) => {
-      installHostBridge(runtime.bridge, runtime.onReconnect, runtime.dispatchNavigate)
-      try {
-        renderApp(<TauriGuardianLayer runtime={runtime} />)
-      } catch (err) {
-        runtime.dispose()
-        root.render(
-          <BootErrorView
-            title="界面加载失败"
-            code="ui_load_failed"
-            message={err instanceof Error ? err.message : String(err)}
-          />
-        )
-      }
-    },
-    (err: unknown) => {
-      const bootError = parseKernelBootError(err)
-      root.render(<BootErrorView code={bootError.code} message={bootError.message} />)
+// The native window title is owned by `host_present_badge` (T0 §2.8).
+installProductionRefreshGuard(window, { isDev: import.meta.env.DEV })
+void bootstrapTauriBridge().then(
+  (runtime) => {
+    installHostBridge(runtime.bridge, runtime.onReconnect, runtime.dispatchNavigate)
+    try {
+      renderApp(<TauriGuardianLayer runtime={runtime} />)
+    } catch (err) {
+      runtime.dispose()
+      root.render(
+        <BootErrorView
+          title="界面加载失败"
+          code="ui_load_failed"
+          message={err instanceof Error ? err.message : String(err)}
+        />
+      )
     }
-  )
-} else {
-  document.title = BUILD_IDENTITY.appName
-  renderApp()
-}
+  },
+  (err: unknown) => {
+    const bootError = parseKernelBootError(err)
+    root.render(<BootErrorView code={bootError.code} message={bootError.message} />)
+  }
+)

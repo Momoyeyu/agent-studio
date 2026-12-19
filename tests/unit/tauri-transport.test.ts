@@ -234,7 +234,6 @@ describe('bootstrapTauriBridge', () => {
     })
 
     // host_get_app_info corrects UA-derived platform.
-    expect(runtime.bridge.kind).toBe('tauri')
     expect(runtime.bridge.platform).toBe('win32')
     expect(runtime.bridge.api.platform).toBe('win32')
     expect(runtime.bridge.notifications).not.toBeNull()
@@ -513,78 +512,31 @@ describe('production refresh guard, settings shortcut, window controls, CSP & dr
     expect(shouldBlockRefreshShortcut(key('r', { meta: true }), { isDev: true })).toBe(false)
   })
 
-  it('captures Cmd/Ctrl+, per shell/platform matrix: Tauri macOS defers only Cmd+, to the native menu', () => {
+  it('captures Cmd/Ctrl+, per platform: macOS defers only Cmd+, to the native menu', () => {
     const cmd = key(',', { meta: true })
     const ctrl = key(',', { ctrl: true })
     const cmdCtrl = key(',', { meta: true, ctrl: true })
     const cases: Array<{
-      label: string
-      tauri: boolean
       platform: string
       deferCmd: boolean
       captureCmd: boolean
       captureCtrl: boolean
     }> = [
-      {
-        label: 'tauri macOS',
-        tauri: true,
-        platform: 'darwin',
-        deferCmd: true,
-        captureCmd: false,
-        captureCtrl: true,
-      },
-      {
-        label: 'electron macOS',
-        tauri: false,
-        platform: 'darwin',
-        deferCmd: false,
-        captureCmd: true,
-        captureCtrl: true,
-      },
-      {
-        label: 'tauri windows',
-        tauri: true,
-        platform: 'win32',
-        deferCmd: false,
-        captureCmd: true,
-        captureCtrl: true,
-      },
-      {
-        label: 'electron windows',
-        tauri: false,
-        platform: 'win32',
-        deferCmd: false,
-        captureCmd: true,
-        captureCtrl: true,
-      },
-      {
-        label: 'tauri linux',
-        tauri: true,
-        platform: 'linux',
-        deferCmd: false,
-        captureCmd: true,
-        captureCtrl: true,
-      },
-      {
-        label: 'electron linux',
-        tauri: false,
-        platform: 'linux',
-        deferCmd: false,
-        captureCmd: true,
-        captureCtrl: true,
-      },
+      { platform: 'darwin', deferCmd: true, captureCmd: false, captureCtrl: true },
+      { platform: 'win32', deferCmd: false, captureCmd: true, captureCtrl: true },
+      { platform: 'linux', deferCmd: false, captureCmd: true, captureCtrl: true },
     ]
     for (const c of cases) {
-      const defer = shouldDeferSettingsShortcutToNativeMenu(c.tauri, c.platform)
-      expect(defer, `${c.label} defer`).toBe(c.deferCmd)
-      expect(shouldCaptureSettingsShortcut(cmd, defer), `${c.label} Cmd+,`).toBe(c.captureCmd)
-      expect(shouldCaptureSettingsShortcut(ctrl, defer), `${c.label} Ctrl+,`).toBe(c.captureCtrl)
-      expect(shouldCaptureSettingsShortcut(cmdCtrl, defer), `${c.label} Cmd+Ctrl+,`).toBe(
+      const defer = shouldDeferSettingsShortcutToNativeMenu(c.platform)
+      expect(defer, `${c.platform} defer`).toBe(c.deferCmd)
+      expect(shouldCaptureSettingsShortcut(cmd, defer), `${c.platform} Cmd+,`).toBe(c.captureCmd)
+      expect(shouldCaptureSettingsShortcut(ctrl, defer), `${c.platform} Ctrl+,`).toBe(c.captureCtrl)
+      expect(shouldCaptureSettingsShortcut(cmdCtrl, defer), `${c.platform} Cmd+Ctrl+,`).toBe(
         c.captureCmd
       )
       expect(
         shouldCaptureSettingsShortcut({ code: 'Comma', ...ctrl }, defer),
-        `${c.label} code`
+        `${c.platform} code`
       ).toBe(true)
       for (const blocked of [
         key(','),
@@ -593,25 +545,26 @@ describe('production refresh guard, settings shortcut, window controls, CSP & dr
         key(',', { meta: true, alt: true }),
         key(',', { ctrl: true, alt: true }),
       ]) {
-        expect(shouldCaptureSettingsShortcut(blocked, defer), `${c.label} modifiers`).toBe(false)
+        expect(shouldCaptureSettingsShortcut(blocked, defer), `${c.platform} modifiers`).toBe(false)
       }
     }
   })
 
-  it('renders caption buttons only on Tauri Windows', () => {
-    expect(shouldRenderTauriWindowControls('tauri', 'win32')).toBe(true)
-    expect(shouldRenderTauriWindowControls('electron', 'win32')).toBe(false)
-    expect(shouldRenderTauriWindowControls('tauri', 'darwin')).toBe(false)
+  it('renders caption buttons only on Windows', () => {
+    expect(shouldRenderTauriWindowControls('win32')).toBe(true)
+    expect(shouldRenderTauriWindowControls('darwin')).toBe(false)
+    expect(shouldRenderTauriWindowControls('linux')).toBe(false)
+    expect(shouldRenderTauriWindowControls(undefined)).toBe(false)
   })
 
-  it('wires useSettingsView capture through the shell/platform policy instead of skipping capture', () => {
+  it('wires useSettingsView capture through the platform policy instead of skipping capture', () => {
     const hook = readRepo('src/renderer/src/hooks/useSettingsView.ts')
     expect(hook).toContain('shouldDeferSettingsShortcutToNativeMenu(')
     expect(hook).toContain('shouldCaptureSettingsShortcut(event, deferCmdToNativeMenu)')
     expect(hook).toContain("window.addEventListener('keydown', onKeyDownCapture, true)")
   })
 
-  it('updates CSP connect-src, deep Tauri drag region, and Tauri title skip', () => {
+  it('sets CSP connect-src, deep drag region, and unconditional Tauri bootstrap without document.title', () => {
     const html = readRepo('src/renderer/index.html')
     expect(html).toContain('ws://127.0.0.1:* http://127.0.0.1:*')
     expect(html).toContain(
@@ -621,18 +574,11 @@ describe('production refresh guard, settings shortcut, window controls, CSP & dr
     expect(header).toContain('data-tauri-drag-region="deep"')
     expect(header).toContain('<TauriWindowControls />')
     const main = readRepo('src/renderer/src/main.tsx')
-    expect(main).toContain('if (isTauriRuntime())')
     expect(main).toContain('parseKernelBootError')
-    expect(main.indexOf('document.title')).toBeGreaterThan(main.indexOf('} else {'))
-    // Keep App statically imported so packaged Electron renders before did-finish-load (no blank frame),
-    // and gate the renderer refresh guard to Tauri because Electron Main owns app.isPackaged reload policy.
     expect(main).toContain("import { App } from './App.tsx'")
     expect(main).not.toContain("import('./App.tsx')")
-    expect(main.indexOf('installProductionRefreshGuard(window')).toBeGreaterThan(
-      main.indexOf('if (isTauriRuntime())')
-    )
-    expect(main.indexOf('installProductionRefreshGuard(window')).toBeLessThan(
-      main.indexOf('} else {')
-    )
+    expect(main).toContain('installProductionRefreshGuard(window')
+    expect(main).toContain('void bootstrapTauriBridge().then(')
+    expect(main).not.toMatch(/isTauriRuntime|document\.title|BUILD_IDENTITY/)
   })
 })

@@ -1,4 +1,3 @@
-export type RendererRuntime = 'electron' | 'tauri'
 export type RendererMode = 'webgl' | 'dom'
 export type RendererOverride = 'auto' | 'webgl' | 'dom'
 export type WebglFailureReason = 'import' | 'activate' | 'context-loss'
@@ -6,7 +5,6 @@ export type WebglFailureReason = 'import' | 'activate' | 'context-loss'
 export const TERMINAL_RENDERER_OVERRIDE_KEY = 'terminalRenderer'
 
 export interface ResolveRendererModeInput {
-  runtime: RendererRuntime
   platform?: string
   override?: RendererOverride
   wkWebView?: boolean
@@ -38,14 +36,12 @@ export interface RendererOverrideSources {
 const WKWEBVIEW_AUTO_MODE: RendererMode = 'webgl'
 
 export const resolveRendererMode = ({
-  runtime,
   override = 'auto',
   wkWebView = false,
   circuitOpen = false,
 }: ResolveRendererModeInput): RendererMode => {
   if (override === 'dom') return 'dom'
   if (override === 'webgl') return 'webgl'
-  if (runtime !== 'tauri') return 'webgl'
   if (circuitOpen) return 'dom'
   return wkWebView ? WKWEBVIEW_AUTO_MODE : 'webgl'
 }
@@ -100,9 +96,6 @@ export const recordWebglFailure = (reason: WebglFailureReason, now?: number): bo
   webglCircuitBreaker.recordFailure(now, { immediate: reason !== 'context-loss' })
 
 export const resetWebglCircuitBreaker = (): void => webglCircuitBreaker.reset()
-
-export const isTauriWebViewRuntime = (): boolean =>
-  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 const parseRendererOverride = (value: string | null | undefined): RendererOverride | null =>
   value === 'dom' || value === 'webgl' || value === 'auto' ? value : null

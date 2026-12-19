@@ -32,7 +32,7 @@ import type {
 
 export type KernelRpcCall = <T>(method: string, body?: Record<string, unknown>) => Promise<T>
 
-/** Mirrors `pickRecoverySettings` in `src/main/ipc.ts`: only these 3 validated fields reach Kernel. */
+/** Only these 3 validated recovery fields reach Kernel via `settings.update`. */
 export const pickRecoverySettings = (
   settings: Partial<RecoverySettings> | null | undefined
 ): Partial<RecoverySettings> => {
@@ -162,9 +162,9 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 51 Kernel HTTP RPC members of `AgentStudioBridge` (50 `RPC_FORWARD_CHANNELS` + whitelisted
- * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions mirror
- * `src/preload/index.ts` + `src/main/ipc.ts` exactly; reports keep camelCase keys.
+ * The 51 Kernel HTTP RPC members of `AgentStudioBridge` (50 pass-through routes + whitelisted
+ * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
+ * Kernel control RPC contract exactly; reports keep camelCase keys.
  */
 export const createKernelHttpApi = (deps: KernelHttpApiDeps) => ({
   ...createProjectTaskApi(deps.call),

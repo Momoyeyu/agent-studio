@@ -331,8 +331,8 @@ describe('host://kernel-error and host://kernel-restarted wiring', () => {
   })
 })
 
-describe('main.tsx guardian wiring and Electron parity', () => {
-  it('wires guardian layer only under Tauri and leaves Electron renderApp unchanged', () => {
+describe('main.tsx guardian wiring', () => {
+  it('wires the guardian layer into the unconditional Tauri bootstrap', () => {
     const main = readFileSync(join(REPO_ROOT, 'src/renderer/src/main.tsx'), 'utf8')
     expect(main).toContain('kernelBootErrorTitle(code)')
     expect(main).toContain('runtime.subscribeRestoredFromBackup(')
@@ -341,8 +341,6 @@ describe('main.tsx guardian wiring and Electron parity', () => {
       'installHostBridge(runtime.bridge, runtime.onReconnect, runtime.dispatchNavigate)'
     )
     expect(main).toContain('renderApp(<TauriGuardianLayer runtime={runtime} />)')
-    const electronBranch = main.slice(main.indexOf('} else {'))
-    expect(electronBranch).toContain('renderApp()')
-    expect(electronBranch).not.toContain('TauriGuardianLayer')
+    expect(main).not.toMatch(/isTauriRuntime|BUILD_IDENTITY|document\.title/)
   })
 })
