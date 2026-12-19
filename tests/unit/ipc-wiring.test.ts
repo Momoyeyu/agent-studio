@@ -47,4 +47,17 @@ describe('IPC wiring contracts', () => {
       expect(rpcMethods.has(method), `kernel control-rpc.ts has no route '${method}'`).toBe(true)
     }
   })
+
+  it('wires node.releaseSessionConflict through shared IPC, main forwarding, preload, and kernel RPC', () => {
+    expect(IPC.NODE_RELEASE_SESSION_CONFLICT).toBe('studio:node:release-session-conflict')
+    expect(readSrc('main/ipc.ts')).toContain(
+      "[IPC.NODE_RELEASE_SESSION_CONFLICT, 'node.releaseSessionConflict']"
+    )
+    expect(readSrc('kernel/control-rpc.ts')).toMatch(/^ {2}'node\.releaseSessionConflict':/m)
+    const preload = readSrc('preload/index.ts')
+    expect(preload).toContain('releaseSessionConflict: (task_id: string, target: string)')
+    expect(preload).toContain(
+      'invoke<AgentNode>(IPC.NODE_RELEASE_SESSION_CONFLICT, { task_id, target })'
+    )
+  })
 })

@@ -168,6 +168,10 @@ const nodeRoutes: Record<string, RpcHandler> = {
       body.restart === true
     )
   },
+  'node.releaseSessionConflict': (ctx, body, { service }) => {
+    assertMaster(ctx)
+    return service.releaseSessionConflict(resolveTaskScope(ctx, body), targetOf(body))
+  },
   'node.switch': (ctx, body, { service }) =>
     service.handoffNode(
       {

@@ -82,6 +82,8 @@ const api = {
     }),
   setNodeSession: (task_id: string, target: string, session_id: string | null, restart = false) =>
     invoke<AgentNode>(IPC.NODE_SET_SESSION, { task_id, target, session_id, restart }),
+  releaseSessionConflict: (task_id: string, target: string) =>
+    invoke<AgentNode>(IPC.NODE_RELEASE_SESSION_CONFLICT, { task_id, target }),
   handoffNode: (input: HandoffNodeInput) => invoke<HandoffNodeResult>(IPC.NODE_SWITCH, input),
   retryHandoff: (task_id: string, target: string) =>
     invoke<NodeHandoffState>(IPC.NODE_RETRY_HANDOFF, { task_id, target }),
