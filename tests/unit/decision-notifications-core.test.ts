@@ -1,0 +1,277 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { BadgePresentation } from '../../src/shared/notifications/badge-presentation.ts'
+import { DecisionNotificationsCore } from '../../src/shared/notifications/decision-notifications-core.ts'
+import type { NotificationTimers } from '../../src/shared/notifications/ports.ts'
+import type {
+  AgentNode,
+  NodeInteractionState,
+  NotificationNavigatePayload,
+  Project,
+  StudioSnapshot,
+  Task,
+  UserReport,
+} from '../../src/shared/types.ts'
+import { DEFAULT_UI_SETTINGS, type UiSettings } from '../../src/shared/ui-settings.ts'
+
+const T0 = 1_800_000_000_000
+
+const flushMicrotasks = async () => {
+  for (let i = 0; i < 5; i += 1) await Promise.resolve()
+}
+
+const createFakeClock = () => {
+  let current = T0
+  let seq = 0
+  const queue = new Map<number, { at: number; fn: () => void }>()
+  const timers: NotificationTimers = {
+    setTimeout: (fn, delayMs) => {
+      seq += 1
+      queue.set(seq, { at: current + Math.max(0, delayMs), fn })
+      return seq
+    },
+    clearTimeout: (handle) => {
+      queue.delete(handle as number)
+    },
+  }
+  const advance = async (ms: number) => {
+    const target = current + ms
+    for (;;) {
+      let nextId: number | null = null
+      let nextAt = Number.POSITIVE_INFINITY
+      for (const [id, item] of queue) {
+        if (item.at <= target && item.at < nextAt) {
+          nextAt = item.at
+          nextId = id
+        }
+      }
+      if (nextId === null) break
+      const item = queue.get(nextId)
+      queue.delete(nextId)
+      current = Math.max(current, nextAt)
+      item?.fn()
+      await flushMicrotasks()
+    }
+    current = target
+    await flushMicrotasks()
+  }
+  return { timers, now: () => current, advance, pendingTimers: () => queue.size }
+}
+
+const makeSnapshot = (): StudioSnapshot =>
+  ({
+    projects: [{ id: 'p1', name: 'Synthetic Project', root_dir: '/synthetic/p1' } as Project],
+    tasks: [{ id: 't1', project_id: 'p1', name: 'Synthetic Task', root_node_id: 'root' } as Task],
+    nodes: [
+      {
+        id: 'root',
+        task_id: 't1',
+        parent_id: null,
+        name: 'Root',
+        role: 'leader',
+        status: 'running',
+        unread_count: 0,
+      } as AgentNode,
+      {
+        id: 'worker',
+        task_id: 't1',
+        parent_id: 'root',
+        name: 'Worker',
+        role: 'worker',
+        status: 'running',
+        unread_count: 0,
+      } as AgentNode,
+    ],
+    presets: [],
+    interactions: [],
+  }) as unknown as StudioSnapshot
+
+const makeInteraction = (
+  nodeId: string,
+  overrides: Partial<NodeInteractionState> = {}
+): NodeInteractionState => ({
+  id: `ix-${nodeId}-${overrides.updated_at ?? T0}`,
+  task_id: 't1',
+  node_id: nodeId,
+  kind: 'permission',
+  label: 'Allow synthetic command',
+  excerpt: 'Allow?',
+  detected_at: T0,
+  updated_at: T0,
+  notified_parent_at: null,
+  escalated_to_user: false,
+  escalation_note: null,
+  ...overrides,
+})
+
+const setup = async (
+  options: { platform?: 'darwin' | 'win32'; settings?: Partial<UiSettings> } = {}
+) => {
+  const clock = createFakeClock()
+  let unfocused = true
+  let settings: UiSettings = { ...DEFAULT_UI_SETTINGS, ...options.settings }
+  const sent: Array<{ title: string; body: string; click: () => void }> = []
+  const badges: BadgePresentation[] = []
+  const navigations: Array<NotificationNavigatePayload | null> = []
+  const resetChrome = vi.fn()
+  const core = new DecisionNotificationsCore({
+    platform: options.platform ?? 'darwin',
+    getSnapshot: async () => makeSnapshot(),
+    getUiSettings: async () => settings,
+    listReports: async () => ({ items: [] }),
+    isUnfocused: () => unfocused,
+    showNotification: (content, click) => sent.push({ ...content, click }),
+    presentBadge: (presentation) => badges.push(presentation),
+    resetBadgePresentation: resetChrome,
+    onNavigate: (target) => navigations.push(target),
+    now: clock.now,
+    timers: clock.timers,
+  })
+  await core.start()
+  return {
+    core,
+    clock,
+    sent,
+    badges,
+    navigations,
+    resetChrome,
+    setUnfocused: (value: boolean) => {
+      unfocused = value
+    },
+    setSettings: (next: UiSettings) => {
+      settings = next
+    },
+  }
+}
+
+describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
+  it('waits 15s grace for a worker with a living parent, then coalesces 3s before notifying', async () => {
+    const h = await setup()
+    h.core.handleEvent({ type: 'interaction', interaction: makeInteraction('worker') })
+    expect(h.badges.at(-1)?.badgeText).toBe('')
+    await h.clock.advance(14_999)
+    expect(h.badges.at(-1)?.badgeText).toBe('')
+    await h.clock.advance(1)
+    expect(h.badges.at(-1)?.badgeText).toBe('1')
+    expect(h.badges.at(-1)?.bounce).toBe(true)
+    expect(h.sent).toHaveLength(0)
+    await h.clock.advance(2_999)
+    expect(h.sent).toHaveLength(0)
+    await h.clock.advance(1)
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]?.title).toBe('需要你的决策')
+    h.core.dispose()
+    expect(h.clock.pendingTimers()).toBe(0)
+  })
+
+  it('navigates at click time to the newest still-active decision, skipping cleared ones', async () => {
+    const h = await setup()
+    h.core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('root', { escalated_to_user: true }),
+    })
+    h.core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('worker', { escalated_to_user: true }),
+    })
+    await h.clock.advance(3_000)
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]?.title).toBe('2 个 Agent 需要你决策')
+
+    h.core.handleEvent({ type: 'interaction_cleared', node_id: 'worker', task_id: 't1' })
+    h.sent[0]?.click()
+    expect(h.navigations).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'root' }])
+    h.core.dispose()
+  })
+
+  it('cancels a pending batch on focus or when desktop_notifications is turned off', async () => {
+    const h = await setup()
+    h.core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('root', { escalated_to_user: true }),
+    })
+    await h.clock.advance(1_000)
+    h.setUnfocused(false)
+    h.core.handleWindowFocus(true)
+    await h.clock.advance(5_000)
+    expect(h.sent).toHaveLength(0)
+
+    h.setUnfocused(true)
+    h.core.handleWindowFocus(false)
+    h.core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('worker', { escalated_to_user: true, updated_at: T0 + 10_000 }),
+    })
+    await h.clock.advance(1_000)
+    h.core.updateUiSettings({ ...DEFAULT_UI_SETTINGS, desktop_notifications: false })
+    await h.clock.advance(5_000)
+    expect(h.sent).toHaveLength(0)
+    h.core.dispose()
+  })
+
+  it('recomputes badges on settings change, window chrome refresh, and Windows flash rules', async () => {
+    const mac = await setup()
+    mac.core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('root', { escalated_to_user: true }),
+    })
+    expect(mac.badges.at(-1)?.title).toBe('(1) Agent Studio')
+    mac.core.updateUiSettings({ ...DEFAULT_UI_SETTINGS, dock_badge: false })
+    expect(mac.badges.at(-1)).toMatchObject({ badgeText: '', title: 'Agent Studio' })
+    mac.core.refreshWindowChrome()
+    expect(mac.resetChrome).toHaveBeenCalledTimes(1)
+    mac.core.dispose()
+
+    const win = await setup({ platform: 'win32' })
+    win.core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('root', { escalated_to_user: true }),
+    })
+    expect(win.badges.at(-1)?.flash).toBe(true)
+    win.setUnfocused(false)
+    win.core.handleWindowFocus(true)
+    expect(win.badges.at(-1)?.flash).toBe(false)
+    win.core.dispose()
+  })
+
+  it('coalesces reports and lets a decision supersede a pending report for the same node', async () => {
+    const h = await setup({ settings: { notify_on_user_report: true } })
+    const report: UserReport = {
+      id: 'r1',
+      task_id: 't1',
+      node_id: 'worker',
+      node_name: 'Worker',
+      preset_id: null,
+      emoji: null,
+      title: 'Synthetic report',
+      body: 'done',
+      created_at: T0 + 100,
+      node_role: 'worker',
+    }
+    const coreWithReports = new DecisionNotificationsCore({
+      platform: 'darwin',
+      getSnapshot: async () => makeSnapshot(),
+      getUiSettings: async () => ({ ...DEFAULT_UI_SETTINGS, notify_on_user_report: true }),
+      listReports: async () => ({ items: [report] }),
+      isUnfocused: () => true,
+      showNotification: (content, click) => h.sent.push({ ...content, click }),
+      presentBadge: () => undefined,
+      onNavigate: (target) => h.navigations.push(target),
+      now: h.clock.now,
+      timers: h.clock.timers,
+    })
+    await coreWithReports.start()
+    coreWithReports.handleEvent({ type: 'reports', task_id: 't1' })
+    await flushMicrotasks()
+    coreWithReports.handleEvent({ type: 'reports', task_id: 't1' })
+    await flushMicrotasks()
+    coreWithReports.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('worker', { escalated_to_user: true }),
+    })
+    await h.clock.advance(3_000)
+    expect(h.sent).toHaveLength(1)
+    expect(h.sent[0]?.title).toBe('需要你的决策')
+    coreWithReports.dispose()
+    h.core.dispose()
+  })
+})
