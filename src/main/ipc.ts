@@ -97,6 +97,7 @@ const RPC_FORWARD_CHANNELS = [
   [IPC.NODE_RESTART, 'node.restart'],
   [IPC.NODE_DELETE, 'node.delete'],
   [IPC.NODE_SET_SESSION, 'node.setSession'],
+  [IPC.NODE_RELEASE_SESSION_CONFLICT, 'node.releaseSessionConflict'],
   [IPC.NODE_SWITCH, 'node.switch'],
   [IPC.NODE_RETRY_HANDOFF, 'node.retryHandoff'],
   [IPC.NODE_DISMISS_HANDOFF, 'node.dismissHandoff'],
