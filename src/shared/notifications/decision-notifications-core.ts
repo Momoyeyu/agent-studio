@@ -23,8 +23,8 @@ export const REPORT_FRESHNESS_MS = 15_000
 const MIN_GRACE_DELAY_MS = 20
 
 /**
- * Host-agnostic decision/report notification rules shared by the Electron Main adapter and the
- * Renderer (Tauri) controller: 15s grace scheduling, 3s coalescing, badge presentation, settings
+ * Host-agnostic decision/report notification rules used by the Renderer notification controller:
+ * 15s grace scheduling, 3s coalescing, badge presentation, settings
  * and focus reactions, and batchId-independent click navigation target selection.
  */
 export class DecisionNotificationsCore {
