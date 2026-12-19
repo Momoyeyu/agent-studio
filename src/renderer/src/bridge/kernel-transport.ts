@@ -1,0 +1,274 @@
+import type { StudioEvent, UiSettings } from '../../../shared/types.ts'
+import type { AgentStudioBridge, Unsubscribe } from './host-bridge.ts'
+import { createKernelHttpApi, type KernelRpcCall } from './kernel-rpc-map.ts'
+
+export const KERNEL_WS_RECONNECT_MS = 500
+const WS_OPEN = 1
+const MAX_WS_INBOUND_CHARS = 1024 * 1024
+const MAX_PRE_LISTENER_EVENTS = 256
+
+export interface WebSocketLike {
+  readonly readyState: number
+  send: (data: string) => void
+  close: () => void
+  onopen: (() => void) | null
+  onmessage: ((event: { data: unknown }) => void) | null
+  onerror: (() => void) | null
+  onclose: (() => void) | null
+}
+
+export type WebSocketFactory = (url: string) => WebSocketLike
+
+export interface KernelTransportOptions {
+  url: string
+  token: string
+  fetchFn?: typeof fetch
+  createWebSocket?: WebSocketFactory
+  setTimeoutFn?: (callback: () => void, ms: number) => unknown
+  clearTimeoutFn?: (handle: unknown) => void
+  onUiSettingsChanged?: (settings: UiSettings) => void
+  autoConnect?: boolean
+}
+
+type KernelWsMembers = Pick<
+  AgentStudioBridge,
+  'terminalInput' | 'terminalComposing' | 'setActiveTerminal' | 'onEvent'
+>
+
+export interface KernelTransport {
+  readonly api: ReturnType<typeof createKernelHttpApi> & KernelWsMembers
+  readonly call: KernelRpcCall
+  readonly getActiveTerminalId: () => string | null
+  readonly connect: () => void
+  readonly onReconnect: (callback: () => void) => Unsubscribe
+  readonly dispose: () => void
+}
+
+export const redactKernelToken = (text: string, token: string): string => {
+  const withoutQuery = text.replace(/([?&]token=)[^&\s]*/gi, '$1[redacted]')
+  return token ? withoutQuery.split(token).join('[redacted]') : withoutQuery
+}
+
+export const buildKernelWsUrl = (baseUrl: string, token: string, activeTerminalId: string | null) =>
+  `${baseUrl.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}&subscribe=${encodeURIComponent(activeTerminalId ?? '__none__')}`
+
+const createRpcCaller = (baseUrl: string, token: string, fetchFn: typeof fetch): KernelRpcCall => {
+  return async <T>(method: string, body: Record<string, unknown> = {}): Promise<T> => {
+    const res = await fetchFn(`${baseUrl}/rpc/${encodeURIComponent(method)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    })
+    const payload = (await res.json()) as { ok: boolean; data?: T; error?: string }
+    if (!res.ok || !payload.ok) {
+      throw new Error(redactKernelToken(payload.error ?? `Kernel error (${res.status})`, token))
+    }
+    return payload.data as T
+  }
+}
+
+interface WsClientDeps {
+  baseUrl: string
+  token: string
+  createWs: WebSocketFactory
+  setTimeoutFn: (callback: () => void, ms: number) => unknown
+  clearTimeoutFn: (handle: unknown) => void
+  call: KernelRpcCall
+}
+
+const createWsMembers = (ctx: {
+  call: KernelRpcCall
+  sendWs: (message: Record<string, unknown>) => boolean
+  setActiveTerminal: (nodeId: string | null) => Promise<void>
+  eventListeners: Set<(event: StudioEvent) => void>
+  preListenerBuffer: StudioEvent[]
+}): KernelWsMembers => ({
+  terminalInput: (node_id, data) => {
+    if (typeof node_id !== 'string' || typeof data !== 'string' || !node_id || !data) {
+      return Promise.resolve()
+    }
+    if (
+      data.length > MAX_WS_INBOUND_CHARS ||
+      !ctx.sendWs({ type: 'terminal_input', node_id, data })
+    ) {
+      void ctx.call('terminal.input', { node_id, data }).catch(() => undefined)
+    }
+    return Promise.resolve()
+  },
+  terminalComposing: (node_id, composing) => {
+    if (typeof node_id !== 'string' || !node_id) return Promise.resolve()
+    const flag = composing === true
+    if (!ctx.sendWs({ type: 'terminal_composing', node_id, composing: flag })) {
+      void ctx.call('terminal.composing', { node_id, composing: flag }).catch(() => undefined)
+    }
+    return Promise.resolve()
+  },
+  setActiveTerminal: ctx.setActiveTerminal,
+  onEvent: (callback) => {
+    ctx.eventListeners.add(callback)
+    if (ctx.preListenerBuffer.length > 0) {
+      for (const event of ctx.preListenerBuffer.splice(0)) callback(event)
+    }
+    return () => {
+      ctx.eventListeners.delete(callback)
+    }
+  },
+})
+
+const createWsClient = (deps: WsClientDeps) => {
+  const eventListeners = new Set<(event: StudioEvent) => void>()
+  const reconnectListeners = new Set<() => void>()
+  const preListenerBuffer: StudioEvent[] = []
+  let ws: WebSocketLike | null = null
+  let reconnectTimer: unknown = null
+  let connectedOnce = false
+  let disposed = false
+  let activeTerminalId: string | null = null
+
+  const sendWs = (message: Record<string, unknown>): boolean => {
+    if (!ws || ws.readyState !== WS_OPEN) return false
+    try {
+      ws.send(JSON.stringify(message))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  const scheduleReconnect = () => {
+    if (disposed || reconnectTimer !== null) return
+    reconnectTimer = deps.setTimeoutFn(() => {
+      reconnectTimer = null
+      if (!disposed) connectWs()
+    }, KERNEL_WS_RECONNECT_MS)
+  }
+
+  const dispatch = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    let parsed: StudioEvent
+    try {
+      parsed = JSON.parse(raw) as StudioEvent
+    } catch {
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return
+    if (eventListeners.size === 0) {
+      preListenerBuffer.push(parsed)
+      while (preListenerBuffer.length > MAX_PRE_LISTENER_EVENTS) preListenerBuffer.shift()
+      return
+    }
+    for (const listener of [...eventListeners]) listener(parsed)
+  }
+
+  function connectWs(): void {
+    if (disposed) return
+    let socket: WebSocketLike
+    try {
+      socket = deps.createWs(buildKernelWsUrl(deps.baseUrl, deps.token, activeTerminalId))
+    } catch {
+      scheduleReconnect()
+      return
+    }
+    ws = socket
+    socket.onopen = () => {
+      if (disposed || ws !== socket) return
+      sendWs({ type: 'subscribe_terminal', node_id: activeTerminalId })
+      const isReconnect = connectedOnce
+      connectedOnce = true
+      if (isReconnect) for (const listener of [...reconnectListeners]) listener()
+    }
+    socket.onmessage = (event) => {
+      if (!disposed && ws === socket) dispatch(event.data)
+    }
+    socket.onerror = () => {
+      if (ws !== socket) return
+      try {
+        socket.close()
+      } catch {
+        // onclose drives reconnect.
+      }
+    }
+    socket.onclose = () => {
+      if (ws !== socket) return
+      ws = null
+      scheduleReconnect()
+    }
+  }
+
+  const setActiveTerminal = (node_id: string | null): Promise<void> => {
+    const next = typeof node_id === 'string' && node_id.trim() ? node_id : null
+    if (next === activeTerminalId) return Promise.resolve()
+    activeTerminalId = next
+    sendWs({ type: 'subscribe_terminal', node_id: next })
+    return Promise.resolve()
+  }
+
+  const wsMembers = createWsMembers({
+    call: deps.call,
+    sendWs,
+    setActiveTerminal,
+    eventListeners,
+    preListenerBuffer,
+  })
+
+  return {
+    wsMembers,
+    connectWs,
+    getActiveTerminalId: () => activeTerminalId,
+    onReconnect: (callback: () => void): Unsubscribe => {
+      reconnectListeners.add(callback)
+      return () => {
+        reconnectListeners.delete(callback)
+      }
+    },
+    dispose: () => {
+      disposed = true
+      if (reconnectTimer !== null) {
+        deps.clearTimeoutFn(reconnectTimer)
+        reconnectTimer = null
+      }
+      const socket = ws
+      ws = null
+      try {
+        socket?.close()
+      } catch {
+        // Ignore close errors during teardown.
+      }
+      eventListeners.clear()
+      reconnectListeners.clear()
+      preListenerBuffer.length = 0
+    },
+  }
+}
+
+/**
+ * Direct Kernel HTTP RPC + WebSocket client used by the Tauri renderer bridge (mirrors
+ * `src/main/kernel-client.ts` semantics without Electron Main). Never logs the token or full WS URL.
+ */
+export const createKernelTransport = (options: KernelTransportOptions): KernelTransport => {
+  const baseUrl = options.url.replace(/\/+$/, '')
+  const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis)
+  const call = createRpcCaller(baseUrl, options.token, fetchFn)
+  const client = createWsClient({
+    baseUrl,
+    token: options.token,
+    createWs: options.createWebSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike),
+    setTimeoutFn: options.setTimeoutFn ?? ((fn, ms) => setTimeout(fn, ms)),
+    clearTimeoutFn:
+      options.clearTimeoutFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>)),
+    call,
+  })
+  const httpApi = createKernelHttpApi({
+    call,
+    onUiSettingsChanged: (settings) => options.onUiSettingsChanged?.(settings),
+  })
+  if (options.autoConnect !== false) client.connectWs()
+  return {
+    api: { ...httpApi, ...client.wsMembers },
+    call,
+    getActiveTerminalId: client.getActiveTerminalId,
+    connect: client.connectWs,
+    onReconnect: client.onReconnect,
+    dispose: client.dispose,
+  }
+}
