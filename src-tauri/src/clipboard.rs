@@ -17,6 +17,7 @@ const UTF8_BOM: &[u8; 3] = b"\xef\xbb\xbf";
 
 mod cleanup;
 mod encoding;
+mod pasteboard;
 mod snapshot;
 pub use encoding::encode_base64;
 use encoding::{random_hex_8, random_uuid_v4};
@@ -74,6 +75,9 @@ fn read_clipboard_png() -> Result<Option<Vec<u8>>, String> {
         let _guard = CLIPBOARD_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !pasteboard::general_pasteboard_has_image() {
+            return Ok(None);
+        }
         let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
         match clipboard.get_image() {
             Ok(image) => image,
@@ -306,7 +310,7 @@ pub fn is_managed_clipboard_image_path(file_path: &str, temp_dir: &Path) -> bool
 }
 
 pub fn sanitize_clipboard_task_id(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
+    let trimmed = crate::node_runtime::trim_js_whitespace(raw?);
     let bytes = trimmed.as_bytes();
     let valid = !bytes.is_empty()
         && bytes.len() <= 80
