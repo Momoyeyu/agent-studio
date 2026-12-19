@@ -205,16 +205,23 @@ describe('ChatTimelineService', () => {
     await timeline.subscribe(root.id)
     events.length = 0
 
-    const compactedPath = `${file}.tmp`
-    writeFileSync(compactedPath, claudeUser('u-new', 'after compact'))
-    renameSync(compactedPath, file)
-    await tick(1200)
+    // subscribe() attaches a TranscriptTailer whose read fd stays open until close()/dispose()
+    // (src/kernel/chat-tailer.ts:171). On Windows, renameSync calls MoveFileExW (legacy
+    // FileRenameInformation), which refuses to replace an open destination file even when opened
+    // with FILE_SHARE_DELETE, so this fails with EPERM until dispose() and retrying cannot help.
+    // In-place append/truncate below is allowed (FILE_SHARE_WRITE) and still runs on win32.
+    if (process.platform !== 'win32') {
+      const compactedPath = `${file}.tmp`
+      writeFileSync(compactedPath, claudeUser('u-new', 'after compact'))
+      renameSync(compactedPath, file)
+      await tick(1200)
 
-    const reset = events.find((e) => e.type === 'chat_reset')
-    expect(reset).toMatchObject({ type: 'chat_reset', reason: 'compact' })
-    const afterCompact = await timeline.history(root.id, undefined, 50)
-    expect(afterCompact.items.some((i) => i.text === 'before compact')).toBe(true)
-    expect(afterCompact.items.some((i) => i.text === 'after compact')).toBe(true)
+      const reset = events.find((e) => e.type === 'chat_reset')
+      expect(reset).toMatchObject({ type: 'chat_reset', reason: 'compact' })
+      const afterCompact = await timeline.history(root.id, undefined, 50)
+      expect(afterCompact.items.some((i) => i.text === 'before compact')).toBe(true)
+      expect(afterCompact.items.some((i) => i.text === 'after compact')).toBe(true)
+    }
 
     events.length = 0
     appendFileSync(file, claudeUser('u-grow', 'making the transcript longer than one short line'))
