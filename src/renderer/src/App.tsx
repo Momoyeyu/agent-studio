@@ -1,6 +1,5 @@
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import { useToast } from '@/ui'
-import { getHostBridge, onKernelReconnect } from './bridge/runtime.ts'
 import { WorkspaceAmbientLayer } from './components/WorkspaceAmbientLayer.tsx'
 import { preloadWorkspaceDialogs, WorkspaceContent } from './components/WorkspaceContent.tsx'
 import { WorkspaceHeader } from './components/WorkspaceHeader.tsx'
@@ -19,7 +18,7 @@ import { useWorkspacePanels } from './hooks/useWorkspacePanels.ts'
 import { useWorkspaceSelection } from './hooks/useWorkspaceSelection.ts'
 import { useWorkspaceShortcuts } from './hooks/useWorkspaceShortcuts.ts'
 import { useWorkspaceToasts } from './hooks/useWorkspaceToasts.ts'
-import { RendererDecisionNotificationsController } from './notifications/renderer-decision-notifications.ts'
+import { useRendererDecisionNotifications } from './notifications/renderer-decision-notifications.ts'
 import { useStudioStore } from './store.ts'
 import { useTheme } from './theme.ts'
 
@@ -27,20 +26,9 @@ const WORKSPACE_PRELOADERS = [loadTerminalView, loadSettingsView, preloadWorkspa
 
 export const App = () => {
   useIdlePreload(WORKSPACE_PRELOADERS)
-  // Inert on Electron (Main owns notifications); activates under the Tauri host bridge and rehydrates
-  // after direct Kernel WS reconnects (onKernelReconnect never fires on Electron).
-  useEffect(() => {
-    const controller = new RendererDecisionNotificationsController(getHostBridge())
-    void controller.start().catch(() => undefined)
-    const unsubscribeReconnect = onKernelReconnect(() => {
-      void controller.rehydrate().catch(() => undefined)
-    })
-    return () => {
-      unsubscribeReconnect()
-      controller.dispose()
-    }
-  }, [])
   const store = useStudioStore()
+  // After useStudioStore so the store drains pre-mount buffered Kernel events first; inert on Electron.
+  useRendererDecisionNotifications()
   const toast = useToast()
   const dialogs = useWorkspaceDialogs()
   const theme = useTheme()
