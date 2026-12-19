@@ -9,3 +9,6 @@ coverage/
 .env
 .env.*
 !.env.example
+/.tauri-staging/
+/release-tauri/
+/release-tauri-beta/
