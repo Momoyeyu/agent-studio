@@ -1,0 +1,385 @@
+#!/usr/bin/env node
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const BUNDLE_CONFIG = 'src-tauri/tauri.bundle.conf.json'
+const BETA_CONFIG = 'src-tauri/tauri.beta.conf.json'
+const CHANNELS = {
+  stable: {
+    productName: 'Agent Studio',
+    appId: 'dev.agentstudio.app',
+    artifactPrefix: 'Agent-Studio',
+    defaultOutRoot: 'release-tauri',
+  },
+  beta: {
+    productName: 'Agent Studio Beta',
+    appId: 'dev.agentstudio.app.beta',
+    artifactPrefix: 'Agent-Studio-Beta',
+    defaultOutRoot: 'release-tauri-beta',
+  },
+}
+const BUNDLES = new Set(['dmg', 'app'])
+const BETA_ASSETS = [
+  'src-tauri/icons-beta/icon.icns',
+  'resources/icon-beta.png',
+  'resources/icon-beta.icns',
+  'resources/icon-beta.ico',
+]
+const STRIPPED_ENV_KEYS = new Set([
+  'TAURI_CONFIG',
+  'APPLE_SIGNING_IDENTITY',
+  'APPLE_CERTIFICATE',
+  'APPLE_ID',
+  'APPLE_PASSWORD',
+  'APPLE_API_KEY',
+  'APPLE_API_ISSUER',
+  'APPLE_API_KEY_PATH',
+  'ELECTRON_RUN_AS_NODE',
+])
+const REQUIRED_APP_RESOURCES = [
+  'LICENSE',
+  'THIRD_PARTY_NOTICES.md',
+  'runtime/out/main/kernel/index.js',
+  'runtime/out/main/cli/studio.js',
+  'runtime/skills/agent-studio/SKILL.md',
+]
+
+export const parseArgs = (argv) => {
+  const options = { channel: 'stable', bundles: 'dmg', outDir: '', dryRun: false, noNode: false }
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--dry-run') options.dryRun = true
+    else if (arg === '--no-node') options.noNode = true
+    else if (arg === '--channel') options.channel = argv[++i] ?? ''
+    else if (arg === '--bundles') options.bundles = argv[++i] ?? ''
+    else if (arg === '--out-dir') options.outDir = argv[++i] ?? ''
+    else throw new Error(`Unknown argument: ${arg}`)
+  }
+  if (!Object.hasOwn(CHANNELS, options.channel)) {
+    throw new Error(`Unsupported channel: ${options.channel || '(missing)'} (expected stable|beta)`)
+  }
+  if (!BUNDLES.has(options.bundles)) {
+    throw new Error(`Unsupported bundles: ${options.bundles || '(missing)'} (expected dmg|app)`)
+  }
+  return options
+}
+
+export const resolveGitSha = (env = process.env) => {
+  const explicit = env.AGENT_STUDIO_BUILD_SHA?.trim()
+  if (explicit) return explicit.slice(0, 12)
+  return execFileSync('git', ['rev-parse', '--short=12', 'HEAD'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  }).trim()
+}
+
+export const resolveVersion = (channel, pkgVersion, sha) => {
+  if (channel !== 'beta') return pkgVersion
+  return `${String(pkgVersion).split('-')[0]}-beta.${sha.slice(0, 7)}`
+}
+
+const lstatIfExists = (path) => {
+  try {
+    return lstatSync(path)
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null
+    throw err
+  }
+}
+
+const resolveExisting = (abs) => {
+  const tail = []
+  let cur = abs
+  while (!lstatIfExists(cur)) {
+    const parent = dirname(cur)
+    if (parent === cur) break
+    tail.unshift(basename(cur))
+    cur = parent
+  }
+  return resolve(realpathSync.native(cur), ...tail)
+}
+
+const isSameOrInside = (parent, child) => {
+  const rel = relative(parent, child)
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+export const assertSafeOutputDir = (outDir) => {
+  const resolved = resolve(outDir)
+  const protectedDirs = [
+    '/Applications',
+    join(homedir(), 'Applications'),
+    join(homedir(), '.agent-studio'),
+    join(homedir(), '.agent-studio-beta'),
+  ].map((dir) => resolve(dir))
+  const lexicalHit = protectedDirs.find((dir) => isSameOrInside(dir, resolved))
+  if (lexicalHit) throw new Error(`Refusing to package into protected path ${lexicalHit}`)
+  const canonical = resolveExisting(resolved)
+  const realHit = protectedDirs
+    .map((dir) => resolveExisting(dir))
+    .find((dir) => isSameOrInside(dir, canonical))
+  if (realHit) throw new Error(`Refusing to package into protected path ${realHit}`)
+  return canonical
+}
+
+export const resolveOutDir = ({ channel, version, outDir = '', env = process.env }) => {
+  const explicit = outDir.trim() || env.AGENT_STUDIO_TAURI_OUT_DIR?.trim() || ''
+  const target = explicit || join(REPO_ROOT, CHANNELS[channel].defaultOutRoot, version)
+  return assertSafeOutputDir(target)
+}
+
+// tauri-bundler's bundle_dmg.sh drives Finder via AppleScript, which times out (-1712) in non-GUI
+// shells/CI and violates host automation guardrails; on macOS we bundle the signed .app with Tauri
+// and wrap it into a DMG with pure `hdiutil create` instead.
+export const resolveTauriBundles = (bundles, platform = process.platform) =>
+  bundles === 'dmg' && platform === 'darwin' ? 'app' : bundles
+
+export const buildTauriArgs = ({
+  channel,
+  bundles = 'dmg',
+  version,
+  platform = process.platform,
+}) => [
+  'tauri',
+  'build',
+  '--ci',
+  '--bundles',
+  resolveTauriBundles(bundles, platform),
+  '--config',
+  BUNDLE_CONFIG,
+  ...(channel === 'beta' ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })] : []),
+]
+
+export const buildChildEnv = ({ channel, sha, noNode = false, baseEnv = process.env }) => ({
+  ...Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !STRIPPED_ENV_KEYS.has(key))),
+  CI: '1',
+  AGENT_STUDIO_CHANNEL: channel,
+  AGENT_STUDIO_BUILD_SHA: channel === 'beta' ? sha.slice(0, 7) : sha,
+  ...(noNode ? { AGENT_STUDIO_BUNDLE_NODE: '0' } : {}),
+})
+
+export const artifactFileName = (channel, version) =>
+  `${CHANNELS[channel].artifactPrefix}-${version}-arm64.dmg`
+
+const assertBetaAssets = (repoRoot) => {
+  const missing = BETA_ASSETS.filter((rel) => !existsSync(join(repoRoot, rel)))
+  if (missing.length > 0) {
+    throw new Error(`Missing Beta assets (run pnpm icons:beta first): ${missing.join(', ')}`)
+  }
+}
+
+const readPlistValue = (plistPath, key) => {
+  const viaPlutil = spawnSync('plutil', ['-extract', key, 'raw', '-o', '-', plistPath], {
+    encoding: 'utf8',
+  })
+  if (viaPlutil.status === 0) return viaPlutil.stdout.trim()
+  return execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, plistPath], {
+    encoding: 'utf8',
+  }).trim()
+}
+
+const listFilesMatching = (dir, predicate) => {
+  const stack = [dir]
+  const hits = []
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    for (const entry of readdirSync(cur, { withFileTypes: true })) {
+      const full = join(cur, entry.name)
+      if (entry.isDirectory()) stack.push(full)
+      else if (predicate(entry.name)) hits.push(full)
+    }
+  }
+  return hits
+}
+
+const verifyAppBundle = ({ appPath, channel, version }) => {
+  if (!existsSync(appPath)) throw new Error(`Built .app not found: ${appPath}`)
+  const spec = CHANNELS[channel]
+  const plistPath = join(appPath, 'Contents', 'Info.plist')
+  const bundleId = readPlistValue(plistPath, 'CFBundleIdentifier')
+  const bundleVersion = readPlistValue(plistPath, 'CFBundleShortVersionString')
+  const executable = readPlistValue(plistPath, 'CFBundleExecutable')
+  const violations = []
+  if (bundleId !== spec.appId) violations.push(`CFBundleIdentifier ${bundleId} != ${spec.appId}`)
+  if (bundleVersion !== version) {
+    violations.push(`CFBundleShortVersionString ${bundleVersion} != ${version}`)
+  }
+  const binPath = join(appPath, 'Contents', 'MacOS', executable)
+  const fileInfo = execFileSync('file', [binPath], { encoding: 'utf8' })
+  if (!fileInfo.includes('arm64')) violations.push(`executable is not arm64: ${fileInfo.trim()}`)
+  const codesign = spawnSync('codesign', ['--verify', '--strict', appPath], { encoding: 'utf8' })
+  if (codesign.status !== 0) {
+    violations.push(`codesign --verify --strict failed: ${(codesign.stderr || '').trim()}`)
+  }
+  const resourcesDir = join(appPath, 'Contents', 'Resources')
+  for (const rel of REQUIRED_APP_RESOURCES) {
+    if (!existsSync(join(resourcesDir, rel))) violations.push(`missing Contents/Resources/${rel}`)
+  }
+  for (const asar of listFilesMatching(appPath, (name) => name.endsWith('.asar'))) {
+    violations.push(`unexpected asar archive: ${relative(appPath, asar)}`)
+  }
+  if (violations.length > 0) {
+    throw new Error(`Bundle verification failed:\n  - ${violations.join('\n  - ')}`)
+  }
+}
+
+const DMG_STAGE_ROOT = join(REPO_ROOT, 'src-tauri', 'target', 'release', 'bundle', 'dmg-cli')
+
+const removeDmgStage = (target) => {
+  if (typeof process.getuid === 'function' && process.getuid() === 0) {
+    throw new Error('Refuse to clean DMG staging directory as root')
+  }
+  const rootReal = realpathSync.native(DMG_STAGE_ROOT)
+  const lst = lstatIfExists(target)
+  if (!lst) return
+  if (lst.isSymbolicLink()) {
+    unlinkSync(target)
+    return
+  }
+  const targetReal = realpathSync.native(target)
+  if (targetReal === rootReal || !isSameOrInside(rootReal, targetReal)) {
+    throw new Error(`Refuse to clean path outside DMG staging root: ${targetReal}`)
+  }
+  const stack = [targetReal]
+  while (stack.length > 0) {
+    const dir = stack.pop()
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = join(dir, entry.name)
+      if (entry.isSymbolicLink()) unlinkSync(child)
+      else if (entry.isDirectory()) stack.push(child)
+    }
+  }
+  rmSync(targetReal, { recursive: true, force: true }) // qa-lint-allow: RAW_RECURSIVE_DELETE -- guarded clean of a per-build dir strictly inside src-tauri/target/release/bundle/dmg-cli (uid!=0, symlink-safe, nested symlinks pre-unlinked)
+}
+
+const createDmgWithHdiutil = ({ appPath, channel, version, outDmgPath }) => {
+  const spec = CHANNELS[channel]
+  const stageDir = join(DMG_STAGE_ROOT, `${channel}-${version}`)
+  const iconSrc = join(
+    REPO_ROOT,
+    'src-tauri',
+    channel === 'beta' ? 'icons-beta' : 'icons',
+    'icon.icns'
+  )
+  const tmpDmg = `${outDmgPath}.tmp.dmg`
+  mkdirSync(DMG_STAGE_ROOT, { recursive: true })
+  removeDmgStage(stageDir)
+  mkdirSync(stageDir, { recursive: true })
+  try {
+    execFileSync('ditto', [appPath, join(stageDir, `${spec.productName}.app`)])
+    symlinkSync('/Applications', join(stageDir, 'Applications'))
+    if (existsSync(iconSrc)) copyFileSync(iconSrc, join(stageDir, '.VolumeIcon.icns'))
+    execFileSync(
+      'hdiutil',
+      [
+        'create',
+        '-volname',
+        spec.productName,
+        '-srcfolder',
+        stageDir,
+        '-ov',
+        '-format',
+        'UDZO',
+        '-fs',
+        'HFS+',
+        tmpDmg,
+      ],
+      { stdio: 'inherit' }
+    )
+    renameSync(tmpDmg, outDmgPath)
+  } finally {
+    removeDmgStage(stageDir)
+  }
+  const verify = spawnSync('hdiutil', ['verify', outDmgPath], { encoding: 'utf8' })
+  if (verify.status !== 0) {
+    throw new Error(`hdiutil verify failed for ${outDmgPath}: ${(verify.stderr || '').trim()}`)
+  }
+}
+
+const sha256File = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+const isMainModule = () =>
+  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href
+
+const main = () => {
+  const options = parseArgs(process.argv.slice(2))
+  if (options.channel === 'beta') assertBetaAssets(REPO_ROOT)
+  const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
+  const sha = resolveGitSha()
+  const shortSha = sha.slice(0, 7)
+  const version = resolveVersion(options.channel, String(pkg.version), sha)
+  const outDir = resolveOutDir({ channel: options.channel, version, outDir: options.outDir })
+  const env = buildChildEnv({ channel: options.channel, sha, noNode: options.noNode })
+  const tauriArgs = buildTauriArgs({ channel: options.channel, bundles: options.bundles, version })
+  if (options.dryRun) {
+    const plan = {
+      channel: options.channel,
+      version,
+      shortSha,
+      outDir,
+      tauriArgs,
+      env: {
+        AGENT_STUDIO_CHANNEL: env.AGENT_STUDIO_CHANNEL,
+        AGENT_STUDIO_BUILD_SHA: env.AGENT_STUDIO_BUILD_SHA,
+      },
+    }
+    console.log(JSON.stringify(plan, null, 2))
+    return
+  }
+  const result = spawnSync('pnpm', ['exec', ...tauriArgs], {
+    cwd: REPO_ROOT,
+    env,
+    stdio: 'inherit',
+  })
+  if (result.status !== 0) process.exit(result.status ?? 1)
+  const bundleRoot = join(REPO_ROOT, 'src-tauri', 'target', 'release', 'bundle')
+  const appPath = join(bundleRoot, 'macos', `${CHANNELS[options.channel].productName}.app`)
+  verifyAppBundle({ appPath, channel: options.channel, version })
+  let dmgPath = null
+  let dmgBytes = null
+  let dmgSha256 = null
+  if (options.bundles === 'dmg') {
+    if (process.platform !== 'darwin') {
+      throw new Error('--bundles dmg is only supported on macOS (use --bundles app elsewhere)')
+    }
+    mkdirSync(outDir, { recursive: true })
+    dmgPath = join(outDir, artifactFileName(options.channel, version))
+    createDmgWithHdiutil({ appPath, channel: options.channel, version, outDmgPath: dmgPath })
+    dmgBytes = statSync(dmgPath).size
+    dmgSha256 = sha256File(dmgPath)
+  }
+  console.log(
+    JSON.stringify(
+      { channel: options.channel, version, sha, appPath, dmgPath, dmgBytes, dmgSha256, outDir },
+      null,
+      2
+    )
+  )
+}
+
+if (isMainModule()) {
+  try {
+    main()
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err))
+    process.exit(1)
+  }
+}
