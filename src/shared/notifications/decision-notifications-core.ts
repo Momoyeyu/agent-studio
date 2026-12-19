@@ -165,7 +165,9 @@ export class DecisionNotificationsCore {
   private flushBatch(items: NotificationBatchItem[]): void {
     if (this.disposed || !this.deps.isUnfocused() || !this.settings.desktop_notifications) return
     const content = formatNotificationBatch(items)
-    this.deps.showNotification(content, () => this.navigateFromBatch(items))
+    // Highest-priority item at show time (newest decision, else newest report); live clicks re-pick via onClick.
+    const fallbackTarget = pickNotificationTarget(items, () => true) ?? undefined
+    this.deps.showNotification(content, () => this.navigateFromBatch(items), fallbackTarget)
   }
 
   private navigateFromBatch(items: NotificationBatchItem[]): void {

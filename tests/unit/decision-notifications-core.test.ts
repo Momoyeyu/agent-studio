@@ -109,7 +109,12 @@ const setup = async (
   const clock = createFakeClock()
   let unfocused = true
   let settings: UiSettings = { ...DEFAULT_UI_SETTINGS, ...options.settings }
-  const sent: Array<{ title: string; body: string; click: () => void }> = []
+  const sent: Array<{
+    title: string
+    body: string
+    click: () => void
+    fallback?: NotificationNavigatePayload
+  }> = []
   const badges: BadgePresentation[] = []
   const navigations: Array<NotificationNavigatePayload | null> = []
   const resetChrome = vi.fn()
@@ -119,7 +124,7 @@ const setup = async (
     getUiSettings: async () => settings,
     listReports: async () => ({ items: [] }),
     isUnfocused: () => unfocused,
-    showNotification: (content, click) => sent.push({ ...content, click }),
+    showNotification: (content, click, fallback) => sent.push({ ...content, click, fallback }),
     presentBadge: (presentation) => badges.push(presentation),
     resetBadgePresentation: resetChrome,
     onNavigate: (target) => navigations.push(target),
@@ -253,7 +258,7 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
       getUiSettings: async () => ({ ...DEFAULT_UI_SETTINGS, notify_on_user_report: true }),
       listReports: async () => ({ items: [report] }),
       isUnfocused: () => true,
-      showNotification: (content, click) => h.sent.push({ ...content, click }),
+      showNotification: (content, click, fallback) => h.sent.push({ ...content, click, fallback }),
       presentBadge: () => undefined,
       onNavigate: (target) => h.navigations.push(target),
       now: h.clock.now,
@@ -271,8 +276,81 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     await h.clock.advance(3_000)
     expect(h.sent).toHaveLength(1)
     expect(h.sent[0]?.title).toBe('需要你的决策')
+    expect(h.sent[0]?.fallback).toEqual({ project_id: 'p1', task_id: 't1', node_id: 'worker' })
     coreWithReports.dispose()
     h.core.dispose()
+  })
+
+  it('passes the highest-priority item as fallbackTarget while live clicks still re-pick lazily', async () => {
+    const report: UserReport = {
+      id: 'r-newer',
+      task_id: 't1',
+      node_id: 'worker',
+      node_name: 'Worker',
+      preset_id: null,
+      emoji: null,
+      title: 'Synthetic newer report',
+      body: 'done',
+      created_at: T0 + 500,
+      node_role: 'worker',
+    }
+    const clock = createFakeClock()
+    const sent: Array<{ click: () => void; fallback?: NotificationNavigatePayload }> = []
+    const navigations: Array<NotificationNavigatePayload | null> = []
+    const core = new DecisionNotificationsCore({
+      platform: 'darwin',
+      getSnapshot: async () => makeSnapshot(),
+      getUiSettings: async () => ({ ...DEFAULT_UI_SETTINGS, notify_on_user_report: true }),
+      listReports: async () => ({ items: [report] }),
+      isUnfocused: () => true,
+      showNotification: (_content, click, fallback) => sent.push({ click, fallback }),
+      presentBadge: () => undefined,
+      onNavigate: (target) => navigations.push(target),
+      now: clock.now,
+      timers: clock.timers,
+    })
+    await core.start()
+
+    // Decision on `root` arrives first, newer report on `worker` second: fallback prefers the decision.
+    core.handleEvent({
+      type: 'interaction',
+      interaction: makeInteraction('root', { escalated_to_user: true }),
+    })
+    core.handleEvent({ type: 'reports', task_id: 't1' })
+    await flushMicrotasks()
+    await clock.advance(3_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.fallback).toEqual({ project_id: 'p1', task_id: 't1', node_id: 'root' })
+
+    // If `root` is resolved before the click, the live click re-picks the still-relevant report.
+    core.handleEvent({ type: 'interaction_cleared', node_id: 'root', task_id: 't1' })
+    sent[0]?.click()
+    expect(navigations).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'worker' }])
+    core.dispose()
+
+    // Report-only batch: fallback is the newest report's node.
+    const reportOnlyClock = createFakeClock()
+    const reportOnly: Array<{ fallback?: NotificationNavigatePayload }> = []
+    const coreReports = new DecisionNotificationsCore({
+      platform: 'darwin',
+      getSnapshot: async () => makeSnapshot(),
+      getUiSettings: async () => ({ ...DEFAULT_UI_SETTINGS, notify_on_user_report: true }),
+      listReports: async () => ({ items: [report] }),
+      isUnfocused: () => true,
+      showNotification: (_content, _click, fallback) => reportOnly.push({ fallback }),
+      presentBadge: () => undefined,
+      onNavigate: () => undefined,
+      now: reportOnlyClock.now,
+      timers: reportOnlyClock.timers,
+    })
+    await coreReports.start()
+    coreReports.handleEvent({ type: 'reports', task_id: 't1' })
+    await flushMicrotasks()
+    await reportOnlyClock.advance(3_000)
+    expect(reportOnly).toEqual([
+      { fallback: { project_id: 'p1', task_id: 't1', node_id: 'worker' } },
+    ])
+    coreReports.dispose()
   })
 
   it('caps pre-hydration buffered events when maxBufferedEvents is set (oldest dropped)', async () => {

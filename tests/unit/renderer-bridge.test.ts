@@ -442,6 +442,7 @@ describe('RendererDecisionNotificationsController activation by bridge kind', ()
     expect(h.shown[0]).toMatchObject({
       title: '需要你的决策',
       body: 'Synthetic Task · Root\nAllow synthetic command',
+      payload: { project_id: 'p1', task_id: 't1', node_id: 'root' },
     })
     const batchId = h.shown[0]?.batchId ?? ''
     expect(batchId.length).toBeGreaterThan(8)
