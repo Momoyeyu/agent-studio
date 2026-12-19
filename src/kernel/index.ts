@@ -7,6 +7,7 @@ import type { AgentNode, StudioEvent } from '../shared/types.ts'
 import { AutoSleepController } from './auto-sleep.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
 import { StudioDb } from './db.ts'
+import { GuardianBootError, guardDatabaseBeforeOpen } from './db-guardian.ts'
 import { createInitialViewportGate } from './initial-viewport.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
 import {
@@ -125,6 +126,20 @@ const createNodeEnvProvider = (
   })
 }
 
+const openGuardedDatabase = (dbPath: string) => {
+  const releaseLock = acquireKernelLock(dbPath)
+  process.once('exit', releaseLock)
+  try {
+    const { restoredFromBackup } = guardDatabaseBeforeOpen(dbPath)
+    const db = new StudioDb(dbPath, { resetActiveStatuses: true })
+    return { db, releaseLock, restoredFromBackup }
+  } catch (error) {
+    process.off('exit', releaseLock)
+    releaseLock()
+    throw error
+  }
+}
+
 export const bootstrapKernel = async (
   options: {
     dbPath?: string
@@ -144,16 +159,7 @@ export const bootstrapKernel = async (
   const userPathPromise = discoverUserPath().catch(() => '')
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
-  const releaseLock = acquireKernelLock(dbPath)
-  process.once('exit', releaseLock)
-  let db: StudioDb
-  try {
-    db = new StudioDb(dbPath, { resetActiveStatuses: true })
-  } catch (error) {
-    process.off('exit', releaseLock)
-    releaseLock()
-    throw error
-  }
+  const { db, releaseLock, restoredFromBackup } = openGuardedDatabase(dbPath)
   const syncRuntime = () => {
     try {
       syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
@@ -235,6 +241,7 @@ export const bootstrapKernel = async (
     server,
     masterToken,
     binDir: shimDir,
+    restoredFromBackup,
     shutdown: createShutdown({ db, pty, autoSleep, service, recovery, server, releaseLock }),
   }
 }
@@ -254,7 +261,20 @@ export const isKernelMainEntry = (argv1: string | undefined, importMetaUrl: stri
 
 const isMain = isKernelMainEntry(process.argv[1], import.meta.url)
 
+const writeLinesAndExit = (code: number, stdoutLine: string, stderrLine?: string): void => {
+  const forceExit = setTimeout(() => process.exit(code), 1000)
+  forceExit.unref()
+  const finish = () => {
+    clearTimeout(forceExit)
+    process.exit(code)
+  }
+  if (stderrLine) process.stderr.write(stderrLine)
+  process.stdout.write(stdoutLine, finish)
+}
+
 if (isMain) {
+  process.stdout.on('error', () => undefined)
+  process.stderr.on('error', () => undefined)
   let shuttingDown = false
   let shutdownFn: () => Promise<void> = async () => {}
   const shutdown = async () => {
@@ -269,34 +289,39 @@ if (isMain) {
       process.exit(0)
     }
   }
-  let kernel: Awaited<ReturnType<typeof bootstrapKernel>>
+  let kernel: Awaited<ReturnType<typeof bootstrapKernel>> | undefined
   try {
     kernel = await bootstrapKernel({
       onShutdownRequest: () => void shutdown(),
     })
   } catch (error) {
-    if (String((error as Error)?.message ?? error).includes(KERNEL_LOCKED_MARKER)) {
-      process.stdout.write(`${JSON.stringify({ type: KERNEL_LOCKED_MARKER })}\n`)
-      process.exit(0)
+    if (error instanceof GuardianBootError) {
+      const line = `${JSON.stringify({ type: 'studio-kernel-error', code: error.code, message: error.message })}\n`
+      writeLinesAndExit(1, line, `${error.message}\n`)
+    } else if (String((error as Error)?.message ?? error).includes(KERNEL_LOCKED_MARKER)) {
+      writeLinesAndExit(0, `${JSON.stringify({ type: KERNEL_LOCKED_MARKER })}\n`)
+    } else {
+      throw error
     }
-    throw error
   }
-  shutdownFn = kernel.shutdown
-  process.stdout.on('error', () => undefined)
-  process.stdout.write(
-    `${JSON.stringify({
-      type: 'studio-kernel-ready',
-      url: kernel.server.url,
-      token: kernel.masterToken,
-    })}\n`
-  )
-  process.on('SIGINT', () => void shutdown())
-  process.on('SIGTERM', () => void shutdown())
-  if (process.stdin instanceof Socket) {
-    const onStdinEnd = () => void shutdown()
-    process.stdin.on('end', onStdinEnd)
-    process.stdin.on('close', onStdinEnd)
-    process.stdin.resume()
+  if (kernel) {
+    shutdownFn = kernel.shutdown
+    process.stdout.write(
+      `${JSON.stringify({
+        type: 'studio-kernel-ready',
+        url: kernel.server.url,
+        token: kernel.masterToken,
+        ...(kernel.restoredFromBackup ? { restored_from_backup: kernel.restoredFromBackup } : {}),
+      })}\n`
+    )
+    process.on('SIGINT', () => void shutdown())
+    process.on('SIGTERM', () => void shutdown())
+    if (process.stdin instanceof Socket) {
+      const onStdinEnd = () => void shutdown()
+      process.stdin.on('end', onStdinEnd)
+      process.stdin.on('close', onStdinEnd)
+      process.stdin.resume()
+    }
   }
 }
 

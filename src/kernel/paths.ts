@@ -175,6 +175,20 @@ const isRetryableReplaceError = (err: unknown): boolean => {
   return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
 }
 
+// Retries transient Windows AV/indexer locks (EPERM/EBUSY/EACCES) on rename within one directory.
+export const renameWithRetrySync = (fromPath: string, toPath: string): void => {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(fromPath, toPath)
+      return
+    } catch (err) {
+      const delay = ATOMIC_RENAME_BACKOFF_MS[attempt]
+      if (delay === undefined || !isRetryableReplaceError(err)) throw err
+      Atomics.wait(waitArray, 0, 0, delay)
+    }
+  }
+}
+
 const hasExecutableBit = (mode: number): boolean => (mode & 0o111) !== 0
 
 export const isFileUpToDate = (
@@ -207,16 +221,7 @@ export const writeFileAtomicSync = (
   try {
     writeFileSync(tmpPath, content)
     if (executable && process.platform !== 'win32') chmodSync(tmpPath, 0o755)
-    for (let attempt = 0; ; attempt++) {
-      try {
-        renameSync(tmpPath, targetPath)
-        return
-      } catch (err) {
-        const delay = ATOMIC_RENAME_BACKOFF_MS[attempt]
-        if (delay === undefined || !isRetryableReplaceError(err)) throw err
-        Atomics.wait(waitArray, 0, 0, delay)
-      }
-    }
+    renameWithRetrySync(tmpPath, targetPath)
   } finally {
     try {
       rmSync(tmpPath, { force: true })
