@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { isImeComposingKey } from '../ime-guard.ts'
 import type { ComposerTextRange } from './composer-markdown.ts'
 import {
   measureTextareaHeight,
@@ -46,6 +47,7 @@ export const useComposerEditor = ({
   const previewRef = useRef<HTMLDivElement | null>(null)
   const composingRef = useRef(false)
   const compositionStartRef = useRef(0)
+  const lastCompositionEndAtRef = useRef<number | null>(null)
   const [composing, setComposing] = useState(false)
   const [compositionRange, setCompositionRange] = useState<ComposerTextRange | null>(null)
   const [caret, setCaret] = useState(0)
@@ -101,8 +103,7 @@ export const useComposerEditor = ({
 
   const textareaHandlers = buildTextareaHandlers({
     previewRef,
-    composingRef,
-    compositionStartRef,
+    compositionRefs: { composingRef, compositionStartRef, lastCompositionEndAtRef },
     canSend,
     mentions,
     syncCaret,
@@ -131,10 +132,40 @@ export const useComposerEditor = ({
   }
 }
 
+interface CompositionRefs {
+  composingRef: RefObject<boolean>
+  compositionStartRef: RefObject<number>
+  lastCompositionEndAtRef: RefObject<number | null>
+}
+
+const handleComposerKeyDown = (
+  event: KeyboardEvent<HTMLTextAreaElement>,
+  compositionRefs: CompositionRefs,
+  canSend: boolean,
+  mentions: { handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean },
+  onSend: () => void
+) => {
+  if (
+    isImeComposingKey(event.nativeEvent, {
+      composing: compositionRefs.composingRef.current,
+      lastCompositionEndAt: compositionRefs.lastCompositionEndAtRef.current,
+    })
+  ) {
+    return
+  }
+  if (mentions.handleKeyDown(event)) {
+    if (event.key === 'Escape') event.stopPropagation()
+    return
+  }
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    if (canSend) onSend()
+  }
+}
+
 function buildTextareaHandlers({
   previewRef,
-  composingRef,
-  compositionStartRef,
+  compositionRefs,
   canSend,
   mentions,
   syncCaret,
@@ -148,8 +179,7 @@ function buildTextareaHandlers({
   onSend,
 }: {
   previewRef: RefObject<HTMLDivElement | null>
-  composingRef: RefObject<boolean>
-  compositionStartRef: RefObject<number>
+  compositionRefs: CompositionRefs
   canSend: boolean
   mentions: { handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean }
   syncCaret: (el: HTMLTextAreaElement) => void
@@ -162,6 +192,7 @@ function buildTextareaHandlers({
   onPasteImage: () => void
   onSend: () => void
 }) {
+  const { composingRef, compositionStartRef, lastCompositionEndAtRef } = compositionRefs
   return {
     onScroll: (event: UIEvent<HTMLTextAreaElement>) =>
       syncPreviewScroll(event.currentTarget, previewRef.current),
@@ -187,21 +218,13 @@ function buildTextareaHandlers({
     },
     onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => {
       composingRef.current = false
+      lastCompositionEndAtRef.current = Date.now()
       setComposing(false)
       setCompositionRange(null)
       syncCaret(event.currentTarget)
     },
-    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (event.nativeEvent.isComposing || composingRef.current || event.keyCode === 229) return
-      if (mentions.handleKeyDown(event)) {
-        if (event.key === 'Escape') event.stopPropagation()
-        return
-      }
-      if (event.key === 'Enter' && !event.shiftKey) {
-        event.preventDefault()
-        if (canSend) onSend()
-      }
-    },
+    onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) =>
+      handleComposerKeyDown(event, compositionRefs, canSend, mentions, onSend),
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const hasImage = Array.from(event.clipboardData.items).some((item) =>
         item.type.startsWith('image/')

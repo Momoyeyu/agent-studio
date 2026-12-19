@@ -290,7 +290,12 @@ const attachViewportResizeSync = (
   if (current.hydrated) resizeSync.run()
   else
     reportEarlySize(current, container, report, settle.isSettled(), () => resizeSync.invalidate())
-  void attachWebgl(current, current.nodeId, refs, () => resizeSync.schedule())
+  // WebGL floors cell width * dpr while the DOM renderer keeps fractions; re-fit and re-report
+  // PTY cols on every renderer swap (WebGL attached or final fallback to DOM).
+  void attachWebgl(current, current.nodeId, refs, () => {
+    resizeSync.invalidate()
+    resizeSync.schedule(true)
+  })
   const cancelFrame = scheduleViewportRestore(current, container, isActive, isVisible, resizeSync)
   const disconnectObserver = observeTerminalLayout(container, () => {
     settle.notifyLayout()

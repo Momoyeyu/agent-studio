@@ -2,6 +2,7 @@ import { resolveImagePaste } from '../../../shared/image-paste.ts'
 import { isKernelAnsweredTerminalReply } from '../../../shared/terminal.ts'
 import type { ClipboardImageResult, CommandPreset } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { isWKWebView } from '../bridge/web-engine.ts'
 import { attachTerminalImeContext } from './ime-context.ts'
 import type { TerminalSession } from './terminal-session.ts'
 import {
@@ -138,11 +139,11 @@ const createPasteClipboard = (options: TerminalInputOptions) => {
 export const attachTerminalInput = (options: TerminalInputOptions) => {
   const { session, sendInput } = options
   const { term } = session
-  session.imeContext = attachTerminalImeContext(
-    term,
-    api.platform === 'darwin',
-    () => session.kitty.flags
-  )
+  const mirrorContext = api.platform === 'darwin'
+  const getKittyFlags = () => session.kitty.flags
+  session.imeContext = isWKWebView()
+    ? attachTerminalImeContext(term, mirrorContext, getKittyFlags, { deferredKeys: false })
+    : attachTerminalImeContext(term, mirrorContext, getKittyFlags)
   suppressLinkMouseReport(session)
 
   const copySelection = () => {

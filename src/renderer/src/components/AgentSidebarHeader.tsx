@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { memo, type RefObject, useEffect } from 'react'
 import { Badge, IconButton, Input } from '@/ui'
+import { isImeComposingKey } from './ime-guard.ts'
 
 interface AgentSidebarHeaderProps {
   totalCount: number
@@ -129,7 +130,7 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
               value={query}
               onChange={(event) => onQueryChange(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+                if (event.key !== 'Escape' || isImeComposingKey(event.nativeEvent)) return
                 event.preventDefault()
                 event.stopPropagation()
                 if (query) {
