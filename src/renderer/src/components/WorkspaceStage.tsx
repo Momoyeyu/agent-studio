@@ -11,6 +11,11 @@ import type {
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { useNodeView } from '../node-view-store.ts'
+import {
+  releaseSessionConflictFromBanner,
+  runSessionIssueAction,
+  type SessionIssueActionRunner,
+} from '../session-issue-actions.ts'
 import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
 import { isNodeRecovering } from '../store-events.ts'
 import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
@@ -121,21 +126,48 @@ const useStageViewFocus = (
 }
 
 const useSessionIssueActions = (node: AgentNode | null, onError: (err: unknown) => void) => {
-  const [busy, setBusy] = useState(false)
-  const run = useCallback(
-    (action: () => Promise<unknown>) => {
-      setBusy(true)
-      void action()
-        .catch(onError)
-        .finally(() => setBusy(false))
+  const [busyNodeId, setBusyNodeId] = useState<string | null>(null)
+  const inFlightRef = useRef(false)
+  const runGuarded = useCallback(
+    (nodeId: string, start: (runner: SessionIssueActionRunner) => Promise<unknown>) => {
+      if (inFlightRef.current) return
+      inFlightRef.current = true
+      void start({
+        onBusyChange: (next) => setBusyNodeId(next ? nodeId : null),
+        onError,
+      }).finally(() => {
+        inFlightRef.current = false
+      })
     },
     [onError]
   )
-  if (!node) return { busy, retry: () => undefined, freshStart: () => undefined }
+  const busy = node !== null && busyNodeId === node.id
+  if (!node) {
+    return {
+      busy,
+      retry: () => undefined,
+      freshStart: () => undefined,
+      releaseConflict: () => undefined,
+    }
+  }
   return {
     busy,
-    retry: () => run(() => api.startNode(node.task_id, node.id)),
-    freshStart: () => run(() => api.setNodeSession(node.task_id, node.id, null, true)),
+    retry: () =>
+      runGuarded(node.id, (runner) =>
+        runSessionIssueAction(() => api.startNode(node.task_id, node.id), runner)
+      ),
+    freshStart: () =>
+      runGuarded(node.id, (runner) =>
+        runSessionIssueAction(() => api.setNodeSession(node.task_id, node.id, null, true), runner)
+      ),
+    releaseConflict: () =>
+      runGuarded(node.id, (runner) =>
+        releaseSessionConflictFromBanner(
+          node,
+          (taskId, target) => api.releaseSessionConflict(taskId, target),
+          runner
+        )
+      ),
   }
 }
 
@@ -183,6 +215,7 @@ const StageBanners = ({
           busy={sessionIssue.busy}
           onRetry={sessionIssue.retry}
           onFreshStart={sessionIssue.freshStart}
+          onReleaseConflict={sessionIssue.releaseConflict}
         />
       )}
     </>

@@ -163,7 +163,8 @@ describe('session issue presentation including spawn_fault', () => {
       description: '404 model_not_found: foo',
       tone: 'danger',
       canFreshStart: true,
-      retryLabel: '重试启动',
+      primaryAction: 'retry',
+      primaryLabel: '重试启动',
     })
   })
 
@@ -179,11 +180,14 @@ describe('session issue presentation including spawn_fault', () => {
     expect(conflict?.badgeLabel).toBe('归属冲突')
     expect(conflict?.tone).toBe('warning')
     expect(conflict?.canFreshStart).toBe(true)
-    expect(conflict?.retryLabel).toBe('重试恢复')
+    expect(conflict?.primaryAction).toBe('release_conflict')
+    expect(conflict?.primaryLabel).toBe('解除占用并恢复')
 
     const missing = describeSessionIssue('missing_transcript', null, '12345678-abcd')
     expect(missing?.badgeLabel).toBe('转录缺失')
     expect(missing?.tone).toBe('warning')
+    expect(missing?.primaryAction).toBe('retry')
+    expect(missing?.primaryLabel).toBe('重试恢复')
     expect(describeSessionIssue(null, null, null)).toBeNull()
   })
 })

@@ -1,13 +1,22 @@
 import { formatShortSessionId } from '../../shared/presets.ts'
 import type { SessionIssue } from '../../shared/types.ts'
 
+export type SessionIssuePrimaryAction = 'retry' | 'release_conflict'
+
 export interface SessionIssuePresentation {
   badgeLabel: string
   bannerTitle: string
   description: string
   tone: 'danger' | 'warning'
   canFreshStart: boolean
-  retryLabel: string
+  primaryAction: SessionIssuePrimaryAction
+  primaryLabel: string
+}
+
+const formatOwnerConflictDescription = (shortId: string, trimmedDetail: string): string => {
+  if (!trimmedDetail) return `会话 ${shortId} 已由其他节点持有，已暂停启动避免串话`
+  const subject = shortId ? `会话 ${shortId} ` : ''
+  return `${subject}被占用：${trimmedDetail}`
 }
 
 export const describeSessionIssue = (
@@ -24,17 +33,19 @@ export const describeSessionIssue = (
       description: trimmedDetail || '进程启动失败，请检查启动命令与模型配置',
       tone: 'danger',
       canFreshStart: Boolean(sessionId),
-      retryLabel: '重试启动',
+      primaryAction: 'retry',
+      primaryLabel: '重试启动',
     }
   }
   if (issue === 'owner_conflict') {
     return {
       badgeLabel: '归属冲突',
       bannerTitle: '会话归属冲突',
-      description: `会话 ${shortId} 已由其他节点持有，已暂停启动避免串话`,
+      description: formatOwnerConflictDescription(shortId, trimmedDetail),
       tone: 'warning',
       canFreshStart: true,
-      retryLabel: '重试恢复',
+      primaryAction: 'release_conflict',
+      primaryLabel: '解除占用并恢复',
     }
   }
   if (issue === 'missing_transcript') {
@@ -44,7 +55,8 @@ export const describeSessionIssue = (
       description: `会话 ${shortId} 的转录文件已不存在，无法继续原上下文`,
       tone: 'warning',
       canFreshStart: true,
-      retryLabel: '重试恢复',
+      primaryAction: 'retry',
+      primaryLabel: '重试恢复',
     }
   }
   return null
