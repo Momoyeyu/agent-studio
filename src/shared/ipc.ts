@@ -16,6 +16,7 @@ export const IPC = {
   NODE_RESTART: 'studio:node:restart',
   NODE_DELETE: 'studio:node:delete',
   NODE_SET_SESSION: 'studio:node:set-session',
+  NODE_RELEASE_SESSION_CONFLICT: 'studio:node:release-session-conflict',
   NODE_SWITCH: 'studio:node:switch',
   NODE_RETRY_HANDOFF: 'studio:node:retry-handoff',
   NODE_DISMISS_HANDOFF: 'studio:node:dismiss-handoff',
