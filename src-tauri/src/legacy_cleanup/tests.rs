@@ -86,6 +86,71 @@ fn matches_legacy_kernel_command_lines() {
 }
 
 #[test]
+fn parses_ps_identity_and_rejects_recycled_or_non_node_processes() {
+    use std::time::SystemTime;
+
+    let (elapsed, comm) =
+        parse_ps_etime_comm("02:03:04 /Applications/Agent Studio.app/Contents/MacOS/node\n")
+            .expect("spaced path");
+    assert_eq!(comm, "/Applications/Agent Studio.app/Contents/MacOS/node");
+    assert_eq!(elapsed, Duration::from_secs(2 * 3600 + 3 * 60 + 4));
+    assert_eq!(
+        parse_ps_etime_comm("40-15:28:42 /sbin/launchd")
+            .expect("days")
+            .0,
+        Duration::from_secs(40 * 86_400 + 15 * 3600 + 28 * 60 + 42)
+    );
+    assert_eq!(
+        parse_ps_etime_comm("00:05 node").map(|(d, _)| d),
+        Some(Duration::from_secs(5))
+    );
+    for bad in [
+        "",
+        "   ",
+        "00:01",
+        "00:01   ",
+        "+1:00 node",
+        "1:60 node",
+        "1:2:3:4 node",
+        "-1:00 node",
+    ] {
+        assert!(parse_ps_etime_comm(bad).is_none(), "{bad:?}");
+    }
+
+    assert!(exe_basename_is_node("/usr/local/bin/node"));
+    assert!(exe_basename_is_node("node"));
+    assert!(exe_basename_is_node(r"C:\Program Files\nodejs\node.exe"));
+    assert!(!exe_basename_is_node("/usr/bin/vim"));
+    assert!(!exe_basename_is_node("/opt/node-gui/bin/electron"));
+
+    let mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    let now = mtime + Duration::from_secs(120);
+    // Started 20s before the registration write (now - 140s = mtime - 20s): genuine daemon.
+    assert_eq!(
+        started_after_registration(Duration::from_secs(140), now, mtime),
+        Some(false)
+    );
+    // Started 10s after the registration write (now - 110s = mtime + 10s): recycled PID.
+    assert_eq!(
+        started_after_registration(Duration::from_secs(110), now, mtime),
+        Some(true)
+    );
+    // Within ±2s tolerance on either side: accepted as the same process.
+    for elapsed in [119, 121] {
+        assert_eq!(
+            started_after_registration(Duration::from_secs(elapsed), now, mtime),
+            Some(false),
+            "{elapsed}"
+        );
+    }
+    // Clock underflow is ambiguous and must fail closed.
+    assert_eq!(
+        started_after_registration(Duration::MAX, SystemTime::UNIX_EPOCH, mtime),
+        None
+    );
+}
+
+#[test]
 fn removes_malformed_and_dead_registrations_but_keeps_other_db() {
     let dir = TempDir::new();
     let db = dir.0.join("studio.db");
@@ -309,6 +374,7 @@ fn zero_remaining_probe_budget_fails_closed_without_probing() {
         timeouts,
         Duration::ZERO,
         &AtomicBool::new(false),
+        Some(std::time::SystemTime::now()),
     ));
     assert!(started.elapsed() < Duration::from_millis(50));
 }

@@ -114,7 +114,12 @@ pub fn cleanup_legacy_kernel_daemon(
     }
     if !exited && pid_is_alive(pid) {
         let remaining = verify_deadline.saturating_duration_since(Instant::now());
-        if is_legacy_kernel_process(pid, timeouts, remaining, stopping) && pid_is_alive(pid) {
+        let registration_mtime = std::fs::metadata(&file_path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        if is_legacy_kernel_process(pid, timeouts, remaining, stopping, registration_mtime)
+            && pid_is_alive(pid)
+        {
             #[cfg(windows)]
             kill_process_tree_windows_with_timeout(pid, WINDOWS_TASKKILL_BUDGET);
             #[cfg(not(windows))]
@@ -142,15 +147,19 @@ fn wait_for_pid_exit(
     true
 }
 
+// Identity check before signaling (G4: PID alive + exe is node + start time consistent with the
+// registration, ambiguity fails closed). Windows pins a single process handle across its 3-layer
+// image/cmdline check; Unix verifies `ps` exe name and elapsed time before the command line.
 fn is_legacy_kernel_process(
     pid: u32,
     timeouts: LegacyCleanupTimeouts,
     remaining: Duration,
     stopping: &AtomicBool,
+    registration_mtime: Option<std::time::SystemTime>,
 ) -> bool {
     #[cfg(windows)]
     {
-        let _ = timeouts;
+        let _ = (timeouts, registration_mtime);
         let probe = win_cmdline::native::NativeProbe::open(pid);
         return win_cmdline::verify_legacy_kernel(
             pid,
@@ -165,14 +174,98 @@ fn is_legacy_kernel_process(
     #[cfg(not(windows))]
     {
         let budget = timeouts.cmdline_probe.min(remaining);
-        if budget.is_zero() || stopping.load(Ordering::SeqCst) {
+        let Some(mtime) =
+            registration_mtime.filter(|_| !budget.is_zero() && !stopping.load(Ordering::SeqCst))
+        else {
+            return false;
+        };
+        let pid_arg = pid.to_string();
+        // `comm=` must be the last column: BSD `ps` truncates non-final columns to 16 chars.
+        let identity = run_with_timeout(
+            "ps",
+            &["-p", &pid_arg, "-o", "etime=", "-o", "comm="],
+            budget,
+        );
+        let Some((elapsed, comm)) = identity.as_deref().and_then(parse_ps_etime_comm) else {
+            return false;
+        };
+        if !exe_basename_is_node(comm)
+            || started_after_registration(elapsed, std::time::SystemTime::now(), mtime)
+                != Some(false)
+        {
             return false;
         }
-        let pid_arg = pid.to_string();
         run_with_timeout("ps", &["-p", &pid_arg, "-o", "command="], budget)
             .map(|command| is_legacy_kernel_command(&command))
             .unwrap_or(false)
     }
+}
+
+#[cfg(any(not(windows), test))]
+const START_TIME_TOLERANCE: Duration = Duration::from_secs(2);
+
+#[cfg(any(not(windows), test))]
+fn parse_ps_etime_comm(output: &str) -> Option<(Duration, &str)> {
+    let line = output.lines().find(|line| !line.trim().is_empty())?.trim();
+    let (etime, comm) = line.split_once(char::is_whitespace)?;
+    let comm = comm.trim();
+    if comm.is_empty() {
+        return None;
+    }
+    Some((parse_ps_etime(etime)?, comm))
+}
+
+// Parses `ps -o etime=` (`[[dd-]hh:]mm:ss`); rejects signs, blanks, and out-of-range fields.
+#[cfg(any(not(windows), test))]
+fn parse_ps_etime(raw: &str) -> Option<Duration> {
+    let parse_digits = |part: &str| {
+        (!part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse::<u64>().ok())
+            .flatten()
+    };
+    let (days, clock) = match raw.split_once('-') {
+        Some((days, clock)) => (parse_digits(days)?, clock),
+        None => (0, raw),
+    };
+    let parts: Vec<&str> = clock.split(':').collect();
+    let (hours, minutes, seconds) = match parts.as_slice() {
+        [minutes, seconds] => (0, parse_digits(minutes)?, parse_digits(seconds)?),
+        [hours, minutes, seconds] => (
+            parse_digits(hours)?,
+            parse_digits(minutes)?,
+            parse_digits(seconds)?,
+        ),
+        _ => return None,
+    };
+    if minutes >= 60 || seconds >= 60 {
+        return None;
+    }
+    let total = days
+        .checked_mul(86_400)?
+        .checked_add(hours.checked_mul(3_600)?)?
+        .checked_add(minutes * 60 + seconds)?;
+    Some(Duration::from_secs(total))
+}
+
+#[cfg(any(not(windows), test))]
+fn exe_basename_is_node(comm: &str) -> bool {
+    let name = comm.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+    name == "node" || name.eq_ignore_ascii_case("node.exe")
+}
+
+// A genuine legacy daemon wrote `kernel-daemon.json` after it started; a process that started
+// more than the tolerance after the last write is a recycled PID.
+#[cfg(any(not(windows), test))]
+fn started_after_registration(
+    elapsed: Duration,
+    now: std::time::SystemTime,
+    registration_mtime: std::time::SystemTime,
+) -> Option<bool> {
+    let started_at = now.checked_sub(elapsed)?;
+    Some(match started_at.duration_since(registration_mtime) {
+        Ok(delta) => delta > START_TIME_TOLERANCE,
+        Err(_) => false,
+    })
 }
 
 #[cfg(windows)]
