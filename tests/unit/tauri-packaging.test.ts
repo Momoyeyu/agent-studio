@@ -375,7 +375,8 @@ describe('tauri packaging script contract', () => {
       expect.arrayContaining([
         '/Users/',
         'C:\\Users\\',
-        '.agent-studio/tasks/',
+        '/.agent-studio/tasks/',
+        '\\.agent-studio\\tasks\\',
         'worktrees/',
         '--kernel-smoke',
       ])
@@ -383,7 +384,8 @@ describe('tauri packaging script contract', () => {
     for (const needle of [
       '/Users/alice/repo',
       'C:\\Users\\alice\\repo',
-      '.agent-studio/tasks/abc',
+      '/repo/.agent-studio/tasks/abc',
+      'C:\\repo\\.agent-studio\\tasks\\abc',
       'worktrees/rel-v080',
       '--kernel-smoke',
     ]) {
@@ -394,7 +396,7 @@ describe('tauri packaging script contract', () => {
     expect(
       pkgMod.findForbiddenBinaryStrings(
         Buffer.from(
-          '/agent-studio/src-tauri../out/main/kernel/index.js\0/cargo/registry\0/rustup/src'
+          '/agent-studio/src-tauri../out/main/kernel/index.js\0/cargo/registry\0/rustup/src\0.agent-studio/tasks/{safe_id}/clipboard/{file_name}'
         )
       )
     ).toEqual([])
