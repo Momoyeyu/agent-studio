@@ -9,7 +9,7 @@
 3. **Light & Dark parity**: Every new token or component must define and verify both Dark (`:root`, default) and Light (`[data-theme="light"]`) appearances, including contrast, hairlines, fills, and elevation shadows.
 4. **Clean-room & iconography**: Never copy proprietary code, CSS, or product logos. Use monochrome `lucide-react` icons (`strokeWidth={1.75}`) or original geometric marks.
 5. **Accessibility & focus safety**: Preserve keyboard navigation (`Arrow*`/`Enter`/`Escape`/`Tab`), `aria-*` semantics, visible `:focus-visible` rings, reduced-motion safety, and Radix `onCloseAutoFocus` handling (e.g. preventing focus steal when triggering inline rename from a `ContextMenu`).
-6. **Process boundary**: `src/ui/` is renderer-only React + CSS. Import only pure types from `src/shared/`; never import `electron`, `node:*`, preload bridges, or kernel code. Register new exports in `src/ui/index.ts` and keep `@source "../../ui";` active in `src/renderer/src/index.css` so Tailwind v4 scans classes used here.
+6. **Process boundary**: `src/ui/` is renderer-only React + CSS. Import only pure types from `src/shared/`; never import `electron`, `node:*`, `@tauri-apps/api`, host bridges, or kernel code. Register new exports in `src/ui/index.ts` and keep `@source "../../ui";` active in `src/renderer/src/index.css` so Tailwind v4 scans classes used here.
 
 ## Scale & Ergonomics
 

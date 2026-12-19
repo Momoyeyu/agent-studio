@@ -14,9 +14,8 @@ Agent Studio is an MIT-licensed, AI-native desktop workspace for hierarchical `l
 | `src/shared/` | Pure TS (all processes) | Types, IPC channel constants, public CLI capabilities, pure string helpers. No `electron` or `node:*` imports. |
 | `src/kernel/` | Plain Node.js 24 child process | SQLite (`node:sqlite`), PTY lifecycle (`@lydell/node-pty`), TUI input writer, Control HTTP/WS server on `127.0.0.1`. Must never import `electron`. |
 | `src/cli/` | Plain Node.js 24 (inside agent PTYs) | `studio` CLI over loopback HTTP using bearer tokens. No `electron` imports. |
-| `src/main/` | Electron Main (`BaseWindow` + `WebContentsView`) | Window lifecycle, kernel supervision, native dialogs, IPC handlers with sender validation. Never import `kernel`, `preload`, `renderer`, `ui`, or `cli`. |
-| `src/preload/` | Isolated preload context (CJS) | Narrow `contextBridge` API only. Event subscriptions must return an unsubscribe function. |
-| `src/renderer/` | Chromium sandboxed UI (React 19 + Tailwind v4 + xterm.js) | Consume capabilities only via `window.agentStudio` (`src/renderer/src/api.ts`). No direct Node/Electron/Kernel imports. |
+| `src/renderer/` | Sandboxed Tauri WebView UI (React 19 + Tailwind v4 + xterm.js) | Talk to the Kernel directly over loopback HTTP/WS and to the native shell via `src/renderer/src/bridge/` (capabilities via `src/renderer/src/api.ts`, UI primitives via `@/ui`). No direct Node/Electron imports, no `window.agentStudio`, no `src/kernel/` imports. |
+| `src-tauri/` | Rust desktop shell (Tauri v2) | Window lifecycle, kernel supervision & crash guardian, native notifications, menus, dialogs. Launches staged `out/main/kernel/index.js` under Node 24. |
 
 ## Core Invariants
 
@@ -37,8 +36,8 @@ Principle: **大道至简** — fewer lines for the same behavior, clear names, 
   - Wire/DB boundary: `src/shared/types.ts` DTO fields stay `snake_case` to match SQLite columns and IPC/HTTP JSON directly — do not add a key-conversion layer.
   - One concept, one name: `handoff` (never "switch handoff" / 切换), `*CharOffset` for terminal cursors, `permissionMode` vs. `decPrivateMode`, `message` (parent) vs. `userReport` (`--user` card). Avoid bare `entry`, `state`, `mode`, `status` when the domain noun is known.
 - **File & function size**: New files ≤400 lines; >500 lines is a warning; >800 lines is on the split backlog with a ratchet ceiling (existing oversized files may not grow >25 lines beyond baseline). Target functions ≤60 lines and cognitive complexity ≤25 (Biome warns >80 lines / >50 complexity). Split by single responsibility and process boundary.
-- **Coupling & cohesion**: Zero runtime import cycles. Dependencies point toward stability (`shared` has zero cross-area/runtime deps; `renderer` accesses capabilities only via `src/renderer/src/api.ts` and UI primitives via `@/ui`). `node scripts/check-code-standards.mjs` enforces boundaries, cycles, and size budgets and reports per-module `Ca`/`Ce`/instability.
-- **Packaging & dependencies**: Keep `asar: false` (system Node 24 runs `kernel` and `studio` directly and cannot read `app.asar`). Renderer packages go in `devDependencies`; keep `dependencies` limited to `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` — keep `ws` external so bundling does not stub its optional `bufferutil` peer. See §2.4 in `docs/engineering-standards.md`.
+- **Coupling & cohesion**: Zero runtime import cycles. Dependencies point toward stability (`shared` has zero cross-area/runtime deps; `renderer` reaches the Kernel and Tauri host via `src/renderer/src/bridge/`, accesses capabilities only via `src/renderer/src/api.ts`, and uses UI primitives via `@/ui`). `node scripts/check-code-standards.mjs` enforces boundaries, cycles, and size budgets and reports per-module `Ca`/`Ce`/instability.
+- **Packaging & dependencies**: Tauri stages `kernel`, `studio`, and runtime deps as loose files under `runtime/` so Node 24 runs them directly. Renderer packages go in `devDependencies`; keep `dependencies` limited to `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` — keep `ws` external so bundling does not stub its optional `bufferutil` peer. See §2.4 in `docs/engineering-standards.md`.
 
 ## Verification
 
@@ -54,6 +53,6 @@ pnpm audit:boundaries
 ```
 
 - `pnpm test:ci` runs all of `tests/unit/` plus the SQLite service/recovery suites (`tests/integration/service.test.ts`, `tests/integration/recovery-manager.test.ts`) on macOS and Windows in `.github/workflows/ci.yml`. Prefer deterministic fake-timer unit tests over wall-clock sleeps, and put new long-lived behavior contracts in `tests/unit/` so they run automatically. Keep volatile full-screen TUI heuristics and real-PTY E2E suites out of `test:ci`; run them via `pnpm test`.
-- `pnpm audit:boundaries` verifies `out/main/kernel/index.js`, `out/main/cli/studio.js`, and `out/main/chunks/*.js` contain zero `electron` imports.
+- `pnpm audit:boundaries` verifies `out/main/kernel/index.js`, `out/main/cli/studio.js`, and `out/main/chunks/*.js` contain zero `electron` imports, and that `out/main/index.js` and `out/preload/` do not exist.
 
 Integration tests use real SQLite, real PTYs (`tests/fixtures/fake-cli.mjs`), and the real `studio` CLI—do not mock PTYs in end-to-end orchestration tests.
