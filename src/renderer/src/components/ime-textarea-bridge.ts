@@ -8,7 +8,20 @@ import {
 
 export type { TerminalImeContextHandle } from './ime-deferred-keys.ts'
 
+export interface TerminalImeContextOptions {
+  deferredKeys?: boolean
+}
+
 const IME_SETTLE_FALLBACK_MS = 60
+
+// WKWebView can deliver `input` before `keydown` (and two-step composition commits), so Blink's
+// deferred keydown/beforeinput router would double-send there; only the textarea mirror stays on.
+const NOOP_DEFERRED_KEYS = {
+  handleKeyEvent: () => true,
+  resolveBeforeInput: () => undefined,
+  clearPending: () => undefined,
+  clear: () => undefined,
+}
 
 type CapturedEventName = 'keydown' | 'beforeinput' | 'input' | 'compositionstart' | 'compositionend'
 type UncapturedEventName = 'focus' | 'blur'
@@ -232,7 +245,8 @@ const createTextareaMirror = (textarea: HTMLTextAreaElement, options: TextareaMi
 export const attachTerminalImeContext = (
   term: Terminal,
   enabled = true,
-  getKittyFlags: () => number = () => 0
+  getKittyFlags: () => number = () => 0,
+  options: TerminalImeContextOptions = {}
 ): TerminalImeContextHandle => {
   // Only enable the helper-textarea context patch on macOS (NSTextInputClient);
   // mutating textarea value/selection around composition disrupts Windows 11 TSF IMEs.
@@ -241,7 +255,10 @@ export const attachTerminalImeContext = (
 
   let isDisposed = false
   const isDisposedRef = () => isDisposed
-  const keys = createDeferredKeyRouter({ term, getKittyFlags, isDisposed: isDisposedRef })
+  const keys =
+    options.deferredKeys === false
+      ? NOOP_DEFERRED_KEYS
+      : createDeferredKeyRouter({ term, getKittyFlags, isDisposed: isDisposedRef })
   const mirror = createTextareaMirror(textarea, {
     isDisposed: isDisposedRef,
     resolveBeforeInput: keys.resolveBeforeInput,

@@ -1,0 +1,38 @@
+export const IME_COMPOSITION_GRACE_MS = 100
+
+export interface ImeKeyEventLike {
+  isComposing?: boolean
+  keyCode?: number
+  key?: string
+}
+
+export interface ImeComposingKeyOptions {
+  composing?: boolean
+  lastCompositionEndAt?: number | null
+  now?: number
+  graceMs?: number
+}
+
+export const isWithinImeCompositionGrace = (
+  lastCompositionEndAt: number | null | undefined,
+  now: number = Date.now(),
+  graceMs: number = IME_COMPOSITION_GRACE_MS
+): boolean => {
+  if (lastCompositionEndAt === null || lastCompositionEndAt === undefined) return false
+  const elapsed = now - lastCompositionEndAt
+  return elapsed >= 0 && elapsed < graceMs
+}
+
+/**
+ * WebKit can dispatch the candidate-confirming keydown after `compositionend` with
+ * `isComposing === false` and the real keyCode (Enter 13 / Escape 27), so callers that track
+ * `compositionend` also get a short grace window.
+ */
+export const isImeComposingKey = (
+  event: ImeKeyEventLike,
+  options: ImeComposingKeyOptions = {}
+): boolean => {
+  if (event.isComposing || options.composing) return true
+  if (event.keyCode === 229 || event.key === 'Process') return true
+  return isWithinImeCompositionGrace(options.lastCompositionEndAt, options.now, options.graceMs)
+}
