@@ -44,7 +44,9 @@ pub fn create_main(app: &AppHandle<Wry>, identity: &ReleaseIdentity) -> tauri::R
     let policy =
         NavigationPolicy::current(app.config().build.dev_url.as_ref(), config.use_https_scheme);
     let shown = Arc::new(AtomicBool::new(false));
-    let builder = WebviewWindowBuilder::from_config(app, config)?;
+    // Disable WebView2 browser accelerator keys (Ctrl+R/F5/Ctrl+P/zoom) so they reach xterm and
+    // the renderer's production refresh guard instead of reloading the WebView. No-op elsewhere.
+    let builder = WebviewWindowBuilder::from_config(app, config)?.browser_accelerator_keys(false);
     // Windows uses a frameless window with renderer-drawn caption buttons (140px inset); macOS
     // keeps native decorations required by `trafficLightPosition`.
     #[cfg(windows)]
