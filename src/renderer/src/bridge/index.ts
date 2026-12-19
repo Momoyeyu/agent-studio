@@ -17,3 +17,4 @@ export {
   type TauriUnlisten,
   wrapAsyncUnlisten,
 } from './tauri-bridge.ts'
+export { isWKWebView, isWKWebViewUserAgent } from './web-engine.ts'
