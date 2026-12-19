@@ -83,6 +83,46 @@ const swallow = (promise: Promise<unknown>): void => {
   void promise.catch(() => undefined)
 }
 
+const createShellHostCommands = (invoke: TauriInvoke) => ({
+  showNotification: (request: HostNotificationRequest) => {
+    swallow(
+      invoke('host_show_notification', {
+        batchId: request.batchId,
+        title: request.title,
+        body: request.body,
+      })
+    )
+  },
+  presentBadge: (presentation: BadgePresentation) => {
+    swallow(
+      invoke('host_present_badge', {
+        badgeCount: presentation.badgeCount,
+        badgeText: presentation.badgeText,
+        title: presentation.title,
+        bounce: presentation.bounce,
+        flash: presentation.flash,
+      })
+    )
+  },
+  reportWindowFocus: (focused: boolean, visible: boolean) => {
+    swallow(
+      invoke('host_report_window_focus', {
+        focused: typeof focused === 'boolean' ? focused : null,
+        visible: typeof visible === 'boolean' ? visible : null,
+      })
+    )
+  },
+  syncTheme: async (theme: 'dark' | 'light'): Promise<void> => {
+    await invoke('host_sync_theme', { theme }).then(
+      () => undefined,
+      () => undefined
+    )
+  },
+  windowMinimize: () => swallow(invoke('host_window_minimize')),
+  windowToggleMaximize: () => swallow(invoke('host_window_toggle_maximize')),
+  windowClose: () => swallow(invoke('host_window_close')),
+})
+
 export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) => ({
   getKernelInfo: () => invoke<KernelInfo>('host_get_kernel_info'),
   getAppInfo: () => invoke<AppInfo>('host_get_app_info'),
@@ -145,43 +185,7 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
       return false
     }
   },
-  showNotification: (request: HostNotificationRequest) => {
-    swallow(
-      invoke('host_show_notification', {
-        batchId: request.batchId,
-        title: request.title,
-        body: request.body,
-      })
-    )
-  },
-  presentBadge: (presentation: BadgePresentation) => {
-    swallow(
-      invoke('host_present_badge', {
-        badgeCount: presentation.badgeCount,
-        badgeText: presentation.badgeText,
-        title: presentation.title,
-        bounce: presentation.bounce,
-        flash: presentation.flash,
-      })
-    )
-  },
-  reportWindowFocus: (focused: boolean, visible: boolean) => {
-    swallow(
-      invoke('host_report_window_focus', {
-        focused: typeof focused === 'boolean' ? focused : null,
-        visible: typeof visible === 'boolean' ? visible : null,
-      })
-    )
-  },
-  syncTheme: async (theme: 'dark' | 'light'): Promise<void> => {
-    await invoke('host_sync_theme', { theme }).then(
-      () => undefined,
-      () => undefined
-    )
-  },
-  windowMinimize: () => swallow(invoke('host_window_minimize')),
-  windowToggleMaximize: () => swallow(invoke('host_window_toggle_maximize')),
-  windowClose: () => swallow(invoke('host_window_close')),
+  ...createShellHostCommands(invoke),
   getNotificationPermission: async (): Promise<NotificationPermissionState> => {
     try {
       return normalizePermission(await invoke<unknown>('host_get_notification_permission'))

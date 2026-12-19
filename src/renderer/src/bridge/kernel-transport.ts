@@ -150,6 +150,28 @@ const closeSocketQuietly = (socket: WebSocketLike | null) => {
   }
 }
 
+const createWsEventDispatcher = (
+  eventListeners: Set<(event: StudioEvent) => void>,
+  preListenerBuffer: StudioEvent[]
+) => {
+  return (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    let parsed: StudioEvent
+    try {
+      parsed = JSON.parse(raw) as StudioEvent
+    } catch {
+      return
+    }
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return
+    if (eventListeners.size === 0) {
+      preListenerBuffer.push(parsed)
+      while (preListenerBuffer.length > MAX_PRE_LISTENER_EVENTS) preListenerBuffer.shift()
+      return
+    }
+    for (const listener of [...eventListeners]) listener(parsed)
+  }
+}
+
 const createWsClient = (deps: WsClientDeps) => {
   const eventListeners = new Set<(event: StudioEvent) => void>()
   const reconnectListeners = new Set<() => void>()
@@ -186,22 +208,7 @@ const createWsClient = (deps: WsClientDeps) => {
     }, KERNEL_WS_RECONNECT_MS)
   }
 
-  const dispatch = (raw: unknown) => {
-    if (typeof raw !== 'string') return
-    let parsed: StudioEvent
-    try {
-      parsed = JSON.parse(raw) as StudioEvent
-    } catch {
-      return
-    }
-    if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return
-    if (eventListeners.size === 0) {
-      preListenerBuffer.push(parsed)
-      while (preListenerBuffer.length > MAX_PRE_LISTENER_EVENTS) preListenerBuffer.shift()
-      return
-    }
-    for (const listener of [...eventListeners]) listener(parsed)
-  }
+  const dispatch = createWsEventDispatcher(eventListeners, preListenerBuffer)
 
   function connectWs(): void {
     if (disposed) return

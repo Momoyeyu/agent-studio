@@ -1,4 +1,11 @@
-import { useCallback, useRef, useState } from 'react'
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useCallback,
+  useRef,
+  useState,
+} from 'react'
 import { api } from './api.ts'
 import { pruneTaskSidebarStorage } from './components/org-tree-filter.ts'
 import {
@@ -29,6 +36,41 @@ const removeReportById = (reportsByTask: Record<string, UserReport[]>, reportId:
     }
   }
   return changed ? next : null
+}
+
+const markTaskReportsRead = async (
+  taskId: string,
+  reportsByTaskRef: RefObject<Record<string, UserReport[]>>,
+  reportsLocalReadFloorRef: RefObject<Record<string, number>>,
+  setReportsLastReadByTask: Dispatch<SetStateAction<Record<string, number | null>>>
+) => {
+  if (!taskId) return
+  const items = reportsByTaskRef.current[taskId] ?? EMPTY_REPORTS
+  const timestamp = computeMarkReportsReadTimestamp(items)
+  const floor = Math.max(reportsLocalReadFloorRef.current[taskId] ?? 0, timestamp)
+  reportsLocalReadFloorRef.current[taskId] = floor
+  setReportsLastReadByTask((prev) => ({
+    ...prev,
+    [taskId]: Math.max(prev[taskId] ?? 0, floor),
+  }))
+  try {
+    await api.markReportsRead(taskId)
+  } catch {
+    // Non-fatal: the local floor still clears the badge for this session.
+  }
+}
+
+const deleteTaskReport = async (
+  reportId: string,
+  reportsByTaskRef: RefObject<Record<string, UserReport[]>>,
+  setReportsByTask: Dispatch<SetStateAction<Record<string, UserReport[]>>>
+) => {
+  await api.deleteReport(reportId)
+  const next = removeReportById(reportsByTaskRef.current, reportId)
+  if (next) {
+    reportsByTaskRef.current = next
+    setReportsByTask(next)
+  }
 }
 
 export const useReportsStore = (selectedTaskId: string | null) => {
@@ -103,31 +145,21 @@ export const useReportsStore = (selectedTaskId: string | null) => {
     [pruneReportsForTasks, refreshReports]
   )
 
-  const markReportsRead = useCallback(async (taskId: string) => {
-    if (!taskId) return
-    const items = reportsByTaskRef.current[taskId] ?? EMPTY_REPORTS
-    const timestamp = computeMarkReportsReadTimestamp(items)
-    const floor = Math.max(reportsLocalReadFloorRef.current[taskId] ?? 0, timestamp)
-    reportsLocalReadFloorRef.current[taskId] = floor
-    setReportsLastReadByTask((prev) => ({
-      ...prev,
-      [taskId]: Math.max(prev[taskId] ?? 0, floor),
-    }))
-    try {
-      await api.markReportsRead(taskId)
-    } catch {
-      // Non-fatal: the local floor still clears the badge for this session.
-    }
-  }, [])
+  const markReportsRead = useCallback(
+    (taskId: string) =>
+      markTaskReportsRead(
+        taskId,
+        reportsByTaskRef,
+        reportsLocalReadFloorRef,
+        setReportsLastReadByTask
+      ),
+    []
+  )
 
-  const deleteReport = useCallback(async (reportId: string) => {
-    await api.deleteReport(reportId)
-    const next = removeReportById(reportsByTaskRef.current, reportId)
-    if (next) {
-      reportsByTaskRef.current = next
-      setReportsByTask(next)
-    }
-  }, [])
+  const deleteReport = useCallback(
+    (reportId: string) => deleteTaskReport(reportId, reportsByTaskRef, setReportsByTask),
+    []
+  )
 
   return {
     reports: selectedTaskId ? (reportsByTask[selectedTaskId] ?? EMPTY_REPORTS) : EMPTY_REPORTS,
