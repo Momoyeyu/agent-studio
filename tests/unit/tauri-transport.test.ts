@@ -277,6 +277,64 @@ describe('bootstrapTauriBridge', () => {
     await flushAll()
   })
 
+  it('subscribes host events before getKernelInfo and buffers Cmd+, during kernel startup', async () => {
+    const boot: { resolve?: (info: { url: string; token: string }) => void } = {}
+    const h = createHostHarness((command) => {
+      if (command === 'host_get_kernel_info') {
+        return new Promise((resolve) => {
+          boot.resolve = resolve
+        })
+      }
+      return undefined
+    })
+    const kernel = createFakeKernel()
+    const pending = bootstrapTauriBridge({
+      loadHost: async () => h.host,
+      createKernel: kernel.createKernel as never,
+      initialFocus: { focused: true, visible: true },
+    })
+    await flushAll()
+
+    // Both host listeners are live while the kernel is still starting; Cmd+, lands in the buffer.
+    expect(h.listeners.has('host://open-settings')).toBe(true)
+    expect(h.listeners.has('host://notification-navigate')).toBe(true)
+    h.listeners.get('host://open-settings')?.({ payload: null })
+    h.listeners.get('host://notification-navigate')?.({
+      payload: { project_id: 'p1', task_id: 't1', node_id: 'n-boot' },
+    })
+
+    boot.resolve?.({ url: 'http://127.0.0.1:41001', token: 't'.repeat(64) })
+    const runtime = await pending
+    const openSpy = vi.fn()
+    const navSpy = vi.fn()
+    runtime.bridge.api.onOpenSettings(openSpy)
+    runtime.bridge.api.onNotificationNavigate(navSpy)
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    expect(navSpy).toHaveBeenCalledWith({ project_id: 'p1', task_id: 't1', node_id: 'n-boot' })
+    // Re-subscribing (e.g. toggleSettings identity change) must not replay the buffered event.
+    runtime.bridge.api.onOpenSettings(openSpy)
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    runtime.dispose()
+    await flushAll()
+  })
+
+  it('unlistens host events when getKernelInfo rejects', async () => {
+    const h = createHostHarness((command) => {
+      if (command === 'host_get_kernel_info') {
+        return Promise.reject({ code: 'ready_timeout', message: 'synthetic timeout' })
+      }
+      return undefined
+    })
+    await expect(
+      bootstrapTauriBridge({
+        loadHost: async () => h.host,
+        createKernel: createFakeKernel().createKernel as never,
+      })
+    ).rejects.toEqual({ code: 'ready_timeout', message: 'synthetic timeout' })
+    await flushAll()
+    expect(h.listeners.size).toBe(0)
+  })
+
   it('resolves { batchId } and combined clicks through api.onNotificationNavigate exactly once', async () => {
     const T0 = 1_800_000_000_000
     let now = T0
@@ -456,6 +514,9 @@ describe('production refresh guard, settings shortcut, window controls, CSP & dr
   it('updates CSP connect-src, deep Tauri drag region, and Tauri title skip', () => {
     const html = readRepo('src/renderer/index.html')
     expect(html).toContain('ws://127.0.0.1:* http://127.0.0.1:*')
+    expect(html).toContain(
+      "connect-src 'self' ws://localhost:* http://localhost:* ws://127.0.0.1:* http://127.0.0.1:* ipc: http://ipc.localhost;"
+    )
     const header = readRepo('src/renderer/src/components/AppHeader.tsx')
     expect(header).toContain('data-tauri-drag-region="deep"')
     expect(header).toContain('<TauriWindowControls />')

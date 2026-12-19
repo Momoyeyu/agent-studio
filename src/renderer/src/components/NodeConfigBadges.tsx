@@ -46,6 +46,7 @@ const SessionBadge = ({
       type="button"
       title={`已绑定会话 ${sessionId}（重启自动接续，点击复制）`}
       onClick={() => onCopySessionId(sessionId)}
+      data-tauri-drag-region="false"
       className="titlebar-no-drag inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 font-mono text-[11px] text-accent transition-opacity hover:opacity-85 @max-[1200px]:hidden"
     >
       <Link2 size={11} strokeWidth={2} />
@@ -102,6 +103,7 @@ export const NodeConfigBadges = ({
           aria-label={`模型 ${config.model ?? '默认模型'}`}
           title={modelTooltip(config.model, config.modelSource, summary.explanation, true)}
           onClick={() => setModelPickerOpen((open) => !open)}
+          data-tauri-drag-region="false"
           className={modelClass}
         >
           <span className="truncate">{config.model ?? '默认模型'}</span>
@@ -110,6 +112,7 @@ export const NodeConfigBadges = ({
       ) : (
         <span
           title={modelTooltip(config.model, config.modelSource, summary.explanation, false)}
+          data-tauri-drag-region="false"
           className={modelClass}
         >
           <span className="truncate">{config.model ?? '默认模型'}</span>
@@ -128,6 +131,7 @@ export const NodeConfigBadges = ({
           type="button"
           title={`独立 Worktree 分支 ${worktreeBranch}（基于 ${node.worktree_base || 'HEAD'}，点击复制）`}
           onClick={() => void copy(worktreeBranch, '已复制分支名')}
+          data-tauri-drag-region="false"
           className={cn(
             'titlebar-no-drag inline-flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] text-muted transition-opacity hover:opacity-85 @max-[1200px]:hidden',
             pillSurface
@@ -141,6 +145,7 @@ export const NodeConfigBadges = ({
       {issueInfo && (
         <span
           title={`${issueInfo.bannerTitle}：${issueInfo.description}`}
+          data-tauri-drag-region="false"
           className="titlebar-no-drag inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-soft px-2 py-0.5 text-[11px] text-danger"
         >
           <TriangleAlert size={11} strokeWidth={2} />
