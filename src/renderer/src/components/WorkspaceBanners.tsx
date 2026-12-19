@@ -7,6 +7,7 @@ import {
   MessageSquareWarning,
   RotateCw,
   Undo2,
+  Unlink,
   X,
 } from 'lucide-react'
 import { Button, cn, IconButton } from '@/ui'
@@ -111,15 +112,18 @@ export const SessionIssueBanner = ({
   busy,
   onRetry,
   onFreshStart,
+  onReleaseConflict,
 }: {
   node: AgentNode
   busy: boolean
   onRetry: () => void
   onFreshStart: () => void
+  onReleaseConflict: () => void
 }) => {
   const info = describeSessionIssue(node.session_issue, node.session_issue_detail, node.session_id)
   if (!info) return null
   const danger = info.tone === 'danger'
+  const releaseConflict = info.primaryAction === 'release_conflict'
   return (
     <div
       role="alert"
@@ -156,10 +160,10 @@ export const SessionIssueBanner = ({
           size="sm"
           className="h-7 px-2.5 text-[12px]"
           loading={busy}
-          onClick={onRetry}
+          onClick={releaseConflict ? onReleaseConflict : onRetry}
         >
-          <RotateCw />
-          {info.retryLabel}
+          {releaseConflict ? <Unlink /> : <RotateCw />}
+          {info.primaryLabel}
         </Button>
       </div>
     </div>
