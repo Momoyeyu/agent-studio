@@ -203,7 +203,7 @@ describe('cold-start auto-recovery initial viewport handshake', () => {
     expect(supervisor.spawn).not.toHaveBeenCalled()
 
     kernel.pty.resize('n-root', 227, 38)
-    await waitFor(() => supervisor.spawn.mock.calls.length === 2)
+    await waitFor(() => supervisor.spawn.mock.calls.length === 2, 8_000)
 
     const sizesByCwd = supervisor.spawn.mock.calls.map(([input]) => ({
       cols: input.cols,

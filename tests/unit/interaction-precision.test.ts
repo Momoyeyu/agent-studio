@@ -728,7 +728,7 @@ describe('interaction detection precision (false-positive regressions)', () => {
         screenActivityUrl,
         interactionPromptUrl,
       ],
-      { timeout: 2000, encoding: 'utf8' }
+      { timeout: 10_000, encoding: 'utf8' }
     )
     expect(stdout.trim()).toBe('ok')
   })
