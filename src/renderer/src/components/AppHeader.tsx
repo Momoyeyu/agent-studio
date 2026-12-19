@@ -26,6 +26,7 @@ import { NodeConfigBadges } from './NodeConfigBadges.tsx'
 import { NodeStatusDot } from './NodeStatusDot.tsx'
 import { NodeViewSwitcher } from './NodeViewSwitcher.tsx'
 import { TaskSwitcher } from './TaskSwitcher.tsx'
+import { TauriWindowControls } from './TauriWindowControls.tsx'
 
 export const RAIL_WIDTH = 56
 export const SETTINGS_SIDEBAR_WIDTH = 224
@@ -350,7 +351,10 @@ export const AppHeader = memo(function AppHeader(props: AppHeaderProps) {
   const rightInsetStyle = titlebarInset > 0 ? { paddingRight: titlebarInset } : undefined
 
   return (
-    <header className="titlebar-drag flex h-[48px] shrink-0 items-center border-b border-line bg-panel">
+    <header
+      data-tauri-drag-region="deep"
+      className="titlebar-drag flex h-[48px] shrink-0 items-center border-b border-line bg-panel"
+    >
       {props.settingsOpen ? (
         <SettingsHeader onCloseSettings={props.onCloseSettings} rightInsetStyle={rightInsetStyle} />
       ) : (
@@ -371,6 +375,7 @@ export const AppHeader = memo(function AppHeader(props: AppHeaderProps) {
           />
         </>
       )}
+      <TauriWindowControls />
     </header>
   )
 })

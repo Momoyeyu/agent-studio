@@ -1,5 +1,10 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.ts'
+import {
+  getHostBridgeOrNull,
+  isTauriRuntime,
+  shouldDeferSettingsShortcutToNativeMenu,
+} from '../bridge/runtime.ts'
 import type { SettingsSectionId } from '../components/settings/settings-sections.ts'
 
 const hasOpenOverlayLayer = () =>
@@ -31,7 +36,11 @@ const useSettingsShortcuts = (
   useEffect(() => api.onOpenSettings(() => toggleSettings()), [toggleSettings])
 
   // xterm's helper textarea stops keydown propagation in bubble phase; intercept Cmd/Ctrl+, in capture phase.
+  // Under Tauri on macOS the native menu owns CmdOrCtrl+, and emits `host://open-settings`, so skip the
+  // renderer capture there to avoid a double toggle (Windows/Linux Tauri builds have no menu).
   useEffect(() => {
+    if (shouldDeferSettingsShortcutToNativeMenu(isTauriRuntime(), getHostBridgeOrNull()?.platform))
+      return
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (!isSettingsShortcut(event)) return
       if (!settingsOpen && hasOpenOverlayLayer()) return
