@@ -53,13 +53,25 @@ const STRIPPED_ENV_KEYS = new Set([
   'APPLE_API_ISSUER',
   'APPLE_API_KEY_PATH',
   'ELECTRON_RUN_AS_NODE',
+  'RUSTFLAGS',
 ])
-const REQUIRED_APP_RESOURCES = [
+export const requiredAppResources = (platform = process.platform, { requireNode = true } = {}) => [
   'LICENSE',
   'THIRD_PARTY_NOTICES.md',
   'runtime/out/main/kernel/index.js',
   'runtime/out/main/cli/studio.js',
   'runtime/skills/agent-studio/SKILL.md',
+  ...(requireNode
+    ? [`runtime/node/bin/${platform === 'win32' ? 'node.exe' : 'node'}`, 'runtime/node/LICENSE']
+    : []),
+]
+export const FORBIDDEN_BINARY_NEEDLES = [
+  '/Users/',
+  'C:\\Users\\',
+  'C:\\\\Users\\\\',
+  '.agent-studio/tasks/',
+  'worktrees/',
+  '--kernel-smoke',
 ]
 
 export const parseArgs = (argv) => {
@@ -168,13 +180,67 @@ export const buildTauriArgs = ({
   ...(channel === 'beta' ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })] : []),
 ]
 
-export const buildChildEnv = ({ channel, sha, noNode = false, baseEnv = process.env }) => ({
-  ...Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !STRIPPED_ENV_KEYS.has(key))),
-  CI: '1',
-  AGENT_STUDIO_CHANNEL: channel,
-  AGENT_STUDIO_BUILD_SHA: channel === 'beta' ? sha.slice(0, 7) : sha,
-  ...(noNode ? { AGENT_STUDIO_BUNDLE_NODE: '0' } : {}),
-})
+const realpathIfExists = (path) => {
+  if (!path) return ''
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+const pathVariants = (path) => {
+  if (!path) return []
+  const abs = resolve(path)
+  const real = realpathIfExists(abs)
+  return abs === real ? [abs] : [abs, real]
+}
+
+// Cargo 1.99 stable lacks `trim-paths`; remap host toolchain and repo paths out of release binaries.
+export const buildRemapRustflags = ({
+  repoRoot = REPO_ROOT,
+  env = process.env,
+  rustcSysroot = '',
+} = {}) => {
+  const cargoHome = env.CARGO_HOME?.trim() || join(homedir(), '.cargo')
+  const sysroot =
+    rustcSysroot || execFileSync('rustc', ['--print', 'sysroot'], { encoding: 'utf8' }).trim()
+  const mappings = [
+    ...pathVariants(cargoHome).map((from) => [from, '/cargo']),
+    ...pathVariants(sysroot).map((from) => [from, '/rustup']),
+    ...pathVariants(repoRoot).map((from) => [from, '/agent-studio']),
+  ]
+  const seen = new Set()
+  const flags = []
+  for (const [from, to] of mappings) {
+    if (!from || seen.has(from)) continue
+    seen.add(from)
+    flags.push(`--remap-path-prefix=${from}=${to}`)
+  }
+  return flags
+}
+
+export const buildChildEnv = ({
+  channel,
+  sha,
+  noNode = false,
+  baseEnv = process.env,
+  remapFlags = null,
+}) => {
+  const flags = remapFlags ?? buildRemapRustflags({ env: baseEnv })
+  const existing = (baseEnv.CARGO_ENCODED_RUSTFLAGS ?? '').split('\x1f').filter(Boolean)
+  return {
+    ...Object.fromEntries(Object.entries(baseEnv).filter(([key]) => !STRIPPED_ENV_KEYS.has(key))),
+    CI: '1',
+    AGENT_STUDIO_CHANNEL: channel,
+    AGENT_STUDIO_BUILD_SHA: channel === 'beta' ? sha.slice(0, 7) : sha,
+    CARGO_ENCODED_RUSTFLAGS: [...existing, ...flags].join('\x1f'),
+    ...(noNode ? { AGENT_STUDIO_BUNDLE_NODE: '0' } : {}),
+  }
+}
+
+export const findForbiddenBinaryStrings = (buffer, needles = FORBIDDEN_BINARY_NEEDLES) =>
+  needles.filter((needle) => buffer.includes(Buffer.from(needle, 'utf8')))
 
 export const artifactFileName = (channel, version) =>
   `${CHANNELS[channel].artifactPrefix}-${version}-arm64.dmg`
@@ -210,7 +276,7 @@ const listFilesMatching = (dir, predicate) => {
   return hits
 }
 
-const verifyAppBundle = ({ appPath, channel, version }) => {
+const verifyAppBundle = ({ appPath, channel, version, requireNode = true }) => {
   if (!existsSync(appPath)) throw new Error(`Built .app not found: ${appPath}`)
   const spec = CHANNELS[channel]
   const plistPath = join(appPath, 'Contents', 'Info.plist')
@@ -225,12 +291,15 @@ const verifyAppBundle = ({ appPath, channel, version }) => {
   const binPath = join(appPath, 'Contents', 'MacOS', executable)
   const fileInfo = execFileSync('file', [binPath], { encoding: 'utf8' })
   if (!fileInfo.includes('arm64')) violations.push(`executable is not arm64: ${fileInfo.trim()}`)
+  for (const hit of findForbiddenBinaryStrings(readFileSync(binPath))) {
+    violations.push(`forbidden string in ${executable}: ${JSON.stringify(hit)}`)
+  }
   const codesign = spawnSync('codesign', ['--verify', '--strict', appPath], { encoding: 'utf8' })
   if (codesign.status !== 0) {
     violations.push(`codesign --verify --strict failed: ${(codesign.stderr || '').trim()}`)
   }
   const resourcesDir = join(appPath, 'Contents', 'Resources')
-  for (const rel of REQUIRED_APP_RESOURCES) {
+  for (const rel of requiredAppResources(process.platform, { requireNode })) {
     if (!existsSync(join(resourcesDir, rel))) violations.push(`missing Contents/Resources/${rel}`)
   }
   for (const asar of listFilesMatching(appPath, (name) => name.endsWith('.asar'))) {
@@ -352,7 +421,7 @@ const main = () => {
   if (result.status !== 0) process.exit(result.status ?? 1)
   const bundleRoot = join(REPO_ROOT, 'src-tauri', 'target', 'release', 'bundle')
   const appPath = join(bundleRoot, 'macos', `${CHANNELS[options.channel].productName}.app`)
-  verifyAppBundle({ appPath, channel: options.channel, version })
+  verifyAppBundle({ appPath, channel: options.channel, version, requireNode: !options.noNode })
   let dmgPath = null
   let dmgBytes = null
   let dmgSha256 = null
