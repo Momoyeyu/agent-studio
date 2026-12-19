@@ -40,6 +40,7 @@ import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
+import { releaseNodeSessionConflict } from './session-conflict-release.ts'
 import { clearNodeSessionForFreshStart, notifyParentSessionIssue } from './session-issue.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
@@ -714,6 +715,10 @@ export class StudioService {
     if (!node) return
     notifyParentSessionIssue(this.db, node, issue, holderName)
     this.emit.nodes(node.task_id)
+  }
+
+  async releaseSessionConflict(taskId: string, target: string): Promise<AgentNode> {
+    return releaseNodeSessionConflict(this, taskId, target)
   }
 
   async setNodeSession(
