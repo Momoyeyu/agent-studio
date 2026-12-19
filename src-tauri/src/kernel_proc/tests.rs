@@ -129,7 +129,7 @@ mod unix_boot {
             KernelBootConfig {
                 db_path: self.0.join("studio.db"),
                 studio_home: Some(self.0.clone()),
-                kernel_entry: entry,
+                kernel_entry: Ok(entry),
                 resource_dir: None,
                 base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
                 ready_timeout: Duration::from_secs(3),

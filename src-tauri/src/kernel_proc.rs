@@ -1,6 +1,7 @@
 mod child;
 mod support;
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -204,6 +205,9 @@ impl KernelManager {
         if self.is_stopping() {
             return Err(KernelError::internal("Shell is quitting"));
         }
+        // Fail before legacy cleanup and Node discovery so a broken install neither stops a working
+        // legacy daemon nor reports a misleading `node_not_found`.
+        let kernel_entry = config.kernel_entry.as_deref().map_err(Clone::clone)?;
         let cleanup_agent = loopback_http_agent(config.legacy_timeouts.rpc);
         cleanup_legacy_kernel_daemon(
             &config.db_path,
@@ -222,7 +226,7 @@ impl KernelManager {
             if self.is_stopping() {
                 return Err(KernelError::internal("Shell is quitting"));
             }
-            match self.spawn_kernel(config, &node_path, &token) {
+            match self.spawn_kernel(config, kernel_entry, &node_path, &token) {
                 Ok(url) => return Ok(KernelInfo { url, token }),
                 Err(error) if error.code == KernelErrorCode::KernelLocked => {
                     let remaining = lock_deadline.saturating_duration_since(Instant::now());
@@ -243,6 +247,7 @@ impl KernelManager {
     fn spawn_kernel(
         &self,
         config: &KernelBootConfig,
+        kernel_entry: &Path,
         node_path: &str,
         token: &str,
     ) -> Result<String, KernelError> {
@@ -258,7 +263,7 @@ impl KernelManager {
         );
         let mut command = Command::new(node_path);
         command
-            .arg(&config.kernel_entry)
+            .arg(kernel_entry)
             .env_clear()
             .envs(env)
             .stdin(Stdio::piped())
