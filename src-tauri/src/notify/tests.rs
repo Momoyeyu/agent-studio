@@ -1,0 +1,150 @@
+use super::*;
+
+fn payload() -> NotificationNavigatePayload {
+    NotificationNavigatePayload {
+        project_id: "p1".into(),
+        task_id: "t1".into(),
+        node_id: "n1".into(),
+    }
+}
+
+#[test]
+fn click_event_serializes_flattened_with_optional_payload() {
+    let plain = serde_json::to_value(NotificationClickEvent {
+        batch_id: "b-1".into(),
+        payload: None,
+    })
+    .expect("json");
+    assert_eq!(plain, serde_json::json!({ "batchId": "b-1" }));
+
+    let with_payload = serde_json::to_value(NotificationClickEvent {
+        batch_id: "b-1".into(),
+        payload: Some(payload()),
+    })
+    .expect("json");
+    assert_eq!(
+        with_payload,
+        serde_json::json!({
+            "batchId": "b-1",
+            "project_id": "p1",
+            "task_id": "t1",
+            "node_id": "n1"
+        })
+    );
+}
+
+#[test]
+fn validates_optional_navigate_payload() {
+    let valid = serde_json::json!({ "project_id": "p", "task_id": "t", "node_id": "n" });
+    assert_eq!(
+        NotificationNavigatePayload::from_value(Some(&valid)),
+        Some(NotificationNavigatePayload {
+            project_id: "p".into(),
+            task_id: "t".into(),
+            node_id: "n".into()
+        })
+    );
+    for invalid in [
+        serde_json::Value::Null,
+        serde_json::json!(42),
+        serde_json::json!({ "project_id": "p", "task_id": "t" }),
+        serde_json::json!({ "project_id": "", "task_id": "t", "node_id": "n" }),
+    ] {
+        assert_eq!(
+            NotificationNavigatePayload::from_value(Some(&invalid)),
+            None,
+            "{invalid}"
+        );
+    }
+    assert_eq!(NotificationNavigatePayload::from_value(None), None);
+}
+
+#[test]
+fn clicks_during_settling_flush_in_order_with_persisted_payload() {
+    let queue = ClickQueue::default();
+    queue.remember_payload("b1", payload());
+    assert_eq!(queue.enqueue_or_emit("b1".into()), ClickDelivery::Queued);
+    let generation = queue.on_page_load_finished().expect("settling");
+    // Arriving after `Finished` but before the settle delay must NOT emit early.
+    assert_eq!(queue.enqueue_or_emit("b2".into()), ClickDelivery::Queued);
+    assert_eq!(
+        queue.finish_settling(generation),
+        vec![
+            QueuedClick {
+                batch_id: "b1".into(),
+                payload: Some(payload())
+            },
+            QueuedClick {
+                batch_id: "b2".into(),
+                payload: None
+            },
+        ]
+    );
+    assert_eq!(queue.enqueue_or_emit("b3".into()), ClickDelivery::EmitNow);
+}
+
+#[test]
+fn reload_during_settling_discards_stale_flush_and_keeps_clicks_for_new_load() {
+    let queue = ClickQueue::default();
+    queue.enqueue_or_emit("b1".into());
+    let first = queue.on_page_load_finished().expect("first");
+    queue.enqueue_or_emit("b2".into());
+    queue.on_page_load_started();
+    assert!(
+        queue.finish_settling(first).is_empty(),
+        "stale generation must not flush"
+    );
+    assert_eq!(queue.enqueue_or_emit("b3".into()), ClickDelivery::Queued);
+    let second = queue.on_page_load_finished().expect("second");
+    assert_ne!(first, second);
+    let ids: Vec<String> = queue
+        .finish_settling(second)
+        .into_iter()
+        .map(|click| click.batch_id)
+        .collect();
+    assert_eq!(ids, vec!["b1", "b2", "b3"]);
+}
+
+#[test]
+fn queue_and_payload_store_are_bounded_fifo() {
+    let queue = ClickQueue::default();
+    for index in 0..(MAX_PENDING_CLICKS + 5) {
+        queue.enqueue_or_emit(format!("b{index}"));
+    }
+    let generation = queue.on_page_load_finished().expect("settling");
+    let drained = queue.finish_settling(generation);
+    assert_eq!(drained.len(), MAX_PENDING_CLICKS);
+    assert_eq!(
+        drained.first().map(|click| click.batch_id.as_str()),
+        Some("b5")
+    );
+
+    for index in 0..(MAX_REMEMBERED_PAYLOADS + 3) {
+        let mut item = payload();
+        item.node_id = format!("n{index}");
+        queue.remember_payload(&format!("p{index}"), item);
+    }
+    queue.remember_payload("p3", payload());
+    queue.on_page_load_started();
+    queue.enqueue_or_emit("p0".into());
+    queue.enqueue_or_emit("p3".into());
+    let next = queue.on_page_load_finished().expect("settling");
+    let flushed = queue.finish_settling(next);
+    assert_eq!(flushed[0].payload, None, "oldest payload evicted");
+    assert_eq!(
+        flushed[1].payload,
+        Some(payload()),
+        "re-remembered payload kept"
+    );
+}
+
+#[test]
+fn maps_permission_states_to_web_values() {
+    assert_eq!(map_permission_state(PermissionState::Granted), "granted");
+    assert_eq!(map_permission_state(PermissionState::Denied), "denied");
+    assert_eq!(map_permission_state(PermissionState::Prompt), "default");
+    assert_eq!(
+        map_permission_state(PermissionState::PromptWithRationale),
+        "default"
+    );
+}
