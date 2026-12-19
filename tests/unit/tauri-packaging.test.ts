@@ -57,7 +57,16 @@ interface PackageTauriModule {
     sha: string
     noNode?: boolean
     baseEnv?: NodeJS.ProcessEnv
+    remapFlags?: string[] | null
   }) => Record<string, string | undefined>
+  buildRemapRustflags: (input?: {
+    repoRoot?: string
+    env?: NodeJS.ProcessEnv
+    rustcSysroot?: string
+  }) => string[]
+  findForbiddenBinaryStrings: (buffer: Buffer, needles?: string[]) => string[]
+  requiredAppResources: (platform?: NodeJS.Platform, opts?: { requireNode?: boolean }) => string[]
+  FORBIDDEN_BINARY_NEEDLES: string[]
   artifactFileName: (channel: string, version: string) => string
 }
 
@@ -306,12 +315,19 @@ describe('tauri packaging script contract', () => {
       APPLE_API_KEY_PATH: '/tmp/key.p8',
       ELECTRON_RUN_AS_NODE: '1',
     }
-    const env = pkgMod.buildChildEnv({ channel: 'beta', sha: TEST_SHA, noNode: true, baseEnv })
+    const env = pkgMod.buildChildEnv({
+      channel: 'beta',
+      sha: TEST_SHA,
+      noNode: true,
+      baseEnv,
+      remapFlags: ['--remap-path-prefix=/repo=/agent-studio'],
+    })
     expect(env).toEqual({
       PATH: '/usr/bin',
       CI: '1',
       AGENT_STUDIO_CHANNEL: 'beta',
       AGENT_STUDIO_BUILD_SHA: 'abc1234',
+      CARGO_ENCODED_RUSTFLAGS: '--remap-path-prefix=/repo=/agent-studio',
       AGENT_STUDIO_BUNDLE_NODE: '0',
     })
     expect(pkgMod.parseArgs([])).toEqual({
@@ -323,6 +339,77 @@ describe('tauri packaging script contract', () => {
     })
     expect(() => pkgMod.parseArgs(['--channel', 'canary'])).toThrow(/Unsupported channel/)
     expect(() => pkgMod.parseArgs(['--bundles', 'nsis'])).toThrow(/Unsupported bundles/)
+  })
+
+  it('injects \\x1f-joined CARGO_ENCODED_RUSTFLAGS remapping cargo home, sysroot, and repo root', () => {
+    const flags = pkgMod.buildRemapRustflags({
+      repoRoot: REPO_ROOT,
+      env: { CARGO_HOME: join(REPO_ROOT, 'package.json') },
+      rustcSysroot: join(REPO_ROOT, 'src-tauri'),
+    })
+    expect(flags.some((f) => f.endsWith('=/cargo'))).toBe(true)
+    expect(flags.some((f) => f.endsWith('=/rustup'))).toBe(true)
+    expect(flags.some((f) => f.endsWith('=/agent-studio'))).toBe(true)
+    const env = pkgMod.buildChildEnv({
+      channel: 'stable',
+      sha: TEST_SHA,
+      baseEnv: {
+        PATH: '/usr/bin',
+        RUSTFLAGS: '-C debuginfo=2',
+        CARGO_ENCODED_RUSTFLAGS: '--cfg\x1fexisting',
+      },
+      remapFlags: flags,
+    })
+    expect(env.RUSTFLAGS).toBeUndefined()
+    const encoded = env.CARGO_ENCODED_RUSTFLAGS?.split('\x1f') ?? []
+    expect(encoded.slice(0, 2)).toEqual(['--cfg', 'existing'])
+    expect(encoded.slice(2)).toEqual(flags)
+    const realFlags = pkgMod.buildRemapRustflags({ repoRoot: REPO_ROOT })
+    expect(realFlags).toContain(
+      `--remap-path-prefix=${realpathSync.native(REPO_ROOT)}=/agent-studio`
+    )
+  })
+
+  it('rejects host paths, worktree/task paths, and --kernel-smoke in the release binary', () => {
+    expect(pkgMod.FORBIDDEN_BINARY_NEEDLES).toEqual(
+      expect.arrayContaining([
+        '/Users/',
+        'C:\\Users\\',
+        '.agent-studio/tasks/',
+        'worktrees/',
+        '--kernel-smoke',
+      ])
+    )
+    for (const needle of [
+      '/Users/alice/repo',
+      'C:\\Users\\alice\\repo',
+      '.agent-studio/tasks/abc',
+      'worktrees/rel-v080',
+      '--kernel-smoke',
+    ]) {
+      expect(
+        pkgMod.findForbiddenBinaryStrings(Buffer.from(`prefix\0${needle}\0suffix`))
+      ).not.toEqual([])
+    }
+    expect(
+      pkgMod.findForbiddenBinaryStrings(
+        Buffer.from(
+          '/agent-studio/src-tauri../out/main/kernel/index.js\0/cargo/registry\0/rustup/src'
+        )
+      )
+    ).toEqual([])
+  })
+
+  it('requires the bundled Node binary and LICENSE in packaged app resources', () => {
+    expect(pkgMod.requiredAppResources('darwin')).toEqual(
+      expect.arrayContaining(['runtime/node/bin/node', 'runtime/node/LICENSE'])
+    )
+    expect(pkgMod.requiredAppResources('win32')).toEqual(
+      expect.arrayContaining(['runtime/node/bin/node.exe', 'runtime/node/LICENSE'])
+    )
+    expect(pkgMod.requiredAppResources('darwin', { requireNode: false })).not.toContain(
+      'runtime/node/bin/node'
+    )
   })
 
   it('refuses Applications dirs, stable and beta data dirs, and their subdirectories', () => {
