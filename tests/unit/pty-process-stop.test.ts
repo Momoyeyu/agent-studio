@@ -13,6 +13,16 @@ const TASK_ID = '11111111-1111-4111-8111-111111111111'
 const SESSION_ID = '22222222-2222-4222-8222-222222222222'
 const SANDBOX_PREFIX = 'as-stoprace-'
 
+const withPlatform = async <T>(platform: NodeJS.Platform, run: () => Promise<T>): Promise<T> => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+  try {
+    return await run()
+  } finally {
+    if (descriptor) Object.defineProperty(process, 'platform', descriptor)
+  }
+}
+
 const createScriptedProc = () => {
   const exitListeners: Array<(event: { exitCode: number; signal?: number }) => void> = []
   const kill = vi.fn()
@@ -274,38 +284,40 @@ describe('PtyProcessSupervisor real-exit stop semantics (BUG-V079-03)', () => {
       spawnCount += 1
       return spawnCount === 1 ? first.proc : hung.proc
     })
-    await pty.start(worker.id)
+    await withPlatform('linux', async () => {
+      await pty.start(worker.id)
 
-    let stopped = false
-    const stopping = pty.stop(worker.id).then(() => {
-      stopped = true
+      let stopped = false
+      const stopping = pty.stop(worker.id).then(() => {
+        stopped = true
+      })
+      await vi.advanceTimersByTimeAsync(1499)
+      expect(stopped).toBe(false)
+      expect(first.kill).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(first.kill).toHaveBeenCalledTimes(2)
+      expect(first.kill).toHaveBeenLastCalledWith('SIGKILL')
+      expect(stopped).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(300)
+      first.emitExit(0)
+      await stopping
+      expect(stopped).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+
+      await pty.start(worker.id)
+      let hungStopped = false
+      const hungStopping = pty.stop(worker.id).then(() => {
+        hungStopped = true
+      })
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(hungStopped).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await hungStopping
+      expect(hungStopped).toBe(true)
+      expect(hung.kill).toHaveBeenLastCalledWith('SIGKILL')
+      expect(vi.getTimerCount()).toBe(0)
     })
-    await vi.advanceTimersByTimeAsync(1499)
-    expect(stopped).toBe(false)
-    expect(first.kill).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(first.kill).toHaveBeenCalledTimes(2)
-    expect(first.kill).toHaveBeenLastCalledWith('SIGKILL')
-    expect(stopped).toBe(false)
-
-    await vi.advanceTimersByTimeAsync(300)
-    first.emitExit(0)
-    await stopping
-    expect(stopped).toBe(true)
-    expect(vi.getTimerCount()).toBe(0)
-
-    await pty.start(worker.id)
-    let hungStopped = false
-    const hungStopping = pty.stop(worker.id).then(() => {
-      hungStopped = true
-    })
-    await vi.advanceTimersByTimeAsync(2499)
-    expect(hungStopped).toBe(false)
-    await vi.advanceTimersByTimeAsync(1)
-    await hungStopping
-    expect(hungStopped).toBe(true)
-    expect(hung.kill).toHaveBeenLastCalledWith('SIGKILL')
-    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('(d) stopGracefully waits for real exit after SIGKILL on POSIX and Windows and clears timers', async () => {
@@ -319,24 +331,24 @@ describe('PtyProcessSupervisor real-exit stop semantics (BUG-V079-03)', () => {
     })
     await pty.start(worker.id)
 
-    let posixStopped = false
-    const posixStop = pty.stop(worker.id, { graceful: true, waitMs: 500 }).then(() => {
-      posixStopped = true
+    await withPlatform('linux', async () => {
+      let posixStopped = false
+      const posixStop = pty.stop(worker.id, { graceful: true, waitMs: 500 }).then(() => {
+        posixStopped = true
+      })
+      expect(posixProc.kill).toHaveBeenCalledWith('SIGTERM')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(posixProc.kill).toHaveBeenLastCalledWith('SIGKILL')
+      expect(posixStopped).toBe(false)
+      await vi.advanceTimersByTimeAsync(200)
+      posixProc.emitExit(0)
+      await posixStop
+      expect(posixStopped).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
     })
-    expect(posixProc.kill).toHaveBeenCalledWith('SIGTERM')
-    await vi.advanceTimersByTimeAsync(500)
-    expect(posixProc.kill).toHaveBeenLastCalledWith('SIGKILL')
-    expect(posixStopped).toBe(false)
-    await vi.advanceTimersByTimeAsync(200)
-    posixProc.emitExit(0)
-    await posixStop
-    expect(posixStopped).toBe(true)
-    expect(vi.getTimerCount()).toBe(0)
 
     await pty.start(worker.id)
-    const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform')
-    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
-    try {
+    await withPlatform('win32', async () => {
       let winStopped = false
       const winStop = pty.stop(worker.id, { graceful: true, waitMs: 500 }).then(() => {
         winStopped = true
@@ -350,8 +362,6 @@ describe('PtyProcessSupervisor real-exit stop semantics (BUG-V079-03)', () => {
       await winStop
       expect(winStopped).toBe(true)
       expect(vi.getTimerCount()).toBe(0)
-    } finally {
-      if (platformDescriptor) Object.defineProperty(process, 'platform', platformDescriptor)
-    }
+    })
   })
 })
