@@ -67,7 +67,7 @@ export interface WaitForPromptOptions {
 export interface SubmitPromptNowOptions {
   verifySubmit?: boolean
   autoRecovery?: boolean
-  resolveSubmitKey?: () => string
+  resolveSubmitKey?: () => string | Promise<string>
   // Check for interactive dialogs before paste and before the submit key without the verify sleep.
   guardBlocker?: boolean
 }
@@ -415,7 +415,7 @@ export class NodeInputWriter {
         if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
         const blocker = guardBlocker ? this.currentBlocker() : null
         if (blocker) return { blockedBy: blocker, pasted: true }
-        const submitKey = options.resolveSubmitKey?.() ?? '\r'
+        const submitKey = (await options.resolveSubmitKey?.()) ?? '\r'
         if (submitKey) this.target.write(submitKey)
         submitted = true
         this.target.onPromptSubmitted?.(singleLine, { autoRecovery: options.autoRecovery })
@@ -429,7 +429,7 @@ export class NodeInputWriter {
       const beforeCrBlocker = guardBlocker ? this.currentBlocker() : null
       if (beforeCrBlocker) return { blockedBy: beforeCrBlocker, pasted: true }
       beforeEnterLen = this.target.getOutputLength()
-      const submitKey = options.resolveSubmitKey?.() ?? '\r'
+      const submitKey = (await options.resolveSubmitKey?.()) ?? '\r'
       if (submitKey) this.target.write(submitKey)
       submitted = true
       this.target.onPromptSubmitted?.(clean, { autoRecovery: options.autoRecovery })
