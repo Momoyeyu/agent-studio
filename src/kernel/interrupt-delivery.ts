@@ -1,37 +1,80 @@
 import {
   DEFAULT_STOP_TIMEOUT_MS,
   type InterruptCapability,
+  type InterruptOutcome,
   resolveInterruptCapability,
 } from '../shared/interrupt.ts'
-import { isCurrentLiveNode, type LiveNode, type LiveNodeLookup } from './pty-types.ts'
+import type { SubmitPromptNowResult } from './input-writer.ts'
+import type { InteractivePromptMatch } from './interaction-labels.ts'
+import type { PtyReadinessMonitor } from './pty-readiness.ts'
+import {
+  clearComposing,
+  FLUSH_AFTER_SUBMIT_MS,
+  INTERRUPT_RECHECK_MS,
+  isCurrentLiveNode,
+  type LiveNode,
+  type LiveNodeLookup,
+} from './pty-types.ts'
 
-const SETTLE_POLL_MS = 80
+const SETTLE_POLL_MS = 60
 const UNKNOWN_CLI_SETTLE_MS = 500
 const CONDITIONAL_STOP_RETRY_MS = 1500
-// Right after a submit the CLI may not have painted its busy frame yet; treat a just-submitted
-// running node as busy so an immediate interrupt does not mistake the stale composer for idle.
+// A just-submitted turn may not have painted its busy frame yet: wait briefly for explicit busy
+// evidence before sending Ctrl-S (longer) or Esc (shorter, so finished fast turns get no Esc).
 export const RECENT_SUBMIT_BUSY_MS = 800
+const FAST_TURN_GRACE_MS = 200
 
 export type UrgentAction = 'steered' | 'interrupted' | 'submitted' | 'blocked'
-export type QueuedReason = 'user_typing' | 'interaction_blocked' | 'still_busy' | 'preempted'
+export type QueuedReason =
+  | 'user_typing'
+  | 'interaction_blocked'
+  | 'pasted_before_blocker'
+  | 'still_busy'
+  | 'preempted'
 
 export interface SubmitPromptOutcome {
   delivery: 'delivered' | 'queued'
   action?: UrgentAction
   reason?: QueuedReason
-  // True once bytes reached the PTY (e.g. native CLI queue fallback), so Studio must not re-defer.
+  // True once bytes reached the PTY (native CLI queue fallback or unsubmitted paste before a
+  // dialog), so Studio must not blindly re-defer and duplicate the prompt.
   written?: boolean
 }
 
 export interface UrgentSubmitOptions {
   readyTimeoutMs?: number
+  strictReady?: boolean
+  settleMs?: number
   verifySubmit?: boolean
   onSending?: () => void
   onBlockerChange?: (reason: string | null) => void
+  onDelivered?: () => void
+  onFailed?: (error: unknown) => void
+  onOutcome?: (outcome: SubmitPromptOutcome) => void
+}
+
+interface UrgentDeferredQueue {
+  defer: (
+    liveNode: LiveNode,
+    text: string,
+    callbacks: UrgentSubmitOptions,
+    reason: QueuedReason,
+    delayMs: number | null
+  ) => 'queued'
+  scheduleFlush: (nodeId: string, delayMs: number) => void
+}
+
+export interface UrgentInputHost {
+  live: LiveNodeLookup
+  deferred: UrgentDeferredQueue
+  readiness: Pick<PtyReadinessMonitor, 'evaluateScreenStatus' | 'scheduleQuietCheck'>
+  isUserTyping: (nodeId: string) => boolean
+  clearSubmittedDraft: (liveNode: LiveNode) => void
+  markSubmitted: (nodeId: string, liveNode: LiveNode) => void
 }
 
 interface ScreenState {
-  prompt: { label: string } | null
+  prompt: InteractivePromptMatch | null
   busy: boolean
   ready: boolean
 }
@@ -43,18 +86,15 @@ export const isRecentlySubmitted = (liveNode: LiveNode): boolean =>
   liveNode.lastSubmitAt > 0 &&
   Date.now() - liveNode.lastSubmitAt < RECENT_SUBMIT_BUSY_MS
 
-const isBusyState = (
-  liveNode: LiveNode,
-  state: ScreenState,
-  includeRecentSubmit = false
-): boolean =>
+const isBusyState = (liveNode: LiveNode, state: ScreenState): boolean =>
   !state.prompt &&
-  (state.busy ||
-    (!state.ready && liveNode.status === 'running') ||
-    (includeRecentSubmit && isRecentlySubmitted(liveNode)))
+  (state.busy || (!state.ready && liveNode.status === 'running' && liveNode.lastSubmitAt > 0))
 
 const isLive = (live: LiveNodeLookup, liveNode: LiveNode): boolean =>
   isCurrentLiveNode(live, liveNode) && !liveNode.userStopped
+
+const usesNonEnterSteer = (capability: InterruptCapability): boolean =>
+  capability.busy_delivery === 'steer' && (capability.steer_keys ?? '\r') !== '\r'
 
 const waitForSettled = async (
   live: LiveNodeLookup,
@@ -64,18 +104,31 @@ const waitForSettled = async (
   const startedAt = Date.now()
   const deadline = startedAt + Math.max(0, timeoutMs)
   const hasPromptRule = Boolean(liveNode.capabilities?.prompt_ready)
-  let everBusy = false
   while (isLive(live, liveNode)) {
     const state = liveNode.writer.screenState()
     if (state.prompt) return 'blocked'
     if (state.ready && !state.busy) return 'ready'
-    everBusy = everBusy || state.busy
     const elapsed = Date.now() - startedAt
     if (!hasPromptRule && !state.busy && elapsed >= UNKNOWN_CLI_SETTLE_MS) return 'ready'
-    if (Date.now() >= deadline) return everBusy ? 'busy' : 'timeout'
+    if (Date.now() >= deadline) return state.busy ? 'busy' : 'timeout'
     await sleep(SETTLE_POLL_MS)
   }
   throw new Error('Agent is not running; start it first')
+}
+
+const waitForBusyEvidence = async (
+  live: LiveNodeLookup,
+  liveNode: LiveNode,
+  maxMs: number
+): Promise<ScreenState> => {
+  const deadline = Date.now() + maxMs
+  let state = liveNode.writer.screenState()
+  while (isLive(live, liveNode) && !state.busy && !state.prompt && Date.now() < deadline) {
+    await sleep(40)
+    state = liveNode.writer.screenState()
+  }
+  if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
+  return state
 }
 
 const blockedOutcome = (
@@ -84,6 +137,20 @@ const blockedOutcome = (
 ): SubmitPromptOutcome => {
   options.onBlockerChange?.(blocker)
   return { delivery: 'queued', action: 'blocked', reason: 'interaction_blocked', written: false }
+}
+
+const mapBlockedSubmit = (
+  options: UrgentSubmitOptions,
+  result: SubmitPromptNowResult
+): SubmitPromptOutcome => {
+  if (!result.pasted) return blockedOutcome(options, result.blockedBy)
+  options.onBlockerChange?.(result.blockedBy)
+  return {
+    delivery: 'queued',
+    action: 'blocked',
+    reason: 'pasted_before_blocker',
+    written: true,
+  }
 }
 
 const submitNow = async (
@@ -95,8 +162,11 @@ const submitNow = async (
 ): Promise<SubmitPromptOutcome> => {
   options.onBlockerChange?.(null)
   options.onSending?.()
-  const result = await liveNode.writer.submitPromptNow(text, { verifySubmit: options.verifySubmit })
-  if (result.blockedBy) return blockedOutcome(options, result.blockedBy)
+  const result = await liveNode.writer.submitPromptNow(text, {
+    verifySubmit: options.verifySubmit,
+    guardBlocker: true,
+  })
+  if (result.blockedBy) return mapBlockedSubmit(options, result)
   markSubmitted()
   return { delivery: 'delivered', action, written: true }
 }
@@ -109,17 +179,23 @@ const steerBusy = async (
   markSubmitted: () => void
 ): Promise<SubmitPromptOutcome> => {
   const steerKeys = capability.steer_keys ?? '\r'
+  const needsExplicitBusy = usesNonEnterSteer(capability)
   let steered = false
   options.onBlockerChange?.(null)
   options.onSending?.()
   const result = await liveNode.writer.submitPromptNow(text, {
     verifySubmit: options.verifySubmit,
+    guardBlocker: true,
     resolveSubmitKey: () => {
-      steered = isBusyState(liveNode, liveNode.writer.screenState())
+      const state = liveNode.writer.screenState()
+      if (state.prompt) return ''
+      // Non-Enter steer chords (e.g. Ctrl-S) require explicit busy evidence so the TUI is
+      // definitely in raw mode (no IXON XOFF risk) and still mid-turn.
+      steered = needsExplicitBusy ? state.busy : isBusyState(liveNode, state)
       return steered ? steerKeys : '\r'
     },
   })
-  if (result.blockedBy) return blockedOutcome(options, result.blockedBy)
+  if (result.blockedBy) return mapBlockedSubmit(options, result)
   markSubmitted()
   return { delivery: 'delivered', action: steered ? 'steered' : 'submitted', written: true }
 }
@@ -137,10 +213,16 @@ const interruptThenSubmit = async (
   await writer.sendInterruptKeys(capability)
   let settled = await waitForSettled(live, liveNode, timeoutMs)
   // A first Esc may only dismiss an autocomplete popup, overlay, or shell mode while the turn keeps
-  // running. Retry once only while the screen is still busy, never against an idle prompt.
+  // running. Retry once only if the screen is busy right now, never against an idle prompt.
   if (settled === 'busy' && capability.stop_keys.length === 1) {
-    await writer.sendInterruptKeys(capability)
-    settled = await waitForSettled(live, liveNode, CONDITIONAL_STOP_RETRY_MS)
+    const current = writer.screenState()
+    if (current.prompt) return blockedOutcome(options, current.prompt.label)
+    if (current.busy) {
+      await writer.sendInterruptKeys(capability)
+      settled = await waitForSettled(live, liveNode, CONDITIONAL_STOP_RETRY_MS)
+    } else {
+      settled = current.ready ? 'ready' : 'timeout'
+    }
   }
   if (settled === 'blocked') return blockedOutcome(options, writer.currentBlocker())
   if (settled === 'ready' || settled === 'timeout') {
@@ -150,7 +232,8 @@ const interruptThenSubmit = async (
   // never lost, and report queued/still_busy instead of claiming a successful interrupt.
   options.onBlockerChange?.(null)
   options.onSending?.()
-  await writer.submitPromptNow(text)
+  const fallback = await writer.submitPromptNow(text, { guardBlocker: true })
+  if (fallback.blockedBy) return mapBlockedSubmit(options, fallback)
   markSubmitted()
   return { delivery: 'queued', action: 'submitted', reason: 'still_busy', written: true }
 }
@@ -172,14 +255,22 @@ export const deliverUrgentPrompt = (input: {
     let didInterrupt = false
     try {
       const capability = resolveInterruptCapability(liveNode.capabilities)
-      const initial = writer.screenState()
-      if (initial.prompt) return blockedOutcome(options, initial.prompt.label)
+      let state = writer.screenState()
+      if (state.prompt) return blockedOutcome(options, state.prompt.label)
 
-      if (!isBusyState(liveNode, initial, true)) {
-        const settled =
-          initial.ready && !isRecentlySubmitted(liveNode)
-            ? 'ready'
-            : await waitForSettled(live, liveNode, options.readyTimeoutMs ?? 8000)
+      if (!state.busy && isRecentlySubmitted(liveNode)) {
+        state = await waitForBusyEvidence(
+          live,
+          liveNode,
+          usesNonEnterSteer(capability) ? RECENT_SUBMIT_BUSY_MS : FAST_TURN_GRACE_MS
+        )
+        if (state.prompt) return blockedOutcome(options, state.prompt.label)
+      }
+
+      if (!isBusyState(liveNode, state)) {
+        const settled = state.ready
+          ? 'ready'
+          : await waitForSettled(live, liveNode, options.readyTimeoutMs ?? 8000)
         if (settled === 'blocked') return blockedOutcome(options, writer.currentBlocker())
         if (settled === 'ready' || settled === 'timeout') {
           return await submitNow(liveNode, text, options, markSubmitted, 'submitted')
@@ -194,4 +285,68 @@ export const deliverUrgentPrompt = (input: {
       onFinish(didInterrupt)
     }
   })
+}
+
+const flushDeferredIfIdle = (host: UrgentInputHost, liveNode: LiveNode): void => {
+  if (liveNode.deferredPrompts.length > 0 && !host.isUserTyping(liveNode.nodeId)) {
+    host.deferred.scheduleFlush(liveNode.nodeId, FLUSH_AFTER_SUBMIT_MS)
+  }
+}
+
+export const submitUrgentPrompt = async (
+  host: UrgentInputHost,
+  nodeId: string,
+  liveNode: LiveNode,
+  text: string,
+  options: UrgentSubmitOptions
+): Promise<'delivered' | 'queued'> => {
+  host.clearSubmittedDraft(liveNode)
+  liveNode.userTyping = false
+  clearComposing(liveNode)
+  liveNode.writer.preemptWaits()
+  const outcome = await deliverUrgentPrompt({
+    live: host.live,
+    liveNode,
+    text,
+    options,
+    markSubmitted: () => host.markSubmitted(nodeId, liveNode),
+    onFinish: (didInterrupt) => {
+      if (!isLive(host.live, liveNode)) return
+      if (didInterrupt) host.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)
+      flushDeferredIfIdle(host, liveNode)
+    },
+  })
+  if (outcome.delivery === 'queued' && !outcome.written) {
+    return host.deferred.defer(
+      liveNode,
+      text,
+      options,
+      outcome.reason ?? 'interaction_blocked',
+      500
+    )
+  }
+  options.onOutcome?.(outcome)
+  return outcome.delivery
+}
+
+export const interruptLiveNode = async (
+  host: UrgentInputHost,
+  nodeId: string
+): Promise<InterruptOutcome> => {
+  const liveNode = host.live.get(nodeId)
+  if (!liveNode || liveNode.userStopped) return 'not_running'
+  liveNode.writer.preemptWaits()
+  const outcome = await liveNode.writer.interrupt({
+    assumeBusy: () => isRecentlySubmitted(liveNode),
+  })
+  if (!isLive(host.live, liveNode)) return 'not_running'
+  if (outcome === 'interrupted' || outcome === 'still_busy') {
+    liveNode.userDraftChars = 0
+    liveNode.userTyping = false
+    clearComposing(liveNode)
+  }
+  host.readiness.evaluateScreenStatus(nodeId, liveNode, 'quiet')
+  host.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)
+  if (outcome !== 'blocked') flushDeferredIfIdle(host, liveNode)
+  return outcome
 }
