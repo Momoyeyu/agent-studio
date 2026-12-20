@@ -920,6 +920,39 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
     })
   }, 30_000)
 
+  it('steers a busy Kimi node showing the queued-message panel (no spinner) instead of downgrading to Enter', async () => {
+    await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
+      const { taskId, worker, rootId } = await startBusyWorker('fake-kimi')
+      // A human Chat direct send writes immediately while busy, so fake-cli queues it via Enter
+      // and replaces its moon/braille spinner with the queue panel (real Kimi 2.10.1 behavior).
+      const direct = await kernel.service.send({
+        task_id: taskId,
+        from_node_id: null,
+        targets: [worker.id],
+        kind: 'user',
+        body: 'HUMAN_QUEUED_NOTE',
+      })
+      expect(direct[0]?.delivery).toBe('delivered')
+      await waitFor(() => peekWorker(worker.id).includes('↑ to edit · ctrl-s to steer immediately'))
+      expect(peekWorker(worker.id)).toContain('QUEUED[worker] via=enter')
+      expect(kernel.db.getNode(worker.id)?.status).toBe('running')
+
+      const stdout = await runCli(rootId, [
+        'interrupt',
+        worker.id,
+        '--message',
+        'URGENT_OVER_QUEUE_PANEL',
+      ])
+      expect(stdout).toMatch(/^Steered worker \(.*\): message delivered into the running turn$/)
+      await waitFor(() => peekWorker(worker.id).includes('URGENT_OVER_QUEUE_PANEL'))
+      const screen = peekWorker(worker.id)
+      expect(screen).toMatch(/STEERED\[worker\] via=ctrl-s .*URGENT_OVER_QUEUE_PANEL/)
+      expect(screen).not.toMatch(/QUEUED\[worker\] via=enter .*URGENT_OVER_QUEUE_PANEL/)
+      expect(screen).not.toContain('ESC[worker]')
+      expect(screen).not.toContain('IDLE_ESC')
+    })
+  }, 30_000)
+
   it('covers send --interrupt and Chat/GUI urgent send on busy Kimi, preempts a waiting normal send, and keeps normal send non-steering', async () => {
     await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
       const { taskId, rootId, worker } = await startBusyWorker('fake-kimi-finite')

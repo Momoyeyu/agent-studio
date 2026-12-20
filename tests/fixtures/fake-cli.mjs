@@ -33,8 +33,25 @@ let idleEscCount = 0
 let totalEscCount = 0
 let steerCount = 0
 const busyLog = []
+const busyQueue = []
 
 const BRAILLE_FRAMES = ['⢿', '⣻', '⣽', '⣾', '⣷', '⣯', '⣟', '⡿']
+const MOON_FRAMES = ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘']
+const KIMI_BOX_WIDTH = 76
+
+// Mirrors real Kimi Code fullscreen: busy chrome (moon/braille spinner, or the queued-message
+// panel that replaces it) directly above a rounded composer box, status bar, and context line.
+const kimiScreen = (busyChrome, draftLine = '') => {
+  const inner = `> ${draftLine}`.slice(0, KIMI_BOX_WIDTH - 2).padEnd(KIMI_BOX_WIDTH - 2)
+  return [
+    ...busyChrome,
+    ` ╭${'─'.repeat(KIMI_BOX_WIDTH)}╮`,
+    ` │ ${inner}│`,
+    ` ╰${'─'.repeat(KIMI_BOX_WIDTH)}╯`,
+    ' Never Ask  Fake Model thinking: max  …/work  v0.4.1-dev',
+    `${' '.repeat(48)}context: 3% (26.8k/1M)`,
+  ].join('\r\n')
+}
 
 const renderFamilyReady = () => {
   const history = busyLog.length > 0 ? `${busyLog.slice(-20).join('\r\n')}\r\n` : ''
@@ -55,7 +72,9 @@ const enableRawMode = () => {
 }
 
 const familyIdleScreen = () => {
-  if (family === 'kimi') return `FAKE READY ${name}\r\n│ > Type a message │`
+  if (family === 'kimi') {
+    return `FAKE READY ${name}\r\n  Worked for 1s · done 1:00 PM\r\n${kimiScreen([])}`
+  }
   if (family === 'opencode') return `FAKE READY ${name}\r\n> Ask anything\r\n  ctrl+p commands`
   if (family === 'qwen' || family === 'gemini') {
     return `FAKE READY ${name}\r\n│ > Type your message │`
@@ -67,7 +86,21 @@ const familyBusyScreen = () => {
   const frame = BRAILLE_FRAMES[busyTick % BRAILLE_FRAMES.length]
   const draftLine = busyDraft.replace(/\r?\n/g, ' ')
   if (family === 'kimi') {
-    return `${frame} Thinking... ${busyTick}s\r\nPress Ctrl+C to interrupt\r\n│ > ${draftLine} │`
+    if (busyQueue.length > 0) {
+      return kimiScreen(
+        [
+          ` ${'─'.repeat(KIMI_BOX_WIDTH + 2)}`,
+          ...busyQueue.map((q) => `   ❯ ${q.slice(0, 60)}`),
+          '   ↑ to edit · ctrl-s to steer immediately',
+        ],
+        draftLine
+      )
+    }
+    const spinner =
+      busyTick % 2 === 0
+        ? `  ${MOON_FRAMES[Math.floor(busyTick / 2) % MOON_FRAMES.length]} · Tip: /init: generate AGENTS.md`
+        : `  ${frame} Working for ${busyTick}s · Tip: ctrl-s to add guidance without waiting for the turn to finish`
+    return kimiScreen([spinner], draftLine)
   }
   if (family === 'opencode') {
     const hint = busyEscArmedAt > 0 ? 'esc again to interrupt' : 'esc interrupt'
@@ -99,6 +132,7 @@ const enterReady = () => {
   mode = 'ready'
   buffer = ''
   draft = ''
+  busyQueue.length = 0
   readyInPaste = false
   selectedIndex = 0
   if (family) {
@@ -123,6 +157,7 @@ const handleFamilyBusySubmit = (via) => {
     (family === 'kimi' && via === 'ctrl-s') || (family === 'qwen' && via === 'enter')
   if (nativeSteer) {
     steerCount += 1
+    busyQueue.length = 0
     busyLog.push(`STEERED[${name}] via=${via} ${line}`)
     const endAfter = Math.max(0, Number(process.env.FAKE_CLI_END_AFTER_STEERS ?? 0) || 0)
     if (endAfter > 0 && steerCount >= endAfter) {
@@ -134,6 +169,7 @@ const handleFamilyBusySubmit = (via) => {
     return
   }
   busyLog.push(`QUEUED[${name}] via=${via} ${line}`)
+  if (family === 'kimi') busyQueue.push(line)
   renderFamilyBusy()
 }
 
@@ -211,6 +247,7 @@ const enterBusy = () => {
     enableRawMode()
     mode = 'busy'
     busyDraft = ''
+    busyQueue.length = 0
     busyInPaste = false
     busyEscCount = 0
     busyEscArmedAt = 0
