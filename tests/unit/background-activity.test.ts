@@ -481,4 +481,230 @@ describe('detectBackgroundActivity', () => {
       expect(hasBackgroundActivity(viewport, capabilities), label).toBe(expected)
     }
   })
+
+  it('B1/#11: matches Claude monitor, list, and no-done still-running rows plus narrow wraps', () => {
+    const footer = ['  ? for shortcuts']
+    const active = [
+      claudeScreen(
+        ['⏺ Monitor armed.', '✻ Baked for 5s · done 2:21 PM · 1 monitor still running'],
+        footer
+      ),
+      claudeScreen(['⏺ ok', '✻ Sautéed for 0s · done 1:50 AM · 1 monitor still running'], footer),
+      claudeScreen(
+        ['⏺ ok', '✻ Worked for 1m 11s · done 2:54 PM · 1 shell, 1 monitor still running'],
+        footer
+      ),
+      claudeScreen(
+        ['⏺ ok', '✻ Churned for 9s · done 2:54 PM · 1 shell, 2 monitors still running'],
+        footer
+      ),
+      claudeScreen(['⏺ ok', '✻ Baked for 3s · done 2:21 PM · 2 monitors still running'], footer),
+      claudeScreen(['⏺ ok', '✻ Cooked for 4m 0s · 1 shell, 1 monitor still running'], footer),
+      claudeScreen(['⏺ ok', '✻ Churned for 1m 32s · 1 monitor still running'], footer),
+      claudeScreen(['✻ Churned for 4s · done 7:53 PM', '· 1 shell still running'], footer),
+      claudeScreen(['✻ Churned for 4s · done 7:53 PM · 1 shell', 'still running'], footer),
+      claudeScreen(
+        ['⏺ Monitor armed.', '✻ Baked for 5s · done 2:21 PM'],
+        ['  ⏵⏵ bypass permissions on · 1 mon…']
+      ),
+    ]
+    for (const sample of active) {
+      expect(detectBackgroundActivity(sample, caps('claude'))?.brand, sample).toBe('claude')
+    }
+    const inactive = [
+      claudeScreen(
+        ['⏺ Summary:', '  * Earlier job done · 1 shell still running in the old log'],
+        footer
+      ),
+      claudeScreen(
+        ['⏺ Monitor armed.', '✻ Baked for 5s · done 2:21 PM'],
+        ['  ⏵⏵ bypass permissions on · 1 message…']
+      ),
+      claudeScreen(
+        ['⏺ Monitor armed.', '✻ Baked for 5s · done 2:21 PM'],
+        ['  ⏵⏵ bypass permissions on · 0 monitors']
+      ),
+    ]
+    for (const sample of inactive) {
+      expect(hasBackgroundActivity(sample, caps('claude')), sample).toBe(false)
+    }
+  })
+
+  it('#8: treats Claude still-running rows above any newer non-status row as stale', () => {
+    const footer = ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+    const stale = [
+      claudeScreen(
+        [
+          '⏺ Started npm test in the background.',
+          '✻ Churned for 4s · done 1:00 PM · 1 shell still running',
+          '  ⎿ Background command "npm test" completed (exit code 0)',
+        ],
+        footer
+      ),
+      claudeScreen(
+        [
+          '⏺ Started npm test in the background.',
+          '✻ Churned for 4s · done 1:00 PM · 1 shell still running',
+          '  Context left until auto-compact: 8%',
+        ],
+        footer
+      ),
+      claudeScreen(
+        [
+          '⏺ Started npm test in the background.',
+          '✻ Churned for 4s · done 1:00 PM · 1 shell still running',
+          '! true',
+          '  ⎿ (No output)',
+        ],
+        footer
+      ),
+      claudeScreen(
+        [
+          '⏺ The status row looks like this:',
+          '  ✻ Churned for 0s · done 12:58 AM · 1 shell still running',
+          '✻ Worked for 4s',
+        ],
+        footer
+      ),
+      claudeScreen(
+        [
+          '✻ Crunched for 4s · done 7:53PM ·',
+          '1 shell still running',
+          '  ⎿ Interrupted · What should Claude do instead?',
+        ],
+        footer
+      ),
+    ]
+    for (const sample of stale) {
+      expect(hasBackgroundActivity(sample, caps('claude')), sample).toBe(false)
+    }
+    expect(
+      hasBackgroundActivity(
+        claudeScreen(['⏺ ok', '✻ Churned for 4s · done 1:00 PM · 1 shell still running'], footer),
+        caps('claude')
+      )
+    ).toBe(true)
+  })
+
+  it('#10: matches Claude parked subagent rows waiting on shells below the composer only', () => {
+    const row = '  ○ general-purpose  waiting on 2 shells · nightly build · since Tuesday 5:33 AM'
+    expect(
+      detectBackgroundActivity(
+        claudeScreen(
+          ['⏺ Launched helper in background.', '✻ Churned for 4s · done 1:00 PM'],
+          ['  ⏵⏵ bypass permissions on', row]
+        ),
+        caps('claude')
+      )?.line
+    ).toContain('waiting on 2 shells')
+    expect(
+      hasBackgroundActivity(
+        claudeScreen(
+          ['⏺ Launched helper in background.', '✻ Churned for 4s · done 1:00 PM'],
+          ['  ○ general-purpose  waiting on 0 shells · nightly build']
+        ),
+        caps('claude')
+      )
+    ).toBe(false)
+    expect(
+      hasBackgroundActivity(
+        claudeScreen(['⏺ Quoted:', row, '✻ Churned for 4s · done 1:00 PM'], ['  ? for shortcuts']),
+        caps('claude')
+      )
+    ).toBe(false)
+  })
+
+  it('B2/#12: matches lone Gemini Background process rows without scanning transcript above StatusRow', () => {
+    const geminiScreen = (statusRows: string[], scrollback: string[] = [], withRule = false) =>
+      screen([
+        ...scrollback,
+        ...(withRule ? [RULE] : []),
+        ...statusRows,
+        BLOCK_TOP,
+        ' >  Type your message',
+        BLOCK_BOTTOM,
+        ' ~/project main no sandbox gemini-3-pro 42% used',
+      ])
+    const active = [
+      geminiScreen([' shift+tab to accept edits                     1 Background process']),
+      geminiScreen([' shift+tab to accept edits', '  1 Background process']),
+      geminiScreen([
+        ' shift+tab to accept edits   1 GEMINI.md file · 2 MCP servers',
+        '  · 1 Background process',
+      ]),
+      geminiScreen([' shift+tab to accept edits   1 GEMINI.md file · 1 Background', 'process']),
+    ]
+    for (const sample of active) {
+      expect(detectBackgroundActivity(sample, caps('gemini'))?.brand, sample).toBe('gemini')
+    }
+    const inactive = [
+      geminiScreen([
+        '✦ The context summary reads:',
+        '  Using: 1 GEMINI.md file · 1 Background process',
+        'Using: 1 GEMINI.md file',
+      ]),
+      geminiScreen([
+        '✦ Earlier status showed:',
+        '  1 GEMINI.md file · 1 Background process',
+        ' ? for shortcuts',
+      ]),
+      geminiScreen([
+        '✦ Log output:',
+        '1 Background process',
+        ' shift+tab to accept edits        1 GEMINI.md file',
+      ]),
+      geminiScreen(
+        ['Using: 1 GEMINI.md file'],
+        ['✦ The context summary reads:', '  Using: 1 GEMINI.md file · 1 Background process'],
+        true
+      ),
+    ]
+    for (const sample of inactive) {
+      expect(hasBackgroundActivity(sample, caps('gemini')), sample).toBe(false)
+    }
+  })
+
+  it('#9: matches Ink-truncated Qwen single-item footer pills while excluding done/paused', () => {
+    const qwenScreen = (below: string) => screen([RULE, ' > Type your message', RULE, below])
+    for (const row of [
+      '  ⏸ Ask permissions (shift + tab to… · 1 shel…  67% context used',
+      '  ? for shortcuts · 1 mo…   67% context used',
+      '  ? for shortcuts · 1 wo…   67% context used',
+      '  ? for shortcuts · 1 dr…   67% context used',
+      '  ? for shortcuts · 1 lo…   67% context used',
+    ]) {
+      expect(detectBackgroundActivity(qwenScreen(row), caps('qwen'))?.brand, row).toBe('qwen')
+    }
+    for (const row of [
+      '  ? for shortcuts · 1 shell paused   67% context used',
+      '  ? for shortcuts · 1 shell paused · 67% context used',
+      '  ? for shortcuts · 1 task…   67% context used',
+      '  ? for shortcuts · 1 task done   67% context used',
+    ]) {
+      expect(hasBackgroundActivity(qwenScreen(row), caps('qwen')), row).toBe(false)
+    }
+  })
+
+  it('#13: excludes terminal-state Antigravity tray rows below the composer', () => {
+    const agyScreen = (row: string) => screen([RULE, '>', RULE, row, RULE, '? for shortcuts'])
+    for (const row of [
+      '  ● Agent(self: Command Runner)  Sleep command · 10s',
+      '  ● Agent(fix done handler)  running · 3s',
+      '  ● Swarm(research)  2 posts',
+    ]) {
+      expect(detectBackgroundActivity(agyScreen(row), caps('agy'))?.brand, row).toBe('agy')
+    }
+    for (const row of [
+      '  ● Agent(old)  finished · 2s',
+      '  ● Agent(build)  completed · 4s',
+      '  ● Swarm(research) done',
+      '  ● Agent(deploy)  failed · exit 1',
+      '  ● Agent(job) cancelled',
+      '  ● Agent(job) canceled',
+      '  ● Agent(job) stopped',
+      '  ● Agent(job) error',
+    ]) {
+      expect(hasBackgroundActivity(agyScreen(row), caps('agy')), row).toBe(false)
+    }
+  })
 })

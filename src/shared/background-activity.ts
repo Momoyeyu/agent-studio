@@ -14,9 +14,9 @@ type BrandMatcher = (region: { above: string[]; below: string[] }) => string | n
 
 const MAX_COMPOSER_SEARCH_ROWS = 20
 const MAX_BELOW_ROWS = 16
-const CLAUDE_ABOVE_ROWS = 3
+const CLAUDE_ABOVE_ROWS = 2
 const CODEX_ABOVE_ROWS = 1
-const GEMINI_ABOVE_ROWS = 4
+const GEMINI_ABOVE_ROWS = 2
 
 const BOX_TOP_RE = /^\s*[╭┌├][─━]{2,}[╮┐┤]\s*$/
 const BOX_BOTTOM_RE = /^\s*[╰└][─━]{2,}[╯┘]\s*$/
@@ -30,51 +30,92 @@ const BARE_PROMPT_RE = /^\s*[›❯>](?:\s|$)/
 const NUMBERED_OPTION_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s/
 const CLAUDE_PROSE_RE = /^\s*[⏺●]\s/
 
-// Claude Code: only the current turn's status row directly above the composer (`✻ … done … · N shell(s)
-// still running` or `<spinner> Waiting for N background agent(s)/dynamic workflow(s) to finish`) counts,
-// so quoted/stale lines from earlier turns never block. Below the composer, match mode badges
-// (`· 1 shell`, `1 shell, 1 monitor · ↓ to manage`, `· 6 background tasks`) and live subagent rows
-// (`◯ general-purpose  …  1m 4s · ↓ 12.3k tokens`). Static `← N agent` is excluded: it counts finished
-// agents too on Claude ≥2.1.284.
+// Claude Code: only the nearest row above the composer counts — the current turn's status row
+// (`<spinner> <Verb> for <dur> [· done <time>] · <list> still running`, `done <time> · <list> still
+// running`, or `<spinner> Waiting for N background agent(s)/dynamic workflow(s) to finish`), plus its
+// immediate soft-wrapped continuation on narrow panes. Any other row above (⏺/● prose, ⎿ completion
+// output, banners, a newer turn summary) means earlier `still running` rows are stale. Below the
+// composer, match mode badges (`· 1 shell`, `1 shell, 1 monitor · ↓ to manage`, clipped `· 1 mon…`)
+// and live subagent rows (`◯ … 1m 4s · ↓ 12.3k tokens`, `○ … waiting on 2 shells · …`). Static
+// `← N agent` is excluded: it counts finished agents too on Claude ≥2.1.284.
 const CLAUDE_SPINNER = '[·✢✳✶✻✽*]'
-const CLAUDE_TURN_DONE_RE = new RegExp(`^\\s*(?:${CLAUDE_SPINNER}\\s+.*\\bdone\\b|done\\b)`, 'i')
-const CLAUDE_STILL_RUNNING_RE =
-  /(?:^|·)\s*[1-9]\d*\s+(?:shells?|background\s+tasks?)\s+still\s+running\b/i
+const CLAUDE_DURATION = '\\d+(?:h|m|s)(?:\\s*\\d+[ms])?'
+const CLAUDE_STATUS_ROW_RE = new RegExp(
+  `^\\s*(?:${CLAUDE_SPINNER}\\s+\\S[^·\\n]*\\bfor\\s+${CLAUDE_DURATION}\\b|(?:${CLAUDE_SPINNER}\\s+)?done\\s+\\d{1,2}:\\d{2})`,
+  'i'
+)
+const CLAUDE_BADGE_WORDS = [
+  'shell',
+  'shells',
+  'monitor',
+  'monitors',
+  'local agent',
+  'local agents',
+  'background task',
+  'background tasks',
+] as const
+const CLAUDE_BADGE_ITEM = '[1-9]\\d*\\s+(?:shells?|monitors?|local\\s+agents?|background\\s+tasks?)'
+const CLAUDE_BADGE_LIST = `${CLAUDE_BADGE_ITEM}(?:\\s*,\\s*${CLAUDE_BADGE_ITEM})*`
+const CLAUDE_STILL_RUNNING_RE = new RegExp(
+  `(?:^|·)\\s*${CLAUDE_BADGE_LIST}\\s+still\\s+running\\b`,
+  'i'
+)
+const CLAUDE_WRAPPED_TAIL_RE = new RegExp(
+  `^\\s*(?:·\\s*)?(?:${CLAUDE_BADGE_LIST}\\b|still\\s+running\\b)`,
+  'i'
+)
 const CLAUDE_WAITING_AGENTS_RE = new RegExp(
   `^\\s*${CLAUDE_SPINNER}\\s+Waiting for [1-9]\\d*\\s+(?:background\\s+agents?|dynamic\\s+workflows?)\\s+to\\s+finish\\b`,
   'i'
 )
-const CLAUDE_BADGE_ITEM = '[1-9]\\d*\\s+(?:shells?|monitors?|local\\s+agents?|background\\s+tasks?)'
-const CLAUDE_FOOTER_BADGE_RE = new RegExp(
-  `(?:^|·)\\s*${CLAUDE_BADGE_ITEM}(?:\\s*,\\s*${CLAUDE_BADGE_ITEM})*(?=\\s*(?:·|,|$|…))`,
-  'i'
-)
+const CLAUDE_FOOTER_TOKEN_RE = /((?:^|·)\s*[1-9]\d*\s+([^·…,]{1,16}?))(…|(?=\s*(?:·|,|$)))/gi
 const CLAUDE_AGENT_ROW_RE =
-  /^\s*[◯○]\uFE0E?\s+\S.*(?:\s\d+(?:h|m|s)(?:\s*\d+[ms])?\b|\s·\s↓\s*[\d.]+[kKmM]?\s+tokens\b)/
+  /^\s*[◯○]\uFE0E?\s+\S.*(?:\s\d+(?:h|m|s)(?:\s*\d+[ms])?\b|\s·\s↓\s*[\d.]+[kKmM]?\s+tokens\b|\swaiting\s+on\s+[1-9]\d*\s+(?:shells?|tasks?|monitors?|agents?)\b)/i
 
 // Kimi Code: status row below the composer shows `[N task(s) running]` / `[N agent(s) running]`,
 // clipped with `…` at narrow widths (e.g. `[1 task ru…`, `[1 agen…`, `[1 t…`).
-const KIMI_BADGE_STATES = ['task running', 'tasks running', 'agent running', 'agents running']
-const KIMI_BADGE_TOKEN_RE = /\[[1-9]\d*\s+([^\]…]{1,16})(…|\])/g
+const KIMI_BADGE_STATES = [
+  'task running',
+  'tasks running',
+  'agent running',
+  'agents running',
+] as const
+const KIMI_BADGE_TOKEN_RE = /(\[[1-9]\d*\s+([^\]…]{1,16}))(…|\])/g
 
 // Codex CLI (`unified_exec`): 1 non-empty row above the idle `›` composer; hard-clipped without ellipsis.
 const CODEX_BG_TERMINAL_RE = /^\s*[1-9]\d*\s+background\s+terminals?\s+running(?:\s*·.*|\s*)$/
 
-// Gemini CLI (`ContextSummaryDisplay`): ` · N Background process(es)` on the StatusRow above the input box.
-const GEMINI_BG_PROCESS_RE = /(?:^|\s·\s)[1-9]\d*\s+Background\s+process(?:es)?\s*$/
+// Gemini CLI (`ContextSummaryDisplay`): `N Background process(es)` as the last StatusRow item right
+// above the input box — after ` · `, right-aligned after padding, or alone on its own (wrapped) row.
+const GEMINI_BG_PROCESS_RE = /(?:^\s*|\s·\s|\s{2,})[1-9]\d*\s+Background\s+process(?:es)?\s*$/
+const GEMINI_WRAP_FRAGMENT_RE =
+  /^\s*(?:·\s*)?(?:[1-9]\d*\s+)?(?:Background(?:\s+process(?:es)?)?|process(?:es)?)\s*$/
 
-// Qwen Code: footer pill (` · 1 shell, 1 local agent`, excludes `N task(s) done` / paused) and
-// LiveAgentPanel running rows (`○︎ … ▶ 5s`, nested `↳ `, selected `▸ `) below the composer.
-const QWEN_FOOTER_PILL_RE =
-  /(?:^|·)\s*[1-9]\d*\s+(?:shells?|local\s+agents?|monitors?|workflows?|dreams?)(?!\s+paused)(?:\b|(?=…))/i
+// Qwen Code: footer pill (` · 1 shell, 1 local agent`, Ink-clipped `· 1 shel…`/`· 1 mo…`; excludes
+// `N task(s) done` / paused) and LiveAgentPanel running rows (`○︎ … ▶ 5s`, nested `↳ `, selected `▸ `).
+const QWEN_PILL_WORDS = [
+  'shell',
+  'shells',
+  'local agent',
+  'local agents',
+  'monitor',
+  'monitors',
+  'workflow',
+  'workflows',
+  'dream',
+  'dreams',
+] as const
+const QWEN_PILL_TOKEN_RE = /((?:^|·)\s*[1-9]\d*\s+([^·…,]{1,12}?))(…|(?=\s*(?:·|,|$|\s{2,})))/gi
 const QWEN_LIVE_AGENT_ROW_RE = /^\s*(?:▸\s+)?(?:[├└│↳]\s*)*○\uFE0E?\s+\S.*\s▶\s*\d/
 
 // OpenCode V2: `↓ N subagent(s) · M shell(s)` on the footer row below the `╹▀▀▀` composer edge.
 const OPENCODE_FOOTER_RE =
   /(?:^|\s)↓\s+[1-9]\d*\s+(?:subagents?|shells?|scripts?|images?|videos?)\b/
 
-// Antigravity CLI (`agy`): active-items tray rows and status-line `N subagent(s)` / `N task(s)` counts.
+// Antigravity CLI (`agy`): active-items tray rows (excluding terminal states) and status-line counts.
 const AGY_TRAY_ROW_RE = /^\s*●\s+(?:Agent\(|Swarm\(|\[\d{2}:\d{2}:\d{2}\]\s+\S.*\brunning\b)/
+const AGY_TERMINAL_STATE_RE =
+  /(?:^|[·\s])(?:finished|done|completed|failed|cancelled|canceled|stopped|error)(?=\s*(?:·|$))/i
 const AGY_STATUS_COUNT_RE = /(?:^|·)\s*[1-9]\d*\s+(?:subagents?|tasks?)(?:\(s\))?(?=\s*(?:·|$))/i
 const AGY_TIMER_RE = /\bWaiting for [^·\n]{1,80}\btimer\s*·/i
 
@@ -121,48 +162,54 @@ const findComposerRegion = (nonEmpty: string[]): ComposerRegion | null => {
 const firstMatch = (lines: string[], test: (line: string) => boolean): string | null =>
   lines.find((line) => test(line.trimEnd())) ?? null
 
-const matchClaudeAbove = (above: string[]): string | null => {
-  for (let i = above.length - 1; i >= 0; i -= 1) {
-    const line = (above[i] ?? '').trimEnd()
-    if (CLAUDE_PROSE_RE.test(line)) return null
-    if (CLAUDE_WAITING_AGENTS_RE.test(line)) return line
-    if (!CLAUDE_TURN_DONE_RE.test(line)) continue
-    if (CLAUDE_STILL_RUNNING_RE.test(line)) return line
-    // Narrow panes soft-wrap `✻ … done <time> ·` and `N shell still running` onto two rows.
-    const wrapped = (above[i + 1] ?? '').trimEnd()
-    if (/·$/.test(line) && wrapped && !CLAUDE_PROSE_RE.test(wrapped)) {
-      return CLAUDE_STILL_RUNNING_RE.test(wrapped) ? wrapped : null
+// Match `<count> <label>` tokens against a whitelist: exact when complete, prefix when clipped by `…`.
+const hasWhitelistedToken = (line: string, tokenRe: RegExp, words: readonly string[]): boolean => {
+  for (const match of line.matchAll(tokenRe)) {
+    const text = (match[2] ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+    if (!text) continue
+    if (match[3] === '…') {
+      if (words.some((word) => word.startsWith(text))) return true
+    } else if (words.includes(text)) {
+      return true
     }
-    return null
+  }
+  return false
+}
+
+const matchClaudeAbove = (above: string[]): string | null => {
+  const last = (above.at(-1) ?? '').trimEnd()
+  if (!last || CLAUDE_PROSE_RE.test(last)) return null
+  if (CLAUDE_WAITING_AGENTS_RE.test(last)) return last
+  if (CLAUDE_STATUS_ROW_RE.test(last)) {
+    return CLAUDE_STILL_RUNNING_RE.test(last) ? last : null
+  }
+  const prev = (above.at(-2) ?? '').trimEnd()
+  if (prev && CLAUDE_STATUS_ROW_RE.test(prev) && CLAUDE_WRAPPED_TAIL_RE.test(last)) {
+    const joined = `${prev} ${last}`
+    return CLAUDE_STILL_RUNNING_RE.test(joined) ? joined : null
   }
   return null
 }
 
 const matchClaude: BrandMatcher = ({ above, below }) =>
   matchClaudeAbove(above) ??
-  firstMatch(below, (line) => CLAUDE_FOOTER_BADGE_RE.test(line) || CLAUDE_AGENT_ROW_RE.test(line))
+  firstMatch(
+    below,
+    (line) =>
+      hasWhitelistedToken(line, CLAUDE_FOOTER_TOKEN_RE, CLAUDE_BADGE_WORDS) ||
+      CLAUDE_AGENT_ROW_RE.test(line)
+  )
 
-const matchKimiLine = (line: string): boolean => {
-  for (const match of line.matchAll(KIMI_BADGE_TOKEN_RE)) {
-    const text = (match[1] ?? '').trim().toLowerCase()
-    if (!text) continue
-    if (match[2] === ']') {
-      if (KIMI_BADGE_STATES.includes(text)) return true
-      continue
-    }
-    if (KIMI_BADGE_STATES.some((full) => full.startsWith(text))) return true
+const matchGeminiAbove = (above: string[]): string | null => {
+  const last = (above.at(-1) ?? '').trimEnd()
+  if (!last) return null
+  if (GEMINI_BG_PROCESS_RE.test(last)) return last
+  const prev = (above.at(-2) ?? '').trimEnd()
+  if (prev && GEMINI_WRAP_FRAGMENT_RE.test(last)) {
+    const joined = `${prev} ${last}`
+    if (GEMINI_BG_PROCESS_RE.test(joined)) return joined
   }
-  return false
-}
-
-const geminiStatusRows = (above: string[]): string[] => {
-  const rows: string[] = []
-  for (let i = above.length - 1; i >= 0; i -= 1) {
-    const line = above[i] ?? ''
-    if (RULE_RE.test(line)) break
-    rows.unshift(line)
-  }
-  return rows
+  return null
 }
 
 export const SUPPORTED_BACKGROUND_ACTIVITY_BRANDS = [
@@ -179,21 +226,25 @@ type SupportedBrand = (typeof SUPPORTED_BACKGROUND_ACTIVITY_BRANDS)[number]
 
 const BRAND_MATCHERS: Record<SupportedBrand, BrandMatcher> = {
   claude: matchClaude,
-  kimi: ({ below }) => firstMatch(below, matchKimiLine),
+  kimi: ({ below }) =>
+    firstMatch(below, (line) => hasWhitelistedToken(line, KIMI_BADGE_TOKEN_RE, KIMI_BADGE_STATES)),
   codex: ({ above }) => firstMatch(above, (line) => CODEX_BG_TERMINAL_RE.test(line)),
-  gemini: ({ above }) =>
-    firstMatch(geminiStatusRows(above), (line) => GEMINI_BG_PROCESS_RE.test(line)),
+  gemini: ({ above }) => matchGeminiAbove(above),
   qwen: ({ below }) =>
     firstMatch(
       below,
-      (line) => QWEN_FOOTER_PILL_RE.test(line) || QWEN_LIVE_AGENT_ROW_RE.test(line)
+      (line) =>
+        hasWhitelistedToken(line, QWEN_PILL_TOKEN_RE, QWEN_PILL_WORDS) ||
+        QWEN_LIVE_AGENT_ROW_RE.test(line)
     ),
   opencode: ({ below }) => firstMatch(below.slice(0, 2), (line) => OPENCODE_FOOTER_RE.test(line)),
   agy: ({ below }) =>
     firstMatch(
       below,
       (line) =>
-        AGY_TRAY_ROW_RE.test(line) || AGY_STATUS_COUNT_RE.test(line) || AGY_TIMER_RE.test(line)
+        (AGY_TRAY_ROW_RE.test(line) && !AGY_TERMINAL_STATE_RE.test(line)) ||
+        AGY_STATUS_COUNT_RE.test(line) ||
+        AGY_TIMER_RE.test(line)
     ),
 }
 
