@@ -6,6 +6,7 @@ import { analyzeRenderedScreen } from '../../src/kernel/interaction-prompt.ts'
 import {
   detectBackgroundActivity,
   hasBackgroundActivity,
+  SUPPORTED_BACKGROUND_ACTIVITY_BRANDS,
 } from '../../src/shared/background-activity.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
@@ -38,6 +39,12 @@ const renderHeadless = async (lines: string[]) => {
 }
 
 describe('detectBackgroundActivity', () => {
+  it('covers every built-in public CLI brand (drift guard)', () => {
+    expect([...SUPPORTED_BACKGROUND_ACTIVITY_BRANDS].sort()).toEqual(
+      Object.keys(PUBLIC_CLI_CAPABILITIES).sort()
+    )
+  })
+
   it('matches live Kimi background task/agent badges including clipped forms below the composer', () => {
     const activeRows = [
       ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work  main',
@@ -57,6 +64,15 @@ describe('detectBackgroundActivity', () => {
       )
       expect(match?.brand, row).toBe('kimi')
     }
+    const btwPanel = screen([
+      '  Worked for 5s · done 1:55 PM',
+      `├${'─'.repeat(58)}┤`,
+      '│ >                                                        │',
+      BOX_BOTTOM,
+      ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work',
+      '                                              context: 2% (16.7k/1M)',
+    ])
+    expect(detectBackgroundActivity(btwPanel, caps('kimi'))?.brand).toBe('kimi')
   })
 
   it('ignores Kimi historical quotes, idle swarm mode, and non-running or zero counters', () => {
@@ -92,6 +108,14 @@ describe('detectBackgroundActivity', () => {
         ['✻ Churned for 4s · done 12:58 AM · 1 shell still running · ← 1 agent'],
         ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
       ),
+      claudeScreen(
+        ['✻ Crunched for 4s · done 7:53PM ·', '1 shell still running'],
+        ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+      ),
+      claudeScreen(
+        ['✻ Crunched for 4s · done 7:53PM · 1 shell still running (↓ to manage)'],
+        ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+      ),
       claudeScreen(['done 9:47 AM · 2 shells still running'], ['  ? for shortcuts']),
       claudeScreen(['done 23:05 · 1 background task still running'], ['  ? for shortcuts']),
       claudeScreen(['✻ Waiting for 1 background agent to finish'], ['  ? for shortcuts']),
@@ -122,6 +146,10 @@ describe('detectBackgroundActivity', () => {
     const inactive: string[] = [
       claudeScreen(
         ['⏺ Earlier we saw 1 shell still running', '✻ Churned for 0s · done 12:58 AM'],
+        ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
+      ),
+      claudeScreen(
+        ['● Earlier we saw 1 shell still running', '✻ Churned for 0s · done 12:58 AM'],
         ['  ⏵⏵ bypass permissions on (shift+tab to cycle)']
       ),
       claudeScreen(
@@ -167,6 +195,9 @@ describe('detectBackgroundActivity', () => {
     const active = [
       '  1 background terminal running · /ps to view · /stop to close',
       '  2 background terminals running · /ps to view ·',
+      '  1 background terminal running · /p',
+      '  1 background terminal running · /',
+      '  1 background terminal running ·',
       '  1 background terminal running',
     ]
     for (const row of active) {
@@ -175,6 +206,11 @@ describe('detectBackgroundActivity', () => {
     const inactive = [
       ['• Waited for background terminal · npm test', '  • No background terminals running.'],
       ['• The indicator looks like:', '  2 background terminals running from the earlier step.'],
+      [
+        '• The indicator reads',
+        '  1 background terminal running',
+        `─ Worked for 1m 12s ${'─'.repeat(40)}`,
+      ],
       ['• Started /root/explorer'],
     ]
     for (const rows of inactive) {
@@ -232,7 +268,18 @@ describe('detectBackgroundActivity', () => {
         '  ? for shortcuts   67% context used',
         '  main',
         ...tallPanel,
-        '    ├ ○ nested-child: read file ▶ 3s',
+        '    ↳ ○\uFE0E nested-child: read file ▶ 3s',
+        '  Main │ qwen3-coder ●   ↓ tabs',
+      ]),
+      screen([
+        `────────────────────── ~/dir ${'─'.repeat(31)}`,
+        ' > Type your message',
+        RULE,
+        '  ? for shortcuts   67% context used',
+        '  main',
+        '  ▸ ○\uFE0E selected-worker: run tests ▶ 4s',
+        '    ↳ ○\uFE0E nested-child: read file ▶ 3s',
+        '    ↳ ○\uFE0E nested-sibling: grep logs ▶ 2s',
         '  Main │ qwen3-coder ●   ↓ tabs',
       ]),
     ]
@@ -252,12 +299,17 @@ describe('detectBackgroundActivity', () => {
   })
 
   it('matches OpenCode busy counters on the footer row below the ╹▀▀▀ composer edge', () => {
-    const opencodeScreen = (footer: string, scrollback: string[] = []) =>
-      screen([...scrollback, '┃ Ask anything', `╹${'▀'.repeat(59)}`, footer])
+    const opencodeScreen = (
+      footer: string,
+      scrollback: string[] = [],
+      edge = `╹${'▀'.repeat(59)}`
+    ) => screen([...scrollback, '┃ Ask anything', edge, footer])
     expect(
       detectBackgroundActivity(
         opencodeScreen(
-          ' ~/dir:main   ↓ 1 subagent · 1 shell · 45.2K (12%) · $0.04   ctrl+p commands'
+          ' ~/dir:main   ↓ 1 subagent · 1 shell · 45.2K (12%) · $0.04   ctrl+p commands',
+          [],
+          `╹${'▀'.repeat(40)}   ▼ MCP`
         ),
         caps('opencode')
       )?.brand

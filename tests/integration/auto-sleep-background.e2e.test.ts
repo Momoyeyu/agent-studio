@@ -133,11 +133,12 @@ const setup = async (brand: string) => {
   await waitFor(() => pty.peek(node, 20).includes('FAKE READY'), `${brand} ready`)
 
   const renderVariant = async (variant: string, composerCue: RegExp) => {
+    const marker = `BG_RENDERED:${brand}:${variant}`
     await pty.submitPrompt(node.id, `BG:${brand}:${variant}`)
     await waitFor(() => {
       pty.screen.flushWrite(live)
       const text = extractHeadlessViewportText(live.headless)
-      return composerCue.test(text) && !text.includes('FAKE READY')
+      return text.includes(marker) && composerCue.test(text) && !text.includes('FAKE READY')
     }, `${brand}:${variant} render`)
     await waitFor(
       () =>

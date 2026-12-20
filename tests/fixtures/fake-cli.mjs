@@ -497,7 +497,10 @@ const renderBackgroundScreen = (spec) => {
     prompt()
     return
   }
-  process.stdout.write(`\u001b[2J\u001b[H${lines.join('\r\n')}\r\n`)
+  // Dim marker stays invisible to draft/background probes while letting tests await each frame.
+  process.stdout.write(
+    `\u001b[2J\u001b[H${lines.join('\r\n')}\r\n\u001b[2mBG_RENDERED:${spec}\u001b[22m\r\n`
+  )
 }
 
 const emitProbeProtocol = (spec) => {
