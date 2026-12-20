@@ -314,6 +314,7 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     attachTerminalInput({
       session: current,
       isCurrent,
+      isActive: () => activeIdRef.current === nodeId && isCurrent(),
       getTarget,
       getPresets,
       getProjectRootDir,

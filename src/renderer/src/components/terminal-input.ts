@@ -24,6 +24,9 @@ export interface TerminalInputTarget {
 export interface TerminalInputOptions {
   session: TerminalSession
   isCurrent: () => boolean
+  // True only while this session is the visible active terminal; async pastes are dropped otherwise
+  // so clipboard text never lands in another node's PTY via the shared `onData` ref.
+  isActive?: () => boolean
   getTarget: () => TerminalInputTarget | null
   getPresets: () => CommandPreset[] | undefined
   getProjectRootDir: () => string | null | undefined
@@ -128,16 +131,17 @@ const readClipboardText = async (): Promise<string> => {
     ? await navigator.clipboard.readText().catch(() => '')
     : ''
   if (webText) return webText
-  if (typeof api.readClipboardText !== 'function') return ''
   return (await api.readClipboardText().catch(() => '')) || ''
 }
 
 const createPasteClipboard = (options: TerminalInputOptions) => {
-  const { session, isCurrent, getTarget, getPresets, getProjectRootDir, sendInput } = options
+  const { session, isCurrent, isActive, getTarget, getPresets, getProjectRootDir, sendInput } =
+    options
+  const canPaste = () => (isActive ? isActive() : isCurrent())
   return async (fallbackData?: string, pasteOptions?: { imageOnly?: boolean }) => {
     if (!pasteOptions?.imageOnly) {
       const text = await readClipboardText()
-      if (!isCurrent()) return
+      if (!canPaste()) return
       if (text) {
         session.term.paste(text)
         return
@@ -147,7 +151,12 @@ const createPasteClipboard = (options: TerminalInputOptions) => {
     const image = await api
       .readClipboardImage({ taskId: target?.taskId ?? null })
       .catch((): ClipboardImageResult => ({ hasImage: false }))
-    if (!isCurrent()) return
+    if (!canPaste()) {
+      if (image.hasImage && image.filePath) {
+        void api.releaseClipboardImage({ filePath: image.filePath }).catch(() => undefined)
+      }
+      return
+    }
     if (image.hasImage && image.filePath) {
       const preset = target
         ? getPresets()?.find((candidate) => candidate.id === target.presetId)
@@ -195,12 +204,20 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
   }
   const pasteClipboard = createPasteClipboard(options)
 
-  session.host.addEventListener('contextmenu', (event) => {
-    if (term.modes.mouseTrackingMode !== 'none') return
-    event.preventDefault()
-    if (term.hasSelection()) copySelection()
-    else void pasteClipboard()
-  })
+  // Capture phase on host runs before xterm's bubble `contextmenu` on `term.element`, which on
+  // macOS (`rightClickSelectsWord`) would otherwise select the clicked word first and turn a
+  // no-selection right-click paste into a copy.
+  session.host.addEventListener(
+    'contextmenu',
+    (event) => {
+      if (term.modes.mouseTrackingMode !== 'none') return
+      event.preventDefault()
+      event.stopPropagation()
+      if (term.hasSelection()) copySelection()
+      else void pasteClipboard()
+    },
+    true
+  )
   // Native Edit > Paste (menu.rs) can consume Cmd+V before JS keydown and dispatch only a DOM
   // `paste`. xterm stops propagation on `paste` and only pastes `getData('text/plain')`, so listen
   // in capture and defer to xterm whenever it would paste text (never double-paste); otherwise
