@@ -1,4 +1,6 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
+import { sliceBelowLastBusyLine } from './busy-dialog-scan.ts'
+import { INTERACTION_LABELS, type InteractivePromptMatch } from './interaction-labels.ts'
 import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
 import {
   ACTIVE_PROGRESS_LINE_RE,
@@ -41,27 +43,13 @@ import {
   YES_NO_PROMPT_RE,
 } from './screen-activity.ts'
 
+export type { InteractivePromptMatch } from './interaction-labels.ts'
 export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
 const COMMAND_ECHO_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?>\s*\/\S/
 const DECISION_OPTION_ROW_RE =
   /^\s*(?:[│┃]\s*)?(?:[❯›➤●◉▸▶]\s+)?(?:\d+[.)]\s+)?(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Update\b|Type something|Sign in\b|Log in\b)/i
-
-const INTERACTION_LABELS: Record<NodeInteractionKind, string> = {
-  trust: '信任目录确认',
-  migration: '模型迁移提示',
-  login: '登录认证提示',
-  permission: '权限确认请求',
-  question: '等待回答问题',
-  modal: '交互确认弹窗',
-}
-
-export interface InteractivePromptMatch {
-  kind: NodeInteractionKind
-  label: string
-  excerpt: string
-}
 
 const hasExplicitInteractiveCue = (line: string): boolean =>
   HORIZONTAL_BOX_BORDER_RE.test(line) ||
@@ -270,7 +258,11 @@ const detectInteractivePromptLines = (
   nonEmpty: string[],
   busyScreen = isAgentBusyLines(nonEmpty)
 ): InteractivePromptMatch | null => {
-  if (nonEmpty.length === 0 || busyScreen) return null
+  if (nonEmpty.length === 0) return null
+  if (busyScreen) {
+    const below = sliceBelowLastBusyLine(nonEmpty)
+    return below.length > 0 ? detectInteractivePromptLines(below, false) : null
+  }
   const recent = nonEmpty.slice(-28)
   const { composerTop, scanEnd } = findBottomRegion(recent)
   if (composerTop >= 0 || scanEnd < 0) return null
