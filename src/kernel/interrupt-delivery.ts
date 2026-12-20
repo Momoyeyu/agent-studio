@@ -172,6 +172,7 @@ const submitNow = async (
 }
 
 const steerBusy = async (
+  live: LiveNodeLookup,
   liveNode: LiveNode,
   capability: InterruptCapability,
   text: string,
@@ -186,9 +187,15 @@ const steerBusy = async (
   const result = await liveNode.writer.submitPromptNow(text, {
     verifySubmit: options.verifySubmit,
     guardBlocker: true,
-    resolveSubmitKey: () => {
-      const state = liveNode.writer.screenState()
+    resolveSubmitKey: async () => {
+      let state = liveNode.writer.screenState()
       if (state.prompt) return ''
+      // Full-screen TUIs can drop the spinner for a frame while redrawing (e.g. Kimi switching
+      // from its moon spinner to "Working for Ns"); re-check briefly before downgrading to Enter.
+      if (needsExplicitBusy && !state.busy && liveNode.status === 'running') {
+        state = await waitForBusyEvidence(live, liveNode, 300)
+        if (state.prompt) return ''
+      }
       // Non-Enter steer chords (e.g. Ctrl-S) require explicit busy evidence so the TUI is
       // definitely in raw mode (no IXON XOFF risk) and still mid-turn.
       steered = needsExplicitBusy ? state.busy : isBusyState(liveNode, state)
@@ -278,7 +285,7 @@ export const deliverUrgentPrompt = (input: {
       }
       didInterrupt = true
       if (capability.busy_delivery === 'steer') {
-        return await steerBusy(liveNode, capability, text, options, markSubmitted)
+        return await steerBusy(live, liveNode, capability, text, options, markSubmitted)
       }
       return await interruptThenSubmit(live, liveNode, capability, text, options, markSubmitted)
     } finally {

@@ -26,6 +26,7 @@ import {
   isShellPromptLine,
   LOGIN_BLOCKER_RE,
   MIGRATION_BLOCKER_RE,
+  MOON_SPINNER_LINE_RE,
   matchesPromptRegion,
   NUMBERED_CURSOR_RE,
   normalizeScreenLines,
@@ -361,7 +362,13 @@ const isPromptReadyLines = (
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
-    if (BRAILLE_SPINNER_LINE_RE.test(line) || ACTIVE_PROGRESS_LINE_RE.test(line)) return false
+    if (
+      BRAILLE_SPINNER_LINE_RE.test(line) ||
+      MOON_SPINNER_LINE_RE.test(line) ||
+      ACTIVE_PROGRESS_LINE_RE.test(line)
+    ) {
+      return false
+    }
     if (isBusyFooterHint(line) && !isDismissedCancelHint(line, i, composerTop)) return false
   }
   return !detectInteractivePromptLines(nonEmpty, false)
