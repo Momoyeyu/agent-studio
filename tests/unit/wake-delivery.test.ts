@@ -107,7 +107,6 @@ const makePty = (db: StudioDb) => {
       statusAtStart.push(db.getNode(id)?.status)
       live.add(id)
     }),
-    interrupt: vi.fn(async () => {}),
     submitPrompt: vi.fn(async (_id: string, _text: string, options) => {
       options?.onDelivered?.()
       return 'delivered' as const
@@ -372,6 +371,93 @@ describe('WakeDelivery on-demand lifecycle', () => {
       })
       expect(db.listMessages('t-1', worker.id).every((m) => m.delivery === 'failed')).toBe(true)
     }
+  })
+
+  it('maps interrupt outcomes truthfully and keeps DB delivery consistent for still_busy vs deferred', async () => {
+    const db = newDb()
+    const { leader, worker } = seed(db)
+    const { pty, live } = makePty(db)
+    live.add(worker.id)
+    const { delivery } = makeDelivery(db, pty)
+    const target = db.getNode(worker.id) ?? worker
+
+    const sendInterrupt = (body: string, autoStart?: boolean) => {
+      const msg = db.insertMessage({
+        task_id: target.task_id,
+        from_node_id: leader.id,
+        to_node_id: target.id,
+        kind: 'send',
+        body,
+      })
+      return delivery
+        .deliverMessage({
+          target,
+          messageId: msg.id,
+          payload: body,
+          fromNode: leader,
+          kind: 'send',
+          interrupt: true,
+          autoStart,
+        })
+        .then((res) => ({ res, msgId: msg.id }))
+    }
+
+    vi.mocked(pty.submitPrompt).mockImplementationOnce(async (_id, _text, options) => {
+      options?.onOutcome?.({ delivery: 'delivered', action: 'steered', written: true })
+      return 'delivered'
+    })
+    const steered = await sendInterrupt('steer me')
+    expect(steered.res).toMatchObject({ delivery: 'delivered', interrupt: 'steered' })
+    expect(db.listMessages('t-1', worker.id).find((m) => m.id === steered.msgId)?.delivery).toBe(
+      'delivered'
+    )
+
+    vi.mocked(pty.submitPrompt).mockImplementationOnce(async (_id, _text, options) => {
+      options?.onOutcome?.({
+        delivery: 'queued',
+        action: 'submitted',
+        reason: 'still_busy',
+        written: true,
+      })
+      return 'queued'
+    })
+    const stillBusy = await sendInterrupt('still busy')
+    expect(stillBusy.res).toMatchObject({
+      delivery: 'queued',
+      reason: 'still_busy',
+      interrupt: 'queued',
+    })
+    expect(db.listMessages('t-1', worker.id).find((m) => m.id === stillBusy.msgId)?.delivery).toBe(
+      'delivered'
+    )
+
+    vi.mocked(pty.submitPrompt).mockImplementationOnce(async (_id, _text, options) => {
+      options?.onOutcome?.({
+        delivery: 'queued',
+        action: 'blocked',
+        reason: 'interaction_blocked',
+        written: false,
+      })
+      return 'queued'
+    })
+    const blocked = await sendInterrupt('blocked')
+    expect(blocked.res).toMatchObject({
+      delivery: 'queued',
+      reason: 'interaction_blocked',
+      interrupt: 'queued',
+    })
+    expect(db.listMessages('t-1', worker.id).find((m) => m.id === blocked.msgId)?.delivery).toBe(
+      'pending'
+    )
+
+    live.delete(worker.id)
+    const notRunning = await sendInterrupt('stopped', false)
+    expect(notRunning.res).toMatchObject({
+      delivery: 'queued',
+      reason: 'node_not_running',
+      interrupt: 'not_running',
+    })
+    expect(pty.start).not.toHaveBeenCalled()
   })
 })
 

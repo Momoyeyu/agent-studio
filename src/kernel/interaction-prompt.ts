@@ -387,9 +387,10 @@ export const isPromptReady = (
 
 export const analyzeRenderedScreen = (
   screen: string,
-  capabilities: PresetCapabilities | null | undefined
+  capabilities: PresetCapabilities | null | undefined,
+  options: { preRendered?: boolean } = {}
 ): { prompt: InteractivePromptMatch | null; busy: boolean; ready: boolean } => {
-  const nonEmpty = normalizeScreenLines(screen, { preRendered: true })
+  const nonEmpty = normalizeScreenLines(screen, { preRendered: options.preRendered ?? true })
   const busyScreen = isAgentBusyLines(nonEmpty)
   const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
   const busy = busyScreen && !prompt

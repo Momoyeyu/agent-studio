@@ -1,4 +1,9 @@
-import type { NodeInteractionState, NodeKeyResult, UserReport } from '../../shared/types.ts'
+import type {
+  NodeInteractionState,
+  NodeInterruptResult,
+  NodeKeyResult,
+  UserReport,
+} from '../../shared/types.ts'
 import {
   type CommandHandler,
   parseDelayMs,
@@ -111,13 +116,54 @@ const escalate: CommandHandler = async ({ positional, flags, out }) => {
   })
 }
 
+const QUEUED_REASON_TEXT: Record<string, string> = {
+  still_busy: 'turn did not stop in time; message left in the CLI queue',
+  interaction_blocked: 'interactive prompt is open; message deferred until it is resolved',
+  user_typing: 'user is typing in the terminal; message deferred',
+  preempted: 'preempted by an urgent interrupt; message deferred until the node is ready',
+  node_not_running: 'node is not running',
+}
+
+export const formatInterruptResult = (item: NodeInterruptResult): string => {
+  const label = `${item.name} (${item.node_id})`
+  const reason = item.reason ? (QUEUED_REASON_TEXT[item.reason] ?? item.reason) : ''
+  if (item.delivery === 'failed') {
+    return `Interrupt failed for ${label}: ${reason || 'unknown error'}`
+  }
+  if (item.delivery === 'queued' || item.interrupt === 'queued') {
+    return `Queued for ${label}: ${reason || 'not delivered immediately'}`
+  }
+  if (item.interrupt === 'not_running') {
+    return `${label} is not running (no active turn to interrupt)`
+  }
+  if (item.interrupt === 'blocked') {
+    return `Skipped interrupt for ${label}: interactive prompt is open (resolve it first)`
+  }
+  if (item.interrupt === 'still_busy') {
+    return `Interrupt sent to ${label}: turn is still busy`
+  }
+  if (item.interrupt === 'steered') {
+    return `Steered ${label}: message delivered into the running turn`
+  }
+  if (item.interrupt === 'interrupted') {
+    return item.delivery === 'delivered'
+      ? `Interrupted ${label}: message delivered`
+      : `Interrupted ${label}`
+  }
+  return item.delivery === 'delivered'
+    ? `${label} was idle: message delivered`
+    : `${label} is already idle (nothing to interrupt)`
+}
+
 const interrupt: CommandHandler = async ({ positional, flags, out }) => {
   const target = requireTarget(positional[0], 'Usage: studio interrupt <target> [--message "..."]')
-  const result = await rpc('node.interrupt', {
+  const result = await rpc<NodeInterruptResult[]>('node.interrupt', {
     target,
     message: flags.message ? String(flags.message) : undefined,
   })
-  out(result, () => console.log(`Interrupted ${target}`))
+  out(result, () => {
+    for (const item of result) console.log(formatInterruptResult(item))
+  })
 }
 
 export const messagingCommands: Record<string, CommandHandler> = {

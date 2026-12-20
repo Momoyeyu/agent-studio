@@ -239,7 +239,7 @@ export class PtyManager {
     return this.input.submitPrompt(nodeId, text, options)
   }
 
-  interrupt(nodeId: string): Promise<void> {
+  interrupt(nodeId: string): ReturnType<PtyInputController['interrupt']> {
     return this.input.interrupt(nodeId)
   }
 
