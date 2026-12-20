@@ -220,6 +220,13 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
       return { hasImage: false }
     }
   },
+  readClipboardText: async (): Promise<string> => {
+    try {
+      return (await invoke<string>('host_read_clipboard_text')) ?? ''
+    } catch {
+      return ''
+    }
+  },
   previewClipboardImage: async (input: { filePath: string }) => {
     try {
       const result = await invoke<{ dataUrl: string | null }>('host_preview_clipboard_image', {

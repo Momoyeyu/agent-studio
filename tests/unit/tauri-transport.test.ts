@@ -104,6 +104,14 @@ describe('tauri-host command wrappers & boot error parsing', () => {
       throw new Error('clipboard unavailable')
     })
     expect(await failing.host.readClipboardImage({ taskId: 't1' })).toEqual({ hasImage: false })
+    expect(await failing.host.readClipboardText()).toBe('')
+    const withText = createHostHarness((command) =>
+      command === 'host_read_clipboard_text' ? 'native text' : undefined
+    )
+    expect(await withText.host.readClipboardText()).toBe('native text')
+    expect(
+      withText.calls.find((c) => c.command === 'host_read_clipboard_text')?.args
+    ).toBeUndefined()
     h.host.presentBadge({
       badgeCount: 0,
       badgeText: '99+',
@@ -201,10 +209,11 @@ describe('bootstrapTauriBridge', () => {
     return { createKernel, api, dispose }
   }
 
-  it('composes 67 members, routes notification clicks on a single channel, and buffers early navigations', async () => {
+  it('composes the 67-member bridge + optional host capabilities, routes notification clicks on a single channel, and buffers early navigations', async () => {
     const h = createHostHarness((command) => {
       if (command === 'host_get_kernel_info')
         return { url: 'http://127.0.0.1:41000', token: 't'.repeat(64) }
+      if (command === 'host_read_clipboard_text') return 'wired text'
       if (command === 'host_get_app_info') {
         return {
           version: '0.8.0',
@@ -229,6 +238,8 @@ describe('bootstrapTauriBridge', () => {
     expect(runtime.bridge.platform).toBe('win32')
     expect(runtime.bridge.api.platform).toBe('win32')
     expect(runtime.bridge.notifications).not.toBeNull()
+    expect(await runtime.bridge.api.readClipboardText?.()).toBe('wired text')
+    expect(h.calls.some((c) => c.command === 'host_read_clipboard_text')).toBe(true)
 
     // Early payload click before any UI listener is buffered, then delivered once to api.onNotificationNavigate.
     const navHandler = h.listeners.get('host://notification-navigate')

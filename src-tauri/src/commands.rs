@@ -202,6 +202,16 @@ pub async fn host_read_clipboard_image(
 }
 
 #[tauri::command]
+pub async fn host_read_clipboard_text(webview: WebviewWindow<Wry>) -> String {
+    if !is_main_window(&webview) {
+        return String::new();
+    }
+    tauri::async_runtime::spawn_blocking(clipboard::read_clipboard_text)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
 pub async fn host_preview_clipboard_image(
     webview: WebviewWindow<Wry>,
     file_path: Option<serde_json::Value>,

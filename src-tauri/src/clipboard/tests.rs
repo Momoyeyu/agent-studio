@@ -395,3 +395,31 @@ fn resolves_project_root_from_snapshot_subset() {
     );
     assert_eq!(project_root_from_snapshot(&snapshot, "missing"), None);
 }
+
+#[test]
+fn clipboard_text_or_empty_returns_text_and_swallows_errors() {
+    assert_eq!(
+        clipboard_text_or_empty(Ok("hello 世界".to_string())),
+        "hello 世界"
+    );
+    assert_eq!(clipboard_text_or_empty(Ok(String::new())), "");
+    assert_eq!(
+        clipboard_text_or_empty(Err(arboard::Error::ContentNotAvailable)),
+        ""
+    );
+    assert_eq!(
+        clipboard_text_or_empty(Err(arboard::Error::Unknown {
+            description: "pasteboard unavailable".to_string(),
+        })),
+        ""
+    );
+    let at_limit = "a".repeat(CLIPBOARD_TEXT_MAX_BYTES);
+    assert_eq!(
+        clipboard_text_or_empty(Ok(at_limit.clone())).len(),
+        at_limit.len()
+    );
+    assert_eq!(
+        clipboard_text_or_empty(Ok("a".repeat(CLIPBOARD_TEXT_MAX_BYTES + 1))),
+        ""
+    );
+}
