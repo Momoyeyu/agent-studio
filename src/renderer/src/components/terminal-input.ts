@@ -127,8 +127,10 @@ const suppressLinkMouseReport = (session: TerminalSession) => {
 }
 
 const readClipboardText = async (): Promise<string> => {
-  // Image-only clipboards (e.g. Win+Shift+S / macOS screenshots) reject readText() on Chromium;
-  // WKWebView commonly rejects readText() even for plain text, so fall back to the native host.
+  // WKWebView silently rejects readText() from contextmenu and shows a blocking "Paste" menu from
+  // keydown for cross-app clipboards, so read through the native host directly there.
+  if (isWKWebView()) return (await api.readClipboardText().catch(() => '')) || ''
+  // Chromium resolves "" for image-only clipboards (e.g. Win+Shift+S); fall back on denial/empty.
   const webText = navigator.clipboard?.readText
     ? await navigator.clipboard.readText().catch(() => '')
     : ''

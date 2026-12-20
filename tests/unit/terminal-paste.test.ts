@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 interface HarnessInput {
   platform?: 'darwin' | 'win32'
+  wkWebView?: boolean
   kittyFlags?: number
   mouseTrackingMode?: string
   webReadText?: () => Promise<string>
@@ -38,7 +39,10 @@ const loadHarness = async (input: HarnessInput) => {
     releaseClipboardImage,
   }
   vi.doMock('../../src/renderer/src/api.ts', () => ({ api }))
-  vi.doMock('../../src/renderer/src/bridge/web-engine.ts', () => ({ isWKWebView: () => true }))
+  const wkWebView = input.wkWebView ?? (input.platform ?? 'darwin') === 'darwin'
+  vi.doMock('../../src/renderer/src/bridge/web-engine.ts', () => ({
+    isWKWebView: () => wkWebView,
+  }))
   vi.doMock('../../src/renderer/src/components/ime-context.ts', () => ({
     attachTerminalImeContext: () => ({
       handleKeyEvent: () => true,
@@ -221,19 +225,37 @@ describe('terminal clipboard paste', () => {
     vi.restoreAllMocks()
   })
 
-  it('pastes navigator.clipboard text directly without calling the native reader', async () => {
-    const h = await loadHarness({ webReadText: async () => 'from web', nativeText: 'native' })
-    expect(await h.pressCmdV()).toBe(true)
+  it('pastes navigator.clipboard text directly on non-WKWebView hosts without calling native', async () => {
+    const h = await loadHarness({
+      platform: 'win32',
+      wkWebView: false,
+      webReadText: async () => 'from web',
+      nativeText: 'native',
+    })
+    expect(await h.pressCtrlV()).toBe(true)
     expect(h.paste.mock.calls).toEqual([['from web']])
     expect(h.readClipboardText).not.toHaveBeenCalled()
     expect(h.readClipboardImage).not.toHaveBeenCalled()
+
+    const denied = await loadHarness({
+      platform: 'win32',
+      wkWebView: false,
+      webReadText: rejectReadText,
+      nativeText: 'native fallback',
+    })
+    await denied.pressCtrlV()
+    expect(denied.readClipboardText).toHaveBeenCalledTimes(1)
+    expect(denied.paste.mock.calls).toEqual([['native fallback']])
   })
 
-  it('falls back to native clipboard text when navigator.clipboard.readText rejects (WKWebView)', async () => {
-    const h = await loadHarness({ webReadText: rejectReadText, nativeText: 'echo hello' })
+  it('reads clipboard text natively on WKWebView without calling navigator.clipboard.readText', async () => {
+    const webReadText = vi.fn(async () => 'web must not be read')
+    const h = await loadHarness({ platform: 'darwin', webReadText, nativeText: 'echo hello' })
     await h.pressCmdV()
-    expect(h.readClipboardText).toHaveBeenCalledTimes(1)
-    expect(h.paste.mock.calls).toEqual([['echo hello']])
+    await h.rightClick()
+    expect(webReadText).not.toHaveBeenCalled()
+    expect(h.readClipboardText).toHaveBeenCalledTimes(2)
+    expect(h.paste.mock.calls).toEqual([['echo hello'], ['echo hello']])
     expect(h.readClipboardImage).not.toHaveBeenCalled()
     expect(h.sendInput).not.toHaveBeenCalled()
   })
