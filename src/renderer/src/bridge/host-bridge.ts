@@ -1,8 +1,15 @@
-import type { AgentStudioBridge } from '../../../preload/index.ts'
+import type { AgentStudioBridge as PreloadAgentStudioBridge } from '../../../preload/index.ts'
 import type { BadgePresentation } from '../../../shared/notifications/badge-presentation.ts'
 import type { NotificationNavigatePayload, UiSettings } from '../../../shared/types.ts'
 
-export type { AgentStudioBridge }
+/**
+ * The 67-member `window.agentStudio` surface (`02-agent-studio-bridge.d.ts`) plus optional
+ * host-only capabilities. `readClipboardText` is provided by the Tauri host (WKWebView rejects
+ * `navigator.clipboard.readText()`); Electron preload stays unchanged and omits it.
+ */
+export type AgentStudioBridge = PreloadAgentStudioBridge & {
+  readClipboardText?: () => Promise<string>
+}
 
 export type BridgeKind = 'electron' | 'tauri'
 
@@ -57,7 +64,7 @@ export interface HostNotificationPorts {
 export interface StudioHostBridge {
   readonly kind: BridgeKind
   readonly platform: HostPlatform
-  /** Exact 67-member `window.agentStudio` surface (`02-agent-studio-bridge.d.ts`). */
+  /** 67-member `window.agentStudio` surface (`02-agent-studio-bridge.d.ts`) + optional host capabilities. */
   readonly api: AgentStudioBridge
   readonly notifications: HostNotificationPorts | null
 }
