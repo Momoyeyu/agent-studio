@@ -342,6 +342,164 @@ const enterQuestion = () => {
   renderQuestion()
 }
 
+const BG_RULE = '─'.repeat(60)
+const BG_BOX_TOP = `╭${'─'.repeat(58)}╮`
+const BG_BOX_BOTTOM = `╰${'─'.repeat(58)}╯`
+const BG_BLOCK_TOP = '▄'.repeat(60)
+const BG_BLOCK_BOTTOM = '▀'.repeat(60)
+
+const BG_LAYOUTS = {
+  claude: {
+    active: [
+      '✻ Churned for 0s · done 12:58 AM · 1 shell still running',
+      BG_RULE,
+      '❯ ',
+      BG_RULE,
+      '  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage',
+    ],
+    agents: [
+      '✻ Churned for 4s · done 1:00 PM',
+      BG_RULE,
+      '❯ ',
+      BG_RULE,
+      '  ⏵⏵ auto mode on · /tasks to see subagents',
+      '  ⏺ main',
+      '  ◯ general-purpose  Research the flaky test             1m 4s · ↓ 12.3k tokens',
+    ],
+    history: [
+      '⏺ Earlier we saw 1 shell still running in the logs.',
+      '⏺ Quoted badge: · 1 shell · ↓ to manage',
+      '✻ Churned for 0s · done 12:58 AM',
+      BG_RULE,
+      '❯ ',
+      BG_RULE,
+      '  ⏵⏵ bypass permissions on (shift+tab to cycle)',
+    ],
+  },
+  kimi: {
+    active: [
+      '  Worked for 5s · done 1:55 PM',
+      BG_BOX_TOP,
+      '│ >                                                        │',
+      BG_BOX_BOTTOM,
+      ' Never Ask  Coding Model Pro thinking: max  [1 task running]  …/work  main',
+      '                                              context: 2% (16.7k/1M)',
+    ],
+    truncated: [
+      '  Worked for 5s · done 1:55 PM',
+      BG_BOX_TOP,
+      '│ >                                                        │',
+      BG_BOX_BOTTOM,
+      ' Never Ask  Coding Model Pro thinking: max  [1 task ru…',
+      '                                              context: 2% (16.7k/1M)',
+    ],
+    agents: [
+      '  Worked for 7s · done 1:58 PM',
+      BG_BOX_TOP,
+      '│ >                                                        │',
+      BG_BOX_BOTTOM,
+      ' Never Ask swarm  Coding Model Pro thinking: max  [2 agents running]  …/work',
+      '                                              context: 2% (17.4k/1M)',
+    ],
+    history: [
+      ' ● Status bar quotes:',
+      '   [1 task running] — one background task is active.',
+      '   [1 task ru… — clipped label.',
+      '  Worked for 6s · done 1:57 PM',
+      BG_BOX_TOP,
+      '│ >                                                        │',
+      BG_BOX_BOTTOM,
+      ' Never Ask  Coding Model Pro thinking: max  …/work  main',
+      '                                              context: 2% (19.7k/1M)',
+    ],
+  },
+  codex: {
+    active: [
+      '  1 background terminal running · /ps to view · /stop to close',
+      '› \u001b[2mAsk Codex to do anything\u001b[22m',
+      '\u001b[2m  gpt-5.3-codex · 92% context left\u001b[22m',
+    ],
+    history: [
+      '• Waited for background terminal · npm test',
+      '  • No background terminals running.',
+      '› \u001b[2mAsk Codex to do anything\u001b[22m',
+      '\u001b[2m  gpt-5.3-codex · 92% context left\u001b[22m',
+    ],
+  },
+  gemini: {
+    active: [
+      BG_RULE,
+      ' shift+tab to accept edits        1 GEMINI.md file · 1 Background process',
+      BG_BLOCK_TOP,
+      ' > \u001b[2mType your message\u001b[22m',
+      BG_BLOCK_BOTTOM,
+      ' workspace (/dir)   main   sandbox   /model',
+    ],
+    history: [
+      'Background process started with PID 4242.',
+      BG_RULE,
+      ' shift+tab to accept edits        1 GEMINI.md file',
+      BG_BLOCK_TOP,
+      ' > \u001b[2mType your message\u001b[22m',
+      BG_BLOCK_BOTTOM,
+      ' workspace (/dir)   main   sandbox   /model',
+    ],
+  },
+  qwen: {
+    active: [
+      BG_RULE,
+      ' > \u001b[2mType your message\u001b[22m',
+      BG_RULE,
+      '  ⏸ Ask permissions (shift + tab to cycle) · 1 shell, 1 local agent   67% context used',
+    ],
+    history: [
+      BG_RULE,
+      ' > \u001b[2mType your message\u001b[22m',
+      BG_RULE,
+      '  ? for shortcuts · 1 task done   67% context used',
+    ],
+  },
+  opencode: {
+    active: [
+      '┃ \u001b[2mAsk anything\u001b[22m',
+      `╹${'▀'.repeat(59)}`,
+      ' ~/dir:main        ↓ 1 subagent · 1 shell · 45.2K (12%) · $0.04   ctrl+p commands',
+    ],
+    history: [
+      '┃ \u001b[2mAsk anything\u001b[22m',
+      `╹${'▀'.repeat(59)}`,
+      ' ~/dir:main                                               ctrl+p commands',
+    ],
+  },
+  agy: {
+    active: [
+      BG_RULE,
+      '>',
+      BG_RULE,
+      '  ● Agent(self: Command Runner)  Sleep command · 10s',
+      BG_RULE,
+      '? for shortcuts        accept-edits · Gemini 3.8 Flash · high · 1 subagent(s)',
+    ],
+    history: [
+      BG_RULE,
+      '>',
+      BG_RULE,
+      '? for shortcuts        accept-edits · Gemini 3.8 Flash · high',
+    ],
+  },
+}
+
+const renderBackgroundScreen = (spec) => {
+  const [brand, variant = 'active'] = spec.split(':')
+  const lines = BG_LAYOUTS[brand]?.[variant]
+  if (!lines) {
+    process.stdout.write(`\r\nBG_ERR ${spec}`)
+    prompt()
+    return
+  }
+  process.stdout.write(`\u001b[2J\u001b[H${lines.join('\r\n')}\r\n`)
+}
+
 const emitProbeProtocol = (spec) => {
   const [kind, rawValue = ''] = spec.split('=')
   const value = rawValue.trim().toLowerCase()
@@ -495,6 +653,10 @@ const handleReadyText = (text) => {
     }
     if (line === 'BUSY') {
       enterBusy()
+      continue
+    }
+    if (line.startsWith('BG:')) {
+      renderBackgroundScreen(line.slice(3))
       continue
     }
     if (line === 'IDLE') {
