@@ -5,7 +5,7 @@ interface HarnessInput {
   kittyFlags?: number
   mouseTrackingMode?: string
   webReadText?: () => Promise<string>
-  nativeText?: string | null
+  nativeText?: string | (() => Promise<string>)
   image?: { hasImage: boolean; filePath?: string; relativePath?: string }
   onNativeText?: () => void
   onReadImage?: () => void
@@ -18,13 +18,11 @@ const flush = async () => {
 const loadHarness = async (input: HarnessInput) => {
   vi.resetModules()
   let current = true
-  const readClipboardText =
-    input.nativeText === null
-      ? undefined
-      : vi.fn(async () => {
-          input.onNativeText?.()
-          return input.nativeText ?? ''
-        })
+  let active = true
+  const readClipboardText = vi.fn(async () => {
+    input.onNativeText?.()
+    return typeof input.nativeText === 'function' ? input.nativeText() : (input.nativeText ?? '')
+  })
   const readClipboardImage = vi.fn(async () => {
     input.onReadImage?.()
     return input.image ?? { hasImage: false }
@@ -33,8 +31,8 @@ const loadHarness = async (input: HarnessInput) => {
   const api: Record<string, unknown> = {
     platform: input.platform ?? 'darwin',
     readClipboardImage,
+    readClipboardText,
     releaseClipboardImage,
-    ...(readClipboardText ? { readClipboardText } : {}),
   }
   vi.doMock('../../src/renderer/src/api.ts', () => ({ api }))
   vi.doMock('../../src/renderer/src/bridge/web-engine.ts', () => ({ isWKWebView: () => true }))
@@ -54,8 +52,12 @@ const loadHarness = async (input: HarnessInput) => {
     '../../src/renderer/src/components/terminal-input.ts'
   )
   const hostTarget = new EventTarget()
+  const listenerOptions = new Map<string, unknown>()
   const host = {
-    addEventListener: hostTarget.addEventListener.bind(hostTarget),
+    addEventListener: (type: string, listener: EventListener, options?: unknown) => {
+      listenerOptions.set(type, options)
+      hostTarget.addEventListener(type, listener, options as AddEventListenerOptions)
+    },
     removeEventListener: hostTarget.removeEventListener.bind(hostTarget),
   }
   let keyHandler: ((event: unknown) => boolean) | null = null
@@ -85,6 +87,7 @@ const loadHarness = async (input: HarnessInput) => {
   attachTerminalInput({
     session: session as unknown as Parameters<typeof attachTerminalInput>[0]['session'],
     isCurrent: () => current,
+    isActive: () => active && current,
     getTarget: () => ({
       taskId: 't-1',
       cwd: '/repo',
@@ -119,11 +122,25 @@ const loadHarness = async (input: HarnessInput) => {
     setCurrent: (next: boolean) => {
       current = next
     },
+    setActive: (next: boolean) => {
+      active = next
+    },
     pressCmdV: () => pressKey({ meta: true }),
     pressCtrlV: () => pressKey({ ctrl: true }),
     rightClick: async () => {
-      hostTarget.dispatchEvent(new Event('contextmenu', { cancelable: true }))
+      let stopped = false
+      const event = Object.assign(new Event('contextmenu', { cancelable: true }), {
+        stopPropagation: () => {
+          stopped = true
+        },
+      })
+      hostTarget.dispatchEvent(event)
       await flush()
+      return {
+        defaultPrevented: event.defaultPrevented,
+        stopped,
+        capture: listenerOptions.get('contextmenu'),
+      }
     },
     dispatchPaste: async (clipboardData: { types: string[]; text: string } | null) => {
       let stopped = false
@@ -192,12 +209,52 @@ describe('terminal clipboard paste', () => {
     expect(h.releaseClipboardImage).toHaveBeenCalledWith({ filePath: '/tmp/shot.png' })
   })
 
-  it('keeps working when the host omits readClipboardText (Electron bridge)', async () => {
-    const h = await loadHarness({ webReadText: rejectReadText, nativeText: null, image: IMAGE })
+  it('falls through to the image branch when native readClipboardText rejects', async () => {
+    const h = await loadHarness({
+      webReadText: rejectReadText,
+      nativeText: rejectReadText,
+      image: IMAGE,
+    })
     await h.pressCmdV()
-    expect(h.readClipboardText).toBeUndefined()
+    expect(h.readClipboardText).toHaveBeenCalledTimes(1)
     expect(h.sendInput.mock.calls).toEqual([['\u0016']])
     expect(h.paste).not.toHaveBeenCalled()
+  })
+
+  it('intercepts contextmenu in capture phase before xterm right-click word selection', async () => {
+    const h = await loadHarness({ webReadText: rejectReadText, nativeText: 'echo hi' })
+    const res = await h.rightClick()
+    expect(res.capture).toBe(true)
+    expect(res.defaultPrevented).toBe(true)
+    expect(res.stopped).toBe(true)
+    expect(h.paste.mock.calls).toEqual([['echo hi']])
+
+    const mouse = await loadHarness({ nativeText: 'echo hi', mouseTrackingMode: 'x10' })
+    const mouseRes = await mouse.rightClick()
+    expect(mouseRes.defaultPrevented).toBe(false)
+    expect(mouseRes.stopped).toBe(false)
+  })
+
+  it('drops the paste when another node becomes active mid-read, even while the session stays cached', async () => {
+    const afterText = await loadHarness({
+      webReadText: rejectReadText,
+      nativeText: 'secret for node A',
+      onNativeText: () => afterText.setActive(false),
+    })
+    await afterText.pressCmdV()
+    expect(afterText.paste).not.toHaveBeenCalled()
+    expect(afterText.sendInput).not.toHaveBeenCalled()
+
+    const afterImage = await loadHarness({
+      webReadText: async () => '',
+      nativeText: '',
+      image: IMAGE,
+      onReadImage: () => afterImage.setActive(false),
+    })
+    await afterImage.pressCmdV()
+    expect(afterImage.paste).not.toHaveBeenCalled()
+    expect(afterImage.sendInput).not.toHaveBeenCalled()
+    expect(afterImage.releaseClipboardImage).toHaveBeenCalledWith({ filePath: '/tmp/shot.png' })
   })
 
   it('pastes native text on right-click contextmenu, and skips paste in mouse-tracking TUIs', async () => {
