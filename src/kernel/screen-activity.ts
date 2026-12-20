@@ -1,4 +1,7 @@
 import { summarizeTerminalTail } from './ansi.ts'
+import { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
+
+export { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
 export const TRUST_BLOCKER_RE =
   /Do you trust|trust this (?:folder|directory|workspace|project)|trust the files in this|one you trust|Quick safety check|Trust and continue|Yes,\s*I trust/i
@@ -16,9 +19,6 @@ export const ESC_TO_CANCEL_RE = /(?:^|[\s(·•|│┃])(?:Press\s+)?Esc to canc
 export const STATUS_MODEL_BAR_RE = /\b(?:auto|default|fast|plan)\s*[·•|]\s*\S/i
 export const LOGIN_BLOCKER_RE =
   /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
-export const YES_NO_PROMPT_RE =
-  /(?:\((?:y\/n|Y\/n|y\/N|Y\/N)\)|\[(?:y\/n|Y\/n|y\/N|Y\/N)\])\s*:?\s*$/i
-
 export const IDLE_HINT_RE =
   /\?\s+for shortcuts|shift\+tab to cycle|@\s*:\s*mention files|ctrl\+p\s+commands|Type your message|Ask anything|\d+%\s+context left/i
 export const ESC_INTERRUPT_RE =
@@ -52,18 +52,16 @@ const INTERRUPT_HINT_RE =
 const CANCEL_HINT_RE =
   /(?:^|[\s(·•|│┃])(?:Esc|Escape)\s+(?:to\s+)?(?:cancel|exit|close|dismiss|back)(?:$|[\s)·•|│┃,;])/i
 export const BRAILLE_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[⠀-⣿](?:\s|$)/
+// Kimi Code fullscreen shows a moon-phase spinner (`🌑 · Tip: …`) above the composer while busy.
+export const MOON_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[\u{1F311}-\u{1F318}]\s+·\s/u
 export const ACTIVE_PROGRESS_LINE_RE =
   /^\s*(?:[│┃]\s*)?[·✢✳✶✻✽*●•◦○◐◓◑◒✦✧]\s+(?:[A-Z][A-Za-z0-9'-]*(?:\s+[A-Za-z0-9'./-]+){0,5})\s*(?:…|\.\.\.)(?:\s*\d+s)?(?:\s*\([^)]*\))?(?:\s*[│┃]\s*)?$/
 export const BUSY_VERB_LINE_RE =
   /^\s*(?:[│┃]\s*)?(?:[·✢✳✶✻✽*●•◦○◐◓◑◒▸▶✦✧]\s+)?(?:Generating|Running|Working|Thinking|Executing|Processing|Searching|Reading|Writing|Waiting|Compiling|Building|Testing|Installing|Fetching|Loading|Analyzing|Planning|Connecting|Retrying)\b[^\n]{0,64}(?:…|\.\.\.|\(\d+s|\s\d+s\b)/i
 export const ACTIVE_SPINNER_RE = new RegExp(
-  `(?:${BRAILLE_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source}|${BUSY_VERB_LINE_RE.source})`
+  `(?:${BRAILLE_SPINNER_LINE_RE.source}|${MOON_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source}|${BUSY_VERB_LINE_RE.source})`,
+  'u'
 )
-
-const POSIX_SHELL_PROMPT_RE = /(?:^|[\w~/\])\s])[$#]\s*$/
-const ZSH_PERCENT_PROMPT_RE = /(?:^|[\s~/\])])%\s*$/
-const PATH_SHELL_PROMPT_RE =
-  /^(?:\[[^\]\n]{1,40}\]\s*|PS\s+)?(?:[➜➤]\s+)?(?:[\w.-]+@[\w.-]+(?::|\s)|~(?=[/\s])|\/[\w.-]+(?:\/[\w.-]+)*\/?|[A-Za-z]:\\)[^\n]{0,120}?(?:[❯›➜λ$#%✗>])\s*$/
 
 export const normalizeScreenLines = (
   input: string,
@@ -83,15 +81,9 @@ export const normalizeScreenLines = (
   return lines
 }
 
-export const isShellPromptLine = (line: string): boolean =>
-  (POSIX_SHELL_PROMPT_RE.test(line) ||
-    (ZSH_PERCENT_PROMPT_RE.test(line) && !/\d%\s*$/.test(line)) ||
-    PATH_SHELL_PROMPT_RE.test(line)) &&
-  !YES_NO_PROMPT_RE.test(line) &&
-  !/[?？]\s*$/.test(line)
-
 const isBusyActivityLine = (line: string): boolean =>
   BRAILLE_SPINNER_LINE_RE.test(line) ||
+  MOON_SPINNER_LINE_RE.test(line) ||
   ACTIVE_PROGRESS_LINE_RE.test(line) ||
   BUSY_VERB_LINE_RE.test(line)
 
