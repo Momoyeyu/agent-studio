@@ -614,7 +614,7 @@ describe('AutoSleepController', () => {
         '⏵⏵ bypass permissions on · 1 shell · ↓ to manage'
       )
     )
-    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_shell')
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_activity')
     await controller.tick()
     expect(pty.isLive(worker.id)).toBe(true)
 
@@ -625,7 +625,7 @@ describe('AutoSleepController', () => {
         '⏵⏵ bypass permissions on · 2 shells · ↓ to manage'
       )
     )
-    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_shell')
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_activity')
 
     await writeScreen(
       live,
@@ -761,6 +761,75 @@ describe('AutoSleepController', () => {
     expect(errorSpy).toHaveBeenCalledWith(
       `[auto-sleep] debug blocker node=${kept.id} null -> keep_awake`
     )
+    controller.stop()
+  })
+
+  it('17. blocks idle Kimi nodes on live task/agent badges (incl. clipped) while status stays idle, then sleeps once cleared', async () => {
+    const logs: string[] = []
+    const { db, controller, pty, live, worker } = await setup(undefined, {
+      debugLog: (line) => logs.push(line),
+    })
+    live.capabilities = PUBLIC_CLI_CAPABILITIES.kimi ?? null
+    advanceToIdleTtl()
+    live.lastOutputAt = T0
+    const boxTop = `╭${'─'.repeat(COLS - 2)}╮`
+    const boxBottom = `╰${'─'.repeat(COLS - 2)}╯`
+    const promptRow = `│ >${' '.repeat(COLS - 4)}│`
+    const kimiScreen = (above: string[], statusRow: string) =>
+      `${[...above, boxTop, promptRow, boxBottom, statusRow, '  context: 2% (16.7k/1M)'].join('\r\n')}\r\n`
+
+    for (const statusRow of [
+      ' Never Ask  Model thinking: max  [1 task running]  …/work',
+      ' Never Ask  Model thinking: max  [2 tasks running]  [1 agen…',
+      ' Never Ask  Model thinking: max  [1 task ru…',
+      ' Never Ask swarm  Model thinking: max  [2 agents running]  …',
+    ]) {
+      await writeScreen(live, kimiScreen(['  Worked for 5s · done 1:55 PM'], statusRow))
+      expect(controller.checkBlocker(live, Date.now(), 600_000), statusRow).toBe(
+        'background_activity'
+      )
+    }
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+    expect(live.status).toBe('idle')
+    expect(db.getNode(worker.id)?.status).toBe('idle')
+    expect(logs).toEqual([
+      `[auto-sleep] debug blocker node=${worker.id} null -> background_activity`,
+    ])
+
+    await writeScreen(
+      live,
+      kimiScreen(
+        [
+          ' ● Status bars quote [1 task running] and [2 tasks running].',
+          '   [1 task ru… — clipped label',
+          '  Worked for 6s · done 1:57 PM',
+        ],
+        ' Never Ask  Model thinking: max  …/work  main'
+      )
+    )
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+    expect(db.getNode(worker.id)?.status).toBe('stopped')
+    expect(logs.at(-1)).toBe(
+      `[auto-sleep] debug blocker node=${worker.id} background_activity -> null`
+    )
+    controller.stop()
+  })
+
+  it('18. never blocks unknown custom CLIs on background-like status text', async () => {
+    const { controller, pty, live, worker } = await setup()
+    live.capabilities = null
+    advanceToIdleTtl()
+    const rule = '─'.repeat(COLS)
+    await writeScreen(
+      live,
+      `✻ Churned for 0s · done 12:58 AM · 1 shell still running\r\n${rule}\r\n❯ \r\n${rule}\r\n  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage\r\n`
+    )
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
     controller.stop()
   })
 })
