@@ -1,8 +1,11 @@
+import { execFile } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
@@ -777,5 +780,313 @@ describe('StudioService message envelope noise reduction (v0.5.0)', () => {
     } finally {
       db.close()
     }
+  })
+})
+
+describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
+  const execFileAsync = promisify(execFile)
+  const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
+  const cliEntry = resolve(import.meta.dirname, '../../src/cli/studio.ts')
+
+  const waitFor = async (predicate: () => boolean, timeoutMs = 8000) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (predicate()) return
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    throw new Error('Timed out waiting for condition')
+  }
+
+  const withKernel = async (
+    run: (ctx: {
+      kernel: Awaited<ReturnType<typeof bootstrapKernel>>
+      rootDir: string
+      runCli: (nodeId: string, args: string[]) => Promise<string>
+      startBusyWorker: (presetId: string) => Promise<{
+        taskId: string
+        rootId: string
+        worker: Awaited<ReturnType<StudioService['recruit']>>
+      }>
+      peekWorker: (workerId: string) => string
+    }) => Promise<void>
+  ) => {
+    const home = mkdtempSync(join(tmpdir(), 'studio-v081-home-'))
+    const rootDir = mkdtempSync(join(tmpdir(), 'studio-v081-root-'))
+    tempDirs.push(home, rootDir)
+    const prevHome = process.env.AGENT_STUDIO_HOME
+    const prevSkillHome = process.env.AGENT_STUDIO_SKILL_HOME
+    let kernel: Awaited<ReturnType<typeof bootstrapKernel>> | null = null
+    try {
+      process.env.AGENT_STUDIO_HOME = home
+      process.env.AGENT_STUDIO_SKILL_HOME = join(home, 'skill-home')
+      kernel = await bootstrapKernel({
+        dbPath: ':memory:',
+        masterToken: 'master-test-token',
+        autoRestore: false,
+      })
+      const activeKernel = kernel
+      const presets: Array<[string, string | null, Record<string, string>]> = [
+        ['fake-kimi', 'kimi', { FAKE_CLI_FAMILY: 'kimi' }],
+        ['fake-kimi-finite', 'kimi', { FAKE_CLI_FAMILY: 'kimi', FAKE_CLI_BUSY_MS: '5000' }],
+        ['fake-claude', 'claude', { FAKE_CLI_FAMILY: 'claude' }],
+        ['fake-opencode', 'opencode', { FAKE_CLI_FAMILY: 'opencode' }],
+        ['fake-qwen', 'qwen', { FAKE_CLI_FAMILY: 'qwen' }],
+        ['fake-stubborn', 'claude', { FAKE_CLI_FAMILY: 'stubborn' }],
+      ]
+      for (const [id, base, env] of presets) {
+        activeKernel.service.upsertPreset({
+          id,
+          base_preset_id: base,
+          display_name: id,
+          command: process.execPath,
+          args: [fixturePath],
+          env,
+        })
+      }
+      const runCli = async (nodeId: string, args: string[]) => {
+        const token = activeKernel.db.getNodeAuthToken(nodeId) ?? ''
+        const { stdout } = await execFileAsync(process.execPath, [cliEntry, ...args], {
+          env: {
+            ...process.env,
+            AGENT_STUDIO_URL: activeKernel.server.url,
+            AGENT_STUDIO_TOKEN: token,
+            AGENT_STUDIO_NODE_ID: nodeId,
+          },
+          timeout: 12000,
+        })
+        return stdout.trim()
+      }
+      const peekWorker = (workerId: string) => {
+        const node = activeKernel.db.getNode(workerId)
+        return node ? activeKernel.pty.peek(node, 40) : ''
+      }
+      const startBusyWorker = async (presetId: string) => {
+        const project = activeKernel.service.createProject({
+          name: `p-${presetId}`,
+          root_dir: rootDir,
+        })
+        const { task, root } = await activeKernel.service.createTask({
+          project_id: project.id,
+          name: `t-${presetId}-${Math.random().toString(36).slice(2, 7)}`,
+          root_name: 'boss',
+          preset_id: 'fake-claude',
+        })
+        const worker = await activeKernel.service.recruit(
+          { task_id: task.id, parent_id: root.id, name: 'worker', preset_id: presetId },
+          root.id
+        )
+        await waitFor(() => peekWorker(worker.id).includes('FAKE READY worker'))
+        await activeKernel.pty.submitPrompt(worker.id, 'BUSY')
+        await waitFor(() => /Thinking|Working/.test(peekWorker(worker.id)))
+        return { taskId: task.id, rootId: root.id, worker }
+      }
+      await run({ kernel: activeKernel, rootDir, runCli, startBusyWorker, peekWorker })
+    } finally {
+      if (kernel) await kernel.shutdown()
+      if (prevHome === undefined) delete process.env.AGENT_STUDIO_HOME
+      else process.env.AGENT_STUDIO_HOME = prevHome
+      if (prevSkillHome === undefined) delete process.env.AGENT_STUDIO_SKILL_HOME
+      else process.env.AGENT_STUDIO_SKILL_HOME = prevSkillHome
+    }
+  }
+
+  it('steers a busy Kimi alias node via studio interrupt --message without Esc or queue', async () => {
+    await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
+      const { taskId, rootId, worker } = await startBusyWorker('fake-kimi')
+      const stdout = await runCli(rootId, [
+        'interrupt',
+        worker.id,
+        '--message',
+        'URGENT_KIMI_INTERRUPT',
+      ])
+      expect(stdout).toMatch(/^Steered worker \(.*\): message delivered into the running turn$/)
+      await waitFor(() => peekWorker(worker.id).includes('STEERED[worker] via=ctrl-s'))
+      const screen = peekWorker(worker.id)
+      expect(screen).toContain('URGENT_KIMI_INTERRUPT')
+      expect(screen).not.toContain('QUEUED[worker]')
+      expect(screen).not.toContain('ESC[worker]')
+      expect(screen).not.toContain('INTERRUPTED[worker]')
+      const messages = kernel.db.listMessages(taskId, worker.id)
+      expect(messages.at(-1)?.delivery).toBe('delivered')
+    })
+  })
+
+  it('covers send --interrupt and Chat/GUI urgent send on busy Kimi, preempts a waiting normal send, and keeps normal send non-steering', async () => {
+    await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
+      const { taskId, rootId, worker } = await startBusyWorker('fake-kimi-finite')
+
+      const normalPending = kernel.service.send({
+        task_id: taskId,
+        from_node_id: rootId,
+        targets: [worker.id],
+        kind: 'send',
+        body: 'NORMAL_FOLLOWUP',
+      })
+      await new Promise((r) => setTimeout(r, 250))
+      expect(peekWorker(worker.id)).not.toContain('NORMAL_FOLLOWUP')
+
+      const guiUrgent = await kernel.service.send({
+        task_id: taskId,
+        from_node_id: null,
+        targets: [worker.id],
+        kind: 'user',
+        body: 'GUI_URGENT_STEER',
+        interrupt: true,
+      })
+      expect(guiUrgent[0]).toMatchObject({ delivery: 'delivered', interrupt: 'steered' })
+      await waitFor(
+        () =>
+          peekWorker(worker.id).includes('STEERED[worker] via=ctrl-s') &&
+          peekWorker(worker.id).includes('GUI_URGENT_STEER')
+      )
+
+      const cliOut = JSON.parse(
+        await runCli(rootId, ['send', worker.id, '--interrupt', 'CLI_SEND_URGENT'])
+      ) as Array<{ delivery: string; interrupt?: string }>
+      expect(cliOut[0]).toMatchObject({ delivery: 'delivered', interrupt: 'steered' })
+      await waitFor(
+        () =>
+          peekWorker(worker.id).includes('CLI_SEND_URGENT') &&
+          peekWorker(worker.id).includes('STEERED[worker] via=ctrl-s')
+      )
+
+      const normalResult = await normalPending
+      expect(normalResult[0]).toMatchObject({ delivery: 'queued', reason: 'preempted' })
+      await waitFor(() => peekWorker(worker.id).includes('TURN_DONE[worker]'), 9000)
+      await waitFor(() => peekWorker(worker.id).includes('NORMAL_FOLLOWUP'), 9000)
+      const screen = peekWorker(worker.id)
+      expect(screen).toContain('ECHO[worker]')
+      expect(screen).not.toContain('ESC[worker]')
+    })
+  })
+
+  it('flushes an ordinary send preempted by a pure studio interrupt once the turn stops', async () => {
+    await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
+      const { taskId, rootId, worker } = await startBusyWorker('fake-claude')
+      const normalPending = kernel.service.send({
+        task_id: taskId,
+        from_node_id: rootId,
+        targets: [worker.id],
+        kind: 'send',
+        body: 'QUEUED_BEFORE_INTERRUPT',
+      })
+      await new Promise((r) => setTimeout(r, 250))
+      expect(peekWorker(worker.id)).not.toContain('QUEUED_BEFORE_INTERRUPT')
+
+      const pureOut = await runCli(rootId, ['interrupt', worker.id])
+      expect(pureOut).toMatch(/^Interrupted worker \(.*\)$/)
+      const normalResult = await normalPending
+      expect(normalResult[0]).toMatchObject({ delivery: 'queued', reason: 'preempted' })
+
+      await waitFor(() => peekWorker(worker.id).includes('QUEUED_BEFORE_INTERRUPT'), 6000)
+      expect(peekWorker(worker.id)).toContain('ECHO[worker]')
+      await waitFor(
+        () =>
+          kernel.db
+            .listMessages(taskId, worker.id)
+            .find((m) => m.body === 'QUEUED_BEFORE_INTERRUPT')?.delivery === 'delivered',
+        4000
+      )
+    })
+  })
+
+  it('interrupts a busy Claude node with a single Esc via send --interrupt (no double-Esc rewind)', async () => {
+    await withKernel(async ({ runCli, startBusyWorker, peekWorker }) => {
+      const { rootId, worker } = await startBusyWorker('fake-claude')
+      const out = JSON.parse(
+        await runCli(rootId, ['send', worker.id, '--interrupt', 'URGENT_CLAUDE'])
+      ) as Array<{ delivery: string; interrupt?: string }>
+      expect(out[0]).toMatchObject({ delivery: 'delivered', interrupt: 'interrupted' })
+      await waitFor(() => peekWorker(worker.id).includes('URGENT_CLAUDE'))
+      const screen = peekWorker(worker.id)
+      expect(screen).toContain('ESC[worker] count=1')
+      expect(screen).toContain('INTERRUPTED[worker] count=1')
+      expect(screen).not.toContain('count=2')
+      expect(screen).toContain('ECHO[worker]')
+    })
+  })
+
+  it('interrupts a busy OpenCode node with two separated Esc writes (pure interrupt and --message)', async () => {
+    await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
+      const { rootId, worker } = await startBusyWorker('fake-opencode')
+      const pureOut = await runCli(rootId, ['interrupt', worker.id])
+      expect(pureOut).toMatch(/^Interrupted worker \(.*\)$/)
+      await waitFor(() => peekWorker(worker.id).includes('INTERRUPTED[worker] count=1'))
+      expect(peekWorker(worker.id)).toContain('ESC[worker] count=2')
+      expect(peekWorker(worker.id)).not.toContain('ALT_ESC_IGNORED')
+
+      await kernel.pty.submitPrompt(worker.id, 'BUSY')
+      await waitFor(() => /Working/.test(peekWorker(worker.id)))
+      const msgOut = await runCli(rootId, ['interrupt', worker.id, '--message', 'URGENT_OPENCODE'])
+      expect(msgOut).toMatch(/^Interrupted worker \(.*\): message delivered$/)
+      await waitFor(() => peekWorker(worker.id).includes('URGENT_OPENCODE'))
+      expect(peekWorker(worker.id)).toContain('INTERRUPTED[worker] count=2')
+    })
+  })
+
+  it('steers a busy Qwen node with native Enter and no Esc', async () => {
+    await withKernel(async ({ runCli, startBusyWorker, peekWorker }) => {
+      const { rootId, worker } = await startBusyWorker('fake-qwen')
+      const out = await runCli(rootId, ['interrupt', worker.id, '--message', 'URGENT_QWEN'])
+      expect(out).toMatch(/^Steered worker/)
+      await waitFor(() => peekWorker(worker.id).includes('STEERED[worker] via=enter'))
+      expect(peekWorker(worker.id)).toContain('URGENT_QWEN')
+      expect(peekWorker(worker.id)).not.toContain('ESC[worker]')
+    })
+  })
+
+  it('honestly reports queued/still_busy when a stubborn busy CLI ignores Esc', async () => {
+    await withKernel(async ({ runCli, startBusyWorker, peekWorker }) => {
+      const { rootId, worker } = await startBusyWorker('fake-stubborn')
+      const out = await runCli(rootId, ['interrupt', worker.id, '--message', 'STUBBORN_MSG'])
+      expect(out).toMatch(
+        /^Queued for worker \(.*\): turn did not stop in time; message left in the CLI queue$/
+      )
+      await waitFor(() => peekWorker(worker.id).includes('QUEUED[worker] via=enter'))
+      expect(peekWorker(worker.id)).toContain('STUBBORN_MSG')
+      expect(peekWorker(worker.id)).not.toContain('INTERRUPTED[worker]')
+
+      const pureOut = await runCli(rootId, ['interrupt', worker.id])
+      expect(pureOut).toMatch(/^Interrupt sent to worker \(.*\): turn is still busy$/)
+    })
+  })
+
+  it('reports already idle without sending Esc on an idle node, and not_running on a stopped node', async () => {
+    await withKernel(async ({ kernel, rootDir, runCli, peekWorker }) => {
+      const project = kernel.service.createProject({ name: 'idle-proj', root_dir: rootDir })
+      const { task, root } = await kernel.service.createTask({
+        project_id: project.id,
+        name: 'idle-task',
+        preset_id: 'fake-kimi',
+      })
+      const idleWorker = await kernel.service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'idler', preset_id: 'fake-kimi' },
+        root.id
+      )
+      await waitFor(() => peekWorker(idleWorker.id).includes('FAKE READY idler'))
+      const idleOut = await runCli(root.id, ['interrupt', idleWorker.id])
+      expect(idleOut).toMatch(/is already idle \(nothing to interrupt\)$/)
+      expect(peekWorker(idleWorker.id)).not.toContain('IDLE_ESC')
+
+      const stoppedWorker = await kernel.service.recruit(
+        {
+          task_id: task.id,
+          parent_id: root.id,
+          name: 'stopped',
+          preset_id: 'fake-kimi',
+          start: false,
+        },
+        root.id
+      )
+      const stoppedOut = await runCli(root.id, ['interrupt', stoppedWorker.id])
+      expect(stoppedOut).toMatch(/is not running \(no active turn to interrupt\)$/)
+      const stoppedMsgOut = await runCli(root.id, [
+        'interrupt',
+        stoppedWorker.id,
+        '--message',
+        'NO_AUTO_START',
+      ])
+      expect(stoppedMsgOut).toMatch(/^Queued for stopped \(.*\): node is not running$/)
+    })
   })
 })
