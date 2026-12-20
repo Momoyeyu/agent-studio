@@ -14,7 +14,6 @@ import {
   stripTerminalInputControls,
 } from '../shared/terminal.ts'
 import {
-  clearComposing,
   clearTimer,
   FLUSH_AFTER_CLEAR_MS,
   FLUSH_AFTER_SUBMIT_MS,
@@ -81,23 +80,12 @@ export class UserInputTracker {
 
   private resetDraft(liveNode: LiveNode): void {
     clearTimer(liveNode, 'userIdleTimer')
-    clearComposing(liveNode)
     liveNode.draftSlashCommand = false
     liveNode.promptDraft = ''
     liveNode.userDraftChars = 0
     liveNode.userTyping = false
+    liveNode.userComposing = false
     liveNode.lastUserKeyAt = Date.now()
-  }
-
-  // Composing clears `userIdleTimer`; if the user had just deleted a draft to empty before
-  // composing, re-arm the empty-draft grace so `userTyping` cannot stay stuck after composing ends.
-  endComposing(liveNode: LiveNode): void {
-    clearComposing(liveNode)
-    if (!liveNode.userTyping) {
-      this.flushIfQueued(liveNode, FLUSH_AFTER_CLEAR_MS)
-    } else if (liveNode.userDraftChars === 0 && !liveNode.promptDraft) {
-      this.scheduleEmptyDraftRelease(liveNode)
-    }
   }
 
   private finishDraftSubmit(liveNode: LiveNode): void {
@@ -195,11 +183,6 @@ export class UserInputTracker {
     liveNode.userTyping = true
     clearTimer(liveNode, 'userIdleTimer')
     if (liveNode.userDraftChars > 0) return
-    this.scheduleEmptyDraftRelease(liveNode)
-  }
-
-  private scheduleEmptyDraftRelease(liveNode: LiveNode): void {
-    clearTimer(liveNode, 'userIdleTimer')
     liveNode.userIdleTimer = setTimeout(() => {
       liveNode.userIdleTimer = null
       if (!this.isCurrent(liveNode)) return
