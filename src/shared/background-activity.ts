@@ -15,19 +15,20 @@ type BrandMatcher = (region: { above: string[]; below: string[] }) => string | n
 const MAX_COMPOSER_SEARCH_ROWS = 20
 const MAX_BELOW_ROWS = 16
 const CLAUDE_ABOVE_ROWS = 3
-const CODEX_ABOVE_ROWS = 2
+const CODEX_ABOVE_ROWS = 1
 const GEMINI_ABOVE_ROWS = 4
 
-const BOX_TOP_RE = /^\s*[╭┌][─━]{2,}[╮┐]\s*$/
+const BOX_TOP_RE = /^\s*[╭┌├][─━]{2,}[╮┐┤]\s*$/
 const BOX_BOTTOM_RE = /^\s*[╰└][─━]{2,}[╯┘]\s*$/
 const RULE_RE = /^\s*[─━]{4,}\s*$/
+const RULE_TOP_RE = /^\s*[─━]{4,}(?:\s+\S.*\s[─━]{2,})?\s*$/
 const BLOCK_TOP_RE = /^\s*▄{4,}\s*$/
 const BLOCK_BOTTOM_RE = /^\s*▀{4,}\s*$/
-const OPENCODE_BOTTOM_RE = /^\s*╹[▀─]{4,}\s*$/
+const OPENCODE_BOTTOM_RE = /^\s*╹[▀─]{4,}(?:\s|$)/
 const COMPOSER_PROMPT_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
 const BARE_PROMPT_RE = /^\s*[›❯>](?:\s|$)/
 const NUMBERED_OPTION_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s/
-const CLAUDE_PROSE_RE = /^\s*⏺\s/
+const CLAUDE_PROSE_RE = /^\s*[⏺●]\s/
 
 // Claude Code: only the current turn's status row directly above the composer (`✻ … done … · N shell(s)
 // still running` or `<spinner> Waiting for N background agent(s)/dynamic workflow(s) to finish`) counts,
@@ -38,7 +39,7 @@ const CLAUDE_PROSE_RE = /^\s*⏺\s/
 const CLAUDE_SPINNER = '[·✢✳✶✻✽*]'
 const CLAUDE_TURN_DONE_RE = new RegExp(`^\\s*(?:${CLAUDE_SPINNER}\\s+.*\\bdone\\b|done\\b)`, 'i')
 const CLAUDE_STILL_RUNNING_RE =
-  /(?:^|·)\s*[1-9]\d*\s+(?:shells?|background\s+tasks?)\s+still\s+running(?:\s*·.*)?\s*$/i
+  /(?:^|·)\s*[1-9]\d*\s+(?:shells?|background\s+tasks?)\s+still\s+running\b/i
 const CLAUDE_WAITING_AGENTS_RE = new RegExp(
   `^\\s*${CLAUDE_SPINNER}\\s+Waiting for [1-9]\\d*\\s+(?:background\\s+agents?|dynamic\\s+workflows?)\\s+to\\s+finish\\b`,
   'i'
@@ -57,17 +58,16 @@ const KIMI_BADGE_STATES = ['task running', 'tasks running', 'agent running', 'ag
 const KIMI_BADGE_TOKEN_RE = /\[[1-9]\d*\s+([^\]…]{1,16})(…|\])/g
 
 // Codex CLI (`unified_exec`): 1 non-empty row above the idle `›` composer; hard-clipped without ellipsis.
-const CODEX_BG_TERMINAL_RE =
-  /^\s*[1-9]\d*\s+background\s+terminals?\s+running(?:\s*·\s*\/ps\b|\s*$)/
+const CODEX_BG_TERMINAL_RE = /^\s*[1-9]\d*\s+background\s+terminals?\s+running(?:\s*·.*|\s*)$/
 
 // Gemini CLI (`ContextSummaryDisplay`): ` · N Background process(es)` on the StatusRow above the input box.
 const GEMINI_BG_PROCESS_RE = /(?:^|\s·\s)[1-9]\d*\s+Background\s+process(?:es)?\s*$/
 
 // Qwen Code: footer pill (` · 1 shell, 1 local agent`, excludes `N task(s) done` / paused) and
-// LiveAgentPanel running rows (`○︎ … ▶ 5s`) below the composer.
+// LiveAgentPanel running rows (`○︎ … ▶ 5s`, nested `↳ `, selected `▸ `) below the composer.
 const QWEN_FOOTER_PILL_RE =
   /(?:^|·)\s*[1-9]\d*\s+(?:shells?|local\s+agents?|monitors?|workflows?|dreams?)(?!\s+paused)(?:\b|(?=…))/i
-const QWEN_LIVE_AGENT_ROW_RE = /^\s*(?:[├└│]\s*)*○\uFE0E?\s+\S.*\s▶\s*\d/
+const QWEN_LIVE_AGENT_ROW_RE = /^\s*(?:▸\s+)?(?:[├└│↳]\s*)*○\uFE0E?\s+\S.*\s▶\s*\d/
 
 // OpenCode V2: `↓ N subagent(s) · M shell(s)` on the footer row below the `╹▀▀▀` composer edge.
 const OPENCODE_FOOTER_RE =
@@ -86,7 +86,7 @@ const matchBoxTop = (nonEmpty: string[], bottom: number, isBox: boolean): number
     const topLine = nonEmpty[top] ?? ''
     const matched = isBox
       ? BOX_TOP_RE.test(topLine)
-      : RULE_RE.test(topLine) || BLOCK_TOP_RE.test(topLine)
+      : RULE_TOP_RE.test(topLine) || BLOCK_TOP_RE.test(topLine)
     if (!matched) continue
     // A composer never contains another horizontal rule; stop so trays between rules stay below.
     if (!isComposerPrompt(nonEmpty[top + 1])) return -1
@@ -126,9 +126,14 @@ const matchClaudeAbove = (above: string[]): string | null => {
     const line = (above[i] ?? '').trimEnd()
     if (CLAUDE_PROSE_RE.test(line)) return null
     if (CLAUDE_WAITING_AGENTS_RE.test(line)) return line
-    if (CLAUDE_TURN_DONE_RE.test(line)) {
-      return CLAUDE_STILL_RUNNING_RE.test(line) ? line : null
+    if (!CLAUDE_TURN_DONE_RE.test(line)) continue
+    if (CLAUDE_STILL_RUNNING_RE.test(line)) return line
+    // Narrow panes soft-wrap `✻ … done <time> ·` and `N shell still running` onto two rows.
+    const wrapped = (above[i + 1] ?? '').trimEnd()
+    if (/·$/.test(line) && wrapped && !CLAUDE_PROSE_RE.test(wrapped)) {
+      return CLAUDE_STILL_RUNNING_RE.test(wrapped) ? wrapped : null
     }
+    return null
   }
   return null
 }
@@ -160,7 +165,19 @@ const geminiStatusRows = (above: string[]): string[] => {
   return rows
 }
 
-const BRAND_MATCHERS: Record<string, BrandMatcher> = {
+export const SUPPORTED_BACKGROUND_ACTIVITY_BRANDS = [
+  'claude',
+  'kimi',
+  'codex',
+  'gemini',
+  'qwen',
+  'opencode',
+  'agy',
+] as const
+
+type SupportedBrand = (typeof SUPPORTED_BACKGROUND_ACTIVITY_BRANDS)[number]
+
+const BRAND_MATCHERS: Record<SupportedBrand, BrandMatcher> = {
   claude: matchClaude,
   kimi: ({ below }) => firstMatch(below, matchKimiLine),
   codex: ({ above }) => firstMatch(above, (line) => CODEX_BG_TERMINAL_RE.test(line)),
@@ -180,6 +197,9 @@ const BRAND_MATCHERS: Record<string, BrandMatcher> = {
     ),
 }
 
+const isSupportedBrand = (brand: string): brand is SupportedBrand =>
+  Object.hasOwn(BRAND_MATCHERS, brand)
+
 const ABOVE_ROWS_BY_BRAND: Record<string, number> = {
   claude: CLAUDE_ABOVE_ROWS,
   codex: CODEX_ABOVE_ROWS,
@@ -194,9 +214,8 @@ export const detectBackgroundActivity = (
   capabilities: Pick<PresetCapabilities, 'brand'> | null | undefined
 ): BackgroundActivityMatch | null => {
   const brand = capabilities?.brand
-  if (!brand) return null
+  if (!brand || !isSupportedBrand(brand)) return null
   const matcher = BRAND_MATCHERS[brand]
-  if (!matcher) return null
   const nonEmpty = viewportText.split('\n').filter((line) => line.trim().length > 0)
   const composer = findComposerRegion(nonEmpty)
   if (!composer) return null
