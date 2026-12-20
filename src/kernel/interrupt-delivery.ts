@@ -8,7 +8,6 @@ import type { SubmitPromptNowResult } from './input-writer.ts'
 import type { InteractivePromptMatch } from './interaction-labels.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
-  clearComposing,
   FLUSH_AFTER_SUBMIT_MS,
   INTERRUPT_RECHECK_MS,
   isCurrentLiveNode,
@@ -307,9 +306,9 @@ export const submitUrgentPrompt = async (
   text: string,
   options: UrgentSubmitOptions
 ): Promise<'delivered' | 'queued'> => {
-  host.clearSubmittedDraft(liveNode)
-  liveNode.userTyping = false
-  clearComposing(liveNode)
+  // Leave draft/typing/IME composing state untouched until a write actually succeeds (`markSubmitted`
+  // clears drafts): a dialog-blocked urgent send must not erase the user's stored draft, and an active
+  // IME composition must keep deferred prompts queued until compositionend (or the composing watchdog).
   liveNode.writer.preemptWaits()
   const outcome = await deliverUrgentPrompt({
     live: host.live,
@@ -350,7 +349,6 @@ export const interruptLiveNode = async (
   if (outcome === 'interrupted' || outcome === 'still_busy') {
     liveNode.userDraftChars = 0
     liveNode.userTyping = false
-    clearComposing(liveNode)
   }
   host.readiness.evaluateScreenStatus(nodeId, liveNode, 'quiet')
   host.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)

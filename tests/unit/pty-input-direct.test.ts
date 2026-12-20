@@ -209,7 +209,7 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written).toEqual([])
   })
 
-  it('clears the composing watchdog on draft submit, interrupt, and stop', async () => {
+  it('clears the composing watchdog on draft submit and stop, and keeps it across interrupt until composing ends', async () => {
     const { pty, worker, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
 
@@ -218,12 +218,16 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     pty.writeInput(worker.id, '\r')
     expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
 
+    // Interrupt delivers urgently without clobbering an active IME composition; the renderer's
+    // compositionend/focusout (or the 120s watchdog) clears it.
     pty.setUserComposing(worker.id, true)
     const interrupting = pty.interrupt(worker.id)
     await vi.advanceTimersByTimeAsync(500)
     await interrupting
+    expect(pty.liveNodes.get(worker.id)?.userComposing).toBe(true)
+    expect(pty.liveNodes.get(worker.id)?.composingTimer).not.toBeNull()
+    pty.setUserComposing(worker.id, false)
     expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
-    expect(pty.liveNodes.get(worker.id)?.userComposing).toBe(false)
 
     pty.setUserComposing(worker.id, true)
     const stopping = pty.stop(worker.id)
@@ -255,6 +259,94 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     await vi.advanceTimersByTimeAsync(3000)
     expect(pty.isUserTyping(worker.id)).toBe(false)
     expect(written).toEqual(['\x1b[200~删空草稿后组词也不卡死\x1b[201~', '\r'])
+  })
+
+  it('keeps IME composing state across an urgent interrupt send so queued messages wait for compositionend', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(BUSY_SCREEN)
+    pty.setUserComposing(worker.id, true)
+
+    const queued = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '等组词结束',
+    })
+    expect(queued[0]?.delivery).toBe('queued')
+
+    const urgent = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '紧急纠偏',
+      interrupt: true,
+    })
+    await vi.advanceTimersByTimeAsync(400)
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect((await urgent)[0]?.delivery).toBe('delivered')
+
+    const live = pty.liveNodes.get(worker.id)
+    expect(live?.userComposing).toBe(true)
+    expect(live?.composingTimer).not.toBeNull()
+    expect(written.some((chunk) => chunk.includes('等组词结束'))).toBe(false)
+
+    pty.setUserComposing(worker.id, false)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(written.some((chunk) => chunk.includes('等组词结束'))).toBe(true)
+  })
+
+  it('keeps the user draft when an urgent send is blocked, and clears slash-draft state after a successful urgent submit', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, '/mod')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+
+    await renderScreen(TRUST_SCREEN)
+    written.length = 0
+    const blocked = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '被弹窗挡住',
+      interrupt: true,
+    })
+    expect(blocked[0]?.delivery).toBe('queued')
+    expect(written).toEqual([])
+    expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('/mod')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+
+    // Dialog resolved; once the user clears their draft, the queued urgent message flushes.
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, '\u0003')
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(written.some((chunk) => chunk.includes('被弹窗挡住'))).toBe(true)
+  })
+
+  it('clears slash-draft and typing state after a successful urgent submit so auto-sleep is not stuck on key_draft', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, '/mod')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+    expect(pty.liveNodes.get(worker.id)?.userTyping).toBe(true)
+    written.length = 0
+
+    const urgent = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '紧急直投',
+      interrupt: true,
+    })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect((await urgent)[0]?.delivery).toBe('delivered')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(false)
+    expect(pty.liveNodes.get(worker.id)?.userTyping).toBe(false)
+    expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('')
   })
 
   it('queues a human Chat message while the user has an in-progress draft in that terminal', async () => {

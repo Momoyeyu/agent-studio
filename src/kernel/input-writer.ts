@@ -34,6 +34,7 @@ export {
 const PASTE_START = '\u001b[200~'
 const PASTE_END = '\u001b[201~'
 const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines pasted)/i
+const IDLE_FAST_TURN_GRACE_MS = 200
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -485,10 +486,22 @@ export class NodeInputWriter {
       await this.waitForSubmitDrain()
       this.flushPendingUserInput()
       if (!this.target.isAlive()) return 'not_running'
-      const { prompt, busy, ready } = this.screenState()
+      const initial = this.screenState()
       // Never inject Esc into trust/permission/question dialogs (it can deny or exit the CLI).
-      if (prompt) return 'blocked'
-      if (ready && !busy && !options.assumeBusy?.()) return 'already_idle'
+      if (initial.prompt) return 'blocked'
+      let { busy, ready } = initial
+      if (ready && !busy && options.assumeBusy?.()) {
+        // A fast turn may have finished before its busy frame painted; wait briefly for busy
+        // evidence so an already-idle prompt never receives Esc (or OpenCode's double Esc).
+        const deadline = Date.now() + IDLE_FAST_TURN_GRACE_MS
+        while (this.target.isAlive() && ready && !busy && Date.now() < deadline) {
+          await sleep(40)
+          const next = this.screenState()
+          if (next.prompt) return 'blocked'
+          ;({ busy, ready } = next)
+        }
+      }
+      if (ready && !busy) return 'already_idle'
       const capability = resolveInterruptCapability(this.capabilities)
       const timeoutMs = capability.stop_timeout_ms ?? DEFAULT_STOP_TIMEOUT_MS
       await this.sendInterruptKeys(capability)

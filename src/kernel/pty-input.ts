@@ -76,8 +76,11 @@ export class PtyInputController {
 
   private clearSubmittedDraft(liveNode: LiveNode): void {
     const hadDraft = liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0
+    clearTimer(liveNode, 'userIdleTimer')
     liveNode.promptDraft = ''
     liveNode.userDraftChars = 0
+    liveNode.draftSlashCommand = false
+    liveNode.userTyping = false
     if (hadDraft) this.onDraftChange?.(liveNode, 'submit')
   }
 
