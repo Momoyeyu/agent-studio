@@ -1,3 +1,4 @@
+import type { InterruptOutcome } from '../shared/interrupt.ts'
 import {
   isCtrlEnterSeq,
   isCtrlNSeq,
@@ -8,9 +9,15 @@ import {
   isSubmitEnterSeq,
   isTerminalProtocolReply,
 } from '../shared/terminal.ts'
+import { DeferredPromptQueue } from './deferred-prompts.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
-import { NodeInputWriter } from './input-writer.ts'
+import { NodeInputWriter, PromptWaitPreemptedError } from './input-writer.ts'
+import {
+  deliverUrgentPrompt,
+  isRecentlySubmitted,
+  type SubmitPromptOutcome,
+} from './interrupt-delivery.ts'
 import type { PtyOutputPipeline } from './pty-output.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
@@ -42,10 +49,12 @@ export interface SubmitPromptOptions {
   onSending?: () => void
   onDelivered?: () => void
   onFailed?: (error: unknown) => void
+  onOutcome?: (outcome: SubmitPromptOutcome) => void
 }
 
 export class PtyInputController {
   private readonly tracker: UserInputTracker
+  private readonly deferred: DeferredPromptQueue
 
   constructor(
     private readonly live: LiveNodeLookup,
@@ -54,10 +63,13 @@ export class PtyInputController {
     private readonly readiness: PtyReadinessMonitor,
     private readonly onDraftChange?: (liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear') => void
   ) {
+    this.deferred = new DeferredPromptQueue(live, (nodeId, liveNode) =>
+      this.markSubmitted(nodeId, liveNode)
+    )
     this.tracker = new UserInputTracker(
       sessions,
       (entry) => isCurrentLiveNode(live, entry),
-      (nodeId, delayMs) => this.scheduleDeferredFlush(nodeId, delayMs),
+      (nodeId, delayMs) => this.deferred.scheduleFlush(nodeId, delayMs),
       onDraftChange
     )
   }
@@ -80,7 +92,7 @@ export class PtyInputController {
     const { proc } = liveNode
     liveNode.writer = new NodeInputWriter(
       {
-        isAlive: () => isCurrentLiveNode(this.live, liveNode),
+        isAlive: () => isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped,
         write: (data) => proc.write(data),
         getOutputLength: () => liveNode.totalCharOffset,
         getOutputSince: (offset) => {
@@ -127,87 +139,11 @@ export class PtyInputController {
       this.tracker.endComposing(liveNode)
     }
   }
-
-  private scheduleDeferredFlush(nodeId: string, delayMs: number): void {
-    const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.deferredPrompts.length === 0) return
-    clearTimer(liveNode, 'flushTimer')
-    liveNode.flushTimer = setTimeout(() => {
-      liveNode.flushTimer = null
-      void this.flushDeferredPrompts(nodeId)
-    }, delayMs)
-  }
-
-  private enqueueDeferred(liveNode: LiveNode, text: string, options: SubmitPromptOptions): void {
-    liveNode.deferredPrompts.push({
-      text,
-      onDelivered: options.onDelivered,
-      onFailed: options.onFailed,
-    })
-  }
-
-  private async flushDeferredPrompts(nodeId: string): Promise<void> {
-    const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.flushingDeferred) return
-    if (this.isUserTyping(nodeId)) return
-    liveNode.flushingDeferred = true
-    try {
-      while (
-        isCurrentLiveNode(this.live, liveNode) &&
-        !liveNode.userStopped &&
-        liveNode.deferredPrompts.length > 0 &&
-        !this.isUserTyping(nodeId)
-      ) {
-        const next = liveNode.deferredPrompts.shift()
-        if (!next) break
-        const outcome = await this.deliverDeferred(nodeId, liveNode, next.text)
-        if (outcome.status === 'deferred') {
-          liveNode.deferredPrompts.unshift(next)
-          break
-        }
-        try {
-          if (outcome.status === 'sent') next.onDelivered?.()
-          else if (outcome.status === 'failed') next.onFailed?.(outcome.error)
-        } catch {
-          // Ignore callback failure during teardown.
-        }
-      }
-    } finally {
-      liveNode.flushingDeferred = false
-    }
-  }
-
-  private async deliverDeferred(
-    nodeId: string,
-    liveNode: LiveNode,
-    text: string
-  ): Promise<{ status: 'sent' | 'deferred' } | { status: 'failed'; error: unknown }> {
-    try {
-      const status = await liveNode.writer.enqueue(async () => {
-        if (!isCurrentLiveNode(this.live, liveNode)) {
-          throw new Error('Agent is not running')
-        }
-        if (this.isUserTyping(nodeId)) return 'deferred' as const
-        await liveNode.writer.waitForPrompt(8000)
-        if (this.isUserTyping(nodeId)) return 'deferred' as const
-        await liveNode.writer.submitPromptNow(text)
-        this.markSubmitted(nodeId, liveNode)
-        return 'sent' as const
-      })
-      return { status }
-    } catch (error) {
-      return { status: 'failed', error }
     }
   }
 
   failDeferredPrompts(liveNode: LiveNode, error: Error): void {
-    for (const item of liveNode.deferredPrompts.splice(0)) {
-      try {
-        item.onFailed?.(error)
-      } catch {
-        // Ignore callback failure during teardown.
-      }
-    }
+    this.deferred.failAll(liveNode, error)
   }
 
   async submitPrompt(
@@ -218,18 +154,40 @@ export class PtyInputController {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running; start it first')
 
-    if (!options.interrupt && (this.isUserTyping(nodeId) || liveNode.deferredPrompts.length > 0)) {
-      this.enqueueDeferred(liveNode, text, options)
-      if (!this.isUserTyping(nodeId)) {
-        this.scheduleDeferredFlush(nodeId, 80)
-      }
-      return 'queued'
-    }
-
     if (options.interrupt) {
       this.clearSubmittedDraft(liveNode)
       liveNode.userTyping = false
       clearComposing(liveNode)
+      liveNode.writer.preemptWaits()
+      const outcome = await deliverUrgentPrompt({
+        live: this.live,
+        liveNode,
+        text,
+        options,
+        markSubmitted: () => this.markSubmitted(nodeId, liveNode),
+        onFinish: (didInterrupt) => {
+          if (!isCurrentLiveNode(this.live, liveNode)) return
+          if (didInterrupt) this.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)
+          if (liveNode.deferredPrompts.length > 0 && !this.isUserTyping(nodeId)) {
+            this.deferred.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
+          }
+        },
+      })
+      if (outcome.delivery === 'queued' && !outcome.written) {
+        return this.deferred.defer(
+          liveNode,
+          text,
+          options,
+          outcome.reason ?? 'interaction_blocked',
+          500
+        )
+      }
+      options.onOutcome?.(outcome)
+      return outcome.delivery
+    }
+
+    if (this.isUserTyping(nodeId) || liveNode.deferredPrompts.length > 0) {
+      return this.deferred.defer(liveNode, text, options, 'user_typing', 80)
     }
 
     let result: 'delivered' | 'queued' = 'delivered'
@@ -237,11 +195,16 @@ export class PtyInputController {
       if (!isCurrentLiveNode(this.live, liveNode)) {
         throw new Error('Agent is not running; start it first')
       }
-      if (options.direct && !options.interrupt) {
-        if (this.isUserTyping(nodeId) || liveNode.writer.currentBlocker()) {
-          this.enqueueDeferred(liveNode, text, options)
-          if (!this.isUserTyping(nodeId)) this.scheduleDeferredFlush(nodeId, 500)
-          result = 'queued'
+      if (options.direct) {
+        const typing = this.isUserTyping(nodeId)
+        if (typing || liveNode.writer.currentBlocker()) {
+          result = this.deferred.defer(
+            liveNode,
+            text,
+            options,
+            typing ? 'user_typing' : 'interaction_blocked',
+            500
+          )
           return
         }
         options.onSending?.()
@@ -249,23 +212,24 @@ export class PtyInputController {
         this.markSubmitted(nodeId, liveNode)
         return
       }
-      if (options.interrupt) {
-        liveNode.writer.writeRaw('\u001b')
-        await new Promise((r) => setTimeout(r, 300))
-      }
       const deadline = Date.now() + (options.readyTimeoutMs ?? 8000)
       const maxAttempts = options.verifySubmit ? 3 : 1
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const remaining = Math.max(1000, deadline - Date.now())
-        await liveNode.writer.waitForPrompt({
-          timeoutMs: remaining,
-          strictReady: options.strictReady,
-          settleMs: options.settleMs,
-          onBlockerChange: options.onBlockerChange,
-        })
-        if (!options.interrupt && this.isUserTyping(nodeId)) {
-          this.enqueueDeferred(liveNode, text, options)
-          result = 'queued'
+        try {
+          await liveNode.writer.waitForPrompt({
+            timeoutMs: remaining,
+            strictReady: options.strictReady,
+            settleMs: options.settleMs,
+            onBlockerChange: options.onBlockerChange,
+          })
+        } catch (error) {
+          if (!(error instanceof PromptWaitPreemptedError)) throw error
+          result = this.deferred.defer(liveNode, text, options, 'preempted', FLUSH_AFTER_SUBMIT_MS)
+          return
+        }
+        if (this.isUserTyping(nodeId)) {
+          result = this.deferred.defer(liveNode, text, options, 'user_typing', null)
           return
         }
         options.onSending?.()
@@ -287,16 +251,21 @@ export class PtyInputController {
     return result
   }
 
-  async interrupt(nodeId: string): Promise<void> {
+  async interrupt(nodeId: string): Promise<InterruptOutcome> {
     const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.userStopped) return
+    if (!liveNode || liveNode.userStopped) return 'not_running'
     liveNode.userDraftChars = 0
     liveNode.userTyping = false
     clearComposing(liveNode)
-    await liveNode.writer.interrupt()
-    if (!isCurrentLiveNode(this.live, liveNode)) return
+    liveNode.writer.preemptWaits()
+    const outcome = await liveNode.writer.interrupt({ assumeBusy: isRecentlySubmitted(liveNode) })
+    if (!isCurrentLiveNode(this.live, liveNode)) return 'not_running'
     this.readiness.evaluateScreenStatus(nodeId, liveNode, 'quiet')
     this.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)
+    if (liveNode.deferredPrompts.length > 0 && !this.isUserTyping(nodeId)) {
+      this.deferred.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
+    }
+    return outcome
   }
 
   writeInput(nodeId: string, data: string): void {
@@ -391,7 +360,7 @@ export class PtyInputController {
         liveNode.deferredPrompts.length > 0 &&
         !this.isUserTyping(nodeId)
       ) {
-        this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
+        this.deferred.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
       }
     }
     return { sent_steps: sentSteps, screen_after: screenAfter }
