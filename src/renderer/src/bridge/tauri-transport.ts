@@ -243,6 +243,7 @@ const createHostTransport = (deps: {
     openPath: (path) => host.openPath(path),
     openExternal: (url) => host.openExternal(url),
     readClipboardImage: (input) => host.readClipboardImage(input),
+    readClipboardText: () => host.readClipboardText(),
     previewClipboardImage: (input) => host.previewClipboardImage(input),
     releaseClipboardImage: (input) => host.releaseClipboardImage(input),
     syncTheme: (theme) => host.syncTheme(theme),
@@ -276,7 +277,7 @@ const createHostTransport = (deps: {
 
 /**
  * Boots the Tauri host bridge: subscribes host events, reads `{ url, token }` from
- * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 16 host
+ * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 17 host
  * commands + host events (settings, notification click, guardian error/restart).
  */
 export const bootstrapTauriBridge = async (

@@ -78,6 +78,7 @@ pub fn run() {
             commands::host_open_path,
             commands::host_open_external,
             commands::host_read_clipboard_image,
+            commands::host_read_clipboard_text,
             commands::host_preview_clipboard_image,
             commands::host_release_clipboard_image,
             commands::host_show_notification,

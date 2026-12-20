@@ -11,6 +11,9 @@ use crate::kernel_proc::KernelManager;
 use crate::process_util::{absolutize, normalize_lexically};
 
 pub const CLIPBOARD_PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
+// Tauri returns command results on macOS via `webview.eval` as a JS literal; cap text so a huge
+// clipboard cannot freeze or kill the WebContent process.
+pub const CLIPBOARD_TEXT_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const CLIPBOARD_RELEASE_DELAY: Duration = Duration::from_millis(5_000);
 const CLIPBOARD_TEMP_SUBDIR: &str = "agent-studio-clipboard";
 const UTF8_BOM: &[u8; 3] = b"\xef\xbb\xbf";
@@ -86,6 +89,27 @@ fn read_clipboard_png() -> Result<Option<Vec<u8>>, String> {
         }
     };
     encode_rgba_png(image.width, image.height, image.bytes.as_ref())
+}
+
+pub fn read_clipboard_text() -> String {
+    let _guard = CLIPBOARD_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let result = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text());
+    clipboard_text_or_empty(result)
+}
+
+fn clipboard_text_or_empty(result: Result<String, arboard::Error>) -> String {
+    let text = result.unwrap_or_default();
+    if text.len() > CLIPBOARD_TEXT_MAX_BYTES {
+        eprintln!(
+            "[clipboard] ignoring oversized clipboard text ({} bytes > {} byte limit)",
+            text.len(),
+            CLIPBOARD_TEXT_MAX_BYTES
+        );
+        return String::new();
+    }
+    text
 }
 
 pub fn encode_rgba_png(

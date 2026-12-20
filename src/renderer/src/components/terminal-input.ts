@@ -121,17 +121,27 @@ const suppressLinkMouseReport = (session: TerminalSession) => {
   })
 }
 
+const readClipboardText = async (): Promise<string> => {
+  // Image-only clipboards (e.g. Win+Shift+S / macOS screenshots) reject readText() on Chromium;
+  // WKWebView commonly rejects readText() even for plain text, so fall back to the native host.
+  const webText = navigator.clipboard?.readText
+    ? await navigator.clipboard.readText().catch(() => '')
+    : ''
+  if (webText) return webText
+  if (typeof api.readClipboardText !== 'function') return ''
+  return (await api.readClipboardText().catch(() => '')) || ''
+}
+
 const createPasteClipboard = (options: TerminalInputOptions) => {
   const { session, isCurrent, getTarget, getPresets, getProjectRootDir, sendInput } = options
-  return async (fallbackData?: string) => {
-    // Image-only clipboards (e.g. Win+Shift+S / macOS screenshots) reject readText() on Chromium.
-    const text = navigator.clipboard?.readText
-      ? await navigator.clipboard.readText().catch(() => '')
-      : ''
-    if (!isCurrent()) return
-    if (text) {
-      session.term.paste(text)
-      return
+  return async (fallbackData?: string, pasteOptions?: { imageOnly?: boolean }) => {
+    if (!pasteOptions?.imageOnly) {
+      const text = await readClipboardText()
+      if (!isCurrent()) return
+      if (text) {
+        session.term.paste(text)
+        return
+      }
     }
     const target = getTarget()
     const image = await api
@@ -191,6 +201,21 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
     if (term.hasSelection()) copySelection()
     else void pasteClipboard()
   })
+  // Native Edit > Paste (menu.rs) can consume Cmd+V before JS keydown and dispatch only a DOM
+  // `paste`. xterm stops propagation on `paste` and only pastes `getData('text/plain')`, so listen
+  // in capture and defer to xterm whenever it would paste text (never double-paste); otherwise
+  // (image-only clipboards, including apps that attach an empty text flavor) run image paste.
+  session.host.addEventListener(
+    'paste',
+    (event) => {
+      const data = event.clipboardData
+      if (!data || data.getData('text/plain')) return
+      event.preventDefault()
+      event.stopPropagation()
+      void pasteClipboard(undefined, { imageOnly: true })
+    },
+    true
+  )
   term.textarea?.addEventListener('blur', () => {
     resetHandledShortcutTracker(session.handledKeys)
   })
