@@ -209,7 +209,7 @@ describe('bootstrapTauriBridge', () => {
     return { createKernel, api, dispose }
   }
 
-  it('composes the 67-member bridge + optional host capabilities, routes notification clicks on a single channel, and buffers early navigations', async () => {
+  it('composes the 68-member bridge, routes notification clicks on a single channel, and buffers early navigations', async () => {
     const h = createHostHarness((command) => {
       if (command === 'host_get_kernel_info')
         return { url: 'http://127.0.0.1:41000', token: 't'.repeat(64) }
