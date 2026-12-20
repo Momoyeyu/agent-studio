@@ -237,7 +237,7 @@ describe('bootstrapTauriBridge', () => {
     expect(runtime.bridge.platform).toBe('win32')
     expect(runtime.bridge.api.platform).toBe('win32')
     expect(runtime.bridge.notifications).not.toBeNull()
-    expect(await runtime.bridge.api.readClipboardText?.()).toBe('wired text')
+    expect(await runtime.bridge.api.readClipboardText()).toBe('wired text')
     expect(h.calls.some((c) => c.command === 'host_read_clipboard_text')).toBe(true)
 
     // Early payload click before any UI listener is buffered, then delivered once to api.onNotificationNavigate.
