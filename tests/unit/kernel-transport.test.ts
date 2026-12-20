@@ -556,7 +556,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 12 host members into the exact 67-member AgentStudioBridge surface', () => {
+  it('composes with the 13 host members into the exact 68-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -566,6 +566,7 @@ describe('kernel WebSocket client', () => {
       | 'openPath'
       | 'openExternal'
       | 'readClipboardImage'
+      | 'readClipboardText'
       | 'previewClipboardImage'
       | 'releaseClipboardImage'
       | 'syncTheme'
@@ -579,6 +580,7 @@ describe('kernel WebSocket client', () => {
       openPath: vi.fn(),
       openExternal: vi.fn(),
       readClipboardImage: vi.fn(),
+      readClipboardText: vi.fn(),
       previewClipboardImage: vi.fn(),
       releaseClipboardImage: vi.fn(),
       syncTheme: vi.fn(),

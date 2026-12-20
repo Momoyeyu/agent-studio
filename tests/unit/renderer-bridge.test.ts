@@ -35,7 +35,8 @@ const flushAll = async () => {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
-// Frozen 67-member surface from $TD/tauri-v080/contracts/02-agent-studio-bridge.d.ts @ c19218c.
+// Frozen 67-member surface from $TD/tauri-v080/contracts/02-agent-studio-bridge.d.ts @ c19218c,
+// plus `readClipboardText` added in 0.8.0 for WKWebView terminal paste (68 members).
 const FROZEN_BRIDGE_MEMBERS = [
   'platform',
   'getSnapshot',
@@ -98,6 +99,7 @@ const FROZEN_BRIDGE_MEMBERS = [
   'openPath',
   'openExternal',
   'readClipboardImage',
+  'readClipboardText',
   'previewClipboardImage',
   'releaseClipboardImage',
   'listReports',
@@ -162,10 +164,10 @@ const createMinimalTransport = (
   onUiSettingsChanged: () => () => undefined,
 })
 
-describe('bridge 67-member parity & api.ts surface', () => {
-  it('exposes the exact frozen 67-member AgentStudioBridge surface through createTauriBridge', () => {
+describe('bridge 68-member parity & api.ts surface', () => {
+  it('exposes the exact 68-member AgentStudioBridge surface through createTauriBridge', () => {
     expect(BRIDGE_TYPE_KEY_PARITY).toBe(true)
-    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(67)
+    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(68)
     const { bridgeApi } = createFakeBridgeApi('darwin')
     const bridge = createTauriBridge(createMinimalTransport(bridgeApi, 'darwin'))
     expect(bridge.platform).toBe('darwin')
@@ -174,7 +176,7 @@ describe('bridge 67-member parity & api.ts surface', () => {
     expect(Object.keys(bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
   })
 
-  it('composes the real bootstrapTauriBridge api (51 RPC + 4 WS + 12 host) to the exact 67 keys', async () => {
+  it('composes the real bootstrapTauriBridge api (51 RPC + 4 WS + 13 host) to the exact 68 keys', async () => {
     const host = createTauriHost(
       (async (command: string) =>
         command === 'host_get_kernel_info'
@@ -229,7 +231,7 @@ describe('bridge 67-member parity & api.ts surface', () => {
         })
       }
     }
-    expect(calls).toHaveLength(66)
+    expect(calls).toHaveLength(67)
   })
 
   it('api.ts always uses the lazy Tauri proxy and keeps its export names without window.agentStudio', () => {
