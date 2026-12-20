@@ -12,6 +12,7 @@ import type {
   MessageKind,
   NodeHandoffState,
   NodeInteractionState,
+  NodeInterruptResult,
   NodeKeyInput,
   NodeKeyResult,
   PermissionMode,
@@ -53,7 +54,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
-import type { WakeDelivery } from './wake-delivery.ts'
+import type { MessageDeliveryResult, WakeDelivery } from './wake-delivery.ts'
 import { cleanupManagedWorktrees, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
@@ -822,25 +823,40 @@ export class StudioService {
     target: string,
     message?: string,
     callerId?: string | null
-  ): Promise<AgentNode[]> {
+  ): Promise<NodeInterruptResult[]> {
     const nodes = this.resolveTargets(taskId, target, callerId)
+    const body = message?.trim()
+    const results: NodeInterruptResult[] = []
     for (const node of nodes) {
-      await this.pty.interrupt(node.id)
-      if (message?.trim()) {
-        await this.send(
-          {
-            task_id: taskId,
-            from_node_id: callerId ?? null,
-            targets: [node.id],
-            body: message.trim(),
-            kind: 'send',
-            interrupt: false,
-          },
-          { autoStart: false }
-        )
+      if (!body) {
+        results.push({
+          node_id: node.id,
+          name: node.name,
+          interrupt: await this.pty.interrupt(node.id),
+        })
+        continue
       }
+      const [delivery] = await this.send(
+        {
+          task_id: taskId,
+          from_node_id: callerId ?? null,
+          targets: [node.id],
+          body,
+          kind: 'send',
+          interrupt: true,
+        },
+        { autoStart: false }
+      )
+      results.push({
+        node_id: node.id,
+        name: node.name,
+        interrupt:
+          delivery?.interrupt ?? (delivery?.delivery === 'failed' ? 'not_running' : 'queued'),
+        ...(delivery?.delivery ? { delivery: delivery.delivery } : {}),
+        ...(delivery?.reason ? { reason: delivery.reason } : {}),
+      })
     }
-    return nodes.map((n) => this.requireNode(n.id))
+    return results
   }
 
   private formatEnvelope(fromNode: AgentNode | null, kind: MessageKind, body: string): string {
@@ -864,7 +880,7 @@ export class StudioService {
   async send(
     input: SendMessageInput,
     options: { autoStart?: boolean } = {}
-  ): Promise<Array<{ node_id: string; name: string; delivery: string; reason?: string }>> {
+  ): Promise<MessageDeliveryResult[]> {
     this.requireTask(input.task_id)
     const fromNode = input.from_node_id ? this.requireNode(input.from_node_id) : null
     const targets = input.targets.flatMap((t) =>
@@ -873,7 +889,7 @@ export class StudioService {
     if (targets.length === 0) return []
     const kind: MessageKind = input.kind ?? 'send'
     const payload = this.formatEnvelope(fromNode, kind, input.body)
-    const results: Array<{ node_id: string; name: string; delivery: string; reason?: string }> = []
+    const results: MessageDeliveryResult[] = []
 
     for (const target of targets) {
       const msg = this.db.insertMessage({

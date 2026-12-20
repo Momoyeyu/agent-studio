@@ -1,6 +1,7 @@
-import type { AgentNode, MessageKind, SessionIssue } from '../shared/types.ts'
+import type { AgentNode, InterruptOutcome, MessageKind, SessionIssue } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { findSessionOwnerConflict } from './db-session-guard.ts'
+import type { SubmitPromptOutcome } from './interrupt-delivery.ts'
 import type { SubmitPromptOptions } from './pty-input.ts'
 import type { PtyLifecycle } from './pty-lifecycle.ts'
 import type { LiveNode, LiveNodeLookup } from './pty-types.ts'
@@ -18,6 +19,7 @@ export interface MessageDeliveryResult {
   name: string
   delivery: string
   reason?: string
+  interrupt?: InterruptOutcome
 }
 
 export type WakeResult = { ok: true } | { ok: false; delivery: 'queued' | 'failed'; reason: string }
@@ -31,7 +33,6 @@ export interface WakeOptions {
 export interface WakePty {
   isLive(nodeId: string): boolean
   start(nodeId: string): Promise<void>
-  interrupt(nodeId: string): Promise<void>
   submitPrompt(
     nodeId: string,
     text: string,
@@ -68,6 +69,16 @@ export interface DeliverMessageInput {
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
+
+const toInterruptOutcome = (
+  delivery: 'delivered' | 'queued',
+  outcome?: SubmitPromptOutcome
+): InterruptOutcome => {
+  if (delivery === 'queued') return 'queued'
+  if (outcome?.action === 'steered') return 'steered'
+  if (outcome?.action === 'interrupted') return 'interrupted'
+  return 'already_idle'
+}
 
 const WAKE_BLOCKED_GUIDANCE: Record<string, string> = {
   spawn_fault:
@@ -122,16 +133,22 @@ export class WakeDelivery {
   async deliverMessage(input: DeliverMessageInput): Promise<MessageDeliveryResult> {
     const { target, messageId, payload, fromNode, kind, interrupt, autoStart } = input
     const { db, pty } = this.deps
-    const result = (delivery: string, reason?: string): MessageDeliveryResult => ({
+    const result = (
+      delivery: string,
+      reason?: string,
+      interruptOutcome?: InterruptOutcome
+    ): MessageDeliveryResult => ({
       node_id: target.id,
       name: target.name,
       delivery,
       ...(reason ? { reason } : {}),
+      ...(interruptOutcome ? { interrupt: interruptOutcome } : {}),
     })
-    if (interrupt && pty.isLive(target.id)) await pty.interrupt(target.id)
     const waking = this.inflight.has(target.id)
     if (waking || !pty.isLive(target.id)) {
-      if (!waking && autoStart === false) return result('queued', 'node_not_running')
+      if (!waking && autoStart === false) {
+        return result('queued', 'node_not_running', interrupt ? 'not_running' : undefined)
+      }
       // Terminal typing and chat messages (human or agent) must never start a session_issue node
       // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.
       const woke = await this.wake(target.id, { allowSessionIssue: false })
@@ -141,6 +158,7 @@ export class WakeDelivery {
       }
     }
     try {
+      let outcome: SubmitPromptOutcome | undefined
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct: fromNode === null && kind !== 'system',
         interrupt: interrupt === true,
@@ -152,12 +170,18 @@ export class WakeDelivery {
           db.setMessageDelivery(messageId, 'failed')
           this.deps.emitNodes(target.task_id)
         },
+        onOutcome: (next) => {
+          outcome = next
+        },
       })
-      if (delivery === 'delivered') {
+      // A still-busy interrupt falls back to the CLI's own queue: the PTY already has the bytes,
+      // so Studio records it delivered while the RPC result honestly reports queued/still_busy.
+      if (delivery === 'delivered' || outcome?.written) {
         db.setMessageDelivery(messageId, 'delivered')
-        return result('delivered')
       }
-      return result('queued', 'user_typing')
+      const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
+      if (delivery === 'delivered') return result('delivered', undefined, interruptOutcome)
+      return result('queued', outcome?.reason ?? 'user_typing', interruptOutcome)
     } catch (error) {
       db.setMessageDelivery(messageId, 'failed')
       return result('failed', errorMessage(error))
