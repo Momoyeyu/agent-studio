@@ -3,6 +3,7 @@ import {
   BRAILLE_SPINNER_LINE_RE,
   BUSY_VERB_LINE_RE,
   ESC_INTERRUPT_RE,
+  KIMI_QUEUE_FOOTER_RE,
   MOON_SPINNER_LINE_RE,
   TIP_OR_TOOL_SUBLINE_RE,
 } from './screen-activity.ts'
@@ -19,6 +20,7 @@ export const sliceBelowLastBusyLine = (nonEmpty: string[]): string[] => {
       MOON_SPINNER_LINE_RE.test(line) ||
       ACTIVE_PROGRESS_LINE_RE.test(line) ||
       BUSY_VERB_LINE_RE.test(line) ||
+      KIMI_QUEUE_FOOTER_RE.test(line) ||
       ESC_INTERRUPT_RE.test(line)
     ) {
       return nonEmpty.slice(i + 1)

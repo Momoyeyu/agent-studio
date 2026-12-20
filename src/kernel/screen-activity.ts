@@ -1,6 +1,25 @@
 import { summarizeTerminalTail } from './ansi.ts'
+import {
+  ACTIVE_SPINNER_RE,
+  ASSISTANT_PROSE_LINE_RE,
+  INTERRUPTED_BOUNDARY_RE,
+  isBusyActivityLine,
+  isComposerAdjacentBusyLine,
+  isLiveCancelSpinnerLine,
+  isTurnBoundaryLine,
+} from './busy-chrome.ts'
 import { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
+export {
+  ACTIVE_PROGRESS_LINE_RE,
+  ACTIVE_SPINNER_RE,
+  ASSISTANT_PROSE_LINE_RE,
+  BRAILLE_SPINNER_LINE_RE,
+  BUSY_VERB_LINE_RE,
+  INTERRUPTED_BOUNDARY_RE,
+  KIMI_QUEUE_FOOTER_RE,
+  MOON_SPINNER_LINE_RE,
+} from './busy-chrome.ts'
 export { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
 export const TRUST_BLOCKER_RE =
@@ -37,8 +56,6 @@ export const BOX_BOTTOM_BORDER_RE = /^\s*[╰└]([─━]{2,})[╯┘]\s*$/
 export const HORIZONTAL_BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘])\s*$/
 export const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘]|[│┃].*[│┃])\s*$/
 export const TIP_OR_TOOL_SUBLINE_RE = /^\s*(?:[│┃]\s*)?[└├⎿↳]\s/
-export const INTERRUPTED_BOUNDARY_RE = /^\s*(?:[│┃]\s*)?(?:[⎿└↳]\s*)?Interrupted\b/i
-export const ASSISTANT_PROSE_LINE_RE = /^\s*[⏺✻]\s+/
 const MENU_OPTION_TEXT_RE =
   /^(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Type something|Sign in\b|Log in\b)/i
 export const STUDIO_MESSAGE_BOUNDARY_RE = /<\/?studio-message\b/i
@@ -51,19 +68,6 @@ const INTERRUPT_HINT_RE =
   /(?:^|[\s(·•|│┃,])(?:(?:press\s+)?(?:esc|escape|ctrl\s*\+\s*c)\s+(?:again\s+)?(?:to\s+)?(?:interrupt|cancel|stop|abort)|(?:esc|ctrl\s*\+\s*c)\s+interrupt)(?:$|[\s)·•|│┃,;])/i
 const CANCEL_HINT_RE =
   /(?:^|[\s(·•|│┃])(?:Esc|Escape)\s+(?:to\s+)?(?:cancel|exit|close|dismiss|back)(?:$|[\s)·•|│┃,;])/i
-export const BRAILLE_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[⠀-⣿](?:\s|$)/
-// Kimi Code fullscreen shows a moon-phase spinner (`🌑 · Tip: …`) above the composer while busy.
-export const MOON_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[\u{1F311}-\u{1F318}]\s+·\s/u
-export const ACTIVE_PROGRESS_LINE_RE =
-  /^\s*(?:[│┃]\s*)?[·✢✳✶✻✽*●•◦○◐◓◑◒✦✧]\s+(?:[A-Z][A-Za-z0-9'-]*(?:\s+[A-Za-z0-9'./-]+){0,5})\s*(?:…|\.\.\.)(?:\s*\d+s)?(?:\s*\([^)]*\))?(?:\s*[│┃]\s*)?$/
-// Exclude agy's idle background timer in its last minute ("Waiting for 1h timer · 45s left") for
-// every consumer (busy detection, ACTIVE_SPINNER_RE, dialog scan).
-export const BUSY_VERB_LINE_RE =
-  /^\s*(?:[│┃]\s*)?(?!Waiting for [^·\n]{0,80}\btimer\s*·)(?:[·✢✳✶✻✽*●•◦○◐◓◑◒▸▶✦✧]\s+)?(?:Generating|Running|Working|Thinking|Executing|Processing|Searching|Reading|Writing|Waiting|Compiling|Building|Testing|Installing|Fetching|Loading|Analyzing|Planning|Connecting|Retrying)\b[^\n]{0,64}(?:…|\.\.\.|\(\d+s|\s\d+s\b)/i
-export const ACTIVE_SPINNER_RE = new RegExp(
-  `(?:${BRAILLE_SPINNER_LINE_RE.source}|${MOON_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source}|${BUSY_VERB_LINE_RE.source})`,
-  'u'
-)
 
 export const normalizeScreenLines = (
   input: string,
@@ -82,12 +86,6 @@ export const normalizeScreenLines = (
   }
   return lines
 }
-
-const isBusyActivityLine = (line: string): boolean =>
-  BRAILLE_SPINNER_LINE_RE.test(line) ||
-  MOON_SPINNER_LINE_RE.test(line) ||
-  ACTIVE_PROGRESS_LINE_RE.test(line) ||
-  BUSY_VERB_LINE_RE.test(line)
 
 export const isBusyFooterHint = (line: string): boolean =>
   INTERRUPT_HINT_RE.test(line) && !ASSISTANT_PROSE_LINE_RE.test(line)
@@ -315,11 +313,19 @@ const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
 // stopping at finished turns (assistant prose / Interrupted).
 const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number): boolean => {
   if (composerTop < 0 || isShellPromptLine(nonEmpty[composerTop] ?? '')) return false
+  // Kimi/Gemini/Qwen draw live busy chrome (spinner or Kimi queue footer) directly above the
+  // composer box, even when a tall multi-line draft pushes it past the 12-line busy window.
+  if (
+    BOX_TOP_BORDER_RE.test(nonEmpty[composerTop] ?? '') &&
+    isComposerAdjacentBusyLine(nonEmpty[composerTop - 1] ?? '')
+  ) {
+    return true
+  }
   for (let i = composerTop - 1; i >= 0; i -= 1) {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
-    if (ESC_INTERRUPT_RE.test(line)) return true
-    if (INTERRUPTED_BOUNDARY_RE.test(line) || ASSISTANT_PROSE_LINE_RE.test(line)) break
+    if (ESC_INTERRUPT_RE.test(line) || isLiveCancelSpinnerLine(line)) return true
+    if (isTurnBoundaryLine(line)) break
   }
   return false
 }

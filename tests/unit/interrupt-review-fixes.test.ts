@@ -77,13 +77,6 @@ const KIMI_SLASH_DRAFT = [
   ` ╰${RULE}╯`,
   ' Never Ask  model  …/work',
 ].join('\n')
-const GEMINI_SPINNER_SCROLLED_OFF = [
-  '  ⠋ Thinking… (esc to cancel, 12s)',
-  ...Array.from({ length: 13 }, (_, i) => `  tool output line ${i + 1}`),
-  `╭${RULE}╮`,
-  '│ > /mod                                                     │',
-  `╰${RULE}╯`,
-].join('\r\n')
 
 const dirs: string[] = []
 const dbs: StudioDb[] = []
@@ -567,17 +560,19 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     expect(h.written).toEqual(['\u001b[200~urgent redirect\u001b[201~', '\u0013'])
   })
 
-  it('#4e pure interrupt still sends Esc on a running node whose spinner scrolled off behind a / draft', async () => {
+  it('#4e pure interrupt still sends Esc on a running node in a spinner blink behind a / draft', async () => {
     const { nodeId, liveNode, input, written, render } = await createInputHarness(
-      PUBLIC_CLI_CAPABILITIES.gemini ?? null
+      PUBLIC_CLI_CAPABILITIES.kimi ?? null
     )
     liveNode.lastSubmitAt = Date.now() - 5000
-    render(GEMINI_SPINNER_SCROLLED_OFF)
+    render(KIMI_SLASH_DRAFT)
     liveNode.status = 'running'
     await vi.advanceTimersByTimeAsync(40)
-    expect(
-      analyzeRenderedScreen(GEMINI_SPINNER_SCROLLED_OFF, PUBLIC_CLI_CAPABILITIES.gemini)
-    ).toEqual({ prompt: null, busy: false, ready: false })
+    expect(analyzeRenderedScreen(KIMI_SLASH_DRAFT, PUBLIC_CLI_CAPABILITIES.kimi)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: false,
+    })
     written.length = 0
 
     const pending = input.interrupt(nodeId)
@@ -607,5 +602,47 @@ describe('0.8.1 kernel review Stream A regressions', () => {
 
     const bareTimer = ['Completed.', RULE, '> ', RULE, '  Waiting for timer · 5s left'].join('\n')
     expect(analyzeRenderedScreen(bareTimer, agy).busy).toBe(false)
+  })
+
+  it('keeps Gemini, Qwen, and agy busy when a live esc-to-cancel spinner scrolls above the 12-line window', () => {
+    const flood = Array.from({ length: 14 }, (_, i) => `  tool output line ${i + 1}`)
+    const box = (inner: string) => [`╭${RULE}╮`, `│ ${inner.padEnd(58)} │`, `╰${RULE}╯`]
+    const cases: Array<[keyof typeof PUBLIC_CLI_CAPABILITIES, string[]]> = [
+      ['gemini', ['  ⠋ Thinking… (esc to cancel, 12s)', ...flood, ...box('>')]],
+      [
+        'qwen',
+        [
+          '  ⠋ Thinking... (12s · esc to cancel)',
+          ...flood,
+          ...box('>'),
+          'Enter to steer · Ctrl+Q to queue',
+        ],
+      ],
+      [
+        'agy',
+        ['  ⠋ Working… (esc to cancel, 4s)', ...flood, RULE, '> ', RULE, '  ? for shortcuts'],
+      ],
+    ]
+    for (const [brand, lines] of cases) {
+      expect(
+        analyzeRenderedScreen(lines.join('\n'), PUBLIC_CLI_CAPABILITIES[brand]),
+        brand
+      ).toEqual({
+        prompt: null,
+        busy: true,
+        ready: false,
+      })
+    }
+    const idleGemini = [
+      '  ⠋ leftover child spinner (esc to cancel, 3s)',
+      ...flood,
+      '✦ All finished.',
+      ...box('>'),
+    ].join('\n')
+    expect(analyzeRenderedScreen(idleGemini, PUBLIC_CLI_CAPABILITIES.gemini)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
   })
 })
