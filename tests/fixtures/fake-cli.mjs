@@ -30,6 +30,8 @@ let busyInterruptCount = 0
 let busyTick = 0
 let readyInPaste = false
 let idleEscCount = 0
+let totalEscCount = 0
+let steerCount = 0
 const busyLog = []
 
 const BRAILLE_FRAMES = ['⢿', '⣻', '⣽', '⣾', '⣷', '⣯', '⣟', '⡿']
@@ -55,23 +57,29 @@ const enableRawMode = () => {
 const familyIdleScreen = () => {
   if (family === 'kimi') return `FAKE READY ${name}\r\n│ > Type a message │`
   if (family === 'opencode') return `FAKE READY ${name}\r\n> Ask anything\r\n  ctrl+p commands`
-  if (family === 'qwen') return `FAKE READY ${name}\r\n│ > Type your message │`
+  if (family === 'qwen' || family === 'gemini') {
+    return `FAKE READY ${name}\r\n│ > Type your message │`
+  }
   return `FAKE READY ${name}\r\n❯ `
 }
 
 const familyBusyScreen = () => {
   const frame = BRAILLE_FRAMES[busyTick % BRAILLE_FRAMES.length]
+  const draftLine = busyDraft.replace(/\r?\n/g, ' ')
   if (family === 'kimi') {
-    return `${frame} Thinking... ${busyTick}s\r\nPress Ctrl+C to interrupt\r\n│ > ${busyDraft.replace(/\r?\n/g, ' ')} │`
+    return `${frame} Thinking... ${busyTick}s\r\nPress Ctrl+C to interrupt\r\n│ > ${draftLine} │`
   }
   if (family === 'opencode') {
     const hint = busyEscArmedAt > 0 ? 'esc again to interrupt' : 'esc interrupt'
-    return `${frame} Working (${busyTick}s · ${hint})\r\n> ${busyDraft.replace(/\r?\n/g, ' ')}\r\n  ctrl+p commands`
+    return `${frame} Working (${busyTick}s · ${hint})\r\n> ${draftLine}\r\n  ctrl+p commands`
   }
   if (family === 'qwen') {
-    return `${frame} Thinking... (${busyTick}s · esc to cancel)\r\n│ > ${busyDraft.replace(/\r?\n/g, ' ')} │\r\nEnter to steer · Ctrl+Q to queue`
+    return `${frame} Thinking... (${busyTick}s · esc to cancel)\r\n│ > ${draftLine} │\r\nEnter to steer · Ctrl+Q to queue`
   }
-  return `✶ Thinking… (${busyTick}s)\r\n────────────────────────────────────────\r\n❯ ${busyDraft.replace(/\r?\n/g, ' ')}\r\n────────────────────────────────────────\r\n  ⏵⏵ accept edits on · esc to interrupt`
+  if (family === 'gemini') {
+    return `${frame} Thinking... (esc to cancel, ${busyTick}s)\r\n│ > ${draftLine} │`
+  }
+  return `✶ Thinking… (${busyTick}s)\r\n────────────────────────────────────────\r\n❯ ${draftLine}\r\n────────────────────────────────────────\r\n  ⏵⏵ accept edits on · esc to interrupt`
 }
 
 const renderFamilyBusy = () => {
@@ -114,7 +122,14 @@ const handleFamilyBusySubmit = (via) => {
   const nativeSteer =
     (family === 'kimi' && via === 'ctrl-s') || (family === 'qwen' && via === 'enter')
   if (nativeSteer) {
+    steerCount += 1
     busyLog.push(`STEERED[${name}] via=${via} ${line}`)
+    const endAfter = Math.max(0, Number(process.env.FAKE_CLI_END_AFTER_STEERS ?? 0) || 0)
+    if (endAfter > 0 && steerCount >= endAfter) {
+      busyLog.push(`TURN_DONE[${name}]`)
+      enterReady()
+      return
+    }
     renderFamilyBusy()
     return
   }
@@ -124,7 +139,8 @@ const handleFamilyBusySubmit = (via) => {
 
 const handleFamilyBusyEsc = () => {
   busyEscCount += 1
-  busyLog.push(`ESC[${name}] count=${busyEscCount}`)
+  totalEscCount += 1
+  busyLog.push(`ESC[${name}] count=${busyEscCount} total=${totalEscCount}`)
   if (family === 'stubborn') {
     renderFamilyBusy()
     return
@@ -552,7 +568,8 @@ const handleFamilyReadyData = (text) => {
     }
     if (token === '\u001b') {
       idleEscCount += 1
-      busyLog.push(`IDLE_ESC[${name}] count=${idleEscCount}`)
+      totalEscCount += 1
+      busyLog.push(`IDLE_ESC[${name}] count=${idleEscCount} total=${totalEscCount}`)
       renderFamilyReady()
       continue
     }
@@ -599,7 +616,7 @@ if (initialMode === 'trust') {
     enterReady()
   }
 } else if (family) {
-  process.stdout.write('\u001b[?2004h')
+  if (process.env.FAKE_CLI_BRACKETED_PASTE !== '0') process.stdout.write('\u001b[?2004h')
   enterReady()
 } else {
   process.stdout.write(`FAKE READY ${name}`)
