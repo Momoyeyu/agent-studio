@@ -176,7 +176,7 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | Answer a node's TUI prompt or clarification question |
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send keystrokes or chords (`enter`, `esc`, `ctrl+c`, `"ctrl+x ctrl+s"`, ...) |
 | `studio escalate <target> [reason...] [--stdin]` | Hand a node's pending prompt to the desktop user with a reason |
-| `studio interrupt <target> [--message "..."]` | Stop drift with each CLI's native steer/interrupt (e.g. `Ctrl+S` steer on Kimi Code, `Esc` elsewhere), optionally with a course correction |
+| `studio interrupt <target> [--message "..."]` | Stop drift with each CLI's native steer/interrupt (e.g. `Ctrl+S`/`Enter` steer on Kimi/Qwen Code, `Esc`/double `Esc` on others), optionally with a course correction |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
 | `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
 | `studio move <target> --parent <new-parent> \| --root` | Reparent a node/subtree or promote it to top-level (alias: `reparent`); sibling-order flags were removed—the sidebar is alphabetically ordered |

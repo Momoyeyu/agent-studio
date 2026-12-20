@@ -176,7 +176,7 @@ pnpm dev
 | `studio respond <target> [text...] [--stdin] [--no-enter] [--keys "down,enter"] [--note "..."]` | 代替目标节点回答 TUI 提示框或澄清问题 |
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | 发送按键或组合键（`enter`、`esc`、`ctrl+c`、`"ctrl+x ctrl+s"` 等） |
 | `studio escalate <target> [reason...] [--stdin]` | 将节点当前等待的交互连同原因上报给桌面用户 |
-| `studio interrupt <target> [--message "..."]` | 按各 CLI 原生能力打断或 steer 跑偏节点（如 Kimi Code 用 `Ctrl+S` 注入当前回合，其余用 `Esc`），可附带纠偏指令 |
+| `studio interrupt <target> [--message "..."]` | 按各 CLI 原生能力打断或 steer 跑偏节点（如 Kimi/Qwen Code 分别用 `Ctrl+S`/`Enter` 注入当前回合，其余用 `Esc` 或双击 `Esc`），可附带纠偏指令 |
 | `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
 | `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
 | `studio move <target> --parent <new-parent> \| --root` | 调整节点/子树父子层级或提升为顶层节点（别名：`reparent`）；同级排序参数已移除，侧栏按字母序稳定排列 |
