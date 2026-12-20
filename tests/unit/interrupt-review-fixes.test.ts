@@ -645,4 +645,29 @@ describe('0.8.1 kernel review Stream A regressions', () => {
       ready: true,
     })
   })
+
+  it('holds a normal send through a brief Kimi spinner blink mid-turn instead of queueing into Kimi', async () => {
+    const { nodeId, liveNode, input, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.kimi ?? null
+    )
+    liveNode.lastSubmitAt = Date.now() - 3000
+    render(KIMI_BLINK)
+    liveNode.status = 'running'
+    await vi.advanceTimersByTimeAsync(40)
+    written.length = 0
+
+    const pending = input.submitPrompt(nodeId, 'NORMAL_NOTE')
+    // Spinner returns 150ms into the blink: the turn is still running, so nothing may be pasted.
+    await vi.advanceTimersByTimeAsync(150)
+    render(KIMI_BUSY)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(written).toEqual([])
+
+    // Once the turn truly finishes, the waiting normal send delivers promptly.
+    render(KIMI_BLINK)
+    liveNode.status = 'idle'
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(pending).resolves.toBe('delivered')
+    expect(written.some((w) => w.includes('NORMAL_NOTE'))).toBe(true)
+  })
 })
