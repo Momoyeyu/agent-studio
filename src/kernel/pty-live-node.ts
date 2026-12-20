@@ -127,6 +127,7 @@ export const createLiveNode = (
     pendingCtrlXAt: 0,
     userInputSeq: 0,
     userIdleTimer: null,
+    composingTimer: null,
     flushTimer: null,
     flushingDeferred: false,
     deferredPrompts: [],
