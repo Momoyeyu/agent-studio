@@ -39,6 +39,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     session_capture: { kind: 'glob-newest', pattern: '~/.claude/projects/{cwd_slug}/*.jsonl' },
     prompt_ready: /(?:^|\n)\s*❯(?:[\s\u00a0]|$)/,
     paste_style: 'bracketed',
+    interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
   },
   codex: {
     brand: 'codex',
@@ -66,6 +67,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     session_capture: { kind: 'glob-newest', pattern: '~/.codex/sessions/**/*.jsonl' },
     prompt_ready: /(?:\?\s+for shortcuts|(?:^|\n)\s*›(?:[\s\u00a0]|$))/,
     paste_style: 'bracketed',
+    interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
   },
   gemini: {
     brand: 'gemini',
@@ -85,6 +87,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     session_capture: { kind: 'glob-newest', pattern: '~/.gemini/tmp/*/chats/*.{json,jsonl}' },
     prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
+    interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
   },
   kimi: {
     brand: 'kimi',
@@ -103,6 +106,8 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     resume_args: (sessionId) => ['--session', sessionId],
     prompt_ready: /(?:[│┃]\s*>\s*[^│┃\n]*[│┃]|(?:^|\n)\s*(?:✨\s*)?[>❯›]\s*(?:$|\n\s*─{4,}))/,
     paste_style: 'bracketed',
+    // Kimi Code queues Enter while busy by default; Ctrl-S steers into the running turn.
+    interrupt: { busy_delivery: 'steer', steer_keys: '\u0013', stop_keys: ['\u001b'] },
   },
   agy: {
     brand: 'agy',
@@ -129,6 +134,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     prompt_ready:
       /(?:(?:^|\n)\s*[>❯›](?:[\s\u00a0][^\n]*)?\n(?:\s*\n)?\s*(?:─{4,}|\?\s*for shortcuts)|\?\s+for shortcuts)/,
     paste_style: 'bracketed',
+    interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
   },
   opencode: {
     brand: 'opencode',
@@ -143,6 +149,13 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     resume_args: (sessionId) => ['--session', sessionId],
     prompt_ready: /(?:Ask anything|ctrl\+p\s+commands)/i,
     paste_style: 'bracketed',
+    // OpenCode needs two separated Esc writes (5s window) and allows up to 5s cooperative stop.
+    interrupt: {
+      busy_delivery: 'interrupt',
+      stop_keys: ['\u001b', '\u001b'],
+      stop_key_delay_ms: 250,
+      stop_timeout_ms: 6000,
+    },
   },
   qwen: {
     brand: 'qwen',
@@ -162,6 +175,8 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     session_capture: { kind: 'glob-newest', pattern: '~/.qwen/projects/*/chats/*.jsonl' },
     prompt_ready: /(?:Type your message|[│┃]\s*[>❯](?:[\s\u00a0]|$))/i,
     paste_style: 'plain',
+    // Qwen Code (>= 0.19.12) steers plain Enter mid-turn; Esc restores the cancelled prompt.
+    interrupt: { busy_delivery: 'steer', steer_keys: '\r', stop_keys: ['\u001b'] },
   },
 }
 
