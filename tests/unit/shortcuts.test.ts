@@ -12,11 +12,14 @@ import {
   resetKittyKeyboardState,
   resolveTerminalShortcut,
   restoreKittyKeyboardState,
+  shouldActivateTerminalLink,
   shouldSuppressFollowUpKeyEvent,
   shouldSuppressTerminalMouseReport,
+  shouldSuppressUnpairedKittyKeyup,
   swapKittyKeyboardBuffer,
   TERMINAL_LINK_URL_RE,
   type TerminalKeyEventLike,
+  trackTerminalKeydown,
 } from '../../src/renderer/src/components/terminal-shortcuts.ts'
 import {
   createEmptySelectionMemory,
@@ -1014,5 +1017,40 @@ describe('input-writer: encodeTerminalKey Kitty vs legacy', () => {
     expect(encodeTerminalKey('shift+tab', false, 0)).toBe('\u001b[Z')
     expect(encodeTerminalKey('alt+b', false, 0)).toBe('\u001bb')
     expect(encodeTerminalKey('up', true, 0)).toBe('\u001bOA')
+  })
+})
+
+describe('terminal link activation & unpaired Kitty keyup guards', () => {
+  const key = (type: string, code: string) => ({
+    type,
+    key: code.replace(/^Key/, '').toLowerCase(),
+    code,
+    keyCode: 0,
+  })
+
+  it('activates terminal links only on primary-button clicks', () => {
+    expect(shouldActivateTerminalLink({ button: 0 })).toBe(true)
+    expect(shouldActivateTerminalLink({ button: 1 })).toBe(false)
+    expect(shouldActivateTerminalLink({ button: 2 })).toBe(false)
+  })
+
+  it('suppresses Kitty flag-2 keyups without a paired keydown and clears pressed keys on blur', () => {
+    const tracker = createHandledShortcutTracker()
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyV'), tracker, 7)).toBe(true)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyV'), tracker, 5)).toBe(false)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keydown', 'KeyV'), tracker, 7)).toBe(false)
+
+    trackTerminalKeydown(key('keydown', 'KeyA'), tracker)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyA'), tracker, 7)).toBe(false)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyA'), tracker, 7)).toBe(true)
+
+    trackTerminalKeydown(key('keydown', 'KeyC'), tracker)
+    markShortcutKeyHandled(key('keydown', 'KeyC'), tracker)
+    expect(shouldSuppressFollowUpKeyEvent(key('keyup', 'KeyC'), tracker)).toBe(true)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyC'), tracker, 7)).toBe(true)
+
+    trackTerminalKeydown(key('keydown', 'KeyB'), tracker)
+    resetHandledShortcutTracker(tracker)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyB'), tracker, 7)).toBe(true)
   })
 })

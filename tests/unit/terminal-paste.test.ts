@@ -9,6 +9,9 @@ interface HarnessInput {
   image?: { hasImage: boolean; filePath?: string; relativePath?: string }
   onNativeText?: () => void
   onReadImage?: () => void
+  hasSelection?: boolean
+  selection?: string
+  writeText?: () => Promise<void>
 }
 
 const flush = async () => {
@@ -45,7 +48,13 @@ const loadHarness = async (input: HarnessInput) => {
     }),
   }))
   vi.stubGlobal('navigator', {
-    clipboard: input.webReadText ? { readText: input.webReadText } : undefined,
+    clipboard:
+      input.webReadText || input.writeText
+        ? {
+            ...(input.webReadText ? { readText: input.webReadText } : {}),
+            ...(input.writeText ? { writeText: input.writeText } : {}),
+          }
+        : undefined,
   })
 
   const { attachTerminalInput } = await import(
@@ -62,13 +71,14 @@ const loadHarness = async (input: HarnessInput) => {
   }
   let keyHandler: ((event: unknown) => boolean) | null = null
   const paste = vi.fn()
+  const clearSelection = vi.fn()
   const term = {
     element: null,
     textarea: null,
     modes: { mouseTrackingMode: input.mouseTrackingMode ?? 'none' },
-    hasSelection: () => false,
-    getSelection: () => '',
-    clearSelection: vi.fn(),
+    hasSelection: () => Boolean(input.hasSelection),
+    getSelection: () => input.selection ?? '',
+    clearSelection,
     focus: vi.fn(),
     paste,
     attachCustomKeyEventHandler: (handler: (event: unknown) => boolean) => {
@@ -81,7 +91,7 @@ const loadHarness = async (input: HarnessInput) => {
     host,
     term,
     kitty: { flags: input.kittyFlags ?? 0 },
-    handledKeys: { handledKeys: new Set<string>() },
+    handledKeys: { handledKeys: new Set<string>(), pressedKeys: new Set<string>() },
     imeContext: null,
   }
   attachTerminalInput({
@@ -118,6 +128,21 @@ const loadHarness = async (input: HarnessInput) => {
     return preventDefault.mock.calls.length > 0
   }
 
+  const dispatchKey = (event: Record<string, unknown>) => {
+    if (!keyHandler) throw new Error('key handler not attached')
+    const preventDefault = vi.fn()
+    const handled = keyHandler({
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      ...event,
+      preventDefault,
+      stopPropagation: vi.fn(),
+    })
+    return { handled, prevented: preventDefault.mock.calls.length > 0 }
+  }
+
   return {
     setCurrent: (next: boolean) => {
       current = next
@@ -142,13 +167,22 @@ const loadHarness = async (input: HarnessInput) => {
         capture: listenerOptions.get('contextmenu'),
       }
     },
-    dispatchPaste: async (clipboardData: { types: string[]; text: string } | null) => {
+    dispatchKey,
+    dispatchPaste: async (
+      clipboardData: { types: string[]; text: string; plainText?: string } | null
+    ) => {
       let stopped = false
       const event = Object.assign(new Event('paste', { cancelable: true }), {
         clipboardData: clipboardData
           ? {
               types: clipboardData.types,
-              getData: (kind: string) => (kind === 'text/plain' ? clipboardData.text : ''),
+              // Real DataTransfer returns '' for absent types; `plainText` models WebKit HTML->text.
+              getData: (kind: string) =>
+                kind === 'text/plain' && clipboardData.plainText !== undefined
+                  ? clipboardData.plainText
+                  : clipboardData.types.includes(kind)
+                    ? clipboardData.text
+                    : '',
             }
           : null,
         stopPropagation: () => {
@@ -157,9 +191,14 @@ const loadHarness = async (input: HarnessInput) => {
       })
       hostTarget.dispatchEvent(event)
       await flush()
-      return { defaultPrevented: event.defaultPrevented, stopped }
+      return {
+        defaultPrevented: event.defaultPrevented,
+        stopped,
+        capture: listenerOptions.get('paste'),
+      }
     },
     paste,
+    clearSelection,
     sendInput,
     readClipboardText,
     readClipboardImage,
@@ -321,14 +360,22 @@ describe('terminal clipboard paste', () => {
     expect(h.readClipboardText).not.toHaveBeenCalled()
     expect(h.readClipboardImage).not.toHaveBeenCalled()
 
-    const htmlOnly = await h.dispatchPaste({ types: ['text/html'], text: 'converted' })
+    const htmlOnly = await h.dispatchPaste({
+      types: ['text/html'],
+      text: '<b>converted</b>',
+      plainText: 'converted',
+    })
     expect(htmlOnly.defaultPrevented).toBe(false)
     expect(h.readClipboardImage).not.toHaveBeenCalled()
+
+    const htmlWithoutPlain = await h.dispatchPaste({ types: ['text/html'], text: '<b>x</b>' })
+    expect(htmlWithoutPlain.defaultPrevented).toBe(true)
   })
 
   it('intercepts image-only DOM paste (native Edit > Paste), even with an empty text flavor', async () => {
     const h = await loadHarness({ nativeText: 'ignored', image: IMAGE })
     const files = await h.dispatchPaste({ types: ['Files'], text: '' })
+    expect(files.capture).toBe(true)
     expect(files.defaultPrevented).toBe(true)
     expect(files.stopped).toBe(true)
 
@@ -369,5 +416,41 @@ describe('terminal clipboard paste', () => {
     await afterImage.pressCmdV()
     expect(afterImage.paste).not.toHaveBeenCalled()
     expect(afterImage.sendInput).not.toHaveBeenCalled()
+  })
+
+  it('clears the selection after copy only when clipboard.writeText succeeds', async () => {
+    const failing = await loadHarness({
+      hasSelection: true,
+      selection: 'copy me',
+      writeText: async () => {
+        throw new Error('NotAllowedError')
+      },
+    })
+    await failing.rightClick()
+    expect(failing.clearSelection).not.toHaveBeenCalled()
+    expect(failing.paste).not.toHaveBeenCalled()
+
+    const ok = await loadHarness({
+      hasSelection: true,
+      selection: 'copy me',
+      writeText: async () => undefined,
+    })
+    await ok.rightClick()
+    expect(ok.clearSelection).toHaveBeenCalledTimes(1)
+  })
+
+  it('suppresses orphan Kitty keyup (flag 2) when the native menu consumed the keydown', async () => {
+    const kitty = await loadHarness({ kittyFlags: 7 })
+    const orphan = kitty.dispatchKey({ type: 'keyup', key: 'v', code: 'KeyV', keyCode: 86 })
+    expect(orphan).toEqual({ handled: false, prevented: true })
+
+    const down = kitty.dispatchKey({ type: 'keydown', key: 'a', code: 'KeyA', keyCode: 65 })
+    const up = kitty.dispatchKey({ type: 'keyup', key: 'a', code: 'KeyA', keyCode: 65 })
+    expect(down.handled).toBe(true)
+    expect(up.handled).toBe(true)
+
+    const noFlag2 = await loadHarness({ kittyFlags: 1 })
+    const allowed = noFlag2.dispatchKey({ type: 'keyup', key: 'v', code: 'KeyV', keyCode: 86 })
+    expect(allowed).toEqual({ handled: true, prevented: false })
   })
 })

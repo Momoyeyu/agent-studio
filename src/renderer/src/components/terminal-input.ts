@@ -12,6 +12,8 @@ import {
   resolveTerminalShortcut,
   shouldSuppressFollowUpKeyEvent,
   shouldSuppressTerminalMouseReport,
+  shouldSuppressUnpairedKittyKeyup,
+  trackTerminalKeydown,
 } from './terminal-shortcuts.ts'
 
 export interface TerminalInputTarget {
@@ -198,9 +200,13 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
 
   const copySelection = () => {
     const selection = term.getSelection()
-    if (!selection) return
-    navigator.clipboard?.writeText(selection).catch(() => undefined)
-    term.clearSelection()
+    const clipboard = navigator.clipboard
+    if (!selection || !clipboard?.writeText) return
+    // Keep the selection when the write fails (e.g. WKWebView denial) so the user can retry.
+    void clipboard
+      .writeText(selection)
+      .then(() => term.clearSelection())
+      .catch(() => undefined)
   }
   const pasteClipboard = createPasteClipboard(options)
 
@@ -238,7 +244,13 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
   })
 
   term.attachCustomKeyEventHandler((event) => {
+    trackTerminalKeydown(event, session.handledKeys)
     if (shouldSuppressFollowUpKeyEvent(event, session.handledKeys)) {
+      event.preventDefault()
+      event.stopPropagation()
+      return false
+    }
+    if (shouldSuppressUnpairedKittyKeyup(event, session.handledKeys, getKittyFlags())) {
       event.preventDefault()
       event.stopPropagation()
       return false
