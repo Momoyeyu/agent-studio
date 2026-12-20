@@ -1,4 +1,5 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
+import type { InterruptCapability } from './interrupt.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
 import type { ReleaseChannel } from './release-channel.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
@@ -39,6 +40,13 @@ export type SessionCaptureSpec =
   | { kind: 'glob-newest'; pattern: string }
   | { kind: 'stdout-regex'; pattern: string }
 
+export type {
+  BusyDeliveryMode,
+  InterruptCapability,
+  InterruptOutcome,
+  NodeInterruptResult,
+} from './interrupt.ts'
+
 export interface PresetCapabilities {
   brand: string
   display_name: string
@@ -50,6 +58,7 @@ export interface PresetCapabilities {
   session_capture?: SessionCaptureSpec
   prompt_ready?: RegExp
   paste_style?: 'bracketed' | 'plain'
+  interrupt?: InterruptCapability
 }
 
 export interface CommandPreset {
