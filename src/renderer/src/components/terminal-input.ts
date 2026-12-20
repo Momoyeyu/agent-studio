@@ -35,8 +35,6 @@ export const focusTerminal = (session: TerminalSession) => {
   session.term.focus()
 }
 
-// Keep the kernel composing watchdog alive during long compositions without an RPC per keystroke.
-const COMPOSING_REFRESH_MS = 30_000
 const CAPTURE = { capture: true }
 
 export const observeTerminalComposition = (
@@ -45,9 +43,7 @@ export const observeTerminalComposition = (
   activeIdRef: { current: string | null }
 ) => {
   let composing = false
-  let lastNotifiedAt = 0
   const notify = (next: boolean) => {
-    lastNotifiedAt = next ? performance.now() : 0
     void api.terminalComposing(nodeId, next).catch(() => undefined)
   }
   const onStart = () => {
@@ -55,12 +51,12 @@ export const observeTerminalComposition = (
     // Ignore late composition updates delivered after focus already left the terminal (blur commit).
     const active = container.ownerDocument?.activeElement
     if (active && !container.contains(active)) return
-    if (composing && performance.now() - lastNotifiedAt < COMPOSING_REFRESH_MS) return
+    if (composing) return
     composing = true
     notify(true)
   }
-  // Clear whenever this observer reported `true`, even if focus or the active node moved away
-  // before `compositionend` arrived.
+  // Clear whenever this observer reported `true`, even if the active node switched away before
+  // `compositionend` arrived.
   const onEnd = () => {
     if (!composing) return
     composing = false
@@ -83,7 +79,7 @@ export const observeTerminalComposition = (
     container.removeEventListener('compositionend', onEnd, CAPTURE)
     container.removeEventListener('focusout', onFocusOut, CAPTURE)
     composing = false
-    void api.terminalComposing(nodeId, false).catch(() => undefined)
+    notify(false)
   }
 }
 

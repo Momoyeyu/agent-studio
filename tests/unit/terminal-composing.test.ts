@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 interface ContainerStub {
   target: EventTarget
@@ -36,12 +36,7 @@ const loadObserver = async () => {
 }
 
 describe('observeTerminalComposition', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
-
   afterEach(() => {
-    vi.useRealTimers()
     vi.doUnmock('../../src/renderer/src/api.ts')
     vi.restoreAllMocks()
   })
@@ -153,25 +148,6 @@ describe('observeTerminalComposition', () => {
     expect(terminalComposing.mock.calls).toEqual([
       ['n-1', true],
       ['n-1', false],
-      ['n-1', true],
-    ])
-    stop()
-  })
-
-  it('throttles composing refreshes during long compositions', async () => {
-    const { observeTerminalComposition, terminalComposing } = await loadObserver()
-    const container = createContainer()
-    const stop = observeTerminalComposition(container.element, 'n-1', { current: 'n-1' })
-
-    container.target.dispatchEvent(new Event('compositionstart'))
-    vi.advanceTimersByTime(10_000)
-    container.target.dispatchEvent(new Event('compositionupdate'))
-    expect(terminalComposing).toHaveBeenCalledTimes(1)
-
-    vi.advanceTimersByTime(25_000)
-    container.target.dispatchEvent(new Event('compositionupdate'))
-    expect(terminalComposing.mock.calls).toEqual([
-      ['n-1', true],
       ['n-1', true],
     ])
     stop()
