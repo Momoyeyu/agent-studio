@@ -119,6 +119,8 @@ const escalate: CommandHandler = async ({ positional, flags, out }) => {
 const QUEUED_REASON_TEXT: Record<string, string> = {
   still_busy: 'turn did not stop in time; message left in the CLI queue',
   interaction_blocked: 'interactive prompt is open; message deferred until it is resolved',
+  pasted_before_blocker:
+    'interactive prompt opened after paste; text left unsubmitted in the CLI input box',
   user_typing: 'user is typing in the terminal; message deferred',
   preempted: 'preempted by an urgent interrupt; message deferred until the node is ready',
   node_not_running: 'node is not running',

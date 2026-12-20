@@ -1,5 +1,6 @@
 import {
   DEFAULT_STOP_KEY_DELAY_MS,
+  DEFAULT_STOP_TIMEOUT_MS,
   type InterruptCapability,
   type InterruptOutcome,
   resolveInterruptCapability,
@@ -58,7 +59,23 @@ export interface WaitForPromptOptions {
   timeoutMs?: number
   strictReady?: boolean
   settleMs?: number
+  // Only queued prompt submissions opt in; recovery/wake readiness waits are never preempted.
+  preemptible?: boolean
   onBlockerChange?: (reason: string | null) => void
+}
+
+export interface SubmitPromptNowOptions {
+  verifySubmit?: boolean
+  autoRecovery?: boolean
+  resolveSubmitKey?: () => string
+  // Check for interactive dialogs before paste and before the submit key without the verify sleep.
+  guardBlocker?: boolean
+}
+
+export interface SubmitPromptNowResult {
+  blockedBy: string | null
+  // True once prompt bytes were written to the PTY, so callers must not blindly re-paste.
+  pasted?: boolean
 }
 
 const hasUnsubmittedPasteInInputBox = (screen: string, firstLineSnippet: string): boolean => {
@@ -182,11 +199,13 @@ export class NodeInputWriter {
 
   private async verifySettled(
     settleMs: number,
+    throwIfPreempted: () => void,
     reportBlocker: (next: string | null) => void
   ): Promise<boolean> {
     const settleEnd = Date.now() + settleMs
     while (Date.now() < settleEnd) {
       await sleep(Math.min(100, Math.max(20, settleEnd - Date.now())))
+      throwIfPreempted()
       if (!this.target.isAlive()) {
         throw new Error('Agent process exited before becoming ready')
       }
@@ -202,6 +221,7 @@ export class NodeInputWriter {
         return false
       }
     }
+    throwIfPreempted()
     return true
   }
 
@@ -214,6 +234,7 @@ export class NodeInputWriter {
     const startedAt = Date.now()
     const hasExplicitPromptRule = Boolean(this.capabilities?.prompt_ready)
     const softFallbackMs = strictReady ? 5500 : 3500
+    const preemptible = opts.preemptible === true
     const epoch = this.waitEpoch
     let lastBlocker: string | null = null
 
@@ -223,17 +244,25 @@ export class NodeInputWriter {
         opts.onBlockerChange?.(next)
       }
     }
+    const throwIfPreempted = () => {
+      if (preemptible && this.waitEpoch !== epoch) throw new PromptWaitPreemptedError()
+    }
 
-    while (this.target.isAlive() && this.waitEpoch === epoch) {
+    while (this.target.isAlive()) {
+      throwIfPreempted()
       const { text, preRendered } = this.readRendered()
       const blocker = detectInteractiveBlocker(text, { preRendered })
       reportBlocker(blocker)
 
       if (!blocker && isPromptReady(text, this.capabilities, { preRendered })) {
-        if (settleMs > 0 && !(await this.verifySettled(settleMs, reportBlocker))) {
+        if (
+          settleMs > 0 &&
+          !(await this.verifySettled(settleMs, throwIfPreempted, reportBlocker))
+        ) {
           await sleep(100)
           continue
         }
+        throwIfPreempted()
         reportBlocker(null)
         return
       }
@@ -255,6 +284,7 @@ export class NodeInputWriter {
         const busy = isAgentBusyScreen(text, { preRendered })
         const lines = normalizeScreenLines(text, { preRendered, lines: 20, maxBytes: 4096 })
         if (!busy && lines.length > 0) {
+          throwIfPreempted()
           reportBlocker(null)
           return
         }
@@ -262,7 +292,6 @@ export class NodeInputWriter {
 
       await sleep(100)
     }
-    if (this.waitEpoch !== epoch) throw new PromptWaitPreemptedError()
     throw new Error('Agent process exited before becoming ready')
   }
 
@@ -294,7 +323,7 @@ export class NodeInputWriter {
   private async waitForPasteAck(
     clean: string,
     baseline: number,
-    verifySubmit: boolean | undefined
+    guardBlocker: boolean
   ): Promise<{ blockedBy: string | null }> {
     const minDelay = Math.min(1200, Math.max(220, Math.ceil(clean.length / 5)))
     const startedAt = Date.now()
@@ -304,7 +333,7 @@ export class NodeInputWriter {
     let lastChangeAt = startedAt
 
     while (this.target.isAlive()) {
-      if (verifySubmit) {
+      if (guardBlocker) {
         const blockedBy = this.currentBlocker()
         if (blockedBy) return { blockedBy }
       }
@@ -335,35 +364,35 @@ export class NodeInputWriter {
   private async verifySubmittedPaste(
     clean: string,
     beforeEnterLen: number
-  ): Promise<{ blockedBy: string | null }> {
+  ): Promise<SubmitPromptNowResult> {
     const seqAtEnter = this.userInputSeq
     const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '').trim().slice(0, 24)
     await sleep(600)
-    if (!this.target.isAlive()) return { blockedBy: null }
+    if (!this.target.isAlive()) return { blockedBy: null, pasted: true }
     const screen = this.target.getScreen?.() ?? ''
     const postBlocker = screen ? detectInteractiveBlocker(screen, { preRendered: true }) : null
-    if (postBlocker) return { blockedBy: postBlocker }
+    if (postBlocker) return { blockedBy: postBlocker, pasted: true }
     const busy = screen ? isAgentBusyScreen(screen, { preRendered: true }) : false
     const unchanged = this.target.getOutputLength() === beforeEnterLen
     if (!busy && (unchanged || (screen && hasUnsubmittedPasteInInputBox(screen, firstLine)))) {
       if (this.userInputSeq === seqAtEnter) this.target.write('\r')
       await sleep(500)
     }
-    return { blockedBy: null }
+    return { blockedBy: null, pasted: true }
   }
 
   async submitPromptNow(
     text: string,
-    options: {
-      verifySubmit?: boolean
-      autoRecovery?: boolean
-      resolveSubmitKey?: () => string
-    } = {}
-  ): Promise<{ blockedBy: string | null }> {
+    options: SubmitPromptNowOptions = {}
+  ): Promise<SubmitPromptNowResult> {
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
-    if (options.verifySubmit) {
+    const guardBlocker =
+      options.verifySubmit === true ||
+      options.guardBlocker === true ||
+      options.resolveSubmitKey !== undefined
+    if (guardBlocker) {
       const preBlocker = this.currentBlocker()
-      if (preBlocker) return { blockedBy: preBlocker }
+      if (preBlocker) return { blockedBy: preBlocker, pasted: false }
     }
     const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')
     const bracketed =
@@ -384,22 +413,24 @@ export class NodeInputWriter {
         this.target.write(singleLine)
         await sleep(150)
         if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
-        this.target.write(options.resolveSubmitKey?.() ?? '\r')
+        const blocker = guardBlocker ? this.currentBlocker() : null
+        if (blocker) return { blockedBy: blocker, pasted: true }
+        const submitKey = options.resolveSubmitKey?.() ?? '\r'
+        if (submitKey) this.target.write(submitKey)
         submitted = true
         this.target.onPromptSubmitted?.(singleLine, { autoRecovery: options.autoRecovery })
-        return { blockedBy: null }
+        return { blockedBy: null, pasted: true }
       }
 
       this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
-      const ack = await this.waitForPasteAck(clean, baseline, options.verifySubmit)
-      if (ack.blockedBy) return ack
+      const ack = await this.waitForPasteAck(clean, baseline, guardBlocker)
+      if (ack.blockedBy) return { blockedBy: ack.blockedBy, pasted: true }
       if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
-      if (options.verifySubmit) {
-        const beforeCrBlocker = this.currentBlocker()
-        if (beforeCrBlocker) return { blockedBy: beforeCrBlocker }
-      }
+      const beforeCrBlocker = guardBlocker ? this.currentBlocker() : null
+      if (beforeCrBlocker) return { blockedBy: beforeCrBlocker, pasted: true }
       beforeEnterLen = this.target.getOutputLength()
-      this.target.write(options.resolveSubmitKey?.() ?? '\r')
+      const submitKey = options.resolveSubmitKey?.() ?? '\r'
+      if (submitKey) this.target.write(submitKey)
       submitted = true
       this.target.onPromptSubmitted?.(clean, { autoRecovery: options.autoRecovery })
     } finally {
@@ -409,7 +440,7 @@ export class NodeInputWriter {
     if (submitted && bracketed && options.verifySubmit) {
       return this.verifySubmittedPaste(clean, beforeEnterLen)
     }
-    return { blockedBy: null }
+    return { blockedBy: null, pasted: true }
   }
 
   async restoreDraft(text: string, canWrite: () => boolean): Promise<boolean> {
@@ -437,18 +468,19 @@ export class NodeInputWriter {
     })
   }
 
-  private async waitUntilNotBusy(timeoutMs: number): Promise<boolean> {
-    const deadline = Date.now() + timeoutMs
+  private async waitUntilNotBusy(timeoutMs: number): Promise<'settled' | 'blocked' | 'busy'> {
+    const deadline = Date.now() + Math.max(0, timeoutMs)
     while (this.target.isAlive()) {
       const { prompt, busy } = this.screenState()
-      if (!busy || prompt) return true
-      if (Date.now() >= deadline) return false
+      if (prompt) return 'blocked'
+      if (!busy) return 'settled'
+      if (Date.now() >= deadline) return 'busy'
       await sleep(80)
     }
-    return true
+    return 'settled'
   }
 
-  async interrupt(options: { assumeBusy?: boolean } = {}): Promise<InterruptOutcome> {
+  async interrupt(options: { assumeBusy?: () => boolean } = {}): Promise<InterruptOutcome> {
     return this.enqueue(async () => {
       await this.waitForSubmitDrain()
       this.flushPendingUserInput()
@@ -456,15 +488,24 @@ export class NodeInputWriter {
       const { prompt, busy, ready } = this.screenState()
       // Never inject Esc into trust/permission/question dialogs (it can deny or exit the CLI).
       if (prompt) return 'blocked'
-      if (ready && !busy && !options.assumeBusy) return 'already_idle'
+      if (ready && !busy && !options.assumeBusy?.()) return 'already_idle'
       const capability = resolveInterruptCapability(this.capabilities)
+      const timeoutMs = capability.stop_timeout_ms ?? DEFAULT_STOP_TIMEOUT_MS
       await this.sendInterruptKeys(capability)
-      if (await this.waitUntilNotBusy(500)) return 'interrupted'
-      if (capability.stop_keys.length === 1) {
-        await this.sendInterruptKeys(capability)
-        if (await this.waitUntilNotBusy(500)) return 'interrupted'
+      let settled = await this.waitUntilNotBusy(timeoutMs)
+      if (settled === 'busy' && capability.stop_keys.length === 1) {
+        const now = this.screenState()
+        if (now.prompt) return 'blocked'
+        if (now.busy) {
+          await this.sendInterruptKeys(capability)
+          settled = await this.waitUntilNotBusy(Math.min(2000, Math.max(500, timeoutMs / 2)))
+        } else {
+          settled = 'settled'
+        }
       }
-      return this.target.isAlive() ? 'still_busy' : 'not_running'
+      if (!this.target.isAlive()) return 'not_running'
+      if (settled === 'blocked') return 'blocked'
+      return settled === 'settled' ? 'interrupted' : 'still_busy'
     })
   }
 }

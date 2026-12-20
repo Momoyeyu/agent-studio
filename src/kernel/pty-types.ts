@@ -24,6 +24,12 @@ export const SESSION_SWITCH_WINDOW_MS = 120000
 
 export interface DeferredPrompt {
   text: string
+  readyTimeoutMs?: number
+  strictReady?: boolean
+  settleMs?: number
+  verifySubmit?: boolean
+  onBlockerChange?: (reason: string | null) => void
+  onSending?: () => void
   onDelivered?: () => void
   onFailed?: (error: unknown) => void
 }
