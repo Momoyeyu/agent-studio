@@ -5,7 +5,7 @@ import {
   type InterruptOutcome,
   resolveInterruptCapability,
 } from '../shared/interrupt.ts'
-import { isTerminalProtocolReply } from '../shared/terminal.ts'
+import { isKittyKeyReleaseSeq, isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
 import {
@@ -16,6 +16,8 @@ import {
   isPromptReady,
   normalizeScreenLines,
 } from './interaction-prompt.ts'
+import { hasComposerAutocomplete } from './local-menu.ts'
+import { findBottomRegion, matchesPromptRegion } from './screen-activity.ts'
 
 export {
   analyzeRenderedScreen,
@@ -102,6 +104,7 @@ export class NodeInputWriter {
   private chain: Promise<unknown> = Promise.resolve()
   private submitDepth = 0
   private userInputSeq = 0
+  private userTypedInLastSubmit = false
   private waitEpoch = 0
   private readonly pendingUserInput: PendingUserInput[] = []
   private drainWaiters: Array<() => void> = []
@@ -126,6 +129,14 @@ export class NodeInputWriter {
     return this.userInputSeq
   }
 
+  // True when human keystrokes arrived during the last submitPromptNow() (buffered across
+  // paste -> Enter or typed during verifySubmit), so markSubmitted() must keep their draft state.
+  consumeUserTypedInLastSubmit(): boolean {
+    const typed = this.userTypedInLastSubmit
+    this.userTypedInLastSubmit = false
+    return typed
+  }
+
   writeRaw(data: string) {
     if (this.target.isAlive()) this.target.write(data)
   }
@@ -136,7 +147,7 @@ export class NodeInputWriter {
       this.writeUserInputNow(data, onWritten)
       return
     }
-    this.userInputSeq += 1
+    if (!isKittyKeyReleaseSeq(data)) this.userInputSeq += 1
     if (this.submitDepth > 0) {
       this.pendingUserInput.push({ data, onWritten })
       return
@@ -310,6 +321,18 @@ export class NodeInputWriter {
     return analyzeRenderedScreen(text, this.capabilities, { preRendered })
   }
 
+  private hasVisiblePromptRegion(): boolean {
+    const { text, preRendered } = this.readRendered()
+    return matchesPromptRegion(normalizeScreenLines(text, { preRendered }), this.capabilities)
+  }
+
+  // True only for `/` or `@` composer autocompletes (not modal local menus like /model or Ctrl+P).
+  isComposerAutocompleteOpen(): boolean {
+    const { text, preRendered } = this.readRendered()
+    const nonEmpty = normalizeScreenLines(text, { preRendered })
+    return hasComposerAutocomplete(nonEmpty, findBottomRegion(nonEmpty).composerTop)
+  }
+
   async sendInterruptKeys(capability: InterruptCapability): Promise<void> {
     const delayMs = capability.stop_key_delay_ms ?? DEFAULT_STOP_KEY_DELAY_MS
     for (let i = 0; i < capability.stop_keys.length; i += 1) {
@@ -386,6 +409,19 @@ export class NodeInputWriter {
     text: string,
     options: SubmitPromptNowOptions = {}
   ): Promise<SubmitPromptNowResult> {
+    const seqAtStart = this.userInputSeq
+    this.userTypedInLastSubmit = false
+    try {
+      return await this.writePromptNow(text, options)
+    } finally {
+      this.userTypedInLastSubmit = this.userInputSeq !== seqAtStart
+    }
+  }
+
+  private async writePromptNow(
+    text: string,
+    options: SubmitPromptNowOptions
+  ): Promise<SubmitPromptNowResult> {
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
     const guardBlocker =
       options.verifySubmit === true ||
@@ -417,7 +453,10 @@ export class NodeInputWriter {
         const blocker = guardBlocker ? this.currentBlocker() : null
         if (blocker) return { blockedBy: blocker, pasted: true }
         const submitKey = (await options.resolveSubmitKey?.()) ?? '\r'
-        if (submitKey) this.target.write(submitKey)
+        if (!submitKey) {
+          return { blockedBy: this.currentBlocker() ?? '交互确认弹窗', pasted: true }
+        }
+        this.target.write(submitKey)
         submitted = true
         this.target.onPromptSubmitted?.(singleLine, { autoRecovery: options.autoRecovery })
         return { blockedBy: null, pasted: true }
@@ -431,7 +470,10 @@ export class NodeInputWriter {
       if (beforeCrBlocker) return { blockedBy: beforeCrBlocker, pasted: true }
       beforeEnterLen = this.target.getOutputLength()
       const submitKey = (await options.resolveSubmitKey?.()) ?? '\r'
-      if (submitKey) this.target.write(submitKey)
+      if (!submitKey) {
+        return { blockedBy: this.currentBlocker() ?? '交互确认弹窗', pasted: true }
+      }
+      this.target.write(submitKey)
       submitted = true
       this.target.onPromptSubmitted?.(clean, { autoRecovery: options.autoRecovery })
     } finally {
@@ -481,7 +523,9 @@ export class NodeInputWriter {
     return 'settled'
   }
 
-  async interrupt(options: { assumeBusy?: () => boolean } = {}): Promise<InterruptOutcome> {
+  async interrupt(
+    options: { assumeBusy?: () => boolean; hasRunningTurn?: () => boolean } = {}
+  ): Promise<InterruptOutcome> {
     return this.enqueue(async () => {
       await this.waitForSubmitDrain()
       this.flushPendingUserInput()
@@ -490,18 +534,23 @@ export class NodeInputWriter {
       // Never inject Esc into trust/permission/question dialogs (it can deny or exit the CLI).
       if (initial.prompt) return 'blocked'
       let { busy, ready } = initial
-      if (ready && !busy && options.assumeBusy?.()) {
+      if (!busy && options.assumeBusy?.()) {
         // A fast turn may have finished before its busy frame painted; wait briefly for busy
         // evidence so an already-idle prompt never receives Esc (or OpenCode's double Esc).
         const deadline = Date.now() + IDLE_FAST_TURN_GRACE_MS
-        while (this.target.isAlive() && ready && !busy && Date.now() < deadline) {
+        while (this.target.isAlive() && !busy && Date.now() < deadline) {
           await sleep(40)
           const next = this.screenState()
           if (next.prompt) return 'blocked'
           ;({ busy, ready } = next)
         }
       }
-      if (ready && !busy) return 'already_idle'
+      // An open `/` or `@` autocomplete suppresses `ready` while the CLI sits idle at its composer;
+      // sending Esc there would only dismiss the popup and misreport `interrupted`. A running turn
+      // may just be in a busy-detection gap (spinner redraw or scrolled off), so still Esc it.
+      const idleAtComposer =
+        ready || (options.hasRunningTurn?.() !== true && this.hasVisiblePromptRegion())
+      if (!busy && idleAtComposer) return 'already_idle'
       const capability = resolveInterruptCapability(this.capabilities)
       const timeoutMs = capability.stop_timeout_ms ?? DEFAULT_STOP_TIMEOUT_MS
       await this.sendInterruptKeys(capability)

@@ -147,7 +147,13 @@ export class WakeDelivery {
     const waking = this.inflight.has(target.id)
     if (waking || !pty.isLive(target.id)) {
       if (!waking && autoStart === false) {
-        return result('queued', 'node_not_running', interrupt ? 'not_running' : undefined)
+        // `studio interrupt -m` never auto-starts a stopped/sleeping node; a pending row would
+        // linger undelivered in the inbox and block auto-sleep after a manual start.
+        if (interrupt) {
+          db.setMessageDelivery(messageId, 'failed')
+          return result('failed', 'node_not_running', 'not_running')
+        }
+        return result('queued', 'node_not_running')
       }
       // Terminal typing and chat messages (human or agent) must never start a session_issue node
       // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.

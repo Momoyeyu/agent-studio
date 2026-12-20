@@ -50,10 +50,13 @@ const defaultDebugLog = (message: string): void => {
   console.error(message)
 }
 
+// Inbox-only system notices stay pending until read and are never delivered into the PTY.
 const hasPendingMessage = (db: StudioDb, nodeId: string): boolean =>
   Boolean(
     db
-      .prepare("SELECT 1 FROM messages WHERE to_node_id = ? AND delivery = 'pending' LIMIT 1")
+      .prepare(
+        "SELECT 1 FROM messages WHERE to_node_id = ? AND delivery = 'pending' AND kind <> 'system' LIMIT 1"
+      )
       .get(nodeId)
   )
 

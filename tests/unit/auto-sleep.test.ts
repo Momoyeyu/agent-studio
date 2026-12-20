@@ -832,4 +832,27 @@ describe('AutoSleepController', () => {
     expect(pty.isLive(worker.id)).toBe(false)
     controller.stop()
   })
+
+  it('19. ignores inbox-only pending system notices when checking pending messages (#14)', async () => {
+    const { db, controller, live, worker, peer } = await setup()
+    advanceToIdleTtl()
+    db.insertMessage({
+      task_id: worker.task_id,
+      from_node_id: null,
+      to_node_id: worker.id,
+      kind: 'system',
+      body: `[disconnect:recoverable] 节点 ${peer.name} 响应中断连`,
+    })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+
+    db.insertMessage({
+      task_id: worker.task_id,
+      from_node_id: peer.id,
+      to_node_id: worker.id,
+      kind: 'send',
+      body: 'real pending send',
+    })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('pending_message')
+    controller.stop()
+  })
 })

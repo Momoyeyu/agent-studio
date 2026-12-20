@@ -453,10 +453,13 @@ describe('WakeDelivery on-demand lifecycle', () => {
     live.delete(worker.id)
     const notRunning = await sendInterrupt('stopped', false)
     expect(notRunning.res).toMatchObject({
-      delivery: 'queued',
+      delivery: 'failed',
       reason: 'node_not_running',
       interrupt: 'not_running',
     })
+    expect(db.listMessages('t-1', worker.id).find((m) => m.id === notRunning.msgId)?.delivery).toBe(
+      'failed'
+    )
     expect(pty.start).not.toHaveBeenCalled()
   })
 })

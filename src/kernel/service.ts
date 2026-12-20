@@ -899,18 +899,19 @@ export class StudioService {
         kind,
         body: input.body,
       })
-      if (fromNode || kind === 'system') this.db.incrementUnread(target.id, 1)
-      results.push(
-        await this.wakeDelivery.deliverMessage({
-          target,
-          messageId: msg.id,
-          payload,
-          fromNode,
-          kind,
-          interrupt: input.interrupt === true,
-          autoStart: options.autoStart,
-        })
-      )
+      const countedUnread = Boolean(fromNode || kind === 'system')
+      if (countedUnread) this.db.incrementUnread(target.id, 1)
+      const delivered = await this.wakeDelivery.deliverMessage({
+        target,
+        messageId: msg.id,
+        payload,
+        fromNode,
+        kind,
+        interrupt: input.interrupt === true,
+        autoStart: options.autoStart,
+      })
+      if (countedUnread && delivered.delivery === 'failed') this.db.incrementUnread(target.id, -1)
+      results.push(delivered)
     }
     this.emit.nodes(input.task_id)
     return results
