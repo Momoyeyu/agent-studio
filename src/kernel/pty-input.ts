@@ -86,7 +86,9 @@ export class PtyInputController {
 
   private markSubmitted(nodeId: string, liveNode: LiveNode): void {
     if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
-    this.clearSubmittedDraft(liveNode)
+    // Keystrokes buffered during paste -> Enter (or typed during verifySubmit) land in the CLI
+    // composer after the submit key; clearing here would drop them from draft tracking.
+    if (!liveNode.writer.consumeUserTypedInLastSubmit()) this.clearSubmittedDraft(liveNode)
     liveNode.lastSubmitAt = Date.now()
     liveNode.activeOutputChars = 0
     this.readiness.setStatus(nodeId, 'running')
@@ -114,6 +116,9 @@ export class PtyInputController {
         onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.live, liveNode)) return
           this.sessions.recordSubmittedPrompt(liveNode, text, meta)
+          // The submit key consumed whatever draft was in the composer; clear it now so keystrokes
+          // buffered across paste -> Enter replay onto a clean draft on releaseSubmitSection().
+          this.clearSubmittedDraft(liveNode)
         },
       },
       liveNode.capabilities
@@ -154,7 +159,6 @@ export class PtyInputController {
       deferred: this.deferred,
       readiness: this.readiness,
       isUserTyping: (nodeId) => this.isUserTyping(nodeId),
-      clearSubmittedDraft: (liveNode) => this.clearSubmittedDraft(liveNode),
       markSubmitted: (nodeId, liveNode) => this.markSubmitted(nodeId, liveNode),
     }
   }

@@ -1129,7 +1129,7 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
         '--message',
         'NO_AUTO_START',
       ])
-      expect(stoppedMsgOut).toMatch(/^Queued for stopped \(.*\): node is not running$/)
+      expect(stoppedMsgOut).toMatch(/^Interrupt failed for stopped \(.*\): node is not running$/)
     })
   }, 30_000)
 })
