@@ -4,11 +4,12 @@ import { join } from 'node:path'
 
 const name = process.env.AGENT_STUDIO_NAME ?? 'unknown'
 const initialMode = process.env.FAKE_CLI_MODE ?? 'ready'
+const family = process.env.FAKE_CLI_FAMILY ?? ''
 const TRUST_OPTIONS = ['No, exit', 'Yes, I trust this folder']
 const QUESTION_OPTIONS = ['Option A (default)', 'Option B (recommended)', 'Other (custom answer)']
 const KEY_TOKEN_RE =
   // biome-ignore lint/suspicious/noControlCharactersInRegex: tokenizes PTY key sequences
-  /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001bO[@-~]|\r\n|[\r\n\u001b\u0003\u007f\b]|[^\r\n\u001b\u0003\u007f\b]+/g
+  /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001bO[@-~]|\r\n|[\r\n\u001b\u0003\u0013\u007f\b]|[^\r\n\u001b\u0003\u0013\u007f\b]+/g
 
 let mode = 'ready'
 let rawMode = false
@@ -17,17 +18,65 @@ let selectedIndex = 0
 let draft = ''
 let continueCount = 0
 let busyTimer = null
+let busyEndTimer = null
 let streamTimer = null
 let streamSeq = 0
 let streamBuffer = ''
+let busyDraft = ''
+let busyInPaste = false
+let busyEscCount = 0
+let busyEscArmedAt = 0
+let busyInterruptCount = 0
+let busyTick = 0
+let readyInPaste = false
+let idleEscCount = 0
+const busyLog = []
 
 const BRAILLE_FRAMES = ['⢿', '⣻', '⣽', '⣾', '⣷', '⣯', '⣟', '⡿']
 
-const prompt = () => process.stdout.write('\r\n❯ ')
+const renderFamilyReady = () => {
+  const history = busyLog.length > 0 ? `${busyLog.slice(-20).join('\r\n')}\r\n` : ''
+  process.stdout.write(`\u001b[2J\u001b[H${history}${familyIdleScreen()}`)
+}
+
+const prompt = () => {
+  if (family) {
+    renderFamilyReady()
+    return
+  }
+  process.stdout.write('\r\n❯ ')
+}
 
 const enableRawMode = () => {
   if (!rawMode && process.stdin.isTTY) process.stdin.setRawMode(true)
   rawMode = true
+}
+
+const familyIdleScreen = () => {
+  if (family === 'kimi') return `FAKE READY ${name}\r\n│ > Type a message │`
+  if (family === 'opencode') return `FAKE READY ${name}\r\n> Ask anything\r\n  ctrl+p commands`
+  if (family === 'qwen') return `FAKE READY ${name}\r\n│ > Type your message │`
+  return `FAKE READY ${name}\r\n❯ `
+}
+
+const familyBusyScreen = () => {
+  const frame = BRAILLE_FRAMES[busyTick % BRAILLE_FRAMES.length]
+  if (family === 'kimi') {
+    return `${frame} Thinking... ${busyTick}s\r\nPress Ctrl+C to interrupt\r\n│ > ${busyDraft.replace(/\r?\n/g, ' ')} │`
+  }
+  if (family === 'opencode') {
+    const hint = busyEscArmedAt > 0 ? 'esc again to interrupt' : 'esc interrupt'
+    return `${frame} Working (${busyTick}s · ${hint})\r\n> ${busyDraft.replace(/\r?\n/g, ' ')}\r\n  ctrl+p commands`
+  }
+  if (family === 'qwen') {
+    return `${frame} Thinking... (${busyTick}s · esc to cancel)\r\n│ > ${busyDraft.replace(/\r?\n/g, ' ')} │\r\nEnter to steer · Ctrl+Q to queue`
+  }
+  return `✶ Thinking… (${busyTick}s)\r\n────────────────────────────────────────\r\n❯ ${busyDraft.replace(/\r?\n/g, ' ')}\r\n────────────────────────────────────────\r\n  ⏵⏵ accept edits on · esc to interrupt`
+}
+
+const renderFamilyBusy = () => {
+  const history = busyLog.length > 0 ? `${busyLog.slice(-20).join('\r\n')}\r\n` : ''
+  process.stdout.write(`\u001b[2J\u001b[H${history}${familyBusyScreen()}`)
 }
 
 const enterReady = () => {
@@ -35,18 +84,137 @@ const enterReady = () => {
     clearInterval(busyTimer)
     busyTimer = null
   }
+  if (busyEndTimer) {
+    clearTimeout(busyEndTimer)
+    busyEndTimer = null
+  }
   mode = 'ready'
   buffer = ''
   draft = ''
+  readyInPaste = false
   selectedIndex = 0
+  if (family) {
+    enableRawMode()
+    renderFamilyReady()
+    return
+  }
   process.stdout.write(`\r\nFAKE READY ${name}`)
   prompt()
 }
 
+const summarizeBusyDraft = () => {
+  const clean = busyDraft.trim().replace(/\s+/g, ' ')
+  busyDraft = ''
+  return clean
+}
+
+const handleFamilyBusySubmit = (via) => {
+  const line = summarizeBusyDraft()
+  if (!line) return
+  const nativeSteer =
+    (family === 'kimi' && via === 'ctrl-s') || (family === 'qwen' && via === 'enter')
+  if (nativeSteer) {
+    busyLog.push(`STEERED[${name}] via=${via} ${line}`)
+    renderFamilyBusy()
+    return
+  }
+  busyLog.push(`QUEUED[${name}] via=${via} ${line}`)
+  renderFamilyBusy()
+}
+
+const handleFamilyBusyEsc = () => {
+  busyEscCount += 1
+  busyLog.push(`ESC[${name}] count=${busyEscCount}`)
+  if (family === 'stubborn') {
+    renderFamilyBusy()
+    return
+  }
+  if (family === 'opencode') {
+    const now = Date.now()
+    if (busyEscArmedAt > 0 && now - busyEscArmedAt <= 5000) {
+      busyEscArmedAt = 0
+      busyInterruptCount += 1
+      busyLog.push(`INTERRUPTED[${name}] count=${busyInterruptCount}`)
+      enterReady()
+      return
+    }
+    busyEscArmedAt = now
+    renderFamilyBusy()
+    return
+  }
+  busyInterruptCount += 1
+  busyLog.push(`INTERRUPTED[${name}] count=${busyInterruptCount}`)
+  enterReady()
+}
+
+const handleFamilyBusyData = (text) => {
+  if (text === '\u001b\u001b') {
+    // OpenTUI parses coalesced double-Esc in one read as alt+escape and drops it.
+    busyLog.push(`ALT_ESC_IGNORED[${name}]`)
+    renderFamilyBusy()
+    return
+  }
+  for (const [token] of text.matchAll(KEY_TOKEN_RE)) {
+    if (token === '\u001b[200~') {
+      busyInPaste = true
+      continue
+    }
+    if (token === '\u001b[201~') {
+      busyInPaste = false
+      process.stdout.write('\r\n[Pasted text #1]')
+      continue
+    }
+    if (busyInPaste) {
+      busyDraft += token === '\r' || token === '\r\n' ? '\n' : token
+      continue
+    }
+    if (token === '\u0003') {
+      process.exit(0)
+    }
+    if (token === '\u001b') {
+      handleFamilyBusyEsc()
+      if (mode !== 'busy') return
+      continue
+    }
+    if (token === '\u0013') {
+      handleFamilyBusySubmit('ctrl-s')
+      continue
+    }
+    if (token === '\r' || token === '\n' || token === '\r\n') {
+      handleFamilyBusySubmit('enter')
+      continue
+    }
+    if (!token.startsWith('\u001b')) busyDraft += token
+  }
+}
+
 const enterBusy = () => {
   if (busyTimer) clearInterval(busyTimer)
-  mode = 'ready'
   buffer = ''
+  if (family) {
+    enableRawMode()
+    mode = 'busy'
+    busyDraft = ''
+    busyInPaste = false
+    busyEscCount = 0
+    busyEscArmedAt = 0
+    busyTick = 0
+    renderFamilyBusy()
+    busyTimer = setInterval(() => {
+      busyTick += 1
+      renderFamilyBusy()
+    }, 150)
+    const busyMs = Math.max(0, Number(process.env.FAKE_CLI_BUSY_MS ?? 0) || 0)
+    if (busyMs > 0) {
+      busyEndTimer = setTimeout(() => {
+        busyEndTimer = null
+        busyLog.push(`TURN_DONE[${name}]`)
+        enterReady()
+      }, busyMs)
+    }
+    return
+  }
+  mode = 'ready'
   let tick = 0
   const renderBusy = () => {
     const frame = BRAILLE_FRAMES[tick % BRAILLE_FRAMES.length]
@@ -355,10 +523,50 @@ const handleReadyText = (text) => {
         const detail = error.stderr?.toString() || error.message
         process.stdout.write(`\r\nRUN_ERR ${detail.trim()}`)
       }
+    } else if (family) {
+      busyLog.push(`ECHO[${name}] ${line.replace(/\s+/g, ' ')}`)
     } else {
       process.stdout.write(`\r\nECHO[${name}] ${line}`)
     }
     prompt()
+  }
+}
+
+const handleFamilyReadyData = (text) => {
+  for (const [token] of text.matchAll(KEY_TOKEN_RE)) {
+    if (token === '\u001b[200~') {
+      readyInPaste = true
+      continue
+    }
+    if (token === '\u001b[201~') {
+      readyInPaste = false
+      process.stdout.write('\r\n[Pasted text #1]')
+      continue
+    }
+    if (readyInPaste) {
+      buffer += token === '\r' || token === '\r\n' ? '\n' : token
+      continue
+    }
+    if (token === '\u0003') {
+      process.exit(0)
+    }
+    if (token === '\u001b') {
+      idleEscCount += 1
+      busyLog.push(`IDLE_ESC[${name}] count=${idleEscCount}`)
+      renderFamilyReady()
+      continue
+    }
+    if (token === '\r' || token === '\n' || token === '\r\n') {
+      const rawLine = buffer
+      buffer = ''
+      handleReadyText(`${rawLine.replace(/\n+/g, '  ')}\r`)
+      continue
+    }
+    if (token === '\u007f' || token === '\b') {
+      buffer = buffer.slice(0, -1)
+      continue
+    }
+    if (!token.startsWith('\u001b')) buffer += token
   }
 }
 
@@ -390,6 +598,9 @@ if (initialMode === 'trust') {
     if (stateFile) writeFileSync(stateFile, 'booted\n', 'utf8')
     enterReady()
   }
+} else if (family) {
+  process.stdout.write('\u001b[?2004h')
+  enterReady()
 } else {
   process.stdout.write(`FAKE READY ${name}`)
   prompt()
@@ -423,6 +634,14 @@ process.stdin.on('data', (text) => {
   }
   if (mode === 'keyprobe') {
     handleKeyprobeText(text)
+    return
+  }
+  if (mode === 'busy') {
+    handleFamilyBusyData(text)
+    return
+  }
+  if (mode === 'ready' && family) {
+    handleFamilyReadyData(text)
     return
   }
   if (mode === 'ready') {
