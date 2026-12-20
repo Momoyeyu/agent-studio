@@ -59,7 +59,7 @@ export const normalizeHostPlatform = (platform: string): HostPlatform => {
   return 'linux'
 }
 
-/** Exact 67-member renderer capability surface (`02-agent-studio-bridge.d.ts`). */
+/** Exact 68-member renderer capability surface (`02-agent-studio-bridge.d.ts` + `readClipboardText`). */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
