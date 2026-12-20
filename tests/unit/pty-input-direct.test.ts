@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
+import { USER_COMPOSING_TIMEOUT_MS } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
 const BUSY_SCREEN = '✶ Thinking…\r\n❯ \r\n  esc to interrupt'
@@ -155,6 +156,105 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     pty.setUserComposing(worker.id, false)
     await vi.advanceTimersByTimeAsync(1500)
     expect(written).toEqual(['\x1b[200~等你打完字\x1b[201~', '\r'])
+  })
+
+  it('releases stuck composing via watchdog when compositionend never arrives', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.setUserComposing(worker.id, true)
+
+    const result = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '失焦后仍应送达',
+    })
+    expect(result[0]?.delivery).toBe('queued')
+
+    await vi.advanceTimersByTimeAsync(USER_COMPOSING_TIMEOUT_MS - 1000)
+    expect(written).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(written).toEqual(['\x1b[200~失焦后仍应送达\x1b[201~', '\r'])
+    expect(pty.isUserTyping(worker.id)).toBe(false)
+  })
+
+  it('refreshes the composing watchdog on repeated composing=true and cancels it on false', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.setUserComposing(worker.id, true)
+
+    const result = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '长组词不提前打断',
+    })
+    expect(result[0]?.delivery).toBe('queued')
+
+    await vi.advanceTimersByTimeAsync(USER_COMPOSING_TIMEOUT_MS - 30_000)
+    pty.setUserComposing(worker.id, true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(written).toEqual([])
+
+    pty.setUserComposing(worker.id, false)
+    expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(written).toEqual(['\x1b[200~长组词不提前打断\x1b[201~', '\r'])
+
+    written.length = 0
+    await vi.advanceTimersByTimeAsync(USER_COMPOSING_TIMEOUT_MS + 1000)
+    expect(written).toEqual([])
+  })
+
+  it('clears the composing watchdog on draft submit, interrupt, and stop', async () => {
+    const { pty, worker, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+
+    pty.setUserComposing(worker.id, true)
+    expect(pty.liveNodes.get(worker.id)?.composingTimer).not.toBeNull()
+    pty.writeInput(worker.id, '\r')
+    expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
+
+    pty.setUserComposing(worker.id, true)
+    const interrupting = pty.interrupt(worker.id)
+    await vi.advanceTimersByTimeAsync(500)
+    await interrupting
+    expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
+    expect(pty.liveNodes.get(worker.id)?.userComposing).toBe(false)
+
+    pty.setUserComposing(worker.id, true)
+    const stopping = pty.stop(worker.id)
+    await vi.advanceTimersByTimeAsync(500)
+    await stopping
+    expect(pty.liveNodes.get(worker.id)).toBeUndefined()
+  })
+
+  it('does not stay stuck in userTyping when an emptied draft is followed by composing', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, 'a')
+    pty.writeInput(worker.id, '\x7f')
+    written.length = 0
+    expect(pty.liveNodes.get(worker.id)?.userTyping).toBe(true)
+    expect(pty.liveNodes.get(worker.id)?.userDraftChars).toBe(0)
+
+    pty.setUserComposing(worker.id, true)
+    const result = await service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '删空草稿后组词也不卡死',
+    })
+    expect(result[0]?.delivery).toBe('queued')
+
+    pty.setUserComposing(worker.id, false)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(pty.isUserTyping(worker.id)).toBe(false)
+    expect(written).toEqual(['\x1b[200~删空草稿后组词也不卡死\x1b[201~', '\r'])
   })
 
   it('queues a human Chat message while the user has an in-progress draft in that terminal', async () => {
