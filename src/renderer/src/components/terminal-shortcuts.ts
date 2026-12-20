@@ -278,15 +278,24 @@ export const resolveTerminalShortcut = (
 
 export interface HandledShortcutTracker {
   handledKeys: Set<string>
+  pressedKeys: Set<string>
 }
 
 export const createHandledShortcutTracker = (): HandledShortcutTracker => ({
   handledKeys: new Set(),
+  pressedKeys: new Set(),
 })
 
 export const resetHandledShortcutTracker = (tracker: HandledShortcutTracker) => {
   tracker.handledKeys.clear()
+  tracker.pressedKeys.clear()
 }
+
+// Kitty keyboard protocol flag 2 ("report event types") makes xterm emit `:3u` releases on keyup.
+export const KITTY_REPORT_EVENT_TYPES_FLAG = 2
+
+// xterm's Linkifier activates links on any mouse button; only primary-button clicks may open URLs.
+export const shouldActivateTerminalLink = (event: { button: number }): boolean => event.button === 0
 
 const shortcutKeyIdentity = (
   event: Pick<TerminalKeyEventLike, 'key' | 'code' | 'keyCode'>
@@ -306,6 +315,13 @@ export const markShortcutKeyHandled = (
   tracker.handledKeys.add(shortcutKeyIdentity(event))
 }
 
+export const trackTerminalKeydown = (
+  event: Pick<TerminalKeyEventLike, 'type' | 'key' | 'code' | 'keyCode'>,
+  tracker: HandledShortcutTracker
+): void => {
+  if (event.type === 'keydown') tracker.pressedKeys.add(shortcutKeyIdentity(event))
+}
+
 export const shouldSuppressFollowUpKeyEvent = (
   event: Pick<TerminalKeyEventLike, 'type' | 'key' | 'code' | 'keyCode'>,
   tracker: HandledShortcutTracker
@@ -313,8 +329,23 @@ export const shouldSuppressFollowUpKeyEvent = (
   if (event.type !== 'keypress' && event.type !== 'keyup') return false
   const identity = shortcutKeyIdentity(event)
   if (!tracker.handledKeys.has(identity)) return false
-  if (event.type === 'keyup') tracker.handledKeys.delete(identity)
+  if (event.type === 'keyup') {
+    tracker.handledKeys.delete(identity)
+    tracker.pressedKeys.delete(identity)
+  }
   return true
+}
+
+// When the macOS Edit menu consumes Cmd+V/Cmd+C keydown, JS only receives the keyup; under Kitty
+// flag 2 (e.g. Kimi fullscreen flags=7) xterm would emit an orphan `:3u` release for a key whose
+// keydown never reached this handler. Blur resets `pressedKeys`, so stale holds never leak.
+export const shouldSuppressUnpairedKittyKeyup = (
+  event: Pick<TerminalKeyEventLike, 'type' | 'key' | 'code' | 'keyCode'>,
+  tracker: HandledShortcutTracker,
+  kittyFlags: number
+): boolean => {
+  if (event.type !== 'keyup' || (kittyFlags & KITTY_REPORT_EVENT_TYPES_FLAG) === 0) return false
+  return !tracker.pressedKeys.delete(shortcutKeyIdentity(event))
 }
 
 const LINK_NUL = '\u0000'

@@ -17,6 +17,7 @@ import {
   type KittyKeyboardState,
   resetHandledShortcutTracker,
   resetKittyKeyboardState,
+  shouldActivateTerminalLink,
   swapKittyKeyboardBuffer,
   TERMINAL_LINK_URL_RE,
 } from './terminal-shortcuts.ts'
@@ -132,6 +133,10 @@ export const createTerminalSession = (
     if (!classifyExternalUrl(uri)) return
     void api.openExternal(uri).catch(() => undefined)
   }
+  const activateLink = (event: MouseEvent, uri: string) => {
+    if (!shouldActivateTerminalLink(event)) return
+    openLink(uri)
+  }
   const term = new Terminal({
     fontFamily: TERMINAL_FONT_FAMILY,
     fontSize: 14,
@@ -144,7 +149,7 @@ export const createTerminalSession = (
     macOptionClickForcesSelection: api.platform === 'darwin',
     vtExtensions: { kittyKeyboard: true },
     linkHandler: {
-      activate: (_event, uri) => openLink(uri),
+      activate: activateLink,
       allowNonHttpProtocols: true,
     },
     theme: readTerminalTheme(),
@@ -152,9 +157,7 @@ export const createTerminalSession = (
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.loadAddon(new ClipboardAddon())
-  term.loadAddon(
-    new WebLinksAddon((_event, uri) => openLink(uri), { urlRegex: TERMINAL_LINK_URL_RE })
-  )
+  term.loadAddon(new WebLinksAddon(activateLink, { urlRegex: TERMINAL_LINK_URL_RE }))
   const host = document.createElement('div')
   host.style.width = '100%'
   host.style.height = '100%'
