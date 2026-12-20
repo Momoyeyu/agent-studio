@@ -215,6 +215,26 @@ describe('interrupt safety: dialogs & stale composer during paste-ack', () => {
     expect(harness.written).toEqual(['\u001b[200~follow up\u001b[201~', '\r'])
   })
 
+  it('pure interrupt waits briefly on a recently-submitted idle prompt and sends no Esc if it stays idle', async () => {
+    const idle = createHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null, () => SCREENS.claudeIdle)
+    idle.liveNode.lastSubmitAt = Date.now()
+    const idlePending = idle.writer.interrupt({ assumeBusy: () => true })
+    await vi.advanceTimersByTimeAsync(400)
+    await expect(idlePending).resolves.toBe('already_idle')
+    expect(idle.written).toEqual([])
+
+    let screen = SCREENS.claudeIdle
+    const busy = createHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null, () => screen)
+    const busyPending = busy.writer.interrupt({ assumeBusy: () => true })
+    await vi.advanceTimersByTimeAsync(90)
+    screen = SCREENS.claudeBusy
+    await vi.advanceTimersByTimeAsync(100)
+    screen = SCREENS.claudeIdle
+    await vi.advanceTimersByTimeAsync(600)
+    await expect(busyPending).resolves.toBe('interrupted')
+    expect(busy.written).toEqual(['\u001b'])
+  })
+
   it('treats a never-submitted starting/running node as not busy and waits for readiness', async () => {
     let screen = 'Welcome to Kimi Code'
     const harness = createHarness(PUBLIC_CLI_CAPABILITIES.kimi ?? null, () => screen, 'running')
