@@ -36,6 +36,18 @@ import { encodeTerminalKey, encodeTerminalKeySteps } from './terminal-keys.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
 const ESC = '\u001b'
+const RUNNING_TURN_SETTLE_MS = 300
+
+// A running turn can flash a ready-looking frame during spinner redraws (e.g. Kimi switching
+// between its moon spinner and a tool box); require readiness to hold briefly so ordinary sends
+// keep waiting instead of slipping into the CLI's mid-turn queue.
+const withRunningTurnSettle = (
+  liveNode: LiveNode,
+  options: SubmitPromptOptions
+): SubmitPromptOptions =>
+  options.settleMs === undefined && liveNode.status === 'running' && liveNode.lastSubmitAt > 0
+    ? { ...options, settleMs: RUNNING_TURN_SETTLE_MS }
+    : options
 
 export interface SubmitPromptOptions {
   // Human Chat sends write immediately so the CLI can queue/steer mid-turn; agent sends wait for ready.
@@ -175,12 +187,14 @@ export class PtyInputController {
       return submitUrgentPrompt(this.urgentHost(), nodeId, liveNode, text, options)
     }
 
+    const submitOptions = withRunningTurnSettle(liveNode, options)
+
     if (
       this.isUserTyping(nodeId) ||
       liveNode.deferredPrompts.length > 0 ||
       liveNode.flushingDeferred
     ) {
-      return this.deferred.defer(liveNode, text, options, 'user_typing', 80)
+      return this.deferred.defer(liveNode, text, submitOptions, 'user_typing', 80)
     }
 
     let result: 'delivered' | 'queued' = 'delivered'
@@ -188,26 +202,26 @@ export class PtyInputController {
       if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) {
         throw new Error('Agent is not running; start it first')
       }
-      if (options.direct) {
+      if (submitOptions.direct) {
         const typing = this.isUserTyping(nodeId)
         if (typing || liveNode.writer.currentBlocker()) {
           result = this.deferred.defer(
             liveNode,
             text,
-            options,
+            submitOptions,
             typing ? 'user_typing' : 'interaction_blocked',
             500
           )
           return
         }
-        options.onSending?.()
+        submitOptions.onSending?.()
         const directResult = await liveNode.writer.submitPromptNow(text, { guardBlocker: true })
         if (directResult.blockedBy) {
           if (!directResult.pasted) {
-            result = this.deferred.defer(liveNode, text, options, 'interaction_blocked', 500)
+            result = this.deferred.defer(liveNode, text, submitOptions, 'interaction_blocked', 500)
             return
           }
-          options.onOutcome?.({
+          submitOptions.onOutcome?.({
             delivery: 'queued',
             reason: 'pasted_before_blocker',
             written: true,
@@ -218,38 +232,44 @@ export class PtyInputController {
         this.markSubmitted(nodeId, liveNode)
         return
       }
-      const deadline = Date.now() + (options.readyTimeoutMs ?? 8000)
-      const maxAttempts = options.verifySubmit ? 3 : 1
+      const deadline = Date.now() + (submitOptions.readyTimeoutMs ?? 8000)
+      const maxAttempts = submitOptions.verifySubmit ? 3 : 1
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const remaining = Math.max(1000, deadline - Date.now())
         try {
           await liveNode.writer.waitForPrompt({
             timeoutMs: remaining,
-            strictReady: options.strictReady,
-            settleMs: options.settleMs,
+            strictReady: submitOptions.strictReady,
+            settleMs: submitOptions.settleMs,
             preemptible: true,
-            onBlockerChange: options.onBlockerChange,
+            onBlockerChange: submitOptions.onBlockerChange,
           })
         } catch (error) {
           if (!(error instanceof PromptWaitPreemptedError)) throw error
           if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) throw error
-          result = this.deferred.defer(liveNode, text, options, 'preempted', FLUSH_AFTER_SUBMIT_MS)
+          result = this.deferred.defer(
+            liveNode,
+            text,
+            submitOptions,
+            'preempted',
+            FLUSH_AFTER_SUBMIT_MS
+          )
           return
         }
         if (this.isUserTyping(nodeId)) {
-          result = this.deferred.defer(liveNode, text, options, 'user_typing', null)
+          result = this.deferred.defer(liveNode, text, submitOptions, 'user_typing', null)
           return
         }
-        options.onSending?.()
+        submitOptions.onSending?.()
         const submitResult = await liveNode.writer.submitPromptNow(text, {
-          verifySubmit: options.verifySubmit,
+          verifySubmit: submitOptions.verifySubmit,
           guardBlocker: true,
         })
         if (!submitResult.blockedBy) {
           this.markSubmitted(nodeId, liveNode)
           return
         }
-        options.onBlockerChange?.(submitResult.blockedBy)
+        submitOptions.onBlockerChange?.(submitResult.blockedBy)
         if (submitResult.pasted || attempt === maxAttempts - 1) {
           throw new Error(
             `终端出现交互弹窗（${submitResult.blockedBy}），请在终端确认后重试发送接力`
