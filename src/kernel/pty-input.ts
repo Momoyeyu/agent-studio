@@ -14,14 +14,15 @@ import { NodeInputWriter } from './input-writer.ts'
 import type { PtyOutputPipeline } from './pty-output.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
+  clearComposing,
   clearTimer,
-  FLUSH_AFTER_CLEAR_MS,
   FLUSH_AFTER_SUBMIT_MS,
   INTERRUPT_RECHECK_MS,
   isCurrentLiveNode,
   type LiveNode,
   type LiveNodeLookup,
   QUIET_SETTLE_MS,
+  syncComposingWatchdog,
 } from './pty-types.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
 import { encodeTerminalKey, encodeTerminalKeySteps } from './terminal-keys.ts'
@@ -117,12 +118,13 @@ export class PtyInputController {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped) return
     liveNode.userComposing = composing
+    syncComposingWatchdog(this.live, liveNode, composing, (id) => this.setUserComposing(id, false))
     if (composing) {
       liveNode.lastUserKeyAt = Date.now()
       clearTimer(liveNode, 'flushTimer')
       clearTimer(liveNode, 'userIdleTimer')
-    } else if (!liveNode.userTyping && liveNode.deferredPrompts.length > 0) {
-      this.scheduleDeferredFlush(nodeId, FLUSH_AFTER_CLEAR_MS)
+    } else {
+      this.tracker.endComposing(liveNode)
     }
   }
 
@@ -227,7 +229,7 @@ export class PtyInputController {
     if (options.interrupt) {
       this.clearSubmittedDraft(liveNode)
       liveNode.userTyping = false
-      liveNode.userComposing = false
+      clearComposing(liveNode)
     }
 
     let result: 'delivered' | 'queued' = 'delivered'
@@ -290,7 +292,7 @@ export class PtyInputController {
     if (!liveNode || liveNode.userStopped) return
     liveNode.userDraftChars = 0
     liveNode.userTyping = false
-    liveNode.userComposing = false
+    clearComposing(liveNode)
     await liveNode.writer.interrupt()
     if (!isCurrentLiveNode(this.live, liveNode)) return
     this.readiness.evaluateScreenStatus(nodeId, liveNode, 'quiet')

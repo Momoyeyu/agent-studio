@@ -35,23 +35,54 @@ export const focusTerminal = (session: TerminalSession) => {
   session.term.focus()
 }
 
+// Keep the kernel composing watchdog alive during long compositions without an RPC per keystroke.
+const COMPOSING_REFRESH_MS = 30_000
+const CAPTURE = { capture: true }
+
 export const observeTerminalComposition = (
   container: HTMLElement,
   nodeId: string,
   activeIdRef: { current: string | null }
 ) => {
-  const onComposition = (composing: boolean) => () => {
-    if (activeIdRef.current === nodeId) {
-      void api.terminalComposing(nodeId, composing).catch(() => undefined)
-    }
+  let composing = false
+  let lastNotifiedAt = 0
+  const notify = (next: boolean) => {
+    lastNotifiedAt = next ? performance.now() : 0
+    void api.terminalComposing(nodeId, next).catch(() => undefined)
   }
-  const onStart = onComposition(true)
-  const onEnd = onComposition(false)
-  container.addEventListener('compositionstart', onStart, true)
-  container.addEventListener('compositionend', onEnd, true)
+  const onStart = () => {
+    if (activeIdRef.current !== nodeId) return
+    // Ignore late composition updates delivered after focus already left the terminal (blur commit).
+    const active = container.ownerDocument?.activeElement
+    if (active && !container.contains(active)) return
+    if (composing && performance.now() - lastNotifiedAt < COMPOSING_REFRESH_MS) return
+    composing = true
+    notify(true)
+  }
+  // Clear whenever this observer reported `true`, even if focus or the active node moved away
+  // before `compositionend` arrived.
+  const onEnd = () => {
+    if (!composing) return
+    composing = false
+    notify(false)
+  }
+  // WKWebView can drop `compositionend` when the textarea blurs mid-composition (e.g. opening
+  // Settings). A surviving composition re-arms via the next `compositionupdate`.
+  const onFocusOut = (event: Event) => {
+    const next = (event as FocusEvent).relatedTarget as Node | null
+    if (next && typeof next.nodeType === 'number' && container.contains(next)) return
+    onEnd()
+  }
+  container.addEventListener('compositionstart', onStart, CAPTURE)
+  container.addEventListener('compositionupdate', onStart, CAPTURE)
+  container.addEventListener('compositionend', onEnd, CAPTURE)
+  container.addEventListener('focusout', onFocusOut, CAPTURE)
   return () => {
-    container.removeEventListener('compositionstart', onStart, true)
-    container.removeEventListener('compositionend', onEnd, true)
+    container.removeEventListener('compositionstart', onStart, CAPTURE)
+    container.removeEventListener('compositionupdate', onStart, CAPTURE)
+    container.removeEventListener('compositionend', onEnd, CAPTURE)
+    container.removeEventListener('focusout', onFocusOut, CAPTURE)
+    composing = false
     void api.terminalComposing(nodeId, false).catch(() => undefined)
   }
 }

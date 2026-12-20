@@ -19,6 +19,7 @@ export const USER_ECHO_WINDOW_MS = 900
 export const RESIZE_REDRAW_WINDOW_MS = 900
 export const FLUSH_AFTER_SUBMIT_MS = 800
 export const FLUSH_AFTER_CLEAR_MS = 450
+export const USER_COMPOSING_TIMEOUT_MS = 120000
 export const SESSION_SWITCH_WINDOW_MS = 120000
 
 export interface DeferredPrompt {
@@ -102,6 +103,7 @@ export interface LiveNode {
   pendingCtrlXAt: number
   userInputSeq: number
   userIdleTimer: NodeJS.Timeout | null
+  composingTimer: NodeJS.Timeout | null
   flushTimer: NodeJS.Timeout | null
   flushingDeferred: boolean
   deferredPrompts: DeferredPrompt[]
@@ -131,4 +133,27 @@ export const clearTimer = (entry: LiveNode, key: LiveNodeTimerKey): void => {
   const timer = entry[key]
   if (timer) clearTimeout(timer)
   entry[key] = null
+}
+
+export const clearComposing = (entry: LiveNode): void => {
+  clearTimer(entry, 'composingTimer')
+  entry.userComposing = false
+}
+
+// Safety net: a WebView blur/crash can drop `compositionend`, which would otherwise leave
+// `userComposing` true forever and wedge every non-interrupt delivery as `user_typing`.
+export const syncComposingWatchdog = (
+  live: LiveNodeLookup,
+  entry: LiveNode,
+  composing: boolean,
+  onExpire: (nodeId: string) => void
+): void => {
+  clearTimer(entry, 'composingTimer')
+  if (!composing) return
+  entry.composingTimer = setTimeout(() => {
+    entry.composingTimer = null
+    if (!isCurrentLiveNode(live, entry) || !entry.userComposing) return
+    onExpire(entry.nodeId)
+  }, USER_COMPOSING_TIMEOUT_MS)
+  entry.composingTimer.unref?.()
 }

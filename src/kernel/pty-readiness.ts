@@ -179,6 +179,7 @@ export class PtyReadinessMonitor {
     clearTimer(liveNode, 'quietTimer')
     clearTimer(liveNode, 'activeCheckTimer')
     clearTimer(liveNode, 'userIdleTimer')
+    clearTimer(liveNode, 'composingTimer')
     clearTimer(liveNode, 'flushTimer')
     clearTimer(liveNode, 'sessionFlushTimer')
     clearTimer(liveNode, 'promptProbeTimer')
