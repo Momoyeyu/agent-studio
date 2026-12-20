@@ -56,8 +56,10 @@ export const BRAILLE_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[⠀-⣿](?:\s|$)/
 export const MOON_SPINNER_LINE_RE = /^\s*(?:[│┃]\s*)?[\u{1F311}-\u{1F318}]\s+·\s/u
 export const ACTIVE_PROGRESS_LINE_RE =
   /^\s*(?:[│┃]\s*)?[·✢✳✶✻✽*●•◦○◐◓◑◒✦✧]\s+(?:[A-Z][A-Za-z0-9'-]*(?:\s+[A-Za-z0-9'./-]+){0,5})\s*(?:…|\.\.\.)(?:\s*\d+s)?(?:\s*\([^)]*\))?(?:\s*[│┃]\s*)?$/
+// Exclude agy's idle background timer in its last minute ("Waiting for 1h timer · 45s left") for
+// every consumer (busy detection, ACTIVE_SPINNER_RE, dialog scan).
 export const BUSY_VERB_LINE_RE =
-  /^\s*(?:[│┃]\s*)?(?:[·✢✳✶✻✽*●•◦○◐◓◑◒▸▶✦✧]\s+)?(?:Generating|Running|Working|Thinking|Executing|Processing|Searching|Reading|Writing|Waiting|Compiling|Building|Testing|Installing|Fetching|Loading|Analyzing|Planning|Connecting|Retrying)\b[^\n]{0,64}(?:…|\.\.\.|\(\d+s|\s\d+s\b)/i
+  /^\s*(?:[│┃]\s*)?(?!Waiting for [^·\n]{0,80}\btimer\s*·)(?:[·✢✳✶✻✽*●•◦○◐◓◑◒▸▶✦✧]\s+)?(?:Generating|Running|Working|Thinking|Executing|Processing|Searching|Reading|Writing|Waiting|Compiling|Building|Testing|Installing|Fetching|Loading|Analyzing|Planning|Connecting|Retrying)\b[^\n]{0,64}(?:…|\.\.\.|\(\d+s|\s\d+s\b)/i
 export const ACTIVE_SPINNER_RE = new RegExp(
   `(?:${BRAILLE_SPINNER_LINE_RE.source}|${MOON_SPINNER_LINE_RE.source}|${ACTIVE_PROGRESS_LINE_RE.source}|${BUSY_VERB_LINE_RE.source})`,
   'u'

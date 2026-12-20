@@ -68,7 +68,6 @@ export interface UrgentInputHost {
   deferred: UrgentDeferredQueue
   readiness: Pick<PtyReadinessMonitor, 'evaluateScreenStatus' | 'scheduleQuietCheck'>
   isUserTyping: (nodeId: string) => boolean
-  clearSubmittedDraft: (liveNode: LiveNode) => void
   markSubmitted: (nodeId: string, liveNode: LiveNode) => void
 }
 
@@ -273,6 +272,14 @@ export const deliverUrgentPrompt = (input: {
         if (state.prompt) return blockedOutcome(options, state.prompt.label)
       }
 
+      // An idle node with an open `/` or `@` composer autocomplete reports ready=false while not
+      // busy: submit directly instead of stalling in waitForSettled. Modal local menus (/model,
+      // Ctrl+P) and recently-submitted running turns keep the normal settle / steer / Esc paths.
+      const idleAutocomplete = liveNode.status === 'idle' && writer.isComposerAutocompleteOpen()
+      if (!state.busy && !state.prompt && (state.ready || idleAutocomplete)) {
+        return await submitNow(liveNode, text, options, markSubmitted, 'submitted')
+      }
+
       if (!isBusyState(liveNode, state)) {
         const settled = state.ready
           ? 'ready'
@@ -342,14 +349,13 @@ export const interruptLiveNode = async (
   const liveNode = host.live.get(nodeId)
   if (!liveNode || liveNode.userStopped) return 'not_running'
   liveNode.writer.preemptWaits()
+  // Esc stops the running turn but keeps composer text, so draft/typing tracking stays intact
+  // (clearing userTyping here would let queued prompts overwrite a half-typed draft like `/mod`).
   const outcome = await liveNode.writer.interrupt({
     assumeBusy: () => isRecentlySubmitted(liveNode),
+    hasRunningTurn: () => liveNode.status === 'running' && liveNode.lastSubmitAt > 0,
   })
   if (!isLive(host.live, liveNode)) return 'not_running'
-  if (outcome === 'interrupted' || outcome === 'still_busy') {
-    liveNode.userDraftChars = 0
-    liveNode.userTyping = false
-  }
   host.readiness.evaluateScreenStatus(nodeId, liveNode, 'quiet')
   host.readiness.scheduleQuietCheck(liveNode, INTERRUPT_RECHECK_MS)
   if (outcome !== 'blocked') flushDeferredIfIdle(host, liveNode)
