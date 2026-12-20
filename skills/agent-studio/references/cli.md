@@ -121,7 +121,7 @@ studio interrupt @worker
 studio interrupt @worker --message "Stop exploring X; implement Y first."
 ```
 
-Sends `Esc` to halt the current generation, optionally followed by a corrective message.
+Interrupts a busy node using the target CLI's native capability (e.g. `Ctrl+S` steer on Kimi Code, `Esc` on Claude Code, double `Esc` on OpenCode); idle nodes get no extra keystrokes. With `--message`, delivers the correction into the running turn (steer) or right after the turn stops, and prints the actual outcome (`Steered`, `Interrupted`, `was idle`, `already idle`, `Queued`, `Skipped`, or `not running`).
 
 ## Handoff (接力)
 
