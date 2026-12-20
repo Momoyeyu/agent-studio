@@ -589,7 +589,7 @@ describe('kernel WebSocket client', () => {
       onNotificationNavigate: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(67)
+    expect(Object.keys(composed)).toHaveLength(68)
     transport.dispose()
   })
 })
