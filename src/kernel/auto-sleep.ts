@@ -1,3 +1,4 @@
+import { hasBackgroundActivity } from '../shared/background-activity.ts'
 import type { RecoverySettings } from '../shared/recovery-types.ts'
 import { probeComposerDraft } from './composer-draft-probe.ts'
 import type { StudioDb } from './db.ts'
@@ -11,7 +12,6 @@ import {
   type LiveNodeLookup,
   SESSION_SWITCH_WINDOW_MS,
 } from './pty-types.ts'
-import { findPersistentComposer } from './screen-activity.ts'
 
 export interface AutoSleepOptions {
   checkIntervalMs?: number
@@ -65,20 +65,6 @@ const hasActiveRecovery = (db: StudioDb, nodeId: string): boolean =>
       )
       .get(nodeId)
   )
-
-const BACKGROUND_SHELL_RE =
-  /\b\d+\s+shells?\s+still\s+running\b|·\s*\d+\s+shells?\s*·\s*↓\s*to\s+manage\b/i
-
-// Claude keeps an idle main prompt while run_in_background shells are alive; only inspect the
-// persistent status rows adjacent to the composer so historical transcript prose never blocks.
-const hasBackgroundShell = (viewportText: string): boolean => {
-  const nonEmpty = viewportText.split('\n').filter((line) => line.trim().length > 0)
-  const composer = findPersistentComposer(nonEmpty)
-  if (!composer) return false
-  const above = nonEmpty.slice(Math.max(0, composer.top - 3), composer.top)
-  const below = nonEmpty.slice(composer.bottom + 1)
-  return [...above, ...below].some((line) => BACKGROUND_SHELL_RE.test(line))
-}
 
 export class AutoSleepController {
   private readonly checkIntervalMs: number
@@ -196,7 +182,7 @@ export class AutoSleepController {
     const viewportText = extractHeadlessViewportText(liveNode.headless)
     const analysis = analyzeRenderedScreen(viewportText, liveNode.capabilities)
     if (analysis.busy || analysis.prompt || !analysis.ready) return 'screen_busy_or_prompt'
-    if (hasBackgroundShell(viewportText)) return 'background_shell'
+    if (hasBackgroundActivity(viewportText, liveNode.capabilities)) return 'background_activity'
     return probeComposerDraft(liveNode.headless).hasDraft ? 'screen_draft' : null
   }
 
