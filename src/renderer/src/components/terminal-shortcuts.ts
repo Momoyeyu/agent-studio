@@ -315,11 +315,20 @@ export const markShortcutKeyHandled = (
   tracker.handledKeys.add(shortcutKeyIdentity(event))
 }
 
+const COMPOSITION_MODIFIER_KEYCODES = new Set([16, 17, 18, 20])
+
 export const trackTerminalKeydown = (
-  event: Pick<TerminalKeyEventLike, 'type' | 'key' | 'code' | 'keyCode'>,
+  event: Pick<TerminalKeyEventLike, 'type' | 'key' | 'code' | 'keyCode' | 'isComposing'>,
   tracker: HandledShortcutTracker
 ): void => {
-  if (event.type === 'keydown') tracker.pressedKeys.add(shortcutKeyIdentity(event))
+  if (event.type !== 'keydown') return
+  const identity = shortcutKeyIdentity(event)
+  // A fresh keydown supersedes any stale handled entry whose keyup was lost (e.g. menu tracking).
+  tracker.handledKeys.delete(identity)
+  // xterm's CompositionHelper drops 229 (and Shift/Ctrl/Alt/CapsLock while composing) before sending.
+  if (event.keyCode === 229) return
+  if (event.isComposing && COMPOSITION_MODIFIER_KEYCODES.has(event.keyCode ?? 0)) return
+  tracker.pressedKeys.add(identity)
 }
 
 export const shouldSuppressFollowUpKeyEvent = (
@@ -344,8 +353,9 @@ export const shouldSuppressUnpairedKittyKeyup = (
   tracker: HandledShortcutTracker,
   kittyFlags: number
 ): boolean => {
-  if (event.type !== 'keyup' || (kittyFlags & KITTY_REPORT_EVENT_TYPES_FLAG) === 0) return false
-  return !tracker.pressedKeys.delete(shortcutKeyIdentity(event))
+  if (event.type !== 'keyup') return false
+  const wasPressed = tracker.pressedKeys.delete(shortcutKeyIdentity(event))
+  return !wasPressed && (kittyFlags & KITTY_REPORT_EVENT_TYPES_FLAG) !== 0
 }
 
 const LINK_NUL = '\u0000'

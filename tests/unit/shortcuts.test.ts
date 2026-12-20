@@ -1053,4 +1053,75 @@ describe('terminal link activation & unpaired Kitty keyup guards', () => {
     resetHandledShortcutTracker(tracker)
     expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyB'), tracker, 7)).toBe(true)
   })
+
+  it('does not pair IME 229 or composing modifier/lock keydowns that xterm never sends (G1)', () => {
+    const tracker = createHandledShortcutTracker()
+    trackTerminalKeydown(
+      { type: 'keydown', key: 'Process', code: 'Space', keyCode: 229, isComposing: true },
+      tracker
+    )
+    expect(tracker.pressedKeys.size).toBe(0)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'Space'), tracker, 7)).toBe(true)
+
+    for (const [keyName, code, keyCode] of [
+      ['Shift', 'ShiftLeft', 16],
+      ['Control', 'ControlLeft', 17],
+      ['Alt', 'AltLeft', 18],
+      ['CapsLock', 'CapsLock', 20],
+    ] as const) {
+      trackTerminalKeydown(
+        { type: 'keydown', key: keyName, code, keyCode, isComposing: true },
+        tracker
+      )
+      expect(tracker.pressedKeys.size, keyName).toBe(0)
+      expect(
+        shouldSuppressUnpairedKittyKeyup(
+          { type: 'keyup', key: keyName, code, keyCode },
+          tracker,
+          31
+        ),
+        keyName
+      ).toBe(true)
+    }
+
+    // Outside composition, Shift keydown is still tracked so flags=31 release stays paired.
+    trackTerminalKeydown(
+      { type: 'keydown', key: 'Shift', code: 'ShiftLeft', keyCode: 16, isComposing: false },
+      tracker
+    )
+    expect(
+      shouldSuppressUnpairedKittyKeyup(
+        { type: 'keyup', key: 'Shift', code: 'ShiftLeft', keyCode: 16 },
+        tracker,
+        31
+      )
+    ).toBe(false)
+  })
+
+  it('clears a stale handled entry on the next keydown of the same key without breaking key repeat (G2)', () => {
+    const tracker = createHandledShortcutTracker()
+    trackTerminalKeydown(key('keydown', 'KeyC'), tracker)
+    markShortcutKeyHandled(key('keydown', 'KeyC'), tracker)
+    // Keyup lost without blur (e.g. menu bar tracking); the next plain press must not be swallowed.
+    trackTerminalKeydown(key('keydown', 'KeyC'), tracker)
+    expect(shouldSuppressFollowUpKeyEvent(key('keyup', 'KeyC'), tracker)).toBe(false)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyC'), tracker, 7)).toBe(false)
+
+    // Auto-repeat of a Studio-handled shortcut re-marks and still suppresses the final keyup.
+    trackTerminalKeydown(key('keydown', 'KeyV'), tracker)
+    markShortcutKeyHandled(key('keydown', 'KeyV'), tracker)
+    trackTerminalKeydown(key('keydown', 'KeyV'), tracker)
+    markShortcutKeyHandled(key('keydown', 'KeyV'), tracker)
+    expect(shouldSuppressFollowUpKeyEvent(key('keyup', 'KeyV'), tracker)).toBe(true)
+    expect(tracker.handledKeys.size).toBe(0)
+    expect(tracker.pressedKeys.size).toBe(0)
+  })
+
+  it('prunes pressed keys on keyup even while Kitty flag 2 is off so later menu keyups stay suppressed (G3)', () => {
+    const tracker = createHandledShortcutTracker()
+    trackTerminalKeydown(key('keydown', 'KeyV'), tracker)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyV'), tracker, 1)).toBe(false)
+    expect(tracker.pressedKeys.size).toBe(0)
+    expect(shouldSuppressUnpairedKittyKeyup(key('keyup', 'KeyV'), tracker, 7)).toBe(true)
+  })
 })
