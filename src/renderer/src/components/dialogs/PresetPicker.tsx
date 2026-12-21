@@ -7,7 +7,6 @@ import { resolveModelMismatchWarning } from '../../model-warning.ts'
 import {
   findNextSelectablePresetId,
   getInstallHint,
-  getPresetAvailability,
   isPresetInstalled,
   orderPresetsForPicker,
   resolveRovingTabPresetId,
@@ -66,7 +65,7 @@ const PresetInstallDetail = ({
   onCopyFocus: () => void
   onCopyBlur: (relatedTarget: EventTarget | null) => void
 }) => {
-  const hint = getInstallHint(getPresetAvailability(preset))
+  const hint = getInstallHint(preset)
   return (
     <div
       role="status"
@@ -131,8 +130,7 @@ interface PresetRadioButtonProps {
 
 const PresetRadioButton = (props: PresetRadioButtonProps) => {
   const { preset, presets, selected, tabbable } = props
-  const availability = getPresetAvailability(preset)
-  const installed = isPresetInstalled(availability)
+  const installed = isPresetInstalled(preset)
   const button = (
     // biome-ignore lint/a11y/useSemanticElements: WAI-ARIA radiogroup picker uses roving radio buttons
     <button
@@ -198,7 +196,7 @@ const PresetRadioButton = (props: PresetRadioButtonProps) => {
     <Tooltip
       side="top"
       content={
-        <UninstalledTooltipContent name={preset.display_name} hint={getInstallHint(availability)} />
+        <UninstalledTooltipContent name={preset.display_name} hint={getInstallHint(preset)} />
       }
     >
       {button}
@@ -223,7 +221,7 @@ export const PresetPicker = ({
   const builtins = presets.filter((p) => p.is_builtin)
   const aliases = presets.filter((p) => !p.is_builtin)
   const ordered = orderPresetsForPicker(presets)
-  const orderedAvailability = ordered.map((p) => ({ id: p.id, ...getPresetAvailability(p) }))
+  const orderedAvailability = ordered.map((p) => ({ id: p.id, installed: p.installed }))
   const selectedValue = resolveSelectedPresetId(ordered, value)
   const rovingId = resolveRovingTabPresetId(orderedAvailability, selectedValue)
   const installSignature = orderedAvailability.map((p) => `${p.id}:${p.installed ?? ''}`).join('|')
@@ -245,7 +243,7 @@ export const PresetPicker = ({
     itemRefs.current.get(nextId)?.focus()
   }
 
-  const isUninstalled = (preset: CommandPreset) => !isPresetInstalled(getPresetAvailability(preset))
+  const isUninstalled = (preset: CommandPreset) => !isPresetInstalled(preset)
   const detailPreset =
     ordered.find((p) => p.id === inspectId && isUninstalled(p)) ??
     ordered.find((p) => p.id === selectedValue && isUninstalled(p)) ??
