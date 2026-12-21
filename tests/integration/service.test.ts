@@ -722,67 +722,6 @@ describe('StudioService interaction escalation state', () => {
   })
 })
 
-describe('StudioService message envelope noise reduction (v0.5.0)', () => {
-  it('keeps the <studio-message> header while dropping reply prompts on reports and discouraging ACKs on sends', async () => {
-    const { rootDir, db, service, pty } = createHarness()
-    const delivered: string[] = []
-    pty.isLive = () => true
-    pty.submitPrompt = async (_nodeId, payload) => {
-      delivered.push(payload)
-      return 'delivered'
-    }
-    try {
-      const project = service.createProject({ name: 'demo', root_dir: rootDir })
-      const { task, root } = await service.createTask({
-        project_id: project.id,
-        name: 'envelope',
-        preset_id: 'claude',
-      })
-      const lead = await service.recruit(
-        { task_id: task.id, parent_id: root.id, name: 'dev-lead', preset_id: 'claude' },
-        root.id
-      )
-      const worker = await service.recruit(
-        { task_id: task.id, parent_id: lead.id, name: 'impl', preset_id: 'claude' },
-        root.id
-      )
-
-      await service.send({
-        task_id: task.id,
-        from_node_id: worker.id,
-        targets: [lead.id],
-        kind: 'report',
-        body: 'Done: kernel input ready.',
-      })
-      await service.send({
-        task_id: task.id,
-        from_node_id: lead.id,
-        targets: [worker.id],
-        kind: 'send',
-        body: 'Please run the gates.',
-      })
-
-      expect(delivered).toHaveLength(2)
-      expect(delivered[0]).toContain(
-        `<studio-message from="impl" from_id="${worker.id}" kind="report">`
-      )
-      expect(delivered[0]).toContain('Done: kernel input ready.')
-      expect(delivered[0]).toContain('No reply needed unless action is required.')
-      expect(delivered[0]).not.toContain('Reply to')
-      expect(delivered[0]).not.toContain('studio send')
-
-      expect(delivered[1]).toContain(
-        `<studio-message from="dev-lead" from_id="${lead.id}" kind="send">`
-      )
-      expect(delivered[1]).toContain('no ACKs')
-      expect(delivered[1]).toContain(`studio send ${lead.id} "..."`)
-      expect(delivered[1]).not.toContain('Reply to')
-    } finally {
-      db.close()
-    }
-  })
-})
-
 describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
   const execFileAsync = promisify(execFile)
   const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-cli.mjs')
@@ -897,6 +836,55 @@ describe('interrupt/steer delivery over real kernel + PTY + studio CLI', () => {
       else process.env.AGENT_STUDIO_SKILL_HOME = prevSkillHome
     }
   }
+
+  it('keeps the <studio-message> header without inviting acknowledgments', async () => {
+    await withKernel(async ({ kernel, rootDir, runCli }) => {
+      const { service, pty } = kernel
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'envelope',
+        preset_id: 'fake-claude',
+      })
+      const lead = await service.recruit(
+        { task_id: task.id, parent_id: root.id, name: 'dev-lead', preset_id: 'fake-claude' },
+        root.id
+      )
+      const worker = await service.recruit(
+        { task_id: task.id, parent_id: lead.id, name: 'impl', preset_id: 'fake-claude' },
+        root.id
+      )
+
+      const report = await runCli(worker.id, ['report', 'Done: kernel input ready.'])
+      const send = await runCli(lead.id, ['send', worker.id, 'Please run the gates.'])
+      expect(JSON.parse(report)).toMatchObject([{ node_id: lead.id, delivery: 'delivered' }])
+      expect(JSON.parse(send)).toMatchObject([{ node_id: worker.id, delivery: 'delivered' }])
+
+      const receivedReport = () => pty.getSnapshotWithOffset(lead).data
+      const receivedSend = () => pty.getSnapshotWithOffset(worker).data
+      await waitFor(
+        () => receivedReport().includes('No reply') && receivedSend().includes('no ACKs')
+      )
+      const fromWorker = receivedReport()
+      const fromLead = receivedSend()
+      expect(fromWorker.match(/<studio-message /g)).toHaveLength(1)
+      expect(fromWorker).toContain(
+        `<studio-message from="impl" from_id="${worker.id}" kind="report">`
+      )
+      expect(fromWorker).toContain('Done: kernel input ready.')
+      expect(fromWorker).toContain('No reply needed unless action is required.')
+      expect(fromWorker).not.toContain('Reply to')
+      expect(fromWorker).not.toContain('studio send')
+      expect(fromLead.match(/<studio-message /g)).toHaveLength(1)
+      expect(fromLead).toContain(
+        `<studio-message from="dev-lead" from_id="${lead.id}" kind="send">`
+      )
+      expect(fromLead).toContain('Please run the gates.')
+      expect(fromLead).toContain('no ACKs')
+      expect(fromLead).toContain(`studio send ${lead.id} "..."`)
+      expect(fromLead).not.toContain('Reply to')
+    })
+  }, 30_000)
 
   it('steers a busy Kimi alias node via studio interrupt --message without Esc or queue', async () => {
     await withKernel(async ({ kernel, runCli, startBusyWorker, peekWorker }) => {
