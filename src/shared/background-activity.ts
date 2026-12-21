@@ -72,6 +72,7 @@ const CLAUDE_WAITING_AGENTS_RE = new RegExp(
   `^\\s*${CLAUDE_SPINNER}\\s+Waiting for [1-9]\\d*\\s+(?:background\\s+agents?|dynamic\\s+workflows?)\\s+to\\s+finish(?:…|\\.\\.\\.)?\\s*$`,
   'i'
 )
+export const isClaudeWaitingStatus = (line: string): boolean => CLAUDE_WAITING_AGENTS_RE.test(line)
 const CLAUDE_FOOTER_TOKEN_RE = /((?:^|·)\s*[1-9]\d*\s+([^·…,]{1,16}?))(…|(?=\s*(?:·|,|$)))/gi
 const CLAUDE_AGENT_ROW_RE =
   /^\s*[◯○]\uFE0E?\s+\S.*(?:\s\d+(?:h|m|s)(?:\s*\d+[ms])?\b|\s·\s↓\s*[\d.]+[kKmM]?\s+tokens\b|\swaiting\s+on\s+[1-9]\d*\s+(?:shells?|tasks?|monitors?|agents?)\b)/i
@@ -183,10 +184,7 @@ const hasWhitelistedToken = (line: string, tokenRe: RegExp, words: readonly stri
 const matchClaudeAbove = (above: string[], adjacentAbove: string[]): string | null => {
   const last = (above.at(-1) ?? '').trimEnd()
   if (!last || CLAUDE_PROSE_RE.test(last)) return null
-  if (
-    CLAUDE_WAITING_AGENTS_RE.test(last) &&
-    adjacentAbove.some((line) => line.trimEnd() === last)
-  ) {
+  if (isClaudeWaitingStatus(last) && adjacentAbove.some((line) => line.trimEnd() === last)) {
     return last
   }
   if (CLAUDE_STATUS_ROW_RE.test(last)) {
@@ -198,9 +196,9 @@ const matchClaudeAbove = (above: string[], adjacentAbove: string[]): string | nu
   if (first?.trim() && continuation) {
     // A soft wrap can split a word, while an explicit wrap can start at a word boundary.
     const joined = `${first}${continuation}`
-    if (CLAUDE_WAITING_AGENTS_RE.test(joined)) return joined
+    if (isClaudeWaitingStatus(joined)) return joined
     const joinedAtWord = `${first} ${continuation}`
-    if (CLAUDE_WAITING_AGENTS_RE.test(joinedAtWord)) return joinedAtWord
+    if (isClaudeWaitingStatus(joinedAtWord)) return joinedAtWord
   }
   if (prev && CLAUDE_STATUS_ROW_RE.test(prev) && CLAUDE_WRAPPED_TAIL_RE.test(last)) {
     const joined = `${prev} ${last}`

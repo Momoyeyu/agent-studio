@@ -22,6 +22,7 @@ const CM_RGB = 3 << 24
 const PROMPT_TOKEN_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
 const PROMPT_CHAR_RE = /^[>❯›]$/
 const COMPOSER_FRAME_CHAR_RE = /^[╭│]$/
+const PROMPT_PLACEHOLDER_RE = /^(?:Ask anything|Type your message)$/i
 const QUEUED_HINT_RE =
   /^\s*(?:[│┃]\s*)?(?:[1-9]\d*\s+(?:messages?|prompts?)\s+queued(?:\s*[(·].*)?|queued (?:messages?|prompts?):?|(?:press\s+)?ctrl[+-]x to edit|ctrl[+-]s to (?:queue|send))\s*(?:[│┃]\s*)?$/i
 // Canonical-mode PTYs (ECHOCTL) echo control keys such as Esc/Ctrl+C as literal caret pairs
@@ -92,7 +93,7 @@ const scanComposerLine = (
   line: IBufferLine | undefined,
   startCol: number,
   endCol: number,
-  skipTrailingPipe: boolean,
+  trailingPipeStart: number,
   composerDimmed: boolean,
   textParts: string[]
 ): 'chip' | null => {
@@ -102,7 +103,7 @@ const scanComposerLine = (
     if (!cell) break
     const chars = cell.getChars()
     const width = Math.max(1, cell.getWidth())
-    if (skipTrailingPipe && isTrailingPipe(line, x, width, chars)) break
+    if (x >= trailingPipeStart && isTrailingPipe(line, x, width, chars)) break
     const reason = isRealInputCell(cell, chars, composerDimmed)
     if (reason === 'chip') return 'chip'
     if (reason === 'text') textParts.push(chars)
@@ -121,7 +122,8 @@ interface ComposerWindow {
 
 const findComposerWindow = (
   nonEmpty: string[],
-  lineAt: (i: number) => IBufferLine | undefined
+  lineAt: (i: number) => IBufferLine | undefined,
+  composerOnly: boolean
 ): ComposerWindow | null => {
   const persistent = findPersistentComposer(nonEmpty)
   if (persistent) {
@@ -135,14 +137,25 @@ const findComposerWindow = (
       rightCol: Math.max(topCols.right, bottomCols.right),
     }
   }
+  const unboxedEnd = (start: number, end: number) => {
+    if (!composerOnly) return end
+    let last = start
+    while (last < end && lineAt(last + 1)?.isWrapped) last += 1
+    return last
+  }
   const fallback = { leftCol: -1, rightCol: -1 }
   const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
   if (composerTop >= 0 && COMPOSER_PROMPT_LINE_RE.test(nonEmpty[composerTop] ?? '')) {
-    return { start: composerTop, end: scanEnd, promptIndex: composerTop, ...fallback }
+    return {
+      start: composerTop,
+      end: unboxedEnd(composerTop, scanEnd),
+      promptIndex: composerTop,
+      ...fallback,
+    }
   }
   for (let i = nonEmpty.length - 1; i >= Math.max(0, nonEmpty.length - 6); i -= 1) {
     if (COMPOSER_PROMPT_LINE_RE.test(nonEmpty[i] ?? '')) {
-      return { start: i, end: nonEmpty.length - 1, promptIndex: i, ...fallback }
+      return { start: i, end: unboxedEnd(i, nonEmpty.length - 1), promptIndex: i, ...fallback }
     }
   }
   return null
@@ -178,7 +191,10 @@ const detectComposerDimmed = (
 
 // Reads cell attributes inside the CLI composer so dim placeholders ("Try ...") never block
 // auto-sleep while real text, attachment chips, and autocomplete/queued hints always do.
-export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftProbeResult => {
+export const probeComposerDraft = (
+  screen: ComposerScreenSource,
+  { composerOnly = false } = {}
+): ComposerDraftProbeResult => {
   const buf = screen.buffer.active
   const nonEmpty: string[] = []
   const rowIndexes: number[] = []
@@ -193,16 +209,18 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
     const y = rowIndexes[i]
     return y === undefined ? undefined : buf.getLine(y)
   }
-  const window = findComposerWindow(nonEmpty, lineAt)
+  const window = findComposerWindow(nonEmpty, lineAt, composerOnly)
   if (!window) return { hasDraft: false }
   if (hasComposerAutocomplete(nonEmpty, window.promptIndex)) {
     return { hasDraft: true, reason: 'autocomplete' }
   }
-  for (let i = window.end; i >= Math.max(0, window.start - 3); i -= 1) {
-    const line = nonEmpty[i] ?? ''
-    if (isCompletedTurnLine(line)) break
-    if (QUEUED_HINT_RE.test(line) || KIMI_QUEUE_FOOTER_RE.test(line)) {
-      return { hasDraft: true, reason: 'queued' }
+  if (!composerOnly) {
+    for (let i = window.end; i >= Math.max(0, window.start - 3); i -= 1) {
+      const line = nonEmpty[i] ?? ''
+      if (isCompletedTurnLine(line)) break
+      if (QUEUED_HINT_RE.test(line) || KIMI_QUEUE_FOOTER_RE.test(line)) {
+        return { hasDraft: true, reason: 'queued' }
+      }
     }
   }
   const composerDimmed = detectComposerDimmed(window, nonEmpty, lineAt, screen.cols)
@@ -210,11 +228,25 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
   for (let i = window.start; i <= window.end; i += 1) {
     const line = lineAt(i)
     const text = nonEmpty[i] ?? ''
+    if (
+      composerOnly &&
+      i === window.promptIndex &&
+      PROMPT_PLACEHOLDER_RE.test(
+        text
+          .replace(PROMPT_TOKEN_RE, '')
+          .replace(/[│┃]\s*$/, '')
+          .trim()
+      )
+    ) {
+      continue
+    }
     const promptCol = i === window.promptIndex ? promptStartCol(line, text, screen.cols) : 0
     const boxed = window.rightCol > window.leftCol && window.leftCol >= 0
     const startCol = boxed ? Math.max(promptCol, window.leftCol + 1) : promptCol
     const endCol = boxed ? Math.min(screen.cols, window.rightCol) : screen.cols
-    if (scanComposerLine(line, startCol, endCol, !boxed, composerDimmed, textParts)) {
+    // Some composers draw the input row's right border one cell inside its box edge.
+    const trailingPipeStart = boxed ? window.rightCol - 1 : startCol
+    if (scanComposerLine(line, startCol, endCol, trailingPipeStart, composerDimmed, textParts)) {
       return { hasDraft: true, reason: 'chip' }
     }
   }

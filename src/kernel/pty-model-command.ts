@@ -19,6 +19,7 @@ export const writeModelCommand = async (
     !liveNode.userStopped &&
     liveNode.userInputSeq === userInputSeq &&
     liveNode.status === 'idle' &&
+    !liveNode.claudeWaiting &&
     !liveNode.activeInteraction &&
     !hasProtectedInput(liveNode) &&
     isCurrentAndUnblocked()
@@ -26,11 +27,12 @@ export const writeModelCommand = async (
   await writer.enqueue(async () => {
     const result = await writer.submitPromptNow(`/model ${model}`, {
       guardBlocker: true,
-      beforePaste: ({ ready }) =>
-        canWrite() && ready && !probeComposerDraft(liveNode.headless).hasDraft
+      beforePaste: ({ ready, claudeWaiting }) =>
+        canWrite() && ready && !claudeWaiting && !probeComposerDraft(liveNode.headless).hasDraft
           ? null
           : MODEL_COMMAND_BLOCKED,
-      beforeSubmit: () => (canWrite() ? null : MODEL_COMMAND_BLOCKED),
+      beforeSubmit: ({ claudeWaiting }) =>
+        canWrite() && !claudeWaiting ? null : MODEL_COMMAND_BLOCKED,
     })
     if (result.blockedBy) {
       throw result.pasted ? pastedBeforeBlockerError() : new Error(result.blockedBy)

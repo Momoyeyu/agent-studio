@@ -8,7 +8,6 @@ import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
-import { isPromptReady } from './input-writer.ts'
 import { NodeDraftStore } from './node-drafts.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { createSpawnFaultHandler, type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
@@ -123,6 +122,13 @@ export class PtyManager {
   isLive(nodeId: string): boolean {
     const liveNode = this.liveNodes.get(nodeId)
     return Boolean(liveNode && !liveNode.userStopped)
+  }
+
+  presentNode(node: AgentNode): AgentNode {
+    const live = this.liveNodes.get(node.id)
+    return node.status === 'idle' && live?.claudeWaiting && !live.userStopped && !live.disposed
+      ? { ...node, status: 'running' }
+      : node
   }
 
   isStopping(nodeId: string): boolean {
@@ -310,8 +316,12 @@ export class PtyManager {
       const result = await liveNode.writer.submitPromptNow('continue', {
         verifySubmit: true,
         autoRecovery: true,
-        beforePaste: () =>
-          hasProtectedInput(liveNode) || hasNodeDraft(this.db.db, nodeId) ? 'user_typing' : null,
+        beforePaste: ({ claudeWaiting }) => {
+          if (claudeWaiting) return 'background_waiting'
+          return hasProtectedInput(liveNode) || hasNodeDraft(this.db.db, nodeId)
+            ? 'user_typing'
+            : null
+        },
       })
       if (
         (result.blockedBy && !result.submitted) ||
@@ -478,12 +488,9 @@ export class PtyManager {
     const existing = this.liveNodes.get(node.id)
     if (!existing) return false
     if (!existing.userStopped && isPidAlive(existing.proc.pid)) {
-      const liveStatus = isPromptReady(
-        this.output.bufferTail(existing, 16384),
-        existing.capabilities
-      )
-        ? 'idle'
-        : 'running'
+      const { ready, claudeWaiting } = existing.writer.screenState()
+      const liveStatus = ready ? 'idle' : 'running'
+      existing.claudeWaiting = claudeWaiting
       existing.status = liveStatus
       this.db.updateNode(node.id, {
         status: liveStatus,

@@ -5,11 +5,8 @@ import { hasNodeDraft } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
-import {
-  analyzeRenderedScreen,
-  detectInteractivePrompt,
-  type InteractivePromptMatch,
-} from './input-writer.ts'
+import type { InteractivePromptMatch } from './interaction-labels.ts'
+import { analyzeInputScreen, detectInteractivePrompt } from './interaction-prompt.ts'
 import type { PtyLifecycle } from './pty-lifecycle.ts'
 import {
   ACTIVE_STREAM_CHARS_THRESHOLD,
@@ -49,6 +46,14 @@ const isEchoOrResize = (liveNode: LiveNode, now: number): boolean =>
   liveNode.userComposing ||
   now - liveNode.lastUserKeyAt < USER_ECHO_WINDOW_MS ||
   now - liveNode.lastResizeAt < RESIZE_REDRAW_WINDOW_MS
+const hasActiveOutput = (node: LiveNode, now: number): boolean =>
+  node.status === 'idle' &&
+  node.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD &&
+  !isEchoOrResize(node, now)
+
+const hasDraftBeforeFirstTurn = (node: LiveNode): boolean =>
+  Boolean(node.promptDraft || node.userDraftChars > 0) &&
+  (node.status === 'starting' || (node.status === 'running' && node.lastSubmitAt === 0))
 
 export class PtyReadinessMonitor {
   constructor(
@@ -59,16 +64,16 @@ export class PtyReadinessMonitor {
     private readonly lifecycle?: PtyLifecycle
   ) {}
 
-  setStatus(nodeId: string, status: AgentNode['status'], exitCode?: number | null): void {
+  setStatus(nodeId: string, status: NodeStatus, exitCode?: number | null, waiting = false): void {
     if (this.lifecycle?.isClosed) return
     const liveNode = this.live.get(nodeId)
     if (liveNode?.disposed) return
-    if (liveNode) liveNode.status = status
+    const waitingChanged = liveNode && liveNode.claudeWaiting !== waiting
+    if (liveNode) Object.assign(liveNode, { status, claudeWaiting: waiting })
     const node = this.db.getNodeStatus(nodeId)
-    if (
-      !node ||
-      (node.status === status && (exitCode === undefined || node.exit_code === exitCode))
-    ) {
+    if (!node) return
+    if (node.status === status && (exitCode === undefined || node.exit_code === exitCode)) {
+      if (waitingChanged) this.events.onNodesChanged(node.task_id)
       return
     }
     this.db.updateNode(nodeId, {
@@ -140,7 +145,7 @@ export class PtyReadinessMonitor {
       this.db.updateNode(nodeId, { last_active_at: now })
     }
 
-    if (liveStatus === 'idle' && !isEchoOrResize(liveNode, now)) {
+    if (liveStatus === 'idle' && !liveNode.claudeWaiting && !isEchoOrResize(liveNode, now)) {
       liveNode.activeOutputChars += stripAnsi(data).replace(/\s+/g, '').length
     }
     if (!liveNode.activeCheckTimer) {
@@ -179,19 +184,20 @@ export class PtyReadinessMonitor {
   }
 
   evaluateScreenStatus(nodeId: string, liveNode: LiveNode, mode: 'active' | 'quiet'): void {
-    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped || liveNode.disposed) return
+    const isActive = () =>
+      !this.lifecycle?.isClosed &&
+      isCurrentLiveNode(this.live, liveNode) &&
+      !liveNode.userStopped &&
+      !liveNode.disposed
+    if (!isActive()) return
     this.screen.flushWrite(liveNode)
     const onParsed = () => {
-      if (
-        this.lifecycle?.isClosed ||
-        !isCurrentLiveNode(this.live, liveNode) ||
-        liveNode.userStopped ||
-        liveNode.disposed
-      ) {
-        return
-      }
+      if (!isActive()) return
       const screen = extractHeadlessViewportText(liveNode.headless)
-      const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+      const { prompt, busy, ready, claudeWaiting } = analyzeInputScreen(
+        screen,
+        liveNode.capabilities
+      )
       // Require two matching prompt or ready frames during continuous redraws.
       const key =
         mode === 'active' && (prompt || ready) ? (interactionKey(prompt) ?? 'ready') : null
@@ -200,6 +206,8 @@ export class PtyReadinessMonitor {
       liveNode.sampledInteractionKey = key
       const now = Date.now()
       const currentStatus = liveNode.status
+      const clearExitCode =
+        currentStatus === 'starting' || currentStatus === 'stopped' || currentStatus === 'exited'
 
       if (busy) {
         if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
@@ -208,21 +216,18 @@ export class PtyReadinessMonitor {
         return
       }
 
-      if (mode === 'active') {
-        if (
-          currentStatus === 'idle' &&
-          !ready &&
-          !isEchoOrResize(liveNode, now) &&
-          liveNode.activeOutputChars >= ACTIVE_STREAM_CHARS_THRESHOLD
-        ) {
+      const waitingChanged =
+        (ready || prompt || claudeWaiting) && claudeWaiting !== liveNode.claudeWaiting
+      if (mode === 'active' && !waitingChanged) {
+        if (!ready && hasActiveOutput(liveNode, now)) {
           liveNode.activeOutputChars = 0
           this.setStatus(nodeId, 'running', null)
         }
         return
       }
 
-      if (ready) {
-        this.clearInteraction(nodeId, liveNode)
+      if (ready || claudeWaiting) {
+        if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
         liveNode.activeOutputChars = 0
         if (
           currentStatus === 'starting' ||
@@ -231,30 +236,18 @@ export class PtyReadinessMonitor {
         ) {
           liveNode.sessionCapture?.flushNow()
         }
-        const clearExitCode =
-          currentStatus === 'starting' || currentStatus === 'stopped' || currentStatus === 'exited'
-        this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined)
+        this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined, claudeWaiting)
         return
       }
 
-      this.setInteraction(nodeId, liveNode, prompt)
-      // A composer draft suppresses prompt_ready without making the agent busy. Only demote a
-      // running node before its first submit (cold-start race); follow-ups typed while an agent
-      // works must keep the running state.
-      const hasComposerDraft = Boolean(liveNode.promptDraft) || liveNode.userDraftChars > 0
-      const awaitingFirstSubmit =
-        currentStatus === 'starting' || (currentStatus === 'running' && liveNode.lastSubmitAt === 0)
-      if (!prompt && hasComposerDraft && awaitingFirstSubmit) {
+      if (mode === 'quiet') this.setInteraction(nodeId, liveNode, prompt)
+      if (liveNode.claudeWaiting) this.setStatus(nodeId, currentStatus)
+      // Cold-start drafts can suppress readiness before the first turn starts.
+      if (!prompt && hasDraftBeforeFirstTurn(liveNode)) {
         this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
         return
       }
-      if (
-        currentStatus === 'starting' ||
-        currentStatus === 'stopped' ||
-        currentStatus === 'exited'
-      ) {
-        this.setStatus(nodeId, 'running', null)
-      }
+      if (clearExitCode) this.setStatus(nodeId, 'running', null)
     }
     try {
       liveNode.headless.write('', () => {
@@ -325,12 +318,13 @@ export class PtyReadinessMonitor {
       const {
         prompt,
         busy: busyScreen,
-        ready: readyPrompt,
-      } = analyzeRenderedScreen(screen, liveNode.capabilities)
+        ready,
+        claudeWaiting,
+      } = analyzeInputScreen(screen, liveNode.capabilities)
       entries.push(
         buildEntry(node, task.project_id, {
           busyScreen,
-          readyPrompt,
+          readyPrompt: ready || claudeWaiting,
           hadInteraction: Boolean(liveNode.activeInteraction) || Boolean(prompt),
           hasUnsentDraft: Boolean(liveNode.promptDraft) || hasNodeDraft(this.db.db, nodeId),
         })
@@ -382,7 +376,7 @@ export class PtyReadinessMonitor {
       return { ready: false, reason: 'stopped' }
     }
     const screen = extractHeadlessViewportText(liveNode.headless)
-    const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+    const { prompt, busy, ready } = analyzeInputScreen(screen, liveNode.capabilities)
     if (liveNode.activeInteraction || prompt) {
       return { ready: false, reason: 'interaction' }
     }

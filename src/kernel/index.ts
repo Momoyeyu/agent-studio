@@ -35,28 +35,27 @@ const moduleDir = dirname(fileURLToPath(import.meta.url))
 
 type ServiceEvents = ConstructorParameters<typeof StudioService>[2]
 
-const createEventBroadcaster = (
+export const createEventBroadcaster = (
   db: StudioDb,
   syncRuntime: () => void,
   listPresets: () => CommandPreset[]
 ) => {
-  let hasClients = () => false
-  let send: (event: StudioEvent) => void = () => {}
-  const broadcast = (event: StudioEvent) => send(event)
-  const emitNodes: ServiceEvents['nodes'] = (taskId, nodes) => {
-    if (hasClients())
-      broadcast({ type: 'nodes', task_id: taskId, nodes: nodes ?? db.listNodes(taskId) })
-  }
+  let server: ControlServerHandle | undefined
+  let presentNode = (node: AgentNode) => node
+  const hasClients = () => server?.hasClients?.() ?? false
+  const broadcast = (event: StudioEvent) => server?.broadcast(event)
   const events: ServiceEvents = {
     projects: () => {
       if (hasClients()) broadcast({ type: 'projects', projects: db.listProjects() })
     },
-    tasks: (projectId) => {
-      if (hasClients()) {
-        broadcast({ type: 'tasks', project_id: projectId, tasks: db.listTasks(projectId) })
-      }
+    tasks: (project_id) => {
+      if (hasClients()) broadcast({ type: 'tasks', project_id, tasks: db.listTasks(project_id) })
     },
-    nodes: emitNodes,
+    nodes: (task_id, nodes) => {
+      if (!hasClients()) return
+      const presented = (nodes ?? db.listNodes(task_id)).map(presentNode)
+      broadcast({ type: 'nodes', task_id, nodes: presented })
+    },
     presets: () => {
       syncRuntime()
       if (hasClients()) broadcast({ type: 'presets', presets: listPresets() })
@@ -74,10 +73,10 @@ const createEventBroadcaster = (
   return {
     events,
     broadcast,
-    hasClients: () => hasClients(),
-    bind: (server: ControlServerHandle) => {
-      send = server.broadcast
-      hasClients = () => server.hasClients?.() ?? false
+    hasClients,
+    bind: (handle: ControlServerHandle, pty: PtyManager) => {
+      server = handle
+      presentNode = pty.presentNode.bind(pty)
     },
   }
 }
@@ -291,7 +290,7 @@ export const bootstrapKernel = async (
     onShutdown: () => options.onShutdownRequest?.(),
   })
   serverUrl = server.url
-  bus.bind(server)
+  bus.bind(server, pty)
   startInitialCliProbe({ userPathPromise, lifecycle: pty.lifecycle, service, events: bus.events })
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {

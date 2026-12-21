@@ -68,7 +68,14 @@ export const whoami = (ctx: CallerContext, { service }: RpcDeps) => {
   if (!project) throw new Error(`Project not found: ${task.project_id}`)
   const parent = caller.parent_id ? service.db.getNode(caller.parent_id) : null
   const children = service.db.listChildren(caller.id)
-  return { node: caller, parent, children, task, project }
+  const present = (node: AgentNode) => service.pty.presentNode(node)
+  return {
+    node: present(caller),
+    parent: parent ? present(parent) : null,
+    children: children.map(present),
+    task,
+    project,
+  }
 }
 
 export const sendNodeKeys: RpcHandler = (ctx, body, { service }) => {

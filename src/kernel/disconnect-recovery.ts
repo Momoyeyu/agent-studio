@@ -29,11 +29,17 @@ export class DisconnectRecovery {
   constructor(private readonly deps: DisconnectRecoveryDeps) {}
 
   wrapSetStatus(
-    setStatus: (nodeId: string, status: AgentNode['status'], exitCode?: number | null) => void
+    setStatus: (
+      nodeId: string,
+      status: AgentNode['status'],
+      exitCode?: number | null,
+      claudeWaiting?: boolean
+    ) => void
   ): typeof setStatus {
-    return (nodeId, status, exitCode) => {
+    return (...args) => {
+      const [nodeId, status] = args
       const previous = this.deps.liveNodes.get(nodeId)?.status
-      setStatus(nodeId, status, exitCode)
+      setStatus(...args)
       if (status === 'idle' && previous !== 'idle') this.onIdle(nodeId)
     }
   }

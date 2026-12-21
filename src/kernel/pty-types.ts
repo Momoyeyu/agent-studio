@@ -63,6 +63,7 @@ export interface LiveNode {
   hasPtyOutput: boolean
   pendingSnapshots: Set<() => void>
   status: NodeStatus
+  claudeWaiting: boolean
   bufferChunks: string[]
   bufferChars: number
   totalCharOffset: number

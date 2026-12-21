@@ -3,11 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { createEventBroadcaster } from '../../src/kernel/index.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
 import { QUIET_SETTLE_MS, USER_COMPOSING_TIMEOUT_MS } from '../../src/kernel/pty-types.ts'
+import type { ControlServerHandle } from '../../src/kernel/server.ts'
 import { StudioService } from '../../src/kernel/service.ts'
+import type { StudioEvent } from '../../src/shared/types.ts'
 
 const BUSY_SCREEN = '✶ Thinking…\r\n❯ \r\n  esc to interrupt'
 const IDLE_SCREEN = '❯ '
@@ -18,6 +22,16 @@ const TRUST_SCREEN = [
   '  2. No, exit',
   'Enter to confirm · Esc to exit',
 ].join('\r\n')
+const WAITING = '✻ Waiting for 1 background agent to finish'
+const waitingFrame = (cols: number, suffix = '', before: string[] = []) =>
+  [
+    ...before,
+    `${WAITING}${suffix}`,
+    '─'.repeat(cols),
+    '❯ ',
+    '─'.repeat(cols),
+    '? for shortcuts',
+  ].join('\r\n')
 
 const dirs: string[] = []
 const dbs: StudioDb[] = []
@@ -26,16 +40,31 @@ const managers: PtyManager[] = []
 const createHarness = async (initial: 'idle' | 'starting' = 'idle') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-direct-input-'))
   dirs.push(rootDir)
+  vi.stubEnv('HOME', rootDir)
+  vi.stubEnv('USERPROFILE', rootDir)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', join(rootDir, 'claude'))
   const db = new StudioDb(':memory:')
   dbs.push(db)
-  const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+  const published: StudioEvent[] = []
+  const bus = createEventBroadcaster(
+    db,
+    () => {},
+    () => []
+  )
+  const pty = new PtyManager(
+    db,
+    { onTerminal: () => {}, onNodesChanged: bus.events.nodes },
+    () => ({})
+  )
+  bus.bind(
+    {
+      broadcast: (event: StudioEvent) => published.push(event),
+      hasClients: () => true,
+    } as unknown as ControlServerHandle,
+    pty
+  )
   managers.push(pty)
-  const service = new StudioService(db, pty, {
-    projects: () => {},
-    tasks: () => {},
-    nodes: () => {},
-    presets: () => {},
-  })
+  const service = new StudioService(db, pty, bus.events)
   const written: string[] = []
   let emitData: (data: string) => void = () => {}
   vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockImplementation(async () => {
@@ -76,8 +105,11 @@ const createHarness = async (initial: 'idle' | 'starting' = 'idle') => {
   written.length = 0
   await pty.start(worker.id)
 
-  const renderScreen = async (screen: string) => {
+  const paintScreen = (screen: string) => {
     emitData(`\x1b[2J\x1b[H\x1b[?2004h${screen}`)
+  }
+  const renderScreen = async (screen: string) => {
+    paintScreen(screen)
     await vi.advanceTimersByTimeAsync(40)
   }
 
@@ -86,7 +118,20 @@ const createHarness = async (initial: 'idle' | 'starting' = 'idle') => {
     await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
   }
   expect(pty.liveNodes.get(worker.id)?.status).toBe(initial)
-  return { db, pty, service, task, root, worker, written, renderScreen }
+  return {
+    db,
+    pty,
+    service,
+    task,
+    root,
+    worker,
+    written,
+    paintScreen,
+    renderScreen,
+    rootDir,
+    published,
+    emitter: () => emitData,
+  }
 }
 
 describe('human direct PTY submit vs agent reliable submit', () => {
@@ -102,6 +147,241 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     for (const db of dbs.splice(0)) db.close()
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it.each(
+    [41, 45, 80].flatMap((cols) => ['', '…', '...'].map((suffix) => ({ cols, suffix })))
+  )('projects Claude waiting at $cols columns ($suffix) while PTY input stays ready', async ({
+    cols,
+    suffix,
+  }) => {
+    const { db, pty, service, task, root, worker, written, renderScreen } = await createHarness()
+    db.updateNode(worker.id, { session_id: 'waiting-session' })
+    const frame = waitingFrame(cols, suffix)
+    pty.resize(worker.id, cols, 24)
+    await renderScreen(frame)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+    const live = pty.liveNodes.get(worker.id)!
+    const waitingAnalysis = live.writer.screenState()
+    const rawStatus = db.getNode(worker.id)?.status
+    const snapshot = service.snapshot().nodes.find((node) => node.id === worker.id)
+    const tree = await dispatchRpc(
+      'node.tree',
+      { task_id: task.id },
+      { isMaster: true, node: null },
+      {
+        service,
+        broadcast: () => {},
+      }
+    )
+    const recovery = pty
+      .captureShutdownRecoverySnapshot()
+      .find((entry) => entry.node_id === worker.id)
+    const message = service.send({
+      task_id: task.id,
+      from_node_id: root.id,
+      targets: [worker.id],
+      body: 'queued at Claude',
+      kind: 'send',
+    })
+    await vi.advanceTimersByTimeAsync(1000)
+    const firstWrites = written.splice(0)
+    await vi.advanceTimersByTimeAsync(9000)
+    await message
+    written.length = 0
+
+    await renderScreen(frame)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+    const stopped = service.interrupt(task.id, worker.id, undefined, root.id)
+    await vi.advanceTimersByTimeAsync(350)
+    const pureKeys = [...written]
+    const stillWaiting = service.status(task.id, worker.id)[0]?.status
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(1500)
+
+    expect(waitingAnalysis).toMatchObject({ ready: true, busy: false, prompt: null })
+    expect(rawStatus).toBe('idle')
+    expect(snapshot?.status).toBe('running')
+    expect(tree).toMatchObject({
+      nodes: expect.arrayContaining([
+        expect.objectContaining({ id: worker.id, status: 'running' }),
+      ]),
+    })
+    expect(recovery).toMatchObject({ was_status: 'idle', needs_continue: false })
+    expect(firstWrites).toEqual([expect.stringContaining('queued at Claude'), '\r'])
+    expect(pureKeys).toEqual(['\x1b'])
+    expect(stillWaiting).toBe('running')
+    expect(await stopped).toMatchObject([{ interrupt: 'interrupted' }])
+    expect(service.status(task.id, worker.id)[0]?.status).toBe('idle')
+  })
+
+  it('keeps a waiting display out of cold crash recovery when no shutdown snapshot exists', async () => {
+    const { db, pty, service, worker, rootDir, renderScreen } = await createHarness()
+    db.updateNode(worker.id, { session_id: 'waiting-session' })
+    pty.resize(worker.id, 80, 24)
+    await renderScreen(waitingFrame(80, '…'))
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+    const file = join(rootDir, 'crash-copy.sqlite')
+    db.db.prepare('VACUUM INTO ?').run(file)
+    const boot = new StudioDb(file, { resetActiveStatuses: true })
+    try {
+      expect(service.status(worker.task_id, worker.id)[0]?.status).toBe('running')
+      expect(boot.getRecoveryEntry(worker.id)).toMatchObject({
+        source: 'crash',
+        was_status: 'idle',
+        needs_continue: false,
+        session_id: 'waiting-session',
+      })
+    } finally {
+      boot.close()
+    }
+  })
+
+  it('broadcasts both visual transitions over the same idle row and projects prebuilt node lists', async () => {
+    const { db, pty, service, task, root, worker, published, emitter, renderScreen } =
+      await createHarness()
+    const statuses = () =>
+      published.flatMap((event) =>
+        event.type === 'nodes'
+          ? event.nodes.filter((node) => node.id === worker.id).map((node) => node.status)
+          : []
+      )
+    pty.resize(worker.id, 45, 24)
+    published.length = 0
+    await renderScreen(waitingFrame(45, '…'))
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 300)
+    expect(db.getNode(worker.id)?.status).toBe('idle')
+    expect(statuses()).toEqual(['running'])
+    const whoami = (id: string) =>
+      dispatchRpc(
+        'node.whoami',
+        {},
+        { isMaster: false, node: db.getNode(id)! },
+        { service, broadcast: () => {} }
+      )
+    expect(await whoami(worker.id)).toMatchObject({ node: { id: worker.id, status: 'running' } })
+    expect(await whoami(root.id)).toMatchObject({
+      children: [expect.objectContaining({ id: worker.id, status: 'running' })],
+    })
+    const grandchild = await service.recruit({
+      task_id: task.id,
+      parent_id: worker.id,
+      name: 'grandchild',
+      start: false,
+    })
+    expect(await whoami(grandchild.id)).toMatchObject({
+      parent: { id: worker.id, status: 'running' },
+    })
+    published.length = 0
+    service.emit.nodes(task.id, db.listNodes(task.id))
+    expect(statuses()).toEqual(['running'])
+
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 300)
+    expect(db.getNode(worker.id)?.status).toBe('idle')
+    expect(statuses()).toEqual(['running', 'idle'])
+
+    await renderScreen(waitingFrame(45))
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 300)
+    expect(statuses().at(-1)).toBe('running')
+    const oldEmit = emitter()
+    await pty.stop(worker.id)
+    expect(statuses().at(-1)).toBe('stopped')
+    await pty.start(worker.id)
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 300)
+    published.length = 0
+    oldEmit(waitingFrame(45))
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 300)
+    expect(service.status(task.id, worker.id)[0]?.status).toBe('idle')
+    expect(statuses()).toEqual([])
+  })
+
+  it.each([
+    '',
+    '…',
+  ])('rejects /model before paste for Claude Waiting (%s), including queued screen writes', async (suffix) => {
+    const { pty, service, task, worker, written, paintScreen, renderScreen } = await createHarness()
+    pty.resize(worker.id, 80, 24)
+    const model = () =>
+      dispatchRpc(
+        'node.sendModelCommand',
+        { task_id: task.id, node_id: worker.id, model: 'sonnet' },
+        { isMaster: true, node: null },
+        { service, broadcast: () => {} }
+      )
+    await renderScreen(waitingFrame(80, suffix))
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 100)
+    expect(service.status(task.id, worker.id)[0]?.status).toBe('running')
+    await Promise.all([expect(model()).rejects.toThrow(/空闲/), vi.advanceTimersByTimeAsync(1000)])
+    expect(written).toEqual([])
+
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 100)
+    const pending = expect(model()).rejects.toThrow(/空闲/)
+    paintScreen(waitingFrame(80, suffix))
+    expect(service.status(task.id, worker.id)[0]?.status).toBe('idle')
+    await Promise.all([pending, vi.advanceTimersByTimeAsync(1000)])
+    expect(written).toEqual([])
+  })
+
+  it('does not press Enter if Claude enters Waiting after a model command was pasted', async () => {
+    const { pty, service, task, worker, written, paintScreen } = await createHarness()
+    pty.resize(worker.id, 80, 24)
+    const pending = dispatchRpc(
+      'node.sendModelCommand',
+      { task_id: task.id, node_id: worker.id, model: 'sonnet' },
+      { isMaster: true, node: null },
+      { service, broadcast: () => {} }
+    )
+    const failed = expect(pending).rejects.toMatchObject({ code: 'pasted_before_blocker' })
+    await vi.advanceTimersByTimeAsync(80)
+    expect(written).toEqual(['\x1b[200~/model sonnet\x1b[201~'])
+    paintScreen(waitingFrame(80, '…'))
+    await Promise.all([failed, vi.advanceTimersByTimeAsync(1000)])
+    expect(written).toEqual(['\x1b[200~/model sonnet\x1b[201~'])
+  })
+
+  it('continues to show Claude waiting while a human has slash autocomplete open', async () => {
+    const { db, pty, service, worker, renderScreen } = await createHarness()
+    pty.resize(worker.id, 80, 24)
+    pty.writeInput(worker.id, '/mod')
+    const frame = waitingFrame(80)
+      .replace('❯ \r\n', '❯ /mod\r\n')
+      .replace('? for shortcuts', '/model  Switch model\r\n/mode   Switch mode')
+    await renderScreen(frame)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 100)
+
+    expect(pty.liveNodes.get(worker.id)?.writer.screenState()).toMatchObject({
+      autocomplete: true,
+      claudeWaiting: true,
+      ready: false,
+    })
+    expect(db.getNode(worker.id)?.status).toBe('idle')
+    expect(service.status(worker.task_id, worker.id)[0]?.status).toBe('running')
+  })
+
+  it('keeps real foreground work and a permission screen distinct from Claude waiting', async () => {
+    const { db, pty, service, worker, renderScreen } = await createHarness()
+    db.updateNode(worker.id, { session_id: 'waiting-session' })
+    pty.resize(worker.id, 80, 24)
+    await renderScreen(waitingFrame(80, '…', ['✶ Thinking… (4s)']))
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+    const live = pty.liveNodes.get(worker.id)!
+    expect(live.writer.screenState()).toMatchObject({ busy: true, ready: false })
+    expect(db.getNode(worker.id)?.status).toBe('running')
+    expect(
+      pty.captureShutdownRecoverySnapshot().find((entry) => entry.node_id === worker.id)
+    ).toMatchObject({ needs_continue: true })
+
+    await renderScreen(`${waitingFrame(80, '…')}\r\n${TRUST_SCREEN}`)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+    expect(live.writer.screenState()).toMatchObject({ ready: false, prompt: { kind: 'trust' } })
+
+    await renderScreen(`⏺ User quote: ${WAITING}…\r\n${IDLE_SCREEN}`)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+    expect(service.status(worker.task_id, worker.id)[0]?.status).toBe('idle')
   })
 
   it('does not send Chat into a startup confirmation after spawn has returned', async () => {

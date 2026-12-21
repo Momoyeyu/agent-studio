@@ -86,7 +86,10 @@ const nodeRoutes: Record<string, RpcHandler> = {
     const taskId = resolveTaskScope(ctx, body)
     const task = service.db.getTask(taskId)
     if (!task) throw new Error(`Task not found: ${taskId}`)
-    return { task, nodes: service.db.listNodes(taskId) }
+    return {
+      task,
+      nodes: service.db.listNodes(taskId).map((node) => service.pty.presentNode(node)),
+    }
   },
   'node.recruit': (ctx, body, { service }) => {
     const taskId = resolveTaskScope(ctx, body)
