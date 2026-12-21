@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import type { AgentNode, CommandPreset, StudioEvent } from '../shared/types.ts'
 import { AutoSleepController } from './auto-sleep.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
-import { CliAvailability } from './cli-availability.ts'
+import type { CliAvailability } from './cli-availability.ts'
+import type { CliInstallerDeps } from './cli-installer.ts'
 import { StudioDb } from './db.ts'
 import { GuardianBootError, guardDatabaseBeforeOpen } from './db-guardian.ts'
 import { createInitialViewportGate } from './initial-viewport.ts'
@@ -23,6 +24,11 @@ import { PtyManager } from './pty-manager.ts'
 import { RecoveryManager, type RecoveryManagerOptions } from './recovery.ts'
 import { type ControlServerHandle, startControlServer } from './server.ts'
 import { StudioService } from './service.ts'
+import {
+  createDefaultCliAvailability,
+  createServiceCliInstaller,
+  startInitialCliProbe,
+} from './service-cli-availability.ts'
 import { syncAgentStudioRuntime } from './skill.ts'
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
@@ -101,11 +107,12 @@ const createShutdown = (input: {
         // Best-effort recovery snapshot before graceful teardown.
       }
       input.recovery.stop()
+      const disposingInstalls = input.service.cliInstaller?.dispose()
       disposeInspectionServices(input.service)
       // Stop accepting new RPC/WS connections before tearing down PTYs.
       const closingServer = input.server.close()
       await input.pty.stopAll({ graceful: true, permanent: true })
-      await closingServer
+      await Promise.all([closingServer, disposingInstalls])
       input.pty.lifecycle.markClosed()
       input.db.close()
       input.releaseLock()
@@ -153,27 +160,45 @@ const openGuardedDatabase = (dbPath: string) => {
   }
 }
 
-// First local CLI availability probe once login PATH discovery settles; never blocks boot.
-const startInitialCliProbe = (
-  userPathPromise: Promise<string>,
-  pty: PtyManager,
-  service: StudioService,
-  bus: ReturnType<typeof createEventBroadcaster>
-): void => {
-  void userPathPromise
-    .then(() => service.refreshPresetAvailability())
-    .then((changed) => {
-      if (changed && !pty.lifecycle.isClosed && !pty.lifecycle.isShuttingDown) {
-        bus.events.presetsAvailability?.()
-      }
-    })
-    .catch(() => undefined)
+const createSyncRuntime = (db: StudioDb, cliEntryPath: string) => () => {
+  try {
+    syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
+  } catch {
+    // Never let Skill/CLI shim sync failures block kernel startup, preset updates, or installs.
+  }
 }
 
-const createDefaultCliAvailability = (userPathPromise: Promise<string>): CliAvailability =>
-  new CliAvailability({
-    getUserPath: (opts) => (opts?.force ? discoverUserPath(opts).catch(() => '') : userPathPromise),
+const createKernelService = (
+  input: {
+    db: StudioDb
+    pty: PtyManager
+    bus: { events: ServiceEvents; broadcast: (event: StudioEvent) => void }
+    recovery: RecoveryManager
+    cliAvailability: CliAvailability
+    syncRuntime: () => void
+  },
+  installerDeps?: Partial<CliInstallerDeps>
+): StudioService => {
+  let service: StudioService | null = null
+  const cliInstaller = createServiceCliInstaller({
+    host: () => {
+      if (!service) throw new Error('StudioService is not initialized')
+      return service
+    },
+    broadcast: (job) => input.bus.broadcast({ type: 'cli_install', job }),
+    syncRuntime: input.syncRuntime,
+    ...(installerDeps ? { overrides: installerDeps } : {}),
   })
+  service = new StudioService(
+    input.db,
+    input.pty,
+    input.bus.events,
+    input.recovery,
+    input.cliAvailability,
+    cliInstaller
+  )
+  return service
+}
 
 export const bootstrapKernel = async (
   options: {
@@ -184,6 +209,7 @@ export const bootstrapKernel = async (
     initialViewportWaitMs?: number
     onShutdownRequest?: () => void
     cliAvailability?: CliAvailability
+    cliInstallerDeps?: Partial<CliInstallerDeps>
   } = {}
 ) => {
   const dbPath = options.dbPath ?? defaultDbPath()
@@ -197,13 +223,7 @@ export const bootstrapKernel = async (
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
   const { db, releaseLock, restoredFromBackup } = openGuardedDatabase(dbPath)
-  const syncRuntime = () => {
-    try {
-      syncAgentStudioRuntime({ presets: db.listPresets(), cliEntryPath })
-    } catch {
-      // Never let Skill/CLI shim sync failures block kernel startup or preset updates.
-    }
-  }
+  const syncRuntime = createSyncRuntime(db, cliEntryPath)
   syncRuntime()
 
   const bus = createEventBroadcaster(db, syncRuntime, () =>
@@ -240,7 +260,8 @@ export const bootstrapKernel = async (
     (status) => bus.broadcast({ type: 'recovery', status }),
     options.recoveryOptions
   )
-  service = new StudioService(db, pty, bus.events, recovery, cliAvailability)
+  const kernelDeps = { db, pty, bus, recovery, cliAvailability, syncRuntime }
+  service = createKernelService(kernelDeps, options.cliInstallerDeps)
   const autoSleep = new AutoSleepController({
     db,
     liveNodes: pty.liveNodes,
@@ -261,7 +282,7 @@ export const bootstrapKernel = async (
   })
   serverUrl = server.url
   bus.bind(server)
-  startInitialCliProbe(userPathPromise, pty, service, bus)
+  startInitialCliProbe({ userPathPromise, lifecycle: pty.lifecycle, service, events: bus.events })
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {

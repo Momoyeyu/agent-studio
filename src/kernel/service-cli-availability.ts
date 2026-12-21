@@ -1,6 +1,8 @@
-import type { AgentNode, CommandPreset } from '../shared/types.ts'
-import type { CliAvailability } from './cli-availability.ts'
+import type { AgentNode, CliInstallJob, CommandPreset } from '../shared/types.ts'
+import { CliAvailability } from './cli-availability.ts'
+import { CliInstaller, type CliInstallerDeps } from './cli-installer.ts'
 import type { StudioDb } from './db.ts'
+import { discoverUserPath } from './paths.ts'
 import { resolvePreset } from './presets.ts'
 
 export interface CliAvailabilityHost {
@@ -94,3 +96,87 @@ export const assertExistingNodeCliLaunchable = (
     presets: db.listPresets(),
     cwd: node.cwd,
   })
+
+export interface CliInstallerHost {
+  db: StudioDb
+  cliAvailability?: CliAvailability
+  cliInstaller?: CliInstaller
+  pty: { lifecycle: { readonly isClosed: boolean; readonly isShuttingDown: boolean } }
+  listPresetsWithAvailability: (options?: { refresh?: boolean }) => Promise<CommandPreset[]>
+}
+
+const isHostClosed = (host: CliInstallerHost): boolean =>
+  host.pty.lifecycle.isClosed || host.pty.lifecycle.isShuttingDown
+
+export const createServiceCliInstaller = (input: {
+  host: () => CliInstallerHost
+  broadcast: (job: CliInstallJob) => void
+  syncRuntime?: () => void
+  overrides?: Partial<CliInstallerDeps>
+}): CliInstaller =>
+  new CliInstaller({
+    getUserPath: (opts) => {
+      const availability = input.host().cliAvailability
+      return availability ? availability.getUserPath(opts) : Promise.resolve('')
+    },
+    refreshAvailability: async () => {
+      const host = input.host()
+      if (!host.cliAvailability || isHostClosed(host)) return null
+      return host.listPresetsWithAvailability({ refresh: true })
+    },
+    isPresetInstalled: async (presetId) => {
+      const host = input.host()
+      if (!host.cliAvailability || isHostClosed(host)) return false
+      const presets = host.db.listPresets()
+      const { preset } = resolvePreset(host.db, presetId, presets)
+      const result = await host.cliAvailability.getNodeCliAvailability({
+        preset,
+        presets,
+        recordPresetStatus: false,
+      })
+      return result.installed
+    },
+    isClosed: () => isHostClosed(input.host()),
+    broadcast: input.broadcast,
+    ...(input.syncRuntime ? { syncRuntime: input.syncRuntime } : {}),
+    ...input.overrides,
+  })
+
+// Bare `StudioService` instances (unit tests without kernel bootstrap) get a lazily created
+// installer; the kernel always injects its own so `shutdown()` can dispose running installs.
+const fallbackInstallers = new WeakMap<object, CliInstaller>()
+
+export const resolveServiceCliInstaller = (
+  host: CliInstallerHost,
+  broadcast: (job: CliInstallJob) => void
+): CliInstaller => {
+  if (host.cliInstaller) return host.cliInstaller
+  let installer = fallbackInstallers.get(host)
+  if (!installer) {
+    installer = createServiceCliInstaller({ host: () => host, broadcast })
+    fallbackInstallers.set(host, installer)
+  }
+  return installer
+}
+
+export const createDefaultCliAvailability = (userPathPromise: Promise<string>): CliAvailability =>
+  new CliAvailability({
+    getUserPath: (opts) => (opts?.force ? discoverUserPath(opts).catch(() => '') : userPathPromise),
+  })
+
+// First local CLI availability probe once login PATH discovery settles; never blocks boot.
+export const startInitialCliProbe = (input: {
+  userPathPromise: Promise<string>
+  lifecycle: { readonly isClosed: boolean; readonly isShuttingDown: boolean }
+  service: { refreshPresetAvailability: () => Promise<boolean> }
+  events: { presetsAvailability?: () => void }
+}): void => {
+  void input.userPathPromise
+    .then(() => input.service.refreshPresetAvailability())
+    .then((changed) => {
+      if (changed && !input.lifecycle.isClosed && !input.lifecycle.isShuttingDown) {
+        input.events.presetsAvailability?.()
+      }
+    })
+    .catch(() => undefined)
+}
