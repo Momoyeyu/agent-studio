@@ -1,23 +1,23 @@
 import { PromptWaitPreemptedError } from './input-writer.ts'
-import type { QueuedReason, SubmitPromptOutcome } from './interrupt-delivery.ts'
+import { pastedBeforeBlockerError, type QueuedReason } from './interrupt-delivery.ts'
 import {
   clearTimer,
   type DeferredPrompt,
   FLUSH_AFTER_SUBMIT_MS,
+  hasProtectedInput,
   isCurrentLiveNode,
   type LiveNode,
   type LiveNodeLookup,
 } from './pty-types.ts'
 
-export interface DeferredSubmitCallbacks extends Omit<DeferredPrompt, 'text'> {
-  onOutcome?: (outcome: SubmitPromptOutcome) => void
-}
-
-type DeliverOutcome = { status: 'sent' | 'deferred' } | { status: 'failed'; error: unknown }
+type DeliverOutcome =
+  | { status: 'sent' | 'deferred' }
+  | { status: 'failed'; error: unknown }
+  | { status: 'partial'; blocker: string }
 
 const isTyping = (live: LiveNodeLookup, nodeId: string): boolean => {
   const liveNode = live.get(nodeId)
-  return Boolean(liveNode && (liveNode.userComposing || liveNode.userTyping))
+  return Boolean(liveNode && hasProtectedInput(liveNode))
 }
 
 const isActive = (live: LiveNodeLookup, liveNode: LiveNode): boolean =>
@@ -50,21 +50,20 @@ export class DeferredPromptQueue {
   defer(
     liveNode: LiveNode,
     text: string,
-    callbacks: DeferredSubmitCallbacks,
+    callbacks: Omit<DeferredPrompt, 'text'>,
     reason: QueuedReason,
     delayMs: number | null
   ): 'queued' {
-    const { onOutcome, ...prompt } = callbacks
     if (!isActive(this.live, liveNode)) {
-      notifyFailed({ text, ...prompt }, new Error('Agent is not running'))
-      onOutcome?.({ delivery: 'queued', reason, written: false })
+      notifyFailed({ text, ...callbacks }, new Error('Agent is not running'))
+      callbacks.onOutcome?.({ delivery: 'queued', reason, written: false })
       return 'queued'
     }
-    liveNode.deferredPrompts.push({ text, ...prompt })
+    liveNode.deferredPrompts.push({ text, ...callbacks })
     if (delayMs !== null && !isTyping(this.live, liveNode.nodeId)) {
       this.scheduleFlush(liveNode.nodeId, delayMs)
     }
-    onOutcome?.({ delivery: 'queued', reason, written: false })
+    callbacks.onOutcome?.({ delivery: 'queued', reason, written: false })
     return 'queued'
   }
 
@@ -99,6 +98,16 @@ export class DeferredPromptQueue {
           notifyFailed(next, outcome.error)
           continue
         }
+        if (outcome.status === 'partial') {
+          try {
+            next.onOutcome?.({ delivery: 'queued', reason: 'pasted_before_blocker', written: true })
+            next.onBlockerChange?.(outcome.blocker)
+          } catch {
+            // A notification failure cannot retry a prompt whose bytes already reached the PTY.
+          }
+          notifyFailed(next, pastedBeforeBlockerError())
+          continue
+        }
         try {
           next.onDelivered?.()
         } catch {
@@ -116,7 +125,7 @@ export class DeferredPromptQueue {
     item: DeferredPrompt
   ): Promise<DeliverOutcome> {
     try {
-      return await liveNode.writer.enqueue(async (): Promise<DeliverOutcome> => {
+      return await liveNode.writer.enqueue(async (queuedEpoch): Promise<DeliverOutcome> => {
         if (!isActive(this.live, liveNode)) throw new Error('Agent is not running')
         if (isTyping(this.live, nodeId)) return { status: 'deferred' }
         await liveNode.writer.waitForPrompt({
@@ -125,21 +134,22 @@ export class DeferredPromptQueue {
           settleMs: item.settleMs,
           onBlockerChange: item.onBlockerChange,
           preemptible: true,
+          queuedEpoch,
         })
         if (isTyping(this.live, nodeId)) return { status: 'deferred' }
-        item.onSending?.()
         const result = await liveNode.writer.submitPromptNow(item.text, {
           verifySubmit: item.verifySubmit,
           guardBlocker: true,
+          beforePaste: () => {
+            item.onSending?.()
+            liveNode.writer.assertWaitCurrent(queuedEpoch)
+            if (isTyping(this.live, nodeId)) return 'user_typing'
+            return null
+          },
         })
-        if (result.blockedBy) {
+        if (result.blockedBy && !result.submitted) {
+          if (result.pasted) return { status: 'partial', blocker: result.blockedBy }
           item.onBlockerChange?.(result.blockedBy)
-          if (result.pasted) {
-            return {
-              status: 'failed',
-              error: new Error(`终端出现交互弹窗（${result.blockedBy}），已写入内容请人工确认`),
-            }
-          }
           return { status: 'deferred' }
         }
         this.markSubmitted(nodeId, liveNode)

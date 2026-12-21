@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { getNodeDraft } from '../../src/kernel/db-drafts.ts'
+import { getNodeDraft, upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
 import { HeadlessScreenManager } from '../../src/kernel/headless-screen.ts'
 import { NodeInputWriter, type WriterTarget } from '../../src/kernel/input-writer.ts'
 import { analyzeRenderedScreen } from '../../src/kernel/interaction-prompt.ts'
@@ -85,6 +86,10 @@ const managers: PtyManager[] = []
 const createPtyHarness = async (presetId = 'claude') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-v081-review-'))
   dirs.push(rootDir)
+  vi.stubEnv('HOME', rootDir)
+  vi.stubEnv('USERPROFILE', rootDir)
+  vi.stubEnv('CLAUDE_CONFIG_DIR', join(rootDir, 'claude'))
+  vi.stubEnv('CODEX_HOME', join(rootDir, 'codex'))
   const db = new StudioDb(':memory:')
   dbs.push(db)
   const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
@@ -214,11 +219,10 @@ const createInputHarness = async (capabilities: PresetCapabilities | null) => {
   } as unknown as PtyOutputPipeline
   input.attachWriter(liveNode, outputPipeline)
   const render = (text: string) => {
-    liveNode.headless.write(`\x1b[2J\x1b[H\x1b[?2004h${text}`)
-    screen.flushWrite(liveNode)
+    screen.queueWrite(liveNode, `\x1b[2J\x1b[H\x1b[?2004h${text}`)
     readiness.noteOutput(root.id, liveNode, text)
   }
-  return { db, nodeId: root.id, liveNode, input, written, render }
+  return { db, nodeId: root.id, liveNode, input, written, render, drafts }
 }
 
 const createWriterHarness = (capabilities: PresetCapabilities | null, getScreen: () => string) => {
@@ -269,6 +273,226 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     for (const db of dbs.splice(0)) db.close()
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    ['ordinary', {}],
+    ['direct', { direct: true }],
+    ['urgent', { interrupt: true }],
+  ] as const)('blocks %s sends in a model menu, including unparsed frames and timeouts', async (_path, options) => {
+    const { input, nodeId, liveNode, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.claude ?? null
+    )
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    // Start sending before xterm parses the queued menu frame.
+    render(CLAUDE_MODEL_MENU)
+    const pending = input.submitPrompt(nodeId, 'after the menu', options)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await pending).toBe('queued')
+    expect(written).toEqual([])
+    expect(liveNode.activeInteraction).toBeNull()
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toEqual(['\x1b[200~after the menu\x1b[201~', '\r'])
+  })
+
+  it.each([
+    ['ordinary', {}, CLAUDE_MODEL_MENU],
+    ['direct', { direct: true }, PERMISSION],
+    ['urgent', { interrupt: true }, CLAUDE_MODEL_MENU],
+    ['deferred', {}, PERMISSION],
+  ] as const)('fails a half-pasted %s message with no automatic replay', async (path, options, blocker) => {
+    const { input, nodeId, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.claude ?? null
+    )
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    const onOutcome = vi.fn()
+    const onFailed = vi.fn()
+    const onDelivered = vi.fn()
+    if (path === 'deferred') input.setUserComposing(nodeId, true)
+    const pending = input.submitPrompt(nodeId, 'partial prompt', {
+      ...options,
+      onOutcome,
+      onFailed,
+      onDelivered,
+    })
+    if (path === 'deferred') {
+      await expect(pending).resolves.toBe('queued')
+      input.setUserComposing(nodeId, false)
+      await vi.advanceTimersByTimeAsync(460)
+    } else {
+      await vi.advanceTimersByTimeAsync(45)
+    }
+    expect(written).toEqual(['\x1b[200~partial prompt\x1b[201~'])
+    render(blocker.replaceAll(/(?<!\r)\n/g, '\r\n'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await pending).toBe('queued')
+    expect(onOutcome).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reason: 'pasted_before_blocker',
+        written: true,
+      })
+    )
+    expect(onFailed).toHaveBeenCalledOnce()
+    expect(onFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'pasted_before_blocker' })
+    )
+    expect(onDelivered).not.toHaveBeenCalled()
+    expect(input.getDeferredPromptCount(nodeId)).toBe(0)
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toEqual(['\x1b[200~partial prompt\x1b[201~'])
+  })
+
+  it.each([
+    1, 2, 3,
+  ])('lets urgent Kimi steering jump %d prequeued ordinary waits and replays them in order', async (count) => {
+    const { input, nodeId, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.kimi ?? null
+    )
+    render(KIMI_BUSY)
+    await vi.advanceTimersByTimeAsync(1200)
+    const bodies = Array.from({ length: count }, (_, i) => `ordinary ${i}`)
+    const normal = bodies.map((body) => input.submitPrompt(nodeId, body))
+    await vi.advanceTimersByTimeAsync(150)
+    const urgent = input.submitPrompt(nodeId, 'urgent', { interrupt: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(urgent).resolves.toBe('delivered')
+    expect(await Promise.all(normal)).toEqual(bodies.map(() => 'queued'))
+    expect(written).toEqual(['\x1b[200~urgent\x1b[201~', '\x13'])
+
+    render(KIMI_BLINK)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(written.slice(2)).toEqual(bodies.flatMap((body) => [`\x1b[200~${body}\x1b[201~`, '\r']))
+  })
+
+  it('serializes agent Enter behind a paste and stops a later response at the first human key', async () => {
+    const { input, nodeId, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.claude ?? null
+    )
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1200)
+    const send = input.submitPrompt(nodeId, 'Chat', { direct: true })
+    await vi.advanceTimersByTimeAsync(80)
+    const keys = input.sendKeys(nodeId, { keys: ['enter'] })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await send).toBe('delivered')
+    expect(await keys).toMatchObject({ sent_steps: 1 })
+    expect(written).toEqual(['\x1b[200~Chat\x1b[201~', '\r', '\r'])
+
+    const respond = input.sendKeys(nodeId, { text: 'answer' })
+    await vi.advanceTimersByTimeAsync(45)
+    input.writeInput(nodeId, 'human draft')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await respond).toMatchObject({ sent_steps: 1 })
+    expect(written.slice(3)).toEqual(['answer', 'human draft'])
+  })
+
+  it('keeps restored text out of both automatic message submits and agent Enter', async () => {
+    const { db, input, nodeId, liveNode, written, render, drafts } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.claude ?? null
+    )
+    upsertNodeDraft(db.db, nodeId, liveNode.taskId, 'restore without submitting')
+    render(CLAUDE_IDLE)
+    drafts.scheduleRestore(liveNode)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await input.submitPrompt(nodeId, 'ordinary')).toBe('queued')
+    expect(await input.submitPrompt(nodeId, 'direct', { direct: true })).toBe('queued')
+    await expect(input.sendKeys(nodeId, { keys: ['enter'] })).rejects.toThrow(/输入中/)
+    expect(written).toEqual(['\x1b[200~restore without submitting\x1b[201~'])
+    expect(getNodeDraft(db.db, nodeId)?.content).toBe('restore without submitting')
+    input.failDeferredPrompts(liveNode, new Error('test ended'))
+  })
+
+  it('only accepts a valid scoped master model command on an idle empty supported terminal', async () => {
+    const { service, task, worker, pty, db, written, renderScreen } =
+      await createPtyHarness('claude')
+    await renderScreen(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    const model = 'provider/model-4[1m]'
+    const body = { task_id: task.id, node_id: worker.id, model }
+    const ctx = { isMaster: true, node: null }
+    const deps = { service, broadcast: vi.fn() }
+    const send = (patch = {}) =>
+      dispatchRpc('node.sendModelCommand', { ...body, ...patch }, ctx, deps)
+    await expect(
+      dispatchRpc('node.sendModelCommand', body, { isMaster: false, node: worker }, deps)
+    ).rejects.toThrow(/master/)
+    await expect(send({ task_id: 'other-task' })).rejects.toThrow(/task/)
+    await expect(send({ node_id: 'missing' })).rejects.toThrow(/task/)
+    await expect(send({ model: 'bad\r/clear' })).rejects.toThrow(/模型 ID/)
+    const live = pty.liveNodes.get(worker.id)!
+    const priorWrite = Promise.withResolvers<void>()
+    const holding = live.writer.enqueue(() => priorWrite.promise)
+    await expect(send()).rejects.toThrow(/清空输入/)
+    priorWrite.resolve()
+    await holding
+    service.handleInteractionChange(worker.id, {
+      kind: 'permission',
+      label: '权限确认请求',
+      excerpt: 'pending',
+    })
+    await expect(send()).rejects.toThrow(/清空输入/)
+    service.dismissInteraction(worker.id)
+    pty.setUserComposing(worker.id, true)
+    await expect(send()).rejects.toThrow(/清空输入/)
+    pty.setUserComposing(worker.id, false)
+    await renderScreen(CLAUDE_MODEL_MENU)
+    await expect(send()).rejects.toThrow(/菜单/)
+    upsertNodeDraft(db.db, worker.id, task.id, 'on disk')
+    await expect(send()).rejects.toThrow(/清空输入/)
+    db.db.prepare('DELETE FROM node_drafts WHERE node_id = ?').run(worker.id)
+    await renderScreen(CLAUDE_IDLE.replace('❯ ', '❯ screen-only draft'))
+    await expect(send()).rejects.toThrow(/清空输入/)
+    expect(written).toEqual([])
+
+    await renderScreen(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    const pending = send()
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(pending).resolves.toBeUndefined()
+    expect(written).toEqual([`\x1b[200~/model ${model}\x1b[201~`, '\r'])
+  })
+
+  it('rejects model switches on a running terminal or a CLI without the session command', async () => {
+    const claude = await createInputHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null)
+    claude.render(CLAUDE_BUSY)
+    await expect(
+      claude.input.sendModelCommand(claude.nodeId, 'sonnet', () => true)
+    ).rejects.toThrow(/空闲/)
+    expect(claude.written).toEqual([])
+
+    const kimi = await createInputHarness(PUBLIC_CLI_CAPABILITIES.kimi ?? null)
+    kimi.render(KIMI_BLINK)
+    await vi.advanceTimersByTimeAsync(1200)
+    await expect(kimi.input.sendModelCommand(kimi.nodeId, 'kimi', () => true)).rejects.toThrow(
+      /不支持/
+    )
+    expect(kimi.written).toEqual([])
+  })
+
+  it('rejects a model switch before the write when the PTY is replaced, and before Enter on new human input', async () => {
+    const { pty, worker, written, renderScreen } = await createPtyHarness('claude')
+    await renderScreen(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    const original = pty.liveNodes.get(worker.id)!
+    const pending = pty.sendModelCommand(worker.id, 'sonnet', () => false)
+    const replaced = expect(pending).rejects.toThrow()
+    pty.liveNodes.set(worker.id, { ...original })
+    await replaced
+    expect(written).toEqual([])
+
+    pty.liveNodes.set(worker.id, original)
+    const raced = pty.sendModelCommand(worker.id, 'sonnet', () => false)
+    const failed = expect(raced).rejects.toMatchObject({ code: 'pasted_before_blocker' })
+    await vi.advanceTimersByTimeAsync(80)
+    pty.writeInput(worker.id, 'human')
+    await vi.advanceTimersByTimeAsync(1000)
+    await failed
+    expect(written).toEqual(['\x1b[200~/model sonnet\x1b[201~', 'human'])
   })
 
   it('#1 preserves user keystrokes typed during an urgent Kimi steer submit section', async () => {

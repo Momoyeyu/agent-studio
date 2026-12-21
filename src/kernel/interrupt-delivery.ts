@@ -4,8 +4,7 @@ import {
   type InterruptOutcome,
   resolveInterruptCapability,
 } from '../shared/interrupt.ts'
-import type { SubmitPromptNowResult } from './input-writer.ts'
-import type { InteractivePromptMatch } from './interaction-labels.ts'
+import type { NodeInputWriter, SubmitPromptNowResult } from './input-writer.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
   FLUSH_AFTER_SUBMIT_MS,
@@ -14,6 +13,7 @@ import {
   type LiveNode,
   type LiveNodeLookup,
 } from './pty-types.ts'
+import { StudioRpcError } from './rpc-error.ts'
 
 const SETTLE_POLL_MS = 60
 const UNKNOWN_CLI_SETTLE_MS = 500
@@ -71,11 +71,10 @@ export interface UrgentInputHost {
   markSubmitted: (nodeId: string, liveNode: LiveNode) => void
 }
 
-interface ScreenState {
-  prompt: InteractivePromptMatch | null
-  busy: boolean
-  ready: boolean
-}
+type ScreenState = ReturnType<NodeInputWriter['screenState']>
+
+export const pastedBeforeBlockerError = (): StudioRpcError =>
+  new StudioRpcError('已贴未提交，请检查终端', { code: 'pasted_before_blocker' })
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -85,7 +84,7 @@ export const isRecentlySubmitted = (liveNode: LiveNode): boolean =>
   Date.now() - liveNode.lastSubmitAt < RECENT_SUBMIT_BUSY_MS
 
 const isBusyState = (liveNode: LiveNode, state: ScreenState): boolean =>
-  !state.prompt &&
+  !state.blocker &&
   (state.busy || (!state.ready && liveNode.status === 'running' && liveNode.lastSubmitAt > 0))
 
 const isLive = (live: LiveNodeLookup, liveNode: LiveNode): boolean =>
@@ -103,8 +102,8 @@ const waitForSettled = async (
   const deadline = startedAt + Math.max(0, timeoutMs)
   const hasPromptRule = Boolean(liveNode.capabilities?.prompt_ready)
   while (isLive(live, liveNode)) {
-    const state = liveNode.writer.screenState()
-    if (state.prompt) return 'blocked'
+    const state = await liveNode.writer.settledScreenState()
+    if (state.blocker) return 'blocked'
     if (state.ready && !state.busy) return 'ready'
     const elapsed = Date.now() - startedAt
     if (!hasPromptRule && !state.busy && elapsed >= UNKNOWN_CLI_SETTLE_MS) return 'ready'
@@ -120,12 +119,11 @@ const waitForBusyEvidence = async (
   maxMs: number
 ): Promise<ScreenState> => {
   const deadline = Date.now() + maxMs
-  let state = liveNode.writer.screenState()
-  while (isLive(live, liveNode) && !state.busy && !state.prompt && Date.now() < deadline) {
+  let state = await liveNode.writer.settledScreenState()
+  while (isLive(live, liveNode) && !state.busy && !state.blocker && Date.now() < deadline) {
     await sleep(40)
-    state = liveNode.writer.screenState()
+    state = await liveNode.writer.settledScreenState()
   }
-  if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
   return state
 }
 
@@ -164,7 +162,7 @@ const submitNow = async (
     verifySubmit: options.verifySubmit,
     guardBlocker: true,
   })
-  if (result.blockedBy) return mapBlockedSubmit(options, result)
+  if (result.blockedBy && !result.submitted) return mapBlockedSubmit(options, result)
   markSubmitted()
   return { delivery: 'delivered', action, written: true }
 }
@@ -186,21 +184,22 @@ const steerBusy = async (
     verifySubmit: options.verifySubmit,
     guardBlocker: true,
     resolveSubmitKey: async () => {
-      let state = liveNode.writer.screenState()
-      if (state.prompt) return ''
+      let state = await liveNode.writer.settledScreenState()
+      if (state.blocker) return ''
       // Full-screen TUIs can drop the spinner for a frame while redrawing (e.g. Kimi switching
       // from its moon spinner to "Working for Ns"); re-check briefly before downgrading to Enter.
       if (needsExplicitBusy && !state.busy && liveNode.status === 'running') {
         state = await waitForBusyEvidence(live, liveNode, 300)
-        if (state.prompt) return ''
+        if (state.blocker) return ''
       }
+      if (!isLive(live, liveNode)) return ''
       // Non-Enter steer chords (e.g. Ctrl-S) require explicit busy evidence so the TUI is
       // definitely in raw mode (no IXON XOFF risk) and still mid-turn.
       steered = needsExplicitBusy ? state.busy : isBusyState(liveNode, state)
       return steered ? steerKeys : '\r'
     },
   })
-  if (result.blockedBy) return mapBlockedSubmit(options, result)
+  if (result.blockedBy && !result.submitted) return mapBlockedSubmit(options, result)
   markSubmitted()
   return { delivery: 'delivered', action: steered ? 'steered' : 'submitted', written: true }
 }
@@ -215,15 +214,21 @@ const interruptThenSubmit = async (
 ): Promise<SubmitPromptOutcome> => {
   const { writer } = liveNode
   const timeoutMs = capability.stop_timeout_ms ?? options.readyTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS
-  await writer.sendInterruptKeys(capability)
+  if (!(await writer.sendInterruptKeys(capability))) {
+    if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
+    return blockedOutcome(options, writer.currentBlocker())
+  }
   let settled = await waitForSettled(live, liveNode, timeoutMs)
   // A first Esc may only dismiss an autocomplete popup, overlay, or shell mode while the turn keeps
   // running. Retry once only if the screen is busy right now, never against an idle prompt.
   if (settled === 'busy' && capability.stop_keys.length === 1) {
-    const current = writer.screenState()
-    if (current.prompt) return blockedOutcome(options, current.prompt.label)
+    const current = await writer.settledScreenState()
+    if (current.blocker) return blockedOutcome(options, current.blocker)
     if (current.busy) {
-      await writer.sendInterruptKeys(capability)
+      if (!(await writer.sendInterruptKeys(capability))) {
+        if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
+        return blockedOutcome(options, writer.currentBlocker())
+      }
       settled = await waitForSettled(live, liveNode, CONDITIONAL_STOP_RETRY_MS)
     } else {
       settled = current.ready ? 'ready' : 'timeout'
@@ -260,8 +265,11 @@ export const deliverUrgentPrompt = (input: {
     let didInterrupt = false
     try {
       const capability = resolveInterruptCapability(liveNode.capabilities)
-      let state = writer.screenState()
-      if (state.prompt) return blockedOutcome(options, state.prompt.label)
+      let state = await writer.settledScreenState()
+      if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
+      if (state.blocker || liveNode.hasUnsubmittedPaste) {
+        return blockedOutcome(options, state.blocker ?? '已贴未提交，请检查终端')
+      }
 
       if (!state.busy && isRecentlySubmitted(liveNode)) {
         state = await waitForBusyEvidence(
@@ -269,14 +277,15 @@ export const deliverUrgentPrompt = (input: {
           liveNode,
           usesNonEnterSteer(capability) ? RECENT_SUBMIT_BUSY_MS : FAST_TURN_GRACE_MS
         )
-        if (state.prompt) return blockedOutcome(options, state.prompt.label)
+        if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
+        if (state.blocker) return blockedOutcome(options, state.blocker)
       }
 
       // An idle node with an open `/` or `@` composer autocomplete reports ready=false while not
       // busy: submit directly instead of stalling in waitForSettled. Modal local menus (/model,
       // Ctrl+P) and recently-submitted running turns keep the normal settle / steer / Esc paths.
-      const idleAutocomplete = liveNode.status === 'idle' && writer.isComposerAutocompleteOpen()
-      if (!state.busy && !state.prompt && (state.ready || idleAutocomplete)) {
+      const idleAutocomplete = liveNode.status === 'idle' && state.autocomplete
+      if (!state.busy && (state.ready || idleAutocomplete)) {
         return await submitNow(liveNode, text, options, markSubmitted, 'submitted')
       }
 
@@ -339,6 +348,7 @@ export const submitUrgentPrompt = async (
     )
   }
   options.onOutcome?.(outcome)
+  if (outcome.reason === 'pasted_before_blocker') options.onFailed?.(pastedBeforeBlockerError())
   return outcome.delivery
 }
 

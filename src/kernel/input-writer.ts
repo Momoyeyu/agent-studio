@@ -8,16 +8,7 @@ import {
 import { isKittyKeyReleaseSeq, isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
-import {
-  analyzeRenderedScreen,
-  detectInteractiveBlocker,
-  type InteractivePromptMatch,
-  isAgentBusyScreen,
-  isPromptReady,
-  normalizeScreenLines,
-} from './interaction-prompt.ts'
-import { hasComposerAutocomplete } from './local-menu.ts'
-import { findBottomRegion, matchesPromptRegion } from './screen-activity.ts'
+import { analyzeInputScreen, normalizeScreenLines } from './interaction-prompt.ts'
 
 export {
   analyzeRenderedScreen,
@@ -37,6 +28,8 @@ const PASTE_START = '\u001b[200~'
 const PASTE_END = '\u001b[201~'
 const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines pasted)/i
 const IDLE_FAST_TURN_GRACE_MS = 200
+const SCREEN_PENDING = '终端画面正在刷新'
+const LOCAL_MENU = '终端设置菜单'
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -54,8 +47,12 @@ export interface WriterTarget {
   getOutputSince: (offset: number) => string
   getTail: () => string
   getScreen?: () => string
+  syncScreen?: () => Promise<void>
+  hasPendingScreen?: () => boolean
+  hasHumanInput?: () => boolean
   isBracketedPasteEnabled?: () => boolean
   onPromptSubmitted?: (text: string, meta?: { autoRecovery?: boolean }) => void
+  onPartialPaste?: () => void
 }
 
 export interface WaitForPromptOptions {
@@ -64,6 +61,7 @@ export interface WaitForPromptOptions {
   settleMs?: number
   // Only queued prompt submissions opt in; recovery/wake readiness waits are never preempted.
   preemptible?: boolean
+  queuedEpoch?: number
   onBlockerChange?: (reason: string | null) => void
 }
 
@@ -73,12 +71,15 @@ export interface SubmitPromptNowOptions {
   resolveSubmitKey?: () => string | Promise<string>
   // Check for interactive dialogs before paste and before the submit key without the verify sleep.
   guardBlocker?: boolean
+  beforePaste?: (screen: ReturnType<NodeInputWriter['screenState']>) => string | null
+  beforeSubmit?: () => string | null
 }
 
 export interface SubmitPromptNowResult {
   blockedBy: string | null
   // True once prompt bytes were written to the PTY, so callers must not blindly re-paste.
   pasted?: boolean
+  submitted?: boolean
 }
 
 const hasUnsubmittedPasteInInputBox = (screen: string, firstLineSnippet: string): boolean => {
@@ -106,6 +107,7 @@ export class NodeInputWriter {
   private userInputSeq = 0
   private userTypedInLastSubmit = false
   private waitEpoch = 0
+  private queuedWork = 0
   private readonly pendingUserInput: PendingUserInput[] = []
   private drainWaiters: Array<() => void> = []
 
@@ -114,15 +116,28 @@ export class NodeInputWriter {
     private readonly capabilities: PresetCapabilities | null
   ) {}
 
-  enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(task, task)
+  enqueue<T>(task: (queuedEpoch: number) => Promise<T>): Promise<T> {
+    const epoch = this.waitEpoch
+    this.queuedWork += 1
+    const run = () => task(epoch)
+    const next = this.chain.then(run, run).finally(() => {
+      this.queuedWork -= 1
+    })
     this.chain = next.catch(() => undefined)
     return next
+  }
+
+  get hasQueuedWork(): boolean {
+    return this.queuedWork > 0
   }
 
   // Lets an urgent interrupt jump ahead of a queued ordinary send that is polling waitForPrompt().
   preemptWaits(): void {
     this.waitEpoch += 1
+  }
+
+  assertWaitCurrent(epoch: number): void {
+    if (epoch !== this.waitEpoch) throw new PromptWaitPreemptedError()
   }
 
   get inputSequence(): number {
@@ -137,8 +152,10 @@ export class NodeInputWriter {
     return typed
   }
 
-  writeRaw(data: string) {
-    if (this.target.isAlive()) this.target.write(data)
+  writeKey(data: string): boolean {
+    if (!this.target.isAlive()) return false
+    this.target.write(data)
+    return true
   }
 
   writeUserInput(data: string, onWritten?: () => void) {
@@ -221,17 +238,9 @@ export class NodeInputWriter {
       if (!this.target.isAlive()) {
         throw new Error('Agent process exited before becoming ready')
       }
-      const verify = this.readRendered()
-      const verifyBlocker = detectInteractiveBlocker(verify.text, {
-        preRendered: verify.preRendered,
-      })
-      if (verifyBlocker) {
-        reportBlocker(verifyBlocker)
-        return false
-      }
-      if (!isPromptReady(verify.text, this.capabilities, { preRendered: verify.preRendered })) {
-        return false
-      }
+      const verify = await this.settledScreenState()
+      if (verify.blocker) reportBlocker(verify.blocker)
+      if (verify.blocker || !verify.ready) return false
     }
     throwIfPreempted()
     return true
@@ -247,7 +256,7 @@ export class NodeInputWriter {
     const hasExplicitPromptRule = Boolean(this.capabilities?.prompt_ready)
     const softFallbackMs = strictReady ? 5500 : 3500
     const preemptible = opts.preemptible === true
-    const epoch = this.waitEpoch
+    const epoch = opts.queuedEpoch ?? this.waitEpoch
     let lastBlocker: string | null = null
 
     const reportBlocker = (next: string | null) => {
@@ -257,16 +266,17 @@ export class NodeInputWriter {
       }
     }
     const throwIfPreempted = () => {
-      if (preemptible && this.waitEpoch !== epoch) throw new PromptWaitPreemptedError()
+      if (preemptible) this.assertWaitCurrent(epoch)
     }
 
     while (this.target.isAlive()) {
       throwIfPreempted()
-      const { text, preRendered } = this.readRendered()
-      const blocker = detectInteractiveBlocker(text, { preRendered })
+      const { blocker, ready, busy, hasContent } = await this.settledScreenState()
+      throwIfPreempted()
+      if (!this.target.isAlive()) break
       reportBlocker(blocker)
 
-      if (!blocker && isPromptReady(text, this.capabilities, { preRendered })) {
+      if (!blocker && ready) {
         if (
           settleMs > 0 &&
           !(await this.verifySettled(settleMs, throwIfPreempted, reportBlocker))
@@ -293,9 +303,7 @@ export class NodeInputWriter {
       // Only fall back early on unknown/custom CLIs without a known prompt_ready rule,
       // and NEVER while an interactive trust/login/migration blocker or busy spinner is visible.
       if (!hasExplicitPromptRule && !blocker && elapsed >= softFallbackMs) {
-        const busy = isAgentBusyScreen(text, { preRendered })
-        const lines = normalizeScreenLines(text, { preRendered, lines: 20, maxBytes: 4096 })
-        if (!busy && lines.length > 0) {
+        if (!busy && hasContent) {
           throwIfPreempted()
           reportBlocker(null)
           return
@@ -312,36 +320,29 @@ export class NodeInputWriter {
   }
 
   currentBlocker(): string | null {
-    const { text, preRendered } = this.readRendered()
-    return detectInteractiveBlocker(text, { preRendered })
+    return this.screenState().blocker
   }
 
-  screenState(): { prompt: InteractivePromptMatch | null; busy: boolean; ready: boolean } {
+  screenState() {
     const { text, preRendered } = this.readRendered()
-    return analyzeRenderedScreen(text, this.capabilities, { preRendered })
+    const state = analyzeInputScreen(text, this.capabilities, preRendered)
+    const blocker = state.prompt?.label ?? (state.localMenu ? LOCAL_MENU : null)
+    return { ...state, blocker: this.target.hasPendingScreen?.() ? SCREEN_PENDING : blocker }
   }
 
-  private hasVisiblePromptRegion(): boolean {
-    const { text, preRendered } = this.readRendered()
-    return matchesPromptRegion(normalizeScreenLines(text, { preRendered }), this.capabilities)
+  async settledScreenState(): Promise<ReturnType<NodeInputWriter['screenState']>> {
+    await this.target.syncScreen?.()
+    return this.screenState()
   }
 
-  // True only for `/` or `@` composer autocompletes (not modal local menus like /model or Ctrl+P).
-  isComposerAutocompleteOpen(): boolean {
-    const { text, preRendered } = this.readRendered()
-    const nonEmpty = normalizeScreenLines(text, { preRendered })
-    return hasComposerAutocomplete(nonEmpty, findBottomRegion(nonEmpty).composerTop)
-  }
-
-  async sendInterruptKeys(capability: InterruptCapability): Promise<void> {
+  async sendInterruptKeys(capability: InterruptCapability): Promise<boolean> {
     const delayMs = capability.stop_key_delay_ms ?? DEFAULT_STOP_KEY_DELAY_MS
-    for (let i = 0; i < capability.stop_keys.length; i += 1) {
-      if (!this.target.isAlive()) return
-      if (i > 0 && delayMs > 0) await sleep(delayMs)
-      if (!this.target.isAlive()) return
-      this.target.write(capability.stop_keys[i] ?? '')
+    for (const key of capability.stop_keys) {
+      await this.target.syncScreen?.()
+      if (this.currentBlocker() || !this.writeKey(key)) return false
+      await sleep(delayMs)
     }
-    await sleep(delayMs)
+    return true
   }
 
   private async waitForPasteAck(
@@ -358,6 +359,7 @@ export class NodeInputWriter {
 
     while (this.target.isAlive()) {
       if (guardBlocker) {
+        await this.target.syncScreen?.()
         const blockedBy = this.currentBlocker()
         if (blockedBy) return { blockedBy }
       }
@@ -393,13 +395,13 @@ export class NodeInputWriter {
     const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '').trim().slice(0, 24)
     await sleep(600)
     if (!this.target.isAlive()) return { blockedBy: null, pasted: true }
+    await this.target.syncScreen?.()
     const screen = this.target.getScreen?.() ?? ''
-    const postBlocker = screen ? detectInteractiveBlocker(screen, { preRendered: true }) : null
-    if (postBlocker) return { blockedBy: postBlocker, pasted: true }
-    const busy = screen ? isAgentBusyScreen(screen, { preRendered: true }) : false
+    const { blocker, busy } = this.screenState()
+    if (blocker) return { blockedBy: blocker, pasted: true, submitted: true }
     const unchanged = this.target.getOutputLength() === beforeEnterLen
     if (!busy && (unchanged || (screen && hasUnsubmittedPasteInInputBox(screen, firstLine)))) {
-      if (this.userInputSeq === seqAtEnter) this.target.write('\r')
+      if (this.userInputSeq === seqAtEnter && !this.target.hasHumanInput?.()) this.writeKey('\r')
       await sleep(500)
     }
     return { blockedBy: null, pasted: true }
@@ -422,74 +424,72 @@ export class NodeInputWriter {
     text: string,
     options: SubmitPromptNowOptions
   ): Promise<SubmitPromptNowResult> {
-    if (!this.target.isAlive()) throw new Error('Agent process is not running')
     const guardBlocker =
       options.verifySubmit === true ||
       options.guardBlocker === true ||
       options.resolveSubmitKey !== undefined
-    if (guardBlocker) {
-      const preBlocker = this.currentBlocker()
-      if (preBlocker) return { blockedBy: preBlocker, pasted: false }
-    }
+    if (guardBlocker) await this.target.syncScreen?.()
+    if (!this.target.isAlive()) throw new Error('Agent process is not running')
+    const screen = guardBlocker || options.beforePaste ? this.screenState() : null
+    const preBlocker = screen?.blocker ?? (screen ? options.beforePaste?.(screen) : null)
+    if (preBlocker) return { blockedBy: preBlocker, pasted: false }
+
     const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')
     const bracketed =
       this.capabilities?.paste_style === 'bracketed' ||
       this.target.isBracketedPasteEnabled?.() === true
+    const payload = bracketed ? clean : clean.replace(/(?:\r\n?|\n)+/g, '  ')
     const baseline = this.target.getOutputLength()
 
-    // Buffer human keystrokes only across paste -> ack -> Enter so they can neither splice into
-    // the bracketed paste nor get stuck behind the post-submit verification wait.
+    // Buffer human keys until the paste either submits or stops at a blocker.
     this.submitDepth += 1
-    let beforeEnterLen = baseline
+    let beforeEnterLen: number
+    let pasted = false
     let submitted = false
     try {
-      if (!bracketed) {
-        // Collapse newlines when bracketed paste is unavailable so multiline prompts are never
-        // fragmented into multiple premature Enter submissions.
-        const singleLine = clean.replace(/\r?\n+/g, '  ')
-        this.target.write(singleLine)
+      if (!this.writeKey(bracketed ? `${PASTE_START}${payload}${PASTE_END}` : payload)) {
+        throw new Error('Agent process is not running')
+      }
+      pasted = true
+      if (bracketed) {
+        const ack = await this.waitForPasteAck(clean, baseline, guardBlocker)
+        if (ack.blockedBy) return { blockedBy: ack.blockedBy, pasted: true }
+      } else {
         await sleep(150)
-        if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
-        const blocker = guardBlocker ? this.currentBlocker() : null
+      }
+      let submitKey = '\r'
+      if (options.resolveSubmitKey) {
+        const blocker = (await this.settledScreenState()).blocker
         if (blocker) return { blockedBy: blocker, pasted: true }
-        const submitKey = (await options.resolveSubmitKey?.()) ?? '\r'
-        if (!submitKey) {
-          return { blockedBy: this.currentBlocker() ?? '交互确认弹窗', pasted: true }
-        }
-        this.target.write(submitKey)
-        submitted = true
-        this.target.onPromptSubmitted?.(singleLine, { autoRecovery: options.autoRecovery })
-        return { blockedBy: null, pasted: true }
+        if (!this.target.isAlive()) return { blockedBy: '终端已停止', pasted: true }
+        submitKey = await options.resolveSubmitKey()
       }
-
-      this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
-      const ack = await this.waitForPasteAck(clean, baseline, guardBlocker)
-      if (ack.blockedBy) return { blockedBy: ack.blockedBy, pasted: true }
-      if (!this.target.isAlive()) throw new Error('Agent process exited while submitting input')
-      const beforeCrBlocker = guardBlocker ? this.currentBlocker() : null
-      if (beforeCrBlocker) return { blockedBy: beforeCrBlocker, pasted: true }
+      if (guardBlocker) await this.target.syncScreen?.()
+      const blocker = (guardBlocker ? this.currentBlocker() : null) ?? options.beforeSubmit?.()
+      if (blocker || !submitKey) return { blockedBy: blocker ?? '交互确认弹窗', pasted: true }
       beforeEnterLen = this.target.getOutputLength()
-      const submitKey = (await options.resolveSubmitKey?.()) ?? '\r'
-      if (!submitKey) {
-        return { blockedBy: this.currentBlocker() ?? '交互确认弹窗', pasted: true }
-      }
-      this.target.write(submitKey)
+      if (!this.writeKey(submitKey)) return { blockedBy: '终端已停止', pasted: true }
       submitted = true
-      this.target.onPromptSubmitted?.(clean, { autoRecovery: options.autoRecovery })
+      this.target.onPromptSubmitted?.(payload, { autoRecovery: options.autoRecovery })
     } finally {
+      if (pasted && !submitted) this.target.onPartialPaste?.()
       this.releaseSubmitSection()
     }
 
-    if (submitted && bracketed && options.verifySubmit) {
-      return this.verifySubmittedPaste(clean, beforeEnterLen)
-    }
-    return { blockedBy: null, pasted: true }
+    return bracketed && options.verifySubmit
+      ? this.verifySubmittedPaste(clean, beforeEnterLen)
+      : { blockedBy: null, pasted: true }
   }
 
-  async restoreDraft(text: string, canWrite: () => boolean): Promise<boolean> {
+  async restoreDraft(
+    text: string,
+    canWrite: () => boolean,
+    onWritten: (text: string) => void
+  ): Promise<boolean> {
     return this.enqueue(async () => {
       const clean = text.replaceAll(PASTE_START, '').replaceAll(PASTE_END, '')
-      if (!clean || !this.target.isAlive() || !canWrite()) return false
+      await this.target.syncScreen?.()
+      if (!clean || !this.target.isAlive() || !canWrite() || this.currentBlocker()) return false
       const bracketed =
         this.capabilities?.paste_style === 'bracketed' ||
         this.target.isBracketedPasteEnabled?.() === true
@@ -499,9 +499,12 @@ export class NodeInputWriter {
         if (!this.target.isAlive() || !canWrite()) return false
         if (bracketed) {
           this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
+          onWritten(clean)
           await this.waitForPasteAck(clean, baseline, false)
         } else {
-          this.target.write(clean.replace(/\r?\n+/g, '  '))
+          const singleLine = clean.replace(/\r?\n+/g, '  ')
+          this.target.write(singleLine)
+          onWritten(clean)
           await sleep(100)
         }
         return this.target.isAlive()
@@ -514,8 +517,8 @@ export class NodeInputWriter {
   private async waitUntilNotBusy(timeoutMs: number): Promise<'settled' | 'blocked' | 'busy'> {
     const deadline = Date.now() + Math.max(0, timeoutMs)
     while (this.target.isAlive()) {
-      const { prompt, busy } = this.screenState()
-      if (prompt) return 'blocked'
+      const { blocker, busy } = await this.settledScreenState()
+      if (blocker) return 'blocked'
       if (!busy) return 'settled'
       if (Date.now() >= deadline) return 'busy'
       await sleep(80)
@@ -530,36 +533,37 @@ export class NodeInputWriter {
       await this.waitForSubmitDrain()
       this.flushPendingUserInput()
       if (!this.target.isAlive()) return 'not_running'
-      const initial = this.screenState()
+      let state = await this.settledScreenState()
+      if (!this.target.isAlive()) return 'not_running'
       // Never inject Esc into trust/permission/question dialogs (it can deny or exit the CLI).
-      if (initial.prompt) return 'blocked'
-      let { busy, ready } = initial
-      if (!busy && options.assumeBusy?.()) {
+      if (state.blocker) return 'blocked'
+      if (!state.busy && options.assumeBusy?.()) {
         // A fast turn may have finished before its busy frame painted; wait briefly for busy
         // evidence so an already-idle prompt never receives Esc (or OpenCode's double Esc).
         const deadline = Date.now() + IDLE_FAST_TURN_GRACE_MS
-        while (this.target.isAlive() && !busy && Date.now() < deadline) {
+        while (this.target.isAlive() && !state.busy && Date.now() < deadline) {
           await sleep(40)
-          const next = this.screenState()
-          if (next.prompt) return 'blocked'
-          ;({ busy, ready } = next)
+          state = await this.settledScreenState()
+          if (state.blocker) return 'blocked'
         }
       }
       // An open `/` or `@` autocomplete suppresses `ready` while the CLI sits idle at its composer;
       // sending Esc there would only dismiss the popup and misreport `interrupted`. A running turn
       // may just be in a busy-detection gap (spinner redraw or scrolled off), so still Esc it.
       const idleAtComposer =
-        ready || (options.hasRunningTurn?.() !== true && this.hasVisiblePromptRegion())
-      if (!busy && idleAtComposer) return 'already_idle'
+        state.ready || (options.hasRunningTurn?.() !== true && state.promptRegion)
+      if (!state.busy && idleAtComposer) return 'already_idle'
       const capability = resolveInterruptCapability(this.capabilities)
       const timeoutMs = capability.stop_timeout_ms ?? DEFAULT_STOP_TIMEOUT_MS
-      await this.sendInterruptKeys(capability)
+      if (!(await this.sendInterruptKeys(capability)))
+        return this.target.isAlive() ? 'blocked' : 'not_running'
       let settled = await this.waitUntilNotBusy(timeoutMs)
       if (settled === 'busy' && capability.stop_keys.length === 1) {
-        const now = this.screenState()
-        if (now.prompt) return 'blocked'
+        const now = await this.settledScreenState()
+        if (now.blocker) return 'blocked'
         if (now.busy) {
-          await this.sendInterruptKeys(capability)
+          if (!(await this.sendInterruptKeys(capability)))
+            return this.target.isAlive() ? 'blocked' : 'not_running'
           settled = await this.waitUntilNotBusy(Math.min(2000, Math.max(500, timeoutMs / 2)))
         } else {
           settled = 'settled'

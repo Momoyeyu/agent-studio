@@ -1,5 +1,4 @@
 import { normalizeSessionPromptText } from '../shared/session-prompts.ts'
-import { stripTerminalInputControls } from '../shared/terminal.ts'
 import type { AgentNode, PresetCapabilities, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { claimNodeSession } from './db-session-guard.ts'
@@ -35,7 +34,6 @@ import { normalizeCwdKey, SameCwdStartupLock } from './session-startup-lock.ts'
 
 const SESSION_SIGNAL_FLUSH_MS = 350
 const RECENT_PROMPT_LIMIT = 6
-const MAX_PROMPT_DRAFT_CHARS = 16384
 
 export interface ProvisionalSessionPeer extends SessionPeerState {
   cwd: string
@@ -110,23 +108,6 @@ export class SessionBindingArbiter {
       liveNode.sessionCapture?.flushNow()
     }, SESSION_SIGNAL_FLUSH_MS)
     liveNode.sessionFlushTimer.unref?.()
-  }
-
-  appendPromptDraft(liveNode: LiveNode, rawText: string): void {
-    if (!rawText) return
-    const cleaned = rawText
-      .replace(/\r\n?/g, '\n')
-      .split('\n')
-      .map((line) => stripTerminalInputControls(line))
-      .join('\n')
-    if (!cleaned) return
-    liveNode.promptDraft = (liveNode.promptDraft + cleaned).slice(-MAX_PROMPT_DRAFT_CHARS)
-  }
-
-  trimPromptDraft(liveNode: LiveNode, count: number): void {
-    if (!liveNode.promptDraft || count <= 0) return
-    const chars = [...liveNode.promptDraft]
-    liveNode.promptDraft = chars.slice(0, Math.max(0, chars.length - count)).join('')
   }
 
   // In-memory only: used to disambiguate concurrent same-cwd transcripts by first user prompt.

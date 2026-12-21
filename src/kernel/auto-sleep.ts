@@ -7,6 +7,7 @@ import { hasNodeDraft } from './db-drafts.ts'
 import { extractHeadlessViewportText } from './headless-text.ts'
 import { analyzeRenderedScreen } from './interaction-prompt.ts'
 import {
+  hasProtectedInput,
   isCurrentLiveNode,
   isPendingSessionSwitch,
   type LiveNode,
@@ -137,15 +138,7 @@ export class AutoSleepController {
     if (sleptAt !== undefined && now - sleptAt < this.cooldownMs) return 'cooldown'
     if (liveNode.status !== 'idle' || node.status !== 'idle') return 'not_idle'
     if (liveNode.quietTimer || now - liveNode.lastOutputAt < ttlMs) return 'output_active'
-    if (
-      liveNode.userComposing ||
-      liveNode.userTyping ||
-      liveNode.userDraftChars > 0 ||
-      liveNode.promptDraft.trim() !== '' ||
-      liveNode.draftSlashCommand
-    ) {
-      return 'key_draft'
-    }
+    if (hasProtectedInput(liveNode)) return 'key_draft'
     if (liveNode.lastUserKeyAt > 0 && now - liveNode.lastUserKeyAt < this.userKeyGraceMs) {
       return 'recent_key'
     }

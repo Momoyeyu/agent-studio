@@ -7,8 +7,14 @@ import {
 } from './db-drafts.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessViewportText } from './headless-text.ts'
-import { detectInteractiveBlocker, isAgentBusyScreen, isPromptReady } from './interaction-prompt.ts'
-import { isCurrentLiveNode, type LiveNode, type LiveNodeLookup } from './pty-types.ts'
+import { isPromptReady } from './interaction-prompt.ts'
+import {
+  hasProtectedInput,
+  isCurrentLiveNode,
+  type LiveNode,
+  type LiveNodeLookup,
+} from './pty-types.ts'
+import { restoreTrackedDraft } from './user-input-tracker.ts'
 
 export interface NodeDraftTimings {
   debounceMs?: number
@@ -49,6 +55,7 @@ export class NodeDraftStore {
 
   onDraftChange(liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear'): void {
     const { nodeId } = liveNode
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return
     this.clearPending(liveNode)
     if (kind === 'submit' || kind === 'clear') {
       clearNodeDraftContent(this.db.db, nodeId)
@@ -58,7 +65,9 @@ export class NodeDraftStore {
     if (!taskId) return
     const content = liveNode.promptDraft
     const timer = setTimeout(() => {
-      if (this.pending.get(nodeId)?.owner === liveNode) this.pending.delete(nodeId)
+      if (this.pending.get(nodeId)?.owner !== liveNode) return
+      this.pending.delete(nodeId)
+      if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return
       upsertNodeDraft(this.db.db, nodeId, taskId, content)
     }, this.debounceMs)
     timer.unref?.()
@@ -68,6 +77,7 @@ export class NodeDraftStore {
   flush(liveNode: LiveNode): void {
     const { nodeId } = liveNode
     const hadPending = this.clearPending(liveNode)
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return
     const content = liveNode.promptDraft
     if (content) {
       const taskId = this.db.getNodeTaskId(nodeId) ?? getNodeDraft(this.db.db, nodeId)?.task_id
@@ -102,12 +112,7 @@ export class NodeDraftStore {
   private isStrictlyReady(liveNode: LiveNode): boolean {
     this.screen.flushWrite(liveNode)
     const screen = extractHeadlessViewportText(liveNode.headless)
-    if (!screen.trim()) return false
-    return (
-      isPromptReady(screen, liveNode.capabilities, { preRendered: true }) === true &&
-      !detectInteractiveBlocker(screen, { preRendered: true }) &&
-      !isAgentBusyScreen(screen, { preRendered: true })
-    )
+    return isPromptReady(screen, liveNode.capabilities, { preRendered: true })
   }
 
   private async restoreWhenReady(
@@ -123,10 +128,7 @@ export class NodeDraftStore {
       isCurrentLiveNode(this.live, liveNode) &&
       !liveNode.userStopped &&
       !liveNode.disposed &&
-      liveNode.promptDraft === '' &&
-      liveNode.userDraftChars === 0 &&
-      !liveNode.userTyping &&
-      !liveNode.userComposing &&
+      !hasProtectedInput(liveNode) &&
       liveNode.userInputSeq === baselineSeq &&
       liveNode.writer.inputSequence === baselineWriterSeq
 
@@ -143,11 +145,17 @@ export class NodeDraftStore {
       await sleep(this.pollMs)
     }
     if (!canRestore()) return
-    const restored = await liveNode.writer.restoreDraft(draft.content, canRestore)
+    let restoredChars = 0
+    const restored = await liveNode.writer.restoreDraft(
+      draft.content,
+      () => canRestore() && this.isStrictlyReady(liveNode),
+      (text) => {
+        restoreTrackedDraft(liveNode, text)
+        restoredChars = liveNode.userDraftChars
+      }
+    )
     if (!restored || !isCurrentLiveNode(this.live, liveNode)) return
     this.cancelRestore(liveNode)
-    liveNode.promptDraft = draft.content
-    liveNode.userDraftChars = [...draft.content].length
-    this.onRestored?.(nodeId, draft.task_id, liveNode.userDraftChars)
+    this.onRestored?.(nodeId, draft.task_id, restoredChars)
   }
 }
