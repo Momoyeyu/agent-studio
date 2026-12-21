@@ -2,16 +2,17 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import type { UserReport } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { isReadWindowActive } from '../read-state.ts'
 import { countUnreadReports, type ReportsScope } from '../reports-types.ts'
 
 export interface UseReportsSyncOptions {
   taskId: string | null
   scope: ReportsScope
   projectTaskIds: readonly string[]
-  panelOpen: boolean
+  panelVisible: boolean
   reportsByTask: Readonly<Record<string, UserReport[]>>
   reportsLastReadByTask: Readonly<Record<string, number | null>>
-  refreshReports: (taskId: string) => Promise<void>
+  refreshReports: (taskId: string, ifMissing?: boolean) => Promise<void>
   markReportsRead: (taskId: string) => Promise<void>
 }
 
@@ -19,7 +20,7 @@ export const useReportsSync = ({
   taskId,
   scope,
   projectTaskIds,
-  panelOpen,
+  panelVisible,
   reportsByTask,
   reportsLastReadByTask,
   refreshReports,
@@ -38,36 +39,36 @@ export const useReportsSync = ({
     return total
   }, [targetTaskIds, reportsByTask, reportsLastReadByTask])
 
-  const refreshTargetReports = useCallback(() => {
-    for (const id of targetTaskIds) void refreshReports(id)
-  }, [targetTaskIds, refreshReports])
+  const refreshTargetReports = useCallback(
+    (ifMissing = false) => {
+      for (const id of targetTaskIds) void refreshReports(id, ifMissing)
+    },
+    [targetTaskIds, refreshReports]
+  )
 
   const markTargetReportsRead = useCallback(() => {
-    if (!panelOpen) return
+    if (!panelVisible || !isReadWindowActive()) return
     for (const id of targetTaskIds) {
+      if (!Object.hasOwn(reportsLastReadByTask, id)) continue
       if (countUnreadReports(reportsByTask[id] ?? [], reportsLastReadByTask[id]) === 0) continue
       void markReportsRead(id)
     }
-  }, [panelOpen, targetTaskIds, reportsByTask, reportsLastReadByTask, markReportsRead])
+  }, [panelVisible, targetTaskIds, reportsByTask, reportsLastReadByTask, markReportsRead])
 
   useEffect(() => {
-    if (!panelOpen || targetTaskIds.length === 0) return
-    refreshTargetReports()
-  }, [panelOpen, refreshTargetReports, targetTaskIds])
+    if (panelVisible) refreshTargetReports(true)
+  }, [panelVisible, refreshTargetReports])
 
   useEffect(() => {
-    if (!panelOpen || targetTaskIds.length === 0) return
-    if (document.visibilityState === 'visible' && document.hasFocus()) {
-      markTargetReportsRead()
-    }
-  }, [panelOpen, targetTaskIds, markTargetReportsRead])
+    markTargetReportsRead()
+  }, [markTargetReportsRead])
 
   useEffect(() => {
     if (targetTaskIds.length === 0) return
     const onWindowFocus = () => {
       if (document.visibilityState !== 'visible') return
       refreshTargetReports()
-      if (panelOpen && document.hasFocus()) markTargetReportsRead()
+      markTargetReportsRead()
     }
     window.addEventListener('focus', onWindowFocus)
     document.addEventListener('visibilitychange', onWindowFocus)
@@ -75,7 +76,7 @@ export const useReportsSync = ({
       window.removeEventListener('focus', onWindowFocus)
       document.removeEventListener('visibilitychange', onWindowFocus)
     }
-  }, [targetTaskIds, panelOpen, refreshTargetReports, markTargetReportsRead])
+  }, [targetTaskIds, refreshTargetReports, markTargetReportsRead])
 
   const openReportLink = useCallback((url: string) => {
     if (!classifyExternalUrl(url)) return

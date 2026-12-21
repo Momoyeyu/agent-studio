@@ -88,6 +88,7 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
       {reportsPanelOpen && (
         <ReportsPanel
           taskId={task.id}
+          projectId={task.project_id}
           scope={reportsScope}
           reports={visibleReports}
           nodes={isProjectScope ? allNodes : nodes}

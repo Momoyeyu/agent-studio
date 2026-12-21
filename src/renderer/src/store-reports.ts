@@ -18,7 +18,7 @@ import {
 
 const EMPTY_REPORTS: UserReport[] = []
 
-const omitTaskEntries = <T>(record: Record<string, T>, removedTaskIds: Set<string>) => {
+const omitTaskEntries = <T>(record: Record<string, T>, removedTaskIds: Iterable<string>) => {
   const next = { ...record }
   for (const taskId of removedTaskIds) delete next[taskId]
   return next
@@ -80,33 +80,37 @@ export const useReportsStore = (selectedTaskId: string | null) => {
   )
   const [reportsLoadingByTask, setReportsLoadingByTask] = useState<Record<string, boolean>>({})
   const reportsByTaskRef = useRef<Record<string, UserReport[]>>({})
-  const reportsRequestSeqRef = useRef(new Map<string, number>())
+  const reportsRequestsRef = useRef(new Map<string, { loading: boolean }>())
   const reportsLocalReadFloorRef = useRef<Record<string, number>>({})
 
   const pruneReportsForTasks = useCallback((removedTaskIds: Set<string>) => {
     if (removedTaskIds.size === 0) return
     pruneTaskSidebarStorage(removedTaskIds)
     const nextReports = omitTaskEntries(reportsByTaskRef.current, removedTaskIds)
-    if (Object.keys(nextReports).length === Object.keys(reportsByTaskRef.current).length) return
-    for (const taskId of removedTaskIds) delete reportsLocalReadFloorRef.current[taskId]
+    for (const taskId of removedTaskIds) {
+      reportsRequestsRef.current.delete(taskId)
+      delete reportsLocalReadFloorRef.current[taskId]
+    }
     reportsByTaskRef.current = nextReports
     setReportsByTask(nextReports)
     setReportsLastReadByTask((prev) => omitTaskEntries(prev, removedTaskIds))
     setReportsLoadingByTask((prev) => omitTaskEntries(prev, removedTaskIds))
   }, [])
 
-  const refreshReports = useCallback(async (taskId: string) => {
+  const refreshReports = useCallback(async (taskId: string, ifMissing = false) => {
     if (!taskId || !api.listReports) return
-    const seq = (reportsRequestSeqRef.current.get(taskId) ?? 0) + 1
-    reportsRequestSeqRef.current.set(taskId, seq)
+    const requests = reportsRequestsRef.current
+    if (ifMissing && (reportsByTaskRef.current[taskId] || requests.get(taskId)?.loading)) return
+    const request = { loading: true }
+    requests.set(taskId, request)
     setReportsLoadingByTask((prev) => (prev[taskId] ? prev : { ...prev, [taskId]: true }))
     try {
       const result = await api.listReports(taskId)
-      if (reportsRequestSeqRef.current.get(taskId) !== seq) return
+      if (requests.get(taskId) !== request) return
       const items = sortReportsChronologically(Array.isArray(result?.items) ? result.items : [])
       const previous = reportsByTaskRef.current[taskId] ?? EMPTY_REPORTS
       const nextItems = reuseUnchangedReports(previous, items)
-      if (nextItems !== previous) {
+      if (nextItems !== reportsByTaskRef.current[taskId]) {
         reportsByTaskRef.current = { ...reportsByTaskRef.current, [taskId]: nextItems }
         setReportsByTask(reportsByTaskRef.current)
       }
@@ -115,18 +119,14 @@ export const useReportsStore = (selectedTaskId: string | null) => {
         reportsLocalReadFloorRef.current[taskId] ?? 0
       )
       setReportsLastReadByTask((prev) =>
-        (prev[taskId] ?? null) === lastReadAt ? prev : { ...prev, [taskId]: lastReadAt }
+        prev[taskId] === lastReadAt ? prev : { ...prev, [taskId]: lastReadAt }
       )
     } catch {
       // Non-fatal: reports may be unavailable before the kernel handler is ready.
     } finally {
-      if (reportsRequestSeqRef.current.get(taskId) === seq) {
-        setReportsLoadingByTask((prev) => {
-          if (!prev[taskId]) return prev
-          const next = { ...prev }
-          delete next[taskId]
-          return next
-        })
+      if (requests.get(taskId) === request) {
+        request.loading = false
+        setReportsLoadingByTask((prev) => omitTaskEntries(prev, [taskId]))
       }
     }
   }, [])
@@ -135,10 +135,10 @@ export const useReportsStore = (selectedTaskId: string | null) => {
   // reports for cached/selected tasks whose `reports` events may have been missed.
   const syncReportsAfterReconnect = useCallback(
     (validTaskIds: ReadonlySet<string>, selectedTaskId: string | null) => {
-      const cached = Object.keys(reportsByTaskRef.current)
-      const removed = cached.filter((taskId) => !validTaskIds.has(taskId))
+      const requested = [...reportsRequestsRef.current.keys()]
+      const removed = requested.filter((taskId) => !validTaskIds.has(taskId))
       if (removed.length > 0) pruneReportsForTasks(new Set(removed))
-      const toRefresh = new Set(cached.filter((taskId) => validTaskIds.has(taskId)))
+      const toRefresh = new Set(requested.filter((taskId) => validTaskIds.has(taskId)))
       if (selectedTaskId && validTaskIds.has(selectedTaskId)) toRefresh.add(selectedTaskId)
       for (const taskId of toRefresh) void refreshReports(taskId)
     },

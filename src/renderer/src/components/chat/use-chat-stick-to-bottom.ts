@@ -14,7 +14,7 @@ import {
   type WheelEvent,
 } from 'react'
 import type { ChatTimelineItem } from '../../../../shared/chat-types.ts'
-import { setReadSurface } from '../../read-state.ts'
+import { clearReadSurface, setReadSurface } from '../../read-state.ts'
 import type { LocalChatEcho } from './chat-echo.ts'
 import {
   createStickToBottomController,
@@ -32,7 +32,7 @@ const NEAR_TOP_PX = 80
 
 interface ScrollSession {
   controller: StickToBottomController
-  prependHeight: number | null
+  prependAnchor: { row: HTMLElement | null; top: number; height: number } | null
   prevEchoCount: number
   scrollbarDrag: boolean
   lastScrollTop: number
@@ -43,6 +43,21 @@ const geometryOf = (el: HTMLElement): ScrollGeometry => ({
   scrollHeight: el.scrollHeight,
   clientHeight: el.clientHeight,
 })
+
+const capturePrependAnchor = (
+  scroller: HTMLElement
+): NonNullable<ScrollSession['prependAnchor']> => {
+  const viewportTop = scroller.getBoundingClientRect().top
+  const rows = scroller.querySelectorAll<HTMLElement>('[data-chat-turn-row]')
+  const row = Array.from(rows).find(
+    (candidate) => candidate.getBoundingClientRect().bottom > viewportTop
+  )
+  return {
+    row: row ?? null,
+    top: row?.getBoundingClientRect().top ?? 0,
+    height: scroller.scrollHeight,
+  }
+}
 
 const isEditableTarget = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
@@ -121,7 +136,10 @@ const buildChatScrollerProps = (
 })
 
 // Composer growth/shrink and takeover cards resize the viewport without firing scroll events.
-const useViewportResizePin = (scrollRef: RefObject<HTMLDivElement | null>, pinNow: () => void) => {
+const useViewportResizePin = (
+  scrollRef: RefObject<HTMLDivElement | null>,
+  onResize: (element: HTMLElement) => void
+) => {
   useEffect(() => {
     const el = scrollRef.current
     if (!el || typeof ResizeObserver === 'undefined') return
@@ -129,11 +147,11 @@ const useViewportResizePin = (scrollRef: RefObject<HTMLDivElement | null>, pinNo
     const observer = new ResizeObserver(() => {
       if (el.clientHeight === height) return
       height = el.clientHeight
-      pinNow()
+      onResize(el)
     })
     observer.observe(el)
     return () => observer.disconnect()
-  }, [pinNow, scrollRef])
+  }, [onResize, scrollRef])
 }
 
 const useChatContentPin = ({
@@ -142,6 +160,7 @@ const useChatContentPin = ({
   echoes,
   fallbackScreen,
   loading,
+  loadingMore,
   turnActive,
   scrollRef,
   sessionRef,
@@ -149,7 +168,7 @@ const useChatContentPin = ({
   pinNow,
 }: Pick<
   ChatStickToBottomInput,
-  'nodeId' | 'items' | 'echoes' | 'fallbackScreen' | 'loading' | 'turnActive'
+  'nodeId' | 'items' | 'echoes' | 'fallbackScreen' | 'loading' | 'loadingMore' | 'turnActive'
 > & {
   scrollRef: RefObject<HTMLDivElement | null>
   sessionRef: RefObject<ScrollSession>
@@ -160,7 +179,7 @@ const useChatContentPin = ({
   useEffect(() => {
     const session = sessionRef.current
     session.controller.reset()
-    session.prependHeight = null
+    session.prependAnchor = null
     session.prevEchoCount = 0
   }, [nodeId])
 
@@ -170,19 +189,35 @@ const useChatContentPin = ({
     const el = scrollRef.current
     if (!el) return
     const session = sessionRef.current
+    if (loading) session.prependAnchor = null
     if (echoes.length > session.prevEchoCount) session.controller.engage()
     session.prevEchoCount = echoes.length
-    if (session.prependHeight !== null) {
-      const target = el.scrollTop + (el.scrollHeight - session.prependHeight)
-      session.prependHeight = null
+    if (!loadingMore && session.prependAnchor) {
+      const { row, top, height } = session.prependAnchor
+      const delta =
+        row && el.contains(row) ? row.getBoundingClientRect().top - top : el.scrollHeight - height
+      const target = el.scrollTop + delta
+      session.prependAnchor = null
       session.controller.noteProgrammaticScroll(target)
       el.scrollTop = target
       session.lastScrollTop = el.scrollTop
+      syncSnapshot(session.controller.snapshot(geometryOf(el)))
       return
     }
+    if (loadingMore) return
     syncSnapshot(session.controller.onContentGrowth(geometryOf(el)))
     pinNow()
-  }, [nodeId, items, echoes, fallbackScreen, loading, turnActive, syncSnapshot, pinNow])
+  }, [
+    nodeId,
+    items,
+    echoes,
+    fallbackScreen,
+    loading,
+    loadingMore,
+    turnActive,
+    syncSnapshot,
+    pinNow,
+  ])
 }
 
 export interface ChatStickToBottomInput {
@@ -190,6 +225,7 @@ export interface ChatStickToBottomInput {
   items: readonly ChatTimelineItem[]
   echoes: readonly LocalChatEcho[]
   fallbackScreen: string | null
+  readable: boolean
   loading: boolean
   turnActive: boolean
   hasMore: boolean
@@ -204,11 +240,29 @@ export interface ChatStickToBottom {
   scrollerProps: ChatScrollerProps
 }
 
+const useJumpToLatest = (
+  scrollRef: RefObject<HTMLDivElement | null>,
+  sessionRef: RefObject<ScrollSession>,
+  setShowJump: (show: boolean) => void
+) =>
+  useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const { controller } = sessionRef.current
+    controller.engage()
+    controller.beginSettling()
+    const target = maxScrollTop(geometryOf(el))
+    controller.noteProgrammaticScroll(target)
+    setShowJump(false)
+    el.scrollTo({ top: target, behavior: 'smooth' })
+  }, [scrollRef, sessionRef, setShowJump])
+
 export const useChatStickToBottom = ({
   nodeId,
   items,
   echoes,
   fallbackScreen,
+  readable,
   loading,
   turnActive,
   hasMore,
@@ -218,7 +272,7 @@ export const useChatStickToBottom = ({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<ScrollSession>({
     controller: createStickToBottomController(),
-    prependHeight: null,
+    prependAnchor: null,
     prevEchoCount: echoes.length,
     scrollbarDrag: false,
     lastScrollTop: 0,
@@ -228,9 +282,13 @@ export const useChatStickToBottom = ({
   const syncSnapshot = useCallback(
     (snapshot: StickToBottomSnapshot) => {
       setShowJump((prev) => (prev === snapshot.showJump ? prev : snapshot.showJump))
+      if (!readable || !scrollRef.current?.clientHeight) {
+        clearReadSurface(nodeId, 'chat')
+        return
+      }
       setReadSurface(nodeId, 'chat', snapshot.atBottom)
     },
-    [nodeId]
+    [nodeId, readable]
   )
 
   const pinNow = useCallback(() => {
@@ -255,13 +313,21 @@ export const useChatStickToBottom = ({
     echoes,
     fallbackScreen,
     loading,
+    loadingMore,
     turnActive,
     scrollRef,
     sessionRef,
     syncSnapshot,
     pinNow,
   })
-  useViewportResizePin(scrollRef, pinNow)
+  const handleViewportResize = useCallback(
+    (element: HTMLElement) => {
+      pinNow()
+      syncSnapshot(sessionRef.current.controller.snapshot(geometryOf(element)))
+    },
+    [pinNow, syncSnapshot]
+  )
+  useViewportResizePin(scrollRef, handleViewportResize)
 
   const onScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
@@ -278,8 +344,8 @@ export const useChatStickToBottom = ({
         !session.controller.isFollowing() &&
         geometry.scrollHeight > geometry.clientHeight &&
         geometry.scrollTop < NEAR_TOP_PX
-      if (readerNearTop && hasMore && !loadingMore && session.prependHeight === null) {
-        session.prependHeight = geometry.scrollHeight
+      if (readerNearTop && hasMore && !loadingMore && session.prependAnchor === null) {
+        session.prependAnchor = capturePrependAnchor(event.currentTarget)
         onLoadEarlier()
       }
     },
@@ -293,17 +359,7 @@ export const useChatStickToBottom = ({
     setShowJump((prev) => (prev === snapshot.showJump ? prev : snapshot.showJump))
   }, [])
 
-  const jumpToLatest = useCallback(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const { controller } = sessionRef.current
-    controller.engage()
-    controller.beginSettling()
-    const target = maxScrollTop(geometryOf(el))
-    controller.noteProgrammaticScroll(target)
-    setShowJump(false)
-    el.scrollTo({ top: target, behavior: 'smooth' })
-  }, [])
+  const jumpToLatest = useJumpToLatest(scrollRef, sessionRef, setShowJump)
 
   return {
     scrollRef,

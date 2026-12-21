@@ -357,7 +357,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               : undefined
           if (turn.segmentId) lastSegmentId = turn.segmentId
           return (
-            <div key={turn.key} className="space-y-3">
+            <div key={turn.key} data-chat-turn-row="" className="space-y-3">
               {segment && (
                 <SegmentDivider segment={segment} disclosureKey={`segment:${segment.id}`} />
               )}

@@ -132,6 +132,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
 
       <div data-stage-region className="relative flex min-w-0 flex-1">
         <WorkspaceStage
+          visible={!settingsOpen}
           node={node}
           nodes={nodes}
           handoff={handoff}
