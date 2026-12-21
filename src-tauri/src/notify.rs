@@ -20,23 +20,24 @@ const STARTUP_PAYLOAD_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationNavigatePayload {
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub task_id: String,
     pub node_id: String,
 }
 
 impl NotificationNavigatePayload {
     pub fn from_value(value: Option<&serde_json::Value>) -> Option<Self> {
-        let payload: Self = serde_json::from_value(value?.clone()).ok()?;
-        let valid = [&payload.project_id, &payload.task_id, &payload.node_id]
-            .iter()
-            .all(|field| !field.is_empty());
-        valid.then_some(payload)
+        let mut payload: Self = serde_json::from_value(value?.clone()).ok()?;
+        if payload.task_id.is_empty() || payload.node_id.is_empty() {
+            return None;
+        }
+        payload.project_id = payload.project_id.filter(|id| !id.is_empty());
+        Some(payload)
     }
 }
 
 // Flattened to match T4 `normalizeNotificationClick`: `{ batchId }` or
-// `{ batchId, project_id, task_id, node_id }`.
+// `{ batchId, project_id, task_id, node_id }` (`project_id` is `null` for independent tasks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationClickEvent {
