@@ -3,6 +3,7 @@ import { useToast } from '@/ui'
 import { resolveImagePaste } from '../../../../shared/image-paste.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { getChatNodeIdentity } from '../../chat-store-state.ts'
 import {
   addChatAttachment,
   type ChatAttachment,
@@ -50,10 +51,15 @@ export const useChatComposerActions = ({
 
   const captureClipboardImage = async () => {
     if (disabled) return
+    const nodeIdentity = getChatNodeIdentity(node.id)
     try {
       const result = await api.readClipboardImage({ taskId: node.task_id })
       if (!result.hasImage || !result.filePath) {
         toast.info('剪贴板中没有图片')
+        return
+      }
+      if (getChatNodeIdentity(node.id) !== nodeIdentity) {
+        void api.releaseClipboardImage({ filePath: result.filePath }).catch(() => undefined)
         return
       }
       addChatAttachment(node.id, {
