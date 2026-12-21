@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 
 use crate::kernel_proc::KernelManager;
 use crate::process_util::{absolutize, normalize_lexically};
+use crate::release_channel::ReleaseIdentity;
 
 pub const CLIPBOARD_PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
 // Tauri returns command results on macOS via `webview.eval` as a JS literal; cap text so a huge
@@ -24,7 +25,7 @@ mod pasteboard;
 mod snapshot;
 pub use encoding::encode_base64;
 use encoding::random_hex_8;
-pub use snapshot::resolve_project_root;
+pub use snapshot::resolve_task_storage_dir;
 
 static CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
 
@@ -56,17 +57,19 @@ pub struct ClipboardImagePreview {
 
 pub fn read_clipboard_image(
     kernel: &KernelManager,
+    identity: &ReleaseIdentity,
     task_id: Option<&str>,
 ) -> Result<ClipboardImageResult, String> {
     let Some(png) = read_clipboard_png()? else {
         return Ok(ClipboardImageResult::empty());
     };
     let temp_dir = std::env::temp_dir();
-    let resolve_root = |id: &str| resolve_project_root(kernel, id);
+    let studio_home = identity.resolve_studio_home();
+    let resolve_storage_dir = |id: &str| resolve_task_storage_dir(kernel, id, &studio_home);
     persist_clipboard_image(
         &png,
         task_id,
-        &resolve_root,
+        &resolve_storage_dir,
         &temp_dir,
         OffsetDateTime::now_local().ok(),
     )
@@ -152,7 +155,7 @@ pub fn encode_rgba_png(
 pub fn persist_clipboard_image(
     png_bytes: &[u8],
     task_id: Option<&str>,
-    resolve_project_root: &dyn Fn(&str) -> Option<String>,
+    resolve_storage_dir: &dyn Fn(&str) -> Option<PathBuf>,
     temp_dir: &Path,
     now: Option<OffsetDateTime>,
 ) -> Result<ClipboardImageResult, String> {
@@ -162,7 +165,7 @@ pub fn persist_clipboard_image(
     let file_name = build_clipboard_image_file_name(now.unwrap_or_else(OffsetDateTime::now_utc));
     if let Some(safe_task_id) = sanitize_clipboard_task_id(task_id) {
         if let Some(saved) =
-            try_persist_in_workspace(png_bytes, &safe_task_id, &file_name, resolve_project_root)
+            try_persist_in_task_storage(png_bytes, &safe_task_id, &file_name, resolve_storage_dir)
         {
             return Ok(saved);
         }
@@ -178,39 +181,53 @@ pub fn persist_clipboard_image(
     })
 }
 
-fn try_persist_in_workspace(
+fn try_persist_in_task_storage(
     png_bytes: &[u8],
     task_id: &str,
     file_name: &str,
-    resolve_project_root: &dyn Fn(&str) -> Option<String>,
+    resolve_storage_dir: &dyn Fn(&str) -> Option<PathBuf>,
 ) -> Option<ClipboardImageResult> {
-    let root_dir = resolve_project_root(task_id)?;
-    let root_trimmed = root_dir.trim();
-    if root_trimmed.is_empty() {
+    let raw_dir = resolve_storage_dir(task_id)?;
+    if raw_dir.as_os_str().is_empty() {
         return None;
     }
-    let relative_path = build_clipboard_image_relative_path(task_id, file_name)?;
-    let resolved_root = normalize_lexically(&absolutize(Path::new(root_trimmed)));
-    let clipboard_dir = normalize_lexically(
-        &resolved_root
-            .join(".agent-studio")
-            .join("tasks")
-            .join(task_id)
-            .join("clipboard"),
-    );
-    // Mirrors `${resolvedRoot}${sep}` prefix check: a filesystem root never matches in Node.
-    if resolved_root.parent().is_none() || !clipboard_dir.starts_with(&resolved_root) {
-        return None;
-    }
-    ensure_studio_gitignore(&resolved_root).ok()?;
+    let storage_dir = normalize_lexically(&absolutize(&raw_dir));
+    storage_dir.parent()?;
+    let clipboard_dir = normalize_lexically(&storage_dir.join("clipboard"));
+    // Only legacy `<repo>/.agent-studio/tasks/<id>` roots keep `.gitignore` protection and a
+    // repo-relative `@` mention path; studio-home storage is outside user repositories.
+    let relative_path = match legacy_project_root(&storage_dir, task_id) {
+        Some(project_root) => {
+            ensure_studio_gitignore(project_root).ok()?;
+            Some(build_clipboard_image_relative_path(task_id, file_name)?)
+        }
+        None => None,
+    };
     std::fs::create_dir_all(&clipboard_dir).ok()?;
     let file_path = clipboard_dir.join(file_name);
     std::fs::write(&file_path, png_bytes).ok()?;
     Some(ClipboardImageResult {
         has_image: true,
         file_path: Some(file_path.to_string_lossy().into_owned()),
-        relative_path: Some(relative_path),
+        relative_path,
     })
+}
+
+fn legacy_project_root<'a>(storage_dir: &'a Path, task_id: &str) -> Option<&'a Path> {
+    if storage_dir.file_name().and_then(|name| name.to_str()) != Some(task_id) {
+        return None;
+    }
+    let tasks_dir = storage_dir.parent()?;
+    if tasks_dir.file_name().and_then(|name| name.to_str()) != Some("tasks") {
+        return None;
+    }
+    let studio_dir = tasks_dir.parent()?;
+    if studio_dir.file_name().and_then(|name| name.to_str()) != Some(".agent-studio") {
+        return None;
+    }
+    let project_root = studio_dir.parent()?;
+    // A filesystem root never counts as a project root (mirrors Node `${resolvedRoot}${sep}`).
+    project_root.parent().is_some().then_some(project_root)
 }
 
 // Byte-preserving update: existing non-UTF-8 bytes are never rewritten, only `*\n` is appended.
@@ -243,10 +260,11 @@ fn has_ignore_all_line(bytes: &[u8]) -> bool {
 pub fn read_managed_clipboard_image_preview(
     file_path: Option<&str>,
     temp_dir: &Path,
+    studio_home: &Path,
     max_bytes: u64,
 ) -> ClipboardImagePreview {
     let data_url = file_path
-        .filter(|path| is_managed_clipboard_image_path(path, temp_dir))
+        .filter(|path| is_managed_clipboard_image_path(path, temp_dir, studio_home))
         .and_then(|path| {
             read_bounded_regular_file(&normalize_lexically(Path::new(path)), max_bytes)
         })
@@ -277,9 +295,11 @@ fn read_bounded_regular_file(target: &Path, max_bytes: u64) -> Option<Vec<u8>> {
 pub fn schedule_unused_clipboard_image_cleanup(
     file_path: Option<&str>,
     temp_dir: &Path,
+    studio_home: &Path,
     delay: Duration,
 ) -> bool {
-    let Some(path) = file_path.filter(|path| is_managed_clipboard_image_path(path, temp_dir))
+    let Some(path) =
+        file_path.filter(|path| is_managed_clipboard_image_path(path, temp_dir, studio_home))
     else {
         return false;
     };
@@ -287,8 +307,14 @@ pub fn schedule_unused_clipboard_image_cleanup(
     true
 }
 
-// Purely lexical check (no symlink resolution), matching `isManagedClipboardImagePath`.
-pub fn is_managed_clipboard_image_path(file_path: &str, temp_dir: &Path) -> bool {
+// Purely lexical check (no symlink resolution), matching `isManagedClipboardImagePath`: allows the
+// temp paste dir, `<studio_home>/tasks/<safe_id>/clipboard` for the current preset (Stable, Beta, or
+// custom `AGENT_STUDIO_HOME`), and legacy `<any_root>/.agent-studio/tasks/<safe_id>/clipboard`.
+pub fn is_managed_clipboard_image_path(
+    file_path: &str,
+    temp_dir: &Path,
+    studio_home: &Path,
+) -> bool {
     let path = Path::new(file_path);
     if !path.is_absolute() {
         return false;
@@ -323,11 +349,13 @@ pub fn is_managed_clipboard_image_path(file_path: &str, temp_dir: &Path) -> bool
     if tasks_dir.file_name().and_then(|name| name.to_str()) != Some("tasks") {
         return false;
     }
-    tasks_dir
-        .parent()
-        .and_then(|dir| dir.file_name())
-        .and_then(|name| name.to_str())
-        == Some(".agent-studio")
+    let Some(storage_root) = tasks_dir.parent() else {
+        return false;
+    };
+    let home_root = (!studio_home.as_os_str().is_empty())
+        .then(|| normalize_lexically(&absolutize(studio_home)));
+    Some(storage_root) == home_root.as_deref()
+        || storage_root.file_name().and_then(|name| name.to_str()) == Some(".agent-studio")
 }
 
 pub fn sanitize_clipboard_task_id(raw: Option<&str>) -> Option<String> {
