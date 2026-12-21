@@ -7,7 +7,6 @@ import {
 } from '../../src/renderer/src/report-markdown.ts'
 import {
   clampReportsPanelWidth,
-  computeMarkReportsReadTimestamp,
   countUnreadReports,
   formatReportMarkdown,
   formatReportTimestamp,
@@ -311,12 +310,6 @@ describe('report feed helpers', () => {
     expect(mergeReportsLastReadAt(500, 0)).toBe(500)
     expect(mergeReportsLastReadAt(500, 900)).toBe(900)
     expect(mergeReportsLastReadAt(null, 900)).toBe(900)
-  })
-
-  it('computes a mark-read timestamp at or after every loaded report', () => {
-    const items = [makeReport({ created_at: 1000 }), makeReport({ created_at: 2000 })]
-    expect(computeMarkReportsReadTimestamp(items, 1500)).toBe(2000)
-    expect(computeMarkReportsReadTimestamp(items, 3000)).toBe(3000)
   })
 
   it('formats report markdown for copying with or without a title', () => {

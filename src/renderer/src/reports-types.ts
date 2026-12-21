@@ -100,17 +100,17 @@ export const mergeReportsLastReadAt = (
   return latest > 0 ? latest : null
 }
 
-export const findFirstUnreadReportId = (
-  userReports: readonly UserReport[],
+export const isReportUnread = (
+  report: UserReport,
   lastReadByTask: Readonly<Record<string, number | null>>
-): string | null => {
-  for (const userReport of userReports) {
-    if (!Object.hasOwn(lastReadByTask, userReport.task_id)) continue
-    const threshold = lastReadByTask[userReport.task_id] ?? 0
-    if (userReport.created_at > threshold) return userReport.id
-  }
-  return null
-}
+): boolean =>
+  Object.hasOwn(lastReadByTask, report.task_id) &&
+  report.created_at > (lastReadByTask[report.task_id] ?? 0)
+
+export const findFirstUnreadReportId = (
+  reports: readonly UserReport[],
+  lastReadByTask: Readonly<Record<string, number | null>>
+): string | null => reports.find((report) => isReportUnread(report, lastReadByTask))?.id ?? null
 
 export interface WorkspaceScopeKey {
   projectId: string | null
@@ -121,17 +121,6 @@ export const hasWorkspaceScopeChanged = (
   prev: WorkspaceScopeKey,
   next: WorkspaceScopeKey
 ): boolean => prev.projectId !== next.projectId || prev.taskId !== next.taskId
-
-export const computeMarkReportsReadTimestamp = (
-  userReports: readonly UserReport[],
-  now = Date.now()
-): number => {
-  let latest = now
-  for (const userReport of userReports) {
-    if (userReport.created_at > latest) latest = userReport.created_at
-  }
-  return latest
-}
 
 export const formatReportMarkdown = (userReport: Pick<UserReport, 'title' | 'body'>): string => {
   const title = userReport.title?.trim()

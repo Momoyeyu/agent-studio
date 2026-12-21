@@ -5,13 +5,13 @@ import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
 import {
   useRelativeClock,
   useReportSenders,
-  useReportsAutoScroll,
   useUnreadReportDivider,
 } from '../hooks/useReportsPanelData.ts'
+import { useReportsViewport } from '../hooks/useReportsViewport.ts'
 import { useWorkspaceDrawerFocus } from '../hooks/useWorkspaceDrawers.ts'
 import { REPORTS_OVERLAY_READING_COLUMN } from '../reports-layout.ts'
-import type { ReportsScope, UserReport } from '../reports-types.ts'
-import { ReportCard, type ReportSender, ReportsEmptyState } from './ReportCard.tsx'
+import { isReportUnread, type ReportsScope, type UserReport } from '../reports-types.ts'
+import { ReportCard, ReportsEmptyState } from './ReportCard.tsx'
 
 export interface ReportsPanelProps {
   taskId: string
@@ -28,6 +28,7 @@ export interface ReportsPanelProps {
   overlay: boolean
   overlayOnTop: boolean
   covered: boolean
+  visible: boolean
   resizing: boolean
   reportsLastReadByTask: Readonly<Record<string, number | null>>
   onScopeChange: (scope: ReportsScope) => void
@@ -37,6 +38,8 @@ export interface ReportsPanelProps {
   onToggleOverlay: () => void
   onSelectReportTask: (taskId: string, nodeId: string) => void
   onDeleteReport: (reportId: string) => Promise<void>
+  onMarkReportsRead: (taskId: string, readAt: number) => void
+  onFlushReportsRead: () => void
   onOpenLink: (url: string) => void
 }
 
@@ -47,11 +50,11 @@ const SCOPE_OPTIONS = [
 
 type ReportsPanelHeaderProps = Pick<
   ReportsPanelProps,
-  'reports' | 'overlay' | 'scope' | 'onScopeChange' | 'onToggleOverlay'
->
+  'overlay' | 'scope' | 'onScopeChange' | 'onToggleOverlay'
+> & { unreadCount: number }
 
 const ReportsPanelHeader = ({
-  reports,
+  unreadCount,
   overlay,
   scope,
   onScopeChange,
@@ -61,9 +64,9 @@ const ReportsPanelHeader = ({
     <div className="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-line px-3 select-none">
       <div className="flex min-w-0 items-center gap-2">
         <span className="truncate text-[13px] font-semibold text-ink">关键汇报</span>
-        {reports.length > 0 && (
-          <Badge size="sm" className="px-1.5">
-            {reports.length}
+        {unreadCount > 0 && (
+          <Badge size="sm" className="px-1.5" aria-label={`${unreadCount} 条未读汇报`}>
+            {unreadCount}
           </Badge>
         )}
       </div>
@@ -97,6 +100,7 @@ const ReportsPanelHeader = ({
 type ReportsListProps = Pick<
   ReportsPanelProps,
   | 'reports'
+  | 'nodes'
   | 'presets'
   | 'taskNamesById'
   | 'scope'
@@ -104,61 +108,86 @@ type ReportsListProps = Pick<
   | 'onSelectReportTask'
   | 'onOpenLink'
 > & {
-  now: number
-  sendersById: ReadonlyMap<string, ReportSender>
   firstUnreadId: string | null
-  scrollRef: React.RefObject<HTMLDivElement | null>
+  scrollRef: React.RefObject<HTMLElement | null>
   onScroll: () => void
+  onWheel: React.WheelEventHandler<HTMLElement>
+  onKeyDown: React.KeyboardEventHandler<HTMLElement>
   onDelete: (report: UserReport) => void
 }
 
 const ReportsList = ({
   reports,
+  nodes,
   presets,
   taskNamesById,
   scope,
   overlay,
   onSelectReportTask,
   onOpenLink,
-  now,
-  sendersById,
   firstUnreadId,
   scrollRef,
   onScroll,
+  onWheel,
+  onKeyDown,
   onDelete,
-}: ReportsListProps) => (
-  <div
-    ref={scrollRef}
-    onScroll={onScroll}
-    className="as-scroll h-full cursor-text overflow-y-auto px-3 py-3 select-text"
-  >
-    <div
-      className="mx-auto w-full space-y-2.5"
-      style={overlay ? { maxWidth: REPORTS_OVERLAY_READING_COLUMN } : undefined}
+}: ReportsListProps) => {
+  const sendersById = useReportSenders(nodes)
+  const now = useRelativeClock(reports)
+
+  return (
+    <section
+      ref={scrollRef}
+      aria-label="汇报列表"
+      onScroll={onScroll}
+      onWheel={onWheel}
+      onKeyDown={onKeyDown}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard users need to reach this native scroll region.
+      tabIndex={0}
+      className="as-scroll h-full cursor-text overflow-y-auto px-3 py-3 select-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring"
     >
-      {reports.map((userReport) => (
-        <div key={userReport.id} className="space-y-2.5">
-          {userReport.id === firstUnreadId && (
-            <div
-              data-reports-unread-divider="true"
-              className="flex items-center gap-2 border-t border-dashed border-line-strong pt-2 select-none"
-            >
-              <span className="text-[11px] text-muted">新汇报</span>
-            </div>
-          )}
-          <ReportCard
-            userReport={userReport}
-            sender={sendersById.get(userReport.node_id)}
-            presets={presets}
-            now={now}
-            taskName={scope === 'project' ? taskNamesById.get(userReport.task_id) : undefined}
-            onSelectTask={scope === 'project' ? onSelectReportTask : undefined}
-            onOpenLink={onOpenLink}
-            onDelete={onDelete}
-          />
-        </div>
-      ))}
-    </div>
+      <div
+        className="mx-auto w-full space-y-2.5"
+        style={overlay ? { maxWidth: REPORTS_OVERLAY_READING_COLUMN } : undefined}
+      >
+        {reports.map((userReport) => (
+          <div key={userReport.id} data-report-id={userReport.id} className="space-y-2.5">
+            {userReport.id === firstUnreadId && (
+              <div
+                data-reports-unread-divider="true"
+                className="flex items-center gap-2 border-t border-dashed border-line-strong pt-2 select-none"
+              >
+                <span className="text-[11px] text-muted">新汇报</span>
+              </div>
+            )}
+            <ReportCard
+              userReport={userReport}
+              sender={sendersById.get(userReport.node_id)}
+              presets={presets}
+              now={now}
+              taskName={scope === 'project' ? taskNamesById.get(userReport.task_id) : undefined}
+              onSelectTask={scope === 'project' ? onSelectReportTask : undefined}
+              onOpenLink={onOpenLink}
+              onDelete={onDelete}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+const ReportsJumpButton = ({ count, onClick }: { count: number; onClick: () => void }) => (
+  <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+    <Button
+      size="sm"
+      variant="secondary"
+      className="pointer-events-auto h-7 gap-1.5 rounded-full px-3 text-[12px] shadow-popover"
+      onClick={onClick}
+    >
+      <ArrowDown />
+      {count} 条新汇报
+    </Button>
   </div>
 )
 
@@ -177,6 +206,7 @@ export const ReportsPanel = memo(function ReportsPanel({
   overlay,
   overlayOnTop,
   covered,
+  visible,
   resizing,
   reportsLastReadByTask,
   onScopeChange,
@@ -186,21 +216,28 @@ export const ReportsPanel = memo(function ReportsPanel({
   onToggleOverlay,
   onSelectReportTask,
   onDeleteReport,
+  onMarkReportsRead,
+  onFlushReportsRead,
   onOpenLink,
 }: ReportsPanelProps) {
   const [pendingDeleteReport, setPendingDeleteReport] = useState<UserReport | null>(null)
-  const sendersById = useReportSenders(nodes)
-  const now = useRelativeClock(reports)
-  const lastReport = reports[reports.length - 1]
-  const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
-  const viewKey = scope === 'project' ? `project:${projectId}` : taskId
+  const viewKey = `${scope}:${projectId}:${taskId}`
   const firstUnreadId = useUnreadReportDivider(reports, viewKey, reportsLastReadByTask)
-  const { scrollRef, hasNewBelow, scrollToBottom, handleScroll } = useReportsAutoScroll(
-    viewKey,
-    loading,
-    lastReportKey,
-    firstUnreadId
+  const unreadCount = reports.reduce(
+    (count, report) => count + Number(isReportUnread(report, reportsLastReadByTask)),
+    0
   )
+  const { scrollRef, unreadBelow, scrollToBottom, handleScroll, handleWheel, handleKeyDown } =
+    useReportsViewport({
+      viewKey,
+      visible: visible && !pendingDeleteReport,
+      overlay,
+      reports,
+      firstUnreadId,
+      lastReadByTask: reportsLastReadByTask,
+      onMarkRead: onMarkReportsRead,
+      onFlushRead: onFlushReportsRead,
+    })
 
   const panelRef = useWorkspaceDrawerFocus(overlayOnTop)
 
@@ -220,7 +257,7 @@ export const ReportsPanel = memo(function ReportsPanel({
       style={{ width }}
     >
       <ReportsPanelHeader
-        reports={reports}
+        unreadCount={unreadCount}
         overlay={overlay}
         scope={scope}
         onScopeChange={onScopeChange}
@@ -234,32 +271,21 @@ export const ReportsPanel = memo(function ReportsPanel({
           <>
             <ReportsList
               reports={reports}
+              nodes={nodes}
               presets={presets}
               taskNamesById={taskNamesById}
               scope={scope}
               overlay={overlay}
               onSelectReportTask={onSelectReportTask}
               onOpenLink={onOpenLink}
-              now={now}
-              sendersById={sendersById}
               firstUnreadId={firstUnreadId}
               scrollRef={scrollRef}
               onScroll={handleScroll}
+              onWheel={handleWheel}
+              onKeyDown={handleKeyDown}
               onDelete={setPendingDeleteReport}
             />
-            {hasNewBelow && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="pointer-events-auto h-7 gap-1.5 rounded-full px-3 text-[12px] shadow-popover"
-                  onClick={() => scrollToBottom('smooth')}
-                >
-                  <ArrowDown />
-                  新汇报
-                </Button>
-              </div>
-            )}
+            {unreadBelow > 0 && <ReportsJumpButton count={unreadBelow} onClick={scrollToBottom} />}
           </>
         )}
       </div>

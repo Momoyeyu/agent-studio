@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentNode, NodeRole } from '../../../shared/types.ts'
 import {
   findFirstUnreadReportId,
@@ -93,67 +93,4 @@ export const useUnreadReportDivider = (
     }
     return findFirstUnreadReportId(reports, lastRead)
   }, [lastRead, reports, reportsLastReadByTask])
-}
-
-export const useReportsAutoScroll = (
-  viewKey: string,
-  loading: boolean,
-  lastReportKey: string | null,
-  unreadReportId: string | null = null
-) => {
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const stickToBottomRef = useRef(true)
-  const prevViewKeyRef = useRef(viewKey)
-  const prevLastKeyRef = useRef<string | null>(null)
-  const scrolledUnreadViewRef = useRef<string | null>(null)
-  const [hasNewBelow, setHasNewBelow] = useState(false)
-
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior })
-    stickToBottomRef.current = true
-    setHasNewBelow(false)
-  }, [])
-
-  useLayoutEffect(() => {
-    const viewChanged = prevViewKeyRef.current !== viewKey
-    if (viewChanged) {
-      prevViewKeyRef.current = viewKey
-      stickToBottomRef.current = true
-      setHasNewBelow(false)
-    }
-    if (loading) return
-
-    const isInitialPaint = prevLastKeyRef.current === null
-    const hasReportChanged = prevLastKeyRef.current !== lastReportKey
-    prevLastKeyRef.current = lastReportKey
-    if (!lastReportKey) return
-
-    if (unreadReportId && scrolledUnreadViewRef.current !== viewKey) {
-      const divider = scrollRef.current?.querySelector('[data-reports-unread-divider="true"]')
-      if (divider instanceof HTMLElement) {
-        scrolledUnreadViewRef.current = viewKey
-        stickToBottomRef.current = false
-        divider.scrollIntoView({ block: 'center' })
-        return
-      }
-    }
-
-    if (viewChanged || stickToBottomRef.current) {
-      scrollToBottom(viewChanged || isInitialPaint ? 'auto' : 'smooth')
-    } else if (hasReportChanged) {
-      setHasNewBelow(true)
-    }
-  }, [viewKey, loading, lastReportKey, unreadReportId, scrollToBottom])
-
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (!el) return
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    stickToBottomRef.current = nearBottom
-    if (nearBottom) setHasNewBelow(false)
-  }
-
-  return { scrollRef, hasNewBelow, scrollToBottom, handleScroll }
 }
