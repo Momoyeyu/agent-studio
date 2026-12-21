@@ -111,7 +111,7 @@ describe('studio report --user end-to-end', () => {
       name: 'user-reports',
       preset_id: 'fake-cli',
     })
-    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+    await waitFor(() => kernel.pty.peek(root, 20).includes(`FAKE READY ${root.name}`))
 
     await runCli(root.id, [
       'recruit',
@@ -256,6 +256,13 @@ describe('studio report --user end-to-end', () => {
         expect(denied.error).toMatch(/permissions/i)
       }
 
+      const readAt = created.created_at - 1
+      const partial = await rpcRaw('report.markRead', { taskId: task.id, readAt })
+      expect(partial.status).toBe(200)
+      expect((await rpcRaw('report.list', { taskId: task.id })).data).toMatchObject({
+        lastReadAt: readAt,
+      })
+
       const marked = await rpcRaw('report.markRead', { taskId: task.id })
       expect(marked.status).toBe(200)
       const listed = (await rpcRaw('report.list', { taskId: task.id })).data as {
@@ -268,12 +275,10 @@ describe('studio report --user end-to-end', () => {
 
       const deleted = await rpcRaw('report.delete', { reportId: created.id })
       expect(deleted.status).toBe(200)
-      await waitFor(() => events.filter((e) => e.type === 'reports').length === 3)
-      expect(events).toEqual([
-        { type: 'reports', task_id: task.id },
-        { type: 'reports', task_id: task.id },
-        { type: 'reports', task_id: task.id },
-      ])
+      await waitFor(() => events.filter((e) => e.type === 'reports').length === 4)
+      expect(events).toEqual(
+        Array.from({ length: 4 }, () => ({ type: 'reports', task_id: task.id }))
+      )
       const afterDelete = (await rpcRaw('report.list', { taskId: task.id })).data as {
         items: UserReport[]
       }
