@@ -26,15 +26,30 @@ const makeWorktree = (overrides: Partial<ManagedWorktreeInfo> = {}): ManagedWork
 describe('worktree-ui', () => {
   it('offers worktrees only for git repositories with commits', () => {
     expect(canOfferWorktree(null)).toBe(false)
-    expect(canOfferWorktree({ is_git_repo: false, has_commits: false, current_branch: null })).toBe(
-      false
-    )
     expect(
-      canOfferWorktree({ is_git_repo: true, has_commits: false, current_branch: 'main' })
+      canOfferWorktree({
+        is_git_repo: false,
+        has_commits: false,
+        current_branch: null,
+        branches: [],
+      })
     ).toBe(false)
-    expect(canOfferWorktree({ is_git_repo: true, has_commits: true, current_branch: 'main' })).toBe(
-      true
-    )
+    expect(
+      canOfferWorktree({
+        is_git_repo: true,
+        has_commits: false,
+        current_branch: 'main',
+        branches: [],
+      })
+    ).toBe(false)
+    expect(
+      canOfferWorktree({
+        is_git_repo: true,
+        has_commits: true,
+        current_branch: 'main',
+        branches: ['main'],
+      })
+    ).toBe(true)
   })
 
   it('trims worktree_base and omits it when worktrees are disabled', () => {
