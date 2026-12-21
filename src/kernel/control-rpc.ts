@@ -169,6 +169,15 @@ const nodeRoutes: Record<string, RpcHandler> = {
       body.restart === true
     )
   },
+  'node.sendModelCommand': master((body, { service }) => {
+    const { task_id, node_id, model } = body
+    const node = typeof node_id === 'string' ? service.db.getNode(node_id) : undefined
+    if (!node || node.task_id !== task_id) throw new Error('Node not found in task')
+    if (typeof model !== 'string') throw new Error('无效的模型 ID')
+    return service.pty.sendModelCommand(node.id, model, () =>
+      Boolean(service.getInteraction(node.id))
+    )
+  }),
   'node.releaseSessionConflict': (ctx, body, { service }) => {
     assertMaster(ctx)
     return service.releaseSessionConflict(resolveTaskScope(ctx, body), targetOf(body))

@@ -5,7 +5,7 @@ import type { IPty } from '@lydell/node-pty'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoSleepController, type AutoSleepOptions } from '../../src/kernel/auto-sleep.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
+import { getNodeDraft, upsertNodeDraft } from '../../src/kernel/db-drafts.ts'
 import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
 import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
@@ -612,6 +612,27 @@ describe('AutoSleepController', () => {
     expect(await waking).toEqual({ ok: true })
     expect(newLive?.promptDraft).toBe('restore after wake')
     expect(restoredDrafts).toEqual([{ nodeId: worker.id, chars: 18 }])
+    await pty.stopAll()
+  })
+
+  it('does not let a late exit overwrite a replacement PTY draft in SQLite', async () => {
+    const { db, pty, worker } = await setup()
+    const oldProc = createControllableProc()
+    const newProc = createControllableProc()
+    vi.spyOn(PtyProcessSupervisor.prototype, 'spawn')
+      .mockResolvedValueOnce(oldProc.proc)
+      .mockResolvedValueOnce(newProc.proc)
+    vi.spyOn(PtyProcessSupervisor.prototype, 'stop').mockResolvedValue()
+    await pty.stop(worker.id)
+    await pty.start(worker.id)
+    pty.writeInput(worker.id, 'old')
+    await pty.stop(worker.id)
+    await pty.start(worker.id)
+    pty.writeInput(worker.id, 'newer')
+    await vi.advanceTimersByTimeAsync(600)
+    oldProc.emitExit(7)
+    expect(getNodeDraft(db.db, worker.id)?.content).toBe('newer')
+    expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('newer')
     await pty.stopAll()
   })
 

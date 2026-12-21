@@ -15,15 +15,19 @@ import { extractHeadlessLines, extractHeadlessViewportText } from './headless-te
 import { NodeInputWriter, PromptWaitPreemptedError } from './input-writer.ts'
 import {
   interruptLiveNode,
+  pastedBeforeBlockerError,
+  type QueuedReason,
   type SubmitPromptOutcome,
   submitUrgentPrompt,
   type UrgentInputHost,
 } from './interrupt-delivery.ts'
+import { writeModelCommand } from './pty-model-command.ts'
 import type { PtyOutputPipeline } from './pty-output.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
   clearTimer,
   FLUSH_AFTER_SUBMIT_MS,
+  hasProtectedInput,
   INTERRUPT_RECHECK_MS,
   isCurrentLiveNode,
   type LiveNode,
@@ -37,6 +41,7 @@ import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
 const ESC = '\u001b'
 const RUNNING_TURN_SETTLE_MS = 300
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // A running turn can flash a ready-looking frame during spinner redraws (e.g. Kimi switching
 // between its moon spinner and a tool box); require readiness to hold briefly so ordinary sends
@@ -90,6 +95,7 @@ export class PtyInputController {
     const hadDraft = liveNode.promptDraft.length > 0 || liveNode.userDraftChars > 0
     clearTimer(liveNode, 'userIdleTimer')
     liveNode.promptDraft = ''
+    liveNode.draftCursor = 0
     liveNode.userDraftChars = 0
     liveNode.draftSlashCommand = false
     liveNode.userTyping = false
@@ -121,9 +127,14 @@ export class PtyInputController {
         },
         getTail: () => output.bufferTail(liveNode, 16384),
         getScreen: () => {
+          if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return ''
           this.screen.flushWrite(liveNode)
           return extractHeadlessViewportText(liveNode.headless)
         },
+        syncScreen: () => this.screen.syncInputScreen(liveNode),
+        hasPendingScreen: () =>
+          liveNode.headlessWritesPending > 0 || liveNode.headlessChunks.length > 0,
+        hasHumanInput: () => hasProtectedInput(liveNode),
         isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
         onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.live, liveNode)) return
@@ -131,6 +142,9 @@ export class PtyInputController {
           // The submit key consumed whatever draft was in the composer; clear it now so keystrokes
           // buffered across paste -> Enter replay onto a clean draft on releaseSubmitSection().
           this.clearSubmittedDraft(liveNode)
+        },
+        onPartialPaste: () => {
+          liveNode.hasUnsubmittedPaste = true
         },
       },
       liveNode.capabilities
@@ -140,7 +154,7 @@ export class PtyInputController {
   isUserTyping(nodeId: string): boolean {
     const liveNode = this.live.get(nodeId)
     if (!liveNode) return false
-    return liveNode.userComposing || liveNode.userTyping
+    return hasProtectedInput(liveNode)
   }
 
   getDeferredPromptCount(nodeId: string): number {
@@ -150,6 +164,7 @@ export class PtyInputController {
   setUserComposing(nodeId: string, composing: boolean): void {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped) return
+    if (composing && !liveNode.userComposing) liveNode.userInputSeq += 1
     liveNode.userComposing = composing
     syncComposingWatchdog(this.live, liveNode, composing, (id) => this.setUserComposing(id, false))
     if (composing) {
@@ -182,106 +197,100 @@ export class PtyInputController {
   ): Promise<'delivered' | 'queued'> {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running; start it first')
-
-    if (options.interrupt) {
+    if (options.interrupt)
       return submitUrgentPrompt(this.urgentHost(), nodeId, liveNode, text, options)
-    }
 
     const submitOptions = withRunningTurnSettle(liveNode, options)
+    const { writer } = liveNode
+    const isActive = () => isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped
+    const defer = (reason: QueuedReason, delay: number | null) =>
+      this.deferred.defer(liveNode, text, submitOptions, reason, delay)
 
-    if (
-      this.isUserTyping(nodeId) ||
-      liveNode.deferredPrompts.length > 0 ||
-      liveNode.flushingDeferred
-    ) {
-      return this.deferred.defer(liveNode, text, submitOptions, 'user_typing', 80)
-    }
+    return writer.enqueue(async (queuedEpoch) => {
+      if (!isActive()) throw new Error('Agent is not running; start it first')
+      if (
+        hasProtectedInput(liveNode) ||
+        liveNode.deferredPrompts.length ||
+        liveNode.flushingDeferred
+      ) {
+        return defer('user_typing', 80)
+      }
 
-    let result: 'delivered' | 'queued' = 'delivered'
-    await liveNode.writer.enqueue(async () => {
-      if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) {
-        throw new Error('Agent is not running; start it first')
-      }
-      if (submitOptions.direct) {
-        const typing = this.isUserTyping(nodeId)
-        if (typing || liveNode.writer.currentBlocker()) {
-          result = this.deferred.defer(
-            liveNode,
-            text,
-            submitOptions,
-            typing ? 'user_typing' : 'interaction_blocked',
-            500
-          )
-          return
-        }
-        submitOptions.onSending?.()
-        const directResult = await liveNode.writer.submitPromptNow(text, { guardBlocker: true })
-        if (directResult.blockedBy) {
-          if (!directResult.pasted) {
-            result = this.deferred.defer(liveNode, text, submitOptions, 'interaction_blocked', 500)
-            return
-          }
-          submitOptions.onOutcome?.({
-            delivery: 'queued',
-            reason: 'pasted_before_blocker',
-            written: true,
-          })
-          result = 'queued'
-          return
-        }
-        this.markSubmitted(nodeId, liveNode)
-        return
-      }
       const deadline = Date.now() + (submitOptions.readyTimeoutMs ?? 8000)
       const maxAttempts = submitOptions.verifySubmit ? 3 : 1
-      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-        const remaining = Math.max(1000, deadline - Date.now())
-        try {
-          await liveNode.writer.waitForPrompt({
-            timeoutMs: remaining,
-            strictReady: submitOptions.strictReady,
-            settleMs: submitOptions.settleMs,
-            preemptible: true,
-            onBlockerChange: submitOptions.onBlockerChange,
+      let partialPaste = false
+      try {
+        for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+          writer.assertWaitCurrent(queuedEpoch)
+          if (!submitOptions.direct) {
+            await writer.waitForPrompt({
+              timeoutMs: Math.max(1000, deadline - Date.now()),
+              strictReady: submitOptions.strictReady,
+              settleMs: submitOptions.settleMs,
+              preemptible: true,
+              queuedEpoch,
+              onBlockerChange: submitOptions.onBlockerChange,
+            })
+          }
+          const result = await writer.submitPromptNow(text, {
+            verifySubmit: submitOptions.verifySubmit,
+            guardBlocker: true,
+            beforePaste: () => {
+              submitOptions.onSending?.()
+              writer.assertWaitCurrent(queuedEpoch)
+              if (hasProtectedInput(liveNode)) return 'user_typing'
+              return null
+            },
           })
-        } catch (error) {
-          if (!(error instanceof PromptWaitPreemptedError)) throw error
-          if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) throw error
-          result = this.deferred.defer(
-            liveNode,
-            text,
-            submitOptions,
-            'preempted',
-            FLUSH_AFTER_SUBMIT_MS
-          )
-          return
+          if (!result.blockedBy || result.submitted) {
+            this.markSubmitted(nodeId, liveNode)
+            return 'delivered'
+          }
+          if (result.pasted) {
+            partialPaste = true
+            submitOptions.onBlockerChange?.(result.blockedBy)
+            submitOptions.onOutcome?.({
+              delivery: 'queued',
+              reason: 'pasted_before_blocker',
+              written: true,
+            })
+            submitOptions.onFailed?.(pastedBeforeBlockerError())
+            return 'queued'
+          }
+          if (hasProtectedInput(liveNode)) return defer('user_typing', null)
+          if (!submitOptions.strictReady) return defer('interaction_blocked', 500)
+          submitOptions.onBlockerChange?.(result.blockedBy)
+          if (attempt === maxAttempts - 1) throw new Error(result.blockedBy)
         }
-        if (this.isUserTyping(nodeId)) {
-          result = this.deferred.defer(liveNode, text, submitOptions, 'user_typing', null)
-          return
+        throw new Error('等待终端就绪超时')
+      } catch (error) {
+        if (partialPaste || !isActive()) throw error
+        if (error instanceof PromptWaitPreemptedError)
+          return defer('preempted', FLUSH_AFTER_SUBMIT_MS)
+        if (!submitOptions.strictReady && writer.currentBlocker()) {
+          return defer('interaction_blocked', 500)
         }
-        submitOptions.onSending?.()
-        const submitResult = await liveNode.writer.submitPromptNow(text, {
-          verifySubmit: submitOptions.verifySubmit,
-          guardBlocker: true,
-        })
-        if (!submitResult.blockedBy) {
-          this.markSubmitted(nodeId, liveNode)
-          return
-        }
-        submitOptions.onBlockerChange?.(submitResult.blockedBy)
-        if (submitResult.pasted || attempt === maxAttempts - 1) {
-          throw new Error(
-            `终端出现交互弹窗（${submitResult.blockedBy}），请在终端确认后重试发送接力`
-          )
-        }
+        throw error
       }
     })
-    return result
   }
 
   interrupt(nodeId: string): Promise<InterruptOutcome> {
     return interruptLiveNode(this.urgentHost(), nodeId)
+  }
+
+  sendModelCommand(nodeId: string, model: string, isUnblocked: () => boolean): Promise<void> {
+    const liveNode = this.live.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return Promise.reject(new Error('Agent is not running'))
+    return writeModelCommand(
+      liveNode,
+      model,
+      () => isCurrentLiveNode(this.live, liveNode) && isUnblocked(),
+      () => {
+        this.markSubmitted(nodeId, liveNode)
+        this.readiness.scheduleQuietCheck(liveNode, QUIET_SETTLE_MS)
+      }
+    )
   }
 
   writeInput(nodeId: string, data: string): void {
@@ -293,6 +302,9 @@ export class PtyInputController {
     liveNode.writer.writeUserInput(data, () => {
       if (!isCurrentLiveNode(this.live, liveNode)) return
       const tracked = this.tracker.track(liveNode, data)
+      if (tracked && liveNode.hasUnsubmittedPaste && !liveNode.writer.currentBlocker()) {
+        liveNode.hasUnsubmittedPaste = false
+      }
       if (tracked === 'submit' || isDirectSubmitInput(data)) {
         liveNode.lastSubmitAt = Date.now()
         liveNode.lastUserKeyAt = 0
@@ -312,73 +324,65 @@ export class PtyInputController {
   ): Promise<{ sent_steps: number; screen_after: string }> {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running; start it first')
-    if (
-      liveNode.userTyping ||
-      liveNode.userComposing ||
-      (liveNode.userDraftChars > 0 && Date.now() - liveNode.lastUserKeyAt < 1200)
-    ) {
-      throw new Error('用户正在该节点终端输入中，已取消代为按键，请稍后重试')
-    }
+    const { writer } = liveNode
+    const sequence = liveNode.userInputSeq
+    const isActive = () => isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped
+    const canWrite = () =>
+      isActive() && !hasProtectedInput(liveNode) && liveNode.userInputSeq === sequence
     const keys = (input.keys ?? []).map((k) => k.trim()).filter(Boolean)
     const text = input.text ?? ''
     if (keys.length === 0 && !text) throw new Error('No keys or text provided')
     const delayMs = Math.max(20, Math.min(1000, Math.round(input.delayMs ?? 90)))
-    const kittyFlags = this.screen.currentKittyFlags(liveNode)
-    const enterKey = encodeTerminalKey('enter', false, kittyFlags)
-    let sentSteps = 0
 
-    const writeStep = async (data: string, waitMs: number) => {
-      if (!isCurrentLiveNode(this.live, liveNode)) throw new Error('Agent is not running')
-      liveNode.proc.write(data)
-      sentSteps += 1
-      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs))
-    }
-
-    const steps = encodeTerminalKeySteps(
-      keys,
-      liveNode.headless.modes.applicationCursorKeysMode,
-      kittyFlags
-    )
-    for (const encoded of steps) {
-      if (isCtrlNSeq(encoded) || isCtrlXSeq(encoded)) {
-        this.sessions.noteSessionProbe(liveNode)
+    const sentSteps = await writer.enqueue(async () => {
+      await this.screen.syncInputScreen(liveNode)
+      if (!canWrite()) return 0
+      const kittyFlags = this.screen.currentKittyFlags(liveNode)
+      const steps = encodeTerminalKeySteps(
+        keys,
+        liveNode.headless.modes.applicationCursorKeysMode,
+        kittyFlags
+      )
+      let count = 0
+      const writeStep = (data: string) => {
+        if (!canWrite() || !writer.writeKey(data)) return false
+        count += 1
+        return true
       }
-      if (isCtrlXSeq(encoded)) {
-        liveNode.pendingCtrlXAt = Date.now()
-      } else if (isCtrlSSeq(encoded) || isCtrlEnterSeq(encoded) || isSubmitEnterSeq(encoded)) {
-        liveNode.pendingCtrlXAt = 0
+      for (const key of steps) {
+        if (!writeStep(key)) return count
+        if (isCtrlNSeq(key) || isCtrlXSeq(key)) this.sessions.noteSessionProbe(liveNode)
+        if (isCtrlXSeq(key)) liveNode.pendingCtrlXAt = Date.now()
+        else if (isCtrlSSeq(key) || isCtrlEnterSeq(key) || isSubmitEnterSeq(key)) {
+          liveNode.pendingCtrlXAt = 0
+        }
+        await sleep(delayMs)
       }
-      await writeStep(encoded, delayMs)
-    }
-    if (text) {
       const bracketed = text.includes('\n') && liveNode.headless.modes.bracketedPasteMode
-      await writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text, 120)
-      if (input.submit !== false) {
-        await writeStep(enterKey, delayMs)
-        this.clearSubmittedDraft(liveNode)
-        liveNode.lastSubmitAt = Date.now()
-        this.sessions.recordSubmittedPrompt(liveNode, text)
+      if (text && writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text)) {
+        await sleep(120)
+        if (input.submit !== false && writeStep(encodeTerminalKey('enter', false, kittyFlags))) {
+          this.clearSubmittedDraft(liveNode)
+          liveNode.lastSubmitAt = Date.now()
+          this.sessions.recordSubmittedPrompt(liveNode, text)
+          await sleep(delayMs)
+        }
       }
+      return count
+    })
+    if (!sentSteps) {
+      if (!isActive()) throw new Error('Agent is not running')
+      throw new Error('用户正在该节点终端输入中，已取消代为按键，请稍后重试')
     }
-
-    await new Promise((resolve) => setTimeout(resolve, 450))
-    if (!isCurrentLiveNode(this.live, liveNode)) {
-      return { sent_steps: sentSteps, screen_after: '' }
-    }
+    await sleep(450)
+    if (!isActive()) return { sent_steps: sentSteps, screen_after: '' }
     this.screen.flushWrite(liveNode)
     await this.screen.waitForBarrier(liveNode, 1500)
+    if (!isActive()) return { sent_steps: sentSteps, screen_after: '' }
     const screenAfter = extractHeadlessLines(liveNode.headless, 40)
-    if (isCurrentLiveNode(this.live, liveNode)) {
-      liveNode.activeOutputChars = 0
-      await this.readiness.confirmInteractionAfterKeys(nodeId, liveNode, screenAfter)
-      if (
-        isCurrentLiveNode(this.live, liveNode) &&
-        liveNode.deferredPrompts.length > 0 &&
-        !this.isUserTyping(nodeId)
-      ) {
-        this.deferred.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
-      }
-    }
+    liveNode.activeOutputChars = 0
+    await this.readiness.confirmInteractionAfterKeys(nodeId, liveNode, screenAfter)
+    if (canWrite()) this.deferred.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
     return { sent_steps: sentSteps, screen_after: screenAfter }
   }
 }

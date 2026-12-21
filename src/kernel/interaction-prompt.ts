@@ -343,56 +343,54 @@ export const detectInteractiveBlocker = (
   options: { preRendered?: boolean } = {}
 ): string | null => detectInteractivePrompt(screenOrRaw, options)?.label ?? null
 
-const isPromptReadyLines = (
-  nonEmpty: string[],
-  capabilities: PresetCapabilities | null | undefined
-): boolean => {
-  if (
-    nonEmpty.length === 0 ||
-    isAgentBusyLines(nonEmpty) ||
-    !matchesPromptRegion(nonEmpty, capabilities)
-  ) {
-    return false
-  }
+export const analyzeInputScreen = (
+  text: string,
+  capabilities: PresetCapabilities | null | undefined,
+  preRendered = true
+) => {
+  const nonEmpty = normalizeScreenLines(text, { preRendered })
+  const busyScreen = isAgentBusyLines(nonEmpty)
+  const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
   const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
   const menuEnd = composerTop >= 0 ? composerTop - 1 : scanEnd
-  if (hasComposerAutocomplete(nonEmpty, composerTop) || hasLocalSettingsMenu(nonEmpty, menuEnd)) {
-    return false
+  const localMenu = hasLocalSettingsMenu(nonEmpty, menuEnd)
+  const autocomplete = hasComposerAutocomplete(nonEmpty, composerTop)
+  const promptRegion = matchesPromptRegion(nonEmpty, capabilities)
+  const recentStart = Math.max(0, nonEmpty.length - 12)
+  const hasBusyHint = () =>
+    nonEmpty.slice(recentStart).some((line, i) => {
+      if (TIP_OR_TOOL_SUBLINE_RE.test(line)) return false
+      return (
+        BRAILLE_SPINNER_LINE_RE.test(line) ||
+        MOON_SPINNER_LINE_RE.test(line) ||
+        ACTIVE_PROGRESS_LINE_RE.test(line) ||
+        (isBusyFooterHint(line) && !isDismissedCancelHint(line, recentStart + i, composerTop))
+      )
+    })
+  const busy = busyScreen && !prompt
+  const ready = !busy && !prompt && !localMenu && !autocomplete && promptRegion && !hasBusyHint()
+  return {
+    prompt,
+    busy,
+    ready,
+    localMenu,
+    autocomplete,
+    promptRegion,
+    hasContent: nonEmpty.length > 0,
   }
-  for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
-    const line = nonEmpty[i] ?? ''
-    if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
-    if (
-      BRAILLE_SPINNER_LINE_RE.test(line) ||
-      MOON_SPINNER_LINE_RE.test(line) ||
-      ACTIVE_PROGRESS_LINE_RE.test(line)
-    ) {
-      return false
-    }
-    if (isBusyFooterHint(line) && !isDismissedCancelHint(line, i, composerTop)) return false
-  }
-  return !detectInteractivePromptLines(nonEmpty, false)
 }
 
 export const isPromptReady = (
   tailRaw: string,
   capabilities: PresetCapabilities | null | undefined,
   options: { preRendered?: boolean } = {}
-): boolean =>
-  isPromptReadyLines(
-    normalizeScreenLines(tailRaw, { preRendered: options.preRendered, lines: 30, maxBytes: 8192 }),
-    capabilities
-  )
+): boolean => analyzeInputScreen(tailRaw, capabilities, options.preRendered === true).ready
 
 export const analyzeRenderedScreen = (
   screen: string,
   capabilities: PresetCapabilities | null | undefined,
   options: { preRendered?: boolean } = {}
 ): { prompt: InteractivePromptMatch | null; busy: boolean; ready: boolean } => {
-  const nonEmpty = normalizeScreenLines(screen, { preRendered: options.preRendered ?? true })
-  const busyScreen = isAgentBusyLines(nonEmpty)
-  const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
-  const busy = busyScreen && !prompt
-  const ready = !busy && !prompt && isPromptReadyLines(nonEmpty, capabilities)
+  const { prompt, busy, ready } = analyzeInputScreen(screen, capabilities, options.preRendered)
   return { prompt, busy, ready }
 }

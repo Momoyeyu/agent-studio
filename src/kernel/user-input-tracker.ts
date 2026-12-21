@@ -25,6 +25,7 @@ import type { SessionBindingArbiter } from './session-binding.ts'
 const ESC = '\u001b'
 const USER_EMPTY_GRACE_MS = 1500
 const CTRL_X_CHORD_WINDOW_MS = 3000
+const MAX_PROMPT_DRAFT_CHARS = 16384
 
 const CURSOR_NAV_RE = new RegExp(
   `^(?:${ESC}\\[[ABCDHF]|${ESC}O[ABCDHF]|${ESC}\\[1;[\\d:]+[ABCDHF]|${ESC}\\[(?:57350|57351|57352|57353|57354|57355|57356|57357)(?:;[\\d:]+)?u|${ESC}[bf]|\\x01|\\x05|\\x17)$`,
@@ -32,6 +33,10 @@ const CURSOR_NAV_RE = new RegExp(
 )
 const HISTORY_UP_RE = new RegExp(
   `^(?:${ESC}\\[A|${ESC}OA|${ESC}\\[1;1(?::1)?A|${ESC}\\[57352(?:;1(?::[12])?)?u)$`,
+  'u'
+)
+const SIMPLE_CURSOR_RE = new RegExp(
+  `^(?:${ESC}(?:\\[|O)([CDHF])|${ESC}\\[1;1(?::[12])?([CDHF])|${ESC}\\[(5735[0167])(?:;1(?::[12])?)?u)$`,
   'u'
 )
 const DELETE_KEYS_MATCH_RE = new RegExp(
@@ -56,6 +61,42 @@ const extractDirectSubmitText = (data: string): string | null => {
   if (TRAILING_CR_RE.test(data)) return data.slice(0, -1)
   const trailing = data.match(TRAILING_KEY_SEQ_RE)?.[1]
   return trailing ? data.slice(0, -trailing.length) : ''
+}
+
+const updateDraft = (
+  liveNode: LiveNode,
+  chars: string[],
+  cursor: number,
+  limit = Math.max(MAX_PROMPT_DRAFT_CHARS, liveNode.userDraftChars)
+) => {
+  const removed = Math.max(0, chars.length - limit)
+  liveNode.promptDraft = chars.slice(removed).join('')
+  liveNode.draftCursor = Math.max(0, cursor - removed)
+  liveNode.userDraftChars = chars.length - removed
+  liveNode.draftSlashCommand = liveNode.promptDraft.trimStart().startsWith('/')
+}
+
+const insertDraft = (liveNode: LiveNode, rawText: string) => {
+  if (!rawText || liveNode.draftCursor === null) return
+  const text = rawText
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(stripTerminalInputControls)
+    .join('\n')
+  const cursor = liveNode.draftCursor
+  const chars = [...liveNode.promptDraft]
+  const inserted = [...text]
+  updateDraft(
+    liveNode,
+    [...chars.slice(0, cursor), ...inserted, ...chars.slice(cursor)],
+    cursor + inserted.length
+  )
+}
+
+export const restoreTrackedDraft = (liveNode: LiveNode, text: string): void => {
+  const chars = [...text]
+  updateDraft(liveNode, chars, chars.length, chars.length)
+  liveNode.userTyping = true
 }
 
 export class UserInputTracker {
@@ -84,6 +125,7 @@ export class UserInputTracker {
     clearComposing(liveNode)
     liveNode.draftSlashCommand = false
     liveNode.promptDraft = ''
+    liveNode.draftCursor = 0
     liveNode.userDraftChars = 0
     liveNode.userTyping = false
     liveNode.lastUserKeyAt = Date.now()
@@ -102,7 +144,7 @@ export class UserInputTracker {
 
   private finishDraftSubmit(liveNode: LiveNode): void {
     const wasSlash = liveNode.draftSlashCommand
-    const submittedDraft = liveNode.promptDraft
+    const submittedDraft = liveNode.draftCursor === null ? '' : liveNode.promptDraft
     this.resetDraft(liveNode)
     if (submittedDraft) {
       this.sessions.recordSubmittedPrompt(liveNode, submittedDraft)
@@ -150,7 +192,7 @@ export class UserInputTracker {
     // Plain Enter (or single-line command ending with Enter outside bracketed paste) submits draft.
     const submitPrefix = extractDirectSubmitText(data)
     if (submitPrefix !== null) {
-      this.sessions.appendPromptDraft(liveNode, submitPrefix)
+      insertDraft(liveNode, submitPrefix)
       this.finishDraftSubmit(liveNode)
       return 'submit'
     }
@@ -165,13 +207,13 @@ export class UserInputTracker {
     // Shift+Enter / Alt+Enter / Ctrl+J adds a newline inside the active draft.
     if (isModifiedNewlineSeq(data)) {
       this.markDraftActive(liveNode)
-      this.sessions.appendPromptDraft(liveNode, '\n')
-      liveNode.userDraftChars = Math.max(1, liveNode.userDraftChars + 1)
+      insertDraft(liveNode, '\n')
       return null
     }
 
-    if (isBackspaceSeq(data) || isForwardDeleteSeq(data)) {
-      this.trackDelete(liveNode, data)
+    const backspace = isBackspaceSeq(data)
+    if (backspace || isForwardDeleteSeq(data)) {
+      this.trackDelete(liveNode, data, backspace)
       return null
     }
 
@@ -185,17 +227,16 @@ export class UserInputTracker {
     return null
   }
 
-  private trackDelete(liveNode: LiveNode, data: string): void {
-    clearTimer(liveNode, 'flushTimer')
+  private trackDelete(liveNode: LiveNode, data: string, backspace: boolean): void {
+    this.markDraftActive(liveNode)
+    const cursor = liveNode.draftCursor
+    if (cursor === null) return
     const deletions = Math.max(1, (data.match(DELETE_KEYS_MATCH_RE) ?? []).length)
-    this.sessions.trimPromptDraft(liveNode, deletions)
-    liveNode.userDraftChars = Math.max(0, liveNode.userDraftChars - deletions)
-    if (liveNode.userDraftChars === 0) liveNode.draftSlashCommand = false
-    liveNode.lastUserKeyAt = Date.now()
-    liveNode.userTyping = true
-    clearTimer(liveNode, 'userIdleTimer')
-    if (liveNode.userDraftChars > 0) return
-    this.scheduleEmptyDraftRelease(liveNode)
+    const chars = [...liveNode.promptDraft]
+    const start = backspace ? Math.max(0, cursor - deletions) : cursor
+    chars.splice(start, backspace ? cursor - start : deletions)
+    updateDraft(liveNode, chars, start)
+    if (chars.length === 0) this.scheduleEmptyDraftRelease(liveNode)
   }
 
   private scheduleEmptyDraftRelease(liveNode: LiveNode): void {
@@ -211,7 +252,6 @@ export class UserInputTracker {
   }
 
   private trackCursorNav(liveNode: LiveNode, data: string): void {
-    liveNode.promptDraft = ''
     if (HISTORY_UP_RE.test(data)) {
       this.markDraftActive(liveNode)
       liveNode.userDraftChars = Math.max(1, liveNode.userDraftChars)
@@ -219,6 +259,17 @@ export class UserInputTracker {
       clearTimer(liveNode, 'flushTimer')
       liveNode.lastUserKeyAt = Date.now()
     }
+    const cursor = liveNode.draftCursor
+    if (cursor === null) return
+    const key = SIMPLE_CURSOR_RE.exec(data)?.slice(1).find(Boolean)
+    if (key === 'D' || key === '57350') liveNode.draftCursor = Math.max(0, cursor - 1)
+    else if (key === 'C' || key === '57351')
+      liveNode.draftCursor = Math.min(liveNode.userDraftChars, cursor + 1)
+    else if ((key === 'H' || key === '57356') && !liveNode.promptDraft.includes('\n'))
+      liveNode.draftCursor = 0
+    else if ((key === 'F' || key === '57357') && !liveNode.promptDraft.includes('\n'))
+      liveNode.draftCursor = liveNode.userDraftChars
+    else liveNode.draftCursor = null
   }
 
   private trackPrintable(liveNode: LiveNode, data: string): void {
@@ -227,13 +278,6 @@ export class UserInputTracker {
     const printable = [...stripped].length
     if (printable === 0 && !(hadBracketedPaste && /[\r\n]/.test(data))) return
     this.markDraftActive(liveNode)
-    if (liveNode.userDraftChars === 0) {
-      liveNode.draftSlashCommand = stripped.trimStart().startsWith('/')
-    }
-    this.sessions.appendPromptDraft(
-      liveNode,
-      hadBracketedPaste ? data.replace(/\r\n?/g, '\n') : data
-    )
-    liveNode.userDraftChars += Math.max(1, printable)
+    insertDraft(liveNode, data)
   }
 }

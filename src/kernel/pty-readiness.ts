@@ -76,19 +76,6 @@ export class PtyReadinessMonitor {
     this.events.onNodesChanged(node.task_id)
   }
 
-  detectInteraction(
-    nodeId: string,
-    liveNode: LiveNode,
-    screen: string
-  ): InteractivePromptMatch | null {
-    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return null
-    return this.setInteraction(
-      nodeId,
-      liveNode,
-      detectInteractivePrompt(screen, { preRendered: true })
-    )
-  }
-
   setInteraction(
     nodeId: string,
     liveNode: LiveNode,
@@ -129,7 +116,7 @@ export class PtyReadinessMonitor {
       const secondScreen = extractHeadlessLines(liveNode.headless, 40)
       const second = detectInteractivePrompt(secondScreen, { preRendered: true })
       if (second && second.kind === first.kind && second.label === first.label) {
-        this.detectInteraction(nodeId, liveNode, secondScreen)
+        this.setInteraction(nodeId, liveNode, second)
       }
     }
     if (isActive()) this.evaluateScreenStatus(nodeId, liveNode, 'quiet')

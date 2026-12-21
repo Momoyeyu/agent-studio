@@ -5,6 +5,7 @@ import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from 
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
 import type { CliAvailability } from './cli-availability.ts'
 import type { StudioDb } from './db.ts'
+import { hasNodeDraft } from './db-drafts.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
 import { isPromptReady } from './input-writer.ts'
@@ -19,6 +20,7 @@ import { assertCliInstalledForStart, preparePreSpawn } from './pty-start-preflig
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
+  hasProtectedInput,
   isCurrentLiveNode,
   type LiveNode,
   type PtyManagerEvents,
@@ -228,12 +230,6 @@ export class PtyManager {
     this.input.setUserComposing(nodeId, composing)
   }
 
-  async waitUntilReady(nodeId: string, timeoutMs = 10000): Promise<void> {
-    const liveNode = this.liveNodes.get(nodeId)
-    if (!liveNode) throw new Error('Agent is not running; start it first')
-    await liveNode.writer.waitForPrompt(timeoutMs)
-  }
-
   submitPrompt(
     nodeId: string,
     text: string,
@@ -244,6 +240,14 @@ export class PtyManager {
 
   interrupt(nodeId: string): ReturnType<PtyInputController['interrupt']> {
     return this.input.interrupt(nodeId)
+  }
+
+  sendModelCommand(nodeId: string, model: string, hasInteraction: () => boolean): Promise<void> {
+    return this.input.sendModelCommand(
+      nodeId,
+      model,
+      () => !hasInteraction() && !hasNodeDraft(this.db.db, nodeId)
+    )
   }
 
   writeInput(nodeId: string, data: string): void {
@@ -305,9 +309,11 @@ export class PtyManager {
       const result = await liveNode.writer.submitPromptNow('continue', {
         verifySubmit: true,
         autoRecovery: true,
+        beforePaste: () =>
+          hasProtectedInput(liveNode) || hasNodeDraft(this.db.db, nodeId) ? 'user_typing' : null,
       })
       if (
-        result.blockedBy ||
+        (result.blockedBy && !result.submitted) ||
         !isCurrentLiveNode(this.liveNodes, liveNode) ||
         liveNode.userStopped
       ) {
@@ -484,14 +490,7 @@ export class PtyManager {
     }
     // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
     // in-flight start() guard registered by beginStart() stays valid for the replacement PTY.
-    const staleIncarnation = existing.incarnation
-    this.sessions.stop(existing, false)
-    if (isCurrentLiveNode(this.liveNodes, existing)) {
-      this.liveNodes.delete(node.id)
-      this.lifecycle.clear(node.id, staleIncarnation)
-    }
-    this.readiness.clearInteraction(node.id, existing)
-    this.cleanupEntry(existing)
+    this.releaseLiveNode(existing)
     this.input.failDeferredPrompts(existing, new Error('Agent process exited'))
     return false
   }
@@ -520,17 +519,7 @@ export class PtyManager {
       const exitCode = normalizePtyExitCode(rawExitCode, signal as number | string | undefined)
       liveNode.exitCode = exitCode
       liveNode.resolveExit()
-      this.output.flushTerminalEmit(liveNode)
-      if (!isCurrentLiveNode(this.liveNodes, liveNode)) {
-        if (liveNode.userStopped && !this.liveNodes.has(nodeId) && !this.lifecycle.isClosed) {
-          const current = this.db.getNode(nodeId)
-          if (current?.status === 'stopped' && current.exit_code === null) {
-            this.db.updateNode(nodeId, { exit_code: exitCode })
-          }
-        }
-        this.cleanupEntry(liveNode)
-        return
-      }
+      if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
       this.output.queueLogWrite(
         liveNode,
         `${TERMINAL_MODE_RESET}\r\n\x1b[2m── exited (${exitCode}) ──\x1b[0m\r\n`
@@ -543,17 +532,16 @@ export class PtyManager {
       }
       // Final session flush while still registered so late transcript writes bind before peers
       // see the slot vacated.
-      this.sessions.stop(liveNode, true)
-      this.liveNodes.delete(nodeId)
-      this.lifecycle.clear(nodeId)
-      this.readiness.clearInteraction(nodeId, liveNode)
-      this.cleanupEntry(liveNode)
+      this.releaseLiveNode(liveNode, true)
       this.input.failDeferredPrompts(liveNode, new Error(`Agent exited (${exitCode})`))
       this.readiness.setStatus(nodeId, 'exited', exitCode)
     })
   }
 
-  private cleanupEntry(liveNode: LiveNode): void {
+  private releaseLiveNode(liveNode: LiveNode, finalCapture = false): boolean {
+    if (!isCurrentLiveNode(this.liveNodes, liveNode) || liveNode.disposed) return false
+    const { nodeId, incarnation } = liveNode
+    this.sessions.stop(liveNode, finalCapture)
     this.disconnects.release(liveNode)
     this.drafts.cancelRestore(liveNode)
     this.drafts.flush(liveNode)
@@ -561,22 +549,15 @@ export class PtyManager {
     this.output.flushLog(liveNode)
     this.screen.flushWrite(liveNode)
     this.readiness.clearTimers(liveNode)
-    this.sessions.stop(liveNode, false)
     this.screen.dispose(liveNode)
+    this.liveNodes.delete(nodeId)
+    this.lifecycle.clear(nodeId, incarnation)
+    this.readiness.clearInteraction(nodeId, liveNode)
+    return true
   }
 
   private finalizeStoppedEntry(nodeId: string, liveNode: LiveNode): void {
-    this.output.flushTerminalEmit(liveNode)
-    this.screen.flushWrite(liveNode)
-    if (!isCurrentLiveNode(this.liveNodes, liveNode)) {
-      this.cleanupEntry(liveNode)
-      return
-    }
-    this.sessions.stop(liveNode, false)
-    this.liveNodes.delete(nodeId)
-    this.lifecycle.clear(nodeId)
-    this.readiness.clearInteraction(nodeId, liveNode)
-    this.cleanupEntry(liveNode)
+    if (!this.releaseLiveNode(liveNode)) return
     const resetOffset =
       (this.output.offsets.get(nodeId) ?? liveNode.totalCharOffset) + TERMINAL_MODE_RESET.length
     this.output.recordOffset(nodeId, resetOffset)
