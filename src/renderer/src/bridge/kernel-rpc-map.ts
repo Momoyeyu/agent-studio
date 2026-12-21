@@ -11,9 +11,11 @@ import type {
   DiffMode,
   HandoffNodeInput,
   HandoffNodeResult,
+  MessageDeliveryResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
+  NodeInterruptResult,
   NodeViewKind,
   NodeViewMap,
   PresetModelsResult,
@@ -108,7 +110,12 @@ const createNodeApi = (call: KernelRpcCall) => ({
   dismissInteraction: (node_id: string) => call<void>('node.dismissInteraction', { node_id }),
   markNodeRead: (task_id: string, node_id: string) =>
     call<void>('node.markRead', { task_id, node_id }),
-  sendMessage: (input: Record<string, unknown>) => call<unknown>('message.send', input),
+  sendMessage: (input: Record<string, unknown>) =>
+    call<MessageDeliveryResult[]>('message.send', input),
+  interruptNode: (task_id: string, target: string) =>
+    call<NodeInterruptResult[]>('node.interrupt', { task_id, target }),
+  sendModelCommand: (task_id: string, node_id: string, model: string) =>
+    call<void>('node.sendModelCommand', { task_id, node_id, model }),
 })
 
 const createTerminalPresetApi = (call: KernelRpcCall) => ({
@@ -169,7 +176,7 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 54 Kernel HTTP RPC members of `AgentStudioBridge` (53 pass-through routes + whitelisted
+ * The 56 Kernel HTTP RPC members of `AgentStudioBridge` (55 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
  * Kernel control RPC contract exactly; reports keep camelCase keys.
  */
