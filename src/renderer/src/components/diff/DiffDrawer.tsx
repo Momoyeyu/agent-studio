@@ -1,9 +1,10 @@
 import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Send, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { Button, ConfirmDialog, EmptyState, IconButton, SegmentedControl, useToast } from '@/ui'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { Button, ConfirmDialog, EmptyState, IconButton, useToast } from '@/ui'
 import type { DiffCommentDraft, NodeDiffSummary } from '../../../../shared/diff-types.ts'
 import type { AgentNode, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { useWorkspaceDrawerFocus } from '../../hooks/useWorkspaceDrawers.ts'
 import {
   DELIVERY_REQUEST_FAILED,
   describeDeliveryFailure,
@@ -23,6 +24,7 @@ import {
 import { isNodeLiveStatus } from '../../store-events.ts'
 import { DiffFileList } from './DiffFileList.tsx'
 import { DiffPatchView } from './DiffPatchView.tsx'
+import { DiffScopeControls } from './DiffScopeControls.tsx'
 import {
   buildCommitOrPrInstruction,
   buildReviewCommentsMessage,
@@ -90,11 +92,15 @@ const DiffDrawerBody = ({
   diff,
   isLive,
   commentCountByPath,
+  fileListId,
+  filesVisible,
 }: {
   node: AgentNode
   diff: ReturnType<typeof useDiffStore>
   isLive: boolean
   commentCountByPath: Map<string, number>
+  fileListId: string
+  filesVisible: boolean
 }) => {
   const { summary } = diff
   if (!summary && diff.loadingSummary) {
@@ -119,7 +125,11 @@ const DiffDrawerBody = ({
   }
   return (
     <div className="flex h-full min-h-0">
-      <div className="w-[250px] shrink-0 border-r border-line bg-panel/60">
+      <div
+        id={fileListId}
+        hidden={!filesVisible}
+        className="w-[min(250px,48%)] shrink-0 border-r border-line bg-panel/60"
+      >
         <DiffFileList
           files={summary.files}
           selectedPath={diff.selectedPath}
@@ -153,7 +163,6 @@ const DiffDrawerFooter = ({
   isLive,
   sending,
   commentCount,
-  nearLimit,
   overLimit,
   reviewBytes,
   onSendComments,
@@ -164,14 +173,13 @@ const DiffDrawerFooter = ({
   isLive: boolean
   sending: boolean
   commentCount: number
-  nearLimit: boolean
   overLimit: boolean
   reviewBytes: number
   onSendComments: (target: AgentNode, clearAfter: boolean) => void
   onRequestPr: () => void
 }) => (
   <div className="space-y-2 border-t border-line bg-panel px-4 py-3">
-    {nearLimit && (
+    {commentCount > 0 && isMessageNearLimit(reviewBytes) && (
       <div className="text-[11.5px] text-warning select-text">
         批注总长度约 {Math.round(reviewBytes / 1024)} KB，接近 32KB 上限，建议分批发送。
       </div>
@@ -211,6 +219,8 @@ interface DiffDrawerProps {
   node: AgentNode
   nodes: AgentNode[]
   interaction: NodeInteractionState | undefined
+  compact?: boolean
+  onTop?: boolean
   onClose: () => void
 }
 
@@ -249,9 +259,20 @@ const useDiffSend = (node: AgentNode, isLive: boolean) => {
   }
 }
 
-export const DiffDrawer = ({ node, nodes, interaction, onClose }: DiffDrawerProps) => {
+export const DiffDrawer = ({
+  node,
+  nodes,
+  interaction,
+  compact = false,
+  onTop = false,
+  onClose,
+}: DiffDrawerProps) => {
   const diff = useDiffStore(node.id)
   const [confirmPrOpen, setConfirmPrOpen] = useState(false)
+  const [filesCollapsed, setFilesCollapsed] = useState(false)
+  const fileListId = useId()
+  const filesVisible = !compact || !filesCollapsed
+  const panelRef = useWorkspaceDrawerFocus(onTop)
   const isLive = isNodeLiveStatus(node)
   const sendTo = useDiffSend(node, isLive)
   const parent = nodes.find(
@@ -271,16 +292,14 @@ export const DiffDrawer = ({ node, nodes, interaction, onClose }: DiffDrawerProp
   const hasStale = comments.some((c) => c.stale)
   const reviewMessage = useMemo(() => buildReviewCommentsMessage(comments), [comments])
   const reviewBytes = measureMessageBytes(reviewMessage)
-  const nearLimit = comments.length > 0 && isMessageNearLimit(reviewBytes)
   const overLimit = reviewBytes > DIFF_MESSAGE_SOFT_LIMIT * 2
-
-  const baseUnavailable =
-    summary && !summary.can_compare_base ? '当前目录未检测到可对比的基准分支' : undefined
 
   return (
     <aside
+      ref={panelRef}
+      tabIndex={-1}
       aria-label="代码变更审阅"
-      className="flex h-full w-[min(920px,72vw)] shrink-0 flex-col border-l border-line bg-app"
+      className="flex h-full min-w-0 flex-col border-l border-line bg-app outline-none"
     >
       <DiffDrawerHeader
         summary={summary}
@@ -288,28 +307,20 @@ export const DiffDrawer = ({ node, nodes, interaction, onClose }: DiffDrawerProp
         onRefresh={() => void refreshDiffSummary(node.id, diff.mode, true)}
         onClose={onClose}
       />
-      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2">
-        <SegmentedControl
-          size="sm"
-          aria-label="Diff 对比范围"
-          value={diff.mode}
-          onChange={(value) => setDiffMode(node.id, value === 'base' ? 'base' : 'workspace')}
-          options={[
-            { value: 'workspace', label: '工作区改动' },
-            {
-              value: 'base',
-              label: '相对基准分支',
-              disabled: summary ? !summary.can_compare_base : false,
-              title: baseUnavailable,
-            },
-          ]}
-        />
-        {diff.mode === 'base' && summary?.base_ref && (
-          <span className="truncate font-mono text-[11.5px] text-faint select-text">
-            基准：{summary.base_ref}
-          </span>
-        )}
-      </div>
+      <DiffScopeControls
+        mode={diff.mode}
+        summary={summary}
+        onModeChange={(mode) => setDiffMode(node.id, mode)}
+        files={
+          compact
+            ? {
+                id: fileListId,
+                visible: filesVisible,
+                onToggle: () => setFilesCollapsed((collapsed) => !collapsed),
+              }
+            : undefined
+        }
+      />
       {(diff.summaryError || hasStale || interaction) && (
         <div className="space-y-1 border-b border-line bg-warning/5 px-4 py-1.5 text-[12px] text-warning select-text">
           {diff.summaryError && <div>{diff.summaryError}</div>}
@@ -323,6 +334,8 @@ export const DiffDrawer = ({ node, nodes, interaction, onClose }: DiffDrawerProp
           diff={diff}
           isLive={isLive}
           commentCountByPath={commentCountByPath}
+          fileListId={fileListId}
+          filesVisible={filesVisible}
         />
       </div>
       <DiffDrawerFooter
@@ -331,7 +344,6 @@ export const DiffDrawer = ({ node, nodes, interaction, onClose }: DiffDrawerProp
         isLive={isLive}
         sending={diff.sending}
         commentCount={comments.length}
-        nearLimit={nearLimit}
         overLimit={overLimit}
         reviewBytes={reviewBytes}
         onSendComments={(target, clearAfter) => {

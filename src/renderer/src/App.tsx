@@ -39,7 +39,8 @@ export const App = () => {
     toast,
     store.selectedProjectId,
     store.selectedTaskId,
-    store.reportsLastReadByTask
+    store.reportsLastReadByTask,
+    store.selectedNodeId
   )
   const skillReminder = useSkillSyncReminder(store.ready)
   const lifecycle = useNodeLifecycleActions()
@@ -58,7 +59,7 @@ export const App = () => {
     taskId: selection.task?.id ?? null,
     scope: panels.reportsScope,
     projectTaskIds,
-    panelVisible: Boolean(selection.task) && panels.reportsPanelOpen && !settings.settingsOpen,
+    panelVisible: Boolean(selection.task) && panels.reportsVisible && !settings.settingsOpen,
     reportsByTask: store.reportsByTask,
     reportsLastReadByTask: store.reportsLastReadByTask,
     refreshReports: store.refreshReports,

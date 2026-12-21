@@ -7,6 +7,7 @@ import { ReportsPanel } from './ReportsPanel.tsx'
 
 interface ReportsStagePanelProps {
   task: Task
+  overlayOnTop: boolean
   panels: ReturnType<typeof useWorkspacePanels>
   nodes: AgentNode[]
   allNodes: AgentNode[]
@@ -24,6 +25,7 @@ interface ReportsStagePanelProps {
 
 export const ReportsStagePanel = memo(function ReportsStagePanel({
   task,
+  overlayOnTop,
   panels,
   nodes,
   allNodes,
@@ -96,14 +98,17 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
           taskNamesById={taskNamesById}
           loading={visibleLoading && visibleReports.length === 0}
           width={reportsPanel.width}
+          minWidth={reportsPanel.min}
+          maxWidth={reportsPanel.max}
           overlay={reportsOverlayOpen}
+          overlayOnTop={overlayOnTop}
+          covered={panels.reportsCovered}
           resizing={reportsPanel.resizing}
           onScopeChange={setReportsScope}
           onResizeStart={reportsPanel.startResize}
           onWidthChange={reportsPanel.setWidth}
           onResetWidth={reportsPanel.resetWidth}
           onToggleOverlay={reportsOverlayOpen ? exitReportsOverlay : enterReportsOverlay}
-          onExitOverlay={exitReportsOverlay}
           reportsLastReadByTask={reportsLastReadByTask}
           onSelectReportTask={handleSelectReportTask}
           onDeleteReport={onDeleteReport}

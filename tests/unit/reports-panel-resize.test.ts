@@ -58,6 +58,7 @@ describe('useReportsPanelResize', () => {
   let overlayOpen: boolean
   let overlayWidth: number
   let dockedWidth: number
+  let maxWidth: number
   const setOverlayOpen = vi.fn((open: boolean) => {
     overlayOpen = open
   })
@@ -79,8 +80,9 @@ describe('useReportsPanelResize', () => {
     const { startResize } = reactHarness.render(() =>
       useReportsPanelResize({
         dockedWidth,
+        maxWidth,
         setDockedWidth,
-        overlayWidth,
+        overlayWidth: Math.min(overlayWidth, maxWidth),
         setOverlayWidth,
         overlayOpen,
         setOverlayOpen,
@@ -100,6 +102,7 @@ describe('useReportsPanelResize', () => {
     overlayOpen = false
     overlayWidth = 880
     dockedWidth = 360
+    maxWidth = 1280
     vi.stubGlobal('window', {
       innerWidth: 1600,
       addEventListener: (type: string, fn: (event: PointerEvent) => void) => {
@@ -168,5 +171,18 @@ describe('useReportsPanelResize', () => {
     emit('pointerup', 980)
     expect(exitOverlay).toHaveBeenCalledTimes(1)
     expect(dockedWidth).toBe(420)
+  })
+
+  it('drags from the rendered width and stops at the measured 628px stage edge', () => {
+    overlayOpen = true
+    maxWidth = 628
+    startDrag(100)
+    emit('pointermove', 150)
+    expect(overlayWidth).toBe(578)
+    emit('pointermove', -200)
+    expect(overlayWidth).toBe(628)
+    emit('pointerup', -200)
+    expect(dockedWidth).toBe(360)
+    expect(exitOverlay).not.toHaveBeenCalled()
   })
 })

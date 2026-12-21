@@ -57,7 +57,7 @@ export const ReportCard = memo(function ReportCard({
 
   return (
     <article className="group rounded-[var(--as-radius-md)] border border-line bg-elevated/70 p-3 transition-colors hover:border-line-strong">
-      <header className="mb-2 flex items-center gap-2">
+      <header className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         {emoji ? (
           <span
             aria-hidden="true"
@@ -73,30 +73,35 @@ export const ReportCard = memo(function ReportCard({
             size={22}
           />
         )}
-        <span
-          className="min-w-0 truncate text-[13px] font-medium text-ink select-text"
-          title={senderName}
-        >
-          {senderName}
+        <span className="flex min-w-0 flex-1 items-center gap-1">
+          <span
+            className="truncate text-[13px] font-medium text-ink select-text"
+            title={senderName}
+          >
+            {senderName}
+          </span>
+          {senderRole === 'leader' && <RoleBadge role={senderRole} size={12} />}
         </span>
-        {senderRole === 'leader' && <RoleBadge role={senderRole} size={12} />}
-        {taskName &&
-          (onSelectTask ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onSelectTask(userReport.task_id, userReport.node_id)}
-              title={`跳转到任务：${taskName}`}
-              className="h-5 max-w-[132px] shrink-0 cursor-pointer gap-1 rounded-full bg-fill-2 px-2 text-[11px] font-medium text-muted hover:bg-fill-3 hover:text-ink"
-            >
-              <Layers size={11} strokeWidth={1.75} className="shrink-0" />
-              <span className="truncate">{taskName}</span>
-            </Button>
-          ) : (
-            <Badge size="xs" title={taskName} className="max-w-[132px] truncate">
-              {taskName}
-            </Badge>
-          ))}
+        {taskName && (
+          <div className="min-w-0 max-w-[132px] @max-[392px]/reports:order-last @max-[392px]/reports:max-w-full @max-[392px]/reports:basis-full">
+            {onSelectTask ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onSelectTask(userReport.task_id, userReport.node_id)}
+                title={`跳转到任务：${taskName}`}
+                className="h-5 max-w-full cursor-pointer gap-1 rounded-full bg-fill-2 px-2 text-[11px] font-medium text-muted hover:bg-fill-3 hover:text-ink"
+              >
+                <Layers size={11} strokeWidth={1.75} className="shrink-0" />
+                <span className="truncate">{taskName}</span>
+              </Button>
+            ) : (
+              <Badge size="xs" title={taskName} className="max-w-full truncate">
+                {taskName}
+              </Badge>
+            )}
+          </div>
+        )}
         <time
           dateTime={isoTime}
           title={time.absolute}

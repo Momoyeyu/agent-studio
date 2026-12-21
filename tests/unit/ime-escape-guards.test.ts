@@ -153,20 +153,12 @@ describe('IME-guarded Escape/Enter call-site wiring contract', () => {
     expect(src).toContain('onCompositionEndCapture={ime.onCompositionEnd}')
   })
 
-  it('WorkspaceStage diff drawer and Settings Esc attach window composition listeners only while open', () => {
-    const stage = readSrc('components/WorkspaceStage.tsx')
-    expect(stage).toMatch(
-      /if \(!drawerOpen\) return\s+const ime = createImeCompositionTracker\(\)\s+const detachIme = attachCompositionEndListener\(window, ime\)/
-    )
-    expect(stage).toContain("event.key !== 'Escape' || ime.isImeKey(event)")
-    expect(stage).toContain('target?.closest(\'[role="dialog"], [data-diff-comment-editor]\')')
-    expect(stage).toContain('detachIme()')
-
+  it('Settings Esc attaches window composition listeners only while open', () => {
     const settings = readSrc('hooks/useSettingsView.ts')
     expect(settings).toMatch(
       /if \(!settingsOpen\) return\s+const ime = createImeCompositionTracker\(\)\s+const detachIme = attachCompositionEndListener\(window, ime\)/
     )
-    expect(settings).toContain('if (ime.isImeKey(event) || hasOpenOverlayLayer()) return')
+    expect(settings).toContain('if (ime.isImeKey(event) || hasOpenWorkspacePopup()) return')
     expect(settings).toContain('requestCloseRef.current()')
     expect(settings).toContain('detachIme()')
     // Dirty-flag flips must not tear down the IME tracker mid-composition.

@@ -106,6 +106,7 @@ vi.mock('react', () => ({
   useEffect: hookHarness.useLayoutEffect,
   useLayoutEffect: hookHarness.useLayoutEffect,
   useMemo: (fn: () => unknown) => fn(),
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
   useRef: hookHarness.useRef,
   useState: hookHarness.useState,
 }))

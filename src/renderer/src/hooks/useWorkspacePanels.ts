@@ -1,5 +1,9 @@
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { clampReportsOverlayWidth, REPORTS_OVERLAY_DEFAULT_WIDTH } from '../reports-layout.ts'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  clampReportsOverlayWidth,
+  getReportsWidthLimits,
+  REPORTS_OVERLAY_DEFAULT_WIDTH,
+} from '../reports-layout.ts'
 import {
   hasWorkspaceScopeChanged,
   parseReportsPanelOpen,
@@ -17,8 +21,12 @@ import {
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_OPEN_STORAGE_KEY,
 } from '../reports-types.ts'
+import { useDiffDrawerOpen } from '../store-diff.ts'
+import { resolveDiffDrawerLayout } from '../workspace-drawers.ts'
+import { useElementWidth } from './useElementWidth.ts'
 import { usePanelWidth } from './usePanelWidth.ts'
 import { useReportsPanelResize } from './useReportsPanelResize.ts'
+import { useTopWorkspaceDrawer } from './useWorkspaceDrawers.ts'
 
 const SIDEBAR_STORAGE_KEY = 'agent-studio-sidebar-width'
 const SIDEBAR_DEFAULT_WIDTH = 276
@@ -45,7 +53,7 @@ const readReportsScope = (projectId: string | null): ReportsScope =>
 const parseOverlayWidth = (raw: string | null): number => {
   if (!raw) return REPORTS_OVERLAY_DEFAULT_WIDTH
   const parsed = Number(raw)
-  return Number.isFinite(parsed) ? clampReportsOverlayWidth(parsed) : REPORTS_OVERLAY_DEFAULT_WIDTH
+  return clampReportsOverlayWidth(parsed, Infinity)
 }
 
 const useSidebarPanelState = () => {
@@ -109,7 +117,7 @@ const useReportsScopeState = (projectId: string | null) => {
   return { reportsScope, setReportsScope }
 }
 
-const useReportsPanelState = (projectId: string | null) => {
+const useReportsPanelState = (projectId: string | null, stageWidth: number | null) => {
   const docked = usePanelWidth({
     storageKey: REPORTS_PANEL_WIDTH_STORAGE_KEY,
     defaultWidth: REPORTS_PANEL_DEFAULT_WIDTH,
@@ -142,11 +150,17 @@ const useReportsPanelState = (projectId: string | null) => {
   const enterReportsOverlay = useCallback(() => setOverlayOpen(true), [])
   const exitReportsOverlay = useCallback(() => setOverlayOpen(false), [])
   const { setWidth: setDockedWidth, resetWidth: resetReportsPanelWidth } = docked
+  const overlayLimits = getReportsWidthLimits(stageWidth, 'overlay')
+  const dockedLimits = getReportsWidthLimits(stageWidth, 'docked')
+  const limits = overlayOpen ? overlayLimits : dockedLimits
+  const visibleDockedWidth = Math.min(docked.width, dockedLimits.max)
+  const visibleOverlayWidth = clampReportsOverlayWidth(overlayWidth, overlayLimits.max)
 
   const resize = useReportsPanelResize({
     dockedWidth: docked.width,
+    maxWidth: overlayLimits.max,
     setDockedWidth,
-    overlayWidth,
+    overlayWidth: visibleOverlayWidth,
     setOverlayWidth,
     overlayOpen,
     setOverlayOpen,
@@ -157,31 +171,21 @@ const useReportsPanelState = (projectId: string | null) => {
 
   const setReportsWidth = useCallback(
     (next: number) => {
-      if (overlayOpen) setOverlayWidth(clampReportsOverlayWidth(next))
-      else setDockedWidth(next)
+      if (overlayOpen) setOverlayWidth(clampReportsOverlayWidth(next, limits.max))
+      else setDockedWidth(Math.min(next, limits.max))
     },
-    [overlayOpen, setDockedWidth]
+    [limits.max, overlayOpen, setDockedWidth]
   )
 
-  const reportsPanel = useMemo(
-    () => ({
-      width: overlayOpen ? overlayWidth : docked.width,
-      dockedWidth: docked.width,
-      setWidth: setReportsWidth,
-      resizing: resize.resizing,
-      startResize: resize.startResize,
-      resetWidth: overlayOpen ? exitReportsOverlay : resetReportsPanelWidth,
-    }),
-    [
-      overlayOpen,
-      overlayWidth,
-      docked.width,
-      setReportsWidth,
-      resize,
-      exitReportsOverlay,
-      resetReportsPanelWidth,
-    ]
-  )
+  const reportsPanel = {
+    width: overlayOpen ? visibleOverlayWidth : visibleDockedWidth,
+    dockedWidth: visibleDockedWidth,
+    ...limits,
+    setWidth: setReportsWidth,
+    resizing: resize.resizing,
+    startResize: resize.startResize,
+    resetWidth: overlayOpen ? exitReportsOverlay : resetReportsPanelWidth,
+  }
 
   return {
     reportsPanel,
@@ -202,13 +206,35 @@ export const useWorkspacePanels = (
   toast: { success: (message: string) => unknown },
   projectId: string | null,
   taskId: string | null = null,
-  reportsLastReadByTask: Readonly<Record<string, number | null>> = {}
+  reportsLastReadByTask: Readonly<Record<string, number | null>> = {},
+  activeNodeId: string | null = null
 ) => {
   const sidebarState = useSidebarPanelState()
-  const reportsState = useReportsPanelState(projectId)
+  const [stage, setStage] = useState<HTMLDivElement | null>(null)
+  const measuredWidth = useElementWidth(stage)
+  const stageWidthRef = useRef<number | null>(null)
+  if (measuredWidth && measuredWidth > 0) stageWidthRef.current = measuredWidth
+  const stageWidth = stageWidthRef.current
+  const reportsState = useReportsPanelState(projectId, stageWidth)
   const { collapseReportsPanel } = reportsState
   const scopeRef = useRef({ projectId, taskId })
   const scopeChanged = hasWorkspaceScopeChanged(scopeRef.current, { projectId, taskId })
+  const reportsPanelOpen = reportsState.reportsPanelOpen && !scopeChanged
+  const reportsOverlayOpen = reportsPanelOpen && reportsState.overlayOpen
+  const diffOpen = useDiffDrawerOpen() && Boolean(activeNodeId)
+  const diffLayout = diffOpen
+    ? resolveDiffDrawerLayout(
+        stageWidth,
+        taskId && reportsPanelOpen ? reportsState.reportsPanel.dockedWidth : 0,
+        window.innerWidth
+      )
+    : null
+  const topDrawer = useTopWorkspaceDrawer(
+    diffOpen,
+    diffLayout?.overlay === true,
+    reportsOverlayOpen
+  )
+  const reportsCovered = diffLayout?.overlay === true && topDrawer === 'diff'
 
   useEffect(() => {
     const next = { projectId, taskId }
@@ -229,30 +255,32 @@ export const useWorkspacePanels = (
     toast.success('已恢复默认面板宽度')
   }, [resetSidebarWidth, setSidebarOpen, resetReportsPanelWidth, setReportsPanelOpen, toast])
 
-  return useMemo(
-    () => ({
-      sidebar: sidebarState.sidebar,
-      sidebarOpen: sidebarState.sidebarOpen,
-      toggleSidebar: sidebarState.toggleSidebar,
-      collapseSidebar: sidebarState.collapseSidebar,
-      expandSidebar: sidebarState.expandSidebar,
-      sidebarSearchOpen: sidebarState.sidebarSearchOpen,
-      setSidebarSearchOpen: sidebarState.setSidebarSearchOpen,
-      sidebarSearchInputRef: sidebarState.sidebarSearchInputRef,
-      openSidebarSearch: sidebarState.openSidebarSearch,
-      reportsPanel: reportsState.reportsPanel,
-      reportsPanelOpen: reportsState.reportsPanelOpen && !scopeChanged,
-      setReportsPanelOpen: reportsState.setReportsPanelOpen,
-      reportsOverlayOpen: reportsState.overlayOpen,
-      enterReportsOverlay: reportsState.enterReportsOverlay,
-      exitReportsOverlay: reportsState.exitReportsOverlay,
-      toggleReportsPanel: reportsState.toggleReportsPanel,
-      collapseReportsPanel: reportsState.collapseReportsPanel,
-      reportsScope: reportsState.reportsScope,
-      setReportsScope: reportsState.setReportsScope,
-      reportsLastReadByTask,
-      resetLayout,
-    }),
-    [sidebarState, reportsState, scopeChanged, reportsLastReadByTask, resetLayout]
-  )
+  return {
+    stageRef: setStage,
+    diffLayout,
+    topDrawer,
+    reportsCovered,
+    reportsVisible: reportsPanelOpen && !reportsCovered,
+    sidebar: sidebarState.sidebar,
+    sidebarOpen: sidebarState.sidebarOpen,
+    toggleSidebar: sidebarState.toggleSidebar,
+    collapseSidebar: sidebarState.collapseSidebar,
+    expandSidebar: sidebarState.expandSidebar,
+    sidebarSearchOpen: sidebarState.sidebarSearchOpen,
+    setSidebarSearchOpen: sidebarState.setSidebarSearchOpen,
+    sidebarSearchInputRef: sidebarState.sidebarSearchInputRef,
+    openSidebarSearch: sidebarState.openSidebarSearch,
+    reportsPanel: reportsState.reportsPanel,
+    reportsPanelOpen,
+    setReportsPanelOpen: reportsState.setReportsPanelOpen,
+    reportsOverlayOpen,
+    enterReportsOverlay: reportsState.enterReportsOverlay,
+    exitReportsOverlay: reportsState.exitReportsOverlay,
+    toggleReportsPanel: reportsState.toggleReportsPanel,
+    collapseReportsPanel: reportsState.collapseReportsPanel,
+    reportsScope: reportsState.reportsScope,
+    setReportsScope: reportsState.setReportsScope,
+    reportsLastReadByTask,
+    resetLayout,
+  }
 }
