@@ -173,6 +173,65 @@ describe('PtyManager size reconciliation', () => {
     expect(liveNode.headless.cols).toBe(150)
   })
 
+  it.each([
+    true,
+    false,
+  ])('keeps A at 140×38 when a background node wakes with cache=%s', async (hasCache) => {
+    vi.useFakeTimers()
+    try {
+      const { db, pty, node, onTerminalResize } = createFixture()
+      const command = { preset_id: 'custom', startup_command: 'fixture-cli' }
+      db.updateNode(node.id, command)
+      const peer = db.createNode({
+        ...node,
+        ...command,
+        id: 'n-background',
+        name: 'background',
+      }).node
+      const procs = new Map<string, FakeProc>()
+      const spawn = vi
+        .spyOn(PtyProcessSupervisor.prototype, 'spawn')
+        .mockImplementation(async (input) => {
+          const proc = createFakeProc()
+          proc.cols = input.cols
+          proc.rows = input.rows
+          procs.set(input.nodeId ?? node.id, proc)
+          return proc as unknown as IPty
+        })
+      await pty.start(node.id)
+      if (hasCache) {
+        pty.resize(peer.id, 80, 24)
+        await pty.start(peer.id)
+        await vi.advanceTimersByTimeAsync(250)
+        await pty.stop(peer.id)
+      }
+      pty.resize(node.id, 140, 38)
+      await vi.advanceTimersByTimeAsync(250)
+      onTerminalResize.mockClear()
+      procs.get(node.id)?.resize.mockClear()
+
+      expect(await pty.wakes.wake(peer.id, { allowSessionIssue: true, waitReady: false })).toEqual({
+        ok: true,
+      })
+      const expectedRows = hasCache ? 24 : 38
+      const spawnGrid = spawn.mock.lastCall?.[0]
+      expect([spawnGrid?.nodeId, spawnGrid?.cols, spawnGrid?.rows]).toEqual([
+        peer.id,
+        140,
+        expectedRows,
+      ])
+      expect(pty.liveNodes.get(peer.id)).toMatchObject({ cols: 140, rows: expectedRows })
+      await vi.advanceTimersByTimeAsync(249)
+      expect(pty.liveNodes.get(node.id)).toMatchObject({ cols: 140, rows: 38 })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(pty.liveNodes.get(node.id)).toMatchObject({ cols: 140, rows: 38 })
+      expect(procs.get(node.id)?.resize).not.toHaveBeenCalled()
+      expect(onTerminalResize).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('converges background PTYs to settled Stage columns after layout settles, keeping rows', async () => {
     const { db, pty, node, onTerminalResize } = createFixture()
     const peer = db.createNode({
