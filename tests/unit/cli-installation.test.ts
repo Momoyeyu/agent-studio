@@ -1,0 +1,536 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  buildCliProbeEnv,
+  CliAvailability,
+  CliNotInstalledError,
+  findCliExecutable,
+} from '../../src/kernel/cli-availability.ts'
+import {
+  CLI_INSTALL_HINTS,
+  CLI_NOT_INSTALLED_CODE,
+  extractExecutableToken,
+} from '../../src/shared/cli-installation.ts'
+import { BUILTIN_PRESET_IDS, PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
+import type { CommandPreset } from '../../src/shared/types.ts'
+
+const dirs: string[] = []
+const makeDir = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-cli-detect-'))
+  dirs.push(dir)
+  return dir
+}
+
+const writeExecutable = (dir: string, name: string, mode = 0o755) => {
+  const file = join(dir, name)
+  writeFileSync(file, '#!/bin/sh\nexit 0\n')
+  chmodSync(file, mode)
+  return file
+}
+
+const makePreset = (overrides: Partial<CommandPreset> & { id: string }): CommandPreset => ({
+  base_preset_id: null,
+  display_name: overrides.id,
+  command: overrides.id,
+  args: [],
+  env: {},
+  is_builtin: false,
+  created_at: 0,
+  updated_at: 0,
+  ...overrides,
+})
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+})
+
+describe('extractExecutableToken', () => {
+  it('extracts the first executable token across quoting, env prefixes, shells, and separators', () => {
+    expect(extractExecutableToken('claude')).toBe('claude')
+    expect(extractExecutableToken('  kimi --auto -m k2  ')).toBe('kimi')
+    expect(extractExecutableToken('"/opt/My Tools/claude" --resume')).toBe('/opt/My Tools/claude')
+    expect(extractExecutableToken("'/usr/local/bin/codex' exec")).toBe('/usr/local/bin/codex')
+    expect(extractExecutableToken('FOO=1 BAR="a b" claude --flag')).toBe('claude')
+    expect(extractExecutableToken('env -u FOO BAR=2 wrapper-cli claude')).toBe('wrapper-cli')
+    expect(extractExecutableToken('sh -c "gemini --yolo"')).toBe('gemini')
+    expect(extractExecutableToken('cmd /c "qwen --yolo"')).toBe('qwen')
+    expect(extractExecutableToken('powershell -Command "& opencode"')).toBe('opencode')
+    expect(extractExecutableToken('agy --flag && echo done')).toBe('agy')
+    expect(extractExecutableToken('C:\\Tools\\claude.cmd --x')).toBe('C:\\Tools\\claude.cmd')
+  })
+
+  it('returns null when no executable token can be determined', () => {
+    expect(extractExecutableToken('')).toBeNull()
+    expect(extractExecutableToken('   ')).toBeNull()
+    expect(extractExecutableToken('FOO=1 BAR=2')).toBeNull()
+    expect(extractExecutableToken('env -i')).toBeNull()
+    expect(extractExecutableToken('&& claude')).toBeNull()
+  })
+})
+
+describe('CLI_INSTALL_HINTS', () => {
+  it('covers all 7 public CLIs with official public install commands/links only', () => {
+    expect(BUILTIN_PRESET_IDS.sort()).toEqual(
+      ['agy', 'claude', 'codex', 'gemini', 'kimi', 'opencode', 'qwen'].sort()
+    )
+    const officialHosts = new Set([
+      'code.claude.com',
+      'github.com',
+      'code.kimi.com',
+      'antigravity.google',
+      'opencode.ai',
+    ])
+    for (const id of BUILTIN_PRESET_IDS) {
+      const hint = CLI_INSTALL_HINTS[id]
+      if (!hint) throw new Error(`missing install hint for ${id}`)
+      expect(hint, id).not.toMatch(/token|permissions/i)
+      const urls = hint.match(/https?:\/\/[^\s)]+/g) ?? []
+      expect(urls.length, id).toBeGreaterThan(0)
+      for (const url of urls) {
+        expect(officialHosts.has(new URL(url).host), `${id}: ${url}`).toBe(true)
+      }
+    }
+  })
+})
+
+describe('findCliExecutable & buildCliProbeEnv', () => {
+  it.skipIf(process.platform === 'win32')(
+    'requires an executable regular file on POSIX (rejects missing, non-executable, directories)',
+    () => {
+      const binA = makeDir()
+      const binB = makeDir()
+      writeExecutable(binA, 'noexec', 0o644)
+      mkdirSync(join(binA, 'adir'))
+      const okPath = writeExecutable(binB, 'mycli')
+      const env = { PATH: [binA, binB].join(delimiter) }
+      expect(findCliExecutable('missing', env, 'linux')).toBeNull()
+      expect(findCliExecutable('noexec', env, 'linux')).toBeNull()
+      expect(findCliExecutable('adir', env, 'linux')).toBeNull()
+      expect(findCliExecutable('mycli', env, 'linux')).toBe(okPath)
+      expect(findCliExecutable(okPath, { PATH: '' }, 'linux')).toBe(okPath)
+      expect(findCliExecutable(join(binA, 'noexec'), { PATH: '' }, 'linux')).toBeNull()
+    }
+  )
+
+  it('resolves Windows PATHEXT (.exe/.cmd/.bat/.ps1) with priority and case-insensitive Path', () => {
+    const binA = makeDir()
+    const binB = makeDir()
+    writeFileSync(join(binA, 'claude.cmd'), '@echo off\r\n')
+    writeFileSync(join(binB, 'claude.exe'), '')
+    writeFileSync(join(binA, 'gemini.bat'), '@echo off\r\n')
+    writeFileSync(join(binA, 'tool.ps1'), 'Write-Output hi\r\n')
+    mkdirSync(join(binA, 'fake.exe'))
+    const env = { Path: `${binA};${binB}`, PATHEXT: '.COM;.EXE;.BAT;.CMD;.PS1' }
+    // Directory order wins across PATH entries (matching CreateProcess / resolveLaunchForPlatform)...
+    expect(findCliExecutable('claude', env, 'win32')).toBe(join(binA, 'claude.cmd'))
+    // ...and within one directory `.exe` takes priority over `.cmd`.
+    writeFileSync(join(binA, 'claude.exe'), '')
+    expect(findCliExecutable('claude', env, 'win32')).toBe(join(binA, 'claude.exe'))
+    expect(findCliExecutable('gemini', env, 'win32')).toBe(join(binA, 'gemini.bat'))
+    expect(findCliExecutable('tool', env, 'win32')).toBe(join(binA, 'tool.ps1'))
+    expect(findCliExecutable('fake', env, 'win32')).toBeNull()
+    expect(findCliExecutable('missing', env, 'win32')).toBeNull()
+  })
+
+  it('composes the probe PATH like buildSpawnEnv minus shim dir and AGENT_STUDIO_* variables', () => {
+    const sep = process.platform === 'win32' ? ';' : ':'
+    const base = {
+      PATH: ['/inh/a', '/inh/b'].join(sep),
+      AGENT_STUDIO_NODE_ID: 'n-secret',
+      AGENT_STUDIO_TOKEN: 'tok',
+      KEEP: '1',
+    }
+    const env = buildCliProbeEnv({
+      userPath: ['/user/bin'].join(sep),
+      extraPath: ['/preset/bin'].join(sep),
+      baseEnv: base,
+      platform: process.platform,
+    })
+    expect(env.AGENT_STUDIO_NODE_ID).toBeUndefined()
+    expect(env.AGENT_STUDIO_TOKEN).toBeUndefined()
+    expect(env.KEEP).toBe('1')
+    expect((env.PATH ?? env.Path ?? '').split(sep)).toEqual([
+      '/user/bin',
+      '/preset/bin',
+      '/inh/a',
+      '/inh/b',
+    ])
+  })
+})
+
+describe('CliAvailability', () => {
+  const posixOnly = it.skipIf(process.platform === 'win32')
+
+  posixOnly(
+    'probes built-ins, aliases (with hint inheritance and env.PATH), and unverifiable commands',
+    async () => {
+      const userBin = makeDir()
+      const presetBin = makeDir()
+      writeExecutable(userBin, 'kimi')
+      writeExecutable(presetBin, 'team-wrapper')
+      const builtinKimi = makePreset({
+        id: 'kimi',
+        display_name: 'Kimi Code',
+        command: 'kimi',
+        is_builtin: true,
+      })
+      const builtinClaude = makePreset({
+        id: 'claude',
+        display_name: 'Claude Code',
+        command: 'claude',
+        is_builtin: true,
+      })
+      const alias = makePreset({
+        id: 'team-claude',
+        base_preset_id: 'claude',
+        command: 'team-wrapper',
+        args: ['--profile', 'fast'],
+        env: { FOO: '1', PATH: presetBin },
+      })
+      const missingAlias = makePreset({
+        id: 'team-codex',
+        base_preset_id: 'codex',
+        command: 'missing-wrapper',
+      })
+      const blank = makePreset({ id: 'blank', command: '   ' })
+      const availability = new CliAvailability({
+        getUserPath: async () => userBin,
+        env: () => ({ PATH: '' }),
+        platform: process.platform,
+      })
+
+      expect(availability.decoratePresets([builtinClaude])[0]).toMatchObject({
+        install_hint: CLI_INSTALL_HINTS.claude,
+      })
+      expect(availability.decoratePresets([builtinClaude])[0]?.installed).toBeUndefined()
+
+      const { presets } = await availability.refreshPresets([
+        builtinKimi,
+        builtinClaude,
+        alias,
+        missingAlias,
+        blank,
+      ])
+      const byId = Object.fromEntries(presets.map((p) => [p.id, p]))
+      expect(byId.kimi).toMatchObject({ installed: true, install_hint: CLI_INSTALL_HINTS.kimi })
+      expect(byId.claude).toMatchObject({
+        installed: false,
+        install_hint: CLI_INSTALL_HINTS.claude,
+      })
+      expect(byId['team-claude']).toMatchObject({
+        installed: true,
+        install_hint: CLI_INSTALL_HINTS.claude,
+      })
+      expect(byId['team-codex']).toMatchObject({
+        installed: false,
+        install_hint: CLI_INSTALL_HINTS.codex,
+      })
+      expect(byId.blank?.installed).toBe(true)
+
+      await expect(
+        availability.assertPresetLaunchable({ preset: builtinClaude, presets: [builtinClaude] })
+      ).rejects.toMatchObject({
+        code: CLI_NOT_INSTALLED_CODE,
+        install_hint: CLI_INSTALL_HINTS.claude,
+      })
+      await expect(
+        availability.assertPresetLaunchable({ preset: alias, presets: [alias] })
+      ).resolves.toBeUndefined()
+    }
+  )
+
+  posixOnly(
+    'honors startup_command tokens, inline PATH, and treats shell builtins as unverifiable',
+    async () => {
+      const bin = makeDir()
+      writeExecutable(bin, 'mycli')
+      const availability = new CliAvailability({
+        getUserPath: async () => '',
+        env: () => ({ PATH: '' }),
+        platform: process.platform,
+      })
+      await expect(
+        availability.assertPresetLaunchable({
+          startupCommand: `PATH=${bin}:$PATH mycli --go`,
+          presets: [],
+          cwd: bin,
+        })
+      ).resolves.toBeUndefined()
+      await expect(
+        availability.assertPresetLaunchable({
+          startupCommand: 'cd /tmp && missing-cli',
+          presets: [],
+          cwd: bin,
+        })
+      ).resolves.toBeUndefined()
+      await expect(
+        availability.assertPresetLaunchable({
+          startupCommand: 'PATH=$CUSTOM_BIN missing-cli',
+          presets: [],
+          cwd: bin,
+        })
+      ).resolves.toBeUndefined()
+      await expect(
+        availability.assertPresetLaunchable({
+          startupCommand: 'claude --resume',
+          presets: [
+            makePreset({
+              id: 'claude',
+              command: 'claude',
+              is_builtin: true,
+              display_name: 'Claude',
+            }),
+          ],
+          cwd: bin,
+        })
+      ).rejects.toBeInstanceOf(CliNotInstalledError)
+    }
+  )
+
+  posixOnly(
+    'caches list probes for a short TTL, bypasses on refresh, and ignores stale refresh races',
+    async () => {
+      const bin = makeDir()
+      let now = 1000
+      const getUserPath = vi.fn(async () => bin)
+      const availability = new CliAvailability({
+        getUserPath,
+        env: () => ({ PATH: '' }),
+        platform: process.platform,
+        ttlMs: 5000,
+        now: () => now,
+      })
+      const codex = makePreset({ id: 'codex', command: 'codex', is_builtin: true })
+      expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(false)
+
+      writeExecutable(bin, 'codex')
+      now += 4000
+      expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(false)
+      now += 2000
+      const afterTtl = await availability.refreshPresets([codex])
+      expect(afterTtl.presets[0]?.installed).toBe(true)
+      expect(afterTtl.changed).toBe(true)
+
+      // refresh bypasses TTL and forces login PATH re-discovery.
+      rmSync(join(bin, 'codex'))
+      now += 100
+      expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(true)
+      const refreshed = await availability.refreshPresets([codex], { refresh: true })
+      expect(refreshed.presets[0]?.installed).toBe(false)
+      expect(getUserPath).toHaveBeenLastCalledWith({ force: true })
+
+      // Start-time assertion never trusts a stale negative cache entry.
+      expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(false)
+      writeExecutable(bin, 'codex')
+      await expect(
+        availability.assertPresetLaunchable({ preset: codex, presets: [codex] })
+      ).resolves.toBeUndefined()
+
+      // A slow earlier refresh must not overwrite a newer refresh result.
+      let releaseSlow = () => {}
+      const slow = new Promise<string>((resolve) => {
+        releaseSlow = () => resolve('')
+      })
+      let call = 0
+      const racing = new CliAvailability({
+        getUserPath: () => {
+          call += 1
+          return call === 1 ? slow : Promise.resolve(bin)
+        },
+        env: () => ({ PATH: '' }),
+        platform: process.platform,
+      })
+      const first = racing.refreshPresets([codex])
+      const second = await racing.refreshPresets([codex])
+      expect(second.presets[0]?.installed).toBe(true)
+      releaseSlow()
+      const firstResult = await first
+      expect(firstResult.changed).toBe(false)
+      expect(racing.decoratePresets([codex])[0]?.installed).toBe(true)
+    }
+  )
+
+  it('maps every built-in preset id to its PUBLIC_CLI_CAPABILITIES command', () => {
+    for (const id of BUILTIN_PRESET_IDS) {
+      expect(PUBLIC_CLI_CAPABILITIES[id]?.command).toBeTruthy()
+    }
+  })
+
+  it('keeps preset commands containing spaces intact (verbatim spawn parity)', async () => {
+    const dir = makeDir()
+    const spacedDir = join(dir, 'My Tools')
+    mkdirSync(spacedDir)
+    const exe = join(spacedDir, process.platform === 'win32' ? 'my cli.cmd' : 'my cli')
+    writeFileSync(exe, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\n')
+    if (process.platform !== 'win32') chmodSync(exe, 0o755)
+    const preset = makePreset({ id: 'spaced', base_preset_id: 'claude', command: exe })
+    const availability = new CliAvailability({
+      getUserPath: async () => '',
+      env: () => ({ PATH: '', PATHEXT: '.COM;.EXE;.BAT;.CMD' }),
+    })
+    expect((await availability.refreshPresets([preset])).presets[0]?.installed).toBe(true)
+    await expect(
+      availability.assertPresetLaunchable({ preset, presets: [preset] })
+    ).resolves.toBeUndefined()
+  })
+
+  it('treats ~, $VAR, attached shell operators, subshells, and builtins in startup_command safely', async () => {
+    const home = makeDir()
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    const bin = join(home, 'bin')
+    mkdirSync(bin)
+    writeFakeExecutableCrossPlatform(bin, 'home-cli')
+    const shellResolve = vi.fn(async () => false)
+    const availability = new CliAvailability({
+      getUserPath: async () => '',
+      env: () => ({ PATH: '' }),
+      shellResolve,
+    })
+    const check = (startupCommand: string) =>
+      availability.assertPresetLaunchable({ startupCommand, presets: [], cwd: home })
+    await expect(check('~/bin/home-cli --go')).resolves.toBeUndefined()
+    await expect(check('$HOME/bin/missing --go')).resolves.toBeUndefined()
+    await expect(check('(cd /work && missing-cli)')).resolves.toBeUndefined()
+    await expect(check('pushd /work && missing-cli')).resolves.toBeUndefined()
+    await expect(check('noglob missing-cli -p "hi?"')).resolves.toBeUndefined()
+    await expect(check('missing-cli; echo hi')).rejects.toMatchObject({
+      code: CLI_NOT_INSTALLED_CODE,
+      command: 'missing-cli',
+    })
+    await expect(check('missing-cli&&echo hi')).rejects.toMatchObject({ command: 'missing-cli' })
+  })
+
+  it('falls back to the login shell for startup_command functions/aliases and keeps fallback hints', async () => {
+    const home = makeDir()
+    const makeAvailability = (result: boolean | null) =>
+      new CliAvailability({
+        getUserPath: async () => '',
+        env: () => ({ PATH: '' }),
+        shellResolve: vi.fn(async () => result),
+      })
+    await expect(
+      makeAvailability(true).assertPresetLaunchable({
+        startupCommand: 'nvm use 22',
+        presets: [],
+        cwd: home,
+      })
+    ).resolves.toBeUndefined()
+    await expect(
+      makeAvailability(null).assertPresetLaunchable({
+        startupCommand: 'rc-wrapper --go',
+        presets: [],
+        cwd: home,
+      })
+    ).resolves.toBeUndefined()
+    await expect(
+      makeAvailability(false).assertNodeLaunchable(
+        {
+          id: 'n-1',
+          preset_id: 'team-claude',
+          startup_command: 'missing-wrapper --other',
+          cwd: home,
+        } as never,
+        {
+          command: '/bin/sh',
+          args: ['-lic', 'missing-wrapper --other'],
+          env: {},
+          brand: 'claude',
+          capabilities: PUBLIC_CLI_CAPABILITIES.claude ?? null,
+          freshSessionId: null,
+        }
+      )
+    ).rejects.toMatchObject({
+      code: CLI_NOT_INSTALLED_CODE,
+      install_hint: CLI_INSTALL_HINTS.claude,
+    })
+  })
+
+  it('lets a forced refresh win over an overlapping non-forced preset.list', async () => {
+    const bin = makeDir()
+    writeFakeExecutableCrossPlatform(bin, 'codex')
+    let releaseForced = () => {}
+    const forcedPath = new Promise<string>((resolve) => {
+      releaseForced = () => resolve(bin)
+    })
+    const availability = new CliAvailability({
+      getUserPath: (opts) => (opts?.force ? forcedPath : Promise.resolve('')),
+      env: () => ({ PATH: '' }),
+    })
+    const codex = makePreset({ id: 'codex', command: 'codex', is_builtin: true })
+    const forced = availability.refreshPresets([codex], { refresh: true })
+    const plain = await availability.refreshPresets([codex])
+    expect(plain.changed).toBe(false)
+    releaseForced()
+    const result = await forced
+    expect(result.presets[0]?.installed).toBe(true)
+    expect(result.changed).toBe(true)
+    expect(availability.decoratePresets([codex])[0]?.installed).toBe(true)
+  })
+})
+
+const writeFakeExecutableCrossPlatform = (dir: string, base: string) => {
+  const file = join(dir, process.platform === 'win32' ? `${base}.cmd` : base)
+  writeFileSync(file, process.platform === 'win32' ? '@echo off\r\n' : '#!/bin/sh\nexit 0\n')
+  if (process.platform !== 'win32') chmodSync(file, 0o755)
+  return file
+}
+
+describe('discoverUserPath({ force })', () => {
+  it.skipIf(process.platform === 'win32')(
+    'caches login PATH until force re-runs shell discovery',
+    async () => {
+      vi.resetModules()
+      const home = makeDir()
+      const pathFile = join(home, 'fake-path.txt')
+      const dirA = makeDir()
+      const dirB = makeDir()
+      writeFileSync(pathFile, dirA)
+      const shell = join(home, 'fake-shell.sh')
+      writeFileSync(shell, `#!/bin/sh\ncat "${pathFile}"\n`)
+      chmodSync(shell, 0o755)
+      vi.stubEnv('HOME', home)
+      vi.stubEnv('SHELL', shell)
+      const { discoverUserPath } = await import('../../src/kernel/paths.ts')
+      expect((await discoverUserPath()).split(delimiter)).toContain(dirA)
+      writeFileSync(pathFile, dirB)
+      const cached = (await discoverUserPath()).split(delimiter)
+      expect(cached).toContain(dirA)
+      expect(cached).not.toContain(dirB)
+      const forced = (await discoverUserPath({ force: true })).split(delimiter)
+      expect(forced).toContain(dirB)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'dedupes concurrent non-forced login shell discoveries',
+    async () => {
+      vi.resetModules()
+      const home = makeDir()
+      const dirA = makeDir()
+      const countFile = join(home, 'count.txt')
+      writeFileSync(countFile, '')
+      const shell = join(home, 'slow-shell.sh')
+      writeFileSync(
+        shell,
+        `#!/bin/sh\necho x >> "${countFile}"\nsleep 0.2\nprintf "%s" "${dirA}"\n`
+      )
+      chmodSync(shell, 0o755)
+      vi.stubEnv('HOME', home)
+      vi.stubEnv('SHELL', shell)
+      const { discoverUserPath } = await import('../../src/kernel/paths.ts')
+      const results = await Promise.all([
+        discoverUserPath(),
+        discoverUserPath(),
+        discoverUserPath(),
+      ])
+      expect(results.every((p) => p.split(delimiter).includes(dirA))).toBe(true)
+      const { readFileSync } = await import('node:fs')
+      expect(readFileSync(countFile, 'utf8').trim().split('\n')).toHaveLength(1)
+    }
+  )
+})

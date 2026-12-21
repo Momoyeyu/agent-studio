@@ -1,4 +1,6 @@
+import { CLI_NOT_INSTALLED_CODE } from '../shared/cli-installation.ts'
 import { stripAnsi } from './ansi.ts'
+import { readRpcErrorFields } from './rpc-error.ts'
 
 export interface SpawnErrorClassification {
   kind: 'local_service' | 'model_or_config' | 'transient' | 'unknown'
@@ -127,6 +129,9 @@ const isTransientFailure = (text: string, status?: number): boolean => {
 
 export const classifySpawnError = (err: unknown): SpawnErrorClassification => {
   const { message, searchText, status } = extractErrorDetails(err)
+  if (readRpcErrorFields(err).code === CLI_NOT_INSTALLED_CODE) {
+    return { kind: 'unknown', retryable: false, message }
+  }
   if (isLocalServiceFailure(searchText)) {
     return { kind: 'local_service', retryable: false, message, recoveryHint: LOCAL_SERVICE_HINT }
   }

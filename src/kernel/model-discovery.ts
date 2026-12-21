@@ -297,6 +297,24 @@ export const createSessionModelCatalog = (
   }
 }
 
+export const backfillStaticNodeModels = (
+  db: StudioDb,
+  probed: Set<string>,
+  nodes: AgentNode[],
+  presets: CommandPreset[]
+): void => {
+  for (const node of nodes) {
+    if (probed.has(node.id)) continue
+    probed.add(node.id)
+    if (node.detected_model || node.detected_model_source) continue
+    const detected = detectStaticNodeModel(db, node, presets)
+    if (!detected) continue
+    db.updateNode(node.id, { detected_model: detected, detected_model_source: 'config' })
+    node.detected_model = detected
+    node.detected_model_source = 'config'
+  }
+}
+
 export const detectStaticNodeModel = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'startup_command'>,

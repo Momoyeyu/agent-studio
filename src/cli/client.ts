@@ -1,3 +1,15 @@
+export class StudioCliRpcError extends Error {
+  readonly code?: string
+  readonly install_hint?: string
+
+  constructor(message: string, fields: { code?: string; install_hint?: string } = {}) {
+    super(message)
+    this.name = 'StudioCliRpcError'
+    if (fields.code) this.code = fields.code
+    if (fields.install_hint) this.install_hint = fields.install_hint
+  }
+}
+
 export const rpc = async <T = unknown>(
   method: string,
   body: Record<string, unknown> = {}
@@ -17,9 +29,18 @@ export const rpc = async <T = unknown>(
     },
     body: JSON.stringify(body),
   })
-  const payload = (await res.json()) as { ok: boolean; data?: T; error?: string }
+  const payload = (await res.json()) as {
+    ok: boolean
+    data?: T
+    error?: string
+    code?: string
+    install_hint?: string
+  }
   if (!res.ok || !payload.ok) {
-    throw new Error(payload.error ?? `Request failed (${res.status})`)
+    throw new StudioCliRpcError(payload.error ?? `Request failed (${res.status})`, {
+      code: payload.code,
+      install_hint: payload.install_hint,
+    })
   }
   return payload.data as T
 }

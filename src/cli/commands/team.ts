@@ -23,6 +23,8 @@ interface PresetSummary {
   command: string
   args: string[]
   base_preset_id: string | null
+  installed?: boolean
+  install_hint?: string
 }
 
 interface InboxMessage {
@@ -60,13 +62,20 @@ const tasks: CommandHandler = async ({ out }) => {
   out(data, () => printProjectTasks(data))
 }
 
-const listPresets: CommandHandler = async ({ out }) => {
-  const presets = await rpc<PresetSummary[]>('preset.list')
+const listPresets: CommandHandler = async ({ flags, out }) => {
+  const presets = await rpc<PresetSummary[]>(
+    'preset.list',
+    flags.refresh === true ? { refresh: true } : {}
+  )
   out(presets, () => {
     for (const p of presets) {
       const cmd = [p.command, ...p.args].join(' ')
       const base = p.base_preset_id ? ` (inherits ${p.base_preset_id})` : ''
-      console.log(`${p.id.padEnd(18)} ${cmd}${base}`)
+      const missing = p.installed === false ? ' [not installed]' : ''
+      console.log(`${p.id.padEnd(18)} ${cmd}${base}${missing}`)
+      if (p.installed === false && p.install_hint) {
+        console.log(`${' '.repeat(19)}${p.install_hint}`)
+      }
     }
   })
 }

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CliAvailability } from '../../src/kernel/cli-availability.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { createInitialViewportGate } from '../../src/kernel/initial-viewport.ts'
@@ -190,6 +191,11 @@ describe('cold-start auto-recovery initial viewport handshake', () => {
       autoRestore: true,
       initialViewportWaitMs,
       recoveryOptions: { concurrency: 2, staggerMs: 0 },
+      // PTY spawn is stubbed below; skip host CLI install probing so CI needs no real CLIs.
+      cliAvailability: new CliAvailability({
+        getUserPath: async () => '',
+        probeExecutable: () => '/fake/cli',
+      }),
     })
     kernels.push(kernel)
     const supervisor = stubSupervisor(kernel.pty)

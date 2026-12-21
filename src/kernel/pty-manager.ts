@@ -1,9 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { appendFileSync } from 'node:fs'
 import { normalizePtyExitCode } from '../shared/node-status.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
+import type { CliAvailability } from './cli-availability.ts'
 import type { StudioDb } from './db.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
@@ -13,8 +13,9 @@ import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { createSpawnFaultHandler, type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
 import { createLiveNode, waitForLiveExit } from './pty-live-node.ts'
 import { PtyOutputPipeline } from './pty-output.ts'
-import { buildSpawnEnv, isPidAlive, PtyProcessSupervisor } from './pty-process.ts'
+import { isPidAlive, PtyProcessSupervisor } from './pty-process.ts'
 import { PtyReadinessMonitor } from './pty-readiness.ts'
+import { assertCliInstalledForStart, preparePreSpawn } from './pty-start-preflight.ts'
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
@@ -25,7 +26,6 @@ import {
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
 import { blockSessionLaunchIfNeeded, clearSpawnFaultAfterSpawn } from './session-issue.ts'
-import { prepareSessionLaunch, type SessionLaunchDeps } from './session-launch.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
 import { SpawnScheduler, type SpawnSchedulerOptions } from './spawn-scheduler.ts'
 import {
@@ -58,6 +58,7 @@ export class PtyManager {
   private nodeSizes = new Map<string, { cols: number; rows: number }>()
   private lastKnownSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
   private readonly syncViewportWidth = createViewportWidthSync(this)
+  private readonly cliAvailability?: CliAvailability
 
   constructor(
     private readonly db: StudioDb,
@@ -65,8 +66,9 @@ export class PtyManager {
     private readonly getEnvForNode: (
       node: AgentNode
     ) => Record<string, string> | Promise<Record<string, string>>,
-    options: { spawnScheduler?: SpawnSchedulerOptions } = {}
+    options: { spawnScheduler?: SpawnSchedulerOptions; cliAvailability?: CliAvailability } = {}
   ) {
+    this.cliAvailability = options.cliAvailability
     this.processes = new PtyProcessSupervisor({
       onSpawnFault: createSpawnFaultHandler(db, this.lifecycle, events.onNodesChanged),
     })
@@ -362,31 +364,28 @@ export class PtyManager {
   ): Promise<void> {
     const nodeId = node.id
     if (this.reuseRunningProcess(node)) return
+    await assertCliInstalledForStart(this.lifecycle, this.cliAvailability, node, launch, guard)
     let abortPrepared: (() => void) | null = null
 
     try {
-      if (!existsSync(node.cwd)) throw new Error(`工作目录不存在：${node.cwd}`)
-      const logPath = this.output.logPathFor(node)
-      mkdirSync(dirname(logPath), { recursive: true })
-
-      const liveRef: { current: LiveNode | null } = { current: null }
-      const launchDeps: SessionLaunchDeps = {
-        db: this.db,
-        sessions: this.sessions,
-        liveNodes: this.liveNodes,
-        onNodesChanged: this.events.onNodesChanged,
-      }
-      const prepared = prepareSessionLaunch(launchDeps, node, launch, liveRef, guard, options)
+      const preSpawn = await preparePreSpawn(
+        {
+          db: this.db,
+          sessions: this.sessions,
+          liveNodes: this.liveNodes,
+          onNodesChanged: this.events.onNodesChanged,
+          getEnvForNode: this.getEnvForNode,
+          logPathFor: (target) => this.output.logPathFor(target),
+          clearGuard: () => this.lifecycle.clear(nodeId, guard.incarnation),
+        },
+        node,
+        launch,
+        guard,
+        options
+      )
+      if (!preSpawn) return
+      const { logPath, liveRef, prepared, abortPreSpawn, env } = preSpawn
       abortPrepared = prepared.abort
-      const abortPreSpawn = () => {
-        prepared.abort()
-        this.lifecycle.clear(nodeId, guard.incarnation)
-      }
-      const env = await buildSpawnEnv(await this.getEnvForNode(node), launch.env)
-      if (!guard.isCurrent()) {
-        abortPreSpawn()
-        return
-      }
       const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
       const proc = await this.processes.spawn({
         nodeId: node.id,

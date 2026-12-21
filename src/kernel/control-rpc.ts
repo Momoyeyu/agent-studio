@@ -315,7 +315,8 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
   },
   'terminal.history': (ctx, body, deps) =>
     deps.service.pty.getSnapshotAsync(resolveScopedNode(ctx, body, deps)),
-  'preset.list': (_ctx, _body, { service }) => service.db.listPresets(),
+  'preset.list': (_ctx, body, { service }) =>
+    service.listPresetsWithAvailability({ refresh: optionalBoolean(body.refresh) }),
   'preset.models': (_ctx, body, { service }) => {
     const ref = String(body.id ?? body.preset_id ?? body.preset ?? '')
     const { preset } = resolvePreset(service.db, ref)
