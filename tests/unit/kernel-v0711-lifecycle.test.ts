@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
 const tempDirs: string[] = []
@@ -30,12 +31,18 @@ const insertLegacyNode = (db: StudioDb, dir: string, sessionId: string): void =>
 
 const bindService = (db: StudioDb) => {
   const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
-  const live = new Set<string>()
+  let incarnation = 0
   const startSpy = vi.fn(async (nodeId: string) => {
-    live.add(nodeId)
+    incarnation += 1
+    pty.liveNodes.set(nodeId, {
+      nodeId,
+      incarnation,
+      status: 'idle',
+      userStopped: false,
+    } as LiveNode)
   })
   const stopSpy = vi.fn(async (nodeId: string) => {
-    live.delete(nodeId)
+    pty.liveNodes.delete(nodeId)
   })
   const submitSpy = vi.fn(
     async (_nodeId: string, _text: string, options?: { onDelivered?: () => void }) => {
@@ -46,8 +53,10 @@ const bindService = (db: StudioDb) => {
   pty.start = startSpy
   pty.stop = stopSpy
   pty.submitPrompt = submitSpy
-  pty.isLive = (nodeId: string) => live.has(nodeId)
-  pty.waitUntilReadyForRecovery = vi.fn(async () => ({ ready: true, incarnation: 1 }))
+  pty.waitUntilReadyForRecovery = vi.fn(async (nodeId: string) => ({
+    ready: true,
+    incarnation: pty.liveNodes.get(nodeId)?.incarnation ?? 0,
+  }))
   const service = new StudioService(db, pty, {
     projects: () => {},
     tasks: () => {},
