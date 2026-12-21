@@ -8,6 +8,7 @@ import type {
   StudioEvent,
   Task,
 } from '../../shared/types.ts'
+import type { CliInstallJob, CliInstallStudioEvent } from './cli-install-types.ts'
 
 import { isNodeLiveStatus, isSameNode, reconcileNodesEvent } from './store-nodes.ts'
 import {
@@ -78,6 +79,7 @@ export interface StoreEventHandlers {
   notifyTerminal: (nodeId: string, data: string, endOffset: number, bootId?: string) => void
   notifyNodeLifecycle?: (nodeId: string, live: boolean | null) => void
   notifyDraftRestored?: (payload: DraftRestoredPayload) => void
+  notifyCliInstall?: (job: CliInstallJob) => void
   refreshReports: (taskId: string) => void
   pruneReportsForTasks: (removedTaskIds: Set<string>) => void
   syncPrunedMemory: (projects: Project[], tasks: Task[], nodes: AgentNode[]) => void
@@ -250,7 +252,7 @@ const applyInteractionEvent = (
 
 export const dispatchStudioEvent = (
   collections: StoreCollections,
-  event: StudioEvent,
+  event: StudioEvent | CliInstallStudioEvent,
   handlers: StoreEventHandlers
 ): void => {
   switch (event.type) {
@@ -293,6 +295,9 @@ export const dispatchStudioEvent = (
       break
     case 'draft_restored':
       handlers.notifyDraftRestored?.(event)
+      break
+    case 'cli_install':
+      handlers.notifyCliInstall?.(event.job)
       break
   }
 }
