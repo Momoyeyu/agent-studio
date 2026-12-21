@@ -31,12 +31,12 @@ describe('formatInterruptResult CLI output', () => {
     expect(
       formatInterruptResult({
         ...base,
-        interrupt: 'queued',
-        delivery: 'queued',
+        interrupt: 'blocked',
+        delivery: 'failed',
         reason: 'pasted_before_blocker',
       })
     ).toBe(
-      'Queued for worker (n-1234): interactive prompt opened after paste; text left unsubmitted in the CLI input box'
+      'Interrupt failed for worker (n-1234): message pasted but not submitted; check the terminal before retrying'
     )
     expect(formatInterruptResult({ ...base, interrupt: 'not_running' })).toBe(
       'worker (n-1234) is not running (no active turn to interrupt)'

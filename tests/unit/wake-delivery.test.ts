@@ -99,13 +99,14 @@ const seed = (db: StudioDb) => {
 }
 
 const makePty = (db: StudioDb) => {
-  const live = new Set<string>()
+  const live = new Map<string, Pick<LiveNode, 'status' | 'incarnation'>>()
   const statusAtStart: Array<NodeStatus | undefined> = []
   const pty: WakeDeliveryDeps['pty'] = {
+    liveNodes: live,
     isLive: (id) => live.has(id),
     start: vi.fn(async (id: string) => {
       statusAtStart.push(db.getNode(id)?.status)
-      live.add(id)
+      live.set(id, { status: 'idle', incarnation: 1 })
     }),
     submitPrompt: vi.fn(async (_id: string, _text: string, options) => {
       options?.onDelivered?.()
@@ -154,7 +155,7 @@ describe('WakeDelivery on-demand lifecycle', () => {
     pty.start = vi.fn(async (id: string) => {
       statusAtStart.push(db.getNode(id)?.status)
       await startGate.promise
-      live.add(id)
+      live.set(id, { status: 'idle', incarnation: 1 })
     })
     pty.waitUntilReadyForRecovery = vi.fn(() => readyGate.promise)
     const { delivery } = makeDelivery(db, pty)
@@ -175,6 +176,55 @@ describe('WakeDelivery on-demand lifecycle', () => {
     await expect(second).resolves.toMatchObject({ delivery: 'delivered' })
     expect(pty.submitPrompt).toHaveBeenCalledTimes(2)
     expect(db.getNode(worker.id)?.user_stopped).toBe(0)
+  })
+
+  it.each([
+    'selection',
+    'chat',
+  ])('shares the spawn but not the readiness policy, %s first', async (first) => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const { pty, live } = makePty(db)
+    const { delivery } = makeDelivery(db, pty)
+    const start = deferred<void>()
+    const ready = deferred<{ ready: false; incarnation: number; reason: 'interaction' }>()
+    vi.mocked(pty.start).mockImplementation(async (id) => {
+      await start.promise
+      live.set(id, { status: 'starting', incarnation: 1 })
+    })
+    vi.mocked(pty.waitUntilReadyForRecovery).mockReturnValue(ready.promise)
+    const select = () => delivery.wake(worker.id, { allowSessionIssue: true, waitReady: false })
+    const send = () => sendVia(db, delivery, worker, null, 'user')
+    const selected = first === 'selection' ? select() : null
+    const chat = send()
+    const selection = selected ?? select()
+    start.resolve()
+    await expect(selection).resolves.toEqual({ ok: true })
+    expect(pty.start).toHaveBeenCalledTimes(1)
+    expect(pty.waitUntilReadyForRecovery).toHaveBeenCalledTimes(1)
+    expect(pty.submitPrompt).not.toHaveBeenCalled()
+    expect(delivery.isWaking(worker.id)).toBe(true)
+    ready.resolve({ ready: false, incarnation: 1, reason: 'interaction' })
+    await expect(chat).resolves.toMatchObject({ delivery: 'failed', reason: 'interaction' })
+    expect(db.listMessages(worker.task_id, worker.id)[0]?.delivery).toBe('failed')
+    expect(pty.submitPrompt).not.toHaveBeenCalled()
+    expect(delivery.isWaking(worker.id)).toBe(false)
+  })
+
+  it('waits for a selected node still starting and never submits to a replacement PTY', async () => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const { pty, live } = makePty(db)
+    const { delivery } = makeDelivery(db, pty)
+    live.set(worker.id, { status: 'starting', incarnation: 1 })
+    vi.mocked(pty.waitUntilReadyForRecovery).mockImplementation(async () => {
+      live.set(worker.id, { status: 'idle', incarnation: 2 })
+      return { ready: true, incarnation: 1 }
+    })
+    const result = await sendVia(db, delivery, worker, null, 'user')
+    expect(result).toMatchObject({ delivery: 'failed', reason: 'stopped' })
+    expect(pty.start).not.toHaveBeenCalled()
+    expect(pty.submitPrompt).not.toHaveBeenCalled()
   })
 
   it('ignores legacy user_stopped=1 rows and wakes for both agent and human sends', async () => {
@@ -259,7 +309,7 @@ describe('WakeDelivery on-demand lifecycle', () => {
     })
   })
 
-  it('buffers terminal input FIFO up to 4KB during wake and clears with a notice on failure', async () => {
+  it('buffers exactly 4096 UTF-8 bytes FIFO during wake and clears with a notice on failure', async () => {
     const db = newDb()
     const { worker } = seed(db)
     const readyGate = deferred<{ ready: boolean; incarnation: number }>()
@@ -268,17 +318,16 @@ describe('WakeDelivery on-demand lifecycle', () => {
     const { delivery } = makeDelivery(db, pty)
 
     const pending = [
-      delivery.sendTerminalInput(worker.id, 'x'.repeat(2000)),
-      delivery.sendTerminalInput(worker.id, 'y'.repeat(2000)),
-      delivery.sendTerminalInput(worker.id, 'z'.repeat(2000)),
+      delivery.sendTerminalInput(worker.id, '测'.repeat(1365)),
+      delivery.sendTerminalInput(worker.id, '\r'),
     ]
     await Promise.resolve()
     expect(pty.writeInput).not.toHaveBeenCalled()
     readyGate.resolve({ ready: true, incarnation: 1 })
     await Promise.all(pending)
     expect(pty.writeInput).toHaveBeenCalledTimes(2)
-    expect(pty.writeInput).toHaveBeenNthCalledWith(1, worker.id, 'y'.repeat(2000))
-    expect(pty.writeInput).toHaveBeenNthCalledWith(2, worker.id, 'z'.repeat(2000))
+    expect(pty.writeInput).toHaveBeenNthCalledWith(1, worker.id, '测'.repeat(1365))
+    expect(pty.writeInput).toHaveBeenNthCalledWith(2, worker.id, '\r')
 
     pty.writeInput = vi.fn()
     db.updateNode(worker.id, { session_issue: 'missing_transcript' })
@@ -291,6 +340,59 @@ describe('WakeDelivery on-demand lifecycle', () => {
       expect.objectContaining({ id: worker.id }),
       expect.stringContaining('session_issue:missing_transcript')
     )
+  })
+
+  it.each([
+    'x'.repeat(4096),
+    '界'.repeat(1366),
+    `\x1b[200~${'x'.repeat(8192)}\x1b[201~`,
+  ])('rejects the whole overflowing wake batch, including trailing Enter, case %#', async (paste) => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const { delivery, pty } = makeDelivery(db)
+    const selection = delivery.wake(worker.id, { allowSessionIssue: true, waitReady: false })
+    const writes = [paste, '\r'].map((chunk) => delivery.sendTerminalInput(worker.id, chunk))
+    const results = await Promise.allSettled(writes)
+    await selection
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected'])
+    expect(pty.writeInput).not.toHaveBeenCalled()
+    expect(pty.appendNotice).toHaveBeenCalledTimes(1)
+    expect(pty.appendNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ id: worker.id }),
+      expect.stringMatching(/4096.*未发送/)
+    )
+    expect(delivery.isWaking(worker.id)).toBe(false)
+    await delivery.sendTerminalInput(worker.id, 'new')
+    expect(pty.writeInput).toHaveBeenCalledExactlyOnceWith(worker.id, 'new')
+  })
+
+  it('never drains a replacement batch when the previous wake settles late', async () => {
+    vi.useFakeTimers()
+    const db = newDb()
+    const { worker } = seed(db)
+    const { pty, live } = makePty(db)
+    const { delivery } = makeDelivery(db, pty)
+    const first = deferred<{ ready: boolean; incarnation: number }>()
+    const second = deferred<{ ready: boolean; incarnation: number }>()
+    vi.mocked(pty.waitUntilReadyForRecovery)
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const previous = delivery.sendTerminalInput(worker.id, 'old')
+    await vi.advanceTimersByTimeAsync(0)
+    delivery.cancel(worker.id)
+    live.delete(worker.id)
+    vi.mocked(pty.start).mockImplementationOnce(async (id) => {
+      live.set(id, { status: 'idle', incarnation: 2 })
+    })
+    const next = delivery.sendTerminalInput(worker.id, 'new')
+    await vi.advanceTimersByTimeAsync(0)
+    first.resolve({ ready: true, incarnation: 1 })
+    await expect(previous).rejects.toThrow('未发送')
+    expect(pty.writeInput).not.toHaveBeenCalled()
+    expect(pty.appendNotice).not.toHaveBeenCalled()
+    second.resolve({ ready: true, incarnation: 2 })
+    await expect(next).resolves.toEqual({ ok: true })
+    expect(pty.writeInput).toHaveBeenCalledExactlyOnceWith(worker.id, 'new')
   })
 
   it('blocks terminal input on spawn_fault nodes, keeps the issue, and writes a clear unsent notice', async () => {
@@ -373,11 +475,52 @@ describe('WakeDelivery on-demand lifecycle', () => {
     }
   })
 
+  it.each([
+    true,
+    false,
+  ])('fails a pasted but unsubmitted message, interrupt=%s', async (interrupt) => {
+    const db = newDb()
+    const { leader, worker } = seed(db)
+    const { pty, live } = makePty(db)
+    live.set(worker.id, { status: 'running', incarnation: 1 })
+    const { delivery } = makeDelivery(db, pty)
+    vi.mocked(pty.submitPrompt).mockImplementationOnce(async (_id, _text, options) => {
+      options?.onOutcome?.({
+        delivery: 'queued',
+        reason: 'pasted_before_blocker',
+        written: true,
+      })
+      return 'queued'
+    })
+    const message = db.insertMessage({
+      task_id: worker.task_id,
+      from_node_id: interrupt ? leader.id : null,
+      to_node_id: worker.id,
+      kind: interrupt ? 'send' : 'user',
+      body: 'check terminal',
+    })
+    const result = await delivery.deliverMessage({
+      target: worker,
+      messageId: message.id,
+      fromNode: interrupt ? leader : null,
+      kind: message.kind,
+      payload: message.body,
+      interrupt,
+    })
+    expect(result).toMatchObject({ delivery: 'failed', reason: 'pasted_before_blocker' })
+    expect(result.interrupt).toBe(interrupt ? 'blocked' : undefined)
+    expect(db.listMessages(worker.task_id, worker.id)[0]).toMatchObject({
+      delivery: 'failed',
+      delivered_at: null,
+    })
+    expect(pty.submitPrompt).toHaveBeenCalledOnce()
+  })
+
   it('maps interrupt outcomes truthfully and keeps DB delivery consistent for still_busy vs deferred', async () => {
     const db = newDb()
     const { leader, worker } = seed(db)
     const { pty, live } = makePty(db)
-    live.add(worker.id)
+    live.set(worker.id, { status: 'idle', incarnation: 1 })
     const { delivery } = makeDelivery(db, pty)
     const target = db.getNode(worker.id) ?? worker
 
