@@ -351,7 +351,7 @@ export class HandoffCoordinator {
       this.setState({ ...current, ...patch, updated_at: Date.now() })
     }
     const settle = (status: 'delivered' | 'failed', error?: unknown) => {
-      if (status === 'delivered') clearPendingHandoff(host.db, state.node_id)
+      if (status === 'delivered') clearPendingHandoff(host.db, state.node_id, messageId)
       try {
         host.db.setMessageDelivery(messageId, status)
         host.emit.nodes(state.task_id)
