@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useToast } from '@/ui'
 import { WorkspaceAmbientLayer } from './components/WorkspaceAmbientLayer.tsx'
 import { preloadWorkspaceDialogs, WorkspaceContent } from './components/WorkspaceContent.tsx'
@@ -20,6 +20,7 @@ import { useWorkspaceShortcuts } from './hooks/useWorkspaceShortcuts.ts'
 import { useWorkspaceToasts } from './hooks/useWorkspaceToasts.ts'
 import { useRendererDecisionNotifications } from './notifications/renderer-decision-notifications.ts'
 import { useStudioStore } from './store.ts'
+import { bindCliInstallToast } from './store-cli-install.ts'
 import { useTheme } from './theme.ts'
 
 const WORKSPACE_PRELOADERS = [loadTerminalView, loadSettingsView, preloadWorkspaceDialogs]
@@ -30,6 +31,7 @@ export const App = () => {
   // After useStudioStore so the store drains pre-mount buffered Kernel events first.
   useRendererDecisionNotifications()
   const toast = useToast()
+  useEffect(() => bindCliInstallToast(toast), [toast])
   const dialogs = useWorkspaceDialogs()
   const theme = useTheme()
   const settings = useSettingsView()

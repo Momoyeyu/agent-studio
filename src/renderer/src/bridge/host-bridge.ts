@@ -34,6 +34,7 @@ import type {
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
+import type { CliInstallAction, CliInstallJob } from '../cli-install-types.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
@@ -59,7 +60,7 @@ export const normalizeHostPlatform = (platform: string): HostPlatform => {
   return 'linux'
 }
 
-/** Exact 69-member renderer capability surface (`02-agent-studio-bridge.d.ts` + `readClipboardText` + `listPresets`). */
+/** Exact 71-member renderer capability surface (`02-agent-studio-bridge.d.ts` + `readClipboardText` + `listPresets` + CLI install). */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
@@ -113,6 +114,8 @@ export interface AgentStudioBridge {
   upsertPreset: (input: CommandPresetInput) => Promise<CommandPreset>
   deletePreset: (id: string) => Promise<void>
   listPresets: (input?: { refresh?: boolean }) => Promise<CommandPreset[]>
+  installPreset: (id: string, action?: CliInstallAction) => Promise<CliInstallJob>
+  listPresetInstalls: () => Promise<CliInstallJob[]>
   listModels: (id: string) => Promise<PresetModelsResult>
   getSkillStatus: () => Promise<SkillStatus>
   installSkill: () => Promise<SkillStatus>

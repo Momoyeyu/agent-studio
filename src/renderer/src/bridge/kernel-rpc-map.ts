@@ -29,6 +29,7 @@ import type {
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
+import type { CliInstallAction, CliInstallJob } from '../cli-install-types.ts'
 
 export type KernelRpcCall = <T>(method: string, body?: Record<string, unknown>) => Promise<T>
 
@@ -117,6 +118,9 @@ const createTerminalPresetApi = (call: KernelRpcCall) => ({
   deletePreset: (id: string) => call<void>('preset.delete', { id }),
   listPresets: (input?: { refresh?: boolean }) =>
     call<CommandPreset[]>('preset.list', input?.refresh ? { refresh: true } : {}),
+  installPreset: (id: string, action?: CliInstallAction) =>
+    call<CliInstallJob>('preset.install', action ? { id, action } : { id }),
+  listPresetInstalls: () => call<CliInstallJob[]>('preset.installStatus', {}),
   listModels: (id: string) => call<PresetModelsResult>('preset.models', { id }),
   getSkillStatus: () => call<SkillStatus>('skill.status', {}),
   installSkill: () => call<SkillStatus>('skill.install', {}),
@@ -164,7 +168,7 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 52 Kernel HTTP RPC members of `AgentStudioBridge` (51 pass-through routes + whitelisted
+ * The 54 Kernel HTTP RPC members of `AgentStudioBridge` (53 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
  * Kernel control RPC contract exactly; reports keep camelCase keys.
  */
