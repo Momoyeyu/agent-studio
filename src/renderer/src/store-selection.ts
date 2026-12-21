@@ -12,7 +12,11 @@ import {
   type SelectionTarget,
   serializeSelectionMemory,
 } from './selection-memory.ts'
-import { insertCreatedTask, type StoreCollections } from './store-events.ts'
+import {
+  insertCreatedTask,
+  type StoreCollections,
+  upsertTaskInCollections,
+} from './store-events.ts'
 
 const readStoredSelectionMemory = (): SelectionMemory => {
   try {
@@ -60,11 +64,9 @@ export const useSelectionMemory = () => {
 type SelectionMemoryAccess = ReturnType<typeof useSelectionMemory>
 
 interface SelectionState {
-  projectId: string | null
+  projectId: string | null | undefined
   taskId: string | null
   nodeId: string | null
-  projectTasks: Task[]
-  taskNodes: AgentNode[]
   setProjectId: (id: string | null) => void
   setTaskId: (id: string | null) => void
   setNodeId: (id: string | null) => void
@@ -82,8 +84,6 @@ export const useSelectionSync = (
     projectId: selectedProjectId,
     taskId: selectedTaskId,
     nodeId: selectedNodeId,
-    projectTasks,
-    taskNodes,
     setProjectId,
     setTaskId,
     setNodeId,
@@ -92,10 +92,24 @@ export const useSelectionSync = (
 
   useEffect(() => {
     if (!ready) return
-    if (selectedProjectId && projects.some((p) => p.id === selectedProjectId)) return
-    const nextProjectId = projects[0]?.id ?? null
     const current = getMemory()
-    const target = resolveProjectSelection(nextProjectId, tasks, nodes, current)
+    const selectedTask = tasks.find(({ id }) => id === selectedTaskId)
+    let projectId = selectedProjectId
+    if (projectId === undefined) {
+      projectId = tasks.some((task) => task.project_id === null) ? null : (projects[0]?.id ?? null)
+    }
+    if (!selectedTask && projectId !== null && !projects.some(({ id }) => id === projectId)) {
+      projectId = null
+    }
+    const target = selectedTask
+      ? resolveTaskSelection(selectedTask.id, tasks, nodes, current)
+      : resolveProjectSelection(projectId, tasks, nodes, current)
+    if (
+      selectedTask &&
+      nodes.some((node) => node.id === selectedNodeId && node.task_id === selectedTask.id)
+    ) {
+      target.nodeId = selectedNodeId
+    }
     setProjectId(target.projectId)
     setTaskId(target.taskId)
     setNodeId(target.nodeId)
@@ -104,64 +118,14 @@ export const useSelectionSync = (
     ready,
     projects,
     selectedProjectId,
+    selectedTaskId,
+    selectedNodeId,
     tasks,
     nodes,
     commitMemory,
     getMemory,
     setProjectId,
     setTaskId,
-    setNodeId,
-  ])
-
-  useEffect(() => {
-    if (!ready) return
-    const current = getMemory()
-    if (projectTasks.some((t) => t.id === selectedTaskId)) {
-      if (selectedProjectId && selectedTaskId) {
-        commitMemory(rememberTaskForProject(current, selectedProjectId, selectedTaskId))
-      }
-      return
-    }
-    const target = resolveProjectSelection(selectedProjectId, tasks, nodes, current)
-    setTaskId(target.taskId)
-    setNodeId(target.nodeId)
-    commitMemory(rememberTarget(current, target))
-  }, [
-    ready,
-    selectedProjectId,
-    projectTasks,
-    selectedTaskId,
-    tasks,
-    nodes,
-    commitMemory,
-    getMemory,
-    setTaskId,
-    setNodeId,
-  ])
-
-  useEffect(() => {
-    if (!ready) return
-    const current = getMemory()
-    if (taskNodes.some((n) => n.id === selectedNodeId)) {
-      if (selectedTaskId && selectedNodeId) {
-        commitMemory(rememberNodeForTask(current, selectedTaskId, selectedNodeId))
-      }
-      return
-    }
-    const target = resolveTaskSelection(selectedTaskId, tasks, nodes, current)
-    setNodeId(target.nodeId)
-    if (target.taskId && target.nodeId) {
-      commitMemory(rememberNodeForTask(current, target.taskId, target.nodeId))
-    }
-  }, [
-    ready,
-    selectedTaskId,
-    taskNodes,
-    selectedNodeId,
-    tasks,
-    nodes,
-    commitMemory,
-    getMemory,
     setNodeId,
   ])
 }
@@ -190,7 +154,6 @@ const applyTargetSelection = (
 
 export const useSelectionActions = (
   collectionsRef: RefObject<StoreCollections>,
-  selectedProjectIdRef: RefObject<string | null>,
   selectedTaskIdRef: RefObject<string | null>,
   setters: SelectionSetters,
   memory: SelectionMemoryAccess
@@ -199,7 +162,7 @@ export const useSelectionActions = (
   const { setProjectId, setTaskId, setNodeId, setTasks, setNodes } = setters
 
   const selectProject = useCallback(
-    (projectId: string) => {
+    (projectId: string | null) => {
       const current = getMemory()
       const { tasks, nodes } = collectionsRef.current
       applyTargetSelection(
@@ -219,12 +182,10 @@ export const useSelectionActions = (
       const current = getMemory()
       const { tasks, nodes } = collectionsRef.current
       const target = resolveTaskSelection(taskId, tasks, nodes, current)
-      const projectId = target.projectId ?? selectedProjectIdRef.current
-      setTaskId(taskId)
-      setNodeId(target.nodeId)
-      commitMemory(rememberTarget(current, { projectId, taskId, nodeId: target.nodeId }))
+      if (!tasks.some((task) => task.id === taskId)) return
+      applyTargetSelection(target, current, commitMemory, setProjectId, setTaskId, setNodeId)
     },
-    [collectionsRef, selectedProjectIdRef, commitMemory, getMemory, setTaskId, setNodeId]
+    [collectionsRef, commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
   )
 
   const selectNode = useCallback(
@@ -266,10 +227,17 @@ export const useSelectionActions = (
   )
 
   const navigateToNode = useCallback(
-    (target: { projectId: string; taskId: string; nodeId: string }) => {
+    (target: { projectId: string | null; taskId: string; nodeId: string }) => {
       applyTargetSelection(target, getMemory(), commitMemory, setProjectId, setTaskId, setNodeId)
     },
     [commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
+  )
+
+  const upsertTask = useCallback(
+    (task: Task) => {
+      setTasks(upsertTaskInCollections(collectionsRef.current, task))
+    },
+    [collectionsRef, setTasks]
   )
 
   return {
@@ -278,5 +246,6 @@ export const useSelectionActions = (
     selectNode,
     selectCreatedTask,
     navigateToNode,
+    upsertTask,
   }
 }

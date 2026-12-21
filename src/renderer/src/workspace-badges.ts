@@ -202,8 +202,8 @@ export const buildProjectAttentionMap = (
   projects: readonly Project[],
   tasks: readonly Task[],
   taskAttention: ReadonlyMap<string, TaskAttentionSummary>
-): Map<string, ProjectAttentionSummary> => {
-  const summariesByProject = new Map<string, TaskAttentionSummary[]>()
+): Map<string | null, ProjectAttentionSummary> => {
+  const summariesByProject = new Map<string | null, TaskAttentionSummary[]>()
   for (const task of tasks) {
     const summary = taskAttention.get(task.id)
     if (!summary) continue
@@ -211,7 +211,8 @@ export const buildProjectAttentionMap = (
     if (list) list.push(summary)
     else summariesByProject.set(task.project_id, [summary])
   }
-  const result = new Map<string, ProjectAttentionSummary>()
+  const result = new Map<string | null, ProjectAttentionSummary>()
+  result.set(null, summarizeProjectAttention(summariesByProject.get(null) ?? []))
   for (const project of projects) {
     result.set(project.id, summarizeProjectAttention(summariesByProject.get(project.id) ?? []))
   }

@@ -28,8 +28,8 @@ const indexByNodeId = <T extends { node_id: string }>(
   return byNode
 }
 
-const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
-  const groups = new Map<string, T[]>()
+const groupBy = <T, K>(items: readonly T[], keyOf: (item: T) => K): Map<K, T[]> => {
+  const groups = new Map<K, T[]>()
   for (const item of items) {
     const key = keyOf(item)
     const list = groups.get(key)
@@ -44,17 +44,15 @@ const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string
 const reconcileTasksSlice = (
   collections: StoreCollections,
   snapshot: StudioSnapshot,
-  start: SnapshotStartRevisions,
-  knownProjectIds: ReadonlySet<string> | null
+  start: SnapshotStartRevisions
 ): Task[] => {
   const liveByProject = groupBy(collections.tasks, (task) => task.project_id)
   const snapByProject = groupBy(snapshot.tasks, (task) => task.project_id)
-  const emitted = new Set<string>()
+  const emitted = new Set<string | null>()
   const next: Task[] = []
-  const emitProject = (projectId: string) => {
+  const emitProject = (projectId: string | null) => {
     if (emitted.has(projectId)) return
     emitted.add(projectId)
-    if (knownProjectIds && !knownProjectIds.has(projectId)) return
     const slice = isScopeTouched(
       collections.taskRevisionsByProject,
       start.taskRevisionsByProject,
@@ -66,7 +64,39 @@ const reconcileTasksSlice = (
   }
   for (const task of collections.tasks) emitProject(task.project_id)
   for (const task of snapshot.tasks) emitProject(task.project_id)
-  return next
+  // A touched destination wins over the same task in a stale snapshot source.
+  const liveTasksById = new Map(collections.tasks.map((task) => [task.id, task]))
+  const merged = new Map(
+    next.map((task) => {
+      const live = liveTasksById.get(task.id)
+      const current =
+        live &&
+        isScopeTouched(
+          collections.taskRevisionsByProject,
+          start.taskRevisionsByProject,
+          live.project_id
+        )
+          ? live
+          : task
+      return [task.id, current] as const
+    })
+  )
+  for (const taskId of collections.pendingTaskRemovals) {
+    const previous = liveTasksById.get(taskId)
+    const nextTask = merged.get(taskId)
+    if (
+      !previous ||
+      nextTask?.project_id !== previous.project_id ||
+      !isScopeTouched(
+        collections.taskRevisionsByProject,
+        start.taskRevisionsByProject,
+        previous.project_id
+      )
+    ) {
+      collections.pendingTaskRemovals.delete(taskId)
+    }
+  }
+  return [...merged.values()]
 }
 
 const reconcileNodesSlice = (
@@ -115,12 +145,12 @@ export const reconcileStudioSnapshot = (
     collections.projects = snapshot.projects
     patch.projects = snapshot.projects
   }
-  const knownProjectIds = patch.projects ? new Set(patch.projects.map((p) => p.id)) : null
   if (rev.tasks === startRev.tasks) {
     collections.tasks = snapshot.tasks
+    collections.pendingTaskRemovals.clear()
     patch.tasks = snapshot.tasks
   } else {
-    collections.tasks = reconcileTasksSlice(collections, snapshot, start, knownProjectIds)
+    collections.tasks = reconcileTasksSlice(collections, snapshot, start)
     patch.tasks = collections.tasks
   }
   const knownTaskIds = patch.tasks ? new Set(patch.tasks.map((t) => t.id)) : null

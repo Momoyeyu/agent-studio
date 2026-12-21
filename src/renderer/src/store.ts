@@ -73,6 +73,7 @@ export const subscribeToStudio = (
       .getSnapshot()
       .then((snapshot: StudioSnapshot) => {
         if (isStale()) return
+        const previousTasks = collections.tasks
         const patch = reconcileStudioSnapshot(
           collections,
           snapshot,
@@ -80,6 +81,10 @@ export const subscribeToStudio = (
           handlers.notifyNodeLifecycle
         )
         applySnapshotPatch(patch, handlers)
+        const retained = new Set(collections.tasks.map(({ id }) => id))
+        handlers.pruneReportsForTasks(
+          new Set(previousTasks.filter(({ id }) => !retained.has(id)).map(({ id }) => id))
+        )
         const bootId = (snapshot as { kernel_boot_id?: unknown }).kernel_boot_id
         if (typeof bootId === 'string' && bootId) onBootId(bootId)
         handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
@@ -299,12 +304,10 @@ const matchesTask = (node: AgentNode, taskId: string | null) => node.task_id ===
 
 export const useStudioStore = () => {
   const memory = useSelectionMemory()
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
+  const [projectSelection, setSelectedProjectId] = useState<string | null | undefined>(undefined)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
-  const selectedProjectIdRef = useRef<string | null>(null)
   const selectedTaskIdRef = useRef<string | null>(null)
-  selectedProjectIdRef.current = selectedProjectId
   selectedTaskIdRef.current = selectedTaskId
 
   const { pruneReportsForTasks, refreshReports, syncReportsAfterReconnect, ...reports } =
@@ -323,6 +326,8 @@ export const useStudioStore = () => {
       onReconnectHydrated: handleReconnectHydrated,
     })
   const { ready, projects, tasks, nodes } = studio
+  const activeTask = tasks.find(({ id }) => id === selectedTaskId)
+  const selectedProjectId = activeTask ? activeTask.project_id : (projectSelection ?? null)
 
   useEffect(() => {
     if (!ready) return
@@ -339,11 +344,9 @@ export const useStudioStore = () => {
     [nodes]
   )
   const selection = {
-    projectId: selectedProjectId,
+    projectId: projectSelection,
     taskId: selectedTaskId,
     nodeId: selectedNodeId,
-    projectTasks,
-    taskNodes,
     setProjectId: setSelectedProjectId,
     setTaskId: setSelectedTaskId,
     setNodeId: setSelectedNodeId,
@@ -353,7 +356,6 @@ export const useStudioStore = () => {
 
   const actions = useSelectionActions(
     collectionsRef,
-    selectedProjectIdRef,
     selectedTaskIdRef,
     {
       setProjectId: setSelectedProjectId,
@@ -371,7 +373,6 @@ export const useStudioStore = () => {
     },
     [collectionsRef, setNodes, notifyNodeLifecycle]
   )
-
   return {
     ...studio,
     allTasks: tasks,
