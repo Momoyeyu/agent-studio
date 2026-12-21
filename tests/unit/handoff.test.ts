@@ -634,9 +634,7 @@ describe('buildHandoffPrompt', () => {
     const projectDir = join(tmp, 'project')
     mkdirSync(projectDir, { recursive: true })
     const artifact = createHandoffArtifact({
-      projectRootDir: projectDir,
-      taskId: 't-1',
-      taskName: 'release-022',
+      task: { id: 't-1', name: 'release-022', storage_dir: projectDir },
       nodeId: 'n-boss',
       nodeName: 'boss',
       nodeRole: 'leader',
