@@ -135,6 +135,7 @@ export const RecruitDialog = ({
   return (
     <Modal
       open
+      focusFormOnOpen
       onOpenChange={(v) => !v && !busy && onClose()}
       title={isTopLevel ? '新建顶层 Agent' : '招聘子 Agent'}
       description={

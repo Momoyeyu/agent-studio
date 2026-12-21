@@ -19,6 +19,7 @@ export interface ModalProps {
   width?: string
   showClose?: boolean
   className?: string
+  focusFormOnOpen?: boolean | string
 }
 
 const canRestoreFocus = (element: HTMLElement | null): element is HTMLElement =>
@@ -27,6 +28,13 @@ const canRestoreFocus = (element: HTMLElement | null): element is HTMLElement =>
       !element.closest('[hidden], [inert], [aria-hidden="true"], [data-chat-takeover]') &&
       element.getClientRects().length
   )
+
+const findFirstFormControl = (content: HTMLElement): HTMLElement | undefined =>
+  Array.from(
+    content.querySelectorAll<HTMLElement>(
+      'form :is(input, textarea, select, button):not([tabindex="-1"]):not(:disabled)'
+    )
+  ).find(canRestoreFocus)
 
 export const Modal = ({
   open,
@@ -38,7 +46,9 @@ export const Modal = ({
   width = 'max-w-[520px]',
   showClose = true,
   className,
+  focusFormOnOpen = false,
 }: ModalProps) => {
+  const contentRef = useRef<HTMLDivElement | null>(null)
   const restoreFocusRef = useRef<HTMLElement | null>(null)
   const ime = useImeCompositionGuard()
 
@@ -66,6 +76,7 @@ export const Modal = ({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-backdrop backdrop-blur-[3px] motion-safe:data-[state=open]:animate-fade-in" />
         <Dialog.Content
+          ref={contentRef}
           className={cn(
             'fixed top-1/2 left-1/2 z-[60] flex max-h-[calc(100vh-40px)] w-[calc(100vw-40px)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[var(--as-radius-lg)] border border-line bg-panel text-ink shadow-modal outline-none',
             'motion-safe:data-[state=open]:animate-modal-in',
@@ -74,6 +85,19 @@ export const Modal = ({
           )}
           onCompositionStartCapture={ime.onCompositionStart}
           onCompositionEndCapture={ime.onCompositionEnd}
+          onOpenAutoFocus={(event) => {
+            if (!focusFormOnOpen || !contentRef.current) return
+            const preferred =
+              typeof focusFormOnOpen === 'string'
+                ? contentRef.current.querySelector<HTMLElement>(focusFormOnOpen)
+                : null
+            const target = canRestoreFocus(preferred)
+              ? preferred
+              : findFirstFormControl(contentRef.current)
+            if (!target) return
+            event.preventDefault()
+            target.focus({ preventScroll: true })
+          }}
           onEscapeKeyDown={(event) => {
             // Radix only checks isComposing/229; also honor the 100ms post-compositionend grace (WebKit).
             if (ime.isImeKey(event)) event.preventDefault()

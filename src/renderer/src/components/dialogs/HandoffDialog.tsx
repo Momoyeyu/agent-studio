@@ -104,6 +104,7 @@ export const HandoffDialog = ({
   return (
     <Modal
       open
+      focusFormOnOpen={'[role="radio"][tabindex="0"]'}
       onOpenChange={(v) => !v && !form.busy && onClose()}
       title={`接力 · ${node.name}`}
       description="继承当前节点上下文，开启新会话或换用其他 CLI 继续。"
