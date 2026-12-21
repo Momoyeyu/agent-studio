@@ -125,6 +125,51 @@ describe('studio tasks', () => {
     expect(console.log).toHaveBeenCalledTimes(1)
     expect(console.log).toHaveBeenCalledWith(JSON.stringify(TASKS_RESULT, null, 2))
   })
+
+  it('prints Unassigned tasks header when project is null', async () => {
+    const unassigned: ProjectTaskListResult = {
+      ...TASKS_RESULT,
+      project: null,
+      tasks: [
+        {
+          ...TASKS_RESULT.tasks[0]!,
+          cwd: '/home/user/.agent-studio/tasks/1a7ae9c9/workspace',
+        },
+      ],
+    }
+    rpcMock.mockResolvedValueOnce(unassigned)
+
+    await runCli(['tasks'])
+
+    expect(
+      vi
+        .mocked(console.log)
+        .mock.calls.map((c) => c[0])
+        .join('\n')
+    ).toBe(
+      [
+        'Unassigned tasks',
+        '* v0.7.x-multi-boss [current] (1a7ae9c9) — nodes: 47 (12 active), unread: 3, waiting: 1 (escalated: 1)',
+        '  cwd: /home/user/.agent-studio/tasks/1a7ae9c9/workspace',
+        '  report [2026-12-13T10:20:00.000Z] PM-Docs: v0.6.2 QA 47/47 passed, ready for release',
+      ].join('\n')
+    )
+  })
+
+  it('passes through project:null with --json and omits empty root_dir parentheses', async () => {
+    const unassigned: ProjectTaskListResult = { ...TASKS_RESULT, project: null }
+    rpcMock.mockResolvedValueOnce(unassigned)
+    await runCli(['tasks', '--json'])
+    expect(console.log).toHaveBeenCalledWith(JSON.stringify(unassigned, null, 2))
+
+    vi.mocked(console.log).mockClear()
+    rpcMock.mockResolvedValueOnce({
+      ...TASKS_RESULT,
+      project: { id: 'p-meta', name: 'Metadata Only', root_dir: '' },
+    })
+    await runCli(['tasks'])
+    expect(vi.mocked(console.log).mock.calls[0]?.[0]).toBe('Project: Metadata Only')
+  })
 })
 
 describe('studio recruit --worktree', () => {
@@ -161,7 +206,16 @@ describe('studio recruit --worktree', () => {
       })
     )
 
-    await runCli(['recruit', '--name', 'worker-1', '--worktree', '--base', 'develop'])
+    await runCli([
+      'recruit',
+      '--name',
+      'worker-1',
+      '--worktree',
+      '--base',
+      'develop',
+      '--worktree-repo-root',
+      '/repo',
+    ])
 
     expect(rpcMock).toHaveBeenCalledTimes(1)
     const [method, body] = rpcMock.mock.calls[0] as [string, Record<string, unknown>]
@@ -169,6 +223,7 @@ describe('studio recruit --worktree', () => {
     expect(body.name).toBe('worker-1')
     expect(body.worktree).toBe(true)
     expect(body.worktree_base).toBe('develop')
+    expect(body.worktree_repo_root).toBe('/repo')
     const output = vi
       .mocked(console.log)
       .mock.calls.map((c) => c[0])

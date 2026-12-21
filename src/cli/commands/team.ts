@@ -1,4 +1,9 @@
-import type { AgentNode, NodeInteractionState, ProjectTaskListResult } from '../../shared/types.ts'
+import type {
+  AgentNode,
+  NodeInteractionState,
+  Project,
+  ProjectTaskListResult,
+} from '../../shared/types.ts'
 import { type CommandHandler, requireTarget } from '../args.ts'
 import { rpc } from '../client.ts'
 import { formatInteraction, printProjectTasks, printTree } from '../format.ts'
@@ -8,7 +13,7 @@ interface WhoamiResult {
   parent: AgentNode | null
   children: AgentNode[]
   task: { id: string; name: string }
-  project: { name: string; root_dir: string }
+  project: Project | null
 }
 
 type StatusRow = AgentNode & {
@@ -36,6 +41,13 @@ interface InboxMessage {
   created_at: number
 }
 
+const formatWhoamiProject = (project: Project | null): string => {
+  if (!project) return '(none)'
+  const directories = project.directories ?? []
+  if (directories.length <= 1) return project.name
+  return `${project.name} (${project.root_dir || directories[0]}, ${directories.length} dirs)`
+}
+
 const whoami: CommandHandler = async ({ out }) => {
   const data = await rpc<WhoamiResult>('node.whoami')
   out(data, () => {
@@ -43,7 +55,7 @@ const whoami: CommandHandler = async ({ out }) => {
       `${data.node.name} (${data.node.id}) role=${data.node.role} status=${data.node.status}`
     )
     console.log(
-      `task=${data.task.name} (${data.task.id}) project=${data.project.name} cwd=${data.node.cwd}`
+      `task=${data.task.name} (${data.task.id}) project=${formatWhoamiProject(data.project)} cwd=${data.node.cwd}`
     )
     console.log(`parent=${data.parent ? `${data.parent.name} (${data.parent.id})` : '(none)'}`)
     console.log(

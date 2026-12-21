@@ -21,6 +21,13 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
   if (flags.base !== undefined && !worktree) {
     throw new Error('--base requires --worktree')
   }
+  if (flags['worktree-repo-root'] !== undefined && !worktree) {
+    throw new Error('--worktree-repo-root requires --worktree')
+  }
+  const repoRoot = flags['worktree-repo-root']
+  if (repoRoot !== undefined && (typeof repoRoot !== 'string' || !repoRoot.trim())) {
+    throw new Error('--worktree-repo-root requires a directory')
+  }
   if (worktree && flags.cwd !== undefined) {
     throw new Error('--worktree cannot be combined with --cwd')
   }
@@ -48,6 +55,7 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
     brief: flags.brief,
     worktree: worktree || undefined,
     worktree_base: worktreeBase,
+    worktree_repo_root: repoRoot,
     start: flags['no-start'] !== true,
   })
   const result = node.worktree_branch ? { ...node, branch: node.worktree_branch } : node
@@ -65,15 +73,20 @@ const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out
   const isSelfHandoff = command === 'handoff'
   const target = requireTarget(
     isSelfHandoff ? 'self' : positional[0],
-    'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]'
+    'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]'
   )
   if (isSelfHandoff && flags['no-handoff'] === true) {
     throw new Error('studio handoff always preserves context (--no-handoff is not supported)')
   }
   const mode = parseMode(flags)
   const handoff = isSelfHandoff || flags['no-handoff'] !== true
-  const result = await rpc<HandoffNodeResult>('node.switch', {
+  if (flags.cwd !== undefined && (typeof flags.cwd !== 'string' || !flags.cwd.trim())) {
+    throw new Error('--cwd requires a directory')
+  }
+  const cwd = flags.cwd?.trim()
+  const result = await rpc<HandoffNodeResult>('node.handoff', {
     target,
+    cwd,
     preset: flags.preset,
     model: flags.model,
     mode,
@@ -91,6 +104,7 @@ const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out
     } else {
       console.log(`Switched ${node.name} (${node.id}) -> ${config} (no handoff)`)
     }
+    if (cwd) console.log(`cwd=${node.cwd}`)
   })
 }
 
