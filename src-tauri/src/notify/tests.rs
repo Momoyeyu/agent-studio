@@ -2,9 +2,17 @@ use super::*;
 
 fn payload() -> NotificationNavigatePayload {
     NotificationNavigatePayload {
-        project_id: "p1".into(),
+        project_id: Some("p1".into()),
         task_id: "t1".into(),
         node_id: "n1".into(),
+    }
+}
+
+fn independent_payload() -> NotificationNavigatePayload {
+    NotificationNavigatePayload {
+        project_id: None,
+        task_id: "t-ind".into(),
+        node_id: "n-ind".into(),
     }
 }
 
@@ -31,6 +39,21 @@ fn click_event_serializes_flattened_with_optional_payload() {
             "node_id": "n1"
         })
     );
+
+    let independent = serde_json::to_value(NotificationClickEvent {
+        batch_id: "b-2".into(),
+        payload: Some(independent_payload()),
+    })
+    .expect("json");
+    assert_eq!(
+        independent,
+        serde_json::json!({
+            "batchId": "b-2",
+            "project_id": null,
+            "task_id": "t-ind",
+            "node_id": "n-ind"
+        })
+    );
 }
 
 #[test]
@@ -39,16 +62,35 @@ fn validates_optional_navigate_payload_from_tauri_host() {
     assert_eq!(
         NotificationNavigatePayload::from_value(Some(&valid)),
         Some(NotificationNavigatePayload {
-            project_id: "p".into(),
+            project_id: Some("p".into()),
             task_id: "t".into(),
             node_id: "n".into()
         })
     );
+    let expected_independent = Some(NotificationNavigatePayload {
+        project_id: None,
+        task_id: "t".into(),
+        node_id: "n".into(),
+    });
+    for without_project in [
+        serde_json::json!({ "project_id": null, "task_id": "t", "node_id": "n" }),
+        serde_json::json!({ "task_id": "t", "node_id": "n" }),
+        serde_json::json!({ "project_id": "", "task_id": "t", "node_id": "n" }),
+    ] {
+        assert_eq!(
+            NotificationNavigatePayload::from_value(Some(&without_project)),
+            expected_independent,
+            "{without_project}"
+        );
+    }
     for invalid in [
         serde_json::Value::Null,
         serde_json::json!(42),
         serde_json::json!({ "project_id": "p", "task_id": "t" }),
-        serde_json::json!({ "project_id": "", "task_id": "t", "node_id": "n" }),
+        serde_json::json!({ "project_id": "p", "node_id": "n" }),
+        serde_json::json!({ "project_id": "p", "task_id": "", "node_id": "n" }),
+        serde_json::json!({ "task_id": "t", "node_id": "" }),
+        serde_json::json!({ "project_id": 42, "task_id": "t", "node_id": "n" }),
     ] {
         assert_eq!(
             NotificationNavigatePayload::from_value(Some(&invalid)),
@@ -57,6 +99,26 @@ fn validates_optional_navigate_payload_from_tauri_host() {
         );
     }
     assert_eq!(NotificationNavigatePayload::from_value(None), None);
+}
+
+#[test]
+fn independent_task_payload_survives_settling_queue_and_startup_window() {
+    let queue = ClickQueue::default();
+    queue.remember_payload("b-ind", independent_payload());
+    assert_eq!(queue.enqueue_or_emit("b-ind".into()), ClickDelivery::Queued);
+    let generation = queue.on_page_load_finished().expect("settling");
+    let loaded_at = Instant::now();
+    assert_eq!(
+        queue.finish_settling_at(generation, loaded_at),
+        vec![QueuedClick {
+            batch_id: "b-ind".into(),
+            payload: Some(independent_payload()),
+        }]
+    );
+    assert_eq!(
+        queue.enqueue_or_emit_at("b-ind".into(), loaded_at + Duration::from_millis(10)),
+        ClickDelivery::EmitNow(Some(independent_payload()))
+    );
 }
 
 #[test]
