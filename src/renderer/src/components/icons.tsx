@@ -108,7 +108,7 @@ export const CliIcon = ({
       data-cli-alias={isAlias || undefined}
       aria-hidden="true"
       className={cn(
-        'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-black/10 dark:border-white/15',
+        'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[5px] border border-line',
         className
       )}
       style={{
