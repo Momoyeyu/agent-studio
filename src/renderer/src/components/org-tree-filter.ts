@@ -8,6 +8,7 @@ export interface OrgTreeFilterInput {
 export interface OrgTreeFilterResult {
   active: boolean
   matchCount: number
+  matchedIds: ReadonlySet<string> | null
   visibleIds: ReadonlySet<string> | null
   autoExpandIds: ReadonlySet<string> | null
 }
@@ -126,20 +127,26 @@ export const computeOrgTreeFilter = (
   const trimmed = query.trim()
   const active = trimmed.length > 0 || attentionOnly
   if (!active) {
-    return { active: false, matchCount: nodes.length, visibleIds: null, autoExpandIds: null }
+    return {
+      active: false,
+      matchCount: nodes.length,
+      matchedIds: null,
+      visibleIds: null,
+      autoExpandIds: null,
+    }
   }
 
   const nodesById = new Map(nodes.map((node) => [node.id, node]))
   const presetsById = new Map(presets.map((preset) => [preset.id, preset]))
   const visibleIds = new Set<string>()
   const autoExpandIds = new Set<string>()
-  let matchCount = 0
+  const matchedIds = new Set<string>()
 
   for (const node of nodes) {
     if (attentionOnly && !isAttentionNode(node, interactionsByNode[node.id])) continue
     const preset = node.preset_id ? presetsById.get(node.preset_id) : undefined
     if (!matchesOrgTreeQuery(node, preset, trimmed)) continue
-    matchCount += 1
+    matchedIds.add(node.id)
     visibleIds.add(node.id)
     for (const ancestorId of collectAncestorIds(nodesById, node.id)) {
       visibleIds.add(ancestorId)
@@ -147,7 +154,13 @@ export const computeOrgTreeFilter = (
     }
   }
 
-  return { active, matchCount, visibleIds, autoExpandIds }
+  return {
+    active,
+    matchCount: matchedIds.size,
+    matchedIds: trimmed ? matchedIds : null,
+    visibleIds,
+    autoExpandIds,
+  }
 }
 
 export const getCollapsibleParentIds = (nodes: readonly NodeLink[]): string[] => {

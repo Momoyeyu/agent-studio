@@ -56,6 +56,7 @@ describe('org-tree-filter', () => {
     expect(result).toEqual({
       active: false,
       matchCount: 4,
+      matchedIds: null,
       visibleIds: null,
       autoExpandIds: null,
     })
@@ -70,6 +71,7 @@ describe('org-tree-filter', () => {
     )
     expect(result.active).toBe(true)
     expect(result.matchCount).toBe(1)
+    expect([...result.matchedIds!]).toEqual(['ui'])
     expect([...(result.visibleIds ?? [])].sort()).toEqual(['boss', 'lead', 'ui'])
     expect([...(result.autoExpandIds ?? [])].sort()).toEqual(['boss', 'lead'])
     expect(result.autoExpandIds?.has('ui')).toBe(false)
@@ -93,6 +95,7 @@ describe('org-tree-filter', () => {
       attentionOnly: true,
     })
     expect(result.matchCount).toBe(2)
+    expect(result.matchedIds).toBeNull()
     expect(result.visibleIds?.has('qa')).toBe(true)
     expect(result.visibleIds?.has('ui')).toBe(true)
     expect(result.visibleIds?.has('boss')).toBe(true)

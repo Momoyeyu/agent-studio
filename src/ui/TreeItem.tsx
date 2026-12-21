@@ -49,12 +49,12 @@ const handleItemKeyDown = (
   if (e.key === 'Enter') {
     e.preventDefault()
     onSelect?.()
-  } else if (e.key === 'ArrowRight' && hasChildren && !expanded) {
+  } else if (e.key === 'ArrowRight' && hasChildren && !expanded && onToggleExpand) {
     e.preventDefault()
-    onToggleExpand?.()
-  } else if (e.key === 'ArrowLeft' && hasChildren && expanded) {
+    onToggleExpand()
+  } else if (e.key === 'ArrowLeft' && hasChildren && expanded && onToggleExpand) {
     e.preventDefault()
-    onToggleExpand?.()
+    onToggleExpand()
   }
 }
 
@@ -101,6 +101,7 @@ const TreeExpandButton = ({
   <button
     type="button"
     tabIndex={-1}
+    disabled={!onToggleExpand}
     aria-label={expanded ? 'Collapse' : 'Expand'}
     onClick={(e) => {
       e.stopPropagation()
@@ -108,7 +109,7 @@ const TreeExpandButton = ({
     }}
     onDoubleClick={(e) => e.stopPropagation()}
     className={cn(
-      'flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--as-radius-xs)] text-muted transition-colors hover:bg-fill-2 hover:text-ink',
+      'flex h-6 w-6 shrink-0 items-center justify-center rounded-as-xs text-muted transition-colors enabled:hover:bg-fill-2 enabled:hover:text-ink',
       !hasChildren && 'invisible'
     )}
   >
