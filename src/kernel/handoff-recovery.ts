@@ -1,6 +1,7 @@
 import type { StudioDb } from './db.ts'
 import type { Row } from './db-rows.ts'
 import type { PtyManager } from './pty-manager.ts'
+import { readRpcErrorFields } from './rpc-error.ts'
 
 export interface PendingHandoff {
   node_id: string
@@ -91,15 +92,18 @@ export const deliverRecoveredHandoff = async (options: {
   if (active.has(nodeId)) return 'none'
   active.add(nodeId)
 
-  let settled = false
-  const settle = (delivered: boolean) => {
+  let settled: 'delivered' | 'failed' | null = null
+  const settle = (status: 'delivered' | 'failed', error?: unknown) => {
     if (settled) return
-    settled = true
+    settled = status
+    if (readRpcErrorFields(error).code === 'pasted_before_blocker') {
+      clearPendingHandoff(db, nodeId, row.message_id)
+    }
     try {
-      db.setMessageDelivery(row.message_id, delivered ? 'delivered' : 'failed')
-      if (delivered) clearPendingHandoff(db, nodeId, row.message_id)
+      db.setMessageDelivery(row.message_id, status)
+      if (status === 'delivered') clearPendingHandoff(db, nodeId, row.message_id)
     } catch {
-      // Ignore teardown DB errors; the pending row survives for the next boot.
+      // Ignore teardown DB errors.
     }
   }
 
@@ -109,13 +113,13 @@ export const deliverRecoveredHandoff = async (options: {
       strictReady: true,
       settleMs: 1000,
       verifySubmit: true,
-      onDelivered: () => settle(true),
-      onFailed: () => settle(false),
+      onDelivered: () => settle('delivered'),
+      onFailed: (error) => settle('failed', error),
     })
-    if (delivery === 'delivered') settle(true)
-    return delivery
-  } catch {
-    settle(false)
+    if (delivery === 'delivered') settle('delivered')
+    return settled ?? delivery
+  } catch (error) {
+    settle('failed', error)
     return 'failed'
   } finally {
     active.delete(nodeId)

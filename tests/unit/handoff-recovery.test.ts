@@ -10,6 +10,7 @@ import {
 } from '../../src/kernel/handoff-recovery.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { RecoveryManager } from '../../src/kernel/recovery.ts'
+import { StudioRpcError } from '../../src/kernel/rpc-error.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import type { AgentNode } from '../../src/shared/types.ts'
 
@@ -84,6 +85,48 @@ const stubPtyForHandoff = (db: StudioDb) => {
   vi.spyOn(pty, 'start').mockResolvedValue()
   vi.spyOn(pty, 'appendNotice').mockImplementation(() => null)
   return pty
+}
+
+const pastedBeforeBlocker = new StudioRpcError('已贴未提交，请检查终端', {
+  code: 'pasted_before_blocker',
+})
+
+const failedSubmit =
+  (completion: 'callback' | 'reject' | 'throw', error: Error): PtyManager['submitPrompt'] =>
+  (_nodeId, _prompt, options) => {
+    if (completion === 'throw') throw error
+    if (completion === 'reject') return Promise.reject(error)
+    options?.onFailed?.(error)
+    if (error === pastedBeforeBlocker) {
+      options?.onOutcome?.({ delivery: 'queued', reason: 'pasted_before_blocker', written: true })
+    }
+    return Promise.resolve('queued')
+  }
+
+const failureCases = [
+  ['callback', pastedBeforeBlocker, false],
+  ['reject', pastedBeforeBlocker, false],
+  ['throw', pastedBeforeBlocker, false],
+  ['callback', new Error('not ready'), true],
+  ['reject', new Error('not ready'), true],
+] as const
+
+const saveRecoveryPrompt = (db: StudioDb, root: AgentNode, prompt: string) => {
+  const message = db.insertMessage({
+    task_id: root.task_id,
+    from_node_id: null,
+    to_node_id: root.id,
+    kind: 'system',
+    body: prompt,
+  })
+  savePendingHandoff(db, {
+    node_id: root.id,
+    message_id: message.id,
+    prompt,
+    previous_session_id: null,
+    created_at: Date.now(),
+  })
+  return message
 }
 
 describe('S9②: interrupted Handoff persistence and recovery redelivery', () => {
@@ -201,7 +244,7 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     expect(getPendingHandoff(db, root.id)).toBeNull()
   })
 
-  it('keeps a newer handoff when the predecessor delivery finishes late', async () => {
+  it.each(['delivered', 'failed'])('keeps newer handoffs after late %s', async (delivery) => {
     const cwd = makeDir('studio-handoff-late-')
     const db = new StudioDb(':memory:')
     dbs.push(db)
@@ -246,14 +289,18 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     expect(second.message_id).not.toBe(first.message_id)
     expect(submit).toHaveBeenCalledTimes(2)
 
-    // The original writer's successful verification arrives after the replacement is queued.
-    firstDelivery.resolve('delivered')
+    // The original verification or partial-paste failure arrives after the replacement is queued.
+    if (delivery === 'delivered') firstDelivery.resolve('delivered')
+    else {
+      submit.mock.calls[0]?.[2]?.onFailed?.(pastedBeforeBlocker)
+      firstDelivery.resolve('queued')
+    }
     await firstDelivery.promise
     expect(getPendingHandoff(db, root.id)).toEqual(second)
     expect(service.snapshot().handoffs).toEqual([secondHandoff.handoff_state])
     expect(db.listMessages(root.task_id, root.id)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: first.message_id, delivery: 'delivered' }),
+        expect.objectContaining({ id: first.message_id, delivery }),
         expect.objectContaining({ id: second.message_id, delivery: 'pending' }),
       ])
     )
@@ -265,42 +312,26 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     expect(submit).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps a replacement pending row when an earlier recovered prompt is delivered late', async () => {
+  it.each(['delivered', 'failed'])('keeps rows after late recovery %s', async (delivery) => {
     const cwd = makeDir('studio-handoff-recovery-late-')
     const db = new StudioDb(':memory:')
     dbs.push(db)
     const { root } = seedTask(db, cwd)
-    const save = (prompt: string) => {
-      const message = db.insertMessage({
-        task_id: root.task_id,
-        from_node_id: null,
-        to_node_id: root.id,
-        kind: 'system',
-        body: prompt,
-      })
-      savePendingHandoff(db, {
-        node_id: root.id,
-        message_id: message.id,
-        prompt,
-        previous_session_id: null,
-        created_at: Date.now(),
-      })
-      return message
-    }
-    const first = save('old recovered prompt')
+    const first = saveRecoveryPrompt(db, root, 'old recovered prompt')
     const submit = vi
       .fn<PtyManager['submitPrompt']>()
       .mockResolvedValueOnce('queued')
       .mockResolvedValueOnce('delivered')
     const options = { db, pty: { submitPrompt: submit }, nodeId: root.id }
     expect(await deliverRecoveredHandoff(options)).toBe('queued')
-    const second = save('new prompt')
+    const second = saveRecoveryPrompt(db, root, 'new prompt')
 
-    submit.mock.calls[0]?.[2]?.onDelivered?.()
+    if (delivery === 'delivered') submit.mock.calls[0]?.[2]?.onDelivered?.()
+    else submit.mock.calls[0]?.[2]?.onFailed?.(pastedBeforeBlocker)
     expect(getPendingHandoff(db, root.id)?.message_id).toBe(second.id)
     expect(db.listMessages(root.task_id, root.id)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ id: first.id, delivery: 'delivered' }),
+        expect.objectContaining({ id: first.id, delivery }),
         expect.objectContaining({ id: second.id, delivery: 'pending' }),
       ])
     )
@@ -308,5 +339,88 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     expect(await deliverRecoveredHandoff(options)).toBe('none')
     expect(submit.mock.calls.map((call) => call[1])).toEqual(['old recovered prompt', 'new prompt'])
     expect(getPendingHandoff(db, root.id)).toBeNull()
+  })
+
+  it.each(failureCases)('settles handoff %s %s', async (completion, error, recover) => {
+    const cwd = makeDir('studio-handoff-failure-')
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const { root } = seedTask(db, cwd)
+    db.insertMessage({
+      task_id: root.task_id,
+      from_node_id: null,
+      to_node_id: root.id,
+      kind: 'user',
+      body: 'synthetic context',
+    })
+    const pty = stubPtyForHandoff(db)
+    const submit = vi
+      .spyOn(pty, 'submitPrompt')
+      .mockImplementationOnce(failedSubmit(completion, error))
+      .mockResolvedValueOnce('delivered')
+    const service = new StudioService(db, pty, {
+      projects: () => {},
+      tasks: () => {},
+      nodes: () => {},
+      presets: () => {},
+    })
+
+    await service.handoffNode({
+      task_id: root.task_id,
+      target: root.id,
+      preset_id: 'codex',
+      handoff: true,
+    })
+    const message = db.listMessages(root.task_id, root.id).find((item) => item.kind === 'system')
+    expect(message?.delivery).toBe('failed')
+    expect(service.snapshot().handoffs?.[0]).toMatchObject({
+      status: 'failed',
+      reason: error.message,
+    })
+    expect(getPendingHandoff(db, root.id)?.message_id ?? null).toBe(recover ? message?.id : null)
+    expect(await deliverRecoveredHandoff({ db, pty, nodeId: root.id })).toBe(
+      recover ? 'delivered' : 'none'
+    )
+    expect(submit).toHaveBeenCalledTimes(recover ? 2 : 1)
+    expect(getPendingHandoff(db, root.id)).toBeNull()
+  })
+
+  it.each(failureCases)('settles recovery %s %s', async (completion, error, recover) => {
+    const cwd = makeDir('studio-handoff-recovery-failure-')
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const { root } = seedTask(db, cwd)
+    const message = saveRecoveryPrompt(db, root, 'recover this handoff')
+    const submit = vi
+      .fn<PtyManager['submitPrompt']>()
+      .mockImplementationOnce(failedSubmit(completion, error))
+      .mockResolvedValueOnce('delivered')
+    const options = { db, pty: { submitPrompt: submit }, nodeId: root.id }
+
+    expect(await deliverRecoveredHandoff(options)).toBe('failed')
+    expect(db.listMessages(root.task_id, root.id)[0]?.delivery).toBe('failed')
+    expect(getPendingHandoff(db, root.id)?.message_id ?? null).toBe(recover ? message.id : null)
+    expect(await deliverRecoveredHandoff(options)).toBe(recover ? 'delivered' : 'none')
+    expect(await deliverRecoveredHandoff(options)).toBe('none')
+    expect(submit).toHaveBeenCalledTimes(recover ? 2 : 1)
+    expect(getPendingHandoff(db, root.id)).toBeNull()
+  })
+
+  it('clears a queued recovery after its deferred half-paste failure arrives', async () => {
+    const cwd = makeDir('studio-handoff-queued-paste-')
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const { root } = seedTask(db, cwd)
+    const message = saveRecoveryPrompt(db, root, 'half-pasted handoff')
+    const submit = vi.fn<PtyManager['submitPrompt']>().mockResolvedValue('queued')
+    const options = { db, pty: { submitPrompt: submit }, nodeId: root.id }
+    expect(await deliverRecoveredHandoff(options)).toBe('queued')
+    expect(getPendingHandoff(db, root.id)?.message_id).toBe(message.id)
+
+    submit.mock.calls[0]?.[2]?.onFailed?.(pastedBeforeBlocker)
+    expect(db.listMessages(root.task_id, root.id)[0]?.delivery).toBe('failed')
+    expect(getPendingHandoff(db, root.id)).toBeNull()
+    expect(await deliverRecoveredHandoff(options)).toBe('none')
+    expect(submit).toHaveBeenCalledTimes(1)
   })
 })
