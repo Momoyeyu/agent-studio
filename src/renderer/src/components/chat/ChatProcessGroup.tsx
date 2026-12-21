@@ -1,5 +1,5 @@
-import { Brain, ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react'
-import { cn } from '@/ui'
+import { Brain, CircleAlert, LoaderCircle } from 'lucide-react'
+import { cn, DisclosureTrigger } from '@/ui'
 import type { ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { ChatMarkdown } from './ChatMarkdown.tsx'
 import { OutgoingMessageRow } from './ChatNodeMessageCard.tsx'
@@ -167,12 +167,7 @@ export const ChatProcessGroup = ({
   const summary = summarizeToolRun(items, { live, hasTrailingError })
   return (
     <div className={nested ? undefined : '-mx-1'}>
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded-[var(--as-radius-sm)] px-1 py-1 text-left text-[12px] text-muted transition-colors select-none hover:bg-fill-1/80 hover:text-ink"
-      >
+      <DisclosureTrigger open={open} onClick={toggle}>
         <ProcessLeadIcon running={summary.running} failed={summary.failed} icon={summary.icon} />
         <span
           className={cn(
@@ -188,16 +183,7 @@ export const ChatProcessGroup = ({
         {summary.errorTitle && (
           <span className="min-w-0 flex-1 truncate text-danger">· {summary.errorTitle}</span>
         )}
-        <ChevronRight
-          size={12}
-          strokeWidth={1.75}
-          aria-hidden="true"
-          className={cn(
-            'shrink-0 text-faint transition-transform motion-reduce:transition-none',
-            open && 'rotate-90'
-          )}
-        />
-      </button>
+      </DisclosureTrigger>
       {open && (
         <div className="mt-1 ml-[7px] space-y-2.5 border-l border-line/70 py-1 pl-3 select-text cursor-text">
           {items.map((item) => (
