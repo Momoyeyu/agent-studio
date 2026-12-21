@@ -8,7 +8,7 @@ import {
   type NotificationBatchItem,
   pickNotificationTarget,
 } from '../notification-batch.ts'
-import type { StudioEvent, UiSettings, UserReport } from '../types.ts'
+import type { NotificationNavigatePayload, StudioEvent, UiSettings, UserReport } from '../types.ts'
 import { DEFAULT_UI_SETTINGS } from '../ui-settings.ts'
 import { computeBadgePresentation } from './badge-presentation.ts'
 import { createTimerNotificationCoalescer, type TimerNotificationCoalescer } from './coalescer.ts'
@@ -166,13 +166,23 @@ export class DecisionNotificationsCore {
     if (this.disposed || !this.deps.isUnfocused() || !this.settings.desktop_notifications) return
     const content = formatNotificationBatch(items)
     // Highest-priority item at show time (newest decision, else newest report); live clicks re-pick via onClick.
-    const fallbackTarget = pickNotificationTarget(items, () => true) ?? undefined
+    const fallbackTarget = this.resolveTarget(items, () => true) ?? undefined
     this.deps.showNotification(content, () => this.navigateFromBatch(items), fallbackTarget)
   }
 
   private navigateFromBatch(items: NotificationBatchItem[]): void {
-    const target = pickNotificationTarget(items, (nodeId) => this.tracker.isAttentionActive(nodeId))
+    const target = this.resolveTarget(items, (nodeId) => this.tracker.isAttentionActive(nodeId))
     this.deps.onNavigate(target)
+  }
+
+  private resolveTarget(
+    items: NotificationBatchItem[],
+    isStillNeedingDecision: (nodeId: string) => boolean
+  ): NotificationNavigatePayload | null {
+    const target = pickNotificationTarget(items, isStillNeedingDecision)
+    if (!target) return null
+    const task = this.tracker.getTaskContext(target.task_id)
+    return task ? { ...target, project_id: task.project_id } : target
   }
 
   private async handleReportsEvent(taskId: string): Promise<void> {
