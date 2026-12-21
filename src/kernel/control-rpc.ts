@@ -19,7 +19,6 @@ import {
   targetOf,
   whoami,
 } from './rpc-helpers.ts'
-import { resolveServiceCliInstaller } from './service-cli-availability.ts'
 import { systemRoutes } from './system-routes.ts'
 
 export type {
@@ -303,6 +302,11 @@ const collaborationRoutes: Record<string, RpcHandler> = {
   }),
 }
 
+const requireCliInstaller = ({ cliInstaller }: RpcDeps['service']) => {
+  if (!cliInstaller) throw new Error('CLI installer is unavailable')
+  return cliInstaller
+}
+
 const terminalPresetRoutes: Record<string, RpcHandler> = {
   'terminal.input': (ctx, body, { service }) =>
     service.terminalInput(
@@ -343,15 +347,10 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
     return service.upsertPreset(input)
   },
   'preset.delete': master((body, { service }) => service.deletePreset(String(body.id ?? ''))),
-  'preset.install': master((body, { service, broadcast }) =>
-    resolveServiceCliInstaller(service, (job) => broadcast({ type: 'cli_install', job })).start({
-      id: body.id,
-      action: body.action,
-    })
+  'preset.install': master((body, { service }) =>
+    requireCliInstaller(service).start({ id: body.id, action: body.action })
   ),
-  'preset.installStatus': master((_body, { service, broadcast }) =>
-    resolveServiceCliInstaller(service, (job) => broadcast({ type: 'cli_install', job })).list()
-  ),
+  'preset.installStatus': master((_body, { service }) => requireCliInstaller(service).list()),
 }
 
 const RPC_ALIASES = new Map<string, string>([
