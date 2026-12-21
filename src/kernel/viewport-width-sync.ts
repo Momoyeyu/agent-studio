@@ -38,12 +38,10 @@ export const applyLivePtySize = (
 export const convergeLiveViewportCols = (
   liveNode: LiveNode | undefined,
   cols: number,
-  nodeSizes: Map<string, { cols: number; rows: number }>,
   screen: { resize: (node: LiveNode, cols: number, rows: number) => void }
 ): void => {
   const nextCols = Math.floor(cols)
   if (!liveNode || liveNode.userStopped || !Number.isFinite(nextCols) || nextCols < 2) return
-  nodeSizes.set(liveNode.nodeId, { cols: nextCols, rows: liveNode.rows })
   applyLivePtySize(liveNode, nextCols, liveNode.rows, screen)
 }
 
