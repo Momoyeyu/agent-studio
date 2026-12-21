@@ -11,11 +11,28 @@ import {
 import { resolveInLoginShell, type ShellExecFile } from '../../src/kernel/cli-shell-resolve.ts'
 import {
   CLI_INSTALL_HINTS,
+  CLI_INSTALL_SPECS,
   CLI_NOT_INSTALLED_CODE,
+  type CliInstallPlatformKey,
+  type CliInstallRecipe,
+  type CliInstallSpec,
+  cliInstallPlatformKey,
   extractExecutableToken,
+  hasCliInstallSpec,
+  isCliInstallAction,
+  resolveCliInstallRecipe,
+  type CliInstallAction as SpecCliInstallAction,
+  type CliInstallJob as SpecCliInstallJob,
+  type CliInstallJobStatus as SpecCliInstallJobStatus,
 } from '../../src/shared/cli-installation.ts'
 import { BUILTIN_PRESET_IDS, PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
-import type { CommandPreset } from '../../src/shared/types.ts'
+import type {
+  CliInstallAction,
+  CliInstallJob,
+  CliInstallJobStatus,
+  CommandPreset,
+  StudioEvent,
+} from '../../src/shared/types.ts'
 
 const dirs: string[] = []
 const makeDir = () => {
@@ -73,49 +90,283 @@ describe('extractExecutableToken', () => {
   })
 })
 
+// Clean-room allowlist: only official vendor hosts and official public npm packages may ever
+// appear; any other domain (e.g. an internal mirror or wrapper host) fails these guards.
+const OFFICIAL_INSTALL_HOSTS = new Set([
+  'claude.ai',
+  'code.claude.com',
+  'github.com',
+  'code.kimi.com',
+  'antigravity.google',
+  'opencode.ai',
+])
+const OFFICIAL_NPM_PACKAGES = new Set([
+  '@anthropic-ai/claude-code',
+  '@openai/codex',
+  '@google/gemini-cli',
+  '@moonshot-ai/kimi-code',
+  '@opencode/cli',
+  '@qwen-code/qwen-code',
+  'opencode-ai',
+])
+const DOMAIN_LIKE_RE =
+  /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|cn|ai|google|sh|internal|corp|local)\b/gi
+const URL_RE = /https?:\/\/[^\s);|]+/g
+const NPM_INSTALL_RE = /npm install -g\s+(@?[\w./-]+)/g
+
+const expectOfficialCleanRoomText = (label: string, text: string, requireUrl = false) => {
+  expect(text, label).not.toMatch(/token|permissions/i)
+  const urls = text.match(URL_RE) ?? []
+  if (requireUrl) expect(urls.length, label).toBeGreaterThan(0)
+  for (const url of urls) {
+    expect(OFFICIAL_INSTALL_HOSTS.has(new URL(url).host), `${label}: ${url}`).toBe(true)
+  }
+  for (const match of text.matchAll(NPM_INSTALL_RE)) {
+    const pkg = (match[1] ?? '').replace(/@latest$/, '')
+    expect(OFFICIAL_NPM_PACKAGES.has(pkg), `${label}: ${match[1]}`).toBe(true)
+  }
+  const withoutUrls = text.replace(URL_RE, '')
+  for (const domain of withoutUrls.match(DOMAIN_LIKE_RE) ?? []) {
+    expect(
+      OFFICIAL_INSTALL_HOSTS.has(domain.toLowerCase()),
+      `${label}: unexpected domain ${domain}`
+    ).toBe(true)
+  }
+}
+
+type IsExact<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+
 describe('CLI_INSTALL_HINTS', () => {
   it('covers all 7 public CLIs with official public install commands/links only', () => {
-    expect(BUILTIN_PRESET_IDS.sort()).toEqual(
+    expect([...BUILTIN_PRESET_IDS].sort()).toEqual(
       ['agy', 'claude', 'codex', 'gemini', 'kimi', 'opencode', 'qwen'].sort()
     )
-    // Clean-room allowlist: only official vendor hosts and official public npm packages may ever
-    // appear; any other domain (e.g. an internal mirror or wrapper host) fails this guard.
-    const officialHosts = new Set([
-      'code.claude.com',
-      'github.com',
-      'code.kimi.com',
-      'antigravity.google',
-      'opencode.ai',
-    ])
-    const officialNpmPackages = new Set([
-      '@anthropic-ai/claude-code',
-      '@openai/codex',
-      '@google/gemini-cli',
-      '@moonshot-ai/kimi-code',
-      '@qwen-code/qwen-code',
-      'opencode-ai',
-    ])
-    const domainLikeRe =
-      /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|cn|ai|google|sh|internal|corp|local)\b/gi
     for (const id of BUILTIN_PRESET_IDS) {
       const hint = CLI_INSTALL_HINTS[id]
       if (!hint) throw new Error(`missing install hint for ${id}`)
-      expect(hint, id).not.toMatch(/token|permissions/i)
-      const urls = hint.match(/https?:\/\/[^\s);|]+/g) ?? []
-      expect(urls.length, id).toBeGreaterThan(0)
-      for (const url of urls) {
-        expect(officialHosts.has(new URL(url).host), `${id}: ${url}`).toBe(true)
-      }
-      for (const match of hint.matchAll(/npm install -g\s+(@?[\w./-]+)/g)) {
-        expect(officialNpmPackages.has(match[1] ?? ''), `${id}: ${match[1]}`).toBe(true)
-      }
-      const withoutUrls = hint.replace(/https?:\/\/[^\s);|]+/g, '')
-      for (const domain of withoutUrls.match(domainLikeRe) ?? []) {
-        expect(officialHosts.has(domain.toLowerCase()), `${id}: unexpected domain ${domain}`).toBe(
-          true
-        )
+      expectOfficialCleanRoomText(id, hint, true)
+    }
+  })
+
+  it('mentions the primary CLI_INSTALL_SPECS install command for every built-in', () => {
+    expect(BUILTIN_PRESET_IDS).toHaveLength(7)
+    for (const id of BUILTIN_PRESET_IDS) {
+      const hint = CLI_INSTALL_HINTS[id]
+      const spec = CLI_INSTALL_SPECS[id]
+      if (!hint || !spec) throw new Error(`missing install hint or spec for ${id}`)
+      expect(hint, `${id} posix`).toContain(spec.install.posix.command)
+      expect(hint, `${id} win32`).toContain(spec.install.win32.command)
+    }
+  })
+})
+
+describe('CLI_INSTALL_SPECS & resolveCliInstallRecipe', () => {
+  const bothPlatforms = (
+    recipe: CliInstallRecipe
+  ): Record<CliInstallPlatformKey, CliInstallRecipe> => ({
+    posix: recipe,
+    win32: recipe,
+  })
+  const expectedSpecs: Record<string, CliInstallSpec> = {
+    claude: {
+      install: {
+        posix: { command: 'curl -fsSL https://claude.ai/install.sh | bash', runner: 'shell' },
+        win32: { command: 'irm https://claude.ai/install.ps1 | iex', runner: 'powershell' },
+      },
+      update: bothPlatforms({ command: 'claude update', runner: 'shell' }),
+    },
+    codex: {
+      install: bothPlatforms({
+        command: 'npm install -g @openai/codex@latest',
+        runner: 'shell',
+      }),
+      update: bothPlatforms({
+        command: 'npm install -g @openai/codex@latest',
+        runner: 'shell',
+      }),
+    },
+    gemini: {
+      install: bothPlatforms({
+        command: 'npm install -g @google/gemini-cli@latest',
+        runner: 'shell',
+      }),
+      update: bothPlatforms({
+        command: 'npm install -g @google/gemini-cli@latest',
+        runner: 'shell',
+      }),
+    },
+    kimi: {
+      install: {
+        posix: {
+          command: 'curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash',
+          runner: 'shell',
+        },
+        win32: {
+          command: 'irm https://code.kimi.com/kimi-code/install.ps1 | iex',
+          runner: 'powershell',
+        },
+      },
+      update: bothPlatforms({ command: 'kimi upgrade --yes', runner: 'shell' }),
+    },
+    agy: {
+      install: {
+        posix: {
+          command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+          runner: 'shell',
+        },
+        win32: {
+          command: 'irm https://antigravity.google/cli/install.ps1 | iex',
+          runner: 'powershell',
+        },
+      },
+      update: bothPlatforms({ command: 'agy update', runner: 'shell' }),
+    },
+    opencode: {
+      install: {
+        posix: { command: 'curl -fsSL https://opencode.ai/v2/install | bash', runner: 'shell' },
+        win32: { command: 'npm install -g @opencode/cli@latest', runner: 'shell' },
+      },
+      update: bothPlatforms({ command: 'opencode upgrade', runner: 'shell' }),
+    },
+    qwen: {
+      install: bothPlatforms({
+        command: 'npm install -g @qwen-code/qwen-code@latest',
+        runner: 'shell',
+      }),
+      update: bothPlatforms({
+        command: 'npm install -g @qwen-code/qwen-code@latest',
+        runner: 'shell',
+      }),
+    },
+  }
+  const actions: CliInstallAction[] = ['install', 'update']
+  const platformCases: Array<{ platform: string; key: CliInstallPlatformKey }> = [
+    { platform: 'darwin', key: 'posix' },
+    { platform: 'linux', key: 'posix' },
+    { platform: 'win32', key: 'win32' },
+  ]
+
+  it('covers exactly the 7 public built-in preset ids', () => {
+    const sortedBuiltins = [...BUILTIN_PRESET_IDS].sort()
+    expect(sortedBuiltins).toEqual(['agy', 'claude', 'codex', 'gemini', 'kimi', 'opencode', 'qwen'])
+    expect(Object.keys(CLI_INSTALL_SPECS).sort()).toEqual(sortedBuiltins)
+    for (const id of BUILTIN_PRESET_IDS) {
+      expect(hasCliInstallSpec(id), id).toBe(true)
+    }
+  })
+
+  it('matches the exact install and update recipe table on darwin, linux, and win32', () => {
+    expect(cliInstallPlatformKey('darwin')).toBe('posix')
+    expect(cliInstallPlatformKey('linux')).toBe('posix')
+    expect(cliInstallPlatformKey('win32')).toBe('win32')
+    for (const id of BUILTIN_PRESET_IDS) {
+      const expected = expectedSpecs[id]
+      if (!expected) throw new Error(`missing expected spec for ${id}`)
+      expect(CLI_INSTALL_SPECS[id], id).toEqual(expected)
+      for (const action of actions) {
+        for (const { platform, key } of platformCases) {
+          expect(
+            resolveCliInstallRecipe(id, action, platform),
+            `${id} ${action} ${platform}`
+          ).toEqual(expected[action][key])
+        }
       }
     }
+  })
+
+  it('keeps recipes single-line, non-interactive, and runner-consistent per platform', () => {
+    expect(CLI_INSTALL_SPECS.kimi?.update.posix.command).toContain('--yes')
+    expect(CLI_INSTALL_SPECS.kimi?.update.win32.command).toContain('--yes')
+    for (const id of BUILTIN_PRESET_IDS) {
+      for (const action of actions) {
+        for (const { platform, key } of platformCases) {
+          const recipe = resolveCliInstallRecipe(id, action, platform)
+          if (!recipe) throw new Error(`missing recipe for ${id} ${action} ${platform}`)
+          const label = `${id} ${action} ${platform}`
+          const { command, runner } = recipe
+          expect(command, label).not.toMatch(/[\r\n]/)
+          if (key === 'posix') expect(runner, label).toBe('shell')
+          if (runner === 'powershell') {
+            expect(key, label).toBe('win32')
+            expect(command, label).toMatch(/^irm https:\/\/\S+ \| iex$/)
+          }
+          if (command.startsWith('curl ')) {
+            expect(runner, label).toBe('shell')
+            expect(command, label).toMatch(/^curl -fsSL https:\/\/\S+ \| bash$/)
+          }
+          if (command.includes('npm install')) {
+            expect(runner, label).toBe('shell')
+            expect(command, label).toMatch(/^npm install -g \S+@latest$/)
+          }
+        }
+      }
+    }
+  })
+
+  it('returns no recipe for custom aliases, unknown ids, empty ids, or prototype keys', () => {
+    expect(hasCliInstallSpec('my-claude-alias')).toBe(false)
+    expect(hasCliInstallSpec('team-claude')).toBe(false)
+    expect(hasCliInstallSpec('toString')).toBe(false)
+    expect(hasCliInstallSpec('constructor')).toBe(false)
+    expect(hasCliInstallSpec('__proto__')).toBe(false)
+    expect(hasCliInstallSpec('')).toBe(false)
+
+    expect(resolveCliInstallRecipe('team-claude', 'install', 'darwin')).toBeNull()
+    expect(resolveCliInstallRecipe('my-claude-alias', 'update', 'linux')).toBeNull()
+    expect(resolveCliInstallRecipe('toString', 'update', 'win32')).toBeNull()
+    expect(resolveCliInstallRecipe('__proto__', 'install', 'darwin')).toBeNull()
+    expect(resolveCliInstallRecipe('', 'install', 'linux')).toBeNull()
+  })
+
+  it('validates CliInstallAction values with isCliInstallAction', () => {
+    expect(isCliInstallAction('install')).toBe(true)
+    expect(isCliInstallAction('update')).toBe(true)
+    for (const invalid of ['remove', '', undefined, null, 123, {}]) {
+      expect(isCliInstallAction(invalid), String(invalid)).toBe(false)
+    }
+  })
+
+  it('uses only official vendor hosts and npm packages across every recipe command', () => {
+    const allRecipes = BUILTIN_PRESET_IDS.flatMap((id) => {
+      const spec = CLI_INSTALL_SPECS[id]
+      if (!spec) throw new Error(`missing install spec for ${id}`)
+      return actions.flatMap((action) =>
+        (['posix', 'win32'] as const).map((key) => ({
+          label: `${id} ${action} ${key}`,
+          command: spec[action][key].command,
+        }))
+      )
+    })
+    expect(allRecipes).toHaveLength(BUILTIN_PRESET_IDS.length * 4)
+    for (const { label, command } of allRecipes) {
+      expectOfficialCleanRoomText(label, command)
+    }
+  })
+
+  it('re-exports CliInstallJob, CliInstallAction, and CliInstallJobStatus from shared/types.ts', () => {
+    const action: CliInstallAction = 'update'
+    const status: CliInstallJobStatus = 'succeeded'
+    const job: CliInstallJob = {
+      preset_id: 'claude',
+      action,
+      status,
+      command: 'claude update',
+      started_at: 1000,
+      finished_at: 1500,
+    }
+    const event: Extract<StudioEvent, { type: 'cli_install' }> = { type: 'cli_install', job }
+    const eventJob: CliInstallJob = event.job
+    const exactTypes: [
+      IsExact<CliInstallAction, SpecCliInstallAction>,
+      IsExact<CliInstallJobStatus, SpecCliInstallJobStatus>,
+      IsExact<CliInstallJob, SpecCliInstallJob>,
+      IsExact<Extract<StudioEvent, { type: 'cli_install' }>['job'], CliInstallJob>,
+    ] = [true, true, true, true]
+
+    expect(event.type).toBe('cli_install')
+    expect(eventJob).toBe(job)
+    expect(exactTypes).toEqual([true, true, true, true])
   })
 })
 
