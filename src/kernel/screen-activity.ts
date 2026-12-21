@@ -2,6 +2,7 @@ import { summarizeTerminalTail } from './ansi.ts'
 import {
   ACTIVE_SPINNER_RE,
   ASSISTANT_PROSE_LINE_RE,
+  hasLiveTurnChromeAboveComposer,
   INTERRUPTED_BOUNDARY_RE,
   isBusyActivityLine,
   isComposerAdjacentBusyLine,
@@ -51,7 +52,7 @@ export const HORIZONTAL_RULE_RE = /^\s*[─━]{4,}\s*$/
 export const PRIMARY_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\S/
 export const BULLET_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[●◉▸▶]\s+\S/
 export const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s+\S/
-export const BOX_TOP_BORDER_RE = /^\s*[╭┌]([─━]{2,})[╮┐]\s*$/
+export const BOX_TOP_BORDER_RE = /^\s*[╭┌]([─━]{2,}(?:\s+[↑↓]\s+\d+\s+more\s+[─━]*)?)[╮┐]\s*$/
 export const BOX_BOTTOM_BORDER_RE = /^\s*[╰└]([─━]{2,})[╯┘]\s*$/
 export const HORIZONTAL_BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘])\s*$/
 export const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘]|[│┃].*[│┃])\s*$/
@@ -142,7 +143,7 @@ const matchBoxedComposerTop = (nonEmpty: string[], bottomIdx: number): number =>
   for (let topIdx = bottomIdx - 1; topIdx >= minTop; topIdx -= 1) {
     const topBorder = BOX_TOP_BORDER_RE.exec(nonEmpty[topIdx] ?? '')
     if (!topBorder) continue
-    if (Math.abs((topBorder[1] ?? '').length - (bottomBorder[1] ?? '').length) > 6) return -1
+    if (Math.abs(topBorder[0].trim().length - bottomBorder[0].trim().length) > 6) return -1
     const inner = nonEmpty.slice(topIdx + 1, bottomIdx)
     const first = inner[0] ?? ''
     if (!COMPOSER_PROMPT_LINE_RE.test(first) || NUMBERED_CURSOR_RE.test(first)) return -1
@@ -315,10 +316,8 @@ const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number):
   if (composerTop < 0 || isShellPromptLine(nonEmpty[composerTop] ?? '')) return false
   // Kimi/Gemini/Qwen draw live busy chrome (spinner or Kimi queue footer) directly above the
   // composer box, even when a tall multi-line draft pushes it past the 12-line busy window.
-  if (
-    BOX_TOP_BORDER_RE.test(nonEmpty[composerTop] ?? '') &&
-    isComposerAdjacentBusyLine(nonEmpty[composerTop - 1] ?? '')
-  ) {
+  const above = nonEmpty[composerTop - 1] ?? ''
+  if (BOX_TOP_BORDER_RE.test(nonEmpty[composerTop] ?? '') && isComposerAdjacentBusyLine(above)) {
     return true
   }
   for (let i = composerTop - 1; i >= 0; i -= 1) {
@@ -331,8 +330,9 @@ const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number):
 }
 
 export const isAgentBusyLines = (nonEmpty: string[]): boolean => {
-  const { composerTop } = findBottomRegion(nonEmpty)
+  const { composerTop, composerBottom } = findBottomRegion(nonEmpty)
   if (hasLiveInterruptAboveComposer(nonEmpty, composerTop)) return true
+  if (hasLiveTurnChromeAboveComposer(nonEmpty, composerTop, composerBottom)) return true
   let sawInterruptHint = false
   for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
