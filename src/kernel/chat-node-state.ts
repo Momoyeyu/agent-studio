@@ -12,7 +12,11 @@ import {
 import { BranchInvalidationTracker } from './chat-invalidation.ts'
 import { OutgoingDeliveryTracker } from './chat-outgoing.ts'
 import { type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
-import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
+import {
+  locateCodexHistoryTranscripts,
+  locateSegmentTranscript,
+  type SafeTranscriptFile,
+} from './chat-source.ts'
 import { TranscriptTailer } from './chat-tailer.ts'
 import { listSessionSegments } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
@@ -250,9 +254,20 @@ export class ChatNodeState {
   private getCursors(node: AgentNode, segment: ChatSessionSegment): SegmentCursor[] {
     const cached = this.cursors.get(segment.id)
     if (cached) return cached
-    const file = locateSegmentTranscript(this.service.db, node, segment)
-    if (!file) return []
-    const cursors = [createSegmentCursor(segment, file)]
+    const brand = segment.base_preset_id ?? segment.preset_id
+    let files: SafeTranscriptFile[]
+    if (brand === 'codex') {
+      const hint =
+        segment.id === this.segments.at(-1)?.id
+          ? (this.service.pty.liveNodes.get(node.id)?.sessionCapture?.boundFile ?? null)
+          : null
+      files = locateCodexHistoryTranscripts(this.service.db, node, segment, hint)
+    } else {
+      const file = locateSegmentTranscript(this.service.db, node, segment)
+      files = file ? [file] : []
+    }
+    if (files.length === 0) return []
+    const cursors = files.map((file) => createSegmentCursor(segment, file))
     this.cursors.set(segment.id, cursors)
     return cursors
   }
