@@ -13,6 +13,7 @@ import {
   useChatStore,
 } from '../../store-chat.ts'
 import { isNodeLiveStatus } from '../../store-events.ts'
+import type { ClipboardPreviewScope } from '../../task-storage-path.ts'
 import { canFocusWorkspaceElement } from '../../view-focus.ts'
 import { isImeComposingKey } from '../ime-guard.ts'
 import { ChatComposer } from './ChatComposer.tsx'
@@ -139,7 +140,7 @@ const ChatTranscriptBody = ({
   chat,
   nodes,
   brandFamily,
-  projectRootDir,
+  clipboardScope,
   turnActive,
   onOpenTerminal,
   onSelectNode,
@@ -149,7 +150,7 @@ const ChatTranscriptBody = ({
   chat: NodeChatState
   nodes: readonly ChatNodeLookup[]
   brandFamily: ChatBrandFamily
-  projectRootDir: string | null
+  clipboardScope: ClipboardPreviewScope
   turnActive: boolean
   onOpenTerminal: () => void
   onSelectNode: (nodeId: string) => void
@@ -182,7 +183,7 @@ const ChatTranscriptBody = ({
               items={chat.items}
               segments={chat.segments}
               echoes={chat.echoes}
-              projectRootDir={projectRootDir}
+              clipboardScope={clipboardScope}
               nodes={nodes}
               cliFamily={brandFamily}
               turnActive={turnActive}
@@ -202,6 +203,7 @@ interface ChatViewProps {
   preset: CommandPreset | undefined
   interaction: NodeInteractionState | undefined
   projectRootDir: string | null
+  taskStorageDir?: string | null
   onOpenTerminal: () => void
   onSelectNode: (nodeId: string) => void
 }
@@ -242,16 +244,46 @@ const useChatNodeLookups = (nodes: readonly AgentNode[]): readonly ChatNodeLooku
   }, [nodes])
 }
 
+const ChatJumpButton = ({
+  scrollRef,
+  jumpToLatest,
+}: Pick<ReturnType<typeof useChatStickToBottom>, 'scrollRef' | 'jumpToLatest'>) => (
+  <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+    <Button
+      size="sm"
+      variant="secondary"
+      aria-label="有新回复，回到底部"
+      className="pointer-events-auto rounded-full shadow-popover"
+      onClick={(event) => {
+        if (event.detail === 0) scrollRef.current?.focus({ preventScroll: true })
+        jumpToLatest()
+      }}
+    >
+      <ArrowDown />
+      有新回复
+    </Button>
+  </div>
+)
+
 export const ChatView = ({
   node,
   nodes,
   preset,
   interaction,
   projectRootDir,
+  taskStorageDir,
   onOpenTerminal,
   onSelectNode,
 }: ChatViewProps) => {
   const nodeId = node.id
+  const clipboardScope = useMemo(
+    () => ({
+      taskId: node.task_id,
+      storageDir: taskStorageDir ?? null,
+      legacyRoot: projectRootDir,
+    }),
+    [node.task_id, taskStorageDir, projectRootDir]
+  )
   const chat = useChatStore(nodeId)
   const chatNodes = useChatNodeLookups(nodes)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -308,30 +340,14 @@ export const ChatView = ({
             chat={chat}
             nodes={chatNodes}
             brandFamily={brandFamily}
-            projectRootDir={projectRootDir}
+            clipboardScope={clipboardScope}
             turnActive={turnActive}
             onOpenTerminal={onOpenTerminal}
             onSelectNode={onSelectNode}
             onEditPrompt={editPrompt}
           />
         </section>
-        {showJump && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label="有新回复，回到底部"
-              className="pointer-events-auto rounded-full shadow-popover"
-              onClick={(event) => {
-                if (event.detail === 0) scrollRef.current?.focus({ preventScroll: true })
-                jumpToLatest()
-              }}
-            >
-              <ArrowDown />
-              有新回复
-            </Button>
-          </div>
-        )}
+        {showJump && <ChatJumpButton scrollRef={scrollRef} jumpToLatest={jumpToLatest} />}
       </div>
       <div className={`shrink-0 pb-4 ${CHAT_GUTTER_CLASS}`}>
         <ChatTakeoverCard

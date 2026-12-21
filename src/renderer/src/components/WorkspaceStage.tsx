@@ -221,6 +221,7 @@ interface WorkspaceStageProps {
   recoveryStatus: RecoveryStatus | null
   kernelBootId: string | null
   projectRootDir: string | null
+  taskStorageDir?: string | null
   retryingHandoff: boolean
   error: string | null
   ready: boolean
@@ -250,6 +251,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
   recoveryStatus,
   kernelBootId,
   projectRootDir,
+  taskStorageDir,
   retryingHandoff,
   error,
   ready,
@@ -330,6 +332,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 <div ref={chatWrapRef} data-workspace-view="chat" className="absolute inset-0 z-10">
                   <Suspense fallback={<div className="h-full w-full bg-panel" />}>
                     <ChatView
+                      taskStorageDir={taskStorageDir}
                       node={node}
                       nodes={nodes}
                       preset={preset}
