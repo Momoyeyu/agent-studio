@@ -33,6 +33,29 @@ const createHarness = () => {
 }
 
 describe('multi-root forest & topology-derived roles', () => {
+  it.each([
+    'task',
+    'project',
+  ] as const)('clears an unmatched escalation when deleting its %s', async (scope) => {
+    const { db, service, project } = createHarness()
+    try {
+      const { task, root } = await service.createTask({
+        project_id: project.id,
+        name: 'interaction',
+        preset_id: 'claude',
+      })
+      service.escalateInteraction(task.id, root.id, 'Needs a decision')
+
+      if (scope === 'task') await service.deleteTask(task.id)
+      else await service.deleteProject(project.id)
+
+      expect(service.getInteraction(root.id)).toBeNull()
+      expect(service.snapshot().interactions).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+
   it('creates multiple top-level peers with --root and auto-increments default worker names', async () => {
     const { db, service, project } = createHarness()
     try {
