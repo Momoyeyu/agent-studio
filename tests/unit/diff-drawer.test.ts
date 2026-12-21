@@ -1,7 +1,6 @@
-import { Children, createElement, type ReactNode } from 'react'
+import { Children, type ComponentType, createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DiffDrawer } from '../../src/renderer/src/components/diff/DiffDrawer.tsx'
 import {
   addDiffComment,
   refreshDiffSummary,
@@ -9,7 +8,11 @@ import {
   useDiffStore,
 } from '../../src/renderer/src/store-diff.ts'
 import type { DiffCommentDraft, NodeDiffSummary } from '../../src/shared/diff-types.ts'
-import type { AgentNode, MessageDeliveryResult } from '../../src/shared/types.ts'
+import type {
+  AgentNode,
+  MessageDeliveryResult,
+  NodeInteractionState,
+} from '../../src/shared/types.ts'
 
 const harness = vi.hoisted(() => ({
   api: {
@@ -54,6 +57,15 @@ vi.mock('@/ui', () => {
     useToast: () => harness.toast,
   }
 })
+
+const { DiffDrawer } = await vi.importActual<{
+  DiffDrawer: ComponentType<{
+    node: AgentNode
+    nodes: AgentNode[]
+    interaction?: NodeInteractionState
+    onClose: () => void
+  }>
+}>('../../src/renderer/src/components/diff/DiffDrawer.tsx')
 
 const node = (id: string, taskId: string, parentId: string | null = null): AgentNode =>
   ({ id, task_id: taskId, status: 'idle', name: id, parent_id: parentId }) as AgentNode
