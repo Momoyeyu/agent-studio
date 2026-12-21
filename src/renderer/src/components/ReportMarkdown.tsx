@@ -65,7 +65,7 @@ const InlineContent = ({ nodes, onOpenLink, imageCount }: InlineContentProps) =>
           return (
             <code
               key={key}
-              className="rounded-[5px] border border-line/70 bg-fill-2 px-1 py-0.5 font-mono text-[0.88em] break-words text-ink"
+              className="rounded-[5px] border border-line/70 bg-fill-2 px-1 py-0.5 font-mono text-[0.88em] text-ink [overflow-wrap:anywhere]"
             >
               {node.text}
             </code>
@@ -109,7 +109,7 @@ const InlineContent = ({ nodes, onOpenLink, imageCount }: InlineContentProps) =>
                 event.preventDefault()
                 onOpenLink(node.url)
               }}
-              className="cursor-pointer break-all text-accent underline decoration-accent/40 underline-offset-2 transition-colors hover:decoration-accent"
+              className="cursor-pointer text-accent underline decoration-accent/40 underline-offset-2 transition-colors [overflow-wrap:anywhere] hover:decoration-accent"
             >
               <InlineContent
                 nodes={node.children}
@@ -134,6 +134,28 @@ const HEADING_CLASSES: Record<number, string> = {
   6: 'text-[12.5px] font-semibold text-muted',
 }
 
+const MarkdownScrollRegion = ({
+  label,
+  className,
+  children,
+}: {
+  label: string
+  className?: string
+  children: React.ReactNode
+}) => (
+  <section
+    aria-label={label}
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: horizontal overflow must be reachable by keyboard.
+    tabIndex={0}
+    className={cn(
+      'as-scroll max-w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
+      className
+    )}
+  >
+    {children}
+  </section>
+)
+
 const MarkdownTable = ({
   block,
   onOpenLink,
@@ -141,7 +163,7 @@ const MarkdownTable = ({
   block: Extract<MarkdownBlock, { type: 'table' }>
   onOpenLink: (url: string) => void
 }) => (
-  <div className="as-scroll overflow-x-auto rounded-[var(--as-radius-xs)] border border-line">
+  <MarkdownScrollRegion label="表格" className="rounded-as-xs border border-line">
     <table className="w-full border-collapse text-left text-[12.5px] leading-snug">
       <thead className="bg-fill-2 text-ink">
         <tr>
@@ -150,7 +172,7 @@ const MarkdownTable = ({
               // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table columns
               key={cellIndex}
               style={{ textAlign: block.align[cellIndex] ?? 'left' }}
-              className="border-b border-line px-2.5 py-1.5 font-semibold"
+              className="border-b border-line px-2.5 py-1.5 font-semibold [overflow-wrap:anywhere]"
             >
               <InlineContent nodes={cell} onOpenLink={onOpenLink} />
             </th>
@@ -169,7 +191,7 @@ const MarkdownTable = ({
                 // biome-ignore lint/suspicious/noArrayIndexKey: static Markdown table columns
                 key={cellIndex}
                 style={{ textAlign: block.align[cellIndex] ?? 'left' }}
-                className="px-2.5 py-1.5 align-top text-ink"
+                className="px-2.5 py-1.5 align-top text-ink [overflow-wrap:anywhere]"
               >
                 <InlineContent nodes={cell} onOpenLink={onOpenLink} />
               </td>
@@ -178,7 +200,7 @@ const MarkdownTable = ({
         ))}
       </tbody>
     </table>
-  </div>
+  </MarkdownScrollRegion>
 )
 
 const BlockRenderer = ({
@@ -220,14 +242,18 @@ const BlockRenderer = ({
       return (
         <div className="cursor-text overflow-hidden rounded-[var(--as-radius-xs)] border border-line bg-app select-text">
           {showCodeCopy || block.language ? (
-            <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-faint select-none">
-              <span>{block.language || 'code'}</span>
+            <div className="flex items-center justify-between gap-2 border-b border-line/70 bg-fill-1 px-2.5 py-1 font-mono text-[11px] text-muted select-none">
+              <span className="min-w-0 truncate" title={block.language || undefined}>
+                {block.language || 'code'}
+              </span>
               {showCodeCopy && <CodeCopyButton code={block.code} />}
             </div>
           ) : null}
-          <pre className="as-scroll cursor-text overflow-x-auto p-2.5 font-mono text-[12px] leading-relaxed text-ink select-text">
-            <code>{block.code}</code>
-          </pre>
+          <MarkdownScrollRegion label="代码块">
+            <pre className="cursor-text p-2.5 font-mono text-[12px] leading-relaxed text-ink select-text">
+              <code>{block.code}</code>
+            </pre>
+          </MarkdownScrollRegion>
         </div>
       )
     case 'blockquote':
