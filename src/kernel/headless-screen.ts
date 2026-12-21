@@ -229,7 +229,7 @@ export class HeadlessScreenManager {
         liveNode.headlessChunks.push(data)
         this.flushWrite(liveNode)
       } else {
-        liveNode.headless.write(data)
+        this.writeHeadless(liveNode, data)
       }
       return
     }
@@ -258,11 +258,26 @@ export class HeadlessScreenManager {
         : liveNode.headlessChunks.join('')
     liveNode.headlessChunks = []
     liveNode.headlessChars = 0
-    try {
-      liveNode.headless.write(data)
-    } catch {
-      // Headless terminal may already be disposing.
+    this.writeHeadless(liveNode, data)
+  }
+
+  private writeHeadless(liveNode: LiveNode, data: string): void {
+    if (liveNode.disposed) return
+    liveNode.headlessWritesPending += 1
+    const done = () => {
+      liveNode.headlessWritesPending -= 1
     }
+    try {
+      liveNode.headless.write(data, done)
+    } catch {
+      done()
+    }
+  }
+
+  async syncInputScreen(liveNode: LiveNode): Promise<void> {
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
+    this.flushWrite(liveNode)
+    if (liveNode.headlessWritesPending > 0) await this.waitForBarrier(liveNode, 500)
   }
 
   waitForBarrier(liveNode: LiveNode, timeoutMs: number): Promise<boolean> {

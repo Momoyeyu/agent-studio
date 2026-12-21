@@ -325,9 +325,7 @@ describe('interrupt safety: preemption scope & deferred lifecycle', () => {
   it('replays deferred prompts with their original strictReady/settleMs/verifySubmit and callbacks', async () => {
     const harness = createHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null, () => SCREENS.claudeIdle)
     const waitSpy = vi.spyOn(harness.writer, 'waitForPrompt').mockResolvedValue()
-    const submitSpy = vi
-      .spyOn(harness.writer, 'submitPromptNow')
-      .mockResolvedValue({ blockedBy: null, pasted: true })
+    const submitSpy = vi.spyOn(harness.writer, 'submitPromptNow')
     const markSubmitted = vi.fn()
     const queue = new DeferredPromptQueue(harness.live, markSubmitted)
     const onSending = vi.fn()
@@ -348,23 +346,28 @@ describe('interrupt safety: preemption scope & deferred lifecycle', () => {
       'preempted',
       20
     )
-    await vi.advanceTimersByTimeAsync(50)
-    expect(waitSpy).toHaveBeenCalledWith({
-      timeoutMs: 60_000,
-      strictReady: true,
-      settleMs: 1000,
-      onBlockerChange,
-      preemptible: true,
-    })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(waitSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        timeoutMs: 60_000,
+        strictReady: true,
+        settleMs: 1000,
+        onBlockerChange,
+        preemptible: true,
+      })
+    )
+    expect(submitSpy).toHaveBeenCalledWith(
+      'handoff prompt',
+      expect.objectContaining({
+        verifySubmit: true,
+        guardBlocker: true,
+      })
+    )
     expect(onSending).toHaveBeenCalledTimes(1)
-    expect(submitSpy).toHaveBeenCalledWith('handoff prompt', {
-      verifySubmit: true,
-      guardBlocker: true,
-    })
     expect(onDelivered).toHaveBeenCalledTimes(1)
   })
 
-  it('marks pasted=true when a dialog appears during verifySubmittedPaste after Enter', async () => {
+  it('reports that Enter was already written when a dialog opens in post-submit verification', async () => {
     let screen = SCREENS.claudeIdle
     const harness = createHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null, () => screen)
     const pending = harness.writer.submitPromptNow('handoff', { verifySubmit: true })
@@ -372,7 +375,11 @@ describe('interrupt safety: preemption scope & deferred lifecycle', () => {
     expect(harness.written).toEqual(['\u001b[200~handoff\u001b[201~', '\r'])
     screen = SCREENS.permission
     await vi.advanceTimersByTimeAsync(800)
-    await expect(pending).resolves.toEqual({ blockedBy: '权限确认请求', pasted: true })
+    await expect(pending).resolves.toEqual({
+      blockedBy: '权限确认请求',
+      pasted: true,
+      submitted: true,
+    })
   })
 
   it('never writes Enter into a dialog that opens during a deferred replay paste-ack', async () => {

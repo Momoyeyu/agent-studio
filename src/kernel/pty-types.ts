@@ -4,6 +4,7 @@ import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { RecentPromptRecord } from '../shared/session-prompts.ts'
 import type { NodeStatus, PresetCapabilities, SessionIssue } from '../shared/types.ts'
 import type { InteractivePromptMatch, NodeInputWriter } from './input-writer.ts'
+import type { SubmitPromptOutcome } from './interrupt-delivery.ts'
 import type { SessionCaptureHandle } from './session-capture.ts'
 
 export const HEADLESS_SCROLLBACK = 5000
@@ -35,6 +36,7 @@ export interface DeferredPrompt {
   onSending?: () => void
   onDelivered?: () => void
   onFailed?: (error: unknown) => void
+  onOutcome?: (outcome: SubmitPromptOutcome) => void
 }
 
 export interface LiveNode {
@@ -68,6 +70,7 @@ export interface LiveNode {
   terminalFlushTimer: NodeJS.Timeout | null
   headlessChunks: string[]
   headlessChars: number
+  headlessWritesPending: number
   headlessTimer: NodeJS.Timeout | null
   logPath: string
   logChunks: string[]
@@ -101,6 +104,8 @@ export interface LiveNode {
   pinnedInitialSession: boolean
   recentPrompts: RecentPromptRecord[]
   promptDraft: string
+  hasUnsubmittedPaste: boolean
+  draftCursor: number | null
   sessionFlushTimer: NodeJS.Timeout | null
   promptProbeTimer: NodeJS.Timeout | null
   draftSlashCommand: boolean
@@ -134,6 +139,14 @@ export interface PtyManagerEvents {
 
 export const isCurrentLiveNode = (live: LiveNodeLookup, entry: LiveNode): boolean =>
   live.get(entry.nodeId) === entry
+
+export const hasProtectedInput = (liveNode: LiveNode): boolean =>
+  liveNode.userComposing ||
+  liveNode.userTyping ||
+  liveNode.userDraftChars > 0 ||
+  liveNode.hasUnsubmittedPaste ||
+  Boolean(liveNode.promptDraft) ||
+  liveNode.draftSlashCommand
 
 type LiveNodeTimerKey = {
   [K in keyof LiveNode]: LiveNode[K] extends NodeJS.Timeout | null ? K : never

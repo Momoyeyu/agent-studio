@@ -110,6 +110,87 @@ describe('unsent input draft persistence & restoration', () => {
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
+  it.each([
+    { key: '中文', expected: 'base中文' },
+    { key: '\r', expected: null },
+    { key: '\x03', expected: null },
+  ])('replays input buffered during draft restore onto the original draft ($expected)', async ({
+    key,
+    expected,
+  }) => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, screen, liveNode, writes, render } = createLiveFixture(root, true)
+      const { SessionBindingArbiter } = await import('../../src/kernel/session-binding.ts')
+      const store = new NodeDraftStore(db, live, screen, undefined, { stableMs: 0, pollMs: 25 })
+      const tracker = new UserInputTracker(
+        new SessionBindingArbiter(
+          db,
+          live,
+          () => '',
+          () => {}
+        ),
+        () => true,
+        () => {},
+        (node, kind) => store.onDraftChange(node, kind)
+      )
+      upsertNodeDraft(db.db, root.id, root.task_id, 'base')
+      render(IDLE_CLAUDE_SCREEN)
+      store.scheduleRestore(liveNode)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(writes).toEqual(['\x1b[200~base\x1b[201~'])
+      liveNode.writer.writeUserInput(key, () => tracker.track(liveNode, key))
+      expect(writes).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1000)
+      store.flush(liveNode)
+      expect(writes).toEqual(['\x1b[200~base\x1b[201~', key])
+      expect(liveNode.promptDraft).toBe(expected ?? '')
+      expect(getNodeDraft(db.db, root.id)?.content ?? null).toBe(expected)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('tracks cursor edits and keeps history navigation from claiming an incomplete prompt', async () => {
+    const db = new StudioDb(':memory:')
+    try {
+      const { root } = await createNodeFixture(db)
+      const { live, screen, liveNode } = createLiveFixture(root, true)
+      const { SessionBindingArbiter } = await import('../../src/kernel/session-binding.ts')
+      const store = new NodeDraftStore(db, live, screen)
+      const sessions = new SessionBindingArbiter(
+        db,
+        live,
+        () => '',
+        () => {}
+      )
+      const tracker = new UserInputTracker(
+        sessions,
+        () => true,
+        () => {},
+        (node, kind) => store.onDraftChange(node, kind)
+      )
+      tracker.track(liveNode, '你好!')
+      tracker.track(liveNode, '\x1b[D')
+      await vi.advanceTimersByTimeAsync(600)
+      expect(getNodeDraft(db.db, root.id)?.content).toBe('你好!')
+      tracker.track(liveNode, '\x7f')
+      tracker.track(liveNode, '界')
+      tracker.track(liveNode, '\x1b[3~')
+      expect(liveNode.promptDraft).toBe('你界')
+      tracker.track(liveNode, '\x1b[A')
+      tracker.track(liveNode, 'suffix')
+      await vi.advanceTimersByTimeAsync(600)
+      expect(getNodeDraft(db.db, root.id)?.content).toBe('你界')
+      tracker.track(liveNode, '\r')
+      expect(liveNode.recentPrompts).toEqual([])
+      expect(getNodeDraft(db.db, root.id)).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
   it('debounces multiline drafts to SQLite and deletes immediately on submit or clear', async () => {
     const db = new StudioDb(':memory:')
     try {
@@ -159,8 +240,8 @@ describe('unsent input draft persistence & restoration', () => {
     const db = new StudioDb(':memory:')
     try {
       const { task, root } = await createNodeFixture(db)
-      const { liveNode } = createLiveFixture(root, true)
-      const store = new NodeDraftStore(db, new Map(), {} as HeadlessScreenManager)
+      const { live, liveNode } = createLiveFixture(root, true)
+      const store = new NodeDraftStore(db, live, {} as HeadlessScreenManager)
       liveNode.promptDraft = 'pending before stop'
       store.onDraftChange(liveNode, 'edit')
       store.flush(liveNode)
