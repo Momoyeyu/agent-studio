@@ -183,7 +183,7 @@ describe('task.list cross-module contract', () => {
       { project_id: s.p2.id },
       MASTER
     )) as ProjectTaskListResult
-    expect(masterView.project.id).toBe(s.p2.id)
+    expect(masterView.project?.id).toBe(s.p2.id)
     expect(masterView.current_task_id).toBeNull()
     expect(masterView.tasks.map((t) => t.id)).toEqual([s.taskC.id])
     const masterTask = masterView.tasks[0]!
@@ -212,7 +212,7 @@ describe('task.list cross-module contract', () => {
       { project_id: s.p2.id },
     ]) {
       const result = (await s.rpc('task.list', body, asAgent(s.builder))) as ProjectTaskListResult
-      expect(result.project.id).toBe(s.p1.id)
+      expect(result.project?.id).toBe(s.p1.id)
       expect(result.current_task_id).toBe(s.taskA.id)
       expect(result.tasks.map((t) => t.id)).toEqual([s.taskA.id, s.taskB.id])
     }

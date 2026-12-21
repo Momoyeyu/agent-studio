@@ -47,7 +47,7 @@ describe('multi-root forest & topology-derived roles', () => {
       service.escalateInteraction(task.id, root.id, 'Needs a decision')
 
       if (scope === 'task') await service.deleteTask(task.id)
-      else await service.deleteProject(project.id)
+      else await service.deleteProject(project.id, true)
 
       expect(service.getInteraction(root.id)).toBeNull()
       expect(service.snapshot().interactions).toEqual([])

@@ -3,6 +3,7 @@ import { inspectionRoutes } from './chat-diff-rpc.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { updateNodeSettings } from './node-settings.ts'
 import { assertPresetModelSaveAllowed, resolvePreset } from './presets.ts'
+import { projectTaskRoutes } from './project-task-rpc.ts'
 import {
   assertMaster,
   type CallerContext,
@@ -29,55 +30,6 @@ export type {
   RpcHandler,
 } from './rpc-helpers.ts'
 export { assertMaster, resolveTaskScope } from './rpc-helpers.ts'
-
-const projectTaskRoutes: Record<string, RpcHandler> = {
-  'project.create': master((body, { service }) =>
-    service.createProject({
-      name: String(body.name ?? ''),
-      root_dir: String(body.root_dir ?? ''),
-      emoji: optionalString(body.emoji) ?? null,
-    })
-  ),
-  'project.rename': master((body, { service }) =>
-    service.renameProject(String(body.id), String(body.name ?? ''))
-  ),
-  'project.delete': master((body, { service }) => service.deleteProject(String(body.id))),
-  'project.gitInfo': master((body, { service }) =>
-    service.getProjectGitInfo(String(body.project_id ?? ''))
-  ),
-  'worktree.inspect': master((body, { service }) =>
-    service.inspectWorktrees(
-      String(body.task_id ?? ''),
-      Array.isArray(body.node_ids) ? body.node_ids.map(String) : undefined
-    )
-  ),
-  'task.list': (ctx, body, { service }) => {
-    if (ctx.node) {
-      const task = service.requireTask(ctx.node.task_id)
-      return service.listProjectTaskSummaries(task.project_id, task.id)
-    }
-    assertMaster(ctx)
-    return service.listProjectTaskSummaries(String(body.project_id ?? ''), null)
-  },
-  'task.create': master((body, { service }) =>
-    service.createTask({
-      project_id: String(body.project_id ?? ''),
-      name: String(body.name ?? ''),
-      root_name: optionalString(body.root_name),
-      preset_id: optionalString(body.preset_id),
-      model: optionalString(body.model) ?? null,
-      mode: (body.mode as PermissionMode | undefined) ?? 'default',
-      startup_command: optionalString(body.startup_command) ?? null,
-      session_id: optionalString(body.session_id) ?? null,
-    })
-  ),
-  'task.rename': master((body, { service }) =>
-    service.renameTask(String(body.id), String(body.name ?? ''))
-  ),
-  'task.delete': master((body, { service }) =>
-    service.deleteTask(String(body.id), { cleanupWorktrees: body.cleanup_worktrees === true })
-  ),
-}
 
 const nodeRoutes: Record<string, RpcHandler> = {
   'node.whoami': (ctx, _body, deps) => whoami(ctx, deps),
@@ -109,6 +61,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
         cwd: optionalString(body.cwd) ?? null,
         worktree: body.worktree === true,
         worktree_base: optionalString(body.worktree_base) ?? null,
+        worktree_repo_root: nullableString(body.worktree_repo_root),
         brief: optionalString(body.brief) ?? null,
         start: body.start !== false,
       },
@@ -184,11 +137,12 @@ const nodeRoutes: Record<string, RpcHandler> = {
     assertMaster(ctx)
     return service.releaseSessionConflict(resolveTaskScope(ctx, body), targetOf(body))
   },
-  'node.switch': (ctx, body, { service }) =>
+  'node.handoff': (ctx, body, { service }) =>
     service.handoffNode(
       {
         task_id: resolveTaskScope(ctx, body),
         target: targetOf(body),
+        cwd: nullableString(body.cwd),
         preset_id: optionalString(body.preset_id, body.preset),
         model: nullableString(body.model),
         mode: (body.mode as PermissionMode | undefined) ?? undefined,
@@ -361,6 +315,7 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
 }
 
 const RPC_ALIASES = new Map<string, string>([
+  ['node.switch', 'node.handoff'],
   ['getSettings', 'settings.get'],
   ['updateSettings', 'settings.update'],
   ['getRecoveryStatus', 'recovery.status'],

@@ -19,7 +19,7 @@ import {
   trimRingBuffer,
 } from './ansi.ts'
 import type { StudioDb } from './db.ts'
-import { resolveTaskDir } from './paths.ts'
+import { resolveTaskStorageDir } from './paths.ts'
 import { clearTimer, type LiveNode, type PtyManagerEvents } from './pty-types.ts'
 
 const BUFFER_LIMIT = 256 * 1024
@@ -236,10 +236,11 @@ export class PtyOutputPipeline {
     }
   }
 
-  logPathFor(node: AgentNode, knownRootDir?: string | null): string {
-    const rootDir = knownRootDir !== undefined ? knownRootDir : this.db.getTaskRootDir(node.task_id)
-    if (!rootDir) throw new Error(`Task not found: ${node.task_id}`)
-    return join(resolveTaskDir(rootDir, node.task_id), 'logs', `${node.id}.log`)
+  logPathFor(node: AgentNode, knownStorageDir?: string | null): string {
+    const task = knownStorageDir === undefined ? this.db.getTask(node.task_id) : undefined
+    const storageDir = task ? resolveTaskStorageDir(task) : knownStorageDir
+    if (!storageDir) throw new Error(`Task not found: ${node.task_id}`)
+    return join(storageDir, 'logs', `${node.id}.log`)
   }
 
   getLogFileInfo(node: AgentNode): { path: string; bytes: number } {
@@ -253,8 +254,9 @@ export class PtyOutputPipeline {
 
   appendNotice(node: AgentNode, text: string): void {
     try {
-      mkdirSync(dirname(this.logPathFor(node)), { recursive: true })
-      appendFileSync(this.logPathFor(node), formatNotice(text))
+      const logPath = this.logPathFor(node)
+      mkdirSync(dirname(logPath), { recursive: true })
+      appendFileSync(logPath, formatNotice(text))
     } catch {
       // Best-effort log marker.
     }
@@ -352,9 +354,9 @@ export class PtyOutputPipeline {
     }
   }
 
-  peekLog(node: AgentNode, lines: number, rootDir?: string | null): string {
+  peekLog(node: AgentNode, lines: number, storageDir?: string | null): string {
     const maxLines = Math.max(1, Math.min(lines ?? 60, 500))
-    const logPath = this.logPathFor(node, rootDir)
+    const logPath = this.logPathFor(node, storageDir)
     let tail = this.readLogTail(logPath, Math.min(LOG_READ_LIMIT, Math.max(32768, maxLines * 256)))
     let start = tail ? findTailLineStart(tail.buf, maxLines) : 0
     if (tail?.truncated && start === 0) {

@@ -72,6 +72,7 @@ export const buildSpawnEnv = async (
   for (const source of [nodeEnv, launchEnv]) {
     for (const [key, value] of Object.entries(source ?? {})) {
       if (value === undefined) continue
+      if (source === launchEnv && /^AGENT_STUDIO_PROJECT_(?:ID|DIRS)$/i.test(key)) continue
       if (key.toLowerCase() === 'path') {
         prependPaths.push(...value.split(delimiter).filter(Boolean))
       } else {

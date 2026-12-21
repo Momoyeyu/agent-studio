@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { CLI_NOT_INSTALLED_CODE } from '../shared/cli-installation.ts'
 import type {
   AgentNode,
@@ -12,6 +10,7 @@ import type {
   HandoffNodeResult,
   MessageDeliveryResult,
   MessageKind,
+  MoveTaskInput,
   NodeHandoffState,
   NodeInteractionState,
   NodeInterruptResult,
@@ -29,12 +28,13 @@ import type {
   StudioMessage,
   StudioSnapshot,
   Task,
+  UpdateProjectInput,
   UserReport,
   WorktreeInspectResult,
 } from '../shared/types.ts'
 import type { CliAvailability } from './cli-availability.ts'
 import type { CliInstaller } from './cli-installer.ts'
-import { type StudioDb, shortNodeId } from './db.ts'
+import type { StudioDb } from './db.ts'
 import { reconcileChatDraftPresence, setChatDraftPresence } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
@@ -46,12 +46,19 @@ import {
   staticModelFields,
 } from './model-discovery.ts'
 import { NodeInteractions } from './node-interactions.ts'
-import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
+import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
+import {
+  newTask,
+  newTaskRoot,
+  normalizeProjectDirectories,
+  resolveNewTaskCwd,
+} from './project-task-workspace.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
 import { StudioRpcError } from './rpc-error.ts'
 import * as presetAvailability from './service-cli-availability.ts'
+import { TaskRemoval } from './service-task-removal.ts'
 import { releaseNodeSessionConflict } from './session-conflict-release.ts'
 import {
   clearNodeSessionForFreshStart,
@@ -86,13 +93,14 @@ export class StudioService {
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
+  private readonly removals: TaskRemoval
 
   constructor(
     readonly db: StudioDb,
     readonly pty: PtyManager,
     readonly emit: {
       projects: () => void
-      tasks: (projectId: string) => void
+      tasks: (projectId: string | null) => void
       nodes: (taskId: string, nodes?: AgentNode[] | null) => void
       presets: () => void
       // Lightweight `presets` broadcast for availability-only changes (skips skill/shim sync).
@@ -108,6 +116,12 @@ export class StudioService {
     readonly cliInstaller?: CliInstaller
   ) {
     this.interactions = new NodeInteractions(emit)
+    this.removals = new TaskRemoval(
+      db,
+      emit,
+      (id) => this.stopRemovedNode(id),
+      (task) => this.syncTaskManifest(task)
+    )
   }
 
   get recovery(): RecoveryManager {
@@ -414,94 +428,100 @@ export class StudioService {
   }
 
   createProject(input: CreateProjectInput): Project {
-    const rootDir = resolve(input.root_dir)
-    if (!existsSync(rootDir)) mkdirSync(rootDir, { recursive: true })
+    if (!input.name.trim()) throw new Error('Project name cannot be empty')
     const project = this.db.createProject({
-      name: input.name,
-      root_dir: realpathSync(rootDir),
-      emoji: input.emoji,
+      ...input,
+      directories: normalizeProjectDirectories(
+        input.directories ?? (input.root_dir?.trim() ? [input.root_dir] : [])
+      ),
     })
     this.emit.projects()
     return project
   }
 
   renameProject(id: string, name: string) {
-    this.requireProject(id)
-    if (!name.trim()) throw new Error('Project name cannot be empty')
-    this.db.renameProject(id, name)
+    this.updateProject({ id, name })
+  }
+
+  updateProject(input: UpdateProjectInput): Project {
+    this.requireProject(input.id)
+    if (input.name !== undefined && !input.name.trim())
+      throw new Error('Project name cannot be empty')
+    const project = this.db.updateProject({
+      ...input,
+      directories: input.directories ? normalizeProjectDirectories(input.directories) : undefined,
+    })
     this.emit.projects()
+    return project
   }
 
   private async stopRemovedNode(nodeId: string): Promise<void> {
+    this.wakeDelivery.cancel(nodeId)
     await this.pty.stop(nodeId)
     this.fallbackHandoffs?.forget(nodeId)
     this.staticModelProbed.delete(nodeId)
     this.interactions.clear(nodeId)
   }
 
-  async deleteProject(id: string) {
-    const tasks = this.db.listTasks(id)
-    for (const task of tasks) {
-      for (const node of this.db.listNodes(task.id)) {
-        await this.stopRemovedNode(node.id)
-      }
-    }
-    this.db.deleteProject(id)
-    this.emit.projects()
+  private requireWritableProject(projectId: string | null): Project | null {
+    this.removals.assertProjectWritable(projectId)
+    if (projectId === null) return null
+    return this.requireProject(projectId)
+  }
+
+  assertTaskWritable(taskId: string): void {
+    this.removals.assertTaskWritable(this.requireTask(taskId))
+  }
+
+  async deleteProject(id: string, deleteTasks = false) {
+    this.requireProject(id)
+    await this.removals.deleteProject(id, deleteTasks)
+  }
+
+  moveTask(input: MoveTaskInput): Task {
+    const task = this.requireTask(input.id)
+    this.removals.assertTaskWritable(task)
+    this.requireWritableProject(input.project_id)
+    if (task.project_id === input.project_id) return task
+    const moved = this.db.moveTask(task.id, input.project_id)
+    this.syncTaskManifest(moved)
+    this.emit.tasks(moved.project_id)
+    this.emit.tasks(task.project_id)
+    return moved
   }
 
   async createTask(input: CreateTaskInput): Promise<{ task: Task; root: AgentNode }> {
-    const project = this.requireProject(input.project_id)
+    const project = this.requireWritableProject(input.project_id ?? null)
     const startupCommand = input.startup_command?.trim() || null
     const presets = this.db.listPresets()
     const presetId = this.resolvePresetId(presets, input.preset_id, startupCommand)
-    await this.assertCliLaunchable({ presetId, startupCommand, presets, cwd: project.root_dir })
-    const now = Date.now()
-    const rootId = shortNodeId()
-    const task: Task = {
-      id: randomUUID(),
-      project_id: project.id,
-      name: input.name.trim() || 'untitled',
-      root_node_id: rootId,
-      created_at: now,
-      updated_at: now,
-    }
+    const task = newTask(input, project?.id ?? null)
+    const cwd = resolveNewTaskCwd(input, project, task)
+    await this.assertCliLaunchable({ presetId, startupCommand, presets, cwd })
+    this.requireWritableProject(task.project_id)
     const rootModel = startupCommand ? null : input.model?.trim() || null
-    const root: AgentNode = {
-      id: rootId,
-      task_id: task.id,
-      parent_id: null,
-      name: input.root_name?.trim() || 'worker',
-      role: 'worker',
-      emoji: null,
-      preset_id: presetId,
-      model: rootModel,
-      ...this.staticModelFields(presetId, rootModel, startupCommand, presets),
-      mode: startupCommand ? 'default' : (input.mode ?? 'default'),
-      startup_command: startupCommand,
-      cwd: project.root_dir,
-      status: 'stopped',
-      session_id: startupCommand ? null : input.session_id?.trim() || null,
-      sort_order: 0,
-      unread_count: 0,
-      last_active_at: null,
-      exit_code: null,
-      created_at: now,
-      updated_at: now,
-    }
-    ensureTaskWorkspace(project.root_dir, task, [root])
+    const root = newTaskRoot(
+      task,
+      input,
+      cwd,
+      presetId,
+      startupCommand,
+      rootModel,
+      this.staticModelFields(presetId, rootModel, startupCommand, presets)
+    )
+    ensureTaskWorkspace(task, [root])
     this.db.insertTaskWithRoot(task, root, randomUUID() + randomUUID())
-    this.emit.tasks(project.id)
+    this.emit.tasks(task.project_id)
     await this.pty.start(root.id)
-    return { task, root: this.requireNode(rootId) }
+    return { task: this.requireTask(task.id), root: this.requireNode(root.id) }
   }
 
   syncTaskManifest(task: Task): AgentNode[] | null {
-    const rootDir = this.db.getTaskRootDir(task.id)
-    if (!rootDir) return null
+    const current = this.db.getTask(task.id)
+    if (!current) return null
     const nodes = this.db.listNodes(task.id)
     try {
-      writeTaskManifest(rootDir, task, nodes)
+      writeTaskManifest(current, nodes)
     } catch {
       // Best-effort workspace metadata sync; SQLite remains source of truth.
     }
@@ -518,19 +538,12 @@ export class StudioService {
   }
 
   async deleteTask(id: string, options: { cleanupWorktrees?: boolean } = {}) {
-    const task = this.requireTask(id)
-    const nodes = this.db.listNodes(id)
-    for (const node of nodes) {
-      await this.stopRemovedNode(node.id)
-    }
-    this.db.deleteTask(id)
-    if (options.cleanupWorktrees)
-      cleanupManagedWorktrees(this.requireProject(task.project_id).root_dir, nodes)
-    this.emit.tasks(task.project_id)
+    await this.removals.deleteTask(this.requireTask(id), options.cleanupWorktrees === true)
   }
 
   async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
     const task = this.requireTask(input.task_id)
+    this.removals.assertTaskWritable(task)
     if (input.root === true && input.parent_id) {
       throw new Error('Cannot combine --root with a parent node')
     }
@@ -543,7 +556,8 @@ export class StudioService {
       if (parent.task_id !== task.id) throw new Error('Parent node belongs to a different task')
     }
     const reference = parent ?? this.requireNode(task.root_node_id)
-    const project = this.requireProject(task.project_id)
+    const project = this.requireWritableProject(task.project_id)
+    const cwd = resolveRecruitCwd(task, project?.directories[0], reference.cwd, parent?.cwd, input)
 
     const startupCommand = input.startup_command?.trim() || null
     const presets = this.db.listPresets()
@@ -562,17 +576,12 @@ export class StudioService {
         presetId,
         startupCommand,
         presets,
-        cwd: resolveRecruitCwd(project, parent?.cwd ?? project.root_dir, input),
+        cwd,
       })
     }
+    this.removals.assertTaskWritable(this.requireTask(task.id))
     const name = allocateUniqueNodeName(this.db, task.id, input.name)
-    const ws = resolveRecruitWorkspace(
-      project,
-      task,
-      { cwd: parent?.cwd ?? project.root_dir },
-      name,
-      input
-    )
+    const ws = resolveRecruitWorkspace(task, cwd, name, input)
     const nodeModel = startupCommand ? null : input.model?.trim() || null
 
     const { node } = this.db.createNode({
@@ -649,6 +658,7 @@ export class StudioService {
   }
 
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
+    this.assertTaskWritable(taskId)
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'start')
     const woke = await this.wakeDelivery.wake(node.id, {
@@ -669,11 +679,14 @@ export class StudioService {
     callerId?: string | null,
     options?: { applyModelOverride?: boolean }
   ): Promise<AgentNode> {
+    this.assertTaskWritable(taskId)
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'restart')
     await presetAvailability.assertExistingNodeCliLaunchable(this.cliAvailability, this.db, node)
+    this.assertTaskWritable(taskId)
     this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
+    this.assertTaskWritable(taskId)
     await this.pty.start(node.id, options)
     return this.requireNode(node.id)
   }
@@ -695,6 +708,7 @@ export class StudioService {
     sessionId: string | null,
     restart = false
   ): Promise<AgentNode> {
+    this.assertTaskWritable(taskId)
     const node = this.resolveNode(taskId, target)
     const nextSessionId = sessionId?.trim() || null
     const startupCommand = nextSessionId
@@ -706,6 +720,7 @@ export class StudioService {
     }
     // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
     if (restart || wasLive) await this.pty.stop(node.id)
+    this.assertTaskWritable(taskId)
     const claim = nextSessionId
       ? claimNodeSession(this.db, node.id, nextSessionId, { transfer: true })
       : { ok: true as const, changed: false }
@@ -750,9 +765,8 @@ export class StudioService {
     }
     finalizeNodeDeletion(this.db, task, plan)
     this.emit.nodes(taskId, this.syncTaskManifest(task))
-    if (plan.anchorRemoved) this.emit.tasks(task.project_id)
-    if (options.cleanupWorktrees)
-      cleanupManagedWorktrees(this.requireProject(task.project_id).root_dir, plan.toDelete)
+    if (plan.anchorRemoved) this.emit.tasks(this.requireTask(taskId).project_id)
+    if (options.cleanupWorktrees) cleanupManagedWorktrees(plan.toDelete)
     return { deleted_ids: plan.orderedIds }
   }
 
@@ -779,12 +793,12 @@ export class StudioService {
 
   peek(taskId: string, target: string, lines = 60, callerId?: string | null) {
     const nodes = this.resolveTargets(taskId, target, callerId)
-    const rootDir = nodes.length > 0 ? this.db.getTaskRootDir(taskId) : null
+    const storageDir = nodes.length > 0 ? resolveTaskStorageDir(this.requireTask(taskId)) : null
     return nodes.map((node) => ({
       node_id: node.id,
       name: node.name,
       status: this.pty.presentNode(node).status,
-      output: this.pty.peek(node, lines, rootDir),
+      output: this.pty.peek(node, lines, storageDir),
     }))
   }
 
@@ -851,7 +865,7 @@ export class StudioService {
     input: SendMessageInput,
     options: { autoStart?: boolean } = {}
   ): Promise<MessageDeliveryResult[]> {
-    this.requireTask(input.task_id)
+    this.assertTaskWritable(input.task_id)
     const fromNode = input.from_node_id ? this.requireNode(input.from_node_id) : null
     const targets = input.targets.flatMap((t) =>
       this.resolveTargets(input.task_id, t, input.from_node_id)
@@ -862,6 +876,7 @@ export class StudioService {
     const results: MessageDeliveryResult[] = []
 
     for (const target of targets) {
+      this.assertTaskWritable(input.task_id)
       const msg = this.db.insertMessage({
         task_id: input.task_id,
         from_node_id: fromNode?.id ?? null,
@@ -914,12 +929,20 @@ export class StudioService {
     reconcileChatDraftPresence(this.db.db, present)
   }
 
-  listProjectTaskSummaries(projectId: string, currentTaskId: string | null): ProjectTaskListResult {
+  listProjectTaskSummaries(
+    projectId: string | null,
+    currentTaskId: string | null
+  ): ProjectTaskListResult {
     return queryProjectTaskSummaries(this.db, projectId, currentTaskId, this.interactions.values())
   }
 
   getProjectGitInfo(projectId: string): ProjectGitInfo {
     return probeProjectGitInfo(this.requireProject(projectId).root_dir)
+  }
+
+  getDirGitInfo(dir: string): ProjectGitInfo {
+    if (!dir.trim()) throw new Error('Directory is required')
+    return probeProjectGitInfo(dir)
   }
 
   inspectWorktrees(taskId: string, nodeIds?: readonly string[]): WorktreeInspectResult {
