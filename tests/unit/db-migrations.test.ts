@@ -63,6 +63,87 @@ const seedLegacyDb = (dbPath: string) => {
 }
 
 describe('StudioDb legacy schema migrations', () => {
+  it('freezes legacy task paths and managed repositories before project scope can change', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-project-task-migration-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'legacy.db')
+    seedLegacyDb(dbPath)
+    const raw = new DatabaseSync(dbPath)
+    raw.exec(`
+      ALTER TABLE nodes ADD COLUMN worktree_managed INTEGER;
+      ALTER TABLE nodes ADD COLUMN worktree_branch TEXT;
+      UPDATE nodes SET worktree_managed = 1, worktree_branch = 'studio/legacy/child',
+        session_id = 'legacy-session', status = 'idle'
+        WHERE id = 'child-a';
+      CREATE TABLE recovery_entries (
+        node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL, project_id TEXT NOT NULL, node_name TEXT NOT NULL,
+        source TEXT NOT NULL DEFAULT 'shutdown', was_status TEXT NOT NULL,
+        needs_continue INTEGER NOT NULL DEFAULT 0, had_interaction INTEGER NOT NULL DEFAULT 0,
+        session_id TEXT, priority INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending',
+        error TEXT, captured_at INTEGER NOT NULL, continued_at INTEGER, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO recovery_entries (node_id, task_id, project_id, node_name, was_status, session_id, captured_at, updated_at)
+      VALUES ('child-a', 't1', 'p1', 'alpha', 'idle', 'legacy-session', 1, 1);
+      CREATE TABLE node_drafts (
+        node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+        task_id TEXT NOT NULL, content TEXT NOT NULL, updated_at INTEGER NOT NULL
+      );
+    `)
+    raw
+      .prepare('INSERT INTO node_drafts VALUES (?, ?, ?, ?)')
+      .run('child-a', 't1', 'keep this draft', Date.now())
+    raw.close()
+    const legacyStorage = join('/tmp/legacy', '.agent-studio', 'tasks', 't1')
+
+    const upgraded = new StudioDb(dbPath)
+    try {
+      expect(upgraded.getProject('p1')).toMatchObject({
+        directories: ['/tmp/legacy'],
+        root_dir: '/tmp/legacy',
+      })
+      expect(upgraded.getTask('t1')?.storage_dir).toBe(legacyStorage)
+      expect(upgraded.getNode('child-a')).toMatchObject({
+        worktree_managed: true,
+        worktree_repo_root: '/tmp/legacy',
+        session_id: 'legacy-session',
+      })
+      expect(upgraded.listUserReports('t1')).toHaveLength(2)
+      expect(upgraded.getRecoveryEntry('child-a')?.project_id).toBe('p1')
+      const destination = upgraded.createProject({ name: 'Destination', directories: [] })
+      upgraded.moveTask('t1', destination.id)
+      upgraded.deleteProject('p1')
+      upgraded.deleteProject(destination.id)
+      expect(upgraded.listTasks(null).map((task) => task.id)).toEqual(['t1'])
+      expect(upgraded.db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+      expect(upgraded.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {
+      upgraded.close()
+    }
+
+    const reopened = new StudioDb(dbPath, { resetActiveStatuses: true })
+    try {
+      expect(reopened.getTask('t1')).toMatchObject({ project_id: null, storage_dir: legacyStorage })
+      expect(reopened.listNodes('t1')).toHaveLength(4)
+      expect(reopened.getRecoveryEntry('child-a')).toMatchObject({
+        project_id: null,
+        session_id: 'legacy-session',
+      })
+      expect(reopened.getNode('child-a')).toMatchObject({
+        worktree_repo_root: '/tmp/legacy',
+        session_id: 'legacy-session',
+      })
+      expect(
+        reopened.db.prepare("SELECT content FROM node_drafts WHERE node_id = 'child-a'").get()
+      ).toEqual({ content: 'keep this draft' })
+      expect(reopened.listUserReports('t1')).toHaveLength(2)
+      expect(reopened.db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
+      expect(reopened.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {
+      reopened.close()
+    }
+  })
+
   it('preserves columns already present on a legacy node table when rebuilding its foreign key', () => {
     const dir = mkdtempSync(join(tmpdir(), 'studio-migrate-partial-'))
     tempDirs.push(dir)

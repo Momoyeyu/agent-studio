@@ -7,6 +7,7 @@ import type {
   AgentNode,
   CommandPreset,
   CommandPresetInput,
+  CreateProjectInput,
   MessageDelivery,
   MessageKind,
   NodeRole,
@@ -17,9 +18,11 @@ import type {
   RecoverySettings,
   StudioMessage,
   Task,
+  UpdateProjectInput,
   UserReport,
 } from '../shared/types.ts'
 import { initializeDatabase } from './db-initialize.ts'
+import { insertProject, updateProjectRecord } from './db-projects.ts'
 import {
   NODE_COLUMNS,
   type NodeRow,
@@ -39,6 +42,7 @@ import {
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
 import { ensureNodeSessionSegment } from './db-session-segments.ts'
+import { resolveTaskStorageDir } from './paths.ts'
 import { reparentNodeInForest } from './topology-roles.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
@@ -98,7 +102,7 @@ export class StudioDb {
          FROM nodes n JOIN tasks t ON t.id = n.task_id
          WHERE n.status IN ('starting', 'running', 'idle')
          ORDER BY n.created_at ASC`,
-      ([project_id, ...nodeRow]: [project_id: string, ...nodeRow: NodeRow]) => ({
+      ([project_id, ...nodeRow]: [project_id: string | null, ...nodeRow: NodeRow]) => ({
         project_id,
         node: toNode(nodeRow),
       })
@@ -226,38 +230,28 @@ export class StudioDb {
     return row ? toProject(row) : undefined
   }
 
-  createProject(input: { name: string; root_dir: string; emoji?: string | null }): Project {
-    const now = Date.now()
-    const project: Project = {
-      id: randomUUID(),
-      name: input.name.trim(),
-      root_dir: input.root_dir,
-      emoji: input.emoji ?? null,
-      created_at: now,
-      updated_at: now,
-    }
-    this.prepare(
-      'INSERT INTO projects (id, name, root_dir, emoji, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(project.id, project.name, project.root_dir, project.emoji, now, now)
-    return project
+  createProject(input: CreateProjectInput): Project {
+    return insertProject(this, input)
   }
 
-  renameProject(id: string, name: string) {
-    this.prepare('UPDATE projects SET name = ?, updated_at = ? WHERE id = ?').run(
-      name.trim(),
-      Date.now(),
-      id
-    )
+  updateProject(input: UpdateProjectInput): Project {
+    const current = this.getProject(input.id)
+    if (!current) throw new Error(`Project not found: ${input.id}`)
+    return updateProjectRecord(this, current, input)
   }
 
-  deleteProject(id: string) {
-    this.prepare('DELETE FROM projects WHERE id = ?').run(id)
+  deleteProject(id: string, deleteTasks = false) {
+    this.transaction(() => {
+      if (deleteTasks) this.prepare('DELETE FROM tasks WHERE project_id = ?').run(id)
+      else this.prepare('UPDATE tasks SET updated_at = ? WHERE project_id = ?').run(Date.now(), id)
+      this.prepare('DELETE FROM projects WHERE id = ?').run(id)
+    })
   }
 
-  listTasks(projectId?: string): Task[] {
+  listTasks(projectId?: string | null): Task[] {
     const rows = (
-      projectId
-        ? this.prepare('SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at ASC').all(
+      projectId !== undefined
+        ? this.prepare('SELECT * FROM tasks WHERE project_id IS ? ORDER BY created_at ASC').all(
             projectId
           )
         : this.prepare('SELECT * FROM tasks ORDER BY created_at ASC').all()
@@ -270,11 +264,12 @@ export class StudioDb {
     return row ? toTask(row) : undefined
   }
 
-  getTaskRootDir(taskId: string): string | undefined {
+  moveTask(id: string, projectId: string | null): Task {
     const row = this.prepare(
-      'SELECT p.root_dir FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?'
-    ).get(taskId) as Row | undefined
-    return row ? String(row.root_dir) : undefined
+      'UPDATE tasks SET project_id = ?, updated_at = ? WHERE id = ? RETURNING *'
+    ).get(projectId, Date.now(), id) as Row | undefined
+    if (!row) throw new Error(`Task not found: ${id}`)
+    return toTask(row)
   }
 
   renameTask(id: string, name: string) {
@@ -292,10 +287,11 @@ export class StudioDb {
   insertTaskWithRoot(task: Task, node: AgentNode, authToken: string) {
     this.transaction(() => {
       this.prepare(
-        'INSERT INTO tasks (id, project_id, name, root_node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
+        'INSERT INTO tasks (id, project_id, storage_dir, name, root_node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
       ).run(
         task.id,
         task.project_id,
+        resolveTaskStorageDir(task),
         task.name,
         task.root_node_id,
         task.created_at,
@@ -311,8 +307,8 @@ export class StudioDb {
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
           mode, startup_command, cwd, status, session_id, session_issue, session_issue_detail, user_stopped, keep_awake, sort_order, unread_count, last_active_at, exit_code,
-          worktree_managed, worktree_branch, worktree_base, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          worktree_managed, worktree_branch, worktree_base, worktree_repo_root, auth_token, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       node.id,
       node.task_id,
@@ -340,6 +336,7 @@ export class StudioDb {
       node.worktree_managed ? 1 : null,
       node.worktree_branch ?? null,
       node.worktree_base ?? null,
+      node.worktree_repo_root ?? null,
       authToken,
       node.created_at,
       node.updated_at
@@ -465,6 +462,10 @@ export class StudioDb {
         | 'last_active_at'
         | 'exit_code'
         | 'cwd'
+        | 'worktree_managed'
+        | 'worktree_branch'
+        | 'worktree_base'
+        | 'worktree_repo_root'
         | 'model'
         | 'detected_model'
         | 'detected_model_source'
@@ -483,7 +484,7 @@ export class StudioDb {
       for (const [k, v] of Object.entries(effective)) {
         if (v === undefined) continue
         sets.push(`${k} = ?`)
-        values.push(v)
+        values.push(typeof v === 'boolean' ? Number(v) : v)
       }
       if (sets.length === 0) return
       this.prepare(`UPDATE nodes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(

@@ -1,6 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import { migrateNodeDrafts } from './db-drafts.ts'
+import {
+  migrateProjectTaskScope,
+  PROJECT_TASK_SCHEMA,
+  RECOVERY_SCHEMA,
+} from './db-project-task-schema.ts'
 import { migrateSessionSegments } from './db-session-segments.ts'
 import { migrateZombieSessionSegments } from './session-conflict.ts'
 import { normalizeTopologyRoles } from './topology-roles.ts'
@@ -35,6 +40,7 @@ CREATE TABLE ${name === 'nodes' ? 'IF NOT EXISTS ' : ''}${name} (
   worktree_managed INTEGER,
   worktree_branch TEXT,
   worktree_base TEXT,
+  worktree_repo_root TEXT,
   auth_token TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -43,22 +49,7 @@ CREATE TABLE ${name === 'nodes' ? 'IF NOT EXISTS ' : ''}${name} (
 `
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS projects (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  root_dir TEXT NOT NULL,
-  emoji TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS tasks (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  root_node_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
+${PROJECT_TASK_SCHEMA}
 ${createNodeTable('nodes')}
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
@@ -87,23 +78,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS recovery_entries (
-  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
-  task_id TEXT NOT NULL,
-  project_id TEXT NOT NULL,
-  node_name TEXT NOT NULL,
-  source TEXT NOT NULL DEFAULT 'shutdown',
-  was_status TEXT NOT NULL,
-  needs_continue INTEGER NOT NULL DEFAULT 0,
-  had_interaction INTEGER NOT NULL DEFAULT 0,
-  session_id TEXT,
-  priority INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'pending',
-  error TEXT,
-  captured_at INTEGER NOT NULL,
-  continued_at INTEGER,
-  updated_at INTEGER NOT NULL
-);
+${RECOVERY_SCHEMA}
 CREATE TABLE IF NOT EXISTS reports (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -298,6 +273,7 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
     ['worktree_branch', 'TEXT'],
     ['worktree_base', 'TEXT'],
   ])
+  migrateProjectTaskScope(db, transaction, legacyColumns.has('worktree_repo_root'))
   db.exec(SCHEMA_INDEXES)
   migrateNodeDrafts(db)
   normalizeTopologyRoles(db)
