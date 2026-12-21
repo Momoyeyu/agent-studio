@@ -1,9 +1,5 @@
-import {
-  skipCommandEnvPrefix,
-  splitCommandLine,
-  truncateAtSeparator,
-  unwrapShellCommand,
-} from './command-line.ts'
+import { tokenizeStartupCommand } from './cli-flags.ts'
+import { skipCommandEnvPrefix } from './command-line.ts'
 
 export const CLI_NOT_INSTALLED_CODE = 'cli_not_installed' as const
 
@@ -26,13 +22,14 @@ export const installHintForBrand = (brand: string | null | undefined): string | 
   return CLI_INSTALL_HINTS[brand]
 }
 
-// Resolve the first executable token of a command line: handles quotes, leading `KEY=VALUE`
-// assignments, `env` wrappers, nested `sh -c` / `cmd /c` / `powershell -Command`, and stops at
-// shell separators. Returns null when no executable token can be determined (unverifiable).
+// Resolve the first executable token of a shell command line via the shared startup-command
+// parser (`tokenizeStartupCommand`): handles quotes, leading `KEY=VALUE` assignments, `env`
+// wrappers, nested `sh -c` / `cmd /c` / `powershell -Command`, and stops at shell separators.
+// Returns null when no executable token can be determined (unverifiable).
 export const extractExecutableToken = (command: string): string | null => {
   const trimmed = command.trim()
   if (!trimmed) return null
-  const tokens = truncateAtSeparator(unwrapShellCommand(splitCommandLine(trimmed)))
+  const tokens = tokenizeStartupCommand(trimmed)
   const effective = tokens.slice(skipCommandEnvPrefix(tokens))
   const token = effective[0]?.trim() ?? ''
   return token.length > 0 ? token : null

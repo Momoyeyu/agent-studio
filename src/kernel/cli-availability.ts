@@ -1,5 +1,5 @@
 import { CLI_NOT_INSTALLED_CODE, installHintForBrand } from '../shared/cli-installation.ts'
-import type { AgentNode, CommandPreset, ResolvedLaunch } from '../shared/types.ts'
+import type { CommandPreset, ResolvedLaunch } from '../shared/types.ts'
 import {
   buildCliProbeEnv,
   type CliProbeTarget,
@@ -39,6 +39,23 @@ export interface CliAvailabilityDeps {
   now?: () => number
   probeExecutable?: typeof findCliExecutable
   shellResolve?: typeof resolveInLoginShell
+}
+
+export interface NodeCliAvailabilityInput {
+  preset?: CommandPreset | null
+  launch?: Pick<ResolvedLaunch, 'command' | 'env' | 'brand'>
+  startupCommand?: string | null
+  presets: CommandPreset[]
+  cwd?: string
+  label?: string
+}
+
+export interface NodeCliAvailability {
+  installed: boolean
+  token: string | null
+  install_hint?: string
+  unverifiable: boolean
+  label: string
 }
 
 export class CliAvailability {
@@ -154,30 +171,46 @@ export class CliAvailability {
     return { presets: this.decoratePresets(presets), changed }
   }
 
-  private buildStartupTarget(input: {
-    startupCommand: string
-    presets: CommandPreset[]
-    brand?: string | null
-    env?: Record<string, string>
-    cwd?: string
-    userPath: string
-  }): CliProbeTarget {
-    const extraPath = readExtraPath(input.env, pathSeparatorFor(this.platform))
-    return startupCommandProbeTarget({
-      startupCommand: input.startupCommand,
-      presets: input.presets,
-      fallbackBrand: input.brand,
-      fallbackEnv: input.env,
-      cwd: input.cwd,
-      composedPath: this.composePath(input.userPath, extraPath),
-      platform: this.platform,
-    })
+  private resolveNodeTarget(input: NodeCliAvailabilityInput, userPath: string): CliProbeTarget {
+    const pathSep = pathSeparatorFor(this.platform)
+    const startupCommand = input.startupCommand?.trim()
+    if (startupCommand) {
+      const env = input.launch?.env ?? input.preset?.env
+      const brand = input.launch?.brand ?? input.preset?.base_preset_id ?? input.preset?.id ?? null
+      return startupCommandProbeTarget({
+        startupCommand,
+        presets: input.presets,
+        fallbackBrand: brand,
+        fallbackEnv: env,
+        cwd: input.cwd,
+        composedPath: this.composePath(userPath, readExtraPath(env, pathSep)),
+        platform: this.platform,
+      })
+    }
+    // `launch.command` / `preset.command` is passed verbatim to nodePty.spawn (no shell), so paths
+    // with spaces must never be re-split.
+    if (input.launch) {
+      const token = input.launch.command.trim() || null
+      return {
+        token,
+        label: input.label ?? input.launch.brand,
+        hint: installHintForBrand(input.launch.brand),
+        prependPath: readExtraPath(input.launch.env, pathSep),
+        cwd: input.cwd,
+        unverifiable: !token,
+      }
+    }
+    if (input.preset) return { ...presetProbeTarget(input.preset, this.platform), cwd: input.cwd }
+    return { token: null, label: input.label ?? '', unverifiable: true }
   }
 
-  // Start-time checks always probe fresh (login PATH stays cached, filesystem stat is cheap) so a
-  // CLI installed seconds ago is never rejected by a stale negative TTL entry. `startup_command`
-  // misses fall back to the login shell so shell functions/aliases (e.g. `nvm`) are not blocked.
-  private async assertTarget(target: CliProbeTarget, userPath: string): Promise<boolean> {
+  // Single judgment shared by `PtyManager.start()` and the `createTask`/`recruit`/handoff
+  // pre-checks. Always probes fresh (login PATH stays cached, filesystem stat is cheap) so a CLI
+  // installed seconds ago is never rejected by a stale negative TTL entry; `startup_command`
+  // misses fall back to the login shell so functions/aliases (e.g. `nvm`) are not blocked.
+  async getNodeCliAvailability(input: NodeCliAvailabilityInput): Promise<NodeCliAvailability> {
+    const userPath = await this.deps.getUserPath()
+    const target = this.resolveNodeTarget(input, userPath)
     let installed = this.probe(target, userPath, { bypassCache: true })
     if (!installed && target.allowShellFallback && target.token) {
       const resolved = await (this.deps.shellResolve ?? resolveInLoginShell)(
@@ -188,70 +221,25 @@ export class CliAvailability {
       // null = shell timed out / unavailable: fail open rather than block a valid startup command.
       installed = resolved !== false
     }
-    if (!installed && target.token) {
-      throw new CliNotInstalledError({
-        command: target.token,
-        label: target.label,
-        installHint: target.hint,
-      })
+    if (!input.startupCommand?.trim() && input.preset) {
+      this.presetStatus.set(input.preset.id, installed)
     }
-    return installed
+    return {
+      installed,
+      token: target.token,
+      ...(target.hint ? { install_hint: target.hint } : {}),
+      unverifiable: Boolean(target.unverifiable || !target.token),
+      label: target.label,
+    }
   }
 
-  async assertPresetLaunchable(input: {
-    preset?: CommandPreset | null
-    startupCommand?: string | null
-    presets: CommandPreset[]
-    cwd?: string
-  }): Promise<void> {
-    const userPath = await this.deps.getUserPath()
-    const startupCommand = input.startupCommand?.trim()
-    if (startupCommand) {
-      await this.assertTarget(
-        this.buildStartupTarget({
-          startupCommand,
-          presets: input.presets,
-          brand: input.preset?.base_preset_id ?? input.preset?.id ?? null,
-          env: input.preset?.env,
-          cwd: input.cwd,
-          userPath,
-        }),
-        userPath
-      )
-      return
-    }
-    if (!input.preset) return
-    const target = { ...presetProbeTarget(input.preset, this.platform), cwd: input.cwd }
-    this.presetStatus.set(input.preset.id, await this.assertTarget(target, userPath))
-  }
-
-  async assertNodeLaunchable(node: AgentNode, launch: ResolvedLaunch): Promise<void> {
-    const userPath = await this.deps.getUserPath()
-    const startupCommand = node.startup_command?.trim()
-    if (startupCommand) {
-      await this.assertTarget(
-        this.buildStartupTarget({
-          startupCommand,
-          presets: [],
-          brand: launch.brand,
-          env: launch.env,
-          cwd: node.cwd,
-          userPath,
-        }),
-        userPath
-      )
-      return
-    }
-    // `launch.command` is passed verbatim to nodePty.spawn (no shell): never re-split on spaces.
-    const token = launch.command.trim() || null
-    const target: CliProbeTarget = {
-      token,
-      label: node.preset_id,
-      hint: installHintForBrand(launch.brand),
-      prependPath: readExtraPath(launch.env, pathSeparatorFor(this.platform)),
-      cwd: node.cwd,
-      unverifiable: !token,
-    }
-    await this.assertTarget(target, userPath)
+  async assertNodeCliInstalled(input: NodeCliAvailabilityInput): Promise<void> {
+    const result = await this.getNodeCliAvailability(input)
+    if (result.installed || !result.token) return
+    throw new CliNotInstalledError({
+      command: result.token,
+      label: result.label,
+      installHint: result.install_hint,
+    })
   }
 }
