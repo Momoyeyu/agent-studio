@@ -50,6 +50,7 @@ export interface WriterTarget {
   syncScreen?: () => Promise<void>
   hasPendingScreen?: () => boolean
   hasHumanInput?: () => boolean
+  hasScreenDraft?: () => boolean
   isBracketedPasteEnabled?: () => boolean
   onPromptSubmitted?: (text: string, meta?: { autoRecovery?: boolean }) => void
   onPartialPaste?: () => void
@@ -335,11 +336,22 @@ export class NodeInputWriter {
     return this.screenState()
   }
 
-  async sendInterruptKeys(capability: InterruptCapability): Promise<boolean> {
+  hasVisibleDraft(screen = this.screenState()): boolean {
+    return (
+      !screen.blocker &&
+      (screen.autocomplete || (screen.promptRegion && this.target.hasScreenDraft?.() === true))
+    )
+  }
+
+  async sendInterruptKeys(
+    capability: InterruptCapability,
+    canWrite?: (screen: ReturnType<NodeInputWriter['screenState']>) => boolean
+  ): Promise<boolean> {
     const delayMs = capability.stop_key_delay_ms ?? DEFAULT_STOP_KEY_DELAY_MS
     for (const key of capability.stop_keys) {
       await this.target.syncScreen?.()
-      if (this.currentBlocker() || !this.writeKey(key)) return false
+      const screen = this.screenState()
+      if (screen.blocker || canWrite?.(screen) === false || !this.writeKey(key)) return false
       await sleep(delayMs)
     }
     return true

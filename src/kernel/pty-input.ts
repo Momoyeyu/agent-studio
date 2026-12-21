@@ -9,6 +9,7 @@ import {
   isSubmitEnterSeq,
   isTerminalProtocolReply,
 } from '../shared/terminal.ts'
+import { probeComposerDraft } from './composer-draft-probe.ts'
 import { DeferredPromptQueue } from './deferred-prompts.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
@@ -130,6 +131,10 @@ export class PtyInputController {
         hasPendingScreen: () =>
           liveNode.headlessWritesPending > 0 || liveNode.headlessChunks.length > 0,
         hasHumanInput: () => hasProtectedInput(liveNode),
+        hasScreenDraft: () => {
+          const draft = probeComposerDraft(liveNode.headless)
+          return draft.hasDraft && draft.reason !== 'queued'
+        },
         isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
         onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.live, liveNode)) return
