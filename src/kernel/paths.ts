@@ -119,7 +119,7 @@ export const ensureTaskWorkspace = (
   return taskDir
 }
 
-const findEnvPathKey = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string => {
+export const readEnvPathKey = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string => {
   if (platform === 'win32') {
     const existing = Object.keys(env).find((key) => key.toLowerCase() === 'path')
     if (existing) return existing
@@ -133,7 +133,7 @@ export const mergeEnvPath = (
   platform: NodeJS.Platform = process.platform
 ): NodeJS.ProcessEnv => {
   const pathSep = platform === 'win32' ? ';' : ':'
-  const pathKey = findEnvPathKey(env, platform)
+  const pathKey = readEnvPathKey(env, platform)
   const nextEnv: NodeJS.ProcessEnv = { ...env }
   const existing: string[] = []
   for (const key of Object.keys(nextEnv)) {
@@ -332,7 +332,7 @@ const discoverUserPathUncached = async (): Promise<string> => {
   const isWindows = process.platform === 'win32'
   const home = (isWindows ? process.env.USERPROFILE : undefined) || homedir()
   const candidates = listCommonCliBinDirs({ platform: process.platform, home, env: process.env })
-  const pathKey = findEnvPathKey(process.env, process.platform)
+  const pathKey = readEnvPathKey(process.env, process.platform)
   const current = (process.env[pathKey] ?? '').split(delimiter).filter(Boolean)
   let loginEntries: string[] = []
   if (!isWindows) {
