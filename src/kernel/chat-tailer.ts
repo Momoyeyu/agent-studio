@@ -7,11 +7,10 @@ import {
   readSync,
   statSync,
 } from 'node:fs'
+import { JsonlLineBuffer, parseChunkLines } from './chat-jsonl-lines.ts'
 import {
   type ChatBrandParser,
-  extractOversizedLineHint,
   GEMINI_DOC_WINDOW_BYTES,
-  MAX_LINE_BYTES,
   MAX_PARTIAL_BYTES,
   type ParsedChatItem,
   READ_WINDOW_BYTES,
@@ -90,21 +89,6 @@ export interface HistoryWindow {
   reachedStart: boolean
 }
 
-const parseChunkLines = (chunk: string, parser: ChatBrandParser): ParsedChatItem[] => {
-  const out: ParsedChatItem[] = []
-  for (const rawLine of chunk.split('\n')) {
-    const line = rawLine.trim()
-    if (!line) continue
-    try {
-      const isOversized = Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES
-      out.push(...(isOversized ? extractOversizedLineHint(line) : parser.parseLine(line)))
-    } catch {
-      // Skip a single unparseable line without dropping the rest of the window.
-    }
-  }
-  return out
-}
-
 export const readJsonlWindowBackwards = (
   realPath: string,
   endOffset: number,
@@ -119,7 +103,7 @@ export const readJsonlWindowBackwards = (
   if (!win) return { items: [], windowStart: endOffset, nextOffset: 0, reachedStart: true }
   const { start, buffer } = win
   if (start === 0) {
-    const items = parseChunkLines(buffer.toString('utf8'), parser)
+    const items = parseChunkLines(buffer, parser)
     return { items, windowStart: 0, nextOffset: 0, reachedStart: true }
   }
   const firstNewline = buffer.indexOf(10)
@@ -127,7 +111,7 @@ export const readJsonlWindowBackwards = (
     return { items: [], windowStart: start, nextOffset: start, reachedStart: false }
   }
   return {
-    items: parseChunkLines(buffer.subarray(firstNewline + 1).toString('utf8'), parser),
+    items: parseChunkLines(buffer.subarray(firstNewline + 1), parser),
     windowStart: start,
     nextOffset: start + firstNewline + 1,
     reachedStart: false,
@@ -195,8 +179,7 @@ export class TranscriptTailer {
   private lastCtimeNs: bigint | null = null
   private offset: number
   private anchor: Buffer | null = null
-  private partial = ''
-  private droppingPartial = false
+  private readonly lines: JsonlLineBuffer
   private readonly isDoc: boolean
   private readonly isSqlite: boolean
   private readonly seenDocItems = new Map<string, string>()
@@ -213,6 +196,7 @@ export class TranscriptTailer {
     this.initialDev = file.stat.dev
     this.initialIno = file.stat.ino
     this.offset = this.isDoc ? 0 : startOffset
+    this.lines = new JsonlLineBuffer(parser)
   }
 
   get currentOffset(): number {
@@ -239,7 +223,7 @@ export class TranscriptTailer {
     if (this.isDoc) return this.readDocIncrement()
     const chunk = this.readJsonlChunk()
     if (!chunk) return { items: [] }
-    const items = chunk.buffer.length > 0 ? this.consumeLines(chunk.buffer.toString('utf8')) : []
+    const items = chunk.buffer.length > 0 ? this.lines.consume(chunk.buffer) : []
     return chunk.reset ? { items, reset: chunk.reset } : { items }
   }
 
@@ -286,11 +270,12 @@ export class TranscriptTailer {
   }
 
   private verifyOrSeedAnchor(fd: number): boolean {
-    const length = this.anchor ? this.anchor.length : Math.min(this.offset, TAIL_ANCHOR_BYTES)
+    const length = this.anchor ? this.anchor.length : Math.min(this.offset, MAX_PARTIAL_BYTES + 1)
     const current = readUpTo(fd, this.offset - length, length)
     if (current.length < length) return false
     if (this.anchor === null) {
-      this.anchor = current
+      this.lines.seed(current, length === this.offset)
+      this.anchor = appendAnchor(null, current)
       return true
     }
     return current.equals(this.anchor)
@@ -316,8 +301,7 @@ export class TranscriptTailer {
     this.adoptStat(st)
     this.offset = start + buffer.length
     this.anchor = anchor.length > 0 ? anchor : null
-    this.partial = ''
-    this.droppingPartial = isUnaligned
+    this.lines.reset(isUnaligned)
     return { buffer, reset: reason }
   }
 
@@ -360,30 +344,6 @@ export class TranscriptTailer {
     }
     if (this.seenDocItems.size > 4096) this.seenDocItems.clear()
     return fresh
-  }
-
-  private consumeLines(text: string): ParsedChatItem[] {
-    let data = text
-    if (this.droppingPartial) {
-      const nl = data.indexOf('\n')
-      if (nl === -1) return []
-      data = data.slice(nl + 1)
-      this.droppingPartial = false
-    } else if (this.partial) {
-      data = this.partial + data
-      this.partial = ''
-    }
-    const lastNewline = data.lastIndexOf('\n')
-    if (lastNewline === -1) {
-      if (Buffer.byteLength(data, 'utf8') > MAX_PARTIAL_BYTES) this.droppingPartial = true
-      else this.partial = data
-      return []
-    }
-    const complete = data.slice(0, lastNewline)
-    const rest = data.slice(lastNewline + 1)
-    if (Buffer.byteLength(rest, 'utf8') > MAX_PARTIAL_BYTES) this.droppingPartial = true
-    else this.partial = rest
-    return parseChunkLines(complete, this.parser)
   }
 
   close(): void {
