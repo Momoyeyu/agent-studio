@@ -22,7 +22,6 @@ const NON_RENDERER_ROUTES = [
   'node.status',
   'node.tree',
   'node.whoami',
-  'preset.list',
   'report.create',
   'shutdown',
   'task.list',
@@ -70,9 +69,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(51)
-    expect(httpRoutes).toHaveLength(51)
-    expect(new Set(httpRoutes).size).toBe(51)
+    expect(Object.keys(api)).toHaveLength(52)
+    expect(httpRoutes).toHaveLength(52)
+    expect(new Set(httpRoutes).size).toBe(52)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
@@ -110,6 +109,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     await api.releaseSessionConflict('t-1', 'worker-a')
     await api.handoffNode({ task_id: 't-1', target: 'n-1', handoff: true })
     await api.updateSettings({ auto_restore_on_startup: false, bogus: 1 } as never)
+    await api.listPresets()
+    await api.listPresets({ refresh: true })
+    await api.listPresets({ refresh: false })
 
     expect(calls[0]).toEqual({
       method: 'node.releaseSessionConflict',
@@ -123,5 +125,8 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
       method: 'settings.update',
       body: { auto_restore_on_startup: false },
     })
+    expect(calls[3]).toEqual({ method: 'preset.list', body: {} })
+    expect(calls[4]).toEqual({ method: 'preset.list', body: { refresh: true } })
+    expect(calls[5]).toEqual({ method: 'preset.list', body: {} })
   })
 })

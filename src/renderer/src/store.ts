@@ -23,6 +23,7 @@ import {
   type StoreEventHandlers,
   upsertNodeInCollections,
 } from './store-events.ts'
+import { bindPresetRefreshSink } from './store-presets.ts'
 import { useReportsStore } from './store-reports.ts'
 import { captureSnapshotStartRevisions } from './store-revisions.ts'
 import { useSelectionActions, useSelectionMemory, useSelectionSync } from './store-selection.ts'
@@ -87,11 +88,20 @@ export const subscribeToStudio = (
   hydrate(false)
   // Direct-WS reconnect re-pulls snapshot + recovery with the same revision guards.
   const unsubscribeReconnect = onKernelReconnect(() => hydrate(true))
+  const unbindPresetRefresh = bindPresetRefreshSink({
+    captureToken: () => collections.revisions.presets,
+    apply: (next, token) => {
+      if (collections.revisions.presets !== token) return
+      collections.revisions.presets += 1
+      handlers.setPresets(next)
+    },
+  })
 
   return () => {
     disposed = true
     unsubscribe()
     unsubscribeReconnect()
+    unbindPresetRefresh()
   }
 }
 
