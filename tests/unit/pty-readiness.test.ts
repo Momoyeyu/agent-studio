@@ -37,6 +37,14 @@ const DRAFT_CLAUDE_SCREEN = [
   '  ⏵⏵ accept edits on · ? for shortcuts',
 ].join('\r\n')
 
+const REPAINTING_PERMISSION = [
+  '  🌘 · Tip: ctrl-s to add guidance',
+  'Do you want to proceed?',
+  '❯ 1. Yes',
+  '  2. No',
+  'Enter to confirm · Esc to cancel',
+].join('\r\n')
+
 const createHarness = async () => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-readiness-draft-'))
   tempDirs.push(rootDir)
@@ -99,11 +107,12 @@ const createHarness = async () => {
   live.set(root.id, liveNode)
 
   const lifecycle = new PtyLifecycle()
+  const interactionChanges = vi.fn(service.handleInteractionChange.bind(service))
   const readiness = new PtyReadinessMonitor(
     db,
     live,
     screen,
-    { onTerminal: () => {}, onNodesChanged: () => {} },
+    { onTerminal: () => {}, onNodesChanged: () => {}, onInteractionChange: interactionChanges },
     lifecycle
   )
   const drafts = new NodeDraftStore(
@@ -130,7 +139,19 @@ const createHarness = async () => {
     screen.flushWrite(liveNode)
     readiness.noteOutput(root.id, liveNode, text)
   }
-  return { db, root, liveNode, readiness, drafts, input, writes, render }
+  return {
+    db,
+    root,
+    live,
+    liveNode,
+    readiness,
+    drafts,
+    input,
+    writes,
+    render,
+    service,
+    interactionChanges,
+  }
 }
 
 describe('PtyReadinessMonitor draft restore status', () => {
@@ -141,6 +162,116 @@ describe('PtyReadinessMonitor draft restore status', () => {
   afterEach(() => {
     vi.useRealTimers()
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.each([
+    'idle',
+    'running',
+  ] as const)('confirms a 250 ms permission repaint while %s exactly once', async (status) => {
+    const { db, root, liveNode, readiness, render, service, interactionChanges } =
+      await createHarness()
+    try {
+      liveNode.capabilities = PUBLIC_CLI_CAPABILITIES.kimi ?? null
+      readiness.setStatus(root.id, status)
+      for (let i = 0; i < 14; i += 1) {
+        render(`\x1b[2J\x1b[H${REPAINTING_PERMISSION}`)
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      expect(service.getInteraction(root.id)?.kind).toBe('permission')
+      for (let i = 0; i < 8; i += 1) {
+        render(`\x1b[2J\x1b[H${REPAINTING_PERMISSION}`)
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      expect(interactionChanges).toHaveBeenCalledOnce()
+      render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
+      readiness.evaluateScreenStatus(root.id, liveNode, 'active')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(service.getInteraction(root.id)?.kind).toBe('permission')
+
+      render('\x1b[2J\x1b[H')
+      readiness.evaluateScreenStatus(root.id, liveNode, 'active')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(service.getInteraction(root.id)?.kind).toBe('permission')
+
+      for (let i = 0; i < 15; i += 1) {
+        render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      expect(service.getInteraction(root.id)).toBeNull()
+      expect(liveNode.activeInteraction).toBeNull()
+      expect(interactionChanges).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS + 100)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps an unmatched manual escalation during continuous ready redraws', async () => {
+    const { db, root, liveNode, readiness, render, service, interactionChanges } =
+      await createHarness()
+    try {
+      readiness.setStatus(root.id, 'running')
+      const manual = service.escalateInteraction(root.task_id, root.id, 'Need a decision')
+      for (let i = 0; i < 15; i += 1) {
+        render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      expect(liveNode.activeInteraction).toBeNull()
+      expect(interactionChanges).not.toHaveBeenCalled()
+      expect(service.getInteraction(root.id)).toMatchObject({
+        id: manual.id,
+        escalated_to_user: true,
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('does not clear a newer manual escalation when the dismissed dialog finally clears', async () => {
+    const { db, root, liveNode, readiness, render, service } = await createHarness()
+    try {
+      readiness.setStatus(root.id, 'running')
+      for (let i = 0; i < 14; i += 1) {
+        render(`\x1b[2J\x1b[H${REPAINTING_PERMISSION}`)
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      expect(service.getInteraction(root.id)?.kind).toBe('permission')
+      service.dismissInteraction(root.id)
+      const manual = service.escalateInteraction(root.task_id, root.id, 'Different decision')
+      for (let i = 0; i < 15; i += 1) {
+        render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
+        await vi.advanceTimersByTimeAsync(250)
+      }
+      expect(liveNode.activeInteraction).toBeNull()
+      expect(service.getInteraction(root.id)).toMatchObject({
+        id: manual.id,
+        escalated_to_user: true,
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('does not publish a one-sample dialog or an old PTY callback', async () => {
+    const { db, root, live, liveNode, readiness, render, interactionChanges } =
+      await createHarness()
+    try {
+      readiness.setStatus(root.id, 'idle')
+      render(`\x1b[2J\x1b[H${REPAINTING_PERMISSION}`)
+      await vi.advanceTimersByTimeAsync(350)
+      render(`\x1b[2J\x1b[H${EMPTY_CLAUDE_SCREEN}`)
+      await vi.advanceTimersByTimeAsync(1200)
+      expect(interactionChanges).not.toHaveBeenCalled()
+
+      render(`\x1b[2J\x1b[H${REPAINTING_PERMISSION}`)
+      await vi.advanceTimersByTimeAsync(350)
+      live.set(root.id, { ...liveNode, incarnation: liveNode.incarnation + 1 })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(interactionChanges).not.toHaveBeenCalled()
+    } finally {
+      db.close()
+    }
   })
 
   it('settles starting -> idle after draft restore leaves a non-empty composer with no further output', async () => {

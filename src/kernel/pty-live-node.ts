@@ -135,6 +135,7 @@ export const createLiveNode = (
     flushingDeferred: false,
     deferredPrompts: [],
     lastInteractionKey: null,
+    sampledInteractionKey: null,
     activeInteraction: null,
     writer: null as unknown as NodeInputWriter,
   }
