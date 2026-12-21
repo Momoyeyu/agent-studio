@@ -19,8 +19,10 @@ export const REPORTS_PANEL_MAX_WIDTH = 480
 
 export type ReportsScope = 'task' | 'project'
 
-export const reportsScopeStorageKey = (projectId: string) =>
-  `agent-studio-reports-scope:${projectId}`
+export const reportsScopeStorageKey = (projectId: string | null) =>
+  projectId === null
+    ? 'agent-studio-reports-scope-independent'
+    : `agent-studio-reports-scope:${projectId}`
 
 export const parseReportsScope = (raw: string | null): ReportsScope =>
   raw === 'project' ? 'project' : 'task'

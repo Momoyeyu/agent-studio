@@ -20,7 +20,7 @@ import {
 } from '../release-identity-ui.ts'
 import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
-import { BrandMark, CliIcon } from './icons.tsx'
+import { CliIcon } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
 import { NodeStatusDot } from './NodeStatusDot.tsx'
@@ -164,6 +164,7 @@ type HeaderTaskSectionProps = Pick<
   | 'onNewTask'
   | 'onRenameTask'
   | 'onDeleteTask'
+  | 'onMoveTask'
 >
 
 const HeaderTaskSection = ({
@@ -177,6 +178,7 @@ const HeaderTaskSection = ({
   onNewTask,
   onRenameTask,
   onDeleteTask,
+  onMoveTask,
 }: HeaderTaskSectionProps) => (
   <div
     className={cn(
@@ -186,32 +188,22 @@ const HeaderTaskSection = ({
     )}
     style={sidebarOpen ? { width: RAIL_WIDTH + sidebarWidth } : undefined}
   >
-    {project ? (
-      <div
-        className={cn(
-          'flex min-w-0 items-center gap-1.5',
-          sidebarOpen ? 'flex-1' : 'max-w-[260px]'
-        )}
-      >
-        <TaskSwitcher
-          project={project}
-          tasks={tasks}
-          task={task}
-          attentionByTask={attentionByTask}
-          onSelectTask={onSelectTask}
-          onNewTask={onNewTask}
-          onRenameTask={onRenameTask}
-          onDeleteTask={onDeleteTask}
-        />
-        <HeaderBetaBadge />
-      </div>
-    ) : (
-      <span className="flex min-w-0 items-center gap-2 truncate text-[14.5px] font-semibold tracking-tight text-ink">
-        <BrandMark size={20} />
-        <span className="truncate">Agent Studio</span>
-        <HeaderBetaBadge />
-      </span>
-    )}
+    <div
+      className={cn('flex min-w-0 items-center gap-1.5', sidebarOpen ? 'flex-1' : 'max-w-[260px]')}
+    >
+      <TaskSwitcher
+        project={project}
+        tasks={tasks}
+        task={task}
+        attentionByTask={attentionByTask}
+        onSelectTask={onSelectTask}
+        onNewTask={onNewTask}
+        onRenameTask={onRenameTask}
+        onDeleteTask={onDeleteTask}
+        onMoveTask={onMoveTask}
+      />
+      <HeaderBetaBadge />
+    </div>
   </div>
 )
 
@@ -314,7 +306,7 @@ const HeaderStage = ({
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {expandButton}
             <span className="min-w-0 truncate text-[13px] font-medium text-faint">
-              {project ? project.name : 'Agent Studio'}
+              {project?.name ?? '独立任务'}
             </span>
           </div>
           {reportsToggle && (
@@ -348,6 +340,7 @@ export interface AppHeaderProps {
   onNewTask: () => void
   onRenameTask: (taskId: string) => void
   onDeleteTask: (taskId: string) => void
+  onMoveTask: (taskId: string) => void
   onToggleReports: () => void
   onOpenNodeSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void

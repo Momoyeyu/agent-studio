@@ -2,6 +2,7 @@ import {
   Check,
   ChevronsUpDown,
   Ellipsis,
+  FolderInput,
   MessageCircleQuestion,
   Pencil,
   Plus,
@@ -38,13 +39,14 @@ const AGGREGATE_STATUS_LABELS: Record<AggregateDotStatus, string> = {
 }
 
 interface TaskSwitcherProps {
-  project: Project
+  project: Project | null
   tasks: Task[]
   task: Task | null
   attentionByTask?: ReadonlyMap<string, TaskAttentionSummary>
   onSelectTask: (taskId: string) => void
   onNewTask: () => void
   onRenameTask: (taskId: string) => void
+  onMoveTask: (taskId: string) => void
   onDeleteTask: (taskId: string) => void
 }
 
@@ -84,6 +86,7 @@ export const TaskSwitcher = memo(function TaskSwitcher({
   onSelectTask,
   onNewTask,
   onRenameTask,
+  onMoveTask,
   onDeleteTask,
 }: TaskSwitcherProps) {
   return (
@@ -94,16 +97,16 @@ export const TaskSwitcher = memo(function TaskSwitcher({
             variant="ghost"
             size="sm"
             aria-label="切换任务"
-            title={`${project.name} / ${task?.name ?? '选择任务'}`}
+            title={`${project?.name ?? '独立任务'} / ${task?.name ?? '选择任务'}`}
             data-tauri-drag-region="false"
             className="h-8 min-w-0 flex-1 justify-between gap-2 px-2.5 text-[13.5px] font-medium text-ink hover:bg-fill-2"
           >
-            <span className="truncate">{task?.name ?? '选择任务'}</span>
+            <span className="truncate">{task?.name ?? project?.name ?? '独立任务'}</span>
             <ChevronsUpDown className="text-faint" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-[248px]">
-          <DropdownMenuLabel className="truncate">{project.name}</DropdownMenuLabel>
+          <DropdownMenuLabel className="truncate">{project?.name ?? '独立任务'}</DropdownMenuLabel>
           {tasks.length === 0 && <DropdownMenuItem disabled>无任务</DropdownMenuItem>}
           {tasks.map((t) => {
             const summary = attentionByTask?.get(t.id)
@@ -162,6 +165,9 @@ export const TaskSwitcher = memo(function TaskSwitcher({
             </IconButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
+            <DropdownMenuItem icon={<FolderInput />} onSelect={() => onMoveTask(task.id)}>
+              移动到项目…
+            </DropdownMenuItem>
             <DropdownMenuItem icon={<Pencil />} onSelect={() => onRenameTask(task.id)}>
               重命名任务
             </DropdownMenuItem>

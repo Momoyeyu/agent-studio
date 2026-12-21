@@ -14,7 +14,7 @@ const WorkspaceDialogs = lazy(() =>
 export const preloadWorkspaceDialogs = loadWorkspaceDialogs
 
 type WorkspaceContentProps = WorkspaceShellProps & {
-  attentionByProject: ReadonlyMap<string, ProjectAttentionSummary>
+  attentionByProject: ReadonlyMap<string | null, ProjectAttentionSummary>
   onOpenReportLink: (url: string) => void
 }
 
@@ -48,6 +48,7 @@ const WorkspacePanelsRow = ({
         onSelectProject={actions.selectProject}
         onNewProject={dialogs.openProject}
         onRenameProject={dialogs.setRenameProject}
+        onEditProject={dialogs.setEditProject}
         onDeleteProject={dialogs.setDeleteProject}
         onToggleTheme={theme.toggleTheme}
         onToggleSettings={settings.toggleSettings}
@@ -122,11 +123,12 @@ const WorkspaceOverlays = ({
 }: WorkspaceShellProps) => (
   <Suspense fallback={null}>
     <WorkspaceDialogs
+      projects={store.projects}
+      allTasks={store.allTasks}
       presets={store.presets}
       allNodes={store.allNodes}
       interactionsByNode={store.interactionsByNode}
       selectedProjectId={store.selectedProjectId}
-      currentTaskName={selection.task?.name ?? null}
       handoffDetail={selection.handoffDetail}
       handoffDetailNodeName={selection.handoffDetailNodeName}
       dialogs={dialogs}
@@ -134,6 +136,7 @@ const WorkspaceOverlays = ({
       onSelectCreatedTask={store.selectCreatedTask}
       onSelectNode={store.selectNode}
       onUpsertNode={store.upsertNode}
+      onTaskMoved={store.upsertTask}
       onConfirmSettingsExit={settings.confirmSettingsExit}
       onCancelSettingsExit={settings.cancelSettingsExit}
       onOpenPresetSettings={actions.openPresetSettings}

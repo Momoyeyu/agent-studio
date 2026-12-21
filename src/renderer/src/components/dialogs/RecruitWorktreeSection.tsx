@@ -2,29 +2,67 @@ import { useEffect, useId, useState } from 'react'
 import { Field, Input, Switch } from '@/ui'
 import type { ProjectGitInfo } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import { canOfferWorktree } from '../worktree-ui.ts'
+import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
+import { DirectoryField } from './DirectoryField.tsx'
 
-export const useProjectGitInfo = (projectId: string | null): ProjectGitInfo | null => {
-  const [gitInfo, setGitInfo] = useState<ProjectGitInfo | null>(null)
+const useDirectoryGitInfo = (cwd: string | null) => {
+  const [result, setResult] = useState<{ cwd: string; info: ProjectGitInfo | null } | null>(null)
   useEffect(() => {
-    if (!projectId) return
+    setResult(null)
+    if (!cwd) return
     let cancelled = false
-    api
-      .getProjectGitInfo(projectId)
-      .then((info) => {
-        if (!cancelled) setGitInfo(info)
-      })
-      .catch(() => {
-        if (!cancelled) setGitInfo(null)
-      })
+    const timer = setTimeout(() => {
+      void api
+        .getDirGitInfo(cwd)
+        .then((info) => {
+          if (!cancelled) setResult({ cwd, info })
+        })
+        .catch(() => {
+          if (!cancelled) setResult({ cwd, info: null })
+        })
+    }, 150)
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
-  }, [projectId])
-  return gitInfo
+  }, [cwd])
+  return {
+    gitInfo: result?.cwd === cwd ? (result?.info ?? null) : null,
+    checkingGit: Boolean(cwd && result?.cwd !== cwd),
+  }
 }
 
-export const RecruitWorktreeSection = ({
+export const useRecruitWorkspace = (defaultDir: string | null) => {
+  const [cwdOverride, setCwdOverride] = useState<string | null>(null)
+  const [worktreeEnabled, setWorktreeEnabled] = useState(true)
+  const [worktreeBase, setWorktreeBase] = useState('')
+  const override = cwdOverride?.trim()
+  const selectedDir =
+    override && defaultDir && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(override)
+      ? `${defaultDir}/${override}`
+      : override || defaultDir
+  const { gitInfo, checkingGit } = useDirectoryGitInfo(selectedDir)
+  return {
+    cwdOverride,
+    gitInfo,
+    checkingGit,
+    worktreeEnabled,
+    worktreeBase,
+    setWorktreeEnabled,
+    setWorktreeBase,
+    setDirectory: (cwd: string | null) => {
+      setCwdOverride(cwd)
+      setWorktreeBase('')
+    },
+    input: resolveRecruitWorktreeInput(
+      canOfferWorktree(gitInfo) && worktreeEnabled,
+      worktreeBase,
+      override ? selectedDir : null
+    ),
+  }
+}
+
+const RecruitWorktreeSection = ({
   gitInfo,
   enabled,
   baseRef,
@@ -38,7 +76,14 @@ export const RecruitWorktreeSection = ({
   onBaseRefChange: (baseRef: string) => void
 }) => {
   const baseRefId = useId()
-  if (!canOfferWorktree(gitInfo)) return null
+  if (!canOfferWorktree(gitInfo))
+    return (
+      <p className="text-[12px] text-muted">
+        {gitInfo?.is_git_repo
+          ? '目标 Git 仓库尚无提交，暂不能创建独立 Worktree。'
+          : '当前目录未检测到可创建 Worktree 的 Git 仓库。'}
+      </p>
+    )
 
   return (
     <div className="space-y-3 rounded-[var(--as-radius-md)] border border-line bg-elevated/60 p-3.5">
@@ -54,8 +99,14 @@ export const RecruitWorktreeSection = ({
               id={baseRefId}
               placeholder="默认当前 HEAD"
               value={baseRef}
+              list={`${baseRefId}-branches`}
               onChange={(e) => onBaseRefChange(e.target.value)}
             />
+            <datalist id={`${baseRefId}-branches`}>
+              {gitInfo?.branches.map((branch) => (
+                <option key={branch} value={branch} />
+              ))}
+            </datalist>
           </Field>
           <p className="text-[12px] leading-relaxed text-muted">
             基于 {baseRef.trim() || gitInfo?.current_branch || 'HEAD'}{' '}
@@ -66,3 +117,36 @@ export const RecruitWorktreeSection = ({
     </div>
   )
 }
+
+export const RecruitWorkspaceFields = ({
+  workspace,
+  directories,
+  defaultDir,
+  disabled,
+}: {
+  workspace: ReturnType<typeof useRecruitWorkspace>
+  directories: string[]
+  defaultDir: string | null
+  disabled: boolean
+}) => (
+  <>
+    <DirectoryField
+      directories={directories}
+      defaultDir={defaultDir}
+      override={workspace.cwdOverride}
+      onChange={workspace.setDirectory}
+      disabled={disabled}
+    />
+    {workspace.checkingGit ? (
+      <p className="text-[12px] text-muted">正在检测目标目录的 Git 状态…</p>
+    ) : (
+      <RecruitWorktreeSection
+        gitInfo={workspace.gitInfo}
+        enabled={workspace.worktreeEnabled}
+        baseRef={workspace.worktreeBase}
+        onEnabledChange={workspace.setWorktreeEnabled}
+        onBaseRefChange={workspace.setWorktreeBase}
+      />
+    )}
+  </>
+)
