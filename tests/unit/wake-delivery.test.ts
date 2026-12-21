@@ -227,6 +227,35 @@ describe('WakeDelivery on-demand lifecycle', () => {
     expect(pty.submitPrompt).not.toHaveBeenCalled()
   })
 
+  it.each(['chat', 'input'])('rechecks PTY ownership just before %s is written', async (kind) => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const { pty, live } = makePty(db)
+    const { delivery } = makeDelivery(db, pty)
+    const checking = deferred<void>()
+    const ready = deferred<{ ready: boolean; incarnation: number }>()
+    vi.mocked(pty.waitUntilReadyForRecovery).mockImplementation(() => {
+      checking.resolve()
+      return ready.promise
+    })
+    const pending =
+      kind === 'chat'
+        ? sendVia(db, delivery, worker, null, 'user')
+        : delivery.sendTerminalInput(worker.id, 'pending input')
+    await checking.promise
+    ready.resolve({ ready: true, incarnation: 1 })
+    queueMicrotask(() => live.set(worker.id, { status: 'idle', incarnation: 2 }))
+    if (kind === 'chat') {
+      await expect(pending).resolves.toMatchObject({ delivery: 'failed', reason: 'stopped' })
+      expect(db.listMessages(worker.task_id, worker.id)[0]?.delivery).toBe('failed')
+    } else {
+      await expect(pending).rejects.toThrow()
+    }
+    expect(pty.writeInput).not.toHaveBeenCalled()
+    expect(pty.submitPrompt).not.toHaveBeenCalled()
+    expect(delivery.isWaking(worker.id)).toBe(false)
+  })
+
   it('ignores legacy user_stopped=1 rows and wakes for both agent and human sends', async () => {
     const db = newDb()
     const { leader, worker } = seed(db)

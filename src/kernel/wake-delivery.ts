@@ -14,15 +14,18 @@ import { readRpcErrorFields } from './rpc-error.ts'
 const MAX_PENDING_INPUT_BYTES = 4096
 const DEFAULT_WAKE_READY_TIMEOUT_MS = 25000
 
-export type WakeResult =
-  | { ok: true }
-  | {
-      ok: false
-      delivery: 'queued' | 'failed'
-      reason: string
-      code?: string
-      install_hint?: string
-    }
+interface WakeFailure {
+  ok: false
+  delivery: 'failed'
+  reason: string
+  code?: string
+  install_hint?: string
+}
+
+export type WakeResult = { ok: true } | WakeFailure
+type WakeOwner = { incarnation: number; status: AgentNode['status'] }
+type WakeTarget = { ok: true; owner: WakeOwner } | WakeFailure
+const STOPPED: WakeFailure = { ok: false, delivery: 'failed', reason: 'stopped' }
 
 export interface WakeOptions {
   allowSessionIssue: boolean
@@ -31,7 +34,7 @@ export interface WakeOptions {
 }
 
 export interface WakePty {
-  readonly liveNodes: ReadonlyMap<string, { incarnation: number; status: AgentNode['status'] }>
+  readonly liveNodes: ReadonlyMap<string, WakeOwner>
   isLive(nodeId: string): boolean
   start(nodeId: string): Promise<void>
   submitPrompt(
@@ -101,8 +104,8 @@ const describeWakeFailure = (reason: string): string => {
 }
 
 interface WakeAttempt {
-  started: Promise<WakeResult>
-  ready?: Promise<WakeResult>
+  started: Promise<WakeTarget>
+  ready?: Promise<WakeTarget>
 }
 
 interface InputBatch {
@@ -118,17 +121,30 @@ export class WakeDelivery {
   constructor(private readonly deps: WakeDeliveryDeps) {}
 
   async wake(nodeId: string, options: WakeOptions): Promise<WakeResult> {
-    const { db, pty } = this.deps
-    const node = db.getNode(nodeId)
+    return this.checkTarget(nodeId, await this.acquireTarget(nodeId, options))
+  }
+
+  private liveOwner(nodeId: string): WakeOwner | undefined {
+    const { pty } = this.deps
+    return pty.isLive(nodeId) ? pty.liveNodes.get(nodeId) : undefined
+  }
+
+  private checkTarget(nodeId: string, target: WakeTarget): WakeResult {
+    if (!target.ok) return target
+    return this.liveOwner(nodeId) === target.owner ? { ok: true } : STOPPED
+  }
+
+  private async acquireTarget(nodeId: string, options: WakeOptions): Promise<WakeTarget> {
+    const node = this.deps.db.getNode(nodeId)
     if (!node) return { ok: false, delivery: 'failed', reason: `Node not found: ${nodeId}` }
     if (node.session_issue && !options.allowSessionIssue) {
       return { ok: false, delivery: 'failed', reason: `session_issue:${node.session_issue}` }
     }
     let attempt = this.inflight.get(nodeId)
     if (!attempt) {
-      const live = pty.isLive(nodeId)
-      if (live && pty.liveNodes.get(nodeId)?.status !== 'starting') return { ok: true }
-      attempt = { started: live ? Promise.resolve({ ok: true }) : this.start(node) }
+      const owner = this.liveOwner(nodeId)
+      if (owner && owner.status !== 'starting') return { ok: true, owner }
+      attempt = { started: owner ? Promise.resolve({ ok: true, owner }) : this.start(node) }
       this.inflight.set(nodeId, attempt)
     }
     let run = attempt.started
@@ -151,24 +167,18 @@ export class WakeDelivery {
     nodeId: string,
     attempt: WakeAttempt,
     timeoutMs = DEFAULT_WAKE_READY_TIMEOUT_MS
-  ): Promise<WakeResult> {
+  ): Promise<WakeTarget> {
     const started = await attempt.started
     if (!started.ok) return started
-    const { pty } = this.deps
-    const owner = pty.liveNodes.get(nodeId)
-    if (!owner || this.inflight.get(nodeId) !== attempt) {
-      return { ok: false, delivery: 'failed', reason: 'stopped' }
-    }
-    const readiness = await pty.waitUntilReadyForRecovery(nodeId, timeoutMs)
+    if (this.liveOwner(nodeId) !== started.owner || this.inflight.get(nodeId) !== attempt)
+      return STOPPED
+    const readiness = await this.deps.pty.waitUntilReadyForRecovery(nodeId, timeoutMs)
     if (
       this.inflight.get(nodeId) !== attempt ||
-      !pty.isLive(nodeId) ||
-      pty.liveNodes.get(nodeId) !== owner ||
-      owner.incarnation !== readiness.incarnation
-    ) {
-      return { ok: false, delivery: 'failed', reason: 'stopped' }
-    }
-    if (readiness.ready) return { ok: true }
+      started.owner.incarnation !== readiness.incarnation
+    )
+      return STOPPED
+    if (readiness.ready) return started
     return { ok: false, delivery: 'failed', reason: readiness.reason ?? 'timeout' }
   }
 
@@ -187,9 +197,9 @@ export class WakeDelivery {
       ...(interruptOutcome ? { interrupt: interruptOutcome } : {}),
     })
     const waking = this.inflight.has(target.id)
-    const live = pty.isLive(target.id)
-    if (waking || !live || pty.liveNodes.get(target.id)?.status === 'starting') {
-      if (!waking && !live && autoStart === false) {
+    const owner = this.liveOwner(target.id)
+    if (waking || !owner || owner.status === 'starting') {
+      if (!waking && !owner && autoStart === false) {
         // `studio interrupt -m` never auto-starts a stopped/sleeping node; a pending row would
         // linger undelivered in the inbox and block auto-sleep after a manual start.
         if (interrupt) {
@@ -200,10 +210,11 @@ export class WakeDelivery {
       }
       // Terminal typing and chat messages (human or agent) must never start a session_issue node
       // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.
-      const woke = await this.wake(target.id, { allowSessionIssue: false })
+      const receipt = await this.acquireTarget(target.id, { allowSessionIssue: false })
+      const woke = this.checkTarget(target.id, receipt)
       if (!woke.ok) {
-        if (woke.delivery === 'failed') db.setMessageDelivery(messageId, 'failed')
-        return result(woke.delivery, woke.reason)
+        db.setMessageDelivery(messageId, 'failed')
+        return result('failed', woke.reason)
       }
     }
     try {
@@ -252,8 +263,8 @@ export class WakeDelivery {
       const next: InputBatch = {
         chunks: [],
         bytes: 0,
-        flushed: this.wake(nodeId, { allowSessionIssue: false }).then((woke) =>
-          this.flushBufferedInput(nodeId, next, woke)
+        flushed: this.acquireTarget(nodeId, { allowSessionIssue: false }).then((target) =>
+          this.flushBufferedInput(nodeId, next, this.checkTarget(nodeId, target))
         ),
       }
       next.flushed.catch(() => undefined)
@@ -296,7 +307,7 @@ export class WakeDelivery {
     return this.inflight.has(nodeId) || this.pendingInput.has(nodeId)
   }
 
-  private async start(node: AgentNode): Promise<WakeResult> {
+  private async start(node: AgentNode): Promise<WakeTarget> {
     const { db, pty } = this.deps
     const previousStatus = node.status
     db.updateNode(node.id, { status: 'starting' })
@@ -328,8 +339,9 @@ export class WakeDelivery {
         ...readRpcErrorFields(error),
       }
     }
-    const started = db.getNode(node.id)
-    if (!pty.isLive(node.id)) {
+    const owner = this.liveOwner(node.id)
+    if (!owner) {
+      const started = db.getNode(node.id)
       return {
         ok: false,
         delivery: 'failed',
@@ -338,7 +350,7 @@ export class WakeDelivery {
           : 'spawn_did_not_start',
       }
     }
-    return { ok: true }
+    return { ok: true, owner }
   }
 }
 
