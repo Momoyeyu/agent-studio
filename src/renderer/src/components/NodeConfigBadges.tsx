@@ -1,7 +1,7 @@
 import { ChevronDown, GitBranch, Link2, TriangleAlert } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Badge, cn, useCopy } from '@/ui'
-import { type NodeModelSource, resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
+import type { NodeModelSource } from '../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../shared/presets.ts'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { resolveModelBadgeSummary } from '../node-settings-form.ts'
@@ -79,8 +79,8 @@ export const NodeConfigBadges = ({
   const { copy } = useCopy()
   const modelButtonRef = useRef<HTMLButtonElement>(null)
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
-  const config = resolveNodeDisplayConfig(node, preset, presets)
   const summary = resolveModelBadgeSummary(node, preset, presets)
+  const config = summary.display
   const sessionId = config.sessionId
   const worktreeBranch = node.worktree_branch?.trim() || ''
   const pillSurface = surface === 'fill-2' ? 'bg-fill-2' : 'bg-fill-1'

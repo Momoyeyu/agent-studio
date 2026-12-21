@@ -1,4 +1,4 @@
-import type { RefObject } from 'react'
+import { memo, type RefObject } from 'react'
 import { Button, useToast } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import {
@@ -62,13 +62,13 @@ const FailedChatDrafts = ({
     </div>
   ))
 
-export const ChatComposer = ({
+export const ChatComposer = memo(function ChatComposer({
   node,
   preset,
   projectRootDir,
   interactionPending,
   textareaRef,
-}: ChatComposerProps) => {
+}: ChatComposerProps) {
   const {
     draft: { text: draft, attachments },
     failedDrafts,
@@ -157,4 +157,4 @@ export const ChatComposer = ({
       </form>
     </div>
   )
-}
+})

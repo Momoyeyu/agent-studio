@@ -121,9 +121,8 @@ export const useChatDisclosure = (
   initialOpen = false,
   group?: string
 ): ChatDisclosure => {
-  const getSnapshot = () => getChatDisclosures(nodeId)
-  const map = useSyncExternalStore(subscribeChatDisclosures, getSnapshot, getSnapshot)
-  const open = map.get(key) ?? initialOpen
+  const getSnapshot = () => readChatDisclosure(nodeId, key) ?? initialOpen
+  const open = useSyncExternalStore(subscribeChatDisclosures, getSnapshot, getSnapshot)
   const setOpen = useCallback(
     (next: boolean) => writeChatDisclosure(nodeId, key, next, group),
     [group, key, nodeId]
