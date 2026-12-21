@@ -1,3 +1,4 @@
+import { AGENT_SWARM_HEADER_LINE_RE } from './busy-chrome.ts'
 import {
   ACTIVE_PROGRESS_LINE_RE,
   BRAILLE_SPINNER_LINE_RE,
@@ -16,6 +17,7 @@ export const sliceBelowLastBusyLine = (nonEmpty: string[]): string[] => {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
     if (
+      AGENT_SWARM_HEADER_LINE_RE.test(line) ||
       BRAILLE_SPINNER_LINE_RE.test(line) ||
       MOON_SPINNER_LINE_RE.test(line) ||
       ACTIVE_PROGRESS_LINE_RE.test(line) ||
