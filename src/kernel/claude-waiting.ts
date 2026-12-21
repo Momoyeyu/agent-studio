@@ -1,23 +1,29 @@
 import { detectBackgroundActivity, isClaudeWaitingStatus } from '../shared/background-activity.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
+import { matchesPromptRegion } from './screen-activity.ts'
 
-// Use the background detector's composer boundary and wrap checks before ignoring the exact
-// waiting row for foreground input. Other work and dialogs on this viewport still count.
-export const withoutClaudeWaitingRows = (
+export const separateClaudeWaiting = (
   viewport: string,
   lines: string[],
   capabilities: PresetCapabilities | null | undefined
-): string[] | null => {
+) => {
   if (capabilities?.brand !== 'claude' || !/\bWaiting\b/i.test(viewport)) return null
-  const waiting = detectBackgroundActivity(viewport, capabilities)?.line
-  if (!waiting || !isClaudeWaitingStatus(waiting)) return null
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const first = (lines[i] ?? '').trim()
-    if (first === waiting) return lines.toSpliced(i, 1)
-    const second = lines[i + 1]?.trimStart()
-    if (second && (`${first}${second}` === waiting || `${first} ${second}` === waiting)) {
-      return lines.toSpliced(i, 2)
+  const status = detectBackgroundActivity(viewport, capabilities)?.line
+  const active = status !== undefined && isClaudeWaitingStatus(status)
+  if (!active && !matchesPromptRegion(lines, capabilities)) return null
+  const foreground: string[] = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? ''
+    if (isClaudeWaitingStatus(line)) continue
+    const next = lines[index + 1]?.trimStart()
+    if (active && next) {
+      const first = line.trimStart()
+      if (first + next === status || `${first} ${next}` === status) {
+        index += 1
+        continue
+      }
     }
+    foreground.push(line)
   }
-  return null
+  return { active, foreground }
 }

@@ -74,6 +74,43 @@ describe('detectBackgroundActivity', () => {
     ).toBe(false)
   })
 
+  it.each([
+    '⏺ Done.',
+    '✻ Worked for 3s',
+    '❯ next turn\r\n⏺ Finished.',
+  ])('does not treat a previous Claude Waiting row as a live spinner after %s', async (completion) => {
+    const { term, viewport } = await renderHeadless([
+      '✻ Waiting for 2 background agents to finish…',
+      completion,
+      RULE,
+      '❯ ',
+      RULE,
+      '? for shortcuts',
+    ])
+    try {
+      expect(hasBackgroundActivity(viewport, caps('claude'))).toBe(false)
+      expect(analyzeRenderedScreen(viewport, caps('claude'))).toEqual({
+        busy: false,
+        prompt: null,
+        ready: true,
+      })
+    } finally {
+      term.dispose()
+    }
+  })
+
+  it('still sees foreground work after a completed Claude wait', () => {
+    const viewport = claudeScreen(
+      ['✻ Waiting for 1 background agent to finish...', '⏺ Done.', '✶ Thinking… (4s)'],
+      ['  esc to interrupt']
+    )
+    expect(analyzeRenderedScreen(viewport, caps('claude'))).toEqual({
+      prompt: null,
+      busy: true,
+      ready: false,
+    })
+  })
+
   it('covers every built-in public CLI brand (drift guard)', () => {
     expect([...SUPPORTED_BACKGROUND_ACTIVITY_BRANDS].sort()).toEqual(
       Object.keys(PUBLIC_CLI_CAPABILITIES).sort()
