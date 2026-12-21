@@ -45,7 +45,6 @@ const loadHarness = async (input: HarnessInput) => {
   }))
   vi.doMock('../../src/renderer/src/components/ime-context.ts', () => ({
     attachTerminalImeContext: () => ({
-      handleKeyEvent: () => true,
       onTerminalData: () => undefined,
       reset: () => undefined,
       dispose: () => undefined,

@@ -1,27 +1,13 @@
 import type { Terminal } from '@xterm/xterm'
 import { advanceImeContext, getTextareaContextValue } from './ime-caret-context.ts'
-import {
-  createDeferredKeyRouter,
-  NOOP_IME_HANDLE,
-  type TerminalImeContextHandle,
-} from './ime-deferred-keys.ts'
 
-export type { TerminalImeContextHandle } from './ime-deferred-keys.ts'
-
-export interface TerminalImeContextOptions {
-  deferredKeys?: boolean
+export interface TerminalImeContextHandle {
+  onTerminalData: (data: string) => void
+  reset: () => void
+  dispose: () => void
 }
 
 const IME_SETTLE_FALLBACK_MS = 60
-
-// WKWebView can deliver `input` before `keydown` (and two-step composition commits), so Blink's
-// deferred keydown/beforeinput router would double-send there; only the textarea mirror stays on.
-const NOOP_DEFERRED_KEYS = {
-  handleKeyEvent: () => true,
-  resolveBeforeInput: () => undefined,
-  clearPending: () => undefined,
-  clear: () => undefined,
-}
 
 type CapturedEventName = 'keydown' | 'beforeinput' | 'input' | 'compositionstart' | 'compositionend'
 type UncapturedEventName = 'focus' | 'blur'
@@ -42,13 +28,6 @@ const bindTextareaListeners = (textarea: HTMLTextAreaElement, listeners: Textare
     for (const name of captured) textarea.removeEventListener(name, listeners[name], true)
     for (const name of uncaptured) textarea.removeEventListener(name, listeners[name])
   }
-}
-
-interface TextareaMirrorOptions {
-  isDisposed: () => boolean
-  resolveBeforeInput: (event: Event, isComposing: boolean) => void
-  onCompositionStart: () => void
-  onBlur: () => void
 }
 
 interface MirrorState {
@@ -86,8 +65,7 @@ const writeTextareaContext = (textarea: HTMLTextAreaElement, buffer: string) => 
 
 const createMirrorListeners = (
   state: MirrorState,
-  handlers: MirrorHandlers,
-  options: Pick<TextareaMirrorOptions, 'resolveBeforeInput' | 'onCompositionStart' | 'onBlur'>
+  handlers: MirrorHandlers
 ): TextareaListeners => ({
   keydown: (event) => {
     const e = event as KeyboardEvent
@@ -97,11 +75,9 @@ const createMirrorListeners = (
       handlers.armSettleFallback()
     }
   },
-  // Defer textarea writes until Blink finishes applying insertText / insertCompositionText.
-  beforeinput: (event) => {
+  // Defer textarea writes until the web engine finishes applying insertText / insertCompositionText.
+  beforeinput: () => {
     state.isNativeInputPending = true
-    handlers.clearSyncTimer()
-    options.resolveBeforeInput(event, state.isComposing)
     handlers.clearSyncTimer()
     handlers.deferSyncTimer(() => {
       state.isNativeInputPending = false
@@ -115,7 +91,6 @@ const createMirrorListeners = (
   compositionstart: () => {
     state.isComposing = true
     state.isSettling = false
-    options.onCompositionStart()
     handlers.clearSyncTimer()
     handlers.clearSettleTimer()
   },
@@ -128,10 +103,7 @@ const createMirrorListeners = (
   focus: () => {
     if (!state.isComposing && !state.isSettling && !state.isImeKeyPending) handlers.sync()
   },
-  blur: () => {
-    options.onBlur()
-    handlers.resetFlags()
-  },
+  blur: () => handlers.resetFlags(),
 })
 
 const createMirrorTimers = (state: MirrorState, scheduleSync: () => void) => {
@@ -169,7 +141,7 @@ const createMirrorTimers = (state: MirrorState, scheduleSync: () => void) => {
   return { clearSyncTimer, clearSettleTimer, armSettleFallback, deferSyncTimer, clear }
 }
 
-const createTextareaMirror = (textarea: HTMLTextAreaElement, options: TextareaMirrorOptions) => {
+const createTextareaMirror = (textarea: HTMLTextAreaElement): TerminalImeContextHandle => {
   const state: MirrorState = {
     buffer: '',
     isComposing: false,
@@ -177,8 +149,9 @@ const createTextareaMirror = (textarea: HTMLTextAreaElement, options: TextareaMi
     isImeKeyPending: false,
     isNativeInputPending: false,
   }
+  let isDisposed = false
   const isBusy = () =>
-    options.isDisposed() ||
+    isDisposed ||
     state.isComposing ||
     state.isSettling ||
     state.isImeKeyPending ||
@@ -205,11 +178,11 @@ const createTextareaMirror = (textarea: HTMLTextAreaElement, options: TextareaMi
   }
   const unbind = bindTextareaListeners(
     textarea,
-    createMirrorListeners(state, { ...timers, sync, scheduleSync, resetFlags }, options)
+    createMirrorListeners(state, { ...timers, sync, scheduleSync, resetFlags })
   )
 
   const onTerminalData = (data: string) => {
-    if (options.isDisposed()) return
+    if (isDisposed) return
     const next = advanceImeContext(state.buffer, data)
     if (next === null) return
     state.buffer = next
@@ -228,13 +201,14 @@ const createTextareaMirror = (textarea: HTMLTextAreaElement, options: TextareaMi
 
   const reset = () => {
     resetFlags()
-    if (!options.isDisposed() && document.activeElement === textarea) {
+    if (!isDisposed && document.activeElement === textarea) {
       textarea.value = ''
       textarea.setSelectionRange(0, 0)
     }
   }
 
   const dispose = () => {
+    isDisposed = true
     timers.clear()
     unbind()
   }
@@ -244,39 +218,11 @@ const createTextareaMirror = (textarea: HTMLTextAreaElement, options: TextareaMi
 
 export const attachTerminalImeContext = (
   term: Terminal,
-  enabled = true,
-  getKittyFlags: () => number = () => 0,
-  options: TerminalImeContextOptions = {}
-): TerminalImeContextHandle => {
+  enabled = true
+): TerminalImeContextHandle | null => {
   // Only enable the helper-textarea context patch on macOS (NSTextInputClient);
   // mutating textarea value/selection around composition disrupts Windows 11 TSF IMEs.
   const textarea = enabled ? term.textarea : undefined
-  if (!textarea) return NOOP_IME_HANDLE
-
-  let isDisposed = false
-  const isDisposedRef = () => isDisposed
-  const keys =
-    options.deferredKeys === false
-      ? NOOP_DEFERRED_KEYS
-      : createDeferredKeyRouter({ term, getKittyFlags, isDisposed: isDisposedRef })
-  const mirror = createTextareaMirror(textarea, {
-    isDisposed: isDisposedRef,
-    resolveBeforeInput: keys.resolveBeforeInput,
-    onCompositionStart: keys.clearPending,
-    onBlur: keys.clear,
-  })
-
-  return {
-    handleKeyEvent: keys.handleKeyEvent,
-    onTerminalData: mirror.onTerminalData,
-    reset: () => {
-      keys.clear()
-      mirror.reset()
-    },
-    dispose: () => {
-      isDisposed = true
-      keys.clear()
-      mirror.dispose()
-    },
-  }
+  if (!textarea) return null
+  return createTextareaMirror(textarea)
 }

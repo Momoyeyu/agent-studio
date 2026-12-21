@@ -99,27 +99,13 @@ describe('shouldInterruptOnEscape with compositionEndedRecently', () => {
   })
 })
 
-describe('attachTerminalImeContext with deferredKeys: false (WKWebView)', () => {
+describe('attachTerminalImeContext mirror-only contract (WKWebView)', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
-  const keyEvent = (overrides: Partial<KeyboardEvent> & { key: string }): KeyboardEvent =>
-    ({
-      type: 'keydown',
-      keyCode: 0,
-      isComposing: false,
-      ctrlKey: false,
-      altKey: false,
-      metaKey: false,
-      shiftKey: false,
-      defaultPrevented: false,
-      preventDefault() {},
-      ...overrides,
-    }) as unknown as KeyboardEvent
-
-  it('passes non-ASCII keys and beforeinput straight to xterm while keeping the textarea mirror', async () => {
+  it('never intercepts keys or beforeinput and only mirrors surrounding text', async () => {
     vi.useFakeTimers()
     const target = new EventTarget()
     const textarea = Object.assign(target, {
@@ -136,30 +122,19 @@ describe('attachTerminalImeContext with deferredKeys: false (WKWebView)', () => 
     vi.stubGlobal('document', { activeElement: textarea })
 
     const inputSpy = vi.fn()
-    const handle = attachTerminalImeContext(
-      { textarea, input: inputSpy } as unknown as Parameters<typeof attachTerminalImeContext>[0],
-      true,
-      () => 31,
-      { deferredKeys: false }
-    )
+    const handle = attachTerminalImeContext({
+      textarea,
+      input: inputSpy,
+    } as unknown as Parameters<typeof attachTerminalImeContext>[0])
+    if (!handle) throw new Error('expected IME mirror handle')
     try {
-      // WebKit direct commits must reach xterm untouched: no keydown deferral, no beforeinput cancel.
-      expect(handle.handleKeyEvent(keyEvent({ key: '？', keyCode: 191, code: 'Slash' }))).toBe(true)
-      expect(handle.handleKeyEvent(keyEvent({ key: '。', keyCode: 190, code: 'Period' }))).toBe(
-        true
-      )
+      expect('handleKeyEvent' in handle).toBe(false)
       const beforeInput = Object.assign(new Event('beforeinput', { cancelable: true }), {
         data: '。',
         inputType: 'insertText',
       })
       textarea.dispatchEvent(beforeInput)
       expect(beforeInput.defaultPrevented).toBe(false)
-      expect(handle.handleKeyEvent(keyEvent({ type: 'keypress', key: '。', keyCode: 190 }))).toBe(
-        true
-      )
-      expect(
-        handle.handleKeyEvent(keyEvent({ type: 'keyup', key: '。', keyCode: 190, code: 'Period' }))
-      ).toBe(true)
       await vi.advanceTimersByTimeAsync(10)
       expect(inputSpy).not.toHaveBeenCalled()
 
@@ -178,7 +153,10 @@ describe('attachTerminalImeContext with deferredKeys: false (WKWebView)', () => 
   })
 })
 
-describe('attachTerminalInput deferred key routing gate', () => {
+const WEBKITGTK_UA =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15'
+
+describe('attachTerminalInput IME mirror platform gate', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.doUnmock('../../src/renderer/src/api.ts')
@@ -186,22 +164,10 @@ describe('attachTerminalInput deferred key routing gate', () => {
     vi.resetModules()
   })
 
-  const attachWithUserAgent = async (userAgent: string) => {
+  const attachOnHost = async (platform: 'darwin' | 'win32' | 'linux', userAgent: string) => {
     vi.resetModules()
-    const attachIme = vi.fn(
-      (
-        _term: unknown,
-        _enabled?: boolean,
-        _getKittyFlags?: () => number,
-        _options?: { deferredKeys?: boolean }
-      ) => ({
-        handleKeyEvent: () => true,
-        onTerminalData: () => undefined,
-        reset: () => undefined,
-        dispose: () => undefined,
-      })
-    )
-    vi.doMock('../../src/renderer/src/api.ts', () => ({ api: { platform: 'darwin' } }))
+    const attachIme = vi.fn((_term: unknown, _enabled?: boolean) => null)
+    vi.doMock('../../src/renderer/src/api.ts', () => ({ api: { platform } }))
     vi.doMock('../../src/renderer/src/components/ime-context.ts', () => ({
       attachTerminalImeContext: attachIme,
     }))
@@ -209,11 +175,24 @@ describe('attachTerminalInput deferred key routing gate', () => {
     const { attachTerminalInput } = await import(
       '../../src/renderer/src/components/terminal-input.ts'
     )
+    const { createHandledShortcutTracker } = await import(
+      '../../src/renderer/src/components/terminal-shortcuts.ts'
+    )
+    const attachCustomKeyEventHandler = vi.fn()
+    const term = {
+      element: null,
+      textarea: null,
+      modes: { mouseTrackingMode: 'none' },
+      hasSelection: () => false,
+      getSelection: () => '',
+      attachCustomKeyEventHandler,
+    }
     const session = {
       nodeId: 'node-ime-gate',
-      term: { element: null, textarea: null, attachCustomKeyEventHandler: vi.fn() },
+      term,
       host: { addEventListener: vi.fn() },
       kitty: { flags: 0 },
+      handledKeys: createHandledShortcutTracker(),
       imeContext: null,
     } as unknown as Parameters<typeof attachTerminalInput>[0]['session']
     attachTerminalInput({
@@ -224,19 +203,41 @@ describe('attachTerminalInput deferred key routing gate', () => {
       getProjectRootDir: () => null,
       sendInput: () => undefined,
     })
-    return attachIme.mock.calls[0]
+    const keyHandler = attachCustomKeyEventHandler.mock.calls[0]?.[0] as (
+      event: KeyboardEvent
+    ) => boolean
+    return { call: attachIme.mock.calls[0], term, keyHandler }
   }
 
-  it('keeps the exact 3-argument call on Chromium (Windows WebView2)', async () => {
-    const call = await attachWithUserAgent(WEBVIEW2_UA)
-    expect(call).toHaveLength(3)
-    expect(call?.[1]).toBe(true)
-  })
+  const nonAsciiKeydown = () => {
+    const event = {
+      type: 'keydown',
+      key: '。',
+      code: 'Period',
+      keyCode: 190,
+      isComposing: false,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault() {
+        event.defaultPrevented = true
+      },
+      stopPropagation() {},
+    }
+    return event
+  }
 
-  it('disables deferred keys on WKWebView while keeping the mirror context enabled', async () => {
-    const call = await attachWithUserAgent(WKWEBVIEW_UA)
-    expect(call).toHaveLength(4)
-    expect(call?.[1]).toBe(true)
-    expect(call?.[3]).toEqual({ deferredKeys: false })
+  it.each([
+    ['macOS WKWebView', 'darwin', WKWEBVIEW_UA, true],
+    ['Windows WebView2', 'win32', WEBVIEW2_UA, false],
+    ['Linux WebKitGTK', 'linux', WEBKITGTK_UA, false],
+  ] as const)('%s attaches the mirror with enabled=%s and passes non-ASCII keys straight to xterm', async (_label, platform, userAgent, enabled) => {
+    const { call, term, keyHandler } = await attachOnHost(platform, userAgent)
+    expect(call).toEqual([term, enabled])
+    const event = nonAsciiKeydown()
+    expect(keyHandler(event as unknown as KeyboardEvent)).toBe(true)
+    expect(event.defaultPrevented).toBe(false)
   })
 })

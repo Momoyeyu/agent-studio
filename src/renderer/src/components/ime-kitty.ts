@@ -2,13 +2,6 @@ import { TERMINAL_CSI_SEQ_RE } from '../../../shared/terminal.ts'
 
 const ESC = '\u001b'
 
-const KITTY_REPORT_EVENT_TYPES = 0b00010
-const KITTY_REPORT_ALTERNATE_KEYS = 0b00100
-const KITTY_REPORT_ALL_KEYS_AS_ESCAPE_CODES = 0b01000
-const KITTY_REPORT_ASSOCIATED_TEXT = 0b10000
-
-type KittyKeyEventType = 1 | 2 | 3
-
 interface ParsedKittyKey {
   key: number
   shifted: number
@@ -79,91 +72,4 @@ export const decodeKittyPrintableText = (tokens: string[]): string | null => {
     }
   }
   return text || null
-}
-
-/**
- * macOS Chinese IMEs (`SCIM`) pre-translate `NSEvent.characters` to full-width punctuation (`。`),
- * so Chromium dispatches `keydown.key === '。'` even when the IME contextually commits half-width
- * `.` via `insertText:` (e.g. after a digit in `0.4.1`). xterm cancels non-229 keydowns after
- * emitting `event.key`, which suppresses `beforeinput` and loses the IME's actual decision.
- * Defer unmodified single non-ASCII keydowns to `beforeinput` so the committed text wins.
- */
-export const shouldDeferKeyToBeforeInput = (event: {
-  key: string
-  keyCode?: number
-  isComposing?: boolean
-  ctrlKey?: boolean
-  altKey?: boolean
-  metaKey?: boolean
-  shiftKey?: boolean
-}): boolean => {
-  if (event.isComposing || event.keyCode === 229) return false
-  if (event.ctrlKey || event.altKey || event.metaKey) return false
-  if (!event.key) return false
-  const code = event.key.codePointAt(0) ?? 0
-  if (code <= 0x7f) return false
-  return event.key.length === (code > 0xffff ? 2 : 1)
-}
-
-export const deferredKeyIdentity = (
-  event: Pick<KeyboardEvent, 'code' | 'key' | 'keyCode'>
-): string => {
-  if (event.code) return `code:${event.code}`
-  if (event.keyCode) return `keyCode:${event.keyCode}`
-  return `key:${event.key}`
-}
-
-const resolveUnshiftedKittyCode = (event: { key: string; code?: string; shiftKey?: boolean }) => {
-  if (event.shiftKey && event.code) {
-    if (event.code.startsWith('Digit') && event.code.length === 6) {
-      const digit = event.code.charAt(5)
-      if (digit >= '0' && digit <= '9') return digit.charCodeAt(0)
-    } else if (event.code.startsWith('Key') && event.code.length === 4) {
-      return event.code.charAt(3).toLowerCase().charCodeAt(0)
-    }
-  }
-  const textCode = event.key.codePointAt(0) ?? 0
-  return textCode >= 65 && textCode <= 90 ? textCode + 32 : textCode
-}
-
-/**
- * Encodes a deferred printable key using the same Kitty CSI-u rules as xterm's KittyKeyboard
- * (unmodified or Shift-only printable keys), so bypassing xterm's `_keyDown`/`_keyUp` for IME
- * pre-translated punctuation still produces paired CSI-u press/repeat/release events.
- * Returns `null` when Kitty mode would emit raw text (or nothing, e.g. release without flag 2).
- */
-export const encodeDeferredKittyKey = (
-  event: { key: string; code?: string; shiftKey?: boolean },
-  flags: number,
-  eventType: KittyKeyEventType
-): string | null => {
-  if (flags <= 0 || event.key.length !== 1) return null
-  const reportEventTypes = (flags & KITTY_REPORT_EVENT_TYPES) !== 0
-  if (eventType === 3 && !reportEventTypes) return null
-  const useCsiU =
-    (flags & KITTY_REPORT_ALL_KEYS_AS_ESCAPE_CODES) !== 0 || (reportEventTypes && eventType === 3)
-  if (!useCsiU) return eventType === 3 ? null : event.key
-
-  const keyCode = resolveUnshiftedKittyCode(event)
-  const textCode = event.key.codePointAt(0) ?? 0
-  let seq = `${ESC}[${keyCode}`
-  if ((flags & KITTY_REPORT_ALTERNATE_KEYS) !== 0 && event.shiftKey) {
-    seq += `:${textCode}`
-  }
-
-  const modifiers = event.shiftKey ? 2 : 0
-  const associatedText =
-    (flags & KITTY_REPORT_ASSOCIATED_TEXT) !== 0 && eventType !== 3 ? textCode : undefined
-  const needsEventType = reportEventTypes && eventType !== 1
-
-  if (modifiers > 0 || needsEventType || associatedText !== undefined) {
-    seq += ';'
-    if (modifiers > 0) seq += modifiers
-    else if (needsEventType) seq += '1'
-    if (needsEventType) seq += `:${eventType}`
-  }
-  if (associatedText !== undefined) {
-    seq += `;${associatedText}`
-  }
-  return `${seq}u`
 }
