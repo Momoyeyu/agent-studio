@@ -9,7 +9,7 @@ export interface TimerNotificationCoalescer {
 }
 
 /**
- * Timer-injected equivalent of `NotificationCoalescer` (src/shared/notification-batch.ts):
+ * Coalesces pending notification items over a fixed window using injected timers:
  * a decision supersedes a pending report for the same node, and a report never overrides a pending decision.
  */
 export const createTimerNotificationCoalescer = (

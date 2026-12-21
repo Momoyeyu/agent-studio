@@ -261,10 +261,6 @@ fn taskkill_args(pid: u32) -> Option<[String; 4]> {
     ])
 }
 
-pub fn kill_process_tree_windows(pid: u32) {
-    kill_process_tree_windows_with_timeout(pid, TASKKILL_TIMEOUT);
-}
-
 pub fn kill_process_tree_windows_with_timeout(pid: u32, timeout: Duration) {
     let Some(args) = taskkill_args(pid) else {
         return;

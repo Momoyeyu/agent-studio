@@ -23,7 +23,7 @@ mod encoding;
 mod pasteboard;
 mod snapshot;
 pub use encoding::encode_base64;
-use encoding::{random_hex_8, random_uuid_v4};
+use encoding::random_hex_8;
 pub use snapshot::resolve_project_root;
 
 static CLIPBOARD_LOCK: Mutex<()> = Mutex::new(());
@@ -159,10 +159,7 @@ pub fn persist_clipboard_image(
     if png_bytes.is_empty() {
         return Ok(ClipboardImageResult::empty());
     }
-    let file_name = build_clipboard_image_file_name(
-        now.unwrap_or_else(OffsetDateTime::now_utc),
-        Some(&random_uuid_v4()),
-    );
+    let file_name = build_clipboard_image_file_name(now.unwrap_or_else(OffsetDateTime::now_utc));
     if let Some(safe_task_id) = sanitize_clipboard_task_id(task_id) {
         if let Some(saved) =
             try_persist_in_workspace(png_bytes, &safe_task_id, &file_name, resolve_project_root)
@@ -361,21 +358,12 @@ pub fn is_managed_png_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
-pub fn build_clipboard_image_file_name(now: OffsetDateTime, random_part: Option<&str>) -> String {
+pub fn build_clipboard_image_file_name(now: OffsetDateTime) -> String {
     let format = format_description!("[year][month][day]-[hour][minute][second]");
     let stamp = now
         .format(&format)
         .unwrap_or_else(|_| "19700101-000000".to_string());
-    let cleaned: String = random_part
-        .unwrap_or_default()
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        .take(8)
-        .collect();
-    let combined = format!("{cleaned}{}", random_hex_8());
-    let suffix_len = cleaned.len().max(4);
-    format!("{stamp}-{}.png", &combined[..suffix_len])
+    format!("{stamp}-{}.png", random_hex_8())
 }
 
 pub fn build_clipboard_image_relative_path(task_id: &str, file_name: &str) -> Option<String> {
