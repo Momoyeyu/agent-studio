@@ -56,6 +56,7 @@ impl SmokeShell {
         let mut child = Command::new(env!("CARGO_BIN_EXE_agent-studio"))
             .arg("--kernel-smoke")
             .env("AGENT_STUDIO_HOME", home)
+            .env("AGENT_STUDIO_SKILL_HOME", home.join("skill-home"))
             .env("AGENT_STUDIO_DB", db_path)
             .env("AGENT_STUDIO_KERNEL_ENTRY", entry)
             .env_remove("AGENT_STUDIO_NODE")
@@ -250,6 +251,19 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
         }),
     );
     let task_id = created["task"]["id"].as_str().expect("task id").to_string();
+    let task_storage = Path::new(
+        created["task"]["storage_dir"]
+            .as_str()
+            .expect("task storage"),
+    );
+    assert_eq!(
+        task_storage.canonicalize().expect("task storage exists"),
+        home.join("tasks")
+            .join(&task_id)
+            .canonicalize()
+            .expect("task resides in Studio home")
+    );
+    assert!(!project_root.join(".agent-studio").exists());
     let node_id = created["root"]["id"].as_str().expect("node id").to_string();
 
     let send_marker = |url: &str, token: &str, marker: &str| {
@@ -281,19 +295,13 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
     let ids_before = inbox_bodies(&url_a, &token_a, &task_id, &node_id, "GUARDIAN-MSG-1");
     assert_eq!(ids_before.len(), 1);
 
-    // Let the 50ms log flush timer persist output before SIGKILL skips graceful flushing.
-    std::thread::sleep(Duration::from_millis(400));
-    let log_path = project_root
-        .join(".agent-studio/tasks")
-        .join(&task_id)
-        .join("logs")
-        .join(format!("{node_id}.log"));
-    assert!(
+    // Wait for the disk marker before SIGKILL so the test exercises persisted output.
+    let log_path = task_storage.join("logs").join(format!("{node_id}.log"));
+    poll_until(Duration::from_secs(5), || {
         fs::read_to_string(&log_path)
-            .expect("disk log")
-            .contains("ECHO:MARK:TWO"),
-        "pre-crash output was not flushed to disk log"
-    );
+            .ok()
+            .filter(|log| log.contains("ECHO:MARK:TWO"))
+    });
 
     sigkill_exact(pid_a);
     let second = shell.next_event("studio-shell-ready", Duration::from_secs(30));
