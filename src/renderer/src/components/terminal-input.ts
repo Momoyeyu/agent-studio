@@ -26,8 +26,7 @@ export interface TerminalInputTarget {
 export interface TerminalInputOptions {
   session: TerminalSession
   isCurrent: () => boolean
-  // True only while this session is the visible active terminal; async pastes are dropped otherwise
-  // so clipboard text never lands in another node's PTY via the shared `onData` ref.
+  // True while this cached instance is still selected; async paste must stay with its source.
   isActive?: () => boolean
   getTarget: () => TerminalInputTarget | null
   getPresets: () => CommandPreset[] | undefined
@@ -94,10 +93,10 @@ export const observeTerminalComposition = (
 
 export const sendTerminalInput = (
   session: TerminalSession,
-  isCurrent: () => boolean,
+  isActive: () => boolean,
   data: string
 ) => {
-  if (session.hydrating || !isCurrent()) return
+  if (session.hydrating || !isActive()) return
   // Kernel headless already answered Kitty/DA/XTVERSION/CPR directly at the PTY; forwarding
   // renderer replies would send conflicting flags or cursor positions twice.
   if (isKernelAnsweredTerminalReply(data)) return

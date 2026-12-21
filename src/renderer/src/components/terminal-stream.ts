@@ -16,7 +16,6 @@ export interface TerminalRefs {
   activeIdRef: RefObject<string | null>
   activeWebglSessionRef: RefObject<TerminalSession | null>
   syncActiveSizeRef: RefObject<(() => void) | null>
-  sendInputRef: RefObject<((data: string) => void) | null>
   recoveryStatusRef: RefObject<RecoveryStatus | null | undefined>
   kernelBootIdRef: RefObject<string | null | undefined>
   hydrateActiveRef: RefObject<((session: TerminalSession) => void) | null>
