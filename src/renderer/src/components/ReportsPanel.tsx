@@ -145,7 +145,7 @@ const ReportsList = ({
               data-reports-unread-divider="true"
               className="flex items-center gap-2 border-t border-dashed border-line-strong pt-2 select-none"
             >
-              <span className="text-[11px] text-faint">新汇报</span>
+              <span className="text-[11px] text-muted">新汇报</span>
             </div>
           )}
           <ReportCard

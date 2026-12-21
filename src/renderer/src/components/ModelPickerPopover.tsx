@@ -283,7 +283,7 @@ export const ModelPickerPopover = ({
       onCompositionStartCapture={ime.onCompositionStart}
       onCompositionEndCapture={ime.onCompositionEnd}
       style={{ width: POPOVER_WIDTH, top: style?.top ?? -9999, left: style?.left ?? -9999 }}
-      className="fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-lg"
+      className="fixed z-[80] rounded-[var(--as-radius-md)] border border-line bg-panel p-2 shadow-popover"
     >
       <div className="border-b border-line px-2 pb-2 text-[11px] leading-relaxed text-muted">
         <div className="truncate" title={sessionHeader ?? undefined}>
