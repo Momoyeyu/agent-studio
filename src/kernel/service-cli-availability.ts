@@ -72,7 +72,7 @@ export const assertCliLaunchable = async (
   const preset = input.startupCommand
     ? (input.presets.find((p) => p.id === input.presetId) ?? null)
     : resolvePreset(db, input.presetId, input.presets).preset
-  await cliAvailability.assertPresetLaunchable({
+  await cliAvailability.assertNodeCliInstalled({
     preset,
     startupCommand: input.startupCommand,
     presets: input.presets,
