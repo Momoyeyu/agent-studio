@@ -109,6 +109,7 @@ describe('kernel_boot_id propagation', () => {
     seed.close()
 
     const boot = async () => {
+      const exitListeners = process.listeners('exit')
       const kernel = await bootstrapKernel({ dbPath, masterToken: token, autoRestore: false })
       const bootId = kernel.pty.kernelBootId
       expect(bootId).toMatch(/^[0-9a-f-]{36}$/)
@@ -152,6 +153,7 @@ describe('kernel_boot_id propagation', () => {
       ws.close()
       expect(event).toMatchObject({ type: 'terminal', node_id: node.id, boot_id: bootId })
       await kernel.shutdown()
+      expect(process.listeners('exit')).toEqual(exitListeners)
       return bootId
     }
 
