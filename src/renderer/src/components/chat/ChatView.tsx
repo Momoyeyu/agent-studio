@@ -13,6 +13,7 @@ import {
   useChatStore,
 } from '../../store-chat.ts'
 import { isNodeLiveStatus } from '../../store-events.ts'
+import { canFocusWorkspaceElement } from '../../view-focus.ts'
 import { isImeComposingKey } from '../ime-guard.ts'
 import { ChatComposer } from './ChatComposer.tsx'
 import { ChatFallbackScreen } from './ChatFallbackScreen.tsx'
@@ -271,7 +272,10 @@ export const ChatView = ({
     loadingMore: chat.loadingMore,
     onLoadEarlier: handleLoadEarlier,
   })
-  const focusComposer = useCallback(() => textareaRef.current?.focus(), [])
+  const focusComposer = useCallback(() => {
+    const textarea = textareaRef.current
+    if (canFocusWorkspaceElement(textarea)) textarea.focus({ preventScroll: true })
+  }, [])
   const editPrompt = useEditPrompt(nodeId, textareaRef)
   const rootRef = useRef<HTMLDivElement | null>(null)
   useChatEscapeInterrupt(rootRef, node, Boolean(interaction))
@@ -327,6 +331,7 @@ export const ChatView = ({
       </div>
       <div className={`shrink-0 pb-4 ${CHAT_GUTTER_CLASS}`}>
         <ChatTakeoverCard
+          key={node.id}
           nodeId={node.id}
           interaction={interaction}
           onOpenTerminal={onOpenTerminal}

@@ -21,6 +21,13 @@ export interface ModalProps {
   className?: string
 }
 
+const canRestoreFocus = (element: HTMLElement | null): element is HTMLElement =>
+  Boolean(
+    element?.isConnected &&
+      !element.closest('[hidden], [inert], [aria-hidden="true"], [data-chat-takeover]') &&
+      element.getClientRects().length
+  )
+
 export const Modal = ({
   open,
   onOpenChange,
@@ -76,10 +83,19 @@ export const Modal = ({
             restoreFocusRef.current = null
             event.preventDefault()
             if (document.querySelector('[role="dialog"][data-state="open"]')) return
-            const fallback = previous?.isConnected
+            const active = document.activeElement
+            if (
+              active instanceof HTMLElement &&
+              active !== document.body &&
+              canRestoreFocus(active)
+            )
+              return
+            const target = canRestoreFocus(previous)
               ? previous
-              : document.querySelector<HTMLElement>('.xterm-helper-textarea')
-            fallback?.focus({ preventScroll: true })
+              : Array.from(document.querySelectorAll<HTMLElement>('.xterm-helper-textarea')).find(
+                  canRestoreFocus
+                )
+            target?.focus({ preventScroll: true })
           }}
         >
           <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">

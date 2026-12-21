@@ -10,19 +10,7 @@ import {
   createImeCompositionTracker,
 } from '../components/ime-guard.ts'
 import type { SettingsSectionId } from '../components/settings/settings-sections.ts'
-
-const hasOpenOverlayLayer = () =>
-  Boolean(
-    document.querySelector(
-      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]'
-    )
-  )
-
-const focusWorkspaceTarget = (fallback: HTMLElement | null) => {
-  const textareas = Array.from(document.querySelectorAll<HTMLElement>('.xterm-helper-textarea'))
-  const visibleTextarea = textareas.find((el) => el.offsetParent !== null)
-  ;(visibleTextarea ?? fallback)?.focus({ preventScroll: true })
-}
+import { focusWorkspaceAfterSettings, hasOpenWorkspacePopup } from '../view-focus.ts'
 
 const useSettingsShortcuts = (
   settingsOpen: boolean,
@@ -42,7 +30,7 @@ const useSettingsShortcuts = (
     )
     const onKeyDownCapture = (event: KeyboardEvent) => {
       if (!shouldCaptureSettingsShortcut(event, deferCmdToNativeMenu)) return
-      if (!settingsOpen && hasOpenOverlayLayer()) return
+      if (!settingsOpen && hasOpenWorkspacePopup()) return
       event.preventDefault()
       event.stopPropagation()
       if (!event.repeat) toggleSettings()
@@ -62,7 +50,7 @@ const useSettingsShortcuts = (
     const detachIme = attachCompositionEndListener(window, ime)
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (ime.isImeKey(event) || hasOpenOverlayLayer()) return
+      if (ime.isImeKey(event) || hasOpenWorkspacePopup()) return
       event.preventDefault()
       requestCloseRef.current()
     }
@@ -75,7 +63,7 @@ const useSettingsShortcuts = (
 
   useEffect(() => {
     if (wasSettingsOpenRef.current && !settingsOpen) {
-      focusWorkspaceTarget(settingsGearRef.current)
+      focusWorkspaceAfterSettings(settingsGearRef.current)
     }
     wasSettingsOpenRef.current = settingsOpen
   }, [settingsOpen, settingsGearRef])
