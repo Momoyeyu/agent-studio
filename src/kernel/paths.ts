@@ -306,29 +306,6 @@ export const getCliShimStatus = (
   }
 }
 
-export const ensureCliShims = (
-  cliEntryPath: string,
-  platform: NodeJS.Platform = process.platform,
-  failures: RuntimeSyncFailure[] = []
-): string => {
-  const binDir = cliBinDir()
-  try {
-    mkdirSync(binDir, { recursive: true })
-  } catch (err) {
-    failures.push({ path: binDir, error: formatSyncError(err) })
-    return binDir
-  }
-  for (const item of buildCliShimArtifacts(cliEntryPath, platform, binDir)) {
-    if (isFileUpToDate(item.path, item.content, item.executable)) continue
-    try {
-      writeFileAtomicSync(item.path, item.content, item.executable)
-    } catch (err) {
-      failures.push({ path: item.path, error: formatSyncError(err) })
-    }
-  }
-  return binDir
-}
-
 let cachedLoginPath: string | null = null
 let inflightLoginPath: Promise<string> | null = null
 

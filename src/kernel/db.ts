@@ -768,20 +768,6 @@ export class StudioDb {
     })
   }
 
-  deleteNodes(taskId: string, ids: readonly string[]) {
-    if (ids.length === 0) return
-    this.transaction(() => {
-      const delMessages = this.prepare(
-        'DELETE FROM messages WHERE task_id = ? AND (to_node_id = ? OR from_node_id = ?)'
-      )
-      const delNode = this.prepare('DELETE FROM nodes WHERE id = ?')
-      for (const id of ids) {
-        delMessages.run(taskId, id, id)
-        delNode.run(id)
-      }
-    })
-  }
-
   reparentNode(
     taskId: string,
     nodeId: string,
