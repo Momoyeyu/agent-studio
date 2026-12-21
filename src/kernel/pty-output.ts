@@ -92,6 +92,10 @@ export class PtyOutputPipeline {
       : liveNode.bufferChunks.join('')
   }
 
+  bufferSince(liveNode: LiveNode, charOffset: number): string {
+    return this.bufferTail(liveNode, Math.max(0, liveNode.totalCharOffset - charOffset))
+  }
+
   bufferTail(liveNode: LiveNode, maxChars: number): string {
     if (liveNode.bufferChars <= maxChars) return this.bufferText(liveNode)
     let remaining = maxChars

@@ -141,11 +141,58 @@ describe('TUI /model output normalization', () => {
 })
 
 describe('Ink full-screen /model capture', () => {
-  it('emits normalized detected_model within the debounce window on a CR/LF-free Ink repaint', () => {
+  it('drops a pending model line and ANSI fragment when an unread range was evicted', () => {
+    const sessionId = '88888888-5555-4666-8777-888888888888'
+    const { cwd, preset, t0 } = makeClaudeFixture(sessionId)
+    const controller = new AbortController()
+    let retained = ''
+    let end = 90_000
+    const models: string[] = []
+    const handle = startSessionCapture({
+      spec: PUBLIC_CLI_CAPABILITIES.claude?.session_capture,
+      brand: 'claude',
+      preset,
+      cwd,
+      startedAt: t0,
+      initialSessionId: sessionId,
+      getOutput: () => retained,
+      getOutputLength: () => end,
+      getOutputSince: (offset) => retained.slice(Math.max(0, offset - (end - retained.length))),
+      signal: controller.signal,
+      onCapture: () => {},
+      onModelDetected: (model) => models.push(model),
+    })
+    try {
+      handle.flushNow()
+      retained = `  ⎿  Set model to Test Model 12${ESC}[3`
+      end += retained.length
+      handle.flushNow()
+      retained = '9m15 and saved as your default for new sessions\n'
+      end += 270_000 + retained.length
+      handle.flushNow()
+      expect(models).toEqual(['test-model-pro-1211-alpha'])
+
+      const next = `  ⎿  Set model to Test Model 1215${ESC}[39m\n`
+      retained += next
+      end += next.length
+      handle.flushNow()
+      expect(models).toEqual(['test-model-pro-1211-alpha', 'test-model-1215'])
+    } finally {
+      controller.abort()
+      handle.stop(false)
+    }
+  })
+
+  it.each([
+    false,
+    true,
+  ])('resolves partial output and split ANSI when range reads are %s', (useRanges) => {
     const sessionId = '44444444-5555-4666-8777-888888888888'
     const { cwd, transcript, preset, t0 } = makeClaudeFixture(sessionId)
     let output = ''
     let totalLength = 0
+    const getOutput = vi.fn(() => output)
+    const getOutputSince = vi.fn((offset: number) => output.slice(offset))
     const models: string[] = []
     const controller = new AbortController()
     const handle = startSessionCapture({
@@ -155,8 +202,9 @@ describe('Ink full-screen /model capture', () => {
       cwd,
       startedAt: t0,
       initialSessionId: sessionId,
-      getOutput: () => output,
+      getOutput,
       getOutputLength: () => totalLength,
+      ...(useRanges ? { getOutputSince } : {}),
       signal: controller.signal,
       onCapture: () => {},
       onModelDetected: (model) => models.push(model),
@@ -172,15 +220,20 @@ describe('Ink full-screen /model capture', () => {
       expect(models).toEqual(['test-model-pro-1211-alpha'])
 
       vi.setSystemTime(t0 + 10_000)
-      emit(`${ESC}[?25l${ESC}[12;1H${ESC}[2K  ⎿  Set model to Test Model 12`)
+      emit(`${ESC}[?25l${ESC}[12;1H${ESC}[2K  ⎿  Set model to Test Model 12${ESC}[3`)
+      const firstEnd = totalLength
       vi.advanceTimersByTime(120)
       expect(models).toEqual(['test-model-pro-1211-alpha'])
 
       emit(
-        `15 and saved as your default for new sessions${ESC}[K${ESC}[13;1H${ESC}[2K╭────────╮${ESC}[2A${ESC}[3C${ESC}[?25h`
+        `9m15 and saved as your default for new sessions${ESC}[K${ESC}[13;1H${ESC}[2K╭────────╮${ESC}[2A${ESC}[3C${ESC}[?25h`
       )
       vi.advanceTimersByTime(150)
       expect(models).toEqual(['test-model-pro-1211-alpha', 'test-model-1215'])
+      if (useRanges) {
+        expect(getOutput).not.toHaveBeenCalled()
+        expect(getOutputSince.mock.calls).toEqual([[0], [firstEnd]])
+      }
 
       // Old assistant record flushed late must not roll back the TUI-confirmed switch.
       appendFileSync(

@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { resolveSessionCapturePreset } from '../../src/kernel/presets.ts'
+import { PtyOutputPipeline } from '../../src/kernel/pty-output.ts'
+import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { startSessionCapture } from '../../src/kernel/session-capture.ts'
 import { installAgentStudioSkill } from '../../src/kernel/skill.ts'
 import type { CommandPreset } from '../../src/shared/types.ts'
@@ -14,6 +16,60 @@ afterEach(() => {
 })
 
 describe('session capture', () => {
+  it('reads only the retained ring range and overlaps a split stdout hint across probes', () => {
+    const db = new StudioDb(':memory:')
+    const output = new PtyOutputPipeline(
+      db,
+      () => {},
+      () => undefined
+    )
+    const live = {
+      bufferChunks: [],
+      bufferChars: 0,
+      totalCharOffset: 90_000,
+    } as unknown as LiveNode
+    const controller = new AbortController()
+    const append = (text: string) => {
+      output.appendBuffer(live, text)
+      live.totalCharOffset += text.length
+    }
+    const getOutput = vi.fn(() => output.bufferText(live))
+    const getOutputSince = vi.fn((offset: number) => output.bufferSince(live, offset))
+    const onCapture = vi.fn()
+    const handle = startSessionCapture({
+      spec: { kind: 'stdout-regex', pattern: 'SESSION_ID=(fixture-[a-z]+)' },
+      brand: 'fixture',
+      cwd: '/fixture',
+      startedAt: Date.now(),
+      getOutput,
+      getOutputSince,
+      getOutputLength: () => live.totalCharOffset,
+      signal: controller.signal,
+      onCapture,
+    })
+    try {
+      append('中'.repeat(270_000))
+      append('\nSESSION_')
+      handle.flushNow()
+      const firstEnd = live.totalCharOffset
+      expect(onCapture).not.toHaveBeenCalled()
+      append('ID=fixture-resumed\n')
+      handle.flushNow()
+      handle.flushNow()
+      expect(onCapture).toHaveBeenCalledOnce()
+      expect(onCapture).toHaveBeenCalledWith('fixture-resumed', undefined)
+      expect(getOutput).not.toHaveBeenCalled()
+      expect(getOutputSince).toHaveBeenLastCalledWith(firstEnd - 512)
+      expect(output.bufferSince(live, 90_000)).toHaveLength(live.bufferChars)
+      expect(output.bufferSince(live, live.totalCharOffset - 4)).toBe('med\n')
+      expect(output.bufferSince(live, live.totalCharOffset + 1)).toBe('')
+    } finally {
+      controller.abort()
+      handle.stop(false)
+      db.close()
+    }
+  })
+
   it('extracts the trailing UUID from Codex rollout files', () => {
     const codexHome = mkdtempSync(join(tmpdir(), 'studio-codex-'))
     tempDirs.push(codexHome)
