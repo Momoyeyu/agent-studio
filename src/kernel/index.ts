@@ -3,9 +3,10 @@ import { realpathSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AgentNode, StudioEvent } from '../shared/types.ts'
+import type { AgentNode, CommandPreset, StudioEvent } from '../shared/types.ts'
 import { AutoSleepController } from './auto-sleep.ts'
 import { disposeInspectionServices } from './chat-diff-rpc.ts'
+import { CliAvailability } from './cli-availability.ts'
 import { StudioDb } from './db.ts'
 import { GuardianBootError, guardDatabaseBeforeOpen } from './db-guardian.ts'
 import { createInitialViewportGate } from './initial-viewport.ts'
@@ -28,7 +29,11 @@ const moduleDir = dirname(fileURLToPath(import.meta.url))
 
 type ServiceEvents = ConstructorParameters<typeof StudioService>[2]
 
-const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
+const createEventBroadcaster = (
+  db: StudioDb,
+  syncRuntime: () => void,
+  listPresets: () => CommandPreset[]
+) => {
   let hasClients = () => false
   let send: (event: StudioEvent) => void = () => {}
   const broadcast = (event: StudioEvent) => send(event)
@@ -48,7 +53,10 @@ const createEventBroadcaster = (db: StudioDb, syncRuntime: () => void) => {
     nodes: emitNodes,
     presets: () => {
       syncRuntime()
-      if (hasClients()) broadcast({ type: 'presets', presets: db.listPresets() })
+      if (hasClients()) broadcast({ type: 'presets', presets: listPresets() })
+    },
+    presetsAvailability: () => {
+      if (hasClients()) broadcast({ type: 'presets', presets: listPresets() })
     },
     handoff: (handoff) => broadcast({ type: 'handoff', handoff }),
     handoffCleared: (nodeId) => broadcast({ type: 'handoff_cleared', node_id: nodeId }),
@@ -113,7 +121,12 @@ const createNodeEnvProvider = (
   getServerUrl: () => string
 ) => {
   return async (node: AgentNode) => ({
-    ...mergeEnvPath({}, [shimDir, await userPathPromise]),
+    // Wait for boot discovery, then read the latest cached PATH so `preset.list { refresh: true }`
+    // (forced login PATH re-discovery) also applies to subsequent spawns.
+    ...mergeEnvPath({}, [
+      shimDir,
+      await userPathPromise.then(() => discoverUserPath().catch(() => '')),
+    ]),
     AGENT_STUDIO_URL: getServerUrl(),
     AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
     AGENT_STUDIO_NODE_ID: node.id,
@@ -140,6 +153,28 @@ const openGuardedDatabase = (dbPath: string) => {
   }
 }
 
+// First local CLI availability probe once login PATH discovery settles; never blocks boot.
+const startInitialCliProbe = (
+  userPathPromise: Promise<string>,
+  pty: PtyManager,
+  service: StudioService,
+  bus: ReturnType<typeof createEventBroadcaster>
+): void => {
+  void userPathPromise
+    .then(() => service.refreshPresetAvailability())
+    .then((changed) => {
+      if (changed && !pty.lifecycle.isClosed && !pty.lifecycle.isShuttingDown) {
+        bus.events.presetsAvailability?.()
+      }
+    })
+    .catch(() => undefined)
+}
+
+const createDefaultCliAvailability = (userPathPromise: Promise<string>): CliAvailability =>
+  new CliAvailability({
+    getUserPath: (opts) => (opts?.force ? discoverUserPath(opts).catch(() => '') : userPathPromise),
+  })
+
 export const bootstrapKernel = async (
   options: {
     dbPath?: string
@@ -148,6 +183,7 @@ export const bootstrapKernel = async (
     recoveryOptions?: RecoveryManagerOptions
     initialViewportWaitMs?: number
     onShutdownRequest?: () => void
+    cliAvailability?: CliAvailability
   } = {}
 ) => {
   const dbPath = options.dbPath ?? defaultDbPath()
@@ -157,6 +193,7 @@ export const bootstrapKernel = async (
   // Login-shell PATH discovery takes hundreds of ms; overlap it with startup and only
   // await it when the first PTY actually needs its environment.
   const userPathPromise = discoverUserPath().catch(() => '')
+  const cliAvailability = options.cliAvailability ?? createDefaultCliAvailability(userPathPromise)
   const cliEntryPath = resolveCliEntry()
   const shimDir = cliBinDir()
   const { db, releaseLock, restoredFromBackup } = openGuardedDatabase(dbPath)
@@ -169,7 +206,9 @@ export const bootstrapKernel = async (
   }
   syncRuntime()
 
-  const bus = createEventBroadcaster(db, syncRuntime)
+  const bus = createEventBroadcaster(db, syncRuntime, () =>
+    cliAvailability.decoratePresets(db.listPresets())
+  )
   const initialViewport = createInitialViewportGate(options.initialViewportWaitMs)
   let serverUrl = ''
   let service!: StudioService
@@ -192,7 +231,8 @@ export const bootstrapKernel = async (
       onSessionIssue: (nodeId, issue, holderName) =>
         service.handleSessionIssue(nodeId, issue, holderName),
     },
-    createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl)
+    createNodeEnvProvider(db, shimDir, userPathPromise, () => serverUrl),
+    { cliAvailability }
   )
   const recovery = new RecoveryManager(
     db,
@@ -200,7 +240,7 @@ export const bootstrapKernel = async (
     (status) => bus.broadcast({ type: 'recovery', status }),
     options.recoveryOptions
   )
-  service = new StudioService(db, pty, bus.events, recovery)
+  service = new StudioService(db, pty, bus.events, recovery, cliAvailability)
   const autoSleep = new AutoSleepController({
     db,
     liveNodes: pty.liveNodes,
@@ -221,6 +261,7 @@ export const bootstrapKernel = async (
   })
   serverUrl = server.url
   bus.bind(server)
+  startInitialCliProbe(userPathPromise, pty, service, bus)
 
   if (options.autoRestore !== false && process.env.AGENT_STUDIO_NO_RESTORE !== '1') {
     setImmediate(() => {

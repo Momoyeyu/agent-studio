@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { CLI_NOT_INSTALLED_CODE } from '../shared/cli-installation.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -30,22 +31,29 @@ import type {
   UserReport,
   WorktreeInspectResult,
 } from '../shared/types.ts'
+import type { CliAvailability } from './cli-availability.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
 import { reconcileChatDraftPresence, setChatDraftPresence } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
-import { detectStaticNodeModel, staticModelFields } from './model-discovery.ts'
+import {
+  backfillStaticNodeModels,
+  detectStaticNodeModel,
+  staticModelFields,
+} from './model-discovery.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
+import { StudioRpcError } from './rpc-error.ts'
+import * as presetAvailability from './service-cli-availability.ts'
 import { releaseNodeSessionConflict } from './session-conflict-release.ts'
 import { clearNodeSessionForFreshStart, notifyParentSessionIssue } from './session-issue.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
-import { finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
+import { allocateUniqueNodeName, finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
 import {
   createUserReport,
   deleteUserReport,
@@ -55,7 +63,11 @@ import {
   markReportsRead,
 } from './user-reports.ts'
 import type { MessageDeliveryResult, WakeDelivery } from './wake-delivery.ts'
-import { cleanupManagedWorktrees, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
+import {
+  cleanupManagedWorktrees,
+  resolveRecruitCwd,
+  resolveRecruitWorkspace,
+} from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
@@ -96,13 +108,16 @@ export class StudioService {
       tasks: (projectId: string) => void
       nodes: (taskId: string, nodes?: AgentNode[] | null) => void
       presets: () => void
+      // Lightweight `presets` broadcast for availability-only changes (skips skill/shim sync).
+      presetsAvailability?: () => void
       handoff?: (state: NodeHandoffState) => void
       handoffCleared?: (nodeId: string) => void
       interaction?: (state: NodeInteractionState) => void
       interactionCleared?: (nodeId: string, taskId?: string) => void
       recovery?: (status: RecoveryStatus) => void
     },
-    private readonly recoveryManager?: RecoveryManager
+    private readonly recoveryManager?: RecoveryManager,
+    private readonly cliAvailability?: CliAvailability
   ) {}
 
   get recovery(): RecoveryManager {
@@ -202,36 +217,49 @@ export class StudioService {
     }
   }
 
-  private backfillStaticModels(nodes: AgentNode[], presets: CommandPreset[]) {
-    for (const node of nodes) {
-      if (this.staticModelProbed.has(node.id)) continue
-      this.staticModelProbed.add(node.id)
-      if (node.detected_model || node.detected_model_source) continue
-      const detected = detectStaticNodeModel(this.db, node, presets)
-      if (detected) {
-        this.db.updateNode(node.id, {
-          detected_model: detected,
-          detected_model_source: 'config',
-        })
-        node.detected_model = detected
-        node.detected_model_source = 'config'
-      }
-    }
-  }
-
   snapshot(): StudioSnapshot {
-    const presets = this.db.listPresets()
+    const rawPresets = this.db.listPresets()
     const nodes = this.db.listNodes()
-    this.backfillStaticModels(nodes, presets)
+    backfillStaticNodeModels(this.db, this.staticModelProbed, nodes, rawPresets)
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
       nodes,
-      presets,
+      presets: this.decoratePresets(rawPresets),
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
       kernel_boot_id: this.pty.kernelBootId,
     }
+  }
+
+  private cliAvailabilityHost() {
+    return presetAvailability.createCliAvailabilityHost(
+      this.db,
+      this.cliAvailability,
+      this.pty.lifecycle,
+      () => (this.emit.presetsAvailability ?? this.emit.presets)()
+    )
+  }
+
+  decoratePresets(presets: CommandPreset[] = this.db.listPresets()): CommandPreset[] {
+    return presetAvailability.decoratePresets(this.cliAvailability, presets)
+  }
+
+  listPresetsWithAvailability(options: { refresh?: boolean } = {}): Promise<CommandPreset[]> {
+    return presetAvailability.listPresetsWithAvailability(this.cliAvailabilityHost(), options)
+  }
+
+  refreshPresetAvailability(): Promise<boolean> {
+    return presetAvailability.refreshPresetAvailability(this.cliAvailabilityHost())
+  }
+
+  assertCliLaunchable(input: {
+    presetId: string
+    startupCommand: string | null
+    presets: CommandPreset[]
+    cwd?: string
+  }): Promise<void> {
+    return presetAvailability.assertCliLaunchable(this.cliAvailability, this.db, input)
   }
 
   getInteraction(nodeId: string): NodeInteractionState | null {
@@ -495,6 +523,7 @@ export class StudioService {
     const startupCommand = input.startup_command?.trim() || null
     const presets = this.db.listPresets()
     const presetId = this.resolvePresetId(presets, input.preset_id, startupCommand)
+    await this.assertCliLaunchable({ presetId, startupCommand, presets, cwd: project.root_dir })
     const now = Date.now()
     const rootId = shortNodeId()
     const task: Task = {
@@ -568,16 +597,6 @@ export class StudioService {
     this.emit.tasks(task.project_id)
   }
 
-  private uniqueNodeName(taskId: string, desired: string): string {
-    const base = desired.trim().replace(/\s+/g, '-') || 'worker'
-    if (!this.db.hasNodeByName(taskId, base)) return base
-    for (let i = 2; i < 1000; i++) {
-      const candidate = `${base}-${i}`
-      if (!this.db.hasNodeByName(taskId, candidate)) return candidate
-    }
-    throw new Error(`Cannot allocate unique node name for ${base}`)
-  }
-
   async recruit(input: RecruitInput, callerId?: string | null): Promise<AgentNode> {
     const task = this.requireTask(input.task_id)
     if (input.root === true && input.parent_id) {
@@ -605,7 +624,16 @@ export class StudioService {
     const mode: PermissionMode = startupCommand
       ? 'default'
       : (input.mode ?? reference.mode ?? 'default')
-    const name = this.uniqueNodeName(task.id, input.name)
+    // A brief auto-starts even with `start: false`, so pre-check it too before creating the node.
+    if (input.start !== false || input.brief?.trim()) {
+      await this.assertCliLaunchable({
+        presetId,
+        startupCommand,
+        presets,
+        cwd: resolveRecruitCwd(project, parent?.cwd ?? project.root_dir, input),
+      })
+    }
+    const name = allocateUniqueNodeName(this.db, task.id, input.name)
     const ws = resolveRecruitWorkspace(
       project,
       task,
@@ -691,7 +719,13 @@ export class StudioService {
   async startNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'start')
-    await this.wakeDelivery.wake(node.id, { allowSessionIssue: true, waitReady: false })
+    const woke = await this.wakeDelivery.wake(node.id, {
+      allowSessionIssue: true,
+      waitReady: false,
+    })
+    if (!woke.ok && woke.code === CLI_NOT_INSTALLED_CODE) {
+      throw new StudioRpcError(woke.reason, { code: woke.code, installHint: woke.install_hint })
+    }
     const updated = this.requireNode(node.id)
     this.emit.nodes(node.task_id)
     return updated
@@ -975,12 +1009,15 @@ export class StudioService {
 
   upsertPreset(input: CommandPresetInput) {
     const preset = this.db.upsertPreset(input)
+    this.cliAvailability?.invalidate(preset.id, { keepPresetStatus: true })
     this.emit.presets()
+    presetAvailability.reprobePresetsInBackground(this.cliAvailabilityHost())
     return preset
   }
 
   deletePreset(id: string) {
     this.db.deletePreset(id)
+    this.cliAvailability?.invalidate(id)
     this.emit.presets()
   }
 }

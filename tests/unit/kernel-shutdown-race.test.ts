@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CliAvailability } from '../../src/kernel/cli-availability.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { PtyLifecycle } from '../../src/kernel/pty-lifecycle.ts'
@@ -227,6 +228,11 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       dbPath,
       masterToken: 'unit-master-token',
       autoRestore: false,
+      // PTY spawn is stubbed below; skip host CLI install probing so CI needs no real CLIs.
+      cliAvailability: new CliAvailability({
+        getUserPath: async () => '',
+        probeExecutable: () => '/fake/cli',
+      }),
     })
     const spawnGate = deferred<IPty>()
     let spawnEntered!: () => void
@@ -278,6 +284,11 @@ describe('PtyManager shutdown vs in-flight start race (QA S2)', () => {
       dbPath,
       masterToken: 'unit-master-token',
       autoRestore: false,
+      // PTY spawn is stubbed below; skip host CLI install probing so CI needs no real CLIs.
+      cliAvailability: new CliAvailability({
+        getUserPath: async () => '',
+        probeExecutable: () => '/fake/cli',
+      }),
     })
     const liveProc = fakeProc(99999994)
     const stopGate = deferred<void>()

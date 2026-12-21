@@ -112,6 +112,20 @@ export const createManagedWorktree = (
   return { cwd: realpathSync(dir), branch, baseRef: recordedBase }
 }
 
+// Effective cwd for a recruit before any managed worktree exists (`undefined` for `--worktree`,
+// whose directory is only created later by `resolveRecruitWorkspace`).
+export const resolveRecruitCwd = (
+  project: Pick<Project, 'root_dir'>,
+  parentCwd: string,
+  input: Pick<RecruitInput, 'cwd' | 'worktree'>
+): string | undefined => {
+  if (input.worktree) return undefined
+  const cwdInput = input.cwd?.trim() ?? ''
+  if (!cwdInput) return parentCwd
+  const target = isAbsolute(cwdInput) ? cwdInput : resolve(project.root_dir, cwdInput)
+  return realpathSync(resolve(target))
+}
+
 export const resolveRecruitWorkspace = (
   project: Pick<Project, 'root_dir'>,
   task: Pick<Task, 'id' | 'name'>,
@@ -123,10 +137,7 @@ export const resolveRecruitWorkspace = (
   const baseRef = input.worktree_base?.trim() ?? ''
   if (baseRef && !input.worktree) throw new Error('worktree_base requires worktree')
   if (input.worktree && cwdInput) throw new Error('worktree cannot be combined with cwd')
-  if (!input.worktree) {
-    const target = isAbsolute(cwdInput) ? cwdInput : resolve(project.root_dir, cwdInput)
-    return { cwd: cwdInput ? realpathSync(resolve(target)) : parent.cwd }
-  }
+  if (!input.worktree) return { cwd: resolveRecruitCwd(project, parent.cwd, input) ?? parent.cwd }
   const id = shortNodeId()
   const wt = createManagedWorktree(project, task, nodeName, id, baseRef || undefined)
   return {

@@ -372,9 +372,21 @@ const findWindowsNodeBins = (home: string): string[] => {
 }
 
 let cachedLoginPath: string | null = null
+let inflightLoginPath: Promise<string> | null = null
 
-export const discoverUserPath = async (): Promise<string> => {
-  if (cachedLoginPath) return cachedLoginPath
+export const discoverUserPath = (options: { force?: boolean } = {}): Promise<string> => {
+  if (cachedLoginPath && !options.force) return Promise.resolve(cachedLoginPath)
+  // Dedupe concurrent non-forced discoveries so boot never spawns several login shells at once.
+  if (!options.force) {
+    inflightLoginPath ??= discoverUserPathUncached().finally(() => {
+      inflightLoginPath = null
+    })
+    return inflightLoginPath
+  }
+  return discoverUserPathUncached()
+}
+
+const discoverUserPathUncached = async (): Promise<string> => {
   const isWindows = process.platform === 'win32'
   const home = (isWindows ? process.env.USERPROFILE : undefined) || homedir()
   const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming')

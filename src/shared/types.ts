@@ -71,6 +71,9 @@ export interface CommandPreset {
   is_builtin: boolean
   created_at: number
   updated_at: number
+  // Computed at runtime by the kernel's local CLI probe; never persisted to SQLite.
+  installed?: boolean
+  install_hint?: string
 }
 
 export interface CommandPresetInput {

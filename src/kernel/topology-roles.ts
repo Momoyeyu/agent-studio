@@ -1,6 +1,20 @@
 import type { StatementSync } from 'node:sqlite'
 import type { AgentNode, NodeRole, Task } from '../shared/types.ts'
 
+export const allocateUniqueNodeName = (
+  db: { hasNodeByName(taskId: string, name: string): boolean },
+  taskId: string,
+  desired: string
+): string => {
+  const base = desired.trim().replace(/\s+/g, '-') || 'worker'
+  if (!db.hasNodeByName(taskId, base)) return base
+  for (let i = 2; i < 1000; i++) {
+    const candidate = `${base}-${i}`
+    if (!db.hasNodeByName(taskId, candidate)) return candidate
+  }
+  throw new Error(`Cannot allocate unique node name for ${base}`)
+}
+
 export interface TopologyDb {
   prepare(sql: string): StatementSync
   transaction<T>(fn: () => T): T
