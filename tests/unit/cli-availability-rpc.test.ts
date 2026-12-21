@@ -316,7 +316,7 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     vi.stubEnv('AGENT_STUDIO_HOME', home)
     vi.stubEnv('AGENT_STUDIO_SKILL_HOME', join(home, 'skills'))
     let releaseForced = () => {}
-    const forcedGate = new Promise<void>((r) => {
+    let forcedGate = new Promise<void>((r) => {
       releaseForced = r
     })
     const cliAvailability = new CliAvailability({
@@ -359,5 +359,71 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
       expect(last?.find((p) => p.id === 'team-kimi')?.installed).toBe(true)
       expect(last?.every((p) => typeof p.installed === 'boolean')).toBe(true)
     })
+
+    // Editing an existing alias's command during a forced refresh also converges to the new state.
+    kernel.service.upsertPreset({
+      id: 'editable',
+      base_preset_id: 'kimi',
+      display_name: 'Editable',
+      command: 'missing-wrapper',
+      args: [],
+    })
+    await vi.waitFor(() =>
+      expect(
+        cliAvailability.decoratePresets(kernel.db.listPresets()).find((p) => p.id === 'editable')
+          ?.installed
+      ).toBe(false)
+    )
+    forcedGate = new Promise<void>((r) => {
+      releaseForced = r
+    })
+    const refreshing2 = kernel.service.listPresetsWithAvailability({ refresh: true })
+    await new Promise((r) => setTimeout(r, 10))
+    kernel.service.upsertPreset({
+      id: 'editable',
+      base_preset_id: 'kimi',
+      display_name: 'Editable',
+      command: process.execPath,
+      args: [],
+    })
+    releaseForced()
+    await refreshing2
+    await vi.waitFor(() => {
+      const last = broadcasts.at(-1)
+      expect(last?.find((p) => p.id === 'editable')?.installed).toBe(true)
+    })
   }, 30_000)
+
+  it('rejects restartNode and setNodeSession before stopping a live node whose CLI was uninstalled', async () => {
+    const { kernel, initialBin, projectRoot } = await startKernel()
+    stubPtySpawn()
+    const exe = writeFakeCli(initialBin, 'ephemeral-cli')
+    kernel.service.upsertPreset({
+      id: 'ephemeral',
+      base_preset_id: 'claude',
+      display_name: 'Ephemeral',
+      command: exe,
+      args: [],
+    })
+    const project = kernel.service.createProject({ name: 'p', root_dir: projectRoot })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 't',
+      preset_id: 'ephemeral',
+    })
+    expect(kernel.pty.isLive(root.id)).toBe(true)
+
+    // Simulate uninstalling the CLI while the node is running.
+    rmSync(exe)
+    const stopSpy = vi.spyOn(kernel.pty, 'stop')
+    await expect(kernel.service.restartNode(task.id, root.id)).rejects.toMatchObject({
+      code: CLI_NOT_INSTALLED_CODE,
+      install_hint: CLI_INSTALL_HINTS.claude,
+    })
+    await expect(
+      kernel.service.setNodeSession(task.id, root.id, '11111111-1111-4111-8111-111111111111', true)
+    ).rejects.toMatchObject({ code: CLI_NOT_INSTALLED_CODE })
+    expect(stopSpy).not.toHaveBeenCalled()
+    expect(kernel.pty.isLive(root.id)).toBe(true)
+  })
 })
