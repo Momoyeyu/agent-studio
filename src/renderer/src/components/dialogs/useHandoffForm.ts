@@ -10,7 +10,7 @@ import {
   resolveHandoffSourceSessionId,
 } from '../../handoff-form.ts'
 import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
-import { isLaunchBlockedByInstall, orderPresetsForPicker } from '../../preset-availability.ts'
+import { isLaunchBlockedForPresets, pickHandoffPresetId } from '../../preset-availability.ts'
 import { useLaunchError } from '../PresetInstallHint.tsx'
 
 const useHandoffHistoryProbe = (node: AgentNode) => {
@@ -64,9 +64,7 @@ export const useHandoffForm = ({
   onClose: () => void
   onSubmit: (input: HandoffSubmitInput) => Promise<void>
 }) => {
-  const fallbackPreset = presets.some((p) => p.id === node.preset_id)
-    ? node.preset_id
-    : (presets[0]?.id ?? 'claude')
+  const fallbackPreset = pickHandoffPresetId(presets, node.preset_id)
   const [presetId, setPresetId] = useState(fallbackPreset)
   const [model, setModel] = useState(() => resolveHandoffInitialModel(node, fallbackPreset))
   const [sessionId, setSessionId] = useState('')
@@ -76,8 +74,7 @@ export const useHandoffForm = ({
   const [busy, setBusy] = useState(false)
 
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
-  const displayedPreset = selectedPreset ?? orderPresetsForPicker(presets)[0]
-  const presetInstallBlocked = isLaunchBlockedByInstall(displayedPreset, false)
+  const presetInstallBlocked = isLaunchBlockedForPresets(presets, selectedPreset, false)
   const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
   const { baseHistory, terminalSnapshot, checkingHistory } = useHandoffHistoryProbe(node)
 

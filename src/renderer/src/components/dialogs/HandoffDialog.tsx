@@ -5,8 +5,9 @@ import { resolveNodeDisplayConfig } from '../../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import type { HandoffSubmitInput } from '../../handoff-form.ts'
+import { closeAndOpenPresetSettings, visiblePickerPresets } from '../../preset-availability.ts'
 import { CliIcon } from '../icons.tsx'
-import { CliInstallErrorAlert } from '../PresetInstallHint.tsx'
+import { CliInstallErrorAlert, PresetUnavailableNotice } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { SessionIdField } from './LaunchConfigFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
@@ -45,16 +46,48 @@ const HandoffSourceSummary = ({ node, presets }: { node: AgentNode; presets: Com
   )
 }
 
+const HandoffTargetField = ({
+  id,
+  presets,
+  form,
+  onOpenPresetSettings,
+}: {
+  id: string
+  presets: CommandPreset[]
+  form: ReturnType<typeof useHandoffForm>
+  onOpenPresetSettings?: () => void
+}) => (
+  <>
+    <Field label="目标 CLI" htmlFor={id}>
+      <PresetPicker
+        id={id}
+        presets={presets}
+        value={form.presetId}
+        onChange={form.selectPreset}
+        onOpenPresetSettings={onOpenPresetSettings}
+      />
+    </Field>
+    {form.selectedPreset?.installed === false && visiblePickerPresets(presets).length > 0 && (
+      <PresetUnavailableNotice
+        message={`目标 CLI ${form.selectedPreset.display_name} 未安装，请切换或前往设置安装`}
+        onOpenPresetSettings={onOpenPresetSettings}
+      />
+    )}
+  </>
+)
+
 export const HandoffDialog = ({
   node,
   presets,
   onClose,
   onSubmit,
+  onOpenPresetSettings,
 }: {
   node: AgentNode
   presets: CommandPreset[]
   onClose: () => void
   onSubmit: (input: HandoffSubmitInput) => Promise<void>
+  onOpenPresetSettings?: () => void
 }) => {
   const formId = useId()
   const presetSelectId = useId()
@@ -95,14 +128,14 @@ export const HandoffDialog = ({
       >
         <HandoffSourceSummary node={node} presets={presets} />
 
-        <Field label="目标 CLI" htmlFor={presetSelectId}>
-          <PresetPicker
-            id={presetSelectId}
-            presets={presets}
-            value={form.presetId}
-            onChange={form.selectPreset}
-          />
-        </Field>
+        <HandoffTargetField
+          id={presetSelectId}
+          presets={presets}
+          form={form}
+          onOpenPresetSettings={closeAndOpenPresetSettings(() => {
+            if (!form.busy) onClose()
+          }, onOpenPresetSettings)}
+        />
 
         <Field label="交接说明（可选）" htmlFor={noteId}>
           <Textarea

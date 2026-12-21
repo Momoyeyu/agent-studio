@@ -6,8 +6,10 @@ import {
   preferredPermissionMode,
 } from '../../../../shared/presets.ts'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
-import { isLaunchBlockedByInstall, orderPresetsForPicker } from '../../preset-availability.ts'
+import { isLaunchBlockedForPresets, visiblePickerPresets } from '../../preset-availability.ts'
+import { PresetUnavailableNotice } from '../PresetInstallHint.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
+import { StartupCommandSection } from './StartupCommandSection.tsx'
 
 const CUSTOM_COMMAND_HINT = '使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定'
 
@@ -81,9 +83,11 @@ export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigI
     [selectedPreset]
   )
   const usingCustomCommand = Boolean(startupCommand.trim())
-  // Match PresetPicker's displayed fallback when `presetId` no longer exists (e.g. deleted alias).
-  const displayedPreset = selectedPreset ?? orderPresetsForPicker(presets)[0]
-  const presetInstallBlocked = isLaunchBlockedByInstall(displayedPreset, usingCustomCommand)
+  const presetInstallBlocked = isLaunchBlockedForPresets(
+    presets,
+    selectedPreset,
+    usingCustomCommand
+  )
 
   useEffect(() => {
     if (!permissionModeOptions.some((opt) => opt.id === permissionMode)) {
@@ -126,6 +130,7 @@ export const LaunchConfigFields = ({
   sessionHint,
   onPresetChange,
   onSessionIdChange,
+  onOpenPresetSettings,
   className = 'space-y-4',
 }: {
   presets: CommandPreset[]
@@ -136,11 +141,16 @@ export const LaunchConfigFields = ({
   sessionHint?: string
   onPresetChange?: (id: string) => void
   onSessionIdChange?: (value: string) => void
+  onOpenPresetSettings?: () => void
   className?: string
 }) => {
   const presetSelectId = useId()
   const modelId = useId()
   const sessionInputId = useId()
+  const showUnavailableNotice =
+    !config.usingCustomCommand &&
+    config.selectedPreset?.installed === false &&
+    visiblePickerPresets(presets).length > 0
 
   return (
     <div className={className}>
@@ -149,12 +159,19 @@ export const LaunchConfigFields = ({
           id={presetSelectId}
           presets={presets}
           value={config.presetId}
+          onOpenPresetSettings={onOpenPresetSettings}
           onChange={(id) => {
             config.selectPreset(id)
             onPresetChange?.(id)
           }}
         />
       </Field>
+      {showUnavailableNotice && config.selectedPreset && (
+        <PresetUnavailableNotice
+          message={`当前选择的 ${config.selectedPreset.display_name} 未安装，请切换或前往设置安装`}
+          onOpenPresetSettings={onOpenPresetSettings}
+        />
+      )}
       <Field label="权限模式">
         <SegmentedControl
           aria-label="权限模式"
@@ -191,5 +208,36 @@ export const LaunchConfigFields = ({
         </p>
       )}
     </div>
+  )
+}
+
+/** Shared launch config block (CLI / mode / model / session + collapsible custom startup command). */
+export const LaunchConfigWithAdvanced = ({
+  presets,
+  config,
+  onPresetChange,
+  onOpenPresetSettings,
+}: {
+  presets: CommandPreset[]
+  config: LaunchConfig
+  onPresetChange?: (id: string) => void
+  onOpenPresetSettings?: () => void
+}) => {
+  const startupCmdId = useId()
+  return (
+    <>
+      <LaunchConfigFields
+        presets={presets}
+        config={config}
+        onPresetChange={onPresetChange}
+        onOpenPresetSettings={onOpenPresetSettings}
+      />
+      <StartupCommandSection
+        id={startupCmdId}
+        preset={config.selectedPreset}
+        value={config.startupCommand}
+        onChange={config.setStartupCommand}
+      />
+    </>
   )
 }

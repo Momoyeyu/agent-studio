@@ -24,6 +24,7 @@ export const useWorkspaceActions = ({
   const reportError = useCallback((err: unknown) => reportLaunchError(toast, err), [toast])
   const closeSettings = useCallback(() => requestCloseSettings(), [requestCloseSettings])
   const openGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
+  const openPresetSettings = useCallback(() => openSettings('presets'), [openSettings])
   const selectProject = useCallback(
     (project: Project) => {
       const select = () => setSelectedProjectId(project.id)
@@ -41,9 +42,17 @@ export const useWorkspaceActions = ({
       reportError,
       closeSettings,
       openGeneralSettings,
+      openPresetSettings,
       selectProject,
       recruitRoot,
     }),
-    [reportError, closeSettings, openGeneralSettings, selectProject, recruitRoot]
+    [
+      reportError,
+      closeSettings,
+      openGeneralSettings,
+      openPresetSettings,
+      selectProject,
+      recruitRoot,
+    ]
   )
 }

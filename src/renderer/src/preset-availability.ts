@@ -6,10 +6,6 @@ export { CLI_NOT_INSTALLED_CODE }
 /** Narrow availability input; `CommandPreset` satisfies it directly. */
 export type PresetAvailability = Pick<CommandPreset, 'installed' | 'install_hint'>
 
-export type PresetWithAvailability = Pick<CommandPreset, 'id' | 'installed'>
-
-export const UNINSTALLED_LABEL = '未安装'
-
 /** `undefined` means detection has not reported yet, so the preset stays selectable. */
 export const isPresetInstalled = (preset: PresetAvailability): boolean => preset.installed !== false
 
@@ -19,6 +15,20 @@ export const getInstallHint = (preset: PresetAvailability): string =>
 export const orderPresetsForPicker = <T extends Pick<CommandPreset, 'is_builtin'>>(
   presets: readonly T[]
 ): T[] => [...presets.filter((p) => p.is_builtin), ...presets.filter((p) => !p.is_builtin)]
+
+/** Picker-visible presets (`installed !== false`), builtins before aliases. */
+export const visiblePickerPresets = <T extends CommandPreset>(presets: readonly T[]): T[] =>
+  orderPresetsForPicker(presets.filter(isPresetInstalled))
+
+/** Handoff target default: keep the source preset when installed, else the first visible preset. */
+export const pickHandoffPresetId = (
+  presets: readonly CommandPreset[],
+  sourcePresetId: string
+): string => {
+  const source = presets.find((p) => p.id === sourcePresetId)
+  if (source && isPresetInstalled(source)) return source.id
+  return visiblePickerPresets(presets)[0]?.id ?? sourcePresetId
+}
 
 /**
  * Default preset for a blank launch form: keeps `preferredId` when it exists and is installed,
@@ -58,35 +68,23 @@ export const resolveUntouchedPresetId = (
   return next === currentId ? null : next
 }
 
-export const resolveSelectedPresetId = <T extends Pick<CommandPreset, 'id'>>(
+/**
+ * Next radio when roving over visible presets. Returns `null` when there is nothing to move to
+ * (empty list, or the current preset is the only visible one — avoids a redundant `onChange`
+ * that would reset the model field).
+ */
+export const nextVisiblePresetId = <T extends Pick<CommandPreset, 'id'>>(
   ordered: readonly T[],
-  value: string
-): string => (ordered.some((p) => p.id === value) ? value : (ordered[0]?.id ?? ''))
-
-/** Wraps around `ordered` and skips uninstalled presets; returns `null` when none is selectable. */
-export const findNextSelectablePresetId = (
-  ordered: readonly PresetWithAvailability[],
   currentId: string,
   delta: number
 ): string | null => {
-  const count = ordered.length
-  if (count === 0) return null
-  const currentIndex = ordered.findIndex((p) => p.id === currentId)
-  const start = currentIndex >= 0 ? currentIndex : 0
-  for (let step = 1; step <= count; step += 1) {
-    const candidate = ordered[(((start + delta * step) % count) + count) % count]
-    if (candidate && isPresetInstalled(candidate)) return candidate.id
-  }
-  return null
-}
-
-/** Keeps exactly one roving tab stop even when the current value is uninstalled or missing. */
-export const resolveRovingTabPresetId = (
-  ordered: readonly PresetWithAvailability[],
-  selectedId: string
-): string => {
-  if (ordered.some((p) => p.id === selectedId)) return selectedId
-  return ordered.find(isPresetInstalled)?.id ?? ordered[0]?.id ?? ''
+  if (ordered.length <= 1) return null
+  const idx = Math.max(
+    0,
+    ordered.findIndex((p) => p.id === currentId)
+  )
+  const next = ordered[(idx + delta + ordered.length) % ordered.length]
+  return next && next.id !== currentId ? next.id : null
 }
 
 /** Custom startup commands run the user's own binary, so only preset-driven launches are blocked. */
@@ -94,6 +92,33 @@ export const isLaunchBlockedByInstall = (
   preset: PresetAvailability | undefined,
   usingCustomCommand: boolean
 ): boolean => !usingCustomCommand && preset !== undefined && !isPresetInstalled(preset)
+
+/**
+ * Launch guard for forms backed by a hiding picker: blocks uninstalled selections, and also blocks
+ * when presets are loaded but none is visible (e.g. deleted alias + all builtins uninstalled).
+ * An empty `presets` list (pre-hydration) stays unblocked; the kernel still guards at launch.
+ */
+export const isLaunchBlockedForPresets = (
+  presets: readonly CommandPreset[],
+  selectedPreset: CommandPreset | undefined,
+  usingCustomCommand: boolean
+): boolean => {
+  if (usingCustomCommand) return false
+  if (isLaunchBlockedByInstall(selectedPreset, false)) return true
+  return presets.length > 0 && visiblePickerPresets(presets).length === 0
+}
+
+/** Closes the current dialog first, then opens Settings → CLI 预设与别名. */
+export const closeAndOpenPresetSettings = (
+  close: () => void,
+  openPresetSettings?: () => void
+): (() => void) | undefined =>
+  openPresetSettings
+    ? () => {
+        close()
+        openPresetSettings()
+      }
+    : undefined
 
 export interface CliInstallErrorInfo {
   message: string

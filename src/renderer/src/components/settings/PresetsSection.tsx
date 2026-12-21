@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Button, ConfirmDialog, cn, formatErrorMessage, useToast } from '@/ui'
 import type { CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { useCliInstallJobs } from '../../store-cli-install.ts'
 import { usePresetRefresh } from '../../store-presets.ts'
 import { useForceRefreshPresets } from '../PresetInstallHint.tsx'
 import { PresetAliasForm } from './PresetAliasForm.tsx'
@@ -125,6 +126,8 @@ export const PresetsSection = (props: PresetsSectionProps) => {
   const alias = usePresetAliasForm(props)
   const { refreshPresets } = usePresetRefresh()
   const { refreshing, forceRefresh } = useForceRefreshPresets()
+  const { jobsByPreset, pendingPresetIds, startCliInstall, dismissCliInstallJob } =
+    useCliInstallJobs()
   const builtinPresets = presets.filter((p) => p.is_builtin)
   const customPresets = presets.filter((p) => !p.is_builtin)
   const baseOptions = presets.filter((p) => !p.base_preset_id && p.id !== alias.form.editingId)
@@ -154,7 +157,15 @@ export const PresetsSection = (props: PresetsSectionProps) => {
         }
       >
         {builtinPresets.map((preset) => (
-          <BuiltinPresetRow key={preset.id} preset={preset} presets={presets} />
+          <BuiltinPresetRow
+            key={preset.id}
+            preset={preset}
+            presets={presets}
+            installJob={jobsByPreset[preset.id]}
+            installPending={pendingPresetIds.has(preset.id)}
+            onInstall={(id, action) => void startCliInstall(id, action)}
+            onDismissInstallJob={dismissCliInstallJob}
+          />
         ))}
       </SettingGroup>
 
