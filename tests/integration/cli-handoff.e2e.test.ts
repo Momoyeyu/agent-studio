@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
+import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
 import type { AgentNode, HandoffNodeResult } from '../../src/shared/types.ts'
 
 const execFileAsync = promisify(execFile)
@@ -75,6 +76,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     const { task, root } = await kernel.service.createTask({
       project_id: project.id,
       name: 'agent-handoff',
+      root_name: 'boss',
       preset_id: 'fake-cli',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
@@ -117,7 +119,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     const handoffFile = result.handoff_file ?? ''
     expect(handoffFile).toBeTruthy()
     expect(existsSync(handoffFile)).toBe(true)
-    expect(handoffFile).toContain(join('.agent-studio', 'tasks', task.id, 'handoffs'))
+    expect(handoffFile).toContain(join(resolveTaskStorageDir(task), 'handoffs'))
     expect(handoffFile.endsWith('handoff.md')).toBe(true)
     const handoffMd = readFileSync(handoffFile, 'utf8')
     expect(handoffMd).toContain('context nearly full; finish unit tests next')

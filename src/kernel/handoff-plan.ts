@@ -1,11 +1,12 @@
-import { resolve } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
+import { quoteCommandArg } from '../shared/command-tokens.ts'
 import { stripSessionResumeArgs } from '../shared/handoff-command.ts'
+import { scanSessionResumeArgs } from '../shared/session-command-scan.ts'
 import type {
   AgentNode,
   CommandPreset,
   HandoffNodeInput,
   PermissionMode,
-  Project,
   StudioMessage,
   Task,
 } from '../shared/types.ts'
@@ -16,9 +17,12 @@ import {
   toHandoffPromptPath,
   validateHandoffRequest,
 } from './handoff.ts'
+import { resolveDirectory } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 import { extractSessionIdFromCommand } from './session-capture.ts'
+import { getFreshStartupCommand } from './session-issue.ts'
 
 export interface PresetMetadata {
   preset: CommandPreset | null
@@ -44,6 +48,7 @@ export interface HandoffPlan {
   nextModel: string | null
   nextMode: PermissionMode
   nextSessionId: string | null
+  nextCwd: string
   presets: CommandPreset[]
   note: string | null
 }
@@ -105,6 +110,23 @@ export const resolvePresetMetadata = (
 const cliLabel = (meta: PresetMetadata, model: string | null | undefined): string =>
   model ? `${meta.label} (${model})` : meta.label
 
+const assertNewWorkspaceSession = (
+  meta: PresetMetadata,
+  startupCommand: string | null,
+  sessionId: string | null
+): void => {
+  if (sessionId) throw new Error('更换工作目录必须开启全新会话，请留空目标 Session ID')
+  if (startupCommand || !meta.preset) return
+  const { command, args } = meta.preset
+  const executable = meta.preset.base_preset_id ?? command
+  if (
+    args.some((arg) => /^--(?:session-id|fork-session)(?:=|$)/.test(arg)) ||
+    scanSessionResumeArgs([executable, ...args].map(quoteCommandArg).join(' ')).found.length
+  ) {
+    throw new Error('目标预设含会话恢复参数，请选择可开启全新会话的预设')
+  }
+}
+
 export const planHandoff = (
   deps: PlanDeps,
   input: HandoffNodeInput,
@@ -113,6 +135,10 @@ export const planHandoff = (
   handoff: boolean
 ): HandoffPlan => {
   const { db, pty } = deps
+  const requestedCwd = input.cwd?.trim() ? resolveDirectory(input.cwd, prevNode.cwd) : prevNode.cwd
+  const changesCwd = normalizePathKey(requestedCwd) !== normalizePathKey(prevNode.cwd)
+  const nextCwd = changesCwd ? requestedCwd : prevNode.cwd
+  if (changesCwd && !handoff) throw new Error('更换工作目录必须通过新会话接力')
   const presets = db.listPresets()
   const prevMeta = resolvePresetMetadata(db, presets, prevNode.preset_id, prevNode.startup_command)
   const prevSessionId =
@@ -121,10 +147,12 @@ export const planHandoff = (
   const prevMessages = db.listMessages(task.id, prevNode.id)
 
   const rawStartupCmd = input.startup_command?.trim() || null
-  const nextStartupCmd =
-    handoff && rawStartupCmd
-      ? stripSessionResumeArgs(rawStartupCmd).command.trim() || null
-      : rawStartupCmd
+  let nextStartupCmd = rawStartupCmd
+  if (handoff && rawStartupCmd) {
+    nextStartupCmd = changesCwd
+      ? getFreshStartupCommand(db, rawStartupCmd)
+      : stripSessionResumeArgs(rawStartupCmd).command.trim() || null
+  }
   let nextPresetId = prevNode.preset_id
   if (nextStartupCmd || input.preset_id?.trim()) {
     nextPresetId = deps.resolvePresetId(presets, input.preset_id, nextStartupCmd)
@@ -145,6 +173,7 @@ export const planHandoff = (
   const nextSessionId = nextStartupCmd
     ? (extractSessionIdFromCommand(nextStartupCmd) ?? requestedSessionId)
     : requestedSessionId
+  if (changesCwd) assertNewWorkspaceSession(nextMeta, nextStartupCmd, nextSessionId)
 
   validateHandoffRequest({
     handoff,
@@ -154,6 +183,7 @@ export const planHandoff = (
     previousSessionId: prevSessionId,
     previousHasLog: prevLog.bytes > 0,
     previousHasMessages: prevMessages.length > 0,
+    allowEmptyPredecessor: changesCwd && prevNode.status === 'stopped' && !prevSessionId,
     nextPresetId,
     nextBrand: nextMeta.brand,
     nextStartupCommand: nextStartupCmd,
@@ -178,6 +208,7 @@ export const planHandoff = (
     nextModel,
     nextMode,
     nextSessionId,
+    nextCwd,
     presets,
     note: input.handoff_note?.trim() || null,
   }
@@ -186,7 +217,6 @@ export const planHandoff = (
 export const writeHandoffArtifact = (
   deps: Pick<PlanDeps, 'db' | 'pty'>,
   plan: HandoffPlan,
-  project: Project,
   sessionId: string | null,
   transcripts: string[]
 ): HandoffArtifacts => {
@@ -194,9 +224,7 @@ export const writeHandoffArtifact = (
   const { prevNode, task } = plan
   const nodeNamesById = new Map(db.listNodes(task.id).map((n) => [n.id, n.name]))
   const artifact = createHandoffArtifact({
-    projectRootDir: project.root_dir,
-    taskId: task.id,
-    taskName: task.name,
+    task,
     nodeId: prevNode.id,
     nodeName: prevNode.name,
     nodeRole: prevNode.role,
@@ -213,13 +241,13 @@ export const writeHandoffArtifact = (
       body: m.body,
     })),
   })
-  // Workspace-relative path keeps prompts short and readable inside sandboxed CLIs at project
-  // root; worktree / custom cwd nodes fall back to the absolute path (forward slashes work in
-  // cmd, PowerShell, and POSIX shells alike).
-  const promptPath =
-    resolve(prevNode.cwd) === resolve(project.root_dir)
-      ? artifact.handoffRelativePath
-      : artifact.handoffFilePath
+  const relativePath = relative(plan.nextCwd, artifact.handoffFilePath)
+  const insideCwd =
+    relativePath &&
+    !isAbsolute(relativePath) &&
+    relativePath !== '..' &&
+    !relativePath.startsWith(`..${sep}`)
+  const promptPath = insideCwd ? relativePath : artifact.handoffFilePath
   return {
     handoffFilePath: artifact.handoffFilePath,
     promptFilePath: toHandoffPromptPath(promptPath),
@@ -250,3 +278,30 @@ export const buildNodeHandoffPrompt = (
     handoffFilePath: artifacts.promptFilePath,
     frozenTerminalPath: artifacts.frozenTerminalPath,
   })
+
+export const handoffWorkspace = (plan: HandoffPlan) => ({
+  cwd: plan.nextCwd,
+  ...(plan.nextCwd !== plan.prevNode.cwd
+    ? {
+        worktree_managed: null,
+        worktree_branch: null,
+        worktree_base: null,
+        worktree_repo_root: null,
+      }
+    : {}),
+})
+
+export const captureHandoffLaunch = (node: AgentNode, sessionId: string | null) => ({
+  preset_id: node.preset_id,
+  model: node.model,
+  mode: node.mode,
+  startup_command: node.startup_command,
+  session_id: sessionId,
+  detected_model: node.detected_model,
+  detected_model_source: node.detected_model_source,
+  cwd: node.cwd,
+  worktree_managed: node.worktree_managed ?? null,
+  worktree_branch: node.worktree_branch ?? null,
+  worktree_base: node.worktree_base ?? null,
+  worktree_repo_root: node.worktree_repo_root ?? null,
+})

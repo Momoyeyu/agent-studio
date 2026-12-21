@@ -6,7 +6,6 @@ import type {
   HandoffNodeInput,
   HandoffNodeResult,
   NodeHandoffState,
-  Project,
   Task,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
@@ -14,8 +13,10 @@ import { claimNodeSession } from './db-session-guard.ts'
 import { recordHandoffSegment } from './db-session-segments.ts'
 import {
   buildNodeHandoffPrompt,
+  captureHandoffLaunch,
   EMPTY_HANDOFF_ARTIFACTS,
   type HandoffPlan,
+  handoffWorkspace,
   planHandoff,
   writeHandoffArtifact,
 } from './handoff-plan.ts'
@@ -35,8 +36,8 @@ export interface HandoffHost {
     handoff?: (state: NodeHandoffState) => void
     handoffCleared?: (nodeId: string) => void
   }
-  requireProject(id: string): Project
   requireTask(id: string): Task
+  assertTaskWritable(id: string): void
   requireNode(id: string): AgentNode
   resolveNode(taskId: string, target: string, callerId?: string | null): AgentNode
   assertNodeInCallerScope(nodeId: string, callerId?: string | null): AgentNode
@@ -100,6 +101,7 @@ export class HandoffCoordinator {
   ) {
     const { host } = this
     const task = host.requireTask(input.task_id)
+    host.assertTaskWritable(task.id)
     if (callerId) {
       const caller = host.requireNode(callerId)
       if (caller.task_id !== task.id) throw new Error('Node not found in scope')
@@ -163,6 +165,7 @@ export class HandoffCoordinator {
       ...nextDetected,
       mode: plan.nextMode,
       startup_command: nextStartupCmd,
+      ...handoffWorkspace(plan),
       ...(plan.nextSessionId ? {} : { session_id: null }),
     })
     host.emit.nodes(plan.task.id, host.syncTaskManifest(plan.task))
@@ -224,16 +227,17 @@ export class HandoffCoordinator {
         presetId: plan.nextPresetId,
         startupCommand: plan.nextStartupCmd,
         presets: host.db.listPresets(),
-        cwd: prevNode.cwd,
+        cwd: plan.nextCwd,
       })
     }
+    host.assertTaskWritable(task.id)
     if (callerId && handoff) this.cooldowns.set(prevNode.id, Date.now())
 
     const transcriptPaths = this.findTranscripts(plan, plan.prevSessionId)
-    const project = host.requireProject(task.project_id)
     if (plan.shouldStart || host.pty.isLive(prevNode.id)) {
       await host.pty.stop(prevNode.id)
     }
+    host.assertTaskWritable(task.id)
 
     // Re-probe transcript paths after the predecessor exits (CLIs may flush final turns on exit).
     const finalPrevSessionId =
@@ -241,17 +245,9 @@ export class HandoffCoordinator {
     const finalTranscripts = this.findTranscripts(plan, finalPrevSessionId)
     const transcripts = finalTranscripts.length > 0 ? finalTranscripts : transcriptPaths
 
-    const rollbackLaunch = {
-      preset_id: prevNode.preset_id,
-      model: prevNode.model,
-      mode: prevNode.mode,
-      startup_command: prevNode.startup_command,
-      session_id: finalPrevSessionId,
-      detected_model: prevNode.detected_model,
-      detected_model_source: prevNode.detected_model_source,
-    }
+    const rollbackLaunch = captureHandoffLaunch(prevNode, finalPrevSessionId)
     const artifacts = handoff
-      ? writeHandoffArtifact(host, plan, project, finalPrevSessionId, transcripts)
+      ? writeHandoffArtifact(host, plan, finalPrevSessionId, transcripts)
       : EMPTY_HANDOFF_ARTIFACTS
     this.updateNodeLaunch(plan)
     recordHandoffSegment(host.db.db, prevNode.id, {
@@ -314,6 +310,7 @@ export class HandoffCoordinator {
   async retry(taskId: string, target: string): Promise<NodeHandoffState> {
     const { host } = this
     const task = host.requireTask(taskId)
+    host.assertTaskWritable(task.id)
     const node = host.resolveNode(task.id, target)
     const existing = this.handoffs.get(node.id)
     if (!existing) throw new Error('当前节点没有可重试的接力记录')
