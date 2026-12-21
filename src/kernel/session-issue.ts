@@ -1,6 +1,11 @@
+import { hasBalancedQuotes, tokenizePreservingQuotes } from '../shared/command-tokens.ts'
+import { findResidualSessionResume, stripSessionResumeArgs } from '../shared/handoff-command.ts'
+import { inferPresetFromStartupCommand, normalizeExecutableName } from '../shared/presets.ts'
+import { isInterpreterCommand, resolveCommandName } from '../shared/session-command-scan.ts'
 import type { AgentNode, ResolvedLaunch, SessionIssue } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { ensureNodeSessionSegment, hasMaterializedSegment } from './db-session-segments.ts'
+import { staticModelFields } from './model-discovery.ts'
 import type { PtyManagerEvents } from './pty-types.ts'
 import { extractSessionIdFromCommand } from './session-capture.ts'
 import {
@@ -85,13 +90,64 @@ export const clearSpawnFaultAfterSpawn = (
   events.onNodesChanged(node.task_id)
 }
 
-export const clearNodeSessionForFreshStart = (db: StudioDb, node: AgentNode): void => {
-  db.updateNode(node.id, { session_id: null, session_issue: null, session_issue_detail: null })
-  db.prepare(
-    'UPDATE recovery_entries SET session_id = NULL, updated_at = ? WHERE node_id = ? AND session_id IS NOT NULL'
-  ).run(Date.now(), node.id)
-  closeForeignOpenSegments(db.db, node.id)
-  ensureNodeSessionSegment(db.db, { ...node, session_id: null })
+export const getFreshStartupCommand = (
+  db: StudioDb,
+  startupCommand: string | null
+): string | null => {
+  if (!startupCommand?.trim()) return startupCommand
+  const tokens = tokenizePreservingQuotes(startupCommand)
+  const { name, index } = resolveCommandName(tokens)
+  // Literal quoted arguments may contain shell operators. Keep expansions and syntax outside
+  // those literals visible so a chained or indirect launch never gets rewritten.
+  const syntax = startupCommand.replace(/'[^']*'|"(?:\\.|[^"\\$`])*"/g, '')
+  const args = tokens.slice(index + 1)
+  const { stripped, command } = stripSessionResumeArgs(startupCommand)
+  const { capabilities, preset } = inferPresetFromStartupCommand(db.listPresets(), startupCommand)
+  const knownExecutable =
+    capabilities?.brand === name ||
+    (capabilities && normalizeExecutableName(preset?.command) === name)
+  if (
+    !hasBalancedQuotes(startupCommand) ||
+    /[;&|<>`$()#^\r\n]/.test(syntax) ||
+    (process.platform === 'win32' && /%[^%]+%|![^!]+!/.test(startupCommand)) ||
+    index < 0 ||
+    isInterpreterCommand(name) ||
+    name === 'exec' ||
+    args.some(({ value }) => /^--(?:session-id|fork-session)(?:=|$)/.test(value)) ||
+    (name === 'codex' &&
+      args.some(({ value, quoted }) => !quoted && /^(?:exec|fork)$/.test(value))) ||
+    findResidualSessionResume(command) ||
+    (stripped && !knownExecutable)
+  ) {
+    throw new Error('请先修改自定义启动指令，移除会话恢复参数或复杂的 Shell 结构，再以新会话启动。')
+  }
+  return stripped ? command : startupCommand
+}
+
+export const clearNodeSessionForFreshStart = (
+  db: StudioDb,
+  node: AgentNode,
+  startupCommand: string | null
+): void => {
+  const freshNode = { ...node, startup_command: startupCommand, session_id: null }
+  const model = node.detected_model_source === 'session' ? staticModelFields(db, freshNode) : node
+  const now = Date.now()
+  db.transaction(() => {
+    db.prepare(
+      'UPDATE nodes SET startup_command = ?, session_id = NULL, session_issue = NULL, session_issue_detail = NULL, detected_model = ?, detected_model_source = ?, updated_at = ? WHERE id = ?'
+    ).run(
+      startupCommand,
+      model.detected_model ?? null,
+      model.detected_model_source ?? null,
+      now,
+      node.id
+    )
+    db.prepare(
+      'UPDATE recovery_entries SET session_id = NULL, updated_at = ? WHERE node_id = ? AND session_id IS NOT NULL'
+    ).run(now, node.id)
+    closeForeignOpenSegments(db.db, node.id, now)
+    ensureNodeSessionSegment(db.db, freshNode, now)
+  })
 }
 
 export const notifyParentSessionIssue = (

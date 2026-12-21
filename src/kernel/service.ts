@@ -52,7 +52,11 @@ import { RecoveryManager } from './recovery.ts'
 import { StudioRpcError } from './rpc-error.ts'
 import * as presetAvailability from './service-cli-availability.ts'
 import { releaseNodeSessionConflict } from './session-conflict-release.ts'
-import { clearNodeSessionForFreshStart, notifyParentSessionIssue } from './session-issue.ts'
+import {
+  clearNodeSessionForFreshStart,
+  getFreshStartupCommand,
+  notifyParentSessionIssue,
+} from './session-issue.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
 import { allocateUniqueNodeName, finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
@@ -764,6 +768,9 @@ export class StudioService {
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target)
     const nextSessionId = sessionId?.trim() || null
+    const startupCommand = nextSessionId
+      ? node.startup_command
+      : getFreshStartupCommand(this.db, node.startup_command)
     const wasLive = this.pty.isLive(node.id)
     if (restart || wasLive) {
       await presetAvailability.assertExistingNodeCliLaunchable(this.cliAvailability, this.db, node)
@@ -782,13 +789,13 @@ export class StudioService {
     }
     const patch: Parameters<StudioDb['updateNode']>[1] = {}
     if (!nextSessionId) {
-      clearNodeSessionForFreshStart(this.db, node)
+      clearNodeSessionForFreshStart(this.db, this.requireNode(node.id), startupCommand)
     } else {
       const synced = syncStartupCommandSessionId(this.db, node, nextSessionId)
       if (synced) patch.startup_command = synced
-    }
-    if (node.session_id !== nextSessionId && node.detected_model_source === 'session') {
-      Object.assign(patch, staticModelFields(this.db, node))
+      if (node.session_id !== nextSessionId && node.detected_model_source === 'session') {
+        Object.assign(patch, staticModelFields(this.db, node))
+      }
     }
     if (Object.keys(patch).length > 0) this.db.updateNode(node.id, patch)
     const task = this.db.getTask(taskId)
