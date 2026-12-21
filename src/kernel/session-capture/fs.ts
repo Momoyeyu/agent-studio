@@ -16,10 +16,10 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { SessionCaptureSpec } from '../../shared/types.ts'
 import type { TranscriptSink } from './types.ts'
 
-const TRAILING_UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
-export const UUID_EXACT =
-  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
-const DUAL_TRAILING_UUID = new RegExp(`(${UUID_EXACT.source})_${UUID_EXACT.source}$`)
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+export const UUID_EXACT = new RegExp(`^${UUID}$`, 'i')
+const TRAILING_UUID = new RegExp(`${UUID}$`, 'i')
+const DUAL_TRAILING_UUID = new RegExp(`(${UUID})_${UUID}$`, 'i')
 
 export const isExistingFile = (path: string): boolean => {
   try {

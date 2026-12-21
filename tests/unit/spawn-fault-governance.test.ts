@@ -487,17 +487,7 @@ describe('claimNodeSession spawn_fault preservation', () => {
     expect(spawnSpy).toHaveBeenCalledTimes(1)
     expect(pty.isLive(root.id)).toBe(true)
 
-    if (switchSignal) {
-      const live = (pty as unknown as { liveNodes: Map<string, { nodeId: string }> }).liveNodes.get(
-        root.id
-      )
-      const arbiter = (
-        pty as unknown as {
-          sessions: { noteSessionSwitchSignal(entry: unknown): void }
-        }
-      ).sessions
-      if (live) arbiter.noteSessionSwitchSignal(live)
-    }
+    if (switchSignal) pty.writeInput(root.id, '/clear\r')
     writeTranscript(nextSid)
     first.emitData('API Error: connect ECONNREFUSED 127.0.0.1:18765\r\n')
     first.emitExit(1)

@@ -22,6 +22,9 @@ export const FLUSH_AFTER_CLEAR_MS = 450
 export const USER_COMPOSING_TIMEOUT_MS = 120000
 export const SESSION_SWITCH_WINDOW_MS = 120000
 
+export const isPendingSessionSwitch = (switchAt: number, now = Date.now()): boolean =>
+  switchAt > 0 && now - switchAt < SESSION_SWITCH_WINDOW_MS
+
 export interface DeferredPrompt {
   text: string
   readyTimeoutMs?: number
