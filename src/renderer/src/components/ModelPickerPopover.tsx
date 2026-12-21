@@ -1,5 +1,5 @@
 import { Check, Loader2, Pin, Search, Terminal } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cn, formatErrorMessage, Input, useToast } from '@/ui'
 import type {
   AgentNode,
@@ -14,6 +14,7 @@ import {
   resolveModelPickerRowState,
   type SessionModelSendGuard,
 } from '../node-settings-form.ts'
+import { scrollRowIntoView } from '../scroll-row-into-view.ts'
 import { useImeCompositionGuard } from './use-ime-composition-guard.ts'
 import { useSlashModelSender } from './use-slash-model-sender.ts'
 
@@ -97,15 +98,20 @@ const useDiscoveredModels = (presetId: string) => {
   return { models, defaultModel, loading }
 }
 
-const useRevealSessionRow = (loading: boolean) => {
+const useRevealSessionRow = (loading: boolean, query: string, currentModel: string | null) => {
+  const listRef = useRef<HTMLDivElement>(null)
   const sessionRowRef = useRef<HTMLDivElement>(null)
-  const revealedRef = useRef(false)
-  useEffect(() => {
-    if (loading || revealedRef.current) return
-    revealedRef.current = true
-    sessionRowRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [loading])
-  return sessionRowRef
+  useLayoutEffect(() => {
+    if (query && listRef.current) listRef.current.scrollTop = 0
+  }, [query])
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const row = sessionRowRef.current
+    if (loading || query || !list) return
+    if (!currentModel) list.scrollTop = 0
+    else if (row) scrollRowIntoView(list, row)
+  }, [currentModel, loading, query])
+  return { listRef, sessionRowRef }
 }
 
 const useFilteredModels = (models: DiscoveredModel[], startup: string | null, query: string) =>
@@ -155,7 +161,7 @@ const ModelRow = ({
       type="button"
       onClick={onSelect}
       aria-current={isSession ? 'true' : undefined}
-      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden text-left"
+      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-hidden rounded-as-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring"
     >
       <Check
         size={14}
@@ -198,9 +204,13 @@ const ModelRow = ({
         title={guard.enabled ? `在当前会话发送 ${slashCommand}` : (guard.reason ?? undefined)}
         onClick={onSendSlash}
         data-tauri-drag-region="false"
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10.5px] text-muted hover:bg-panel hover:text-ink disabled:cursor-not-allowed disabled:opacity-45"
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-as-xs px-1.5 py-0.5 font-mono text-[10.5px] text-muted outline-none hover:bg-panel hover:text-ink focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring disabled:cursor-not-allowed disabled:opacity-45"
       >
-        {sending ? <Loader2 size={11} className="animate-spin" /> : <Terminal size={11} />}
+        {sending ? (
+          <Loader2 size={11} className="motion-safe:animate-spin" />
+        ) : (
+          <Terminal size={11} />
+        )}
         /model
       </button>
     )}
@@ -265,9 +275,13 @@ export const ModelPickerPopover = ({
   const ime = useImeCompositionGuard()
   useDismissOnOutside(rootRef, anchorEl, onClose, ime.isImeKey)
   const { models, defaultModel, loading } = useDiscoveredModels(node.preset_id)
-  const sessionRowRef = useRevealSessionRow(loading)
   const [query, setQuery] = useState('')
   const summary = resolveModelBadgeSummary(node, preset, presets)
+  const { listRef, sessionRowRef } = useRevealSessionRow(
+    loading,
+    query.trim(),
+    summary.sessionModel ?? summary.startupDefault
+  )
   const items = useFilteredModels(models, summary.startupDefault, query)
   const selectDefault = useSaveStartupDefault(node, onClose)
   const slash = useSlashModelSender(node, preset, presets, interaction, summary.sessionModel)
@@ -308,7 +322,7 @@ export const ModelPickerPopover = ({
           />
         </div>
       )}
-      <div className="max-h-[240px] space-y-0.5 overflow-y-auto py-1">
+      <div ref={listRef} className="as-scroll max-h-[240px] space-y-0.5 overflow-y-auto py-1">
         <ModelRow
           rowRef={cliRow.isSession ? sessionRowRef : undefined}
           label="跟随 CLI 默认"

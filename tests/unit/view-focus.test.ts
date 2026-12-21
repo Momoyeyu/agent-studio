@@ -35,6 +35,7 @@ vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 import {
   isViewToggleShortcut,
   nextNodeView,
+  nodeViewShortcutLabel,
   useNodeView,
 } from '../../src/renderer/src/node-view-store.ts'
 
@@ -159,6 +160,13 @@ describe('focus after closing settings', () => {
 })
 
 describe('view switch input intent', () => {
+  it.each([
+    ['darwin', '⌘⇧J'],
+    ['win32', 'Ctrl+Shift+J'],
+  ])('labels the view shortcut for %s', (platform, label) => {
+    expect(nodeViewShortcutLabel(platform)).toBe(label)
+  })
+
   it('treats pointer clicks as focus-moving switches', () => {
     expect(isPointerSwitchIntent({ pointerDown: true, keyNavigated: false })).toBe(true)
   })

@@ -6,6 +6,9 @@ import { requestNodeViewFocus } from './view-focus.ts'
 export const nextNodeView = (current: NodeViewKind): NodeViewKind =>
   current === 'chat' ? 'terminal' : 'chat'
 
+export const nodeViewShortcutLabel = (platform: string): string =>
+  platform === 'darwin' ? '⌘⇧J' : 'Ctrl+Shift+J'
+
 export const isViewToggleShortcut = (event: {
   key: string
   code: string
