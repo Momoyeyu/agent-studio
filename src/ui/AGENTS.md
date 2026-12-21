@@ -11,6 +11,15 @@
 5. **Accessibility & focus safety**: Preserve keyboard navigation (`Arrow*`/`Enter`/`Escape`/`Tab`), `aria-*` semantics, visible `:focus-visible` rings, reduced-motion safety, and Radix `onCloseAutoFocus` handling (e.g. preventing focus steal when triggering inline rename from a `ContextMenu`).
 6. **Process boundary**: `src/ui/` is renderer-only React + CSS. Import only pure types from `src/shared/`; never import `electron`, `node:*`, `@tauri-apps/api`, host bridges, or kernel code. Register new exports in `src/ui/index.ts` and keep `@source "../../ui";` active in `src/renderer/src/index.css` so Tailwind v4 scans classes used here.
 
+## Approved Native-Control Exceptions
+
+Rule 1 (`Compose @/ui primitives`) remains required for all renderer screens. Only these four native-control exceptions are approved:
+
+- **`PresetPicker`** (`src/renderer/src/components/dialogs/PresetPicker.tsx`): native roving radio controls for keyboard focus movement and `radio` semantics.
+- **`ChatImageMentionPopup`** (`src/renderer/src/components/chat/ChatImageMentionPopup.tsx`): native `role="option"` items inside the mention listbox.
+- **`SkillInstallPathsPanel`** (`src/renderer/src/components/settings/SkillInstallPathsPanel.tsx`): approved compact 28px actions.
+- **`TauriWindowControls`** (`src/renderer/src/components/TauriWindowControls.tsx`): native window caption behaviors.
+
 ## Scale & Ergonomics
 
 - **Base typography**: `14px` root font size with `1.45` line height; xterm terminal `14px` / `1.45` with `12px 10px 10px 16px` padding.
