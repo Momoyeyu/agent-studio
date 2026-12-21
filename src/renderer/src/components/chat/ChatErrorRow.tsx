@@ -1,5 +1,6 @@
-import { ChevronDown, ChevronRight, CircleAlert } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import { useState } from 'react'
+import { DisclosureTrigger } from '@/ui'
 import type { ChatErrorInfo } from '../../../../shared/chat-types.ts'
 
 export const ChatErrorRow = ({ error }: { error: ChatErrorInfo }) => {
@@ -12,20 +13,10 @@ export const ChatErrorRow = ({ error }: { error: ChatErrorInfo }) => {
       className="rounded-[var(--as-radius-sm)] border border-danger/25 bg-danger-soft/50 px-2.5 py-1.5 text-[12.5px]"
     >
       {expandable ? (
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          className="flex w-full min-w-0 items-center gap-2 text-left select-none"
-        >
+        <DisclosureTrigger variant="danger" open={open} onClick={() => setOpen((v) => !v)}>
           <CircleAlert size={14} aria-hidden="true" className="shrink-0 text-danger" />
           <span className="min-w-0 flex-1 truncate font-medium text-danger">{error.title}</span>
-          {open ? (
-            <ChevronDown size={13} aria-hidden="true" className="shrink-0 text-danger/70" />
-          ) : (
-            <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-danger/70" />
-          )}
-        </button>
+        </DisclosureTrigger>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
           <CircleAlert size={14} aria-hidden="true" className="shrink-0 text-danger" />

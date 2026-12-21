@@ -130,13 +130,16 @@ const foldSettledWork = (entries: readonly ChatTimelineEntry[]): ChatTurnBlock[]
   const flush = () => {
     if (span.length >= 2 && hasProcessEntry(span)) {
       const first = span[0]
+      const last = span.at(-1)
       const items = span.flatMap(entryItems)
       if (first) {
         blocks.push({
           key: `work:${first.key}`,
           kind: 'work-fold',
           entries: span,
-          summary: summarizeToolRun(items),
+          summary: summarizeToolRun(items, {
+            hasTrailingError: last?.kind === 'process' && last.hasTrailingError,
+          }),
         })
       }
     } else {
