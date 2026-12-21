@@ -10,7 +10,11 @@ interface ComposerRegion {
   bottom: number
 }
 
-type BrandMatcher = (region: { above: string[]; below: string[] }) => string | null
+type BrandMatcher = (region: {
+  above: string[]
+  below: string[]
+  adjacentAbove: string[]
+}) => string | null
 
 const MAX_COMPOSER_SEARCH_ROWS = 20
 const MAX_BELOW_ROWS = 16
@@ -65,7 +69,7 @@ const CLAUDE_WRAPPED_TAIL_RE = new RegExp(
   'i'
 )
 const CLAUDE_WAITING_AGENTS_RE = new RegExp(
-  `^\\s*${CLAUDE_SPINNER}\\s+Waiting for [1-9]\\d*\\s+(?:background\\s+agents?|dynamic\\s+workflows?)\\s+to\\s+finish\\b`,
+  `^\\s*${CLAUDE_SPINNER}\\s+Waiting for [1-9]\\d*\\s+(?:background\\s+agents?|dynamic\\s+workflows?)\\s+to\\s+finish(?:…|\\.\\.\\.)?\\s*$`,
   'i'
 )
 const CLAUDE_FOOTER_TOKEN_RE = /((?:^|·)\s*[1-9]\d*\s+([^·…,]{1,16}?))(…|(?=\s*(?:·|,|$)))/gi
@@ -176,14 +180,28 @@ const hasWhitelistedToken = (line: string, tokenRe: RegExp, words: readonly stri
   return false
 }
 
-const matchClaudeAbove = (above: string[]): string | null => {
+const matchClaudeAbove = (above: string[], adjacentAbove: string[]): string | null => {
   const last = (above.at(-1) ?? '').trimEnd()
   if (!last || CLAUDE_PROSE_RE.test(last)) return null
-  if (CLAUDE_WAITING_AGENTS_RE.test(last)) return last
+  if (
+    CLAUDE_WAITING_AGENTS_RE.test(last) &&
+    adjacentAbove.some((line) => line.trimEnd() === last)
+  ) {
+    return last
+  }
   if (CLAUDE_STATUS_ROW_RE.test(last)) {
     return CLAUDE_STILL_RUNNING_RE.test(last) ? last : null
   }
   const prev = (above.at(-2) ?? '').trimEnd()
+  const first = adjacentAbove.at(-2)?.trimEnd()
+  const continuation = adjacentAbove.at(-1)?.trimStart()
+  if (first?.trim() && continuation) {
+    // A soft wrap can split a word, while an explicit wrap can start at a word boundary.
+    const joined = `${first}${continuation}`
+    if (CLAUDE_WAITING_AGENTS_RE.test(joined)) return joined
+    const joinedAtWord = `${first} ${continuation}`
+    if (CLAUDE_WAITING_AGENTS_RE.test(joinedAtWord)) return joinedAtWord
+  }
   if (prev && CLAUDE_STATUS_ROW_RE.test(prev) && CLAUDE_WRAPPED_TAIL_RE.test(last)) {
     const joined = `${prev} ${last}`
     return CLAUDE_STILL_RUNNING_RE.test(joined) ? joined : null
@@ -191,8 +209,8 @@ const matchClaudeAbove = (above: string[]): string | null => {
   return null
 }
 
-const matchClaude: BrandMatcher = ({ above, below }) =>
-  matchClaudeAbove(above) ??
+const matchClaude: BrandMatcher = ({ above, below, adjacentAbove }) =>
+  matchClaudeAbove(above, adjacentAbove) ??
   firstMatch(
     below,
     (line) =>
@@ -267,14 +285,22 @@ export const detectBackgroundActivity = (
   const brand = capabilities?.brand
   if (!brand || !isSupportedBrand(brand)) return null
   const matcher = BRAND_MATCHERS[brand]
-  const nonEmpty = viewportText.split('\n').filter((line) => line.trim().length > 0)
+  const rows = viewportText.split('\n')
+  const rowIndices: number[] = []
+  const nonEmpty = rows.filter((line, i) => {
+    if (!line.trim()) return false
+    rowIndices.push(i)
+    return true
+  })
   const composer = findComposerRegion(nonEmpty)
   if (!composer) return null
   const aboveRows = ABOVE_ROWS_BY_BRAND[brand] ?? 0
   const above =
     aboveRows > 0 ? nonEmpty.slice(Math.max(0, composer.top - aboveRows), composer.top) : []
   const below = nonEmpty.slice(composer.bottom + 1, composer.bottom + 1 + MAX_BELOW_ROWS)
-  const line = matcher({ above, below })
+  const topRow = rowIndices[composer.top] ?? 0
+  const adjacentAbove = rows.slice(Math.max(0, topRow - aboveRows), topRow)
+  const line = matcher({ above, below, adjacentAbove })
   return line ? { brand, line: line.trim() } : null
 }
 

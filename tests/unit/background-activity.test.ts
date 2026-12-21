@@ -32,13 +32,48 @@ const kimiScreen = (above: string[], statusRow: string): string =>
 const claudeScreen = (above: string[], footer: string[]): string =>
   screen([...above, RULE, '❯ ', RULE, ...footer])
 
-const renderHeadless = async (lines: string[]) => {
-  const term = new Terminal({ cols: 100, rows: 30, allowProposedApi: true })
+const renderHeadless = async (lines: string[], cols = 100) => {
+  const term = new Terminal({ cols, rows: 30, allowProposedApi: true })
   await new Promise<void>((resolve) => term.write(`\x1b[2J\x1b[H${screen(lines)}`, resolve))
   return { term, viewport: extractHeadlessViewportText(term) }
 }
 
 describe('detectBackgroundActivity', () => {
+  it.each([
+    [41, ['✻ Waiting for 1 background agent to finish']],
+    [43, ['✻ Waiting for 12 dynamic workflows to finish']],
+    [41, ['✻ Waiting for 1 background agent', '  to finish']],
+  ])('keeps complete Claude waiting rows at %i cols blocked for sleep and ready for input', async (cols, waiting) => {
+    const rule = '─'.repeat(cols)
+    const { term, viewport } = await renderHeadless(
+      [...waiting, rule, '❯ ', rule, '  ? for shortcuts'],
+      cols
+    )
+    try {
+      expect(analyzeRenderedScreen(viewport, caps('claude'))).toEqual({
+        prompt: null,
+        busy: false,
+        ready: true,
+      })
+      expect(hasBackgroundActivity(viewport, caps('claude'))).toBe(true)
+    } finally {
+      term.dispose()
+    }
+  })
+
+  it.each([
+    ['⏺ Waiting for 1 background agent', '  to finish'],
+    ['✻ Waiting for 1 background agent', '  to finish the build'],
+    ['✻ Waiting for 1 background agent', '  to fin'],
+    ['✻ Waiting for 1 background agent', '', '  to finish'],
+    ['✻ Waiting for 1 background agent', '  to finish', ''],
+    ['✻ Waiting for 1 background agent', '  to finish', '⏺ New turn output.'],
+  ])('ignores historical, incomplete or unrelated Claude waiting rows (%s)', (...waiting) => {
+    expect(
+      hasBackgroundActivity(claudeScreen(waiting, ['  ? for shortcuts']), caps('claude'))
+    ).toBe(false)
+  })
+
   it('covers every built-in public CLI brand (drift guard)', () => {
     expect([...SUPPORTED_BACKGROUND_ACTIVITY_BRANDS].sort()).toEqual(
       Object.keys(PUBLIC_CLI_CAPABILITIES).sort()
@@ -290,7 +325,7 @@ describe('detectBackgroundActivity', () => {
       qwenScreen(['  ? for shortcuts · 1 task done   67% context used']),
       qwenScreen(['  ? for shortcuts · 2 tasks done   67% context used']),
       qwenScreen(['  ? for shortcuts · 1 local agent paused   67% context used']),
-      qwenScreen(['  ? for shortcuts', '  main', '  ✔ researcher: scan repo ▶ 5s']),
+      qwenScreen(['  ? for shortcuts', '  main', '  √ researcher: scan repo ▶ 5s']),
       qwenScreen(['  ? for shortcuts   67% context used'], ['  · 1 shell, 1 local agent']),
     ]
     for (const sample of inactive) {
