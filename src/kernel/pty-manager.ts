@@ -350,26 +350,28 @@ export class PtyManager {
       if (!node) throw new Error(`Node not found: ${nodeId}`)
       const guard = this.lifecycle.beginStart(nodeId)
       const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
-      const launchAndStart = () => {
-        if (!guard.isCurrent()) return Promise.resolve()
-        const current = this.db.getNode(nodeId)
-        if (!current) throw new Error(`Node not found: ${nodeId}`)
-        const launch = buildLaunchWithTranscriptGuard(this.db, current, launchOptions)
-        if (blockSessionLaunchIfNeeded(this.db, current, launch, this.events)) {
-          this.lifecycle.clear(nodeId, guard.incarnation)
-          return Promise.resolve()
-        }
-        return this.startNodeProcess(current, launch, guard, options)
-      }
       const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
+      const launchAndStart = async (afterLock: boolean) => {
+        if (!guard.isCurrent()) return
+        const current = afterLock ? this.db.getNode(nodeId) : node
+        if (!current) throw new Error(`Node not found: ${nodeId}`)
+        const resolved = afterLock
+          ? buildLaunchWithTranscriptGuard(this.db, current, launchOptions)
+          : launch
+        if (blockSessionLaunchIfNeeded(this.db, current, resolved, this.events)) {
+          this.lifecycle.clear(nodeId, guard.incarnation)
+          return
+        }
+        await this.startNodeProcess(current, resolved, guard, options)
+      }
       const needsLock =
         Boolean(launch.capabilities?.resume_args) &&
         !launch.freshSessionId &&
         this.sessions.needsSameCwdStartupLock(node, launch)
       return this.lifecycle.trackStart(
         needsLock
-          ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, launchAndStart)
-          : launchAndStart()
+          ? this.sessions.withSameCwdStartupLock(nodeId, node.cwd, () => launchAndStart(true))
+          : launchAndStart(false)
       )
     })
   }

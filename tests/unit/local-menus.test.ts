@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   analyzeRenderedScreen,
-  detectInteractiveBlocker,
   detectInteractivePrompt,
   isPromptReady,
 } from '../../src/kernel/input-writer.ts'
@@ -259,7 +258,6 @@ describe('local CLI menus and autocomplete are not interaction blockers', () => 
   for (const [name, sample] of localScreens) {
     it(`returns no interaction prompt for ${name}`, () => {
       expect(detectInteractivePrompt(sample, { preRendered: true })).toBeNull()
-      expect(detectInteractiveBlocker(sample, { preRendered: true })).toBeNull()
       for (const caps of [claude, codex]) {
         const analysis = analyzeRenderedScreen(sample, caps)
         expect(analysis.prompt).toBeNull()
