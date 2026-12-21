@@ -26,16 +26,6 @@ pub fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-pub(super) fn random_uuid_v4() -> String {
-    let mut bytes = [0_u8; 16];
-    if getrandom::fill(&mut bytes).is_err() {
-        return random_hex_8();
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    to_hex(&bytes)
-}
-
 pub(super) fn random_hex_8() -> String {
     let mut bytes = [0_u8; 4];
     if getrandom::fill(&mut bytes).is_err() {

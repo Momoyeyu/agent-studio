@@ -222,35 +222,3 @@ export const resolveImagePaste = (input: ResolveImagePasteInput): ImagePasteActi
     }),
   }
 }
-
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
-const SAFE_PNG_NAME_RE = /^\d{8}-\d{6}-[a-z0-9]{4,16}\.png$/
-
-export const sanitizeClipboardTaskId = (raw: unknown): string | null => {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  return SAFE_ID_RE.test(trimmed) ? trimmed : null
-}
-
-export const buildClipboardImageFileName = (now = new Date(), randomPart?: string): string => {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  const cleaned = (randomPart ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, '')
-    .slice(0, 8)
-  const fallback = Math.floor(Math.random() * 0xffffffff)
-    .toString(16)
-    .padStart(8, '0')
-  const suffix = `${cleaned}${fallback}`.slice(0, Math.max(4, cleaned.length))
-  return `${stamp}-${suffix}.png`
-}
-
-export const buildClipboardImageRelativePath = (
-  taskId: string,
-  fileName: string
-): string | null => {
-  const safeTaskId = sanitizeClipboardTaskId(taskId)
-  if (!safeTaskId || !SAFE_PNG_NAME_RE.test(fileName)) return null
-  return `.agent-studio/tasks/${safeTaskId}/clipboard/${fileName}`
-}
