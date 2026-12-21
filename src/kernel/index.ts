@@ -150,13 +150,19 @@ const createNodeEnvProvider = (
 const openGuardedDatabase = (dbPath: string) => {
   const releaseLock = acquireKernelLock(dbPath)
   process.once('exit', releaseLock)
+  let db: StudioDb | undefined
   try {
     const { restoredFromBackup } = guardDatabaseBeforeOpen(dbPath)
-    const db = new StudioDb(dbPath, { resetActiveStatuses: true })
+    db = new StudioDb(dbPath, { resetActiveStatuses: true })
+    db.failPendingMessagesFromPreviousKernel()
     return { db, releaseLock, restoredFromBackup }
   } catch (error) {
-    process.off('exit', releaseLock)
-    releaseLock()
+    try {
+      db?.close()
+    } finally {
+      process.off('exit', releaseLock)
+      releaseLock()
+    }
     throw error
   }
 }
