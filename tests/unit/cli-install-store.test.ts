@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { CliInstallJob } from '../../src/renderer/src/cli-install-types.ts'
 import {
   describeCliInstallOutcome,
   resolveCliInstallButtonState,
@@ -12,7 +11,7 @@ import {
   dispatchStudioEvent,
   type StoreEventHandlers,
 } from '../../src/renderer/src/store-events.ts'
-import type { CommandPreset } from '../../src/shared/types.ts'
+import type { CliInstallJob, CommandPreset } from '../../src/shared/types.ts'
 
 const job = (overrides: Partial<CliInstallJob> = {}): CliInstallJob => ({
   preset_id: 'kimi',

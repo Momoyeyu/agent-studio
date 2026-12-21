@@ -2,6 +2,8 @@ import type {
   AgentNode,
   ChatHistoryPage,
   ChatSubscribeResult,
+  CliInstallAction,
+  CliInstallJob,
   CommandPreset,
   CommandPresetInput,
   CreateProjectInput,
@@ -29,7 +31,6 @@ import type {
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
-import type { CliInstallAction, CliInstallJob } from '../cli-install-types.ts'
 
 export type KernelRpcCall = <T>(method: string, body?: Record<string, unknown>) => Promise<T>
 
