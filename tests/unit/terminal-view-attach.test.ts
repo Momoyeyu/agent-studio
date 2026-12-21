@@ -190,7 +190,7 @@ import {
 } from '../../src/renderer/src/components/terminal-view-attach.ts'
 import { clearReadSurface, isNodeVisibleAtBottom } from '../../src/renderer/src/read-state.ts'
 
-const mountHarness = (visible: boolean) => {
+const mountHarness = (visible: boolean, previousRefs?: TerminalRefs) => {
   let isVisible = visible
   const container = {
     get clientWidth() {
@@ -205,7 +205,7 @@ const mountHarness = (visible: boolean) => {
     },
     replaceChildren: vi.fn(),
   }
-  const refs: TerminalRefs = {
+  const refs: TerminalRefs = previousRefs ?? {
     sessionsRef: { current: new Map() },
     activeIdRef: { current: NODE_ID },
     activeWebglSessionRef: { current: null },
@@ -215,6 +215,7 @@ const mountHarness = (visible: boolean) => {
     hydrateActiveRef: { current: null },
     lruClockRef: { current: 0 },
   }
+  refs.activeIdRef.current = NODE_ID
   const options: ActiveTerminalOptions = {
     nodeId: NODE_ID,
     node: null,
@@ -337,7 +338,7 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     first.detach()
 
     harness.stage.width = 1600
-    const second = mountHarness(true)
+    const second = mountHarness(true, first.refs)
     const session = second.refs.sessionsRef.current.get(NODE_ID)
     // Stale sessions rehydrate their snapshot, but the PTY gets the new Stage size right away.
     expect(harness.api.terminalResize).toHaveBeenLastCalledWith(
@@ -359,11 +360,14 @@ describe('attachActiveTerminal Stage size sync across Chat and Terminal views', 
     first.detach()
 
     harness.stage.width = 1440
-    const second = mountHarness(true)
+    const second = mountHarness(true, first.refs)
     const session = second.refs.sessionsRef.current.get(NODE_ID)
     harness.api.terminalResize.mockClear()
 
     // Old in-flight hydration finishes at its narrow 70-col serialized snapshot size.
+    harness.finishHydration(70)
+    expect(session?.hydrating).toBe(true)
+    // Its completion must trigger a new request that covers the gap while detached.
     harness.finishHydration(70)
     harness.flushFrames()
 

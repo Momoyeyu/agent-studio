@@ -41,6 +41,7 @@ vi.mock('@xterm/addon-fit', () => ({
 }))
 
 const flushTerm = (term: Terminal) => new Promise<void>((resolve) => term.write('', resolve))
+const firstLine = (term: Terminal) => term.buffer.active.getLine(0)?.translateToString(true)
 
 const MODE_QUERY = '\u001b[?2004$p'
 const ENABLE_BRACKETED_PASTE = '\u001b[?2004h'
@@ -112,6 +113,7 @@ const createHarness = () => {
       expect(index).toBeGreaterThanOrEqual(0)
       histories.splice(index, 1)[0]!.resolve(value)
       await Promise.resolve()
+      await flushTerm(session.term)
       await flushTerm(session.term)
     },
     flushFrames() {
@@ -202,6 +204,86 @@ describe('cached terminal subscriptions', () => {
       old.term.input('late', true)
       replacement.term.input('current', true)
       expect(api.terminalInput.mock.calls).toEqual([['A', 'current']])
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it.each(['before', 'after'])('rehydrates when old history returns %s revisit', async (order) => {
+    const h = createHarness()
+    try {
+      const a = h.select('A')
+      const b = h.select('B')
+      await h.finishHistory(b, snapshot('B', 1))
+      if (order === 'before') await h.finishHistory(a, snapshot('OLD', 3))
+
+      // A produced "-MID" while unsubscribed. The previous history request predates this gap.
+      expect(h.select('A')).toBe(a)
+      a.pendingChunks.push({ data: 'ID', endCharOffset: 7 })
+      if (order === 'after') await h.finishHistory(a, snapshot('OLD', 3))
+      expect(h.histories.map((history) => history.nodeId)).toEqual(['A'])
+      expect(a.hydrating).toBe(true)
+
+      // Live frames received during the new request overlap the snapshot and each other.
+      a.pendingChunks.push({ data: 'ID!', endCharOffset: 8 }, { data: '!', endCharOffset: 8 })
+      await h.finishHistory(a, {
+        ...snapshot(`OLD-MID${ENABLE_BRACKETED_PASTE}`, 7),
+        kitty_state: {
+          main_flags: 7,
+          main_stack: [],
+          alt_flags: 0,
+          alt_stack: [],
+          alt_active: false,
+        },
+      })
+      expect(h.histories).toHaveLength(0)
+      expect(a.hydrated).toBe(true)
+      expect(a.stale).toBe(false)
+      expect(a.term.cols).toBe(144)
+      expect(a.kitty.flags).toBe(7)
+      expect(firstLine(a.term)).toBe('OLD-MID!')
+      expect(a.consumedCharOffset).toBe(8)
+
+      // The renderer's Kitty encoder agrees with the restored state; kernel answered the query.
+      const parserReply = vi.fn()
+      const stop = a.term.onData(parserReply)
+      a.term.write('\u001b[?u')
+      await flushTerm(a.term)
+      expect(parserReply).toHaveBeenCalledExactlyOnceWith('\u001b[?7u')
+      expect(api.terminalInput).not.toHaveBeenCalled()
+      stop.dispose()
+
+      enqueueTerminalWrite(a, { data: '!', endCharOffset: 8 })
+      enqueueTerminalWrite(a, { data: '?', endCharOffset: 9 })
+      h.flushFrames()
+      await flushTerm(a.term)
+      expect(firstLine(a.term)).toBe('OLD-MID!?')
+      expect(a.consumedCharOffset).toBe(9)
+      expect(a.queuedEndOffset).toBe(9)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('repulls the new kernel history after an old-boot snapshot returns on revisit', async () => {
+    const h = createHarness()
+    try {
+      const a = h.select('A')
+      const b = h.select('B')
+      await h.finishHistory(b, snapshot('B', 1))
+      h.refs.kernelBootIdRef.current = 'boot-2'
+
+      expect(h.select('A')).toBe(a)
+      await h.finishHistory(a, snapshot('\u001b[=7;1uold session', 500_000))
+      expect(h.histories.map((history) => history.nodeId)).toEqual(['A'])
+
+      a.pendingChunks.push({ data: 'fresh!', endCharOffset: 6 })
+      await h.finishHistory(a, { ...snapshot('fresh', 5), boot_id: 'boot-2', kitty_flags: 0 })
+      expect(a.bootId).toBe('boot-2')
+      expect(a.kitty.flags).toBe(0)
+      expect(firstLine(a.term)).toBe('fresh!')
+      expect(a.consumedCharOffset).toBe(6)
+      expect(a.queuedEndOffset).toBe(6)
     } finally {
       h.dispose()
     }
