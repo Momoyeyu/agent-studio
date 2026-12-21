@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite'
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { closeStaleOpenSegments, syncBoundSessionSegment } from './db-session-segments.ts'
@@ -58,59 +57,6 @@ const releaseOtherSessionHolders = (db: StudioDb, nodeId: string, sessionId: str
     'UPDATE recovery_entries SET session_id = NULL, updated_at = ? WHERE node_id != ? AND session_id = ?'
   ).run(now, nodeId, sessionId)
   for (const row of cleared) closeForeignOpenSegments(db.db, String(row.id), now)
-}
-
-export const migrateSessionIssue = (db: DatabaseSync): void => {
-  const cols = db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
-  if (!cols.some((col) => col.name === 'session_issue')) {
-    db.exec('ALTER TABLE nodes ADD COLUMN session_issue TEXT')
-  }
-  if (!cols.some((col) => col.name === 'session_issue_detail')) {
-    db.exec('ALTER TABLE nodes ADD COLUMN session_issue_detail TEXT')
-  }
-  if (!cols.some((col) => col.name === 'user_stopped')) {
-    db.exec('ALTER TABLE nodes ADD COLUMN user_stopped INTEGER NOT NULL DEFAULT 0')
-  }
-  if (!cols.some((col) => col.name === 'keep_awake')) {
-    db.exec('ALTER TABLE nodes ADD COLUMN keep_awake INTEGER NOT NULL DEFAULT 0')
-  }
-  db.prepare('UPDATE nodes SET user_stopped = 0 WHERE user_stopped != 0').run()
-}
-
-export const migrateUniqueNodeSession = (db: StudioDb): void => {
-  try {
-    db.transaction(() => {
-      db.prepare("UPDATE nodes SET session_id = NULL WHERE session_id = ''").run()
-      const active = db
-        .prepare(
-          `SELECT n.id AS id, n.session_id AS session_id,
-             (SELECT MIN(s.started_at) FROM node_session_segments s WHERE s.session_id = n.session_id) AS first_segment_at
-           FROM nodes n
-           WHERE n.status != 'stopped' AND n.session_id IS NOT NULL
-           ORDER BY (first_segment_at IS NULL) ASC, first_segment_at ASC, n.created_at ASC, n.id ASC`
-        )
-        .all() as Array<{ id: string; session_id: string }>
-      const keepers = new Set<string>()
-      const conflictStmt = db.prepare(
-        "UPDATE nodes SET status = 'stopped', session_issue = 'owner_conflict', updated_at = ? WHERE id = ?"
-      )
-      const now = Date.now()
-      for (const row of active) {
-        if (!row.session_id) continue
-        if (keepers.has(row.session_id)) conflictStmt.run(now, row.id)
-        else keepers.add(row.session_id)
-      }
-    })
-  } catch {
-    // Never block startup on a metadata repair; CREATE UNIQUE INDEX is best-effort below.
-  }
-  try {
-    db.db.exec(
-      "CREATE UNIQUE INDEX IF NOT EXISTS idx_nodes_active_session_unique ON nodes(session_id) WHERE session_id IS NOT NULL AND status != 'stopped'"
-    )
-  } catch {
-    // If dedup could not complete, the conditional claim path still enforces single ownership.
-  }
 }
 
 export const claimNodeSession = (

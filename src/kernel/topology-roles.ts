@@ -26,7 +26,7 @@ const ROLE_FROM_TOPOLOGY = `CASE WHEN EXISTS (
   SELECT 1 FROM nodes child WHERE child.parent_id = nodes.id
 ) THEN 'leader' ELSE 'worker' END`
 
-export const normalizeTopologyRoles = (db: TopologyDb): void => {
+export const normalizeTopologyRoles = (db: Pick<TopologyDb, 'prepare'>): void => {
   db.prepare(
     `UPDATE nodes SET role = ${ROLE_FROM_TOPOLOGY} WHERE role != ${ROLE_FROM_TOPOLOGY}`
   ).run()
