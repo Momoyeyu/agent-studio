@@ -60,13 +60,32 @@ fn resolves_task_storage_dir_from_snapshot_with_home_fallback() {
 fn persists_into_home_or_custom_storage_without_gitignore_or_relative_path() {
     let dir = TempDir::new();
     let temp = dir.0.join("temp");
-    let beta_home = dir.0.join("home/.agent-studio-beta");
+    let os_home = dir.0.join("home");
+    let stable_home = preset_home(ReleaseChannel::Stable, None, &os_home);
+    let beta_home = preset_home(ReleaseChannel::Beta, None, &os_home);
     let custom_dir = dir.0.join("elsewhere/task-store");
-    for storage_dir in [beta_home.join("tasks/t-1"), custom_dir.clone()] {
+    let custom_dot_home = preset_home(
+        ReleaseChannel::Stable,
+        Some(
+            dir.0
+                .join("elsewhere/.agent-studio")
+                .to_str()
+                .expect("utf8"),
+        ),
+        &os_home,
+    );
+    let cases = [
+        (&stable_home, stable_home.join("tasks/t-1")),
+        (&beta_home, beta_home.join("tasks/t-1")),
+        (&custom_dir, custom_dir.clone()),
+        (&custom_dot_home, custom_dot_home.join("tasks/t-1")),
+    ];
+    for (studio_home, storage_dir) in cases {
         let result = persist_clipboard_image(
             &PNG,
             Some("t-1"),
             &|_| Some(storage_dir.clone()),
+            studio_home,
             &temp,
             Some(fixed_time()),
         )
@@ -79,34 +98,100 @@ fn persists_into_home_or_custom_storage_without_gitignore_or_relative_path() {
             Some(storage_dir.join("clipboard").as_path())
         );
         assert_eq!(std::fs::read(&file_path).expect("bytes"), PNG);
+        assert!(
+            !studio_home.join(".gitignore").exists(),
+            "{studio_home:?} must not get a .gitignore"
+        );
     }
-    assert!(!dir.0.join("home/.agent-studio-beta/.gitignore").exists());
-    assert!(!dir.0.join("home/.agent-studio/.gitignore").exists());
-    assert!(!dir.0.join("home/.agent-studio").exists());
     assert!(!dir.0.join(".agent-studio").exists());
-    assert!(!dir.0.join("elsewhere/.agent-studio").exists());
+
+    // Under the Stable home, a real legacy `<repo>/.agent-studio/tasks/<id>` still keeps `.gitignore`
+    // and the repo-relative `@` mention path.
+    let repo = dir.0.join("repo");
+    let legacy_dir = repo.join(".agent-studio/tasks/t-1");
+    let legacy = persist_clipboard_image(
+        &PNG,
+        Some("t-1"),
+        &|_| Some(legacy_dir.clone()),
+        &stable_home,
+        &temp,
+        Some(fixed_time()),
+    )
+    .expect("persist legacy");
+    let saved_name = Path::new(legacy.file_path.as_deref().expect("file path"))
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("name");
+    assert_eq!(
+        legacy.relative_path.as_deref(),
+        Some(format!(".agent-studio/tasks/t-1/clipboard/{saved_name}").as_str())
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join(".agent-studio/.gitignore")).expect("gitignore"),
+        "*\n"
+    );
 }
 
 #[test]
 fn legacy_project_root_requires_agent_studio_tasks_id_under_non_root() {
+    let stable_home = Path::new("/home/dev/.agent-studio");
     assert_eq!(
-        legacy_project_root(Path::new("/repo/.agent-studio/tasks/t-1"), "t-1"),
+        legacy_project_root(
+            Path::new("/repo/.agent-studio/tasks/t-1"),
+            "t-1",
+            stable_home
+        ),
         Some(Path::new("/repo"))
     );
     assert_eq!(
-        legacy_project_root(Path::new("/repo/.agent-studio/tasks/t-2"), "t-1"),
+        legacy_project_root(
+            Path::new("/repo/.agent-studio/tasks/t-2"),
+            "t-1",
+            stable_home
+        ),
         None
     );
     assert_eq!(
-        legacy_project_root(Path::new("/home/dev/.agent-studio-beta/tasks/t-1"), "t-1"),
+        legacy_project_root(
+            Path::new("/home/dev/.agent-studio/tasks/t-1"),
+            "t-1",
+            stable_home
+        ),
+        None,
+        "Stable's own home is centralized storage, not a legacy project root"
+    );
+    assert_eq!(
+        legacy_project_root(
+            Path::new("/home/dev/.agent-studio/tasks/t-1"),
+            "t-1",
+            Path::new("/home/dev/./.agent-studio/")
+        ),
+        None,
+        "home comparison is lexical-normalized"
+    );
+    assert_eq!(
+        legacy_project_root(
+            Path::new("/srv/.agent-studio/tasks/t-1"),
+            "t-1",
+            Path::new("/srv/.agent-studio")
+        ),
+        None,
+        "custom AGENT_STUDIO_HOME ending in .agent-studio is centralized storage"
+    );
+    assert_eq!(
+        legacy_project_root(
+            Path::new("/home/dev/.agent-studio-beta/tasks/t-1"),
+            "t-1",
+            Path::new("/home/dev/.agent-studio-beta")
+        ),
         None
     );
     assert_eq!(
-        legacy_project_root(Path::new("/home/dev/tasks/t-1"), "t-1"),
+        legacy_project_root(Path::new("/home/dev/tasks/t-1"), "t-1", stable_home),
         None
     );
     assert_eq!(
-        legacy_project_root(Path::new("/.agent-studio/tasks/t-1"), "t-1"),
+        legacy_project_root(Path::new("/.agent-studio/tasks/t-1"), "t-1", stable_home),
         None,
         "filesystem root is never a project root"
     );

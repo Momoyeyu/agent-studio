@@ -70,6 +70,7 @@ pub fn read_clipboard_image(
         &png,
         task_id,
         &resolve_storage_dir,
+        &studio_home,
         &temp_dir,
         OffsetDateTime::now_local().ok(),
     )
@@ -156,6 +157,7 @@ pub fn persist_clipboard_image(
     png_bytes: &[u8],
     task_id: Option<&str>,
     resolve_storage_dir: &dyn Fn(&str) -> Option<PathBuf>,
+    studio_home: &Path,
     temp_dir: &Path,
     now: Option<OffsetDateTime>,
 ) -> Result<ClipboardImageResult, String> {
@@ -164,9 +166,13 @@ pub fn persist_clipboard_image(
     }
     let file_name = build_clipboard_image_file_name(now.unwrap_or_else(OffsetDateTime::now_utc));
     if let Some(safe_task_id) = sanitize_clipboard_task_id(task_id) {
-        if let Some(saved) =
-            try_persist_in_task_storage(png_bytes, &safe_task_id, &file_name, resolve_storage_dir)
-        {
+        if let Some(saved) = try_persist_in_task_storage(
+            png_bytes,
+            &safe_task_id,
+            &file_name,
+            resolve_storage_dir,
+            studio_home,
+        ) {
             return Ok(saved);
         }
     }
@@ -186,6 +192,7 @@ fn try_persist_in_task_storage(
     task_id: &str,
     file_name: &str,
     resolve_storage_dir: &dyn Fn(&str) -> Option<PathBuf>,
+    studio_home: &Path,
 ) -> Option<ClipboardImageResult> {
     let raw_dir = resolve_storage_dir(task_id)?;
     if raw_dir.as_os_str().is_empty() {
@@ -196,7 +203,7 @@ fn try_persist_in_task_storage(
     let clipboard_dir = normalize_lexically(&storage_dir.join("clipboard"));
     // Only legacy `<repo>/.agent-studio/tasks/<id>` roots keep `.gitignore` protection and a
     // repo-relative `@` mention path; studio-home storage is outside user repositories.
-    let relative_path = match legacy_project_root(&storage_dir, task_id) {
+    let relative_path = match legacy_project_root(&storage_dir, task_id, studio_home) {
         Some(project_root) => {
             ensure_studio_gitignore(project_root).ok()?;
             Some(build_clipboard_image_relative_path(task_id, file_name)?)
@@ -213,7 +220,15 @@ fn try_persist_in_task_storage(
     })
 }
 
-fn legacy_project_root<'a>(storage_dir: &'a Path, task_id: &str) -> Option<&'a Path> {
+fn normalized_home_root(studio_home: &Path) -> Option<PathBuf> {
+    (!studio_home.as_os_str().is_empty()).then(|| normalize_lexically(&absolutize(studio_home)))
+}
+
+fn legacy_project_root<'a>(
+    storage_dir: &'a Path,
+    task_id: &str,
+    studio_home: &Path,
+) -> Option<&'a Path> {
     if storage_dir.file_name().and_then(|name| name.to_str()) != Some(task_id) {
         return None;
     }
@@ -223,6 +238,11 @@ fn legacy_project_root<'a>(storage_dir: &'a Path, task_id: &str) -> Option<&'a P
     }
     let studio_dir = tasks_dir.parent()?;
     if studio_dir.file_name().and_then(|name| name.to_str()) != Some(".agent-studio") {
+        return None;
+    }
+    // Stable's default home (`~/.agent-studio`) and custom homes ending in `.agent-studio` are
+    // centralized storage, not a repository checkout.
+    if normalized_home_root(studio_home).as_deref() == Some(studio_dir) {
         return None;
     }
     let project_root = studio_dir.parent()?;
@@ -352,8 +372,7 @@ pub fn is_managed_clipboard_image_path(
     let Some(storage_root) = tasks_dir.parent() else {
         return false;
     };
-    let home_root = (!studio_home.as_os_str().is_empty())
-        .then(|| normalize_lexically(&absolutize(studio_home)));
+    let home_root = normalized_home_root(studio_home);
     Some(storage_root) == home_root.as_deref()
         || storage_root.file_name().and_then(|name| name.to_str()) == Some(".agent-studio")
 }
