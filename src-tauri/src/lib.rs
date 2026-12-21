@@ -13,7 +13,6 @@ pub mod process_util;
 pub mod quit;
 pub mod release_channel;
 pub mod window;
-pub mod window_state;
 
 #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
 use std::io::Write;
@@ -30,7 +29,6 @@ use kernel_proc::{
 use notify::ClickQueue;
 use quit::QuitState;
 use release_channel::ReleaseIdentity;
-use window_state::WindowFocusState;
 
 pub fn run() {
     #[cfg(not(debug_assertions))]
@@ -70,7 +68,6 @@ pub fn run() {
         .manage(Arc::clone(&kernel))
         .manage(click_queue)
         .manage(BadgePresenter::default())
-        .manage(WindowFocusState::default())
         .invoke_handler(tauri::generate_handler![
             commands::host_get_kernel_info,
             commands::host_get_app_info,
@@ -83,7 +80,6 @@ pub fn run() {
             commands::host_release_clipboard_image,
             commands::host_show_notification,
             commands::host_present_badge,
-            commands::host_report_window_focus,
             commands::host_sync_theme,
             commands::host_window_minimize,
             commands::host_window_toggle_maximize,
