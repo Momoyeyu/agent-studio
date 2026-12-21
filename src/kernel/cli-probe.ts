@@ -2,15 +2,13 @@ import { execFile } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, win32 as pathWin32, resolve } from 'node:path'
+import { tokenizeStartupCommand } from '../shared/cli-flags.ts'
 import { extractExecutableToken, installHintForBrand } from '../shared/cli-installation.ts'
 import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import {
   inferPresetFromStartupCommand,
   PUBLIC_CLI_CAPABILITIES,
   skipCommandEnvPrefix,
-  splitCommandLine,
-  truncateAtSeparator,
-  unwrapShellCommand,
 } from '../shared/presets.ts'
 import type { CommandPreset } from '../shared/types.ts'
 import { mergeEnvPath } from './paths.ts'
@@ -271,9 +269,8 @@ const isRelativePathToken = (token: string, platform: NodeJS.Platform): boolean 
 }
 
 const parseInlineEnv = (command: string): Record<string, string> => {
-  const tokens = truncateAtSeparator(unwrapShellCommand(splitCommandLine(command)))
   const inlineEnv: Record<string, string> = {}
-  skipCommandEnvPrefix(tokens, inlineEnv)
+  skipCommandEnvPrefix(tokenizeStartupCommand(command), inlineEnv)
   return inlineEnv
 }
 

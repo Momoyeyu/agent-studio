@@ -18,7 +18,13 @@ export const assertCliInstalledForStart = async (
 ): Promise<void> => {
   if (!cliAvailability) return
   try {
-    await cliAvailability.assertNodeLaunchable(node, launch)
+    await cliAvailability.assertNodeCliInstalled({
+      launch,
+      startupCommand: node.startup_command,
+      presets: [],
+      cwd: node.cwd,
+      label: node.preset_id,
+    })
   } catch (error) {
     lifecycle.clear(node.id, guard.incarnation)
     throw error

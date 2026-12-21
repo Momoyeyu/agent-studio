@@ -77,6 +77,8 @@ describe('CLI_INSTALL_HINTS', () => {
     expect(BUILTIN_PRESET_IDS.sort()).toEqual(
       ['agy', 'claude', 'codex', 'gemini', 'kimi', 'opencode', 'qwen'].sort()
     )
+    // Clean-room allowlist: only official vendor hosts and official public npm packages may ever
+    // appear; any other domain (e.g. an internal mirror or wrapper host) fails this guard.
     const officialHosts = new Set([
       'code.claude.com',
       'github.com',
@@ -84,14 +86,33 @@ describe('CLI_INSTALL_HINTS', () => {
       'antigravity.google',
       'opencode.ai',
     ])
+    const officialNpmPackages = new Set([
+      '@anthropic-ai/claude-code',
+      '@openai/codex',
+      '@google/gemini-cli',
+      '@moonshot-ai/kimi-code',
+      '@qwen-code/qwen-code',
+      'opencode-ai',
+    ])
+    const domainLikeRe =
+      /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|cn|ai|google|sh|internal|corp|local)\b/gi
     for (const id of BUILTIN_PRESET_IDS) {
       const hint = CLI_INSTALL_HINTS[id]
       if (!hint) throw new Error(`missing install hint for ${id}`)
       expect(hint, id).not.toMatch(/token|permissions/i)
-      const urls = hint.match(/https?:\/\/[^\s)]+/g) ?? []
+      const urls = hint.match(/https?:\/\/[^\s);|]+/g) ?? []
       expect(urls.length, id).toBeGreaterThan(0)
       for (const url of urls) {
         expect(officialHosts.has(new URL(url).host), `${id}: ${url}`).toBe(true)
+      }
+      for (const match of hint.matchAll(/npm install -g\s+(@?[\w./-]+)/g)) {
+        expect(officialNpmPackages.has(match[1] ?? ''), `${id}: ${match[1]}`).toBe(true)
+      }
+      const withoutUrls = hint.replace(/https?:\/\/[^\s);|]+/g, '')
+      for (const domain of withoutUrls.match(domainLikeRe) ?? []) {
+        expect(officialHosts.has(domain.toLowerCase()), `${id}: unexpected domain ${domain}`).toBe(
+          true
+        )
       }
     }
   })
@@ -232,13 +253,13 @@ describe('CliAvailability', () => {
       expect(byId.blank?.installed).toBe(true)
 
       await expect(
-        availability.assertPresetLaunchable({ preset: builtinClaude, presets: [builtinClaude] })
+        availability.assertNodeCliInstalled({ preset: builtinClaude, presets: [builtinClaude] })
       ).rejects.toMatchObject({
         code: CLI_NOT_INSTALLED_CODE,
         install_hint: CLI_INSTALL_HINTS.claude,
       })
       await expect(
-        availability.assertPresetLaunchable({ preset: alias, presets: [alias] })
+        availability.assertNodeCliInstalled({ preset: alias, presets: [alias] })
       ).resolves.toBeUndefined()
     }
   )
@@ -254,28 +275,28 @@ describe('CliAvailability', () => {
         platform: process.platform,
       })
       await expect(
-        availability.assertPresetLaunchable({
+        availability.assertNodeCliInstalled({
           startupCommand: `PATH=${bin}:$PATH mycli --go`,
           presets: [],
           cwd: bin,
         })
       ).resolves.toBeUndefined()
       await expect(
-        availability.assertPresetLaunchable({
+        availability.assertNodeCliInstalled({
           startupCommand: 'cd /tmp && missing-cli',
           presets: [],
           cwd: bin,
         })
       ).resolves.toBeUndefined()
       await expect(
-        availability.assertPresetLaunchable({
+        availability.assertNodeCliInstalled({
           startupCommand: 'PATH=$CUSTOM_BIN missing-cli',
           presets: [],
           cwd: bin,
         })
       ).resolves.toBeUndefined()
       await expect(
-        availability.assertPresetLaunchable({
+        availability.assertNodeCliInstalled({
           startupCommand: 'claude --resume',
           presets: [
             makePreset({
@@ -327,7 +348,7 @@ describe('CliAvailability', () => {
       expect((await availability.refreshPresets([codex])).presets[0]?.installed).toBe(false)
       writeExecutable(bin, 'codex')
       await expect(
-        availability.assertPresetLaunchable({ preset: codex, presets: [codex] })
+        availability.assertNodeCliInstalled({ preset: codex, presets: [codex] })
       ).resolves.toBeUndefined()
 
       // A slow earlier refresh must not overwrite a newer refresh result.
@@ -374,7 +395,7 @@ describe('CliAvailability', () => {
     })
     expect((await availability.refreshPresets([preset])).presets[0]?.installed).toBe(true)
     await expect(
-      availability.assertPresetLaunchable({ preset, presets: [preset] })
+      availability.assertNodeCliInstalled({ preset, presets: [preset] })
     ).resolves.toBeUndefined()
   })
 
@@ -392,7 +413,7 @@ describe('CliAvailability', () => {
       shellResolve,
     })
     const check = (startupCommand: string) =>
-      availability.assertPresetLaunchable({ startupCommand, presets: [], cwd: home })
+      availability.assertNodeCliInstalled({ startupCommand, presets: [], cwd: home })
     await expect(check('~/bin/home-cli --go')).resolves.toBeUndefined()
     await expect(check('$HOME/bin/missing --go')).resolves.toBeUndefined()
     await expect(check('(cd /work && missing-cli)')).resolves.toBeUndefined()
@@ -414,36 +435,27 @@ describe('CliAvailability', () => {
         shellResolve: vi.fn(async () => result),
       })
     await expect(
-      makeAvailability(true).assertPresetLaunchable({
+      makeAvailability(true).assertNodeCliInstalled({
         startupCommand: 'nvm use 22',
         presets: [],
         cwd: home,
       })
     ).resolves.toBeUndefined()
     await expect(
-      makeAvailability(null).assertPresetLaunchable({
+      makeAvailability(null).assertNodeCliInstalled({
         startupCommand: 'rc-wrapper --go',
         presets: [],
         cwd: home,
       })
     ).resolves.toBeUndefined()
     await expect(
-      makeAvailability(false).assertNodeLaunchable(
-        {
-          id: 'n-1',
-          preset_id: 'team-claude',
-          startup_command: 'missing-wrapper --other',
-          cwd: home,
-        } as never,
-        {
-          command: '/bin/sh',
-          args: ['-lic', 'missing-wrapper --other'],
-          env: {},
-          brand: 'claude',
-          capabilities: PUBLIC_CLI_CAPABILITIES.claude ?? null,
-          freshSessionId: null,
-        }
-      )
+      makeAvailability(false).assertNodeCliInstalled({
+        launch: { command: '/bin/sh', env: {}, brand: 'claude' },
+        startupCommand: 'missing-wrapper --other',
+        presets: [],
+        cwd: home,
+        label: 'team-claude',
+      })
     ).rejects.toMatchObject({
       code: CLI_NOT_INSTALLED_CODE,
       install_hint: CLI_INSTALL_HINTS.claude,
