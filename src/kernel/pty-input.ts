@@ -131,10 +131,8 @@ export class PtyInputController {
         hasPendingScreen: () =>
           liveNode.headlessWritesPending > 0 || liveNode.headlessChunks.length > 0,
         hasHumanInput: () => hasProtectedInput(liveNode),
-        hasScreenDraft: () => {
-          const draft = probeComposerDraft(liveNode.headless)
-          return draft.hasDraft && draft.reason !== 'queued'
-        },
+        hasScreenDraft: () =>
+          probeComposerDraft(liveNode.headless, { composerOnly: true }).hasDraft,
         isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
         onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.live, liveNode)) return

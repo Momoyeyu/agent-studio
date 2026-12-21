@@ -214,7 +214,7 @@ export class StudioService {
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
-      nodes,
+      nodes: nodes.map((node) => this.pty.presentNode(node)),
       presets: presetAvailability.decoratePresets(this.cliAvailability, rawPresets),
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
@@ -725,7 +725,7 @@ export class StudioService {
     }
     const updated = this.requireNode(node.id)
     this.emit.nodes(node.task_id)
-    return updated
+    return this.pty.presentNode(updated)
   }
 
   async restartNode(
@@ -838,7 +838,7 @@ export class StudioService {
       }
     }
     return nodes.map((n) => ({
-      ...n,
+      ...this.pty.presentNode(n),
       children_count: childCounts ? (childCounts.get(n.id) ?? 0) : this.db.countChildren(n.id),
       live: this.pty.isLive(n.id),
       pending_interaction: this.interactions.get(n.id) ?? null,
@@ -851,7 +851,7 @@ export class StudioService {
     return nodes.map((node) => ({
       node_id: node.id,
       name: node.name,
-      status: node.status,
+      status: this.pty.presentNode(node).status,
       output: this.pty.peek(node, lines, rootDir),
     }))
   }

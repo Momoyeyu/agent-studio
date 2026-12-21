@@ -89,6 +89,7 @@ export const createLiveNode = (
     hasPtyOutput: false,
     ...initialStreamState(),
     status: 'starting',
+    claudeWaiting: false,
     totalCharOffset: init.initialOffset,
     logPath: init.logPath,
     userStopped: false,

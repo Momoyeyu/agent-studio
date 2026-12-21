@@ -10,11 +10,11 @@ import type { PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
 import { analyzeInputScreen, normalizeScreenLines } from './interaction-prompt.ts'
 
+export type { InteractivePromptMatch } from './interaction-labels.ts'
 export {
   analyzeRenderedScreen,
   detectInteractiveBlocker,
   detectInteractivePrompt,
-  type InteractivePromptMatch,
   isAgentBusyScreen,
   isPromptReady,
 } from './interaction-prompt.ts'
@@ -30,6 +30,8 @@ const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines p
 const IDLE_FAST_TURN_GRACE_MS = 200
 const SCREEN_PENDING = '终端画面正在刷新'
 const LOCAL_MENU = '终端设置菜单'
+const hasTurnToInterrupt = ({ busy, claudeWaiting }: { busy: boolean; claudeWaiting: boolean }) =>
+  busy || claudeWaiting
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
@@ -73,7 +75,7 @@ export interface SubmitPromptNowOptions {
   // Check for interactive dialogs before paste and before the submit key without the verify sleep.
   guardBlocker?: boolean
   beforePaste?: (screen: ReturnType<NodeInputWriter['screenState']>) => string | null
-  beforeSubmit?: () => string | null
+  beforeSubmit?: (screen: ReturnType<NodeInputWriter['screenState']>) => string | null
 }
 
 export interface SubmitPromptNowResult {
@@ -477,7 +479,9 @@ export class NodeInputWriter {
         submitKey = await options.resolveSubmitKey()
       }
       if (guardBlocker) await this.target.syncScreen?.()
-      const blocker = (guardBlocker ? this.currentBlocker() : null) ?? options.beforeSubmit?.()
+      const submitScreen = guardBlocker || options.beforeSubmit ? this.screenState() : null
+      const blocker =
+        submitScreen?.blocker ?? (submitScreen ? options.beforeSubmit?.(submitScreen) : null)
       if (blocker || !submitKey) return { blockedBy: blocker ?? '交互确认弹窗', pasted: true }
       beforeEnterLen = this.target.getOutputLength()
       if (!this.writeKey(submitKey)) return { blockedBy: '终端已停止', pasted: true }
@@ -529,9 +533,9 @@ export class NodeInputWriter {
   private async waitUntilNotBusy(timeoutMs: number): Promise<'settled' | 'blocked' | 'busy'> {
     const deadline = Date.now() + Math.max(0, timeoutMs)
     while (this.target.isAlive()) {
-      const { blocker, busy } = await this.settledScreenState()
-      if (blocker) return 'blocked'
-      if (!busy) return 'settled'
+      const screen = await this.settledScreenState()
+      if (screen.blocker) return 'blocked'
+      if (!hasTurnToInterrupt(screen)) return 'settled'
       if (Date.now() >= deadline) return 'busy'
       await sleep(80)
     }
@@ -549,11 +553,11 @@ export class NodeInputWriter {
       if (!this.target.isAlive()) return 'not_running'
       // Never inject Esc into trust/permission/question dialogs (it can deny or exit the CLI).
       if (state.blocker) return 'blocked'
-      if (!state.busy && options.assumeBusy?.()) {
+      if (!hasTurnToInterrupt(state) && options.assumeBusy?.()) {
         // A fast turn may have finished before its busy frame painted; wait briefly for busy
         // evidence so an already-idle prompt never receives Esc (or OpenCode's double Esc).
         const deadline = Date.now() + IDLE_FAST_TURN_GRACE_MS
-        while (this.target.isAlive() && !state.busy && Date.now() < deadline) {
+        while (this.target.isAlive() && !hasTurnToInterrupt(state) && Date.now() < deadline) {
           await sleep(40)
           state = await this.settledScreenState()
           if (state.blocker) return 'blocked'
@@ -564,7 +568,7 @@ export class NodeInputWriter {
       // may just be in a busy-detection gap (spinner redraw or scrolled off), so still Esc it.
       const idleAtComposer =
         state.ready || (options.hasRunningTurn?.() !== true && state.promptRegion)
-      if (!state.busy && idleAtComposer) return 'already_idle'
+      if (!hasTurnToInterrupt(state) && idleAtComposer) return 'already_idle'
       const capability = resolveInterruptCapability(this.capabilities)
       const timeoutMs = capability.stop_timeout_ms ?? DEFAULT_STOP_TIMEOUT_MS
       if (!(await this.sendInterruptKeys(capability)))
@@ -573,7 +577,7 @@ export class NodeInputWriter {
       if (settled === 'busy' && capability.stop_keys.length === 1) {
         const now = await this.settledScreenState()
         if (now.blocker) return 'blocked'
-        if (now.busy) {
+        if (hasTurnToInterrupt(now)) {
           if (!(await this.sendInterruptKeys(capability)))
             return this.target.isAlive() ? 'blocked' : 'not_running'
           settled = await this.waitUntilNotBusy(Math.min(2000, Math.max(500, timeoutMs / 2)))
