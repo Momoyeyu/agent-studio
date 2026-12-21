@@ -235,6 +235,63 @@ describe('shutdown and crash recovery snapshot integrity (P1-6)', () => {
     })
     expect(db.getRecoveryEntry(nodeB.id)).toMatchObject({ source: 'crash', session_id: 'sess-b' })
   })
+
+  it.each([
+    'n-a',
+    'n-b',
+  ])('preserves both shutdown entries after %s stops first, including on the next boot', (stoppedFirst) => {
+    const dir = makeDir('studio-crash-partial-')
+    const dbPath = join(dir, 'studio.db')
+    const seed = new StudioDb(dbPath)
+    const nodeA = seedNode(seed, dir, 'n-a', { status: 'running', session_id: 'sess-a' })
+    const nodeB = seed.createNode({
+      ...nodeA,
+      id: 'n-b',
+      name: 'n-b',
+      parent_id: 'n-a',
+      session_id: 'sess-b',
+    }).node
+    const failed = seed.createNode({
+      ...nodeA,
+      id: 'n-failed',
+      name: 'failed',
+      parent_id: 'n-a',
+      status: 'stopped',
+      session_id: null,
+    }).node
+    const projectId = seed.getTask('t-1')!.project_id
+    seed.replaceRecoveryEntries([
+      { ...makeRecoveryEntry(nodeA, projectId), needs_continue: true },
+      { ...makeRecoveryEntry(nodeB, projectId), needs_continue: true, state: 'starting' },
+      { ...makeRecoveryEntry(failed, projectId), state: 'failed', error: 'kept for retry' },
+    ])
+    seed.updateNode(stoppedFirst, { status: 'stopped' })
+    seed.close()
+
+    for (const boot of [1, 2]) {
+      const db = new StudioDb(dbPath, { resetActiveStatuses: true })
+      dbs.push(db)
+      expect(db.listRecoveryEntries()).toHaveLength(3)
+      for (const node of [nodeA, nodeB]) {
+        expect(db.getRecoveryEntry(node.id)).toMatchObject({
+          source: 'shutdown',
+          state: 'pending',
+          session_id: node.session_id,
+          needs_continue: true,
+        })
+        if (boot === 2) {
+          expect(db.claimRecoveryContinue(node.id)).toBe(true)
+          expect(db.claimRecoveryContinue(node.id)).toBe(false)
+        }
+      }
+      expect(db.getRecoveryEntry(failed.id)).toMatchObject({
+        state: 'failed',
+        error: 'kept for retry',
+      })
+      dbs.pop()
+      db.close()
+    }
+  })
 })
 
 describe('detected_model stickiness cleanup & brand-scoped env (P1-7)', () => {

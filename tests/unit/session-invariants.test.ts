@@ -5,6 +5,8 @@ import type { IPty } from '@lydell/node-pty'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
+import { ensureNodeSessionSegment } from '../../src/kernel/db-session-segments.ts'
+import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
@@ -26,6 +28,56 @@ afterEach(() => {
   vi.unstubAllEnvs()
   for (const db of dbs.splice(0)) db.close()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('explicit fresh session', () => {
+  it.each([
+    ['claude', 'claude --resume "@ID_A@" --model sonnet', 'claude --model sonnet'],
+    ['codex', 'codex resume @ID_A@ --model "model-name"', 'codex --model "model-name"'],
+    ['kimi', 'kimi --session="session_@ID_A@" --auto', 'kimi --auto'],
+  ])('strips %s recovery args while preserving the rest of the launch command', async (brand, input, expected) => {
+    const { db, pty, service } = setup()
+    const startupCommand = input.replace('@ID_A@', ID_A)
+    db.updateNode('n-a', { preset_id: brand, startup_command: startupCommand })
+    await service.restartNode('t-1', 'n-a')
+    expect(db.getNode('n-a')?.startup_command).toBe(startupCommand)
+
+    const fresh = await service.setNodeSession('t-1', 'n-a', null, false)
+    expect(fresh.startup_command).toBe(expected)
+    expect(buildNodeLaunch(db, fresh, { resume: true }).args.at(-1)).not.toContain(ID_A)
+    await pty.stopAll()
+  })
+
+  it.each([
+    'claude --resume @ID_A@ && echo done',
+    'bash -lc "claude --resume @ID_A@"',
+    'claude --resume @ID_A@;echo done',
+    'claude --session-id @ID_A@',
+  ])('rejects an unsafe fresh command before stopping its PTY', async (input) => {
+    const { db, pty, service } = setup()
+    await service.startNode('t-1', 'n-a')
+    const startupCommand = input.replace('@ID_A@', ID_A)
+    db.updateNode('n-a', { startup_command: startupCommand })
+
+    await expect(service.setNodeSession('t-1', 'n-a', null, true)).rejects.toThrow(
+      /请先修改自定义启动指令/
+    )
+    expect(pty.isLive('n-a')).toBe(true)
+    expect(db.getNode('n-a')).toMatchObject({ session_id: ID_A, startup_command: startupCommand })
+    await pty.stopAll()
+  })
+
+  it('rolls back command and binding together when creating the fresh segment fails', async () => {
+    const { db, service } = setup()
+    const startupCommand = 'claude --resume @ID_A@'.replace('@ID_A@', ID_A)
+    db.updateNode('n-a', { startup_command: startupCommand })
+    ensureNodeSessionSegment(db.db, db.getNode('n-a')!)
+    db.db.exec(
+      "CREATE TRIGGER reject_fresh_segment BEFORE INSERT ON node_session_segments BEGIN SELECT RAISE(ABORT, 'test rollback'); END"
+    )
+    await expect(service.setNodeSession('t-1', 'n-a', null)).rejects.toThrow('test rollback')
+    expect(db.getNode('n-a')).toMatchObject({ session_id: ID_A, startup_command: startupCommand })
+  })
 })
 
 const deferred = () => {

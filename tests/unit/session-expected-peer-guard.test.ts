@@ -182,7 +182,13 @@ describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear'
     const handle = arbiter.startCapture(db.getNode(b.id)!, {
       spec: PUBLIC_CLI_CAPABILITIES.codex?.session_capture,
       brand: 'codex',
-      preset: { id: 'codex', command: 'codex', args: [], env: { CODEX_HOME: home } },
+      preset: {
+        id: 'codex',
+        base_preset_id: null,
+        command: 'codex',
+        args: [],
+        env: { CODEX_HOME: home },
+      },
       startedAt: bLive.startedAt,
       initialSessionId: SESS_B_OLD,
       signal: ac.signal,

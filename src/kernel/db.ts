@@ -255,38 +255,31 @@ export class StudioDb {
         node: toNode(nodeRow),
       })
     )
-    if (rows.length === 0) return
+    if (rows.length === 0) {
+      this.markRecoveryPendingWhere(['starting'], 'pending')
+      return
+    }
 
     const now = Date.now()
     const continueGuardMs = 5 * 60 * 1000
-    const previousContinues = new Map<string, number | null>()
-    const pendingShutdown = new Map<string, RecoveryEntry>()
-    for (const r of this.prepare(
-      'SELECT node_id, continued_at, source, state FROM recovery_entries'
-    ).all() as Row[]) {
-      const id = String(r.node_id)
-      previousContinues.set(
-        id,
-        r.continued_at === null || r.continued_at === undefined ? null : Number(r.continued_at)
-      )
-      if (r.source === 'shutdown' && (r.state === 'pending' || r.state === 'starting')) {
-        const existing = this.getRecoveryEntry(id)
-        if (existing) pendingShutdown.set(id, existing)
+    const previous = new Map(this.listRecoveryEntries().map((entry) => [entry.node_id, entry]))
+    const entries = new Map<string, RecoveryEntry>()
+    for (const entry of previous.values()) {
+      if (entry.state === 'pending' || entry.state === 'starting') {
+        entries.set(entry.node_id, { ...entry, state: 'pending' })
       }
     }
-    const entries: RecoveryEntry[] = rows.map(({ node, project_id }) => {
-      // Keep nodes that already have a graceful-shutdown entry; backfill the rest after a crash
-      // mid-teardown (or a crash during recovery startup) instead of skipping the whole batch.
-      const existing = pendingShutdown.get(node.id)
-      if (existing) return existing
-      const prevContinuedAt = previousContinues.get(node.id) ?? null
+    for (const { node, project_id } of rows) {
+      // A graceful snapshot already recorded whether the PTY was busy before teardown.
+      if (entries.get(node.id)?.source === 'shutdown') continue
+      const prevContinuedAt = previous.get(node.id)?.continued_at ?? null
       const continuedRecently =
         prevContinuedAt !== null &&
         now - prevContinuedAt >= 0 &&
         now - prevContinuedAt < continueGuardMs
       const needsContinue =
         node.status === 'running' && hasResumableSession(node) && !continuedRecently
-      return {
+      entries.set(node.id, {
         node_id: node.id,
         task_id: node.task_id,
         project_id,
@@ -302,9 +295,9 @@ export class StudioDb {
         captured_at: now,
         continued_at: continuedRecently ? prevContinuedAt : null,
         updated_at: now,
-      }
-    })
-    this.replaceRecoveryEntries(entries, { preserveUnresolvedFailed: true })
+      })
+    }
+    this.replaceRecoveryEntries([...entries.values()], { preserveUnresolvedFailed: true })
   }
 
   resetActiveStatuses() {
