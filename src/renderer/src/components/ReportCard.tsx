@@ -105,7 +105,7 @@ export const ReportCard = memo(function ReportCard({
         <time
           dateTime={isoTime}
           title={time.absolute}
-          className="ml-auto shrink-0 text-[11.5px] text-faint select-text"
+          className="ml-auto shrink-0 text-[11.5px] text-muted select-text"
         >
           {time.relative}
         </time>
@@ -133,7 +133,7 @@ export const ReportCard = memo(function ReportCard({
         </h3>
       )}
       <div className="cursor-text space-y-2 text-[13px] leading-relaxed text-ink select-text">
-        <BlockContent blocks={blocks} onOpenLink={onOpenLink} />
+        <BlockContent blocks={blocks} onOpenLink={onOpenLink} showCodeCopy />
       </div>
     </article>
   )
