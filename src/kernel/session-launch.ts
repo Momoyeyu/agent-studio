@@ -78,7 +78,7 @@ export const prepareSessionLaunch = (
       liveRef.current ? isCurrentLiveNode(liveNodes, liveRef.current) : guard.isCurrent(),
     trackModel: true,
   })
-  const initialBoundFile = sessionCapture?.initialBoundFile ?? null
+  const initialBoundFile = sessionCapture?.boundFile ?? null
   const launchNotice = missingTranscriptNotice(db, node, launch)
   const provisionalPeer: ProvisionalSessionPeer = {
     nodeId: node.id,
