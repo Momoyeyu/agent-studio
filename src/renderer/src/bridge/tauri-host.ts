@@ -124,6 +124,36 @@ const swallow = (promise: Promise<unknown>): void => {
   void promise.catch(() => undefined)
 }
 
+const createBadgePresenter = (invoke: TauriInvoke) => {
+  let applied: BadgePresentation | null = null
+  let sequence = 0
+  let inflight = 0
+  return ({ badgeCount, badgeText, title, bounce, flash }: BadgePresentation) => {
+    if (
+      !bounce &&
+      flash !== true &&
+      applied?.badgeCount === badgeCount &&
+      applied.badgeText === badgeText &&
+      applied.title === title &&
+      applied.flash === flash
+    ) {
+      return
+    }
+    const request = ++sequence
+    const args = { badgeCount, badgeText, title, bounce, flash }
+    applied = null
+    inflight += 1
+    const finish = (success: boolean) => {
+      inflight -= 1
+      if (success && request === sequence && inflight === 0) applied = args
+    }
+    void invoke('host_present_badge', args).then(
+      () => finish(true),
+      () => finish(false)
+    )
+  }
+}
+
 const createShellHostCommands = (invoke: TauriInvoke) => ({
   showNotification: (request: HostNotificationRequest) => {
     swallow(
@@ -135,17 +165,7 @@ const createShellHostCommands = (invoke: TauriInvoke) => ({
       })
     )
   },
-  presentBadge: (presentation: BadgePresentation) => {
-    swallow(
-      invoke('host_present_badge', {
-        badgeCount: presentation.badgeCount,
-        badgeText: presentation.badgeText,
-        title: presentation.title,
-        bounce: presentation.bounce,
-        flash: presentation.flash,
-      })
-    )
-  },
+  presentBadge: createBadgePresenter(invoke),
   reportWindowFocus: (focused: boolean, visible: boolean) => {
     swallow(
       invoke('host_report_window_focus', {
