@@ -7,6 +7,7 @@ const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 export interface SelectionMemory {
   lastTaskByProject: Record<string, string>
+  lastIndependentTask?: string
   lastNodeByTask: Record<string, string>
 }
 
@@ -52,6 +53,9 @@ export const parseSelectionMemory = (raw: string | null): SelectionMemory => {
     const record = parsed as Record<string, unknown>
     return {
       lastTaskByProject: sanitizeIdMap(record.lastTaskByProject),
+      ...(typeof record.lastIndependentTask === 'string' && record.lastIndependentTask
+        ? { lastIndependentTask: record.lastIndependentTask }
+        : {}),
       lastNodeByTask: sanitizeIdMap(record.lastNodeByTask),
     }
   } catch {
@@ -62,6 +66,7 @@ export const parseSelectionMemory = (raw: string | null): SelectionMemory => {
 export const serializeSelectionMemory = (memory: SelectionMemory): string =>
   JSON.stringify({
     lastTaskByProject: sanitizeIdMap(memory.lastTaskByProject),
+    lastIndependentTask: memory.lastIndependentTask,
     lastNodeByTask: sanitizeIdMap(memory.lastNodeByTask),
   })
 
@@ -106,6 +111,13 @@ export const rememberTaskForProject = (
   projectId: string | null | undefined,
   taskId: string | null | undefined
 ): SelectionMemory => {
+  if (projectId === null) {
+    if (memory.lastIndependentTask === (taskId || undefined)) return memory
+    const next = { ...memory }
+    if (taskId) next.lastIndependentTask = taskId
+    else delete next.lastIndependentTask
+    return next
+  }
   if (!projectId || BLOCKED_KEYS.has(projectId)) return memory
   if (!taskId) {
     if (!Object.hasOwn(memory.lastTaskByProject, projectId)) return memory
@@ -168,13 +180,22 @@ export const pruneSelectionMemory = (
     })
   }
 
+  const lastIndependentTask =
+    memory.lastIndependentTask && tasksById.get(memory.lastIndependentTask)?.project_id === null
+      ? memory.lastIndependentTask
+      : undefined
   if (
     sameIdMap(lastTaskByProject, memory.lastTaskByProject) &&
-    sameIdMap(lastNodeByTask, memory.lastNodeByTask)
+    sameIdMap(lastNodeByTask, memory.lastNodeByTask) &&
+    lastIndependentTask === memory.lastIndependentTask
   ) {
     return memory
   }
-  return { lastTaskByProject, lastNodeByTask }
+  return {
+    lastTaskByProject,
+    lastNodeByTask,
+    ...(lastIndependentTask ? { lastIndependentTask } : {}),
+  }
 }
 
 export interface SelectionTarget {
@@ -189,9 +210,11 @@ export const resolveProjectSelection = (
   nodes: readonly AgentNode[],
   memory: SelectionMemory
 ): SelectionTarget => {
-  if (!projectId) return { projectId: null, taskId: null, nodeId: null }
   const projectTasks = tasks.filter((task) => task.project_id === projectId)
-  const taskId = resolveProjectTaskId(projectTasks, readOwn(memory.lastTaskByProject, projectId))
+  const taskId = resolveProjectTaskId(
+    projectTasks,
+    projectId === null ? memory.lastIndependentTask : readOwn(memory.lastTaskByProject, projectId)
+  )
   const task = projectTasks.find((item) => item.id === taskId)
   const taskNodes = taskId ? nodes.filter((node) => node.task_id === taskId) : []
   const nodeId = resolveTaskNodeId(
