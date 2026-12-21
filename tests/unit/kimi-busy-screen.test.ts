@@ -8,6 +8,7 @@ import {
 } from '../../src/kernel/interaction-prompt.ts'
 import { deliverUrgentPrompt } from '../../src/kernel/interrupt-delivery.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
+import { hasBackgroundActivity } from '../../src/shared/background-activity.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 const BOX_TOP = ` ╭${'─'.repeat(60)}╮`
@@ -369,6 +370,323 @@ describe('Kimi Code fullscreen busy chrome from real captures', () => {
         written: true,
       })
       expect(written).toEqual(['\u001b[200~QA_STEER: stop now\u001b[201~', '\u0013'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+// Mirrors the user's Kimi Agent Swarm screenshot (`─ Agent Swarm ─` grid, `🌔 Working… ────`,
+// `[12 agents running]`) and live swarm frames captured via `studio peek` on Kimi Code 2.10.1.
+const SWARM_STATUS_12 =
+  ' Never Ask swarm  💯 Coding Model Pro 1216 thinking: max  [12 agents running]  …/work  main'
+const SWARM_STATUS_TRUNC = ' Never Ask swarm  💯 Coding Model Pro 1216 thinking: max  [12 agen…'
+const SWARM_PANEL = [
+  '  ─ Agent Swarm ─ 调研 6 个公开 CLI 打断/steer 语义 ─ 💯 Coding Model Pro 1216 · max ──────────',
+  '  001 [⣿⣿⣿⣿⣿⣿⣿⣿] ✓ ## Claude Co…  002 [⣿⣿⣿⣿⣿⣶⢸⣿] Running docs…  003 [⣿⣿⣿⣀⢸⣿⣿⣿] Doing…',
+  '  005 [⣿⣿⣿⣿⣿⣿⣤⢸] 1. Whether the…  006 [⣿⣿⣿⣿⣤⢸⣿⣿] 3. WebSearch: …',
+]
+
+const swarmScreen = (input: {
+  progress?: string | null
+  panel?: boolean
+  status?: string
+  above?: string[]
+  between?: string[]
+}) =>
+  [
+    ...(input.above ?? []),
+    ...(input.panel === false ? [] : SWARM_PANEL),
+    ...(input.progress ? [input.progress] : []),
+    ...(input.between ?? []),
+    BOX_TOP,
+    ' │ >                                                          │',
+    BOX_BOTTOM,
+    input.status ?? SWARM_STATUS_12,
+    '                                                   context: 14% (143k/1M)',
+  ].join('\n')
+
+const expectBusy = (frame: string, label: string) => {
+  expect(isAgentBusyScreen(frame, { preRendered: true }), label).toBe(true)
+  expect(
+    isPromptReady(frame, PUBLIC_CLI_CAPABILITIES.kimi ?? null, { preRendered: true }),
+    label
+  ).toBe(false)
+  expect(analyzeRenderedScreen(frame, PUBLIC_CLI_CAPABILITIES.kimi ?? null), label).toEqual({
+    prompt: null,
+    busy: true,
+    ready: false,
+  })
+}
+
+describe('Kimi Agent Swarm busy detection', () => {
+  const kimi = PUBLIC_CLI_CAPABILITIES.kimi ?? null
+
+  it('treats the user screenshot swarm frame as busy (running), never idle', () => {
+    expectBusy(swarmScreen({ progress: `  🌔 Working…  ${'─'.repeat(40)}` }), 'screenshot ─ bar')
+    expectBusy(swarmScreen({ progress: `  🌘 Working…  ${'━'.repeat(40)}` }), 'live ━ bar')
+  })
+
+  it('covers every moon phase with progress verbs and swarm-only redraw frames', () => {
+    const phases = ['🌑', '🌒', '🌓', '🌔', '🌕', '🌖', '🌗', '🌘']
+    for (const moon of phases) {
+      expectBusy(swarmScreen({ progress: `  ${moon} Working…` }), `${moon} Working`)
+      expectBusy(
+        swarmScreen({ progress: `  ${moon} Thinking…  ${'─'.repeat(12)}` }),
+        `${moon} Thinking`
+      )
+    }
+    expectBusy(swarmScreen({ progress: null }), 'swarm panel without moon line')
+    expectBusy(
+      swarmScreen({
+        progress: '  🌔 Working…  ──────',
+        between: ['─'.repeat(30), '   ❯ queued note', '   ↑ to edit · ctrl-s to steer immediately'],
+      }),
+      'moon progress above queue panel'
+    )
+  })
+
+  it('treats narrow truncated [N agen… with live activity above the 12-line window as busy', () => {
+    const longOutput = Array.from({ length: 12 }, (_, i) => `  tool output line ${i + 1}`)
+    const foregroundAgent = swarmScreen({
+      progress: null,
+      panel: false,
+      status: ' Never Ask  💯 Coding Model Pro 1216 thinking: max  [1 agen…',
+      above: ['  ⠋ Working for 3s · Tip: /tasks', '  ● Agent(research)', ...longOutput],
+    })
+    expectBusy(foregroundAgent, 'braille spinner pushed past 12 lines + [1 agen…')
+    expectBusy(
+      swarmScreen({ progress: null, status: SWARM_STATUS_TRUNC }),
+      'truncated badge + panel'
+    )
+
+    const finishedWithAgents = swarmScreen({
+      progress: null,
+      panel: false,
+      status: SWARM_STATUS_12,
+      above: ['  ● Started background agents.', '  Worked for 2m 10s · done 3:00 PM'],
+    })
+    expect(analyzeRenderedScreen(finishedWithAgents, kimi)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+    expect(hasBackgroundActivity(finishedWithAgents, kimi)).toBe(true)
+  })
+
+  it('covers compact 1-cell bars, swarm status verbs, bare moon, and scrolled multi-line drafts', () => {
+    const compactRows = Array.from(
+      { length: 4 },
+      (_, i) => `  0${65 + i * 2} [⣿]  0${66 + i * 2} [⣿]`
+    )
+    expectBusy(
+      swarmScreen({
+        panel: false,
+        progress: `  🌔 Rate limited…  ${'━'.repeat(20)}`,
+        status: ' Never Ask swarm  💯 Model thinking: max  [72 agents running]  …/work',
+        above: ['  Worked for 1m 00s · done 1:00 PM', '  ● Agent Swarm(72 items)', ...compactRows],
+      }),
+      'compact 1-cell bars + Rate limited after earlier Worked for'
+    )
+    expectBusy(swarmScreen({ progress: '  🌔 Orchestrating…' }), 'Orchestrating')
+    expectBusy(
+      swarmScreen({
+        progress: null,
+        panel: false,
+        status: SWARM_STATUS_12,
+        above: ['  ● Bash(npm test)', '  🌔'],
+      }),
+      'bare moon spinner with clipped tip'
+    )
+
+    const draftLines = Array.from({ length: 8 }, (_, i) =>
+      i === 0 ? ` │ > draft line 1${' '.repeat(46)}│` : ` │ draft line ${i + 1}${' '.repeat(48)}│`
+    )
+    const scrolledDraft = [
+      ...SWARM_PANEL,
+      `  🌔 Working…  ${'━'.repeat(30)}`,
+      ` ╭── ↑ 3 more ${'─'.repeat(47)}╮`,
+      ...draftLines,
+      BOX_BOTTOM,
+      SWARM_STATUS_12,
+      '                                                   context: 14% (143k/1M)',
+    ].join('\n')
+    expectBusy(scrolledDraft, 'scrolled multi-line draft border')
+  })
+
+  it('stays idle after failed or blocked turns and finished swarm panels, and never leaks across CLIs', () => {
+    const idleFrames: Array<[string, string]> = [
+      [
+        'failed swarm + Error 500',
+        [
+          ' ─ Agent Swarm ─ 调研 ─ model ──────────',
+          ' 001 [⣿⣿⣿⣿⣿⣿⣿⣿] ✓ Done A  002 [⣿⣿⣿⣿⣿⣿⣿⣿] ✓ Done B',
+          ` ✓ Completed.  ${'━'.repeat(20)}`,
+          '  Error: 500 Internal server error',
+          BOX_TOP,
+          ' │ >                                                          │',
+          BOX_BOTTOM,
+          ' Never Ask swarm  💯 Model thinking: max  …/work  main',
+        ].join('\n'),
+      ],
+      [
+        'blocked turn + finished swarm',
+        swarmScreen({
+          progress: ' ⊘ Aborted.',
+          between: ['  Turn stopped: provider safety policy blocked the response.'],
+          status: ' Never Ask swarm  💯 Model thinking: max  …/work  main',
+        }),
+      ],
+      [
+        'max_steps error + background agent badge only',
+        swarmScreen({
+          progress: null,
+          panel: false,
+          status: ' Never Ask  💯 Model thinking: max  [1 agent running]  …/work',
+          above: [
+            '  ● Launched background researcher.',
+            '  Error: reached per-turn step limit (max_steps)',
+          ],
+        }),
+      ],
+    ]
+    for (const [label, frame] of idleFrames) {
+      expect(analyzeRenderedScreen(frame, kimi), label).toEqual({
+        prompt: null,
+        busy: false,
+        ready: true,
+      })
+    }
+    const maxStepsWithAgent = idleFrames[2]?.[1] ?? ''
+    expect(
+      hasBackgroundActivity(maxStepsWithAgent, kimi),
+      'background agent still blocks auto-sleep after error'
+    ).toBe(true)
+
+    const codexPeekedKimi = [
+      '─ Worked for 1m 12s ────────────────────────',
+      '• Ran studio peek @kimi-worker',
+      '    ─ Agent Swarm ─ demo ─ model ──────',
+      '    001 [⣿⣿⣿⣿⣿⣿⣿⣿] ✓ Claude  002 [⣿⣿⣿⣿⣿⣶⢸⣿] ✗ Codex',
+      '    🌔 Working…  ──────',
+      '› Ask Codex to do anything',
+      '  gpt-5.3-codex · 92% context left',
+    ].join('\n')
+    expect(isAgentBusyScreen(codexPeekedKimi, { preRendered: true }), 'codex peek output').toBe(
+      false
+    )
+
+    const shellAfterKimiExit = [
+      ...Array.from({ length: 13 }, (_, i) => `  output ${i}`),
+      ...SWARM_PANEL,
+      '  🌔 Working…  ──────',
+      ...Array.from({ length: 13 }, (_, i) => `  more ${i}`),
+      'user@host ~/proj $ ',
+    ].join('\n')
+    expect(isAgentBusyScreen(shellAfterKimiExit, { preRendered: true }), 'shell prompt').toBe(false)
+  })
+
+  it('keeps permission dialogs visible when a preview line looks like a swarm grid cell', () => {
+    const dialog = [
+      '  ⠋ Working for 4s · Tip: /tasks',
+      'Do you want to proceed?',
+      '❯ 1. Yes',
+      '  2. No',
+      '  001 [⣿⣿⣿⣿] preview',
+      'Enter to confirm · Esc to cancel',
+    ].join('\n')
+    expect(detectInteractivePrompt(dialog, { preRendered: true })?.kind).toBe('permission')
+  })
+
+  it('keeps done + [1 task running] idle while auto-sleep stays blocked, and ignores earlier-turn quotes', () => {
+    const control = swarmScreen({
+      progress: null,
+      panel: false,
+      status: ' Never Ask  💯 Coding Model Pro 1216 thinking: max  [1 task running]  …/work  main',
+      above: ['  ● Started sleep 90 in background.', '  Worked for 1m 24s · done 2:00 PM'],
+    })
+    expect(analyzeRenderedScreen(control, kimi)).toEqual({ prompt: null, busy: false, ready: true })
+    expect(hasBackgroundActivity(control, kimi)).toBe(true)
+
+    const summary = Array.from({ length: 12 }, (_, i) => `  Summary line ${i + 1} of the report.`)
+    const quotedHistory = swarmScreen({
+      progress: null,
+      panel: false,
+      status: ' Never Ask swarm  💯 Coding Model Pro 1216 thinking: max  …/work  main',
+      above: [
+        '  Example of what a running swarm looks like:',
+        '  ─ Agent Swarm ─ demo ─ model ──────',
+        '  001 [⣿⣿⣿⣶⢸⣿⣿] quoted cell',
+        '  🌔 Working…  ──────',
+        '  🌕 月亮相关的说明文字，并非状态行。',
+        ...summary,
+        '  Worked for 3m 02s · done 4:00 PM',
+      ],
+    })
+    expect(analyzeRenderedScreen(quotedHistory, kimi)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+  })
+
+  it('steers with Ctrl-S when studio interrupt targets a running Kimi swarm', async () => {
+    vi.useFakeTimers()
+    try {
+      for (const [label, frame] of [
+        ['screenshot', swarmScreen({ progress: `  🌔 Working…  ${'─'.repeat(40)}` })],
+        [
+          'truncated badge',
+          swarmScreen({
+            progress: null,
+            panel: false,
+            status: ' Never Ask  💯 Coding Model Pro 1216 thinking: max  [1 agen…',
+            above: [
+              '  ⠋ Working for 3s · Tip: /tasks',
+              ...Array.from({ length: 12 }, (_, i) => `  tool output line ${i + 1}`),
+            ],
+          }),
+        ],
+      ] as const) {
+        const written: string[] = []
+        let output = ''
+        const target: WriterTarget = {
+          isAlive: () => true,
+          write: (data) => {
+            written.push(data)
+            if (data.startsWith('\u001b[200~')) output += '[Pasted text #1]'
+          },
+          getOutputLength: () => output.length,
+          getOutputSince: (offset) => output.slice(offset),
+          getTail: () => output,
+          getScreen: () => frame,
+          isBracketedPasteEnabled: () => true,
+        }
+        const writer = new NodeInputWriter(target, kimi)
+        const liveNode = {
+          nodeId: `n-swarm-${label}`,
+          status: 'running',
+          userStopped: false,
+          lastSubmitAt: Date.now() - 5000,
+          writer,
+          capabilities: kimi,
+        } as unknown as LiveNode
+        const pending = deliverUrgentPrompt({
+          live: new Map([[liveNode.nodeId, liveNode]]),
+          liveNode,
+          text: 'stop swarm and summarize',
+          options: {},
+          markSubmitted: () => {},
+          onFinish: () => {},
+        })
+        await vi.advanceTimersByTimeAsync(1200)
+        await expect(pending, label).resolves.toEqual({
+          delivery: 'delivered',
+          action: 'steered',
+          written: true,
+        })
+        expect(written, label).toEqual(['\u001b[200~stop swarm and summarize\u001b[201~', '\u0013'])
+      }
     } finally {
       vi.useRealTimers()
     }
