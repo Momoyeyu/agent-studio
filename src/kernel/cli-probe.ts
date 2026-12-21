@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, win32 as pathWin32, resolve } from 'node:path'
@@ -13,6 +12,8 @@ import {
 import type { CommandPreset } from '../shared/types.ts'
 import { mergeEnvPath } from './paths.ts'
 import { findExecutableOnWindows } from './presets.ts'
+
+export { resolveInLoginShell } from './cli-shell-resolve.ts'
 
 export interface CliProbeTarget {
   token: string | null
@@ -283,7 +284,19 @@ const expandInlinePath = (
     platform === 'win32'
       ? raw.replace(/%PATH%/gi, () => composedPath)
       : raw.replace(/\$\{PATH\}|\$PATH\b/g, () => composedPath)
-  return /[$`%]/.test(expanded) ? null : expanded
+  if (/[$`%]/.test(expanded)) return null
+  const sep = pathSeparatorFor(platform)
+  const segments: string[] = []
+  for (const segment of expanded.split(sep)) {
+    if (!segment.startsWith('~')) {
+      segments.push(segment)
+      continue
+    }
+    // `~user` cannot be expanded statically; treat the whole command as unverifiable.
+    if (segment !== '~' && !/^~[\\/]/.test(segment)) return null
+    segments.push(segment === '~' ? homedir() : join(homedir(), segment.slice(2)))
+  }
+  return segments.join(sep)
 }
 
 export const presetProbeTarget = (
@@ -315,38 +328,8 @@ const expandHomePrefix = (token: string, platform: NodeJS.Platform): string => {
   return token
 }
 
-// Login-shell fallback for `startup_command` static misses: resolves shell functions, aliases, and
-// builtins (e.g. `nvm`) in the same shell `createShellLaunch` uses. Returns null on timeout/error
-// so a slow rc file fails open instead of blocking a valid CLI.
-export const resolveInLoginShell = (
-  token: string,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform
-): Promise<boolean | null> =>
-  new Promise((resolveResult) => {
-    const done = (error: unknown) => {
-      if (!error) return resolveResult(true)
-      const err = error as { code?: unknown; killed?: boolean }
-      resolveResult(typeof err.code === 'number' && !err.killed ? false : null)
-    }
-    if (platform === 'win32') {
-      const safe = token.replaceAll('"', '')
-      execFile(
-        readEnvKey(env, 'ComSpec') || 'cmd.exe',
-        ['/d', '/s', '/c', `where "${safe}" >nul 2>nul`],
-        { timeout: 1500, env, windowsHide: true },
-        (error) => done(error)
-      )
-      return
-    }
-    const shell = env.SHELL || '/bin/sh'
-    execFile(
-      shell,
-      ['-ic', 'command -v -- "$1" >/dev/null 2>&1', 'sh', token],
-      { timeout: 1500, env },
-      (error) => done(error)
-    )
-  })
+const isUnexpandableHomeToken = (token: string): boolean =>
+  token.startsWith('~') && token !== '~' && !/^~[\\/]/.test(token)
 
 export const startupCommandProbeTarget = (input: {
   startupCommand: string
@@ -373,7 +356,8 @@ export const startupCommandProbeTarget = (input: {
   if (
     !token ||
     builtins.has(token.toLowerCase()) ||
-    hasUnexpandedShellSyntax(token, input.platform)
+    hasUnexpandedShellSyntax(token, input.platform) ||
+    isUnexpandableHomeToken(token)
   ) {
     return { ...base, unverifiable: true }
   }

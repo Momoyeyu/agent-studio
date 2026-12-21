@@ -8,6 +8,7 @@ import {
   CliNotInstalledError,
   findCliExecutable,
 } from '../../src/kernel/cli-availability.ts'
+import { resolveInLoginShell, type ShellExecFile } from '../../src/kernel/cli-shell-resolve.ts'
 import {
   CLI_INSTALL_HINTS,
   CLI_NOT_INSTALLED_CODE,
@@ -460,6 +461,83 @@ describe('CliAvailability', () => {
       code: CLI_NOT_INSTALLED_CODE,
       install_hint: CLI_INSTALL_HINTS.claude,
     })
+  })
+
+  it('expands leading ~/ per inline PATH segment and treats ~user as unverifiable', async () => {
+    const home = makeDir()
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    const bin = join(home, 'my-bin')
+    mkdirSync(bin)
+    writeFakeExecutableCrossPlatform(bin, 'mycli')
+    const emptyBin = join(home, 'empty-bin')
+    mkdirSync(emptyBin)
+    const shellResolve = vi.fn<typeof resolveInLoginShell>(async () => false)
+    const availability = new CliAvailability({
+      getUserPath: async () => '',
+      env: () => ({ PATH: '' }),
+      shellResolve,
+    })
+    const sep = process.platform === 'win32' ? ';' : ':'
+    const pathVar = process.platform === 'win32' ? '%PATH%' : '$PATH'
+    const check = (startupCommand: string) =>
+      availability.assertNodeCliInstalled({ startupCommand, presets: [], cwd: home })
+
+    await expect(check(`PATH=~/my-bin${sep}${pathVar} mycli`)).resolves.toBeUndefined()
+    expect(shellResolve).not.toHaveBeenCalled()
+    await expect(check(`PATH=~someone/bin${sep}${pathVar} mycli`)).resolves.toBeUndefined()
+    await expect(check('~someone/bin/mycli')).resolves.toBeUndefined()
+    expect(shellResolve).not.toHaveBeenCalled()
+
+    await expect(check(`PATH=~/empty-bin${sep}${pathVar} missing-cli`)).rejects.toMatchObject({
+      code: CLI_NOT_INSTALLED_CODE,
+    })
+    const passedEnv = shellResolve.mock.calls[0]?.[1] as NodeJS.ProcessEnv
+    const passedPath = passedEnv.PATH ?? passedEnv.Path ?? ''
+    expect(passedPath.split(sep)[0]).toBe(emptyBin)
+    expect(passedPath).not.toContain('~')
+    expect(shellResolve.mock.calls[0]?.[3]).toEqual({ cwd: home })
+  })
+
+  it('probes -lic and -ic in parallel for bash/zsh/ksh with cwd, failing open on timeout/ENOENT', async () => {
+    const exitError = (code: unknown, killed = false) =>
+      Object.assign(new Error('x'), { code, killed })
+    const makeExec = (byFlag: Record<string, Error | null>) => {
+      const calls: Array<{ file: string; flag: string; cwd?: string }> = []
+      const exec: ShellExecFile = (file, args, options, cb) => {
+        calls.push({ file, flag: args[0] ?? '', cwd: options.cwd })
+        queueMicrotask(() => cb(byFlag[args[0] ?? ''] ?? null))
+      }
+      return { exec, calls }
+    }
+    const env = { SHELL: '/bin/zsh', PATH: '' }
+    const loginOnly = makeExec({ '-lic': null, '-ic': exitError(1) })
+    expect(
+      await resolveInLoginShell('nvm', env, 'linux', { cwd: '/work/dir', exec: loginOnly.exec })
+    ).toBe(true)
+    expect(loginOnly.calls).toEqual([
+      { file: '/bin/zsh', flag: '-lic', cwd: '/work/dir' },
+      { file: '/bin/zsh', flag: '-ic', cwd: '/work/dir' },
+    ])
+
+    const bothMissing = makeExec({ '-lic': exitError(1), '-ic': exitError(1) })
+    expect(await resolveInLoginShell('nope', env, 'linux', { exec: bothMissing.exec })).toBe(false)
+
+    const oneTimeout = makeExec({ '-lic': exitError(1), '-ic': exitError(null, true) })
+    expect(await resolveInLoginShell('slow', env, 'linux', { exec: oneTimeout.exec })).toBeNull()
+
+    const missingCwd = makeExec({ '-lic': exitError('ENOENT'), '-ic': exitError('ENOENT') })
+    expect(
+      await resolveInLoginShell('x', env, 'linux', { cwd: '/no/such/dir', exec: missingCwd.exec })
+    ).toBeNull()
+
+    const plainSh = makeExec({ '-ic': exitError(1) })
+    expect(
+      await resolveInLoginShell('x', { SHELL: '/bin/sh', PATH: '' }, 'linux', {
+        exec: plainSh.exec,
+      })
+    ).toBe(false)
+    expect(plainSh.calls.map((c) => c.flag)).toEqual(['-ic'])
   })
 
   it('makes an overlapping non-forced preset.list wait for an in-flight forced refresh', async () => {

@@ -739,6 +739,7 @@ export class StudioService {
   ): Promise<AgentNode> {
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'restart')
+    await presetAvailability.assertExistingNodeCliLaunchable(this.cliAvailability, this.db, node)
     this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
     await this.pty.start(node.id, options)
@@ -765,6 +766,9 @@ export class StudioService {
     const node = this.resolveNode(taskId, target)
     const nextSessionId = sessionId?.trim() || null
     const wasLive = this.pty.isLive(node.id)
+    if (restart || wasLive) {
+      await presetAvailability.assertExistingNodeCliLaunchable(this.cliAvailability, this.db, node)
+    }
     // Stop first so the final flush of the outgoing process cannot overwrite the explicit choice.
     if (restart || wasLive) await this.pty.stop(node.id)
     const claim = nextSessionId

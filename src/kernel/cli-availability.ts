@@ -8,9 +8,9 @@ import {
   presetProbeTarget,
   readEnvPathKey,
   readExtraPath,
-  resolveInLoginShell,
   startupCommandProbeTarget,
 } from './cli-probe.ts'
+import { resolveInLoginShell } from './cli-shell-resolve.ts'
 import { StudioRpcError } from './rpc-error.ts'
 
 export { buildCliProbeEnv, type CliProbeTarget, findCliExecutable } from './cli-probe.ts'
@@ -227,7 +227,8 @@ export class CliAvailability {
       const resolved = await (this.deps.shellResolve ?? resolveInLoginShell)(
         target.token,
         this.probeEnv(userPath, target),
-        this.platform
+        this.platform,
+        { cwd: target.cwd }
       )
       // null = shell timed out / unavailable: fail open rather than block a valid startup command.
       installed = resolved !== false

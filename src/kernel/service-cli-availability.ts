@@ -1,4 +1,4 @@
-import type { CommandPreset } from '../shared/types.ts'
+import type { AgentNode, CommandPreset } from '../shared/types.ts'
 import type { CliAvailability } from './cli-availability.ts'
 import type { StudioDb } from './db.ts'
 import { resolvePreset } from './presets.ts'
@@ -80,3 +80,17 @@ export const assertCliLaunchable = async (
     cwd: input.cwd,
   })
 }
+
+// Pre-check before stopping a live node (restart / setNodeSession) so an uninstalled CLI never
+// kills a healthy process just to fail the subsequent start.
+export const assertExistingNodeCliLaunchable = (
+  cliAvailability: CliAvailability | undefined,
+  db: StudioDb,
+  node: AgentNode
+): Promise<void> =>
+  assertCliLaunchable(cliAvailability, db, {
+    presetId: node.preset_id,
+    startupCommand: node.startup_command?.trim() || null,
+    presets: db.listPresets(),
+    cwd: node.cwd,
+  })
