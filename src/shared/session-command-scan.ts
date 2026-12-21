@@ -199,7 +199,7 @@ const matchResumeSubcommand = (
   allowStrip: boolean
 ): ResumeTokenMatch => {
   const next = tokens[i + 1]
-  if (next && (next.value === '--last' || next.value === '-c')) {
+  if (next && (next.value === '--last' || (next.value === '-c' && commandName !== 'codex'))) {
     return { arg: { flag: 'resume', sessionId: null, strippable: allowStrip }, consumed: 2 }
   }
   const hasValue = isOptionValue(next)
@@ -222,6 +222,9 @@ const matchResumeToken = (
   allowStrip: boolean
 ): ResumeTokenMatch | null => {
   const val = tokens[i]?.value ?? ''
+  if (commandName === 'codex' && (val === '-c' || val === '--config')) {
+    return { arg: null, consumed: isOptionValue(tokens[i + 1]) ? 2 : 1 }
+  }
   const flagMatch =
     matchInlineResumeFlag(val, commandName, allowStrip) ??
     matchSessionValueFlag(tokens, i, commandName, allowStrip) ??

@@ -106,6 +106,14 @@ export const getFreshStartupCommand = (
   const knownExecutable =
     capabilities?.brand === name ||
     (capabilities && normalizeExecutableName(preset?.command) === name)
+  const ambiguousCodexResume =
+    capabilities?.brand === 'codex' &&
+    args.some(({ value }, i) => {
+      const next = args[i + 1]?.value
+      if (value === '-c' || value === '--config')
+        return name !== 'codex' || !next || next.startsWith('-')
+      return value === 'resume' && next?.startsWith('-') && next !== '--last'
+    })
   if (
     !hasBalancedQuotes(startupCommand) ||
     /[;&|<>`$()#^\r\n]/.test(syntax) ||
@@ -113,6 +121,7 @@ export const getFreshStartupCommand = (
     index < 0 ||
     isInterpreterCommand(name) ||
     name === 'exec' ||
+    ambiguousCodexResume ||
     args.some(({ value }) => /^--(?:session-id|fork-session)(?:=|$)/.test(value)) ||
     (name === 'codex' &&
       args.some(({ value, quoted }) => !quoted && /^(?:exec|fork)$/.test(value))) ||

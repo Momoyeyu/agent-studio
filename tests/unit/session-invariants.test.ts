@@ -34,6 +34,13 @@ describe('explicit fresh session', () => {
   it.each([
     ['claude', 'claude --resume "@ID_A@" --model sonnet', 'claude --model sonnet'],
     ['codex', 'codex resume @ID_A@ --model "model-name"', 'codex --model "model-name"'],
+    ['codex', 'codex -c model="demo" resume @ID_A@', 'codex -c model="demo"'],
+    ['codex', 'codex --config "model=demo" resume @ID_A@', 'codex --config "model=demo"'],
+    ['codex', 'codex resume @ID_A@ -c "model=demo"', 'codex -c "model=demo"'],
+    ['codex', 'codex resume @ID_A@ --config model="demo"', 'codex --config model="demo"'],
+    ['codex', 'codex -c "model=demo"', 'codex -c "model=demo"'],
+    ['codex', 'codex --config "model=demo"', 'codex --config "model=demo"'],
+    ['claude', 'claude -c --model sonnet', 'claude --model sonnet'],
     ['kimi', 'kimi --session="session_@ID_A@" --auto', 'kimi --auto'],
   ])('strips %s recovery args while preserving the rest of the launch command', async (brand, input, expected) => {
     const { db, pty, service } = setup()
@@ -53,6 +60,8 @@ describe('explicit fresh session', () => {
     'bash -lc "claude --resume @ID_A@"',
     'claude --resume @ID_A@;echo done',
     'claude --session-id @ID_A@',
+    'codex resume -c "model=demo" @ID_A@',
+    'codex resume --config "model=demo" @ID_A@',
   ])('rejects an unsafe fresh command before stopping its PTY', async (input) => {
     const { db, pty, service } = setup()
     await service.startNode('t-1', 'n-a')
