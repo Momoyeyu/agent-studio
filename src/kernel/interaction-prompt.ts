@@ -1,6 +1,8 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
+import { summarizeTerminalTail } from './ansi.ts'
 import { recentActivityStart } from './busy-chrome.ts'
 import { sliceBelowLastBusyLine } from './busy-dialog-scan.ts'
+import { withoutClaudeWaitingRows } from './claude-waiting.ts'
 import { INTERACTION_LABELS, type InteractivePromptMatch } from './interaction-labels.ts'
 import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
 import {
@@ -27,7 +29,6 @@ import {
   isShellPromptLine,
   LOGIN_BLOCKER_RE,
   MIGRATION_BLOCKER_RE,
-  MOON_SPINNER_LINE_RE,
   matchesPromptRegion,
   NUMBERED_CURSOR_RE,
   normalizeScreenLines,
@@ -45,7 +46,6 @@ import {
   YES_NO_PROMPT_RE,
 } from './screen-activity.ts'
 
-export type { InteractivePromptMatch } from './interaction-labels.ts'
 export { isAgentBusyScreen, normalizeScreenLines } from './screen-activity.ts'
 
 const QUESTION_HEADER_RE = /^\s*(?:[│┃]\s*)?[?？]\s+\S.*[?？]\s*(?:[│┃]\s*)?$/
@@ -349,7 +349,10 @@ export const analyzeInputScreen = (
   capabilities: PresetCapabilities | null | undefined,
   preRendered = true
 ) => {
-  const nonEmpty = normalizeScreenLines(text, { preRendered })
+  const rendered = preRendered ? text : summarizeTerminalTail(text, { lines: 30, maxBytes: 8192 })
+  const lines = normalizeScreenLines(rendered, { preRendered: true })
+  const foreground = withoutClaudeWaitingRows(rendered, lines, capabilities)
+  const nonEmpty = foreground ?? lines
   const busyScreen = isAgentBusyLines(nonEmpty)
   const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
   const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
@@ -359,21 +362,21 @@ export const analyzeInputScreen = (
   const promptRegion = matchesPromptRegion(nonEmpty, capabilities)
   const recentStart = recentActivityStart(nonEmpty)
   const hasBusyHint = () =>
-    nonEmpty.slice(recentStart).some((line, i) => {
-      if (TIP_OR_TOOL_SUBLINE_RE.test(line)) return false
-      return (
-        BRAILLE_SPINNER_LINE_RE.test(line) ||
-        MOON_SPINNER_LINE_RE.test(line) ||
-        ACTIVE_PROGRESS_LINE_RE.test(line) ||
-        (isBusyFooterHint(line) && !isDismissedCancelHint(line, recentStart + i, composerTop))
+    nonEmpty
+      .slice(recentStart)
+      .some(
+        (line, i) =>
+          !TIP_OR_TOOL_SUBLINE_RE.test(line) &&
+          isBusyFooterHint(line) &&
+          !isDismissedCancelHint(line, recentStart + i, composerTop)
       )
-    })
-  const busy = busyScreen && !prompt
-  const ready = !busy && !prompt && !localMenu && !autocomplete && promptRegion && !hasBusyHint()
+  const ready =
+    !busyScreen && !prompt && !localMenu && !autocomplete && promptRegion && !hasBusyHint()
   return {
     prompt,
-    busy,
+    busy: busyScreen && !prompt,
     ready,
+    claudeWaiting: foreground !== null && !busyScreen && !prompt && !localMenu,
     localMenu,
     autocomplete,
     promptRegion,

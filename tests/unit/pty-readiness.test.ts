@@ -327,7 +327,7 @@ describe('PtyReadinessMonitor draft restore status', () => {
     }
   })
 
-  it('clears stale promptDraft on programmatic submit so a quiet non-ready screen stays running', async () => {
+  it('stays running on a quiet non-ready screen after a draft is cleared and a deferred message sent', async () => {
     const { db, root, liveNode, readiness, input, render } = await createHarness()
     try {
       upsertNodeDraft(db.db, root.id, root.task_id, 'old unsent draft')
@@ -342,7 +342,10 @@ describe('PtyReadinessMonitor draft restore status', () => {
         readyTimeoutMs: 1000,
       })
       await vi.advanceTimersByTimeAsync(2000)
-      await expect(pending).resolves.toBe('delivered')
+      await expect(pending).resolves.toBe('queued')
+      expect(liveNode.promptDraft).toBe('old unsent draft')
+      input.writeInput(root.id, '\x15')
+      await vi.advanceTimersByTimeAsync(2000)
       expect(liveNode.promptDraft).toBe('')
       expect(liveNode.userDraftChars).toBe(0)
       expect(getNodeDraft(db.db, root.id)).toBeNull()

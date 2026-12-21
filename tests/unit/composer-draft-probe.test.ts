@@ -143,6 +143,15 @@ describe('probeComposerDraft', () => {
     expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
   })
 
+  it('separates unboxed input from status rows and familiar placeholders for urgent delivery', async () => {
+    const empty = await render('⠙ Working…\r\n> \r\n  ctrl+p commands')
+    expect(probeComposerDraft(empty, { composerOnly: true }).hasDraft).toBe(false)
+    const idle = await render('> Ask anything\r\n  ctrl+p commands')
+    expect(probeComposerDraft(idle, { composerOnly: true }).hasDraft).toBe(false)
+    const visibleDraft = await render('⠙ Working…\r\n> this is my draft\r\n  ctrl+p commands')
+    expect(probeComposerDraft(visibleDraft, { composerOnly: true }).hasDraft).toBe(true)
+  })
+
   it('ignores the right box border on multi-line composers and detects CJK/emoji input', async () => {
     const borderOnly = await render(boxedComposer([pad(' ❯ '), pad('   ')]))
     expect(probeComposerDraft(borderOnly)).toEqual({ hasDraft: false })
@@ -157,6 +166,13 @@ describe('probeComposerDraft', () => {
     const term = await render(boxedComposer([pad(' ❯ \x1b[2mTry "resize me"\x1b[22m')]))
     term.resize(96, 20)
     expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+  })
+
+  it('distinguishes an inset Kimi border from a pipe typed in the composer', async () => {
+    const empty = await render(boxedComposer([pad(' > ').slice(0, -1)]))
+    const typed = await render(boxedComposer([pad(' > │').slice(0, -1)]))
+    expect(probeComposerDraft(empty, { composerOnly: true }).hasDraft).toBe(false)
+    expect(probeComposerDraft(typed, { composerOnly: true }).hasDraft).toBe(true)
   })
 
   it('supports rule-delimited composers without box drawing characters', async () => {
