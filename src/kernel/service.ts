@@ -10,6 +10,7 @@ import type {
   CreateTaskInput,
   HandoffNodeInput,
   HandoffNodeResult,
+  MessageDeliveryResult,
   MessageKind,
   NodeHandoffState,
   NodeInteractionState,
@@ -63,7 +64,7 @@ import {
   MAX_USER_REPORT_TITLE_LENGTH,
   markReportsRead,
 } from './user-reports.ts'
-import type { MessageDeliveryResult, WakeDelivery } from './wake-delivery.ts'
+import type { WakeDelivery } from './wake-delivery.ts'
 import {
   cleanupManagedWorktrees,
   resolveRecruitCwd,
