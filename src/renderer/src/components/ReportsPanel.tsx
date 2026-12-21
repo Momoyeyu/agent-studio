@@ -2,20 +2,15 @@ import { ArrowDown, Maximize2, Minimize2 } from 'lucide-react'
 import { memo, useState } from 'react'
 import { Badge, Button, ConfirmDialog, cn, IconButton, ResizeHandle, SegmentedControl } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../shared/types.ts'
-import { useReportsOverlay } from '../hooks/useReportsOverlay.ts'
 import {
   useRelativeClock,
   useReportSenders,
   useReportsAutoScroll,
   useUnreadReportDivider,
 } from '../hooks/useReportsPanelData.ts'
-import { REPORTS_OVERLAY_MAX_WIDTH, REPORTS_OVERLAY_READING_COLUMN } from '../reports-layout.ts'
-import {
-  REPORTS_PANEL_MAX_WIDTH,
-  REPORTS_PANEL_MIN_WIDTH,
-  type ReportsScope,
-  type UserReport,
-} from '../reports-types.ts'
+import { useWorkspaceDrawerFocus } from '../hooks/useWorkspaceDrawers.ts'
+import { REPORTS_OVERLAY_READING_COLUMN } from '../reports-layout.ts'
+import type { ReportsScope, UserReport } from '../reports-types.ts'
 import { ReportCard, type ReportSender, ReportsEmptyState } from './ReportCard.tsx'
 
 export interface ReportsPanelProps {
@@ -28,7 +23,11 @@ export interface ReportsPanelProps {
   taskNamesById: ReadonlyMap<string, string>
   loading: boolean
   width: number
+  minWidth: number
+  maxWidth: number
   overlay: boolean
+  overlayOnTop: boolean
+  covered: boolean
   resizing: boolean
   reportsLastReadByTask: Readonly<Record<string, number | null>>
   onScopeChange: (scope: ReportsScope) => void
@@ -36,7 +35,6 @@ export interface ReportsPanelProps {
   onWidthChange: (width: number) => void
   onResetWidth: () => void
   onToggleOverlay: () => void
-  onExitOverlay: () => void
   onSelectReportTask: (taskId: string, nodeId: string) => void
   onDeleteReport: (reportId: string) => Promise<void>
   onOpenLink: (url: string) => void
@@ -174,7 +172,11 @@ export const ReportsPanel = memo(function ReportsPanel({
   taskNamesById,
   loading,
   width,
+  minWidth,
+  maxWidth,
   overlay,
+  overlayOnTop,
+  covered,
   resizing,
   reportsLastReadByTask,
   onScopeChange,
@@ -182,7 +184,6 @@ export const ReportsPanel = memo(function ReportsPanel({
   onWidthChange,
   onResetWidth,
   onToggleOverlay,
-  onExitOverlay,
   onSelectReportTask,
   onDeleteReport,
   onOpenLink,
@@ -201,7 +202,7 @@ export const ReportsPanel = memo(function ReportsPanel({
     firstUnreadId
   )
 
-  const panelRef = useReportsOverlay({ overlay, onExitOverlay })
+  const panelRef = useWorkspaceDrawerFocus(overlayOnTop)
 
   return (
     <aside
@@ -209,10 +210,12 @@ export const ReportsPanel = memo(function ReportsPanel({
       id="task-reports-panel"
       aria-label="关键汇报"
       tabIndex={overlay ? -1 : undefined}
+      inert={covered}
       data-reports-mode={overlay ? 'overlay' : 'docked'}
       className={cn(
-        'flex flex-col border-l border-line bg-panel focus:outline-none',
-        overlay ? 'absolute inset-y-0 right-0 z-30 shadow-modal' : 'relative shrink-0'
+        '@container/reports flex max-w-full flex-col border-l border-line bg-panel focus:outline-none',
+        overlay ? 'absolute inset-y-0 right-0 shadow-modal' : 'relative shrink-0',
+        overlay && (overlayOnTop ? 'z-40' : 'z-30')
       )}
       style={{ width }}
     >
@@ -265,8 +268,8 @@ export const ReportsPanel = memo(function ReportsPanel({
         side="left"
         label={overlay ? '调整宽抽屉宽度（拖回窄处还原停靠）' : '调整汇报面板宽度'}
         value={width}
-        min={REPORTS_PANEL_MIN_WIDTH}
-        max={overlay ? Math.max(width, REPORTS_OVERLAY_MAX_WIDTH) : REPORTS_PANEL_MAX_WIDTH}
+        min={minWidth}
+        max={maxWidth}
         resizing={resizing}
         onResizeStart={onResizeStart}
         onChange={onWidthChange}

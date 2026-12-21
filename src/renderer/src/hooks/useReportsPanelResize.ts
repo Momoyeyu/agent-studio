@@ -8,6 +8,7 @@ import { REPORTS_PANEL_MAX_WIDTH, REPORTS_PANEL_MIN_WIDTH } from '../reports-typ
 
 export const useReportsPanelResize = ({
   dockedWidth,
+  maxWidth,
   setDockedWidth,
   overlayWidth,
   setOverlayWidth,
@@ -16,6 +17,7 @@ export const useReportsPanelResize = ({
   exitOverlay,
 }: {
   dockedWidth: number
+  maxWidth: number
   setDockedWidth: (width: number) => void
   overlayWidth: number
   setOverlayWidth: (width: number) => void
@@ -24,6 +26,8 @@ export const useReportsPanelResize = ({
   exitOverlay: () => void
 }) => {
   const [resizing, setResizing] = useState(false)
+  const maxWidthRef = useRef(maxWidth)
+  maxWidthRef.current = maxWidth
   const stopRef = useRef<(() => void) | null>(null)
   useEffect(() => () => stopRef.current?.(), [])
 
@@ -32,12 +36,10 @@ export const useReportsPanelResize = ({
       event.preventDefault()
       stopRef.current?.()
       const startX = event.clientX
-      const stageWidth =
-        (event.currentTarget.closest('[data-stage-region]') as HTMLElement | null)?.clientWidth ||
-        window.innerWidth
-      const maxOverlayWidth = Math.max(REPORTS_PANEL_MAX_WIDTH, stageWidth)
       let mode: ReportsPanelMode = overlayOpen ? 'overlay' : 'docked'
-      let currentWidth = overlayOpen ? overlayWidth : dockedWidth
+      let currentWidth = overlayOpen
+        ? overlayWidth
+        : Math.min(dockedWidth, maxWidthRef.current, REPORTS_PANEL_MAX_WIDTH)
       const startWidth = currentWidth
       const startDockedWidth = dockedWidth
       const prevCursor = document.body.style.cursor
@@ -52,7 +54,7 @@ export const useReportsPanelResize = ({
           mode,
           rawWidth,
           REPORTS_PANEL_MIN_WIDTH,
-          maxOverlayWidth
+          maxWidthRef.current
         )
         if (next.mode === 'overlay' && mode === 'docked') {
           mode = 'overlay'
@@ -73,7 +75,12 @@ export const useReportsPanelResize = ({
         document.body.style.userSelect = prevUserSelect
         setResizing(false)
         stopRef.current = null
-        if (mode === 'overlay' && shouldSnapOverlayToDocked(currentWidth)) exitOverlay()
+        if (
+          mode === 'overlay' &&
+          currentWidth !== startWidth &&
+          shouldSnapOverlayToDocked(currentWidth)
+        )
+          exitOverlay()
       }
       stopRef.current = stop
       window.addEventListener('pointermove', onMove)

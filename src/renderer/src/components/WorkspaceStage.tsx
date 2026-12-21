@@ -17,10 +17,11 @@ import {
   runSessionIssueAction,
   type SessionIssueActionRunner,
 } from '../session-issue-actions.ts'
-import { closeDiffDrawer, handleDiffNodeStatusChange, useDiffStore } from '../store-diff.ts'
+import { handleDiffNodeStatusChange } from '../store-diff.ts'
 import { isNodeRecovering } from '../store-events.ts'
-import { onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
-import { attachCompositionEndListener, createImeCompositionTracker } from './ime-guard.ts'
+import { hasOpenWorkspacePopup, onNodeViewFocusRequest, scheduleViewFocus } from '../view-focus.ts'
+import type { DiffDrawerLayout } from '../workspace-drawers.ts'
+import { WorkspaceDiffDrawer } from './diff/WorkspaceDiffDrawer.tsx'
 import type { TerminalViewProps } from './TerminalView.tsx'
 import { HandoffBanner, InteractionBanner, SessionIssueBanner } from './WorkspaceBanners.tsx'
 import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
@@ -28,9 +29,6 @@ import { WorkspaceEmptyState } from './WorkspaceEmptyState.tsx'
 export const loadTerminalView = () => import('./TerminalView.tsx')
 const TerminalView = lazy(() => loadTerminalView().then((m) => ({ default: m.TerminalView })))
 const ChatView = lazy(() => import('./chat/ChatView.tsx').then((m) => ({ default: m.ChatView })))
-const DiffDrawer = lazy(() =>
-  import('./diff/DiffDrawer.tsx').then((m) => ({ default: m.DiffDrawer }))
-)
 
 const RecoveryPendingHint = () => (
   <div
@@ -61,11 +59,7 @@ const shouldShowInteractionBanner = (
       (interaction.escalated_to_user || handoff?.status !== 'waiting_user')
   )
 
-const useDiffDrawerLifecycle = (
-  nodeId: string | null,
-  nodeStatus: string | undefined,
-  drawerOpen: boolean
-) => {
+const useRefreshDiffOnIdle = (nodeId: string | null, nodeStatus: string | undefined) => {
   const previousRef = useRef({ nodeId, nodeStatus })
   useEffect(() => {
     const previous = previousRef.current
@@ -74,34 +68,18 @@ const useDiffDrawerLifecycle = (
       handleDiffNodeStatusChange(nodeId, previous.nodeStatus, nodeStatus)
     }
   }, [nodeId, nodeStatus])
-
-  useEffect(() => {
-    if (!drawerOpen) return
-    const ime = createImeCompositionTracker()
-    const detachIme = attachCompositionEndListener(window, ime)
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || ime.isImeKey(event)) return
-      const target = event.target as HTMLElement | null
-      // Let the inline comment editor handle its own Esc (cancel draft) instead of closing the drawer.
-      if (target?.closest('[role="dialog"], [data-diff-comment-editor]')) return
-      event.stopPropagation()
-      closeDiffDrawer()
-    }
-    window.addEventListener('keydown', onKeyDown, { capture: true })
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, { capture: true })
-      detachIme()
-    }
-  }, [drawerOpen])
 }
 
 const useStageViewFocus = (
   nodeId: string | null,
+  available: boolean,
   terminalWrapRef: React.RefObject<HTMLDivElement | null>,
   chatWrapRef: React.RefObject<HTMLDivElement | null>
 ) => {
   const nodeIdRef = useRef(nodeId)
   nodeIdRef.current = nodeId
+  const availableRef = useRef(available)
+  availableRef.current = available
   const cancelRef = useRef<(() => void) | null>(null)
 
   const focusView = useCallback(
@@ -111,8 +89,7 @@ const useStageViewFocus = (
       if (!expectedNodeId) return
       cancelRef.current = scheduleViewFocus({
         isCurrent: () =>
-          nodeIdRef.current === expectedNodeId &&
-          !document.querySelector('[role="dialog"][data-state="open"]'),
+          availableRef.current && nodeIdRef.current === expectedNodeId && !hasOpenWorkspacePopup(),
         getRoot: () => (targetView === 'terminal' ? terminalWrapRef.current : chatWrapRef.current),
         syncTerminal:
           targetView === 'terminal'
@@ -234,6 +211,8 @@ const StageBanners = ({
 
 interface WorkspaceStageProps {
   visible: boolean
+  diffLayout: DiffDrawerLayout | null
+  diffOnTop: boolean
   node: AgentNode | null
   nodes: AgentNode[]
   handoff: NodeHandoffState | undefined
@@ -261,6 +240,8 @@ interface WorkspaceStageProps {
 
 export const WorkspaceStage = memo(function WorkspaceStage({
   visible,
+  diffLayout,
+  diffOnTop,
   node,
   nodes,
   handoff,
@@ -287,8 +268,8 @@ export const WorkspaceStage = memo(function WorkspaceStage({
 }: WorkspaceStageProps) {
   const nodeId = node?.id ?? null
   const { view, setView } = useNodeView()
-  useAutoMarkRead(node, visible ? view : null)
-  const diff = useDiffStore(nodeId)
+  const canUseStage = visible && !diffLayout?.overlay
+  useAutoMarkRead(node, canUseStage ? view : null)
   const terminalWrapRef = useRef<HTMLDivElement | null>(null)
   const chatWrapRef = useRef<HTMLDivElement | null>(null)
   const chatActive = Boolean(node) && view === 'chat'
@@ -296,8 +277,8 @@ export const WorkspaceStage = memo(function WorkspaceStage({
     () => (node ? presets.find((p) => p.id === node.preset_id) : undefined),
     [node, presets]
   )
-  useDiffDrawerLifecycle(nodeId, node?.status, diff.open)
-  const focusView = useStageViewFocus(nodeId, terminalWrapRef, chatWrapRef)
+  useRefreshDiffOnIdle(nodeId, node?.status)
+  const focusView = useStageViewFocus(nodeId, canUseStage, terminalWrapRef, chatWrapRef)
 
   const openTerminalView = useCallback(() => {
     if (!nodeId) return
@@ -323,11 +304,12 @@ export const WorkspaceStage = memo(function WorkspaceStage({
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1" inert={diffLayout?.overlay}>
           {node ? (
             <>
               <div
                 ref={terminalWrapRef}
+                data-workspace-view="terminal"
                 className={cn('absolute inset-0', chatActive && 'invisible pointer-events-none')}
                 aria-hidden={chatActive}
               >
@@ -345,7 +327,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
                 </Suspense>
               </div>
               {chatActive && (
-                <div ref={chatWrapRef} className="absolute inset-0 z-10">
+                <div ref={chatWrapRef} data-workspace-view="chat" className="absolute inset-0 z-10">
                   <Suspense fallback={<div className="h-full w-full bg-panel" />}>
                     <ChatView
                       node={node}
@@ -374,16 +356,15 @@ export const WorkspaceStage = memo(function WorkspaceStage({
             />
           )}
         </div>
-        {node && diff.open && (
-          <Suspense fallback={<div className="w-[360px] shrink-0 border-l border-line bg-app" />}>
-            <DiffDrawer
-              key={node.id}
-              node={node}
-              nodes={nodes}
-              interaction={interaction}
-              onClose={closeDiffDrawer}
-            />
-          </Suspense>
+        {node && diffLayout && (
+          <WorkspaceDiffDrawer
+            node={node}
+            nodes={nodes}
+            interaction={interaction}
+            layout={diffLayout}
+            onTop={diffOnTop}
+            visible={visible}
+          />
         )}
       </div>
     </main>

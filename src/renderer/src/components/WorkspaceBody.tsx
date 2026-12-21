@@ -9,8 +9,10 @@ import type {
   Task,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { useWorkspaceDrawerEscape } from '../hooks/useWorkspaceDrawers.ts'
 import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, type UserReport } from '../reports-types.ts'
+import { closeDiffDrawer } from '../store-diff.ts'
 import { AgentSidebar } from './AgentSidebar.tsx'
 import { ReportsStagePanel } from './ReportsStagePanel.tsx'
 import { WorkspaceStage } from './WorkspaceStage.tsx'
@@ -100,6 +102,8 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   onTerminalData,
   onNodeLifecycle,
 }: WorkspaceBodyProps) {
+  const topDrawer = settingsOpen ? null : panels.topDrawer
+  useWorkspaceDrawerEscape(topDrawer, closeDiffDrawer, panels.exitReportsOverlay)
   return (
     <div className="flex min-h-0 min-w-0 flex-1" hidden={settingsOpen} inert={settingsOpen}>
       {panels.sidebarOpen && (
@@ -130,9 +134,11 @@ export const WorkspaceBody = memo(function WorkspaceBody({
         />
       )}
 
-      <div data-stage-region className="relative flex min-w-0 flex-1">
+      <div ref={panels.stageRef} data-stage-region className="relative flex min-w-0 flex-1">
         <WorkspaceStage
           visible={!settingsOpen}
+          diffLayout={panels.diffLayout}
+          diffOnTop={topDrawer === 'diff'}
           node={node}
           nodes={nodes}
           handoff={handoff}
@@ -160,6 +166,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
 
         {task && (
           <ReportsStagePanel
+            overlayOnTop={topDrawer === 'reports'}
             task={task}
             panels={panels}
             nodes={nodes}

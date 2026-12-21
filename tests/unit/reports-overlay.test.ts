@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useReportsOverlay } from '../../src/renderer/src/hooks/useReportsOverlay.ts'
+import {
+  useTopWorkspaceDrawer,
+  useWorkspaceDrawerEscape,
+  useWorkspaceDrawerFocus,
+} from '../../src/renderer/src/hooks/useWorkspaceDrawers.ts'
+import type { WorkspaceDrawer } from '../../src/renderer/src/workspace-drawers.ts'
 
 const hookHarness = vi.hoisted(() => {
   const refs: Array<{ current: unknown }> = []
@@ -48,12 +53,13 @@ const hookHarness = vi.hoisted(() => {
 vi.mock('react', () => ({
   useRef: hookHarness.useRef,
   useEffect: hookHarness.useEffect,
+  useLayoutEffect: hookHarness.useEffect,
 }))
 
-describe('useReportsOverlay', () => {
+describe('workspace drawer focus and Escape', () => {
   let activeElement: unknown
   let hasOpenDialog: boolean
-  let listeners: Set<(event: KeyboardEvent) => void>
+  let listeners: Map<string, Set<(event: KeyboardEvent) => void>>
   let panel: {
     tagName: string
     contains: (el: unknown) => boolean
@@ -61,14 +67,18 @@ describe('useReportsOverlay', () => {
   }
   let headerButton: { tagName: string }
   let xtermTextarea: { tagName: string; parentElement: unknown }
+  const closeDiff = vi.fn()
 
   const renderOverlay = (overlay: boolean, onExitOverlay: () => void) => {
-    const ref = hookHarness.render(() => useReportsOverlay({ overlay, onExitOverlay }))
+    const ref = hookHarness.render(() => {
+      useWorkspaceDrawerEscape(overlay ? 'reports' : null, closeDiff, onExitOverlay)
+      return useWorkspaceDrawerFocus(overlay)
+    })
     ref.current = panel as unknown as HTMLElement
     hookHarness.flush()
   }
 
-  const pressKey = (key: string, extra: Record<string, unknown> = {}) => {
+  const dispatch = (type: string, key: string, extra: Record<string, unknown> = {}) => {
     let defaultPrevented = false
     const event = {
       key,
@@ -79,15 +89,19 @@ describe('useReportsOverlay', () => {
       preventDefault() {
         defaultPrevented = true
       },
+      stopPropagation: () => undefined,
       ...extra,
     } as unknown as KeyboardEvent
-    for (const listener of [...listeners]) listener(event)
+    for (const listener of listeners.get(type) ?? []) listener(event)
     return { defaultPrevented }
   }
+  const pressKey = (key: string, extra?: Record<string, unknown>) => dispatch('keydown', key, extra)
 
   beforeEach(() => {
     hasOpenDialog = false
-    listeners = new Set()
+    listeners = new Map()
+    vi.clearAllMocks()
+    vi.useFakeTimers()
     headerButton = { tagName: 'BUTTON' }
     xtermTextarea = {
       tagName: 'TEXTAREA',
@@ -108,17 +122,21 @@ describe('useReportsOverlay', () => {
       get activeElement() {
         return activeElement
       },
-      querySelector: () => (hasOpenDialog ? {} : null),
+      querySelectorAll: () => (hasOpenDialog ? [{ getAttribute: () => 'open' }] : []),
     })
     vi.stubGlobal('window', {
-      addEventListener: (_type: string, fn: (event: KeyboardEvent) => void) => listeners.add(fn),
-      removeEventListener: (_type: string, fn: (event: KeyboardEvent) => void) =>
-        listeners.delete(fn),
+      addEventListener: (type: string, fn: (event: KeyboardEvent) => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set())
+        listeners.get(type)?.add(fn)
+      },
+      removeEventListener: (type: string, fn: (event: KeyboardEvent) => void) =>
+        listeners.get(type)?.delete(fn),
     })
   })
 
   afterEach(() => {
     hookHarness.unmount()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -146,7 +164,7 @@ describe('useReportsOverlay', () => {
     expect(onExitOverlay).toHaveBeenCalledTimes(1)
 
     renderOverlay(false, onExitOverlay)
-    expect(listeners.size).toBe(0)
+    expect(listeners.get('keydown')?.size).toBe(0)
     activeElement = xtermTextarea
     renderOverlay(true, onExitOverlay)
     expect(panel.focus).toHaveBeenCalledTimes(1)
@@ -169,9 +187,43 @@ describe('useReportsOverlay', () => {
 
     expect(pressKey('Escape', { isComposing: true }).defaultPrevented).toBe(false)
     expect(pressKey('Escape', { keyCode: 229 }).defaultPrevented).toBe(false)
+    dispatch('compositionend', '')
+    expect(pressKey('Escape').defaultPrevented).toBe(false)
+    vi.advanceTimersByTime(110)
     expect(pressKey('a').defaultPrevented).toBe(false)
     hasOpenDialog = true
     expect(pressKey('Escape').defaultPrevented).toBe(false)
     expect(onExitOverlay).not.toHaveBeenCalled()
+  })
+
+  it.each<WorkspaceDrawer>([
+    'reports',
+    'diff',
+  ])('closes one layer per Escape when %s was opened last', (lastOpened) => {
+    const restoreReports = vi.fn()
+    const render = (diff: boolean, reports: boolean) => {
+      const top = hookHarness.render(() => {
+        const next = useTopWorkspaceDrawer(diff, diff, reports)
+        useWorkspaceDrawerEscape(next, closeDiff, restoreReports)
+        return next
+      })
+      hookHarness.flush()
+      return top
+    }
+    activeElement = panel
+    render(lastOpened === 'reports', lastOpened === 'diff')
+    expect(render(true, true)).toBe(lastOpened)
+    hasOpenDialog = true
+    expect(pressKey('Escape').defaultPrevented).toBe(false)
+    hasOpenDialog = false
+    const editor = { closest: (selector: string) => selector.includes('diff-comment-editor') }
+    expect(pressKey('Escape', { target: editor }).defaultPrevented).toBe(false)
+    expect(pressKey('Escape').defaultPrevented).toBe(true)
+    expect(closeDiff).toHaveBeenCalledTimes(lastOpened === 'diff' ? 1 : 0)
+    expect(restoreReports).toHaveBeenCalledTimes(lastOpened === 'reports' ? 1 : 0)
+    render(lastOpened === 'reports', lastOpened === 'diff')
+    pressKey('Escape')
+    expect(closeDiff).toHaveBeenCalledOnce()
+    expect(restoreReports).toHaveBeenCalledOnce()
   })
 })

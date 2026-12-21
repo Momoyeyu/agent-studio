@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createTerminalResizeSync } from '../../src/renderer/src/components/terminal-resize.ts'
 import {
+  clampReportsOverlayWidth,
   getReportsStageSpacerWidth,
+  getReportsWidthLimits,
   getStageWidth,
   REPORTS_OVERLAY_DEFAULT_WIDTH,
   type ReportsPanelMode,
@@ -16,6 +18,7 @@ import {
   reportsScopeStorageKey,
   type UserReport,
 } from '../../src/renderer/src/reports-types.ts'
+import { resolveDiffDrawerLayout } from '../../src/renderer/src/workspace-drawers.ts'
 
 const report = (id: string, taskId: string, createdAt: number): UserReport =>
   ({
@@ -29,6 +32,27 @@ const report = (id: string, taskId: string, createdAt: number): UserReport =>
   }) as UserReport
 
 describe('reports scope and overlay layout', () => {
+  it('bounds the 960px workspace overlays without changing the 360px docked slot', () => {
+    const stage = 960 - 56 - 276
+    const { min, max } = getReportsWidthLimits(stage, 'overlay')
+    expect({ min, max }).toEqual({ min: 280, max: 628 })
+    expect(clampReportsOverlayWidth(880, max)).toBe(628)
+    expect(clampReportsOverlayWidth(2400, max)).toBe(628)
+    expect(clampReportsOverlayWidth(880, getReportsWidthLimits(1108, 'overlay').max)).toBe(880)
+    expect(resolveDiffDrawerLayout(stage, 360, 960)).toEqual({
+      overlay: true,
+      width: 628,
+      compact: true,
+    })
+    expect(resolveDiffDrawerLayout(1108, 360, 1440).overlay).toBe(true)
+    expect(resolveDiffDrawerLayout(1108, 0, 1440)).toEqual({
+      overlay: false,
+      width: 920,
+      compact: false,
+    })
+    expect(getReportsStageSpacerWidth(true, 'overlay', 360)).toBe(360)
+  })
+
   it('merges project reports chronologically and parses persisted scope', () => {
     const merged = mergeProjectReports(
       {

@@ -26,6 +26,9 @@ export interface TreeItemProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const BASE_INDENT = 8
+const MIN_TREE_CONTENT_WIDTH = 182
+const capTreeIndent = (pixels: number): string =>
+  `min(${pixels}px, max(${BASE_INDENT}px, calc(100% - ${MIN_TREE_CONTENT_WIDTH}px)))`
 
 const handleItemKeyDown = (
   e: React.KeyboardEvent<HTMLDivElement>,
@@ -72,7 +75,7 @@ const TreeRowDecorations = ({
           'pointer-events-none absolute right-2 z-20 h-0.5 rounded-full bg-accent',
           dropIndicator === 'before' ? '-top-[1px]' : '-bottom-[1px]'
         )}
-        style={{ left: `${BASE_INDENT + depth * indentStep + 6}px` }}
+        style={{ left: capTreeIndent(BASE_INDENT + depth * indentStep + 6) }}
       >
         <span className="absolute -top-[2px] -left-1 h-1.5 w-1.5 rounded-full bg-accent" />
       </span>
@@ -84,7 +87,7 @@ const TreeRowDecorations = ({
           key={level}
           aria-hidden="true"
           className="pointer-events-none absolute top-0 bottom-0 border-l border-line"
-          style={{ left: `${BASE_INDENT + 12 + level * indentStep}px` }}
+          style={{ left: capTreeIndent(BASE_INDENT + 12 + level * indentStep) }}
         />
       ))}
   </>
@@ -112,7 +115,7 @@ const TreeExpandButton = ({
     <ChevronRight
       size={14}
       strokeWidth={1.75}
-      className={cn('transition-transform duration-150', expanded && 'rotate-90')}
+      className={cn('motion-safe:transition-transform duration-150', expanded && 'rotate-90')}
     />
   </button>
 )
@@ -157,7 +160,7 @@ export const TreeItem = ({
       selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
       className
     )}
-    style={{ paddingLeft: `${BASE_INDENT + depth * indentStep}px`, ...style }}
+    style={{ paddingLeft: capTreeIndent(BASE_INDENT + depth * indentStep), ...style }}
     onClick={(e) => {
       onClick?.(e)
       if (!e.defaultPrevented && !editing) onSelect?.()
