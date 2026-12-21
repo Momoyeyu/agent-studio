@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LocalChatEcho } from '../../src/renderer/src/components/chat/chat-echo.ts'
 import { submitChatDraft } from '../../src/renderer/src/components/chat/composer-send.ts'
 import {
+  addChatAttachment,
   getChatAttachments,
   getChatDraft,
   getNodeChatState,
@@ -33,9 +34,13 @@ const harness = vi.hoisted(() => ({
     onEvent: vi.fn(() => () => undefined),
     subscribeChat: vi.fn(async () => ({ capability: 'waiting', segments: [] })),
     unsubscribeChat: vi.fn(async () => undefined),
+    releaseClipboardImage: vi.fn(async () => true),
   },
   toast: { info: vi.fn(), error: vi.fn() },
-  clicks: new Map<string, () => void>(),
+  clicks: new Map<string, (event?: { detail: number }) => void>(),
+  showJump: false,
+  focusTranscript: vi.fn(),
+  jumpToLatest: vi.fn(),
   textareaKeys: vi.fn<(event: Record<string, unknown>) => void>(),
   cleanup: [] as (() => void)[],
   refs: [] as unknown[],
@@ -43,7 +48,11 @@ const harness = vi.hoisted(() => ({
 
 vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 vi.mock('../../src/renderer/src/components/chat/use-chat-stick-to-bottom.ts', () => ({
-  useChatStickToBottom: () => ({ showJump: false }),
+  useChatStickToBottom: () => ({
+    showJump: harness.showJump,
+    scrollRef: { current: { focus: harness.focusTranscript } },
+    jumpToLatest: harness.jumpToLatest,
+  }),
 }))
 vi.mock('../../src/renderer/src/components/chat/ChatTakeoverCard.tsx', () => ({
   ChatTakeoverCard: () => null,
@@ -63,7 +72,7 @@ vi.mock('@/ui', () => {
   const Button = (props: {
     children: ReactNode
     disabled?: boolean
-    onClick?: () => void
+    onClick?: (event?: { detail: number }) => void
     'aria-label'?: string
     'data-testid'?: string
   }) => {
@@ -74,6 +83,7 @@ vi.mock('@/ui', () => {
   return {
     Button,
     IconButton: Button,
+    EmptyState: () => null,
     Textarea: ({ value, onKeyDown }: { value: string; onKeyDown: (e: object) => void }) => {
       harness.textareaKeys.mockImplementation(onKeyDown)
       return createElement('textarea', { value, readOnly: true })
@@ -161,6 +171,7 @@ const mountEscapeListener = (selected: AgentNode, interaction?: NodeInteractionS
 beforeEach(() => {
   vi.clearAllMocks()
   harness.clicks.clear()
+  harness.showJump = false
   harness.refs.length = 0
   vi.useFakeTimers()
 })
@@ -172,6 +183,46 @@ afterEach(() => {
 })
 
 describe('Chat input actions', () => {
+  it('returns keyboard focus to the transcript before dismissing its jump button', () => {
+    const selected = node('n-jump')
+    harness.showJump = true
+    renderToStaticMarkup(
+      createElement(ChatView, {
+        node: selected,
+        nodes: [selected],
+        projectRootDir: null,
+        onOpenTerminal: vi.fn(),
+        onSelectNode: vi.fn(),
+      })
+    )
+    const jump = harness.clicks.get('有新回复，回到底部')
+    expect(jump).toBeDefined()
+    jump?.({ detail: 1 })
+    expect(harness.focusTranscript).not.toHaveBeenCalled()
+    jump?.({ detail: 0 })
+    expect(harness.focusTranscript).toHaveBeenCalledWith({ preventScroll: true })
+    expect(harness.jumpToLatest).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps attachments intact while the composer is read-only', () => {
+    const selected = node('n-attachment-lock')
+    const attachment = { filePath: '/fixture/only.png', name: 'only.png' }
+    addChatAttachment(selected.id, attachment)
+    const props = composerProps(selected)
+    renderToStaticMarkup(createElement(ChatComposer, { ...props, interactionPending: true }))
+    expect(harness.clicks.has('移除图片 1')).toBe(false)
+    expect(getChatAttachments(selected.id)).toEqual([attachment])
+
+    renderToStaticMarkup(createElement(ChatComposer, props))
+    const remove = harness.clicks.get('移除图片 1')
+    expect(remove).toBeDefined()
+    remove?.()
+    expect(getChatAttachments(selected.id)).toEqual([])
+    expect(harness.api.releaseClipboardImage).toHaveBeenCalledWith({
+      filePath: attachment.filePath,
+    })
+  })
+
   it('rejects file drops and leaves text drops native without reading the clipboard', async () => {
     const selected = node('n-drop')
     const props = composerProps(selected)

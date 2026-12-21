@@ -1,7 +1,7 @@
-import { type RefObject, useState } from 'react'
+import { type RefObject, useId, useState } from 'react'
 import { cn, Textarea } from '@/ui'
 import { ChatComposerPreview } from './ChatComposerPreview.tsx'
-import { ChatImageMentionPopup } from './ChatImageMentionPopup.tsx'
+import { ChatImageMentionPopup, getImageMentionOptionId } from './ChatImageMentionPopup.tsx'
 import {
   COMPOSER_FIELD_SIZING_CLASS,
   COMPOSER_TEXT_METRICS_CLASS,
@@ -36,6 +36,7 @@ export const ChatComposerEditor = ({
   onSend,
 }: ChatComposerEditorProps) => {
   const [nativeFieldSizing] = useState(supportsFieldSizing)
+  const mentionPopupId = useId()
   const { previewRef, height, showPreview, compositionRange, mentions, textareaHandlers } =
     useComposerEditor({
       draft,
@@ -49,6 +50,7 @@ export const ChatComposerEditor = ({
       onPasteImage,
       onSend,
     })
+  const activeMention = mentions.open ? mentions.items[mentions.activeIndex] : undefined
 
   return (
     <div className="relative">
@@ -61,6 +63,10 @@ export const ChatComposerEditor = ({
       <Textarea
         ref={textareaRef}
         data-testid="chat-composer-input"
+        aria-controls={mentions.open ? mentionPopupId : undefined}
+        aria-activedescendant={
+          activeMention && getImageMentionOptionId(mentionPopupId, activeMention.index)
+        }
         value={draft}
         disabled={disabled}
         readOnly={readOnly}
@@ -77,6 +83,7 @@ export const ChatComposerEditor = ({
       />
       {mentions.open && (
         <ChatImageMentionPopup
+          id={mentionPopupId}
           items={mentions.items}
           activeIndex={mentions.activeIndex}
           onActiveChange={mentions.setActiveIndex}
