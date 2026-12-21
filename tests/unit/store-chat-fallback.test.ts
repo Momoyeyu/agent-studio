@@ -27,6 +27,7 @@ vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 import {
   acquireChatSubscription,
   enqueueChatEcho,
+  forgetChatNode,
   getNodeChatState,
   releaseChatSubscription,
 } from '../../src/renderer/src/store-chat.ts'
@@ -47,7 +48,7 @@ const flushSubscribe = async () => {
 describe('store-chat live fallback screen', () => {
   beforeEach(() => {
     for (const id of ['node-a', 'node-b', 'node-c']) {
-      releaseChatSubscription(id)
+      forgetChatNode(id)
     }
     vi.clearAllMocks()
   })
@@ -140,7 +141,7 @@ describe('store-chat live fallback screen', () => {
     await flushSubscribe()
 
     expect(getNodeChatState('node-a').fallbackScreen).toBe('old session screen')
-    expect(getNodeChatState('node-a').echoes).toHaveLength(0)
+    expect(getNodeChatState('node-a').echoes).toMatchObject([{ text: 'pending echo' }])
 
     releaseChatSubscription('node-a')
     expect(getNodeChatState('node-a').fallbackScreen).toBe(null)

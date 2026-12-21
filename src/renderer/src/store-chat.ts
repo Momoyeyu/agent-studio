@@ -1,6 +1,4 @@
-import { useSyncExternalStore } from 'react'
 import type {
-  ChatCapability,
   ChatSessionSegment,
   ChatSubscribeResult,
   ChatTimelineItem,
@@ -8,99 +6,44 @@ import type {
 import { api } from './api.ts'
 import { onKernelReconnect } from './bridge/runtime.ts'
 import {
-  readStoredDraft,
+  forgetStoredChatDraft,
   scheduleDraftPersist,
   syncChatDraftPresence,
   syncStoredChatDrafts,
 } from './chat-draft-storage.ts'
 import { mergeChatItems, mergeChatSegments } from './chat-merge.ts'
+import {
+  type ChatAttachment,
+  type ChatComposerState,
+  type ChatDraftSnapshot,
+  EMPTY_CHAT_TIMELINE,
+  getChatNodeIdentity,
+  getNodeChatState,
+  patchChatNode,
+  removeChatNodeState,
+} from './chat-store-state.ts'
+import { clearChatDisclosures } from './components/chat/chat-disclosure.ts'
 import { type LocalChatEcho, reconcileChatEchoes } from './components/chat/chat-echo.ts'
 import { usesLiveFallbackScreen } from './components/chat/chat-fallback-screen.ts'
 import { removeImageRefAndRenumber } from './components/chat/chat-image-refs.ts'
 
-export interface ChatAttachment {
-  filePath: string
-  relativePath?: string
-  name: string
+export type { ChatAttachment, ChatDraftSnapshot } from './chat-store-state.ts'
+export {
+  getNodeChatState,
+  subscribeChatStore,
+  useChatComposerState,
+  useChatStore,
+} from './chat-store-state.ts'
+
+interface ChatSubscription {
+  readers: number
+  acceptsEvents: boolean
 }
 
-export interface ChatDraftSnapshot {
-  text: string
-  attachments: ChatAttachment[]
-}
-
-interface FailedChatDraft {
-  id: string
-  draft: ChatDraftSnapshot
-  message: string
-}
-
-interface ChatComposerState {
-  draft: ChatDraftSnapshot
-  failedDrafts: FailedChatDraft[]
-}
-
-interface NodeChatState {
-  capability: ChatCapability
-  reason?: string
-  loading: boolean
-  segments: ChatSessionSegment[]
-  items: ChatTimelineItem[]
-  fallbackScreen: string | null
-  hasMore: boolean
-  oldestSeq: number | null
-  loadingMore: boolean
-  echoes: LocalChatEcho[]
-  matchedItemIds: ReadonlySet<string>
-  composer: ChatComposerState
-}
-
-const EMPTY_MATCHED_IDS: ReadonlySet<string> = new Set()
-
-const EMPTY_STATE: NodeChatState = {
-  capability: 'waiting',
-  loading: false,
-  segments: [],
-  items: [],
-  fallbackScreen: null,
-  hasMore: false,
-  oldestSeq: null,
-  loadingMore: false,
-  echoes: [],
-  matchedItemIds: EMPTY_MATCHED_IDS,
-  composer: { draft: { text: '', attachments: [] }, failedDrafts: [] },
-}
-
-let byNode: Record<string, NodeChatState> = {}
-const listeners = new Set<() => void>()
-const refCounts = new Map<string, number>()
+const subscriptions = new Map<string, ChatSubscription>()
+const unsubscribing = new Map<string, Promise<unknown>>()
 let unsubscribeEvents: (() => void) | null = null
 let unsubscribeReconnect: (() => void) | null = null
-
-const emit = (next: Record<string, NodeChatState>) => {
-  if (next === byNode) return
-  byNode = next
-  for (const listener of listeners) listener()
-}
-
-export const getNodeChatState = (nodeId: string): NodeChatState => {
-  const current = byNode[nodeId]
-  if (current) return current
-  const text = readStoredDraft(nodeId)
-  const composer = text
-    ? { ...EMPTY_STATE.composer, draft: { text, attachments: [] } }
-    : EMPTY_STATE.composer
-  const initial = { ...EMPTY_STATE, composer }
-  byNode[nodeId] = initial
-  return initial
-}
-
-const patchNode = (nodeId: string, patch: Partial<NodeChatState>) => {
-  const current = getNodeChatState(nodeId)
-  const keys = Object.keys(patch) as Array<keyof NodeChatState>
-  if (keys.every((key) => Object.is(current[key], patch[key]))) return
-  emit({ ...byNode, [nodeId]: { ...current, ...patch } })
-}
 
 export { mergeChatItems, mergeChatSegments } from './chat-merge.ts'
 
@@ -108,31 +51,24 @@ const applyItems = (
   nodeId: string,
   items: ChatTimelineItem[],
   segments?: ChatSessionSegment[],
-  page?: { has_more: boolean; oldest_seq: number | null },
   fallbackScreen?: string
 ) => {
   const state = getNodeChatState(nodeId)
   const mergedItems = mergeChatItems(state.items, items)
   const mergedSegments = mergeChatSegments(state.segments, segments)
-  const { echoes, matchedItemIds } = reconcileChatEchoes(
-    state.echoes,
-    mergedItems,
-    state.matchedItemIds,
-    Date.now()
-  )
-  patchNode(nodeId, {
+  patchChatNode(nodeId, {
     items: mergedItems,
     segments: mergedSegments,
-    echoes,
-    matchedItemIds,
-    ...(page ? { hasMore: page.has_more, oldestSeq: page.oldest_seq } : {}),
+    ...(!state.loading
+      ? reconcileChatEchoes(state.echoes, mergedItems, state.matchedItemIds, Date.now())
+      : {}),
     ...(fallbackScreen !== undefined ? { fallbackScreen } : {}),
   })
 }
 
 const handleChatEvent = (event: { type: string; node_id?: string } & Record<string, unknown>) => {
   const nodeId = typeof event.node_id === 'string' ? event.node_id : null
-  if (!nodeId || !refCounts.has(nodeId)) return
+  if (!nodeId || !subscriptions.get(nodeId)?.acceptsEvents) return
   if (event.type === 'chat_delta') {
     const items = Array.isArray(event.items) ? (event.items as ChatTimelineItem[]) : []
     const segments = Array.isArray(event.segments)
@@ -143,12 +79,12 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
       usesLiveFallbackScreen(getNodeChatState(nodeId).capability)
         ? event.fallback_screen
         : undefined
-    applyItems(nodeId, items, segments, undefined, fallbackScreen)
+    applyItems(nodeId, items, segments, fallbackScreen)
   } else if (event.type === 'chat_reset') {
     const segment = event.segment as ChatSessionSegment | undefined
     if (segment) {
       const state = getNodeChatState(nodeId)
-      patchNode(nodeId, { segments: mergeChatSegments(state.segments, [segment]) })
+      patchChatNode(nodeId, { segments: mergeChatSegments(state.segments, [segment]) })
     }
   }
 }
@@ -156,115 +92,138 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
 const applySubscribeResult = (nodeId: string, result: ChatSubscribeResult) => {
   const current = getNodeChatState(nodeId)
   const page = result.page
-  const existingOldest = current.oldestSeq
-  const pageOldest = page?.oldest_seq ?? null
-  const oldestSeq =
-    existingOldest !== null && pageOldest !== null
-      ? Math.min(existingOldest, pageOldest)
-      : (existingOldest ?? pageOldest)
-  const isFallback = result.capability === 'terminal_fallback'
-  patchNode(nodeId, {
+  // The tail establishes the cursor. Updates received during its request take precedence by ID.
+  const items = mergeChatItems(page?.items ?? [], current.items)
+  patchChatNode(nodeId, {
     capability: result.capability,
     reason: result.reason,
     loading: false,
+    items,
     segments: mergeChatSegments(result.segments ?? [], current.segments),
     fallbackScreen: usesLiveFallbackScreen(result.capability)
-      ? (result.fallback_screen ?? null)
+      ? (current.fallbackScreen ?? result.fallback_screen ?? null)
       : null,
-    ...(isFallback ? { echoes: [] } : {}),
+    hasMore: page?.has_more ?? false,
+    oldestSeq: page?.oldest_seq ?? null,
+    ...reconcileChatEchoes(current.echoes, items, current.matchedItemIds, Date.now()),
   })
-  if (page) {
-    applyItems(nodeId, page.items ?? [], result.segments, {
-      has_more: current.items.length > 0 ? current.hasMore || page.has_more : page.has_more,
-      oldest_seq: oldestSeq,
-    })
+}
+
+const unsubscribeChat = (nodeId: string) => {
+  const request = api.unsubscribeChat(nodeId).catch(() => undefined)
+  unsubscribing.set(nodeId, request)
+  void request.finally(() => {
+    if (unsubscribing.get(nodeId) === request) unsubscribing.delete(nodeId)
+  })
+}
+
+const resetChatTimeline = (nodeId: string, loading = false) => {
+  const { echoes } = getNodeChatState(nodeId)
+  patchChatNode(nodeId, {
+    ...EMPTY_CHAT_TIMELINE,
+    reason: undefined,
+    loading,
+    // Sequence numbers are local to a subscription. Keep the stable item ID as the echo anchor.
+    echoes: echoes.map((echo) =>
+      echo.afterSeq === undefined ? echo : { ...echo, afterSeq: undefined }
+    ),
+  })
+}
+
+const subscribeChat = async (nodeId: string, readers: number) => {
+  const subscription = { readers, acceptsEvents: false }
+  subscriptions.set(nodeId, subscription)
+  resetChatTimeline(nodeId, true)
+  const closing = unsubscribing.get(nodeId)
+  if (closing) await closing
+  if (subscriptions.get(nodeId) !== subscription) return
+  subscription.acceptsEvents = true
+  try {
+    const result = await api.subscribeChat(nodeId)
+    if (subscriptions.get(nodeId) === subscription) applySubscribeResult(nodeId, result)
+    else if (!subscriptions.has(nodeId)) unsubscribeChat(nodeId)
+  } catch {
+    if (subscriptions.get(nodeId) !== subscription) return
+    subscription.acceptsEvents = false
+    patchChatNode(nodeId, { loading: false, capability: 'unsupported', reason: '会话记录暂不可用' })
   }
 }
 
 export const acquireChatSubscription = (nodeId: string): void => {
-  const count = (refCounts.get(nodeId) ?? 0) + 1
-  refCounts.set(nodeId, count)
+  const subscription = subscriptions.get(nodeId)
+  if (subscription) {
+    subscription.readers += 1
+    return
+  }
   if (!unsubscribeEvents) {
     unsubscribeEvents = api.onEvent((event) =>
       handleChatEvent(event as { type: string; node_id?: string } & Record<string, unknown>)
     )
   }
   if (!unsubscribeReconnect) {
-    // Tauri direct-WS reconnect: re-subscribe active chats so deltas missed in the gap are caught up.
     unsubscribeReconnect = onKernelReconnect(() => {
-      for (const id of refCounts.keys()) {
-        if ((refCounts.get(id) ?? 0) <= 0) continue
-        void api
-          .subscribeChat(id)
-          .then((result) => {
-            // Released mid-flight: compensate like acquireChatSubscription so the kernel drops its watcher.
-            if ((refCounts.get(id) ?? 0) === 0) {
-              void api.unsubscribeChat(id).catch(() => undefined)
-              return
-            }
-            applySubscribeResult(id, result)
-          })
-          .catch(() => undefined)
+      for (const [id, current] of [...subscriptions]) {
+        void subscribeChat(id, current.readers)
       }
     })
   }
-  if (count > 1) return
   syncStoredChatDrafts()
   const composer = getNodeChatState(nodeId).composer
   if (hasComposerDraft(composer)) syncChatDraftPresence(nodeId, true)
-  patchNode(nodeId, { loading: getNodeChatState(nodeId).items.length === 0 })
-  api
-    .subscribeChat(nodeId)
-    .then((result) => {
-      if ((refCounts.get(nodeId) ?? 0) === 0) {
-        void api.unsubscribeChat(nodeId).catch(() => undefined)
-        return
-      }
-      applySubscribeResult(nodeId, result)
-    })
-    .catch(() => {
-      patchNode(nodeId, { loading: false, capability: 'unsupported', reason: '会话记录暂不可用' })
-    })
+  void subscribeChat(nodeId, 1)
+}
+
+const closeChatSubscription = (nodeId: string): void => {
+  if (!subscriptions.delete(nodeId)) return
+  unsubscribeChat(nodeId)
+  if (subscriptions.size > 0) return
+  unsubscribeEvents?.()
+  unsubscribeReconnect?.()
+  unsubscribeEvents = null
+  unsubscribeReconnect = null
 }
 
 export const releaseChatSubscription = (nodeId: string): void => {
-  const count = (refCounts.get(nodeId) ?? 0) - 1
-  if (count > 0) {
-    refCounts.set(nodeId, count)
-    return
-  }
-  refCounts.delete(nodeId)
-  if (getNodeChatState(nodeId).fallbackScreen !== null) {
-    patchNode(nodeId, { fallbackScreen: null })
-  }
-  void api.unsubscribeChat(nodeId).catch(() => undefined)
-  if (refCounts.size === 0 && unsubscribeEvents) {
-    unsubscribeEvents()
-    unsubscribeEvents = null
-  }
-  if (refCounts.size === 0 && unsubscribeReconnect) {
-    unsubscribeReconnect()
-    unsubscribeReconnect = null
-  }
+  const subscription = subscriptions.get(nodeId)
+  if (!subscription || --subscription.readers > 0) return
+  closeChatSubscription(nodeId)
+  resetChatTimeline(nodeId)
+}
+
+export const forgetChatNode = (nodeId: string): void => {
+  closeChatSubscription(nodeId)
+  forgetStoredChatDraft(nodeId)
+  const composer = removeChatNodeState(nodeId)?.composer
+  clearChatDisclosures(nodeId)
+  if (!composer) return
+  const drafts = [composer.draft, ...composer.failedDrafts.map((failure) => failure.draft)]
+  const files = new Set(
+    drafts.flatMap((draft) => draft.attachments.map(({ filePath }) => filePath))
+  )
+  for (const filePath of files) void api.releaseClipboardImage({ filePath }).catch(() => undefined)
 }
 
 export const loadEarlierChat = async (nodeId: string): Promise<void> => {
+  const subscription = subscriptions.get(nodeId)
   const state = getNodeChatState(nodeId)
-  if (state.loadingMore || !state.hasMore || state.oldestSeq === null) return
-  patchNode(nodeId, { loadingMore: true })
+  if (!subscription || state.loadingMore || !state.hasMore || state.oldestSeq === null) return
+  patchChatNode(nodeId, { loadingMore: true })
   try {
     const page = await api.getChatHistory(nodeId, state.oldestSeq, 50)
+    if (subscriptions.get(nodeId) !== subscription) return
     const latest = getNodeChatState(nodeId)
     const existingIds = new Set(latest.items.map((i) => i.id))
     const older = page.items.filter((item) => !existingIds.has(item.id))
-    patchNode(nodeId, {
-      items: [...older, ...latest.items],
+    const items = older.length > 0 ? [...older, ...latest.items] : latest.items
+    patchChatNode(nodeId, {
+      items,
       hasMore: page.has_more,
       oldestSeq: page.oldest_seq ?? latest.oldestSeq,
       loadingMore: false,
+      ...reconcileChatEchoes(latest.echoes, items, latest.matchedItemIds, Date.now()),
     })
   } catch {
-    patchNode(nodeId, { loadingMore: false })
+    if (subscriptions.get(nodeId) === subscription) patchChatNode(nodeId, { loadingMore: false })
   }
 }
 
@@ -277,8 +236,9 @@ export const enqueueChatEcho = (nodeId: string, text: string): string => {
     sent_at: Date.now(),
     status: 'sending',
     afterSeq: state.items.at(-1)?.seq,
+    afterItemId: state.items.at(-1)?.id,
   }
-  patchNode(nodeId, { echoes: [...state.echoes, echo] })
+  patchChatNode(nodeId, { echoes: [...state.echoes, echo] })
   return localId
 }
 
@@ -287,12 +247,16 @@ export const settleChatEcho = (
   localId: string | undefined,
   status?: 'queued' | 'pending_sync'
 ): void => {
-  const { echoes, items, matchedItemIds } = getNodeChatState(nodeId)
-  if (!localId || !echoes.some((echo) => echo.local_id === localId)) return
+  if (!localId || !getChatNodeIdentity(nodeId)) return
+  const { echoes, items, matchedItemIds, loading } = getNodeChatState(nodeId)
+  if (!echoes.some((echo) => echo.local_id === localId)) return
   const next = status
     ? echoes.map((echo) => (echo.local_id === localId ? { ...echo, status } : echo))
     : echoes.filter((echo) => echo.local_id !== localId)
-  patchNode(nodeId, reconcileChatEchoes(next, items, matchedItemIds, Date.now()))
+  patchChatNode(
+    nodeId,
+    loading ? { echoes: next } : reconcileChatEchoes(next, items, matchedItemIds, Date.now())
+  )
 }
 
 const hasComposerDraft = ({ draft, failedDrafts }: ChatComposerState): boolean =>
@@ -300,7 +264,7 @@ const hasComposerDraft = ({ draft, failedDrafts }: ChatComposerState): boolean =
 
 const updateChatComposer = (nodeId: string, composer: ChatComposerState): void => {
   const previousText = getChatDraft(nodeId)
-  patchNode(nodeId, { composer })
+  patchChatNode(nodeId, { composer })
   if (previousText !== composer.draft.text) {
     scheduleDraftPersist(nodeId, composer.draft.text, () => getChatDraft(nodeId))
   }
@@ -377,19 +341,3 @@ export const discardFailedChatDraft = (nodeId: string, id: string): void => {
     void api.releaseClipboardImage({ filePath }).catch(() => undefined)
   }
 }
-
-export const subscribeChatStore = (listener: () => void): (() => void) => {
-  listeners.add(listener)
-  return () => {
-    listeners.delete(listener)
-  }
-}
-
-const subscribe = subscribeChatStore
-
-export const useChatStore = (nodeId: string | null | undefined): NodeChatState =>
-  useSyncExternalStore(subscribe, () => (nodeId ? getNodeChatState(nodeId) : EMPTY_STATE))
-
-// Narrow selector: streaming timeline deltas never re-render the composer or its controlled textarea.
-export const useChatComposerState = (nodeId: string): ChatComposerState =>
-  useSyncExternalStore(subscribe, () => getNodeChatState(nodeId).composer)

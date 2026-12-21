@@ -1,4 +1,5 @@
 import type { MessageDeliveryResult } from '../../../../shared/types.ts'
+import { getChatNodeIdentity } from '../../chat-store-state.ts'
 import {
   DELIVERY_REQUEST_FAILED,
   describeDeliveryFailure,
@@ -45,6 +46,7 @@ export const submitChatDraft = async ({
   onQueued,
 }: SubmitChatDraftInput): Promise<boolean> => {
   const draft = getChatDraftSnapshot(nodeId)
+  const nodeIdentity = getChatNodeIdentity(nodeId)
   const body = serializeDraftWithImages(draft.text, [...imagePaths])
   if (!body) return false
   const clearedDraft = { text: '', attachments: [] }
@@ -78,6 +80,7 @@ export const submitChatDraft = async ({
     return true
   }
 
+  if (getChatNodeIdentity(nodeId) !== nodeIdentity) return false
   settleChatEcho(nodeId, localId)
   const message = requestFailed ? DELIVERY_REQUEST_FAILED : describeDeliveryFailure(result)
   if (result?.reason !== 'pasted_before_blocker' && getChatDraftSnapshot(nodeId) === clearedDraft) {

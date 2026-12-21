@@ -55,12 +55,19 @@ export const scheduleDraftPersist = (
 
 const pushDraftPresence = async (nodeId: string, request: { hasDraft: boolean }): Promise<void> => {
   try {
-    if (typeof api.syncChatDraft !== 'function') return
+    if (!draftPresenceByNode.has(nodeId) || typeof api.syncChatDraft !== 'function') return
     await api.syncChatDraft(nodeId, request.hasDraft)
   } catch {
     // Roll back so the next draft update retries after a transient IPC/kernel failure.
     if (syncedDraftPresence.get(nodeId) === request) syncedDraftPresence.delete(nodeId)
   }
+}
+
+export const forgetStoredChatDraft = (nodeId: string): void => {
+  scheduleDraftPersist(nodeId, '', () => '')
+  draftPresenceByNode.delete(nodeId)
+  syncedDraftPresence.delete(nodeId)
+  presenceSyncTails.delete(nodeId)
 }
 
 // Presence-only (never draft text): fires immediately on empty <-> non-empty transitions,

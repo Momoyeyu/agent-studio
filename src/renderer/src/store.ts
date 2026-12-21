@@ -13,6 +13,7 @@ import { api } from './api.ts'
 import { onKernelReconnect } from './bridge/runtime.ts'
 import { reconcileStoredChatDrafts, syncChatDraftsAfterReconnect } from './chat-draft-storage.ts'
 import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
+import { forgetChatNode } from './store-chat.ts'
 import {
   applyCliInstallEvent,
   hydrateCliInstallJobs,
@@ -164,6 +165,21 @@ const createStudioListeners = () => ({
   inputRejected: createListenerSet<[nodeId: string, message: string]>(),
 })
 
+const syncChatMembership = (syncPrunedMemory: StoreEventHandlers['syncPrunedMemory']) => {
+  let knownNodeIds = new Set<string>()
+  return (projects: Project[], tasks: Task[], nodes: AgentNode[]) => {
+    syncPrunedMemory(projects, tasks, nodes)
+    const taskIds = new Set(tasks.map(({ id }) => id))
+    const nextNodeIds = new Set(
+      nodes.filter((node) => taskIds.has(node.task_id)).map(({ id }) => id)
+    )
+    for (const id of knownNodeIds) {
+      if (!nextNodeIds.has(id)) forgetChatNode(id)
+    }
+    knownNodeIds = nextNodeIds
+  }
+}
+
 const useStudioSubscription = ({
   syncPrunedMemory,
   pruneReportsForTasks,
@@ -215,7 +231,7 @@ const useStudioSubscription = ({
       notifyInputRejected: listeners.inputRejected.notify,
       refreshReports,
       pruneReportsForTasks,
-      syncPrunedMemory,
+      syncPrunedMemory: syncChatMembership(syncPrunedMemory),
     }
     return subscribeToStudio(collectionsRef.current, handlers, recoveryRevRef, {
       onReady: () => setReady(true),
