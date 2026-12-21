@@ -402,6 +402,7 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(await input.submitPrompt(nodeId, 'ordinary')).toBe('queued')
     expect(await input.submitPrompt(nodeId, 'direct', { direct: true })).toBe('queued')
+    expect(await input.submitPrompt(nodeId, 'urgent', { interrupt: true })).toBe('queued')
     await expect(input.sendKeys(nodeId, { keys: ['enter'] })).rejects.toThrow(/输入中/)
     expect(written).toEqual(['\x1b[200~restore without submitting\x1b[201~'])
     expect(getNodeDraft(db.db, nodeId)?.content).toBe('restore without submitting')
@@ -603,11 +604,11 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     expect(live?.userDraftChars).toBe(4)
     expect(live?.userTyping).toBe(true)
     expect(getNodeDraft(db.db, worker.id)?.content).toBe('/mod')
-    expect(written.some((w) => w.includes('queued normal msg'))).toBe(false)
+    expect(written).toEqual(['\x1b'])
     expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
   })
 
-  it('#4 submits urgently without long wait or Esc on an idle node with slash autocomplete open', async () => {
+  it('#4 queues urgent text while a screen-only slash draft remains in the composer', async () => {
     const { db, pty, service, task, root, worker, written, renderScreen } =
       await createPtyHarness('claude')
     await renderScreen(CLAUDE_IDLE)
@@ -639,9 +640,17 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     })
     await vi.advanceTimersByTimeAsync(600)
     const result = await pending
-    expect(result[0]).toMatchObject({ delivery: 'delivered', interrupt: 'already_idle' })
+    expect(result[0]).toMatchObject({
+      delivery: 'queued',
+      interrupt: 'queued',
+      reason: 'user_typing',
+    })
     expect(Date.now() - startedAt).toBeLessThan(1000)
-    expect(written).not.toContain('\u001b')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toEqual([])
+    await renderScreen(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toEqual([expect.stringContaining('urgent with menu open'), '\r'])
   })
 
   it('#4 pure studio interrupt returns already_idle without Esc on an idle slash autocomplete', async () => {
@@ -704,7 +713,7 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     expect(h.written).not.toContain('\u001b')
   })
 
-  it('#1b replays keystrokes typed during submit onto a clean draft when a prior draft existed', async () => {
+  it('keeps subsequent keystrokes on a draft while an urgent message is deferred', async () => {
     const { nodeId, liveNode, input, render } = await createInputHarness(
       PUBLIC_CLI_CAPABILITIES.claude ?? null
     )
@@ -719,15 +728,41 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     await vi.advanceTimersByTimeAsync(40)
     input.writeInput(nodeId, 'bug')
     await vi.advanceTimersByTimeAsync(1000)
-    await expect(pending).resolves.toBe('delivered')
+    await expect(pending).resolves.toBe('queued')
 
-    expect(liveNode.promptDraft).toBe('bug')
-    expect(liveNode.userDraftChars).toBe(3)
+    expect(liveNode.promptDraft).toBe('fix the bug')
+    expect(liveNode.userDraftChars).toBe(11)
     expect(liveNode.userTyping).toBe(true)
-    input.writeInput(nodeId, '\x7f\x7f\x7f')
+    input.writeInput(nodeId, '\x15')
     expect(liveNode.userDraftChars).toBe(0)
     await vi.advanceTimersByTimeAsync(1600)
     expect(liveNode.userTyping).toBe(false)
+  })
+
+  it('defers a correction if a user starts drafting while Esc settles', async () => {
+    const { nodeId, liveNode, input, written, render } = await createInputHarness(
+      PUBLIC_CLI_CAPABILITIES.claude ?? null
+    )
+    render(CLAUDE_BUSY)
+    await vi.advanceTimersByTimeAsync(50)
+    const onOutcome = vi.fn()
+    const pending = input.submitPrompt(nodeId, 'late urgent', { interrupt: true, onOutcome })
+    await vi.advanceTimersByTimeAsync(80)
+    expect(written).toEqual(['\x1b'])
+    input.writeInput(nodeId, 'human draft')
+    render(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(pending).resolves.toBe('queued')
+    expect(onOutcome).toHaveBeenLastCalledWith({
+      delivery: 'queued',
+      reason: 'user_typing',
+      written: false,
+    })
+    expect(written).toEqual(['\x1b', 'human draft'])
+    expect(liveNode.promptDraft).toBe('human draft')
+    input.writeInput(nodeId, '\x15')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(written).toEqual(['\x1b', 'human draft', '\x15', '\x1b[200~late urgent\x1b[201~', '\r'])
   })
 
   it('#4c does not paste and press Enter into an open modal /model menu on an idle node', async () => {
@@ -763,7 +798,7 @@ describe('0.8.1 kernel review Stream A regressions', () => {
   })
 
   it('#4d still upgrades a slow-TTFT Kimi turn to Ctrl-S when its spinner paints during paste-ack', async () => {
-    let screen = KIMI_SLASH_DRAFT
+    let screen = '  Output is repainting'
     const h = createWriterHarness(PUBLIC_CLI_CAPABILITIES.kimi ?? null, () => screen)
     h.liveNode.lastSubmitAt = Date.now()
     const pending = deliverUrgentPrompt({
@@ -775,6 +810,7 @@ describe('0.8.1 kernel review Stream A regressions', () => {
       onFinish: () => {},
     })
     await vi.advanceTimersByTimeAsync(900)
+    expect(h.written).toEqual(['\u001b[200~urgent redirect\u001b[201~'])
     screen = KIMI_BUSY
     await vi.advanceTimersByTimeAsync(1000)
     await expect(pending).resolves.toEqual({

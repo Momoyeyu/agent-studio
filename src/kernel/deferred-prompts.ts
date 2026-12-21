@@ -140,10 +140,14 @@ export class DeferredPromptQueue {
         const result = await liveNode.writer.submitPromptNow(item.text, {
           verifySubmit: item.verifySubmit,
           guardBlocker: true,
-          beforePaste: () => {
+          beforePaste: (screen) => {
             item.onSending?.()
             liveNode.writer.assertWaitCurrent(queuedEpoch)
-            if (isTyping(this.live, nodeId)) return 'user_typing'
+            if (
+              isTyping(this.live, nodeId) ||
+              (item.protectVisibleDraft && liveNode.writer.hasVisibleDraft(screen))
+            )
+              return 'user_typing'
             return null
           },
         })

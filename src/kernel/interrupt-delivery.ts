@@ -4,10 +4,16 @@ import {
   type InterruptOutcome,
   resolveInterruptCapability,
 } from '../shared/interrupt.ts'
-import type { NodeInputWriter, SubmitPromptNowResult } from './input-writer.ts'
+import type {
+  NodeInputWriter,
+  SubmitPromptNowOptions,
+  SubmitPromptNowResult,
+} from './input-writer.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
+  type DeferredPrompt,
   FLUSH_AFTER_SUBMIT_MS,
+  hasUnsubmittedDraft,
   INTERRUPT_RECHECK_MS,
   isCurrentLiveNode,
   type LiveNode,
@@ -56,7 +62,7 @@ interface UrgentDeferredQueue {
   defer: (
     liveNode: LiveNode,
     text: string,
-    callbacks: UrgentSubmitOptions,
+    callbacks: Omit<DeferredPrompt, 'text'>,
     reason: QueuedReason,
     delayMs: number | null
   ) => 'queued'
@@ -135,10 +141,20 @@ const blockedOutcome = (
   return { delivery: 'queued', action: 'blocked', reason: 'interaction_blocked', written: false }
 }
 
+const draftOutcome = (): SubmitPromptOutcome => ({
+  delivery: 'queued',
+  reason: 'user_typing',
+  written: false,
+})
+
+const hasUrgentDraft = (liveNode: LiveNode, screen?: ScreenState): boolean =>
+  hasUnsubmittedDraft(liveNode) || liveNode.writer.hasVisibleDraft(screen)
+
 const mapBlockedSubmit = (
   options: UrgentSubmitOptions,
   result: SubmitPromptNowResult
 ): SubmitPromptOutcome => {
+  if (!result.pasted && result.blockedBy === 'user_typing') return draftOutcome()
   if (!result.pasted) return blockedOutcome(options, result.blockedBy)
   options.onBlockerChange?.(result.blockedBy)
   return {
@@ -149,6 +165,23 @@ const mapBlockedSubmit = (
   }
 }
 
+const writeUrgentPrompt = (
+  liveNode: LiveNode,
+  text: string,
+  options: UrgentSubmitOptions,
+  resolveSubmitKey?: SubmitPromptNowOptions['resolveSubmitKey']
+): Promise<SubmitPromptNowResult> =>
+  liveNode.writer.submitPromptNow(text, {
+    guardBlocker: true,
+    verifySubmit: options.verifySubmit,
+    resolveSubmitKey,
+    beforePaste: (screen) => {
+      options.onBlockerChange?.(null)
+      options.onSending?.()
+      return hasUrgentDraft(liveNode, screen) ? 'user_typing' : null
+    },
+  })
+
 const submitNow = async (
   liveNode: LiveNode,
   text: string,
@@ -156,12 +189,7 @@ const submitNow = async (
   markSubmitted: () => void,
   action: 'interrupted' | 'submitted'
 ): Promise<SubmitPromptOutcome> => {
-  options.onBlockerChange?.(null)
-  options.onSending?.()
-  const result = await liveNode.writer.submitPromptNow(text, {
-    verifySubmit: options.verifySubmit,
-    guardBlocker: true,
-  })
+  const result = await writeUrgentPrompt(liveNode, text, options)
   if (result.blockedBy && !result.submitted) return mapBlockedSubmit(options, result)
   markSubmitted()
   return { delivery: 'delivered', action, written: true }
@@ -178,26 +206,20 @@ const steerBusy = async (
   const steerKeys = capability.steer_keys ?? '\r'
   const needsExplicitBusy = usesNonEnterSteer(capability)
   let steered = false
-  options.onBlockerChange?.(null)
-  options.onSending?.()
-  const result = await liveNode.writer.submitPromptNow(text, {
-    verifySubmit: options.verifySubmit,
-    guardBlocker: true,
-    resolveSubmitKey: async () => {
-      let state = await liveNode.writer.settledScreenState()
+  const result = await writeUrgentPrompt(liveNode, text, options, async () => {
+    let state = await liveNode.writer.settledScreenState()
+    if (state.blocker) return ''
+    // Full-screen TUIs can drop the spinner for a frame while redrawing (e.g. Kimi switching
+    // from its moon spinner to "Working for Ns"); re-check briefly before downgrading to Enter.
+    if (needsExplicitBusy && !state.busy && liveNode.status === 'running') {
+      state = await waitForBusyEvidence(live, liveNode, 300)
       if (state.blocker) return ''
-      // Full-screen TUIs can drop the spinner for a frame while redrawing (e.g. Kimi switching
-      // from its moon spinner to "Working for Ns"); re-check briefly before downgrading to Enter.
-      if (needsExplicitBusy && !state.busy && liveNode.status === 'running') {
-        state = await waitForBusyEvidence(live, liveNode, 300)
-        if (state.blocker) return ''
-      }
-      if (!isLive(live, liveNode)) return ''
-      // Non-Enter steer chords (e.g. Ctrl-S) require explicit busy evidence so the TUI is
-      // definitely in raw mode (no IXON XOFF risk) and still mid-turn.
-      steered = needsExplicitBusy ? state.busy : isBusyState(liveNode, state)
-      return steered ? steerKeys : '\r'
-    },
+    }
+    if (!isLive(live, liveNode)) return ''
+    // Non-Enter steer chords (e.g. Ctrl-S) require explicit busy evidence so the TUI is
+    // definitely in raw mode (no IXON XOFF risk) and still mid-turn.
+    steered = needsExplicitBusy ? state.busy : isBusyState(liveNode, state)
+    return steered ? steerKeys : '\r'
   })
   if (result.blockedBy && !result.submitted) return mapBlockedSubmit(options, result)
   markSubmitted()
@@ -214,10 +236,17 @@ const interruptThenSubmit = async (
 ): Promise<SubmitPromptOutcome> => {
   const { writer } = liveNode
   const timeoutMs = capability.stop_timeout_ms ?? options.readyTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS
-  if (!(await writer.sendInterruptKeys(capability))) {
+  const stopTurn = async () => {
+    if (await writer.sendInterruptKeys(capability, (screen) => !hasUrgentDraft(liveNode, screen))) {
+      return null
+    }
     if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
-    return blockedOutcome(options, writer.currentBlocker())
+    return hasUrgentDraft(liveNode)
+      ? draftOutcome()
+      : blockedOutcome(options, writer.currentBlocker())
   }
+  const stoppedBy = await stopTurn()
+  if (stoppedBy) return stoppedBy
   let settled = await waitForSettled(live, liveNode, timeoutMs)
   // A first Esc may only dismiss an autocomplete popup, overlay, or shell mode while the turn keeps
   // running. Retry once only if the screen is busy right now, never against an idle prompt.
@@ -225,10 +254,8 @@ const interruptThenSubmit = async (
     const current = await writer.settledScreenState()
     if (current.blocker) return blockedOutcome(options, current.blocker)
     if (current.busy) {
-      if (!(await writer.sendInterruptKeys(capability))) {
-        if (!isLive(live, liveNode)) throw new Error('Agent is not running; start it first')
-        return blockedOutcome(options, writer.currentBlocker())
-      }
+      const retryBlockedBy = await stopTurn()
+      if (retryBlockedBy) return retryBlockedBy
       settled = await waitForSettled(live, liveNode, CONDITIONAL_STOP_RETRY_MS)
     } else {
       settled = current.ready ? 'ready' : 'timeout'
@@ -240,9 +267,7 @@ const interruptThenSubmit = async (
   }
   // Turn did not stop within the bounded wait: hand the message to the CLI's own queue so it is
   // never lost, and report queued/still_busy instead of claiming a successful interrupt.
-  options.onBlockerChange?.(null)
-  options.onSending?.()
-  const fallback = await writer.submitPromptNow(text, { guardBlocker: true })
+  const fallback = await writeUrgentPrompt(liveNode, text, { ...options, verifySubmit: false })
   if (fallback.blockedBy) return mapBlockedSubmit(options, fallback)
   markSubmitted()
   return { delivery: 'queued', action: 'submitted', reason: 'still_busy', written: true }
@@ -270,6 +295,7 @@ export const deliverUrgentPrompt = (input: {
       if (state.blocker || liveNode.hasUnsubmittedPaste) {
         return blockedOutcome(options, state.blocker ?? '已贴未提交，请检查终端')
       }
+      if (hasUrgentDraft(liveNode, state)) return draftOutcome()
 
       if (!state.busy && isRecentlySubmitted(liveNode)) {
         state = await waitForBusyEvidence(
@@ -281,11 +307,7 @@ export const deliverUrgentPrompt = (input: {
         if (state.blocker) return blockedOutcome(options, state.blocker)
       }
 
-      // An idle node with an open `/` or `@` composer autocomplete reports ready=false while not
-      // busy: submit directly instead of stalling in waitForSettled. Modal local menus (/model,
-      // Ctrl+P) and recently-submitted running turns keep the normal settle / steer / Esc paths.
-      const idleAutocomplete = liveNode.status === 'idle' && state.autocomplete
-      if (!state.busy && (state.ready || idleAutocomplete)) {
+      if (!state.busy && state.ready) {
         return await submitNow(liveNode, text, options, markSubmitted, 'submitted')
       }
 
@@ -322,9 +344,10 @@ export const submitUrgentPrompt = async (
   text: string,
   options: UrgentSubmitOptions
 ): Promise<'delivered' | 'queued'> => {
-  // Leave draft/typing/IME composing state untouched until a write actually succeeds (`markSubmitted`
-  // clears drafts): a dialog-blocked urgent send must not erase the user's stored draft, and an active
-  // IME composition must keep deferred prompts queued until compositionend (or the composing watchdog).
+  const deferredOptions = { ...options, protectVisibleDraft: true }
+  if (hasUnsubmittedDraft(liveNode)) {
+    return host.deferred.defer(liveNode, text, deferredOptions, 'user_typing', null)
+  }
   liveNode.writer.preemptWaits()
   const outcome = await deliverUrgentPrompt({
     live: host.live,
@@ -342,7 +365,7 @@ export const submitUrgentPrompt = async (
     return host.deferred.defer(
       liveNode,
       text,
-      options,
+      deferredOptions,
       outcome.reason ?? 'interaction_blocked',
       500
     )
