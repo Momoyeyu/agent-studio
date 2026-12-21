@@ -32,6 +32,7 @@ import type {
   WorktreeInspectResult,
 } from '../shared/types.ts'
 import type { CliAvailability } from './cli-availability.ts'
+import type { CliInstaller } from './cli-installer.ts'
 import { type StudioDb, shortNodeId } from './db.ts'
 import { reconcileChatDraftPresence, setChatDraftPresence } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
@@ -117,7 +118,8 @@ export class StudioService {
       recovery?: (status: RecoveryStatus) => void
     },
     private readonly recoveryManager?: RecoveryManager,
-    private readonly cliAvailability?: CliAvailability
+    readonly cliAvailability?: CliAvailability,
+    readonly cliInstaller?: CliInstaller
   ) {}
 
   get recovery(): RecoveryManager {
@@ -225,7 +227,7 @@ export class StudioService {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
       nodes,
-      presets: this.decoratePresets(rawPresets),
+      presets: presetAvailability.decoratePresets(this.cliAvailability, rawPresets),
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
       kernel_boot_id: this.pty.kernelBootId,
@@ -239,10 +241,6 @@ export class StudioService {
       this.pty.lifecycle,
       () => (this.emit.presetsAvailability ?? this.emit.presets)()
     )
-  }
-
-  decoratePresets(presets: CommandPreset[] = this.db.listPresets()): CommandPreset[] {
-    return presetAvailability.decoratePresets(this.cliAvailability, presets)
   }
 
   listPresetsWithAvailability(options: { refresh?: boolean } = {}): Promise<CommandPreset[]> {

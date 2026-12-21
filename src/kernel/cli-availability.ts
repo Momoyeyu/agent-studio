@@ -48,6 +48,9 @@ export interface NodeCliAvailabilityInput {
   presets: CommandPreset[]
   cwd?: string
   label?: string
+  // Set false for read-only checks (e.g. default install action) so they never suppress the
+  // `changed` flag of the next `refreshPresets` broadcast.
+  recordPresetStatus?: boolean
 }
 
 export interface NodeCliAvailability {
@@ -81,6 +84,10 @@ export class CliAvailability {
     if (options.keepPresetStatus) return
     if (presetId === undefined) this.presetStatus.clear()
     else this.presetStatus.delete(presetId)
+  }
+
+  getUserPath(options?: { force?: boolean }): Promise<string> {
+    return this.deps.getUserPath(options)
   }
 
   private composePath(userPath: string, extraPath?: string): string {
@@ -168,8 +175,13 @@ export class CliAvailability {
     // and `presetStatus` consistent: a forced run is only superseded by a newer forced run, a
     // cached run by any newer run.
     const stale = force ? forcedRun !== this.forcedSeq : seq !== this.refreshSeq
+    if (stale) {
+      // A newer forced login PATH discovery superseded this one: wait for it (its synchronous
+      // probe runs first in promise-reaction order) so callers never read pre-refresh status.
+      if (force && this.forcedDiscovery) await this.forcedDiscovery.catch(() => '')
+      return { presets: this.decoratePresets(readPresets()), changed: false }
+    }
     const presets = readPresets()
-    if (stale) return { presets: this.decoratePresets(presets), changed: false }
     const results = presets.map((preset) => {
       const target = presetProbeTarget(preset, this.platform)
       return [preset.id, this.probe(target, userPath, { bypassCache: force })] as const
@@ -233,7 +245,7 @@ export class CliAvailability {
       // null = shell timed out / unavailable: fail open rather than block a valid startup command.
       installed = resolved !== false
     }
-    if (!input.startupCommand?.trim() && input.preset) {
+    if (!input.startupCommand?.trim() && input.preset && input.recordPresetStatus !== false) {
       this.presetStatus.set(input.preset.id, installed)
     }
     return {
