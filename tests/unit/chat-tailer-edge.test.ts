@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   type ChatBrandParser,
+  MAX_PARTIAL_BYTES,
   READ_WINDOW_BYTES,
   safeJsonParse,
 } from '../../src/kernel/chat-parsers.ts'
@@ -38,7 +39,12 @@ describe('TranscriptTailer edge cases', () => {
   })
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
 
-  const open = (content: string, startOffset = 0, lineParser = parser, name = 't.jsonl') => {
+  const open = (
+    content: string | Buffer,
+    startOffset = 0,
+    lineParser = parser,
+    name = 't.jsonl'
+  ) => {
     const path = join(root, name)
     fs.writeFileSync(path, content)
     const file = { path, realPath: path, stat: fs.statSync(path) }
@@ -61,6 +67,53 @@ describe('TranscriptTailer edge cases', () => {
     const inc = tailer.readIncrement()
     expect(inc.reset).toBe('truncated')
     expect(ids(inc)).toEqual(['x', 'y'])
+  })
+
+  it('decodes complete UTF-8 records across every byte boundary', () => {
+    const line = Buffer.from(jsonLine('unicode', '中文🙂'))
+    for (let cut = 1; cut < line.length; cut += 1) {
+      const { path, tailer } = open('', 0, parser, `split-${cut}.jsonl`)
+      fs.appendFileSync(path, line.subarray(0, cut))
+      expect(tailer.readIncrement().items).toEqual([])
+      fs.appendFileSync(path, line.subarray(cut))
+      expect(tailer.readIncrement().items).toEqual([item('unicode', '中文🙂')])
+      expect(tailer.readIncrement().items).toEqual([])
+    }
+  })
+
+  it('completes an unfinished UTF-8 record that predates the first subscription', () => {
+    const line = Buffer.from(jsonLine('unicode', '中文🙂'))
+    const cut = line.indexOf(Buffer.from('中')) + 1
+    const initial = Buffer.concat([Buffer.from(jsonLine('before')), line.subarray(0, cut)])
+    const { path, tailer } = open(initial, initial.length)
+    expect(ids({ items: readJsonlWindowBackwards(path, initial.length, parser).items })).toEqual([
+      'before',
+    ])
+    expect(tailer.readIncrement().items).toEqual([])
+    fs.appendFileSync(path, line.subarray(cut))
+    expect(tailer.readIncrement().items).toEqual([item('unicode', '中文🙂')])
+  })
+
+  it('does not replay a valid unterminated history record when its newline arrives', () => {
+    const initial = jsonLine('already', '中文').trimEnd()
+    const { path, tailer } = open(initial, Buffer.byteLength(initial))
+    expect(readJsonlWindowBackwards(path, Buffer.byteLength(initial), parser).items).toEqual([
+      item('already', '中文'),
+    ])
+    expect(tailer.readIncrement().items).toEqual([])
+    fs.appendFileSync(path, `\n${jsonLine('next')}`)
+    expect(ids(tailer.readIncrement())).toEqual(['next'])
+  })
+
+  it('bounds unfinished lines before and after attachment and resumes on the next newline', () => {
+    const partial = `{"id":"large","text":"${'中'.repeat(MAX_PARTIAL_BYTES)}`
+    for (const initialOffset of [0, Buffer.byteLength(partial)]) {
+      const { path, tailer } = open(partial, initialOffset, parser, `large-${initialOffset}.jsonl`)
+      expect(tailer.readIncrement().items).toEqual([])
+      fs.appendFileSync(path, `"}\n${jsonLine('next')}`)
+      expect(ids(tailer.readIncrement())).toEqual(['next'])
+      expect(tailer.currentOffset).toBe(fs.statSync(path).size)
+    }
   })
 
   it('detects a same-size in-place rewrite even when mtime is restored via utimesSync', () => {

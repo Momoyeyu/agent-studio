@@ -196,6 +196,23 @@ describe('ChatTimelineService transcript descriptors', () => {
     expectNoOpenFd()
   })
 
+  it('recovers a half-written row from before subscribe and a split UTF-8 append', async () => {
+    const { events, subscribeTo } = await createHarness()
+    const first = claudeUser('u-1', 'first')
+    const second = claudeUser('u-2', '中文')
+    const cut = second.indexOf('中文')
+    const { file, sub } = await subscribeTo(first + second.slice(0, cut))
+    expect(sub.page.items.map((item) => item.text)).toEqual(['first'])
+    const rest = Buffer.from(second.slice(cut))
+    appendFileSync(file, rest.subarray(0, 1))
+    await tick(600)
+    expect(deltaItems(events)).toEqual([])
+    appendFileSync(file, rest.subarray(1))
+    await tick(600)
+    expect(deltaItems(events).map((item) => item.text)).toEqual(['中文'])
+    expectNoOpenFd()
+  })
+
   it('handles atomic compact replacement without holding an fd on the destination', async () => {
     const { root, timeline, events, subscribeTo } = await createHarness()
     const { file } = await subscribeTo(claudeUser('u-old', 'before compact'))
