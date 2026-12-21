@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { classifyExternalUrl } from '../../../shared/ipc.ts'
 import type { UserReport } from '../../../shared/types.ts'
 import { api } from '../api.ts'
-import { isReadWindowActive } from '../read-state.ts'
 import { countUnreadReports, type ReportsScope } from '../reports-types.ts'
 
 export interface UseReportsSyncOptions {
@@ -13,7 +12,6 @@ export interface UseReportsSyncOptions {
   reportsByTask: Readonly<Record<string, UserReport[]>>
   reportsLastReadByTask: Readonly<Record<string, number | null>>
   refreshReports: (taskId: string, ifMissing?: boolean) => Promise<void>
-  markReportsRead: (taskId: string) => Promise<void>
 }
 
 export const useReportsSync = ({
@@ -24,7 +22,6 @@ export const useReportsSync = ({
   reportsByTask,
   reportsLastReadByTask,
   refreshReports,
-  markReportsRead,
 }: UseReportsSyncOptions) => {
   const targetTaskIds = useMemo(() => {
     if (scope === 'project') return projectTaskIds
@@ -46,29 +43,15 @@ export const useReportsSync = ({
     [targetTaskIds, refreshReports]
   )
 
-  const markTargetReportsRead = useCallback(() => {
-    if (!panelVisible || !isReadWindowActive()) return
-    for (const id of targetTaskIds) {
-      if (!Object.hasOwn(reportsLastReadByTask, id)) continue
-      if (countUnreadReports(reportsByTask[id] ?? [], reportsLastReadByTask[id]) === 0) continue
-      void markReportsRead(id)
-    }
-  }, [panelVisible, targetTaskIds, reportsByTask, reportsLastReadByTask, markReportsRead])
-
   useEffect(() => {
     if (panelVisible) refreshTargetReports(true)
   }, [panelVisible, refreshTargetReports])
-
-  useEffect(() => {
-    markTargetReportsRead()
-  }, [markTargetReportsRead])
 
   useEffect(() => {
     if (targetTaskIds.length === 0) return
     const onWindowFocus = () => {
       if (document.visibilityState !== 'visible') return
       refreshTargetReports()
-      markTargetReportsRead()
     }
     window.addEventListener('focus', onWindowFocus)
     document.addEventListener('visibilitychange', onWindowFocus)
@@ -76,7 +59,7 @@ export const useReportsSync = ({
       window.removeEventListener('focus', onWindowFocus)
       document.removeEventListener('visibilitychange', onWindowFocus)
     }
-  }, [targetTaskIds, refreshTargetReports, markTargetReportsRead])
+  }, [targetTaskIds.length, refreshTargetReports])
 
   const openReportLink = useCallback((url: string) => {
     if (!classifyExternalUrl(url)) return

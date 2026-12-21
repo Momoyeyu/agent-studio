@@ -63,7 +63,6 @@ export const App = () => {
     reportsByTask: store.reportsByTask,
     reportsLastReadByTask: store.reportsLastReadByTask,
     refreshReports: store.refreshReports,
-    markReportsRead: store.markReportsRead,
   })
 
   useWorkspaceShortcuts({
