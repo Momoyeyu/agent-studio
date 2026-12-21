@@ -41,6 +41,7 @@ export const WorkspaceHeader = ({
         onNewTask={dialogs.openTask}
         onRenameTask={dialogs.setRenameTaskId}
         onDeleteTask={dialogs.setDeleteTaskId}
+        onMoveTask={dialogs.setMoveTaskId}
         onToggleReports={panels.toggleReportsPanel}
         onOpenNodeSettings={dialogs.setNodeSettingsNode}
         onHandoffNode={dialogs.setHandoffNode}

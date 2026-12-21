@@ -11,10 +11,17 @@ export const canOfferWorktree = (gitInfo: ProjectGitInfo | null | undefined): bo
 
 export const resolveRecruitWorktreeInput = (
   enabled: boolean,
-  baseRef: string
-): { worktree: boolean; worktree_base: string | null } => ({
+  baseRef: string,
+  targetDir?: string | null
+): {
+  worktree: boolean
+  worktree_base: string | null
+  cwd?: string
+  worktree_repo_root?: string
+} => ({
   worktree: enabled,
   worktree_base: enabled ? baseRef.trim() || null : null,
+  ...(targetDir && (enabled ? { worktree_repo_root: targetDir } : { cwd: targetDir })),
 })
 
 type NodeRef = Pick<AgentNode, 'id' | 'parent_id' | 'task_id' | 'worktree_managed'>

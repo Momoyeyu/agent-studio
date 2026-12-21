@@ -13,6 +13,7 @@ import {
 import { CliIcon } from '../icons.tsx'
 import { CliInstallErrorAlert, PresetUnavailableNotice } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
+import { DirectoryField } from './DirectoryField.tsx'
 import { SessionIdField } from './LaunchConfigFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 import { useHandoffForm } from './useHandoffForm.ts'
@@ -82,12 +83,14 @@ const HandoffTargetField = ({
 
 export const HandoffDialog = ({
   node,
+  directories,
   presets,
   onClose,
   onSubmit,
   onOpenPresetSettings,
 }: {
   node: AgentNode
+  directories: string[]
   presets: CommandPreset[]
   onClose: () => void
   onSubmit: (input: HandoffSubmitInput) => Promise<void>
@@ -168,25 +171,35 @@ export const HandoffDialog = ({
             高级选项
           </button>
           {form.advancedOpen && (
-            <div className="grid grid-cols-2 gap-3.5">
-              <ModelCombobox
-                id={modelId}
-                presetId={form.presetId}
-                value={form.model}
-                onChange={form.setModel}
+            <>
+              <div className="grid grid-cols-2 gap-3.5">
+                <ModelCombobox
+                  id={modelId}
+                  presetId={form.presetId}
+                  value={form.model}
+                  onChange={form.setModel}
+                />
+                <SessionIdField
+                  id={sessionInputId}
+                  label="目标 Session ID"
+                  preset={form.selectedPreset}
+                  value={form.sessionId}
+                  placeholder="留空开启全新会话"
+                  onChange={(value) => {
+                    form.setSessionId(value)
+                    form.clearError()
+                  }}
+                />
+              </div>
+              <DirectoryField
+                label="目标工作目录"
+                directories={directories}
+                defaultDir={node.cwd}
+                override={form.cwdOverride}
+                onChange={form.setCwdOverride}
+                disabled={form.busy}
               />
-              <SessionIdField
-                id={sessionInputId}
-                label="目标 Session ID"
-                preset={form.selectedPreset}
-                value={form.sessionId}
-                placeholder="留空开启全新会话"
-                onChange={(value) => {
-                  form.setSessionId(value)
-                  form.clearError()
-                }}
-              />
-            </div>
+            </>
           )}
           {form.presetId !== node.preset_id && (
             <p className="text-[12px] text-muted">

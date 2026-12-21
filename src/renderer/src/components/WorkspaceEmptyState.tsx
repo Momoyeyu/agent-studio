@@ -45,14 +45,14 @@ export const WorkspaceEmptyState = ({
   const showOnboarding =
     !hasTask && uiSettingsLoaded && (introPreviewOpen || !uiSettings.onboarding_dismissed)
 
-  if (!hasProject) {
+  if (!hasProject && !hasTask) {
     if (showOnboarding) {
       return (
         <div className="flex h-full flex-col items-center justify-start gap-5 overflow-y-auto px-4 py-8 text-center sm:px-8">
           <div className="flex flex-col items-center gap-2 select-text">
             <BrandMark size={44} className="drop-shadow-sm" />
             <h1 className="text-[18px] font-semibold tracking-tight text-ink">开始协作</h1>
-            <p className="text-[13.5px] text-muted">关联一个本地项目目录，组建你的 Agent 团队。</p>
+            <p className="text-[13.5px] text-muted">创建独立任务，组建你的 Agent 团队。</p>
           </div>
           <OnboardingCards
             hasProject={false}
@@ -67,12 +67,17 @@ export const WorkspaceEmptyState = ({
       <EmptyState
         icon={<BrandMark size={56} className="drop-shadow-sm" />}
         title="开始协作"
-        description="关联一个本地项目目录，组建你的 Agent 团队。"
+        description="创建独立任务，组建你的 Agent 团队。"
         action={
-          <Button onClick={onNewProject}>
-            <Plus />
-            新建项目
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={onNewTask}>
+              <Plus />
+              新建任务
+            </Button>
+            <Button variant="secondary" onClick={onNewProject}>
+              新建项目
+            </Button>
+          </div>
         }
       />
     )

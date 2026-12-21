@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react'
-import { Button, Field, Input, Modal } from '@/ui'
-import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import { useId, useState } from 'react'
+import { Button, Field, Input, Modal, Select } from '@/ui'
+import type { CommandPreset, PermissionMode, Project } from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
 import {
   closeAndOpenPresetSettings,
@@ -9,6 +9,7 @@ import {
 } from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
+import { DirectoryField } from './DirectoryField.tsx'
 import { LaunchConfigWithAdvanced, useLaunchConfig } from './LaunchConfigFields.tsx'
 
 const TaskIdentityFields = ({
@@ -46,7 +47,50 @@ const TaskIdentityFields = ({
   </div>
 )
 
+const TaskLocationFields = ({
+  project,
+  projects,
+  override,
+  onProjectChange,
+  onDirectoryChange,
+  disabled,
+}: {
+  project: Project | undefined
+  projects: Project[]
+  override: string | null
+  onProjectChange: (id: string | null) => void
+  onDirectoryChange: (dir: string | null) => void
+  disabled: boolean
+}) => (
+  <>
+    <Field label="归属项目">
+      <Select
+        aria-label="归属项目"
+        value={project?.id ?? ''}
+        disabled={disabled}
+        onChange={(event) => onProjectChange(event.target.value || null)}
+      >
+        <option value="">不归属项目（独立任务）</option>
+        {projects.map(({ id, name }) => (
+          <option key={id} value={id}>
+            {name}
+          </option>
+        ))}
+      </Select>
+    </Field>
+    <DirectoryField
+      directories={project?.directories ?? []}
+      defaultDir={project?.directories[0] ?? null}
+      override={override}
+      onChange={onDirectoryChange}
+      disabled={disabled}
+    />
+  </>
+)
+
 export interface TaskCreateInput {
+  project_id: string | null
+  cwd: string | null
   name: string
   root_name: string
   preset_id: string
@@ -60,12 +104,16 @@ export const TaskDialog = ({
   open,
   onOpenChange,
   presets,
+  projects,
+  selectedProjectId,
   onCreate,
   onOpenPresetSettings,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   presets: CommandPreset[]
+  projects: Project[]
+  selectedProjectId: string | null
   onCreate: (input: TaskCreateInput) => Promise<void>
   onOpenPresetSettings?: () => void
 }) => {
@@ -74,14 +122,16 @@ export const TaskDialog = ({
   const rootNameId = useId()
   const [name, setName] = useState('')
   const [rootName, setRootName] = useState('worker')
+  const [projectId, setProjectId] = useState(selectedProjectId)
+  const [cwdOverride, setCwdOverride] = useState<string | null>(null)
+  const project = projects.find(({ id }) => id === projectId)
   const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
   const config = useLaunchConfig(presets, {
     presetId: pickInitialPresetId(presets),
     permissionMode: 'auto',
   })
-  const { presetId, usingCustomCommand, setPresetId, setModel, setSessionId, setStartupCommand } =
-    config
+  const { presetId, usingCustomCommand, setPresetId } = config
 
   const ime = useImeFormGuard(open)
   const { onPresetChange } = useInitialPresetSelection({
@@ -92,14 +142,6 @@ export const TaskDialog = ({
     onUserSelect: clearError,
   })
 
-  useEffect(() => {
-    if (!open) return
-    setRootName('worker')
-    setSessionId('')
-    setStartupCommand('')
-    clearError()
-  }, [open, setSessionId, setStartupCommand, clearError])
-
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (ime.isBlocked() || !name.trim() || busy || config.presetInstallBlocked) return
@@ -107,6 +149,8 @@ export const TaskDialog = ({
     clearError()
     try {
       await onCreate({
+        project_id: project?.id ?? null,
+        cwd: cwdOverride?.trim() || null,
         name: name.trim(),
         root_name: rootName.trim() || 'worker',
         preset_id: presetId,
@@ -116,11 +160,6 @@ export const TaskDialog = ({
         session_id: usingCustomCommand ? null : config.sessionId.trim() || null,
       })
       onOpenChange(false)
-      setName('')
-      setRootName('worker')
-      setModel('')
-      setSessionId('')
-      setStartupCommand('')
     } catch (err) {
       captureError(err)
     } finally {
@@ -132,13 +171,13 @@ export const TaskDialog = ({
     <Modal
       open={open}
       focusFormOnOpen
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => !busy && onOpenChange(next)}
       title="新建任务"
       description="创建一个独立工作区，并配置首个顶层 Agent。"
       width="max-w-[540px]"
       footer={
         <>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+          <Button variant="secondary" disabled={busy} onClick={() => onOpenChange(false)}>
             取消
           </Button>
           <Button
@@ -160,6 +199,14 @@ export const TaskDialog = ({
           rootName={rootName}
           onNameChange={setName}
           onRootNameChange={setRootName}
+        />
+        <TaskLocationFields
+          project={project}
+          projects={projects}
+          override={cwdOverride}
+          onProjectChange={setProjectId}
+          onDirectoryChange={setCwdOverride}
+          disabled={busy}
         />
         <LaunchConfigWithAdvanced
           presets={presets}

@@ -169,6 +169,7 @@ export interface ConfirmDialogProps {
   danger?: boolean
   onClose: () => void
   onConfirm: () => void | Promise<void>
+  children?: React.ReactNode
 }
 
 export const ConfirmDialog = ({
@@ -180,6 +181,7 @@ export const ConfirmDialog = ({
   danger = true,
   onClose,
   onConfirm,
+  children,
 }: ConfirmDialogProps) => {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -219,6 +221,7 @@ export const ConfirmDialog = ({
         </>
       }
     >
+      {children}
       <ErrorAlert message={error} />
     </Modal>
   )

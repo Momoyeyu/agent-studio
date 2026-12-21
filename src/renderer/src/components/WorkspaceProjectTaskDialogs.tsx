@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
 import { ConfirmDialog, useToast } from '@/ui'
-import type { AgentNode } from '../../../shared/types.ts'
+import type { AgentNode, Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { WorkspaceDialogsState } from '../hooks/useWorkspaceDialogs.ts'
 import { RenameDialog } from './Dialogs.tsx'
 import { DeleteWorktreeDialog } from './dialogs/DeleteWorktreeDialog.tsx'
+import { ProjectDialog } from './dialogs/ProjectDialog.tsx'
+import { MoveTaskDialog, ProjectDeleteDialog } from './dialogs/ProjectTaskActions.tsx'
 import { getManagedWorktreeNodes } from './worktree-ui.ts'
 
 const TaskDeleteDialog = ({
@@ -54,15 +56,21 @@ const TaskDeleteDialog = ({
 export const ProjectTaskDialogs = ({
   dialogs,
   allNodes,
-  currentTaskName,
+  projects,
+  allTasks,
+  onTaskMoved,
 }: {
   dialogs: WorkspaceDialogsState
   allNodes: AgentNode[]
-  currentTaskName: string | null
+  projects: Project[]
+  allTasks: Task[]
+  onTaskMoved: (task: Task) => void
 }) => {
   const toast = useToast()
   const {
     renameProject,
+    editProject,
+    setEditProject,
     setRenameProject,
     deleteProject,
     setDeleteProject,
@@ -70,7 +78,11 @@ export const ProjectTaskDialogs = ({
     setRenameTaskId,
     deleteTaskId,
     setDeleteTaskId,
+    moveTaskId,
+    setMoveTaskId,
   } = dialogs
+  const renameTask = allTasks.find(({ id }) => id === renameTaskId)
+  const moveTask = allTasks.find(({ id }) => id === moveTaskId)
 
   return (
     <>
@@ -85,25 +97,37 @@ export const ProjectTaskDialogs = ({
         />
       )}
       {deleteProject && (
-        <ConfirmDialog
-          title={`删除项目 ${deleteProject.name}`}
-          description="将停止该项目下所有任务的 Agent 并移除记录，不会删除磁盘上的项目目录。"
-          confirmLabel="删除"
-          cancelLabel="取消"
+        <ProjectDeleteDialog
+          project={deleteProject}
+          taskCount={allTasks.filter((task) => task.project_id === deleteProject.id).length}
           onClose={() => setDeleteProject(null)}
-          onConfirm={async () => {
-            await api.deleteProject(deleteProject.id)
-            toast.success(`已删除项目 ${deleteProject.name}`)
-          }}
+          onDeleted={() => toast.success(`已删除项目 ${deleteProject.name}`)}
         />
       )}
-      {renameTaskId && currentTaskName && (
+      {editProject && (
+        <ProjectDialog
+          key={editProject.id}
+          open
+          project={editProject}
+          onOpenChange={(open) => !open && setEditProject(null)}
+        />
+      )}
+      {moveTask && (
+        <MoveTaskDialog
+          key={moveTask.id}
+          projects={projects}
+          task={moveTask}
+          onMoved={onTaskMoved}
+          onClose={() => setMoveTaskId(null)}
+        />
+      )}
+      {renameTask && (
         <RenameDialog
           title="重命名任务"
-          initial={currentTaskName}
+          initial={renameTask.name}
           onClose={() => setRenameTaskId(null)}
           onSubmit={async (name) => {
-            await api.renameTask(renameTaskId, name)
+            await api.renameTask(renameTask.id, name)
           }}
         />
       )}

@@ -5,6 +5,7 @@ import type {
   CommandPreset,
   NodeHandoffState,
   NodeInteractionState,
+  Project,
   Task,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
@@ -21,11 +22,12 @@ import { NodeSettingsDialog } from './dialogs/NodeSettingsDialog.tsx'
 import { ProjectTaskDialogs } from './WorkspaceProjectTaskDialogs.tsx'
 
 interface WorkspaceDialogsProps {
+  projects: Project[]
+  allTasks: Task[]
   presets: CommandPreset[]
   allNodes: AgentNode[]
   interactionsByNode: Record<string, NodeInteractionState>
   selectedProjectId: string | null
-  currentTaskName: string | null
   handoffDetail: NodeHandoffState | undefined
   handoffDetailNodeName: string | undefined
   dialogs: WorkspaceDialogsState
@@ -33,6 +35,7 @@ interface WorkspaceDialogsProps {
   onSelectCreatedTask: (task: Task, root: AgentNode) => void
   onSelectNode: (nodeId: string) => void
   onUpsertNode: (node: AgentNode) => void
+  onTaskMoved: (task: Task) => void
   onConfirmSettingsExit: () => void
   onCancelSettingsExit: () => void
   onOpenPresetSettings: () => void
@@ -40,23 +43,36 @@ interface WorkspaceDialogsProps {
 
 const RecruitDialogs = ({
   presets,
-  selectedProjectId,
+  projects,
+  allTasks,
+  allNodes,
   dialogs,
   onSelectNode,
   onOpenPresetSettings,
 }: Pick<
   WorkspaceDialogsProps,
-  'presets' | 'selectedProjectId' | 'dialogs' | 'onSelectNode' | 'onOpenPresetSettings'
+  | 'presets'
+  | 'projects'
+  | 'allTasks'
+  | 'allNodes'
+  | 'dialogs'
+  | 'onSelectNode'
+  | 'onOpenPresetSettings'
 >) => {
   const toast = useToast()
   const { recruitParent, setRecruitParent, recruitRootTask, setRecruitRootTask } = dialogs
   const defaultPresetId = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
+  const parentTask = allTasks.find(({ id }) => id === recruitParent?.task_id)
+  const parentProject = projects.find(({ id }) => id === parentTask?.project_id)
+  const rootProject = projects.find(({ id }) => id === recruitRootTask?.project_id)
+  const rootNode = allNodes.find(({ id }) => id === recruitRootTask?.root_node_id)
 
   return (
     <>
       {recruitParent && (
         <RecruitDialog
-          projectId={selectedProjectId}
+          directories={parentProject?.directories ?? []}
+          defaultDir={recruitParent.cwd}
           parentName={recruitParent.name}
           presets={presets}
           defaultPresetId={recruitParent.preset_id}
@@ -75,7 +91,12 @@ const RecruitDialogs = ({
       )}
       {recruitRootTask && (
         <RecruitDialog
-          projectId={recruitRootTask.project_id}
+          directories={rootProject?.directories ?? []}
+          defaultDir={
+            rootProject?.directories[0] ??
+            rootNode?.cwd ??
+            (recruitRootTask.storage_dir ? `${recruitRootTask.storage_dir}/workspace` : null)
+          }
           parentName={null}
           presets={presets}
           defaultPresetId={defaultPresetId}
@@ -99,6 +120,8 @@ const RecruitDialogs = ({
 
 const HandoffDialogs = ({
   presets,
+  projects,
+  allTasks,
   dialogs,
   handoffDetail,
   handoffDetailNodeName,
@@ -107,6 +130,8 @@ const HandoffDialogs = ({
 }: Pick<
   WorkspaceDialogsProps,
   | 'presets'
+  | 'projects'
+  | 'allTasks'
   | 'dialogs'
   | 'handoffDetail'
   | 'handoffDetailNodeName'
@@ -115,12 +140,15 @@ const HandoffDialogs = ({
 >) => {
   const toast = useToast()
   const { handoffNode, setHandoffNode, handoffDetailNodeId, setHandoffDetailNodeId } = dialogs
+  const task = allTasks.find(({ id }) => id === handoffNode?.task_id)
+  const directories = projects.find(({ id }) => id === task?.project_id)?.directories ?? []
 
   return (
     <>
       {handoffNode && (
         <HandoffDialog
           node={handoffNode}
+          directories={directories}
           presets={presets}
           onClose={() => setHandoffNode(null)}
           onOpenPresetSettings={onOpenPresetSettings}
@@ -161,7 +189,8 @@ const NodeDialogs = ({
   presets,
   allNodes,
   interactionsByNode,
-  selectedProjectId,
+  projects,
+  allTasks,
   dialogs,
   handoffDetail,
   handoffDetailNodeName,
@@ -173,7 +202,8 @@ const NodeDialogs = ({
   | 'presets'
   | 'allNodes'
   | 'interactionsByNode'
-  | 'selectedProjectId'
+  | 'projects'
+  | 'allTasks'
   | 'dialogs'
   | 'handoffDetail'
   | 'handoffDetailNodeName'
@@ -191,7 +221,9 @@ const NodeDialogs = ({
     <>
       <RecruitDialogs
         presets={presets}
-        selectedProjectId={selectedProjectId}
+        projects={projects}
+        allTasks={allTasks}
+        allNodes={allNodes}
         dialogs={dialogs}
         onSelectNode={onSelectNode}
         onOpenPresetSettings={onOpenPresetSettings}
@@ -216,6 +248,8 @@ const NodeDialogs = ({
         />
       )}
       <HandoffDialogs
+        projects={projects}
+        allTasks={allTasks}
         presets={presets}
         dialogs={dialogs}
         handoffDetail={handoffDetail}
@@ -235,11 +269,12 @@ const NodeDialogs = ({
 }
 
 export const WorkspaceDialogs = memo(function WorkspaceDialogs({
+  projects,
+  allTasks,
   presets,
   allNodes,
   interactionsByNode,
   selectedProjectId,
-  currentTaskName,
   handoffDetail,
   handoffDetailNodeName,
   dialogs,
@@ -247,6 +282,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   onSelectCreatedTask,
   onSelectNode,
   onUpsertNode,
+  onTaskMoved,
   onConfirmSettingsExit,
   onCancelSettingsExit,
   onOpenPresetSettings,
@@ -256,22 +292,22 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
 
   return (
     <>
-      <ProjectDialog open={showProject} onOpenChange={setShowProject} />
-      <TaskDialog
-        open={showTask}
-        onOpenChange={setShowTask}
-        presets={presets}
-        onOpenPresetSettings={onOpenPresetSettings}
-        onCreate={async (input) => {
-          if (!selectedProjectId) return
-          const { task, root } = await api.createTask({
-            project_id: selectedProjectId,
-            ...input,
-          })
-          onSelectCreatedTask(task, root)
-          toast.success(`已创建任务 ${task.name}`)
-        }}
-      />
+      {showProject && <ProjectDialog open onOpenChange={setShowProject} />}
+      {showTask && (
+        <TaskDialog
+          open={showTask}
+          onOpenChange={setShowTask}
+          presets={presets}
+          projects={projects}
+          selectedProjectId={selectedProjectId}
+          onOpenPresetSettings={onOpenPresetSettings}
+          onCreate={async (input) => {
+            const { task, root } = await api.createTask(input)
+            onSelectCreatedTask(task, root)
+            toast.success(`已创建任务 ${task.name}`)
+          }}
+        />
+      )}
       {settingsExitPending && (
         <ConfirmDialog
           title="放弃未保存的修改？"
@@ -287,7 +323,8 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
         presets={presets}
         allNodes={allNodes}
         interactionsByNode={interactionsByNode}
-        selectedProjectId={selectedProjectId}
+        projects={projects}
+        allTasks={allTasks}
         dialogs={dialogs}
         handoffDetail={handoffDetail}
         handoffDetailNodeName={handoffDetailNodeName}
@@ -295,7 +332,13 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
         onUpsertNode={onUpsertNode}
         onOpenPresetSettings={onOpenPresetSettings}
       />
-      <ProjectTaskDialogs dialogs={dialogs} allNodes={allNodes} currentTaskName={currentTaskName} />
+      <ProjectTaskDialogs
+        dialogs={dialogs}
+        allNodes={allNodes}
+        projects={projects}
+        allTasks={allTasks}
+        onTaskMoved={onTaskMoved}
+      />
     </>
   )
 })

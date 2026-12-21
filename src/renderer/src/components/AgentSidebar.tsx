@@ -55,15 +55,20 @@ const SidebarEmptyPrompt = ({
       <FolderClosed size={20} strokeWidth={1.75} />
     </div>
     <div className="space-y-1.5">
-      <p className="text-[14px] font-medium text-ink">{project ? '还没有任务' : '还没有项目'}</p>
+      <p className="text-[14px] font-medium text-ink">还没有任务</p>
       <p className="text-[13px] leading-relaxed text-muted">
-        {project ? '创建任务以组建 Agent 团队' : '关联本地目录开始协作'}
+        {project ? '创建任务以组建 Agent 团队' : '直接创建独立任务，或选择一个项目'}
       </p>
     </div>
-    <Button variant="secondary" size="sm" onClick={() => (project ? onNewTask() : onNewProject())}>
+    <Button variant="secondary" size="sm" onClick={onNewTask}>
       <Plus />
-      {project ? '新建任务' : '新建项目'}
+      新建任务
     </Button>
+    {!project && (
+      <Button variant="ghost" size="sm" onClick={onNewProject}>
+        新建项目
+      </Button>
+    )}
   </div>
 )
 

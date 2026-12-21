@@ -26,8 +26,7 @@ export const OnboardingCards = ({
 }: OnboardingCardsProps) => {
   const handlePrimary = () => {
     onDismiss()
-    if (hasProject) onNewTask()
-    else onNewProject()
+    onNewTask()
   }
 
   return (
@@ -79,6 +78,18 @@ export const OnboardingCards = ({
       </div>
 
       <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:justify-end">
+        {!hasProject && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              onDismiss()
+              onNewProject()
+            }}
+          >
+            新建项目
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={onDismiss}>
           {ONBOARDING_ACTIONS.secondary}
         </Button>

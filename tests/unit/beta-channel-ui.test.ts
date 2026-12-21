@@ -93,7 +93,8 @@ describe('beta channel renderer wiring contracts', () => {
     expect(badgeBody).toContain('if (!shouldShowBetaBadge()) return null')
     expect(badgeBody).toContain('tone="warning"')
     expect(badgeBody).toContain('title={BETA_BADGE_TOOLTIP}')
-    expect(header.match(/<HeaderBetaBadge \/>/g)).toHaveLength(3)
+    // All task buckets, including the empty independent bucket, share one header.
+    expect(header.match(/<HeaderBetaBadge \/>/g)).toHaveLength(2)
 
     const settingsSlice = header.slice(
       header.indexOf('const SettingsHeader'),
@@ -107,7 +108,7 @@ describe('beta channel renderer wiring contracts', () => {
     expect(taskSlice.indexOf('<HeaderBetaBadge />')).toBeGreaterThan(
       taskSlice.indexOf('<TaskSwitcher')
     )
-    expect(taskSlice.slice(taskSlice.indexOf('<BrandMark'))).toContain('<HeaderBetaBadge />')
+    expect(taskSlice).not.toContain('{project ?')
   })
 
   it('drives About, notification hint, and window title from the release identity contract', () => {

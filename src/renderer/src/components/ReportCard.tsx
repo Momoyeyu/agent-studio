@@ -152,21 +152,25 @@ const EMPTY_REPORTS_HINT: Record<ReportsScope, string> = {
 export const ReportsEmptyState = ({
   loading,
   scope = 'task',
+  independent = false,
 }: {
   loading: boolean
   scope?: ReportsScope
+  independent?: boolean
 }) => {
   const { copy } = useCopy()
+  const title =
+    independent && scope === 'project' ? '独立任务暂无关键汇报' : EMPTY_REPORTS_TITLE[scope]
   return (
     <div className="as-scroll flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-8 text-center select-text">
       <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[var(--as-radius-md)] border border-line bg-fill-1 text-muted">
         <MessageSquareText size={18} strokeWidth={1.75} />
       </div>
-      <h2 className="text-[13.5px] font-semibold text-ink">
-        {loading ? '正在加载汇报…' : EMPTY_REPORTS_TITLE[scope]}
-      </h2>
+      <h2 className="text-[13.5px] font-semibold text-ink">{loading ? '正在加载汇报…' : title}</h2>
       <p className="mt-1.5 max-w-[260px] text-[12.5px] leading-relaxed text-muted">
-        {EMPTY_REPORTS_HINT[scope]}
+        {independent && scope === 'project'
+          ? '所有独立任务的关键汇报会按时间汇总在这里。'
+          : EMPTY_REPORTS_HINT[scope]}
       </p>
       <Tooltip content="点击复制命令示例" side="bottom">
         <button
