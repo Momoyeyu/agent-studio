@@ -4,6 +4,7 @@ import { IconButton } from '@/ui'
 import type { ChatSessionSegment, ChatTimelineItem } from '../../../../shared/chat-types.ts'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
+import { type ClipboardPreviewScope, extractClipboardPaths } from '../../task-storage-path.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
 import { ChatErrorRow } from './ChatErrorRow.tsx'
 import { ChatCopyButton, ChatMarkdown } from './ChatMarkdown.tsx'
@@ -27,18 +28,7 @@ import { timelineDividerData } from './chat-segment-divider.ts'
 import { buildChatTurns, type ChatTurn, flattenTurnEntries } from './chat-turns.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
-const CLIPBOARD_REL_RE =
-  /(?:^|[\s"'`(])(\.agent-studio\/tasks\/[A-Za-z0-9_-]+\/clipboard\/\d{8}-\d{6}-[a-z0-9]{4,16}\.png)/gi
-
-export const extractClipboardPaths = (text: string): string[] => {
-  const found = new Set<string>()
-  for (const match of text.matchAll(CLIPBOARD_REL_RE)) {
-    if (match[1]) found.add(match[1])
-  }
-  return [...found]
-}
-
-const ClipboardImageThumb = ({ filePath, label }: { filePath: string; label?: string }) => {
+const ClipboardImageThumb = ({ filePath }: { filePath: string }) => {
   const dataUrl = useClipboardImagePreview(filePath)
   const fileName = filePath.split(/[\\/]/).pop() ?? filePath
   return (
@@ -55,7 +45,7 @@ const ClipboardImageThumb = ({ filePath, label }: { filePath: string; label?: st
         </div>
       )}
       <span className="truncate font-mono text-[11px] text-muted" title={filePath}>
-        {label ?? fileName}
+        {fileName}
       </span>
     </div>
   )
@@ -112,27 +102,23 @@ const PromptActions = ({
 const UserBubble = memo(function UserBubble({
   text,
   status,
-  projectRootDir,
+  clipboardScope,
   brand,
   onEditPrompt,
 }: {
   text: string
   status?: LocalChatEcho['status']
-  projectRootDir: string | null
+  clipboardScope: ClipboardPreviewScope
   brand: ChatBrandProfile
   onEditPrompt?: (text: string) => void
 }) {
-  const images = useMemo(() => extractClipboardPaths(text), [text])
+  const images = useMemo(() => extractClipboardPaths(text, clipboardScope), [text, clipboardScope])
   const blocks = useMemo(() => parseMarkdown(text), [text])
   const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
   const thumbs = images.length > 0 && (
     <div className="flex flex-wrap gap-2 select-none">
-      {images.map((rel) => (
-        <ClipboardImageThumb
-          key={rel}
-          filePath={projectRootDir ? `${projectRootDir}/${rel}` : rel}
-          label={rel}
-        />
+      {images.map((filePath) => (
+        <ClipboardImageThumb key={filePath} filePath={filePath} />
       ))}
     </div>
   )
@@ -187,7 +173,7 @@ const AssistantResult = memo(function AssistantResult({ item }: { item: ChatTime
 
 interface EntryBodyProps {
   entry: ChatTimelineEntry
-  projectRootDir: string | null
+  clipboardScope: ClipboardPreviewScope
   nodes: readonly ChatNodeLookup[]
   brand: ChatBrandProfile
   live: boolean
@@ -197,7 +183,7 @@ interface EntryBodyProps {
 
 const EntryBody = ({
   entry,
-  projectRootDir,
+  clipboardScope,
   nodes,
   brand,
   live,
@@ -234,7 +220,7 @@ const EntryBody = ({
     return (
       <UserBubble
         text={item.text}
-        projectRootDir={projectRootDir}
+        clipboardScope={clipboardScope}
         brand={brand}
         onEditPrompt={onEditPrompt}
       />
@@ -261,14 +247,14 @@ const EntryBody = ({
 
 const TurnView = ({
   turn,
-  projectRootDir,
+  clipboardScope,
   nodes,
   brand,
   onSelectNode,
   onEditPrompt,
 }: {
   turn: ChatTurn
-  projectRootDir: string | null
+  clipboardScope: ClipboardPreviewScope
   nodes: readonly ChatNodeLookup[]
   brand: ChatBrandProfile
   onSelectNode?: (nodeId: string) => void
@@ -278,7 +264,7 @@ const TurnView = ({
     {turn.prompt && (
       <EntryBody
         entry={{ key: turn.prompt.id, kind: 'item', item: turn.prompt }}
-        projectRootDir={projectRootDir}
+        clipboardScope={clipboardScope}
         nodes={nodes}
         brand={brand}
         live={false}
@@ -301,7 +287,7 @@ const TurnView = ({
         <EntryBody
           key={block.key}
           entry={block.entry}
-          projectRootDir={projectRootDir}
+          clipboardScope={clipboardScope}
           nodes={nodes}
           brand={brand}
           live={turn.isLive}
@@ -318,7 +304,7 @@ interface ChatTimelineProps {
   items: ChatTimelineItem[]
   segments: ChatSessionSegment[]
   echoes: LocalChatEcho[]
-  projectRootDir: string | null
+  clipboardScope: ClipboardPreviewScope
   nodes: readonly ChatNodeLookup[]
   cliFamily?: string | null
   turnActive?: boolean
@@ -331,7 +317,7 @@ export const ChatTimeline = memo(function ChatTimeline({
   items,
   segments,
   echoes,
-  projectRootDir,
+  clipboardScope,
   nodes,
   cliFamily,
   turnActive = false,
@@ -363,7 +349,7 @@ export const ChatTimeline = memo(function ChatTimeline({
               )}
               <TurnView
                 turn={turn}
-                projectRootDir={projectRootDir}
+                clipboardScope={clipboardScope}
                 nodes={nodes}
                 brand={brand}
                 onSelectNode={onSelectNode}
@@ -377,7 +363,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             key={echo.local_id}
             text={echo.text}
             status={echo.status}
-            projectRootDir={projectRootDir}
+            clipboardScope={clipboardScope}
             brand={brand}
             onEditPrompt={echo.status === 'queued' ? undefined : onEditPrompt}
           />

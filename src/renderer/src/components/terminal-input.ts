@@ -173,7 +173,9 @@ const createPasteClipboard = (options: TerminalInputOptions) => {
         kittyKeyboard: isKittyKeyboardActive(session.kitty.flags),
         imagePath: image.filePath,
         relativePath: image.relativePath,
-        preferRelativePath: !projectRootDir || !target?.cwd || target.cwd === projectRootDir,
+        preferRelativePath: Boolean(
+          projectRootDir && target?.cwd?.replace(/\\/g, '/') === projectRootDir
+        ),
       })
       if (action.type === 'send') {
         sendInput(action.data)

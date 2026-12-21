@@ -18,6 +18,7 @@ import {
   getNodeChatState,
   setChatDraft,
 } from '../../src/renderer/src/store-chat.ts'
+import type { ClipboardPreviewScope } from '../../src/renderer/src/task-storage-path.ts'
 import type { AgentNode, NodeInteractionState } from '../../src/shared/types.ts'
 
 interface DropInput {
@@ -35,6 +36,7 @@ const harness = vi.hoisted(() => ({
     subscribeChat: vi.fn(async () => ({ capability: 'waiting', segments: [] })),
     unsubscribeChat: vi.fn(async () => undefined),
     releaseClipboardImage: vi.fn(async () => true),
+    previewClipboardImage: vi.fn(async (_input: { filePath: string }) => ({ dataUrl: null })),
   },
   toast: { info: vi.fn(), error: vi.fn() },
   clicks: new Map<string, (event?: { detail: number }) => void>(),
@@ -122,7 +124,7 @@ const { ChatTimeline } = await vi.importActual<{
     segments: []
     echoes: LocalChatEcho[]
     nodes: []
-    projectRootDir: null
+    clipboardScope: ClipboardPreviewScope
   }>
 }>('../../src/renderer/src/components/chat/ChatTimeline.tsx')
 
@@ -358,11 +360,38 @@ describe('Chat input actions', () => {
         items: [],
         segments: [],
         nodes: [],
-        projectRootDir: null,
+        clipboardScope: { taskId: selected.task_id, storageDir: null, legacyRoot: null },
       })
     )
     expect(html).toContain('queued text')
     expect(html).toContain('>已排队</span>')
     expect(html).not.toContain('已发送，等待记录同步')
+  })
+
+  it('requests scoped previews for legacy and central clipboard references without trusting prompt paths', () => {
+    const text = [
+      '@.agent-studio/tasks/chat-task/clipboard/20261220-090000-abcd1234.png',
+      '@"/old home/tasks/chat-task/clipboard/20261220-090001-abcdef12.png"',
+      '/private/sensitive.png',
+      '/other/tasks/different/clipboard/20261220-090000-abcd1234.png',
+    ].join('\n')
+    const html = renderToStaticMarkup(
+      createElement(ChatTimeline, {
+        echoes: [{ local_id: 'image-echo', text, sent_at: Date.now(), status: 'pending_sync' }],
+        items: [],
+        segments: [],
+        nodes: [],
+        clipboardScope: {
+          taskId: 'chat-task',
+          storageDir: '/trusted/tasks/chat-task',
+          legacyRoot: '/old',
+        },
+      })
+    )
+    expect(harness.api.previewClipboardImage.mock.calls).toEqual([
+      [{ filePath: '/trusted/tasks/chat-task/clipboard/20261220-090000-abcd1234.png' }],
+      [{ filePath: '/trusted/tasks/chat-task/clipboard/20261220-090001-abcdef12.png' }],
+    ])
+    expect(html).toContain('20261220-090001-abcdef12.png')
   })
 })

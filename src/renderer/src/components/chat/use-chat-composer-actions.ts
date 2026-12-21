@@ -27,9 +27,9 @@ export const formatAttachmentPath = (
     imagePath: att.filePath,
     relativePath: att.relativePath,
     preferFilePath: true,
-    preferRelativePath: !projectRootDir || !node.cwd || node.cwd === projectRootDir,
+    preferRelativePath: Boolean(projectRootDir && node.cwd?.replace(/\\/g, '/') === projectRootDir),
   })
-  return action.type === 'paste-text' ? action.text.trim() : (att.relativePath ?? att.filePath)
+  return action.type === 'paste-text' ? action.text.trim() : att.filePath
 }
 
 export const useChatComposerActions = ({

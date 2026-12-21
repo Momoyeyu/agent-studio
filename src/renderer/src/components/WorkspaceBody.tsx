@@ -13,6 +13,7 @@ import { useWorkspaceDrawerEscape } from '../hooks/useWorkspaceDrawers.ts'
 import type { useWorkspacePanels } from '../hooks/useWorkspacePanels.ts'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, type UserReport } from '../reports-types.ts'
 import { closeDiffDrawer } from '../store-diff.ts'
+import { resolveTaskLegacyRoot } from '../task-storage-path.ts'
 import { AgentSidebar } from './AgentSidebar.tsx'
 import { ReportsStagePanel } from './ReportsStagePanel.tsx'
 import { WorkspaceStage } from './WorkspaceStage.tsx'
@@ -150,7 +151,8 @@ export const WorkspaceBody = memo(function WorkspaceBody({
           presets={presets}
           recoveryStatus={recoveryStatus}
           kernelBootId={kernelBootId}
-          projectRootDir={project?.root_dir ?? null}
+          projectRootDir={resolveTaskLegacyRoot(task, project)}
+          taskStorageDir={task?.storage_dir}
           retryingHandoff={node ? retryingHandoffNodeId === node.id : false}
           error={error}
           ready={ready}
