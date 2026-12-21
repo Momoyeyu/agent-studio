@@ -115,6 +115,7 @@ const createShutdown = (input: {
       await Promise.all([closingServer, disposingInstalls])
       input.pty.lifecycle.markClosed()
       input.db.close()
+      process.off('exit', input.releaseLock)
       input.releaseLock()
     })()
     return shutdownPromise
