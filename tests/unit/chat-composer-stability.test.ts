@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatSubscribeResult, ChatTimelineItem } from '../../src/shared/chat-types.ts'
-import type { NodeStatus } from '../../src/shared/types.ts'
+import type { MessageDeliveryResult, NodeStatus } from '../../src/shared/types.ts'
 
 const harness = vi.hoisted(() => {
   let listener: ((event: Record<string, unknown>) => void) | null = null
@@ -48,6 +48,8 @@ import {
   getChatDraft,
   getNodeChatState,
   releaseChatSubscription,
+  removeChatAttachment,
+  restoreFailedChatDraft,
   setChatDraft,
   subscribeChatStore,
 } from '../../src/renderer/src/store-chat.ts'
@@ -74,6 +76,10 @@ const flushMicrotasks = async () => {
   await Promise.resolve()
 }
 
+const delivered = (nodeId: string): MessageDeliveryResult[] => [
+  { node_id: nodeId, name: 'worker', delivery: 'delivered' },
+]
+
 describe('composer and store stability (P0 send flicker regressions)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -81,6 +87,8 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     vi.stubGlobal('window', { sessionStorage: harness.sessionStorage })
     harness.storage.clear()
     for (const id of ['node-a', 'node-b']) releaseChatSubscription(id)
+    for (const { filePath } of getChatAttachments('node-a'))
+      removeChatAttachment('node-a', filePath)
     setChatDraft('node-a', '')
     setChatDraft('node-b', '')
     vi.clearAllMocks()
@@ -123,22 +131,16 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     expect(notifications).toBe(1)
     expect(getNodeChatState('node-a')).toBe(beforeA)
     expect(getNodeChatState('node-a').matchedItemIds).toBe(beforeA.matchedItemIds)
-    expect(getNodeChatState('node-a').echoItemKeys).toBe(beforeA.echoItemKeys)
     unsubscribe()
   })
 
-  it('keeps the optimistic echo local_id as the stable key for the reconciled user item', async () => {
+  it('replaces the optimistic echo with one official user item before the RPC settles', async () => {
     harness.api.subscribeChat.mockResolvedValueOnce(subscribeResult())
     acquireChatSubscription('node-a')
     await flushMicrotasks()
 
-    let resolveSend: (() => void) | undefined
-    harness.api.sendMessage.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveSend = resolve
-        })
-    )
+    const response = Promise.withResolvers<MessageDeliveryResult[]>()
+    harness.api.sendMessage.mockReturnValueOnce(response.promise)
     setChatDraft('node-a', 'fix the flaky test')
     const pending = submitChatDraft({
       taskId: 'task-1',
@@ -154,7 +156,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     harness.emit({ type: 'chat_delta', node_id: 'node-a', task_id: 'task-1', items: [official] })
     const afterMatch = getNodeChatState('node-a')
     expect(afterMatch.echoes).toEqual([])
-    expect(afterMatch.echoItemKeys.get('u-official')).toBe(echo?.local_id)
+    expect(afterMatch.items.filter((item) => item.kind === 'user')).toEqual([official])
 
     harness.emit({
       type: 'chat_delta',
@@ -163,10 +165,10 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
       items: [{ ...official, kind: 'assistant', id: 'a1', seq: 6, text: 'on it' }],
     })
     const afterReply = getNodeChatState('node-a')
-    expect(afterReply.echoItemKeys).toBe(afterMatch.echoItemKeys)
-    expect(afterReply.echoItemKeys.get('u-official')).toBe(echo?.local_id)
+    expect(afterReply.items.filter((item) => item.kind === 'user')).toEqual([official])
+    expect(afterReply.echoes).toEqual([])
 
-    resolveSend?.()
+    response.resolve(delivered('node-a'))
     await expect(pending).resolves.toBe(true)
   })
 
@@ -178,8 +180,8 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const resolvers: Array<() => void> = []
     harness.api.sendMessage.mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
-          resolvers.push(resolve)
+        new Promise<MessageDeliveryResult[]>((resolve) => {
+          resolvers.push(() => resolve(delivered('node-a')))
         })
     )
     setChatDraft('node-a', 'first')
@@ -214,6 +216,41 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
 
     for (const resolve of resolvers) resolve()
     await Promise.all([first, second])
+  })
+
+  it('keeps a real echo when an identical in-flight prompt fails after the record arrives', async () => {
+    const nodeId = 'n-identical-overlap'
+    harness.api.subscribeChat.mockResolvedValueOnce(subscribeResult({ node_id: nodeId }))
+    acquireChatSubscription(nodeId)
+    await flushMicrotasks()
+    const first = Promise.withResolvers<MessageDeliveryResult[]>()
+    const second = Promise.withResolvers<MessageDeliveryResult[]>()
+    harness.api.sendMessage.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const send = () => {
+      setChatDraft(nodeId, '继续')
+      return submitChatDraft({
+        taskId: 'task-1',
+        nodeId,
+        imagePaths: [],
+        sendMessage: harness.api.sendMessage,
+      })
+    }
+    const failed = send()
+    const accepted = send()
+    const official = userItem('u-identical', 5, '继续', Date.now() + 200)
+    harness.emit({ type: 'chat_delta', task_id: 'task-1', node_id: nodeId, items: [official] })
+    first.resolve([{ node_id: nodeId, name: 'worker', delivery: 'failed' }])
+    second.resolve(delivered(nodeId))
+
+    expect(await Promise.all([failed, accepted])).toEqual([false, true])
+    const chat = getNodeChatState(nodeId)
+    expect(chat.items).toEqual([official])
+    expect(chat.echoes).toEqual([])
+    expect(chat.composer.failedDrafts).toEqual([
+      expect.objectContaining({ draft: { text: '继续', attachments: [] } }),
+    ])
+    expect(harness.api.sendMessage).toHaveBeenCalledTimes(2)
+    releaseChatSubscription(nodeId)
   })
 
   it('restores draft and attachments on failure only when the user has not typed a new draft', async () => {
@@ -258,6 +295,160 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     expect(getChatDraft('node-a')).toBe('newer draft')
   })
 
+  it('returns a business failure to the composer without leaving a fake sent echo', async () => {
+    const nodeId = 'n-business-failed'
+    setChatDraft(nodeId, '  原文 @[图片 1]  ')
+    const attachment = { filePath: '/tmp/as-test/img.png', name: 'img.png' }
+    addChatAttachment(nodeId, attachment)
+    harness.api.sendMessage.mockResolvedValue([
+      { node_id: nodeId, name: 'worker', delivery: 'failed', reason: 'cli_not_installed' },
+    ])
+    const onError = vi.fn()
+    const ok = await submitChatDraft({
+      taskId: 'task-1',
+      nodeId,
+      imagePaths: [attachment.filePath],
+      sendMessage: harness.api.sendMessage,
+      onError,
+    })
+    await vi.advanceTimersByTimeAsync(15_000)
+
+    expect(ok).toBe(false)
+    expect(onError).toHaveBeenCalledOnce()
+    expect(getChatDraft(nodeId)).toBe('  原文 @[图片 1]  ')
+    expect(getChatAttachments(nodeId)).toEqual([attachment])
+    expect(getNodeChatState(nodeId).echoes).toEqual([])
+  })
+
+  it('keeps new image-only input intact and recovers the exact failed draft on request', async () => {
+    const nodeId = 'n-new-image'
+    const original = { filePath: '/tmp/as-test/old.png', name: 'old.png' }
+    const newImage = { filePath: '/tmp/as-test/new.png', name: 'new.png' }
+    const response = Promise.withResolvers<MessageDeliveryResult[]>()
+    harness.api.sendMessage.mockReturnValueOnce(response.promise)
+    setChatDraft(nodeId, '  保留 @[图片 1]  ')
+    addChatAttachment(nodeId, original)
+    const pending = submitChatDraft({
+      taskId: 'task-1',
+      nodeId,
+      imagePaths: [original.filePath],
+      sendMessage: harness.api.sendMessage,
+    })
+    addChatAttachment(nodeId, newImage)
+    response.resolve([{ node_id: nodeId, name: 'worker', delivery: 'failed' }])
+    await expect(pending).resolves.toBe(false)
+
+    const [failed] = getNodeChatState(nodeId).composer.failedDrafts
+    expect(failed).toMatchObject({ draft: { text: '  保留 @[图片 1]  ', attachments: [original] } })
+    expect(harness.api.sendMessage).toHaveBeenCalledWith({
+      task_id: 'task-1',
+      from_node_id: null,
+      targets: [nodeId],
+      body: '保留 [图片 1]\n\n图片 1: /tmp/as-test/old.png',
+      kind: 'user',
+      auto_start: true,
+    })
+    restoreFailedChatDraft(nodeId, failed!.id)
+    expect(getChatDraft(nodeId)).toBe('')
+    expect(getChatAttachments(nodeId)).toEqual([newImage])
+    removeChatAttachment(nodeId, newImage.filePath)
+    restoreFailedChatDraft(nodeId, failed!.id)
+    expect(getChatDraft(nodeId)).toBe('  保留 @[图片 1]  ')
+    expect(getChatAttachments(nodeId)).toEqual([original])
+    expect(getNodeChatState(nodeId).composer.failedDrafts).toEqual([])
+  })
+
+  it.each([
+    ['empty', '未收到该节点的投递结果，请检查终端'],
+    ['other target', '未收到该节点的投递结果，请检查终端'],
+    ['rejected', '请求失败，未确认送达，请检查终端'],
+  ])('restores an unconfirmed draft when the result is %s', async (outcome, message) => {
+    const nodeId = `n-${outcome}`
+    const onError = vi.fn()
+    setChatDraft(nodeId, 'unconfirmed')
+    harness.api.sendMessage.mockResolvedValueOnce(
+      outcome === 'other target' ? delivered('other') : []
+    )
+    if (outcome === 'rejected') {
+      harness.api.sendMessage.mockReset().mockRejectedValueOnce(new Error('disconnected'))
+    }
+    await expect(
+      submitChatDraft({
+        taskId: 'task',
+        nodeId,
+        imagePaths: [],
+        sendMessage: harness.api.sendMessage,
+        onError,
+      })
+    ).resolves.toBe(false)
+    expect(onError).toHaveBeenCalledWith(message)
+    expect(getChatDraft(nodeId)).toBe('unconfirmed')
+    expect(getNodeChatState(nodeId).echoes).toEqual([])
+  })
+
+  it.each([
+    ['still_busy', '节点仍在工作，消息已排队'],
+    ['interaction_blocked', '消息已排队，等待节点处理'],
+  ])('keeps %s queued and sends no duplicate', async (reason, message) => {
+    const nodeId = `n-queued-${reason}`
+    const onQueued = vi.fn()
+    const onError = vi.fn()
+    setChatDraft(nodeId, 'queued prompt')
+    harness.api.sendMessage.mockResolvedValueOnce([
+      { node_id: nodeId, name: 'worker', delivery: 'queued', reason },
+    ])
+
+    await expect(
+      submitChatDraft({
+        taskId: 'task',
+        nodeId,
+        imagePaths: [],
+        sendMessage: harness.api.sendMessage,
+        onQueued,
+        onError,
+      })
+    ).resolves.toBe(true)
+    setChatDraft(nodeId, 'follow-up draft')
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(onQueued).toHaveBeenCalledWith(message)
+    expect(onError).not.toHaveBeenCalled()
+    expect(getChatDraft(nodeId)).toBe('follow-up draft')
+    expect(getNodeChatState(nodeId).echoes).toEqual([
+      expect.objectContaining({ status: 'queued', text: 'queued prompt' }),
+    ])
+    expect(harness.api.sendMessage).toHaveBeenCalledOnce()
+  })
+
+  it('makes a pasted but unsubmitted draft manually recoverable without re-sending it', async () => {
+    const nodeId = 'n-half-pasted'
+    const onError = vi.fn()
+    const onQueued = vi.fn()
+    setChatDraft(nodeId, 'already pasted')
+    harness.api.sendMessage.mockResolvedValueOnce([
+      { node_id: nodeId, name: 'worker', delivery: 'failed', reason: 'pasted_before_blocker' },
+    ])
+
+    await expect(
+      submitChatDraft({
+        taskId: 'task',
+        nodeId,
+        imagePaths: [],
+        sendMessage: harness.api.sendMessage,
+        onError,
+        onQueued,
+      })
+    ).resolves.toBe(false)
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(onError).toHaveBeenCalledWith('已贴未提交，请检查终端')
+    expect(onQueued).not.toHaveBeenCalled()
+    expect(getChatDraft(nodeId)).toBe('')
+    expect(getNodeChatState(nodeId).echoes).toEqual([])
+    const [failed] = getNodeChatState(nodeId).composer.failedDrafts
+    restoreFailedChatDraft(nodeId, failed!.id)
+    expect(getChatDraft(nodeId)).toBe('already pasted')
+    expect(harness.api.sendMessage).toHaveBeenCalledOnce()
+  })
+
   it('debounces sessionStorage draft writes off the keystroke path and clears immediately', () => {
     setChatDraft('node-b', 'h')
     setChatDraft('node-b', 'he')
@@ -298,7 +489,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     }
   })
 
-  it('retains matched echo keys and set identity across unrelated reconcile passes', () => {
+  it('keeps matched item ids and leaves a follow-up with the same text visible', () => {
     const now = Date.now()
     const first = reconcileChatEchoes(
       [{ local_id: 'local-1', text: 'ping', sent_at: now, status: 'sending' }],
@@ -306,16 +497,15 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
       new Set(),
       now + 100
     )
-    expect(first.matchedKeys.get('u1')).toBe('local-1')
+    expect(first.echoes).toEqual([])
 
     const second = reconcileChatEchoes(
-      first.echoes,
+      [{ local_id: 'local-2', text: 'ping', sent_at: now + 150, status: 'sending' }],
       [userItem('u1', 1, 'ping', now + 50)],
       first.matchedItemIds,
-      now + 200,
-      first.matchedKeys
+      now + 200
     )
     expect(second.matchedItemIds).toBe(first.matchedItemIds)
-    expect(second.matchedKeys).toBe(first.matchedKeys)
+    expect(second.echoes.map((echo) => echo.local_id)).toEqual(['local-2'])
   })
 })

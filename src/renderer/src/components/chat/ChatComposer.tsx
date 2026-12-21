@@ -1,11 +1,16 @@
-import { type RefObject, useState } from 'react'
-import { cn } from '@/ui'
+import type { RefObject } from 'react'
+import { Button, useToast } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
-import { removeChatAttachment, setChatDraft, useChatComposerState } from '../../store-chat.ts'
+import {
+  discardFailedChatDraft,
+  removeChatAttachment,
+  restoreFailedChatDraft,
+  setChatDraft,
+  useChatComposerState,
+} from '../../store-chat.ts'
 import { ChatComposerAttachments } from './ChatComposerAttachments.tsx'
 import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerToolbar } from './ChatComposerToolbar.tsx'
-import { removeImageRefAndRenumber } from './chat-image-refs.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 import {
   resolveComposerAction,
@@ -22,6 +27,41 @@ interface ChatComposerProps {
   textareaRef: RefObject<HTMLTextAreaElement | null>
 }
 
+const FailedChatDrafts = ({
+  nodeId,
+  drafts,
+  canRestore,
+}: {
+  nodeId: string
+  drafts: ReturnType<typeof useChatComposerState>['failedDrafts']
+  canRestore: boolean
+}) =>
+  drafts.map(({ id, draft, message }) => (
+    <div
+      key={id}
+      className="mb-2 flex items-center gap-2 rounded-as-sm border border-line bg-fill-1 p-2 text-[12px]"
+    >
+      <div className="min-w-0 flex-1 select-text">
+        <div className="text-warning">{message}</div>
+        <div className="truncate text-muted">
+          {draft.text.trim() || draft.attachments.map((attachment) => attachment.name).join('、')}
+        </div>
+      </div>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={!canRestore}
+        title={canRestore ? undefined : '请先清空或发送当前草稿'}
+        onClick={() => restoreFailedChatDraft(nodeId, id)}
+      >
+        恢复草稿
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => discardFailedChatDraft(nodeId, id)}>
+        舍弃
+      </Button>
+    </div>
+  ))
+
 export const ChatComposer = ({
   node,
   preset,
@@ -29,8 +69,11 @@ export const ChatComposer = ({
   interactionPending,
   textareaRef,
 }: ChatComposerProps) => {
-  const { draft, attachments } = useChatComposerState(node.id)
-  const [dragOver, setDragOver] = useState(false)
+  const {
+    draft: { text: draft, attachments },
+    failedDrafts,
+  } = useChatComposerState(node.id)
+  const toast = useToast()
   const sessionIssue = Boolean(node.session_issue)
   const gate = resolveComposerGate({
     status: node.status,
@@ -64,35 +107,32 @@ export const ChatComposer = ({
 
   return (
     <div className={CHAT_COLUMN_CLASS}>
+      <FailedChatDrafts
+        nodeId={node.id}
+        drafts={failedDrafts}
+        canRestore={!gate.disabled && !draft && attachments.length === 0}
+      />
       <form
         onSubmit={(event) => {
           event.preventDefault()
           if (canSend) void send()
         }}
         onDragOver={(event) => {
-          event.preventDefault()
-          setDragOver(true)
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault()
         }}
-        onDragLeave={() => setDragOver(false)}
         onDrop={(event) => {
+          if (!event.dataTransfer.types.includes('Files') && !event.dataTransfer.files.length)
+            return
           event.preventDefault()
-          setDragOver(false)
-          void captureClipboardImage()
+          toast.info('暂不支持拖入文件，可使用粘贴图片')
         }}
-        className={cn(
-          'rounded-[var(--as-radius-lg)] border bg-elevated transition-colors focus-within:border-line-strong',
-          dragOver ? 'border-accent' : 'border-line'
-        )}
+        className="rounded-[var(--as-radius-lg)] border border-line bg-elevated transition-colors focus-within:border-line-strong"
       >
         <ChatComposerAttachments
           attachments={attachments}
           disabled={gate.disabled}
           onMention={mentionImage}
-          onRemove={(filePath) => {
-            const index = attachments.findIndex((a) => a.filePath === filePath)
-            if (index >= 0) setChatDraft(node.id, removeImageRefAndRenumber(draft, index + 1))
-            removeChatAttachment(node.id, filePath)
-          }}
+          onRemove={(filePath) => removeChatAttachment(node.id, filePath)}
         />
         <ChatComposerEditor
           draft={draft}
@@ -109,6 +149,7 @@ export const ChatComposer = ({
         <ComposerToolbar
           disabled={gate.disabled}
           action={action}
+          taskId={node.task_id}
           nodeId={node.id}
           onPasteImage={() => void captureClipboardImage()}
           onSend={() => void send()}

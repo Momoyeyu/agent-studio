@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { createClaudeLineParser } from '../../src/kernel/chat-parser-claude.ts'
 import type { ParsedChatItem } from '../../src/kernel/chat-parser-utils.ts'
 import {
-  ECHO_SYNC_TIMEOUT_MS,
-  hashEchoText,
   type LocalChatEcho,
   normalizeEchoText,
   reconcileChatEchoes,
@@ -16,7 +14,7 @@ const makeEcho = (localId: string, text: string, sentAt: number): LocalChatEcho 
   local_id: localId,
   text,
   sent_at: sentAt,
-  status: 'sending',
+  status: 'pending_sync',
 })
 
 const makeUserItem = (
@@ -36,10 +34,8 @@ const makeUserItem = (
 })
 
 describe('chat-echo FIFO reconciliation', () => {
-  it('normalizes CRLF and hashes consistently', () => {
+  it('normalizes CRLF in posted prompts', () => {
     expect(normalizeEchoText('  hello\r\nworld \n')).toBe('hello\nworld')
-    expect(hashEchoText('hello\r\n')).toBe(hashEchoText('hello\n'))
-    expect(hashEchoText('hello')).not.toBe(hashEchoText('world'))
   })
 
   it('replaces echoes in FIFO order without duplicating official items', () => {
@@ -101,23 +97,12 @@ describe('chat-echo FIFO reconciliation', () => {
     expect([...second.matchedItemIds]).toEqual(['u1'])
   })
 
-  it('marks echoes as pending_sync after 15s and still merges them when disk catches up', () => {
-    const echoes = [makeEcho('e1', '帮我跑一下测试', BASE)]
-    const beforeTimeout = reconcileChatEchoes(
-      echoes,
-      [],
-      new Set(),
-      BASE + ECHO_SYNC_TIMEOUT_MS - 1
-    )
-    expect(beforeTimeout.echoes[0]?.status).toBe('sending')
-
-    const afterTimeout = reconcileChatEchoes(
-      beforeTimeout.echoes,
-      [],
-      beforeTimeout.matchedItemIds,
-      BASE + ECHO_SYNC_TIMEOUT_MS
-    )
-    expect(afterTimeout.echoes[0]?.status).toBe('pending_sync')
+  it('keeps an unconfirmed echo sending until delivery or a matching record arrives', () => {
+    const echoes: LocalChatEcho[] = [
+      { ...makeEcho('e1', '帮我跑一下测试', BASE), status: 'sending' },
+    ]
+    const afterTimeout = reconcileChatEchoes(echoes, [], new Set(), BASE + 15_000)
+    expect(afterTimeout.echoes[0]?.status).toBe('sending')
 
     const lateItems = [makeUserItem('u1', 20, '帮我跑一下测试', BASE + 24_000)]
     const merged = reconcileChatEchoes(
@@ -188,7 +173,6 @@ describe('chat-echo reconciliation with parsed Claude <pasted_content>', () => {
     const step1 = reconcileChatEchoes(echoes, [stringItem], new Set(), BASE + 1_000)
     expect(step1.echoes.map((e) => e.local_id)).toEqual(['e2'])
     expect([...step1.matchedItemIds]).toEqual([stringItem.id])
-    expect(step1.matchedKeys.get(stringItem.id)).toBe('e1')
 
     const arrayParsed = parser(
       userLine(
@@ -208,12 +192,10 @@ describe('chat-echo reconciliation with parsed Claude <pasted_content>', () => {
       step1.echoes,
       [stringItem, arrayItem],
       step1.matchedItemIds,
-      BASE + 11_000,
-      step1.matchedKeys
+      BASE + 11_000
     )
     expect(step2.echoes).toEqual([])
     expect([...step2.matchedItemIds].sort()).toEqual([stringItem.id, arrayItem.id].sort())
-    expect(step2.matchedKeys.get(arrayItem.id)).toBe('e2')
   })
 
   it('reconciles burst pasted echoes in FIFO order across queued and formal records with zero leftovers', () => {
@@ -251,15 +233,9 @@ describe('chat-echo reconciliation with parsed Claude <pasted_content>', () => {
     const batch1 = [toTimelineItem(queued1[0], 10), toTimelineItem(reply1[0], 11)]
     const step1 = reconcileChatEchoes(echoes, batch1, new Set(), BASE + 900)
     expect(step1.echoes.map((e) => e.local_id)).toEqual(['e2', 'e3'])
-    expect(step1.matchedKeys.get('queue:q-burst-1')).toBe('e1')
+    expect([...step1.matchedItemIds]).toEqual(['queue:q-burst-1'])
 
-    const step1b = reconcileChatEchoes(
-      step1.echoes,
-      batch1,
-      step1.matchedItemIds,
-      BASE + 1_100,
-      step1.matchedKeys
-    )
+    const step1b = reconcileChatEchoes(step1.echoes, batch1, step1.matchedItemIds, BASE + 1_100)
     expect(step1b.echoes.map((e) => e.local_id)).toEqual(['e2', 'e3'])
 
     expect(parser(userLine('44444444-4444-4444-8444-444444444444', w1, BASE + 1_200))).toEqual([])
@@ -273,26 +249,14 @@ describe('chat-echo reconciliation with parsed Claude <pasted_content>', () => {
       })
     )
     const batch2 = [...batch1, toTimelineItem(queued2[0], 12)]
-    const step2 = reconcileChatEchoes(
-      step1b.echoes,
-      batch2,
-      step1b.matchedItemIds,
-      BASE + 1_600,
-      step1b.matchedKeys
-    )
+    const step2 = reconcileChatEchoes(step1b.echoes, batch2, step1b.matchedItemIds, BASE + 1_600)
     expect(step2.echoes.map((e) => e.local_id)).toEqual(['e3'])
-    expect(step2.matchedKeys.get('queue:55555555-5555-4555-8555-555555555555')).toBe('e2')
+    expect(step2.matchedItemIds.has('queue:55555555-5555-4555-8555-555555555555')).toBe(true)
 
     const formal3 = parser(userLine('66666666-6666-4666-8666-666666666666', w1, BASE + 2_400))
     expect(formal3).toHaveLength(1)
     const batch3 = [...batch2, toTimelineItem(formal3[0], 13)]
-    const step3 = reconcileChatEchoes(
-      step2.echoes,
-      batch3,
-      step2.matchedItemIds,
-      BASE + 2_600,
-      step2.matchedKeys
-    )
+    const step3 = reconcileChatEchoes(step2.echoes, batch3, step2.matchedItemIds, BASE + 2_600)
     expect(step3.echoes).toEqual([])
     expect([...step3.matchedItemIds].sort()).toEqual(
       [
@@ -301,6 +265,5 @@ describe('chat-echo reconciliation with parsed Claude <pasted_content>', () => {
         '66666666-6666-4666-8666-666666666666',
       ].sort()
     )
-    expect(step3.matchedKeys.get('66666666-6666-4666-8666-666666666666')).toBe('e3')
   })
 })
