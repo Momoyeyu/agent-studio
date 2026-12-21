@@ -1,0 +1,40 @@
+export interface Project {
+  id: string
+  name: string
+  /** Ordered, normalized directories. The first directory is the default workspace. */
+  directories: string[]
+  /** Compatibility field equal to directories[0] ?? ''. */
+  root_dir: string
+  emoji: string | null
+  created_at: number
+  updated_at: number
+}
+
+export interface Task {
+  id: string
+  project_id: string | null
+  storage_dir?: string | null
+  name: string
+  root_node_id: string
+  created_at: number
+  updated_at: number
+}
+
+export interface CreateProjectInput {
+  name: string
+  directories?: string[]
+  root_dir?: string
+  emoji?: string | null
+}
+
+export interface UpdateProjectInput {
+  id: string
+  name?: string
+  directories?: string[]
+  emoji?: string | null
+}
+
+export interface MoveTaskInput {
+  id: string
+  project_id: string | null
+}

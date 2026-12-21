@@ -2,6 +2,7 @@ export interface NodeWorktreeFields {
   worktree_managed?: boolean | null
   worktree_branch?: string | null
   worktree_base?: string | null
+  worktree_repo_root?: string | null
 }
 
 export type WorktreeRiskCode =
@@ -36,6 +37,7 @@ export interface ProjectGitInfo {
   is_git_repo: boolean
   has_commits: boolean
   current_branch: string | null
+  branches: string[]
 }
 
 export interface ProjectTaskSummaryReport {
@@ -61,7 +63,7 @@ export interface ProjectTaskSummary {
 }
 
 export interface ProjectTaskListResult {
-  project: { id: string; name: string; root_dir: string }
+  project: { id: string; name: string; root_dir: string } | null
   current_task_id: string | null
   tasks: ProjectTaskSummary[]
 }

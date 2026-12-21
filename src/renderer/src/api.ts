@@ -26,4 +26,5 @@ const createLazyTauriApi = (): AgentStudioBridge =>
 export const api: AgentStudioBridge = createLazyTauriApi()
 
 export const installHostBridge = setHostBridge
+export type { AgentStudioBridge } from './bridge/host-bridge.ts'
 export { getHostBridge }
