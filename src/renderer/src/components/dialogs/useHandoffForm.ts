@@ -10,11 +10,7 @@ import {
   resolveHandoffSourceSessionId,
 } from '../../handoff-form.ts'
 import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
-import {
-  getPresetAvailability,
-  isLaunchBlockedByInstall,
-  orderPresetsForPicker,
-} from '../../preset-availability.ts'
+import { isLaunchBlockedByInstall, orderPresetsForPicker } from '../../preset-availability.ts'
 import { useLaunchError } from '../PresetInstallHint.tsx'
 
 const useHandoffHistoryProbe = (node: AgentNode) => {
@@ -81,10 +77,7 @@ export const useHandoffForm = ({
 
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
   const displayedPreset = selectedPreset ?? orderPresetsForPicker(presets)[0]
-  const presetInstallBlocked = isLaunchBlockedByInstall(
-    displayedPreset ? getPresetAvailability(displayedPreset) : undefined,
-    false
-  )
+  const presetInstallBlocked = isLaunchBlockedByInstall(displayedPreset, false)
   const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
   const { baseHistory, terminalSnapshot, checkingHistory } = useHandoffHistoryProbe(node)
 

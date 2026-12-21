@@ -5,24 +5,22 @@ import {
 } from '../../src/renderer/src/bridge/kernel-transport.ts'
 import {
   CLI_NOT_INSTALLED_CODE,
-  type DetectedCommandPreset,
   findNextSelectablePresetId,
   formatCliInstallToast,
   getInstallHint,
-  getPresetAvailability,
   isLaunchBlockedByInstall,
   isPresetInstalled,
   orderPresetsForPicker,
   parseCliNotInstalledError,
+  pickInitialPresetId,
   resolveRovingTabPresetId,
   resolveSelectedPresetId,
+  resolveUntouchedPresetId,
 } from '../../src/renderer/src/preset-availability.ts'
+import { CLI_INSTALL_HINTS } from '../../src/shared/cli-installation.ts'
 import type { CommandPreset } from '../../src/shared/types.ts'
 
-const preset = (
-  id: string,
-  overrides: Partial<DetectedCommandPreset> = {}
-): DetectedCommandPreset => ({
+const preset = (id: string, overrides: Partial<CommandPreset> = {}): CommandPreset => ({
   id,
   base_preset_id: null,
   display_name: id,
@@ -43,18 +41,74 @@ describe('preset availability semantics', () => {
     expect(isPresetInstalled({ installed: false })).toBe(false)
   })
 
-  it('reads the frozen CommandPreset availability fields structurally and trims install hints', () => {
-    const detected: DetectedCommandPreset = preset('codex', {
+  it('reads CommandPreset availability fields directly and trims install hints', () => {
+    const detected = preset('codex', {
       installed: false,
       install_hint: '  npm install -g @openai/codex  ',
     })
-    const asShared: CommandPreset = detected
-    const availability = getPresetAvailability(asShared)
-    expect(availability.installed).toBe(false)
-    expect(availability.install_hint).toBe('  npm install -g @openai/codex  ')
+    expect(isPresetInstalled(detected)).toBe(false)
     expect(getInstallHint(detected)).toBe('npm install -g @openai/codex')
     expect(getInstallHint(preset('claude'))).toBe('')
     expect(getInstallHint(preset('x', { install_hint: '   ' }))).toBe('')
+  })
+})
+
+describe('pickInitialPresetId and resolveUntouchedPresetId', () => {
+  const legacyDefault = (presets: readonly CommandPreset[], preferredId?: string) =>
+    preferredId ?? presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
+
+  it('preselects an installed CLI when the legacy default is uninstalled (e.g. only kimi installed)', () => {
+    const onlyKimi = [
+      preset('claude', { installed: false }),
+      preset('codex', { installed: false }),
+      preset('kimi', { installed: true }),
+    ]
+    expect(pickInitialPresetId(onlyKimi)).toBe('kimi')
+    expect(pickInitialPresetId(onlyKimi, 'claude')).toBe('kimi')
+    expect(pickInitialPresetId(onlyKimi, 'custom')).toBe('kimi')
+  })
+
+  it('prefers an installed alias, then any installed preset, and keeps an installed preferredId', () => {
+    const list = [
+      preset('claude', { installed: false }),
+      preset('kimi', { installed: true }),
+      preset('kimi-fast', { is_builtin: false, base_preset_id: 'kimi', installed: true }),
+    ]
+    expect(pickInitialPresetId(list)).toBe('kimi-fast')
+    expect(pickInitialPresetId(list, 'kimi')).toBe('kimi')
+  })
+
+  it('matches the legacy default when every preset is installed or not yet probed', () => {
+    for (const installed of [true, undefined]) {
+      const list = [
+        preset('claude', { installed }),
+        preset('kimi', { installed }),
+        preset('my-alias', { is_builtin: false, installed }),
+      ]
+      expect(pickInitialPresetId(list)).toBe(legacyDefault(list))
+      expect(pickInitialPresetId(list, 'kimi')).toBe('kimi')
+    }
+    expect(pickInitialPresetId([])).toBe('claude')
+  })
+
+  it('falls back to the legacy default when nothing is installed, ignoring non-existent preferredId', () => {
+    const none = [
+      preset('claude', { installed: false }),
+      preset('my-alias', { is_builtin: false, installed: false }),
+    ]
+    expect(pickInitialPresetId(none)).toBe('my-alias')
+    expect(pickInitialPresetId(none, 'claude')).toBe('claude')
+    expect(pickInitialPresetId(none, 'custom')).toBe('my-alias')
+  })
+
+  it('re-picks untouched forms on open or after a late probe, and keeps installed selections', () => {
+    const probed = [preset('claude', { installed: false }), preset('kimi', { installed: true })]
+    expect(resolveUntouchedPresetId(probed, 'claude', undefined, true)).toBe('kimi')
+    expect(resolveUntouchedPresetId(probed, 'claude', undefined, false)).toBe('kimi')
+    expect(resolveUntouchedPresetId(probed, 'kimi', undefined, false)).toBeNull()
+    expect(
+      resolveUntouchedPresetId([preset('claude', { installed: false })], 'claude', undefined, true)
+    ).toBeNull()
   })
 })
 
@@ -169,6 +223,29 @@ describe('cli_not_installed RPC error parsing', () => {
     expect(err.code).toBeUndefined()
     expect(err.installHint).toBeUndefined()
     expect(parseCliNotInstalledError(err)).toBeNull()
+  })
+
+  it('shows the install hint exactly once for the real kernel CliNotInstalledError payload', async () => {
+    const hint = CLI_INSTALL_HINTS.claude ?? ''
+    expect(hint).not.toBe('')
+    const err = await callWithResponse(400, {
+      ok: false,
+      error: `CLI "claude" (Claude Code) is not installed or not on PATH. ${hint}`,
+      code: CLI_NOT_INSTALLED_CODE,
+      install_hint: hint,
+    })
+    expect(err).toBeInstanceOf(KernelRpcError)
+    const info = parseCliNotInstalledError(err)
+    expect(info).toEqual({
+      message: 'CLI "claude" (Claude Code) is not installed or not on PATH.',
+      installHint: hint,
+    })
+    if (!info) throw new Error('expected cli_not_installed info')
+    const toast = formatCliInstallToast(info)
+    expect(toast.split(hint)).toHaveLength(2)
+    expect(toast).toBe(
+      `CLI "claude" (Claude Code) is not installed or not on PATH. · 安装方式：${hint}`
+    )
   })
 
   it('parses snake_case install_hint, ignores non-objects/other codes, and formats toast copy', () => {

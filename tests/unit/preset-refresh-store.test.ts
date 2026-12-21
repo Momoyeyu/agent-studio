@@ -14,7 +14,6 @@ vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 
 import type { StudioHostBridge } from '../../src/renderer/src/bridge/host-bridge.ts'
 import { setHostBridge } from '../../src/renderer/src/bridge/runtime.ts'
-import type { DetectedCommandPreset } from '../../src/renderer/src/preset-availability.ts'
 import { subscribeToStudio } from '../../src/renderer/src/store.ts'
 import {
   createStoreCollections,
@@ -29,10 +28,7 @@ import {
 import { captureSnapshotStartRevisions } from '../../src/renderer/src/store-revisions.ts'
 import { reconcileStudioSnapshot } from '../../src/renderer/src/store-snapshot.ts'
 
-const preset = (
-  id: string,
-  overrides: Partial<DetectedCommandPreset> = {}
-): DetectedCommandPreset => ({
+const preset = (id: string, overrides: Partial<CommandPreset> = {}): CommandPreset => ({
   id,
   base_preset_id: null,
   display_name: id,
