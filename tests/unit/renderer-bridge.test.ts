@@ -6,16 +6,16 @@ import type {
   AgentStudioBridge,
   HostNotificationClick,
   HostNotificationRequest,
+  StudioHostBridge,
+  Unsubscribe,
 } from '../../src/renderer/src/bridge/index.ts'
 import {
   bootstrapTauriBridge,
   createKernelTransport,
-  createTauriBridge,
   createTauriHost,
   detectHostPlatformFromUserAgent,
   isWKWebViewUserAgent,
   normalizeHostPlatform,
-  wrapAsyncUnlisten,
 } from '../../src/renderer/src/bridge/index.ts'
 import { RendererDecisionNotificationsController } from '../../src/renderer/src/notifications/renderer-decision-notifications.ts'
 import type { NotificationTimers } from '../../src/shared/notifications/ports.ts'
@@ -156,27 +156,29 @@ const BRIDGE_TYPE_KEY_PARITY: [
   ? true
   : never = true
 
-const createMinimalTransport = (
+const createMinimalHostBridge = (
   bridgeApi: AgentStudioBridge,
   platform: 'darwin' | 'win32' | 'linux'
-) => ({
+): StudioHostBridge => ({
   platform,
   api: bridgeApi,
-  showNotification: vi.fn(),
-  presentBadge: vi.fn(),
-  focusMainWindow: vi.fn(),
-  listenNotificationClick: async () => () => undefined,
-  listenWindowFocus: async () => () => undefined,
-  isUnfocused: () => false,
-  onUiSettingsChanged: () => () => undefined,
+  notifications: {
+    showNotification: vi.fn(),
+    presentBadge: vi.fn(),
+    focusMainWindow: vi.fn(),
+    onNotificationClick: () => () => undefined,
+    onWindowFocusChange: () => () => undefined,
+    isUnfocused: () => false,
+    onUiSettingsChanged: () => () => undefined,
+  },
 })
 
 describe('bridge 73-member parity & api.ts surface', () => {
-  it('exposes the exact 73-member AgentStudioBridge surface through createTauriBridge', () => {
+  it('exposes the exact 73-member AgentStudioBridge surface through StudioHostBridge', () => {
     expect(BRIDGE_TYPE_KEY_PARITY).toBe(true)
     expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(73)
     const { bridgeApi } = createFakeBridgeApi('darwin')
-    const bridge = createTauriBridge(createMinimalTransport(bridgeApi, 'darwin'))
+    const bridge = createMinimalHostBridge(bridgeApi, 'darwin')
     expect(bridge.platform).toBe('darwin')
     expect(bridge.notifications).toBeDefined()
     expect(bridge.api).toBe(bridgeApi)
@@ -212,7 +214,7 @@ describe('bridge 73-member parity & api.ts surface', () => {
 
   it('delegates every method verbatim and keeps synchronous unsubscribe for all on* streams', async () => {
     const { bridgeApi, calls, unsubs } = createFakeBridgeApi('win32')
-    const { api } = createTauriBridge(createMinimalTransport(bridgeApi, 'win32'))
+    const { api } = createMinimalHostBridge(bridgeApi, 'win32')
     expect(api.platform).toBe('win32')
 
     for (const name of FROZEN_BRIDGE_MEMBERS) {
@@ -253,43 +255,67 @@ describe('bridge 73-member parity & api.ts surface', () => {
   })
 })
 
-describe('tauri bridge placeholder helpers (no @tauri-apps/api)', () => {
-  it('wraps Promise<UnlistenFn> into a synchronous, leak-free unsubscribe', async () => {
-    const unlisten = vi.fn()
-    let resolveListen: ((fn: () => void) => void) | undefined
-    const unsubEarly = wrapAsyncUnlisten(
-      () =>
-        new Promise((resolvePromise) => {
-          resolveListen = resolvePromise
-        })
+describe('host bridge local subscriptions & platform helpers (no @tauri-apps/api)', () => {
+  it('returns synchronous, immediate, idempotent unsubscribers for local host subscriptions', async () => {
+    const listeners = new Map<string, (event: { payload: unknown }) => void>()
+    const host = createTauriHost(
+      (async (command: string) =>
+        command === 'host_get_kernel_info'
+          ? { url: 'http://127.0.0.1:41999', token: 'b'.repeat(64) }
+          : undefined) as never,
+      (async (event: string, handler: (event: { payload: unknown }) => void) => {
+        listeners.set(event, handler)
+        return () => {
+          listeners.delete(event)
+        }
+      }) as never
     )
-    unsubEarly()
-    resolveListen?.(unlisten)
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(unlisten).toHaveBeenCalledTimes(1)
-
-    const unlistenLate = vi.fn()
-    const unsubLate = wrapAsyncUnlisten(async () => unlistenLate)
-    await Promise.resolve()
-    unsubLate()
-    unsubLate()
-    expect(unlistenLate).toHaveBeenCalledTimes(1)
-
-    const unsubRejected = wrapAsyncUnlisten(() => Promise.reject(new Error('listen failed')))
-    await Promise.resolve()
-    expect(() => unsubRejected()).not.toThrow()
-
-    const unsubSyncThrow = wrapAsyncUnlisten(() => {
-      throw new Error('sync subscribe failure')
+    const runtime = await bootstrapTauriBridge({
+      loadHost: async () => host,
+      createKernel: (opts) =>
+        createKernelTransport({
+          ...opts,
+          autoConnect: false,
+          fetchFn: (async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({ ok: true, data: { ...DEFAULT_UI_SETTINGS, dock_badge: false } }),
+          })) as never,
+        }),
+      userAgent: 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15',
+      initialFocus: { focused: true, visible: true },
     })
-    expect(() => unsubSyncThrow()).not.toThrow()
+    const { notifications, api } = runtime.bridge
+    const onClick = vi.fn()
+    const onFocus = vi.fn()
+    const onSettings = vi.fn()
+    const stopClick = notifications.onNotificationClick(onClick)
+    const stopFocus = notifications.onWindowFocusChange(onFocus)
+    const stopSettings = notifications.onUiSettingsChanged(onSettings)
+    expect(typeof stopClick).toBe('function')
+    expect(typeof stopFocus).toBe('function')
+    expect(typeof stopSettings).toBe('function')
 
-    const unsubThrowingLate = wrapAsyncUnlisten(async () => () => {
-      throw new Error('late unlisten failure')
-    })
-    unsubThrowingLate()
-    await flushAll()
+    const emitClick = () =>
+      listeners.get('host://notification-navigate')?.({ payload: { batchId: 'b-1' } })
+    emitClick()
+    api.reportWindowFocus(false, true)
+    await api.updateUiSettings({ dock_badge: false })
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(onFocus).toHaveBeenCalledWith(false)
+    expect(onSettings).toHaveBeenCalledWith({ ...DEFAULT_UI_SETTINGS, dock_badge: false })
+
+    stopClick()
+    stopClick()
+    stopFocus()
+    stopSettings()
+    emitClick()
+    api.reportWindowFocus(true, true)
+    await api.updateUiSettings({ dock_badge: true })
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(onFocus).toHaveBeenCalledTimes(1)
+    expect(onSettings).toHaveBeenCalledTimes(1)
+    runtime.dispose()
   })
 
   it('detects host platform from WKWebView and WebView2 user agents', () => {
@@ -410,9 +436,7 @@ const escalatedRootInteraction = (): NodeInteractionState => ({
 const createTauriHarness = (
   overrides: {
     getSnapshot?: () => Promise<StudioSnapshot>
-    listenNotificationClick?: (
-      handler: (click: HostNotificationClick) => void
-    ) => Promise<() => void>
+    onNotificationClick?: (callback: (click: HostNotificationClick) => void) => Unsubscribe
     showNotification?: (request: HostNotificationRequest) => void
     unlistenFocus?: () => void
   } = {}
@@ -441,28 +465,30 @@ const createTauriHarness = (
   const badges: string[] = []
   const focusMainWindow = vi.fn()
   const state = { unfocused: true }
-  const bridge = createTauriBridge({
+  const bridge: StudioHostBridge = {
     platform: 'darwin',
     api: bridgeApi,
-    showNotification: overrides.showNotification ?? ((request) => shown.push(request)),
-    presentBadge: (presentation) => badges.push(presentation.badgeText),
-    focusMainWindow,
-    listenNotificationClick:
-      overrides.listenNotificationClick ??
-      (async (handler) => {
-        listeners.click = handler
-        return unlisten.click
-      }),
-    listenWindowFocus: async (handler) => {
-      listeners.focus = handler
-      return unlisten.focus
+    notifications: {
+      showNotification: overrides.showNotification ?? ((request) => shown.push(request)),
+      presentBadge: (presentation) => badges.push(presentation.badgeText),
+      focusMainWindow,
+      onNotificationClick:
+        overrides.onNotificationClick ??
+        ((callback) => {
+          listeners.click = callback
+          return unlisten.click
+        }),
+      onWindowFocusChange: (callback) => {
+        listeners.focus = callback
+        return unlisten.focus
+      },
+      isUnfocused: () => state.unfocused,
+      onUiSettingsChanged: (cb) => {
+        listeners.settings = cb
+        return unlisten.settings
+      },
     },
-    isUnfocused: () => state.unfocused,
-    onUiSettingsChanged: (cb) => {
-      listeners.settings = cb
-      return unlisten.settings
-    },
-  })
+  }
   return { clock, bridgeApi, listeners, unlisten, shown, badges, focusMainWindow, state, bridge }
 }
 
@@ -551,22 +577,23 @@ describe('RendererDecisionNotificationsController', () => {
     expect(h.clock.pending()).toBe(0)
   })
 
-  it('absorbs a synchronous Tauri listen() throw inside wrapAsyncUnlisten without leaking', async () => {
+  it('rolls back earlier subscriptions when onNotificationClick throws synchronously', async () => {
     const h = createTauriHarness({
-      listenNotificationClick: () => {
-        throw new Error('synthetic sync listen failure')
+      onNotificationClick: () => {
+        throw new Error('synthetic sync click subscribe failure')
       },
     })
     const controller = new RendererDecisionNotificationsController(h.bridge, {
       now: h.clock.now,
       timers: h.clock.timers,
     })
-    await expect(controller.start()).resolves.toBeUndefined()
+    await expect(controller.start()).rejects.toThrow('synthetic sync click subscribe failure')
     controller.dispose()
     await flushAll()
     expect(h.unlisten.event).toHaveBeenCalledTimes(1)
     expect(h.unlisten.focus).toHaveBeenCalledTimes(1)
     expect(h.unlisten.settings).toHaveBeenCalledTimes(1)
+    expect(h.unlisten.click).not.toHaveBeenCalled()
     expect(h.clock.pending()).toBe(0)
   })
 
