@@ -192,11 +192,8 @@ const createPasteClipboard = (options: TerminalInputOptions) => {
 export const attachTerminalInput = (options: TerminalInputOptions) => {
   const { session, sendInput } = options
   const { term } = session
-  const mirrorContext = api.platform === 'darwin'
   const getKittyFlags = () => session.kitty.flags
-  session.imeContext = isWKWebView()
-    ? attachTerminalImeContext(term, mirrorContext, getKittyFlags, { deferredKeys: false })
-    : attachTerminalImeContext(term, mirrorContext, getKittyFlags)
+  session.imeContext = attachTerminalImeContext(term, api.platform === 'darwin')
   suppressLinkMouseReport(session)
 
   const copySelection = () => {
@@ -254,9 +251,6 @@ export const attachTerminalInput = (options: TerminalInputOptions) => {
     if (shouldSuppressUnpairedKittyKeyup(event, session.handledKeys, getKittyFlags())) {
       event.preventDefault()
       event.stopPropagation()
-      return false
-    }
-    if (session.imeContext && !session.imeContext.handleKeyEvent(event)) {
       return false
     }
     const action = resolveTerminalShortcut(event, {
