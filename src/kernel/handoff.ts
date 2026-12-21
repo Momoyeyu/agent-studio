@@ -1,10 +1,10 @@
 import { closeSync, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { getHandoffBoundaryError } from '../shared/handoff-command.ts'
-import type { NodeRole } from '../shared/types.ts'
+import type { NodeRole, Task } from '../shared/types.ts'
 import { sliceSafeUtf8Tail, summarizeTerminalTail } from './ansi.ts'
-import { resolveTaskDir } from './paths.ts'
+import { ensureTaskStorageDir } from './paths.ts'
 
 const TRANSCRIPT_TAIL_LIMIT_BYTES = 2 * 1024 * 1024
 const MAX_PROMPT_ITEM_CHARS = 700
@@ -18,6 +18,7 @@ export interface HandoffRequestValidationInput {
   previousSessionId: string | null
   previousHasLog: boolean
   previousHasMessages: boolean
+  allowEmptyPredecessor?: boolean
   nextPresetId: string
   nextBrand: string
   nextStartupCommand: string | null
@@ -28,7 +29,12 @@ export const validateHandoffRequest = (input: HandoffRequestValidationInput): vo
   if (!input.handoff) return
 
   const prevSession = input.previousSessionId?.trim() || null
-  if (!prevSession && !input.previousHasLog && !input.previousHasMessages) {
+  if (
+    !prevSession &&
+    !input.previousHasLog &&
+    !input.previousHasMessages &&
+    !input.allowEmptyPredecessor
+  ) {
     throw new Error(
       '当前节点尚无历史会话、运行日志或消息，无法接力交接；请先启动节点产生上下文，或删除该节点后重新招聘。'
     )
@@ -328,9 +334,7 @@ export const extractTranscriptDigest = (input: {
 }
 
 export interface CreateHandoffArtifactInput {
-  projectRootDir: string
-  taskId: string
-  taskName: string
+  task: Pick<Task, 'id' | 'name' | 'storage_dir'>
   nodeId: string
   nodeName: string
   nodeRole: NodeRole
@@ -347,21 +351,17 @@ export interface CreateHandoffArtifactInput {
 export interface CreatedHandoffArtifact {
   handoffDir: string
   handoffFilePath: string
-  handoffRelativePath: string
   frozenTerminalPath: string | null
   digest: TranscriptDigest
 }
 
 /**
- * Materializes a compact, workspace-local handoff directory under
- * `<project>/.agent-studio/tasks/<taskId>/handoffs/<ts>-<nodeId>/` (gitignored by
- * `.agent-studio/.gitignore`) so every target CLI — including workspace-sandboxed Codex — can
- * read predecessor context cleanly without permission prompts or cross-vendor schema guesswork.
+ * Materializes a compact handoff under the task's frozen storage directory.
  */
 export const createHandoffArtifact = (
   input: CreateHandoffArtifactInput
 ): CreatedHandoffArtifact => {
-  const taskDir = resolveTaskDir(input.projectRootDir, input.taskId)
+  const taskDir = ensureTaskStorageDir(input.task)
   const stamp = new Date()
     .toISOString()
     .replace(/[-:]/g, '')
@@ -388,7 +388,7 @@ export const createHandoffArtifact = (
     '# Agent Studio 会话接力摘要',
     '',
     `- 节点：${input.nodeName}（ID: \`${input.nodeId}\`，角色: \`${input.nodeRole}\`）`,
-    `- 任务：${input.taskName}`,
+    `- 任务：${input.task.name}`,
     `- 交接链路：${input.previousCliLabel} → ${input.nextCliLabel}`,
     `- 前序 Session ID：${input.previousSessionId ? `\`${input.previousSessionId}\`` : '尚未捕获'}`,
   ]
@@ -433,10 +433,9 @@ export const createHandoffArtifact = (
   }
 
   const handoffFilePath = join(handoffDir, 'handoff.md')
-  const handoffRelativePath = relative(input.projectRootDir, handoffFilePath) || handoffFilePath
   writeFileSync(handoffFilePath, `${md.join('\n')}\n`, 'utf8')
 
-  return { handoffDir, handoffFilePath, handoffRelativePath, frozenTerminalPath, digest }
+  return { handoffDir, handoffFilePath, frozenTerminalPath, digest }
 }
 
 export const toHandoffPromptPath = (
