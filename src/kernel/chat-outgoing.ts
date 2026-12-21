@@ -17,7 +17,10 @@ const MAX_OUTGOING_LOOKUP_ATTEMPTS = 16
 // so match against the messages table on subsequent polls for exact body and delivery state.
 export class OutgoingDeliveryTracker {
   private readonly claimedMessageIds = new Set<string>()
-  private readonly unresolved = new Map<string, { item: ChatTimelineItem; attempts: number }>()
+  private readonly unresolved = new Map<
+    string,
+    { item: ChatTimelineItem; targetId: string; attempts: number }
+  >()
   private readonly pendingByMessageId = new Map<string, ChatTimelineItem>()
 
   constructor(
@@ -35,8 +38,32 @@ export class OutgoingDeliveryTracker {
       body: '',
       delivery: null,
     }
-    this.unresolved.set(item.id, { item, attempts: 0 })
+    const targetId = this.resolveRecipient(hint)
+    if (targetId) this.unresolved.set(item.id, { item, targetId, attempts: 0 })
     return outgoing
+  }
+
+  private resolveRecipient(hint: OutgoingStudioHint): string | null {
+    const db = this.service.db
+    const target = (hint.target ?? (hint.kind === 'report' ? 'parent' : ''))
+      .trim()
+      .replace(/^@+/, '')
+    if (!target) return null
+    if (target === 'parent') return db.getNode(this.nodeId)?.parent_id ?? null
+    if (target === 'self') return this.nodeId
+    if (target === 'children' || target === 'all' || target === '*') {
+      const nodes =
+        target === 'children'
+          ? db.listChildren(this.nodeId)
+          : db.listNodes(this.taskId).filter((node) => node.id !== this.nodeId)
+      return nodes.length === 1 ? (nodes[0]?.id ?? null) : null
+    }
+    const direct = db.getNode(target)
+    if (direct?.task_id === this.taskId) return direct.id
+    const matches = db.db
+      .prepare('SELECT id FROM nodes WHERE task_id = ? AND name = ? COLLATE NOCASE LIMIT 2')
+      .all(this.taskId, target) as { id: string }[]
+    return matches.length === 1 ? (matches[0]?.id ?? null) : null
   }
 
   refresh(): ChatTimelineItem[] {
@@ -44,17 +71,16 @@ export class OutgoingDeliveryTracker {
     const changed = new Map<string, ChatTimelineItem>()
     const timestamps = [...this.unresolved.values()].map((u) => u.item.created_at ?? Date.now())
     const since = timestamps.length > 0 ? Math.min(...timestamps) - 5000 : 0
-    const rows = (
-      this.service.db.db
-        .prepare(
-          `SELECT id, to_node_id, kind, body, delivery, created_at FROM messages
+    const rows =
+      this.unresolved.size === 0
+        ? []
+        : (this.service.db.db
+            .prepare(
+              `SELECT id, to_node_id, kind, body, delivery, created_at FROM messages
            WHERE task_id = ? AND from_node_id = ? AND created_at >= ?
            ORDER BY created_at DESC LIMIT 50`
-        )
-        .all(this.taskId, this.nodeId, since) as unknown as SentMessageRow[]
-    ).reverse()
-    const rowById = new Map(rows.map((r) => [r.id, r]))
-
+            )
+            .all(this.taskId, this.nodeId, since) as unknown as SentMessageRow[])
     for (const [id, entry] of this.unresolved) {
       entry.attempts += 1
       const outgoing = entry.item.outgoing
@@ -63,10 +89,14 @@ export class OutgoingDeliveryTracker {
         continue
       }
       const earliest = (entry.item.created_at ?? 0) - 5000
-      const row = rows.find(
+      const candidates = rows.filter(
         (r) =>
-          !this.claimedMessageIds.has(r.id) && r.created_at >= earliest && r.kind === outgoing.kind
+          !this.claimedMessageIds.has(r.id) &&
+          r.created_at >= earliest &&
+          r.kind === outgoing.kind &&
+          r.to_node_id === entry.targetId
       )
+      const row = candidates.length === 1 ? candidates[0] : undefined
       if (row) {
         this.applyRow(entry.item, row)
         this.unresolved.delete(id)
@@ -77,13 +107,17 @@ export class OutgoingDeliveryTracker {
       }
     }
 
+    if (this.pendingByMessageId.size === 0) return [...changed.values()]
+    const lookup = this.service.db.db.prepare('SELECT delivery FROM messages WHERE id = ?')
     for (const [messageId, item] of this.pendingByMessageId) {
-      const delivery = rowById.get(messageId)?.delivery
-      if (!delivery) {
+      const delivery = (
+        lookup.get(messageId) as { delivery: SentMessageRow['delivery'] } | undefined
+      )?.delivery
+      if (!delivery || item.outgoing?.message_id !== messageId) {
         this.pendingByMessageId.delete(messageId)
         continue
       }
-      if (item.outgoing && item.outgoing.delivery !== delivery) {
+      if (item.outgoing.delivery !== delivery) {
         item.outgoing.delivery = delivery
         changed.set(item.id, item)
       }
