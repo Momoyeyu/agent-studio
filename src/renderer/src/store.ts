@@ -14,6 +14,11 @@ import { onKernelReconnect } from './bridge/runtime.ts'
 import { reconcileStoredChatDrafts } from './chat-draft-storage.ts'
 import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import {
+  applyCliInstallEvent,
+  hydrateCliInstallJobs,
+  rememberCliInstallPresetNames,
+} from './store-cli-install.ts'
+import {
   createListenerSet,
   createStoreCollections,
   type DraftRestoredPayload,
@@ -61,6 +66,7 @@ export const subscribeToStudio = (
         handlers.setRecoveryStatus(status)
       })
       .catch(() => undefined)
+    void hydrateCliInstallJobs()
 
     const startRev = captureSnapshotStartRevisions(collections.revisions, collections)
     api
@@ -182,13 +188,17 @@ const useStudioSubscription = ({
       setProjects,
       setTasks,
       setNodes,
-      setPresets,
+      setPresets: (next) => {
+        rememberCliInstallPresetNames(next)
+        setPresets(next)
+      },
       setHandoffs,
       setInteractions: setInteractionsByNode,
       setRecoveryStatus,
       bumpRecoveryRevision: () => {
         recoveryRevRef.current += 1
       },
+      notifyCliInstall: applyCliInstallEvent,
       notifyHandoff: (handoff) => listeners.handoff.notify(handoff),
       notifyInteractionEscalated: (interaction) => listeners.escalated.notify(interaction),
       notifyTerminal: (nodeId, data, endOffset, bootId) => {

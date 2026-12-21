@@ -69,9 +69,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(52)
-    expect(httpRoutes).toHaveLength(52)
-    expect(new Set(httpRoutes).size).toBe(52)
+    expect(Object.keys(api)).toHaveLength(54)
+    expect(httpRoutes).toHaveLength(54)
+    expect(new Set(httpRoutes).size).toBe(54)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
@@ -112,6 +112,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     await api.listPresets()
     await api.listPresets({ refresh: true })
     await api.listPresets({ refresh: false })
+    await api.installPreset('kimi')
+    await api.installPreset('kimi', 'update')
+    await api.listPresetInstalls()
 
     expect(calls[0]).toEqual({
       method: 'node.releaseSessionConflict',
@@ -128,5 +131,8 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     expect(calls[3]).toEqual({ method: 'preset.list', body: {} })
     expect(calls[4]).toEqual({ method: 'preset.list', body: { refresh: true } })
     expect(calls[5]).toEqual({ method: 'preset.list', body: {} })
+    expect(calls[6]).toEqual({ method: 'preset.install', body: { id: 'kimi' } })
+    expect(calls[7]).toEqual({ method: 'preset.install', body: { id: 'kimi', action: 'update' } })
+    expect(calls[8]).toEqual({ method: 'preset.installStatus', body: {} })
   })
 })
