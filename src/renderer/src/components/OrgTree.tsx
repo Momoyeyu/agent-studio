@@ -192,7 +192,7 @@ export const OrgTree = memo(function OrgTree({
   const isRootDropActive = dragEnabled && drag.dropTarget?.kind === 'root'
 
   return (
-    <div className="flex min-h-full flex-col">
+    <div className="@container/org flex min-h-full flex-col">
       <div
         ref={rename.treeRef}
         role="tree"

@@ -288,6 +288,8 @@ const subscribe = (listener: () => void): (() => void) => {
   }
 }
 
+export const useDiffDrawerOpen = (): boolean => useSyncExternalStore(subscribe, () => snapshot.open)
+
 export const useDiffStore = (nodeId: string | null | undefined) => {
   const state = useSyncExternalStore(subscribe, () => snapshot)
   const nodeState = nodeId ? (state.byNode[nodeId] ?? EMPTY_NODE_STATE) : EMPTY_NODE_STATE

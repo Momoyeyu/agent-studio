@@ -85,7 +85,13 @@ interface OrgTreeNodeProps {
   children?: React.ReactNode
 }
 
-const InteractionBadge = ({ interaction }: { interaction: NodeInteractionState | undefined }) => {
+const InteractionBadge = ({
+  interaction,
+  compact,
+}: {
+  interaction: NodeInteractionState | undefined
+  compact: boolean
+}) => {
   if (!interaction) return null
   const title = interaction.escalated_to_user
     ? `需要你决策：${interaction.escalation_note?.trim() || interaction.label}`
@@ -113,7 +119,10 @@ const InteractionBadge = ({ interaction }: { interaction: NodeInteractionState |
       data-node-interaction={interaction.kind}
       data-interaction-escalated="true"
       title={title}
-      className="inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-warning/15 px-1.5 text-[10.5px] leading-none font-medium text-ink ring-1 ring-inset ring-warning/30"
+      className={cn(
+        'inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-warning/15 px-1.5 text-[10.5px] leading-none font-medium text-ink ring-1 ring-inset ring-warning/30',
+        compact && '@max-[290px]/org:bg-transparent @max-[290px]/org:p-0 @max-[290px]/org:ring-0'
+      )}
     >
       <MessageSquareWarning
         size={11}
@@ -121,7 +130,9 @@ const InteractionBadge = ({ interaction }: { interaction: NodeInteractionState |
         aria-hidden="true"
         className="shrink-0 text-warning"
       />
-      <span aria-hidden="true">需决策</span>
+      <span aria-hidden="true" className={compact ? '@max-[290px]/org:hidden' : undefined}>
+        需决策
+      </span>
       <span className="sr-only">{title}</span>
     </span>
   )
@@ -184,16 +195,16 @@ const renderRowBadge = (
   node: AgentNode,
   interaction: NodeInteractionState | undefined,
   isDropInside: boolean,
-  dropLabel: string
+  compact: boolean
 ) => {
   if (isDropInside) {
     return (
       <span className="rounded-full bg-accent px-1.5 py-0.5 text-[10.5px] leading-none font-medium text-accent-ink">
-        {dropLabel}
+        移至其下
       </span>
     )
   }
-  const interactionBadge = <InteractionBadge interaction={interaction} />
+  const interactionBadge = <InteractionBadge interaction={interaction} compact={compact} />
   const unreadBadge =
     node.unread_count > 0 ? (
       <Badge size="xs" tone="accent">
@@ -281,7 +292,9 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             }
             label={
               <span className="flex min-w-0 items-center gap-1">
-                <span className="truncate">{node.name}</span>
+                <span className="truncate" title={node.name}>
+                  {node.name}
+                </span>
                 {role === 'leader' && <RoleBadge role={role} size={13} />}
               </span>
             }
@@ -304,7 +317,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
                 <UserPlus />
               </IconButton>
             }
-            badge={renderRowBadge(node, interaction, isDropTarget, '移至其下')}
+            badge={renderRowBadge(node, interaction, isDropTarget, depth >= 3)}
             trailing={<NodeStatusDot node={node} size="sm" />}
           />
         </ContextMenuTrigger>
