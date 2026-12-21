@@ -20,6 +20,7 @@ import { ReportCard, type ReportSender, ReportsEmptyState } from './ReportCard.t
 
 export interface ReportsPanelProps {
   taskId: string
+  projectId: string
   scope: ReportsScope
   reports: UserReport[]
   nodes: AgentNode[]
@@ -169,6 +170,7 @@ const ReportsList = ({
 
 export const ReportsPanel = memo(function ReportsPanel({
   taskId,
+  projectId,
   scope,
   reports,
   nodes,
@@ -194,7 +196,7 @@ export const ReportsPanel = memo(function ReportsPanel({
   const now = useRelativeClock(reports)
   const lastReport = reports[reports.length - 1]
   const lastReportKey = lastReport ? `${lastReport.id}:${lastReport.created_at}` : null
-  const viewKey = scope === 'project' ? 'project' : taskId
+  const viewKey = scope === 'project' ? `project:${projectId}` : taskId
   const firstUnreadId = useUnreadReportDivider(reports, viewKey, reportsLastReadByTask)
   const { scrollRef, hasNewBelow, scrollToBottom, handleScroll } = useReportsAutoScroll(
     viewKey,

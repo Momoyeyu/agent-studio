@@ -85,10 +85,14 @@ export const useUnreadReportDivider = (
     viewKey: string
     lastRead: Record<string, number | null>
   } | null>(null)
-  if (snapshotRef.current?.viewKey !== viewKey) {
-    snapshotRef.current = { viewKey, lastRead: { ...reportsLastReadByTask } }
-  }
-  return findFirstUnreadReportId(reports, snapshotRef.current.lastRead)
+  if (snapshotRef.current?.viewKey !== viewKey) snapshotRef.current = { viewKey, lastRead: {} }
+  const { lastRead } = snapshotRef.current
+  return useMemo(() => {
+    for (const [taskId, watermark] of Object.entries(reportsLastReadByTask)) {
+      if (!Object.hasOwn(lastRead, taskId)) lastRead[taskId] = watermark
+    }
+    return findFirstUnreadReportId(reports, lastRead)
+  }, [lastRead, reports, reportsLastReadByTask])
 }
 
 export const useReportsAutoScroll = (
