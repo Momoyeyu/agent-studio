@@ -161,7 +161,10 @@ export const resolveServiceCliInstaller = (
 
 export const createDefaultCliAvailability = (userPathPromise: Promise<string>): CliAvailability =>
   new CliAvailability({
-    getUserPath: (opts) => (opts?.force ? discoverUserPath(opts).catch(() => '') : userPathPromise),
+    getUserPath: async (opts) => {
+      if (!opts?.force) await userPathPromise
+      return discoverUserPath(opts).catch(() => '')
+    },
   })
 
 // First local CLI availability probe once login PATH discovery settles; never blocks boot.
