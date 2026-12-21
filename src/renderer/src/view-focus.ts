@@ -2,7 +2,8 @@ import type { NodeViewKind } from '../../shared/diff-types.ts'
 
 export interface ViewFocusElement {
   disabled?: boolean
-  focus: () => void
+  isConnected?: boolean
+  focus: (options?: FocusOptions) => void
   closest?: (selector: string) => unknown
   getClientRects?: () => { length: number }
 }
@@ -11,21 +12,37 @@ export interface ViewFocusRoot {
   querySelector: (selector: string) => ViewFocusElement | null
 }
 
-export const isFocusableTextarea = (el: ViewFocusElement | null): el is ViewFocusElement => {
-  if (!el || el.disabled) return false
-  if (el.closest?.('[hidden], [aria-hidden="true"]')) return false
+export const canFocusWorkspaceElement = (el: ViewFocusElement | null): el is ViewFocusElement => {
+  if (!el || el.disabled || el.isConnected === false) return false
+  if (el.closest?.('[hidden], [inert], [aria-hidden="true"], [data-chat-takeover]')) return false
   if (el.getClientRects && el.getClientRects().length === 0) return false
   return true
 }
+
+const WORKSPACE_POPUPS = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
+
+export const hasOpenWorkspacePopup = (): boolean =>
+  Array.from(document.querySelectorAll<HTMLElement>(WORKSPACE_POPUPS)).some(
+    (popup) => popup.getAttribute('data-state') !== 'closed' && canFocusWorkspaceElement(popup)
+  )
 
 export const resolveViewFocusTarget = (
   root: ViewFocusRoot | null | undefined
 ): ViewFocusElement | null => {
   if (!root) return null
-  const fallback = root.querySelector('textarea')
-  if (isFocusableTextarea(fallback)) return fallback
   const candidate = root.querySelector('[data-testid="chat-composer-input"]')
-  return isFocusableTextarea(candidate) ? candidate : null
+  if (canFocusWorkspaceElement(candidate)) return candidate
+  const terminal = root.querySelector('textarea')
+  return canFocusWorkspaceElement(terminal) ? terminal : null
+}
+
+export const focusWorkspaceAfterSettings = (fallback: ViewFocusElement | null): void => {
+  if (hasOpenWorkspacePopup()) return
+  const root = document.querySelector<HTMLElement>(
+    '[data-workspace-view]:not([aria-hidden="true"])'
+  )
+  const target = resolveViewFocusTarget(root) ?? fallback
+  if (canFocusWorkspaceElement(target)) target.focus({ preventScroll: true })
 }
 
 export interface SwitcherInputIntent {

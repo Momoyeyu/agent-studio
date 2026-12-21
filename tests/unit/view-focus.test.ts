@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  isFocusableTextarea,
+  canFocusWorkspaceElement,
+  focusWorkspaceAfterSettings,
   isPointerSwitchIntent,
   onNodeViewFocusRequest,
   requestNodeViewFocus,
@@ -90,7 +91,7 @@ describe('view focus target resolution', () => {
 
   it('skips a disabled composer textarea', () => {
     const { el } = makeTextarea({ disabled: true })
-    expect(isFocusableTextarea(el)).toBe(false)
+    expect(canFocusWorkspaceElement(el)).toBe(false)
     expect(resolveViewFocusTarget(makeRoot({ textarea: el }))).toBeNull()
   })
 
@@ -114,6 +115,46 @@ describe('view focus target resolution', () => {
         })
       )
     ).toBe(composer.el)
+  })
+})
+
+describe('focus after closing settings', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('chooses the visible composer before a laid-out terminal mirror', () => {
+    const mirror = makeTextarea()
+    const composer = makeTextarea()
+    const gear = makeTextarea()
+    vi.stubGlobal('document', {
+      querySelectorAll: () => [],
+      querySelector: (selector: string) =>
+        selector.startsWith('[data-workspace-view]')
+          ? makeRoot({ textarea: mirror.el, '[data-testid="chat-composer-input"]': composer.el })
+          : null,
+    })
+    focusWorkspaceAfterSettings(gear.el)
+    expect(composer.focus).toHaveBeenCalledOnce()
+    expect(mirror.focus).not.toHaveBeenCalled()
+    expect(gear.focus).not.toHaveBeenCalled()
+  })
+
+  it('returns to the settings gear when the selected stage is inert, and leaves a visible modal focused', () => {
+    const terminal = makeTextarea({
+      closest: (selector) => (selector.includes('[inert]') ? {} : null),
+    })
+    const gear = makeTextarea()
+    let showModal = false
+    const popup = { getAttribute: () => 'open' }
+    vi.stubGlobal('document', {
+      querySelectorAll: () => (showModal ? [popup] : []),
+      querySelector: () => makeRoot({ textarea: terminal.el }),
+    })
+    focusWorkspaceAfterSettings(gear.el)
+    expect(gear.focus).toHaveBeenCalledOnce()
+    expect(terminal.focus).not.toHaveBeenCalled()
+    showModal = true
+    focusWorkspaceAfterSettings(gear.el)
+    expect(gear.focus).toHaveBeenCalledOnce()
   })
 })
 
