@@ -272,6 +272,7 @@ export const bootstrapKernel = async (
     sessions: pty.sessions,
     wakes: pty.wakes,
     disconnects: pty.disconnects,
+    hasEscalatedInteraction: (nodeId) => service.getInteraction(nodeId)?.escalated_to_user === true,
     stopNode: (nodeId) => pty.stop(nodeId),
     getSettings: () => db.getRecoverySettings(),
   })
