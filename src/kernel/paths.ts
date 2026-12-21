@@ -4,7 +4,6 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -18,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 import type { CliShimStatus, RuntimeSyncFailure } from '../shared/types.ts'
+import { listCommonCliBinDirs } from './cli-bin-dirs.ts'
 
 const execFileAsync = promisify(execFile)
 const moduleDir = dirname(fileURLToPath(import.meta.url))
@@ -329,48 +329,6 @@ export const ensureCliShims = (
   return binDir
 }
 
-const findNvmNodeBins = (): string[] => {
-  const versionsDir = join(homedir(), '.nvm', 'versions', 'node')
-  try {
-    return readdirSync(versionsDir)
-      .filter((entry) => /^v\d+\.\d+\.\d+$/.test(entry))
-      .sort((a, b) => {
-        const pa = a.slice(1).split('.').map(Number)
-        const pb = b.slice(1).split('.').map(Number)
-        for (let i = 0; i < 3; i++) {
-          if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pb[i] ?? 0) - (pa[i] ?? 0)
-        }
-        return 0
-      })
-      .map((entry) => join(versionsDir, entry, 'bin'))
-  } catch {
-    return []
-  }
-}
-
-const findWindowsNodeBins = (home: string): string[] => {
-  const dirs: string[] = []
-  const push = (value: string | undefined) => {
-    if (value?.trim()) dirs.push(value.trim())
-  }
-  push(process.env.NVM_SYMLINK)
-  push(process.env.NVM_HOME)
-  push(process.env.PNPM_HOME)
-  push(process.env.VOLTA_HOME ? join(process.env.VOLTA_HOME, 'bin') : undefined)
-  push(join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs'))
-  const nvmHome =
-    process.env.NVM_HOME || join(process.env.APPDATA || join(home, 'AppData', 'Roaming'), 'nvm')
-  try {
-    const versions = readdirSync(nvmHome)
-      .filter((entry) => /^v\d+\.\d+\.\d+$/.test(entry))
-      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
-    for (const version of versions) dirs.push(join(nvmHome, version))
-  } catch {
-    // nvm-windows not installed
-  }
-  return dirs
-}
-
 let cachedLoginPath: string | null = null
 let inflightLoginPath: Promise<string> | null = null
 
@@ -389,36 +347,7 @@ export const discoverUserPath = (options: { force?: boolean } = {}): Promise<str
 const discoverUserPathUncached = async (): Promise<string> => {
   const isWindows = process.platform === 'win32'
   const home = (isWindows ? process.env.USERPROFILE : undefined) || homedir()
-  const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming')
-  const localAppData = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
-  const candidates = isWindows
-    ? [
-        ...findWindowsNodeBins(home),
-        join(appData, 'npm'),
-        join(localAppData, 'Programs'),
-        join(localAppData, 'Microsoft', 'WinGet', 'Links'),
-        join(localAppData, 'Microsoft', 'WindowsApps'),
-        join(localAppData, 'pnpm'),
-        join(home, '.local', 'bin'),
-        join(home, '.kimi-code', 'bin'),
-        join(home, 'scoop', 'shims'),
-        join(home, '.volta', 'bin'),
-        join(home, '.local', 'share', 'mise', 'shims'),
-      ]
-    : [
-        join(home, '.local', 'bin'),
-        join(home, '.kimi-code', 'bin'),
-        join(home, '.volta', 'bin'),
-        join(home, '.local', 'share', 'mise', 'shims'),
-        ...findNvmNodeBins(),
-        '/opt/homebrew/bin',
-        '/opt/homebrew/sbin',
-        '/usr/local/bin',
-        '/usr/bin',
-        '/bin',
-        '/usr/sbin',
-        '/sbin',
-      ]
+  const candidates = listCommonCliBinDirs({ platform: process.platform, home, env: process.env })
   const pathKey = findEnvPathKey(process.env, process.platform)
   const current = (process.env[pathKey] ?? '').split(delimiter).filter(Boolean)
   let loginEntries: string[] = []

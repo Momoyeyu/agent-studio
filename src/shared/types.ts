@@ -1,10 +1,12 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
+import type { CliInstallJob } from './cli-installation.ts'
 import type { InterruptCapability } from './interrupt.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
 import type { ReleaseChannel } from './release-channel.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
 
 export * from './chat-types.ts'
+export type { CliInstallAction, CliInstallJob, CliInstallJobStatus } from './cli-installation.ts'
 export * from './diff-types.ts'
 export * from './recovery-types.ts'
 export * from './ui-settings.ts'
@@ -237,6 +239,7 @@ export type StudioEvent =
   | { type: 'projects'; projects: Project[] }
   | { type: 'tasks'; project_id: string; tasks: Task[] }
   | { type: 'presets'; presets: CommandPreset[] }
+  | { type: 'cli_install'; job: CliInstallJob }
   | { type: 'terminal'; node_id: string; data: string; end_offset: number; boot_id?: string }
   | { type: 'handoff'; handoff: NodeHandoffState }
   | { type: 'handoff_cleared'; node_id: string }
