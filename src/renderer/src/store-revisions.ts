@@ -12,13 +12,13 @@ export interface CollectionRevisions {
 }
 
 export interface ScopedRevisions {
-  taskRevisionsByProject: Map<string, number>
+  taskRevisionsByProject: Map<string | null, number>
   nodeRevisionsByTask: Map<string, number>
 }
 
 export interface SnapshotStartRevisions {
   revisions: CollectionRevisions
-  taskRevisionsByProject: ReadonlyMap<string, number>
+  taskRevisionsByProject: ReadonlyMap<string | null, number>
   nodeRevisionsByTask: ReadonlyMap<string, number>
 }
 
@@ -45,12 +45,15 @@ export const captureSnapshotStartRevisions = (
   nodeRevisionsByTask: new Map(scoped.nodeRevisionsByTask),
 })
 
-export const bumpScopedRevision = (revisions: Map<string, number>, scopeId: string): void => {
+export const bumpScopedRevision = (
+  revisions: Map<string | null, number>,
+  scopeId: string | null
+): void => {
   revisions.set(scopeId, (revisions.get(scopeId) ?? 0) + 1)
 }
 
 export const isScopeTouched = (
-  current: ReadonlyMap<string, number>,
-  start: ReadonlyMap<string, number>,
-  scopeId: string
+  current: ReadonlyMap<string | null, number>,
+  start: ReadonlyMap<string | null, number>,
+  scopeId: string | null
 ): boolean => (current.get(scopeId) ?? 0) !== (start.get(scopeId) ?? 0)

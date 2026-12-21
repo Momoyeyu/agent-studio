@@ -29,7 +29,8 @@ export {
 
 export interface StoreCollections {
   revisions: CollectionRevisions
-  taskRevisionsByProject: Map<string, number>
+  taskRevisionsByProject: Map<string | null, number>
+  pendingTaskRemovals: Set<string>
   nodeRevisionsByTask: Map<string, number>
   projects: Project[]
   tasks: Task[]
@@ -40,6 +41,7 @@ export interface StoreCollections {
 export const createStoreCollections = (): StoreCollections => ({
   revisions: createCollectionRevisions(),
   ...createScopedRevisions(),
+  pendingTaskRemovals: new Set(),
   projects: [],
   tasks: [],
   nodes: [],
@@ -105,14 +107,6 @@ const pruneInteractions = (
   }
 }
 
-const findRemovedTaskIds = (tasks: Task[], keep: (task: Task) => boolean): Set<string> => {
-  const removed = new Set<string>()
-  for (const task of tasks) {
-    if (!keep(task)) removed.add(task.id)
-  }
-  return removed
-}
-
 const applyProjectsEvent = (
   collections: StoreCollections,
   event: Extract<StudioEvent, { type: 'projects' }>,
@@ -121,23 +115,7 @@ const applyProjectsEvent = (
   collections.revisions.projects += 1
   collections.projects = event.projects
   handlers.setProjects(event.projects)
-  const projectIds = new Set(event.projects.map((p) => p.id))
-  const removedTaskIds = findRemovedTaskIds(collections.tasks, (t) => projectIds.has(t.project_id))
-  if (removedTaskIds.size > 0) {
-    for (const task of collections.tasks) {
-      if (removedTaskIds.has(task.id))
-        bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
-    }
-    const nextTasks = collections.tasks.filter((t) => projectIds.has(t.project_id))
-    collections.tasks = nextTasks
-    handlers.setTasks(nextTasks)
-    pruneInteractions(
-      collections,
-      (item) => removedTaskIds.has(item.task_id),
-      handlers.setInteractions
-    )
-    handlers.pruneReportsForTasks(removedTaskIds)
-  }
+  // Project removal and task ownership changes arrive as separate events.
   handlers.syncPrunedMemory(event.projects, collections.tasks, collections.nodes)
 }
 
@@ -149,24 +127,22 @@ const applyTasksEvent = (
   collections.revisions.tasks += 1
   bumpScopedRevision(collections.taskRevisionsByProject, event.project_id)
   const remainingTaskIds = new Set(event.tasks.map((t) => t.id))
-  const removedTaskIds = findRemovedTaskIds(
-    collections.tasks,
-    (t) => t.project_id !== event.project_id || remainingTaskIds.has(t.id)
-  )
+  for (const task of collections.tasks) {
+    if (remainingTaskIds.has(task.id)) {
+      collections.pendingTaskRemovals.delete(task.id)
+      if (task.project_id !== event.project_id)
+        bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
+    } else if (task.project_id === event.project_id) {
+      // A missing task may be moving to another bucket. Wait for its explicit node deletion.
+      collections.pendingTaskRemovals.add(task.id)
+    }
+  }
   const nextTasks = [
-    ...collections.tasks.filter((t) => t.project_id !== event.project_id),
+    ...collections.tasks.filter((t) => !remainingTaskIds.has(t.id)),
     ...event.tasks,
   ]
   collections.tasks = nextTasks
   handlers.setTasks(nextTasks)
-  if (removedTaskIds.size > 0) {
-    pruneInteractions(
-      collections,
-      (item) => removedTaskIds.has(item.task_id),
-      handlers.setInteractions
-    )
-    handlers.pruneReportsForTasks(removedTaskIds)
-  }
   handlers.syncPrunedMemory(collections.projects, nextTasks, collections.nodes)
 }
 
@@ -192,11 +168,21 @@ const applyNodesEvent = (
     event.nodes,
     handlers.notifyNodeLifecycle
   )
+  const taskRemoved =
+    event.nodes.length === 0 && collections.pendingTaskRemovals.delete(event.task_id)
+  if (taskRemoved) {
+    const task = collections.tasks.find(({ id }) => id === event.task_id)
+    collections.revisions.tasks += 1
+    if (task) bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
+    collections.tasks = collections.tasks.filter(({ id }) => id !== event.task_id)
+    handlers.setTasks(collections.tasks)
+    handlers.pruneReportsForTasks(new Set([event.task_id]))
+  }
   if (nextNodes !== collections.nodes) {
     collections.nodes = nextNodes
     handlers.setNodes(nextNodes)
   }
-  if (!membershipChanged) return
+  if (!membershipChanged && !taskRemoved) return
   const nodeIds = new Set(event.nodes.map((n) => n.id))
   pruneInteractions(
     collections,
@@ -324,6 +310,19 @@ export const insertCreatedTask = (
   collections.tasks = tasks
   collections.nodes = nodes
   return { tasks, nodes }
+}
+
+export const upsertTaskInCollections = (collections: StoreCollections, task: Task): Task[] => {
+  const index = collections.tasks.findIndex(({ id }) => id === task.id)
+  const previous = collections.tasks[index]
+  if (previous && previous.updated_at > task.updated_at) return collections.tasks
+  collections.revisions.tasks += 1
+  if (previous) bumpScopedRevision(collections.taskRevisionsByProject, previous.project_id)
+  bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
+  collections.pendingTaskRemovals.delete(task.id)
+  collections.tasks =
+    index === -1 ? [...collections.tasks, task] : collections.tasks.with(index, task)
+  return collections.tasks
 }
 
 export const upsertNodeInCollections = (

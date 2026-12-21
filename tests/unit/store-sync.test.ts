@@ -48,7 +48,7 @@ describe('dispatchStudioEvent', () => {
     expect(collections.revisions).toEqual(before)
   })
 
-  it('prunes tasks, interactions, and reports when their parent project disappears', () => {
+  it('keeps tasks, interactions and reports when a project disappears, until task and node events settle ownership', () => {
     const collections = createStoreCollections()
     collections.tasks = [
       { id: 't1', project_id: 'p1' } as Task,
@@ -63,11 +63,111 @@ describe('dispatchStudioEvent', () => {
 
     dispatchStudioEvent(collections, { type: 'projects', projects }, handlers)
 
+    expect(collections.tasks.map((t) => t.id)).toEqual(['t1', 't2'])
+    expect(Object.keys(collections.interactions)).toEqual(['n1', 'n2'])
+    expect(handlers.pruneReportsForTasks).not.toHaveBeenCalled()
+    dispatchStudioEvent(collections, { type: 'tasks', project_id: 'p1', tasks: [] }, handlers)
+    dispatchStudioEvent(collections, { type: 'nodes', task_id: 't1', nodes: [] }, handlers)
     expect(collections.tasks.map((t) => t.id)).toEqual(['t2'])
     expect(Object.keys(collections.interactions)).toEqual(['n2'])
     expect(handlers.pruneReportsForTasks).toHaveBeenCalledWith(new Set(['t1']))
     expect(collections.revisions.projects).toBe(1)
     expect(collections.revisions.interactions).toBe(1)
+  })
+
+  it.each([
+    true,
+    false,
+  ])('preserves active task membership across bucket moves (destination first: %s)', (destinationFirst) => {
+    const collections = createStoreCollections()
+    const task = { id: 't', project_id: 'a', storage_dir: '/old/.agent-studio/tasks/t' } as Task
+    const node = {
+      id: 'n',
+      task_id: task.id,
+      cwd: '/old',
+      session_id: 'session',
+      status: 'running',
+    } as AgentNode
+    collections.tasks = [task]
+    collections.nodes = [node]
+    collections.interactions = { n: { node_id: 'n', task_id: 't' } as NodeInteractionState }
+    const handlers = makeHandlers()
+    const move = (from: string | null, to: string | null) => {
+      const start = captureSnapshotStartRevisions(collections.revisions, collections)
+      const prior = collections.tasks[0]!
+      const moved = { ...prior, project_id: to }
+      const destination = { type: 'tasks' as const, project_id: to, tasks: [moved] }
+      const source = { type: 'tasks' as const, project_id: from, tasks: [] }
+      for (const event of destinationFirst ? [destination, source] : [source, destination]) {
+        dispatchStudioEvent(collections, event, handlers)
+        expect(collections.tasks).toHaveLength(1)
+        expect(collections.nodes[0]).toBe(node)
+      }
+      reconcileStudioSnapshot(
+        collections,
+        {
+          projects: [{ id: 'a' }, { id: 'b' }] as Project[],
+          tasks: [prior],
+          nodes: [node],
+          presets: [],
+          interactions: Object.values(collections.interactions),
+        },
+        start
+      )
+      expect(collections.tasks).toEqual([moved])
+    }
+    move('a', 'b')
+    move('b', null)
+    dispatchStudioEvent(collections, { type: 'projects', projects: [] }, handlers)
+    expect(collections.tasks[0]?.project_id).toBeNull()
+    expect(handlers.pruneReportsForTasks).not.toHaveBeenCalled()
+    expect(collections.interactions.n?.task_id).toBe('t')
+    expect(collections.nodes[0]).toBe(node)
+    expect(collections.pendingTaskRemovals.size).toBe(0)
+  })
+
+  it('keeps a source-first move through a partial snapshot and clears pending removal on authoritative reconciliation', () => {
+    const collections = createStoreCollections()
+    const task = { id: 'moving', project_id: 'a' } as Task
+    const moved = { ...task, project_id: null }
+    const unrelated = { id: 'keep', project_id: 'b' } as Task
+    const node = { id: 'root', task_id: task.id } as AgentNode
+    const handlers = makeHandlers()
+    collections.tasks = [task, unrelated]
+    collections.nodes = [node]
+    const start = captureSnapshotStartRevisions(collections.revisions, collections)
+    dispatchStudioEvent(collections, { type: 'tasks', project_id: 'a', tasks: [] }, handlers)
+    reconcileStudioSnapshot(
+      collections,
+      {
+        projects: [{ id: 'b' }] as Project[],
+        tasks: [moved, unrelated],
+        nodes: [node],
+        presets: [],
+      },
+      start
+    )
+    expect(collections.tasks.find(({ id }) => id === task.id)).toBe(task)
+    expect(collections.pendingTaskRemovals.has(task.id)).toBe(true)
+    const authoritative = captureSnapshotStartRevisions(collections.revisions, collections)
+    dispatchStudioEvent(
+      collections,
+      { type: 'tasks', project_id: 'b', tasks: [unrelated] },
+      handlers
+    )
+    reconcileStudioSnapshot(
+      collections,
+      {
+        projects: [{ id: 'b' }] as Project[],
+        tasks: [moved, unrelated],
+        nodes: [node],
+        presets: [],
+      },
+      authoritative
+    )
+    expect(collections.tasks.find(({ id }) => id === task.id)).toEqual(moved)
+    expect(collections.pendingTaskRemovals.size).toBe(0)
+    expect(collections.nodes).toEqual([node])
   })
 
   it('notifies escalation listeners only when escalated_to_user transitions to true', () => {

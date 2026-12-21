@@ -278,7 +278,6 @@ describe('read eligibility by visible workspace and focus', () => {
     const actions = hookHarness.render(() =>
       useSelectionActions(
         collections,
-        { current: 'p1' },
         { current: 't1' },
         {
           setProjectId: vi.fn(),
