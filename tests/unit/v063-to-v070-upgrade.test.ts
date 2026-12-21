@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { resolveTaskDir } from '../../src/kernel/paths.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
@@ -356,7 +355,7 @@ describe('v0.6.3 -> v0.7.0 database upgrade contract', () => {
   it('never removes on-disk directories when deleting upgraded nodes with null worktree fields', async () => {
     const dir = makeDir('studio-v063-delete-')
     const rootDir = join(dir, 'project')
-    const taskDir = resolveTaskDir(rootDir, 't1')
+    const taskDir = join(rootDir, '.agent-studio', 'tasks', 't1')
     const workerCwd = join(taskDir, 'worktrees', 'legacy-api')
     mkdirSync(join(taskDir, 'logs'), { recursive: true })
     mkdirSync(workerCwd, { recursive: true })

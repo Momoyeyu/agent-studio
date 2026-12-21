@@ -32,6 +32,7 @@ import {
   GuardianBootError,
   guardDatabaseBeforeOpen,
 } from '../../src/kernel/db-guardian.ts'
+import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
 
 const fsHooks = vi.hoisted(() => ({ occupyDirOnRename: null as string | null }))
 
@@ -89,9 +90,17 @@ const seedStudioDb = (dbPath: string, cwd: string): void => {
   const db = new StudioDb(dbPath)
   const dir = `'${cwd.replaceAll("'", "''")}'`
   try {
+    db.db
+      .prepare(
+        'INSERT INTO projects (id, name, root_dir, directories, emoji, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)'
+      )
+      .run('p1', 'proj', cwd, JSON.stringify([cwd]), T0, T0)
+    db.db
+      .prepare(
+        'INSERT INTO tasks (id, project_id, storage_dir, name, root_node_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run('t-1', 'p1', resolveTaskStorageDir({ id: 't-1' }), 'task-1', 'n-root', T0, T0)
     db.db.exec(`
-      INSERT INTO projects VALUES ('p1', 'proj', ${dir}, NULL, ${T0}, ${T0});
-      INSERT INTO tasks VALUES ('t-1', 'p1', 'task-1', 'n-root', ${T0}, ${T0});
       INSERT INTO nodes (id, task_id, parent_id, name, role, preset_id, cwd, auth_token,
         created_at, updated_at) VALUES
         ('n-root', 't-1', NULL, 'boss', 'leader', 'claude', ${dir}, 'tok-r', ${T0}, ${T0}),
@@ -300,8 +309,11 @@ describe('G1 pre-write online backup', () => {
     const { dir, dbPath, backupsDir } = setupDb()
     withWriter(dbPath, (writer) => {
       writer.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;')
-      const insert = 'INSERT INTO projects (id, name, root_dir, created_at, updated_at)'
-      writer.prepare(`${insert} VALUES (?, ?, ?, 1, 1)`).run('p-wal', 'wal-only-project', dir)
+      const insert =
+        'INSERT INTO projects (id, name, root_dir, directories, created_at, updated_at)'
+      writer
+        .prepare(`${insert} VALUES (?, ?, ?, ?, 1, 1)`)
+        .run('p-wal', 'wal-only-project', dir, JSON.stringify([dir]))
       expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0)
       expect(guardDatabaseBeforeOpen(dbPath)).toEqual({})
       withDb(join(backupsDir, FIRST_BACKUP), (backup) => {

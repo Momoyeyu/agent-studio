@@ -83,7 +83,7 @@ const seedNode = (
   return root
 }
 
-const makeRecoveryEntry = (node: AgentNode, projectId: string): RecoveryEntry => ({
+const makeRecoveryEntry = (node: AgentNode, projectId: string | null): RecoveryEntry => ({
   node_id: node.id,
   task_id: node.task_id,
   project_id: projectId,
