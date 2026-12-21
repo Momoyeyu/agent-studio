@@ -1,16 +1,17 @@
 import { ExternalLink, GitBranch, GitPullRequest, RefreshCw, Send, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Button, ConfirmDialog, EmptyState, IconButton, SegmentedControl, useToast } from '@/ui'
-import type { NodeDiffSummary } from '../../../../shared/diff-types.ts'
+import type { DiffCommentDraft, NodeDiffSummary } from '../../../../shared/diff-types.ts'
 import type { AgentNode, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { describeDeliveryFailure, describeQueuedDelivery } from '../../message-delivery.ts'
 import {
   addDiffComment,
   loadDiffFile,
   refreshDiffSummary,
   removeDiffComment,
   selectDiffFile,
-  setDiffComments,
+  sendDiffMessage,
   setDiffMode,
   updateDiffComment,
   useDiffStore,
@@ -124,7 +125,7 @@ const DiffDrawerBody = ({
       </div>
       <div className="min-w-0 flex-1">
         <DiffPatchView
-          key={diff.selectedPath ?? 'empty'}
+          key={`${diff.mode}:${diff.selectedPath ?? ''}`}
           patch={diff.selectedPatch}
           loading={diff.selectedLoading}
           error={diff.selectedError}
@@ -134,7 +135,7 @@ const DiffDrawerBody = ({
           onUpdateComment={(id, patch) => updateDiffComment(node.id, id, patch)}
           onRemoveComment={(id) => removeDiffComment(node.id, id)}
           onRetry={() => {
-            if (diff.selectedPath) void refreshDiffSummary(node.id, diff.mode, true)
+            if (diff.selectedPath) void loadDiffFile(node.id, diff.selectedPath, diff.mode)
           }}
         />
       </div>
@@ -204,67 +205,59 @@ const DiffDrawerFooter = ({
 
 interface DiffDrawerProps {
   node: AgentNode
+  nodes: AgentNode[]
   interaction: NodeInteractionState | undefined
   onClose: () => void
 }
 
-const useDiffDrawerActions = (node: AgentNode, isLive: boolean) => {
-  const toast = useToast()
-  const [parent, setParent] = useState<AgentNode | null>(null)
-  const [sending, setSending] = useState(false)
-  const parentId = node.parent_id
-  const taskId = node.task_id
-
+const useSelectedDiffFile = (
+  nodeId: string,
+  {
+    mode,
+    selectedPath,
+    selectedPatch,
+    selectedLoading,
+    selectedError,
+    loadingSummary,
+  }: ReturnType<typeof useDiffStore>
+) => {
   useEffect(() => {
-    let active = true
-    void api
-      .getSnapshot()
-      .then((snapshot) => {
-        if (!active || !parentId) return
-        const found = snapshot.nodes.find((n) => n.id === parentId && n.task_id === taskId)
-        if (found && isNodeLiveStatus(found)) setParent(found)
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
+    if (selectedPath && !loadingSummary && !selectedPatch && !selectedLoading && !selectedError) {
+      void loadDiffFile(nodeId, selectedPath, mode)
     }
-  }, [parentId, taskId])
-
-  const sendTo = async (target: AgentNode, body: string) => {
-    if (!isLive || sending) return
-    setSending(true)
-    try {
-      await api.sendMessage({
-        task_id: target.task_id,
-        from_node_id: null,
-        targets: [target.id],
-        body,
-        kind: 'user',
-      })
-      toast.success(`已发送给 ${target.name}`)
-    } catch {
-      toast.error('发送失败，请重试')
-    } finally {
-      setSending(false)
-    }
-  }
-
-  return { parent, sending, sendTo }
+  }, [loadingSummary, mode, nodeId, selectedError, selectedLoading, selectedPatch, selectedPath])
 }
 
-export const DiffDrawer = ({ node, interaction, onClose }: DiffDrawerProps) => {
+const useDiffSend = (node: AgentNode, isLive: boolean) => {
+  const toast = useToast()
+  return async (target: AgentNode, body: string, sentComments?: DiffCommentDraft[]) => {
+    if (!isLive || !isNodeLiveStatus(target) || target.task_id !== node.task_id) return
+    try {
+      const send = await sendDiffMessage(node.id, target, body, sentComments)
+      if (!send) return
+      const { result } = send
+      if (result?.delivery === 'delivered') toast.success(`已发送给 ${target.name}`)
+      else if (result?.delivery === 'queued') toast.info(describeQueuedDelivery(result))
+      else toast.error(describeDeliveryFailure(result))
+    } catch {
+      toast.error(describeDeliveryFailure())
+    }
+  }
+}
+
+export const DiffDrawer = ({ node, nodes, interaction, onClose }: DiffDrawerProps) => {
   const diff = useDiffStore(node.id)
   const [confirmPrOpen, setConfirmPrOpen] = useState(false)
   const isLive = isNodeLiveStatus(node)
-  const { parent, sending, sendTo } = useDiffDrawerActions(node, isLive)
+  const sendTo = useDiffSend(node, isLive)
+  const parent = nodes.find(
+    (candidate) =>
+      candidate.id === node.parent_id &&
+      candidate.task_id === node.task_id &&
+      isNodeLiveStatus(candidate)
+  )
   const { summary, comments } = diff
-
-  useEffect(() => {
-    if (diff.selectedPath && !diff.selectedPatch && !diff.selectedLoading) {
-      void loadDiffFile(node.id, diff.selectedPath, diff.mode)
-    }
-  }, [diff.mode, diff.selectedLoading, diff.selectedPatch, diff.selectedPath, node.id])
-
+  useSelectedDiffFile(node.id, diff)
   const commentCountByPath = useMemo(() => {
     const map = new Map<string, number>()
     for (const c of comments) map.set(c.path, (map.get(c.path) ?? 0) + 1)
@@ -330,18 +323,16 @@ export const DiffDrawer = ({ node, interaction, onClose }: DiffDrawerProps) => {
       </div>
       <DiffDrawerFooter
         node={node}
-        parent={parent}
+        parent={parent ?? null}
         isLive={isLive}
-        sending={sending}
+        sending={diff.sending}
         commentCount={comments.length}
         nearLimit={nearLimit}
         overLimit={overLimit}
         reviewBytes={reviewBytes}
         onSendComments={(target, clearAfter) => {
           if (comments.length === 0 || overLimit) return
-          void sendTo(target, reviewMessage).then(() => {
-            if (clearAfter) setDiffComments(node.id, [])
-          })
+          void sendTo(target, reviewMessage, clearAfter ? comments : undefined)
         }}
         onRequestPr={() => setConfirmPrOpen(true)}
       />
