@@ -32,6 +32,7 @@ export interface DeferredPrompt {
   strictReady?: boolean
   settleMs?: number
   verifySubmit?: boolean
+  protectVisibleDraft?: boolean
   onBlockerChange?: (reason: string | null) => void
   onSending?: () => void
   onDelivered?: () => void
@@ -145,13 +146,14 @@ export interface PtyManagerEvents {
 export const isCurrentLiveNode = (live: LiveNodeLookup, entry: LiveNode): boolean =>
   live.get(entry.nodeId) === entry
 
+export const hasUnsubmittedDraft = (liveNode: LiveNode): boolean =>
+  liveNode.userDraftChars > 0 || Boolean(liveNode.promptDraft) || liveNode.draftSlashCommand
+
 export const hasProtectedInput = (liveNode: LiveNode): boolean =>
   liveNode.userComposing ||
   liveNode.userTyping ||
-  liveNode.userDraftChars > 0 ||
   liveNode.hasUnsubmittedPaste ||
-  Boolean(liveNode.promptDraft) ||
-  liveNode.draftSlashCommand
+  hasUnsubmittedDraft(liveNode)
 
 type LiveNodeTimerKey = {
   [K in keyof LiveNode]: LiveNode[K] extends NodeJS.Timeout | null ? K : never

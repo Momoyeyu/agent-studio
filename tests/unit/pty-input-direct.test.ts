@@ -347,27 +347,57 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written.some((chunk) => chunk.includes('被弹窗挡住'))).toBe(true)
   })
 
-  it('clears slash-draft and typing state after a successful urgent submit so auto-sleep is not stuck on key_draft', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+  it('queues interrupt --message with a reason and keeps the edited draft until the user clears it', async () => {
+    const { db, pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.writeInput(worker.id, '/mod')
     expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
     expect(pty.liveNodes.get(worker.id)?.userTyping).toBe(true)
+    pty.setUserComposing(worker.id, true)
     written.length = 0
 
-    const urgent = service.send({
-      task_id: task.id,
-      from_node_id: null,
-      kind: 'user',
-      targets: [worker.id],
-      body: '紧急直投',
-      interrupt: true,
-    })
+    const urgent = service.interrupt(task.id, worker.id, '紧急纠偏', root.id)
     await vi.advanceTimersByTimeAsync(1500)
-    expect((await urgent)[0]?.delivery).toBe('delivered')
+    expect((await urgent)[0]).toMatchObject({
+      delivery: 'queued',
+      interrupt: 'queued',
+      reason: 'user_typing',
+    })
+    expect(written).toEqual([])
+    expect(pty.liveNodes.get(worker.id)?.userComposing).toBe(true)
+    expect(db.listMessages(task.id, worker.id)[0]?.delivery).toBe('pending')
+    pty.setUserComposing(worker.id, false)
+    pty.writeInput(worker.id, 'el')
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(written).toEqual(['el'])
+    expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('/model')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+
+    pty.writeInput(worker.id, '\x15')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(written).toEqual(['el', '\x15', expect.stringContaining('紧急纠偏'), '\r'])
+    expect(db.listMessages(task.id, worker.id)[0]?.delivery).toBe('delivered')
     expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(false)
     expect(pty.liveNodes.get(worker.id)?.userTyping).toBe(false)
     expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('')
+  })
+
+  it('fails a draft-blocked urgent send on stop and cannot replay it to a replacement PTY', async () => {
+    const { db, pty, service, task, root, worker, written, renderScreen } = await createHarness()
+    pty.writeInput(worker.id, 'my unsent text')
+    const urgent = service.interrupt(task.id, worker.id, 'old urgent delivery', root.id)
+    await vi.advanceTimersByTimeAsync(1200)
+    expect((await urgent)[0]).toMatchObject({ delivery: 'queued', reason: 'user_typing' })
+    expect(written).toEqual(['my unsent text'])
+    await pty.stop(worker.id)
+    expect(db.listMessages(task.id, worker.id)[0]?.delivery).toBe('failed')
+    await pty.start(worker.id)
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(2000)
+    pty.writeInput(worker.id, '\x15')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(written.every((chunk) => !chunk.includes('old urgent delivery'))).toBe(true)
   })
 
   it('queues a human Chat message while the user has an in-progress draft in that terminal', async () => {
