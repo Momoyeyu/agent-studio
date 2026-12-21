@@ -95,7 +95,8 @@ const renderTreeBranch = (
   const nextPath = `${ancestorPath}${node.id}/`
   const children = ctx.index.childrenByParent.get(node.id)
   const hasChildren = Boolean(children && children.length > 0)
-  const expanded = ctx.filter.autoExpandIds?.has(node.id) ? true : !ctx.collapsed.has(node.id)
+  const autoExpanded = ctx.filter.autoExpandIds?.has(node.id) === true
+  const expanded = autoExpanded || !ctx.collapsed.has(node.id)
   const isEditing = ctx.renamingId === node.id
   return (
     <OrgTreeNode
@@ -106,6 +107,8 @@ const renderTreeBranch = (
       depth={depth}
       hasChildren={hasChildren}
       expanded={expanded}
+      autoExpanded={autoExpanded}
+      matchesSearch={ctx.filter.matchedIds?.has(node.id) === true}
       isSelected={ctx.selectedNodeId === node.id}
       isEditing={isEditing}
       editValue={isEditing ? ctx.draftName : ''}
