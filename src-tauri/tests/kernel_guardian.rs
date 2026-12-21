@@ -257,7 +257,7 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
             url,
             token,
             "terminal.input",
-            &json!({ "node_id": node_id, "data": format!("MARK:{marker}\n") }),
+            &json!({ "node_id": node_id, "data": format!("MARK:{marker}\r") }),
         );
         poll_until(Duration::from_secs(10), || {
             let history = echo_history(url, token, &node_id);
@@ -277,8 +277,7 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
         "message.send",
         &json!({ "task_id": task_id, "target": node_id, "body": "GUARDIAN-MSG-1" }),
     );
-    let delivery = delivered[0]["delivery"].as_str().unwrap_or_default();
-    assert!(matches!(delivery, "delivered" | "queued"), "{delivered}");
+    assert_eq!(delivered[0]["delivery"], "delivered", "{delivered}");
     let ids_before = inbox_bodies(&url_a, &token_a, &task_id, &node_id, "GUARDIAN-MSG-1");
     assert_eq!(ids_before.len(), 1);
 
@@ -334,12 +333,13 @@ fn guardian_restarts_sigkilled_kernel_preserving_output_and_messages() {
     let offset_b1 = send_marker(&url_b, &token_b, "THREE");
     assert!(offset_b1 > offset_b0, "{offset_b0} -> {offset_b1}");
 
-    rpc(
+    let delivered = rpc(
         &url_b,
         &token_b,
         "message.send",
         &json!({ "task_id": task_id, "target": node_id, "body": "GUARDIAN-MSG-2" }),
     );
+    assert_eq!(delivered[0]["delivery"], "delivered", "{delivered}");
     assert_eq!(
         inbox_bodies(&url_b, &token_b, &task_id, &node_id, "GUARDIAN-MSG-1"),
         ids_before
