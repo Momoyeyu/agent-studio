@@ -40,8 +40,14 @@ export const savePendingHandoff = (db: StudioDb, handoff: PendingHandoff): void 
     )
 }
 
-export const clearPendingHandoff = (db: StudioDb, nodeId: string): void => {
+export const clearPendingHandoff = (db: StudioDb, nodeId: string, messageId?: string): void => {
   try {
+    if (messageId !== undefined) {
+      db.db
+        .prepare('DELETE FROM pending_handoffs WHERE node_id = ? AND message_id = ?')
+        .run(nodeId, messageId)
+      return
+    }
     db.db.prepare('DELETE FROM pending_handoffs WHERE node_id = ?').run(nodeId)
   } catch {
     // Database may already be closed during kernel teardown.
@@ -74,7 +80,7 @@ export const deliverRecoveredHandoff = async (options: {
   const row = getPendingHandoff(db, nodeId)
   if (!row) return 'none'
   if (isMessageDelivered(db, row.message_id)) {
-    clearPendingHandoff(db, nodeId)
+    clearPendingHandoff(db, nodeId, row.message_id)
     return 'none'
   }
   let active = inFlightByDb.get(db)
@@ -91,7 +97,7 @@ export const deliverRecoveredHandoff = async (options: {
     settled = true
     try {
       db.setMessageDelivery(row.message_id, delivered ? 'delivered' : 'failed')
-      if (delivered) clearPendingHandoff(db, nodeId)
+      if (delivered) clearPendingHandoff(db, nodeId, row.message_id)
     } catch {
       // Ignore teardown DB errors; the pending row survives for the next boot.
     }

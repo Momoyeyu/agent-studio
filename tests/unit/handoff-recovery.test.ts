@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { deliverRecoveredHandoff, getPendingHandoff } from '../../src/kernel/handoff-recovery.ts'
+import {
+  deliverRecoveredHandoff,
+  getPendingHandoff,
+  savePendingHandoff,
+} from '../../src/kernel/handoff-recovery.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { RecoveryManager } from '../../src/kernel/recovery.ts'
 import { StudioService } from '../../src/kernel/service.ts'
@@ -194,6 +198,115 @@ describe('S9②: interrupted Handoff persistence and recovery redelivery', () =>
     expect(getPendingHandoff(db, root.id)).not.toBeNull()
 
     service.dismissHandoff(root.id)
+    expect(getPendingHandoff(db, root.id)).toBeNull()
+  })
+
+  it('keeps a newer handoff when the predecessor delivery finishes late', async () => {
+    const cwd = makeDir('studio-handoff-late-')
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const { root } = seedTask(db, cwd)
+    db.insertMessage({
+      task_id: root.task_id,
+      from_node_id: null,
+      to_node_id: root.id,
+      kind: 'user',
+      body: 'synthetic context',
+    })
+    const pty = stubPtyForHandoff(db)
+    const firstDelivery = Promise.withResolvers<'delivered' | 'queued'>()
+    const secondDelivery = Promise.withResolvers<'delivered' | 'queued'>()
+    const submit = vi
+      .spyOn(pty, 'submitPrompt')
+      .mockReturnValueOnce(firstDelivery.promise)
+      .mockReturnValueOnce(secondDelivery.promise)
+    const service = new StudioService(db, pty, {
+      projects: () => {},
+      tasks: () => {},
+      nodes: () => {},
+      presets: () => {},
+    })
+
+    await service.handoffNode({
+      task_id: root.task_id,
+      target: root.id,
+      preset_id: 'codex',
+      handoff: true,
+      handoff_note: 'first',
+    })
+    const first = getPendingHandoff(db, root.id)!
+    const secondHandoff = await service.handoffNode({
+      task_id: root.task_id,
+      target: root.id,
+      preset_id: 'gemini',
+      handoff: true,
+      handoff_note: 'second',
+    })
+    const second = getPendingHandoff(db, root.id)!
+    expect(second.message_id).not.toBe(first.message_id)
+    expect(submit).toHaveBeenCalledTimes(2)
+
+    // The original writer's successful verification arrives after the replacement is queued.
+    firstDelivery.resolve('delivered')
+    await firstDelivery.promise
+    expect(getPendingHandoff(db, root.id)).toEqual(second)
+    expect(service.snapshot().handoffs).toEqual([secondHandoff.handoff_state])
+    expect(db.listMessages(root.task_id, root.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: first.message_id, delivery: 'delivered' }),
+        expect.objectContaining({ id: second.message_id, delivery: 'pending' }),
+      ])
+    )
+
+    secondDelivery.resolve('delivered')
+    await secondDelivery.promise
+    expect(getPendingHandoff(db, root.id)).toBeNull()
+    expect(await deliverRecoveredHandoff({ db, pty, nodeId: root.id })).toBe('none')
+    expect(submit).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a replacement pending row when an earlier recovered prompt is delivered late', async () => {
+    const cwd = makeDir('studio-handoff-recovery-late-')
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const { root } = seedTask(db, cwd)
+    const save = (prompt: string) => {
+      const message = db.insertMessage({
+        task_id: root.task_id,
+        from_node_id: null,
+        to_node_id: root.id,
+        kind: 'system',
+        body: prompt,
+      })
+      savePendingHandoff(db, {
+        node_id: root.id,
+        message_id: message.id,
+        prompt,
+        previous_session_id: null,
+        created_at: Date.now(),
+      })
+      return message
+    }
+    const first = save('old recovered prompt')
+    const submit = vi
+      .fn<PtyManager['submitPrompt']>()
+      .mockResolvedValueOnce('queued')
+      .mockResolvedValueOnce('delivered')
+    const options = { db, pty: { submitPrompt: submit }, nodeId: root.id }
+    expect(await deliverRecoveredHandoff(options)).toBe('queued')
+    const second = save('new prompt')
+
+    submit.mock.calls[0]?.[2]?.onDelivered?.()
+    expect(getPendingHandoff(db, root.id)?.message_id).toBe(second.id)
+    expect(db.listMessages(root.task_id, root.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: first.id, delivery: 'delivered' }),
+        expect.objectContaining({ id: second.id, delivery: 'pending' }),
+      ])
+    )
+    expect(await deliverRecoveredHandoff(options)).toBe('delivered')
+    expect(await deliverRecoveredHandoff(options)).toBe('none')
+    expect(submit.mock.calls.map((call) => call[1])).toEqual(['old recovered prompt', 'new prompt'])
     expect(getPendingHandoff(db, root.id)).toBeNull()
   })
 })
