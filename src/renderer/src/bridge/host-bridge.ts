@@ -4,6 +4,8 @@ import type {
   AppInfo,
   ChatHistoryPage,
   ChatSubscribeResult,
+  CliInstallAction,
+  CliInstallJob,
   ClipboardImageResult,
   CommandPreset,
   CommandPresetInput,
@@ -34,7 +36,6 @@ import type {
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
-import type { CliInstallAction, CliInstallJob } from '../cli-install-types.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'

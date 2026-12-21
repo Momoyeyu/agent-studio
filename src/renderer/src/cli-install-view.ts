@@ -1,4 +1,4 @@
-import type { CliInstallAction, CliInstallJob } from './cli-install-types.ts'
+import type { CliInstallAction, CliInstallJob } from '../../shared/types.ts'
 import { getInstallHint, type PresetAvailability } from './preset-availability.ts'
 
 export interface CliInstallButtonState {

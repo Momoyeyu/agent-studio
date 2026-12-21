@@ -1,5 +1,6 @@
 import type {
   AgentNode,
+  CliInstallJob,
   CommandPreset,
   NodeHandoffState,
   NodeInteractionState,
@@ -8,7 +9,6 @@ import type {
   StudioEvent,
   Task,
 } from '../../shared/types.ts'
-import type { CliInstallJob, CliInstallStudioEvent } from './cli-install-types.ts'
 
 import { isNodeLiveStatus, isSameNode, reconcileNodesEvent } from './store-nodes.ts'
 import {
@@ -252,7 +252,7 @@ const applyInteractionEvent = (
 
 export const dispatchStudioEvent = (
   collections: StoreCollections,
-  event: StudioEvent | CliInstallStudioEvent,
+  event: StudioEvent,
   handlers: StoreEventHandlers
 ): void => {
   switch (event.type) {

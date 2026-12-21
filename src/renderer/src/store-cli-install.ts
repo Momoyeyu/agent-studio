@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import type { CommandPreset } from '../../shared/types.ts'
+import type { CliInstallAction, CliInstallJob, CommandPreset } from '../../shared/types.ts'
 import { api } from './api.ts'
-import type { CliInstallAction, CliInstallJob } from './cli-install-types.ts'
 import { describeCliInstallOutcome } from './cli-install-view.ts'
 import { refreshPresets } from './store-presets.ts'
 

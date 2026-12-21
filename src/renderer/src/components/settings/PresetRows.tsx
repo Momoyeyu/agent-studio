@@ -2,8 +2,7 @@ import { ChevronDown, Download, Pencil, RotateCw, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, cn, IconButton } from '@/ui'
 import { permissionModesForPreset } from '../../../../shared/presets.ts'
-import type { CommandPreset } from '../../../../shared/types.ts'
-import type { CliInstallAction, CliInstallJob } from '../../cli-install-types.ts'
+import type { CliInstallAction, CliInstallJob, CommandPreset } from '../../../../shared/types.ts'
 import {
   resolveCliInstallButtonState,
   resolveManualInstallCommand,
