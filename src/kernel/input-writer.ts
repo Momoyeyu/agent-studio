@@ -13,7 +13,6 @@ import { analyzeInputScreen, normalizeScreenLines } from './interaction-prompt.t
 export type { InteractivePromptMatch } from './interaction-labels.ts'
 export {
   analyzeRenderedScreen,
-  detectInteractiveBlocker,
   detectInteractivePrompt,
   isAgentBusyScreen,
   isPromptReady,
@@ -71,7 +70,9 @@ export interface WaitForPromptOptions {
 export interface SubmitPromptNowOptions {
   verifySubmit?: boolean
   autoRecovery?: boolean
-  resolveSubmitKey?: () => string | Promise<string>
+  resolveSubmitKey?: (
+    screen: ReturnType<NodeInputWriter['screenState']>
+  ) => string | Promise<string>
   // Check for interactive dialogs before paste and before the submit key without the verify sleep.
   guardBlocker?: boolean
   beforePaste?: (screen: ReturnType<NodeInputWriter['screenState']>) => string | null
@@ -330,7 +331,11 @@ export class NodeInputWriter {
     const { text, preRendered } = this.readRendered()
     const state = analyzeInputScreen(text, this.capabilities, preRendered)
     const blocker = state.prompt?.label ?? (state.localMenu ? LOCAL_MENU : null)
-    return { ...state, blocker: this.target.hasPendingScreen?.() ? SCREEN_PENDING : blocker }
+    return {
+      ...state,
+      viewport: preRendered ? text : '',
+      blocker: this.target.hasPendingScreen?.() ? SCREEN_PENDING : blocker,
+    }
   }
 
   async settledScreenState(): Promise<ReturnType<NodeInputWriter['screenState']>> {
@@ -410,11 +415,10 @@ export class NodeInputWriter {
     await sleep(600)
     if (!this.target.isAlive()) return { blockedBy: null, pasted: true }
     await this.target.syncScreen?.()
-    const screen = this.target.getScreen?.() ?? ''
-    const { blocker, busy } = this.screenState()
+    const { blocker, busy, viewport } = this.screenState()
     if (blocker) return { blockedBy: blocker, pasted: true, submitted: true }
     const unchanged = this.target.getOutputLength() === beforeEnterLen
-    if (!busy && (unchanged || (screen && hasUnsubmittedPasteInInputBox(screen, firstLine)))) {
+    if (!busy && (unchanged || (viewport && hasUnsubmittedPasteInInputBox(viewport, firstLine)))) {
       if (this.userInputSeq === seqAtEnter && !this.target.hasHumanInput?.()) this.writeKey('\r')
       await sleep(500)
     }
@@ -473,10 +477,10 @@ export class NodeInputWriter {
       }
       let submitKey = '\r'
       if (options.resolveSubmitKey) {
-        const blocker = (await this.settledScreenState()).blocker
-        if (blocker) return { blockedBy: blocker, pasted: true }
+        const screen = await this.settledScreenState()
+        if (screen.blocker) return { blockedBy: screen.blocker, pasted: true }
         if (!this.target.isAlive()) return { blockedBy: '终端已停止', pasted: true }
-        submitKey = await options.resolveSubmitKey()
+        submitKey = await options.resolveSubmitKey(screen)
       }
       if (guardBlocker) await this.target.syncScreen?.()
       const submitScreen = guardBlocker || options.beforeSubmit ? this.screenState() : null
