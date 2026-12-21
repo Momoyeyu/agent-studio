@@ -546,6 +546,35 @@ describe('StudioService interaction escalation state', () => {
       'Enter to confirm · Esc to exit',
     ].join('\r\n')
 
+  it('suppresses a dismissed prompt until it leaves the screen', async () => {
+    const { rootDir, db, service } = createHarness()
+    try {
+      const project = service.createProject({ name: 'demo', root_dir: rootDir })
+      const { root } = await service.createTask({
+        project_id: project.id,
+        name: 'trust',
+        preset_id: 'claude',
+      })
+      const prompt = detectInteractivePrompt(trustScreen(1), { preRendered: true })
+      expect(prompt?.kind).toBe('trust')
+      service.handleInteractionChange(root.id, prompt)
+      const original = service.getInteraction(root.id)
+      expect(original?.id).toBeTruthy()
+
+      service.dismissInteraction(root.id)
+      service.handleInteractionChange(root.id, prompt)
+      expect(service.getInteraction(root.id)).toBeNull()
+      expect(service.snapshot().interactions).toEqual([])
+
+      service.handleInteractionChange(root.id, null, prompt)
+      service.handleInteractionChange(root.id, prompt)
+      expect(service.getInteraction(root.id)).toMatchObject({ kind: 'trust' })
+      expect(service.getInteraction(root.id)?.id).not.toBe(original?.id)
+    } finally {
+      db.close()
+    }
+  })
+
   it('keeps escalation state across dialog updates without auto-injecting into the parent PTY', async () => {
     const { rootDir, db, service } = createHarness()
     try {
