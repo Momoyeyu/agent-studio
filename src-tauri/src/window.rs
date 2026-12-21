@@ -9,7 +9,6 @@ use crate::badge::BadgePresenter;
 use crate::navigation::{self, NavigationPolicy};
 use crate::notify::{self, ClickQueue};
 use crate::release_channel::ReleaseIdentity;
-use crate::window_state::WindowFocusState;
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
 
@@ -29,9 +28,6 @@ pub fn create_main(app: &AppHandle<Wry>, identity: &ReleaseIdentity) -> tauri::R
     else {
         return Err(Error::new(ErrorKind::NotFound, "main window config missing").into());
     };
-    if let Some(focus) = app.try_state::<WindowFocusState>() {
-        focus.reset();
-    }
     if let Some(badge) = app.try_state::<BadgePresenter>() {
         badge.reset();
     }
