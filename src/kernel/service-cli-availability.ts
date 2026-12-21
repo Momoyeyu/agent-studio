@@ -100,7 +100,6 @@ export const assertExistingNodeCliLaunchable = (
 export interface CliInstallerHost {
   db: StudioDb
   cliAvailability?: CliAvailability
-  cliInstaller?: CliInstaller
   pty: { lifecycle: { readonly isClosed: boolean; readonly isShuttingDown: boolean } }
   listPresetsWithAvailability: (options?: { refresh?: boolean }) => Promise<CommandPreset[]>
 }
@@ -141,23 +140,6 @@ export const createServiceCliInstaller = (input: {
     ...(input.syncRuntime ? { syncRuntime: input.syncRuntime } : {}),
     ...input.overrides,
   })
-
-// Bare `StudioService` instances (unit tests without kernel bootstrap) get a lazily created
-// installer; the kernel always injects its own so `shutdown()` can dispose running installs.
-const fallbackInstallers = new WeakMap<object, CliInstaller>()
-
-export const resolveServiceCliInstaller = (
-  host: CliInstallerHost,
-  broadcast: (job: CliInstallJob) => void
-): CliInstaller => {
-  if (host.cliInstaller) return host.cliInstaller
-  let installer = fallbackInstallers.get(host)
-  if (!installer) {
-    installer = createServiceCliInstaller({ host: () => host, broadcast })
-    fallbackInstallers.set(host, installer)
-  }
-  return installer
-}
 
 export const createDefaultCliAvailability = (userPathPromise: Promise<string>): CliAvailability =>
   new CliAvailability({
