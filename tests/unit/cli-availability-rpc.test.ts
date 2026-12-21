@@ -308,4 +308,56 @@ describe('CLI install detection over real kernel RPC and studio CLI', () => {
     expect(failedStart.code).not.toBe(0)
     expect(failedStart.stderr).toContain(CLI_INSTALL_HINTS.claude)
   }, 30_000)
+
+  it('keeps presets broadcasts decorated when an alias is upserted during a forced refresh', async () => {
+    const home = makeDir('studio-cli-race-home-')
+    const bin = makeDir('studio-cli-race-bin-')
+    writeFakeCli(bin, 'kimi')
+    vi.stubEnv('AGENT_STUDIO_HOME', home)
+    vi.stubEnv('AGENT_STUDIO_SKILL_HOME', join(home, 'skills'))
+    let releaseForced = () => {}
+    const forcedGate = new Promise<void>((r) => {
+      releaseForced = r
+    })
+    const cliAvailability = new CliAvailability({
+      getUserPath: async (opts) => {
+        if (opts?.force) await forcedGate
+        return bin
+      },
+      env: () => ({ PATH: '', PATHEXT: '.COM;.EXE;.BAT;.CMD' }),
+    })
+    const kernel = await bootstrapKernel({
+      dbPath: join(home, 'studio.db'),
+      masterToken: 'cli-race-master-token',
+      autoRestore: false,
+      cliAvailability,
+    })
+    kernels.push(kernel)
+    await kernel.service.listPresetsWithAvailability()
+
+    const broadcasts: CommandPreset[][] = []
+    vi.spyOn(kernel.service.emit, 'presetsAvailability').mockImplementation(() => {
+      broadcasts.push(cliAvailability.decoratePresets(kernel.db.listPresets()))
+    })
+    const refreshing = kernel.service.listPresetsWithAvailability({ refresh: true })
+    await new Promise((r) => setTimeout(r, 10))
+    kernel.service.upsertPreset({
+      id: 'team-kimi',
+      base_preset_id: 'kimi',
+      display_name: 'Team Kimi',
+      command: process.execPath,
+      args: [],
+    })
+    releaseForced()
+    const refreshed = await refreshing
+    expect(refreshed.find((p) => p.id === 'team-kimi')).toMatchObject({
+      installed: true,
+      install_hint: CLI_INSTALL_HINTS.kimi,
+    })
+    await vi.waitFor(() => {
+      const last = broadcasts.at(-1)
+      expect(last?.find((p) => p.id === 'team-kimi')?.installed).toBe(true)
+      expect(last?.every((p) => typeof p.installed === 'boolean')).toBe(true)
+    })
+  }, 30_000)
 })

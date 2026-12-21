@@ -27,14 +27,16 @@ export const decoratePresets = (
   presets: CommandPreset[]
 ): CommandPreset[] => (cliAvailability ? cliAvailability.decoratePresets(presets) : presets)
 
+const readOpenPresets = (host: CliAvailabilityHost): CommandPreset[] =>
+  host.isClosed() ? [] : host.db.listPresets()
+
 export const listPresetsWithAvailability = async (
   host: CliAvailabilityHost,
   options: { refresh?: boolean } = {}
 ): Promise<CommandPreset[]> => {
   if (!host.cliAvailability || host.isClosed()) return host.db.listPresets()
-  const presets = host.db.listPresets()
   const { presets: decorated, changed } = await host.cliAvailability.refreshPresets(
-    presets,
+    () => readOpenPresets(host),
     options
   )
   if (options.refresh && changed && !host.isClosed()) host.emitPresets()
@@ -44,8 +46,7 @@ export const listPresetsWithAvailability = async (
 // Non-blocking probe used after login PATH discovery and preset edits; returns true on change.
 export const refreshPresetAvailability = async (host: CliAvailabilityHost): Promise<boolean> => {
   if (!host.cliAvailability || host.isClosed()) return false
-  const presets = host.db.listPresets()
-  const { changed } = await host.cliAvailability.refreshPresets(presets)
+  const { changed } = await host.cliAvailability.refreshPresets(() => readOpenPresets(host))
   return changed && !host.isClosed()
 }
 
