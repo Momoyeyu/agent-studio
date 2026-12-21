@@ -96,9 +96,10 @@ export const useComposerEditor = ({
     return () => observer.disconnect()
   }, [syncLayout, textareaRef])
 
-  const syncCaret = (el: HTMLTextAreaElement) => {
-    setCaret(el.selectionStart)
-    setDismissed(false)
+  const syncCaret = (el: HTMLTextAreaElement, reopen = false) => {
+    const nextCaret = el.selectionStart
+    if (reopen || nextCaret !== caret) setDismissed(false)
+    setCaret(nextCaret)
   }
 
   const textareaHandlers = buildTextareaHandlers({
@@ -182,7 +183,7 @@ function buildTextareaHandlers({
   compositionRefs: CompositionRefs
   canSend: boolean
   mentions: { handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean }
-  syncCaret: (el: HTMLTextAreaElement) => void
+  syncCaret: (el: HTMLTextAreaElement, reopen?: boolean) => void
   setComposing: (next: boolean) => void
   setCompositionRange: (next: ComposerTextRange | null) => void
   setDismissed: (next: boolean) => void
@@ -202,8 +203,10 @@ function buildTextareaHandlers({
       setCaret(event.target.selectionStart)
       onDraftChange(event.target.value)
     },
-    onClick: (event: UIEvent<HTMLTextAreaElement>) => syncCaret(event.currentTarget),
-    onKeyUp: (event: KeyboardEvent<HTMLTextAreaElement>) => syncCaret(event.currentTarget),
+    onClick: (event: UIEvent<HTMLTextAreaElement>) => syncCaret(event.currentTarget, true),
+    onKeyUp: (event: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key !== 'Escape') syncCaret(event.currentTarget)
+    },
     onSelect: (event: UIEvent<HTMLTextAreaElement>) => syncCaret(event.currentTarget),
     onBlur: () => setDismissed(true),
     onCompositionStart: (event: CompositionEvent<HTMLTextAreaElement>) => {
@@ -221,7 +224,7 @@ function buildTextareaHandlers({
       lastCompositionEndAtRef.current = Date.now()
       setComposing(false)
       setCompositionRange(null)
-      syncCaret(event.currentTarget)
+      syncCaret(event.currentTarget, true)
     },
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) =>
       handleComposerKeyDown(event, compositionRefs, canSend, mentions, onSend),

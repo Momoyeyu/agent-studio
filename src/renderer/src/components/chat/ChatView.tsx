@@ -320,8 +320,12 @@ export const ChatView = ({
             <Button
               size="sm"
               variant="secondary"
+              aria-label="有新回复，回到底部"
               className="pointer-events-auto rounded-full shadow-popover"
-              onClick={jumpToLatest}
+              onClick={(event) => {
+                if (event.detail === 0) scrollRef.current?.focus({ preventScroll: true })
+                jumpToLatest()
+              }}
             >
               <ArrowDown />
               有新回复
