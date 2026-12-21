@@ -10,6 +10,7 @@ import {
   type RpcDeps,
   resolveTaskScope,
 } from './control-rpc.ts'
+import { readRpcErrorFields } from './rpc-error.ts'
 import type { StudioService } from './service.ts'
 
 export interface ControlServerHandle {
@@ -112,8 +113,11 @@ const handleHttpRequest = async (
     sendJson(res, 200, { ok: true, data })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    const status = /token|permissions/i.test(message) ? 401 : 400
-    sendJson(res, status, { ok: false, error: message })
+    const fields = readRpcErrorFields(error)
+    // Structured RPC errors (e.g. cli_not_installed) stay 400 even if their text mentions
+    // "token" or "permissions" (e.g. a `--dangerously-skip-permissions` wrapper command).
+    const isAuthError = fields.code === undefined && /token|permissions/i.test(message)
+    sendJson(res, isAuthError ? 401 : 400, { ok: false, error: message, ...fields })
   }
 }
 

@@ -131,6 +131,9 @@ export class RecoveryRetrier {
       this.options.emit()
       return true
     } catch (error) {
+      if (this.db.getNode(nodeId)?.status === 'starting') {
+        this.db.updateNode(nodeId, { status: 'stopped' })
+      }
       if (!this.options.isCancelled()) this.fail(nodeId, error)
       return false
     }

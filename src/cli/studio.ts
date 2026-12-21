@@ -1,4 +1,6 @@
+import { CLI_NOT_INSTALLED_CODE } from '../shared/cli-installation.ts'
 import { parseArgs } from './args.ts'
+import { StudioCliRpcError } from './client.ts'
 import { COMMANDS } from './commands/index.ts'
 import { USAGE } from './format.ts'
 
@@ -24,6 +26,15 @@ const main = async () => {
 }
 
 main().catch((error) => {
-  process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`)
+  const message = error instanceof Error ? error.message : String(error)
+  process.stderr.write(`Error: ${message}\n`)
+  if (
+    error instanceof StudioCliRpcError &&
+    error.code === CLI_NOT_INSTALLED_CODE &&
+    error.install_hint &&
+    !message.includes(error.install_hint)
+  ) {
+    process.stderr.write(`Install hint: ${error.install_hint}\n`)
+  }
   process.exitCode = 1
 })

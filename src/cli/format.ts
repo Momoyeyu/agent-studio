@@ -78,7 +78,7 @@ Usage:
   studio whoami
   studio tree
   studio tasks [--json]
-  studio list-presets
+  studio list-presets [--refresh] [--json]
   studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <m>]
                  [--mode <mode>] [--command "<cmd>"] [--cwd <dir>] [--brief <text>]
                  [--worktree [--base <ref>]]

@@ -50,6 +50,12 @@ export interface HandoffHost {
     presetRef: string | null | undefined,
     startupCommand: string | null
   ): string
+  assertCliLaunchable?(input: {
+    presetId: string
+    startupCommand: string | null
+    presets: CommandPreset[]
+    cwd?: string
+  }): Promise<void>
   staticModelFields(
     presetId: string,
     model: string | null,
@@ -210,6 +216,16 @@ export class HandoffCoordinator {
     host.pty.flushSessionCapture(initialNode.id)
     const prevNode = host.requireNode(initialNode.id)
     const plan = planHandoff(host, input, task, prevNode, handoff)
+    // Refuse switching to an uninstalled CLI before stopping the healthy predecessor or starting
+    // the agent handoff cooldown.
+    if (plan.shouldStart && host.assertCliLaunchable) {
+      await host.assertCliLaunchable({
+        presetId: plan.nextPresetId,
+        startupCommand: plan.nextStartupCmd,
+        presets: host.db.listPresets(),
+        cwd: prevNode.cwd,
+      })
+    }
     if (callerId && handoff) this.cooldowns.set(prevNode.id, Date.now())
 
     const transcriptPaths = this.findTranscripts(plan, plan.prevSessionId)
