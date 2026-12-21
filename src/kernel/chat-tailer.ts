@@ -203,6 +203,10 @@ export class TranscriptTailer {
     return this.offset
   }
 
+  readCurrentSize(): number {
+    return withReadOnlyFd(this.file.realPath, (fd) => fstatSync(fd).size) ?? this.offset
+  }
+
   // file.stat rounds unsigned 64-bit ids (Windows NTFS ino > 2^53) to float64 while BigIntStats
   // stores them signed; compare the first stat as unsigned float64 so the same inode matches.
   private matchesTrackedIdentity(st: BigIntStats): boolean {

@@ -5,6 +5,7 @@ import type {
   AgentNode,
   ChatCapability,
   ChatHistoryPage,
+  ChatSessionSegment,
   ChatSubscribeResult,
   ChatTimelineItem,
   StudioEvent,
@@ -36,6 +37,7 @@ interface NodeWatchers {
   flushTimer: NodeJS.Timeout | null
   capability: ChatCapability
   lastScreen: string
+  boundFileHint: string | null
 }
 
 export class ChatTimelineService {
@@ -83,6 +85,7 @@ export class ChatTimelineService {
         flushTimer: null,
         capability: 'unsupported',
         lastScreen: '',
+        boundFileHint: null,
       })
       state.loadOlder(DEFAULT_PAGE_SIZE)
       this.startPolling()
@@ -164,19 +167,7 @@ export class ChatTimelineService {
     const entry = this.watchers.get(state.nodeId)
     const active = state.activeSegment
     if (active) {
-      if (!state.tailer) {
-        const file = locateSegmentTranscript(this.service.db, node, active)
-        if (file) {
-          if (state.items.length === 0) {
-            const loaded = state.loadOlder(DEFAULT_PAGE_SIZE)
-            this.enqueuePending(state, loaded)
-            if (loaded.length > 0) this.scheduleFlush(state)
-          } else if (state.primeActiveSegment(active)) this.scheduleFlush(state)
-          state.attachTailer(active, file)
-          if (entry) entry.capability = 'jsonl'
-          this.watchFile(state, file)
-        }
-      }
+      this.syncTailer(node, state, active, entry)
       this.flushTailer(state)
     }
     if (entry?.capability === 'unsupported') {
@@ -186,6 +177,44 @@ export class ChatTimelineService {
       if (this.readFallbackScreen(state.nodeId, entry.capability) !== entry.lastScreen)
         this.scheduleFlush(state)
     }
+  }
+
+  private syncTailer(
+    node: AgentNode,
+    state: ChatNodeState,
+    active: ChatSessionSegment,
+    entry: NodeWatchers | undefined
+  ): void {
+    const brand = active.base_preset_id ?? active.preset_id
+    const hint =
+      brand === 'codex'
+        ? (this.service.pty.liveNodes.get(node.id)?.sessionCapture?.boundFile ?? null)
+        : null
+    const hintChanged = Boolean(hint && hint !== entry?.boundFileHint)
+    if (entry) entry.boundFileHint = hint
+    if (state.tailer && !hintChanged) return
+    const preferred = hint ? locateSegmentTranscript(this.service.db, node, active, hint) : null
+    const file =
+      preferred ?? (state.tailer ? null : locateSegmentTranscript(this.service.db, node, active))
+    if (!file || (state.tailer && file.realPath === state.activeTranscriptPath)) return
+    if (state.tailer) {
+      const tailer = state.tailer
+      const endOffset = tailer.readCurrentSize()
+      do {
+        const before = tailer.currentOffset
+        this.flushTailer(state)
+        if (tailer.currentOffset <= before) break
+      } while (tailer.currentOffset < endOffset)
+      this.closeTailer(node.id)
+    }
+    if (state.items.length === 0) {
+      const loaded = state.loadOlder(DEFAULT_PAGE_SIZE)
+      this.enqueuePending(state, loaded)
+      if (loaded.length > 0) this.scheduleFlush(state)
+    }
+    if (state.attachTailer(active, file)) this.scheduleFlush(state)
+    if (entry) entry.capability = 'jsonl'
+    this.watchFile(state, file)
   }
 
   private readFallbackScreen(nodeId: string, capability: ChatCapability): string {

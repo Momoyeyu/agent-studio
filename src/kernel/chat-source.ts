@@ -5,6 +5,7 @@ import { isSqliteChatPath, sqliteHasSession } from './chat-sqlite.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
 import type { StudioDb } from './db.ts'
 import { resolveSessionCapturePreset } from './presets.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 import { openCodeDataDirs } from './session-capture/opencode.ts'
 import { isQwenSidecar } from './session-capture/qwen.ts'
 import { locateSessionTranscripts } from './session-capture/transcripts.ts'
@@ -86,7 +87,8 @@ export const resolveSegmentPreset = (
 export const locateSegmentTranscript = (
   db: StudioDb,
   node: AgentNode,
-  segment: ChatSessionSegment
+  segment: ChatSessionSegment,
+  preferredPath?: string | null
 ): SafeTranscriptFile | null => {
   if (!segment.session_id) return null
   const { brand, preset } = resolveSegmentPreset(db, node, segment)
@@ -108,7 +110,9 @@ export const locateSegmentTranscript = (
     cwd: segment.cwd,
     sessionId: segment.session_id,
   })
+  const preferred = preferredPath ? normalizePathKey(preferredPath) : null
   for (const candidate of candidates) {
+    if (preferred && normalizePathKey(candidate) !== preferred) continue
     const isExplicitDb = explicitOpenCodeDb !== null && resolve(candidate) === explicitOpenCodeDb
     const safe = openSafeTranscriptStat(candidate, allowedRoots, isExplicitDb)
     if (!safe) continue

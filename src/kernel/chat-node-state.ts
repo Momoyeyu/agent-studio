@@ -4,11 +4,16 @@ import type {
   ChatSessionSegment,
   ChatTimelineItem,
 } from '../shared/types.ts'
+import {
+  createSegmentCursor,
+  readSegmentCursorWindow,
+  type SegmentCursor,
+} from './chat-history-cursor.ts'
 import { BranchInvalidationTracker } from './chat-invalidation.ts'
 import { OutgoingDeliveryTracker } from './chat-outgoing.ts'
-import { createChatParser, type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
+import { type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
 import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
-import { readJsonlWindowBackwards, resolveDocumentReader, TranscriptTailer } from './chat-tailer.ts'
+import { TranscriptTailer } from './chat-tailer.ts'
 import { listSessionSegments } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
 
@@ -16,45 +21,13 @@ const SEQ_BASE = 1_000_000_000
 const DEFAULT_PAGE_SIZE = 50
 const MAX_LOADED_ITEMS = 1500
 
-interface SegmentCursor {
-  segmentId: string
-  file: SafeTranscriptFile
-  brand: string
-  readDoc?: () => ParsedChatItem[]
-  beforeOffset: number
-  readUpToOffset: number
-  reachedStart: boolean
-  docItems?: ParsedChatItem[]
-}
-
 const isCompactDivider = (item: { divider?: { kind: string } } | undefined): boolean =>
   item?.divider?.kind === 'compact'
-
-const createCursor = (segment: ChatSessionSegment, file: SafeTranscriptFile): SegmentCursor => {
-  const brand = segment.base_preset_id ?? segment.preset_id
-  const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
-  const readDoc = resolveDocumentReader(file, parser, brand, segment.session_id)
-  const cursor: SegmentCursor = {
-    segmentId: segment.id,
-    file,
-    brand,
-    ...(readDoc ? { readDoc } : {}),
-    beforeOffset: file.stat.size,
-    readUpToOffset: readDoc ? 0 : file.stat.size,
-    reachedStart: !readDoc && file.stat.size === 0,
-  }
-  if (readDoc) {
-    cursor.docItems = readDoc()
-    cursor.beforeOffset = cursor.docItems.length
-    cursor.reachedStart = cursor.docItems.length === 0
-  }
-  return cursor
-}
 
 export class ChatNodeState {
   readonly itemById = new Map<string, ChatTimelineItem>()
   private readonly toolByUseId = new Map<string, ChatTimelineItem>()
-  private readonly cursors = new Map<string, SegmentCursor>()
+  private readonly cursors = new Map<string, SegmentCursor[]>()
   private readonly outgoingTracker: OutgoingDeliveryTracker
   private readonly branches = new BranchInvalidationTracker()
   readonly pendingIds = new Set<string>()
@@ -87,6 +60,12 @@ export class ChatNodeState {
     return this.segments.find((s) => s.id === this.activeSegmentId)
   }
 
+  get activeTranscriptPath(): string | undefined {
+    return this.activeSegmentId
+      ? this.cursors.get(this.activeSegmentId)?.[0]?.file.realPath
+      : undefined
+  }
+
   switchSegment(segment: ChatSessionSegment): void {
     if (this.activeSegmentId === segment.id) return
     const hadPrevious = this.activeSegmentId !== null
@@ -112,14 +91,22 @@ export class ChatNodeState {
     ])
   }
 
-  attachTailer(segment: ChatSessionSegment, file: SafeTranscriptFile): void {
-    let cursor = this.cursors.get(segment.id)
-    if (!cursor) {
-      cursor = createCursor(segment, file)
-      this.cursors.set(segment.id, cursor)
+  attachTailer(segment: ChatSessionSegment, file: SafeTranscriptFile): boolean {
+    const cursors = this.cursors.get(segment.id) ?? []
+    let cursor = cursors[0]
+    const changedFile = cursor?.file.realPath !== file.realPath
+    if (!cursor || changedFile) {
+      cursor = createSegmentCursor(segment, file)
+      // Keep unread history in previous rollouts of the same thread.
+      this.cursors.set(segment.id, [
+        cursor,
+        ...cursors.filter((previous) => previous.file.realPath !== file.realPath),
+      ])
+      this.primeCursor(segment, cursor)
     }
     const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
     this.tailer = new TranscriptTailer(file, parser, cursor.readUpToOffset, cursor.readDoc)
+    return changedFile
   }
 
   private enqueuePending(item: ChatTimelineItem): void {
@@ -203,12 +190,7 @@ export class ChatNodeState {
     }
   }
 
-  primeActiveSegment(segment: ChatSessionSegment): boolean {
-    if (this.cursors.has(segment.id)) return false
-    const node = this.service.db.getNode(this.nodeId)
-    if (!node) return false
-    const cursor = this.getCursor(node, segment)
-    if (!cursor) return false
+  private primeCursor(segment: ChatSessionSegment, cursor: SegmentCursor): void {
     const batches: ParsedChatItem[][] = []
     let count = 0
     while (count < DEFAULT_PAGE_SIZE && !cursor.reachedStart && batches.length < 3) {
@@ -218,7 +200,6 @@ export class ChatNodeState {
       count += items.length
     }
     for (const batch of batches) this.appendParsed(segment, batch)
-    return true
   }
 
   loadOlder(limit: number): ChatTimelineItem[] {
@@ -229,15 +210,17 @@ export class ChatNodeState {
     let total = 0
     for (const segment of [...this.segments].reverse()) {
       if (total >= limit) break
-      const cursor = this.getCursor(node, segment)
-      if (!cursor) continue
-      let windows = 0
-      while (total < limit && !cursor.reachedStart && windows < 3) {
-        windows += 1
-        const items = this.readCursorWindow(cursor)
-        if (items.length === 0) break
-        batches.push({ segment, items })
-        total += items.length
+      for (const cursor of this.getCursors(node, segment)) {
+        let windows = 0
+        while (total < limit && !cursor.reachedStart && windows < 3) {
+          windows += 1
+          const items = this.readCursorWindow(cursor)
+          if (items.length === 0) break
+          batches.push({ segment, items })
+          total += items.filter(
+            (item) => !this.itemById.has(`${segment.id}:${item.sourceId}`)
+          ).length
+        }
       }
     }
     batches.reverse()
@@ -264,41 +247,26 @@ export class ChatNodeState {
     return initial ? this.items : visible
   }
 
-  private getCursor(node: AgentNode, segment: ChatSessionSegment): SegmentCursor | null {
+  private getCursors(node: AgentNode, segment: ChatSessionSegment): SegmentCursor[] {
     const cached = this.cursors.get(segment.id)
     if (cached) return cached
     const file = locateSegmentTranscript(this.service.db, node, segment)
-    if (!file) return null
-    const cursor = createCursor(segment, file)
-    this.cursors.set(segment.id, cursor)
-    return cursor
+    if (!file) return []
+    const cursors = [createSegmentCursor(segment, file)]
+    this.cursors.set(segment.id, cursors)
+    return cursors
   }
 
   private readCursorWindow(cursor: SegmentCursor): ParsedChatItem[] {
-    if (cursor.readDoc) {
-      const all = cursor.docItems ?? []
-      const end = cursor.beforeOffset
-      const start = Math.max(0, end - DEFAULT_PAGE_SIZE * 2)
-      cursor.beforeOffset = start
-      cursor.reachedStart = start === 0
-      return all.slice(start, end)
-    }
-    const win = readJsonlWindowBackwards(
-      cursor.file.realPath,
-      cursor.beforeOffset,
-      createChatParser(cursor.brand)
-    )
-    cursor.beforeOffset = win.nextOffset
-    cursor.reachedStart = win.reachedStart
-    return this.branches.pruneWindow(cursor.segmentId, win.items)
+    const items = readSegmentCursorWindow(cursor, DEFAULT_PAGE_SIZE)
+    return cursor.readDoc ? items : this.branches.pruneWindow(cursor.segmentId, items)
   }
 
   private hasMoreOnDisk(): boolean {
     const node = this.service.db.getNode(this.nodeId)
     if (!node) return false
     for (const segment of [...this.segments].reverse()) {
-      const cursor = this.getCursor(node, segment)
-      if (cursor && !cursor.reachedStart) return true
+      if (this.getCursors(node, segment).some((cursor) => !cursor.reachedStart)) return true
     }
     return false
   }
