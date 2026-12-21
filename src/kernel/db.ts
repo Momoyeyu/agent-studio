@@ -895,6 +895,15 @@ export class StudioDb {
     )
   }
 
+  // Called only during locked kernel startup, before the live delivery queues exist.
+  failPendingMessagesFromPreviousKernel(): void {
+    this.prepare(
+      `UPDATE messages SET delivery = 'failed', delivered_at = NULL
+       WHERE delivery = 'pending' AND kind <> 'system'
+         AND id NOT IN (SELECT message_id FROM pending_handoffs)`
+    ).run()
+  }
+
   listMessages(taskId: string, nodeId: string): StudioMessage[] {
     return (
       this.prepare(
