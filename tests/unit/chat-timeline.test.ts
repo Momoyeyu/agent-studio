@@ -6,11 +6,13 @@ import {
   rmSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as chatSource from '../../src/kernel/chat-source.ts'
 import { ChatTimelineService } from '../../src/kernel/chat-timeline.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import {
@@ -18,6 +20,7 @@ import {
   recordHandoffSegment,
 } from '../../src/kernel/db-session-segments.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import {
   type LocalChatEcho,
@@ -42,35 +45,40 @@ afterEach(() => {
   vi.useRealTimers()
   for (const db of openDbs.splice(0)) db.close()
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  vi.restoreAllMocks()
 })
 
 const claudeUser = (uuid: string, text: string) =>
   `${JSON.stringify({ type: 'user', uuid, timestamp: TS, message: { role: 'user', content: text } })}\n`
 
-const createHarness = async (brand: 'claude' | 'kimi' = 'claude') => {
+const createHarness = async (brand: 'claude' | 'kimi' | 'codex' = 'claude') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-timeline-'))
   tempDirs.push(rootDir)
   const sandboxHome = join(rootDir, 'sandbox-home')
   const claudeConfig = join(rootDir, 'sandbox-claude')
   const kimiHome = join(rootDir, 'sandbox-kimi')
+  const codexHome = join(rootDir, 'sandbox-codex')
   mkdirSync(sandboxHome, { recursive: true })
   mkdirSync(claudeConfig, { recursive: true })
   mkdirSync(kimiHome, { recursive: true })
+  mkdirSync(codexHome, { recursive: true })
 
   const db = new StudioDb(':memory:')
   openDbs.push(db)
-  const env: Record<string, string> =
-    brand === 'kimi'
-      ? { HOME: sandboxHome, KIMI_CODE_HOME: kimiHome }
-      : { HOME: sandboxHome, CLAUDE_CONFIG_DIR: claudeConfig }
+  const envByBrand = {
+    kimi: { KIMI_CODE_HOME: kimiHome },
+    claude: { CLAUDE_CONFIG_DIR: claudeConfig },
+    codex: { CODEX_HOME: codexHome },
+  }
+  const env = { HOME: sandboxHome, ...envByBrand[brand] }
+  const presetId = `test-${brand}`
   db.upsertPreset({
-    id: brand === 'kimi' ? 'test-kimi' : 'test-claude',
+    id: presetId,
     base_preset_id: brand,
-    display_name: brand === 'kimi' ? 'Test Kimi' : 'Test Claude',
+    display_name: `Test ${brand}`,
     command: 'echo',
     env,
   })
-  const presetId = brand === 'kimi' ? 'test-kimi' : 'test-claude'
   const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
   pty.start = async () => {}
   const service = new StudioService(db, pty, {
@@ -110,7 +118,7 @@ const createHarness = async (brand: 'claude' | 'kimi' = 'claude') => {
     ensureNodeSessionSegment(db.db, { ...node, session_id: sessionId })
     return service.requireNode(root.id)
   }
-  return { db, root, timeline, events, transcriptPath, bindSession, claudeConfig }
+  return { db, root, timeline, events, transcriptPath, bindSession, claudeConfig, codexHome, pty }
 }
 
 const tick = async (ms: number) => {
@@ -118,6 +126,101 @@ const tick = async (ms: number) => {
 }
 
 describe('ChatTimelineService', () => {
+  it('switches twice to the verified live Codex rollout without changing the segment', async () => {
+    const locate = vi.spyOn(chatSource, 'locateSegmentTranscript')
+    const { root, timeline, events, bindSession, codexHome, pty } = await createHarness('codex')
+    const node = bindSession(SESSION_A)
+    const rollout = (second: string, session = SESSION_A) =>
+      join(codexHome, 'sessions', `rollout-2026-12-14T10-00-${second}-${session}.jsonl`)
+    const meta = (session = SESSION_A) =>
+      `${JSON.stringify({ type: 'session_meta', payload: { id: session, cwd: node.cwd } })}\n`
+    const user = (id: string, text: string) =>
+      `${JSON.stringify({
+        type: 'response_item',
+        timestamp: TS,
+        payload: { type: 'message', id, role: 'user', content: [{ type: 'input_text', text }] },
+      })}\n`
+    const source = rollout('00')
+    mkdirSync(dirname(source), { recursive: true })
+    const seed = Array.from({ length: 110 }, (_, i) =>
+      user(`u-${i}`, `old-${i} ${'x'.repeat(22000)}`)
+    )
+    writeFileSync(source, meta() + seed.join(''))
+    let boundFile = source
+    pty.liveNodes.set(root.id, {
+      sessionCapture: {
+        get boundFile() {
+          return boundFile
+        },
+      },
+    } as unknown as LiveNode)
+    const subscribed = await timeline.subscribe(root.id)
+    expect(subscribed.page.items).toHaveLength(50)
+    const segment = subscribed.segments[0]?.id
+    const initialLocates = locate.mock.calls.length
+    await tick(3000)
+    expect(locate).toHaveBeenCalledTimes(initialLocates)
+    events.length = 0
+
+    // A wrong-thread hint must not replace the currently verified transcript.
+    const foreign = rollout('01', SESSION_B)
+    writeFileSync(foreign, meta(SESSION_B) + user('foreign', 'foreign'))
+    boundFile = foreign
+    await tick(750)
+    expect(events).toEqual([])
+    if (process.platform !== 'win32') {
+      const outside = join(dirname(codexHome), 'foreign-rollout.jsonl')
+      writeFileSync(outside, meta() + user('escape', 'outside root'))
+      const escaped = rollout('01')
+      symlinkSync(outside, escaped)
+      boundFile = escaped
+      await tick(750)
+      expect(events).toEqual([])
+    }
+
+    const second = rollout('02')
+    writeFileSync(second, meta() + seed.at(-1) + user('new-1', 'new-1'))
+    const oldBatch = Array.from({ length: 12 }, (_, index) =>
+      user(`last-old-${index}`, `last-old-${index} ${'z'.repeat(200000)}`)
+    )
+    appendFileSync(source, oldBatch.join(''))
+    const future = new Date(Date.now() + 60_000)
+    utimesSync(source, future, future)
+    boundFile = second
+    await tick(750)
+
+    appendFileSync(source, user('stale', 'stale old rollout'))
+    appendFileSync(second, user('new-2', 'new-2'))
+    await tick(750)
+    const third = rollout('03')
+    writeFileSync(
+      third,
+      meta() + user('new-1', 'new-1') + user('new-2', 'new-2') + user('new-3', 'new-3')
+    )
+    boundFile = third
+    await tick(750)
+    appendFileSync(third, user('new-4', 'new-4'))
+    await tick(750)
+    const settledLocates = locate.mock.calls.length
+    await tick(3000)
+    expect(locate).toHaveBeenCalledTimes(settledLocates)
+
+    const page = await timeline.history(root.id, undefined, 200)
+    const older = await timeline.history(root.id, page.oldest_seq ?? undefined, 200)
+    const all = [...older.items, ...page.items]
+    expect(all).toHaveLength(126)
+    expect(new Set(all.map((item) => item.id)).size).toBe(126)
+    expect(all.every((item) => item.segment_id === segment)).toBe(true)
+    expect(all.map((item) => item.text.split(' ')[0])).toEqual([
+      ...Array.from({ length: 110 }, (_, i) => `old-${i}`),
+      ...Array.from({ length: 12 }, (_, i) => `last-old-${i}`),
+      'new-1',
+      'new-2',
+      'new-3',
+      'new-4',
+    ])
+  })
+
   it('reports waiting before a transcript exists, then pages history backwards', async () => {
     const { root, timeline, transcriptPath, bindSession } = await createHarness()
     const waiting = await timeline.subscribe(root.id)
