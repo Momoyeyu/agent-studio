@@ -10,7 +10,9 @@ import {
   attachInstallOutputCapture,
   buildCliInstallEnv,
   buildCliInstallSpawn,
+  killPosixInstallGroup,
   MAX_INSTALL_CAPTURE_CHARS,
+  summarizeInstallOutput,
 } from '../../src/kernel/cli-install-process.ts'
 import {
   CLI_INSTALL_INVALID_ACTION_CODE,
@@ -18,8 +20,6 @@ import {
   CLI_INSTALL_UNSUPPORTED_CODE,
   CliInstaller,
   type CliInstallerDeps,
-  killPosixInstallGroup,
-  summarizeInstallOutput,
 } from '../../src/kernel/cli-installer.ts'
 import { findCliExecutable } from '../../src/kernel/cli-probe.ts'
 import type { CliInstallJob, CommandPreset } from '../../src/shared/types.ts'
@@ -675,6 +675,7 @@ describe('CliInstaller lifecycle', () => {
     })
     const jobs = new Map<string, boolean>([['codex', true]])
     const { installer, calls, setNow } = makeHarness({
+      killGraceMs: 10,
       refreshAvailability: async () => {
         await gate
         return [{ id: 'codex', installed: jobs.get('codex') } as unknown as CommandPreset]
@@ -781,5 +782,182 @@ describe('CliInstaller lifecycle', () => {
     expect(refreshAvailability).not.toHaveBeenCalled()
     expect(broadcasts).toHaveLength(1)
     await expect(installer.start({ id: 'gemini' })).rejects.toThrow(/shutting down/i)
+  })
+
+  it('rejects start() without spawning when dispose() runs during the default-action probe', async () => {
+    let releaseProbe = () => {}
+    const probeGate = new Promise<boolean>((r) => {
+      releaseProbe = () => r(false)
+    })
+    const { installer, spawn, broadcasts } = makeHarness({ isPresetInstalled: () => probeGate })
+    const starting = installer.start({ id: 'claude' })
+    const rejection = expect(starting).rejects.toThrow(/shutting down/i)
+    await installer.dispose()
+    releaseProbe()
+    await rejection
+    await flush()
+    expect(spawn).not.toHaveBeenCalled()
+    expect(broadcasts).toEqual([])
+    expect(installer.list()).toEqual([])
+  })
+
+  it('rejects start() without spawning when dispose() runs while awaiting an in-flight finalize', async () => {
+    let releaseRefresh = () => {}
+    const refreshGate = new Promise<void>((r) => {
+      releaseRefresh = r
+    })
+    const { installer, calls, spawn, broadcasts } = makeHarness({
+      refreshAvailability: async () => {
+        await refreshGate
+        return []
+      },
+    })
+    await installer.start({ id: 'claude', action: 'install' })
+    await flush()
+    expect(spawn).toHaveBeenCalledTimes(1)
+    calls[0]?.child.close(0)
+    await flush()
+    const restarting = installer.start({ id: 'claude', action: 'update' })
+    const rejection = expect(restarting).rejects.toThrow(/shutting down/i)
+    await installer.dispose()
+    releaseRefresh()
+    await rejection
+    await flush()
+    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(broadcasts.map((b) => b.status)).toEqual(['running'])
+  })
+
+  it('aborts before spawn and records shutdown when closing begins during PATH discovery', async () => {
+    let closed = false
+    let releasePath = () => {}
+    const pathGate = new Promise<string>((r) => {
+      releasePath = () => r('/late/bin')
+    })
+    const { installer, spawn, broadcasts } = makeHarness({
+      isClosed: () => closed,
+      getUserPath: () => pathGate,
+    })
+    await installer.start({ id: 'qwen', action: 'install' })
+    closed = true
+    releasePath()
+    await flush()
+    expect(spawn).not.toHaveBeenCalled()
+    expect(broadcasts.map((b) => b.status)).toEqual(['running'])
+    expect(installer.list()[0]?.status).toBe('failed')
+    expect(installer.list()[0]?.error).toMatch(/shutting down/i)
+  })
+
+  it('clears the install timeout on exit so a slow stdio drain past the deadline still succeeds', async () => {
+    vi.useFakeTimers()
+    const killPosixGroup = vi.fn()
+    const { installer, calls, broadcasts, jobs } = makeHarness({
+      timeoutMs: 300_000,
+      stdioDrainMs: 5_000,
+      killPosixGroup,
+    })
+    jobs.set('codex', true)
+    await installer.start({ id: 'codex', action: 'install' })
+    await vi.advanceTimersByTimeAsync(299_000)
+    const child = calls[0]?.child
+    child?.emit('exit', 0, null)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(killPosixGroup).not.toHaveBeenCalled()
+    expect(broadcasts).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(child?.stdout.destroyed).toBe(true)
+    expect(broadcasts.at(-1)).toMatchObject({ preset_id: 'codex', status: 'succeeded' })
+    expect(killPosixGroup).not.toHaveBeenCalled()
+  })
+
+  it('follows three overlapping forced refreshes to the newest preset status', async () => {
+    const { CliAvailability } = await import('../../src/kernel/cli-availability.ts')
+    const bin = makeDir()
+    writeExecutable(bin, 'claude')
+    const gates: Array<() => void> = []
+    const paths = ['', '', bin]
+    let forcedCalls = 0
+    const availability = new CliAvailability({
+      getUserPath: (opts) => {
+        if (!opts?.force) return Promise.resolve('')
+        const index = forcedCalls++
+        return new Promise<string>((resolve) => {
+          gates.push(() => resolve(paths[index] ?? ''))
+        })
+      },
+      env: () => ({ PATH: '' }),
+      platform: process.platform,
+    })
+    const claude = {
+      id: 'claude',
+      base_preset_id: null,
+      display_name: 'Claude Code',
+      command: 'claude',
+      args: [],
+      env: {},
+      is_builtin: true,
+      created_at: 0,
+      updated_at: 0,
+    } satisfies CommandPreset
+    await availability.refreshPresets([claude])
+    expect(availability.decoratePresets([claude])[0]?.installed).toBe(false)
+
+    const first = availability.refreshPresets([claude], { refresh: true })
+    const second = availability.refreshPresets([claude], { refresh: true })
+    gates[0]?.()
+    await flush()
+    const third = availability.refreshPresets([claude], { refresh: true })
+    gates[1]?.()
+    await flush()
+    gates[2]?.()
+    const [r1, r2, r3] = await Promise.all([first, second, third])
+    expect(r3.presets[0]?.installed).toBe(true)
+    expect(r2.presets[0]?.installed).toBe(true)
+    expect(r1.presets[0]?.installed).toBe(true)
+  })
+
+  it('uses the shutdown error and skips Skill sync when closing begins during post-install refresh', async () => {
+    let closed = false
+    let releaseRefresh = () => {}
+    const refreshGate = new Promise<void>((r) => {
+      releaseRefresh = r
+    })
+    const { installer, calls, broadcasts, syncRuntime } = makeHarness({
+      isClosed: () => closed,
+      // Mirrors `readOpenPresets` returning [] once the service is closing.
+      refreshAvailability: async () => {
+        await refreshGate
+        return []
+      },
+    })
+    await installer.start({ id: 'claude', action: 'install' })
+    await flush()
+    calls[0]?.child.close(0)
+    await flush()
+    closed = true
+    releaseRefresh()
+    await flush()
+    await flush()
+    expect(syncRuntime).not.toHaveBeenCalled()
+    expect(broadcasts.map((b) => b.status)).toEqual(['running'])
+    expect(installer.list()[0]?.status).toBe('failed')
+    expect(installer.list()[0]?.error).toMatch(/shutting down/i)
+    expect(installer.list()[0]?.error).not.toMatch(/not detected on PATH/i)
+  })
+
+  it('keeps started_at strictly increasing across same-millisecond retries of one preset', async () => {
+    const { installer, calls, broadcasts } = makeHarness({ killGraceMs: 10 })
+    const first = await installer.start({ id: 'codex', action: 'install' })
+    await flush()
+    calls[0]?.child.close(1)
+    await vi.waitFor(() => expect(broadcasts).toHaveLength(2))
+    const second = await installer.start({ id: 'codex', action: 'install' })
+    await flush()
+    calls[1]?.child.close(1)
+    await vi.waitFor(() => expect(broadcasts).toHaveLength(4))
+    const third = await installer.start({ id: 'codex', action: 'install' })
+    const other = await installer.start({ id: 'qwen', action: 'install' })
+    expect([first.started_at, second.started_at, third.started_at]).toEqual([1_000, 1_001, 1_002])
+    expect(other.started_at).toBe(1_000)
+    await installer.dispose()
   })
 })
