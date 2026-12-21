@@ -8,6 +8,7 @@ export interface LocalChatEcho {
   sent_at: number
   status: ChatEchoStatus
   afterSeq?: number
+  afterItemId?: string
 }
 
 export const ECHO_CLOCK_TOLERANCE_MS = 5_000
@@ -77,6 +78,11 @@ export const reconcileChatEchoes = (
 
   if (nextEchoes.length === 0) return finalize(stableEchoes)
 
+  const echoAnchors = nextEchoes.map(
+    (echo) =>
+      echo.afterSeq ??
+      (echo.afterItemId ? items.find((item) => item.id === echo.afterItemId)?.seq : undefined)
+  )
   const consumedEchoIndexes = new Set<number>()
   const userItems = items
     .filter((item) => item.kind === 'user' && !matchedItemIds.has(item.id))
@@ -86,7 +92,8 @@ export const reconcileChatEchoes = (
     const candidates: number[] = []
     for (const [index, echo] of nextEchoes.entries()) {
       if (consumedEchoIndexes.has(index)) continue
-      if (echo.afterSeq !== undefined && item.seq <= echo.afterSeq) continue
+      const anchor = echoAnchors[index]
+      if (anchor !== undefined && item.seq <= anchor) continue
       if (!isEchoTimestampMatch(echo.sent_at, item.created_at, now)) continue
       if (isEchoTextMatch(echo.text, item.text, item.truncated === true)) candidates.push(index)
     }
