@@ -64,8 +64,7 @@ export const whoami = (ctx: CallerContext, { service }: RpcDeps) => {
   if (!caller) throw new Error('node.whoami requires a node token')
   const task = service.db.getTask(caller.task_id)
   if (!task) throw new Error(`Task not found: ${caller.task_id}`)
-  const project = service.db.getProject(task.project_id)
-  if (!project) throw new Error(`Project not found: ${task.project_id}`)
+  const project = task.project_id === null ? null : service.requireProject(task.project_id)
   const parent = caller.parent_id ? service.db.getNode(caller.parent_id) : null
   const children = service.db.listChildren(caller.id)
   const present = (node: AgentNode) => service.pty.presentNode(node)

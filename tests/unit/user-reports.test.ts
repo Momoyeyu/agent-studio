@@ -140,7 +140,7 @@ describe('User reports persistence & contracts', () => {
       ).toEqual({ n: 0 })
       expect(service.listUserReports(t2.task.id).items).toHaveLength(1)
 
-      await service.deleteProject(project.id)
+      await service.deleteProject(project.id, true)
       expect(db.db.prepare('SELECT COUNT(*) AS n FROM reports').get()).toEqual({ n: 0 })
       expect(db.db.prepare('SELECT COUNT(*) AS n FROM report_read_states').get()).toEqual({ n: 0 })
     } finally {

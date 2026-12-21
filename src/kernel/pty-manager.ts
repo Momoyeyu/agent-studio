@@ -213,9 +213,9 @@ export class PtyManager {
     })
   }
 
-  peek(node: AgentNode, lines: number, rootDir?: string | null): string {
+  peek(node: AgentNode, lines: number, storageDir?: string | null): string {
     if (this.liveNodes.has(node.id)) return this.getRenderedScreen(node.id, lines)
-    return this.output.peekLog(node, lines, rootDir)
+    return this.output.peekLog(node, lines, storageDir)
   }
 
   sendKeys(
