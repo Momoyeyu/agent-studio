@@ -75,6 +75,8 @@ const envKeys = [
   'NO_COLOR',
   'AGENT_STUDIO_NODE_ID',
   'AGENT_STUDIO_TASK_ID',
+  'AGENT_STUDIO_PROJECT_ID',
+  'AGENT_STUDIO_PROJECT_DIRS',
   'AGENT_STUDIO_MASTER_TOKEN',
 ]
 console.log(
@@ -82,6 +84,7 @@ console.log(
 )
 console.log(`RESUME_ARG[${name}]=${resumeArg ?? '<none>'}`)
 console.log(`SESSION_ID_ARG[${name}]=${sessionIdArg ?? '<none>'}`)
+console.log(`CWD_CHECK[${name}]=${process.cwd()}`)
 
 const transcriptDir = () => {
   const configDir = process.env.CLAUDE_CONFIG_DIR
