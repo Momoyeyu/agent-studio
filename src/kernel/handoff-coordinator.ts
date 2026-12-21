@@ -21,6 +21,7 @@ import {
 } from './handoff-plan.ts'
 import { clearPendingHandoff, savePendingHandoff } from './handoff-recovery.ts'
 import type { PtyManager } from './pty-manager.ts'
+import { readRpcErrorFields } from './rpc-error.ts'
 import { locateSessionTranscripts } from './session-capture.ts'
 import { closeForeignOpenSegments } from './session-conflict.ts'
 
@@ -203,7 +204,7 @@ export class HandoffCoordinator {
       reason: null,
       updated_at: Date.now(),
     }
-    this.deliver(state, msg.id)
+    void this.deliver(state, msg.id)
     return state
   }
 
@@ -338,11 +339,11 @@ export class HandoffCoordinator {
       reason: null,
       updated_at: Date.now(),
     }
-    this.deliver(nextState, msg.id)
+    void this.deliver(nextState, msg.id)
     return nextState
   }
 
-  private deliver(state: NodeHandoffState, messageId: string) {
+  private async deliver(state: NodeHandoffState, messageId: string) {
     const { host } = this
     this.setState(state)
     const updateIfCurrent = (patch: Partial<NodeHandoffState>) => {
@@ -351,7 +352,9 @@ export class HandoffCoordinator {
       this.setState({ ...current, ...patch, updated_at: Date.now() })
     }
     const settle = (status: 'delivered' | 'failed', error?: unknown) => {
-      if (status === 'delivered') clearPendingHandoff(host.db, state.node_id, messageId)
+      if (status === 'delivered' || readRpcErrorFields(error).code === 'pasted_before_blocker') {
+        clearPendingHandoff(host.db, state.node_id, messageId)
+      }
       try {
         host.db.setMessageDelivery(messageId, status)
         host.emit.nodes(state.task_id)
@@ -367,8 +370,8 @@ export class HandoffCoordinator {
       updateIfCurrent({ status: 'failed', reason: message })
     }
 
-    void host.pty
-      .submitPrompt(state.node_id, state.prompt, {
+    try {
+      const delivery = await host.pty.submitPrompt(state.node_id, state.prompt, {
         readyTimeoutMs: 60000,
         strictReady: true,
         settleMs: 1000,
@@ -387,9 +390,9 @@ export class HandoffCoordinator {
         onDelivered: () => settle('delivered'),
         onFailed: (error) => settle('failed', error),
       })
-      .then((delivery) => {
-        if (delivery === 'delivered') settle('delivered')
-      })
-      .catch((error) => settle('failed', error))
+      if (delivery === 'delivered') settle('delivered')
+    } catch (error) {
+      settle('failed', error)
+    }
   }
 }
