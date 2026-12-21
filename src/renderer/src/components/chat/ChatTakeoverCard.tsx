@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, cn, IconButton } from '@/ui'
 import type { NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { canFocusWorkspaceElement, hasOpenWorkspacePopup } from '../../view-focus.ts'
 import { TERMINAL_FONT_FAMILY } from '../terminal-font.ts'
 import { readTerminalTheme } from '../terminal-session.ts'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
@@ -116,23 +117,13 @@ interface ChatTakeoverCardProps {
   onResolved: () => void
 }
 
-export const ChatTakeoverCard = ({
-  nodeId,
-  interaction,
-  onOpenTerminal,
-  onResolved,
-}: ChatTakeoverCardProps) => {
-  const [dismissedId, setDismissedId] = useState<string | null>(null)
-  const [tall, setTall] = useState(false)
+const useTakeoverResolution = (
+  interactionId: string | null,
+  setDismissedId: (id: string | null) => void,
+  onResolved: () => void
+) => {
   const [justResolved, setJustResolved] = useState(false)
   const seenInteractionIdRef = useRef<string | null>(null)
-  const hostRef = useRef<HTMLDivElement | null>(null)
-  const scrollRef = useRef<HTMLDivElement | null>(null)
-  const focusRef = useRef<HTMLDivElement | null>(null)
-
-  const interactionId = interaction?.id ?? null
-  const collapsed = !interaction || dismissedId === interactionId
-
   useEffect(() => {
     if (interactionId && interactionId !== seenInteractionIdRef.current) {
       seenInteractionIdRef.current = interactionId
@@ -143,23 +134,70 @@ export const ChatTakeoverCard = ({
       seenInteractionIdRef.current = null
       setDismissedId(null)
       setJustResolved(true)
+      const focusAtResolution = document.activeElement
+      let focusMoved = false
+      const onFocusIn = () => {
+        focusMoved = true
+      }
+      document.addEventListener('focusin', onFocusIn, { once: true })
       const timer = window.setTimeout(() => {
+        document.removeEventListener('focusin', onFocusIn)
         setJustResolved(false)
-        onResolved()
+        if (
+          !focusMoved &&
+          (!focusAtResolution || focusAtResolution === document.body) &&
+          document.activeElement === focusAtResolution &&
+          document.hasFocus() &&
+          !hasOpenWorkspacePopup()
+        )
+          onResolved()
       }, 1500)
-      return () => window.clearTimeout(timer)
+      return () => {
+        window.clearTimeout(timer)
+        document.removeEventListener('focusin', onFocusIn)
+      }
     }
-  }, [interactionId, onResolved])
+  }, [interactionId, onResolved, setDismissedId])
+  return justResolved
+}
 
-  useTakeoverMirror(nodeId, !collapsed, hostRef, scrollRef)
-
+const useFocusTakeover = (
+  interactionId: string | null,
+  focusRef: React.RefObject<HTMLDivElement | null>
+) => {
   useEffect(() => {
-    if (collapsed || !interactionId) return
+    if (!interactionId) return
+    const previous = document.activeElement
     const frame = requestAnimationFrame(() => {
-      if (!isTypingElsewhere()) focusRef.current?.focus()
+      const target = focusRef.current
+      if (
+        previous === document.activeElement &&
+        !isTypingElsewhere() &&
+        !hasOpenWorkspacePopup() &&
+        canFocusWorkspaceElement(target)
+      )
+        target.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [collapsed, interactionId])
+  }, [interactionId, focusRef])
+}
+
+export const ChatTakeoverCard = ({
+  nodeId,
+  interaction,
+  onOpenTerminal,
+  onResolved,
+}: ChatTakeoverCardProps) => {
+  const [dismissedId, setDismissedId] = useState<string | null>(null)
+  const [tall, setTall] = useState(false)
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const focusRef = useRef<HTMLDivElement | null>(null)
+  const interactionId = interaction?.id ?? null
+  const collapsed = !interaction || dismissedId === interactionId
+  const justResolved = useTakeoverResolution(interactionId, setDismissedId, onResolved)
+  useTakeoverMirror(nodeId, !collapsed, hostRef, scrollRef)
+  useFocusTakeover(collapsed ? null : interactionId, focusRef)
 
   if (!interaction && !justResolved) return null
 
@@ -253,7 +291,7 @@ export const ChatTakeoverCard = ({
             tall ? 'h-[340px]' : 'h-[180px]'
           )}
         >
-          <div ref={hostRef} className="w-fit min-w-full" />
+          <div ref={hostRef} data-chat-takeover="" className="w-fit min-w-full" />
         </div>
       </div>
     </div>
