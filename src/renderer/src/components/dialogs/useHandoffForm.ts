@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { formatErrorMessage } from '@/ui'
+import { useEffect, useMemo, useState } from 'react'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import {
@@ -11,6 +10,12 @@ import {
   resolveHandoffSourceSessionId,
 } from '../../handoff-form.ts'
 import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
+import {
+  getPresetAvailability,
+  isLaunchBlockedByInstall,
+  orderPresetsForPicker,
+} from '../../preset-availability.ts'
+import { useLaunchError } from '../PresetInstallHint.tsx'
 
 const useHandoffHistoryProbe = (node: AgentNode) => {
   const baseHistory = useMemo<HandoffHistoryInput>(
@@ -71,10 +76,15 @@ export const useHandoffForm = ({
   const [sessionId, setSessionId] = useState('')
   const [note, setNote] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [error, setError] = useState('')
+  const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
 
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
+  const displayedPreset = selectedPreset ?? orderPresetsForPicker(presets)[0]
+  const presetInstallBlocked = isLaunchBlockedByInstall(
+    displayedPreset ? getPresetAvailability(displayedPreset) : undefined,
+    false
+  )
   const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
   const { baseHistory, terminalSnapshot, checkingHistory } = useHandoffHistoryProbe(node)
 
@@ -94,13 +104,13 @@ export const useHandoffForm = ({
     )
   }, [checkingHistory, baseHistory, terminalSnapshot, sessionId])
 
-  const submitDisabled = busy || checkingHistory || Boolean(handoffBoundaryError)
-  const clearError = useCallback(() => setError(''), [])
+  const submitDisabled =
+    busy || checkingHistory || Boolean(handoffBoundaryError) || presetInstallBlocked
 
   const selectPreset = (nextId: string) => {
     setPresetId(nextId)
     setModel(resolveHandoffInitialModel(node, nextId))
-    setError('')
+    clearError()
     if (nextId !== node.preset_id && currentSessionId && sessionId.trim() === currentSessionId) {
       setSessionId('')
     }
@@ -109,7 +119,7 @@ export const useHandoffForm = ({
   const runSubmit = async () => {
     if (submitDisabled) return
     setBusy(true)
-    setError('')
+    clearError()
     try {
       await onSubmit(
         buildHandoffSubmit({
@@ -122,7 +132,7 @@ export const useHandoffForm = ({
       )
       onClose()
     } catch (err) {
-      setError(formatErrorMessage(err))
+      captureError(err)
       setBusy(false)
     }
   }
@@ -135,6 +145,7 @@ export const useHandoffForm = ({
     note,
     advancedOpen,
     error,
+    installHint,
     busy,
     submitDisabled,
     handoffBoundaryError,

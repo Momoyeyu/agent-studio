@@ -1,9 +1,45 @@
 import { useEffect, useId, useState } from 'react'
-import { Button, ErrorAlert, Field, formatErrorMessage, Input, Modal } from '@/ui'
+import { Button, Field, Input, Modal } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
+
+const TaskIdentityFields = ({
+  nameId,
+  rootNameId,
+  name,
+  rootName,
+  onNameChange,
+  onRootNameChange,
+}: {
+  nameId: string
+  rootNameId: string
+  name: string
+  rootName: string
+  onNameChange: (value: string) => void
+  onRootNameChange: (value: string) => void
+}) => (
+  <div className="grid grid-cols-2 gap-3.5">
+    <Field label="任务名称" htmlFor={nameId} required>
+      <Input
+        id={nameId}
+        placeholder="任务名称"
+        value={name}
+        onChange={(e) => onNameChange(e.target.value)}
+      />
+    </Field>
+    <Field label="首个 Agent 名称" htmlFor={rootNameId}>
+      <Input
+        id={rootNameId}
+        placeholder="worker"
+        value={rootName}
+        onChange={(e) => onRootNameChange(e.target.value)}
+      />
+    </Field>
+  </div>
+)
 
 export const TaskDialog = ({
   open,
@@ -31,7 +67,7 @@ export const TaskDialog = ({
   const defaultPreset = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
   const [name, setName] = useState('')
   const [rootName, setRootName] = useState('worker')
-  const [error, setError] = useState('')
+  const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
   const config = useLaunchConfig(presets, { presetId: defaultPreset, permissionMode: 'auto' })
   const {
@@ -55,15 +91,15 @@ export const TaskDialog = ({
       setRootName('worker')
       setSessionId('')
       setStartupCommand('')
-      setError('')
+      clearError()
     }
-  }, [open, defaultPreset, setPresetId, setSessionId, setStartupCommand])
+  }, [open, defaultPreset, setPresetId, setSessionId, setStartupCommand, clearError])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (ime.isBlocked() || !name.trim() || busy) return
+    if (ime.isBlocked() || !name.trim() || busy || config.presetInstallBlocked) return
     setBusy(true)
-    setError('')
+    clearError()
     try {
       await onCreate({
         name: name.trim(),
@@ -81,7 +117,7 @@ export const TaskDialog = ({
       setSessionId('')
       setStartupCommand('')
     } catch (err) {
-      setError(formatErrorMessage(err))
+      captureError(err)
     } finally {
       setBusy(false)
     }
@@ -99,39 +135,34 @@ export const TaskDialog = ({
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
             取消
           </Button>
-          <Button type="submit" form={formId} loading={busy} disabled={!name.trim()}>
+          <Button
+            type="submit"
+            form={formId}
+            loading={busy}
+            disabled={!name.trim() || config.presetInstallBlocked}
+          >
             创建任务
           </Button>
         </>
       }
     >
       <form id={formId} onSubmit={submit} {...ime.formProps} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3.5">
-          <Field label="任务名称" htmlFor={nameId} required>
-            <Input
-              id={nameId}
-              placeholder="任务名称"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </Field>
-          <Field label="首个 Agent 名称" htmlFor={rootNameId}>
-            <Input
-              id={rootNameId}
-              placeholder="worker"
-              value={rootName}
-              onChange={(e) => setRootName(e.target.value)}
-            />
-          </Field>
-        </div>
-        <LaunchConfigFields presets={presets} config={config} />
+        <TaskIdentityFields
+          nameId={nameId}
+          rootNameId={rootNameId}
+          name={name}
+          rootName={rootName}
+          onNameChange={setName}
+          onRootNameChange={setRootName}
+        />
+        <LaunchConfigFields presets={presets} config={config} onPresetChange={clearError} />
         <StartupCommandSection
           id={startupCmdId}
           preset={config.selectedPreset}
           value={startupCommand}
           onChange={setStartupCommand}
         />
-        <ErrorAlert message={error} />
+        <CliInstallErrorAlert message={error} installHint={installHint} />
       </form>
     </Modal>
   )

@@ -243,6 +243,7 @@ const SettingsMain = ({
               presets={presets}
               resetSignal={resetAliasSignal}
               onDirtyChange={onAliasDirtyChange}
+              active={section === 'presets'}
             />
           </div>
           {section === 'recovery' && (
