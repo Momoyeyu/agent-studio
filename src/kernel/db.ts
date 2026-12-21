@@ -3,7 +3,6 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import { sortAgentNodes } from '../shared/node-sort.ts'
-import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -20,7 +19,7 @@ import type {
   Task,
   UserReport,
 } from '../shared/types.ts'
-import { migrateNodeDrafts } from './db-drafts.ts'
+import { initializeDatabase } from './db-initialize.ts'
 import {
   NODE_COLUMNS,
   type NodeRow,
@@ -37,14 +36,10 @@ import {
 } from './db-rows.ts'
 import {
   clearConflictingSessionOnActivation,
-  migrateSessionIssue,
-  migrateUniqueNodeSession,
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
-import { ensureNodeSessionSegment, migrateSessionSegments } from './db-session-segments.ts'
-import { migrateWorktreeColumns } from './db-worktree.ts'
-import { migrateZombieSessionSegments } from './session-conflict.ts'
-import { normalizeTopologyRoles, reparentNodeInForest } from './topology-roles.ts'
+import { ensureNodeSessionSegment } from './db-session-segments.ts'
+import { reparentNodeInForest } from './topology-roles.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 
@@ -73,139 +68,6 @@ export const hasResumableSession = (
   )
 }
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS projects (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  root_dir TEXT NOT NULL,
-  emoji TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS tasks (
-  id TEXT PRIMARY KEY,
-  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  root_node_id TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS nodes (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  parent_id TEXT REFERENCES nodes(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('leader', 'worker')),
-  emoji TEXT,
-  preset_id TEXT NOT NULL,
-  model TEXT,
-  detected_model TEXT,
-  detected_model_source TEXT,
-  mode TEXT NOT NULL DEFAULT 'default',
-  startup_command TEXT,
-  cwd TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'stopped',
-  session_id TEXT,
-  session_issue TEXT,
-  session_issue_detail TEXT,
-  user_stopped INTEGER NOT NULL DEFAULT 0,
-  keep_awake INTEGER NOT NULL DEFAULT 0,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  unread_count INTEGER NOT NULL DEFAULT 0,
-  last_active_at INTEGER,
-  exit_code INTEGER,
-  worktree_managed INTEGER,
-  worktree_branch TEXT,
-  worktree_base TEXT,
-  auth_token TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  UNIQUE(task_id, name)
-);
-CREATE TABLE IF NOT EXISTS messages (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  from_node_id TEXT,
-  to_node_id TEXT NOT NULL,
-  kind TEXT NOT NULL,
-  body TEXT NOT NULL,
-  delivery TEXT NOT NULL DEFAULT 'pending',
-  created_at INTEGER NOT NULL,
-  delivered_at INTEGER
-);
-CREATE TABLE IF NOT EXISTS command_presets (
-  id TEXT PRIMARY KEY,
-  base_preset_id TEXT,
-  display_name TEXT NOT NULL,
-  command TEXT NOT NULL,
-  args TEXT NOT NULL DEFAULT '[]',
-  env TEXT NOT NULL DEFAULT '{}',
-  is_builtin INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS app_settings (
-  key TEXT PRIMARY KEY,
-  value TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS recovery_entries (
-  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
-  task_id TEXT NOT NULL,
-  project_id TEXT NOT NULL,
-  node_name TEXT NOT NULL,
-  source TEXT NOT NULL DEFAULT 'shutdown',
-  was_status TEXT NOT NULL,
-  needs_continue INTEGER NOT NULL DEFAULT 0,
-  had_interaction INTEGER NOT NULL DEFAULT 0,
-  session_id TEXT,
-  priority INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'pending',
-  error TEXT,
-  captured_at INTEGER NOT NULL,
-  continued_at INTEGER,
-  updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS reports (
-  id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-  node_id TEXT NOT NULL,
-  node_name TEXT NOT NULL,
-  preset_id TEXT,
-  emoji TEXT,
-  title TEXT,
-  body TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  node_role TEXT NOT NULL DEFAULT 'worker'
-);
-CREATE TABLE IF NOT EXISTS report_read_states (
-  task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-  last_read_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pending_handoffs (
-  node_id TEXT PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
-  message_id TEXT NOT NULL,
-  prompt TEXT NOT NULL,
-  previous_session_id TEXT,
-  created_at INTEGER NOT NULL
-);
-`
-
-// Applied after table migrations so legacy table rebuilds (e.g. DROP TABLE nodes) never lose indexes.
-const SCHEMA_INDEXES = `
-CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id);
-CREATE INDEX IF NOT EXISTS idx_nodes_task_order ON nodes(task_id, sort_order, created_at);
-CREATE INDEX IF NOT EXISTS idx_nodes_order ON nodes(sort_order, created_at);
-CREATE INDEX IF NOT EXISTS idx_nodes_task_name ON nodes(task_id, name COLLATE NOCASE);
-CREATE INDEX IF NOT EXISTS idx_nodes_parent ON nodes(parent_id);
-CREATE INDEX IF NOT EXISTS idx_nodes_auth_token ON nodes(auth_token);
-CREATE INDEX IF NOT EXISTS idx_messages_to ON messages(task_id, to_node_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_recovery_entries_state ON recovery_entries(state, priority);
-CREATE INDEX IF NOT EXISTS idx_recovery_entries_order ON recovery_entries(priority DESC, captured_at ASC);
-CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_command_presets_order ON command_presets(is_builtin DESC, created_at ASC);
-`
-
 export class StudioDb {
   readonly db: DatabaseSync
   private readonly isMemory: boolean
@@ -220,21 +82,7 @@ export class StudioDb {
     // WAL + NORMAL stays crash-consistent and survives process kill; only OS power loss may roll back the last few ms of workspace metadata.
     this.db.exec('PRAGMA synchronous = NORMAL;')
     this.db.exec('PRAGMA foreign_keys = ON;')
-    this.db.exec(SCHEMA)
-    this.migrateParentCascade()
-    this.migrateStartupCommand()
-    this.migrateDetectedModel()
-    this.migrateSortOrder()
-    this.migrateReportsNodeRole()
-    migrateSessionIssue(this.db)
-    migrateSessionSegments(this.db)
-    migrateUniqueNodeSession(this)
-    migrateZombieSessionSegments(this.db)
-    migrateWorktreeColumns(this.db)
-    this.db.exec(SCHEMA_INDEXES)
-    migrateNodeDrafts(this.db)
-    normalizeTopologyRoles(this)
-    this.seedBuiltinPresets()
+    initializeDatabase(this.db, (run) => this.transaction(run))
     if (options.resetActiveStatuses) {
       this.captureCrashRecoverySnapshot()
       this.resetActiveStatuses()
@@ -306,99 +154,6 @@ export class StudioDb {
     )
   }
 
-  private migrateParentCascade() {
-    const fks = this.prepare('PRAGMA foreign_key_list(nodes)').all() as Array<{
-      from: string
-      on_delete: string
-    }>
-    const parentFk = fks.find((fk) => fk.from === 'parent_id')
-    if (!parentFk || parentFk.on_delete === 'CASCADE') return
-    this.db.exec('PRAGMA foreign_keys = OFF;')
-    try {
-      this.transaction(() => {
-        this.db.exec(`
-          CREATE TABLE nodes_cascade (
-            id TEXT PRIMARY KEY,
-            task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-            parent_id TEXT REFERENCES nodes_cascade(id) ON DELETE CASCADE,
-            name TEXT NOT NULL,
-            role TEXT NOT NULL CHECK (role IN ('leader', 'worker')),
-            emoji TEXT,
-            preset_id TEXT NOT NULL,
-            model TEXT,
-            mode TEXT NOT NULL DEFAULT 'default',
-            cwd TEXT NOT NULL,
-            status TEXT NOT NULL DEFAULT 'stopped',
-            session_id TEXT,
-            unread_count INTEGER NOT NULL DEFAULT 0,
-            last_active_at INTEGER,
-            exit_code INTEGER,
-            auth_token TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            UNIQUE(task_id, name)
-          );
-          INSERT INTO nodes_cascade SELECT * FROM nodes;
-          DROP TABLE nodes;
-          ALTER TABLE nodes_cascade RENAME TO nodes;
-        `)
-      })
-    } finally {
-      this.db.exec('PRAGMA foreign_keys = ON;')
-    }
-  }
-
-  private migrateStartupCommand() {
-    const cols = this.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
-    if (!cols.some((col) => col.name === 'startup_command')) {
-      this.db.exec('ALTER TABLE nodes ADD COLUMN startup_command TEXT')
-    }
-  }
-
-  private migrateDetectedModel() {
-    const cols = this.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
-    if (!cols.some((col) => col.name === 'detected_model')) {
-      this.db.exec('ALTER TABLE nodes ADD COLUMN detected_model TEXT')
-    }
-    if (!cols.some((col) => col.name === 'detected_model_source')) {
-      this.db.exec('ALTER TABLE nodes ADD COLUMN detected_model_source TEXT')
-    }
-  }
-
-  private migrateSortOrder() {
-    const cols = this.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>
-    if (cols.some((col) => col.name === 'sort_order')) return
-    this.transaction(() => {
-      this.db.exec('ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
-      const rows = this.prepare(
-        'SELECT id, task_id, parent_id FROM nodes ORDER BY task_id ASC, created_at ASC, rowid ASC'
-      ).all() as Array<{ id: string; task_id: string; parent_id: string | null }>
-      const counters = new Map<string, number>()
-      const stmt = this.prepare('UPDATE nodes SET sort_order = ? WHERE id = ?')
-      for (const row of rows) {
-        const key = `${row.task_id}::${row.parent_id ?? ''}`
-        const order = counters.get(key) ?? 0
-        stmt.run(order, row.id)
-        counters.set(key, order + 1)
-      }
-    })
-  }
-
-  private migrateReportsNodeRole() {
-    const cols = this.prepare('PRAGMA table_info(reports)').all() as Array<{ name: string }>
-    if (cols.some((col) => col.name === 'node_role')) return
-    this.transaction(() => {
-      this.db.exec("ALTER TABLE reports ADD COLUMN node_role TEXT NOT NULL DEFAULT 'worker'")
-      this.db.exec(
-        `UPDATE reports
-         SET node_role = COALESCE(
-           (SELECT n.role FROM nodes n WHERE n.id = reports.node_id),
-           'worker'
-         )`
-      )
-    })
-  }
-
   // Statements are cached per StudioDb instance after constructor migrations complete.
   prepare(sql: string): StatementSync {
     let stmt = this.statements.get(sql)
@@ -457,18 +212,6 @@ export class StudioDb {
     } catch (error) {
       this.prepare('ROLLBACK').run()
       throw error
-    }
-  }
-
-  private seedBuiltinPresets() {
-    const now = Date.now()
-    const stmt = this.prepare(
-      `INSERT OR IGNORE INTO command_presets
-       (id, base_preset_id, display_name, command, args, env, is_builtin, created_at, updated_at)
-       VALUES (?, NULL, ?, ?, '[]', '{}', 1, ?, ?)`
-    )
-    for (const caps of Object.values(PUBLIC_CLI_CAPABILITIES)) {
-      stmt.run(caps.brand, caps.display_name, caps.command, now, now)
     }
   }
 

@@ -63,6 +63,36 @@ const seedLegacyDb = (dbPath: string) => {
 }
 
 describe('StudioDb legacy schema migrations', () => {
+  it('preserves columns already present on a legacy node table when rebuilding its foreign key', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-migrate-partial-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'legacy.db')
+    seedLegacyDb(dbPath)
+    const raw = new DatabaseSync(dbPath)
+    raw.exec(`
+      ALTER TABLE nodes ADD COLUMN startup_command TEXT;
+      ALTER TABLE nodes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE nodes ADD COLUMN worktree_branch TEXT;
+      UPDATE nodes SET startup_command = 'claude', sort_order = 42, worktree_branch = 'work'
+      WHERE id = 'child-a';
+    `)
+    raw.close()
+
+    for (let pass = 0; pass < 2; pass += 1) {
+      const db = new StudioDb(dbPath)
+      try {
+        expect(db.getNode('child-a')).toMatchObject({
+          startup_command: 'claude',
+          sort_order: 42,
+          worktree_branch: 'work',
+        })
+        expect(db.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+      } finally {
+        db.close()
+      }
+    }
+  })
+
   it('upgrades pre-cascade databases, backfills sort_order and report roles, cascades parent deletes, and is idempotent on reopen', () => {
     const dir = mkdtempSync(join(tmpdir(), 'studio-migrate-'))
     tempDirs.push(dir)
