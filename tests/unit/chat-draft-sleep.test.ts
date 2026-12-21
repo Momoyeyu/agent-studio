@@ -327,7 +327,25 @@ describe('Chat composer draft sleep guard', () => {
     expect(hasNodeDraft(second.db, stale.id)).toBe(false)
   })
 
-  it('clears leftover Chat markers on startup reconcile with empty sessionStorage', async () => {
+  it('does not extend terminal text retention when Chat drafts are restored', async () => {
+    const { db, service, worker } = await setup()
+    const day = EIGHT_DAYS_MS / 8
+    upsertNodeDraft(db.db, worker.id, worker.task_id, 'unsent terminal text', T0)
+    vi.setSystemTime(T0 + 6 * day)
+    service.syncChatDraft(worker.id, true)
+    service.reconcileChatDrafts([worker.id])
+    expect(getNodeDraft(db.db, worker.id)?.updated_at).toBe(T0)
+
+    vi.setSystemTime(T0 + EIGHT_DAYS_MS)
+    migrateNodeDrafts(db.db)
+    service.reconcileChatDrafts([worker.id])
+    expect(getNodeDraft(db.db, worker.id)).toBeNull()
+    expect(hasNodeDraft(db.db, worker.id)).toBe(true)
+    service.syncChatDraft(worker.id, false)
+    expect(hasNodeDraft(db.db, worker.id)).toBe(false)
+  })
+
+  it('clears leftover Chat markers on startup reconcile with no stored drafts', async () => {
     const { db, pty, service, project, worker, live, controller } = await setup()
     const deps = { service, broadcast: () => {} }
     setChatDraftPresence(db.db, worker.id, worker.task_id, true)
