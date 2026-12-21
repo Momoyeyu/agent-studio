@@ -47,8 +47,14 @@ export const printKeyResult = (result: NodeKeyResult) => {
   if (result.screen_after) console.log(result.screen_after)
 }
 
+const formatProjectTasksHeader = (project: ProjectTaskListResult['project']): string => {
+  if (!project) return 'Unassigned tasks'
+  if (!project.root_dir) return `Project: ${project.name}`
+  return `Project: ${project.name} (${project.root_dir})`
+}
+
 export const printProjectTasks = (data: ProjectTaskListResult) => {
-  console.log(`Project: ${data.project.name} (${data.project.root_dir})`)
+  console.log(formatProjectTasksHeader(data.project))
   for (const task of data.tasks) {
     const prefix = task.is_current ? '* ' : '  '
     const current = task.is_current ? ' [current]' : ''
@@ -81,7 +87,7 @@ Usage:
   studio list-presets [--refresh] [--json]
   studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <m>]
                  [--mode <mode>] [--command "<cmd>"] [--cwd <dir>] [--brief <text>]
-                 [--worktree [--base <ref>]]
+                 [--worktree [--base <ref>] [--worktree-repo-root <dir>]]
   studio send <target> [message...] [--stdin] [--interrupt]
   studio report [--to <target>] [message...] [--stdin]   (to your leader; routine results)
   studio report --user [--title <title>] [markdown...] [--stdin]   (only when human attention is needed)
@@ -92,9 +98,10 @@ Usage:
   studio escalate <target> [reason...] [--stdin]
   studio interrupt <target> [--message "..."]
   studio inbox
-  studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]
+  studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>]
+                 [--note "..."]
   studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>]
-                 [--note "..."] [--no-handoff]
+                 [--cwd <dir>] [--note "..."] [--no-handoff]
   studio start <target> | restart <target>
   studio rename <target> <new-name>
   studio move <target> --parent <new-parent> | --root
