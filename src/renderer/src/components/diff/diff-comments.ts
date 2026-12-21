@@ -193,22 +193,17 @@ export const relocateComment = (
       found.start !== draft.start_line ||
       found.end !== draft.end_line ||
       hunk.header !== draft.hunk_header
+    if (!drifted) return draft
     return {
       ...draft,
       start_line: found.start,
       end_line: found.end,
       hunk_header: hunk.header,
-      stale: draft.stale === true || drifted,
+      stale: true,
     }
   }
-  return { ...draft, stale: true }
+  return draft.stale ? draft : { ...draft, stale: true }
 }
-
-export const relocateComments = (
-  drafts: readonly DiffCommentDraft[],
-  hunksByPath: ReadonlyMap<string, DiffHunk[]>
-): DiffCommentDraft[] =>
-  drafts.map((draft) => relocateComment(draft, hunksByPath.get(draft.path) ?? []))
 
 export const formatLineRange = (startLine: number, endLine: number): string =>
   startLine === endLine ? `${startLine}` : `${startLine}-${endLine}`

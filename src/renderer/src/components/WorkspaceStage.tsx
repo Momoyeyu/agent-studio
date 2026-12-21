@@ -65,11 +65,13 @@ const useDiffDrawerLifecycle = (
   nodeStatus: string | undefined,
   drawerOpen: boolean
 ) => {
-  const prevStatusRef = useRef<string | undefined>(nodeStatus)
+  const previousRef = useRef({ nodeId, nodeStatus })
   useEffect(() => {
-    const prev = prevStatusRef.current
-    prevStatusRef.current = nodeStatus
-    if (nodeId && nodeStatus) handleDiffNodeStatusChange(nodeId, prev, nodeStatus)
+    const previous = previousRef.current
+    previousRef.current = { nodeId, nodeStatus }
+    if (nodeId && nodeStatus && previous.nodeId === nodeId) {
+      handleDiffNodeStatusChange(nodeId, previous.nodeStatus, nodeStatus)
+    }
   }, [nodeId, nodeStatus])
 
   useEffect(() => {
@@ -370,7 +372,13 @@ export const WorkspaceStage = memo(function WorkspaceStage({
         </div>
         {node && diff.open && (
           <Suspense fallback={<div className="w-[360px] shrink-0 border-l border-line bg-app" />}>
-            <DiffDrawer node={node} interaction={interaction} onClose={closeDiffDrawer} />
+            <DiffDrawer
+              key={node.id}
+              node={node}
+              nodes={nodes}
+              interaction={interaction}
+              onClose={closeDiffDrawer}
+            />
           </Suspense>
         )}
       </div>
