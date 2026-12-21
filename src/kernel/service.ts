@@ -40,12 +40,12 @@ import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
-import { stableInteractionKey } from './interaction-labels.ts'
 import {
   backfillStaticNodeModels,
   detectStaticNodeModel,
   staticModelFields,
 } from './model-discovery.ts'
+import { NodeInteractions } from './node-interactions.ts'
 import { ensureTaskWorkspace, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -82,9 +82,7 @@ export const stripMentionPrefix = (target: string): string => target.trim().repl
 export { MAX_USER_REPORT_BODY_BYTES, MAX_USER_REPORT_TITLE_LENGTH }
 
 export class StudioService {
-  private readonly interactions = new Map<string, NodeInteractionState>()
-  private readonly activeInteractionKeys = new Map<string, string>()
-  private readonly dismissedInteractionKeys = new Map<string, string>()
+  private readonly interactions: NodeInteractions
   private readonly staticModelProbed = new Set<string>()
   private fallbackRecovery: RecoveryManager | null = null
   private fallbackHandoffs: HandoffCoordinator | null = null
@@ -108,7 +106,9 @@ export class StudioService {
     private readonly recoveryManager?: RecoveryManager,
     readonly cliAvailability?: CliAvailability,
     readonly cliInstaller?: CliInstaller
-  ) {}
+  ) {
+    this.interactions = new NodeInteractions(emit)
+  }
 
   get recovery(): RecoveryManager {
     if (this.recoveryManager) return this.recoveryManager
@@ -249,24 +249,11 @@ export class StudioService {
   }
 
   getInteraction(nodeId: string): NodeInteractionState | null {
-    return this.interactions.get(nodeId) ?? null
-  }
-  private clearInteractionState(nodeId: string) {
-    this.activeInteractionKeys.delete(nodeId)
-    this.dismissedInteractionKeys.delete(nodeId)
-    const existing = this.interactions.get(nodeId)
-    if (existing && this.interactions.delete(nodeId)) {
-      this.emit.interactionCleared?.(nodeId, existing.task_id)
-    }
+    return this.interactions.get(nodeId)
   }
 
   dismissInteraction(nodeId: string) {
-    const activeKey = this.activeInteractionKeys.get(nodeId)
-    if (activeKey) this.dismissedInteractionKeys.set(nodeId, activeKey)
-    const existing = this.interactions.get(nodeId)
-    if (existing && this.interactions.delete(nodeId)) {
-      this.emit.interactionCleared?.(nodeId, existing.task_id)
-    }
+    this.interactions.dismiss(nodeId)
   }
 
   handleInteractionChange(
@@ -274,43 +261,9 @@ export class StudioService {
     detected: InteractivePromptMatch | null,
     previous?: InteractivePromptMatch | null
   ) {
-    if (!detected) {
-      const current = this.interactions.get(nodeId)
-      if (
-        previous &&
-        current?.escalated_to_user &&
-        this.activeInteractionKeys.get(nodeId) !== stableInteractionKey(previous)
-      )
-        return
-      this.clearInteractionState(nodeId)
-      return
-    }
+    if (!detected) return this.interactions.clear(nodeId, previous)
     const node = this.db.getNode(nodeId)
-    if (!node) return
-    const key = stableInteractionKey(detected)
-    if (this.dismissedInteractionKeys.get(nodeId) === key) return
-    this.dismissedInteractionKeys.delete(nodeId)
-
-    const existing = this.interactions.get(nodeId)
-    const samePrompt = this.activeInteractionKeys.get(nodeId) === key && Boolean(existing)
-    const now = Date.now()
-    const next: NodeInteractionState = {
-      id: samePrompt && existing ? existing.id : randomUUID(),
-      task_id: node.task_id,
-      node_id: node.id,
-      kind: detected.kind,
-      label: detected.label,
-      excerpt: detected.excerpt,
-      detected_at: samePrompt && existing ? existing.detected_at : now,
-      updated_at: now,
-      // Never auto-inject interaction alerts into a parent PTY; parents inspect via status/peek.
-      notified_parent_at: null,
-      escalated_to_user: samePrompt && existing ? existing.escalated_to_user : false,
-      escalation_note: samePrompt && existing ? existing.escalation_note : null,
-    }
-    this.activeInteractionKeys.set(nodeId, key)
-    this.interactions.set(nodeId, next)
-    this.emit.interaction?.(next)
+    if (node) this.interactions.detect(node, detected)
   }
 
   assertInteractionTargetAccess(
@@ -371,7 +324,7 @@ export class StudioService {
       node_id: node.id,
       sent_steps: result.sent_steps,
       screen_after: result.screen_after,
-      interaction_after: this.interactions.get(node.id) ?? null,
+      interaction_after: this.interactions.get(node.id),
     }
   }
 
@@ -385,36 +338,11 @@ export class StudioService {
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'escalate')
     const note = reason.trim() || null
-    const now = Date.now()
-    let current = this.interactions.get(node.id)
-    if (!current) {
-      const detected = this.pty.isLive(node.id)
+    const next = this.interactions.escalate(node, note, () =>
+      this.pty.isLive(node.id)
         ? detectInteractivePrompt(this.pty.getRenderedScreen(node.id, 28), { preRendered: true })
         : null
-      current = {
-        id: randomUUID(),
-        task_id: node.task_id,
-        node_id: node.id,
-        kind: detected?.kind ?? 'modal',
-        label: detected?.label ?? '交互已上报用户',
-        excerpt: detected?.excerpt ?? note ?? '',
-        detected_at: now,
-        updated_at: now,
-        notified_parent_at: null,
-        escalated_to_user: false,
-        escalation_note: null,
-      }
-    }
-    const next: NodeInteractionState = {
-      ...current,
-      escalated_to_user: true,
-      escalation_note: note,
-      updated_at: now,
-    }
-    this.activeInteractionKeys.set(node.id, stableInteractionKey(next))
-    this.dismissedInteractionKeys.delete(node.id)
-    this.interactions.set(node.id, next)
-    this.emit.interaction?.(next)
+    )
     const caller = callerId ? this.db.getNode(callerId) : null
     this.db.insertMessage({
       task_id: node.task_id,
@@ -504,11 +432,18 @@ export class StudioService {
     this.emit.projects()
   }
 
+  private async stopRemovedNode(nodeId: string): Promise<void> {
+    await this.pty.stop(nodeId)
+    this.fallbackHandoffs?.forget(nodeId)
+    this.staticModelProbed.delete(nodeId)
+    this.interactions.clear(nodeId)
+  }
+
   async deleteProject(id: string) {
     const tasks = this.db.listTasks(id)
     for (const task of tasks) {
       for (const node of this.db.listNodes(task.id)) {
-        await this.pty.stop(node.id)
+        await this.stopRemovedNode(node.id)
       }
     }
     this.db.deleteProject(id)
@@ -586,7 +521,7 @@ export class StudioService {
     const task = this.requireTask(id)
     const nodes = this.db.listNodes(id)
     for (const node of nodes) {
-      await this.pty.stop(node.id)
+      await this.stopRemovedNode(node.id)
     }
     this.db.deleteTask(id)
     if (options.cleanupWorktrees)
@@ -811,10 +746,7 @@ export class StudioService {
     const node = this.resolveNode(taskId, target, options.callerId)
     const plan = planNodeDeletion(task, node, this.db.listNodes(taskId), options.recursive)
     for (const item of plan.toDelete) {
-      await this.pty.stop(item.id)
-      this.handoffCoordinator.forget(item.id)
-      this.staticModelProbed.delete(item.id)
-      this.clearInteractionState(item.id)
+      await this.stopRemovedNode(item.id)
     }
     finalizeNodeDeletion(this.db, task, plan)
     this.emit.nodes(taskId, this.syncTaskManifest(task))
@@ -841,7 +773,7 @@ export class StudioService {
       ...this.pty.presentNode(n),
       children_count: childCounts ? (childCounts.get(n.id) ?? 0) : this.db.countChildren(n.id),
       live: this.pty.isLive(n.id),
-      pending_interaction: this.interactions.get(n.id) ?? null,
+      pending_interaction: this.interactions.get(n.id),
     }))
   }
 
