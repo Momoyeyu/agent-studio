@@ -122,8 +122,9 @@ const makePty = (db: StudioDb) => {
 const makeDelivery = (db: StudioDb, pty = makePty(db).pty) => {
   const emitNodes = vi.fn()
   const onSessionIssue = vi.fn()
-  const delivery = new WakeDelivery({ db, pty, emitNodes, onSessionIssue })
-  return { delivery, pty, emitNodes, onSessionIssue }
+  const onInputRejected = vi.fn()
+  const delivery = new WakeDelivery({ db, pty, emitNodes, onSessionIssue, onInputRejected })
+  return { delivery, pty, emitNodes, onSessionIssue, onInputRejected }
 }
 
 const sendVia = (
@@ -378,7 +379,7 @@ describe('WakeDelivery on-demand lifecycle', () => {
   ])('rejects the whole overflowing wake batch, including trailing Enter, case %#', async (paste) => {
     const db = newDb()
     const { worker } = seed(db)
-    const { delivery, pty } = makeDelivery(db)
+    const { delivery, pty, onInputRejected } = makeDelivery(db)
     const selection = delivery.wake(worker.id, { allowSessionIssue: true, waitReady: false })
     const writes = [paste, '\r'].map((chunk) => delivery.sendTerminalInput(worker.id, chunk))
     const results = await Promise.allSettled(writes)
@@ -386,6 +387,10 @@ describe('WakeDelivery on-demand lifecycle', () => {
     expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected'])
     expect(pty.writeInput).not.toHaveBeenCalled()
     expect(pty.appendNotice).toHaveBeenCalledTimes(1)
+    expect(onInputRejected).toHaveBeenCalledExactlyOnceWith(
+      worker.id,
+      '唤醒期间输入超过 4096 字节，未发送本次输入'
+    )
     expect(pty.appendNotice).toHaveBeenCalledWith(
       expect.objectContaining({ id: worker.id }),
       expect.stringMatching(/4096.*未发送/)
@@ -512,13 +517,15 @@ describe('WakeDelivery on-demand lifecycle', () => {
     const { leader, worker } = seed(db)
     const { pty, live } = makePty(db)
     live.set(worker.id, { status: 'running', incarnation: 1 })
-    const { delivery } = makeDelivery(db, pty)
+    const { delivery, onInputRejected } = makeDelivery(db, pty)
+    const record = vi.spyOn(db, 'setMessageDelivery')
     vi.mocked(pty.submitPrompt).mockImplementationOnce(async (_id, _text, options) => {
       options?.onOutcome?.({
         delivery: 'queued',
         reason: 'pasted_before_blocker',
         written: true,
       })
+      options?.onFailed?.({ code: 'pasted_before_blocker' })
       return 'queued'
     })
     const message = db.insertMessage({
@@ -543,6 +550,22 @@ describe('WakeDelivery on-demand lifecycle', () => {
       delivered_at: null,
     })
     expect(pty.submitPrompt).toHaveBeenCalledOnce()
+    expect(record).toHaveBeenCalledExactlyOnceWith(message.id, 'failed')
+    expect(onInputRejected).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a late partial paste once the request has already returned queued', async () => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const { delivery, pty, onInputRejected } = makeDelivery(db)
+    vi.mocked(pty.submitPrompt).mockResolvedValueOnce('queued')
+    const result = await sendVia(db, delivery, worker, null, 'user')
+    expect(result.delivery).toBe('queued')
+    expect(onInputRejected).not.toHaveBeenCalled()
+    const callbacks = vi.mocked(pty.submitPrompt).mock.calls[0]?.[2]
+    callbacks?.onFailed?.({ code: 'pasted_before_blocker' })
+    expect(onInputRejected).toHaveBeenCalledExactlyOnceWith(worker.id, '已贴未提交，请检查终端')
+    expect(db.listMessages(worker.task_id, worker.id)[0]?.delivery).toBe('failed')
   })
 
   it('maps interrupt outcomes truthfully and keeps DB delivery consistent for still_busy vs deferred', async () => {

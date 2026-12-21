@@ -249,6 +249,7 @@ export type StudioEvent =
   | { type: 'recovery'; status: RecoveryStatus }
   | { type: 'reports'; task_id: string }
   | { type: 'draft_restored'; node_id: string; task_id: string; chars: number }
+  | { type: 'input_rejected'; node_id: string; message: string }
   | ChatDeltaEvent
   | ChatResetEvent
 

@@ -178,6 +178,22 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+it('sends input rejection notices to the desktop only', async () => {
+  const { kernel, createNodeToken } = await startKernel()
+  const nodeToken = await createNodeToken()
+  const desktop = await openWs(kernel.server.url, kernel.masterToken)
+  const agent = await openWs(kernel.server.url, nodeToken)
+  const node = kernel.db.getNodeByAuthToken(nodeToken)!
+  const notice = { type: 'input_rejected', node_id: node.id, message: '未发送本次输入' } as const
+  kernel.server.broadcast(notice)
+  kernel.server.broadcast({ type: 'presets', presets: [] })
+  await vi.waitFor(() => {
+    expect(desktop).toContainEqual(notice)
+    expect(agent.some((event) => event.type === 'presets')).toBe(true)
+  })
+  expect(agent.some((event) => event.type === 'input_rejected')).toBe(false)
+})
+
 describe('preset.install & preset.installStatus over real kernel RPC/WS', () => {
   it('runs install in background, broadcasts cli_install (master only), refreshes presets, and syncs runtime', async () => {
     const { kernel, refreshedBin, getUserPath, children, rpcRaw, createNodeToken } =
