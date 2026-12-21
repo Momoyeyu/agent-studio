@@ -119,12 +119,7 @@ export class PtyInputController {
         isAlive: () => isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped,
         write: (data) => proc.write(data),
         getOutputLength: () => liveNode.totalCharOffset,
-        getOutputSince: (offset) => {
-          const retained = liveNode.bufferChars
-          const start = Math.max(0, offset - (liveNode.totalCharOffset - retained))
-          if (start === 0) return output.bufferText(liveNode)
-          return output.bufferTail(liveNode, Math.max(0, retained - start))
-        },
+        getOutputSince: (offset) => output.bufferSince(liveNode, offset),
         getTail: () => output.bufferTail(liveNode, 16384),
         getScreen: () => {
           if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return ''

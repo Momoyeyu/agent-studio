@@ -7,6 +7,7 @@ import {
   shouldFlushModelOutputTail,
   type TranscriptModelRecord,
 } from './models.ts'
+import { readCaptureOutput } from './output.ts'
 import { isQwenSidecarOrRegistry } from './qwen.ts'
 import type { CaptureSetup, SessionBindingState } from './state.ts'
 import { locateSessionTranscripts } from './transcripts.ts'
@@ -65,15 +66,17 @@ const createModelOutputScanner = (
     if (input.signal.aborted) return
     const totalLength = input.getOutputLength?.()
     if (totalLength !== undefined && totalLength <= scannedOffset) return
-    const raw = input.getOutput()
+    const raw = readCaptureOutput(input, scannedOffset, totalLength)
     if (!raw) return
-    let chunk = raw
     if (totalLength !== undefined) {
-      const bufferStart = Math.max(0, totalLength - raw.length)
-      chunk = raw.slice(Math.max(bufferStart, scannedOffset) - bufferStart)
+      // A trimmed, unread gap can leave a previous partial line or escape disconnected.
+      if (totalLength - raw.length > scannedOffset) {
+        pendingRawTail = ''
+        pendingLine = ''
+      }
       scannedOffset = totalLength
     }
-    chunk = pendingRawTail + chunk
+    let chunk = pendingRawTail + raw
     pendingRawTail = chunk.match(INCOMPLETE_ANSI_RE)?.[0] ?? ''
     if (pendingRawTail) chunk = chunk.slice(0, -pendingRawTail.length)
     const lines = (pendingLine + normalizeModelOutputLines(chunk)).split('\n')

@@ -9,6 +9,7 @@ import {
   scanGlobSessionFiles,
 } from './session-capture/glob-probe.ts'
 import { createBoundModelProbe } from './session-capture/model-probe.ts'
+import { readCaptureOutput } from './session-capture/output.ts'
 import { probeBrandRegistry } from './session-capture/registry.ts'
 import { prepareSessionCapture, SessionBindingState } from './session-capture/state.ts'
 import { locateSessionTranscripts as findSessionTranscripts } from './session-capture/transcripts.ts'
@@ -78,16 +79,10 @@ const createStdoutScanner = (
   return (): string | null => {
     const totalLength = input.getOutputLength?.()
     if (totalLength !== undefined && totalLength <= scannedOffset) return null
-    const raw = input.getOutput()
-    let rawSlice = raw
-    if (totalLength !== undefined) {
-      const bufferStart = Math.max(0, totalLength - raw.length)
-      // Overlap 512 raw chars (>= 128 stripped chars in typical TUI output) across probes.
-      const from = Math.max(bufferStart, scannedOffset - 512)
-      rawSlice = raw.slice(from - bufferStart)
-      scannedOffset = totalLength
-    }
-    const slice = stripAnsi(rawSlice)
+    // Overlap 512 raw chars (>= 128 stripped chars in typical TUI output) across probes.
+    const raw = readCaptureOutput(input, Math.max(0, scannedOffset - 512), totalLength)
+    if (totalLength !== undefined) scannedOffset = totalLength
+    const slice = stripAnsi(raw)
     if (!slice) return null
     for (const globalRe of regexes) {
       let latest: string | null = null

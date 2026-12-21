@@ -49,6 +49,7 @@ type CaptureOverrides = Omit<
   | 'getChildPid'
   | 'getOutput'
   | 'getOutputLength'
+  | 'getOutputSince'
   | 'isSessionClaimed'
   | 'onProbeStart'
   | 'shouldDeferNewSession'
@@ -75,7 +76,8 @@ export class SessionBindingArbiter {
     private readonly getOutput: (entry: LiveNode) => string,
     private readonly onNodesChanged: (taskId: string) => void,
     onNotice?: (node: AgentNode, text: string) => void,
-    private readonly lifecycle?: Pick<PtyLifecycle, 'isShuttingDown' | 'startingNodeIds'>
+    private readonly lifecycle?: Pick<PtyLifecycle, 'isShuttingDown' | 'startingNodeIds'>,
+    private readonly getOutputSince?: (entry: LiveNode, charOffset: number) => string
   ) {
     const provisionalPeers = () => this.provisional.values()
     const getStarting = () => this.lifecycle?.startingNodeIds() ?? []
@@ -177,6 +179,7 @@ export class SessionBindingArbiter {
     const initialModel = options.trackModel
       ? this.models.buildInitialModel(this.db, node, options.initialSessionId?.trim() || null)
       : null
+    const getOutputSince = this.getOutputSince
     return startSessionCapture({
       ...options,
       cwd: node.cwd,
@@ -190,6 +193,12 @@ export class SessionBindingArbiter {
         return entry ? this.getOutput(entry) : ''
       },
       getOutputLength: () => options.getLiveRef()?.totalCharOffset ?? 0,
+      getOutputSince: getOutputSince
+        ? (charOffset) => {
+            const entry = options.getLiveRef()
+            return entry ? getOutputSince(entry, charOffset) : ''
+          }
+        : undefined,
       isSessionClaimed: (sessionId) => this.claims.isClaimedByOther(nodeId, sessionId),
       shouldDeferNewSession: (candidate) =>
         this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),

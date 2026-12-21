@@ -41,6 +41,7 @@ export interface SessionCaptureInput {
   getChildPid?: () => number | null | undefined
   getOutput: () => string
   getOutputLength?: () => number
+  getOutputSince?: (charOffset: number) => string
   signal: AbortSignal
   onProbeStart?: () => void
   onCapture: (sessionId: string, file?: string) => void

@@ -93,7 +93,8 @@ export class PtyManager {
       bufferText,
       events.onNodesChanged,
       (node, text) => this.output.appendNotice(node, text),
-      this.lifecycle
+      this.lifecycle,
+      (entry, offset) => this.output.bufferSince(entry, offset)
     )
     this.readiness = new PtyReadinessMonitor(
       db,

@@ -15,7 +15,6 @@ import { PtyInputController } from '../../src/kernel/pty-input.ts'
 import { PtyLifecycle } from '../../src/kernel/pty-lifecycle.ts'
 import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
-import type { PtyOutputPipeline } from '../../src/kernel/pty-output.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
 import { PtyReadinessMonitor } from '../../src/kernel/pty-readiness.ts'
 import { type LiveNode, QUIET_SETTLE_MS } from '../../src/kernel/pty-types.ts'
@@ -164,18 +163,18 @@ const createInputHarness = async (capabilities: PresetCapabilities | null) => {
   })
   db.updateNode(root.id, { status: 'running' })
 
-  let output = ''
+  const { output } = pty
   const written: string[] = []
   const proc = {
     write: (data: string) => {
       written.push(data)
-      if (data.startsWith('\u001b[200~')) output += '[Pasted text #1]'
+      if (data.startsWith('\u001b[200~')) appendOutput('[Pasted text #1]')
     },
   } as unknown as IPty
   const live = new Map<string, ReturnType<typeof createLiveNode>>()
   const screen = new HeadlessScreenManager(
     live,
-    () => output,
+    (entry) => output.bufferText(entry),
     (t) => t
   )
   const liveNode = createLiveNode(screen, {
@@ -195,7 +194,7 @@ const createInputHarness = async (capabilities: PresetCapabilities | null) => {
   const sessions = new SessionBindingArbiter(
     db,
     live,
-    () => output,
+    (entry) => output.bufferText(entry),
     () => {}
   )
   live.set(root.id, liveNode)
@@ -213,13 +212,15 @@ const createInputHarness = async (capabilities: PresetCapabilities | null) => {
   const input = new PtyInputController(live, screen, sessions, readiness, (entry, kind) =>
     drafts.onDraftChange(entry, kind)
   )
-  const outputPipeline = {
-    bufferText: () => output,
-    bufferTail: (_entry: LiveNode, maxChars: number) => output.slice(-maxChars),
-  } as unknown as PtyOutputPipeline
-  input.attachWriter(liveNode, outputPipeline)
+  const appendOutput = (text: string) => {
+    output.appendBuffer(liveNode, text)
+    liveNode.totalCharOffset += text.length
+  }
+  input.attachWriter(liveNode, output)
   const render = (text: string) => {
-    screen.queueWrite(liveNode, `\x1b[2J\x1b[H\x1b[?2004h${text}`)
+    const frame = `\x1b[2J\x1b[H\x1b[?2004h${text}`
+    appendOutput(frame)
+    screen.queueWrite(liveNode, frame)
     readiness.noteOutput(root.id, liveNode, text)
   }
   return { db, nodeId: root.id, liveNode, input, written, render, drafts }
