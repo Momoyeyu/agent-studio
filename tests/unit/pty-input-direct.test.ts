@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
-import { USER_COMPOSING_TIMEOUT_MS } from '../../src/kernel/pty-types.ts'
+import { QUIET_SETTLE_MS, USER_COMPOSING_TIMEOUT_MS } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
 const BUSY_SCREEN = '✶ Thinking…\r\n❯ \r\n  esc to interrupt'
@@ -23,7 +23,7 @@ const dirs: string[] = []
 const dbs: StudioDb[] = []
 const managers: PtyManager[] = []
 
-const createHarness = async () => {
+const createHarness = async (initial: 'idle' | 'starting' = 'idle') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-direct-input-'))
   dirs.push(rootDir)
   const db = new StudioDb(':memory:')
@@ -81,6 +81,11 @@ const createHarness = async () => {
     await vi.advanceTimersByTimeAsync(40)
   }
 
+  if (initial === 'idle') {
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(QUIET_SETTLE_MS)
+  }
+  expect(pty.liveNodes.get(worker.id)?.status).toBe(initial)
   return { db, pty, service, task, root, worker, written, renderScreen }
 }
 
@@ -97,6 +102,22 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     for (const db of dbs.splice(0)) db.close()
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
     vi.restoreAllMocks()
+  })
+
+  it('does not send Chat into a startup confirmation after spawn has returned', async () => {
+    const { service, task, worker, written, renderScreen } = await createHarness('starting')
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'start safely',
+    })
+    await vi.advanceTimersByTimeAsync(500)
+    await renderScreen(TRUST_SCREEN)
+    await vi.advanceTimersByTimeAsync(26_000)
+    await expect(pending).resolves.toMatchObject([{ delivery: 'failed', reason: 'interaction' }])
+    expect(written).toEqual([])
   })
 
   it('writes a human Chat message to a busy node without waiting for prompt-ready and leaves unread at 0', async () => {
