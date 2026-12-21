@@ -144,7 +144,7 @@ export class DecisionAttentionTracker {
         for (const project of event.projects) this.projects.set(project.id, project)
         const projectIds = new Set(event.projects.map((p) => p.id))
         const removedTasks = pruneByIds(this.tasks, (t) => projectIds.has(t.project_id))
-        const removedNodes = pruneByIds(this.nodes, (n) => removedTasks.has(n.task_id))
+        const removedNodes = pruneByIds(this.nodes, (n) => !removedTasks.has(n.task_id))
         this.pruneInteractions((i) => removedTasks.has(i.task_id) || removedNodes.has(i.node_id))
         break
       }
@@ -156,7 +156,7 @@ export class DecisionAttentionTracker {
         }
         for (const id of removedTaskIds) this.tasks.delete(id)
         for (const task of event.tasks) this.tasks.set(task.id, task)
-        const removedNodes = pruneByIds(this.nodes, (n) => removedTaskIds.has(n.task_id))
+        const removedNodes = pruneByIds(this.nodes, (n) => !removedTaskIds.has(n.task_id))
         this.pruneInteractions((i) => removedTaskIds.has(i.task_id) || removedNodes.has(i.node_id))
         break
       }

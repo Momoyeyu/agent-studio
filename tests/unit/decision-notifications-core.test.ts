@@ -104,7 +104,11 @@ const makeInteraction = (
 })
 
 const setup = async (
-  options: { platform?: 'darwin' | 'win32'; settings?: Partial<UiSettings> } = {}
+  options: {
+    platform?: 'darwin' | 'win32'
+    settings?: Partial<UiSettings>
+    snapshot?: StudioSnapshot
+  } = {}
 ) => {
   const clock = createFakeClock()
   let unfocused = true
@@ -120,7 +124,7 @@ const setup = async (
   const resetChrome = vi.fn()
   const core = new DecisionNotificationsCore({
     platform: options.platform ?? 'darwin',
-    getSnapshot: async () => makeSnapshot(),
+    getSnapshot: async () => options.snapshot ?? makeSnapshot(),
     getUiSettings: async () => settings,
     listReports: async () => ({ items: [] }),
     isUnfocused: () => unfocused,
@@ -186,6 +190,65 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     h.sent[0]?.click()
     expect(h.navigations).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'root' }])
     h.core.dispose()
+  })
+
+  it.each(['projects', 'tasks'])('preserves badges and clicks on %s updates', async (kind) => {
+    const snap = makeSnapshot()
+    const firstProject = snap.projects[0]!
+    const secondProject = { ...firstProject, id: 'p2', root_dir: '/synthetic/p2' }
+    const secondTask = { ...snap.tasks[0]!, id: 't2', project_id: 'p2', root_node_id: 'other' }
+    snap.projects.push(secondProject)
+    snap.tasks.push(secondTask)
+    snap.nodes.push({ ...snap.nodes[0]!, id: 'other', task_id: 't2', name: 'Other' })
+    const h = await setup({ snapshot: snap })
+    try {
+      // Metadata can arrive independently of nodes. A new decision must already be recognized.
+      h.core.handleEvent({
+        type: 'projects',
+        projects: [{ ...firstProject, name: 'Renamed project' }, secondProject],
+      })
+      h.core.handleEvent({
+        type: 'tasks',
+        project_id: 'p2',
+        tasks: [{ ...secondTask, name: 'Renamed task' }],
+      })
+      h.core.handleEvent({ type: 'interaction', interaction: makeInteraction('root') })
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+      await h.clock.advance(100)
+      h.core.handleEvent({
+        type: 'interaction',
+        interaction: makeInteraction('other', { task_id: 't2' }),
+      })
+      expect(h.badges.at(-1)?.badgeText).toBe('2')
+      h.core.handleEvent({
+        type: 'projects',
+        projects: [...snap.projects, { ...secondProject, id: 'p3', root_dir: '/synthetic/p3' }],
+      })
+      expect(h.badges.at(-1)?.badgeText).toBe('2')
+      h.core.handleEvent({
+        type: 'tasks',
+        project_id: 'p2',
+        tasks: [secondTask, { ...secondTask, id: 't3' }],
+      })
+      expect(h.badges.at(-1)?.badgeText).toBe('2')
+      await h.clock.advance(2_900)
+      expect(h.sent).toHaveLength(1)
+      expect(h.sent[0]?.title).toBe('2 个 Agent 需要你决策')
+      expect(h.sent[0]?.fallback).toEqual({ project_id: 'p2', task_id: 't2', node_id: 'other' })
+
+      h.core.handleEvent(
+        kind === 'projects'
+          ? { type: 'projects', projects: [firstProject] }
+          : { type: 'tasks', project_id: 'p2', tasks: [] }
+      )
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+      h.sent[0]?.click()
+      expect(h.navigations).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'root' }])
+      await h.clock.advance(3_000)
+      expect(h.sent).toHaveLength(1)
+    } finally {
+      h.core.dispose()
+    }
   })
 
   it('cancels a pending batch on focus or when desktop_notifications is turned off', async () => {
