@@ -2,7 +2,11 @@ import { useId, useState } from 'react'
 import { Button, Field, Input, Modal, Textarea } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
-import { closeAndOpenPresetSettings, pickInitialPresetId } from '../../preset-availability.ts'
+import {
+  closeAndOpenPresetSettings,
+  closeDialogIfIdle,
+  pickInitialPresetId,
+} from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
@@ -162,9 +166,10 @@ export const RecruitDialog = ({
           presets={presets}
           config={config}
           onPresetChange={onPresetChange}
-          onOpenPresetSettings={closeAndOpenPresetSettings(() => {
-            if (!busy) onClose()
-          }, onOpenPresetSettings)}
+          onOpenPresetSettings={closeAndOpenPresetSettings(
+            closeDialogIfIdle(busy, onClose),
+            onOpenPresetSettings
+          )}
         />
         <RecruitWorktreeSection
           gitInfo={gitInfo}

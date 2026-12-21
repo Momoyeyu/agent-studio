@@ -31,7 +31,10 @@ vi.mock('react', () => ({
   useEffect: hookHarness.useEffect,
 }))
 
-import { useInitialPresetSelection } from '../../src/renderer/src/hooks/useInitialPresetSelection.ts'
+import {
+  useInitialPresetSelection,
+  useUntouchedHandoffPreset,
+} from '../../src/renderer/src/hooks/useInitialPresetSelection.ts'
 import { isLaunchBlockedByInstall } from '../../src/renderer/src/preset-availability.ts'
 
 const preset = (id: string, installed?: boolean): CommandPreset => ({
@@ -122,5 +125,58 @@ describe('useInitialPresetSelection', () => {
       })
     )
     expect(setPresetId).toHaveBeenCalledExactlyOnceWith('kimi')
+  })
+})
+
+describe('useUntouchedHandoffPreset', () => {
+  beforeEach(() => hookHarness.reset())
+
+  it('re-picks the first installed preset when a late cold-start probe marks the source uninstalled', () => {
+    let presetId = 'codex'
+    const onRepick = vi.fn((next: string) => {
+      presetId = next
+    })
+    const unprobed = [preset('claude'), preset('codex')]
+    hookHarness.render(() =>
+      useUntouchedHandoffPreset({ presets: unprobed, sourcePresetId: 'codex', presetId, onRepick })
+    )
+    expect(onRepick).not.toHaveBeenCalled()
+
+    const probed = [preset('claude', true), preset('codex', false), preset('kimi', true)]
+    hookHarness.render(() =>
+      useUntouchedHandoffPreset({ presets: probed, sourcePresetId: 'codex', presetId, onRepick })
+    )
+    expect(onRepick).toHaveBeenCalledExactlyOnceWith('claude')
+    expect(presetId).toBe('claude')
+
+    hookHarness.render(() =>
+      useUntouchedHandoffPreset({ presets: probed, sourcePresetId: 'codex', presetId, onRepick })
+    )
+    expect(onRepick).toHaveBeenCalledTimes(1)
+  })
+
+  it('never overrides a manual selection when a later refresh marks it uninstalled', () => {
+    let presetId = 'codex'
+    const onRepick = vi.fn((next: string) => {
+      presetId = next
+    })
+    const installed = [preset('claude', true), preset('codex', true), preset('kimi', true)]
+    const markTouched = hookHarness.render(() =>
+      useUntouchedHandoffPreset({ presets: installed, sourcePresetId: 'codex', presetId, onRepick })
+    )
+    presetId = 'kimi'
+    markTouched()
+
+    const afterUninstall = [preset('claude', true), preset('codex', false), preset('kimi', false)]
+    hookHarness.render(() =>
+      useUntouchedHandoffPreset({
+        presets: afterUninstall,
+        sourcePresetId: 'codex',
+        presetId,
+        onRepick,
+      })
+    )
+    expect(onRepick).not.toHaveBeenCalled()
+    expect(presetId).toBe('kimi')
   })
 })

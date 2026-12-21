@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { CommandPreset } from '../../../shared/types.ts'
-import { resolveUntouchedPresetId } from '../preset-availability.ts'
+import {
+  resolveUntouchedHandoffPresetId,
+  resolveUntouchedPresetId,
+} from '../preset-availability.ts'
 
 /**
  * Keeps a blank launch form (New Task / Recruit) off uninstalled presets: picks an installed preset
@@ -46,4 +49,32 @@ export const useInitialPresetSelection = ({
   }, [onUserSelect])
 
   return { onPresetChange }
+}
+
+/**
+ * Handoff counterpart: if a late cold-start probe marks the untouched target preset uninstalled,
+ * re-picks the first visible installed preset via `onRepick`. Never overrides a manual selection.
+ */
+export const useUntouchedHandoffPreset = ({
+  presets,
+  sourcePresetId,
+  presetId,
+  onRepick,
+}: {
+  presets: CommandPreset[]
+  sourcePresetId: string
+  presetId: string
+  onRepick: (nextId: string) => void
+}) => {
+  const touchedRef = useRef(false)
+
+  useEffect(() => {
+    if (touchedRef.current) return
+    const next = resolveUntouchedHandoffPresetId(presets, presetId, sourcePresetId)
+    if (next) onRepick(next)
+  }, [presets, sourcePresetId, presetId, onRepick])
+
+  return useCallback(() => {
+    touchedRef.current = true
+  }, [])
 }
