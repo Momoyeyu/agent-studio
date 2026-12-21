@@ -243,10 +243,7 @@ const createStudioHostBridge = (deps: {
       previewClipboardImage: (input) => host.previewClipboardImage(input),
       releaseClipboardImage: (input) => host.releaseClipboardImage(input),
       syncTheme: (theme) => host.syncTheme(theme),
-      reportWindowFocus: (focused, visible) => {
-        focus.report(focused, visible)
-        host.reportWindowFocus(focused, visible)
-      },
+      reportWindowFocus: focus.report,
       onOpenSettings: (callback) => channels.openSettings.subscribe(() => callback()),
       onNotificationNavigate: (callback) => channels.navigate.subscribe(callback),
     },
@@ -272,7 +269,7 @@ const createStudioHostBridge = (deps: {
 
 /**
  * Boots the Tauri host bridge: subscribes host events, reads `{ url, token }` from
- * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 17 host
+ * `host_get_kernel_info`, connects the renderer directly to Kernel HTTP/WS, and wires the 16 host
  * commands + host events (settings, notification click, guardian error/restart).
  */
 export const bootstrapTauriBridge = async (

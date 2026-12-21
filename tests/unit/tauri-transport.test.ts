@@ -233,7 +233,6 @@ describe('tauri-host command wrappers & boot error parsing', () => {
       flash: null,
     })
     h.host.showNotification({ batchId: 'b1', title: 'T', body: 'B' })
-    h.host.reportWindowFocus(true, false)
     h.host.windowMinimize()
     h.host.windowToggleMaximize()
     h.host.windowClose()
@@ -268,7 +267,6 @@ describe('tauri-host command wrappers & boot error parsing', () => {
       body: 'B2',
       payload: { project_id: 'p1', task_id: 't1', node_id: 'n1' },
     })
-    expect(byCmd.get('host_report_window_focus')).toEqual({ focused: true, visible: false })
     for (const cmd of [
       'host_window_minimize',
       'host_window_toggle_maximize',
@@ -278,7 +276,7 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     }
   })
 
-  it('normalizes canceled pickDirectory results, trimmed external URLs, and non-boolean focus flags', async () => {
+  it('normalizes canceled pickDirectory results and trimmed external URLs', async () => {
     const h = createHostHarness((command) => {
       if (command === 'host_pick_directory') return { canceled: true, path: '/should-drop' }
       if (command === 'host_open_external') return true
@@ -286,10 +284,8 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     })
     expect(await h.host.pickDirectory()).toEqual({ canceled: true })
     await h.host.openExternal(' https://example.com/a b ')
-    h.host.reportWindowFocus(undefined as unknown as boolean, true)
     const byCmd = new Map(h.calls.map((c) => [c.command, c.args]))
     expect(byCmd.get('host_open_external')).toEqual({ url: 'https://example.com/a%20b' })
-    expect(byCmd.get('host_report_window_focus')).toEqual({ focused: null, visible: true })
   })
 })
 
@@ -397,6 +393,12 @@ describe('bootstrapTauriBridge', () => {
     stopFocus()
     runtime.bridge.api.reportWindowFocus(false, true)
     expect(focusSpy).toHaveBeenCalledTimes(2)
+    // Focus stays renderer-local: non-boolean fields are ignored and no native command is invoked.
+    const invokesBeforeFocus = h.calls.length
+    runtime.bridge.api.reportWindowFocus(undefined as unknown as boolean, true)
+    expect(runtime.bridge.notifications.isUnfocused()).toBe(true)
+    expect(h.calls.length).toBe(invokesBeforeFocus)
+    expect(h.calls.some((c) => c.command === 'host_report_window_focus')).toBe(false)
 
     const openSpy = vi.fn()
     runtime.bridge.api.onOpenSettings(openSpy)

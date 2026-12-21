@@ -17,7 +17,6 @@ use crate::kernel_proc::{KernelError, KernelInfo, KernelManager};
 use crate::notify::{self, ClickQueue};
 use crate::release_channel::{build_app_info, AppInfo, ReleaseIdentity};
 use crate::window::MAIN_WINDOW_LABEL;
-use crate::window_state::WindowFocusState;
 
 const DEFAULT_PICK_DIRECTORY_TITLE: &str = "Choose project directory";
 static PICK_DIRECTORY_OPEN: AtomicBool = AtomicBool::new(false);
@@ -292,22 +291,6 @@ pub fn host_present_badge(
             bounce,
             flash,
         },
-    );
-}
-
-#[tauri::command]
-pub fn host_report_window_focus(
-    webview: WebviewWindow<Wry>,
-    focus: State<'_, WindowFocusState>,
-    focused: Option<serde_json::Value>,
-    visible: Option<serde_json::Value>,
-) {
-    if !is_main_window(&webview) {
-        return;
-    }
-    focus.report(
-        focused.as_ref().and_then(serde_json::Value::as_bool),
-        visible.as_ref().and_then(serde_json::Value::as_bool),
     );
 }
 

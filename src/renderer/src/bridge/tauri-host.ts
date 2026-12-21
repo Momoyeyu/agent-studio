@@ -166,14 +166,6 @@ const createShellHostCommands = (invoke: TauriInvoke) => ({
     )
   },
   presentBadge: createBadgePresenter(invoke),
-  reportWindowFocus: (focused: boolean, visible: boolean) => {
-    swallow(
-      invoke('host_report_window_focus', {
-        focused: typeof focused === 'boolean' ? focused : null,
-        visible: typeof visible === 'boolean' ? visible : null,
-      })
-    )
-  },
   syncTheme: async (theme: 'dark' | 'light'): Promise<void> => {
     await invoke('host_sync_theme', { theme }).then(
       () => undefined,
