@@ -1,4 +1,10 @@
-import type { AgentNode, InterruptOutcome, MessageKind, SessionIssue } from '../shared/types.ts'
+import type {
+  AgentNode,
+  InterruptOutcome,
+  MessageDeliveryResult,
+  MessageKind,
+  SessionIssue,
+} from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { findSessionOwnerConflict } from './db-session-guard.ts'
 import type { SubmitPromptOutcome } from './interrupt-delivery.ts'
@@ -7,14 +13,6 @@ import { readRpcErrorFields } from './rpc-error.ts'
 
 const MAX_PENDING_INPUT_BYTES = 4096
 const DEFAULT_WAKE_READY_TIMEOUT_MS = 25000
-
-export interface MessageDeliveryResult {
-  node_id: string
-  name: string
-  delivery: string
-  reason?: string
-  interrupt?: InterruptOutcome
-}
 
 export type WakeResult =
   | { ok: true }
@@ -136,7 +134,7 @@ export class WakeDelivery {
     const { target, messageId, payload, fromNode, kind, interrupt, autoStart } = input
     const { db, pty } = this.deps
     const result = (
-      delivery: string,
+      delivery: MessageDeliveryResult['delivery'],
       reason?: string,
       interruptOutcome?: InterruptOutcome
     ): MessageDeliveryResult => ({

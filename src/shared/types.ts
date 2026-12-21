@@ -46,6 +46,7 @@ export type {
   BusyDeliveryMode,
   InterruptCapability,
   InterruptOutcome,
+  MessageDeliveryResult,
   NodeInterruptResult,
 } from './interrupt.ts'
 
