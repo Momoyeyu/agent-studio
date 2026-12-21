@@ -1,0 +1,209 @@
+import { Terminal } from '@xterm/xterm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  disposeSession,
+  enqueueTerminalWrite,
+  type TerminalSession,
+} from '../../src/renderer/src/components/terminal-session.ts'
+import type { TerminalRefs } from '../../src/renderer/src/components/terminal-stream.ts'
+import { attachActiveTerminal } from '../../src/renderer/src/components/terminal-view-attach.ts'
+import type { TerminalSnapshot } from '../../src/shared/types.ts'
+
+vi.hoisted(() => {
+  ;(globalThis as { self?: unknown }).self ??= globalThis
+})
+
+const api = vi.hoisted(() => ({
+  platform: 'win32',
+  terminalHistory: vi.fn(),
+  terminalInput: vi.fn(async () => undefined),
+  terminalResize: vi.fn(async () => undefined),
+  terminalComposing: vi.fn(async () => undefined),
+}))
+vi.mock('../../src/renderer/src/api.ts', () => ({ api }))
+
+// Replace only DOM-dependent fitting. The actual browser xterm parser, onData, paste,
+// hydration and renderer write batching run without a mounted WebView.
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    private term: Terminal | null = null
+    activate(term: Terminal) {
+      this.term = term
+    }
+    proposeDimensions() {
+      return { cols: 144, rows: 38 }
+    }
+    fit() {
+      this.term?.resize(144, 38)
+    }
+    dispose() {}
+  },
+}))
+
+const flushTerm = (term: Terminal) => new Promise<void>((resolve) => term.write('', resolve))
+
+const MODE_QUERY = '\u001b[?2004$p'
+const ENABLE_BRACKETED_PASTE = '\u001b[?2004h'
+const SNAPSHOT_COLS = 70
+
+const snapshot = (data: string, totalChars: number): TerminalSnapshot => ({
+  data,
+  total_chars: totalChars,
+  cols: SNAPSHOT_COLS,
+  rows: 24,
+  serialized: true,
+  boot_id: 'boot-1',
+})
+
+const createHarness = () => {
+  const frames = new Map<number, FrameRequestCallback>()
+  let nextFrame = 0
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frames.set(++nextFrame, callback)
+    return nextFrame
+  })
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id))
+  const container = Object.assign(new EventTarget(), {
+    clientWidth: 1440,
+    clientHeight: 820,
+    offsetParent: {},
+    replaceChildren: vi.fn(),
+  }) as unknown as HTMLElement
+  const refs: TerminalRefs = {
+    sessionsRef: { current: new Map() },
+    activeIdRef: { current: null },
+    activeWebglSessionRef: { current: null },
+    syncActiveSizeRef: { current: null },
+    recoveryStatusRef: { current: null },
+    kernelBootIdRef: { current: 'boot-1' },
+    hydrateActiveRef: { current: null },
+    lruClockRef: { current: 0 },
+  }
+  const histories: Array<{ nodeId: string; resolve: (value: TerminalSnapshot) => void }> = []
+  api.terminalHistory.mockImplementation(
+    (nodeId: string) =>
+      new Promise<TerminalSnapshot>((resolve) => histories.push({ nodeId, resolve }))
+  )
+  const allSessions = new Set<TerminalSession>()
+  let detach: (() => void) | undefined
+
+  return {
+    refs,
+    histories,
+    select(nodeId: string) {
+      detach?.()
+      refs.activeIdRef.current = nodeId
+      detach = attachActiveTerminal({
+        nodeId,
+        node: null,
+        container,
+        refs,
+        isVisible: () => true,
+        getTarget: () => null,
+        getPresets: () => undefined,
+        getProjectRootDir: () => null,
+      })
+      const session = refs.sessionsRef.current.get(nodeId)!
+      allSessions.add(session)
+      return session
+    },
+    async finishHistory(session: TerminalSession, value: TerminalSnapshot) {
+      const index = histories.findIndex((history) => history.nodeId === session.nodeId)
+      expect(index).toBeGreaterThanOrEqual(0)
+      histories.splice(index, 1)[0]!.resolve(value)
+      await Promise.resolve()
+      await flushTerm(session.term)
+    },
+    flushFrames() {
+      for (const [id, callback] of [...frames]) {
+        if (frames.delete(id)) callback(0)
+      }
+    },
+    dispose() {
+      detach?.()
+      for (const session of allSessions) disposeSession(session, refs.activeWebglSessionRef)
+    },
+  }
+}
+
+describe('cached terminal subscriptions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubGlobal('document', {
+      documentElement: {},
+      body: { style: { cursor: '' } },
+      createElement: () =>
+        Object.assign(new EventTarget(), { style: {}, isConnected: false, remove: vi.fn() }),
+      querySelector: () => null,
+    })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
+    vi.spyOn(Terminal.prototype, 'open').mockImplementation(function (this: Terminal) {
+      // xterm paste clears the input textarea after emitting onData.
+      const core = (this as unknown as { _core: { textarea: unknown } })._core
+      core.textarea = Object.assign(new EventTarget(), { value: '', focus: vi.fn() })
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('isolates delayed parser replies and user input while preserving input and paste on revisit', async () => {
+    const h = createHarness()
+    try {
+      const a = h.select('A')
+      await h.finishHistory(a, snapshot(`A${ENABLE_BRACKETED_PASTE}`, 1))
+      enqueueTerminalWrite(a, { data: '.', endCharOffset: 2 })
+      enqueueTerminalWrite(a, { data: MODE_QUERY, endCharOffset: 2 + MODE_QUERY.length })
+
+      const b = h.select('B')
+      await h.finishHistory(b, snapshot('B', 1))
+      h.flushFrames()
+      await flushTerm(a.term)
+      a.term.input('汉', true)
+      expect(api.terminalInput).not.toHaveBeenCalled()
+
+      enqueueTerminalWrite(b, { data: MODE_QUERY, endCharOffset: 1 + MODE_QUERY.length })
+      await flushTerm(b.term)
+      expect(api.terminalInput.mock.calls).toEqual([['B', '\u001b[?2004;2$y']])
+
+      expect(h.select('A')).toBe(a)
+      a.term.input('during hydration', true)
+      await h.finishHistory(a, snapshot(`A.${ENABLE_BRACKETED_PASTE}`, 2 + MODE_QUERY.length))
+      a.term.input('字', true)
+      a.term.paste('line 1\nline 2')
+      expect(api.terminalInput.mock.calls).toEqual([
+        ['B', '\u001b[?2004;2$y'],
+        ['A', '字'],
+        ['A', '\u001b[200~line 1\rline 2\u001b[201~'],
+      ])
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('rejects input from a replaced terminal instance even when its node ID is active', async () => {
+    const h = createHarness()
+    try {
+      const old = h.select('A')
+      await h.finishHistory(old, snapshot('old', 3))
+      h.refs.sessionsRef.current.delete('A')
+      const replacement = h.select('A')
+      expect(replacement).not.toBe(old)
+      await h.finishHistory(replacement, snapshot('new', 3))
+      old.term.input('late', true)
+      replacement.term.input('current', true)
+      expect(api.terminalInput.mock.calls).toEqual([['A', 'current']])
+    } finally {
+      h.dispose()
+    }
+  })
+})

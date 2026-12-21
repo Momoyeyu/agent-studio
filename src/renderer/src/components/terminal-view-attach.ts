@@ -106,12 +106,10 @@ const createSessionResizeSync = (
 }
 
 const getOrCreateSession = (nodeId: string, node: AgentNode | null, refs: TerminalRefs) => {
-  const { sessionsRef, sendInputRef } = refs
+  const { sessionsRef } = refs
   const existing = sessionsRef.current.get(nodeId)
   if (existing) return { session: existing, newlyCreated: false }
-  const session = createTerminalSession(nodeId, isNodeLiveStatus(node ?? undefined), (data) =>
-    sendInputRef.current?.(data)
-  )
+  const session = createTerminalSession(nodeId, isNodeLiveStatus(node ?? undefined))
   session.shouldDeferReset = () => isNodeRecovering(refs.recoveryStatusRef.current, nodeId)
   sessionsRef.current.set(nodeId, session)
   return { session, newlyCreated: true }
@@ -289,16 +287,16 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     sessionsRef,
     activeIdRef,
     activeWebglSessionRef,
-    sendInputRef,
     kernelBootIdRef,
     hydrateActiveRef,
     lruClockRef,
   } = refs
   const { session: current, newlyCreated } = getOrCreateSession(nodeId, node, refs)
   const isCurrent = () => sessionsRef.current.get(nodeId) === current
+  const isSessionActive = () => activeIdRef.current === nodeId && isCurrent()
   let disposed = false
-  const isActive = () => !disposed && activeIdRef.current === nodeId && isCurrent()
-  const sendInput = (data: string) => sendTerminalInput(current, isCurrent, data)
+  const isActive = () => !disposed && isSessionActive()
+  const sendInput = (data: string) => sendTerminalInput(current, isSessionActive, data)
 
   current.lastAccess = ++lruClockRef.current
   evictLruSessions(sessionsRef.current, nodeId, activeWebglSessionRef)
@@ -306,15 +304,15 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
   // Hidden sessions miss live frames while unsubscribed; rehydrate the exact screen & Kitty state.
   if (current.stale && !current.hydrating) resetForRehydrate(current)
   current.webglRetries = 0
-  sendInputRef.current = sendInput
   // Mount host before term.open() & attachWebgl so xterm measures real metrics and renders to GPU.
   container.replaceChildren(current.host)
   if (newlyCreated) {
+    current.term.onData(sendInput)
     current.term.open(current.host)
     attachTerminalInput({
       session: current,
       isCurrent,
-      isActive: () => activeIdRef.current === nodeId && isCurrent(),
+      isActive: isSessionActive,
       getTarget,
       getPresets,
       getProjectRootDir,
@@ -366,7 +364,6 @@ export const attachActiveTerminal = (options: ActiveTerminalOptions) => {
     stopObservingComposition()
     saveTerminalViewport(current)
     if (activeIdRef.current === nodeId) activeIdRef.current = null
-    if (sendInputRef.current === sendInput) sendInputRef.current = null
     if (hydrateActiveRef.current === startHydration) hydrateActiveRef.current = null
     detachWebgl(current, activeWebglSessionRef)
   }

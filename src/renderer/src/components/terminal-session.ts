@@ -124,11 +124,7 @@ const registerKittyParserHandlers = (session: TerminalSession) => {
   term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, onAltBufferSwitch(false))
 }
 
-export const createTerminalSession = (
-  nodeId: string,
-  isLive: boolean,
-  onInput: (data: string) => void
-): TerminalSession => {
+export const createTerminalSession = (nodeId: string, isLive: boolean): TerminalSession => {
   const openLink = (uri: string) => {
     if (!classifyExternalUrl(uri)) return
     void api.openExternal(uri).catch(() => undefined)
@@ -191,7 +187,6 @@ export const createTerminalSession = (
     recoveryResetPending: false,
     shouldDeferReset: null,
   }
-  term.onData(onInput)
   registerKittyParserHandlers(session)
   return session
 }

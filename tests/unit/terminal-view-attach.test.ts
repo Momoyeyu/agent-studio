@@ -33,6 +33,7 @@ const harness = vi.hoisted(() => {
       cols: 120,
       rows: 32,
       open: vi.fn(),
+      onData: vi.fn(),
       resize(cols: number, rows: number) {
         term.cols = cols
         term.rows = rows
@@ -209,7 +210,6 @@ const mountHarness = (visible: boolean) => {
     activeIdRef: { current: NODE_ID },
     activeWebglSessionRef: { current: null },
     syncActiveSizeRef: { current: null },
-    sendInputRef: { current: null },
     recoveryStatusRef: { current: null },
     kernelBootIdRef: { current: 'boot-1' },
     hydrateActiveRef: { current: null },

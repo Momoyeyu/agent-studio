@@ -43,7 +43,6 @@ const TerminalViewComponent = ({
     activeIdRef: { current: null },
     activeWebglSessionRef: { current: null },
     syncActiveSizeRef: { current: null },
-    sendInputRef: { current: null },
     recoveryStatusRef: { current: recoveryStatus },
     kernelBootIdRef: { current: kernelBootId },
     hydrateActiveRef: { current: null },
