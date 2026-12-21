@@ -11,6 +11,7 @@ import { createLiveNode } from '../../src/kernel/pty-live-node.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
 import { type LiveNode, QUIET_SETTLE_MS } from '../../src/kernel/pty-types.ts'
+import { StudioService } from '../../src/kernel/service.ts'
 import { buildLaunchWithTranscriptGuard } from '../../src/kernel/session-resume-guard.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type { AgentNode } from '../../src/shared/types.ts'
@@ -189,6 +190,12 @@ const setup = async (initialProc?: IPty, options?: AutoSleepOptions) => {
     return live
   }
   const live = await attach(worker, T0, initialProc ?? createFakeProc())
+  const service = new StudioService(db, pty, {
+    projects: () => {},
+    tasks: () => {},
+    nodes: () => {},
+    presets: () => {},
+  })
   const controller = new AutoSleepController(
     {
       db,
@@ -198,12 +205,14 @@ const setup = async (initialProc?: IPty, options?: AutoSleepOptions) => {
       sessions: pty.sessions,
       wakes: pty.wakes,
       disconnects: pty.disconnects,
+      hasEscalatedInteraction: (nodeId: string) =>
+        service.getInteraction(nodeId)?.escalated_to_user === true,
       stopNode: (id) => pty.stop(id),
       getSettings: () => db.getRecoverySettings(),
     },
     options
   )
-  return { db, pty, project, worker, peer, live, attach, controller, restoredDrafts }
+  return { db, pty, project, worker, peer, live, attach, controller, restoredDrafts, service, root }
 }
 
 const advanceToIdleTtl = () => {
@@ -224,6 +233,37 @@ describe('AutoSleepController', () => {
     }
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it('stays awake for a manual escalation on an empty screen and sleeps after dismissal', async () => {
+    const { controller, live, pty, worker, root, service } = await setup()
+    advanceToIdleTtl()
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    expect(
+      service.escalateInteraction(worker.task_id, worker.id, 'Need a decision', root.id)
+        .escalated_to_user
+    ).toBe(true)
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+    service.dismissInteraction(worker.id)
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+  })
+
+  it('holds a soft-wrapped Claude waiting turn awake and sleeps once the turn finishes', async () => {
+    const { controller, live, pty, worker } = await setup()
+    advanceToIdleTtl()
+    const cols = 41
+    live.headless.resize(cols, 24)
+    const rule = '─'.repeat(cols)
+    const frame = (status: string) => `${status}\r\n${rule}\r\n❯ \r\n${rule}\r\n  ? for shortcuts`
+    await writeScreen(live, frame('✻ Waiting for 1 background agent to finish'))
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('background_activity')
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(true)
+    await writeScreen(live, frame('⏺ Done.'))
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
   })
 
   it('blocks only until a real session switch settles or its window expires', async () => {
@@ -874,7 +914,7 @@ describe('AutoSleepController', () => {
   })
 
   it('19. ignores inbox-only pending system notices when checking pending messages (#14)', async () => {
-    const { db, controller, live, worker, peer } = await setup()
+    const { db, controller, live, worker, peer, project, root } = await setup()
     advanceToIdleTtl()
     db.insertMessage({
       task_id: worker.task_id,
@@ -885,7 +925,29 @@ describe('AutoSleepController', () => {
     })
     expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
 
+    const otherRoot = { ...root, id: 'other-root', task_id: 'other-task' }
+    db.insertTaskWithRoot(
+      {
+        id: 'other-task',
+        name: 'other',
+        project_id: project.id,
+        root_node_id: otherRoot.id,
+        created_at: T0,
+        updated_at: T0,
+      },
+      otherRoot,
+      'other-token'
+    )
     db.insertMessage({
+      task_id: otherRoot.task_id,
+      from_node_id: otherRoot.id,
+      to_node_id: worker.id,
+      kind: 'send',
+      body: 'pending in a different task',
+    })
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+
+    const match = db.insertMessage({
       task_id: worker.task_id,
       from_node_id: peer.id,
       to_node_id: worker.id,
@@ -893,6 +955,8 @@ describe('AutoSleepController', () => {
       body: 'real pending send',
     })
     expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('pending_message')
+    db.setMessageDelivery(match.id, 'failed')
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
     controller.stop()
   })
 

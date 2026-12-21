@@ -38,6 +38,7 @@ export interface AutoSleepDeps {
   sessions: { hasProvisionalPeer(nodeId: string): boolean }
   wakes: { isWaking(nodeId: string): boolean }
   disconnects: { shouldRecoverOnIdle(nodeId: string): boolean }
+  hasEscalatedInteraction?: (nodeId: string) => boolean
   stopNode: (nodeId: string) => Promise<void>
   getSettings: () => RecoverySettings
 }
@@ -52,13 +53,13 @@ const defaultDebugLog = (message: string): void => {
 }
 
 // Inbox-only system notices stay pending until read and are never delivered into the PTY.
-const hasPendingMessage = (db: StudioDb, nodeId: string): boolean =>
+const hasPendingMessage = (db: StudioDb, taskId: string, nodeId: string): boolean =>
   Boolean(
     db
       .prepare(
-        "SELECT 1 FROM messages WHERE to_node_id = ? AND delivery = 'pending' AND kind <> 'system' LIMIT 1"
+        "SELECT 1 FROM messages WHERE task_id = ? AND to_node_id = ? AND delivery = 'pending' AND kind <> 'system' LIMIT 1"
       )
-      .get(nodeId)
+      .get(taskId, nodeId)
   )
 
 const hasActiveRecovery = (db: StudioDb, nodeId: string): boolean =>
@@ -154,10 +155,11 @@ export class AutoSleepController {
   ): string | null {
     const { db, screen, sessions, wakes, disconnects } = this.deps
     const nodeId = liveNode.nodeId
+    if (this.deps.hasEscalatedInteraction?.(nodeId)) return 'escalated_interaction'
     if (wakes.isWaking(nodeId)) return 'waking'
     if (liveNode.deferredPrompts.length > 0 || liveNode.flushingDeferred) return 'deferred_prompt'
     if (liveNode.stopPromise) return 'stopping'
-    if (hasPendingMessage(db, nodeId)) return 'pending_message'
+    if (hasPendingMessage(db, liveNode.taskId, nodeId)) return 'pending_message'
     if (isPendingSessionSwitch(liveNode.pendingSwitchAt, now)) return 'session_switch'
     if (sessions.hasProvisionalPeer(nodeId)) return 'provisional_session'
     if (hasActiveRecovery(db, nodeId)) return 'recovery_active'
