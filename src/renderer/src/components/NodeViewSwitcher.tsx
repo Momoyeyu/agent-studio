@@ -2,7 +2,8 @@ import { GitCompareArrows } from 'lucide-react'
 import { memo, useEffect, useRef } from 'react'
 import { Button, cn, SegmentedControl } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
-import { useNodeView, useNodeViewShortcut } from '../node-view-store.ts'
+import { api } from '../api.ts'
+import { nodeViewShortcutLabel, useNodeView, useNodeViewShortcut } from '../node-view-store.ts'
 import { renderNodeViewSwitcherRow } from '../node-view-switcher-layout.ts'
 import { ensureDiffSummary, toggleDiffDrawer, useDiffStore } from '../store-diff.ts'
 import {
@@ -51,6 +52,7 @@ export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node:
   const switcher = (
     <div
       data-testid="view-mode-switcher"
+      title={`切换对话 / 终端（${nodeViewShortcutLabel(api.platform)}）`}
       onPointerDownCapture={() => {
         intentRef.current = { pointerDown: true, keyNavigated: false }
       }}
