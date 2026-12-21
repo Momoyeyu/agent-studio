@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
-import { formatErrorMessage, type useToast } from '@/ui'
+import type { useToast } from '@/ui'
 import type { Project } from '../../../shared/types.ts'
+import { reportLaunchError } from '../components/PresetInstallHint.tsx'
 import type { useSettingsView } from './useSettingsView.ts'
 import type { WorkspaceDialogsState } from './useWorkspaceDialogs.ts'
 import type { useWorkspaceSelection } from './useWorkspaceSelection.ts'
@@ -20,7 +21,7 @@ export const useWorkspaceActions = ({
 }) => {
   const { requestCloseSettings, openSettings, settingsOpen } = settings
 
-  const reportError = useCallback((err: unknown) => toast.error(formatErrorMessage(err)), [toast])
+  const reportError = useCallback((err: unknown) => reportLaunchError(toast, err), [toast])
   const closeSettings = useCallback(() => requestCloseSettings(), [requestCloseSettings])
   const openGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
   const selectProject = useCallback(

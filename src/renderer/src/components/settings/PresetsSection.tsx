@@ -1,9 +1,11 @@
-import { Plus } from 'lucide-react'
+import { Plus, RefreshCw } from 'lucide-react'
 import type * as React from 'react'
 import { useEffect, useState } from 'react'
-import { Button, ConfirmDialog, formatErrorMessage, useToast } from '@/ui'
+import { Button, ConfirmDialog, cn, formatErrorMessage, useToast } from '@/ui'
 import type { CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { usePresetRefresh } from '../../store-presets.ts'
+import { useForceRefreshPresets } from '../PresetInstallHint.tsx'
 import { PresetAliasForm } from './PresetAliasForm.tsx'
 import { BuiltinPresetRow, CustomPresetRow } from './PresetRows.tsx'
 import { SettingGroup } from './SettingGroup.tsx'
@@ -19,6 +21,8 @@ export interface PresetsSectionProps {
   presets: CommandPreset[]
   resetSignal: number
   onDirtyChange: (dirty: boolean) => void
+  /** Settings keeps this section mounted while hidden; probe when the CLI tab is actually shown. */
+  active?: boolean
 }
 
 const submitAliasForm = async (
@@ -117,15 +121,38 @@ const usePresetAliasForm = ({ presets, resetSignal, onDirtyChange }: PresetsSect
 }
 
 export const PresetsSection = (props: PresetsSectionProps) => {
-  const { presets } = props
+  const { presets, active = true } = props
   const alias = usePresetAliasForm(props)
+  const { refreshPresets } = usePresetRefresh()
+  const { refreshing, forceRefresh } = useForceRefreshPresets()
   const builtinPresets = presets.filter((p) => p.is_builtin)
   const customPresets = presets.filter((p) => !p.is_builtin)
   const baseOptions = presets.filter((p) => !p.base_preset_id && p.id !== alias.form.editingId)
 
+  useEffect(() => {
+    if (active) void refreshPresets()
+  }, [active, refreshPresets])
+
   return (
     <>
-      <SettingGroup caption="内置 CLI 预设">
+      <SettingGroup
+        caption="内置 CLI 预设"
+        action={
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-busy={refreshing || undefined}
+            aria-disabled={refreshing || undefined}
+            onClick={() => {
+              if (!refreshing) void forceRefresh()
+            }}
+            className="aria-disabled:opacity-45"
+          >
+            <RefreshCw className={cn(refreshing && 'motion-safe:animate-spin')} />
+            重新检测
+          </Button>
+        }
+      >
         {builtinPresets.map((preset) => (
           <BuiltinPresetRow key={preset.id} preset={preset} presets={presets} />
         ))}

@@ -1,11 +1,12 @@
 import { ArrowLeftRight, ChevronDown } from 'lucide-react'
 import { useId } from 'react'
-import { Button, cn, ErrorAlert, Field, Modal, Textarea } from '@/ui'
+import { Button, cn, Field, Modal, Textarea } from '@/ui'
 import { resolveNodeDisplayConfig } from '../../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import type { HandoffSubmitInput } from '../../handoff-form.ts'
 import { CliIcon } from '../icons.tsx'
+import { CliInstallErrorAlert } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { SessionIdField } from './LaunchConfigFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
@@ -161,7 +162,10 @@ export const HandoffDialog = ({
           )}
         </div>
 
-        <ErrorAlert message={form.handoffBoundaryError || form.error} />
+        <CliInstallErrorAlert
+          message={form.handoffBoundaryError || form.error}
+          installHint={form.handoffBoundaryError ? '' : form.installHint}
+        />
       </form>
     </Modal>
   )

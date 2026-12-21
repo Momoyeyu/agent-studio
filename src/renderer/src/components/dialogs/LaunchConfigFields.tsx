@@ -6,6 +6,11 @@ import {
   preferredPermissionMode,
 } from '../../../../shared/presets.ts'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import {
+  getPresetAvailability,
+  isLaunchBlockedByInstall,
+  orderPresetsForPicker,
+} from '../../preset-availability.ts'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 
 const CUSTOM_COMMAND_HINT = '使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定'
@@ -80,6 +85,12 @@ export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigI
     [selectedPreset]
   )
   const usingCustomCommand = Boolean(startupCommand.trim())
+  // Match PresetPicker's displayed fallback when `presetId` no longer exists (e.g. deleted alias).
+  const displayedPreset = selectedPreset ?? orderPresetsForPicker(presets)[0]
+  const presetInstallBlocked = isLaunchBlockedByInstall(
+    displayedPreset ? getPresetAvailability(displayedPreset) : undefined,
+    usingCustomCommand
+  )
 
   useEffect(() => {
     if (!permissionModeOptions.some((opt) => opt.id === permissionMode)) {
@@ -101,6 +112,7 @@ export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigI
     selectedPreset,
     permissionModeOptions,
     usingCustomCommand,
+    presetInstallBlocked,
     setPresetId,
     selectPreset,
     setPermissionMode,

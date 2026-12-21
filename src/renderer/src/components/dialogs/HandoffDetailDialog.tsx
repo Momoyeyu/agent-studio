@@ -8,9 +8,10 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { useState } from 'react'
-import { Badge, Button, cn, formatErrorMessage, Modal, useCopy, useToast } from '@/ui'
+import { Badge, Button, cn, Modal, useCopy, useToast } from '@/ui'
 import type { NodeHandoffState } from '../../../../shared/types.ts'
 import { HANDOFF_STATUS_META } from '../handoff-status.ts'
+import { reportLaunchError } from '../PresetInstallHint.tsx'
 
 const HandoffBadgeIcon = ({ handoffStatus }: { handoffStatus: NodeHandoffState['status'] }) => {
   if (handoffStatus === 'delivered') return <CheckCircle2 size={12} />
@@ -42,7 +43,7 @@ export const HandoffDetailDialog = ({
       await onRetry()
       onClose()
     } catch (err) {
-      toast.error(formatErrorMessage(err))
+      reportLaunchError(toast, err)
       setRetrying(false)
     }
   }
