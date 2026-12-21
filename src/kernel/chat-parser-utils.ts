@@ -7,6 +7,9 @@ import type {
   ChatToolCallInfo,
 } from '../shared/chat-types.ts'
 import { summarizeChatError } from './chat-error-summary.ts'
+import { type OutgoingStudioHint, parseOutgoingStudioCommand } from './chat-outgoing-command.ts'
+
+export { type OutgoingStudioHint, parseOutgoingStudioCommand } from './chat-outgoing-command.ts'
 
 export const MAX_LINE_BYTES = 512 * 1024
 export const MAX_PARTIAL_BYTES = 256 * 1024
@@ -14,11 +17,6 @@ export const MAX_FIELD_BYTES = 32 * 1024
 export const MAX_OUTPUT_LINES = 200
 export const READ_WINDOW_BYTES = 2 * 1024 * 1024
 export const GEMINI_DOC_WINDOW_BYTES = 8 * 1024 * 1024
-
-export interface OutgoingStudioHint {
-  kind: 'send' | 'report'
-  target: string | null
-}
 
 export interface ParsedChatInvalidation {
   reason: 'undo' | 'switch'
@@ -246,34 +244,6 @@ export const toolInputExcerpt = (input: JsonObject | null): string | undefined =
   } catch {
     return undefined
   }
-}
-
-const STUDIO_OUTGOING_CMD_RE =
-  /(?:^|[\n;|]|&&|\|\|)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*(?:\S+\/)?studio\s+(send|report)(?=\s|$)([^\n;&|]*)/
-
-export const parseOutgoingStudioCommand = (command: string): OutgoingStudioHint | null => {
-  const match = STUDIO_OUTGOING_CMD_RE.exec(command)
-  const sub = match?.[1]
-  if (sub !== 'send' && sub !== 'report') return null
-  const rest = match?.[2] ?? ''
-  if (/(?:^|\s)--user(?=[\s=]|$)/.test(rest)) return null
-  const tokens = rest.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []
-  let target: string | null = null
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i] ?? ''
-    if (token === '--') {
-      target = tokens[i + 1] ?? null
-      break
-    }
-    if (token.startsWith('-')) {
-      if (/^(?:-m|--message|--title|--kind|--note)$/.test(token)) i += 1
-      continue
-    }
-    target = token
-    break
-  }
-  const cleaned = target?.replace(/^['"]|['"]$/g, '').trim() ?? ''
-  return { kind: sub, target: cleaned || null }
 }
 
 const commandText = (input: JsonObject | null): string => {
