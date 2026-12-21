@@ -75,7 +75,7 @@ export const useImageMentions = ({
       setActiveIndex((safeActiveIndex - 1 + items.length) % items.length)
       return true
     }
-    if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+    if (!event.shiftKey && (event.key === 'Tab' || event.key === 'Enter')) {
       event.preventDefault()
       const target = items[safeActiveIndex]
       if (target) select(target.index)

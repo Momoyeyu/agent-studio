@@ -54,6 +54,7 @@ const AttachmentThumb = ({
         tooltip={removeLabel}
         tooltipSide="top"
         aria-label={removeLabel}
+        disabled={disabled}
         onClick={() => onRemove(attachment.filePath)}
         className="absolute top-1 right-1 h-5 w-5 rounded-full border border-line bg-panel/95 text-ink opacity-0 shadow-xs transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-elevated hover:text-danger focus-visible:opacity-100"
       >
