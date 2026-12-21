@@ -26,7 +26,7 @@ export interface TreeItemProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 const BASE_INDENT = 8
-const MIN_TREE_CONTENT_WIDTH = 182
+const MIN_TREE_CONTENT_WIDTH = 190
 const capTreeIndent = (pixels: number): string =>
   `min(${pixels}px, max(${BASE_INDENT}px, calc(100% - ${MIN_TREE_CONTENT_WIDTH}px)))`
 

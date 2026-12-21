@@ -265,6 +265,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             }}
             onDragEnd={dragEnabled ? controller.endDrag : undefined}
             className={cn(
+              depth >= 3 && '@max-[232px]/org:gap-1',
               isDragging && 'opacity-45',
               isDropTarget && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
             )}
