@@ -51,6 +51,17 @@ afterEach(() => {
 const claudeUser = (uuid: string, text: string) =>
   `${JSON.stringify({ type: 'user', uuid, timestamp: TS, message: { role: 'user', content: text } })}\n`
 
+const codexMeta = (cwd: string, session = SESSION_A) =>
+  `${JSON.stringify({ type: 'session_meta', payload: { id: session, cwd } })}\n`
+const codexUser = (id: string, text: string) =>
+  `${JSON.stringify({
+    type: 'response_item',
+    timestamp: TS,
+    payload: { type: 'message', id, role: 'user', content: [{ type: 'input_text', text }] },
+  })}\n`
+const codexRollout = (home: string, second: string, session = SESSION_A) =>
+  join(home, 'sessions', `rollout-2026-12-14T10-00-${second}-${session}.jsonl`)
+
 const createHarness = async (brand: 'claude' | 'kimi' | 'codex' = 'claude') => {
   const rootDir = mkdtempSync(join(tmpdir(), 'studio-timeline-'))
   tempDirs.push(rootDir)
@@ -131,15 +142,9 @@ describe('ChatTimelineService', () => {
     const { root, timeline, events, bindSession, codexHome, pty } = await createHarness('codex')
     const node = bindSession(SESSION_A)
     const rollout = (second: string, session = SESSION_A) =>
-      join(codexHome, 'sessions', `rollout-2026-12-14T10-00-${second}-${session}.jsonl`)
-    const meta = (session = SESSION_A) =>
-      `${JSON.stringify({ type: 'session_meta', payload: { id: session, cwd: node.cwd } })}\n`
-    const user = (id: string, text: string) =>
-      `${JSON.stringify({
-        type: 'response_item',
-        timestamp: TS,
-        payload: { type: 'message', id, role: 'user', content: [{ type: 'input_text', text }] },
-      })}\n`
+      codexRollout(codexHome, second, session)
+    const meta = (session = SESSION_A) => codexMeta(node.cwd, session)
+    const user = codexUser
     const source = rollout('00')
     mkdirSync(dirname(source), { recursive: true })
     const seed = Array.from({ length: 110 }, (_, i) =>
@@ -219,6 +224,57 @@ describe('ChatTimelineService', () => {
       'new-3',
       'new-4',
     ])
+  })
+
+  it.each([1, 90])('rebuilds Codex rollout history on resubscribe (%s)', async (count) => {
+    const { root, timeline, bindSession, codexHome, pty } = await createHarness('codex')
+    const node = bindSession(SESSION_A)
+    const previous = codexRollout(codexHome, '00')
+    const latest = codexRollout(codexHome, '01')
+    mkdirSync(dirname(previous), { recursive: true })
+    const old = Array.from({ length: count }, (_, i) => codexUser(`old-${i}`, `old-${i}`))
+    const recent = Array.from({ length: count }, (_, i) => codexUser(`new-${i}`, `new-${i}`))
+    const overlap = codexUser('overlap', 'overlap')
+    writeFileSync(previous, codexMeta(node.cwd) + old.join('') + overlap)
+    let boundFile = previous
+    pty.liveNodes.set(root.id, {
+      sessionCapture: {
+        get boundFile() {
+          return boundFile
+        },
+      },
+    } as unknown as LiveNode)
+    await timeline.subscribe(root.id)
+    writeFileSync(latest, codexMeta(node.cwd) + overlap + recent.join(''))
+    utimesSync(latest, new Date(Date.now() + 1000), new Date(Date.now() + 1000))
+    boundFile = latest
+    await tick(750)
+    await timeline.unsubscribe(root.id)
+    if (count > 1) {
+      const future = new Date(Date.now() + 2000)
+      utimesSync(previous, future, future)
+    }
+
+    const subscribed = await timeline.subscribe(root.id)
+    let page = subscribed.page
+    const all = [...page.items]
+    while (page.has_more) {
+      expect(page.oldest_seq).not.toBeNull()
+      page = await timeline.history(root.id, page.oldest_seq ?? undefined, 50)
+      expect(page.items.length).toBeGreaterThan(0)
+      all.unshift(...page.items)
+    }
+    expect(all.map((item) => item.text)).toEqual([
+      ...Array.from({ length: count }, (_, i) => `old-${i}`),
+      'overlap',
+      ...Array.from({ length: count }, (_, i) => `new-${i}`),
+    ])
+    expect(new Set(all.map((item) => item.id)).size).toBe(2 * count + 1)
+    appendFileSync(previous, codexUser('old-ignored', 'old-ignored'))
+    appendFileSync(latest, codexUser('new-live', 'new-live'))
+    await tick(750)
+    const tail = await timeline.history(root.id, undefined, 1)
+    expect(tail.items.map((item) => item.text)).toEqual(['new-live'])
   })
 
   it('reports waiting before a transcript exists, then pages history backwards', async () => {

@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync, type Stats, statSync } from 'node:fs'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { AgentNode, ChatSessionSegment, CommandPreset } from '../shared/types.ts'
 import { isSqliteChatPath, sqliteHasSession } from './chat-sqlite.ts'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from './cli-roots.ts'
@@ -84,15 +84,15 @@ export const resolveSegmentPreset = (
   return { brand, preset }
 }
 
-export const locateSegmentTranscript = (
+function* locateVerifiedTranscripts(
   db: StudioDb,
   node: AgentNode,
   segment: ChatSessionSegment,
   preferredPath?: string | null
-): SafeTranscriptFile | null => {
-  if (!segment.session_id) return null
+): Generator<SafeTranscriptFile, void> {
+  if (!segment.session_id) return
   const { brand, preset } = resolveSegmentPreset(db, node, segment)
-  if (!SUPPORTED_CHAT_BRANDS.has(brand)) return null
+  if (!SUPPORTED_CHAT_BRANDS.has(brand)) return
   const { roots } = resolvePresetHomeRoots(preset, brand)
   let allowedRoots = roots
   let explicitOpenCodeDb: string | null = null
@@ -122,7 +122,37 @@ export const locateSegmentTranscript = (
     ) {
       continue
     }
-    return safe
+    yield safe
   }
+}
+
+export const locateSegmentTranscript = (
+  db: StudioDb,
+  node: AgentNode,
+  segment: ChatSessionSegment,
+  preferredPath?: string | null
+): SafeTranscriptFile | null => {
+  for (const file of locateVerifiedTranscripts(db, node, segment, preferredPath)) return file
   return null
+}
+
+const CODEX_ROLLOUT_NAME = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-/
+
+export const locateCodexHistoryTranscripts = (
+  db: StudioDb,
+  node: AgentNode,
+  segment: ChatSessionSegment,
+  hint: string | null
+): SafeTranscriptFile[] => {
+  const verified = [...locateVerifiedTranscripts(db, node, segment)]
+  const files = [...new Map(verified.map((file) => [file.realPath, file])).values()]
+  if (files.every((file) => CODEX_ROLLOUT_NAME.test(basename(file.path)))) {
+    files.sort((a, b) => basename(b.path).localeCompare(basename(a.path)))
+  }
+  if (hint) {
+    const key = normalizePathKey(hint)
+    const index = files.findIndex((file) => normalizePathKey(file.realPath) === key)
+    if (index > 0) files.unshift(...files.splice(index, 1))
+  }
+  return files
 }
