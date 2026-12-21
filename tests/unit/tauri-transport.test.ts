@@ -15,6 +15,8 @@ import {
 } from '../../src/renderer/src/bridge/tauri-host.ts'
 import { bootstrapTauriBridge } from '../../src/renderer/src/bridge/tauri-transport.ts'
 import { RendererDecisionNotificationsController } from '../../src/renderer/src/notifications/renderer-decision-notifications.ts'
+import type { BadgePresentation } from '../../src/shared/notifications/badge-presentation.ts'
+import { DecisionNotificationsCore } from '../../src/shared/notifications/decision-notifications-core.ts'
 import type { NotificationTimers } from '../../src/shared/notifications/ports.ts'
 import type { StudioEvent, StudioSnapshot } from '../../src/shared/types.ts'
 import { DEFAULT_UI_SETTINGS } from '../../src/shared/ui-settings.ts'
@@ -54,6 +56,117 @@ const createHostHarness = (
 }
 
 describe('tauri-host command wrappers & boot error parsing', () => {
+  const badge = (overrides: Partial<BadgePresentation> = {}): BadgePresentation => ({
+    badgeCount: 0,
+    badgeText: '',
+    title: 'Agent Studio',
+    bounce: false,
+    flash: null,
+    ...overrides,
+  })
+
+  it('suppresses 540 repeated metadata badge IPCs after the initial success', async () => {
+    const h = createHostHarness()
+    const nodes = Array.from({ length: 9 }, (_, index) => ({
+      id: `n-${index}`,
+      task_id: 't1',
+      parent_id: null,
+      status: 'idle',
+    })) as StudioSnapshot['nodes']
+    const core = new DecisionNotificationsCore({
+      platform: 'darwin',
+      getSnapshot: async () =>
+        ({ projects: [], tasks: [], nodes, presets: [], interactions: [] }) as StudioSnapshot,
+      getUiSettings: async () => DEFAULT_UI_SETTINGS,
+      listReports: async () => ({ items: [] }),
+      isUnfocused: () => true,
+      showNotification: vi.fn(),
+      presentBadge: h.host.presentBadge,
+      onNavigate: vi.fn(),
+    })
+    await core.start()
+    await flushAll()
+    expect(h.calls).toHaveLength(1)
+    for (let tick = 0; tick < 60; tick += 1) {
+      for (const node of nodes) {
+        node.status = node.status === 'idle' ? 'running' : 'idle'
+        core.handleEvent({ type: 'nodes', task_id: 't1', nodes: [...nodes] })
+      }
+    }
+    await flushAll()
+    expect(h.calls).toHaveLength(1)
+    for (let frame = 1; frame <= 3600; frame += 1) {
+      core.handleEvent({ type: 'terminal', node_id: 'n-0', data: 'x', end_offset: frame })
+    }
+    expect(h.calls).toHaveLength(1)
+    core.dispose()
+  })
+
+  it('preserves changes, bounce, flash tri-state, and the first request of a rebuilt host', async () => {
+    const h = createHostHarness()
+    const present = async (presentation: BadgePresentation) => {
+      h.host.presentBadge(presentation)
+      await flushAll()
+    }
+    const one = badge({ badgeCount: 1, badgeText: '1', title: '(1) Agent Studio' })
+    const many = badge({ badgeText: '99+', title: '(99+) Agent Studio' })
+    await present(badge())
+    await present(one)
+    await present({ ...one, bounce: true })
+    await present({ ...one, bounce: true })
+    await present(one)
+    await present(many)
+    await present(many)
+    await present(badge())
+    expect(h.calls.map((call) => call.args)).toEqual([
+      badge(),
+      one,
+      { ...one, bounce: true },
+      { ...one, bounce: true },
+      many,
+      badge(),
+    ])
+    const flash = badge({ badgeCount: 1, title: '(1) Agent Studio', flash: true })
+    await present(flash)
+    await present(flash)
+    await present({ ...flash, flash: null })
+    await present({ ...flash, flash: null })
+    await present({ ...flash, flash: false })
+    await present({ ...flash, flash: false })
+    expect(h.calls.slice(-4).map((call) => call.args?.flash)).toEqual([true, true, null, false])
+    const rebuilt = createHostHarness()
+    rebuilt.host.presentBadge({ ...flash, flash: false })
+    expect(rebuilt.calls).toHaveLength(1)
+  })
+
+  it('retries failed badge presents and never skips a return to an earlier value in flight', async () => {
+    const failed = createHostHarness(() => Promise.reject(new Error('synthetic IPC failure')))
+    failed.host.presentBadge(badge())
+    await flushAll()
+    failed.host.presentBadge(badge())
+    await flushAll()
+    expect(failed.calls).toHaveLength(2)
+
+    const gate = Promise.withResolvers<void>()
+    let invocationCount = 0
+    const h = createHostHarness(() => (++invocationCount === 2 ? gate.promise : undefined))
+    h.host.presentBadge(badge())
+    await flushAll()
+    h.host.presentBadge(badge({ badgeCount: 1, badgeText: '1', title: '(1) Agent Studio' }))
+    h.host.presentBadge(badge())
+    await flushAll()
+    expect(h.calls).toHaveLength(3)
+    gate.resolve()
+    await flushAll()
+    h.host.presentBadge(badge())
+    await flushAll()
+    // The older request finished out of order, so allow one corrective sync.
+    expect(h.calls).toHaveLength(4)
+    h.host.presentBadge(badge())
+    await flushAll()
+    expect(h.calls).toHaveLength(4)
+  })
+
   it('parses plain-object { code, message } rejections from host_get_kernel_info', () => {
     for (const code of [
       'node_not_found',
