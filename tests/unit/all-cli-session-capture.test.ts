@@ -118,7 +118,7 @@ describe('Codex session capture', () => {
       return file
     }
 
-    writeRollout(threadA, rolloutA, {}, startedAt - 30_000)
+    const initialFile = writeRollout(threadA, rolloutA, {}, startedAt - 30_000)
 
     const emitted: string[] = []
     const controller = new AbortController()
@@ -135,6 +135,20 @@ describe('Codex session capture', () => {
     })
 
     try {
+      expect(handle.boundFile).toBe(initialFile)
+      const latest = writeRollout(
+        threadA,
+        '01a1ce4e-3333-4333-8333-333333333333',
+        {},
+        startedAt + 200
+      )
+      expect(handle.flushNow()).toBe(threadA)
+      expect(handle.boundFile).toBe(latest)
+      writeRollout(threadA, '01a1ce4e-4444-4444-8444-444444444444', {}, startedAt + 100)
+      expect(handle.flushNow()).toBe(threadA)
+      expect(handle.boundFile).toBe(latest)
+      expect(emitted).toEqual([])
+
       // Subagent rollout spawned by the same process must never steal session_id.
       writeRollout(
         subagentThread,
