@@ -29,7 +29,10 @@ describe('renderer CLI install-detection wiring contracts', () => {
       expect(src, file).toContain('config.presetInstallBlocked')
       expect(src, file).toContain('<CliInstallErrorAlert')
       expect(src, file).toContain('captureError(err)')
-      expect(src, file).toMatch(/onPresetChange=\{(launchError\.)?clearError\}/)
+      expect(src, file).toContain('useInitialPresetSelection(')
+      expect(src, file).toContain('pickInitialPresetId(presets')
+      expect(src, file).toContain('markTouched()')
+      expect(src, file).toContain('onPresetChange={handlePresetChange}')
     }
     const handoffForm = readSrc('src/renderer/src/components/dialogs/useHandoffForm.ts')
     expect(handoffForm).toContain('presetInstallBlocked')

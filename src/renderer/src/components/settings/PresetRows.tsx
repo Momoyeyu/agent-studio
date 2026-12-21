@@ -2,11 +2,7 @@ import { Pencil, Trash2 } from 'lucide-react'
 import { Badge, Button, cn, IconButton } from '@/ui'
 import { permissionModesForPreset } from '../../../../shared/presets.ts'
 import type { CommandPreset } from '../../../../shared/types.ts'
-import {
-  getInstallHint,
-  getPresetAvailability,
-  isPresetInstalled,
-} from '../../preset-availability.ts'
+import { getInstallHint, isPresetInstalled } from '../../preset-availability.ts'
 import { CliIcon } from '../icons.tsx'
 import { InstallHintCopyRow, UninstalledBadge } from '../PresetInstallHint.tsx'
 import { SettingRow } from './SettingRow.tsx'
@@ -28,9 +24,8 @@ export const BuiltinPresetRow = ({
   const modes = permissionModesForPreset(preset)
     .map((m) => m.label)
     .join(' · ')
-  const availability = getPresetAvailability(preset)
-  const installed = isPresetInstalled(availability)
-  const hint = getInstallHint(availability)
+  const installed = isPresetInstalled(preset)
+  const hint = getInstallHint(preset)
   return (
     <SettingRow
       title={
@@ -78,9 +73,8 @@ export const CustomPresetRow = ({
   onEdit: (preset: CommandPreset) => void
   onDelete: (preset: CommandPreset) => void
 }) => {
-  const availability = getPresetAvailability(preset)
-  const installed = isPresetInstalled(availability)
-  const hint = getInstallHint(availability)
+  const installed = isPresetInstalled(preset)
+  const hint = getInstallHint(preset)
   return (
     <SettingRow
       title={

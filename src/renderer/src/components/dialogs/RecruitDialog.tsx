@@ -1,6 +1,8 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { Button, Field, Input, Modal, Textarea } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
+import { pickInitialPresetId } from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
@@ -31,6 +33,43 @@ const RecruitFooter = ({
   </>
 )
 
+export interface RecruitSubmitInput {
+  name: string
+  preset_id: string
+  mode: PermissionMode
+  model: string | null
+  startup_command: string | null
+  session_id: string | null
+  brief: string | null
+  worktree: boolean
+  worktree_base: string | null
+}
+
+const buildRecruitSubmitInput = ({
+  name,
+  brief,
+  config,
+  gitInfo,
+  worktreeEnabled,
+  worktreeBase,
+}: {
+  name: string
+  brief: string
+  config: ReturnType<typeof useLaunchConfig>
+  gitInfo: ReturnType<typeof useProjectGitInfo>
+  worktreeEnabled: boolean
+  worktreeBase: string
+}): RecruitSubmitInput => ({
+  name: name.trim() || 'worker',
+  preset_id: config.presetId,
+  mode: config.usingCustomCommand ? 'default' : config.permissionMode,
+  model: config.usingCustomCommand ? null : config.model.trim() || null,
+  startup_command: config.startupCommand.trim() || null,
+  session_id: config.usingCustomCommand ? null : config.sessionId.trim() || null,
+  brief: brief.trim() || null,
+  ...resolveRecruitWorktreeInput(canOfferWorktree(gitInfo) && worktreeEnabled, worktreeBase),
+})
+
 export const RecruitDialog = ({
   projectId,
   parentName,
@@ -44,17 +83,7 @@ export const RecruitDialog = ({
   presets: CommandPreset[]
   defaultPresetId: string
   onClose: () => void
-  onSubmit: (input: {
-    name: string
-    preset_id: string
-    mode: PermissionMode
-    model: string | null
-    startup_command: string | null
-    session_id: string | null
-    brief: string | null
-    worktree: boolean
-    worktree_base: string | null
-  }) => Promise<void>
+  onSubmit: (input: RecruitSubmitInput) => Promise<void>
 }) => {
   const formId = useId()
   const nameId = useId()
@@ -68,16 +97,24 @@ export const RecruitDialog = ({
   const [worktreeEnabled, setWorktreeEnabled] = useState(true)
   const [worktreeBase, setWorktreeBase] = useState('')
   const config = useLaunchConfig(presets, {
-    presetId: defaultPresetId,
+    presetId: pickInitialPresetId(presets, defaultPresetId),
     permissionMode: 'full-access',
   })
-  const { setPresetId, usingCustomCommand } = config
+  const { setPresetId } = config
   const isTopLevel = parentName === null
   const ime = useImeFormGuard()
+  const { markTouched } = useInitialPresetSelection({
+    open: true,
+    presets,
+    preferredId: defaultPresetId,
+    presetId: config.presetId,
+    setPresetId,
+  })
 
-  useEffect(() => {
-    setPresetId(defaultPresetId)
-  }, [defaultPresetId, setPresetId])
+  const handlePresetChange = () => {
+    markTouched()
+    clearError()
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -85,16 +122,9 @@ export const RecruitDialog = ({
     setBusy(true)
     clearError()
     try {
-      await onSubmit({
-        name: name.trim() || 'worker',
-        preset_id: config.presetId,
-        mode: usingCustomCommand ? 'default' : config.permissionMode,
-        model: usingCustomCommand ? null : config.model.trim() || null,
-        startup_command: config.startupCommand.trim() || null,
-        session_id: usingCustomCommand ? null : config.sessionId.trim() || null,
-        brief: brief.trim() || null,
-        ...resolveRecruitWorktreeInput(canOfferWorktree(gitInfo) && worktreeEnabled, worktreeBase),
-      })
+      await onSubmit(
+        buildRecruitSubmitInput({ name, brief, config, gitInfo, worktreeEnabled, worktreeBase })
+      )
       onClose()
     } catch (err) {
       captureError(err)
@@ -132,7 +162,7 @@ export const RecruitDialog = ({
             onChange={(e) => setName(e.target.value)}
           />
         </Field>
-        <LaunchConfigFields presets={presets} config={config} onPresetChange={clearError} />
+        <LaunchConfigFields presets={presets} config={config} onPresetChange={handlePresetChange} />
         <StartupCommandSection
           id={startupCmdId}
           preset={config.selectedPreset}

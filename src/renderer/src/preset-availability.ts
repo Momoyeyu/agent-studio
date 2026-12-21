@@ -1,24 +1,14 @@
+import { CLI_NOT_INSTALLED_CODE } from '../../shared/cli-installation.ts'
 import type { CommandPreset } from '../../shared/types.ts'
 
-/**
- * Local mirror of the frozen 0.8.1 `CommandPreset` availability fields (`installed` / `install_hint`).
- * Structurally identical to the Kernel-side extension, so once `src/shared/types.ts` carries them
- * `DetectedCommandPreset` and `CommandPreset` are interchangeable with zero renderer changes.
- */
-export interface PresetAvailability {
-  installed?: boolean
-  install_hint?: string
-}
+export { CLI_NOT_INSTALLED_CODE }
 
-export type DetectedCommandPreset = CommandPreset & PresetAvailability
+/** Narrow availability input; `CommandPreset` satisfies it directly. */
+export type PresetAvailability = Pick<CommandPreset, 'installed' | 'install_hint'>
 
-export type PresetWithAvailability = Pick<CommandPreset, 'id'> & PresetAvailability
+export type PresetWithAvailability = Pick<CommandPreset, 'id' | 'installed'>
 
-export const CLI_NOT_INSTALLED_CODE = 'cli_not_installed'
 export const UNINSTALLED_LABEL = '未安装'
-
-export const getPresetAvailability = (preset: CommandPreset): PresetAvailability =>
-  preset as DetectedCommandPreset
 
 /** `undefined` means detection has not reported yet, so the preset stays selectable. */
 export const isPresetInstalled = (preset: PresetAvailability): boolean => preset.installed !== false
@@ -29,6 +19,44 @@ export const getInstallHint = (preset: PresetAvailability): string =>
 export const orderPresetsForPicker = <T extends Pick<CommandPreset, 'is_builtin'>>(
   presets: readonly T[]
 ): T[] => [...presets.filter((p) => p.is_builtin), ...presets.filter((p) => !p.is_builtin)]
+
+/**
+ * Default preset for a blank launch form: keeps `preferredId` when it exists and is installed,
+ * otherwise prefers the first installed alias, then any installed preset, then the legacy fallback
+ * (`preferredId` if it exists ?? first alias ?? `presets[0]` ?? `'claude'`). Matches the legacy
+ * default whenever every preset is installed or not yet probed.
+ */
+export const pickInitialPresetId = (
+  presets: readonly CommandPreset[],
+  preferredId?: string
+): string => {
+  const preferred = preferredId ? presets.find((p) => p.id === preferredId) : undefined
+  if (preferred && isPresetInstalled(preferred)) return preferred.id
+  return (
+    presets.find((p) => !p.is_builtin && isPresetInstalled(p))?.id ??
+    presets.find(isPresetInstalled)?.id ??
+    preferred?.id ??
+    presets.find((p) => !p.is_builtin)?.id ??
+    presets[0]?.id ??
+    'claude'
+  )
+}
+
+/**
+ * Re-pick target for a launch form the user has not touched yet: on open, or when a late probe
+ * marks the untouched selection uninstalled. Returns `null` when the current value should stay.
+ */
+export const resolveUntouchedPresetId = (
+  presets: readonly CommandPreset[],
+  currentId: string,
+  preferredId: string | undefined,
+  justOpened: boolean
+): string | null => {
+  const current = presets.find((p) => p.id === currentId)
+  if (!justOpened && current?.installed !== false) return null
+  const next = pickInitialPresetId(presets, preferredId)
+  return next === currentId ? null : next
+}
 
 export const resolveSelectedPresetId = <T extends Pick<CommandPreset, 'id'>>(
   ordered: readonly T[],
@@ -83,11 +111,18 @@ const rawErrorMessage = (err: unknown): string => {
   return String(err).trim()
 }
 
+// Kernel `CliNotInstalledError` appends `install_hint` to `error` and also returns it as a field.
+const stripTrailingInstallHint = (message: string, installHint: string): string => {
+  if (!installHint || !message.endsWith(installHint)) return message
+  return message.slice(0, -installHint.length).trim()
+}
+
 export const parseCliNotInstalledError = (err: unknown): CliInstallErrorInfo | null => {
   if (!err || typeof err !== 'object') return null
   if (readStringField(err, 'code') !== CLI_NOT_INSTALLED_CODE) return null
   const installHint = readStringField(err, 'installHint') || readStringField(err, 'install_hint')
-  return { message: rawErrorMessage(err) || '该 CLI 未安装，无法启动', installHint }
+  const message = stripTrailingInstallHint(rawErrorMessage(err), installHint)
+  return { message: message || '该 CLI 未安装，无法启动', installHint }
 }
 
 /** Single-line toast text (Toast renders without `whitespace-pre-line`). */

@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from 'react'
 import { Button, Field, Input, Modal } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
+import { pickInitialPresetId } from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
@@ -41,6 +43,16 @@ const TaskIdentityFields = ({
   </div>
 )
 
+export interface TaskCreateInput {
+  name: string
+  root_name: string
+  preset_id: string
+  mode: PermissionMode
+  model: string | null
+  startup_command: string | null
+  session_id: string | null
+}
+
 export const TaskDialog = ({
   open,
   onOpenChange,
@@ -50,50 +62,38 @@ export const TaskDialog = ({
   open: boolean
   onOpenChange: (v: boolean) => void
   presets: CommandPreset[]
-  onCreate: (input: {
-    name: string
-    root_name: string
-    preset_id: string
-    mode: PermissionMode
-    model: string | null
-    startup_command: string | null
-    session_id: string | null
-  }) => Promise<void>
+  onCreate: (input: TaskCreateInput) => Promise<void>
 }) => {
   const formId = useId()
   const nameId = useId()
   const rootNameId = useId()
   const startupCmdId = useId()
-  const defaultPreset = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
   const [name, setName] = useState('')
   const [rootName, setRootName] = useState('worker')
   const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
-  const config = useLaunchConfig(presets, { presetId: defaultPreset, permissionMode: 'auto' })
-  const {
-    presetId,
-    permissionMode,
-    model,
-    sessionId,
-    startupCommand,
-    usingCustomCommand,
-    setPresetId,
-    setModel,
-    setSessionId,
-    setStartupCommand,
-  } = config
+  const config = useLaunchConfig(presets, {
+    presetId: pickInitialPresetId(presets),
+    permissionMode: 'auto',
+  })
+  const { presetId, usingCustomCommand, setPresetId, setModel, setSessionId, setStartupCommand } =
+    config
 
   const ime = useImeFormGuard(open)
+  const { markTouched } = useInitialPresetSelection({ open, presets, presetId, setPresetId })
 
   useEffect(() => {
-    if (open) {
-      setPresetId(defaultPreset)
-      setRootName('worker')
-      setSessionId('')
-      setStartupCommand('')
-      clearError()
-    }
-  }, [open, defaultPreset, setPresetId, setSessionId, setStartupCommand, clearError])
+    if (!open) return
+    setRootName('worker')
+    setSessionId('')
+    setStartupCommand('')
+    clearError()
+  }, [open, setSessionId, setStartupCommand, clearError])
+
+  const handlePresetChange = () => {
+    markTouched()
+    clearError()
+  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -105,10 +105,10 @@ export const TaskDialog = ({
         name: name.trim(),
         root_name: rootName.trim() || 'worker',
         preset_id: presetId,
-        mode: usingCustomCommand ? 'default' : permissionMode,
-        model: usingCustomCommand ? null : model.trim() || null,
-        startup_command: startupCommand.trim() || null,
-        session_id: usingCustomCommand ? null : sessionId.trim() || null,
+        mode: usingCustomCommand ? 'default' : config.permissionMode,
+        model: usingCustomCommand ? null : config.model.trim() || null,
+        startup_command: config.startupCommand.trim() || null,
+        session_id: usingCustomCommand ? null : config.sessionId.trim() || null,
       })
       onOpenChange(false)
       setName('')
@@ -155,11 +155,11 @@ export const TaskDialog = ({
           onNameChange={setName}
           onRootNameChange={setRootName}
         />
-        <LaunchConfigFields presets={presets} config={config} onPresetChange={clearError} />
+        <LaunchConfigFields presets={presets} config={config} onPresetChange={handlePresetChange} />
         <StartupCommandSection
           id={startupCmdId}
           preset={config.selectedPreset}
-          value={startupCommand}
+          value={config.startupCommand}
           onChange={setStartupCommand}
         />
         <CliInstallErrorAlert message={error} installHint={installHint} />
