@@ -66,7 +66,7 @@ export class CliAvailability {
   private readonly now: () => number
   private refreshSeq = 0
   private forcedSeq = 0
-  private forcedInFlight = 0
+  private forcedDiscovery: Promise<string> | null = null
 
   constructor(private readonly deps: CliAvailabilityDeps) {
     this.platform = deps.platform ?? process.platform
@@ -138,26 +138,37 @@ export class CliAvailability {
     })
   }
 
+  // Accepts a table reader so `preset.list({ refresh: true })` reads the latest presets AFTER
+  // login PATH discovery instead of returning a snapshot taken before a slow shell probe.
   async refreshPresets(
-    presets: readonly CommandPreset[],
+    presetsOrReader: readonly CommandPreset[] | (() => readonly CommandPreset[]),
     options: { refresh?: boolean } = {}
   ): Promise<{ presets: CommandPreset[]; changed: boolean }> {
+    const readPresets = () =>
+      typeof presetsOrReader === 'function' ? presetsOrReader() : presetsOrReader
     const force = options.refresh === true
     const seq = ++this.refreshSeq
     const forcedRun = force ? ++this.forcedSeq : 0
-    if (force) this.forcedInFlight += 1
     let userPath: string
-    try {
-      userPath = await this.deps.getUserPath(force ? { force: true } : undefined)
-    } finally {
-      if (force) this.forcedInFlight -= 1
+    if (force) {
+      const discovery = this.deps.getUserPath({ force: true })
+      this.forcedDiscovery = discovery
+      try {
+        userPath = await discovery
+      } finally {
+        if (this.forcedDiscovery === discovery) this.forcedDiscovery = null
+      }
+    } else {
+      // Wait for an in-flight forced login PATH discovery so concurrent reads and post-upsert
+      // reprobes observe the refreshed PATH instead of racing it with stale cached results.
+      if (this.forcedDiscovery) await this.forcedDiscovery.catch(() => '')
+      userPath = await this.deps.getUserPath()
     }
-    // A forced refresh is only superseded by a newer forced refresh; a cached read is superseded
-    // by any newer refresh or an in-flight forced refresh. Everything after `await` is synchronous,
-    // so checking staleness here keeps both the TTL cache and `presetStatus` consistent.
-    const stale = force
-      ? forcedRun !== this.forcedSeq
-      : seq !== this.refreshSeq || this.forcedInFlight > 0
+    // Everything after `await` is synchronous, so checking staleness here keeps both the TTL cache
+    // and `presetStatus` consistent: a forced run is only superseded by a newer forced run, a
+    // cached run by any newer run.
+    const stale = force ? forcedRun !== this.forcedSeq : seq !== this.refreshSeq
+    const presets = readPresets()
     if (stale) return { presets: this.decoratePresets(presets), changed: false }
     const results = presets.map((preset) => {
       const target = presetProbeTarget(preset, this.platform)

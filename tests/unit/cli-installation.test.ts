@@ -462,26 +462,42 @@ describe('CliAvailability', () => {
     })
   })
 
-  it('lets a forced refresh win over an overlapping non-forced preset.list', async () => {
+  it('makes an overlapping non-forced preset.list wait for an in-flight forced refresh', async () => {
     const bin = makeDir()
     writeFakeExecutableCrossPlatform(bin, 'codex')
     let releaseForced = () => {}
     const forcedPath = new Promise<string>((resolve) => {
       releaseForced = () => resolve(bin)
     })
+    let currentPath = ''
     const availability = new CliAvailability({
-      getUserPath: (opts) => (opts?.force ? forcedPath : Promise.resolve('')),
+      getUserPath: (opts) => {
+        if (!opts?.force) return Promise.resolve(currentPath)
+        return forcedPath.then((p) => {
+          currentPath = p
+          return p
+        })
+      },
       env: () => ({ PATH: '' }),
     })
     const codex = makePreset({ id: 'codex', command: 'codex', is_builtin: true })
-    const forced = availability.refreshPresets([codex], { refresh: true })
-    const plain = await availability.refreshPresets([codex])
-    expect(plain.changed).toBe(false)
+    let table = [codex]
+    const forced = availability.refreshPresets(() => table, { refresh: true })
+    const plain = availability.refreshPresets(() => table)
+    // A preset saved while the login shell probe is running is included in both results.
+    table = [codex, makePreset({ id: 'node-fake', command: process.execPath })]
     releaseForced()
-    const result = await forced
-    expect(result.presets[0]?.installed).toBe(true)
-    expect(result.changed).toBe(true)
-    expect(availability.decoratePresets([codex])[0]?.installed).toBe(true)
+    const [forcedResult, plainResult] = await Promise.all([forced, plain])
+    expect(forcedResult.changed).toBe(true)
+    expect(forcedResult.presets.map((p) => [p.id, p.installed])).toEqual([
+      ['codex', true],
+      ['node-fake', true],
+    ])
+    expect(plainResult.presets.map((p) => [p.id, p.installed])).toEqual([
+      ['codex', true],
+      ['node-fake', true],
+    ])
+    expect(availability.decoratePresets(table).every((p) => p.installed === true)).toBe(true)
   })
 })
 
