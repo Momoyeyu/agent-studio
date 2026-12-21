@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
+import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
 import type {
   AgentNode,
   NodeInteractionState,
@@ -157,14 +158,15 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
       project_id: project.id,
       name: 'artifact',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
 
     expect(root.name).toBe('boss')
-    expect(root.role).toBe('leader')
+    expect(root.role).toBe('worker')
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
     expect(kernel.pty.peek(root, 20)).not.toContain('studio-message')
 
-    await runCli(root.id, ['recruit', '--name', '3d', '--role', 'leader', '--preset', 'fake-cli'])
+    await runCli(root.id, ['recruit', '--name', '3d', '--preset', 'fake-cli'])
     await runCli(root.id, [
       'recruit',
       '--name',
@@ -178,6 +180,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     const nodes = kernel.db.listNodes(task.id)
     const leader = nodes.find((n) => n.name === '3d')!
     const worker = nodes.find((n) => n.name === '3d-worker')!
+    expect(nodes.find((n) => n.id === root.id)?.role).toBe('leader')
     expect(leader.role).toBe('leader')
     expect(worker.parent_id).toBe(leader.id)
 
@@ -238,7 +241,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     expect(kernel.db.listNodes(task.id).find((n) => n.name === '3d')?.role).toBe('worker')
 
     const manifest = JSON.parse(
-      readFileSync(join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json'), 'utf8')
+      readFileSync(join(resolveTaskStorageDir(task), 'task.json'), 'utf8')
     ) as { nodes: Array<{ name: string; parent_id: string | null; role: string }> }
     const reviewManifest = manifest.nodes.find((n) => n.name === 'review')
     const workerManifest = manifest.nodes.find((n) => n.name === '3d-worker')
@@ -475,6 +478,7 @@ setInterval(() => {}, 10000);
       project_id: project.id,
       name: 'relay-task',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
@@ -541,7 +545,7 @@ setInterval(() => {}, 10000);
 
     // Verify task.json manifest synced with new CLI config
     const manifest = JSON.parse(
-      readFileSync(join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json'), 'utf8')
+      readFileSync(join(resolveTaskStorageDir(task), 'task.json'), 'utf8')
     ) as { nodes: Array<{ id: string; preset_id: string; model: string | null }> }
     expect(manifest.nodes.find((n) => n.id === root.id)).toMatchObject({
       preset_id: 'fake-cli-b',

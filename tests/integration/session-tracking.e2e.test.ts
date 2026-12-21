@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -11,13 +13,17 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
+import WebSocket from 'ws'
+import { AutoSleepController } from '../../src/kernel/auto-sleep.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
-import type { AgentNode } from '../../src/shared/types.ts'
+import type { AgentNode, HandoffNodeResult, StudioEvent, Task } from '../../src/shared/types.ts'
 
 type Kernel = Awaited<ReturnType<typeof bootstrapKernel>>
 
 const fixturePath = resolve(import.meta.dirname, '../fixtures/fake-session-cli.mjs')
+const execFileAsync = promisify(execFile)
 
 const tempDirs: string[] = []
 const kernels: Kernel[] = []
@@ -101,6 +107,289 @@ afterEach(async () => {
 })
 
 describe('Session lifecycle tracking + inherited env sanitization (real PTY)', () => {
+  it('keeps live and sleeping sessions across project moves, cold recovery and cwd handoff', async () => {
+    const home = makeDir('studio-scope-home-')
+    const a = realpathSync(makeDir('studio-scope-a-'))
+    const b = realpathSync(makeDir('studio-scope-b-'))
+    const configDir = makeDir('studio-scope-claude-')
+    setEnv('AGENT_STUDIO_HOME', home)
+    setEnv('HOME', home)
+    setEnv('USERPROFILE', home)
+    setEnv('AGENT_STUDIO_PROJECT_ID', 'stale-inherited')
+    setEnv('AGENT_STUDIO_PROJECT_DIRS', 'stale-inherited')
+    const dbPath = join(home, 'studio.db')
+    const first = await bootKernel(dbPath, configDir)
+    first.service.upsertPreset({
+      id: 'fake-claude',
+      base_preset_id: 'claude',
+      display_name: 'Fake Claude',
+      command: process.execPath,
+      args: [fixturePath],
+      env: { CLAUDE_CONFIG_DIR: configDir, FAKE_RESUME_INPLACE: '1' },
+    })
+    const solo = await first.service.createTask({
+      name: 'independent',
+      preset_id: 'fake-claude',
+      root_name: 'solo',
+    })
+    expect(first.db.listProjects()).toEqual([])
+    const soloCwd = realpathSync(join(solo.task.storage_dir!, 'workspace'))
+    await waitFor(() => first.db.getNode(solo.root.id)?.status === 'idle')
+    expect(first.pty.getHistory(solo.root)).toContain(`CWD_CHECK[solo]=${soloCwd}`)
+    expect(first.pty.getHistory(solo.root)).toContain(
+      'AGENT_STUDIO_PROJECT_ID=<unset> AGENT_STUDIO_PROJECT_DIRS=<unset>'
+    )
+    expect(
+      await first.service.send({
+        task_id: solo.task.id,
+        from_node_id: null,
+        targets: [solo.root.id],
+        body: 'solo prompt',
+      })
+    ).toMatchObject([{ delivery: 'delivered' }])
+    await waitFor(() => first.pty.getHistory(solo.root).includes('solo prompt'))
+    const soloReport = first.service.createUserReport({
+      node_id: solo.root.id,
+      title: 'Solo',
+      body: 'ready',
+    })
+    first.service.markReportsRead(solo.task.id, soloReport.created_at)
+    expect(first.db.getReportsLastReadAt(solo.task.id)).toBe(soloReport.created_at)
+    expect(first.db.listMessages(solo.task.id, solo.root.id)).toHaveLength(1)
+    await first.service.deleteTask(solo.task.id)
+    expect(first.pty.isLive(solo.root.id)).toBe(false)
+    expect(first.db.listTasks()).toEqual([])
+
+    const p1 = first.service.createProject({ name: 'A', directories: [a, b] })
+    const p2 = first.service.createProject({ name: 'B', directories: [b] })
+    const { task, root } = await first.service.createTask({
+      project_id: p1.id,
+      name: 'moving task',
+      preset_id: 'fake-claude',
+      root_name: 'root',
+    })
+    const worker = await first.service.recruit(
+      {
+        task_id: task.id,
+        name: 'worker',
+        preset_id: 'fake-claude',
+        cwd: b,
+      },
+      root.id
+    )
+    await waitFor(() =>
+      [root, worker].every(
+        (node) =>
+          first.db.getNode(node.id)?.status === 'idle' &&
+          Boolean(first.db.getNode(node.id)?.session_id)
+      )
+    )
+    const rootSession = extractSessionId(first, root, 'SESSION_READY')
+    const workerSession = extractSessionId(first, worker, 'SESSION_READY')
+    expect(first.pty.getHistory(root)).toContain(`AGENT_STUDIO_PROJECT_ID=${p1.id}`)
+    expect(first.pty.getHistory(root)).toContain(
+      `AGENT_STUDIO_PROJECT_DIRS=${JSON.stringify([a, b])}`
+    )
+    const pid = first.pty.liveNodes.get(root.id)?.proc.pid
+    expect(pid).toBeTruthy()
+    const storage = task.storage_dir!
+    expect(existsSync(join(a, '.agent-studio'))).toBe(false)
+    expect(existsSync(join(b, '.agent-studio'))).toBe(false)
+    first.pty.writeInput(root.id, 'before-move\r')
+    await waitFor(() => first.pty.getHistory(root).includes('ACK[root] before-move'))
+    await waitFor(() => first.db.getNode(root.id)?.status === 'idle')
+    const logPath = first.pty.getLogFileInfo(root).path
+    first.pty.setFocusedNodes(new Set([root.id]))
+    first.db.updateNode(root.id, { keep_awake: 1 })
+    const sleepController = new AutoSleepController(
+      {
+        db: first.db,
+        liveNodes: first.pty.liveNodes,
+        screen: first.pty.screen,
+        lifecycle: first.pty.lifecycle,
+        sessions: first.pty.sessions,
+        wakes: first.pty.wakes,
+        disconnects: first.pty.disconnects,
+        stopNode: (id) => first.pty.stop(id),
+        getSettings: () => ({ ...first.db.getRecoverySettings(), auto_sleep_idle_minutes: 1 }),
+      },
+      { now: () => Date.now() + 120_000, minResidencyMs: 0 }
+    )
+    try {
+      const sleepBlocker = () => {
+        const live = first.pty.liveNodes.get(worker.id)
+        return live ? sleepController.checkBlocker(live, Date.now() + 120_000, 60_000) : 'not_live'
+      }
+      await waitFor(
+        () => sleepBlocker() === null,
+        10000,
+        25,
+        () => String(sleepBlocker())
+      )
+      await sleepController.tick()
+    } finally {
+      sleepController.stop()
+    }
+    expect(first.pty.isLive(worker.id)).toBe(false)
+    expect(first.db.getNode(worker.id)?.session_id).toBe(workerSession)
+
+    const rpc = async <T>(
+      kernel: Kernel,
+      method: string,
+      body: Record<string, unknown>
+    ): Promise<T> => {
+      const response = await fetch(`${kernel.server.url}/rpc/${method}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${kernel.masterToken}`,
+        },
+        body: JSON.stringify(body),
+      })
+      const result = (await response.json()) as { ok: boolean; data: T; error?: string }
+      if (!response.ok || !result.ok) throw new Error(result.error ?? method)
+      return result.data
+    }
+    const events: StudioEvent[] = []
+    const ws = new WebSocket(
+      `${first.server.url.replace(/^http/, 'ws')}/ws?token=${first.masterToken}`
+    )
+    try {
+      ws.on('message', (raw) => events.push(JSON.parse(raw.toString()) as StudioEvent))
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        ws.once('open', resolveOpen)
+        ws.once('error', rejectOpen)
+      })
+      const membershipEvents = () =>
+        events.filter((event) => event.type === 'tasks' || event.type === 'projects')
+      await rpc<Task>(first, 'task.move', { id: task.id, project_id: p2.id })
+      await waitFor(() => membershipEvents().length >= 2)
+      expect(membershipEvents()).toMatchObject([
+        { type: 'tasks', project_id: p2.id, tasks: [{ id: task.id }] },
+        { type: 'tasks', project_id: p1.id, tasks: [] },
+      ])
+      events.length = 0
+      await rpc(first, 'project.delete', { id: p2.id })
+      await waitFor(() => membershipEvents().length >= 3)
+      expect(membershipEvents()).toMatchObject([
+        { type: 'tasks', project_id: null, tasks: [{ id: task.id }] },
+        { type: 'tasks', project_id: p2.id, tasks: [] },
+        { type: 'projects' },
+      ])
+      expect(
+        events.some(
+          (event) => event.type === 'nodes' && event.task_id === task.id && event.nodes.length === 0
+        )
+      ).toBe(false)
+    } finally {
+      ws.close()
+    }
+    expect(first.pty.liveNodes.get(root.id)?.proc.pid).toBe(pid)
+    expect(first.pty.isLive(worker.id)).toBe(false)
+    expect(first.db.getTask(task.id)).toMatchObject({ project_id: null, storage_dir: storage })
+    expect(first.db.getNode(root.id)).toMatchObject({ cwd: a, session_id: rootSession })
+    expect(first.db.getNode(worker.id)).toMatchObject({ cwd: b, session_id: workerSession })
+    expect(first.pty.getLogFileInfo(root).path).toBe(logPath)
+    const cliEnv = {
+      ...process.env,
+      AGENT_STUDIO_URL: first.server.url,
+      AGENT_STUDIO_TOKEN: first.db.getNodeAuthToken(root.id)!,
+      AGENT_STUDIO_NODE_ID: root.id,
+    }
+    const cli = resolve(import.meta.dirname, '../../src/cli/studio.ts')
+    const who = await execFileAsync(process.execPath, [cli, 'whoami', '--json'], { env: cliEnv })
+    expect(JSON.parse(who.stdout)).toMatchObject({ project: null, task: { id: task.id } })
+    const tasks = await execFileAsync(process.execPath, [cli, 'tasks'], { env: cliEnv })
+    expect(tasks.stdout).toContain('Unassigned tasks')
+    await execFileAsync(
+      process.execPath,
+      [cli, 'report', '--user', '--title', 'Moved', 'kept history'],
+      { env: cliEnv }
+    )
+    expect(first.db.listUserReports(task.id)).toHaveLength(1)
+    await first.service.startNode(task.id, worker.id)
+    await waitFor(
+      () =>
+        first.pty.isLive(worker.id) &&
+        first.pty.getHistory(worker).includes(`RESUME_ARG[worker]=${workerSession}`)
+    )
+    expect(first.pty.getHistory(worker)).toContain(
+      'AGENT_STUDIO_PROJECT_ID=<unset> AGENT_STUDIO_PROJECT_DIRS=<unset>'
+    )
+    await waitFor(() => first.db.getNode(worker.id)?.status === 'idle')
+    await shutdownKernel(first)
+
+    const restored = await bootstrapKernel({
+      dbPath,
+      masterToken: 'session-tracking-token',
+      autoRestore: false,
+      recoveryOptions: { concurrency: 2, staggerMs: 100, readyTimeoutMs: 8000 },
+    })
+    kernels.push(restored)
+    expect(restored.db.listRecoveryEntries().map((entry) => entry.project_id)).toEqual([null, null])
+    await restored.recovery.start({ force: true })
+    expect(restored.db.listRecoveryEntries().map((entry) => entry.state)).toEqual([
+      'dormant',
+      'dormant',
+    ])
+    expect(restored.pty.isLive(root.id)).toBe(false)
+    expect(restored.pty.isLive(worker.id)).toBe(false)
+    await restored.service.startNode(task.id, root.id)
+    await restored.service.startNode(task.id, worker.id)
+    await waitFor(() =>
+      [root, worker].every(
+        (node) => restored.pty.isLive(node.id) && restored.db.getNode(node.id)?.status === 'idle'
+      )
+    )
+    expect(restored.db.getNode(root.id)).toMatchObject({ cwd: a, session_id: rootSession })
+    expect(restored.db.getNode(worker.id)).toMatchObject({ cwd: b, session_id: workerSession })
+    expect(restored.db.listUserReports(task.id)).toHaveLength(1)
+    const restoredPid = restored.pty.liveNodes.get(root.id)?.proc.pid
+    await expect(
+      rpc(restored, 'node.handoff', {
+        task_id: task.id,
+        target: root.id,
+        cwd: join(a, 'missing'),
+        handoff: true,
+      })
+    ).rejects.toThrow(/Directory/)
+    await expect(
+      rpc(restored, 'node.switch', { task_id: task.id, target: root.id, cwd: b, handoff: false })
+    ).rejects.toThrow(/接力/)
+    await expect(
+      rpc(restored, 'node.handoff', {
+        task_id: task.id,
+        target: root.id,
+        cwd: b,
+        handoff: true,
+        session_id: rootSession,
+      })
+    ).rejects.toThrow(/全新会话/)
+    expect(restored.pty.liveNodes.get(root.id)?.proc.pid).toBe(restoredPid)
+    const result = await rpc<HandoffNodeResult>(restored, 'node.handoff', {
+      task_id: task.id,
+      target: root.id,
+      preset_id: 'fake-claude',
+      cwd: b,
+      handoff: true,
+    })
+    await waitFor(
+      () =>
+        restored.pty.isLive(root.id) &&
+        Boolean(restored.db.getNode(root.id)?.session_id) &&
+        restored.db.getNode(root.id)?.session_id !== rootSession
+    )
+    expect(restored.pty.liveNodes.get(root.id)?.proc.pid).not.toBe(restoredPid)
+    expect(restored.db.getNode(root.id)?.cwd).toBe(b)
+    expect(restored.pty.getHistory(root)).toContain(`CWD_CHECK[root]=${b}`)
+    expect(result.handoff_queued).toBe(true)
+    expect(result.previous_session_id).toBe(rootSession)
+    expect(result.handoff_file).toContain(join(storage, 'handoffs'))
+    expect(readFileSync(result.handoff_file!, 'utf8')).toContain('before-move')
+    expect(restored.pty.getLogFileInfo(root).path).toBe(logPath)
+    expect(restored.db.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  }, 60_000)
+
   it('strips inherited CLAUDE_CODE_CHILD_SESSION / AGENT_STUDIO_* markers, follows forks + /clear in DB, and resumes the latest session after reboot', async () => {
     const home = makeDir('studio-sess-home-')
     const rootDir = makeDir('studio-sess-root-')
@@ -146,18 +435,13 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
 
     const initialId = extractSessionId(k1, root, 'SESSION_READY')
     await waitFor(() => k1.db.getNode(root.id)?.session_id === initialId)
-
-    k1.pty.writeInput(root.id, 'FORK\r')
-    await waitFor(() => k1.pty.getHistory(root).includes('FORKED[worker-main]'))
-    const forkedId = extractSessionId(k1, root, 'FORKED')
-    expect(forkedId).not.toBe(initialId)
-    await waitFor(() => k1.db.getNode(root.id)?.session_id === forkedId)
-
+    await waitFor(() => k1.pty.liveNodes.get(root.id)?.hasCapturedSessionSinceStart === true)
     k1.pty.writeInput(root.id, '/clear\r')
     await waitFor(() => k1.pty.getHistory(root).includes('CLEARED[worker-main]'))
     const clearedId = extractSessionId(k1, root, 'CLEARED')
-    expect(clearedId).not.toBe(forkedId)
+    expect(clearedId).not.toBe(initialId)
     await waitFor(() => k1.db.getNode(root.id)?.session_id === clearedId)
+    await waitFor(() => k1.db.getNode(root.id)?.status === 'idle')
 
     await shutdownKernel(k1)
 
@@ -166,7 +450,10 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
       const phase = k2.recovery.getStatus().phase
       return phase === 'completed' || phase === 'cancelled'
     })
-    await waitFor(() => k2.pty.getHistory(root).includes('SESSION_READY[worker-main]'))
+    expect(k2.db.getRecoveryEntry(root.id)?.state).toBe('dormant')
+    await k2.service.startNode(root.task_id, root.id)
+    await waitFor(() => k2.pty.getHistory(root).includes(`RESUME_ARG[worker-main]=${clearedId}`))
+    await waitFor(() => k2.db.getNode(root.id)?.status === 'idle')
 
     const restoredOutput = k2.pty.getHistory(root)
     expect(restoredOutput).toContain(`RESUME_ARG[worker-main]=${clearedId}`)
@@ -175,6 +462,13 @@ describe('Session lifecycle tracking + inherited env sanitization (real PTY)', (
     const postResumeForkId = extractSessionId(k2, root, 'SESSION_READY')
     expect(postResumeForkId).not.toBe(clearedId)
     await waitFor(() => k2.db.getNode(root.id)?.session_id === postResumeForkId)
+
+    // A new unrelated file alone cannot steal the verified session binding.
+    k2.pty.writeInput(root.id, 'FORK\r')
+    await waitFor(() => k2.pty.getHistory(root).includes('FORKED[worker-main]'))
+    expect(extractSessionId(k2, root, 'FORKED')).not.toBe(postResumeForkId)
+    k2.pty.flushSessionCapture(root.id)
+    expect(k2.db.getNode(root.id)?.session_id).toBe(postResumeForkId)
   }, 25000)
 
   it('keeps same-cwd sibling nodes bound to their own transcripts across startup and /clear', async () => {
