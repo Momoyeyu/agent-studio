@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -9,7 +9,7 @@ import {
   trimRingBuffer,
 } from '../../src/kernel/ansi.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { ensureCliShims, mergeEnvPath } from '../../src/kernel/paths.ts'
+import { buildCliShimArtifacts, mergeEnvPath } from '../../src/kernel/paths.ts'
 import {
   buildNodeLaunch,
   createShellLaunch,
@@ -120,31 +120,38 @@ describe('mergeEnvPath', () => {
   })
 })
 
-describe('ensureCliShims', () => {
+describe('buildCliShimArtifacts', () => {
   it('generates POSIX executable shims and Windows .cmd/.ps1 shims with escaped quotes and %', () => {
-    const fakeHome = mkdtempSync(join(tmpdir(), 'studio-shims-'))
-    const prevHome = process.env.AGENT_STUDIO_HOME
-    process.env.AGENT_STUDIO_HOME = fakeHome
-    try {
-      const posixDir = ensureCliShims("/opt/My App's/studio.js", 'linux')
-      const sh = readFileSync(join(posixDir, 'studio'), 'utf8')
-      expect(sh.startsWith('#!/bin/sh\n')).toBe(true)
-      expect(sh).toContain(`'/opt/My App'\\''s/studio.js' "$@"`)
-      if (process.platform !== 'win32') {
-        expect(statSync(join(posixDir, 'studio')).mode & 0o111).not.toBe(0)
-      }
+    const posixBin = join(tmpdir(), 'studio-shims-posix')
+    const posixArtifacts = buildCliShimArtifacts("/opt/My App's/studio.js", 'linux', posixBin)
+    expect(posixArtifacts.map((item) => item.path)).toEqual([
+      join(posixBin, 'studio'),
+      join(posixBin, 'agent-studio'),
+    ])
+    const sh = posixArtifacts[0]!.content.toString('utf8')
+    expect(sh.startsWith('#!/bin/sh\n')).toBe(true)
+    expect(sh).toContain(`'/opt/My App'\\''s/studio.js' "$@"`)
+    expect(posixArtifacts.every((item) => item.executable)).toBe(true)
+    expect(posixArtifacts[1]!.content.toString('utf8')).toBe(sh)
 
-      const winDir = ensureCliShims("C:\\Users\\Dev's 100%\\studio.js", 'win32')
-      const cmd = readFileSync(join(winDir, 'studio.cmd'), 'utf8')
-      expect(cmd).toContain('"C:\\Users\\Dev\'s 100%%\\studio.js" %*')
-      expect(cmd).toContain('DisableDelayedExpansion')
-      const ps1 = readFileSync(join(winDir, 'studio.ps1'), 'utf8')
-      expect(ps1).toContain("'C:\\Users\\Dev''s 100%\\studio.js' @args")
-    } finally {
-      if (prevHome === undefined) delete process.env.AGENT_STUDIO_HOME
-      else process.env.AGENT_STUDIO_HOME = prevHome
-      rmSync(fakeHome, { recursive: true, force: true })
-    }
+    const winBin = join(tmpdir(), 'studio-shims-win')
+    const winArtifacts = buildCliShimArtifacts("C:\\Users\\Dev's 100%\\studio.js", 'win32', winBin)
+    expect(winArtifacts.map((item) => item.path)).toEqual([
+      join(winBin, 'studio.cmd'),
+      join(winBin, 'studio.ps1'),
+      join(winBin, 'studio'),
+      join(winBin, 'agent-studio.cmd'),
+      join(winBin, 'agent-studio.ps1'),
+      join(winBin, 'agent-studio'),
+    ])
+    expect(winArtifacts.every((item) => !item.executable)).toBe(true)
+    const cmd = winArtifacts[0]!.content.toString('utf8')
+    expect(cmd).toContain('"C:\\Users\\Dev\'s 100%%\\studio.js" %*')
+    expect(cmd).toContain('DisableDelayedExpansion')
+    const ps1 = winArtifacts[1]!.content.toString('utf8')
+    expect(ps1).toContain("'C:\\Users\\Dev''s 100%\\studio.js' @args")
+    expect(winArtifacts[3]!.content.toString('utf8')).toBe(cmd)
+    expect(winArtifacts[4]!.content.toString('utf8')).toBe(ps1)
   })
 })
 

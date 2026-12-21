@@ -19,6 +19,7 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -33,7 +34,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
-import { ensureCliShims } from '../../src/kernel/paths.ts'
 import {
   computeBundledSkillHash,
   getAgentStudioSkillStatus,
@@ -144,7 +144,21 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     expect(readFileSync(join(claudeSkill, 'SKILL.md'), 'utf8')).toBe(readSkillMarkdown())
     expect(readFileSync(join(agentsSkill, 'SKILL.md'), 'utf8')).toBe(readSkillMarkdown())
     expect(existsSync(join(claudeSkill, 'references', 'removed-in-v050.md'))).toBe(false)
-    expect(readFileSync(join(binDir, 'studio'), 'utf8')).toContain(cliEntry)
+    const studioShim = join(binDir, 'studio')
+    const agentStudioShim = join(binDir, 'agent-studio')
+    const studioShimContent = readFileSync(studioShim, 'utf8')
+    expect(studioShimContent).toContain(cliEntry)
+    expect(readFileSync(agentStudioShim, 'utf8')).toBe(studioShimContent)
+    if (process.platform !== 'win32') {
+      expect(statSync(studioShim).mode & 0o111).not.toBe(0)
+      expect(statSync(agentStudioShim).mode & 0o111).not.toBe(0)
+    }
+    expect(
+      fsMockState.renameCalls.some(
+        ({ oldPath, newPath }) => newPath === studioShim && oldPath.endsWith('.tmp')
+      )
+    ).toBe(true)
+    expect(listTempFiles(binDir)).toEqual([])
 
     expect(readFileSync(neighborClaude, 'utf8')).toBe('# user skill')
     expect(readFileSync(neighborClaudeRef, 'utf8')).toBe('user reference')
@@ -222,15 +236,30 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     expect(fsMockState.renameCalls).toEqual([])
     expect(statSync(skillFile).mtimeMs).toBe(skillMtime)
     expect(statSync(shimFile).mtimeMs).toBe(shimMtime)
-
-    ensureCliShims(cliEntry)
-    utimesSync(shimFile, fixedTime, fixedTime)
-    const beforeEnsure = statSync(shimFile).mtimeMs
-    fsMockState.renameCalls = []
-    ensureCliShims(cliEntry)
-    expect(fsMockState.renameCalls).toEqual([])
-    expect(statSync(shimFile).mtimeMs).toBe(beforeEnsure)
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'rewrites a host shim via atomic rename when only its executable mode drifted',
+    () => {
+      syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
+
+      const shimFile = join(binDir, 'studio')
+      chmodSync(shimFile, 0o644)
+      fsMockState.renameCalls = []
+
+      const repaired = syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
+
+      expect(repaired.auto_updated).toBe(true)
+      expect(repaired.cli_shim.up_to_date).toBe(true)
+      expect(statSync(shimFile).mode & 0o111).not.toBe(0)
+      expect(
+        fsMockState.renameCalls.some(
+          ({ oldPath, newPath }) => newPath === shimFile && oldPath.endsWith('.tmp')
+        )
+      ).toBe(true)
+      expect(listTempFiles(binDir)).toEqual([])
+    }
+  )
 
   it('retries atomic rename on transient EPERM/EBUSY and leaves no temporary files behind', () => {
     const lockedShim = join(binDir, 'studio')
