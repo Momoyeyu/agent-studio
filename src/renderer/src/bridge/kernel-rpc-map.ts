@@ -12,6 +12,7 @@ import type {
   HandoffNodeInput,
   HandoffNodeResult,
   MessageDeliveryResult,
+  MoveTaskInput,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
@@ -30,6 +31,7 @@ import type {
   TerminalSnapshot,
   UiSettings,
   UpdateNodeSettingsInput,
+  UpdateProjectInput,
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
@@ -64,14 +66,21 @@ const createProjectTaskApi = (call: KernelRpcCall) => ({
   getSnapshot: () => call<StudioSnapshot>('snapshot', {}),
   createProject: (input: CreateProjectInput) => call<Project>('project.create', { ...input }),
   renameProject: (id: string, name: string) => call<void>('project.rename', { id, name }),
-  deleteProject: (id: string) => call<void>('project.delete', { id }),
+  updateProject: (input: UpdateProjectInput) => call<Project>('project.update', { ...input }),
+  deleteProject: (id: string, deleteTasks?: boolean) =>
+    call<void>(
+      'project.delete',
+      deleteTasks === undefined ? { id } : { id, delete_tasks: deleteTasks }
+    ),
   getProjectGitInfo: (project_id: string) =>
     call<ProjectGitInfo>('project.gitInfo', { project_id }),
+  getDirGitInfo: (dir: string) => call<ProjectGitInfo>('dir.gitInfo', { dir }),
   inspectWorktrees: (task_id: string, node_ids?: string[]) =>
     call<WorktreeInspectResult>('worktree.inspect', { task_id, node_ids }),
   createTask: (input: CreateTaskInput) =>
     call<{ task: Task; root: AgentNode }>('task.create', { ...input }),
   renameTask: (id: string, name: string) => call<void>('task.rename', { id, name }),
+  moveTask: (input: MoveTaskInput) => call<Task>('task.move', { ...input }),
   deleteTask: (id: string, cleanupWorktrees = false) =>
     call<void>('task.delete', { id, cleanup_worktrees: cleanupWorktrees }),
 })
@@ -103,7 +112,7 @@ const createNodeApi = (call: KernelRpcCall) => ({
     call<AgentNode>('node.setSession', { task_id, target, session_id, restart }),
   releaseSessionConflict: (task_id: string, target: string) =>
     call<AgentNode>('node.releaseSessionConflict', { task_id, target }),
-  handoffNode: (input: HandoffNodeInput) => call<HandoffNodeResult>('node.switch', { ...input }),
+  handoffNode: (input: HandoffNodeInput) => call<HandoffNodeResult>('node.handoff', { ...input }),
   retryHandoff: (task_id: string, target: string) =>
     call<NodeHandoffState>('node.retryHandoff', { task_id, target }),
   dismissHandoff: (node_id: string) => call<void>('node.dismissHandoff', { node_id }),
@@ -177,7 +186,7 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 56 Kernel HTTP RPC members of `AgentStudioBridge` (55 pass-through routes + whitelisted
+ * The 59 Kernel HTTP RPC members of `AgentStudioBridge` (58 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
  * Kernel control RPC contract exactly; reports keep camelCase keys.
  */

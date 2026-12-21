@@ -15,6 +15,7 @@ import type {
   HandoffNodeInput,
   HandoffNodeResult,
   MessageDeliveryResult,
+  MoveTaskInput,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
@@ -35,6 +36,7 @@ import type {
   TerminalSnapshot,
   UiSettings,
   UpdateNodeSettingsInput,
+  UpdateProjectInput,
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
@@ -69,17 +71,20 @@ export const detectHostPlatformFromUserAgent = (userAgent: string): HostPlatform
   return 'linux'
 }
 
-/** Exact 73-member renderer capability surface. */
+/** Exact 76-member renderer capability surface. */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
   createProject: (input: CreateProjectInput) => Promise<Project>
   renameProject: (id: string, name: string) => Promise<void>
-  deleteProject: (id: string) => Promise<void>
+  updateProject: (input: UpdateProjectInput) => Promise<Project>
+  deleteProject: (id: string, deleteTasks?: boolean) => Promise<void>
   getProjectGitInfo: (project_id: string) => Promise<ProjectGitInfo>
+  getDirGitInfo: (dir: string) => Promise<ProjectGitInfo>
   inspectWorktrees: (task_id: string, node_ids?: string[]) => Promise<WorktreeInspectResult>
   createTask: (input: CreateTaskInput) => Promise<{ task: Task; root: AgentNode }>
   renameTask: (id: string, name: string) => Promise<void>
+  moveTask: (input: MoveTaskInput) => Promise<Task>
   deleteTask: (id: string, cleanupWorktrees?: boolean) => Promise<void>
   recruit: (input: RecruitInput) => Promise<AgentNode>
   renameNode: (task_id: string, target: string, name: string) => Promise<AgentNode>

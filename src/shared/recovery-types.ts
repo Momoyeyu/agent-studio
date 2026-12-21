@@ -23,7 +23,7 @@ export type RecoveryPhase = 'idle' | 'running' | 'completed' | 'cancelled'
 export interface RecoveryEntry {
   node_id: string
   task_id: string
-  project_id: string
+  project_id: string | null
   node_name: string
   source: RecoverySource
   was_status: NodeStatus

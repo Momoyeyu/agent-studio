@@ -1,6 +1,7 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
 import type { CliInstallJob } from './cli-installation.ts'
 import type { InterruptCapability } from './interrupt.ts'
+import type { Project, Task } from './project-task-types.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
 import type { ReleaseChannel } from './release-channel.ts'
 import type { NodeWorktreeFields } from './worktree.ts'
@@ -8,6 +9,7 @@ import type { NodeWorktreeFields } from './worktree.ts'
 export * from './chat-types.ts'
 export type { CliInstallAction, CliInstallJob, CliInstallJobStatus } from './cli-installation.ts'
 export * from './diff-types.ts'
+export * from './project-task-types.ts'
 export * from './recovery-types.ts'
 export * from './ui-settings.ts'
 export * from './worktree.ts'
@@ -86,24 +88,6 @@ export interface CommandPresetInput {
   command: string
   args?: string[]
   env?: Record<string, string>
-}
-
-export interface Project {
-  id: string
-  name: string
-  root_dir: string
-  emoji: string | null
-  created_at: number
-  updated_at: number
-}
-
-export interface Task {
-  id: string
-  project_id: string
-  name: string
-  root_node_id: string
-  created_at: number
-  updated_at: number
 }
 
 export type SessionIssue = 'missing_transcript' | 'owner_conflict' | 'spawn_fault'
@@ -238,7 +222,7 @@ export interface TerminalSnapshot {
 export type StudioEvent =
   | { type: 'nodes'; task_id: string; nodes: AgentNode[] }
   | { type: 'projects'; projects: Project[] }
-  | { type: 'tasks'; project_id: string; tasks: Task[] }
+  | { type: 'tasks'; project_id: string | null; tasks: Task[] }
   | { type: 'presets'; presets: CommandPreset[] }
   | { type: 'cli_install'; job: CliInstallJob }
   | { type: 'terminal'; node_id: string; data: string; end_offset: number; boot_id?: string }
@@ -266,18 +250,14 @@ export interface RecruitInput {
   cwd?: string | null
   worktree?: boolean
   worktree_base?: string | null
+  worktree_repo_root?: string | null
   brief?: string | null
   start?: boolean
 }
 
-export interface CreateProjectInput {
-  name: string
-  root_dir: string
-  emoji?: string | null
-}
-
 export interface CreateTaskInput {
-  project_id: string
+  project_id?: string | null
+  cwd?: string | null
   name: string
   root_name?: string
   preset_id?: string
@@ -311,6 +291,7 @@ export interface UpdateNodeSettingsInput {
 export interface HandoffNodeInput {
   task_id: string
   target: string
+  cwd?: string | null
   preset_id?: string
   model?: string | null
   mode?: PermissionMode

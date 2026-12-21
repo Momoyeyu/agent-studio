@@ -17,7 +17,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
 }
 
 export interface NotificationNavigatePayload {
-  project_id: string
+  project_id: string | null
   task_id: string
   node_id: string
 }

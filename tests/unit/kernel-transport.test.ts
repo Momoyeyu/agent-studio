@@ -107,7 +107,7 @@ const createHarness = (
   return { transport, requests, fetchFn, timers, runNextTimer }
 }
 
-describe('kernel HTTP RPC mapping (56 methods)', () => {
+describe('kernel HTTP RPC mapping (59 methods)', () => {
   it('maps every HTTP member to its exact Kernel route and payload keys', async () => {
     const { transport, requests } = createHarness({ responder: () => ({ ok: true }) })
     const api = transport.api
@@ -125,21 +125,44 @@ describe('kernel HTTP RPC mapping (56 methods)', () => {
         'project.rename',
         { id: 'p1', name: 'P2' },
       ],
-      ['deleteProject', () => api.deleteProject('p1'), 'project.delete', { id: 'p1' }],
+      [
+        'updateProject',
+        () => api.updateProject({ id: 'p1', directories: [] }),
+        'project.update',
+        { id: 'p1', directories: [] },
+      ],
+      [
+        'deleteProject',
+        () => api.deleteProject('p1', true),
+        'project.delete',
+        { id: 'p1', delete_tasks: true },
+      ],
       [
         'getProjectGitInfo',
         () => api.getProjectGitInfo('p1'),
         'project.gitInfo',
         { project_id: 'p1' },
       ],
+      [
+        'getDirGitInfo',
+        () => api.getDirGitInfo('/synthetic'),
+        'dir.gitInfo',
+        { dir: '/synthetic' },
+      ],
       ['inspectWorktrees', () => api.inspectWorktrees('t1'), 'worktree.inspect', { task_id: 't1' }],
       [
         'createTask',
-        () => api.createTask({ project_id: 'p1', name: 'T' }),
+        () => api.createTask({ name: 'T', cwd: '/synthetic/task' }),
         'task.create',
-        { project_id: 'p1', name: 'T' },
+        { name: 'T', cwd: '/synthetic/task' },
       ],
       ['renameTask', () => api.renameTask('t1', 'T2'), 'task.rename', { id: 't1', name: 'T2' }],
+      [
+        'moveTask',
+        () => api.moveTask({ id: 't1', project_id: null }),
+        'task.move',
+        { id: 't1', project_id: null },
+      ],
       [
         'deleteTask',
         () => api.deleteTask('t1', true),
@@ -197,9 +220,9 @@ describe('kernel HTTP RPC mapping (56 methods)', () => {
       ],
       [
         'handoffNode',
-        () => api.handoffNode({ task_id: 't1', target: 'n1' }),
-        'node.switch',
-        { task_id: 't1', target: 'n1' },
+        () => api.handoffNode({ task_id: 't1', target: 'n1', cwd: '/synthetic/next' }),
+        'node.handoff',
+        { task_id: 't1', target: 'n1', cwd: '/synthetic/next' },
       ],
       [
         'retryHandoff',
@@ -319,7 +342,7 @@ describe('kernel HTTP RPC mapping (56 methods)', () => {
       ['deleteReport', () => api.deleteReport('r1'), 'report.delete', { reportId: 'r1' }],
       ['markReportsRead', () => api.markReportsRead('t1'), 'report.markRead', { taskId: 't1' }],
     ]
-    expect(cases).toHaveLength(56)
+    expect(cases).toHaveLength(59)
     for (const [label, invoke, route, body] of cases) {
       requests.length = 0
       await invoke()
@@ -330,6 +353,9 @@ describe('kernel HTTP RPC mapping (56 methods)', () => {
       expect(headers.authorization, label).toBe(`Bearer ${TOKEN}`)
       expect(headers['content-type'], label).toBe('application/json')
     }
+    requests.length = 0
+    await api.deleteProject('p1')
+    expect(requests[0]).toMatchObject({ method: 'project.delete', body: { id: 'p1' } })
     requests.length = 0
     await api.markReportsRead('t1', 234)
     expect(requests[0]).toMatchObject({
@@ -612,7 +638,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 13 host members into the exact 73-member AgentStudioBridge surface', () => {
+  it('composes with the 13 host members into the exact 76-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -645,7 +671,7 @@ describe('kernel WebSocket client', () => {
       onNotificationNavigate: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(73)
+    expect(Object.keys(composed)).toHaveLength(76)
     transport.dispose()
   })
 })
