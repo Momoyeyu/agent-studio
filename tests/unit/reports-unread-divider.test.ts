@@ -553,9 +553,11 @@ describe('Reports viewport read progress', () => {
     expect(reader.render().unreadBelow).toBe(3)
   })
 
-  it('reanchors after overlay and width reflow until the reader scrolls', () => {
+  it('reanchors after overlay and width reflow until the reader scrolls vertically', () => {
     const reader = setup()
-    reader.render()
+    const view = reader.render()
+    // A horizontal trackpad gesture in a Markdown table can include a small vertical delta.
+    view.handleWheel({ deltaX: 64, deltaY: 2 } as Parameters<typeof view.handleWheel>[0])
     reader.geometry.clientWidth = 780
     reader.geometry.cardHeight = 160
     reader.render(true)
