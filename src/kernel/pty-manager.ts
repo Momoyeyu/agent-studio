@@ -57,7 +57,7 @@ export class PtyManager {
   readonly spawnScheduler: SpawnScheduler
   readonly disconnects: DisconnectRecovery
   readonly wakes: WakeDelivery
-  private nodeSizes = new Map<string, { cols: number; rows: number }>()
+  private nodeRows = new Map<string, number>()
   private lastKnownSize = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS }
   private readonly syncViewportWidth = createViewportWidthSync(this)
   private readonly cliAvailability?: CliAvailability
@@ -257,7 +257,7 @@ export class PtyManager {
   resize(nodeId: string, cols: number, rows: number, settled = true): void {
     const size = normalizeGridSize(cols, rows)
     if (!size) return
-    this.nodeSizes.set(nodeId, size)
+    this.nodeRows.set(nodeId, size.rows)
     this.lastKnownSize = size
     this.events.onTerminalResize?.(nodeId, size.cols, size.rows)
     const liveNode = this.liveNodes.get(nodeId)
@@ -268,7 +268,7 @@ export class PtyManager {
   // Background-only width convergence: never overwrites lastKnownSize rows, re-enters
   // syncViewportWidth, or fires onTerminalResize.
   convergeViewportCols(nodeId: string, cols: number): void {
-    convergeLiveViewportCols(this.liveNodes.get(nodeId), cols, this.nodeSizes, this.screen)
+    convergeLiveViewportCols(this.liveNodes.get(nodeId), cols, this.screen)
   }
 
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {
@@ -393,7 +393,10 @@ export class PtyManager {
       if (!preSpawn) return
       const { logPath, liveRef, prepared, abortPreSpawn, env } = preSpawn
       abortPrepared = prepared.abort
-      const initialSize = this.nodeSizes.get(nodeId) ?? this.lastKnownSize
+      const initialSize = {
+        cols: this.lastKnownSize.cols,
+        rows: this.nodeRows.get(nodeId) ?? this.lastKnownSize.rows,
+      }
       const proc = await this.processes.spawn({
         nodeId: node.id,
         launch,
@@ -441,9 +444,11 @@ export class PtyManager {
     }
   }
 
-  private syncLatestSize(nodeId: string, expected: LiveNode): void {
-    const latest = this.liveNodes.get(nodeId) === expected ? this.nodeSizes.get(nodeId) : null
-    if (latest) this.resize(nodeId, latest.cols, latest.rows)
+  private syncLatestSize(liveNode: LiveNode): void {
+    if (!isCurrentLiveNode(this.liveNodes, liveNode) || liveNode.userStopped || liveNode.disposed)
+      return
+    const rows = this.nodeRows.get(liveNode.nodeId) ?? liveNode.rows
+    applyLivePtySize(liveNode, this.lastKnownSize.cols, rows, this.screen)
   }
 
   private registerSpawnedNode(liveNode: LiveNode, startedAt: number, notice?: string | null): void {
@@ -465,7 +470,7 @@ export class PtyManager {
     this.disconnects.attach(liveNode)
     this.attachPtyListeners(liveNode)
     this.drafts.scheduleRestore(liveNode)
-    this.syncLatestSize(nodeId, liveNode)
+    this.syncLatestSize(liveNode)
   }
 
   private reuseRunningProcess(node: AgentNode): boolean {
@@ -485,7 +490,7 @@ export class PtyManager {
         last_active_at: Date.now(),
       })
       this.events.onNodesChanged(node.task_id)
-      this.syncLatestSize(node.id, existing)
+      this.syncLatestSize(existing)
       return true
     }
     // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
