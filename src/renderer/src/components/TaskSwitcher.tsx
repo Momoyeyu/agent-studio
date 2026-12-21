@@ -108,9 +108,16 @@ export const TaskSwitcher = memo(function TaskSwitcher({
           {tasks.map((t) => {
             const summary = attentionByTask?.get(t.id)
             return (
-              <DropdownMenuItem key={t.id} onSelect={() => onSelectTask(t.id)}>
+              <DropdownMenuItem
+                key={t.id}
+                title={t.name}
+                aria-current={t.id === task?.id || undefined}
+                onSelect={() => onSelectTask(t.id)}
+              >
                 <span className="flex w-full min-w-0 items-center justify-between gap-2">
-                  <span className="truncate">{t.name}</span>
+                  <span className="line-clamp-2 min-w-0 whitespace-normal [overflow-wrap:anywhere]">
+                    {t.name}
+                  </span>
                   <span className="flex shrink-0 items-center gap-1.5">
                     <TaskStatusIndicator summary={summary} />
                     {summary && summary.unread > 0 && (

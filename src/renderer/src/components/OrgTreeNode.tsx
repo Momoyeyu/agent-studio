@@ -76,6 +76,8 @@ interface OrgTreeNodeProps {
   depth: number
   hasChildren: boolean
   expanded: boolean
+  autoExpanded?: boolean
+  matchesSearch?: boolean
   isSelected: boolean
   isEditing: boolean
   editValue: string
@@ -227,6 +229,8 @@ export const OrgTreeNode = memo(function OrgTreeNode({
   depth,
   hasChildren,
   expanded,
+  autoExpanded,
+  matchesSearch,
   isSelected,
   isEditing,
   editValue,
@@ -273,7 +277,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             selected={isSelected}
             hasChildren={hasChildren}
             expanded={expanded}
-            onToggleExpand={() => controller.toggleCollapse(node.id)}
+            onToggleExpand={autoExpanded ? undefined : () => controller.toggleCollapse(node.id)}
             onSelect={() => controller.select(node.id)}
             onPointerDownCapture={(e) => controller.trackPress(node.id, e)}
             onDoubleClick={(e) => controller.maybeRename(node, isEditing, e)}
@@ -293,7 +297,13 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             }
             label={
               <span className="flex min-w-0 items-center gap-1">
-                <span className="truncate" title={node.name}>
+                <span
+                  className={cn(
+                    'truncate',
+                    matchesSearch && 'rounded-as-xs bg-accent-soft font-semibold'
+                  )}
+                  title={node.name}
+                >
                   {node.name}
                 </span>
                 {role === 'leader' && <RoleBadge role={role} size={13} />}
