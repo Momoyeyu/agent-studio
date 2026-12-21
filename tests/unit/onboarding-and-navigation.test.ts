@@ -190,10 +190,11 @@ describe('sidebar reveal for notification navigation', () => {
   })
 })
 
-describe('draft_restored store event dispatch', () => {
-  it('forwards draft_restored payloads without touching collection revisions', () => {
+describe('input status store event dispatch', () => {
+  it('forwards draft and rejection notices without touching collection revisions', () => {
     const collections = createStoreCollections()
     const notifyDraftRestored = vi.fn()
+    const notifyInputRejected = vi.fn()
     const handlers = {
       setProjects: vi.fn(),
       setTasks: vi.fn(),
@@ -207,6 +208,7 @@ describe('draft_restored store event dispatch', () => {
       notifyInteractionEscalated: vi.fn(),
       notifyTerminal: vi.fn(),
       notifyDraftRestored,
+      notifyInputRejected,
       refreshReports: vi.fn(),
       pruneReportsForTasks: vi.fn(),
       syncPrunedMemory: vi.fn(),
@@ -220,6 +222,12 @@ describe('draft_restored store event dispatch', () => {
     }
     dispatchStudioEvent(collections, event, handlers)
     expect(notifyDraftRestored).toHaveBeenCalledWith(event)
+    dispatchStudioEvent(
+      collections,
+      { type: 'input_rejected', node_id: 'worker', message: '未发送本次输入' },
+      handlers
+    )
+    expect(notifyInputRejected).toHaveBeenCalledExactlyOnceWith('worker', '未发送本次输入')
     expect(collections.revisions).toEqual({
       projects: 0,
       tasks: 0,

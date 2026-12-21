@@ -79,6 +79,7 @@ export class PtyManager {
       db,
       pty: this,
       emitNodes: events.onNodesChanged,
+      onInputRejected: events.onInputRejected,
       onSessionIssue: (id, issue, holder) => events.onSessionIssue?.(id, issue, holder),
     })
     this.output = new PtyOutputPipeline(db, events.onTerminal, (id) => this.liveNodes.get(id))

@@ -79,6 +79,7 @@ export interface StoreEventHandlers {
   notifyTerminal: (nodeId: string, data: string, endOffset: number, bootId?: string) => void
   notifyNodeLifecycle?: (nodeId: string, live: boolean | null) => void
   notifyDraftRestored?: (payload: DraftRestoredPayload) => void
+  notifyInputRejected?: (nodeId: string, message: string) => void
   notifyCliInstall?: (job: CliInstallJob) => void
   refreshReports: (taskId: string) => void
   pruneReportsForTasks: (removedTaskIds: Set<string>) => void
@@ -295,6 +296,9 @@ export const dispatchStudioEvent = (
       break
     case 'draft_restored':
       handlers.notifyDraftRestored?.(event)
+      break
+    case 'input_rejected':
+      handlers.notifyInputRejected?.(event.node_id, event.message)
       break
     case 'cli_install':
       handlers.notifyCliInstall?.(event.job)

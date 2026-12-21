@@ -127,6 +127,7 @@ export interface PtyManagerEvents {
   onNodesChanged: (taskId: string) => void
   onInteractionChange?: (nodeId: string, detected: InteractivePromptMatch | null) => void
   onDraftRestored?: (nodeId: string, taskId: string, chars: number) => void
+  onInputRejected?: (nodeId: string, message: string) => void
   onTerminalResize?: (nodeId: string, cols: number, rows: number) => void
   onSessionIssue?: (nodeId: string, issue: SessionIssue, holderName?: string) => void
 }
