@@ -7,7 +7,7 @@ import {
   type SessionPeerState,
   toSessionPeerState,
 } from './session-arbitration.ts'
-import { normalizeCwdKey } from './session-startup-lock.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 
 const CLAIM_NOTICE_DEDUPE_MS = 60_000
 
@@ -35,9 +35,9 @@ export class SessionClaimGuard {
     if (findSessionOwnerConflict(this.db, nodeId, sessionId)) return true
     const node = this.db.getNode(nodeId)
     if (!node) return false
-    const cwdKey = normalizeCwdKey(node.cwd)
+    const cwdKey = normalizePathKey(node.cwd)
     const sharesScope = (peerTaskId: string | undefined, peerCwd: string) =>
-      peerTaskId === node.task_id || normalizeCwdKey(peerCwd) === cwdKey
+      peerTaskId === node.task_id || normalizePathKey(peerCwd) === cwdKey
     const now = Date.now()
     for (const [otherId, other] of this.live.entries()) {
       if (otherId === nodeId || other.disposed) continue
@@ -54,7 +54,7 @@ export class SessionClaimGuard {
     }
     for (const other of this.db.listNodes()) {
       if (other.id === nodeId || other.status === 'stopped') continue
-      if (other.task_id !== node.task_id && normalizeCwdKey(other.cwd) !== cwdKey) continue
+      if (other.task_id !== node.task_id && normalizePathKey(other.cwd) !== cwdKey) continue
       if (other.session_id?.trim() === sessionId) return true
     }
     return false

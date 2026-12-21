@@ -26,58 +26,6 @@ const CLEAR_RECOVERABLE_SESSION_ISSUE = `
   session_issue = CASE WHEN session_issue = 'spawn_fault' THEN session_issue ELSE NULL END,
   session_issue_detail = CASE WHEN session_issue = 'spawn_fault' THEN session_issue_detail ELSE NULL END`
 
-export const findActiveSessionHolder = (
-  db: StudioDb,
-  sessionId: string,
-  excludeNodeId?: string
-): ActiveSessionHolder | null => {
-  if (!sessionId) return null
-  const row = (
-    excludeNodeId
-      ? db
-          .prepare(
-            "SELECT id, name FROM nodes WHERE session_id = ? AND status != 'stopped' AND id != ? LIMIT 1"
-          )
-          .get(sessionId, excludeNodeId)
-      : db
-          .prepare(
-            "SELECT id, name FROM nodes WHERE session_id = ? AND status != 'stopped' LIMIT 1"
-          )
-          .get(sessionId)
-  ) as { id?: string; name?: string } | undefined
-  return row?.id ? { id: row.id, name: String(row.name ?? row.id) } : null
-}
-
-export const findPendingRecoverySessionHolder = (
-  db: StudioDb,
-  sessionId: string,
-  excludeNodeId?: string
-): ActiveSessionHolder | null => {
-  if (!sessionId) return null
-  const row = (
-    excludeNodeId
-      ? db
-          .prepare(
-            `SELECT n.id, n.name FROM recovery_entries r
-             JOIN nodes n ON n.id = r.node_id
-             WHERE r.state IN ('pending', 'starting') AND n.id != ?
-               AND (n.session_id = ? OR (n.session_id IS NULL AND r.session_id = ?))
-             LIMIT 1`
-          )
-          .get(excludeNodeId, sessionId, sessionId)
-      : db
-          .prepare(
-            `SELECT n.id, n.name FROM recovery_entries r
-             JOIN nodes n ON n.id = r.node_id
-             WHERE r.state IN ('pending', 'starting')
-               AND (n.session_id = ? OR (n.session_id IS NULL AND r.session_id = ?))
-             LIMIT 1`
-          )
-          .get(sessionId, sessionId)
-  ) as { id?: string; name?: string } | undefined
-  return row?.id ? { id: row.id, name: String(row.name ?? row.id) } : null
-}
-
 // Global ownership: session_id is a UUID, so any surviving node holding it via nodes.session_id,
 // a pending/starting recovery entry, or an open segment that still legitimately belongs to it
 // owns it regardless of task, cwd, or brand. Zombie open segments (holder no longer bound and no
@@ -92,12 +40,6 @@ export const findSessionOwnerConflict = (
   const resolution = describeSessionOwnerConflict(db.db, nodeId, sessionId, options)
   return resolution ? { id: resolution.primary.id, name: resolution.primary.name } : null
 }
-
-export const findOwnedSegmentSessionHolder = (
-  db: StudioDb,
-  sessionId: string,
-  excludeNodeId: string
-): ActiveSessionHolder | null => findSessionOwnerConflict(db, excludeNodeId, sessionId)
 
 const releaseOtherSessionHolders = (db: StudioDb, nodeId: string, sessionId: string): void => {
   const now = Date.now()
@@ -237,11 +179,11 @@ export const sanitizeInsertNodeSession = (
   db: StudioDb,
   node: Pick<AgentNode, 'status' | 'session_id' | 'detected_model' | 'detected_model_source'>
 ): Pick<AgentNode, 'session_id' | 'detected_model' | 'detected_model_source'> => {
-  const conflict =
-    node.status !== 'stopped' &&
-    node.session_id !== null &&
-    findActiveSessionHolder(db, node.session_id) !== null
-  if (!conflict) return node
+  if (node.status === 'stopped' || !node.session_id) return node
+  const holder = db
+    .prepare("SELECT 1 FROM nodes WHERE session_id = ? AND status != 'stopped' LIMIT 1")
+    .get(node.session_id)
+  if (!holder) return node
   const isSessionModel = node.detected_model_source === 'session'
   return {
     session_id: null,

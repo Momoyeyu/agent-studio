@@ -1,5 +1,3 @@
-import { realpathSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { quoteCommandArg } from '../shared/command-tokens.ts'
 import {
   commandPinsSessionId,
@@ -12,20 +10,8 @@ import type { StudioDb } from './db.ts'
 import { resolvePreset } from './presets.ts'
 import type { LiveNodeLookup } from './pty-types.ts'
 import { RESUME_IN_PLACE_BRANDS, STARTUP_SESSION_BIND_WINDOW_MS } from './session-arbitration.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 import { buildLaunchWithTranscriptGuard } from './session-resume-guard.ts'
-
-export const normalizeCwdKey = (cwd: string): string => {
-  const resolved = resolve(cwd)
-  let key: string
-  try {
-    key = realpathSync(resolved)
-  } catch {
-    key = resolved
-  }
-  const trimmed = key.replace(/[\\/]+$/, '')
-  key = trimmed || key
-  return process.platform === 'win32' ? key.replace(/^\\\\\?\\/, '').toLowerCase() : key
-}
 
 export const launchPinsSession = (
   db: StudioDb,
@@ -85,7 +71,7 @@ export class SameCwdStartupLock {
   // own distinct session_id. Bare `-c`/`--continue`, shell chains, and interpreters resolve
   // "latest in cwd" at launch time and must serialize on the shared cwd key (across tasks too).
   needsLock(node: AgentNode, launch?: ResolvedLaunch): boolean {
-    const cwdKey = normalizeCwdKey(node.cwd)
+    const cwdKey = normalizePathKey(node.cwd)
     const recoveryStates = new Map(
       this.db.listRecoveryEntries().map((entry) => [entry.node_id, entry.state])
     )
@@ -109,7 +95,7 @@ export class SameCwdStartupLock {
     for (const p of this.provisionalCwds()) {
       if (p.nodeId === node.id) continue
       provisionalIds.add(p.nodeId)
-      if (normalizeCwdKey(p.cwd) !== cwdKey) continue
+      if (normalizePathKey(p.cwd) !== cwdKey) continue
       const peerSession = (p.boundSessionId || p.expectedInitialSessionId || '').trim()
       if (!p.pinnedInitialSession || !claim(peerSession)) return true
     }
@@ -117,7 +103,7 @@ export class SameCwdStartupLock {
     const starting = new Set(this.startingNodeIds?.())
     for (const peer of this.db.listNodes()) {
       if (peer.id === node.id || provisionalIds.has(peer.id)) continue
-      if (normalizeCwdKey(peer.cwd) !== cwdKey) continue
+      if (normalizePathKey(peer.cwd) !== cwdKey) continue
       const live = this.live.get(peer.id)
       const recoveryState = recoveryStates.get(peer.id)
       const active = live
@@ -154,7 +140,7 @@ export class SameCwdStartupLock {
     const now = Date.now()
     for (const p of this.provisionalCwds()) {
       if (p.nodeId === nodeId || p.pinnedInitialSession) continue
-      if (normalizeCwdKey(p.cwd) === cwdKey) return true
+      if (normalizePathKey(p.cwd) === cwdKey) return true
     }
     for (const [peerId, peer] of this.live.entries()) {
       if (peerId === nodeId || peer.pinnedInitialSession) continue
@@ -169,13 +155,13 @@ export class SameCwdStartupLock {
         continue
       }
       const peerNode = this.db.getNode(peerId)
-      if (peerNode && normalizeCwdKey(peerNode.cwd) === cwdKey) return true
+      if (peerNode && normalizePathKey(peerNode.cwd) === cwdKey) return true
     }
     return false
   }
 
   async run<T>(nodeId: string, cwd: string, task: () => Promise<T>): Promise<T> {
-    const cwdKey = normalizeCwdKey(cwd)
+    const cwdKey = normalizePathKey(cwd)
     const previous = this.chains.get(cwdKey) ?? Promise.resolve()
     let release!: () => void
     const current = new Promise<void>((resolve) => {

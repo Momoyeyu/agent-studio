@@ -196,11 +196,6 @@ const readEnvKey = (env: NodeJS.ProcessEnv, name: string): string | undefined =>
   return key ? env[key] : undefined
 }
 
-export const readEnvPathKey = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string =>
-  platform === 'win32'
-    ? (Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH')
-    : 'PATH'
-
 // Matches `buildSpawnEnv` (`pty-process.ts`), which accepts any PATH key casing from preset env.
 export const readExtraPath = (env: Record<string, string> | undefined, pathSep: string): string => {
   if (!env) return ''
