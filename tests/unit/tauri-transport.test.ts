@@ -353,11 +353,13 @@ describe('bootstrapTauriBridge', () => {
     expect(await runtime.bridge.api.readClipboardText()).toBe('wired text')
     expect(h.calls.some((c) => c.command === 'host_read_clipboard_text')).toBe(true)
 
-    // Early payload click before any UI listener is buffered, then delivered once to api.onNotificationNavigate.
+    // Early payload click before any UI listener is buffered, then replayed synchronously on subscribe.
     const navHandler = h.listeners.get('host://notification-navigate')
     navHandler?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'n1' } })
     const clickSpy = vi.fn()
-    const stopClick = await runtime.transport.listenNotificationClick(clickSpy)
+    const stopClick = runtime.bridge.notifications.onNotificationClick(clickSpy)
+    expect(typeof stopClick).toBe('function')
+    expect(clickSpy).toHaveBeenCalledTimes(1)
     const navSpy = vi.fn()
     runtime.bridge.api.onNotificationNavigate(navSpy)
     expect(navSpy).toHaveBeenCalledTimes(1)
@@ -365,6 +367,7 @@ describe('bootstrapTauriBridge', () => {
 
     // Live payload click notifies both the controller (focus sync) and the UI channel exactly once.
     navHandler?.({ payload: { project_id: 'p1', task_id: 't1', node_id: 'n2' } })
+    expect(clickSpy).toHaveBeenCalledTimes(2)
     expect(clickSpy).toHaveBeenLastCalledWith({
       payload: { project_id: 'p1', task_id: 't1', node_id: 'n2' },
     })
@@ -375,6 +378,8 @@ describe('bootstrapTauriBridge', () => {
     expect(clickSpy).toHaveBeenLastCalledWith({ batchId: 'b-9' })
     expect(navSpy).toHaveBeenCalledTimes(2)
     stopClick()
+    navHandler?.({ payload: { batchId: 'b-10' } })
+    expect(clickSpy).toHaveBeenCalledTimes(3)
 
     // uiSettings.update post-hook reaches notification ports; focus aggregation emits focused && visible.
     const settingsSpy = vi.fn()
@@ -383,13 +388,15 @@ describe('bootstrapTauriBridge', () => {
     expect(settingsSpy).toHaveBeenCalledWith({ ...DEFAULT_UI_SETTINGS, dock_badge: false })
 
     const focusSpy = vi.fn()
-    const stopFocus = await runtime.transport.listenWindowFocus(focusSpy)
+    const stopFocus = runtime.bridge.notifications.onWindowFocusChange(focusSpy)
     runtime.bridge.api.reportWindowFocus(false, true)
-    expect(runtime.transport.isUnfocused()).toBe(true)
+    expect(runtime.bridge.notifications.isUnfocused()).toBe(true)
     expect(focusSpy).toHaveBeenCalledWith(false)
     runtime.bridge.api.reportWindowFocus(true, true)
     expect(focusSpy).toHaveBeenLastCalledWith(true)
     stopFocus()
+    runtime.bridge.api.reportWindowFocus(false, true)
+    expect(focusSpy).toHaveBeenCalledTimes(2)
 
     const openSpy = vi.fn()
     runtime.bridge.api.onOpenSettings(openSpy)

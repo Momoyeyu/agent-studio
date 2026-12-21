@@ -8,7 +8,7 @@ export type {
   StudioHostBridge,
   Unsubscribe,
 } from './host-bridge.ts'
-export { normalizeHostPlatform } from './host-bridge.ts'
+export { detectHostPlatformFromUserAgent, normalizeHostPlatform } from './host-bridge.ts'
 export {
   buildKernelWsUrl,
   createKernelTransport,
@@ -20,14 +20,6 @@ export {
 } from './kernel-transport.ts'
 export { installProductionRefreshGuard, shouldBlockRefreshShortcut } from './refresh-guard.ts'
 export { getHostBridge, onKernelReconnect, setHostBridge } from './runtime.ts'
-export {
-  createTauriBridge,
-  detectHostPlatformFromUserAgent,
-  type TauriBridgeTransport,
-  type TauriListen,
-  type TauriUnlisten,
-  wrapAsyncUnlisten,
-} from './tauri-bridge.ts'
 export {
   createTauriHost,
   type KernelBootError,

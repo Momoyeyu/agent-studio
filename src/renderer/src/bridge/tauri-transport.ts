@@ -1,17 +1,12 @@
 import type { NotificationNavigatePayload, UiSettings } from '../../../shared/types.ts'
-import type {
-  AgentStudioBridge,
-  HostNotificationClick,
-  HostPlatform,
-  StudioHostBridge,
-  Unsubscribe,
+import {
+  detectHostPlatformFromUserAgent,
+  type HostNotificationClick,
+  type HostPlatform,
+  type StudioHostBridge,
+  type Unsubscribe,
 } from './host-bridge.ts'
 import { createKernelTransport, type KernelTransport } from './kernel-transport.ts'
-import {
-  createTauriBridge,
-  detectHostPlatformFromUserAgent,
-  type TauriBridgeTransport,
-} from './tauri-bridge.ts'
 import {
   type KernelBootError,
   type KernelInfo,
@@ -95,7 +90,6 @@ export interface TauriRuntimeBridge {
   readonly host: TauriHost
   readonly kernel: KernelTransport
   readonly focus: FocusAggregator
-  readonly transport: TauriBridgeTransport
   readonly dispatchNavigate: (payload: NotificationNavigatePayload) => void
   /** Fires after WS (re)connect, including the reconnect triggered by a guardian endpoint refresh. */
   readonly onReconnect: (callback: () => void) => Unsubscribe
@@ -226,51 +220,52 @@ const createKernelGuardian = () => {
   }
 }
 
-const createHostTransport = (deps: {
+const createStudioHostBridge = (deps: {
   host: TauriHost
   kernel: KernelTransport
   platform: HostPlatform
   focus: FocusAggregator
   channels: Pick<HostEventChannels, 'clicks' | 'navigate' | 'openSettings'>
   uiSettingsListeners: Set<(settings: UiSettings) => void>
-}): TauriBridgeTransport => {
+}): StudioHostBridge => {
   const { host, kernel, platform, focus, channels, uiSettingsListeners } = deps
-  const api: AgentStudioBridge = {
-    ...kernel.api,
-    platform,
-    getAppInfo: () => host.getAppInfo(),
-    pickDirectory: (input) => host.pickDirectory(input),
-    openPath: (path) => host.openPath(path),
-    openExternal: (url) => host.openExternal(url),
-    readClipboardImage: (input) => host.readClipboardImage(input),
-    readClipboardText: () => host.readClipboardText(),
-    previewClipboardImage: (input) => host.previewClipboardImage(input),
-    releaseClipboardImage: (input) => host.releaseClipboardImage(input),
-    syncTheme: (theme) => host.syncTheme(theme),
-    reportWindowFocus: (focused, visible) => {
-      focus.report(focused, visible)
-      host.reportWindowFocus(focused, visible)
-    },
-    onOpenSettings: (callback) => channels.openSettings.subscribe(() => callback()),
-    onNotificationNavigate: (callback) => channels.navigate.subscribe(callback),
-  }
   return {
     platform,
-    api,
-    showNotification: (request) => host.showNotification(request),
-    presentBadge: (presentation) => host.presentBadge(presentation),
-    // Rust focuses/restores the main window before emitting `host://notification-navigate`.
-    focusMainWindow: () => {
-      if (typeof window !== 'undefined') window.focus()
+    api: {
+      ...kernel.api,
+      platform,
+      getAppInfo: () => host.getAppInfo(),
+      pickDirectory: (input) => host.pickDirectory(input),
+      openPath: (path) => host.openPath(path),
+      openExternal: (url) => host.openExternal(url),
+      readClipboardImage: (input) => host.readClipboardImage(input),
+      readClipboardText: () => host.readClipboardText(),
+      previewClipboardImage: (input) => host.previewClipboardImage(input),
+      releaseClipboardImage: (input) => host.releaseClipboardImage(input),
+      syncTheme: (theme) => host.syncTheme(theme),
+      reportWindowFocus: (focused, visible) => {
+        focus.report(focused, visible)
+        host.reportWindowFocus(focused, visible)
+      },
+      onOpenSettings: (callback) => channels.openSettings.subscribe(() => callback()),
+      onNotificationNavigate: (callback) => channels.navigate.subscribe(callback),
     },
-    listenNotificationClick: async (handler) => channels.clicks.subscribe(handler),
-    listenWindowFocus: async (handler) => focus.subscribe(handler),
-    isUnfocused: () => focus.isUnfocused(),
-    onUiSettingsChanged: (callback) => {
-      uiSettingsListeners.add(callback)
-      return () => {
-        uiSettingsListeners.delete(callback)
-      }
+    notifications: {
+      showNotification: (request) => host.showNotification(request),
+      presentBadge: (presentation) => host.presentBadge(presentation),
+      // Rust focuses/restores the main window before emitting `host://notification-navigate`.
+      focusMainWindow: () => {
+        if (typeof window !== 'undefined') window.focus()
+      },
+      onNotificationClick: channels.clicks.subscribe,
+      onWindowFocusChange: focus.subscribe,
+      isUnfocused: focus.isUnfocused,
+      onUiSettingsChanged: (callback) => {
+        uiSettingsListeners.add(callback)
+        return () => {
+          uiSettingsListeners.delete(callback)
+        }
+      },
     },
   }
 }
@@ -327,21 +322,18 @@ export const bootstrapTauriBridge = async (
   })
   guardian.bind(host, kernel, kernelInfo.restored_from_backup)
 
-  const transport = createHostTransport({
-    host,
-    kernel,
-    platform,
-    focus,
-    channels: { clicks, navigate, openSettings },
-    uiSettingsListeners,
-  })
-
   return {
-    bridge: createTauriBridge(transport),
+    bridge: createStudioHostBridge({
+      host,
+      kernel,
+      platform,
+      focus,
+      channels: { clicks, navigate, openSettings },
+      uiSettingsListeners,
+    }),
     host,
     kernel,
     focus,
-    transport,
     dispatchNavigate: navigate.dispatch,
     onReconnect: kernel.onReconnect,
     subscribeRestoredFromBackup: guardian.subscribeRestoredFromBackup,
