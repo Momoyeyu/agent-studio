@@ -39,8 +39,10 @@ vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 import { submitChatDraft } from '../../src/renderer/src/components/chat/composer-send.ts'
 import {
   acquireChatSubscription,
+  addChatAttachment,
   getChatDraft,
   releaseChatSubscription,
+  removeChatAttachment,
   setChatDraft,
 } from '../../src/renderer/src/store-chat.ts'
 
@@ -144,9 +146,33 @@ describe('Chat draft presence sync (auto-sleep guard)', () => {
 
     releaseChatSubscription('n-opened')
     acquireChatSubscription('n-restored')
+    expect(getChatDraft('n-restored')).toBe('52 chars of unsent draft')
+    expect(getChatDraft('n-opened')).toBe('')
     await flushMicrotasks()
     expect(harness.api.syncChatDraft).toHaveBeenCalledTimes(1)
+    expect(getChatDraft('n-restored')).toBe('52 chars of unsent draft')
     releaseChatSubscription('n-restored')
+  })
+
+  it('guards an image-only draft until the last attachment is removed', async () => {
+    const nodeId = 'n-image'
+    const image = { filePath: '/tmp/diagram.png', name: 'diagram.png' }
+    addChatAttachment(nodeId, image)
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([[nodeId, true]])
+
+    setChatDraft(nodeId, 'caption')
+    setChatDraft(nodeId, '')
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([[nodeId, true]])
+
+    removeChatAttachment(nodeId, image.filePath)
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([
+      [nodeId, true],
+      [nodeId, false],
+    ])
+    expect(harness.api.releaseClipboardImage).toHaveBeenCalledWith({ filePath: image.filePath })
   })
 
   it('retries presence sync on the next draft update after a transient IPC failure', async () => {
@@ -236,5 +262,59 @@ describe('startup Chat draft reconciliation', () => {
     await reconcileStoredChatDrafts()
     await reconcileStoredChatDrafts()
     expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[[]], [[]]])
+  })
+
+  it('re-announces in-memory images and offline clears alongside readable storage on reconnect', async () => {
+    const { reconcileStoredChatDrafts, syncChatDraftsAfterReconnect } = await loadStorageModule()
+    const chat = await import('../../src/renderer/src/store-chat.ts')
+    await reconcileStoredChatDrafts()
+    chat.setChatDraft('n-cleared', 'draft that was removed')
+    await flushMicrotasks()
+    harness.api.syncChatDraft.mockRejectedValueOnce(new Error('offline'))
+    chat.setChatDraft('n-cleared', '')
+    await flushMicrotasks()
+    harness.api.syncChatDraft.mockRejectedValueOnce(new Error('offline'))
+    chat.addChatAttachment('n-image-only', { filePath: '/tmp/image.png', name: 'image.png' })
+    await flushMicrotasks()
+    harness.storage.set('agent-studio:chat-draft:n-restored', 'same window')
+    harness.api.syncChatDraft.mockClear()
+
+    syncChatDraftsAfterReconnect()
+    await flushMicrotasks()
+
+    expect(harness.api.reconcileChatDrafts).toHaveBeenCalledOnce()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([
+      ['n-cleared', false],
+      ['n-image-only', true],
+      ['n-restored', true],
+    ])
+    expect(chat.getChatDraft('n-restored')).toBe('same window')
+    expect(chat.getChatAttachments('n-image-only')).toHaveLength(1)
+  })
+
+  it('orders a startup reconcile between an in-flight presence write and a newer clear', async () => {
+    const { reconcileStoredChatDrafts, syncChatDraftPresence } = await loadStorageModule()
+    const writing = Promise.withResolvers<{ ok: boolean }>()
+    const reconciling = Promise.withResolvers<{ ok: boolean }>()
+    harness.api.syncChatDraft.mockReturnValueOnce(writing.promise)
+    harness.api.reconcileChatDrafts.mockReturnValueOnce(reconciling.promise)
+    syncChatDraftPresence('n-before-ready', true)
+    const pending = reconcileStoredChatDrafts()
+    syncChatDraftPresence('n-before-ready', false)
+    expect(harness.api.reconcileChatDrafts).not.toHaveBeenCalled()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([['n-before-ready', true]])
+
+    writing.resolve({ ok: true })
+    await flushMicrotasks()
+    expect(harness.api.reconcileChatDrafts.mock.calls).toEqual([[['n-before-ready']]])
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([['n-before-ready', true]])
+
+    reconciling.resolve({ ok: true })
+    await pending
+    await flushMicrotasks()
+    expect(harness.api.syncChatDraft.mock.calls).toEqual([
+      ['n-before-ready', true],
+      ['n-before-ready', false],
+    ])
   })
 })

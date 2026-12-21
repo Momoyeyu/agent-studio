@@ -6,7 +6,7 @@ import { api } from '../../api.ts'
 import { clearReadSurface, setReadSurface } from '../../read-state.ts'
 import {
   acquireChatSubscription,
-  getNodeChatState,
+  getChatDraftSnapshot,
   loadEarlierChat,
   releaseChatSubscription,
   setChatDraft,
@@ -98,6 +98,7 @@ const useChatEscapeInterrupt = (
   interactionPending: boolean
 ) => {
   const nodeId = node.id
+  const taskId = node.task_id
   const isLive = isNodeLiveStatus(node)
   const isRunning = node.status === 'running'
   const lastCompositionEndAtRef = useRef<number | null>(null)
@@ -121,7 +122,7 @@ const useChatEscapeInterrupt = (
       })
       if (!shouldInterrupt) return
       event.preventDefault()
-      void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
+      void api.interruptNode(taskId, nodeId).catch(() => undefined)
     }
     root.addEventListener('compositionend', onCompositionEnd, true)
     root.addEventListener('keydown', onKeyDown)
@@ -129,7 +130,7 @@ const useChatEscapeInterrupt = (
       root.removeEventListener('compositionend', onCompositionEnd, true)
       root.removeEventListener('keydown', onKeyDown)
     }
-  }, [interactionPending, isLive, isRunning, nodeId, rootRef])
+  }, [interactionPending, isLive, isRunning, nodeId, rootRef, taskId])
 }
 
 const ChatTranscriptBody = ({
@@ -207,7 +208,8 @@ interface ChatViewProps {
 const useEditPrompt = (nodeId: string, textareaRef: RefObject<HTMLTextAreaElement | null>) =>
   useCallback(
     (text: string) => {
-      if (getNodeChatState(nodeId).draft.trim()) {
+      const draft = getChatDraftSnapshot(nodeId)
+      if (draft.text || draft.attachments.length) {
         textareaRef.current?.focus()
         return
       }

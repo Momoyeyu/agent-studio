@@ -61,18 +61,24 @@ const ClipboardImageThumb = ({ filePath, label }: { filePath: string; label?: st
   )
 }
 
+const ECHO_STATUS_LABELS: Record<LocalChatEcho['status'], string> = {
+  sending: '发送中',
+  queued: '已排队',
+  pending_sync: '已发送，等待记录同步',
+}
+
 const EchoStatusIcon = ({ status }: { status: LocalChatEcho['status'] }) => (
   <span
     role="status"
-    aria-label={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
-    title={status === 'sending' ? '发送中' : '已发送，等待记录同步'}
+    aria-label={ECHO_STATUS_LABELS[status]}
+    title={ECHO_STATUS_LABELS[status]}
     className="inline-flex items-center text-faint select-none"
   >
-    {status === 'sending' ? (
+    {status === 'sending' && (
       <LoaderCircle size={12} className="motion-safe:animate-spin" aria-hidden="true" />
-    ) : (
-      <Check size={12} aria-hidden="true" />
     )}
+    {status === 'queued' && ECHO_STATUS_LABELS.queued}
+    {status === 'pending_sync' && <Check size={12} aria-hidden="true" />}
   </span>
 )
 
@@ -373,7 +379,7 @@ export const ChatTimeline = memo(function ChatTimeline({
             status={echo.status}
             projectRootDir={projectRootDir}
             brand={brand}
-            onEditPrompt={onEditPrompt}
+            onEditPrompt={echo.status === 'queued' ? undefined : onEditPrompt}
           />
         ))}
         {turnActive && (

@@ -4,7 +4,11 @@ import { Button, ConfirmDialog, EmptyState, IconButton, SegmentedControl, useToa
 import type { DiffCommentDraft, NodeDiffSummary } from '../../../../shared/diff-types.ts'
 import type { AgentNode, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import { describeDeliveryFailure, describeQueuedDelivery } from '../../message-delivery.ts'
+import {
+  DELIVERY_REQUEST_FAILED,
+  describeDeliveryFailure,
+  describeQueuedDelivery,
+} from '../../message-delivery.ts'
 import {
   addDiffComment,
   loadDiffFile,
@@ -240,7 +244,7 @@ const useDiffSend = (node: AgentNode, isLive: boolean) => {
       else if (result?.delivery === 'queued') toast.info(describeQueuedDelivery(result))
       else toast.error(describeDeliveryFailure(result))
     } catch {
-      toast.error(describeDeliveryFailure())
+      toast.error(DELIVERY_REQUEST_FAILED)
     }
   }
 }
