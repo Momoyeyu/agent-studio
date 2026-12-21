@@ -8,6 +8,7 @@ const readSrc = (rel: string) =>
 
 const KERNEL_ROUTE_FILES = [
   'kernel/control-rpc.ts',
+  'kernel/project-task-rpc.ts',
   'kernel/system-routes.ts',
   'kernel/chat-diff-rpc.ts',
 ]
@@ -68,9 +69,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(56)
-    expect(httpRoutes).toHaveLength(56)
-    expect(new Set(httpRoutes).size).toBe(56)
+    expect(Object.keys(api)).toHaveLength(59)
+    expect(httpRoutes).toHaveLength(59)
+    expect(new Set(httpRoutes).size).toBe(59)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
@@ -80,7 +81,7 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
   it('keeps RPC_ALIASES pointing at canonical routes without shadowing them', () => {
     const canonical = extractCanonicalRoutes()
     const aliases = extractAliases()
-    expect(aliases.length).toBeGreaterThan(0)
+    expect(aliases).toContainEqual(['node.switch', 'node.handoff'])
     for (const [alias, target] of aliases) {
       expect(canonical.has(target), `alias '${alias}' targets unknown route '${target}'`).toBe(true)
       expect(canonical.has(alias), `alias '${alias}' shadows a canonical route`).toBe(false)
@@ -120,7 +121,7 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
       body: { task_id: 't-1', target: 'worker-a' },
     })
     expect(calls[1]).toEqual({
-      method: 'node.switch',
+      method: 'node.handoff',
       body: { task_id: 't-1', target: 'n-1', handoff: true },
     })
     expect(calls[2]).toEqual({
