@@ -206,9 +206,8 @@ const steerBusy = async (
   const steerKeys = capability.steer_keys ?? '\r'
   const needsExplicitBusy = usesNonEnterSteer(capability)
   let steered = false
-  const result = await writeUrgentPrompt(liveNode, text, options, async () => {
-    let state = await liveNode.writer.settledScreenState()
-    if (state.blocker) return ''
+  const result = await writeUrgentPrompt(liveNode, text, options, async (screen) => {
+    let state = screen
     // Full-screen TUIs can drop the spinner for a frame while redrawing (e.g. Kimi switching
     // from its moon spinner to "Working for Ns"); re-check briefly before downgrading to Enter.
     if (needsExplicitBusy && !state.busy && liveNode.status === 'running') {

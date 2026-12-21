@@ -4,7 +4,7 @@ import { hasResumableSession, recoveryPriority, type StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
-import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
+import { extractHeadlessViewportText } from './headless-text.ts'
 import type { InteractivePromptMatch } from './interaction-labels.ts'
 import { analyzeInputScreen, detectInteractivePrompt } from './interaction-prompt.ts'
 import type { PtyLifecycle } from './pty-lifecycle.ts'
@@ -109,22 +109,17 @@ export class PtyReadinessMonitor {
     firstScreen: string,
     confirmMs = 300
   ): Promise<void> {
-    const isActive = () =>
-      isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped && !liveNode.disposed
-    const first = isActive() ? detectInteractivePrompt(firstScreen, { preRendered: true }) : null
-    if (first) {
+    if (!this.isActive(liveNode)) return
+    if (detectInteractivePrompt(firstScreen, { preRendered: true })) {
       await new Promise((resolve) => setTimeout(resolve, confirmMs))
-      if (!isActive()) return
+      if (!this.isActive(liveNode)) return
       this.screen.flushWrite(liveNode)
-      await this.screen.waitForBarrier(liveNode, 500)
-      if (!isActive()) return
-      const secondScreen = extractHeadlessLines(liveNode.headless, 40)
-      const second = detectInteractivePrompt(secondScreen, { preRendered: true })
-      if (second && second.kind === first.kind && second.label === first.label) {
-        this.setInteraction(nodeId, liveNode, second)
+      if (await this.screen.waitForBarrier(liveNode, 500)) {
+        this.applyParsedScreenStatus(nodeId, liveNode, 'quiet')
+        return
       }
     }
-    if (isActive()) this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
+    this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
   }
 
   noteOutput(nodeId: string, liveNode: LiveNode, data: string): void {
@@ -183,76 +178,22 @@ export class PtyReadinessMonitor {
     clearTimer(liveNode, 'promptProbeTimer')
   }
 
-  evaluateScreenStatus(nodeId: string, liveNode: LiveNode, mode: 'active' | 'quiet'): void {
-    const isActive = () =>
+  private isActive(liveNode: LiveNode): boolean {
+    return (
       !this.lifecycle?.isClosed &&
       isCurrentLiveNode(this.live, liveNode) &&
       !liveNode.userStopped &&
       !liveNode.disposed
-    if (!isActive()) return
+    )
+  }
+
+  evaluateScreenStatus(nodeId: string, liveNode: LiveNode, mode: 'active' | 'quiet'): void {
+    if (!this.isActive(liveNode)) return
     this.screen.flushWrite(liveNode)
-    const onParsed = () => {
-      if (!isActive()) return
-      const screen = extractHeadlessViewportText(liveNode.headless)
-      const { prompt, busy, ready, claudeWaiting } = analyzeInputScreen(
-        screen,
-        liveNode.capabilities
-      )
-      // Require two matching prompt or ready frames during continuous redraws.
-      const key =
-        mode === 'active' && (prompt || ready) ? (interactionKey(prompt) ?? 'ready') : null
-      if (key && key === liveNode.sampledInteractionKey)
-        this.setInteraction(nodeId, liveNode, prompt)
-      liveNode.sampledInteractionKey = key
-      const now = Date.now()
-      const currentStatus = liveNode.status
-      const clearExitCode =
-        currentStatus === 'starting' || currentStatus === 'stopped' || currentStatus === 'exited'
-
-      if (busy) {
-        if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
-        liveNode.activeOutputChars = 0
-        this.setStatus(nodeId, 'running', null)
-        return
-      }
-
-      const waitingChanged =
-        (ready || prompt || claudeWaiting) && claudeWaiting !== liveNode.claudeWaiting
-      if (mode === 'active' && !waitingChanged) {
-        if (!ready && hasActiveOutput(liveNode, now)) {
-          liveNode.activeOutputChars = 0
-          this.setStatus(nodeId, 'running', null)
-        }
-        return
-      }
-
-      if (ready || claudeWaiting) {
-        if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
-        liveNode.activeOutputChars = 0
-        if (
-          currentStatus === 'starting' ||
-          !liveNode.hasCapturedSessionSinceStart ||
-          isPendingSessionSwitch(liveNode.pendingSwitchAt, now)
-        ) {
-          liveNode.sessionCapture?.flushNow()
-        }
-        this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined, claudeWaiting)
-        return
-      }
-
-      if (mode === 'quiet') this.setInteraction(nodeId, liveNode, prompt)
-      if (liveNode.claudeWaiting) this.setStatus(nodeId, currentStatus)
-      // Cold-start drafts can suppress readiness before the first turn starts.
-      if (!prompt && hasDraftBeforeFirstTurn(liveNode)) {
-        this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
-        return
-      }
-      if (clearExitCode) this.setStatus(nodeId, 'running', null)
-    }
     try {
       liveNode.headless.write('', () => {
         try {
-          onParsed()
+          this.applyParsedScreenStatus(nodeId, liveNode, mode)
         } catch {
           // Headless terminal or database may already be disposed during teardown.
         }
@@ -260,6 +201,64 @@ export class PtyReadinessMonitor {
     } catch {
       // Headless terminal may already be disposing.
     }
+  }
+
+  private applyParsedScreenStatus(
+    nodeId: string,
+    liveNode: LiveNode,
+    mode: 'active' | 'quiet'
+  ): void {
+    if (!this.isActive(liveNode)) return
+    const screen = extractHeadlessViewportText(liveNode.headless)
+    const { prompt, busy, ready, claudeWaiting } = analyzeInputScreen(screen, liveNode.capabilities)
+    // Require two matching prompt or ready frames during continuous redraws.
+    const key = mode === 'active' && (prompt || ready) ? (interactionKey(prompt) ?? 'ready') : null
+    if (key && key === liveNode.sampledInteractionKey) this.setInteraction(nodeId, liveNode, prompt)
+    liveNode.sampledInteractionKey = key
+    const now = Date.now()
+    const currentStatus = liveNode.status
+    const clearExitCode =
+      currentStatus === 'starting' || currentStatus === 'stopped' || currentStatus === 'exited'
+
+    if (busy) {
+      if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
+      liveNode.activeOutputChars = 0
+      this.setStatus(nodeId, 'running', null)
+      return
+    }
+
+    const waitingChanged =
+      (ready || prompt || claudeWaiting) && claudeWaiting !== liveNode.claudeWaiting
+    if (mode === 'active' && !waitingChanged) {
+      if (!ready && hasActiveOutput(liveNode, now)) {
+        liveNode.activeOutputChars = 0
+        this.setStatus(nodeId, 'running', null)
+      }
+      return
+    }
+
+    if (ready || claudeWaiting) {
+      if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
+      liveNode.activeOutputChars = 0
+      if (
+        currentStatus === 'starting' ||
+        !liveNode.hasCapturedSessionSinceStart ||
+        isPendingSessionSwitch(liveNode.pendingSwitchAt, now)
+      ) {
+        liveNode.sessionCapture?.flushNow()
+      }
+      this.setStatus(nodeId, 'idle', clearExitCode ? null : undefined, claudeWaiting)
+      return
+    }
+
+    if (mode === 'quiet') this.setInteraction(nodeId, liveNode, prompt)
+    if (liveNode.claudeWaiting) this.setStatus(nodeId, currentStatus)
+    // Cold-start drafts can suppress readiness before the first turn starts.
+    if (!prompt && hasDraftBeforeFirstTurn(liveNode)) {
+      this.setStatus(nodeId, 'idle', currentStatus === 'starting' ? null : undefined)
+      return
+    }
+    if (clearExitCode) this.setStatus(nodeId, 'running', null)
   }
 
   captureShutdownRecoverySnapshot(): RecoveryEntry[] {

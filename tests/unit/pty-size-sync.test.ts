@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
+import * as launchPreflight from '../../src/kernel/session-resume-guard.ts'
 import type { AgentNode } from '../../src/shared/types.ts'
 
 interface FakeProc {
@@ -110,6 +111,7 @@ describe('PtyManager size reconciliation', () => {
 
   it('applies a resize that arrives while spawn is in flight once the live node registers', async () => {
     const { pty, node } = createFixture()
+    const buildLaunch = vi.spyOn(launchPreflight, 'buildLaunchWithTranscriptGuard')
     pty.resize(node.id, 100, 30)
 
     let releaseSpawn: () => void = () => {}
@@ -136,12 +138,41 @@ describe('PtyManager size reconciliation', () => {
 
     releaseSpawn()
     await starting
+    expect(buildLaunch).toHaveBeenCalledTimes(1)
 
     const liveNode = pty.liveNodes.get(node.id)
     expect(proc.resize).toHaveBeenCalledWith(164, 44)
     expect(liveNode?.cols).toBe(164)
     expect(liveNode?.rows).toBe(44)
     expect(liveNode?.headless.cols).toBe(164)
+  })
+
+  it('rebuilds against the current node after waiting for the real same-cwd startup lock', async () => {
+    const { db, pty, node } = createFixture()
+    db.updateNode(node.id, { preset_id: 'codex', model: 'before-lock' })
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const holder = pty.sessions.withSameCwdStartupLock('holder', node.cwd, async () => {
+      entered.resolve()
+      await release.promise
+    })
+    await entered.promise
+    const buildLaunch = vi.spyOn(launchPreflight, 'buildLaunchWithTranscriptGuard')
+    const spawn = vi
+      .spyOn(PtyProcessSupervisor.prototype, 'spawn')
+      .mockResolvedValue(createFakeProc() as unknown as IPty)
+    const starting = pty.start(node.id)
+    try {
+      await vi.waitFor(() => expect(buildLaunch).toHaveBeenCalledTimes(1))
+      expect(spawn).not.toHaveBeenCalled()
+      db.updateNode(node.id, { model: 'after-lock' })
+    } finally {
+      release.resolve()
+      await Promise.all([holder, starting])
+    }
+    expect(buildLaunch).toHaveBeenCalledTimes(2)
+    expect(spawn.mock.lastCall?.[0].launch.args).toContain('after-lock')
+    expect(spawn.mock.lastCall?.[0].launch.args).not.toContain('before-lock')
   })
 
   it('reconciles a reused running PTY with the latest recorded node size', async () => {

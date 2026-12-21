@@ -13,14 +13,9 @@ import {
 import { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
 export {
-  ACTIVE_PROGRESS_LINE_RE,
   ACTIVE_SPINNER_RE,
   ASSISTANT_PROSE_LINE_RE,
-  BRAILLE_SPINNER_LINE_RE,
-  BUSY_VERB_LINE_RE,
   INTERRUPTED_BOUNDARY_RE,
-  KIMI_QUEUE_FOOTER_RE,
-  MOON_SPINNER_LINE_RE,
 } from './busy-chrome.ts'
 export { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
@@ -328,8 +323,11 @@ const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number):
   return false
 }
 
-export const isAgentBusyLines = (nonEmpty: string[]): boolean => {
-  const { composerTop, composerBottom } = findBottomRegion(nonEmpty)
+export const isAgentBusyLines = (
+  nonEmpty: string[],
+  region = findBottomRegion(nonEmpty)
+): boolean => {
+  const { composerTop, composerBottom } = region
   if (hasLiveInterruptAboveComposer(nonEmpty, composerTop)) return true
   if (hasLiveTurnChromeAboveComposer(nonEmpty, composerTop, composerBottom)) return true
   let sawInterruptHint = false
@@ -380,10 +378,11 @@ const isEmptyBoxedComposer = (
 
 export const matchesPromptRegion = (
   nonEmpty: string[],
-  capabilities: { prompt_ready?: RegExp } | null | undefined
+  capabilities: { prompt_ready?: RegExp } | null | undefined,
+  region?: BottomRegion
 ): boolean => {
   if (capabilities?.prompt_ready?.test(nonEmpty.slice(-15).join('\n'))) return true
-  const { composerTop, composerBottom } = findBottomRegion(nonEmpty)
+  const { composerTop, composerBottom } = region ?? findBottomRegion(nonEmpty)
   if (composerTop >= 0) {
     const topLine = nonEmpty[composerTop] ?? ''
     if (

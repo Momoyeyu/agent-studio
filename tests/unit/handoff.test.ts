@@ -9,7 +9,7 @@ import {
   toHandoffPromptPath,
   validateHandoffRequest,
 } from '../../src/kernel/handoff.ts'
-import { detectInteractiveBlocker, isPromptReady } from '../../src/kernel/input-writer.ts'
+import { detectInteractivePrompt, isPromptReady } from '../../src/kernel/input-writer.ts'
 import { locateSessionTranscripts, startSessionCapture } from '../../src/kernel/session-capture.ts'
 import { formatShortSessionId, PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
@@ -665,7 +665,7 @@ describe('buildHandoffPrompt', () => {
       '   Yes, I trust this folder',
       ' Enter to confirm · Esc to cancel',
     ].join('\n')
-    expect(detectInteractiveBlocker(claudeTrust, { preRendered: true })).toBe('信任目录确认')
+    expect(detectInteractivePrompt(claudeTrust, { preRendered: true })?.label).toBe('信任目录确认')
     expect(isPromptReady(claudeTrust, PUBLIC_CLI_CAPABILITIES.claude, { preRendered: true })).toBe(
       false
     )
@@ -675,7 +675,7 @@ describe('buildHandoffPrompt', () => {
       '↑↓ navigate · Enter select · Esc exit',
       ' ❯ Trust and continue',
     ].join('\n')
-    expect(detectInteractiveBlocker(kimiTrust, { preRendered: true })).toBe('信任目录确认')
+    expect(detectInteractivePrompt(kimiTrust, { preRendered: true })?.label).toBe('信任目录确认')
     expect(isPromptReady(kimiTrust, PUBLIC_CLI_CAPABILITIES.kimi, { preRendered: true })).toBe(
       false
     )
@@ -685,7 +685,9 @@ describe('buildHandoffPrompt', () => {
       '↑↓ navigate · Enter select · Esc cancel',
       ' ❯ Switch to new model',
     ].join('\n')
-    expect(detectInteractiveBlocker(kimiMigration, { preRendered: true })).toBe('模型迁移提示')
+    expect(detectInteractivePrompt(kimiMigration, { preRendered: true })?.label).toBe(
+      '模型迁移提示'
+    )
     expect(isPromptReady(kimiMigration, PUBLIC_CLI_CAPABILITIES.kimi, { preRendered: true })).toBe(
       false
     )

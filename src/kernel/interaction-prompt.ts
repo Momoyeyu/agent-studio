@@ -1,18 +1,20 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
-import { recentActivityStart } from './busy-chrome.ts'
+import {
+  ACTIVE_PROGRESS_LINE_RE,
+  BRAILLE_SPINNER_LINE_RE,
+  recentActivityStart,
+} from './busy-chrome.ts'
 import { sliceBelowLastBusyLine } from './busy-dialog-scan.ts'
 import { separateClaudeWaiting } from './claude-waiting.ts'
 import { INTERACTION_LABELS, type InteractivePromptMatch } from './interaction-labels.ts'
 import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
 import {
-  ACTIVE_PROGRESS_LINE_RE,
   ACTIVE_SPINNER_RE,
   ASSISTANT_PROSE_LINE_RE,
   BARE_INPUT_PROMPT_RE,
   BOX_BORDER_RE,
   BOXED_COMPOSER_LINE_RE,
-  BRAILLE_SPINNER_LINE_RE,
   BULLET_OPTION_CURSOR_RE,
   COMPOSER_LINE_RE,
   ESC_INTERRUPT_RE,
@@ -339,11 +341,6 @@ export const detectInteractivePrompt = (
     })
   )
 
-export const detectInteractiveBlocker = (
-  screenOrRaw: string,
-  options: { preRendered?: boolean } = {}
-): string | null => detectInteractivePrompt(screenOrRaw, options)?.label ?? null
-
 export const analyzeInputScreen = (
   text: string,
   capabilities: PresetCapabilities | null | undefined,
@@ -353,13 +350,14 @@ export const analyzeInputScreen = (
   const lines = normalizeScreenLines(rendered, { preRendered: true })
   const waiting = separateClaudeWaiting(rendered, lines, capabilities)
   const nonEmpty = waiting?.foreground ?? lines
-  const busyScreen = isAgentBusyLines(nonEmpty)
+  const region = findBottomRegion(nonEmpty)
+  const busyScreen = isAgentBusyLines(nonEmpty, region)
   const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
-  const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
+  const { composerTop, scanEnd } = region
   const menuEnd = composerTop >= 0 ? composerTop - 1 : scanEnd
   const localMenu = hasLocalSettingsMenu(nonEmpty, menuEnd)
   const autocomplete = hasComposerAutocomplete(nonEmpty, composerTop)
-  const promptRegion = matchesPromptRegion(nonEmpty, capabilities)
+  const promptRegion = matchesPromptRegion(nonEmpty, capabilities, region)
   const recentStart = recentActivityStart(nonEmpty)
   const hasBusyHint = () =>
     nonEmpty
