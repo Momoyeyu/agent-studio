@@ -35,5 +35,5 @@ export const saveTerminalViewport = (session: TerminalSession) => {
   const buf = session.term.buffer.active
   session.wasAtBottom = buf.viewportY >= buf.baseY
   session.savedViewportY = buf.viewportY
-  if (session.hydrated) session.stale = true
+  if (session.hydrated || session.hydrating) session.stale = true
 }
