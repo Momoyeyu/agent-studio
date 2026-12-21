@@ -333,6 +333,48 @@ describe('chat turns projection', () => {
     expect(turns[0]?.blocks.map((b) => b.kind)).toEqual(['entry', 'entry'])
   })
 
+  it.each([
+    ['settled tail', true, false, false],
+    ['no commentary', false, false, false],
+    ['live tail', true, true, false],
+    ['followed by a final answer', true, false, true],
+  ])('shows a single collapsed error reason for %s', (_, commentary, turnActive, final) => {
+    const items = [makeItem('u1', 1, { kind: 'user', text: 'review' })]
+    if (commentary) {
+      items.push(makeItem('a1', 2, { kind: 'assistant', turn_role: 'process', text: 'checking' }))
+    }
+    items.push(
+      makeItem('tool', 3, {
+        tool: tool('Bash', 'error', 'checks', 'Error: fixture failed\nretained raw detail'),
+      })
+    )
+    if (final)
+      items.push(makeItem('a2', 4, { kind: 'assistant', turn_role: 'final', text: 'final' }))
+    const [turn] = buildChatTurns(items, { turnActive })
+    const summaries = turn!.blocks.flatMap((block) => {
+      if (block.kind === 'work-fold') return block.summary
+      if (block.entry.kind === 'process') {
+        return summarizeToolRun(block.entry.items, {
+          live: turnActive,
+          hasTrailingError: block.entry.hasTrailingError,
+        })
+      }
+      return []
+    })
+    const errors = turn!.blocks.flatMap((block) =>
+      block.kind === 'entry' && block.entry.kind === 'item' && block.entry.item.error
+        ? [block.entry.item.error]
+        : []
+    )
+    expect(summaries.some(({ failed }) => failed)).toBe(true)
+    const reasons = [
+      ...summaries.map(({ errorTitle }) => errorTitle),
+      ...errors.map(({ title }) => title),
+    ]
+    expect(reasons.filter((reason) => reason?.includes('fixture failed'))).toHaveLength(1)
+    if (!turnActive && !final) expect(errors[0]?.detail).toContain('retained raw detail')
+  })
+
   it('drops empty system tombstones without splitting turns', () => {
     const turns = buildChatTurns([
       makeItem('u1', 1, { kind: 'user', text: 'hi' }),

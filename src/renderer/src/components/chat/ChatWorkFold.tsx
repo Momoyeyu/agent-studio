@@ -1,5 +1,5 @@
-import { ChevronRight, CircleAlert, Timer } from 'lucide-react'
-import { cn } from '@/ui'
+import { CircleAlert, Timer } from 'lucide-react'
+import { cn, DisclosureTrigger } from '@/ui'
 import { ChatMarkdown } from './ChatMarkdown.tsx'
 import { ChatProcessGroup } from './ChatProcessGroup.tsx'
 import { ChatToolIcon } from './ChatToolIcon.tsx'
@@ -52,12 +52,7 @@ export const ChatWorkFold = ({
   const duration = workedMs !== null ? `已工作 ${formatWorkedDuration(workedMs)}` : null
   return (
     <div className="-mx-1" data-chat-work-fold="settled">
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded-[var(--as-radius-sm)] px-1 py-1 text-left text-[12px] text-muted transition-colors select-none hover:bg-fill-1/80 hover:text-ink"
-      >
+      <DisclosureTrigger open={open} onClick={toggle}>
         {summary.failed ? (
           <CircleAlert
             size={13}
@@ -84,16 +79,7 @@ export const ChatWorkFold = ({
         {summary.errorTitle && (
           <span className="min-w-0 flex-1 truncate text-danger">· {summary.errorTitle}</span>
         )}
-        <ChevronRight
-          size={12}
-          strokeWidth={1.75}
-          aria-hidden="true"
-          className={cn(
-            'shrink-0 text-faint transition-transform motion-reduce:transition-none',
-            open && 'rotate-90'
-          )}
-        />
-      </button>
+      </DisclosureTrigger>
       {open && (
         <div className="mt-1 ml-[7px] space-y-2 border-l border-line/70 py-1 pl-3">
           {entries.map((entry) => (
