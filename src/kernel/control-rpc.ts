@@ -285,7 +285,14 @@ const collaborationRoutes: Record<string, RpcHandler> = {
   }),
   'report.markRead': master((body, { service, broadcast }) => {
     const taskId = String(body.taskId ?? body.task_id ?? '')
-    service.markReportsRead(taskId)
+    const { readAt } = body
+    if (
+      readAt !== undefined &&
+      (typeof readAt !== 'number' || !Number.isSafeInteger(readAt) || readAt <= 0)
+    ) {
+      throw new Error('readAt must be a positive integer timestamp')
+    }
+    service.markReportsRead(taskId, readAt)
     broadcast({ type: 'reports', task_id: taskId })
     return { ok: true }
   }),

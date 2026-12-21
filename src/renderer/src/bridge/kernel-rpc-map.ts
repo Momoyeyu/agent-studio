@@ -172,7 +172,8 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
   listReports: (taskId: string) =>
     call<{ items: UserReport[]; lastReadAt: number | null }>('report.list', { taskId }),
   deleteReport: (reportId: string) => call<void>('report.delete', { reportId }),
-  markReportsRead: (taskId: string) => call<void>('report.markRead', { taskId }),
+  markReportsRead: (taskId: string, readAt?: number) =>
+    call<void>('report.markRead', readAt === undefined ? { taskId } : { taskId, readAt }),
 })
 
 /**

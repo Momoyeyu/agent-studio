@@ -939,8 +939,8 @@ export class StudioService {
     return deleteUserReport(this.db, reportId)
   }
 
-  markReportsRead(taskId: string): void {
-    markReportsRead(this.db, taskId)
+  markReportsRead(taskId: string, readAt?: number): void {
+    markReportsRead(this.db, taskId, readAt)
   }
 
   upsertPreset(input: CommandPresetInput) {

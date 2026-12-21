@@ -59,7 +59,7 @@ export const deleteUserReport = (db: StudioDb, reportId: string): UserReport | n
   return existing
 }
 
-export const markReportsRead = (db: StudioDb, taskId: string): void => {
+export const markReportsRead = (db: StudioDb, taskId: string, readAt?: number): void => {
   requireReportTask(db, taskId)
-  db.markReportsRead(taskId)
+  db.markReportsRead(taskId, readAt)
 }

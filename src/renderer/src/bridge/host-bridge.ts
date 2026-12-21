@@ -168,7 +168,7 @@ export interface AgentStudioBridge {
   releaseClipboardImage: (input: { filePath: string }) => Promise<boolean>
   listReports: (taskId: string) => Promise<{ items: UserReport[]; lastReadAt: number | null }>
   deleteReport: (reportId: string) => Promise<void>
-  markReportsRead: (taskId: string) => Promise<void>
+  markReportsRead: (taskId: string, readAt?: number) => Promise<void>
   onEvent: (callback: (event: StudioEvent) => void) => Unsubscribe
 }
 
