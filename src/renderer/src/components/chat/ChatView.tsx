@@ -21,6 +21,7 @@ import { ChatTimeline } from './ChatTimeline.tsx'
 import { type ChatBrandFamily, resolveChatBrandProfile } from './chat-brand.ts'
 import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
+import type { ChatNodeLookup } from './chat-node-messages.ts'
 import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
 import { useChatStickToBottom } from './use-chat-stick-to-bottom.ts'
 
@@ -145,7 +146,7 @@ const ChatTranscriptBody = ({
 }: {
   nodeId: string
   chat: NodeChatState
-  nodes: AgentNode[]
+  nodes: readonly ChatNodeLookup[]
   brandFamily: ChatBrandFamily
   projectRootDir: string | null
   turnActive: boolean
@@ -223,6 +224,23 @@ const useEditPrompt = (nodeId: string, textareaRef: RefObject<HTMLTextAreaElemen
     [nodeId, textareaRef]
   )
 
+const useChatNodeLookups = (nodes: readonly AgentNode[]): readonly ChatNodeLookup[] => {
+  const previous = useRef<ChatNodeLookup[]>([])
+  return useMemo(() => {
+    const lookups = previous.current
+    if (
+      nodes.length === lookups.length &&
+      nodes.every((node, index) => {
+        const peer = lookups[index]
+        return peer?.id === node.id && peer.name === node.name && peer.emoji === node.emoji
+      })
+    )
+      return lookups
+    previous.current = nodes.map(({ id, name, emoji }) => ({ id, name, emoji }))
+    return previous.current
+  }, [nodes])
+}
+
 export const ChatView = ({
   node,
   nodes,
@@ -234,6 +252,7 @@ export const ChatView = ({
 }: ChatViewProps) => {
   const nodeId = node.id
   const chat = useChatStore(nodeId)
+  const chatNodes = useChatNodeLookups(nodes)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const turnActive = node.status === 'running' || node.status === 'starting'
   useChatSubscriptionLifecycle(nodeId)
@@ -283,7 +302,7 @@ export const ChatView = ({
           <ChatTranscriptBody
             nodeId={nodeId}
             chat={chat}
-            nodes={nodes}
+            nodes={chatNodes}
             brandFamily={brandFamily}
             projectRootDir={projectRootDir}
             turnActive={turnActive}

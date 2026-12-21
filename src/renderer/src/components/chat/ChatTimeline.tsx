@@ -109,7 +109,7 @@ const PromptActions = ({
   </div>
 )
 
-const UserBubble = ({
+const UserBubble = memo(function UserBubble({
   text,
   status,
   projectRootDir,
@@ -121,7 +121,7 @@ const UserBubble = ({
   projectRootDir: string | null
   brand: ChatBrandProfile
   onEditPrompt?: (text: string) => void
-}) => {
+}) {
   const images = useMemo(() => extractClipboardPaths(text), [text])
   const blocks = useMemo(() => parseMarkdown(text), [text])
   const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
@@ -169,9 +169,9 @@ const UserBubble = ({
       <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
     </div>
   )
-}
+})
 
-const AssistantResult = ({ item }: { item: ChatTimelineItem }) => {
+const AssistantResult = memo(function AssistantResult({ item }: { item: ChatTimelineItem }) {
   const isCommentary = item.turn_role === 'process'
   return (
     <div className="group/msg">
@@ -183,7 +183,7 @@ const AssistantResult = ({ item }: { item: ChatTimelineItem }) => {
       )}
     </div>
   )
-}
+})
 
 interface EntryBodyProps {
   entry: ChatTimelineEntry
