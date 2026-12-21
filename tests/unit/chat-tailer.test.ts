@@ -4,6 +4,7 @@ import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   type ChatBrandParser,
+  MAX_PARTIAL_BYTES,
   type ParsedChatItem,
   READ_WINDOW_BYTES,
   safeJsonParse,
@@ -21,7 +22,7 @@ const fsHooks = vi.hoisted(() => ({
   closes: 0,
   openedPaths: [] as string[],
   onOpen: null as ((path: string) => void) | null,
-  onRead: null as (() => void) | null,
+  onRead: null as ((length: number) => void) | null,
   statOverride: null as { dev: bigint; ino: bigint } | null,
 }))
 
@@ -51,7 +52,7 @@ vi.mock('node:fs', async (importOriginal) => {
       actual.closeSync(fd)
     },
     readSync: (...args: Parameters<typeof actual.readSync>): number => {
-      if (fsHooks.liveFds.has(args[0])) fsHooks.onRead?.()
+      if (fsHooks.liveFds.has(args[0])) fsHooks.onRead?.(Number((args as unknown[])[3]))
       return actual.readSync(...args)
     },
     statSync: (...args: Parameters<typeof actual.statSync>) => {
@@ -193,6 +194,35 @@ describe('TranscriptTailer', () => {
     f.tailer.close()
     fs.appendFileSync(f.path, jsonLine('f'))
     f.poll(undefined, ['f'])
+  })
+
+  it('uses a 4 KiB EOF anchor and expands only for a long unfinished line', () => {
+    const bulk = bulkLines('initial-', MAX_PARTIAL_BYTES + 4096).text
+    const complete = join(root, 'complete.jsonl')
+    fs.writeFileSync(complete, bulk)
+    const reads: number[] = []
+    fsHooks.onRead = (length) => reads.push(length)
+    const completedTailer = new TranscriptTailer(
+      makeFile(complete),
+      parser,
+      Buffer.byteLength(bulk)
+    )
+    expectPoll(completedTailer, undefined, [])
+    expect(reads).toEqual([4096])
+
+    const partial = join(root, 'partial.jsonl')
+    const suffix = `{"id":"long","text":"${'x'.repeat(5000)}`
+    fs.writeFileSync(partial, bulk + suffix)
+    reads.length = 0
+    const partialTailer = new TranscriptTailer(
+      makeFile(partial),
+      parser,
+      Buffer.byteLength(bulk + suffix)
+    )
+    expectPoll(partialTailer, undefined, [])
+    expect(reads).toEqual([4096, MAX_PARTIAL_BYTES + 1])
+    fs.appendFileSync(partial, '"}\n')
+    expect(expectPoll(partialTailer, undefined, ['long']).items[0]?.text).toBe('x'.repeat(5000))
   })
 
   it('appends monotonically, buffers split partials, and crosses READ_WINDOW_BYTES once', () => {

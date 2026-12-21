@@ -270,12 +270,19 @@ export class TranscriptTailer {
   }
 
   private verifyOrSeedAnchor(fd: number): boolean {
-    const length = this.anchor ? this.anchor.length : Math.min(this.offset, MAX_PARTIAL_BYTES + 1)
+    const length = this.anchor ? this.anchor.length : Math.min(this.offset, TAIL_ANCHOR_BYTES)
     const current = readUpTo(fd, this.offset - length, length)
     if (current.length < length) return false
     if (this.anchor === null) {
-      this.lines.seed(current, length === this.offset)
-      this.anchor = appendAnchor(null, current)
+      if (current.includes(10) || length === this.offset) {
+        this.lines.seed(current, length === this.offset)
+      } else {
+        const scanLength = Math.min(this.offset, MAX_PARTIAL_BYTES + 1)
+        const tail = readUpTo(fd, this.offset - scanLength, scanLength)
+        if (tail.length < scanLength || !tail.subarray(-length).equals(current)) return false
+        this.lines.seed(tail, scanLength === this.offset)
+      }
+      this.anchor = current
       return true
     }
     return current.equals(this.anchor)
