@@ -1,7 +1,8 @@
 import { useCallback, useState } from 'react'
-import { formatErrorMessage, useToast } from '@/ui'
+import { useToast } from '@/ui'
 import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { reportLaunchError } from '../components/PresetInstallHint.tsx'
 
 export const useNodeLifecycleActions = () => {
   const toast = useToast()
@@ -12,7 +13,7 @@ export const useNodeLifecycleActions = () => {
       setRetryingHandoffNodeId(node.id)
       void api
         .retryHandoff(node.task_id, node.id)
-        .catch((err) => toast.error(formatErrorMessage(err)))
+        .catch((err) => reportLaunchError(toast, err))
         .finally(() => setRetryingHandoffNodeId((prev) => (prev === node.id ? null : prev)))
     },
     [toast]

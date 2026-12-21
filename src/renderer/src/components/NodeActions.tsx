@@ -24,6 +24,7 @@ import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { isRestartBusy, requestNodeRestart } from '../node-actions-restart.ts'
 import { resolveHandoffPlacement } from './header-layout.ts'
+import { reportLaunchError } from './PresetInstallHint.tsx'
 
 const openInFileManagerLabel = (): string => {
   if (api.platform === 'win32') return '在文件资源管理器中打开'
@@ -61,7 +62,7 @@ export const NodeActions = ({
     requestNodeRestart(node, restartBusyNodeId, {
       restartNode: (taskId, target) => api.restartNode(taskId, target),
       onBusyNodeChange: setRestartBusyNodeId,
-      onError: (err) => toast.error(formatErrorMessage(err)),
+      onError: (err) => reportLaunchError(toast, err),
     })
   }
 

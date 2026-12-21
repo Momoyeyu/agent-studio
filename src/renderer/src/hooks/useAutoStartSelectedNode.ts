@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
-import { formatErrorMessage, useToast } from '@/ui'
+import { useToast } from '@/ui'
 import type { AgentNode, RecoveryStatus } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { createAutoStartTracker, describeAutoStartFailure } from '../auto-start-node.ts'
+import { reportLaunchError } from '../components/PresetInstallHint.tsx'
 
 export interface UseAutoStartSelectedNodeInput {
   ready: boolean
@@ -37,6 +38,6 @@ export const useAutoStartSelectedNode = ({
         const failure = describeAutoStartFailure(updated)
         if (failure) toast.error(failure)
       })
-      .catch((err) => toast.error(formatErrorMessage(err)))
+      .catch((err) => reportLaunchError(toast, err))
   }, [ready, selectedNodeId, node, recoveryStatus, upsertNode, toast])
 }

@@ -1,15 +1,6 @@
 import { Coffee, RotateCw } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
-import {
-  Button,
-  ErrorAlert,
-  Field,
-  formatErrorMessage,
-  Input,
-  Modal,
-  SegmentedControl,
-  Switch,
-} from '@/ui'
+import { Button, Field, Input, Modal, SegmentedControl, Switch } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
@@ -21,6 +12,7 @@ import {
   startupCommandSpecifiesModel,
 } from '../../node-settings-form.ts'
 import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
+import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { useLaunchConfig } from './LaunchConfigFields.tsx'
 import { NodeSettingsInfo } from './NodeSettingsInfo.tsx'
@@ -66,9 +58,11 @@ const IdentityFields = ({
 const LaunchDefaultsFields = ({
   presets,
   config,
+  onPresetChange,
 }: {
   presets: CommandPreset[]
   config: ReturnType<typeof useLaunchConfig>
+  onPresetChange: () => void
 }) => {
   const presetId = useId()
   const modelId = useId()
@@ -80,7 +74,10 @@ const LaunchDefaultsFields = ({
           id={presetId}
           presets={presets}
           value={config.presetId}
-          onChange={config.selectPreset}
+          onChange={(id) => {
+            config.selectPreset(id)
+            onPresetChange()
+          }}
         />
       </Field>
       <Field label="默认权限模式">
@@ -136,6 +133,7 @@ const NodeSettingsFooter = ({
   formId,
   busy,
   canSave,
+  restartBlocked,
   isLive,
   launchChanged,
   confirmRestart,
@@ -146,6 +144,7 @@ const NodeSettingsFooter = ({
   formId: string
   busy: boolean
   canSave: boolean
+  restartBlocked: boolean
   isLive: boolean
   launchChanged: boolean
   confirmRestart: boolean
@@ -165,7 +164,13 @@ const NodeSettingsFooter = ({
         >
           取消重启
         </Button>
-        <Button variant="danger" size="sm" loading={busy} onClick={onRestartApply}>
+        <Button
+          variant="danger"
+          size="sm"
+          loading={busy}
+          disabled={restartBlocked}
+          onClick={onRestartApply}
+        >
           确认重启
         </Button>
       </div>
@@ -174,7 +179,7 @@ const NodeSettingsFooter = ({
       launchChanged && (
         <Button
           variant="secondary"
-          disabled={busy || !canSave}
+          disabled={busy || !canSave || restartBlocked}
           onClick={onRestartApply}
           className="mr-auto"
         >
@@ -202,7 +207,7 @@ const useNodeSettingsForm = (
   const [name, setName] = useState(node.name)
   const [emoji, setEmoji] = useState(node.emoji ?? '')
   const [keepAwake, setKeepAwake] = useState(() => isNodeKeepAwake(node))
-  const [error, setError] = useState('')
+  const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
   const [confirmRestart, setConfirmRestart] = useState(false)
   const isLive = node.status === 'running' || node.status === 'idle' || node.status === 'starting'
@@ -221,11 +226,12 @@ const useNodeSettingsForm = (
         })
       : null
 
+  // Saving defaults never launches a process (next launch stays kernel-guarded); restarting does.
   const save = async (restartAfter: boolean) => {
     const patch = buildPatch()
-    if (!patch || busy) return
+    if (!patch || busy || (restartAfter && config.presetInstallBlocked)) return
     setBusy(true)
-    setError('')
+    clearError()
     try {
       await onSubmit(patch)
       if (restartAfter) {
@@ -236,7 +242,7 @@ const useNodeSettingsForm = (
       }
       onClose()
     } catch (err) {
-      setError(formatErrorMessage(err))
+      captureError(err)
       setBusy(false)
     }
   }
@@ -258,11 +264,14 @@ const useNodeSettingsForm = (
     keepAwake,
     setKeepAwake,
     error,
+    installHint,
+    clearError,
     busy,
     isLive,
     confirmRestart,
     setConfirmRestart,
     canSave: Boolean(name.trim()),
+    restartBlocked: config.presetInstallBlocked,
     launchChanged: currentPatch ? hasLaunchConfigChanges(node, currentPatch) : false,
     save,
     handleRestartApply,
@@ -322,6 +331,7 @@ export const NodeSettingsDialog = ({
           formId={formId}
           busy={form.busy}
           canSave={form.canSave}
+          restartBlocked={form.restartBlocked}
           isLive={form.isLive}
           launchChanged={form.launchChanged}
           confirmRestart={form.confirmRestart}
@@ -356,7 +366,7 @@ export const NodeSettingsDialog = ({
           disabled={form.busy}
           onChange={form.setKeepAwake}
         />
-        <LaunchDefaultsFields presets={presets} config={config} />
+        <LaunchDefaultsFields presets={presets} config={config} onPresetChange={form.clearError} />
         <StartupCommandSection
           id={startupCmdId}
           preset={config.selectedPreset}
@@ -372,7 +382,7 @@ export const NodeSettingsDialog = ({
         <p className="rounded-[var(--as-radius-sm)] bg-fill-1/70 px-3 py-2 text-[12px] leading-relaxed text-muted">
           默认配置将在下次新建会话或接力时生效。只想切换当前对话的模型？在终端输入 /model 即可。
         </p>
-        <ErrorAlert message={form.error} />
+        <CliInstallErrorAlert message={form.error} installHint={form.installHint} />
       </form>
     </Modal>
   )
