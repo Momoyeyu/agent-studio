@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import type { ProjectGitInfo } from '../shared/types.ts'
+import { resolveDirectory } from './paths.ts'
 
 export const GIT_TIMEOUT_MS = 3000
 
@@ -21,9 +22,17 @@ export const tryGit = (cwd: string, args: string[]): string | null => {
 }
 
 export const getProjectGitInfo = (rootDir: string): ProjectGitInfo => {
-  const isGitRepo = tryGit(rootDir, ['rev-parse', '--is-inside-work-tree']) === 'true'
-  if (!isGitRepo) return { is_git_repo: false, has_commits: false, current_branch: null }
-  const hasCommits = Boolean(tryGit(rootDir, ['rev-parse', '--verify', 'HEAD']))
-  const branch = tryGit(rootDir, ['branch', '--show-current'])
-  return { is_git_repo: true, has_commits: hasCommits, current_branch: branch || null }
+  const empty = { is_git_repo: false, has_commits: false, current_branch: null, branches: [] }
+  if (!rootDir) return empty
+  const cwd = resolveDirectory(rootDir)
+  if (tryGit(cwd, ['rev-parse', '--is-inside-work-tree']) !== 'true') return empty
+  const hasCommits = Boolean(tryGit(cwd, ['rev-parse', '--verify', 'HEAD']))
+  const branch = tryGit(cwd, ['branch', '--show-current'])
+  const refs = tryGit(cwd, ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads'])
+  return {
+    is_git_repo: true,
+    has_commits: hasCommits,
+    current_branch: branch || null,
+    branches: refs ? refs.split(/\r?\n/).filter(Boolean) : [],
+  }
 }

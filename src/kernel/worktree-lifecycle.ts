@@ -1,8 +1,10 @@
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
-import type { AgentNode, Project, RecruitInput, Task } from '../shared/types.ts'
+import { existsSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { dirname, isAbsolute, join } from 'node:path'
+import type { AgentNode, RecruitInput, Task } from '../shared/types.ts'
 import { shortNodeId } from './db.ts'
 import { getProjectGitInfo, runGit, tryGit } from './git-info.ts'
+import { ensureTaskStorageDir, resolveDirectory } from './paths.ts'
+import { ensureTaskDefaultWorkspace } from './project-task-workspace.ts'
 
 const WORKTREE_GIT_TIMEOUT_MS = 5000
 const MAX_SLUG_LENGTH = 48
@@ -11,6 +13,7 @@ export interface ManagedWorktreeTarget {
   cwd: string
   branch: string
   baseRef: string
+  repoRoot: string
 }
 
 export interface RecruitWorkspace {
@@ -19,6 +22,7 @@ export interface RecruitWorkspace {
   worktree_managed?: boolean
   worktree_branch?: string | null
   worktree_base?: string | null
+  worktree_repo_root?: string | null
 }
 
 const slugify = (value: string, fallback: string): string =>
@@ -55,18 +59,36 @@ const gitErrorDetail = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error)
 }
 
+// A linked worktree can be removed independently. Record the main worktree as cleanup anchor.
+const mainRepoRoot = (cwd: string): string | null => {
+  const commonDir = tryGit(cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  if (!commonDir) return null
+  const listed = tryGit(cwd, ['worktree', 'list', '--porcelain', '-z'])
+  const main = listed?.split('\0')[0]
+  if (main?.startsWith('worktree ')) return main.slice('worktree '.length)
+  const inferred = dirname(commonDir)
+  return tryGit(inferred, ['rev-parse', '--path-format=absolute', '--git-common-dir']) === commonDir
+    ? inferred
+    : null
+}
+
 export const createManagedWorktree = (
-  project: Pick<Project, 'root_dir'>,
-  task: Pick<Task, 'id' | 'name'>,
+  directory: string,
+  task: Pick<Task, 'id' | 'name' | 'storage_dir'>,
   nodeName: string,
   nodeId: string,
   baseRef?: string
 ): ManagedWorktreeTarget => {
-  const rootDir = project.root_dir
+  const rootDir = tryGit(directory, ['rev-parse', '--show-toplevel'])
+  if (!rootDir) {
+    throw new Error(
+      'Cannot create worktree: target directory is not a git repository. Omit --worktree to run in the directory.'
+    )
+  }
   const git = getProjectGitInfo(rootDir)
   if (!git.is_git_repo) {
     throw new Error(
-      'Cannot create worktree: project is not a git repository. Omit --worktree to run in the project directory.'
+      'Cannot create worktree: target directory is not a git repository. Omit --worktree to run in the directory.'
     )
   }
   if (!git.has_commits) {
@@ -87,11 +109,9 @@ export const createManagedWorktree = (
   const shortId = nodeId.replace(/^n-/, '') || nodeId
   const leaf = `${slugify(nodeName, 'node')}-${shortId}`
   const branchBase = `studio/${slugify(task.name, 'task')}/${leaf}`
-  const studioDir = join(rootDir, '.agent-studio')
-  const worktreesRoot = join(studioDir, 'tasks', task.id, 'worktrees')
+  const repoRoot = mainRepoRoot(rootDir) ?? rootDir
+  const worktreesRoot = join(ensureTaskStorageDir(task), 'worktrees')
   mkdirSync(worktreesRoot, { recursive: true })
-  const gitignorePath = join(studioDir, '.gitignore')
-  if (!existsSync(gitignorePath)) writeFileSync(gitignorePath, '*\n', 'utf8')
 
   const { dir, branch } = allocateWorktreeNames(rootDir, worktreesRoot, leaf, branchBase)
   try {
@@ -109,61 +129,75 @@ export const createManagedWorktree = (
     }
     throw new Error(`Cannot create worktree: ${detail}`)
   }
-  return { cwd: realpathSync(dir), branch, baseRef: recordedBase }
+  return { cwd: realpathSync(dir), branch, baseRef: recordedBase, repoRoot }
 }
 
-// Effective cwd for a recruit before any managed worktree exists (`undefined` for `--worktree`,
-// whose directory is only created later by `resolveRecruitWorkspace`).
+// Resolve the actual base directory once, before CLI preflight and worktree creation.
 export const resolveRecruitCwd = (
-  project: Pick<Project, 'root_dir'>,
-  parentCwd: string,
-  input: Pick<RecruitInput, 'cwd' | 'worktree'>
-): string | undefined => {
-  if (input.worktree) return undefined
+  task: Pick<Task, 'id' | 'storage_dir'>,
+  primaryDir: string | undefined,
+  rootCwd: string,
+  parentCwd: string | undefined,
+  input: Pick<RecruitInput, 'cwd' | 'worktree' | 'worktree_repo_root' | 'worktree_base'>
+): string => {
   const cwdInput = input.cwd?.trim() ?? ''
-  if (!cwdInput) return parentCwd
-  const target = isAbsolute(cwdInput) ? cwdInput : resolve(project.root_dir, cwdInput)
-  return realpathSync(resolve(target))
+  const repoInput = input.worktree_repo_root?.trim() ?? ''
+  if (input.worktree_base?.trim() && !input.worktree)
+    throw new Error('worktree_base requires worktree')
+  if (repoInput && !input.worktree) throw new Error('worktree_repo_root requires worktree')
+  if (input.worktree && cwdInput) throw new Error('worktree cannot be combined with cwd')
+  if (input.worktree) {
+    const base = parentCwd || rootCwd || primaryDir || ensureTaskDefaultWorkspace(task)
+    return resolveDirectory(repoInput || base, base)
+  }
+  if (!cwdInput)
+    return resolveDirectory(parentCwd || primaryDir || rootCwd || ensureTaskDefaultWorkspace(task))
+  if (isAbsolute(cwdInput)) return resolveDirectory(cwdInput)
+  return resolveDirectory(cwdInput, parentCwd || primaryDir || ensureTaskDefaultWorkspace(task))
 }
 
 export const resolveRecruitWorkspace = (
-  project: Pick<Project, 'root_dir'>,
-  task: Pick<Task, 'id' | 'name'>,
-  parent: Pick<AgentNode, 'cwd'>,
+  task: Pick<Task, 'id' | 'name' | 'storage_dir'>,
+  cwd: string,
   nodeName: string,
   input: Pick<RecruitInput, 'cwd' | 'worktree' | 'worktree_base'>
 ): RecruitWorkspace => {
-  const cwdInput = input.cwd?.trim() ?? ''
   const baseRef = input.worktree_base?.trim() ?? ''
-  if (baseRef && !input.worktree) throw new Error('worktree_base requires worktree')
-  if (input.worktree && cwdInput) throw new Error('worktree cannot be combined with cwd')
-  if (!input.worktree) return { cwd: resolveRecruitCwd(project, parent.cwd, input) ?? parent.cwd }
+  if (!input.worktree) return { cwd }
   const id = shortNodeId()
-  const wt = createManagedWorktree(project, task, nodeName, id, baseRef || undefined)
+  const wt = createManagedWorktree(cwd, task, nodeName, id, baseRef || undefined)
   return {
     id,
     cwd: wt.cwd,
     worktree_managed: true,
     worktree_branch: wt.branch,
     worktree_base: wt.baseRef,
+    worktree_repo_root: wt.repoRoot,
   }
 }
 
 export const cleanupManagedWorktrees = (
-  projectRootDir: string,
-  nodes: readonly Pick<AgentNode, 'id' | 'name' | 'cwd' | 'worktree_managed' | 'worktree_branch'>[]
+  nodes: readonly Pick<
+    AgentNode,
+    'id' | 'name' | 'cwd' | 'worktree_managed' | 'worktree_branch' | 'worktree_repo_root'
+  >[]
 ): void => {
   const managed = nodes.filter((node) => node.worktree_managed === true)
-  if (managed.length === 0 || !getProjectGitInfo(projectRootDir).is_git_repo) return
-  tryGit(projectRootDir, ['worktree', 'prune'])
   for (const node of managed) {
     try {
+      const recorded = node.worktree_repo_root
+      const rootDir =
+        recorded && tryGit(recorded, ['rev-parse', '--git-common-dir'])
+          ? recorded
+          : mainRepoRoot(node.cwd)
+      if (!rootDir) throw new Error('Cannot locate the worktree repository')
+      tryGit(rootDir, ['worktree', 'prune'])
       if (existsSync(node.cwd)) {
-        runGit(projectRootDir, ['worktree', 'remove', '--force', node.cwd], WORKTREE_GIT_TIMEOUT_MS)
+        runGit(rootDir, ['worktree', 'remove', '--force', node.cwd], WORKTREE_GIT_TIMEOUT_MS)
       }
       const branch = node.worktree_branch?.trim()
-      if (branch && branchExists(projectRootDir, branch)) {
-        runGit(projectRootDir, ['branch', '-D', branch])
+      if (branch && branchExists(rootDir, branch)) {
+        runGit(rootDir, ['branch', '-D', branch])
       }
     } catch (error) {
       console.warn(

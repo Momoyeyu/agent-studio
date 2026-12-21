@@ -117,6 +117,8 @@ const isColorDisablingValue = (upperKey: string, value: string): boolean => {
 const AGENT_STUDIO_NODE_ENV_KEYS = new Set([
   'AGENT_STUDIO_NODE_ID',
   'AGENT_STUDIO_TASK_ID',
+  'AGENT_STUDIO_PROJECT_ID',
+  'AGENT_STUDIO_PROJECT_DIRS',
   'AGENT_STUDIO_PARENT_ID',
   'AGENT_STUDIO_ROLE',
   'AGENT_STUDIO_NAME',

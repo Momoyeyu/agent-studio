@@ -5,12 +5,14 @@ import type {
   ProjectTaskSummaryReport,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { taskWorkspaceDir } from './project-task-workspace.ts'
 
 interface TaskAggregateRow {
   id: string
   name: string
   updated_at: number
   cwd: string | null
+  storage_dir: string | null
   node_count: number
   active_count: number
   unread_count: number
@@ -22,7 +24,7 @@ interface TaskAggregateRow {
 }
 
 const TASK_SUMMARY_SQL = `
-SELECT t.id, t.name, t.updated_at, root.cwd AS cwd,
+SELECT t.id, t.name, t.updated_at, t.storage_dir, root.cwd AS cwd,
   COUNT(n.id) AS node_count,
   COALESCE(SUM(CASE WHEN n.status IN ('running', 'idle', 'starting') THEN 1 ELSE 0 END), 0) AS active_count,
   COALESCE(SUM(n.unread_count), 0) AS unread_count,
@@ -34,7 +36,7 @@ LEFT JOIN nodes n ON n.task_id = t.id
 LEFT JOIN reports r ON r.id = (
   SELECT r2.id FROM reports r2 WHERE r2.task_id = t.id ORDER BY r2.created_at DESC, r2.rowid DESC LIMIT 1
 )
-WHERE t.project_id = ?
+WHERE t.project_id IS ?
 GROUP BY t.id
 ORDER BY t.created_at ASC`
 
@@ -54,12 +56,12 @@ const toLatestReport = (row: TaskAggregateRow): ProjectTaskSummaryReport | null 
 
 export const listProjectTaskSummaries = (
   db: StudioDb,
-  projectId: string,
+  projectId: string | null,
   currentTaskId: string | null,
   interactions: Iterable<NodeInteractionState>
 ): ProjectTaskListResult => {
-  const project = db.getProject(projectId)
-  if (!project) throw new Error(`Project not found: ${projectId}`)
+  const project = projectId === null ? null : db.getProject(projectId)
+  if (projectId !== null && !project) throw new Error(`Project not found: ${projectId}`)
   const interactionCounts = new Map<string, { pending: number; escalated: number }>()
   for (const item of interactions) {
     const counts = interactionCounts.get(item.task_id) ?? { pending: 0, escalated: 0 }
@@ -79,13 +81,13 @@ export const listProjectTaskSummaries = (
       unread_count: Number(row.unread_count),
       pending_interaction_count: counts?.pending ?? 0,
       escalated_count: counts?.escalated ?? 0,
-      cwd: row.cwd ?? project.root_dir,
+      cwd: row.cwd ?? (project?.root_dir || taskWorkspaceDir(row)),
       latest_report: toLatestReport(row),
       updated_at: Number(row.updated_at),
     }
   })
   return {
-    project: { id: project.id, name: project.name, root_dir: project.root_dir },
+    project: project ? { id: project.id, name: project.name, root_dir: project.root_dir } : null,
     current_task_id: currentTaskId,
     tasks,
   }

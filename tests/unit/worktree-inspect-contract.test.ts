@@ -72,6 +72,7 @@ describe('project.gitInfo contract', () => {
       is_git_repo: false,
       has_commits: false,
       current_branch: null,
+      branches: [],
     })
 
     const emptyDir = makeDir('studio-emptygit-')
@@ -81,6 +82,7 @@ describe('project.gitInfo contract', () => {
       is_git_repo: true,
       has_commits: false,
       current_branch: 'main',
+      branches: [],
     })
 
     const repoDir = makeDir('studio-git-')
@@ -91,16 +93,26 @@ describe('project.gitInfo contract', () => {
       is_git_repo: true,
       has_commits: true,
       current_branch: 'main',
+      branches: ['main'],
     })
 
     git(repoDir, 'checkout', '-b', 'feat/wave1')
     expect(h.service.getProjectGitInfo(repoProject.id).current_branch).toBe('feat/wave1')
+    expect(await h.rpc('dir.gitInfo', { dir: repoDir })).toMatchObject({
+      current_branch: 'feat/wave1',
+      branches: ['feat/wave1', 'main'],
+    })
+    await expect(h.rpc('dir.gitInfo', { dir: join(repoDir, 'missing') })).rejects.toThrow(
+      /Directory/
+    )
+    await expect(h.rpc('dir.gitInfo', { dir: '' })).rejects.toThrow(/Directory/)
 
     git(repoDir, 'checkout', '--detach', 'HEAD')
     expect(await h.rpc('project.gitInfo', { project_id: repoProject.id })).toEqual({
       is_git_repo: true,
       has_commits: true,
       current_branch: null,
+      branches: ['feat/wave1', 'main'],
     })
   })
 })

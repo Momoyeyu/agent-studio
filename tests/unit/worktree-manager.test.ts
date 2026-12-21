@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import {
@@ -108,31 +109,28 @@ const branchExists = (cwd: string, branch: string): boolean => {
 describe('createManagedWorktree', () => {
   it('rejects non-git projects, empty repositories, and missing base refs', () => {
     const nonGit = makeTempDir('studio-wt-nongit-')
-    const proj = { root_dir: nonGit }
     const task = { id: 't-1', name: 'Task One' }
-    expect(() => createManagedWorktree(proj, task, 'Worker', 'n-1234abcd')).toThrow(
-      'Cannot create worktree: project is not a git repository. Omit --worktree to run in the project directory.'
+    expect(() => createManagedWorktree(nonGit, task, 'Worker', 'n-1234abcd')).toThrow(
+      'Cannot create worktree: target directory is not a git repository. Omit --worktree to run in the directory.'
     )
 
     const emptyRepo = makeTempDir('studio-wt-empty-')
     git(emptyRepo, 'init', '-b', 'main')
-    expect(() =>
-      createManagedWorktree({ root_dir: emptyRepo }, task, 'Worker', 'n-1234abcd')
-    ).toThrow(
+    expect(() => createManagedWorktree(emptyRepo, task, 'Worker', 'n-1234abcd')).toThrow(
       'Cannot create worktree: git repository has no commits yet. Commit first or omit --worktree.'
     )
 
     const repo = initRepo()
+    expect(() => createManagedWorktree(repo, task, 'Worker', 'n-1234abcd', 'no-such-ref')).toThrow(
+      'Base ref not found: no-such-ref'
+    )
     expect(() =>
-      createManagedWorktree({ root_dir: repo }, task, 'Worker', 'n-1234abcd', 'no-such-ref')
-    ).toThrow('Base ref not found: no-such-ref')
-    expect(() =>
-      createManagedWorktree({ root_dir: repo }, task, 'Worker', 'n-1234abcd', '--upload-pack=x')
+      createManagedWorktree(repo, task, 'Worker', 'n-1234abcd', '--upload-pack=x')
     ).toThrow('Base ref not found: --upload-pack=x')
     expect(existsSync(join(repo, '.agent-studio'))).toBe(false)
   })
 
-  it('creates worktrees under project.root_dir even when the parent runs inside a worktree', async () => {
+  it('creates worktrees in task storage and uses the parent repository and HEAD', async () => {
     const repo = initRepo()
     const { service, project, started } = createHarness(repo)
     const { task } = await service.createTask({
@@ -149,7 +147,9 @@ describe('createManagedWorktree', () => {
       worktree: true,
     })
     expect(first.worktree_managed).toBe(true)
-    const expectedRoot = join(repo, '.agent-studio', 'tasks', task.id, 'worktrees')
+    expect(first.worktree_repo_root).toBe(repo)
+    expect(existsSync(join(repo, '.agent-studio'))).toBe(false)
+    const expectedRoot = join(resolveTaskStorageDir(task), 'worktrees')
     const firstShort = first.id.replace(/^n-/, '')
     expect(first.cwd).toBe(join(expectedRoot, `lead-one-${firstShort}`))
     expect(first.worktree_branch).toBe(`studio/parallel-feature/lead-one-${firstShort}`)
@@ -170,8 +170,9 @@ describe('createManagedWorktree', () => {
     const childShort = child.id.replace(/^n-/, '')
     expect(child.cwd).toBe(join(expectedRoot, `child-worker-${childShort}`))
     expect(child.cwd.startsWith(first.cwd)).toBe(false)
-    expect(child.worktree_base).toBe('main')
-    expect(git(child.cwd, 'rev-parse', 'HEAD')).toBe(headSha)
+    expect(child.worktree_repo_root).toBe(repo)
+    expect(child.worktree_base).toBe(first.worktree_branch)
+    expect(git(child.cwd, 'rev-parse', 'HEAD')).toBe(git(first.cwd, 'rev-parse', 'HEAD'))
 
     expect(git(first.cwd, 'status', '--porcelain')).toBe('')
     expect(git(repo, 'status', '--porcelain')).toBe('M README.md')
@@ -220,48 +221,36 @@ describe('createManagedWorktree', () => {
     git(repo, 'worktree', 'add', '-b', 'linked-root', linkedDir, 'main')
     const linkedRoot = realpathSync(linkedDir)
     const target = createManagedWorktree(
-      { root_dir: linkedRoot },
+      linkedRoot,
       { id: task.id, name: task.name },
       'Linked Child',
       'n-cafef00d'
     )
-    expect(target.cwd).toBe(
-      join(linkedRoot, '.agent-studio', 'tasks', task.id, 'worktrees', 'linked-child-cafef00d')
-    )
+    expect(target.cwd).toBe(join(resolveTaskStorageDir(task), 'worktrees', 'linked-child-cafef00d'))
     expect(branchExists(repo, target.branch)).toBe(true)
   })
 
   it('slugifies names, falls back for non-ASCII names, and appends suffixes on conflicts', () => {
     const repo = initRepo()
-    const proj = { root_dir: repo }
     const task = { id: 't-slug', name: '中文任务' }
 
-    const chinese = createManagedWorktree(proj, task, '后端开发', 'n-ab12cd34')
-    expect(chinese.cwd).toBe(
-      join(repo, '.agent-studio', 'tasks', 't-slug', 'worktrees', 'node-ab12cd34')
-    )
+    const chinese = createManagedWorktree(repo, task, '后端开发', 'n-ab12cd34')
+    expect(chinese.cwd).toBe(join(resolveTaskStorageDir(task), 'worktrees', 'node-ab12cd34'))
     expect(chinese.branch).toBe('studio/task/node-ab12cd34')
 
-    const symbols = createManagedWorktree(proj, task, '  Feat/Auth: V2!  ', 'n-0000ffff')
+    const symbols = createManagedWorktree(repo, task, '  Feat/Auth: V2!  ', 'n-0000ffff')
     expect(symbols.branch).toBe('studio/task/feat-auth-v2-0000ffff')
 
     const conflictTask = { id: 't-conflict', name: 'Conflict Task' }
     const existingBranch = 'studio/conflict-task/worker-1111aaaa'
     git(repo, 'branch', existingBranch, 'HEAD')
-    const conflictDir = join(
-      repo,
-      '.agent-studio',
-      'tasks',
-      conflictTask.id,
-      'worktrees',
-      'worker-1111aaaa-2'
-    )
+    const conflictDir = join(resolveTaskStorageDir(conflictTask), 'worktrees', 'worker-1111aaaa-2')
     mkdirSync(conflictDir, { recursive: true })
 
-    const allocated = createManagedWorktree(proj, conflictTask, 'Worker', 'n-1111aaaa')
+    const allocated = createManagedWorktree(repo, conflictTask, 'Worker', 'n-1111aaaa')
     expect(allocated.branch).toBe(`${existingBranch}-3`)
     expect(allocated.cwd).toBe(
-      join(repo, '.agent-studio', 'tasks', conflictTask.id, 'worktrees', 'worker-1111aaaa-3')
+      join(resolveTaskStorageDir(conflictTask), 'worktrees', 'worker-1111aaaa-3')
     )
     expect(git(repo, 'rev-parse', existingBranch)).toBe(git(repo, 'rev-parse', 'main'))
   })
@@ -292,6 +281,60 @@ describe('createManagedWorktree', () => {
 
     expect(db.listNodes(task.id)).toHaveLength(1)
     expect(started).toEqual([task.root_node_id])
+  })
+
+  it('creates worktrees from the actual selected repository and cleans them after moving out of a project', async () => {
+    const repoA = initRepo()
+    const repoB = initRepo()
+    const { db, service, project } = createHarness(repoA)
+    service.updateProject({ id: project.id, directories: [repoA, repoB] })
+    const { task, root } = await service.createTask({
+      project_id: project.id,
+      name: 'multi-repo',
+      preset_id: 'claude',
+      cwd: repoB,
+    })
+    mkdirSync(join(repoB, 'sub'))
+    const relativeChild = await service.recruit(
+      { task_id: task.id, name: 'relative', cwd: 'sub', start: false },
+      root.id
+    )
+    expect(relativeChild.cwd).toBe(join(repoB, 'sub'))
+    const fromParent = await service.recruit(
+      { task_id: task.id, name: 'parent', worktree: true, start: false },
+      root.id
+    )
+    const explicit = await service.recruit(
+      {
+        task_id: task.id,
+        name: 'explicit',
+        worktree: true,
+        worktree_repo_root: repoA,
+        start: false,
+      },
+      root.id
+    )
+    expect(fromParent.worktree_repo_root).toBe(repoB)
+    expect(explicit.worktree_repo_root).toBe(repoA)
+    expect(branchExists(repoB, fromParent.worktree_branch!)).toBe(true)
+    expect(branchExists(repoA, explicit.worktree_branch!)).toBe(true)
+    expect(branchExists(repoA, fromParent.worktree_branch!)).toBe(false)
+    expect(fromParent.cwd.startsWith(join(resolveTaskStorageDir(task), 'worktrees'))).toBe(true)
+    expect(existsSync(join(repoA, '.agent-studio'))).toBe(false)
+    expect(existsSync(join(repoB, '.agent-studio'))).toBe(false)
+
+    const metadata = service.createProject({ name: 'No directories' })
+    service.moveTask({ id: task.id, project_id: metadata.id })
+    await service.deleteProject(metadata.id)
+    expect(db.getTask(task.id)).toMatchObject({ project_id: null, storage_dir: task.storage_dir })
+    await service.deleteTask(task.id, { cleanupWorktrees: true })
+    expect(existsSync(fromParent.cwd)).toBe(false)
+    expect(existsSync(explicit.cwd)).toBe(false)
+    expect(branchExists(repoB, fromParent.worktree_branch!)).toBe(false)
+    expect(branchExists(repoA, explicit.worktree_branch!)).toBe(false)
+    expect(existsSync(join(repoB, 'sub'))).toBe(true)
+    expect(existsSync(join(repoA, 'README.md'))).toBe(true)
+    expect(existsSync(join(repoB, 'README.md'))).toBe(true)
   })
 })
 
@@ -400,19 +443,19 @@ describe('managed worktree cleanup on node/task deletion', () => {
   it('finishes cleanup when directories were manually removed or one branch cannot be deleted', () => {
     const repo = initRepo()
     const first = createManagedWorktree(
-      { root_dir: repo },
+      repo,
       { id: 't-manual', name: 'Manual' },
       'Gone',
       'n-aaaa0001'
     )
     const second = createManagedWorktree(
-      { root_dir: repo },
+      repo,
       { id: 't-manual', name: 'Manual' },
       'Locked',
       'n-aaaa0002'
     )
     const third = createManagedWorktree(
-      { root_dir: repo },
+      repo,
       { id: 't-manual', name: 'Manual' },
       'Healthy',
       'n-aaaa0003'
@@ -428,12 +471,16 @@ describe('managed worktree cleanup on node/task deletion', () => {
       target: ReturnType<typeof createManagedWorktree>,
       id: string,
       managed = true
-    ): Pick<AgentNode, 'id' | 'name' | 'cwd' | 'worktree_managed' | 'worktree_branch'> => ({
+    ): Pick<
+      AgentNode,
+      'id' | 'name' | 'cwd' | 'worktree_managed' | 'worktree_branch' | 'worktree_repo_root'
+    > => ({
       id,
       name: id,
       cwd: target.cwd,
       worktree_managed: managed,
       worktree_branch: target.branch,
+      worktree_repo_root: target.repoRoot,
     })
     const unmanaged: AgentNode = {
       ...asNode(first, 'n-unmanaged', false),
@@ -456,10 +503,10 @@ describe('managed worktree cleanup on node/task deletion', () => {
     }
 
     expect(() =>
-      cleanupManagedWorktrees(repo, [
+      cleanupManagedWorktrees([
         asNode(first, 'n-aaaa0001'),
         asNode(second, 'n-aaaa0002'),
-        asNode(third, 'n-aaaa0003'),
+        { ...asNode(third, 'n-aaaa0003'), worktree_repo_root: null },
         unmanaged,
       ])
     ).not.toThrow()

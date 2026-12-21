@@ -12,14 +12,8 @@ import { StudioDb } from './db.ts'
 import { GuardianBootError, guardDatabaseBeforeOpen } from './db-guardian.ts'
 import { createInitialViewportGate } from './initial-viewport.ts'
 import { acquireKernelLock, KERNEL_LOCKED_MARKER } from './kernel-lock.ts'
-import {
-  cliBinDir,
-  defaultDbPath,
-  discoverUserPath,
-  mergeEnvPath,
-  resolveCliEntry,
-  studioHome,
-} from './paths.ts'
+import { createNodeEnvProvider } from './node-env.ts'
+import { cliBinDir, defaultDbPath, discoverUserPath, resolveCliEntry } from './paths.ts'
 import { PtyManager } from './pty-manager.ts'
 import { RecoveryManager, type RecoveryManagerOptions } from './recovery.ts'
 import { type ControlServerHandle, startControlServer } from './server.ts'
@@ -119,31 +113,6 @@ const createShutdown = (input: {
     })()
     return shutdownPromise
   }
-}
-
-const createNodeEnvProvider = (
-  db: StudioDb,
-  shimDir: string,
-  userPathPromise: Promise<string>,
-  getServerUrl: () => string
-) => {
-  return async (node: AgentNode) => ({
-    // Wait for boot discovery, then read the latest cached PATH so `preset.list { refresh: true }`
-    // (forced login PATH re-discovery) also applies to subsequent spawns.
-    ...mergeEnvPath({}, [
-      shimDir,
-      await userPathPromise.then(() => discoverUserPath().catch(() => '')),
-    ]),
-    AGENT_STUDIO_URL: getServerUrl(),
-    AGENT_STUDIO_TOKEN: db.getNodeAuthToken(node.id) ?? '',
-    AGENT_STUDIO_NODE_ID: node.id,
-    AGENT_STUDIO_TASK_ID: node.task_id,
-    AGENT_STUDIO_PARENT_ID: node.parent_id ?? '',
-    AGENT_STUDIO_ROLE: node.role,
-    AGENT_STUDIO_NAME: node.name,
-    AGENT_STUDIO_HOME: studioHome(),
-    AGENT_STUDIO_BRANCH: node.worktree_branch ?? '',
-  })
 }
 
 const openGuardedDatabase = (dbPath: string) => {

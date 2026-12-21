@@ -266,7 +266,7 @@ export class PtyReadinessMonitor {
     const entries: RecoveryEntry[] = []
     const buildEntry = (
       node: AgentNode,
-      projectId: string,
+      projectId: string | null,
       screen: {
         busyScreen: boolean
         readyPrompt: boolean

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
+import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import { StudioService } from '../../src/kernel/service.ts'
@@ -50,9 +51,9 @@ describe('StudioService hierarchy & workspace isolation', () => {
         preset_id: 'claude',
       })
       expect(t1.task.id).not.toBe(t2.task.id)
-      expect(existsSync(join(rootDir, '.agent-studio', 'tasks', t1.task.id, 'logs'))).toBe(true)
-      expect(existsSync(join(rootDir, '.agent-studio', 'tasks', t2.task.id, 'logs'))).toBe(true)
-      expect(readFileSync(join(rootDir, '.agent-studio', '.gitignore'), 'utf8')).toBe('*\n')
+      expect(existsSync(join(resolveTaskStorageDir(t1.task), 'logs'))).toBe(true)
+      expect(existsSync(join(resolveTaskStorageDir(t2.task), 'logs'))).toBe(true)
+      expect(existsSync(join(rootDir, '.agent-studio'))).toBe(false)
       expect(t1.root.role).toBe('worker')
     } finally {
       db.close()
@@ -277,7 +278,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
         preset_id: 'codex',
       })
       await service.recruit({ task_id: t2.task.id, name: 'x', preset_id: 'codex' }, t2.root.id)
-      await service.deleteProject(project.id)
+      await service.deleteProject(project.id, true)
       expect(db.listProjects()).toHaveLength(0)
       expect(db.listTasks()).toHaveLength(0)
     } finally {
@@ -330,7 +331,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(db.getNode(alpha.id)?.role).toBe('leader')
       expect(db.getNode(beta.id)?.role).toBe('leader')
 
-      const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
+      const manifestPath = join(resolveTaskStorageDir(task), 'task.json')
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
         root_node_id: string
         nodes: Array<{ id: string; parent_id: string | null; role: string }>
@@ -406,7 +407,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
         expect(cur.id).toBe(peerRoot.id)
       }
 
-      const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
+      const manifestPath = join(resolveTaskStorageDir(task), 'task.json')
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
         root_node_id: string
         nodes: Array<{ id: string; parent_id: string | null; role: string }>
@@ -523,7 +524,7 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(childNames(null)).toEqual(['alpha', root.name])
       expect(db.getTask(task.id)?.root_node_id).toBe(root.id)
 
-      const manifestPath = join(rootDir, '.agent-studio', 'tasks', task.id, 'task.json')
+      const manifestPath = join(resolveTaskStorageDir(task), 'task.json')
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
         root_node_id: string
         nodes: Array<{ name: string; parent_id: string | null }>
