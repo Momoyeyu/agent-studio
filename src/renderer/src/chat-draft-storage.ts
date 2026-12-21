@@ -3,7 +3,8 @@ import { api } from './api.ts'
 const DRAFT_PERSIST_DEBOUNCE_MS = 200
 const DRAFT_STORAGE_PREFIX = 'agent-studio:chat-draft:'
 const draftPersistTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const syncedDraftPresence = new Map<string, boolean>()
+const draftPresenceByNode = new Map<string, boolean>()
+const syncedDraftPresence = new Map<string, { hasDraft: boolean }>()
 const presenceSyncTails = new Map<string, Promise<void>>()
 let didReconcileChatDrafts = false
 let reconcileInFlight: Promise<void> | null = null
@@ -52,25 +53,28 @@ export const scheduleDraftPersist = (
   )
 }
 
-const pushDraftPresence = async (nodeId: string, hasDraft: boolean): Promise<void> => {
+const pushDraftPresence = async (nodeId: string, request: { hasDraft: boolean }): Promise<void> => {
   try {
     if (typeof api.syncChatDraft !== 'function') return
-    await api.syncChatDraft(nodeId, hasDraft)
+    await api.syncChatDraft(nodeId, request.hasDraft)
   } catch {
     // Roll back so the next draft update retries after a transient IPC/kernel failure.
-    if (syncedDraftPresence.get(nodeId) === hasDraft) syncedDraftPresence.delete(nodeId)
+    if (syncedDraftPresence.get(nodeId) === request) syncedDraftPresence.delete(nodeId)
   }
 }
 
 // Presence-only (never draft text): fires immediately on empty <-> non-empty transitions,
 // serialized per node so a fast clear/send cannot be overtaken by an earlier "present" sync.
 export const syncChatDraftPresence = (nodeId: string, hasDraft: boolean): void => {
-  if (syncedDraftPresence.get(nodeId) === hasDraft) return
-  syncedDraftPresence.set(nodeId, hasDraft)
-  const prev = presenceSyncTails.get(nodeId) ?? reconcileInFlight
-  const next = prev
-    ? prev.then(() => pushDraftPresence(nodeId, hasDraft))
-    : pushDraftPresence(nodeId, hasDraft)
+  draftPresenceByNode.set(nodeId, hasDraft)
+  if (syncedDraftPresence.get(nodeId)?.hasDraft === hasDraft) return
+  const request = { hasDraft }
+  syncedDraftPresence.set(nodeId, request)
+  const previous = presenceSyncTails.get(nodeId)
+  const next =
+    previous || reconcileInFlight
+      ? Promise.all([previous, reconcileInFlight]).then(() => pushDraftPresence(nodeId, request))
+      : pushDraftPresence(nodeId, request)
   presenceSyncTails.set(nodeId, next)
   void next.finally(() => {
     if (presenceSyncTails.get(nodeId) === next) presenceSyncTails.delete(nodeId)
@@ -94,10 +98,10 @@ const listStoredChatDraftNodeIds = (): string[] | null => {
 }
 
 // Re-announce drafts already in memory or sessionStorage when Chat mounts after a reload.
-export const syncStoredChatDrafts = (activeNodeId?: string, activeDraft = ''): void => {
-  const present = new Set(listStoredChatDraftNodeIds() ?? [])
-  if (activeNodeId && activeDraft) present.add(activeNodeId)
-  for (const nodeId of present) syncChatDraftPresence(nodeId, true)
+export const syncStoredChatDrafts = (): void => {
+  for (const nodeId of listStoredChatDraftNodeIds() ?? []) {
+    if (draftPresenceByNode.get(nodeId) !== false) syncChatDraftPresence(nodeId, true)
+  }
 }
 
 // One-shot startup reconcile (single window: sessionStorage is empty after a full app quit, so
@@ -110,22 +114,31 @@ export const reconcileStoredChatDrafts = (): Promise<void> => {
   }
   didReconcileChatDrafts = true
   const present = new Set(storedIds)
-  for (const [nodeId, hasDraft] of syncedDraftPresence) {
+  for (const [nodeId, hasDraft] of draftPresenceByNode) {
     if (hasDraft) present.add(nodeId)
+    else present.delete(nodeId)
   }
-  for (const nodeId of present) syncedDraftPresence.set(nodeId, true)
-  const run = Promise.resolve(api.reconcileChatDrafts([...present])).then(
-    () => undefined,
-    () => {
+  const announcements = new Map([...present].map((nodeId) => [nodeId, { hasDraft: true }]))
+  for (const [nodeId, request] of announcements) syncedDraftPresence.set(nodeId, request)
+  const run = Promise.all([...presenceSyncTails.values()])
+    .then(() => api.reconcileChatDrafts([...present]))
+    .then(() => undefined)
+    .catch(() => {
       didReconcileChatDrafts = false
-      for (const nodeId of present) {
-        if (syncedDraftPresence.get(nodeId) === true) syncedDraftPresence.delete(nodeId)
+      for (const [nodeId, request] of announcements) {
+        if (syncedDraftPresence.get(nodeId) === request) syncedDraftPresence.delete(nodeId)
       }
-    }
-  )
+    })
   const tracked = run.finally(() => {
     if (reconcileInFlight === tracked) reconcileInFlight = null
   })
   reconcileInFlight = tracked
   return tracked
+}
+
+export const syncChatDraftsAfterReconnect = (): void => {
+  syncedDraftPresence.clear()
+  void reconcileStoredChatDrafts()
+  for (const [nodeId, hasDraft] of draftPresenceByNode) syncChatDraftPresence(nodeId, hasDraft)
+  syncStoredChatDrafts()
 }

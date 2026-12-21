@@ -11,7 +11,7 @@ import type {
 } from '../../shared/types.ts'
 import { api } from './api.ts'
 import { onKernelReconnect } from './bridge/runtime.ts'
-import { reconcileStoredChatDrafts } from './chat-draft-storage.ts'
+import { reconcileStoredChatDrafts, syncChatDraftsAfterReconnect } from './chat-draft-storage.ts'
 import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import {
   applyCliInstallEvent,
@@ -84,7 +84,10 @@ export const subscribeToStudio = (
         if (typeof bootId === 'string' && bootId) onBootId(bootId)
         handlers.syncPrunedMemory(collections.projects, collections.tasks, collections.nodes)
         onError(null)
-        if (isReconnect) onReconnectHydrated?.(collections.tasks)
+        if (isReconnect) {
+          syncChatDraftsAfterReconnect()
+          onReconnectHydrated?.(collections.tasks)
+        }
         onReady()
       })
       .catch((err: unknown) => {

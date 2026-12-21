@@ -17,19 +17,21 @@ const PrimaryActionIcon = ({
 export const ComposerToolbar = ({
   disabled,
   action,
+  taskId,
   nodeId,
   onPasteImage,
   onSend,
 }: {
   disabled: boolean
   action: ComposerActionState
+  taskId: string
   nodeId: string
   onPasteImage: () => void
   onSend: () => void
 }) => {
   const handlePrimaryClick = () => {
     if (action.primaryAction === 'interrupt') {
-      void api.terminalInput(nodeId, '\u0003').catch(() => undefined)
+      void api.interruptNode(taskId, nodeId).catch(() => undefined)
       return
     }
     if (action.primaryAction === 'send') onSend()

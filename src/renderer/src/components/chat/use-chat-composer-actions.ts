@@ -89,7 +89,8 @@ export const useChatComposerActions = ({
       nodeId: node.id,
       imagePaths,
       sendMessage: (input) => api.sendMessage({ ...input }),
-      onError: () => toast.error('消息发送失败，请重试'),
+      onError: toast.error,
+      onQueued: toast.info,
     })
   }
 

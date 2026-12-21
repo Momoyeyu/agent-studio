@@ -137,9 +137,9 @@ describe('Diff drawer review delivery', () => {
     ['failed', 'pasted_before_blocker', 'error', '已贴未提交，请检查终端'],
     ['queued', 'still_busy', 'info', '节点仍在工作，消息已排队'],
     ['queued', 'interaction_blocked', 'info', '消息已排队，等待节点处理'],
-    ['empty', '', 'error', '消息发送失败，请重试'],
-    ['other target', '', 'error', '消息发送失败，请重试'],
-    ['rejected', '', 'error', '消息发送失败，请重试'],
+    ['empty', '', 'error', '未收到该节点的投递结果，请检查终端'],
+    ['other target', '', 'error', '未收到该节点的投递结果，请检查终端'],
+    ['rejected', '', 'error', '请求失败，未确认送达，请检查终端'],
   ] as const)('keeps comments and reports %s (%s)', async (outcome, reason, tone, message) => {
     const selected = node(`n-${outcome}-${reason}`, 'task')
     addDiffComment(selected.id, comment('keep this'))

@@ -14,17 +14,30 @@ import {
   syncStoredChatDrafts,
 } from './chat-draft-storage.ts'
 import { mergeChatItems, mergeChatSegments } from './chat-merge.ts'
-import {
-  type LocalChatEcho,
-  reconcileChatEchoes,
-  refreshEchoStatuses,
-} from './components/chat/chat-echo.ts'
+import { type LocalChatEcho, reconcileChatEchoes } from './components/chat/chat-echo.ts'
 import { usesLiveFallbackScreen } from './components/chat/chat-fallback-screen.ts'
+import { removeImageRefAndRenumber } from './components/chat/chat-image-refs.ts'
 
 export interface ChatAttachment {
   filePath: string
   relativePath?: string
   name: string
+}
+
+export interface ChatDraftSnapshot {
+  text: string
+  attachments: ChatAttachment[]
+}
+
+interface FailedChatDraft {
+  id: string
+  draft: ChatDraftSnapshot
+  message: string
+}
+
+interface ChatComposerState {
+  draft: ChatDraftSnapshot
+  failedDrafts: FailedChatDraft[]
 }
 
 interface NodeChatState {
@@ -39,13 +52,10 @@ interface NodeChatState {
   loadingMore: boolean
   echoes: LocalChatEcho[]
   matchedItemIds: ReadonlySet<string>
-  echoItemKeys: ReadonlyMap<string, string>
-  draft: string
-  attachments: ChatAttachment[]
+  composer: ChatComposerState
 }
 
 const EMPTY_MATCHED_IDS: ReadonlySet<string> = new Set()
-const EMPTY_ECHO_ITEM_KEYS: ReadonlyMap<string, string> = new Map()
 
 const EMPTY_STATE: NodeChatState = {
   capability: 'waiting',
@@ -58,9 +68,7 @@ const EMPTY_STATE: NodeChatState = {
   loadingMore: false,
   echoes: [],
   matchedItemIds: EMPTY_MATCHED_IDS,
-  echoItemKeys: EMPTY_ECHO_ITEM_KEYS,
-  draft: '',
-  attachments: [],
+  composer: { draft: { text: '', attachments: [] }, failedDrafts: [] },
 }
 
 let byNode: Record<string, NodeChatState> = {}
@@ -68,7 +76,6 @@ const listeners = new Set<() => void>()
 const refCounts = new Map<string, number>()
 let unsubscribeEvents: (() => void) | null = null
 let unsubscribeReconnect: (() => void) | null = null
-let echoTimer: ReturnType<typeof setInterval> | null = null
 
 const emit = (next: Record<string, NodeChatState>) => {
   if (next === byNode) return
@@ -76,7 +83,17 @@ const emit = (next: Record<string, NodeChatState>) => {
   for (const listener of listeners) listener()
 }
 
-export const getNodeChatState = (nodeId: string): NodeChatState => byNode[nodeId] ?? EMPTY_STATE
+export const getNodeChatState = (nodeId: string): NodeChatState => {
+  const current = byNode[nodeId]
+  if (current) return current
+  const text = readStoredDraft(nodeId)
+  const composer = text
+    ? { ...EMPTY_STATE.composer, draft: { text, attachments: [] } }
+    : EMPTY_STATE.composer
+  const initial = { ...EMPTY_STATE, composer }
+  byNode[nodeId] = initial
+  return initial
+}
 
 const patchNode = (nodeId: string, patch: Partial<NodeChatState>) => {
   const current = getNodeChatState(nodeId)
@@ -86,29 +103,6 @@ const patchNode = (nodeId: string, patch: Partial<NodeChatState>) => {
 }
 
 export { mergeChatItems, mergeChatSegments } from './chat-merge.ts'
-
-const syncEchoTimer = () => {
-  const hasSending = Object.values(byNode).some((s) => s.echoes.some((e) => e.status === 'sending'))
-  if (hasSending && !echoTimer) {
-    echoTimer = setInterval(() => {
-      const now = Date.now()
-      let next: Record<string, NodeChatState> | null = null
-      for (const [nodeId, state] of Object.entries(byNode)) {
-        if (state.echoes.length === 0) continue
-        const updated = refreshEchoStatuses(state.echoes, now)
-        if (updated.some((e, i) => e !== state.echoes[i])) {
-          next ??= { ...byNode }
-          next[nodeId] = { ...state, echoes: updated }
-        }
-      }
-      if (next) emit(next)
-      syncEchoTimer()
-    }, 3_000)
-  } else if (!hasSending && echoTimer) {
-    clearInterval(echoTimer)
-    echoTimer = null
-  }
-}
 
 const applyItems = (
   nodeId: string,
@@ -120,23 +114,20 @@ const applyItems = (
   const state = getNodeChatState(nodeId)
   const mergedItems = mergeChatItems(state.items, items)
   const mergedSegments = mergeChatSegments(state.segments, segments)
-  const { echoes, matchedItemIds, matchedKeys } = reconcileChatEchoes(
+  const { echoes, matchedItemIds } = reconcileChatEchoes(
     state.echoes,
     mergedItems,
     state.matchedItemIds,
-    Date.now(),
-    state.echoItemKeys
+    Date.now()
   )
   patchNode(nodeId, {
     items: mergedItems,
     segments: mergedSegments,
     echoes,
     matchedItemIds,
-    echoItemKeys: matchedKeys,
     ...(page ? { hasMore: page.has_more, oldestSeq: page.oldest_seq } : {}),
     ...(fallbackScreen !== undefined ? { fallbackScreen } : {}),
   })
-  syncEchoTimer()
 }
 
 const handleChatEvent = (event: { type: string; node_id?: string } & Record<string, unknown>) => {
@@ -218,7 +209,9 @@ export const acquireChatSubscription = (nodeId: string): void => {
     })
   }
   if (count > 1) return
-  syncStoredChatDrafts(nodeId, getChatDraft(nodeId))
+  syncStoredChatDrafts()
+  const composer = getNodeChatState(nodeId).composer
+  if (hasComposerDraft(composer)) syncChatDraftPresence(nodeId, true)
   patchNode(nodeId, { loading: getNodeChatState(nodeId).items.length === 0 })
   api
     .subscribeChat(nodeId)
@@ -276,59 +269,113 @@ export const loadEarlierChat = async (nodeId: string): Promise<void> => {
 }
 
 export const enqueueChatEcho = (nodeId: string, text: string): string => {
+  const state = getNodeChatState(nodeId)
   const localId = `local-${crypto.randomUUID()}`
   const echo: LocalChatEcho = {
     local_id: localId,
     text,
     sent_at: Date.now(),
     status: 'sending',
+    afterSeq: state.items.at(-1)?.seq,
   }
-  const state = getNodeChatState(nodeId)
   patchNode(nodeId, { echoes: [...state.echoes, echo] })
-  syncEchoTimer()
   return localId
 }
 
-export const getChatDraft = (nodeId: string): string => {
-  const cached = byNode[nodeId]
-  if (cached) return cached.draft
-  return readStoredDraft(nodeId)
+export const settleChatEcho = (
+  nodeId: string,
+  localId: string | undefined,
+  status?: 'queued' | 'pending_sync'
+): void => {
+  const { echoes, items, matchedItemIds } = getNodeChatState(nodeId)
+  if (!localId || !echoes.some((echo) => echo.local_id === localId)) return
+  const next = status
+    ? echoes.map((echo) => (echo.local_id === localId ? { ...echo, status } : echo))
+    : echoes.filter((echo) => echo.local_id !== localId)
+  patchNode(nodeId, reconcileChatEchoes(next, items, matchedItemIds, Date.now()))
 }
 
-export const setChatDraft = (nodeId: string, draft: string): void => {
-  patchNode(nodeId, { draft })
-  scheduleDraftPersist(nodeId, draft, () => getChatDraft(nodeId))
-  syncChatDraftPresence(nodeId, draft.length > 0)
+const hasComposerDraft = ({ draft, failedDrafts }: ChatComposerState): boolean =>
+  Boolean(draft.text || draft.attachments.length || failedDrafts.length)
+
+const updateChatComposer = (nodeId: string, composer: ChatComposerState): void => {
+  const previousText = getChatDraft(nodeId)
+  patchNode(nodeId, { composer })
+  if (previousText !== composer.draft.text) {
+    scheduleDraftPersist(nodeId, composer.draft.text, () => getChatDraft(nodeId))
+  }
+  syncChatDraftPresence(nodeId, hasComposerDraft(composer))
+}
+
+export const getChatDraftSnapshot = (nodeId: string): ChatDraftSnapshot =>
+  getNodeChatState(nodeId).composer.draft
+
+export const getChatDraft = (nodeId: string): string => getChatDraftSnapshot(nodeId).text
+
+export const setChatDraftSnapshot = (nodeId: string, draft: ChatDraftSnapshot): void => {
+  updateChatComposer(nodeId, { ...getNodeChatState(nodeId).composer, draft })
+}
+
+export const setChatDraft = (nodeId: string, text: string): void => {
+  const draft = getChatDraftSnapshot(nodeId)
+  if (draft.text === text) return
+  setChatDraftSnapshot(nodeId, { ...draft, text })
 }
 
 export const getChatAttachments = (nodeId: string): ChatAttachment[] =>
-  getNodeChatState(nodeId).attachments
+  getChatDraftSnapshot(nodeId).attachments
 
 export const addChatAttachment = (nodeId: string, attachment: ChatAttachment): void => {
-  const current = getChatAttachments(nodeId)
-  if (current.some((a) => a.filePath === attachment.filePath)) return
-  patchNode(nodeId, { attachments: [...current, attachment] })
+  const draft = getChatDraftSnapshot(nodeId)
+  if (draft.attachments.some((a) => a.filePath === attachment.filePath)) return
+  setChatDraftSnapshot(nodeId, { ...draft, attachments: [...draft.attachments, attachment] })
 }
 
 export const removeChatAttachment = (nodeId: string, filePath: string): void => {
-  patchNode(nodeId, {
-    attachments: getChatAttachments(nodeId).filter((a) => a.filePath !== filePath),
+  const draft = getChatDraftSnapshot(nodeId)
+  const index = draft.attachments.findIndex((attachment) => attachment.filePath === filePath)
+  if (index < 0) return
+  setChatDraftSnapshot(nodeId, {
+    text: removeImageRefAndRenumber(draft.text, index + 1),
+    attachments: draft.attachments.filter((a) => a.filePath !== filePath),
   })
   void api.releaseClipboardImage({ filePath }).catch(() => undefined)
 }
 
-export const clearChatAttachments = (nodeId: string): void => {
-  patchNode(nodeId, { attachments: [] })
+export const saveFailedChatDraft = (
+  nodeId: string,
+  draft: ChatDraftSnapshot,
+  message: string
+): void => {
+  const composer = getNodeChatState(nodeId).composer
+  updateChatComposer(nodeId, {
+    ...composer,
+    failedDrafts: [...composer.failedDrafts, { id: crypto.randomUUID(), draft, message }],
+  })
 }
 
-export const restoreChatAttachments = (
-  nodeId: string,
-  attachments: readonly ChatAttachment[]
-): void => {
-  const current = getChatAttachments(nodeId)
-  const missing = attachments.filter((a) => !current.some((c) => c.filePath === a.filePath))
-  if (missing.length === 0) return
-  patchNode(nodeId, { attachments: [...missing, ...current] })
+export const restoreFailedChatDraft = (nodeId: string, id: string): void => {
+  const { draft, failedDrafts } = getNodeChatState(nodeId).composer
+  if (draft.text || draft.attachments.length) return
+  const failed = failedDrafts.find((failure) => failure.id === id)
+  if (!failed) return
+  updateChatComposer(nodeId, {
+    draft: failed.draft,
+    failedDrafts: failedDrafts.filter((failure) => failure !== failed),
+  })
+}
+
+export const discardFailedChatDraft = (nodeId: string, id: string): void => {
+  const composer = getNodeChatState(nodeId).composer
+  const failed = composer.failedDrafts.find((failure) => failure.id === id)
+  if (!failed) return
+  updateChatComposer(nodeId, {
+    ...composer,
+    failedDrafts: composer.failedDrafts.filter((failure) => failure !== failed),
+  })
+  for (const { filePath } of failed.draft.attachments) {
+    void api.releaseClipboardImage({ filePath }).catch(() => undefined)
+  }
 }
 
 export const subscribeChatStore = (listener: () => void): (() => void) => {
@@ -340,33 +387,9 @@ export const subscribeChatStore = (listener: () => void): (() => void) => {
 
 const subscribe = subscribeChatStore
 
-export const useChatStore = (nodeId: string | null | undefined) => {
-  const state = useSyncExternalStore(subscribe, () => (nodeId ? byNode[nodeId] : undefined))
-  if (!nodeId) return EMPTY_STATE
-  if (state) return state
-  return { ...EMPTY_STATE, draft: readStoredDraft(nodeId) }
-}
-
-interface ComposerSnapshot {
-  draft: string
-  attachments: ChatAttachment[]
-}
-
-const EMPTY_COMPOSER_SNAPSHOT: ComposerSnapshot = { draft: '', attachments: [] }
-const composerSnapshots = new Map<string, ComposerSnapshot>()
+export const useChatStore = (nodeId: string | null | undefined): NodeChatState =>
+  useSyncExternalStore(subscribe, () => (nodeId ? getNodeChatState(nodeId) : EMPTY_STATE))
 
 // Narrow selector: streaming timeline deltas never re-render the composer or its controlled textarea.
-const getComposerSnapshot = (nodeId: string): ComposerSnapshot => {
-  const state = byNode[nodeId]
-  const prev = composerSnapshots.get(nodeId)
-  if (!state && prev) return prev
-  const draft = state ? state.draft : readStoredDraft(nodeId)
-  const attachments = state ? state.attachments : EMPTY_COMPOSER_SNAPSHOT.attachments
-  if (prev && prev.draft === draft && prev.attachments === attachments) return prev
-  const next: ComposerSnapshot = { draft, attachments }
-  composerSnapshots.set(nodeId, next)
-  return next
-}
-
-export const useChatComposerState = (nodeId: string): ComposerSnapshot =>
-  useSyncExternalStore(subscribe, () => getComposerSnapshot(nodeId))
+export const useChatComposerState = (nodeId: string): ChatComposerState =>
+  useSyncExternalStore(subscribe, () => getNodeChatState(nodeId).composer)
