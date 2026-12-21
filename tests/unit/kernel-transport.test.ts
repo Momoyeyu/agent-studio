@@ -8,6 +8,7 @@ import {
   redactKernelToken,
   type WebSocketLike,
 } from '../../src/renderer/src/bridge/kernel-transport.ts'
+import type { MessageDeliveryResult, NodeInterruptResult } from '../../src/shared/types.ts'
 
 const TOKEN = 'a'.repeat(64)
 const BASE_URL = 'http://127.0.0.1:45678'
@@ -106,7 +107,7 @@ const createHarness = (
   return { transport, requests, fetchFn, timers, runNextTimer }
 }
 
-describe('kernel HTTP RPC mapping (54 methods)', () => {
+describe('kernel HTTP RPC mapping (56 methods)', () => {
   it('maps every HTTP member to its exact Kernel route and payload keys', async () => {
     const { transport, requests } = createHarness({ responder: () => ({ ok: true }) })
     const api = transport.api
@@ -226,6 +227,18 @@ describe('kernel HTTP RPC mapping (54 methods)', () => {
         { task_id: 't1', targets: ['n1'], body: 'hi' },
       ],
       [
+        'interruptNode',
+        () => api.interruptNode('t1', 'n1'),
+        'node.interrupt',
+        { task_id: 't1', target: 'n1' },
+      ],
+      [
+        'sendModelCommand',
+        () => api.sendModelCommand('t1', 'n1', 'provider/model'),
+        'node.sendModelCommand',
+        { task_id: 't1', node_id: 'n1', model: 'provider/model' },
+      ],
+      [
         'terminalResize',
         () => api.terminalResize('n1', 80, 24, false),
         'terminal.resize',
@@ -306,7 +319,7 @@ describe('kernel HTTP RPC mapping (54 methods)', () => {
       ['deleteReport', () => api.deleteReport('r1'), 'report.delete', { reportId: 'r1' }],
       ['markReportsRead', () => api.markReportsRead('t1'), 'report.markRead', { taskId: 't1' }],
     ]
-    expect(cases).toHaveLength(54)
+    expect(cases).toHaveLength(56)
     for (const [label, invoke, route, body] of cases) {
       requests.length = 0
       await invoke()
@@ -317,6 +330,35 @@ describe('kernel HTTP RPC mapping (54 methods)', () => {
       expect(headers.authorization, label).toBe(`Bearer ${TOKEN}`)
       expect(headers['content-type'], label).toBe('application/json')
     }
+  })
+
+  it('preserves delivery and interrupt results including pasted_before_blocker', async () => {
+    const deliveryResults: MessageDeliveryResult[] = [
+      { node_id: 'n1', name: 'A', delivery: 'delivered' },
+      { node_id: 'n2', name: 'B', delivery: 'queued', reason: 'still_busy' },
+      {
+        node_id: 'n3',
+        name: 'C',
+        delivery: 'failed',
+        reason: 'pasted_before_blocker',
+      },
+    ]
+    const interruptResults: NodeInterruptResult[] = [
+      { node_id: 'n1', name: 'A', interrupt: 'interrupted' },
+    ]
+    const { transport } = createHarness({
+      responder: (method) => {
+        if (method === 'message.send') return deliveryResults
+        if (method === 'node.interrupt') return interruptResults
+        return undefined
+      },
+    })
+    await expect(transport.api.sendMessage({ task_id: 't1' })).resolves.toEqual(deliveryResults)
+    await expect(transport.api.interruptNode('t1', 'n1')).resolves.toEqual(interruptResults)
+    await expect(
+      transport.api.sendModelCommand('t1', 'n1', 'provider/model')
+    ).resolves.toBeUndefined()
+    transport.dispose()
   })
 
   it('unwraps { ok, data } and converts kernel errors to redacted Errors', async () => {
@@ -564,7 +606,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 13 host members into the exact 71-member AgentStudioBridge surface', () => {
+  it('composes with the 13 host members into the exact 73-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -597,7 +639,7 @@ describe('kernel WebSocket client', () => {
       onNotificationNavigate: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(71)
+    expect(Object.keys(composed)).toHaveLength(73)
     transport.dispose()
   })
 })

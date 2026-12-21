@@ -14,9 +14,11 @@ import type {
   DiffMode,
   HandoffNodeInput,
   HandoffNodeResult,
+  MessageDeliveryResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
+  NodeInterruptResult,
   NodeViewKind,
   NodeViewMap,
   NotificationNavigatePayload,
@@ -61,7 +63,7 @@ export const normalizeHostPlatform = (platform: string): HostPlatform => {
   return 'linux'
 }
 
-/** Exact 71-member renderer capability surface (`02-agent-studio-bridge.d.ts` + `readClipboardText` + `listPresets` + CLI install). */
+/** Exact 73-member renderer capability surface. */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
@@ -101,7 +103,9 @@ export interface AgentStudioBridge {
   dismissHandoff: (node_id: string) => Promise<void>
   dismissInteraction: (node_id: string) => Promise<void>
   markNodeRead: (task_id: string, node_id: string) => Promise<void>
-  sendMessage: (input: Record<string, unknown>) => Promise<unknown>
+  sendMessage: (input: Record<string, unknown>) => Promise<MessageDeliveryResult[]>
+  interruptNode: (task_id: string, target: string) => Promise<NodeInterruptResult[]>
+  sendModelCommand: (task_id: string, node_id: string, model: string) => Promise<void>
   terminalInput: (node_id: string, data: string) => Promise<void>
   terminalComposing: (node_id: string, composing: boolean) => Promise<void>
   terminalResize: (

@@ -16,7 +16,6 @@ const KERNEL_ROUTE_FILES = [
 const NON_RENDERER_ROUTES = [
   'message.inbox',
   'node.escalate',
-  'node.interrupt',
   'node.keys',
   'node.peek',
   'node.status',
@@ -69,9 +68,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(54)
-    expect(httpRoutes).toHaveLength(54)
-    expect(new Set(httpRoutes).size).toBe(54)
+    expect(Object.keys(api)).toHaveLength(56)
+    expect(httpRoutes).toHaveLength(56)
+    expect(new Set(httpRoutes).size).toBe(56)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
