@@ -116,11 +116,10 @@ const escalate: CommandHandler = async ({ positional, flags, out }) => {
   })
 }
 
-const QUEUED_REASON_TEXT: Record<string, string> = {
+const DELIVERY_REASON_TEXT: Record<string, string> = {
   still_busy: 'turn did not stop in time; message left in the CLI queue',
   interaction_blocked: 'interactive prompt is open; message deferred until it is resolved',
-  pasted_before_blocker:
-    'interactive prompt opened after paste; text left unsubmitted in the CLI input box',
+  pasted_before_blocker: 'message pasted but not submitted; check the terminal before retrying',
   user_typing: 'user is typing in the terminal; message deferred',
   preempted: 'preempted by an urgent interrupt; message deferred until the node is ready',
   node_not_running: 'node is not running',
@@ -128,7 +127,7 @@ const QUEUED_REASON_TEXT: Record<string, string> = {
 
 export const formatInterruptResult = (item: NodeInterruptResult): string => {
   const label = `${item.name} (${item.node_id})`
-  const reason = item.reason ? (QUEUED_REASON_TEXT[item.reason] ?? item.reason) : ''
+  const reason = item.reason ? (DELIVERY_REASON_TEXT[item.reason] ?? item.reason) : ''
   if (item.delivery === 'failed') {
     return `Interrupt failed for ${label}: ${reason || 'unknown error'}`
   }

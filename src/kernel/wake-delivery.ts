@@ -31,6 +31,7 @@ export interface WakeOptions {
 }
 
 export interface WakePty {
+  readonly liveNodes: ReadonlyMap<string, { incarnation: number; status: AgentNode['status'] }>
   isLive(nodeId: string): boolean
   start(nodeId: string): Promise<void>
   submitPrompt(
@@ -99,35 +100,76 @@ const describeWakeFailure = (reason: string): string => {
   return `节点未就绪（${reason}）`
 }
 
+interface WakeAttempt {
+  started: Promise<WakeResult>
+  ready?: Promise<WakeResult>
+}
+
+interface InputBatch {
+  chunks: string[]
+  bytes: number
+  flushed: Promise<{ ok: true }>
+}
+
 export class WakeDelivery {
-  private readonly inflight = new Map<string, Promise<WakeResult>>()
-  private readonly pendingInput = new Map<string, { chunks: string[]; bytes: number }>()
+  private readonly inflight = new Map<string, WakeAttempt>()
+  private readonly pendingInput = new Map<string, InputBatch>()
 
   constructor(private readonly deps: WakeDeliveryDeps) {}
 
-  wake(nodeId: string, options: WakeOptions): Promise<WakeResult> {
+  async wake(nodeId: string, options: WakeOptions): Promise<WakeResult> {
     const { db, pty } = this.deps
     const node = db.getNode(nodeId)
-    if (!node) {
-      return Promise.resolve({ ok: false, delivery: 'failed', reason: `Node not found: ${nodeId}` })
-    }
-    const pending = this.inflight.get(nodeId)
-    if (pending) return pending
-    if (pty.isLive(nodeId)) {
-      return Promise.resolve({ ok: true })
-    }
+    if (!node) return { ok: false, delivery: 'failed', reason: `Node not found: ${nodeId}` }
     if (node.session_issue && !options.allowSessionIssue) {
-      return Promise.resolve({
-        ok: false,
-        delivery: 'failed',
-        reason: `session_issue:${node.session_issue}`,
-      })
+      return { ok: false, delivery: 'failed', reason: `session_issue:${node.session_issue}` }
     }
-    const run = this.wakeOnce(node, options).finally(() => {
-      if (this.inflight.get(nodeId) === run) this.inflight.delete(nodeId)
-    })
-    this.inflight.set(nodeId, run)
-    return run
+    let attempt = this.inflight.get(nodeId)
+    if (!attempt) {
+      const live = pty.isLive(nodeId)
+      if (live && pty.liveNodes.get(nodeId)?.status !== 'starting') return { ok: true }
+      attempt = { started: live ? Promise.resolve({ ok: true }) : this.start(node) }
+      this.inflight.set(nodeId, attempt)
+    }
+    let run = attempt.started
+    if (options.waitReady !== false) {
+      attempt.ready ??= this.waitForReady(nodeId, attempt, options.readyTimeoutMs)
+      run = attempt.ready
+    }
+    try {
+      return await run
+    } catch (error) {
+      return { ok: false, delivery: 'failed', reason: errorMessage(error) }
+    } finally {
+      if (this.inflight.get(nodeId) === attempt && (attempt.ready ?? attempt.started) === run) {
+        this.inflight.delete(nodeId)
+      }
+    }
+  }
+
+  private async waitForReady(
+    nodeId: string,
+    attempt: WakeAttempt,
+    timeoutMs = DEFAULT_WAKE_READY_TIMEOUT_MS
+  ): Promise<WakeResult> {
+    const started = await attempt.started
+    if (!started.ok) return started
+    const { pty } = this.deps
+    const owner = pty.liveNodes.get(nodeId)
+    if (!owner || this.inflight.get(nodeId) !== attempt) {
+      return { ok: false, delivery: 'failed', reason: 'stopped' }
+    }
+    const readiness = await pty.waitUntilReadyForRecovery(nodeId, timeoutMs)
+    if (
+      this.inflight.get(nodeId) !== attempt ||
+      !pty.isLive(nodeId) ||
+      pty.liveNodes.get(nodeId) !== owner ||
+      owner.incarnation !== readiness.incarnation
+    ) {
+      return { ok: false, delivery: 'failed', reason: 'stopped' }
+    }
+    if (readiness.ready) return { ok: true }
+    return { ok: false, delivery: 'failed', reason: readiness.reason ?? 'timeout' }
   }
 
   async deliverMessage(input: DeliverMessageInput): Promise<MessageDeliveryResult> {
@@ -145,8 +187,9 @@ export class WakeDelivery {
       ...(interruptOutcome ? { interrupt: interruptOutcome } : {}),
     })
     const waking = this.inflight.has(target.id)
-    if (waking || !pty.isLive(target.id)) {
-      if (!waking && autoStart === false) {
+    const live = pty.isLive(target.id)
+    if (waking || !live || pty.liveNodes.get(target.id)?.status === 'starting') {
+      if (!waking && !live && autoStart === false) {
         // `studio interrupt -m` never auto-starts a stopped/sleeping node; a pending row would
         // linger undelivered in the inbox and block auto-sleep after a manual start.
         if (interrupt) {
@@ -180,9 +223,13 @@ export class WakeDelivery {
           outcome = next
         },
       })
+      if (outcome?.reason === 'pasted_before_blocker') {
+        db.setMessageDelivery(messageId, 'failed')
+        return result('failed', outcome.reason, interrupt ? 'blocked' : undefined)
+      }
       // A still-busy interrupt falls back to the CLI's own queue: the PTY already has the bytes,
       // so Studio records it delivered while the RPC result honestly reports queued/still_busy.
-      if (delivery === 'delivered' || outcome?.written) {
+      if (delivery === 'delivered' || (outcome?.written && outcome.reason === 'still_busy')) {
         db.setMessageDelivery(messageId, 'delivered')
       }
       const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
@@ -196,35 +243,60 @@ export class WakeDelivery {
 
   sendTerminalInput(nodeId: string, data: string): Promise<{ ok: true }> {
     const { pty } = this.deps
-    if (!this.inflight.has(nodeId) && pty.isLive(nodeId)) {
+    let batch = this.pendingInput.get(nodeId)
+    if (!batch && !this.inflight.has(nodeId) && pty.isLive(nodeId)) {
       pty.writeInput(nodeId, data)
       return Promise.resolve({ ok: true })
     }
-    this.bufferInput(nodeId, data)
-    const flushed = this.wake(nodeId, { allowSessionIssue: false }).then((woke) => {
-      if (!woke.ok) {
-        const reason = describeWakeFailure(woke.reason)
-        this.dropBufferedInput(nodeId, reason)
-        throw new Error(reason)
+    if (!batch) {
+      const next: InputBatch = {
+        chunks: [],
+        bytes: 0,
+        flushed: this.wake(nodeId, { allowSessionIssue: false }).then((woke) =>
+          this.flushBufferedInput(nodeId, next, woke)
+        ),
       }
-      this.flushBufferedInput(nodeId)
-      return { ok: true as const }
-    })
-    // WS callers invoke terminalInput fire-and-forget; mark handled so failed wakes never
-    // trigger unhandled rejections while RPC callers still receive the rejection.
-    flushed.catch(() => undefined)
-    return flushed
+      next.flushed.catch(() => undefined)
+      batch = next
+      this.pendingInput.set(nodeId, batch)
+    }
+    batch.bytes += Buffer.byteLength(data, 'utf8')
+    if (data && batch.bytes <= MAX_PENDING_INPUT_BYTES) batch.chunks.push(data)
+    return batch.flushed
+  }
+
+  private flushBufferedInput(nodeId: string, batch: InputBatch, woke: WakeResult): { ok: true } {
+    if (this.pendingInput.get(nodeId) !== batch) {
+      throw new Error('节点已重新启动，未发送本次输入')
+    }
+    this.pendingInput.delete(nodeId)
+    if (!woke.ok || batch.bytes > MAX_PENDING_INPUT_BYTES) {
+      const reason = woke.ok
+        ? `唤醒期间输入超过 ${MAX_PENDING_INPUT_BYTES} 字节`
+        : describeWakeFailure(woke.reason)
+      const node = this.deps.db.getNode(nodeId)
+      if (node) {
+        this.deps.pty.appendNotice(
+          node,
+          `\r\n[agent-studio] 唤醒失败：${reason}，未发送本次输入\r\n`
+        )
+      }
+      throw new Error(reason)
+    }
+    for (const chunk of batch.chunks) this.deps.pty.writeInput(nodeId, chunk)
+    return { ok: true }
   }
 
   cancel(nodeId: string): void {
     this.pendingInput.delete(nodeId)
+    this.inflight.delete(nodeId)
   }
 
   isWaking(nodeId: string): boolean {
     return this.inflight.has(nodeId) || this.pendingInput.has(nodeId)
   }
 
-  private async wakeOnce(node: AgentNode, options: WakeOptions): Promise<WakeResult> {
+  private async start(node: AgentNode): Promise<WakeResult> {
     const { db, pty } = this.deps
     const previousStatus = node.status
     db.updateNode(node.id, { status: 'starting' })
@@ -266,39 +338,7 @@ export class WakeDelivery {
           : 'spawn_did_not_start',
       }
     }
-    if (options.waitReady === false) return { ok: true }
-    const readiness = await pty.waitUntilReadyForRecovery(
-      node.id,
-      options.readyTimeoutMs ?? DEFAULT_WAKE_READY_TIMEOUT_MS
-    )
-    if (readiness.ready) return { ok: true }
-    return { ok: false, delivery: 'failed', reason: readiness.reason ?? 'timeout' }
-  }
-
-  private bufferInput(nodeId: string, data: string): void {
-    if (!data) return
-    const entry = this.pendingInput.get(nodeId) ?? { chunks: [], bytes: 0 }
-    entry.chunks.push(data)
-    entry.bytes += Buffer.byteLength(data, 'utf8')
-    while (entry.bytes > MAX_PENDING_INPUT_BYTES && entry.chunks.length > 1) {
-      const dropped = entry.chunks.shift()
-      if (dropped !== undefined) entry.bytes -= Buffer.byteLength(dropped, 'utf8')
-    }
-    this.pendingInput.set(nodeId, entry)
-  }
-
-  private flushBufferedInput(nodeId: string): void {
-    const entry = this.pendingInput.get(nodeId)
-    if (!entry) return
-    this.pendingInput.delete(nodeId)
-    for (const chunk of entry.chunks) this.deps.pty.writeInput(nodeId, chunk)
-  }
-
-  private dropBufferedInput(nodeId: string, reason: string): void {
-    if (!this.pendingInput.delete(nodeId)) return
-    const node = this.deps.db.getNode(nodeId)
-    if (node)
-      this.deps.pty.appendNotice(node, `\r\n[agent-studio] 唤醒失败：${reason}，未发送本次输入\r\n`)
+    return { ok: true }
   }
 }
 
