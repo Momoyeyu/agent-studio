@@ -2,11 +2,10 @@ import { useEffect, useId, useState } from 'react'
 import { Button, Field, Input, Modal } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
-import { pickInitialPresetId } from '../../preset-availability.ts'
+import { closeAndOpenPresetSettings, pickInitialPresetId } from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
-import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
-import { StartupCommandSection } from './StartupCommandSection.tsx'
+import { LaunchConfigWithAdvanced, useLaunchConfig } from './LaunchConfigFields.tsx'
 
 const TaskIdentityFields = ({
   nameId,
@@ -58,16 +57,17 @@ export const TaskDialog = ({
   onOpenChange,
   presets,
   onCreate,
+  onOpenPresetSettings,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   presets: CommandPreset[]
   onCreate: (input: TaskCreateInput) => Promise<void>
+  onOpenPresetSettings?: () => void
 }) => {
   const formId = useId()
   const nameId = useId()
   const rootNameId = useId()
-  const startupCmdId = useId()
   const [name, setName] = useState('')
   const [rootName, setRootName] = useState('worker')
   const { error, installHint, clearError, captureError } = useLaunchError()
@@ -80,7 +80,13 @@ export const TaskDialog = ({
     config
 
   const ime = useImeFormGuard(open)
-  const { markTouched } = useInitialPresetSelection({ open, presets, presetId, setPresetId })
+  const { onPresetChange } = useInitialPresetSelection({
+    open,
+    presets,
+    presetId,
+    setPresetId,
+    onUserSelect: clearError,
+  })
 
   useEffect(() => {
     if (!open) return
@@ -89,11 +95,6 @@ export const TaskDialog = ({
     setStartupCommand('')
     clearError()
   }, [open, setSessionId, setStartupCommand, clearError])
-
-  const handlePresetChange = () => {
-    markTouched()
-    clearError()
-  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -155,12 +156,14 @@ export const TaskDialog = ({
           onNameChange={setName}
           onRootNameChange={setRootName}
         />
-        <LaunchConfigFields presets={presets} config={config} onPresetChange={handlePresetChange} />
-        <StartupCommandSection
-          id={startupCmdId}
-          preset={config.selectedPreset}
-          value={config.startupCommand}
-          onChange={setStartupCommand}
+        <LaunchConfigWithAdvanced
+          presets={presets}
+          config={config}
+          onPresetChange={onPresetChange}
+          onOpenPresetSettings={closeAndOpenPresetSettings(
+            () => onOpenChange(false),
+            onOpenPresetSettings
+          )}
         />
         <CliInstallErrorAlert message={error} installHint={installHint} />
       </form>
