@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import {
@@ -34,6 +34,7 @@ const makeDir = (prefix: string) => {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const ac of aborters.splice(0)) ac.abort()
   for (const db of dbs.splice(0)) db.close()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -143,6 +144,71 @@ const writeClaudeFile = (
 }
 
 describe('BUG-F: peer expectedInitialSessionId reservation vs concurrent /clear', () => {
+  it.each([
+    { command: '/model sonnet', switches: false },
+    { command: '/help', switches: false },
+    { command: '/custom-alias', switches: false },
+    { command: '/clear', switches: true },
+    { command: '/resume', switches: true },
+    { command: '/fork', switches: true },
+    { command: '/compact', switches: true },
+    { command: '/clear', switches: false, filenameOnly: true },
+    { command: '/clear', switches: false, elapsed: 120_001 },
+  ])('uses scoped evidence for a same-cwd thread after $command ($switches)', ({
+    command,
+    switches,
+    filenameOnly,
+    elapsed,
+  }) => {
+    const { home, cwd } = setupClaudeHome()
+    const codexDir = join(home, 'sessions')
+    mkdirSync(codexDir)
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const { b } = seedTask(db, cwd)
+    db.updateNode(b.id, { preset_id: 'codex' })
+    const now = Date.now()
+    const ac = new AbortController()
+    aborters.push(ac)
+    const bLive = stubLive(b.id, {
+      abortCapture: ac,
+      startedAt: now - 60_000,
+      boundSessionId: SESS_B_OLD,
+      boundAt: now - 60_000,
+      hasCapturedSessionSinceStart: true,
+      capabilities: PUBLIC_CLI_CAPABILITIES.codex,
+    })
+    const arbiter = new SessionBindingArbiter(db, new Map([[b.id, bLive]]), () => '', vi.fn())
+    const handle = arbiter.startCapture(db.getNode(b.id)!, {
+      spec: PUBLIC_CLI_CAPABILITIES.codex?.session_capture,
+      brand: 'codex',
+      preset: { id: 'codex', command: 'codex', args: [], env: { CODEX_HOME: home } },
+      startedAt: bLive.startedAt,
+      initialSessionId: SESS_B_OLD,
+      signal: ac.signal,
+      getLiveRef: () => bLive,
+      isActive: () => !ac.signal.aborted,
+      trackModel: false,
+    })!
+    const noteSessionSignal = vi.fn(handle.noteSessionSignal)
+    bLive.sessionCapture = { ...handle, noteSessionSignal }
+
+    arbiter.recordSubmittedPrompt(bLive, command)
+    const file = join(codexDir, `rollout-2026-12-21T08-00-00-${SESS_C}.jsonl`)
+    const header = filenameOnly ? {} : { type: 'session_meta', payload: { id: SESS_C, cwd } }
+    writeFileSync(file, `${JSON.stringify(header)}\n`)
+    utimesSync(file, (now + 100) / 1000, (now + 100) / 1000)
+    if (elapsed) vi.spyOn(Date, 'now').mockReturnValue(bLive.pendingSwitchAt + elapsed)
+
+    expect(noteSessionSignal).toHaveBeenCalledOnce()
+    handle.flushNow()
+    const expectedId = switches ? SESS_C : SESS_B_OLD
+    expect(db.getNode(b.id)?.session_id).toBe(expectedId)
+    expect(bLive.boundSessionId).toBe(expectedId)
+    if (switches || !command.startsWith('/clear')) expect(bLive.pendingSwitchAt).toBe(0)
+    arbiter.stop(bLive)
+  })
+
   it('defers and marks S_C unavailable for B while provisional/live C expects --session-id S_C', () => {
     const now = Date.now()
     const cwd = makeDir('studio-bugf-arb-')

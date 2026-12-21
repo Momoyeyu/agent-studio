@@ -107,7 +107,7 @@ export class UserInputTracker {
     if (submittedDraft) {
       this.sessions.recordSubmittedPrompt(liveNode, submittedDraft)
     } else if (wasSlash) {
-      this.sessions.noteSessionSwitchSignal(liveNode)
+      this.sessions.noteSessionProbe(liveNode)
     }
     this.flushIfQueued(liveNode, FLUSH_AFTER_SUBMIT_MS)
   }
@@ -126,9 +126,9 @@ export class UserInputTracker {
   private trackKey(liveNode: LiveNode, data: string): 'submit' | 'clear' | null {
     if (!data || isTerminalProtocolReply(data) || isKittyKeyReleaseSeq(data)) return null
 
-    // Ctrl+N / Ctrl+X (OpenCode leader, new-session shortcuts) may start a fresh session.
+    // Shortcut prefixes can bring up a session picker. Probe without enabling weak claims.
     if (data.includes('\x0e') || data.includes('\x18') || isCtrlNSeq(data) || isCtrlXSeq(data)) {
-      this.sessions.noteSessionSwitchSignal(liveNode)
+      this.sessions.noteSessionProbe(liveNode)
     }
 
     const now = Date.now()

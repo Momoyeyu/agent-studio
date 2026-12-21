@@ -1,6 +1,12 @@
-import { join } from 'node:path'
-import { normalizePathKey, readFirstJsonLine, UUID_EXACT } from './fs.ts'
+import { basename, join } from 'node:path'
+import { normalizePathKey, readFirstJsonLine, sessionIdFromFile, UUID_EXACT } from './fs.ts'
 import type { SessionFileMeta, TranscriptSink } from './types.ts'
+
+export const codexThreadIdFromFilename = (file: string): string | null => {
+  if (!/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-/.test(basename(file))) return null
+  const id = sessionIdFromFile(file)
+  return UUID_EXACT.test(id) ? id : null
+}
 
 export const readCodexSessionMeta = (file: string): SessionFileMeta => {
   const { value, pending } = readFirstJsonLine(file)
@@ -33,6 +39,9 @@ export const readCodexSessionMeta = (file: string): SessionFileMeta => {
     pending,
   }
 }
+
+export const codexSessionIdForFile = (file: string): string =>
+  codexThreadIdFromFilename(file) ?? readCodexSessionMeta(file).id ?? sessionIdFromFile(file)
 
 export const locateCodexTranscripts = (root: string, sessionId: string, sink: TranscriptSink) => {
   sink.addGlob(join(root, '.codex', 'sessions', '**', `*${sessionId}*.jsonl`))

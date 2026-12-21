@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { resolveBrandForPreset, resolvePresetHomeRoots } from '../cli-roots.ts'
 import { locateAgyTranscripts } from './agy.ts'
 import { locateClaudeTranscripts } from './claude.ts'
-import { locateCodexTranscripts } from './codex.ts'
+import { codexSessionIdForFile, locateCodexTranscripts } from './codex.ts'
 import { createTranscriptSink, statOrNull } from './fs.ts'
 import { locateGeminiTranscripts } from './gemini.ts'
 import { locateKimiTranscripts } from './kimi.ts'
@@ -66,6 +66,7 @@ export const locateSessionTranscripts = (input: LocateSessionTranscriptsInput): 
   // Other brands keep discovery order so companion files (agy logs, Kimi context/wire) stay canonical.
   if (brand !== 'codex') return sink.found
   return sink.found
+    .filter((file) => codexSessionIdForFile(file) === sessionId)
     .map((file) => ({ file, mtimeMs: statOrNull(file)?.mtimeMs ?? -1 }))
     .sort((a, b) => b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file))
     .map((item) => item.file)

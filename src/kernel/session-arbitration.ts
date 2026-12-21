@@ -2,12 +2,24 @@ import { inferPresetFromStartupCommand } from '../shared/presets.ts'
 import { matchRecentSessionPrompt, type RecentPromptRecord } from '../shared/session-prompts.ts'
 import type { StudioDb } from './db.ts'
 import type { LiveNode } from './pty-types.ts'
-import { SESSION_SWITCH_WINDOW_MS } from './pty-types.ts'
+import { isPendingSessionSwitch, SESSION_SWITCH_WINDOW_MS } from './pty-types.ts'
 import type { SessionCaptureCandidate } from './session-capture.ts'
 
 const STARTUP_SESSION_BIND_WINDOW_MS = 8000
 const SESSION_CLOCK_SKEW_MS = 2000
 const EXPECTED_SESSION_GRACE_MS = 15000
+const SESSION_SWITCH_COMMANDS: Record<string, RegExp> = {
+  agy: /^(?:clear|new)$/,
+  claude: /^(?:clear|new|resume|fork|branch|compact)$/,
+  codex: /^(?:clear|new|resume|fork|compact)$/,
+  gemini: /^(?:clear|new|resume)$/,
+  kimi: /^(?:clear|new|resume)$/,
+  opencode: /^(?:clear|new|resume|sessions)$/,
+  qwen: /^(?:clear|new|resume)$/,
+}
+
+export const isSessionSwitchCommand = (brand: string | undefined, command: string): boolean =>
+  SESSION_SWITCH_COMMANDS[brand ?? '']?.test(command) === true
 
 export const RESUME_IN_PLACE_BRANDS = new Set(['agy', 'gemini', 'qwen', 'kimi', 'opencode'])
 export { STARTUP_SESSION_BIND_WINDOW_MS }
@@ -40,14 +52,11 @@ export const toSessionPeerState = (entry: LiveNode, brand: string): SessionPeerS
   recentPrompts: entry.recentPrompts,
 })
 
-const isPeerSwitchPending = (peer: SessionPeerState, now: number): boolean => {
-  if (!peer.boundSessionId || peer.lastSessionSignalAt <= 0) return false
-  const unsettled =
-    peer.pendingSwitchAt !== undefined
-      ? peer.pendingSwitchAt > 0
-      : peer.boundAt <= peer.lastSessionSignalAt
-  return unsettled && now - peer.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS
-}
+const peerSwitchAt = (peer: SessionPeerState): number =>
+  peer.pendingSwitchAt ?? (peer.boundAt <= peer.lastSessionSignalAt ? peer.lastSessionSignalAt : 0)
+
+const isPeerSwitchPending = (peer: SessionPeerState, now: number): boolean =>
+  Boolean(peer.boundSessionId) && isPendingSessionSwitch(peerSwitchAt(peer), now)
 
 const isPeerInitialPending = (
   peer: SessionPeerState,
@@ -70,7 +79,7 @@ const isPeerStartupResumePending = (peer: SessionPeerState, now: number): boolea
   Boolean(peer.boundSessionId) &&
   !peer.hasCapturedSessionSinceStart &&
   !RESUME_IN_PLACE_BRANDS.has(peer.brand) &&
-  peer.lastSessionSignalAt < peer.startedAt &&
+  !isPendingSessionSwitch(peerSwitchAt(peer), now) &&
   now - peer.startedAt < STARTUP_SESSION_BIND_WINDOW_MS
 
 export const isStartupResuming = (peer: SessionPeerState): boolean =>
@@ -119,7 +128,7 @@ const summarizePromptMatch = (
 ) => {
   const anchorSince = (peer: SessionPeerState) =>
     (isPeerSwitchPending(peer, now)
-      ? Math.max(peer.startedAt, peer.lastSessionSignalAt)
+      ? Math.max(peer.startedAt, peerSwitchAt(peer))
       : peer.startedAt) - SESSION_CLOCK_SKEW_MS
   const exclusivePrompts = (peer: SessionPeerState) =>
     peer.recentPrompts?.filter((item) => !item.autoRecovery)
@@ -174,7 +183,8 @@ const deferByPrompts = (
 const hasExclusiveUserPrompt = (
   self: SessionPeerState,
   peers: readonly SessionPeerState[],
-  userPrompts: readonly string[] | undefined
+  userPrompts: readonly string[] | undefined,
+  since = self.startedAt - SESSION_CLOCK_SKEW_MS
 ): boolean => {
   if (!userPrompts || userPrompts.length === 0) return false
   const exclusive = (peer: SessionPeerState) =>
@@ -186,11 +196,7 @@ const hasExclusiveUserPrompt = (
   ) {
     return false
   }
-  return matchRecentSessionPrompt(
-    userPrompts,
-    exclusive(self),
-    self.startedAt - SESSION_CLOCK_SKEW_MS
-  )
+  return matchRecentSessionPrompt(userPrompts, exclusive(self), since)
 }
 
 const isSelfEmittedCandidate = (candidate: SessionCaptureCandidate): boolean =>
@@ -201,7 +207,7 @@ const shouldDeferWithoutPeers = (
   selfSwitch: boolean,
   candidate: SessionCaptureCandidate
 ): boolean => {
-  const anchor = selfSwitch ? self.lastSessionSignalAt : self.startedAt
+  const anchor = selfSwitch ? peerSwitchAt(self) : self.startedAt
   if (candidate.mtimeMs < anchor - SESSION_CLOCK_SKEW_MS) return true
   if (!self.boundSessionId || selfSwitch) return false
   // A bound node never adopts an unrelated file on mtime alone, even with no live peers:
@@ -273,7 +279,11 @@ export const shouldDeferSameCwdSessionCandidate = (
   // Deterministic fresh launches (--session-id <uuid>) only claim their own transcript while
   // waiting for the initial bind; if a wrapper dropped the flag, fall back to exclusive user
   // prompt proof after the grace window, never to directory mtime.
-  if (self.expectedInitialSessionId && selfInitial && self.lastSessionSignalAt <= self.startedAt) {
+  if (
+    self.expectedInitialSessionId &&
+    selfInitial &&
+    !isPendingSessionSwitch(peerSwitchAt(self), now)
+  ) {
     if (candidate.id === self.expectedInitialSessionId) return false
     if (now - self.startedAt >= EXPECTED_SESSION_GRACE_MS && peers.length > 0) {
       return !hasExclusiveUserPrompt(self, peers, candidate.userPrompts)
@@ -285,6 +295,15 @@ export const shouldDeferSameCwdSessionCandidate = (
   if (candidate.parentId) {
     if (candidate.parentId === self.boundSessionId) return false
     if (peers.some((peer) => peer.boundSessionId === candidate.parentId)) return true
+  }
+
+  if (candidate.filenameOnly) {
+    return !hasExclusiveUserPrompt(
+      self,
+      peers,
+      candidate.userPrompts,
+      Math.max(self.startedAt - SESSION_CLOCK_SKEW_MS, now - SESSION_SWITCH_WINDOW_MS)
+    )
   }
 
   if (peers.length === 0) return shouldDeferWithoutPeers(self, selfSwitch, candidate)
@@ -318,7 +337,7 @@ export const shouldDeferSameCwdSessionCandidate = (
   // Terminal output can echo another node's resume hint; in a shared cwd, only verified files bind.
   if (candidate.source === 'stdout') return true
   if (selfSwitch) {
-    if (candidate.mtimeMs < self.lastSessionSignalAt - SESSION_CLOCK_SKEW_MS) return true
+    if (candidate.mtimeMs < peerSwitchAt(self) - SESSION_CLOCK_SKEW_MS) return true
   } else if (candidate.mtimeMs < self.startedAt - SESSION_CLOCK_SKEW_MS) {
     return true
   }

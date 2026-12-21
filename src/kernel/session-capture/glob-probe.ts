@@ -2,7 +2,7 @@ import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { extractSessionUserPrompts } from '../../shared/session-prompts.ts'
 import { isAgyConversationInternal } from './agy.ts'
 import type { ClaudeLineageTracker } from './claude.ts'
-import { readCodexSessionMeta } from './codex.ts'
+import { codexSessionIdForFile, readCodexSessionMeta } from './codex.ts'
 import { listFilesMatching, sessionIdFromFile } from './fs.ts'
 import { chatFileMatchesProject, readChatSessionMeta } from './gemini.ts'
 import { readKimiSessionDirAndCwd } from './kimi.ts'
@@ -62,7 +62,7 @@ const readSessionPromptSample = (file: string, brand: string): string[] => {
 
 export const sessionIdForBoundFile = (brand: string, file: string): string => {
   if (brand === 'kimi') return readKimiSessionDirAndCwd(file).id
-  if (brand === 'codex') return readCodexSessionMeta(file).id ?? sessionIdFromFile(file)
+  if (brand === 'codex') return codexSessionIdForFile(file)
   if (brand === 'gemini' || brand === 'qwen') {
     return readChatSessionMeta(file).id ?? sessionIdFromFile(file)
   }
@@ -92,7 +92,7 @@ export const createPromptSampler = (brand: string, enabled: boolean) => {
 type FileInspection =
   | { kind: 'retry' }
   | { kind: 'skip' }
-  | { kind: 'candidate'; id: string; parentId: string | null }
+  | { kind: 'candidate'; id: string; parentId: string | null; filenameOnly?: boolean }
 
 const inspectChatMeta = (
   meta: SessionFileMeta,
@@ -127,7 +127,10 @@ export const inspectSessionFile = (
     return { kind: 'candidate', id: sessionIdFromFile(file), parentId: null }
   }
   if (brand === 'codex') {
-    return inspectChatMeta(readCodexSessionMeta(file), file, normalizedCwd)
+    const meta = readCodexSessionMeta(file)
+    const inspected = inspectChatMeta(meta, file, normalizedCwd)
+    if (inspected.kind === 'candidate' && !meta.id) inspected.filenameOnly = true
+    return inspected
   }
   if (brand === 'gemini' || brand === 'qwen') {
     const meta = readChatSessionMeta(file)
@@ -214,12 +217,12 @@ interface CollectState {
 const evaluateCandidate = (
   ctx: GlobProbeContext,
   file: string,
-  id: string,
-  parentId: string | null,
+  inspected: Extract<FileInspection, { kind: 'candidate' }>,
   mtimeMs: number,
   state: CollectState
 ): boolean => {
   const { brand, hooks } = ctx
+  const { id, parentId, filenameOnly } = inspected
   const captured = ctx.getCaptured()
   let lineageMatch = false
   if (brand === 'codex') {
@@ -263,6 +266,7 @@ const evaluateCandidate = (
     sharedLineageMatch: peerLineage?.sharedLineageMatch ?? false,
     parentId,
     userPrompts: ctx.readPrompts(file, mtimeMs),
+    filenameOnly,
     source: 'file',
   }
   if (hooks.shouldDeferNewSession?.(candidate)) {
@@ -307,7 +311,7 @@ const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
       markSeen(file, mtimeMs)
       return false
     }
-    const { id, parentId } = inspected
+    const { id } = inspected
     const captured = ctx.getCaptured()
     // Codex keeps the logical thread_id across `codex resume` while writing a new rollout file;
     // track the newest rollout as the bound file rather than treating the thread as unavailable.
@@ -333,7 +337,7 @@ const collectAcceptedFiles = (ctx: GlobProbeContext, fresh: boolean) => {
       markSeen(file, mtimeMs)
       return false
     }
-    return evaluateCandidate(ctx, file, id, parentId, mtimeMs, state)
+    return evaluateCandidate(ctx, file, inspected, mtimeMs, state)
   }
 
   for (const pat of ctx.patterns) {

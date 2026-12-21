@@ -341,7 +341,7 @@ export class PtyInputController {
     )
     for (const encoded of steps) {
       if (isCtrlNSeq(encoded) || isCtrlXSeq(encoded)) {
-        this.sessions.noteSessionSwitchSignal(liveNode)
+        this.sessions.noteSessionProbe(liveNode)
       }
       if (isCtrlXSeq(encoded)) {
         liveNode.pendingCtrlXAt = Date.now()

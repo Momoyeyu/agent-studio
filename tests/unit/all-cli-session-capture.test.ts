@@ -19,6 +19,7 @@ import {
   type SessionPeerState,
   shouldDeferSameCwdSessionCandidate,
 } from '../../src/kernel/pty-manager.ts'
+import { inspectSessionFile } from '../../src/kernel/session-capture/glob-probe.ts'
 import {
   locateSessionTranscripts,
   readFirstJsonLine,
@@ -69,6 +70,20 @@ afterEach(() => {
 })
 
 describe('Codex session capture', () => {
+  it('uses the thread part of a dual rollout name when metadata has no usable ID', () => {
+    const cwd = makeDir('studio-codex-dual-')
+    const threadId = '01a1ce4e-1111-4111-8111-111111111111'
+    const rolloutId = '01a1ce4e-aaaa-4111-8111-aaaaaaaaaaaa'
+    const file = join(cwd, `rollout-2026-12-10T10-00-00-${threadId}_${rolloutId}.jsonl`)
+    for (const head of ['{}\n', 'x'.repeat(1024 * 1024)]) {
+      writeFileSync(file, head)
+      expect(inspectSessionFile('codex', file, cwd)).toMatchObject({
+        kind: 'candidate',
+        id: threadId,
+      })
+    }
+  })
+
   it('extracts the thread UUID (not the rollout UUID) from dual-UUID rollouts, skips subagents, and follows /fork + /clear', () => {
     const home = makeDir('studio-codex-home-')
     const codexHome = join(home, 'codex-home')
@@ -163,6 +178,14 @@ describe('Codex session capture', () => {
         sessionId: clearThread,
       })
       expect(located.some((f) => f.includes(`${clearThread}_${clearRollout}`))).toBe(true)
+      expect(
+        locateSessionTranscripts({
+          brand: 'codex',
+          preset: makePreset('codex', { CODEX_HOME: codexHome }),
+          cwd: workspace,
+          sessionId: clearRollout,
+        })
+      ).toEqual([])
     } finally {
       controller.abort()
       handle.stop()

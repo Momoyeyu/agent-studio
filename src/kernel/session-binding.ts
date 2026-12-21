@@ -8,12 +8,14 @@ import type { PtyLifecycle } from './pty-lifecycle.ts'
 import {
   clearTimer,
   isCurrentLiveNode,
+  isPendingSessionSwitch,
   type LiveNode,
   type LiveNodeLookup,
   SESSION_SWITCH_WINDOW_MS,
 } from './pty-types.ts'
 import {
   collectDbSameCwdPeers,
+  isSessionSwitchCommand,
   type SessionPeerState,
   shouldDeferSameCwdSessionCandidate,
   toSessionPeerState,
@@ -99,9 +101,7 @@ export class SessionBindingArbiter {
     return this.provisional.has(nodeId)
   }
 
-  noteSessionSwitchSignal(liveNode: LiveNode): void {
-    liveNode.lastSessionSignalAt = Date.now()
-    liveNode.pendingSwitchAt = liveNode.lastSessionSignalAt
+  noteSessionProbe(liveNode: LiveNode): void {
     liveNode.sessionCapture?.noteSessionSignal()
     clearTimer(liveNode, 'sessionFlushTimer')
     liveNode.sessionFlushTimer = setTimeout(() => {
@@ -138,12 +138,14 @@ export class SessionBindingArbiter {
     const now = Date.now()
     liveNode.lastPromptSubmitAt = now
     const normalized = normalizeSessionPromptText(rawText)
-    const trimmed = rawText.trimStart()
-    if (trimmed.startsWith('/') || normalized.startsWith('/')) {
-      if (/^\/model(?:\s|$)/i.test(trimmed) || /^\/model(?:\s|$)/i.test(normalized)) {
-        this.models.noteModelCommand(liveNode.nodeId, now)
+    if (normalized.startsWith('/')) {
+      const command = normalized.slice(1).split(' ', 1)[0] ?? ''
+      if (command.toLowerCase() === 'model') this.models.noteModelCommand(liveNode.nodeId, now)
+      if (isSessionSwitchCommand(liveNode.capabilities?.brand, command)) {
+        liveNode.lastSessionSignalAt = now
+        liveNode.pendingSwitchAt = now
       }
-      this.noteSessionSwitchSignal(liveNode)
+      this.noteSessionProbe(liveNode)
     } else if (normalized.length >= 2) {
       liveNode.sessionCapture?.noteSessionSignal()
       liveNode.recentPrompts.push({
@@ -155,17 +157,16 @@ export class SessionBindingArbiter {
         .filter((item) => now - item.submittedAt < SESSION_SWITCH_WINDOW_MS)
         .slice(-RECENT_PROMPT_LIMIT)
     }
-    if (!liveNode.hasCapturedSessionSinceStart || liveNode.pendingSwitchAt > 0) {
-      clearTimer(liveNode, 'promptProbeTimer')
-      liveNode.promptProbeTimer = setTimeout(() => {
-        liveNode.promptProbeTimer = null
-        if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
-        if (!liveNode.hasCapturedSessionSinceStart || liveNode.pendingSwitchAt > 0) {
-          liveNode.sessionCapture?.flushNow()
-        }
-      }, 900)
-      liveNode.promptProbeTimer.unref?.()
-    }
+    const needsProbe = () =>
+      !liveNode.hasCapturedSessionSinceStart || isPendingSessionSwitch(liveNode.pendingSwitchAt)
+    if (!needsProbe()) return
+    clearTimer(liveNode, 'promptProbeTimer')
+    liveNode.promptProbeTimer = setTimeout(() => {
+      liveNode.promptProbeTimer = null
+      if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
+      if (needsProbe()) liveNode.sessionCapture?.flushNow()
+    }, 900)
+    liveNode.promptProbeTimer.unref?.()
   }
 
   resolveInitialSessionId(node: AgentNode): string | null {
@@ -213,10 +214,7 @@ export class SessionBindingArbiter {
         this.shouldDeferSessionCandidate(nodeId, node.cwd, candidate),
       checkPeerLineage: (file) => this.inspectPeerLineage(nodeId, node.cwd, file),
       onClaimedCandidate: (sessionId) => this.claims.notifyClaimedSession(nodeId, sessionId),
-      hasResumeSignal: () => {
-        const entry = options.getLiveRef()
-        return Boolean(entry && entry.lastSessionSignalAt >= entry.startedAt)
-      },
+      hasResumeSignal: () => isPendingSessionSwitch(options.getLiveRef()?.pendingSwitchAt ?? 0),
       hasModelCommandSignal: () => this.models.hasModelCommandSignal(nodeId),
       onCapture: (sessionId, file) => {
         if (isEntryActive())
