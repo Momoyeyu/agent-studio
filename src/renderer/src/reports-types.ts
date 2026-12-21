@@ -105,6 +105,7 @@ export const findFirstUnreadReportId = (
   lastReadByTask: Readonly<Record<string, number | null>>
 ): string | null => {
   for (const userReport of userReports) {
+    if (!Object.hasOwn(lastReadByTask, userReport.task_id)) continue
     const threshold = lastReadByTask[userReport.task_id] ?? 0
     if (userReport.created_at > threshold) return userReport.id
   }

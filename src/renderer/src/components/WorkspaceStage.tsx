@@ -10,6 +10,7 @@ import type {
   RecoveryStatus,
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
+import { useAutoMarkRead } from '../hooks/useAutoMarkRead.ts'
 import { useNodeView } from '../node-view-store.ts'
 import {
   releaseSessionConflictFromBanner,
@@ -232,6 +233,7 @@ const StageBanners = ({
 }
 
 interface WorkspaceStageProps {
+  visible: boolean
   node: AgentNode | null
   nodes: AgentNode[]
   handoff: NodeHandoffState | undefined
@@ -258,6 +260,7 @@ interface WorkspaceStageProps {
 }
 
 export const WorkspaceStage = memo(function WorkspaceStage({
+  visible,
   node,
   nodes,
   handoff,
@@ -284,6 +287,7 @@ export const WorkspaceStage = memo(function WorkspaceStage({
 }: WorkspaceStageProps) {
   const nodeId = node?.id ?? null
   const { view, setView } = useNodeView()
+  useAutoMarkRead(node, visible ? view : null)
   const diff = useDiffStore(nodeId)
   const terminalWrapRef = useRef<HTMLDivElement | null>(null)
   const chatWrapRef = useRef<HTMLDivElement | null>(null)

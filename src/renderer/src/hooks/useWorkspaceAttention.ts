@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { StudioStore } from '../store.ts'
 import { buildProjectAttentionMap, buildTaskAttentionMap } from '../workspace-badges.ts'
 
@@ -13,16 +13,9 @@ export const useWorkspaceAttention = (store: StudioStore) => {
     reportsLastReadByTask,
     refreshReports,
   } = store
-  const hydratedRef = useRef<Set<string>>(new Set())
-
-  // Hydrate each task's report cache once; subsequent updates arrive via `reports` events.
   useEffect(() => {
     if (!ready) return
-    for (const task of allTasks) {
-      if (hydratedRef.current.has(task.id)) continue
-      hydratedRef.current.add(task.id)
-      void refreshReports(task.id)
-    }
+    for (const task of allTasks) void refreshReports(task.id, true)
   }, [ready, allTasks, refreshReports])
 
   const unreadByTask = useMemo(() => {

@@ -12,7 +12,6 @@ import type {
 import { api } from './api.ts'
 import { onKernelReconnect } from './bridge/runtime.ts'
 import { reconcileStoredChatDrafts, syncChatDraftsAfterReconnect } from './chat-draft-storage.ts'
-import { useAutoMarkRead } from './hooks/useAutoMarkRead.ts'
 import { forgetChatNode } from './store-chat.ts'
 import {
   applyCliInstallEvent,
@@ -333,11 +332,6 @@ export const useStudioStore = () => {
     })
   }, [ready, tasks.length])
 
-  useEffect(() => {
-    if (!ready || !selectedTaskId) return
-    void refreshReports(selectedTaskId)
-  }, [ready, selectedTaskId, refreshReports])
-
   const projectTasks = useScopedCollection(tasks, selectedProjectId, matchesProject)
   const taskNodes = useScopedCollection(nodes, selectedTaskId, matchesTask)
   const liveAgentCount = useMemo(
@@ -356,7 +350,6 @@ export const useStudioStore = () => {
   }
 
   useSelectionSync(ready, projects, tasks, nodes, selection, memory)
-  useAutoMarkRead(nodes)
 
   const actions = useSelectionActions(
     collectionsRef,

@@ -3,7 +3,7 @@ import { type RefObject, useCallback, useEffect, useMemo, useRef } from 'react'
 import { Button, EmptyState } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import { clearReadSurface, setReadSurface } from '../../read-state.ts'
+import { clearReadSurface } from '../../read-state.ts'
 import {
   acquireChatSubscription,
   getChatDraftSnapshot,
@@ -29,7 +29,6 @@ type NodeChatState = ReturnType<typeof useChatStore>
 const useChatSubscriptionLifecycle = (nodeId: string) => {
   useEffect(() => {
     acquireChatSubscription(nodeId)
-    setReadSurface(nodeId, 'chat', true)
     return () => {
       clearReadSurface(nodeId, 'chat')
       releaseChatSubscription(nodeId)
@@ -246,6 +245,7 @@ export const ChatView = ({
     items: chat.items,
     echoes: chat.echoes,
     fallbackScreen: chat.fallbackScreen,
+    readable: !chat.loading && (chat.items.length > 0 || Boolean(chat.fallbackScreen)),
     loading: chat.loading,
     turnActive,
     hasMore: chat.hasMore,

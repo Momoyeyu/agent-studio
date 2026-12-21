@@ -38,8 +38,13 @@ export const subscribeReadSurface = (listener: () => void): (() => void) => {
   }
 }
 
-export const isNodeVisibleAtBottom = (nodeId: string): boolean =>
-  activeSurface?.nodeId === nodeId && activeSurface.atBottom
+export const isNodeVisibleAtBottom = (nodeId: string, view?: ReadSurfaceView): boolean =>
+  activeSurface?.nodeId === nodeId &&
+  (!view || activeSurface.view === view) &&
+  activeSurface.atBottom
+
+export const isReadWindowActive = (): boolean =>
+  document.visibilityState === 'visible' && document.hasFocus()
 
 export const findVisibleUnreadNode = <T extends { id: string; unread_count: number }>(
   nodes: readonly T[],

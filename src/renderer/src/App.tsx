@@ -58,7 +58,7 @@ export const App = () => {
     taskId: selection.task?.id ?? null,
     scope: panels.reportsScope,
     projectTaskIds,
-    panelOpen: panels.reportsPanelOpen,
+    panelVisible: Boolean(selection.task) && panels.reportsPanelOpen && !settings.settingsOpen,
     reportsByTask: store.reportsByTask,
     reportsLastReadByTask: store.reportsLastReadByTask,
     refreshReports: store.refreshReports,
