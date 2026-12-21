@@ -12,6 +12,7 @@ import {
 import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { loadDefaultTauriHost } from '../../bridge/tauri-host.ts'
+import { nodeViewShortcutLabel } from '../../node-view-store.ts'
 import { formatNotificationPermissionHint } from '../../release-identity-ui.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
 import { SettingGroup } from './SettingGroup.tsx'
@@ -31,9 +32,8 @@ const DefaultNodeViewGroup = () => {
   return (
     <SettingGroup caption="工作区视图">
       <SettingRow
-        controlId="setting-default-node-view"
         title="默认视图"
-        description="全局切换工作区的对话 / 终端视图，也可通过顶栏或 ⌘⇧J / Ctrl+Shift+J 切换。"
+        description={`全局切换工作区的对话 / 终端视图，也可通过顶栏或 ${nodeViewShortcutLabel(api.platform)} 切换。`}
         control={
           <SegmentedControl
             size="sm"
@@ -256,8 +256,8 @@ export const GeneralSection = ({
                   data-testid="skill-settings-install"
                   onClick={() => void installSkill()}
                 >
-                  {renderInstallIcon(healthy, syncFailed)}
-                  {installLabel(healthy, syncFailed, installed)}
+                  {!installing && renderInstallIcon(healthy, syncFailed)}
+                  {installing ? '同步中…' : installLabel(healthy, syncFailed, installed)}
                 </Button>
               </>
             }
