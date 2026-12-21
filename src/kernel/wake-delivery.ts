@@ -9,6 +9,7 @@ import type { StudioDb } from './db.ts'
 import { findSessionOwnerConflict } from './db-session-guard.ts'
 import type { SubmitPromptOutcome } from './interrupt-delivery.ts'
 import type { SubmitPromptOptions } from './pty-input.ts'
+import type { PtyManagerEvents } from './pty-types.ts'
 import { readRpcErrorFields } from './rpc-error.ts'
 
 const MAX_PENDING_INPUT_BYTES = 4096
@@ -58,6 +59,7 @@ export interface WakeDeliveryDeps {
   db: StudioDb
   pty: WakePty
   emitNodes: (taskId: string) => void
+  onInputRejected?: PtyManagerEvents['onInputRejected']
   onSessionIssue?: (nodeId: string, issue: SessionIssue, holderName?: string) => void
 }
 
@@ -219,6 +221,8 @@ export class WakeDelivery {
     }
     try {
       let outcome: SubmitPromptOutcome | undefined
+      let queued = false
+      let failedReason: string | undefined
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct: fromNode === null && kind !== 'system',
         interrupt: interrupt === true,
@@ -226,17 +230,23 @@ export class WakeDelivery {
           db.setMessageDelivery(messageId, 'delivered')
           this.deps.emitNodes(target.task_id)
         },
-        onFailed: () => {
+        onFailed: (error) => {
+          const partial = readRpcErrorFields(error).code === 'pasted_before_blocker'
+          if (!queued) {
+            failedReason = partial ? 'pasted_before_blocker' : errorMessage(error)
+            return
+          }
           db.setMessageDelivery(messageId, 'failed')
+          if (partial) this.deps.onInputRejected?.(target.id, '已贴未提交，请检查终端')
           this.deps.emitNodes(target.task_id)
         },
         onOutcome: (next) => {
           outcome = next
         },
       })
-      if (outcome?.reason === 'pasted_before_blocker') {
+      if (failedReason || outcome?.reason === 'pasted_before_blocker') {
         db.setMessageDelivery(messageId, 'failed')
-        return result('failed', outcome.reason, interrupt ? 'blocked' : undefined)
+        return result('failed', failedReason ?? outcome?.reason, interrupt ? 'blocked' : undefined)
       }
       // A still-busy interrupt falls back to the CLI's own queue: the PTY already has the bytes,
       // so Studio records it delivered while the RPC result honestly reports queued/still_busy.
@@ -245,9 +255,13 @@ export class WakeDelivery {
       }
       const interruptOutcome = interrupt ? toInterruptOutcome(delivery, outcome) : undefined
       if (delivery === 'delivered') return result('delivered', undefined, interruptOutcome)
+      queued = true
       return result('queued', outcome?.reason ?? 'user_typing', interruptOutcome)
     } catch (error) {
       db.setMessageDelivery(messageId, 'failed')
+      if (readRpcErrorFields(error).code === 'pasted_before_blocker') {
+        return result('failed', 'pasted_before_blocker', interrupt ? 'blocked' : undefined)
+      }
       return result('failed', errorMessage(error))
     }
   }
@@ -287,6 +301,12 @@ export class WakeDelivery {
         : describeWakeFailure(woke.reason)
       const node = this.deps.db.getNode(nodeId)
       if (node) {
+        if (batch.bytes > MAX_PENDING_INPUT_BYTES) {
+          this.deps.onInputRejected?.(
+            nodeId,
+            `唤醒期间输入超过 ${MAX_PENDING_INPUT_BYTES} 字节，未发送本次输入`
+          )
+        }
         this.deps.pty.appendNotice(
           node,
           `\r\n[agent-studio] 唤醒失败：${reason}，未发送本次输入\r\n`

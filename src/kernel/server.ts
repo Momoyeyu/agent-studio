@@ -209,6 +209,7 @@ const shouldDeliverEvent = (
     case 'tasks':
     case 'recovery':
     case 'cli_install':
+    case 'input_rejected':
       return false
     default:
       return true

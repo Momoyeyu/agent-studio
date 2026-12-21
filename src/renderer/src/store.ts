@@ -155,6 +155,15 @@ interface StudioSubscriptionOptions {
   onReconnectHydrated?: (tasks: Task[]) => void
 }
 
+const createStudioListeners = () => ({
+  terminal: createListenerSet<[nodeId: string, data: string, endOffset: number, bootId?: string]>(),
+  handoff: createListenerSet<[handoff: NodeHandoffState]>(),
+  escalated: createListenerSet<[interaction: NodeInteractionState]>(),
+  nodeLifecycle: createListenerSet<[nodeId: string, live: boolean | null]>(),
+  draftRestored: createListenerSet<[payload: DraftRestoredPayload]>(),
+  inputRejected: createListenerSet<[nodeId: string, message: string]>(),
+})
+
 const useStudioSubscription = ({
   syncPrunedMemory,
   pruneReportsForTasks,
@@ -175,14 +184,7 @@ const useStudioSubscription = ({
 
   const collectionsRef = useRef<StoreCollections>(createStoreCollections())
   const recoveryRevRef = useRef(0)
-  const [listeners] = useState(() => ({
-    terminal:
-      createListenerSet<[nodeId: string, data: string, endOffset: number, bootId?: string]>(),
-    handoff: createListenerSet<[handoff: NodeHandoffState]>(),
-    escalated: createListenerSet<[interaction: NodeInteractionState]>(),
-    nodeLifecycle: createListenerSet<[nodeId: string, live: boolean | null]>(),
-    draftRestored: createListenerSet<[payload: DraftRestoredPayload]>(),
-  }))
+  const [listeners] = useState(createStudioListeners)
   const { recoveryStatus, setRecoveryStatus, ...recoveryActions } =
     useRecoveryActions(recoveryRevRef)
 
@@ -202,17 +204,16 @@ const useStudioSubscription = ({
         recoveryRevRef.current += 1
       },
       notifyCliInstall: applyCliInstallEvent,
-      notifyHandoff: (handoff) => listeners.handoff.notify(handoff),
-      notifyInteractionEscalated: (interaction) => listeners.escalated.notify(interaction),
+      notifyHandoff: listeners.handoff.notify,
+      notifyInteractionEscalated: listeners.escalated.notify,
       notifyTerminal: (nodeId, data, endOffset, bootId) => {
         if (bootId) setKernelBootId((prev) => (prev === bootId ? prev : bootId))
         listeners.terminal.notify(nodeId, data, endOffset, bootId)
       },
-      notifyNodeLifecycle: (nodeId, live) => listeners.nodeLifecycle.notify(nodeId, live),
-      notifyDraftRestored: (payload) => listeners.draftRestored.notify(payload),
-      refreshReports: (taskId) => {
-        void refreshReports(taskId)
-      },
+      notifyNodeLifecycle: listeners.nodeLifecycle.notify,
+      notifyDraftRestored: listeners.draftRestored.notify,
+      notifyInputRejected: listeners.inputRejected.notify,
+      refreshReports,
       pruneReportsForTasks,
       syncPrunedMemory,
     }
@@ -248,6 +249,7 @@ const useStudioSubscription = ({
     onInteractionEscalated: listeners.escalated.subscribe,
     onNodeLifecycle: listeners.nodeLifecycle.subscribe,
     onDraftRestored: listeners.draftRestored.subscribe,
+    onInputRejected: listeners.inputRejected.subscribe,
     notifyNodeLifecycle: listeners.nodeLifecycle.notify,
     collectionsRef,
     setTasks,

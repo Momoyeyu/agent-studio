@@ -7,6 +7,7 @@ export interface UseWorkspaceToastsOptions {
   nodes: AgentNode[]
   onHandoffEvent: (listener: (handoff: NodeHandoffState) => void) => () => void
   onInteractionEscalated: (listener: (interaction: NodeInteractionState) => void) => () => void
+  onInputRejected: (listener: (nodeId: string, message: string) => void) => () => void
 }
 
 export const useWorkspaceToasts = ({
@@ -14,10 +15,18 @@ export const useWorkspaceToasts = ({
   nodes,
   onHandoffEvent,
   onInteractionEscalated,
+  onInputRejected,
 }: UseWorkspaceToastsOptions) => {
   const notifiedHandoffsRef = useRef(new Set<string>())
   const nodesRef = useRef(nodes)
   nodesRef.current = nodes
+
+  useEffect(() => {
+    return onInputRejected((nodeId, message) => {
+      const name = nodesRef.current.find((node) => node.id === nodeId)?.name ?? nodeId
+      toast.error(`${name} · ${message}`)
+    })
+  }, [onInputRejected, toast])
 
   useEffect(() => {
     return onHandoffEvent((handoff: NodeHandoffState) => {

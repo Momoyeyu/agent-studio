@@ -247,6 +247,8 @@ export const bootstrapKernel = async (
       onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
       onDraftRestored: (nodeId, taskId, chars) =>
         bus.broadcast({ type: 'draft_restored', node_id: nodeId, task_id: taskId, chars }),
+      onInputRejected: (nodeId, message) =>
+        bus.broadcast({ type: 'input_rejected', node_id: nodeId, message }),
       onTerminalResize: () => initialViewport.notifyResize(),
       onSessionIssue: (nodeId, issue, holderName) =>
         service.handleSessionIssue(nodeId, issue, holderName),

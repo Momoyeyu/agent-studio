@@ -77,6 +77,7 @@ export const App = () => {
     nodes: store.nodes,
     onHandoffEvent: store.onHandoffEvent,
     onInteractionEscalated: store.onInteractionEscalated,
+    onInputRejected: store.onInputRejected,
   })
 
   const actions = useWorkspaceActions({
