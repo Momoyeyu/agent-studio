@@ -138,6 +138,11 @@ describe('probeComposerDraft', () => {
     expect(probeComposerDraft(term)).toEqual({ hasDraft: true, reason: 'queued' })
   })
 
+  it('ignores prose mentioning queued work above an empty composer', async () => {
+    const term = await render(boxedComposer([pad(' ❯ ')], { above: ['⏺ The job is queued.'] }))
+    expect(probeComposerDraft(term)).toEqual({ hasDraft: false })
+  })
+
   it('ignores the right box border on multi-line composers and detects CJK/emoji input', async () => {
     const borderOnly = await render(boxedComposer([pad(' ❯ '), pad('   ')]))
     expect(probeComposerDraft(borderOnly)).toEqual({ hasDraft: false })

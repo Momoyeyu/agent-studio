@@ -40,6 +40,7 @@ import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
+import { stableInteractionKey } from './interaction-labels.ts'
 import {
   backfillStaticNodeModels,
   detectStaticNodeModel,
@@ -79,24 +80,6 @@ import { inspectManagedWorktrees } from './worktree-manager.ts'
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
 
 export { MAX_USER_REPORT_BODY_BYTES, MAX_USER_REPORT_TITLE_LENGTH }
-
-const stableInteractionKey = (
-  match: Pick<NodeInteractionState, 'kind' | 'label' | 'excerpt'>
-): string => {
-  const normalized = match.excerpt
-    .split('\n')
-    .map((line) =>
-      line
-        .replace(/^\s*[│┃]\s*/, '')
-        .replace(/\s*[│┃]\s*$/, '')
-        .replace(/^\s*[❯›➤●○◉▸▶>]\s+/, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
-    .filter((line) => line.length > 0 && !/^[╭╮╰╯┌┐└┘─━\s]+$/.test(line))
-    .join('\n')
-  return `${match.kind}\n${match.label}\n${normalized}`
-}
 
 export class StudioService {
   private readonly interactions = new Map<string, NodeInteractionState>()
@@ -286,8 +269,19 @@ export class StudioService {
     }
   }
 
-  handleInteractionChange(nodeId: string, detected: InteractivePromptMatch | null) {
+  handleInteractionChange(
+    nodeId: string,
+    detected: InteractivePromptMatch | null,
+    previous?: InteractivePromptMatch | null
+  ) {
     if (!detected) {
+      const current = this.interactions.get(nodeId)
+      if (
+        previous &&
+        current?.escalated_to_user &&
+        this.activeInteractionKeys.get(nodeId) !== stableInteractionKey(previous)
+      )
+        return
       this.clearInteractionState(nodeId)
       return
     }

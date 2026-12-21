@@ -244,7 +244,7 @@ export const bootstrapKernel = async (
           boot_id: pty.kernelBootId,
         }),
       onNodesChanged: bus.events.nodes,
-      onInteractionChange: (nodeId, detected) => service.handleInteractionChange(nodeId, detected),
+      onInteractionChange: (...args) => service.handleInteractionChange(...args),
       onDraftRestored: (nodeId, taskId, chars) =>
         bus.broadcast({ type: 'draft_restored', node_id: nodeId, task_id: taskId, chars }),
       onInputRejected: (nodeId, message) =>

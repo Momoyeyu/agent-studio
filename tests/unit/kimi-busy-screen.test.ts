@@ -422,6 +422,23 @@ const expectBusy = (frame: string, label: string) => {
 describe('Kimi Agent Swarm busy detection', () => {
   const kimi = PUBLIC_CLI_CAPABILITIES.kimi ?? null
 
+  it('ignores a historical spinner before Worked for and detects one after it', () => {
+    const spinner = '  ⠋ Running…'
+    const done = '  Worked for 2m 10s · done 3:00 PM'
+    const frame = (above: string[]) =>
+      swarmScreen({
+        above,
+        panel: false,
+        status: '  Never Ask  model',
+      })
+    expect(analyzeRenderedScreen(frame([spinner, done]), kimi)).toEqual({
+      prompt: null,
+      busy: false,
+      ready: true,
+    })
+    expectBusy(frame([done, spinner]), 'live spinner after the previous completion')
+  })
+
   it('treats the user screenshot swarm frame as busy (running), never idle', () => {
     expectBusy(swarmScreen({ progress: `  🌔 Working…  ${'─'.repeat(40)}` }), 'screenshot ─ bar')
     expectBusy(swarmScreen({ progress: `  🌘 Working…  ${'━'.repeat(40)}` }), 'live ━ bar')
