@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import {
@@ -205,7 +206,25 @@ describe('User reports persistence & contracts', () => {
       const r1 = service.createUserReport({ node_id: t1.root.id, body: 'First' })
       const r2 = service.createUserReport({ node_id: t1.root.id, body: 'Second' })
 
-      service.markReportsRead(t1.task.id)
+      const ctx = { isMaster: true, node: null }
+      const eventTaskIds: string[] = []
+      const markRead = (body: Record<string, unknown>) =>
+        dispatchRpc('report.markRead', { taskId: t1.task.id, ...body }, ctx, {
+          service,
+          broadcast: (event) => {
+            if (event.type === 'reports') eventTaskIds.push(event.task_id)
+          },
+        })
+      const boundary = r1.created_at - 1
+      await markRead({ readAt: boundary })
+      expect(service.listUserReports(t1.task.id).lastReadAt).toBe(boundary)
+      await markRead({ readAt: boundary - 1 })
+      expect(service.listUserReports(t1.task.id).lastReadAt).toBe(boundary)
+      for (const invalid of [0, -1, 1.5, null, '200', Number.NaN, Infinity]) {
+        await expect(markRead({ readAt: invalid })).rejects.toThrow(/positive integer/)
+      }
+      expect(eventTaskIds).toEqual([t1.task.id, t1.task.id])
+      await markRead({})
       const readAt = service.listUserReports(t1.task.id).lastReadAt
       expect(typeof readAt).toBe('number')
       expect(readAt ?? 0).toBeGreaterThanOrEqual(r2.created_at)

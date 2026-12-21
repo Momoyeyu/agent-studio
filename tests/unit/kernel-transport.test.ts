@@ -330,6 +330,12 @@ describe('kernel HTTP RPC mapping (56 methods)', () => {
       expect(headers.authorization, label).toBe(`Bearer ${TOKEN}`)
       expect(headers['content-type'], label).toBe('application/json')
     }
+    requests.length = 0
+    await api.markReportsRead('t1', 234)
+    expect(requests[0]).toMatchObject({
+      method: 'report.markRead',
+      body: { taskId: 't1', readAt: 234 },
+    })
   })
 
   it('preserves delivery and interrupt results including pasted_before_blocker', async () => {
