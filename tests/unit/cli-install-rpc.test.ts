@@ -130,6 +130,8 @@ const startKernel = async (useDefaultAvailability = false) => {
     },
   })
   kernels.push(kernel)
+  const installer = kernel.service.cliInstaller
+  if (!installer) throw new Error('Kernel fixture did not inject the CLI installer')
   const rpcRaw = async (method: string, body: Record<string, unknown> = {}, token?: string) => {
     const res = await fetch(`${kernel.server.url}/rpc/${method}`, {
       method: 'POST',
@@ -159,6 +161,7 @@ const startKernel = async (useDefaultAvailability = false) => {
   }
   return {
     kernel,
+    installer,
     projectRoot,
     refreshedBin,
     getUserPath,
@@ -315,7 +318,7 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
   })
 
   it('kills the installer process group on kernel shutdown', async () => {
-    const { kernel, children, killPosixGroup, rpcRaw } = await startKernel()
+    const { kernel, installer, children, killPosixGroup, rpcRaw } = await startKernel()
     await rpcRaw('preset.install', { id: 'kimi' })
     expect(children).toHaveLength(1)
     const pid = children[0]?.pid
@@ -323,7 +326,7 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
     kernels.splice(kernels.indexOf(kernel), 1)
     if (process.platform !== 'win32') expect(killPosixGroup).toHaveBeenCalledWith(pid, 'SIGTERM')
     expect(children[0]?.stdout.destroyed).toBe(true)
-    expect(kernel.service.cliInstaller?.list()[0]).toMatchObject({
+    expect(installer.list()[0]).toMatchObject({
       preset_id: 'kimi',
       status: 'failed',
     })
@@ -345,7 +348,8 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
   })
 
   it('uses the refreshed default PATH for ordinary lists, creation, and restart after install', async () => {
-    const { kernel, projectRoot, refreshedBin, children, rpcRaw } = await startKernel(true)
+    const { kernel, installer, projectRoot, refreshedBin, children, rpcRaw } =
+      await startKernel(true)
     const spawnPty = stubPtySpawn()
     const project = kernel.service.createProject({ name: 'p', root_dir: projectRoot })
     const initial = (await rpcRaw('preset.list')).body.data as CommandPreset[]
@@ -354,7 +358,7 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
     await vi.waitFor(() => expect(children).toHaveLength(1))
     const executable = writeFakeCli(refreshedBin, 'opencode')
     children[0]?.close(0)
-    await vi.waitFor(() => expect(kernel.service.cliInstaller?.list()[0]?.status).toBe('succeeded'))
+    await vi.waitFor(() => expect(installer.list()[0]?.status).toBe('succeeded'))
     expect(kernel.service.snapshot().presets.find((p) => p.id === 'opencode')?.installed).toBe(true)
 
     const plain = (await rpcRaw('preset.list')).body.data as CommandPreset[]
