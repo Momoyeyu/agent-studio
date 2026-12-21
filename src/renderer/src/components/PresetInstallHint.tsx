@@ -1,33 +1,13 @@
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
-import { Badge, cn, ErrorAlert, formatErrorMessage, IconButton, useCopy, useToast } from '@/ui'
-import {
-  formatCliInstallToast,
-  parseCliNotInstalledError,
-  UNINSTALLED_LABEL,
-} from '../preset-availability.ts'
+import { Button, cn, ErrorAlert, formatErrorMessage, IconButton, useCopy, useToast } from '@/ui'
+import { formatCliInstallToast, parseCliNotInstalledError } from '../preset-availability.ts'
 import { refreshPresets, usePresetRefresh } from '../store-presets.ts'
 
 export const CLI_INSTALL_TOAST_DURATION_MS = 10000
 
-export const UninstalledBadge = ({ className }: { className?: string }) => (
-  <Badge size="xs" tone="warning" className={className}>
-    {UNINSTALLED_LABEL}
-  </Badge>
-)
-
 /** Monospace install command / URL with a one-click copy button; phrasing content only (safe in `<p>`). */
-export const InstallHintCopyRow = ({
-  hint,
-  className,
-  onCopyFocus,
-  onCopyBlur,
-}: {
-  hint: string
-  className?: string
-  onCopyFocus?: () => void
-  onCopyBlur?: (relatedTarget: EventTarget | null) => void
-}) => {
+export const InstallHintCopyRow = ({ hint, className }: { hint: string; className?: string }) => {
   const { copied, copy } = useCopy()
   return (
     <span className={cn('inline-flex min-w-0 max-w-full items-center gap-1', className)}>
@@ -42,14 +22,43 @@ export const InstallHintCopyRow = ({
         tooltip={copied ? '已复制' : '复制安装方式'}
         aria-label={copied ? '已复制安装方式' : '复制安装方式'}
         onClick={() => void copy(hint, '已复制安装方式')}
-        onFocus={onCopyFocus}
-        onBlur={(e) => onCopyBlur?.(e.relatedTarget)}
       >
         {copied ? <Check className="text-success" /> : <Copy />}
       </IconButton>
     </span>
   )
 }
+
+/** One-line notice under a picker when the current preset is hidden because it is uninstalled. */
+export const PresetUnavailableNotice = ({
+  message,
+  onOpenPresetSettings,
+  className,
+}: {
+  message: string
+  onOpenPresetSettings?: () => void
+  className?: string
+}) => (
+  <div
+    data-testid="preset-unavailable-notice"
+    className={cn(
+      'flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-warning',
+      className
+    )}
+  >
+    <span role="status">{message}</span>
+    {onOpenPresetSettings && (
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onOpenPresetSettings}
+        className="h-6 px-2 text-[12px] text-warning"
+      >
+        前往设置安装
+      </Button>
+    )}
+  </div>
+)
 
 /** Uses `aria-disabled` while probing so keyboard focus is not stranded inside dialogs. */
 export const PresetRefreshButton = ({

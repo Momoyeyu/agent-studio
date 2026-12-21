@@ -2,13 +2,12 @@ import { useId, useState } from 'react'
 import { Button, Field, Input, Modal, Textarea } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
-import { pickInitialPresetId } from '../../preset-availability.ts'
+import { closeAndOpenPresetSettings, pickInitialPresetId } from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
-import { LaunchConfigFields, useLaunchConfig } from './LaunchConfigFields.tsx'
+import { LaunchConfigWithAdvanced, useLaunchConfig } from './LaunchConfigFields.tsx'
 import { RecruitWorktreeSection, useProjectGitInfo } from './RecruitWorktreeSection.tsx'
-import { StartupCommandSection } from './StartupCommandSection.tsx'
 
 const RecruitFooter = ({
   formId,
@@ -77,6 +76,7 @@ export const RecruitDialog = ({
   defaultPresetId,
   onClose,
   onSubmit,
+  onOpenPresetSettings,
 }: {
   projectId: string | null
   parentName: string | null
@@ -84,10 +84,10 @@ export const RecruitDialog = ({
   defaultPresetId: string
   onClose: () => void
   onSubmit: (input: RecruitSubmitInput) => Promise<void>
+  onOpenPresetSettings?: () => void
 }) => {
   const formId = useId()
   const nameId = useId()
-  const startupCmdId = useId()
   const briefId = useId()
   const [name, setName] = useState('')
   const [brief, setBrief] = useState('')
@@ -103,18 +103,14 @@ export const RecruitDialog = ({
   const { setPresetId } = config
   const isTopLevel = parentName === null
   const ime = useImeFormGuard()
-  const { markTouched } = useInitialPresetSelection({
+  const { onPresetChange } = useInitialPresetSelection({
     open: true,
     presets,
     preferredId: defaultPresetId,
     presetId: config.presetId,
     setPresetId,
+    onUserSelect: clearError,
   })
-
-  const handlePresetChange = () => {
-    markTouched()
-    clearError()
-  }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -162,12 +158,13 @@ export const RecruitDialog = ({
             onChange={(e) => setName(e.target.value)}
           />
         </Field>
-        <LaunchConfigFields presets={presets} config={config} onPresetChange={handlePresetChange} />
-        <StartupCommandSection
-          id={startupCmdId}
-          preset={config.selectedPreset}
-          value={config.startupCommand}
-          onChange={config.setStartupCommand}
+        <LaunchConfigWithAdvanced
+          presets={presets}
+          config={config}
+          onPresetChange={onPresetChange}
+          onOpenPresetSettings={closeAndOpenPresetSettings(() => {
+            if (!busy) onClose()
+          }, onOpenPresetSettings)}
         />
         <RecruitWorktreeSection
           gitInfo={gitInfo}

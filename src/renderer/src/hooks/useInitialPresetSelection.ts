@@ -5,7 +5,7 @@ import { resolveUntouchedPresetId } from '../preset-availability.ts'
 /**
  * Keeps a blank launch form (New Task / Recruit) off uninstalled presets: picks an installed preset
  * when the dialog opens and re-picks if a late cold-start probe marks the untouched selection
- * uninstalled. Once the user picks a preset (`markTouched`), later refreshes never switch it.
+ * uninstalled. Once the user picks a preset (`onPresetChange`), later refreshes never switch it.
  */
 export const useInitialPresetSelection = ({
   open,
@@ -13,12 +13,14 @@ export const useInitialPresetSelection = ({
   preferredId,
   presetId,
   setPresetId,
+  onUserSelect,
 }: {
   open: boolean
   presets: CommandPreset[]
   preferredId?: string
   presetId: string
   setPresetId: (id: string) => void
+  onUserSelect?: () => void
 }) => {
   const touchedRef = useRef(false)
   const wasOpenRef = useRef(false)
@@ -38,9 +40,10 @@ export const useInitialPresetSelection = ({
     if (next) setPresetId(next)
   }, [open, presets, preferredId, presetId, setPresetId])
 
-  const markTouched = useCallback(() => {
+  const onPresetChange = useCallback(() => {
     touchedRef.current = true
-  }, [])
+    onUserSelect?.()
+  }, [onUserSelect])
 
-  return { markTouched }
+  return { onPresetChange }
 }

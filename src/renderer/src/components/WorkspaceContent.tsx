@@ -111,7 +111,13 @@ const WorkspacePanelsRow = ({
   )
 }
 
-const WorkspaceOverlays = ({ store, selection, settings, dialogs }: WorkspaceShellProps) => (
+const WorkspaceOverlays = ({
+  store,
+  selection,
+  settings,
+  dialogs,
+  actions,
+}: WorkspaceShellProps) => (
   <Suspense fallback={null}>
     <WorkspaceDialogs
       presets={store.presets}
@@ -128,6 +134,7 @@ const WorkspaceOverlays = ({ store, selection, settings, dialogs }: WorkspaceShe
       onUpsertNode={store.upsertNode}
       onConfirmSettingsExit={settings.confirmSettingsExit}
       onCancelSettingsExit={settings.cancelSettingsExit}
+      onOpenPresetSettings={actions.openPresetSettings}
     />
   </Suspense>
 )

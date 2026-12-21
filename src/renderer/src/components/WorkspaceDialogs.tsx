@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react'
+import { memo } from 'react'
 import { ConfirmDialog, useToast } from '@/ui'
 import type {
   AgentNode,
@@ -14,13 +14,11 @@ import {
   HandoffDialog,
   ProjectDialog,
   RecruitDialog,
-  RenameDialog,
   TaskDialog,
 } from './Dialogs.tsx'
-import { DeleteWorktreeDialog } from './dialogs/DeleteWorktreeDialog.tsx'
 import { NodeDeleteDialog } from './dialogs/NodeDeleteDialog.tsx'
 import { NodeSettingsDialog } from './dialogs/NodeSettingsDialog.tsx'
-import { getManagedWorktreeNodes } from './worktree-ui.ts'
+import { ProjectTaskDialogs } from './WorkspaceProjectTaskDialogs.tsx'
 
 interface WorkspaceDialogsProps {
   presets: CommandPreset[]
@@ -37,6 +35,7 @@ interface WorkspaceDialogsProps {
   onUpsertNode: (node: AgentNode) => void
   onConfirmSettingsExit: () => void
   onCancelSettingsExit: () => void
+  onOpenPresetSettings: () => void
 }
 
 const RecruitDialogs = ({
@@ -44,7 +43,11 @@ const RecruitDialogs = ({
   selectedProjectId,
   dialogs,
   onSelectNode,
-}: Pick<WorkspaceDialogsProps, 'presets' | 'selectedProjectId' | 'dialogs' | 'onSelectNode'>) => {
+  onOpenPresetSettings,
+}: Pick<
+  WorkspaceDialogsProps,
+  'presets' | 'selectedProjectId' | 'dialogs' | 'onSelectNode' | 'onOpenPresetSettings'
+>) => {
   const toast = useToast()
   const { recruitParent, setRecruitParent, recruitRootTask, setRecruitRootTask } = dialogs
   const defaultPresetId = presets.find((p) => !p.is_builtin)?.id ?? presets[0]?.id ?? 'claude'
@@ -58,6 +61,7 @@ const RecruitDialogs = ({
           presets={presets}
           defaultPresetId={recruitParent.preset_id}
           onClose={() => setRecruitParent(null)}
+          onOpenPresetSettings={onOpenPresetSettings}
           onSubmit={async (input) => {
             const child = await api.recruit({
               task_id: recruitParent.task_id,
@@ -76,6 +80,7 @@ const RecruitDialogs = ({
           presets={presets}
           defaultPresetId={defaultPresetId}
           onClose={() => setRecruitRootTask(null)}
+          onOpenPresetSettings={onOpenPresetSettings}
           onSubmit={async (input) => {
             const created = await api.recruit({
               task_id: recruitRootTask.id,
@@ -98,9 +103,15 @@ const HandoffDialogs = ({
   handoffDetail,
   handoffDetailNodeName,
   onUpsertNode,
+  onOpenPresetSettings,
 }: Pick<
   WorkspaceDialogsProps,
-  'presets' | 'dialogs' | 'handoffDetail' | 'handoffDetailNodeName' | 'onUpsertNode'
+  | 'presets'
+  | 'dialogs'
+  | 'handoffDetail'
+  | 'handoffDetailNodeName'
+  | 'onUpsertNode'
+  | 'onOpenPresetSettings'
 >) => {
   const toast = useToast()
   const { handoffNode, setHandoffNode, handoffDetailNodeId, setHandoffDetailNodeId } = dialogs
@@ -112,6 +123,7 @@ const HandoffDialogs = ({
           node={handoffNode}
           presets={presets}
           onClose={() => setHandoffNode(null)}
+          onOpenPresetSettings={onOpenPresetSettings}
           onSubmit={async (input) => {
             const result = await api.handoffNode({
               task_id: handoffNode.task_id,
@@ -155,6 +167,7 @@ const NodeDialogs = ({
   handoffDetailNodeName,
   onSelectNode,
   onUpsertNode,
+  onOpenPresetSettings,
 }: Pick<
   WorkspaceDialogsProps,
   | 'presets'
@@ -166,6 +179,7 @@ const NodeDialogs = ({
   | 'handoffDetailNodeName'
   | 'onSelectNode'
   | 'onUpsertNode'
+  | 'onOpenPresetSettings'
 >) => {
   const toast = useToast()
   const { nodeSettingsNode, setNodeSettingsNode, deleteNode, setDeleteNode } = dialogs
@@ -180,6 +194,7 @@ const NodeDialogs = ({
         selectedProjectId={selectedProjectId}
         dialogs={dialogs}
         onSelectNode={onSelectNode}
+        onOpenPresetSettings={onOpenPresetSettings}
       />
       {liveSettingsNode && (
         <NodeSettingsDialog
@@ -188,6 +203,7 @@ const NodeDialogs = ({
           hasChildren={allNodes.some((n) => n.parent_id === liveSettingsNode.id)}
           interaction={interactionsByNode[liveSettingsNode.id]}
           onClose={() => setNodeSettingsNode(null)}
+          onOpenPresetSettings={onOpenPresetSettings}
           onSubmit={async (patch) => {
             const updated = await api.updateNodeSettings({
               task_id: liveSettingsNode.task_id,
@@ -205,119 +221,13 @@ const NodeDialogs = ({
         handoffDetail={handoffDetail}
         handoffDetailNodeName={handoffDetailNodeName}
         onUpsertNode={onUpsertNode}
+        onOpenPresetSettings={onOpenPresetSettings}
       />
       {deleteNode && (
         <NodeDeleteDialog
           node={deleteNode}
           allNodes={allNodes}
           onClose={() => setDeleteNode(null)}
-        />
-      )}
-    </>
-  )
-}
-
-const TaskDeleteDialog = ({
-  taskId,
-  allNodes,
-  onClose,
-}: {
-  taskId: string
-  allNodes: AgentNode[]
-  onClose: () => void
-}) => {
-  const toast = useToast()
-  const managedNodes = useMemo(
-    () => getManagedWorktreeNodes(allNodes.filter((node) => node.task_id === taskId)),
-    [allNodes, taskId]
-  )
-  if (managedNodes.length === 0) {
-    return (
-      <ConfirmDialog
-        title="删除任务"
-        description="将停止该任务组织树中的所有 Agent 并移除记录。"
-        confirmLabel="删除"
-        cancelLabel="取消"
-        onClose={onClose}
-        onConfirm={async () => {
-          await api.deleteTask(taskId)
-          toast.success('已删除任务')
-        }}
-      />
-    )
-  }
-  return (
-    <DeleteWorktreeDialog
-      title="删除任务"
-      description="将停止该任务组织树中的所有 Agent 并移除记录。任务中有 Agent 使用独立 Git Worktree。"
-      taskId={taskId}
-      managedNodes={managedNodes}
-      onClose={onClose}
-      onConfirm={async (cleanupWorktrees) => {
-        await api.deleteTask(taskId, cleanupWorktrees)
-        toast.success('已删除任务')
-      }}
-    />
-  )
-}
-
-const ProjectTaskDialogs = ({
-  dialogs,
-  allNodes,
-  currentTaskName,
-}: Pick<WorkspaceDialogsProps, 'dialogs' | 'allNodes' | 'currentTaskName'>) => {
-  const toast = useToast()
-  const {
-    renameProject,
-    setRenameProject,
-    deleteProject,
-    setDeleteProject,
-    renameTaskId,
-    setRenameTaskId,
-    deleteTaskId,
-    setDeleteTaskId,
-  } = dialogs
-
-  return (
-    <>
-      {renameProject && (
-        <RenameDialog
-          title="重命名项目"
-          initial={renameProject.name}
-          onClose={() => setRenameProject(null)}
-          onSubmit={async (name) => {
-            await api.renameProject(renameProject.id, name)
-          }}
-        />
-      )}
-      {deleteProject && (
-        <ConfirmDialog
-          title={`删除项目 ${deleteProject.name}`}
-          description="将停止该项目下所有任务的 Agent 并移除记录，不会删除磁盘上的项目目录。"
-          confirmLabel="删除"
-          cancelLabel="取消"
-          onClose={() => setDeleteProject(null)}
-          onConfirm={async () => {
-            await api.deleteProject(deleteProject.id)
-            toast.success(`已删除项目 ${deleteProject.name}`)
-          }}
-        />
-      )}
-      {renameTaskId && currentTaskName && (
-        <RenameDialog
-          title="重命名任务"
-          initial={currentTaskName}
-          onClose={() => setRenameTaskId(null)}
-          onSubmit={async (name) => {
-            await api.renameTask(renameTaskId, name)
-          }}
-        />
-      )}
-      {deleteTaskId && (
-        <TaskDeleteDialog
-          taskId={deleteTaskId}
-          allNodes={allNodes}
-          onClose={() => setDeleteTaskId(null)}
         />
       )}
     </>
@@ -339,6 +249,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   onUpsertNode,
   onConfirmSettingsExit,
   onCancelSettingsExit,
+  onOpenPresetSettings,
 }: WorkspaceDialogsProps) {
   const toast = useToast()
   const { showProject, setShowProject, showTask, setShowTask } = dialogs
@@ -350,6 +261,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
         open={showTask}
         onOpenChange={setShowTask}
         presets={presets}
+        onOpenPresetSettings={onOpenPresetSettings}
         onCreate={async (input) => {
           if (!selectedProjectId) return
           const { task, root } = await api.createTask({
@@ -381,6 +293,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
         handoffDetailNodeName={handoffDetailNodeName}
         onSelectNode={onSelectNode}
         onUpsertNode={onUpsertNode}
+        onOpenPresetSettings={onOpenPresetSettings}
       />
       <ProjectTaskDialogs dialogs={dialogs} allNodes={allNodes} currentTaskName={currentTaskName} />
     </>

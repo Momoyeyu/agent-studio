@@ -1,6 +1,6 @@
 import { Coffee, RotateCw } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
-import { Button, Field, Input, Modal, SegmentedControl, Switch } from '@/ui'
+import { Button, Field, Input, Modal, Switch } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
@@ -11,12 +11,13 @@ import {
   type NodeSettingsPatch,
   startupCommandSpecifiesModel,
 } from '../../node-settings-form.ts'
+import { closeAndOpenPresetSettings } from '../../preset-availability.ts'
 import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { useLaunchConfig } from './LaunchConfigFields.tsx'
 import { NodeSettingsInfo } from './NodeSettingsInfo.tsx'
-import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
+import { NodeSettingsLaunchFields } from './NodeSettingsLaunchFields.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
 
 const IdentityFields = ({
@@ -54,51 +55,6 @@ const IdentityFields = ({
     </Field>
   </div>
 )
-
-const LaunchDefaultsFields = ({
-  presets,
-  config,
-  onPresetChange,
-}: {
-  presets: CommandPreset[]
-  config: ReturnType<typeof useLaunchConfig>
-  onPresetChange: () => void
-}) => {
-  const presetId = useId()
-  const modelId = useId()
-  return (
-    <div className="space-y-3.5">
-      <div className="text-[12px] font-medium text-faint select-none">启动默认配置</div>
-      <Field label="CLI 预设" htmlFor={presetId}>
-        <PresetPicker
-          id={presetId}
-          presets={presets}
-          value={config.presetId}
-          onChange={(id) => {
-            config.selectPreset(id)
-            onPresetChange()
-          }}
-        />
-      </Field>
-      <Field label="默认权限模式">
-        <SegmentedControl
-          aria-label="默认权限模式"
-          options={config.permissionModeOptions.map((opt) => ({ value: opt.id, label: opt.label }))}
-          value={config.permissionMode}
-          onChange={config.setPermissionMode}
-          disabled={config.usingCustomCommand}
-        />
-      </Field>
-      <ModelCombobox
-        id={modelId}
-        presetId={config.presetId}
-        value={config.model}
-        onChange={config.setModel}
-        disabled={config.usingCustomCommand}
-      />
-    </div>
-  )
-}
 
 const KeepAwakeField = ({
   id,
@@ -285,6 +241,7 @@ export const NodeSettingsDialog = ({
   interaction,
   onClose,
   onSubmit,
+  onOpenPresetSettings,
 }: {
   node: AgentNode
   presets: CommandPreset[]
@@ -292,6 +249,7 @@ export const NodeSettingsDialog = ({
   interaction?: NodeInteractionState
   onClose: () => void
   onSubmit: (patch: NodeSettingsPatch) => Promise<void>
+  onOpenPresetSettings?: () => void
 }) => {
   const formId = useId()
   const nameId = useId()
@@ -366,7 +324,14 @@ export const NodeSettingsDialog = ({
           disabled={form.busy}
           onChange={form.setKeepAwake}
         />
-        <LaunchDefaultsFields presets={presets} config={config} onPresetChange={form.clearError} />
+        <NodeSettingsLaunchFields
+          presets={presets}
+          config={config}
+          onPresetChange={form.clearError}
+          onOpenPresetSettings={closeAndOpenPresetSettings(() => {
+            if (!form.busy) onClose()
+          }, onOpenPresetSettings)}
+        />
         <StartupCommandSection
           id={startupCmdId}
           preset={config.selectedPreset}

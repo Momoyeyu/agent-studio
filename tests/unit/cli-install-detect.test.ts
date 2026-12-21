@@ -5,17 +5,19 @@ import {
 } from '../../src/renderer/src/bridge/kernel-transport.ts'
 import {
   CLI_NOT_INSTALLED_CODE,
-  findNextSelectablePresetId,
+  closeAndOpenPresetSettings,
   formatCliInstallToast,
   getInstallHint,
   isLaunchBlockedByInstall,
+  isLaunchBlockedForPresets,
   isPresetInstalled,
+  nextVisiblePresetId,
   orderPresetsForPicker,
   parseCliNotInstalledError,
+  pickHandoffPresetId,
   pickInitialPresetId,
-  resolveRovingTabPresetId,
-  resolveSelectedPresetId,
   resolveUntouchedPresetId,
+  visiblePickerPresets,
 } from '../../src/renderer/src/preset-availability.ts'
 import { CLI_INSTALL_HINTS } from '../../src/shared/cli-installation.ts'
 import type { CommandPreset } from '../../src/shared/types.ts'
@@ -112,50 +114,34 @@ describe('pickInitialPresetId and resolveUntouchedPresetId', () => {
   })
 })
 
-describe('PresetPicker roving, selection retention and submit guard', () => {
-  const ordered = orderPresetsForPicker([
+describe('PresetPicker visibility, handoff default and submit guard', () => {
+  const all = [
     preset('alias-b', { is_builtin: false, installed: false }),
     preset('claude', { installed: true }),
     preset('codex', { installed: false }),
     preset('gemini'),
     preset('alias-a', { is_builtin: false, installed: true }),
-  ])
+  ]
 
-  it('orders builtins before aliases', () => {
-    expect(ordered.map((p) => p.id)).toEqual(['claude', 'codex', 'gemini', 'alias-b', 'alias-a'])
-  })
-
-  it('skips uninstalled presets while roving forward/backward and wraps around', () => {
-    expect(findNextSelectablePresetId(ordered, 'claude', 1)).toBe('gemini')
-    expect(findNextSelectablePresetId(ordered, 'gemini', 1)).toBe('alias-a')
-    expect(findNextSelectablePresetId(ordered, 'alias-a', 1)).toBe('claude')
-    expect(findNextSelectablePresetId(ordered, 'claude', -1)).toBe('alias-a')
-    expect(findNextSelectablePresetId(ordered, 'gemini', -1)).toBe('claude')
-    expect(findNextSelectablePresetId(ordered, 'codex', 1)).toBe('gemini')
-  })
-
-  it('returns null when no preset is selectable and handles empty lists', () => {
-    const none = [preset('a', { installed: false }), preset('b', { installed: false })]
-    expect(findNextSelectablePresetId(none, 'a', 1)).toBeNull()
-    expect(findNextSelectablePresetId([], 'a', 1)).toBeNull()
-  })
-
-  it('never silently switches an uninstalled current value and keeps it as the single tab stop', () => {
-    expect(resolveSelectedPresetId(ordered, 'codex')).toBe('codex')
-    expect(resolveRovingTabPresetId(ordered, 'codex')).toBe('codex')
-    expect(resolveSelectedPresetId(ordered, 'missing')).toBe('claude')
+  it('hides uninstalled builtins and aliases alike while keeping unprobed presets visible', () => {
+    expect(visiblePickerPresets(all).map((p) => p.id)).toEqual(['claude', 'gemini', 'alias-a'])
     expect(
-      resolveRovingTabPresetId(
-        [preset('a', { installed: false }), preset('b', { installed: true })],
-        'missing'
-      )
-    ).toBe('b')
-    expect(
-      resolveRovingTabPresetId(
-        [preset('a', { installed: false }), preset('b', { installed: false })],
-        'missing'
-      )
-    ).toBe('a')
+      visiblePickerPresets([
+        preset('claude', { installed: false }),
+        preset('kimi', { installed: false }),
+      ])
+    ).toEqual([])
+  })
+
+  it('preselects the first visible preset for handoff when the source preset is uninstalled', () => {
+    expect(pickHandoffPresetId(all, 'claude')).toBe('claude')
+    expect(pickHandoffPresetId(all, 'codex')).toBe('claude')
+    expect(pickHandoffPresetId(all, 'custom')).toBe('claude')
+    const noneInstalled = [
+      preset('claude', { installed: false }),
+      preset('codex', { installed: false }),
+    ]
+    expect(pickHandoffPresetId(noneInstalled, 'codex')).toBe('codex')
   })
 
   it('blocks preset-driven launch only when the selected preset is uninstalled', () => {
@@ -169,6 +155,34 @@ describe('PresetPicker roving, selection retention and submit guard', () => {
       preset('codex', { installed: true }),
     ])[0]
     expect(isLaunchBlockedByInstall(fallback, false)).toBe(true)
+  })
+
+  it('wraps roving across visible presets and returns null for a single visible preset', () => {
+    const visible = visiblePickerPresets(all)
+    expect(nextVisiblePresetId(visible, 'claude', 1)).toBe('gemini')
+    expect(nextVisiblePresetId(visible, 'alias-a', 1)).toBe('claude')
+    expect(nextVisiblePresetId(visible, 'claude', -1)).toBe('alias-a')
+    expect(nextVisiblePresetId([preset('kimi', { installed: true })], 'kimi', 1)).toBeNull()
+    expect(nextVisiblePresetId([], 'kimi', 1)).toBeNull()
+  })
+
+  it('blocks launch when presets are loaded but none is visible, unless a custom command is set', () => {
+    const noneInstalled = [preset('claude', { installed: false })]
+    expect(isLaunchBlockedForPresets(noneInstalled, undefined, false)).toBe(true)
+    expect(isLaunchBlockedForPresets(noneInstalled, noneInstalled[0], true)).toBe(false)
+    expect(isLaunchBlockedForPresets([], undefined, false)).toBe(false)
+    expect(isLaunchBlockedForPresets(all, all[1], false)).toBe(false)
+  })
+
+  it('closes the dialog before opening Settings presets', () => {
+    const order: string[] = []
+    const handler = closeAndOpenPresetSettings(
+      () => order.push('close'),
+      () => order.push('open')
+    )
+    handler?.()
+    expect(order).toEqual(['close', 'open'])
+    expect(closeAndOpenPresetSettings(() => order.push('close'))).toBeUndefined()
   })
 })
 

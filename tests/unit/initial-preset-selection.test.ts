@@ -77,11 +77,19 @@ describe('useInitialPresetSelection', () => {
     })
     const installed = [preset('claude', true), preset('codex', true), preset('kimi', true)]
 
-    const { markTouched } = hookHarness.render(() =>
-      useInitialPresetSelection({ open: true, presets: installed, presetId, setPresetId })
+    const onUserSelect = vi.fn()
+    const { onPresetChange } = hookHarness.render(() =>
+      useInitialPresetSelection({
+        open: true,
+        presets: installed,
+        presetId,
+        setPresetId,
+        onUserSelect,
+      })
     )
     presetId = 'codex'
-    markTouched()
+    onPresetChange()
+    expect(onUserSelect).toHaveBeenCalledTimes(1)
 
     const afterUninstall = [preset('claude', false), preset('codex', false), preset('kimi', true)]
     hookHarness.render(() =>
