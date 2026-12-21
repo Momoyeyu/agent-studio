@@ -449,21 +449,17 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     expect(harness.api.sendMessage).toHaveBeenCalledOnce()
   })
 
-  it('debounces sessionStorage draft writes off the keystroke path and clears immediately', () => {
+  it('keeps the latest same-window draft if durable storage is unavailable and clears immediately', () => {
     setChatDraft('node-b', 'h')
     setChatDraft('node-b', 'he')
     setChatDraft('node-b', 'hel')
-    expect(harness.sessionStorage.setItem).not.toHaveBeenCalled()
-
-    vi.advanceTimersByTime(200)
-    expect(harness.sessionStorage.setItem).toHaveBeenCalledTimes(1)
-    expect(harness.sessionStorage.setItem).toHaveBeenCalledWith(
-      'agent-studio:chat-draft:node-b',
-      'hel'
-    )
+    expect(harness.sessionStorage.setItem).toHaveBeenCalledTimes(3)
+    const key = 'agent-studio:chat-draft-fallback:node-b'
+    expect(JSON.parse(harness.storage.get(key)!)).toEqual({ text: 'hel', updatedAt: Date.now() })
 
     setChatDraft('node-b', '')
-    expect(harness.sessionStorage.removeItem).toHaveBeenCalledWith('agent-studio:chat-draft:node-b')
+    expect(harness.sessionStorage.removeItem).toHaveBeenCalledWith(key)
+    expect(harness.storage.has(key)).toBe(false)
   })
 
   it('never toggles textarea disabled across normal send and wake status transitions', () => {

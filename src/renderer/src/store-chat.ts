@@ -7,7 +7,7 @@ import { api } from './api.ts'
 import { onKernelReconnect } from './bridge/runtime.ts'
 import {
   forgetStoredChatDraft,
-  scheduleDraftPersist,
+  persistChatDraft,
   syncChatDraftPresence,
   syncStoredChatDrafts,
 } from './chat-draft-storage.ts'
@@ -266,7 +266,7 @@ const updateChatComposer = (nodeId: string, composer: ChatComposerState): void =
   const previousText = getChatDraft(nodeId)
   patchChatNode(nodeId, { composer })
   if (previousText !== composer.draft.text) {
-    scheduleDraftPersist(nodeId, composer.draft.text, () => getChatDraft(nodeId))
+    persistChatDraft(nodeId, composer.draft.text)
   }
   syncChatDraftPresence(nodeId, hasComposerDraft(composer))
 }

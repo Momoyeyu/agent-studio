@@ -357,8 +357,9 @@ describe('Chat subscription continuity', () => {
       'failed'
     )
     writeChatDisclosure(nodeId, 'tool-1', true)
-    await vi.advanceTimersByTimeAsync(200)
-    expect([...storage.values()]).toEqual(['local draft'])
+    expect(JSON.parse(storage.get(`agent-studio:chat-draft-fallback:${nodeId}`)!)).toMatchObject({
+      text: 'local draft',
+    })
 
     forgetChatNode(nodeId)
     response.resolve(subscription(nodeId, [item(1)]))
