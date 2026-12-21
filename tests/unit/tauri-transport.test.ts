@@ -198,6 +198,34 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     expect(normalizeNotificationClick({ batchId: '' })).toBeNull()
   })
 
+  it('normalizes missing or blank project_id to null and requires task_id and node_id', () => {
+    const independent = { project_id: null, task_id: 't-ind', node_id: 'n-ind' }
+    for (const project_id of [undefined, null, '', '   ', 42]) {
+      expect(
+        normalizeNotificationClick({
+          batchId: 'b-ind',
+          project_id,
+          task_id: 't-ind',
+          node_id: 'n-ind',
+        })
+      ).toEqual({ payload: independent, batchId: 'b-ind' })
+    }
+    expect(normalizeNotificationClick({ task_id: 't-ind', node_id: 'n-ind' })).toEqual({
+      payload: independent,
+    })
+    for (const missing of [
+      { project_id: 'p1', node_id: 'n1' },
+      { project_id: 'p1', task_id: 't1' },
+      { project_id: 'p1', task_id: '', node_id: 'n1' },
+      { project_id: 'p1', task_id: 't1', node_id: '  ' },
+    ]) {
+      expect(normalizeNotificationClick(missing)).toBeNull()
+      expect(normalizeNotificationClick({ ...missing, batchId: 'b-1' })).toEqual({
+        batchId: 'b-1',
+      })
+    }
+  })
+
   it('uses frozen camelCase command keys, tri-state flash, and safe fallbacks', async () => {
     const h = createHostHarness((command) => {
       if (command === 'host_pick_directory') return { canceled: false, path: null }
@@ -435,6 +463,12 @@ describe('bootstrapTauriBridge', () => {
     h.listeners.get('host://notification-navigate')?.({
       payload: { project_id: 'p1', task_id: 't1', node_id: 'n-boot' },
     })
+    h.listeners.get('host://notification-navigate')?.({
+      payload: { batchId: 'b-ind', project_id: null, task_id: 't-ind', node_id: 'n-ind' },
+    })
+    h.listeners.get('host://notification-navigate')?.({
+      payload: { task_id: 't-bare', node_id: 'n-bare' },
+    })
 
     boot.resolve?.({ url: 'http://127.0.0.1:41001', token: 't'.repeat(64) })
     const runtime = await pending
@@ -443,7 +477,22 @@ describe('bootstrapTauriBridge', () => {
     runtime.bridge.api.onOpenSettings(openSpy)
     runtime.bridge.api.onNotificationNavigate(navSpy)
     expect(openSpy).toHaveBeenCalledTimes(1)
-    expect(navSpy).toHaveBeenCalledWith({ project_id: 'p1', task_id: 't1', node_id: 'n-boot' })
+    expect(navSpy).toHaveBeenCalledTimes(3)
+    expect(navSpy).toHaveBeenNthCalledWith(1, {
+      project_id: 'p1',
+      task_id: 't1',
+      node_id: 'n-boot',
+    })
+    expect(navSpy).toHaveBeenNthCalledWith(2, {
+      project_id: null,
+      task_id: 't-ind',
+      node_id: 'n-ind',
+    })
+    expect(navSpy).toHaveBeenNthCalledWith(3, {
+      project_id: null,
+      task_id: 't-bare',
+      node_id: 'n-bare',
+    })
     // Re-subscribing (e.g. toggleSettings identity change) must not replay the buffered event.
     runtime.bridge.api.onOpenSettings(openSpy)
     expect(openSpy).toHaveBeenCalledTimes(1)
@@ -604,6 +653,38 @@ describe('bootstrapTauriBridge', () => {
       payload: { batchId: secondBatch, project_id: 'p1', task_id: 't1', node_id: 'root' },
     })
     expect(navSpy).toHaveBeenCalledTimes(2)
+
+    // Independent-task click (`project_id: null` from Rust, or missing): single channel, no double jump
+    // even when the batchId is still pending in the controller.
+    kernelEvents.emit?.({
+      type: 'interaction',
+      interaction: {
+        id: 'ix-3',
+        task_id: 't1',
+        node_id: 'root',
+        kind: 'permission',
+        label: 'Allow third',
+        excerpt: 'Allow?',
+        detected_at: now,
+        updated_at: now,
+        notified_parent_at: null,
+        escalated_to_user: true,
+        escalation_note: null,
+      },
+    })
+    await advance(3_000)
+    const thirdBatch = shown[2]?.batchId ?? ''
+    navHandler?.({
+      payload: { batchId: thirdBatch, project_id: null, task_id: 't-ind', node_id: 'n-ind' },
+    })
+    expect(navSpy).toHaveBeenCalledTimes(3)
+    expect(navSpy).toHaveBeenLastCalledWith({
+      project_id: null,
+      task_id: 't-ind',
+      node_id: 'n-ind',
+    })
+    navHandler?.({ payload: { batchId: thirdBatch } })
+    expect(navSpy).toHaveBeenCalledTimes(3)
 
     controller.dispose()
     runtime.dispose()

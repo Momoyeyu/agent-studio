@@ -101,17 +101,24 @@ export const formatRestoredBackupToast = (
 ): string =>
   `检测到数据库异常，已自动从备份恢复：${info.backup_file}（备份时间 ${formatTime(info.created_at)}）`
 
-/** Accepts both frozen §2.9 `NotificationNavigatePayload` and legacy `{ batchId }` (or both). */
+const nonBlankString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() ? value : null
+
+/**
+ * Accepts both frozen §2.9 `NotificationNavigatePayload` and legacy `{ batchId }` (or both).
+ * `task_id`/`node_id` must be non-blank; missing or blank `project_id` (independent task) becomes `null`.
+ */
 export const normalizeNotificationClick = (raw: unknown): HostNotificationClick | null => {
   if (!isRecord(raw)) return null
   const batchId = typeof raw.batchId === 'string' && raw.batchId ? raw.batchId : undefined
-  const { project_id, task_id, node_id } = raw
-  if (
-    typeof project_id === 'string' &&
-    typeof task_id === 'string' &&
-    typeof node_id === 'string'
-  ) {
-    const payload: NotificationNavigatePayload = { project_id, task_id, node_id }
+  const taskId = nonBlankString(raw.task_id)
+  const nodeId = nonBlankString(raw.node_id)
+  if (taskId && nodeId) {
+    const payload: NotificationNavigatePayload = {
+      project_id: nonBlankString(raw.project_id),
+      task_id: taskId,
+      node_id: nodeId,
+    }
     return batchId ? { payload, batchId } : { payload }
   }
   return batchId ? { batchId } : null
