@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -17,24 +18,21 @@ struct RpcEnvelope<T> {
 #[derive(Deserialize)]
 pub(super) struct SnapshotRoots {
     tasks: Vec<SnapshotTask>,
-    projects: Vec<SnapshotProject>,
 }
 
 #[derive(Deserialize)]
 struct SnapshotTask {
     id: String,
-    project_id: String,
-}
-
-#[derive(Deserialize)]
-struct SnapshotProject {
-    id: String,
-    root_dir: String,
+    storage_dir: Option<String>,
 }
 
 // `snapshot` is a master-only RPC; if the kernel is not ready yet or any step fails, return `None`
 // immediately so paste falls back to the temp dir instead of blocking on kernel boot.
-pub fn resolve_project_root(kernel: &KernelManager, task_id: &str) -> Option<String> {
+pub fn resolve_task_storage_dir(
+    kernel: &KernelManager,
+    task_id: &str,
+    studio_home: &Path,
+) -> Option<PathBuf> {
     let info = kernel.ready_info()?;
     let endpoint = format!("{}/rpc/snapshot", info.url.trim_end_matches('/'));
     let agent = loopback_http_agent(SNAPSHOT_RPC_TIMEOUT);
@@ -56,18 +54,20 @@ pub fn resolve_project_root(kernel: &KernelManager, task_id: &str) -> Option<Str
     if !envelope.ok {
         return None;
     }
-    project_root_from_snapshot(&envelope.data?, task_id)
+    storage_dir_from_snapshot(&envelope.data?, task_id, studio_home)
 }
 
-pub(super) fn project_root_from_snapshot(
+// Tasks without `storage_dir` (older kernels or unbackfilled rows) fall back to the current preset's
+// `<studio_home>/tasks/<task_id>`; `project_id` may be a string, null, or absent.
+pub(super) fn storage_dir_from_snapshot(
     snapshot: &SnapshotRoots,
     task_id: &str,
-) -> Option<String> {
+    studio_home: &Path,
+) -> Option<PathBuf> {
     let task = snapshot.tasks.iter().find(|task| task.id == task_id)?;
-    let project = snapshot
-        .projects
-        .iter()
-        .find(|project| project.id == task.project_id)?;
-    let trimmed = project.root_dir.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    let storage_dir = task.storage_dir.as_deref().map(str::trim).unwrap_or("");
+    if storage_dir.is_empty() {
+        return Some(studio_home.join("tasks").join(task_id));
+    }
+    Some(PathBuf::from(storage_dir))
 }
