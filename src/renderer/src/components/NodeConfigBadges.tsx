@@ -154,6 +154,7 @@ export const NodeConfigBadges = ({
       )}
       {modelPickerOpen && (
         <ModelPickerPopover
+          key={node.id}
           node={node}
           preset={preset}
           presets={presets}

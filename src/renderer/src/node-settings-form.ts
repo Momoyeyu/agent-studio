@@ -4,7 +4,6 @@ import {
   tokenizeStartupCommand,
 } from '../../shared/cli-flags.ts'
 import { resolveNodeBrand, resolveNodeDisplayConfig } from '../../shared/node-config.ts'
-import { PUBLIC_CLI_CAPABILITIES } from '../../shared/presets.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -172,31 +171,4 @@ export const resolveSessionModelSendGuard = (input: {
     return { visible: true, enabled: false, reason: '请等待当前回合结束后再操作' }
   }
   return { visible: true, enabled: true, reason: null }
-}
-
-export const resolvePresetPasteStyle = (
-  node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
-  preset: CommandPreset | undefined,
-  presets: readonly CommandPreset[]
-): 'bracketed' | 'plain' => {
-  const { brand } = resolveNodeBrand(node, preset, presets)
-  return PUBLIC_CLI_CAPABILITIES[brand]?.paste_style ?? 'bracketed'
-}
-
-export const buildSlashModelInput = (
-  model: string,
-  pasteStyle: 'bracketed' | 'plain' = 'bracketed'
-): { text: string; submit: string } | null => {
-  const safe = [...model.trim()]
-    .filter((ch) => {
-      const code = ch.charCodeAt(0)
-      return code > 32 && code !== 127
-    })
-    .join('')
-  if (!safe) return null
-  const command = `/model ${safe}`
-  return {
-    text: pasteStyle === 'bracketed' ? `\u001b[200~${command}\u001b[201~` : command,
-    submit: '\r',
-  }
 }
