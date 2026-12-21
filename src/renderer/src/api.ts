@@ -1,6 +1,5 @@
-import type { AgentStudioBridge } from './bridge/host-bridge.ts'
+import { type AgentStudioBridge, detectHostPlatformFromUserAgent } from './bridge/host-bridge.ts'
 import { getHostBridge, getHostBridgeOrNull, setHostBridge } from './bridge/runtime.ts'
-import { detectHostPlatformFromUserAgent } from './bridge/tauri-bridge.ts'
 
 const createLazyTauriApi = (): AgentStudioBridge =>
   new Proxy({} as AgentStudioBridge, {

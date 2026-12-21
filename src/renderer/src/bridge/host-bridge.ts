@@ -63,6 +63,12 @@ export const normalizeHostPlatform = (platform: string): HostPlatform => {
   return 'linux'
 }
 
+export const detectHostPlatformFromUserAgent = (userAgent: string): HostPlatform => {
+  if (/windows/i.test(userAgent)) return 'win32'
+  if (/mac os x|macintosh|iphone|ipad|ipod/i.test(userAgent)) return 'darwin'
+  return 'linux'
+}
+
 /** Exact 73-member renderer capability surface. */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
