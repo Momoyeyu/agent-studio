@@ -9,9 +9,8 @@ import {
 } from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
-import { canOfferWorktree, resolveRecruitWorktreeInput } from '../worktree-ui.ts'
 import { LaunchConfigWithAdvanced, useLaunchConfig } from './LaunchConfigFields.tsx'
-import { RecruitWorktreeSection, useProjectGitInfo } from './RecruitWorktreeSection.tsx'
+import { RecruitWorkspaceFields, useRecruitWorkspace } from './RecruitWorktreeSection.tsx'
 
 const RecruitFooter = ({
   formId,
@@ -37,6 +36,8 @@ const RecruitFooter = ({
 )
 
 export interface RecruitSubmitInput {
+  cwd?: string | null
+  worktree_repo_root?: string
   name: string
   preset_id: string
   mode: PermissionMode
@@ -52,16 +53,12 @@ const buildRecruitSubmitInput = ({
   name,
   brief,
   config,
-  gitInfo,
-  worktreeEnabled,
-  worktreeBase,
+  workspace,
 }: {
   name: string
   brief: string
   config: ReturnType<typeof useLaunchConfig>
-  gitInfo: ReturnType<typeof useProjectGitInfo>
-  worktreeEnabled: boolean
-  worktreeBase: string
+  workspace: ReturnType<typeof useRecruitWorkspace>['input']
 }): RecruitSubmitInput => ({
   name: name.trim() || 'worker',
   preset_id: config.presetId,
@@ -70,11 +67,12 @@ const buildRecruitSubmitInput = ({
   startup_command: config.startupCommand.trim() || null,
   session_id: config.usingCustomCommand ? null : config.sessionId.trim() || null,
   brief: brief.trim() || null,
-  ...resolveRecruitWorktreeInput(canOfferWorktree(gitInfo) && worktreeEnabled, worktreeBase),
+  ...workspace,
 })
 
 export const RecruitDialog = ({
-  projectId,
+  directories,
+  defaultDir,
   parentName,
   presets,
   defaultPresetId,
@@ -82,7 +80,8 @@ export const RecruitDialog = ({
   onSubmit,
   onOpenPresetSettings,
 }: {
-  projectId: string | null
+  directories: string[]
+  defaultDir: string | null
   parentName: string | null
   presets: CommandPreset[]
   defaultPresetId: string
@@ -97,9 +96,7 @@ export const RecruitDialog = ({
   const [brief, setBrief] = useState('')
   const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
-  const gitInfo = useProjectGitInfo(projectId)
-  const [worktreeEnabled, setWorktreeEnabled] = useState(true)
-  const [worktreeBase, setWorktreeBase] = useState('')
+  const workspace = useRecruitWorkspace(defaultDir)
   const config = useLaunchConfig(presets, {
     presetId: pickInitialPresetId(presets, defaultPresetId),
     permissionMode: 'full-access',
@@ -118,13 +115,11 @@ export const RecruitDialog = ({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (ime.isBlocked() || busy || config.presetInstallBlocked) return
+    if (ime.isBlocked() || busy || config.presetInstallBlocked || workspace.checkingGit) return
     setBusy(true)
     clearError()
     try {
-      await onSubmit(
-        buildRecruitSubmitInput({ name, brief, config, gitInfo, worktreeEnabled, worktreeBase })
-      )
+      await onSubmit(buildRecruitSubmitInput({ name, brief, config, workspace: workspace.input }))
       onClose()
     } catch (err) {
       captureError(err)
@@ -149,7 +144,7 @@ export const RecruitDialog = ({
           formId={formId}
           isTopLevel={isTopLevel}
           busy={busy}
-          submitBlocked={config.presetInstallBlocked}
+          submitBlocked={config.presetInstallBlocked || workspace.checkingGit}
           onClose={onClose}
         />
       }
@@ -172,12 +167,11 @@ export const RecruitDialog = ({
             onOpenPresetSettings
           )}
         />
-        <RecruitWorktreeSection
-          gitInfo={gitInfo}
-          enabled={worktreeEnabled}
-          baseRef={worktreeBase}
-          onEnabledChange={setWorktreeEnabled}
-          onBaseRefChange={setWorktreeBase}
+        <RecruitWorkspaceFields
+          workspace={workspace}
+          directories={directories}
+          defaultDir={defaultDir}
+          disabled={busy}
         />
         <Field label="初始任务" htmlFor={briefId}>
           <Textarea

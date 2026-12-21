@@ -15,7 +15,7 @@ import { ReportCard, ReportsEmptyState } from './ReportCard.tsx'
 
 export interface ReportsPanelProps {
   taskId: string
-  projectId: string
+  projectId: string | null
   scope: ReportsScope
   reports: UserReport[]
   nodes: AgentNode[]
@@ -43,20 +43,16 @@ export interface ReportsPanelProps {
   onOpenLink: (url: string) => void
 }
 
-const SCOPE_OPTIONS = [
-  { value: 'task', label: '当前任务' },
-  { value: 'project', label: '整个项目' },
-]
-
 type ReportsPanelHeaderProps = Pick<
   ReportsPanelProps,
-  'overlay' | 'scope' | 'onScopeChange' | 'onToggleOverlay'
+  'overlay' | 'scope' | 'projectId' | 'onScopeChange' | 'onToggleOverlay'
 > & { unreadCount: number }
 
 const ReportsPanelHeader = ({
   unreadCount,
   overlay,
   scope,
+  projectId,
   onScopeChange,
   onToggleOverlay,
 }: ReportsPanelHeaderProps) => (
@@ -88,7 +84,10 @@ const ReportsPanelHeader = ({
       <SegmentedControl
         size="sm"
         aria-label="汇报范围"
-        options={SCOPE_OPTIONS}
+        options={[
+          { value: 'task', label: '当前任务' },
+          { value: 'project', label: projectId === null ? '独立任务' : '整个项目' },
+        ]}
         value={scope}
         onChange={(value) => onScopeChange(value === 'project' ? 'project' : 'task')}
         className="min-h-[28px] p-0.5"
@@ -260,13 +259,14 @@ export const ReportsPanel = memo(function ReportsPanel({
         unreadCount={unreadCount}
         overlay={overlay}
         scope={scope}
+        projectId={projectId}
         onScopeChange={onScopeChange}
         onToggleOverlay={onToggleOverlay}
       />
 
       <div className="relative min-h-0 flex-1">
         {reports.length === 0 ? (
-          <ReportsEmptyState loading={loading} scope={scope} />
+          <ReportsEmptyState loading={loading} scope={scope} independent={projectId === null} />
         ) : (
           <>
             <ReportsList

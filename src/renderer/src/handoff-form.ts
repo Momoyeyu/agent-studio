@@ -20,6 +20,7 @@ export interface HandoffFormValidationInput {
 }
 
 export interface HandoffSubmitInput {
+  cwd?: string | null
   preset_id: string
   model?: string | null
   session_id: string | null
@@ -62,6 +63,7 @@ export const buildHandoffSubmit = (input: {
   model: string
   sessionId: string
   note?: string
+  cwd?: string | null
 }): HandoffSubmitInput => {
   const explicitModel = input.model.trim()
   const crossCli = Boolean(input.sourcePresetId && input.sourcePresetId !== input.presetId)
@@ -73,6 +75,7 @@ export const buildHandoffSubmit = (input: {
   }
   return {
     preset_id: input.presetId,
+    ...(input.cwd?.trim() ? { cwd: input.cwd.trim() } : {}),
     ...(model !== undefined ? { model } : {}),
     session_id: input.sessionId.trim() || null,
     handoff: true,

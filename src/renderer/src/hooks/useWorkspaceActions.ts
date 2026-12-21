@@ -13,7 +13,7 @@ export const useWorkspaceActions = ({
   rootNode,
   toast,
 }: {
-  setSelectedProjectId: (projectId: string) => void
+  setSelectedProjectId: (projectId: string | null) => void
   settings: ReturnType<typeof useSettingsView>
   dialogs: WorkspaceDialogsState
   rootNode: ReturnType<typeof useWorkspaceSelection>['rootNode']
@@ -26,8 +26,8 @@ export const useWorkspaceActions = ({
   const openGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
   const openPresetSettings = useCallback(() => openSettings('presets'), [openSettings])
   const selectProject = useCallback(
-    (project: Project) => {
-      const select = () => setSelectedProjectId(project.id)
+    (project: Project | null) => {
+      const select = () => setSelectedProjectId(project?.id ?? null)
       if (settingsOpen) requestCloseSettings(select)
       else select()
     },

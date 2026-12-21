@@ -11,9 +11,11 @@ export const useWorkspaceDialogs = () => {
   const [handoffDetailNodeId, setHandoffDetailNodeId] = useState<string | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
   const [renameProject, setRenameProject] = useState<Project | null>(null)
+  const [editProject, setEditProject] = useState<Project | null>(null)
   const [deleteProject, setDeleteProject] = useState<Project | null>(null)
   const [renameTaskId, setRenameTaskId] = useState<string | null>(null)
   const [deleteTaskId, setDeleteTaskId] = useState<string | null>(null)
+  const [moveTaskId, setMoveTaskId] = useState<string | null>(null)
 
   const openProject = useCallback(() => setShowProject(true), [])
   const openTask = useCallback(() => setShowTask(true), [])
@@ -40,12 +42,16 @@ export const useWorkspaceDialogs = () => {
       setDeleteNode,
       renameProject,
       setRenameProject,
+      editProject,
+      setEditProject,
       deleteProject,
       setDeleteProject,
       renameTaskId,
       setRenameTaskId,
       deleteTaskId,
       setDeleteTaskId,
+      moveTaskId,
+      setMoveTaskId,
     }),
     [
       showProject,
@@ -59,9 +65,11 @@ export const useWorkspaceDialogs = () => {
       handoffDetailNodeId,
       deleteNode,
       renameProject,
+      editProject,
       deleteProject,
       renameTaskId,
       deleteTaskId,
+      moveTaskId,
     ]
   )
 }

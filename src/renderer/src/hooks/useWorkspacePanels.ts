@@ -48,7 +48,7 @@ const writeStorage = (key: string, value: string) => {
 }
 
 const readReportsScope = (projectId: string | null): ReportsScope =>
-  projectId ? parseReportsScope(readStorage(reportsScopeStorageKey(projectId))) : 'task'
+  parseReportsScope(readStorage(reportsScopeStorageKey(projectId)))
 
 const parseOverlayWidth = (raw: string | null): number => {
   if (!raw) return REPORTS_OVERLAY_DEFAULT_WIDTH
@@ -110,7 +110,7 @@ const useReportsScopeState = (projectId: string | null) => {
   const setReportsScope = useCallback(
     (scope: ReportsScope) => {
       setScopeEntry({ projectId, scope })
-      if (projectId) writeStorage(reportsScopeStorageKey(projectId), scope)
+      writeStorage(reportsScopeStorageKey(projectId), scope)
     },
     [projectId]
   )

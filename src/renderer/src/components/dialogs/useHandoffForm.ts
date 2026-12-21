@@ -14,7 +14,7 @@ import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
 import { isLaunchBlockedForPresets, pickHandoffPresetId } from '../../preset-availability.ts'
 import { useLaunchError } from '../PresetInstallHint.tsx'
 
-const useHandoffHistoryProbe = (node: AgentNode) => {
+const useHandoffHistoryProbe = (node: AgentNode, sessionId: string) => {
   const baseHistory = useMemo<HandoffHistoryInput>(
     () => ({
       sessionId: node.session_id,
@@ -51,7 +51,22 @@ const useHandoffHistoryProbe = (node: AgentNode) => {
     }
   }, [needsTerminalProbe, node.id])
 
-  return { baseHistory, terminalSnapshot, checkingHistory }
+  const handoffBoundaryError = useMemo(() => {
+    if (checkingHistory) return ''
+    return (
+      getHandoffFormError({
+        history: {
+          ...baseHistory,
+          terminalTotalChars: terminalSnapshot?.total_chars ?? null,
+          terminalData: terminalSnapshot?.data ?? null,
+        },
+        usingCustomCommand: false,
+        nextSessionId: sessionId.trim() || null,
+        nextStartupCommand: null,
+      }) ?? ''
+    )
+  }, [checkingHistory, baseHistory, terminalSnapshot, sessionId])
+  return { handoffBoundaryError, checkingHistory }
 }
 
 export const useHandoffForm = ({
@@ -70,6 +85,7 @@ export const useHandoffForm = ({
   const [model, setModel] = useState(() => resolveHandoffInitialModel(node, fallbackPreset))
   const [sessionId, setSessionId] = useState('')
   const [note, setNote] = useState('')
+  const [cwdOverride, setCwdOverride] = useState<string | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const { error, installHint, clearError, captureError } = useLaunchError()
   const [busy, setBusy] = useState(false)
@@ -77,23 +93,7 @@ export const useHandoffForm = ({
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
   const presetInstallBlocked = isLaunchBlockedForPresets(presets, selectedPreset, false)
   const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
-  const { baseHistory, terminalSnapshot, checkingHistory } = useHandoffHistoryProbe(node)
-
-  const handoffBoundaryError = useMemo(() => {
-    if (checkingHistory) return ''
-    return (
-      getHandoffFormError({
-        history: {
-          ...baseHistory,
-          terminalTotalChars: terminalSnapshot?.total_chars ?? null,
-          terminalData: terminalSnapshot?.data ?? null,
-        },
-        usingCustomCommand: false,
-        nextSessionId: sessionId.trim() || null,
-        nextStartupCommand: null,
-      }) ?? ''
-    )
-  }, [checkingHistory, baseHistory, terminalSnapshot, sessionId])
+  const { handoffBoundaryError, checkingHistory } = useHandoffHistoryProbe(node, sessionId)
 
   const submitDisabled =
     busy || checkingHistory || Boolean(handoffBoundaryError) || presetInstallBlocked
@@ -133,6 +133,7 @@ export const useHandoffForm = ({
           model,
           sessionId,
           note,
+          cwd: cwdOverride?.trim() === node.cwd ? undefined : cwdOverride,
         })
       )
       onClose()
@@ -148,6 +149,8 @@ export const useHandoffForm = ({
     model,
     sessionId,
     note,
+    cwdOverride,
+    setCwdOverride,
     advancedOpen,
     error,
     installHint,
