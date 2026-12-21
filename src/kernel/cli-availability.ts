@@ -6,11 +6,11 @@ import {
   findCliExecutable,
   pathSeparatorFor,
   presetProbeTarget,
-  readEnvPathKey,
   readExtraPath,
   startupCommandProbeTarget,
 } from './cli-probe.ts'
 import { resolveInLoginShell } from './cli-shell-resolve.ts'
+import { readEnvPathKey } from './paths.ts'
 import { StudioRpcError } from './rpc-error.ts'
 
 export { buildCliProbeEnv, type CliProbeTarget, findCliExecutable } from './cli-probe.ts'

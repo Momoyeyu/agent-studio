@@ -4,8 +4,8 @@ import {
   shouldYieldLineageToPeer,
 } from './session-arbitration.ts'
 import { createClaudeLineageTracker } from './session-capture/claude.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 import type { PeerLineageVerdict } from './session-capture/types.ts'
-import { normalizeCwdKey } from './session-startup-lock.ts'
 
 export interface PeerLineageSubject {
   state: SessionPeerState
@@ -26,14 +26,14 @@ export const createPeerLineageInspector = () => {
     const verdict: PeerLineageVerdict = { peerLineageMatch: false, sharedLineageMatch: false }
     if (!self.active) return verdict
     const now = Date.now()
-    const cwdKey = normalizeCwdKey(self.cwd)
+    const cwdKey = normalizePathKey(self.cwd)
     const selfLineageMatch = Boolean(
       self.boundFile && tracker.matches(self.boundFile, candidateFile, cwdKey)
     )
     for (const peer of peers) {
       if (peer.state.nodeId === self.state.nodeId || !peer.active) continue
       if (peer.state.brand !== 'claude' || !peer.state.boundSessionId || !peer.boundFile) continue
-      if (normalizeCwdKey(peer.cwd) !== cwdKey) continue
+      if (normalizePathKey(peer.cwd) !== cwdKey) continue
       if (!tracker.matches(peer.boundFile, candidateFile, cwdKey)) continue
       if (isStartupResuming(peer.state)) verdict.sharedLineageMatch = true
       if (

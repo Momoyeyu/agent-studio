@@ -19,6 +19,7 @@ import {
   shouldDeferSameCwdSessionCandidate,
   toSessionPeerState,
 } from './session-arbitration.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 import {
   extractSessionIdFromCommand,
   type SessionCaptureCandidate,
@@ -30,7 +31,7 @@ import { SessionClaimGuard } from './session-claim-guard.ts'
 import { closeForeignOpenSegments } from './session-conflict.ts'
 import { SessionModelTracker } from './session-model-tracker.ts'
 import { createPeerLineageInspector, type PeerLineageSubject } from './session-peer-lineage.ts'
-import { normalizeCwdKey, SameCwdStartupLock } from './session-startup-lock.ts'
+import { SameCwdStartupLock } from './session-startup-lock.ts'
 
 const SESSION_SIGNAL_FLUSH_MS = 350
 const RECENT_PROMPT_LIMIT = 6
@@ -283,12 +284,12 @@ export class SessionBindingArbiter {
   }
 
   private wakeUncapturedSameCwdPeers(selfNodeId: string, cwd: string): void {
-    const cwdKey = normalizeCwdKey(cwd)
+    const cwdKey = normalizePathKey(cwd)
     for (const [peerId, peer] of this.live.entries()) {
       if (peerId === selfNodeId || peer.userStopped || peer.disposed) continue
       if (peer.hasCapturedSessionSinceStart || !peer.capabilities?.resume_args) continue
       const peerNode = this.db.getNode(peerId)
-      if (peerNode && normalizeCwdKey(peerNode.cwd) === cwdKey) peer.sessionCapture?.flushNow()
+      if (peerNode && normalizePathKey(peerNode.cwd) === cwdKey) peer.sessionCapture?.flushNow()
     }
   }
 
@@ -347,9 +348,9 @@ export class SessionBindingArbiter {
     const self = this.selfSubject(nodeId)
     if (!self) return false
     const { brand } = self.state
-    const cwdKey = normalizeCwdKey(cwd)
+    const cwdKey = normalizePathKey(cwd)
     const matches = (id: string, peerCwd: string, peerBrand?: string) =>
-      id !== nodeId && (peerBrand ?? 'generic') === brand && normalizeCwdKey(peerCwd) === cwdKey
+      id !== nodeId && (peerBrand ?? 'generic') === brand && normalizePathKey(peerCwd) === cwdKey
     const peers: SessionPeerState[] = []
     for (const [id, peer] of this.live.entries()) {
       const peerNode = peer.disposed ? undefined : this.db.getNode(id)
@@ -366,7 +367,7 @@ export class SessionBindingArbiter {
       cwd,
       brand,
       new Set(peers.map((p) => p.nodeId)),
-      normalizeCwdKey
+      normalizePathKey
     )
     return shouldDeferSameCwdSessionCandidate(self.state, peers.concat(dbPeers), candidate)
   }
