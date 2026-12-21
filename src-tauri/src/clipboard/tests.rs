@@ -64,29 +64,30 @@ fn sanitizes_task_ids_per_safe_id_regex() {
 }
 
 #[test]
-fn builds_file_names_and_relative_paths_matching_ts() {
+fn builds_file_names_with_8_hex_suffix_and_safe_relative_paths() {
+    let name = build_clipboard_image_file_name(fixed_time());
+    let suffix = name
+        .strip_prefix("20261209-080503-")
+        .and_then(|rest| rest.strip_suffix(".png"))
+        .expect("stamp prefix and .png suffix");
+    assert_eq!(suffix.len(), 8, "{name}");
+    assert!(
+        suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+        "{name}"
+    );
+    assert!(is_managed_png_name(&name), "{name}");
+    assert_ne!(name, build_clipboard_image_file_name(fixed_time()));
+    assert!(is_managed_png_name(&build_clipboard_image_file_name(
+        OffsetDateTime::now_utc()
+    )));
     assert_eq!(
-        build_clipboard_image_file_name(fixed_time(), Some("ABCD-1234-zzzz")),
-        "20261209-080503-abcd1234.png"
+        build_clipboard_image_relative_path("t-123", &name).as_deref(),
+        Some(format!(".agent-studio/tasks/t-123/clipboard/{name}").as_str())
     );
     assert_eq!(
-        build_clipboard_image_file_name(fixed_time(), Some("deadbeefcafe")),
-        "20261209-080503-deadbeef.png"
-    );
-    for short in ["", "ab", "!!!"] {
-        let name = build_clipboard_image_file_name(fixed_time(), Some(short));
-        assert!(is_managed_png_name(&name), "{name}");
-        assert_eq!(name.len(), "20261209-080503-".len() + 4 + 4);
-    }
-    let generated =
-        build_clipboard_image_file_name(OffsetDateTime::now_utc(), Some(&random_uuid_v4()));
-    assert!(is_managed_png_name(&generated), "{generated}");
-    assert_eq!(
-        build_clipboard_image_relative_path("t-123", "20261209-080503-abcd1234.png").as_deref(),
-        Some(".agent-studio/tasks/t-123/clipboard/20261209-080503-abcd1234.png")
-    );
-    assert_eq!(
-        build_clipboard_image_relative_path("../escape", "20261209-080503-abcd1234.png"),
+        build_clipboard_image_relative_path("../escape", &name),
         None
     );
     assert_eq!(

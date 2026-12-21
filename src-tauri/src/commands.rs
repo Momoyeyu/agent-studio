@@ -26,7 +26,8 @@ struct PickDirectoryGuard;
 
 impl PickDirectoryGuard {
     fn acquire() -> Option<Self> {
-        (!PICK_DIRECTORY_OPEN.swap(true, Ordering::SeqCst)).then_some(Self)
+        // Must stay lazy: `then_some(Self)` drops the temporary guard when already open and clears the flag.
+        (!PICK_DIRECTORY_OPEN.swap(true, Ordering::SeqCst)).then(|| Self)
     }
 }
 
@@ -403,5 +404,44 @@ mod tests {
             picked,
             serde_json::json!({ "canceled": false, "path": "/repo" })
         );
+    }
+
+    #[test]
+    fn pick_directory_guard_admits_only_one_of_three_concurrent_acquires() {
+        assert!(!PICK_DIRECTORY_OPEN.load(Ordering::SeqCst));
+        let first = PickDirectoryGuard::acquire();
+        assert!(first.is_some());
+        // Rejected acquires must not clear the flag held by `first`.
+        assert!(PickDirectoryGuard::acquire().is_none());
+        assert!(PickDirectoryGuard::acquire().is_none());
+        assert!(PICK_DIRECTORY_OPEN.load(Ordering::SeqCst));
+        drop(first);
+        assert!(!PICK_DIRECTORY_OPEN.load(Ordering::SeqCst));
+
+        let start = Arc::new(std::sync::Barrier::new(3));
+        let release = Arc::new(std::sync::Barrier::new(3));
+        let acquired = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handles: Vec<_> = (0..3)
+            .map(|_| {
+                let start = Arc::clone(&start);
+                let release = Arc::clone(&release);
+                let acquired = Arc::clone(&acquired);
+                std::thread::spawn(move || {
+                    start.wait();
+                    let guard = PickDirectoryGuard::acquire();
+                    if guard.is_some() {
+                        acquired.fetch_add(1, Ordering::SeqCst);
+                    }
+                    release.wait();
+                    drop(guard);
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("worker thread");
+        }
+        assert_eq!(acquired.load(Ordering::SeqCst), 1);
+        assert!(!PICK_DIRECTORY_OPEN.load(Ordering::SeqCst));
+        assert!(PickDirectoryGuard::acquire().is_some());
     }
 }

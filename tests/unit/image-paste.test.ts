@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildClipboardImageFileName,
-  buildClipboardImageRelativePath,
   encodeImagePasteShortcut,
   IMAGE_PASTE_CAPABILITIES,
   resolveImagePaste,
   resolveImagePasteBrand,
-  sanitizeClipboardTaskId,
 } from '../../src/shared/image-paste.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
@@ -219,43 +216,5 @@ describe('path paste formatting and fallbacks', () => {
     expect(encodeImagePasteShortcut('ctrl+v', true)).toBe('\u001b[118;5u')
     expect(encodeImagePasteShortcut('alt+v', false)).toBe('\u001bv')
     expect(encodeImagePasteShortcut('alt+v', true)).toBe('\u001b[118;3u')
-  })
-})
-
-describe('clipboard path validation helpers', () => {
-  it('accepts safe task IDs and rejects traversal or special characters', () => {
-    expect(sanitizeClipboardTaskId('1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e')).toBe(
-      '1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e'
-    )
-    expect(sanitizeClipboardTaskId(' t-abc_123 ')).toBe('t-abc_123')
-    expect(sanitizeClipboardTaskId('a')).toBe('a')
-    expect(sanitizeClipboardTaskId('a'.repeat(80))).toBe('a'.repeat(80))
-    for (const bad of [
-      '',
-      '   ',
-      '..',
-      '../etc',
-      'a/b',
-      'a\\b',
-      'a\u0000b',
-      '-leading-dash',
-      '_leading_underscore',
-      'a.b',
-      42,
-      null,
-    ]) {
-      expect(sanitizeClipboardTaskId(bad)).toBeNull()
-    }
-    expect(sanitizeClipboardTaskId('a'.repeat(81))).toBeNull()
-  })
-
-  it('builds sortable, filesystem-safe PNG filenames and workspace-relative paths', () => {
-    const name = buildClipboardImageFileName(new Date(2026, 11, 9, 8, 5, 3), 'ABCD-1234-zzzz')
-    expect(name).toBe('20261209-080503-abcd1234.png')
-    expect(buildClipboardImageRelativePath('t-123', name)).toBe(
-      '.agent-studio/tasks/t-123/clipboard/20261209-080503-abcd1234.png'
-    )
-    expect(buildClipboardImageRelativePath('../escape', name)).toBeNull()
-    expect(buildClipboardImageRelativePath('t-123', '../../evil.png')).toBeNull()
   })
 })
