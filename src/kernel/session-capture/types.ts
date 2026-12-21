@@ -14,6 +14,7 @@ export interface SessionCaptureCandidate {
   parentId?: string | null
   userPrompts?: string[]
   ambiguousBatch?: boolean
+  filenameOnly?: boolean
   source?: 'stdout' | 'file' | 'registry'
 }
 

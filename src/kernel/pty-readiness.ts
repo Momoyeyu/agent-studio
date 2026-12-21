@@ -15,12 +15,12 @@ import {
   ACTIVE_STREAM_CHARS_THRESHOLD,
   clearTimer,
   isCurrentLiveNode,
+  isPendingSessionSwitch,
   type LiveNode,
   type LiveNodeLookup,
   type PtyManagerEvents,
   QUIET_SETTLE_MS,
   RESIZE_REDRAW_WINDOW_MS,
-  SESSION_SWITCH_WINDOW_MS,
   USER_ECHO_WINDOW_MS,
 } from './pty-types.ts'
 import { extractSessionIdFromCommand } from './session-capture.ts'
@@ -228,8 +228,7 @@ export class PtyReadinessMonitor {
         if (
           currentStatus === 'starting' ||
           !liveNode.hasCapturedSessionSinceStart ||
-          (liveNode.lastSessionSignalAt > 0 &&
-            now - liveNode.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
+          isPendingSessionSwitch(liveNode.pendingSwitchAt, now)
         ) {
           liveNode.sessionCapture?.flushNow()
         }

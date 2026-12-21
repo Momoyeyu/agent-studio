@@ -105,10 +105,13 @@ const createStdoutScanner = (
             preset: input.preset,
             cwd: input.cwd,
             sessionId: latest,
-          }).some(
-            (file) =>
-              inspectSessionFile(brand, file, hooks.normalizedCwd, hooks.cwd).kind === 'candidate'
-          )
+          }).some((file) => {
+            const inspected = inspectSessionFile(brand, file, hooks.normalizedCwd, hooks.cwd)
+            return (
+              inspected.kind === 'candidate' &&
+              (brand !== 'codex' || (inspected.id === latest && !inspected.filenameOnly))
+            )
+          })
           if (!verified) continue
         }
         if (hooks.shouldDeferNewSession({ id: latest, mtimeMs: Date.now(), source: 'stdout' })) {

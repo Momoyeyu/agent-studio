@@ -8,9 +8,9 @@ import { extractHeadlessViewportText } from './headless-text.ts'
 import { analyzeRenderedScreen } from './interaction-prompt.ts'
 import {
   isCurrentLiveNode,
+  isPendingSessionSwitch,
   type LiveNode,
   type LiveNodeLookup,
-  SESSION_SWITCH_WINDOW_MS,
 } from './pty-types.ts'
 
 export interface AutoSleepOptions {
@@ -165,13 +165,7 @@ export class AutoSleepController {
     if (liveNode.deferredPrompts.length > 0 || liveNode.flushingDeferred) return 'deferred_prompt'
     if (liveNode.stopPromise) return 'stopping'
     if (hasPendingMessage(db, nodeId)) return 'pending_message'
-    if (
-      liveNode.pendingSwitchAt > 0 ||
-      (liveNode.lastSessionSignalAt > 0 &&
-        now - liveNode.lastSessionSignalAt < SESSION_SWITCH_WINDOW_MS)
-    ) {
-      return 'session_switch'
-    }
+    if (isPendingSessionSwitch(liveNode.pendingSwitchAt, now)) return 'session_switch'
     if (sessions.hasProvisionalPeer(nodeId)) return 'provisional_session'
     if (hasActiveRecovery(db, nodeId)) return 'recovery_active'
     if (disconnects.shouldRecoverOnIdle(nodeId)) return 'disconnect_pending'

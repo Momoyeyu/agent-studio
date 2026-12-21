@@ -226,6 +226,25 @@ describe('AutoSleepController', () => {
     vi.useRealTimers()
   })
 
+  it('blocks only until a real session switch settles or its window expires', async () => {
+    const { controller, live, pty, worker } = await setup()
+    advanceToIdleTtl()
+    live.hasCapturedSessionSinceStart = true
+
+    for (const prompt of ['/model sonnet', '/help', '/custom-alias']) {
+      pty.sessions.recordSubmittedPrompt(live, prompt)
+      expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    }
+    pty.sessions.recordSubmittedPrompt(live, '/clear')
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBe('session_switch')
+
+    vi.setSystemTime(T0 + 24 * 60 * 60_000)
+    expect(controller.checkBlocker(live, Date.now(), 600_000)).toBeNull()
+    await controller.tick()
+    expect(pty.isLive(worker.id)).toBe(false)
+    controller.stop()
+  })
+
   it('1. blocks on key-level and screen-only drafts, then sleeps once cleared', async () => {
     const { controller, pty, live, worker } = await setup()
     advanceToIdleTtl()

@@ -122,7 +122,7 @@ export class SessionBindingState {
     for (const [file, seenMtime] of seenFiles) {
       if (brand === 'qwen' && isQwenSidecarOrRegistry(file)) continue
       const matches =
-        sessionIdFromFile(file) === this.captured ||
+        (brand !== 'codex' && sessionIdFromFile(file) === this.captured) ||
         sessionIdForBoundFile(brand, file) === this.captured
       if (matches && seenMtime > bestMtime) {
         bestFile = file
