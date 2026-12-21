@@ -176,9 +176,12 @@ export class CliAvailability {
     // cached run by any newer run.
     const stale = force ? forcedRun !== this.forcedSeq : seq !== this.refreshSeq
     if (stale) {
-      // A newer forced login PATH discovery superseded this one: wait for it (its synchronous
-      // probe runs first in promise-reaction order) so callers never read pre-refresh status.
-      if (force && this.forcedDiscovery) await this.forcedDiscovery.catch(() => '')
+      // Follow the newest forced login PATH discovery (its synchronous probe runs first in
+      // promise-reaction order, then clears or replaces `forcedDiscovery`), so even 3+ overlapping
+      // forced refreshes never read pre-refresh status. Terminates: each step awaits a newer run.
+      while (force && this.forcedDiscovery) {
+        await this.forcedDiscovery.catch(() => '')
+      }
       return { presets: this.decoratePresets(readPresets()), changed: false }
     }
     const presets = readPresets()

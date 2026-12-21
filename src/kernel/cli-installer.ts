@@ -24,14 +24,6 @@ import {
 import { isEsrchError, isValidSpawnedPid, killProcessTreeWindows } from './pty-process-group.ts'
 import { StudioRpcError } from './rpc-error.ts'
 
-export {
-  buildCliInstallEnv,
-  buildCliInstallSpawn,
-  type CliInstallSpawn,
-  killPosixInstallGroup,
-  summarizeInstallOutput,
-} from './cli-install-process.ts'
-
 export const CLI_INSTALL_TIMEOUT_MS = 300_000
 export const CLI_INSTALL_UNSUPPORTED_CODE = 'cli_install_unsupported' as const
 export const CLI_INSTALL_INVALID_ACTION_CODE = 'cli_install_invalid_action' as const
@@ -75,6 +67,10 @@ interface ActiveInstall {
 const unrefTimer = (timer: ReturnType<typeof setTimeout>): void => {
   timer.unref?.()
 }
+
+// Strictly increasing per preset so same-millisecond retries are never treated as stale by clients.
+const nextStartedAt = (now: number, prev: CliInstallJob | undefined): number =>
+  prev ? Math.max(now, prev.started_at + 1) : now
 
 export class CliInstaller {
   private readonly jobs = new Map<string, CliInstallJob>()
@@ -121,16 +117,18 @@ export class CliInstaller {
         code: CLI_INSTALL_INVALID_ACTION_CODE,
       })
     }
-    if (this.isClosing()) throw new Error('Agent Studio is shutting down')
+    this.assertOpen()
     // A finished process still verifying availability is no longer "running": let it settle first
     // so a re-click starts a fresh job instead of returning the stale one.
     await this.finalizing.get(id)
+    this.assertOpen()
     const running = this.jobs.get(id)
     if (running?.status === 'running') return { ...running }
 
     const action: CliInstallAction = isCliInstallAction(rawAction)
       ? rawAction
       : await this.resolveDefaultAction(id)
+    this.assertOpen()
     // Re-check after the async default-action probe so concurrent calls for the same id share one job.
     const raced = this.jobs.get(id)
     if (raced?.status === 'running') return { ...raced }
@@ -146,7 +144,7 @@ export class CliInstaller {
       action,
       status: 'running',
       command: recipe.command,
-      started_at: this.now(),
+      started_at: nextStartedAt(this.now(), this.jobs.get(id)),
     }
     const entry: ActiveInstall = {
       job,
@@ -175,17 +173,7 @@ export class CliInstaller {
     const pending: ActiveInstall[] = []
     for (const entry of [...this.active]) {
       if (entry.settled) continue
-      entry.settled = true
-      this.clearTimers(entry)
-      this.active.delete(entry)
-      const output = summarizeInstallOutput(entry.output)
-      this.jobs.set(entry.job.preset_id, {
-        ...entry.job,
-        status: 'failed',
-        finished_at: this.now(),
-        error: INSTALL_SHUTDOWN_ERROR,
-        ...(output ? { output } : {}),
-      })
+      this.recordShutdown(entry)
       this.killTree(entry, 'SIGTERM')
       if (entry.child && !entry.closed) pending.push(entry)
     }
@@ -217,6 +205,24 @@ export class CliInstaller {
     return this.disposed || this.deps.isClosed?.() === true
   }
 
+  private assertOpen(): void {
+    if (this.isClosing()) throw new Error('Agent Studio is shutting down')
+  }
+
+  private recordShutdown(entry: ActiveInstall): void {
+    entry.settled = true
+    this.clearTimers(entry)
+    this.active.delete(entry)
+    const output = summarizeInstallOutput(entry.output)
+    this.jobs.set(entry.job.preset_id, {
+      ...entry.job,
+      status: 'failed',
+      finished_at: this.now(),
+      error: INSTALL_SHUTDOWN_ERROR,
+      ...(output ? { output } : {}),
+    })
+  }
+
   private async resolveDefaultAction(presetId: string): Promise<CliInstallAction> {
     if (!this.deps.isPresetInstalled) return 'install'
     const installed = await this.deps.isPresetInstalled(presetId).catch(() => false)
@@ -226,6 +232,10 @@ export class CliInstaller {
   private async run(entry: ActiveInstall, recipe: CliInstallRecipe): Promise<void> {
     const userPath = await this.deps.getUserPath({ force: true }).catch(() => '')
     if (entry.settled) return
+    if (this.isClosing()) {
+      this.recordShutdown(entry)
+      return
+    }
     let child: ChildProcess
     try {
       const env = buildCliInstallEnv({
@@ -233,12 +243,8 @@ export class CliInstaller {
         baseEnv: this.deps.env?.(),
         platform: this.platform,
       })
-      const spec = buildCliInstallSpawn({
-        recipe,
-        env,
-        platform: this.platform,
-        bashExists: this.deps.bashExists,
-      })
+      const specInput = { recipe, env, platform: this.platform, bashExists: this.deps.bashExists }
+      const spec = buildCliInstallSpawn(specInput)
       child = this.spawnFn(spec.file, spec.args, spec.options)
     } catch (error) {
       await this.finalize(entry, { code: null, signal: null, spawnError: toInstallError(error) })
@@ -260,6 +266,10 @@ export class CliInstaller {
       void this.finalize(entry, { code: null, signal: null, spawnError: error })
     })
     child.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+      // The shell already exited: stop the install timeout so a slow stdio drain past the
+      // deadline is never misclassified as a timeout or signals a reaped process group.
+      if (entry.timer) clearTimeout(entry.timer)
+      entry.timer = null
       exited = { code, signal }
       // A background grandchild inheriting stdout/stderr can delay 'close' indefinitely; drain
       // briefly, then release the pipes and finalize with the shell's real exit code.
@@ -358,14 +368,17 @@ export class CliInstaller {
         refreshError = toInstallError(error).message
       }
     }
-    const error = resolveInstallError({
-      job: entry.job,
-      outcome,
-      timedOut: entry.timedOut,
-      timeoutMs: this.timeoutMs,
-      presets,
-      ...(refreshError ? { refreshError } : {}),
-    })
+    const closing = this.isClosing()
+    const error = closing
+      ? INSTALL_SHUTDOWN_ERROR
+      : resolveInstallError({
+          job: entry.job,
+          outcome,
+          timedOut: entry.timedOut,
+          timeoutMs: this.timeoutMs,
+          presets,
+          ...(refreshError ? { refreshError } : {}),
+        })
     if (!error) {
       try {
         this.deps.syncRuntime?.()
@@ -373,15 +386,14 @@ export class CliInstaller {
         // Skill/shim sync is best-effort and must never fail a successful install.
       }
     }
-    const finalError = this.disposed ? (error ?? INSTALL_SHUTDOWN_ERROR) : error
     const finalJob: CliInstallJob = {
       ...entry.job,
-      status: finalError ? 'failed' : 'succeeded',
+      status: error ? 'failed' : 'succeeded',
       finished_at: this.now(),
-      ...(finalError ? { error: finalError } : {}),
+      ...(error ? { error } : {}),
       ...(output ? { output } : {}),
     }
     this.jobs.set(entry.job.preset_id, finalJob)
-    if (!this.isClosing()) this.deps.broadcast({ ...finalJob })
+    if (!closing) this.deps.broadcast({ ...finalJob })
   }
 }
