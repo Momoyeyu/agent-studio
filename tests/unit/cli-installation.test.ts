@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildCliProbeEnv,
@@ -838,56 +839,176 @@ const writeFakeExecutableCrossPlatform = (dir: string, base: string) => {
 }
 
 describe('discoverUserPath({ force })', () => {
+  const loadDiscovery = async () => {
+    vi.resetModules()
+    const exec =
+      vi.fn<
+        (
+          file: string,
+          args: string[],
+          options: { timeout: number; env: NodeJS.ProcessEnv }
+        ) => Promise<{ stdout: string; stderr: string }>
+      >()
+    vi.doMock('node:child_process', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:child_process')>()),
+      execFile: Object.assign(vi.fn(), { [promisify.custom]: exec }),
+    }))
+    const home = makeDir()
+    const inheritedBin = makeDir()
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('SHELL', '/synthetic/login-shell')
+    vi.stubEnv('PATH', inheritedBin)
+    const { discoverUserPath } = await import('../../src/kernel/paths.ts')
+    return { discoverUserPath, exec, inheritedBin }
+  }
+  const shellOutput = (stdout: string) => ({ stdout, stderr: '' })
+
+  afterEach(() => {
+    vi.doUnmock('node:child_process')
+    vi.useRealTimers()
+  })
+
   it.skipIf(process.platform === 'win32')(
     'caches login PATH until force re-runs shell discovery',
     async () => {
-      vi.resetModules()
-      const home = makeDir()
-      const pathFile = join(home, 'fake-path.txt')
+      const { discoverUserPath, exec } = await loadDiscovery()
       const dirA = makeDir()
       const dirB = makeDir()
-      writeFileSync(pathFile, dirA)
-      const shell = join(home, 'fake-shell.sh')
-      writeFileSync(shell, `#!/bin/sh\ncat "${pathFile}"\n`)
-      chmodSync(shell, 0o755)
-      vi.stubEnv('HOME', home)
-      vi.stubEnv('SHELL', shell)
-      const { discoverUserPath } = await import('../../src/kernel/paths.ts')
+      exec.mockResolvedValueOnce(shellOutput(dirA)).mockResolvedValueOnce(shellOutput(dirB))
       expect((await discoverUserPath()).split(delimiter)).toContain(dirA)
-      writeFileSync(pathFile, dirB)
       const cached = (await discoverUserPath()).split(delimiter)
       expect(cached).toContain(dirA)
       expect(cached).not.toContain(dirB)
       const forced = (await discoverUserPath({ force: true })).split(delimiter)
       expect(forced).toContain(dirB)
+      expect((await discoverUserPath()).split(delimiter)).toContain(dirB)
+      expect(exec).toHaveBeenCalledTimes(2)
     }
   )
 
   it.skipIf(process.platform === 'win32')(
     'dedupes concurrent non-forced login shell discoveries',
     async () => {
-      vi.resetModules()
-      const home = makeDir()
+      const { discoverUserPath, exec } = await loadDiscovery()
       const dirA = makeDir()
-      const countFile = join(home, 'count.txt')
-      writeFileSync(countFile, '')
-      const shell = join(home, 'slow-shell.sh')
-      writeFileSync(
-        shell,
-        `#!/bin/sh\necho x >> "${countFile}"\nsleep 0.2\nprintf "%s" "${dirA}"\n`
-      )
-      chmodSync(shell, 0o755)
-      vi.stubEnv('HOME', home)
-      vi.stubEnv('SHELL', shell)
-      const { discoverUserPath } = await import('../../src/kernel/paths.ts')
-      const results = await Promise.all([
-        discoverUserPath(),
-        discoverUserPath(),
-        discoverUserPath(),
-      ])
+      const gate = Promise.withResolvers<{ stdout: string; stderr: string }>()
+      exec.mockReturnValueOnce(gate.promise)
+      const reads = [discoverUserPath(), discoverUserPath(), discoverUserPath()]
+      expect(exec).toHaveBeenCalledTimes(1)
+      gate.resolve(shellOutput(dirA))
+      const results = await Promise.all(reads)
       expect(results.every((p) => p.split(delimiter).includes(dirA))).toBe(true)
-      const { readFileSync } = await import('node:fs')
-      expect(readFileSync(countFile, 'utf8').trim().split('\n')).toHaveLength(1)
+      expect(exec).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'does not let a delayed boot discovery overwrite a newer forced PATH',
+    async () => {
+      const { discoverUserPath, exec } = await loadDiscovery()
+      const dirA = makeDir()
+      const dirB = makeDir()
+      const boot = Promise.withResolvers<{ stdout: string; stderr: string }>()
+      exec.mockReturnValueOnce(boot.promise).mockResolvedValueOnce(shellOutput(dirB))
+      const initial = discoverUserPath()
+      const refreshed = await discoverUserPath({ force: true })
+      expect(refreshed.split(delimiter)).toContain(dirB)
+      boot.resolve(shellOutput(dirA))
+      expect(await initial).toBe(refreshed)
+      expect(await discoverUserPath()).toBe(refreshed)
+      expect(exec).toHaveBeenCalledTimes(2)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'follows the newest overlapping forced discovery even when the older one finishes first',
+    async () => {
+      const { discoverUserPath, exec } = await loadDiscovery()
+      const dirA = makeDir()
+      const dirB = makeDir()
+      const dirC = makeDir()
+      const first = Promise.withResolvers<{ stdout: string; stderr: string }>()
+      const second = Promise.withResolvers<{ stdout: string; stderr: string }>()
+      exec
+        .mockResolvedValueOnce(shellOutput(dirA))
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise)
+      await discoverUserPath()
+      const older = discoverUserPath({ force: true })
+      const newest = discoverUserPath({ force: true })
+      const plain = discoverUserPath()
+      first.resolve(shellOutput(dirB))
+      await Promise.resolve()
+      const later = discoverUserPath()
+      second.resolve(shellOutput(dirC))
+      const paths = await Promise.all([older, newest, plain, later])
+      expect(paths.every((path) => path.split(delimiter).includes(dirC))).toBe(true)
+      expect(await discoverUserPath()).toBe(paths[1])
+      expect(exec).toHaveBeenCalledTimes(3)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps default availability and launch preflight on the newest forced PATH',
+    async () => {
+      const { discoverUserPath, exec } = await loadDiscovery()
+      const { createDefaultCliAvailability } = await import(
+        '../../src/kernel/service-cli-availability.ts'
+      )
+      const initialBin = makeDir()
+      const installedBin = makeDir()
+      const older = Promise.withResolvers<{ stdout: string; stderr: string }>()
+      const newest = Promise.withResolvers<{ stdout: string; stderr: string }>()
+      exec
+        .mockResolvedValueOnce(shellOutput(initialBin))
+        .mockReturnValueOnce(older.promise)
+        .mockReturnValueOnce(newest.promise)
+      const availability = createDefaultCliAvailability(discoverUserPath())
+      const preset = makePreset({ id: 'studio-test-login-path-cli' })
+      expect((await availability.refreshPresets([preset])).presets[0]?.installed).toBe(false)
+      const first = availability.refreshPresets([preset], { refresh: true })
+      const second = availability.refreshPresets([preset], { refresh: true })
+      const list = availability.refreshPresets([preset])
+      const check = availability.assertNodeCliInstalled({ preset, presets: [preset] })
+
+      writeExecutable(installedBin, preset.command)
+      newest.resolve(shellOutput(installedBin))
+      expect((await second).presets[0]?.installed).toBe(true)
+      expect((await list).presets[0]?.installed).toBe(true)
+      await expect(check).resolves.toBeUndefined()
+      older.resolve(shellOutput(initialBin))
+      expect((await first).presets[0]?.installed).toBe(true)
+      expect((await availability.refreshPresets([preset])).presets[0]?.installed).toBe(true)
+      expect((await availability.getUserPath()).split(delimiter)).toContain(installedBin)
+      expect(exec).toHaveBeenCalledTimes(3)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'falls back to inherited PATH when the 2500ms login shell timeout expires',
+    async () => {
+      const { discoverUserPath, exec, inheritedBin } = await loadDiscovery()
+      vi.useFakeTimers()
+      exec.mockImplementationOnce(
+        (_file, _args, { timeout }) =>
+          new Promise((_resolve, reject) => {
+            setTimeout(() => reject(new Error('shell timed out')), timeout)
+          })
+      )
+      const done = vi.fn()
+      const pending = discoverUserPath().then(done)
+      expect(exec).toHaveBeenCalledExactlyOnceWith(
+        '/synthetic/login-shell',
+        ['-ilc', 'printf "%s" "$PATH"'],
+        expect.objectContaining({ timeout: 2500 })
+      )
+      await vi.advanceTimersByTimeAsync(2499)
+      expect(done).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(done.mock.calls[0]?.[0].split(delimiter)).toContain(inheritedBin)
+      expect(await discoverUserPath()).toBe(done.mock.calls[0]?.[0])
+      expect(exec).toHaveBeenCalledTimes(1)
     }
   )
 })

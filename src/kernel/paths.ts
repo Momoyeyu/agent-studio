@@ -333,15 +333,22 @@ let cachedLoginPath: string | null = null
 let inflightLoginPath: Promise<string> | null = null
 
 export const discoverUserPath = (options: { force?: boolean } = {}): Promise<string> => {
-  if (cachedLoginPath && !options.force) return Promise.resolve(cachedLoginPath)
-  // Dedupe concurrent non-forced discoveries so boot never spawns several login shells at once.
   if (!options.force) {
-    inflightLoginPath ??= discoverUserPathUncached().finally(() => {
-      inflightLoginPath = null
-    })
-    return inflightLoginPath
+    if (inflightLoginPath) return inflightLoginPath
+    if (cachedLoginPath !== null) return Promise.resolve(cachedLoginPath)
   }
-  return discoverUserPathUncached()
+  // Only the newest discovery may publish PATH. Earlier callers follow its result.
+  const discovery: Promise<string> = discoverUserPathUncached()
+    .then((userPath) => {
+      if (inflightLoginPath !== discovery) return inflightLoginPath ?? cachedLoginPath ?? userPath
+      cachedLoginPath = userPath
+      return userPath
+    })
+    .finally(() => {
+      if (inflightLoginPath === discovery) inflightLoginPath = null
+    })
+  inflightLoginPath = discovery
+  return discovery
 }
 
 const discoverUserPathUncached = async (): Promise<string> => {
@@ -373,8 +380,7 @@ const discoverUserPathUncached = async (): Promise<string> => {
       merged.push(dir)
     }
   }
-  cachedLoginPath = merged.join(delimiter)
-  return cachedLoginPath
+  return merged.join(delimiter)
 }
 
 const PROXY_ENV_KEYS = new Set(['http_proxy', 'https_proxy', 'all_proxy'])

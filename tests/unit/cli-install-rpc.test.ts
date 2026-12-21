@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import type { IPty } from '@lydell/node-pty'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,8 +13,15 @@ import {
   CLI_INSTALL_UNSUPPORTED_CODE,
 } from '../../src/kernel/cli-installer.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
+import * as kernelPaths from '../../src/kernel/paths.ts'
 import { PtyProcessSupervisor } from '../../src/kernel/pty-process.ts'
-import type { CliInstallJob, CommandPreset, StudioEvent } from '../../src/shared/types.ts'
+import type {
+  AgentNode,
+  CliInstallJob,
+  CommandPreset,
+  StudioEvent,
+  Task,
+} from '../../src/shared/types.ts'
 
 const dirs: string[] = []
 const kernels: Array<Awaited<ReturnType<typeof bootstrapKernel>>> = []
@@ -77,7 +84,7 @@ const openWs = async (url: string, token: string) => {
   return events
 }
 
-const startKernel = async () => {
+const startKernel = async (useDefaultAvailability = false) => {
   const home = makeDir('studio-oneclick-home-')
   const initialBin = makeDir('studio-oneclick-bin1-')
   const refreshedBin = makeDir('studio-oneclick-bin2-')
@@ -90,10 +97,19 @@ const startKernel = async () => {
     if (opts?.force) currentPath = refreshedBin
     return currentPath
   })
-  const cliAvailability = new CliAvailability({
-    getUserPath,
-    env: () => ({ PATH: '', PATHEXT: '.COM;.EXE;.BAT;.CMD' }),
-  })
+  if (useDefaultAvailability) {
+    vi.spyOn(kernelPaths, 'discoverUserPath').mockImplementation(getUserPath)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    vi.stubEnv('PATH', initialBin)
+    vi.stubEnv('PATHEXT', '.COM;.EXE;.BAT;.CMD')
+  }
+  const cliAvailability = useDefaultAvailability
+    ? undefined
+    : new CliAvailability({
+        getUserPath,
+        env: () => ({ PATH: '', PATHEXT: '.COM;.EXE;.BAT;.CMD' }),
+      })
   const children: FakeChild[] = []
   const killPosixGroup = vi.fn()
   const spawn = vi.fn(() => {
@@ -143,6 +159,7 @@ const startKernel = async () => {
   }
   return {
     kernel,
+    projectRoot,
     refreshedBin,
     getUserPath,
     children,
@@ -309,5 +326,41 @@ describe('preset.install & preset.installStatus over real kernel RPC/WS', () => 
     })
     const list = (await rpcRaw('preset.list', { refresh: true })).body.data as CommandPreset[]
     expect(list.find((p) => p.id === 'qwen')?.installed).toBe(true)
+  })
+
+  it('uses the refreshed default PATH for ordinary lists, creation, and restart after install', async () => {
+    const { kernel, projectRoot, refreshedBin, children, rpcRaw } = await startKernel(true)
+    const spawnPty = stubPtySpawn()
+    const project = kernel.service.createProject({ name: 'p', root_dir: projectRoot })
+    const initial = (await rpcRaw('preset.list')).body.data as CommandPreset[]
+    expect(initial.find((p) => p.id === 'opencode')?.installed).toBe(false)
+    await rpcRaw('preset.install', { id: 'opencode', action: 'install' })
+    await vi.waitFor(() => expect(children).toHaveLength(1))
+    const executable = writeFakeCli(refreshedBin, 'opencode')
+    children[0]?.close(0)
+    await vi.waitFor(() => expect(kernel.service.cliInstaller?.list()[0]?.status).toBe('succeeded'))
+    expect(kernel.service.snapshot().presets.find((p) => p.id === 'opencode')?.installed).toBe(true)
+
+    const plain = (await rpcRaw('preset.list')).body.data as CommandPreset[]
+    expect(plain.find((p) => p.id === 'opencode')?.installed).toBe(true)
+    const created = await rpcRaw('task.create', { project_id: project.id, preset_id: 'opencode' })
+    expect(created.status).toBe(200)
+    const { task, root } = created.body.data as { task: Task; root: AgentNode }
+    const restarted = await rpcRaw('node.restart', { task_id: task.id, target: root.id })
+    expect(restarted.status).toBe(200)
+    expect(spawnPty).toHaveBeenCalledTimes(2)
+    for (const [input] of spawnPty.mock.calls) {
+      expect(input.env.PATH?.split(delimiter)).toContain(refreshedBin)
+    }
+    expect(kernel.pty.isLive(root.id)).toBe(true)
+
+    // A later unsuccessful preflight must still preserve the healthy predecessor.
+    rmSync(executable)
+    const stop = vi.spyOn(kernel.pty, 'stop')
+    const missing = await rpcRaw('node.restart', { task_id: task.id, target: root.id })
+    expect(missing.status).toBe(400)
+    expect(missing.body).toMatchObject({ code: 'cli_not_installed' })
+    expect(stop).not.toHaveBeenCalled()
+    expect(kernel.pty.isLive(root.id)).toBe(true)
   })
 })
