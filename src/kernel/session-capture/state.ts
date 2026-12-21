@@ -166,9 +166,9 @@ export class SessionBindingState {
   }
 
   noteBoundFile = (file: string, mtimeMs: number): void => {
-    if (this.boundFile === file) return
+    if (this.boundFile === file || (this.boundFile && mtimeMs < this.boundFileMtimeMs)) return
     this.boundFile = file
-    this.boundFileMtimeMs = Math.max(this.boundFileMtimeMs, mtimeMs)
+    this.boundFileMtimeMs = mtimeMs
   }
 
   touchBoundFile(boundStat: ReturnType<typeof statOrNull>) {

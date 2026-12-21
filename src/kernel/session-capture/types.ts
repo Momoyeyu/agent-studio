@@ -56,7 +56,7 @@ export interface SessionCaptureInput {
 }
 
 export interface SessionCaptureHandle {
-  readonly initialBoundFile: string | null
+  readonly boundFile: string | null
   flushNow: () => string | null
   noteOutput: () => void
   noteSessionSignal: () => void

@@ -256,7 +256,9 @@ export const startSessionCapture = (input: SessionCaptureInput): SessionCaptureH
   }
 
   return {
-    initialBoundFile: binding.boundFile,
+    get boundFile() {
+      return binding.boundFile
+    },
     flushNow: flushAll,
     noteOutput: () => {
       modelProbe.noteOutput()
