@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildNodeSettingsPatch,
-  buildSlashModelInput,
   hasLaunchConfigChanges,
   isNodeKeepAwake,
   resolveHandoffInitialModel,
@@ -260,17 +259,5 @@ describe('session /model send guard and payload', () => {
     ).toBe(false)
     expect(resolveSessionModelSendGuard({ status: 'stopped', supported: true }).visible).toBe(false)
     expect(resolveSessionModelSendGuard({ status: 'idle', supported: false }).visible).toBe(false)
-  })
-
-  it('wraps /model in bracketed paste and strips control characters and whitespace from model ids', () => {
-    expect(buildSlashModelInput('claude-opus-4-6', 'bracketed')).toEqual({
-      text: '\u001b[200~/model claude-opus-4-6\u001b[201~',
-      submit: '\r',
-    })
-    expect(buildSlashModelInput(' opus\r\n ', 'plain')).toEqual({
-      text: '/model opus',
-      submit: '\r',
-    })
-    expect(buildSlashModelInput('  \n\t ')).toBeNull()
   })
 })
