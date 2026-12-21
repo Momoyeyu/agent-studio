@@ -59,6 +59,27 @@ export const redactKernelToken = (text: string, token: string): string => {
 export const buildKernelWsUrl = (baseUrl: string, token: string, activeTerminalId: string | null) =>
   `${baseUrl.replace(/^http/, 'ws')}/ws?token=${encodeURIComponent(token)}&subscribe=${encodeURIComponent(activeTerminalId ?? '__none__')}`
 
+export interface KernelRpcErrorInit {
+  status: number
+  code?: string
+  installHint?: string
+}
+
+/** Kernel RPC rejection; keeps optional machine `code` / `install_hint` alongside `Error.message`. */
+export class KernelRpcError extends Error {
+  readonly status: number
+  readonly code?: string
+  readonly installHint?: string
+
+  constructor(message: string, init: KernelRpcErrorInit) {
+    super(message)
+    this.name = 'KernelRpcError'
+    this.status = init.status
+    if (init.code !== undefined) this.code = init.code
+    if (init.installHint !== undefined) this.installHint = init.installHint
+  }
+}
+
 const createRpcCaller = (endpoint: KernelEndpoint, fetchFn: typeof fetch): KernelRpcCall => {
   return async <T>(method: string, body: Record<string, unknown> = {}): Promise<T> => {
     const res = await fetchFn(`${endpoint.url}/rpc/${encodeURIComponent(method)}`, {
@@ -66,10 +87,22 @@ const createRpcCaller = (endpoint: KernelEndpoint, fetchFn: typeof fetch): Kerne
       headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.token}` },
       body: JSON.stringify(body),
     })
-    const payload = (await res.json()) as { ok: boolean; data?: T; error?: string }
+    const payload = (await res.json()) as {
+      ok: boolean
+      data?: T
+      error?: string
+      code?: unknown
+      install_hint?: unknown
+    }
     if (!res.ok || !payload.ok) {
-      throw new Error(
-        redactKernelToken(payload.error ?? `Kernel error (${res.status})`, endpoint.token)
+      const init: KernelRpcErrorInit = { status: res.status }
+      if (typeof payload.code === 'string' && payload.code) init.code = payload.code
+      if (typeof payload.install_hint === 'string' && payload.install_hint.trim()) {
+        init.installHint = payload.install_hint.trim()
+      }
+      throw new KernelRpcError(
+        redactKernelToken(payload.error ?? `Kernel error (${res.status})`, endpoint.token),
+        init
       )
     }
     return payload.data as T

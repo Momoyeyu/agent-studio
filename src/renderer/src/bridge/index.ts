@@ -13,6 +13,8 @@ export {
   buildKernelWsUrl,
   createKernelTransport,
   KERNEL_WS_RECONNECT_MS,
+  KernelRpcError,
+  type KernelRpcErrorInit,
   type KernelTransport,
   redactKernelToken,
 } from './kernel-transport.ts'
