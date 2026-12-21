@@ -27,18 +27,29 @@ export const parseJson = <T>(raw: unknown, fallback: T): T => {
   }
 }
 
-export const toProject = (r: Row): Project => ({
-  id: String(r.id),
-  name: String(r.name),
-  root_dir: String(r.root_dir),
-  emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
-  created_at: Number(r.created_at),
-  updated_at: Number(r.updated_at),
-})
+export const toProject = (r: Row): Project => {
+  const stored = parseJson<unknown>(r.directories, [])
+  const directories = Array.isArray(stored)
+    ? stored.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0)
+    : []
+  if (directories.length === 0 && typeof r.root_dir === 'string' && r.root_dir) {
+    directories.push(r.root_dir)
+  }
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    directories,
+    root_dir: directories[0] ?? '',
+    emoji: r.emoji === null || r.emoji === undefined ? null : String(r.emoji),
+    created_at: Number(r.created_at),
+    updated_at: Number(r.updated_at),
+  }
+}
 
 export const toTask = (r: Row): Task => ({
   id: String(r.id),
-  project_id: String(r.project_id),
+  project_id: r.project_id === null || r.project_id === undefined ? null : String(r.project_id),
+  storage_dir: r.storage_dir === null || r.storage_dir === undefined ? null : String(r.storage_dir),
   name: String(r.name),
   root_node_id: String(r.root_node_id),
   created_at: Number(r.created_at),
@@ -47,7 +58,7 @@ export const toTask = (r: Row): Task => ({
 
 export const NODE_COLUMNS = `id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
   mode, startup_command, cwd, status, session_id, session_issue, sort_order, unread_count, last_active_at, exit_code, created_at, updated_at,
-  worktree_managed, worktree_branch, worktree_base, user_stopped, session_issue_detail, keep_awake`
+  worktree_managed, worktree_branch, worktree_base, user_stopped, session_issue_detail, keep_awake, worktree_repo_root`
 
 export type NodeRow = [
   id: string,
@@ -78,6 +89,7 @@ export type NodeRow = [
   user_stopped: number | null,
   session_issue_detail: string | null,
   keep_awake: number | null,
+  worktree_repo_root: string | null,
 ]
 
 export const toNode = ([
@@ -109,6 +121,7 @@ export const toNode = ([
   user_stopped,
   session_issue_detail,
   keep_awake,
+  worktree_repo_root,
 ]: NodeRow): AgentNode => ({
   id,
   task_id,
@@ -149,6 +162,7 @@ export const toNode = ([
       : Number(worktree_managed) === 1,
   worktree_branch: worktree_branch ?? null,
   worktree_base: worktree_base ?? null,
+  worktree_repo_root: worktree_repo_root ?? null,
 })
 
 export const toPreset = (r: Row): CommandPreset => ({
@@ -178,13 +192,13 @@ export const toMessage = (r: Row): StudioMessage => ({
     r.delivered_at === null || r.delivered_at === undefined ? null : Number(r.delivered_at),
 })
 
-export const RECOVERY_COLUMNS = `node_id, task_id, project_id, node_name, source, was_status, needs_continue, had_interaction,
+export const RECOVERY_COLUMNS = `node_id, task_id, (SELECT project_id FROM tasks WHERE tasks.id = recovery_entries.task_id) AS project_id, node_name, source, was_status, needs_continue, had_interaction,
   session_id, priority, state, error, captured_at, continued_at, updated_at`
 
 export type RecoveryRow = [
   node_id: string,
   task_id: string,
-  project_id: string,
+  project_id: string | null,
   node_name: string,
   source: RecoverySource,
   was_status: NodeStatus,

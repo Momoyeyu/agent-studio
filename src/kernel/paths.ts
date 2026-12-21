@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -16,7 +17,7 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { BUILD_IDENTITY } from '../shared/release-channel.ts'
-import type { CliShimStatus, RuntimeSyncFailure } from '../shared/types.ts'
+import type { CliShimStatus, RuntimeSyncFailure, Task } from '../shared/types.ts'
 import { listCommonCliBinDirs } from './cli-bin-dirs.ts'
 
 const execFileAsync = promisify(execFile)
@@ -38,8 +39,37 @@ export const resolveCliEntry = (): string => {
   return resolve(moduleDir, '../cli/studio.ts')
 }
 
-export const resolveTaskDir = (projectRootDir: string, taskId: string): string =>
-  join(projectRootDir, '.agent-studio', 'tasks', taskId)
+export const resolveTaskStorageDir = (task: Pick<Task, 'id' | 'storage_dir'>): string =>
+  task.storage_dir || resolve(studioHome(), 'tasks', task.id)
+
+export const resolveDirectory = (dir: string, base = process.cwd()): string => {
+  if (!dir.trim()) throw new Error('Directory is required')
+  const target = resolve(base, dir)
+  try {
+    const canonical = realpathSync(target)
+    if (statSync(canonical).isDirectory()) return canonical
+  } catch {
+    // Missing or inaccessible path.
+  }
+  throw new Error(`Directory does not exist or is not accessible: ${target}`)
+}
+
+export const ensureTaskStorageDir = (task: Pick<Task, 'id' | 'storage_dir'>): string => {
+  const taskDir = resolveTaskStorageDir(task)
+  mkdirSync(taskDir, { recursive: true })
+  const tasksDir = dirname(taskDir)
+  const legacyStudioDir = dirname(tasksDir)
+  if (
+    taskDir !== resolve(studioHome(), 'tasks', task.id) &&
+    basename(taskDir) === task.id &&
+    basename(tasksDir) === 'tasks' &&
+    basename(legacyStudioDir) === '.agent-studio'
+  ) {
+    const gitignorePath = join(legacyStudioDir, '.gitignore')
+    if (!existsSync(gitignorePath)) writeFileSync(gitignorePath, '*\n', 'utf8')
+  }
+  return taskDir
+}
 
 export interface TaskManifestNode {
   id: string
@@ -55,24 +85,13 @@ export interface TaskManifestNode {
   cwd: string
 }
 
-export const writeTaskManifest = (
-  projectRootDir: string,
-  task: {
-    id: string
-    project_id: string
-    name: string
-    root_node_id: string
-    created_at: number
-    updated_at: number
-  },
-  nodes: TaskManifestNode[]
-): string => {
-  const taskDir = resolveTaskDir(projectRootDir, task.id)
-  mkdirSync(taskDir, { recursive: true })
+export const writeTaskManifest = (task: Task, nodes: TaskManifestNode[]): string => {
+  const taskDir = ensureTaskStorageDir(task)
   const manifestPath = join(taskDir, 'task.json')
   const payload = {
     id: task.id,
     project_id: task.project_id,
+    storage_dir: taskDir,
     name: task.name,
     root_node_id: task.root_node_id,
     created_at: task.created_at,
@@ -95,27 +114,12 @@ export const writeTaskManifest = (
   return manifestPath
 }
 
-export const ensureTaskWorkspace = (
-  projectRootDir: string,
-  task: {
-    id: string
-    project_id: string
-    name: string
-    root_node_id: string
-    created_at: number
-    updated_at: number
-  },
-  nodes: TaskManifestNode[] = []
-): string => {
-  const studioDir = join(projectRootDir, '.agent-studio')
-  const taskDir = resolveTaskDir(projectRootDir, task.id)
-  mkdirSync(join(taskDir, 'logs'), { recursive: true })
-  mkdirSync(join(taskDir, 'worktrees'), { recursive: true })
-  const gitignorePath = join(studioDir, '.gitignore')
-  if (!existsSync(gitignorePath)) {
-    writeFileSync(gitignorePath, '*\n', 'utf8')
+export const ensureTaskWorkspace = (task: Task, nodes: TaskManifestNode[] = []): string => {
+  const taskDir = ensureTaskStorageDir(task)
+  for (const name of ['logs', 'handoffs', 'clipboard', 'worktrees', 'workspace']) {
+    mkdirSync(join(taskDir, name), { recursive: true })
   }
-  writeTaskManifest(projectRootDir, task, nodes)
+  writeTaskManifest(task, nodes)
   return taskDir
 }
 
