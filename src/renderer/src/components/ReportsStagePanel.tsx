@@ -8,6 +8,7 @@ import { ReportsPanel } from './ReportsPanel.tsx'
 interface ReportsStagePanelProps {
   task: Task
   overlayOnTop: boolean
+  visible: boolean
   panels: ReturnType<typeof useWorkspacePanels>
   nodes: AgentNode[]
   allNodes: AgentNode[]
@@ -20,12 +21,15 @@ interface ReportsStagePanelProps {
   onSelectTask: (taskId: string) => void
   onSelectNode: (nodeId: string) => void
   onDeleteReport: (reportId: string) => Promise<void>
+  onMarkReportsRead: (taskId: string, readAt: number) => void
+  onFlushReportsRead: () => void
   onOpenLink: (url: string) => void
 }
 
 export const ReportsStagePanel = memo(function ReportsStagePanel({
   task,
   overlayOnTop,
+  visible,
   panels,
   nodes,
   allNodes,
@@ -38,6 +42,8 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
   onSelectTask,
   onSelectNode,
   onDeleteReport,
+  onMarkReportsRead,
+  onFlushReportsRead,
   onOpenLink,
 }: ReportsStagePanelProps) {
   const {
@@ -103,6 +109,7 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
           overlay={reportsOverlayOpen}
           overlayOnTop={overlayOnTop}
           covered={panels.reportsCovered}
+          visible={visible && !panels.reportsCovered}
           resizing={reportsPanel.resizing}
           onScopeChange={setReportsScope}
           onResizeStart={reportsPanel.startResize}
@@ -112,6 +119,8 @@ export const ReportsStagePanel = memo(function ReportsStagePanel({
           reportsLastReadByTask={reportsLastReadByTask}
           onSelectReportTask={handleSelectReportTask}
           onDeleteReport={onDeleteReport}
+          onMarkReportsRead={onMarkReportsRead}
+          onFlushReportsRead={onFlushReportsRead}
           onOpenLink={onOpenLink}
         />
       )}

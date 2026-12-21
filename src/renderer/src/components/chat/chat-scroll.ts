@@ -7,6 +7,7 @@ export interface ScrollGeometry {
 }
 
 export const CHAT_BOTTOM_THRESHOLD_PX = 48
+const CHAT_READ_BOTTOM_TOLERANCE_PX = 1
 export const CHAT_FOLLOW_REARM_PX = 4
 export const CHAT_PROGRAMMATIC_TOLERANCE_PX = 2
 const MAX_PENDING_PROGRAMMATIC = 8
@@ -148,7 +149,7 @@ export const createStickToBottomController = (): StickToBottomController => {
   const toSnapshot = (geometry: ScrollGeometry): StickToBottomSnapshot => ({
     following,
     showJump: hasNewBelow && shouldShowJumpToLatest(following, geometry),
-    atBottom: isNearBottom(geometry),
+    atBottom: isNearBottom(geometry, CHAT_READ_BOTTOM_TOLERANCE_PX),
   })
 
   const consumeProgrammatic = (scrollTop: number): boolean => {

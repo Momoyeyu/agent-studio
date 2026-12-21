@@ -1,6 +1,5 @@
 import { type RefObject, useCallback, useEffect, useRef } from 'react'
 import type { AgentNode, Project, Task } from '../../shared/types.ts'
-import { api } from './api.ts'
 import {
   parseSelectionMemory,
   pruneSelectionMemory,
@@ -167,13 +166,6 @@ export const useSelectionSync = (
   ])
 }
 
-const markNodeReadIfUnread = (nodes: AgentNode[], nodeId: string) => {
-  const node = nodes.find((n) => n.id === nodeId)
-  if (node && node.unread_count > 0) {
-    void api.markNodeRead(node.task_id, nodeId).catch(() => undefined)
-  }
-}
-
 interface SelectionSetters {
   setProjectId: (id: string | null) => void
   setTaskId: (id: string | null) => void
@@ -235,7 +227,7 @@ export const useSelectionActions = (
     [collectionsRef, selectedProjectIdRef, commitMemory, getMemory, setTaskId, setNodeId]
   )
 
-  const rememberSelectedNode = useCallback(
+  const selectNode = useCallback(
     (nodeId: string) => {
       const node = collectionsRef.current.nodes.find((n) => n.id === nodeId)
       const taskId = node?.task_id ?? selectedTaskIdRef.current
@@ -243,14 +235,6 @@ export const useSelectionActions = (
       commitMemory(rememberNodeForTask(getMemory(), taskId, nodeId))
     },
     [collectionsRef, selectedTaskIdRef, commitMemory, getMemory, setNodeId]
-  )
-
-  const selectNode = useCallback(
-    (nodeId: string) => {
-      rememberSelectedNode(nodeId)
-      markNodeReadIfUnread(collectionsRef.current.nodes, nodeId)
-    },
-    [collectionsRef, rememberSelectedNode]
   )
 
   const selectCreatedTask = useCallback(
@@ -284,16 +268,14 @@ export const useSelectionActions = (
   const navigateToNode = useCallback(
     (target: { projectId: string; taskId: string; nodeId: string }) => {
       applyTargetSelection(target, getMemory(), commitMemory, setProjectId, setTaskId, setNodeId)
-      markNodeReadIfUnread(collectionsRef.current.nodes, target.nodeId)
     },
-    [collectionsRef, commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
+    [commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
   )
 
   return {
     setSelectedProjectId: selectProject,
     setSelectedTaskId: selectTask,
-    selectNode: rememberSelectedNode,
-    selectNodeAndMarkRead: selectNode,
+    selectNode,
     selectCreatedTask,
     navigateToNode,
   }

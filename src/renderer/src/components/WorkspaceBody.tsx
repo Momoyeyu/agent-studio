@@ -55,6 +55,8 @@ interface WorkspaceBodyProps {
   onNewTask: () => void
   onError: (err: unknown) => void
   onDeleteReport: (reportId: string) => Promise<void>
+  onMarkReportsRead: (taskId: string, readAt: number) => void
+  onFlushReportsRead: () => void
   onOpenReportLink: (url: string) => void
   onTerminalData: Parameters<typeof WorkspaceStage>[0]['onTerminalData']
   onNodeLifecycle: Parameters<typeof WorkspaceStage>[0]['onNodeLifecycle']
@@ -98,6 +100,8 @@ export const WorkspaceBody = memo(function WorkspaceBody({
   onNewTask,
   onError,
   onDeleteReport,
+  onMarkReportsRead,
+  onFlushReportsRead,
   onOpenReportLink,
   onTerminalData,
   onNodeLifecycle,
@@ -167,6 +171,7 @@ export const WorkspaceBody = memo(function WorkspaceBody({
         {task && (
           <ReportsStagePanel
             overlayOnTop={topDrawer === 'reports'}
+            visible={!settingsOpen}
             task={task}
             panels={panels}
             nodes={nodes}
@@ -180,6 +185,8 @@ export const WorkspaceBody = memo(function WorkspaceBody({
             onSelectTask={onSelectTask}
             onSelectNode={onSelectNode}
             onDeleteReport={onDeleteReport}
+            onMarkReportsRead={onMarkReportsRead}
+            onFlushReportsRead={onFlushReportsRead}
             onOpenLink={onOpenReportLink}
           />
         )}
