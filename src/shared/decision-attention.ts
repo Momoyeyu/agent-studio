@@ -21,7 +21,7 @@ export const ORPHAN_GRACE_MS = 0
 const LIVE_PARENT_STATUSES = new Set(['running', 'idle', 'starting'])
 
 export interface DecisionAttentionItem {
-  project_id: string
+  project_id: string | null
   task_id: string
   node_id: string
   task_name: string
@@ -115,7 +115,7 @@ export class DecisionAttentionTracker {
     return this.activeNodes.has(nodeId)
   }
 
-  getTaskContext(taskId: string): { project_id: string; task_name: string } | null {
+  getTaskContext(taskId: string): { project_id: string | null; task_name: string } | null {
     const task = this.tasks.get(taskId)
     return task ? { project_id: task.project_id, task_name: task.name } : null
   }
@@ -143,7 +143,10 @@ export class DecisionAttentionTracker {
         this.projects.clear()
         for (const project of event.projects) this.projects.set(project.id, project)
         const projectIds = new Set(event.projects.map((p) => p.id))
-        const removedTasks = pruneByIds(this.tasks, (t) => projectIds.has(t.project_id))
+        const removedTasks = pruneByIds(
+          this.tasks,
+          (t) => t.project_id === null || projectIds.has(t.project_id)
+        )
         const removedNodes = pruneByIds(this.nodes, (n) => !removedTasks.has(n.task_id))
         this.pruneInteractions((i) => removedTasks.has(i.task_id) || removedNodes.has(i.node_id))
         break
@@ -194,7 +197,7 @@ export class DecisionAttentionTracker {
   private buildItem(node: AgentNode, interaction: NodeInteractionState): DecisionAttentionItem {
     const task = this.tasks.get(node.task_id)
     return {
-      project_id: task?.project_id ?? '',
+      project_id: task?.project_id ?? null,
       task_id: node.task_id,
       node_id: node.id,
       task_name: task?.name ?? '',

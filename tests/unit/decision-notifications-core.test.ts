@@ -236,11 +236,13 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
       expect(h.sent[0]?.title).toBe('2 个 Agent 需要你决策')
       expect(h.sent[0]?.fallback).toEqual({ project_id: 'p2', task_id: 't2', node_id: 'other' })
 
-      h.core.handleEvent(
-        kind === 'projects'
-          ? { type: 'projects', projects: [firstProject] }
-          : { type: 'tasks', project_id: 'p2', tasks: [] }
-      )
+      h.core.handleEvent({ type: 'interaction_cleared', node_id: 'other', task_id: 't2' })
+      if (kind === 'projects') {
+        h.core.handleEvent({ type: 'projects', projects: [firstProject] })
+        h.core.handleEvent({ type: 'tasks', project_id: 'p2', tasks: [] })
+      } else {
+        h.core.handleEvent({ type: 'tasks', project_id: 'p2', tasks: [] })
+      }
       expect(h.badges.at(-1)?.badgeText).toBe('1')
       h.sent[0]?.click()
       expect(h.navigations).toEqual([{ project_id: 'p1', task_id: 't1', node_id: 'root' }])
@@ -496,6 +498,149 @@ describe('DecisionNotificationsCore (pure TS + injected clock/timers)', () => {
     expect(core.isHydrated).toBe(true)
     // 'ix-1' was dropped, so only the clear + worker interaction replay: count ends at 1 (worker).
     expect(badges.at(-1)?.badgeText).toBe('1')
+    core.dispose()
+  })
+
+  it('notifies and navigates with project_id null for unassigned tasks across project updates', async () => {
+    const snap = makeSnapshot()
+    snap.projects = []
+    snap.tasks = [{ ...snap.tasks[0]!, project_id: null }]
+    const h = await setup({ snapshot: snap })
+    try {
+      h.core.handleEvent({
+        type: 'interaction',
+        interaction: makeInteraction('root', { escalated_to_user: true }),
+      })
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+      expect(h.badges.at(-1)?.bounce).toBe(true)
+
+      h.core.handleEvent({
+        type: 'projects',
+        projects: [{ id: 'p1', name: 'Synthetic Project', root_dir: '/synthetic/p1' } as Project],
+      })
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+      expect(h.badges.at(-1)?.bounce).toBe(false)
+
+      await h.clock.advance(3_000)
+      expect(h.sent).toHaveLength(1)
+      expect(h.sent[0]?.fallback).toEqual({ project_id: null, task_id: 't1', node_id: 'root' })
+      h.sent[0]?.click()
+      expect(h.navigations).toEqual([{ project_id: null, task_id: 't1', node_id: 'root' }])
+    } finally {
+      h.core.dispose()
+    }
+  })
+
+  it('keeps badge stable and refreshes navigation project_id when a task moves mid-coalesce', async () => {
+    const h = await setup()
+    try {
+      h.core.handleEvent({
+        type: 'interaction',
+        interaction: makeInteraction('root', { escalated_to_user: true }),
+      })
+      await h.clock.advance(1_000)
+
+      const task = makeSnapshot().tasks[0]!
+      // The destination bucket arrives before the source bucket.
+      h.core.handleEvent({
+        type: 'tasks',
+        project_id: null,
+        tasks: [{ ...task, project_id: null }],
+      })
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+      h.core.handleEvent({ type: 'tasks', project_id: 'p1', tasks: [] })
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+      expect(h.badges.every((badge) => badge.badgeText === '' || badge.badgeText === '1')).toBe(
+        true
+      )
+      expect(h.badges.filter((badge) => badge.bounce)).toHaveLength(1)
+
+      await h.clock.advance(2_000)
+      expect(h.sent).toHaveLength(1)
+      expect(h.sent[0]?.fallback).toEqual({ project_id: null, task_id: 't1', node_id: 'root' })
+      h.sent[0]?.click()
+      expect(h.navigations).toEqual([{ project_id: null, task_id: 't1', node_id: 'root' }])
+
+      await h.clock.advance(5_000)
+      expect(h.sent).toHaveLength(1)
+    } finally {
+      h.core.dispose()
+    }
+  })
+
+  it('preserves grace timers and navigates to unassigned when project deletion keeps tasks', async () => {
+    const h = await setup()
+    try {
+      h.core.handleEvent({ type: 'interaction', interaction: makeInteraction('worker') })
+      await h.clock.advance(5_000)
+
+      const task = makeSnapshot().tasks[0]!
+      h.core.handleEvent({
+        type: 'tasks',
+        project_id: null,
+        tasks: [{ ...task, project_id: null }],
+      })
+      h.core.handleEvent({ type: 'tasks', project_id: 'p1', tasks: [] })
+      h.core.handleEvent({ type: 'projects', projects: [] })
+      expect(h.badges.at(-1)?.badgeText).toBe('')
+
+      await h.clock.advance(9_999)
+      expect(h.badges.at(-1)?.badgeText).toBe('')
+      await h.clock.advance(1)
+      expect(h.badges.at(-1)?.badgeText).toBe('1')
+
+      await h.clock.advance(3_000)
+      expect(h.sent).toHaveLength(1)
+      expect(h.sent[0]?.fallback).toEqual({ project_id: null, task_id: 't1', node_id: 'worker' })
+      h.sent[0]?.click()
+      expect(h.navigations).toEqual([{ project_id: null, task_id: 't1', node_id: 'worker' }])
+    } finally {
+      h.core.dispose()
+    }
+  })
+
+  it('includes project_id null in report notifications for unassigned tasks', async () => {
+    const snap = makeSnapshot()
+    snap.projects = []
+    snap.tasks = [{ ...snap.tasks[0]!, project_id: null }]
+    const report: UserReport = {
+      id: 'r-solo',
+      task_id: 't1',
+      node_id: 'worker',
+      node_name: 'Worker',
+      preset_id: null,
+      emoji: null,
+      title: 'Unassigned report',
+      body: 'done',
+      created_at: T0 + 100,
+      node_role: 'worker',
+    }
+    const clock = createFakeClock()
+    const sent: Array<{ fallback?: NotificationNavigatePayload }> = []
+    const navigations: Array<NotificationNavigatePayload | null> = []
+    let clickNotification: (() => void) | undefined
+    const core = new DecisionNotificationsCore({
+      platform: 'darwin',
+      getSnapshot: async () => snap,
+      getUiSettings: async () => ({ ...DEFAULT_UI_SETTINGS, notify_on_user_report: true }),
+      listReports: async () => ({ items: [report] }),
+      isUnfocused: () => true,
+      showNotification: (_content, click, fallback) => {
+        clickNotification = click
+        sent.push({ fallback })
+      },
+      presentBadge: () => undefined,
+      onNavigate: (target) => navigations.push(target),
+      now: clock.now,
+      timers: clock.timers,
+    })
+    await core.start()
+    core.handleEvent({ type: 'reports', task_id: 't1' })
+    await flushMicrotasks()
+    await clock.advance(3_000)
+    expect(sent).toEqual([{ fallback: { project_id: null, task_id: 't1', node_id: 'worker' } }])
+    clickNotification?.()
+    expect(navigations).toEqual([{ project_id: null, task_id: 't1', node_id: 'worker' }])
     core.dispose()
   })
 })
