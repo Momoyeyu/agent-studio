@@ -8,6 +8,7 @@ import type {
   NodeInteractionKind,
   NodeInteractionState,
   Project,
+  StudioEvent,
   StudioSnapshot,
   Task,
 } from '../../src/shared/types.ts'
@@ -161,5 +162,65 @@ describe('DecisionAttentionTracker', () => {
 
     const removed = tracker.applyEvent({ type: 'tasks', project_id: 'p1', tasks: [] }, T0 + 100)
     expect(removed?.count).toBe(0)
+  })
+
+  it.each(['projects', 'tasks'])('keeps unrelated decisions through %s changes', (kind) => {
+    const tracker = new DecisionAttentionTracker()
+    const snap = baseSnapshot()
+    const firstProject = snap.projects[0]!
+    const firstTask = snap.tasks[0]!
+    const secondProject = makeProject('p2')
+    const secondTask = makeTask('t2', kind === 'projects' ? secondProject.id : firstProject.id)
+    snap.projects.push(secondProject)
+    snap.tasks.push(secondTask)
+    snap.nodes.push(makeNode('other-root', null, 'running', secondTask.id))
+    snap.interactions = [
+      makeInteraction('root'),
+      makeInteraction('worker'),
+      makeInteraction('other-root', { task_id: secondTask.id }),
+    ]
+    const initial = tracker.hydrate(snap, T0)
+    expect(initial.count).toBe(2)
+    expect(initial.nextDueAt).toBe(T0 + LIVING_PARENT_GRACE_MS)
+
+    const thirdProject = makeProject('p3')
+    const thirdTask = makeTask('t3', firstProject.id)
+    const updates: StudioEvent[] =
+      kind === 'projects'
+        ? [
+            { type: 'projects', projects: [firstProject, secondProject, thirdProject] },
+            {
+              type: 'projects',
+              projects: [{ ...firstProject, name: 'Renamed' }, secondProject, thirdProject],
+            },
+            { type: 'projects', projects: [firstProject, thirdProject] },
+          ]
+        : [
+            { type: 'tasks', project_id: 'p1', tasks: [firstTask, secondTask, thirdTask] },
+            {
+              type: 'tasks',
+              project_id: 'p1',
+              tasks: [{ ...firstTask, name: 'Renamed' }, secondTask, thirdTask],
+            },
+            { type: 'tasks', project_id: 'p1', tasks: [firstTask, thirdTask] },
+          ]
+    for (const [index, event] of updates.entries()) {
+      const result = tracker.applyEvent(event, T0 + 100 * (index + 1))
+      const expectedCount = index === 2 ? 1 : 2
+      expect(result?.count).toBe(expectedCount)
+      expect(result?.newlyAttention).toEqual([])
+      expect(result?.nextDueAt).toBe(T0 + LIVING_PARENT_GRACE_MS)
+      const refreshed = tracker.applyEvent(
+        { type: 'nodes', task_id: firstTask.id, nodes: snap.nodes.slice(0, 2) },
+        T0 + 100 * (index + 1)
+      )
+      expect(refreshed?.count).toBe(expectedCount)
+    }
+    expect(tracker.isAttentionActive('root')).toBe(true)
+    expect(tracker.isAttentionActive('other-root')).toBe(false)
+    expect(tracker.getTaskContext(secondTask.id)).toBeNull()
+    const due = tracker.tick(T0 + LIVING_PARENT_GRACE_MS)
+    expect(due.count).toBe(2)
+    expect(due.newlyAttention.map((item) => item.node_id)).toEqual(['worker'])
   })
 })
