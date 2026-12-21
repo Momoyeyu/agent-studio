@@ -195,6 +195,43 @@ describe('CLI install job store transitions', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  it('clears pending once start() returns running so a kernel restart interrupts it and allows retry/dismiss', async () => {
+    const installPreset = vi
+      .fn<(id: string) => Promise<CliInstallJob>>()
+      .mockResolvedValueOnce(job({ status: 'running', started_at: 21 }))
+      .mockResolvedValueOnce(job({ status: 'running', started_at: 22 }))
+    const { store } = setup({ installPreset, listPresetInstalls: vi.fn(async () => []) })
+
+    await store.start('kimi', 'install')
+    expect(store.getSnapshot().pending.has('kimi')).toBe(false)
+    expect(jobsOf(store).kimi?.status).toBe('running')
+
+    await store.hydrate()
+    expect(jobsOf(store).kimi?.status).toBe('failed')
+    expect(jobsOf(store).kimi?.error).toBe('安装已中断（内核已重启）')
+
+    await store.start('kimi', 'install')
+    expect(installPreset).toHaveBeenCalledTimes(2)
+    expect(jobsOf(store).kimi?.started_at).toBe(22)
+
+    store.applyLive(job({ status: 'failed', started_at: 22, finished_at: 23, error: 'exit 1' }))
+    store.dismiss('kimi')
+    expect(jobsOf(store).kimi).toBeUndefined()
+  })
+
+  it('toasts exactly once when the install RPC itself returns an already-succeeded job', async () => {
+    const { store, toast, onSucceeded } = setup({
+      installPreset: vi.fn(async () =>
+        job({ status: 'succeeded', started_at: 31, finished_at: 32 })
+      ),
+    })
+    await store.start('kimi', 'install')
+    expect(store.getSnapshot().pending.has('kimi')).toBe(false)
+    expect(jobsOf(store).kimi?.status).toBe('succeeded')
+    expect(toast.success).toHaveBeenCalledExactlyOnceWith('Kimi Code 已安装')
+    expect(onSucceeded).toHaveBeenCalledTimes(1)
+  })
+
   it('exposes pending state during the RPC round-trip and still toasts once when WS finishes first', async () => {
     const reply = deferred<CliInstallJob>()
     const { store, toast, onSucceeded, installPreset } = setup({
@@ -219,16 +256,16 @@ describe('CLI install job store transitions', () => {
     const installPreset = vi
       .fn<(id: string) => Promise<CliInstallJob>>()
       .mockRejectedValueOnce(new Error('preset is not installable'))
-      .mockResolvedValueOnce(job({ status: 'running', started_at: 2 }))
+      .mockResolvedValueOnce(job({ action: 'update', status: 'running', started_at: 2 }))
     const { store, toast } = setup({ installPreset })
 
-    await store.start('kimi', 'install')
+    await store.start('kimi', 'update')
     expect(toast.error).toHaveBeenCalledExactlyOnceWith('preset is not installable')
     expect(store.getSnapshot().pending.has('kimi')).toBe(false)
 
-    await store.start('kimi', 'install')
+    await store.start('kimi', 'update')
     expect(jobsOf(store).kimi?.status).toBe('running')
-    store.applyLive(job({ action: 'update', status: 'succeeded', started_at: 3, finished_at: 4 }))
+    store.applyLive(job({ action: 'update', status: 'succeeded', started_at: 2, finished_at: 4 }))
     expect(toast.success).toHaveBeenCalledExactlyOnceWith('Kimi Code 已更新')
   })
 
