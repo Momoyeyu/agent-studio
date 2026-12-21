@@ -122,6 +122,7 @@ export interface LiveNode {
   flushingDeferred: boolean
   deferredPrompts: DeferredPrompt[]
   lastInteractionKey: string | null
+  sampledInteractionKey: string | null
   activeInteraction: InteractivePromptMatch | null
 }
 
@@ -130,7 +131,11 @@ export type LiveNodeLookup = Pick<Map<string, LiveNode>, 'get' | 'has' | 'values
 export interface PtyManagerEvents {
   onTerminal: (nodeId: string, data: string, endOffset: number) => void
   onNodesChanged: (taskId: string) => void
-  onInteractionChange?: (nodeId: string, detected: InteractivePromptMatch | null) => void
+  onInteractionChange?: (
+    nodeId: string,
+    detected: InteractivePromptMatch | null,
+    previous: InteractivePromptMatch | null
+  ) => void
   onDraftRestored?: (nodeId: string, taskId: string, chars: number) => void
   onInputRejected?: (nodeId: string, message: string) => void
   onTerminalResize?: (nodeId: string, cols: number, rows: number) => void

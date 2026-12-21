@@ -1,4 +1,5 @@
 import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts'
+import { recentActivityStart } from './busy-chrome.ts'
 import { sliceBelowLastBusyLine } from './busy-dialog-scan.ts'
 import { INTERACTION_LABELS, type InteractivePromptMatch } from './interaction-labels.ts'
 import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
@@ -356,7 +357,7 @@ export const analyzeInputScreen = (
   const localMenu = hasLocalSettingsMenu(nonEmpty, menuEnd)
   const autocomplete = hasComposerAutocomplete(nonEmpty, composerTop)
   const promptRegion = matchesPromptRegion(nonEmpty, capabilities)
-  const recentStart = Math.max(0, nonEmpty.length - 12)
+  const recentStart = recentActivityStart(nonEmpty)
   const hasBusyHint = () =>
     nonEmpty.slice(recentStart).some((line, i) => {
       if (TIP_OR_TOOL_SUBLINE_RE.test(line)) return false

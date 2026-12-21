@@ -8,6 +8,7 @@ import {
   isComposerAdjacentBusyLine,
   isLiveCancelSpinnerLine,
   isTurnBoundaryLine,
+  recentActivityStart,
 } from './busy-chrome.ts'
 import { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
@@ -274,7 +275,7 @@ export const findPersistentComposer = (nonEmpty: string[]): PersistentComposer |
 }
 
 const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
-  for (const line of nonEmpty.slice(-12)) {
+  for (const line of nonEmpty.slice(recentActivityStart(nonEmpty))) {
     if (isBusyActivityLine(line) || ESC_INTERRUPT_RE.test(line) || STATUS_MODEL_BAR_RE.test(line)) {
       return false
     }
@@ -308,10 +309,8 @@ const isInteractiveDialogWithCancelFooter = (nonEmpty: string[]): boolean => {
   )
 }
 
-// Child scripts leave Braille/progress lines in scrollback after exiting, whereas an agent's
-// "esc to interrupt" cue is erased when the turn ends. Look for that cue above a CLI composer
-// (expanded tool output can push it past the 12-line busy window), skipping ⎿ tool quotes and
-// stopping at finished turns (assistant prose / Interrupted).
+// Search above the composer for live interrupt chrome, including past 12 output rows.
+// Tool quotes and cues from earlier turns do not count.
 const hasLiveInterruptAboveComposer = (nonEmpty: string[], composerTop: number): boolean => {
   if (composerTop < 0 || isShellPromptLine(nonEmpty[composerTop] ?? '')) return false
   // Kimi/Gemini/Qwen draw live busy chrome (spinner or Kimi queue footer) directly above the
@@ -334,7 +333,7 @@ export const isAgentBusyLines = (nonEmpty: string[]): boolean => {
   if (hasLiveInterruptAboveComposer(nonEmpty, composerTop)) return true
   if (hasLiveTurnChromeAboveComposer(nonEmpty, composerTop, composerBottom)) return true
   let sawInterruptHint = false
-  for (let i = Math.max(0, nonEmpty.length - 12); i < nonEmpty.length; i += 1) {
+  for (let i = recentActivityStart(nonEmpty); i < nonEmpty.length; i += 1) {
     const line = nonEmpty[i] ?? ''
     if (TIP_OR_TOOL_SUBLINE_RE.test(line)) continue
     if (

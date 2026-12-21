@@ -26,6 +26,9 @@ import {
 import { extractSessionIdFromCommand } from './session-capture.ts'
 
 const LAST_ACTIVE_WRITE_THROTTLE_MS = 5000
+const RUNNING_INTERACTION_CHECK_MS = 1500
+const interactionKey = (prompt: InteractivePromptMatch | null): string | null =>
+  prompt ? `${prompt.kind}\n${prompt.label}\n${prompt.excerpt}` : null
 
 export const shouldAutoContinueNode = (input: {
   status: NodeStatus
@@ -81,21 +84,18 @@ export class PtyReadinessMonitor {
     liveNode: LiveNode,
     detected: InteractivePromptMatch | null
   ): InteractivePromptMatch | null {
+    const previous = liveNode.activeInteraction
     liveNode.activeInteraction = detected
-    const key = detected ? `${detected.kind}\n${detected.label}\n${detected.excerpt}` : null
+    const key = interactionKey(detected)
     if (key !== liveNode.lastInteractionKey) {
       liveNode.lastInteractionKey = key
-      this.events.onInteractionChange?.(nodeId, detected)
+      this.events.onInteractionChange?.(nodeId, detected, previous)
     }
     return detected
   }
 
   clearInteraction(nodeId: string, liveNode: LiveNode): void {
-    liveNode.activeInteraction = null
-    if (liveNode.lastInteractionKey !== null) {
-      liveNode.lastInteractionKey = null
-      this.events.onInteractionChange?.(nodeId, null)
-    }
+    this.setInteraction(nodeId, liveNode, null)
   }
 
   async confirmInteractionAfterKeys(
@@ -143,11 +143,15 @@ export class PtyReadinessMonitor {
     if (liveStatus === 'idle' && !isEchoOrResize(liveNode, now)) {
       liveNode.activeOutputChars += stripAnsi(data).replace(/\s+/g, '').length
     }
-    if ((liveStatus === 'idle' || liveStatus === 'starting') && !liveNode.activeCheckTimer) {
+    if (!liveNode.activeCheckTimer) {
+      const delay =
+        liveStatus === 'idle' || liveStatus === 'starting'
+          ? this.screen.activeCheckIntervalFor(nodeId)
+          : RUNNING_INTERACTION_CHECK_MS
       liveNode.activeCheckTimer = setTimeout(() => {
         liveNode.activeCheckTimer = null
         this.evaluateScreenStatus(nodeId, liveNode, 'active')
-      }, this.screen.activeCheckIntervalFor(nodeId))
+      }, delay)
       liveNode.activeCheckTimer.unref?.()
     }
     this.scheduleQuietCheck(liveNode, QUIET_SETTLE_MS)
@@ -157,6 +161,7 @@ export class PtyReadinessMonitor {
     clearTimer(liveNode, 'quietTimer')
     liveNode.quietTimer = setTimeout(() => {
       liveNode.quietTimer = null
+      clearTimer(liveNode, 'activeCheckTimer')
       this.evaluateScreenStatus(liveNode.nodeId, liveNode, 'quiet')
     }, delayMs)
     liveNode.quietTimer.unref?.()
@@ -165,6 +170,7 @@ export class PtyReadinessMonitor {
   clearTimers(liveNode: LiveNode): void {
     clearTimer(liveNode, 'quietTimer')
     clearTimer(liveNode, 'activeCheckTimer')
+    liveNode.sampledInteractionKey = null
     clearTimer(liveNode, 'userIdleTimer')
     clearTimer(liveNode, 'composingTimer')
     clearTimer(liveNode, 'flushTimer')
@@ -186,11 +192,17 @@ export class PtyReadinessMonitor {
       }
       const screen = extractHeadlessViewportText(liveNode.headless)
       const { prompt, busy, ready } = analyzeRenderedScreen(screen, liveNode.capabilities)
+      // Require two matching prompt or ready frames during continuous redraws.
+      const key =
+        mode === 'active' && (prompt || ready) ? (interactionKey(prompt) ?? 'ready') : null
+      if (key && key === liveNode.sampledInteractionKey)
+        this.setInteraction(nodeId, liveNode, prompt)
+      liveNode.sampledInteractionKey = key
       const now = Date.now()
       const currentStatus = liveNode.status
 
       if (busy) {
-        this.clearInteraction(nodeId, liveNode)
+        if (mode === 'quiet') this.clearInteraction(nodeId, liveNode)
         liveNode.activeOutputChars = 0
         this.setStatus(nodeId, 'running', null)
         return

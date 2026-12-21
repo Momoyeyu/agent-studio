@@ -1,4 +1,5 @@
 import type { Terminal as HeadlessTerminal, IBufferCell, IBufferLine } from '@xterm/headless'
+import { isCompletedTurnLine, KIMI_QUEUE_FOOTER_RE } from './busy-chrome.ts'
 import { hasComposerAutocomplete } from './local-menu.ts'
 import {
   COMPOSER_PROMPT_LINE_RE,
@@ -22,7 +23,7 @@ const PROMPT_TOKEN_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
 const PROMPT_CHAR_RE = /^[>❯›]$/
 const COMPOSER_FRAME_CHAR_RE = /^[╭│]$/
 const QUEUED_HINT_RE =
-  /(?:\bqueued\b|\bqueue[ds]?\s+(?:message|prompt|for)|press\s+ctrl[+-]x|ctrl[+-]s\s+to\s+(?:queue|send))/i
+  /^\s*(?:[│┃]\s*)?(?:[1-9]\d*\s+(?:messages?|prompts?)\s+queued(?:\s*[(·].*)?|queued (?:messages?|prompts?):?|(?:press\s+)?ctrl[+-]x to edit|ctrl[+-]s to (?:queue|send))\s*(?:[│┃]\s*)?$/i
 // Canonical-mode PTYs (ECHOCTL) echo control keys such as Esc/Ctrl+C as literal caret pairs
 // (`^[`, `^C`, `^?`) after the prompt; a composer holding only those echoes has no real draft.
 const CARET_CONTROL_ECHO_ONLY_RE = /^(?:\^[@-_?])+$/
@@ -197,8 +198,12 @@ export const probeComposerDraft = (screen: ComposerScreenSource): ComposerDraftP
   if (hasComposerAutocomplete(nonEmpty, window.promptIndex)) {
     return { hasDraft: true, reason: 'autocomplete' }
   }
-  for (let i = Math.max(0, window.start - 3); i <= window.end; i += 1) {
-    if (QUEUED_HINT_RE.test(nonEmpty[i] ?? '')) return { hasDraft: true, reason: 'queued' }
+  for (let i = window.end; i >= Math.max(0, window.start - 3); i -= 1) {
+    const line = nonEmpty[i] ?? ''
+    if (isCompletedTurnLine(line)) break
+    if (QUEUED_HINT_RE.test(line) || KIMI_QUEUE_FOOTER_RE.test(line)) {
+      return { hasDraft: true, reason: 'queued' }
+    }
   }
   const composerDimmed = detectComposerDimmed(window, nonEmpty, lineAt, screen.cols)
   const textParts: string[] = []

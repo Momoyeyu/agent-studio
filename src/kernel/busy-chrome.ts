@@ -69,6 +69,17 @@ export const AGENT_SWARM_PANEL_LINE_RE = /^\s*(?:─\s+Agent Swarm\s+─|\d{3}\s
 // Finished swarm panels stay in the transcript with a terminal status row below the grid.
 const AGENT_SWARM_FINISHED_LINE_RE = /^\s*[✓✗⊘]\s+(?:Completed|Failed|Aborted|Cancelled)\.(?:\s|$)/u
 
+export const isCompletedTurnLine = (line: string): boolean =>
+  TURN_DONE_LINE_RE.test(line) || AGENT_SWARM_FINISHED_LINE_RE.test(line)
+
+export const recentActivityStart = (lines: string[]): number => {
+  const start = Math.max(0, lines.length - 12)
+  for (let i = lines.length - 1; i >= start; i -= 1) {
+    if (isCompletedTurnLine(lines[i] ?? '')) return i + 1
+  }
+  return start
+}
+
 // Kimi Code status row below the composer shows `[N agent(s) running]` while subagents run (clipped
 // at narrow widths, e.g. `[12 agen…`, `[1 a…`). Background Bash `[N task(s) running]` is excluded
 // so a finished turn with background scripts stays idle (auto-sleep still blocks it).

@@ -14,3 +14,19 @@ export interface InteractivePromptMatch {
   label: string
   excerpt: string
 }
+
+export const stableInteractionKey = (match: InteractivePromptMatch): string => {
+  const normalized = match.excerpt
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^\s*[│┃]\s*/, '')
+        .replace(/\s*[│┃]\s*$/, '')
+        .replace(/^\s*[❯›➤●○◉▸▶>]\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter((line) => line.length > 0 && !/^[╭╮╰╯┌┐└┘─━\s]+$/.test(line))
+    .join('\n')
+  return `${match.kind}\n${match.label}\n${normalized}`
+}
