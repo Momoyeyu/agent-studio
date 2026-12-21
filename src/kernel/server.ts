@@ -208,6 +208,7 @@ const shouldDeliverEvent = (
     case 'projects':
     case 'tasks':
     case 'recovery':
+    case 'cli_install':
       return false
     default:
       return true
