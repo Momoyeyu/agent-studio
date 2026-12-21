@@ -131,6 +131,7 @@ export const TaskDialog = ({
   return (
     <Modal
       open={open}
+      focusFormOnOpen
       onOpenChange={onOpenChange}
       title="新建任务"
       description="创建一个独立工作区，并配置首个顶层 Agent。"

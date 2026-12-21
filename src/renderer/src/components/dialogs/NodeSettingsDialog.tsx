@@ -256,11 +256,8 @@ export const NodeSettingsDialog = ({
   const emojiId = useId()
   const keepAwakeId = useId()
   const startupCmdId = useId()
-  const fallbackPreset = presets.some((p) => p.id === node.preset_id)
-    ? node.preset_id
-    : (presets[0]?.id ?? 'claude')
   const config = useLaunchConfig(presets, {
-    presetId: fallbackPreset,
+    presetId: presets.find((p) => p.id === node.preset_id)?.id ?? presets[0]?.id ?? 'claude',
     permissionMode: node.mode,
     model: node.model ?? '',
     startupCommand: node.startup_command ?? '',
@@ -280,6 +277,7 @@ export const NodeSettingsDialog = ({
   return (
     <Modal
       open
+      focusFormOnOpen
       onOpenChange={(v) => !v && !form.busy && onClose()}
       title={`节点设置 · ${node.name}`}
       description="管理节点身份与下次启动的默认配置，不会打断当前运行中的会话。"
