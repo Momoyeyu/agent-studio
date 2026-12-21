@@ -184,6 +184,7 @@ pub async fn host_open_external(
 pub async fn host_read_clipboard_image(
     webview: WebviewWindow<Wry>,
     kernel: State<'_, Arc<KernelManager>>,
+    identity: State<'_, ReleaseIdentity>,
     task_id: Option<serde_json::Value>,
 ) -> Result<ClipboardImageResult, String> {
     if !is_main_window(&webview) {
@@ -194,8 +195,9 @@ pub async fn host_read_clipboard_image(
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
     let kernel = Arc::clone(&kernel);
+    let identity = identity.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        clipboard::read_clipboard_image(&kernel, task_id.as_deref())
+        clipboard::read_clipboard_image(&kernel, &identity, task_id.as_deref())
     })
     .await
     .map_err(|error| format!("Clipboard task failed: {error}"))?
@@ -214,6 +216,7 @@ pub async fn host_read_clipboard_text(webview: WebviewWindow<Wry>) -> String {
 #[tauri::command]
 pub async fn host_preview_clipboard_image(
     webview: WebviewWindow<Wry>,
+    app: AppHandle<Wry>,
     file_path: Option<serde_json::Value>,
 ) -> ClipboardImagePreview {
     if !is_main_window(&webview) {
@@ -223,10 +226,12 @@ pub async fn host_preview_clipboard_image(
         .as_ref()
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    let studio_home = app.state::<ReleaseIdentity>().resolve_studio_home();
     tauri::async_runtime::spawn_blocking(move || {
         clipboard::read_managed_clipboard_image_preview(
             file_path.as_deref(),
             &std::env::temp_dir(),
+            &studio_home,
             CLIPBOARD_PREVIEW_MAX_BYTES,
         )
     })
@@ -237,6 +242,7 @@ pub async fn host_preview_clipboard_image(
 #[tauri::command]
 pub fn host_release_clipboard_image(
     webview: WebviewWindow<Wry>,
+    identity: State<'_, ReleaseIdentity>,
     file_path: Option<serde_json::Value>,
 ) -> bool {
     if !is_main_window(&webview) {
@@ -245,6 +251,7 @@ pub fn host_release_clipboard_image(
     clipboard::schedule_unused_clipboard_image_cleanup(
         file_path.as_ref().and_then(serde_json::Value::as_str),
         &std::env::temp_dir(),
+        &identity.resolve_studio_home(),
         CLIPBOARD_RELEASE_DELAY,
     )
 }

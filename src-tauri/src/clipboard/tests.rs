@@ -3,6 +3,8 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+mod storage;
+
 static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
 
 struct TempDir(PathBuf);
@@ -99,7 +101,7 @@ fn builds_file_names_with_8_hex_suffix_and_safe_relative_paths() {
 }
 
 #[test]
-fn persists_into_workspace_and_ensures_gitignore() {
+fn persists_into_legacy_storage_and_ensures_gitignore() {
     let dir = TempDir::new();
     let root = dir.0.join("project 中文");
     std::fs::create_dir_all(&root).expect("root");
@@ -107,7 +109,7 @@ fn persists_into_workspace_and_ensures_gitignore() {
     let result = persist_clipboard_image(
         &png,
         Some("t-123"),
-        &|id| (id == "t-123").then(|| root.to_string_lossy().into_owned()),
+        &|id| (id == "t-123").then(|| root.join(".agent-studio/tasks/t-123")),
         &dir.0.join("temp"),
         Some(fixed_time()),
     )
@@ -181,10 +183,23 @@ fn falls_back_to_temp_for_invalid_missing_or_failed_roots() {
     assert_eq!(deleted.relative_path, None);
     assert!(!project.join(".agent-studio").exists());
 
+    let empty_dir = persist_clipboard_image(
+        &[1],
+        Some("t-empty"),
+        &|_| Some(PathBuf::new()),
+        &temp,
+        Some(fixed_time()),
+    )
+    .expect("fallback");
+    assert_eq!(empty_dir.relative_path, None);
+    assert!(empty_dir.file_path.as_deref().is_some_and(
+        |path| Path::new(path).parent() == Some(temp.join("agent-studio-clipboard").as_path())
+    ));
+
     let empty = persist_clipboard_image(&[], Some("t-1"), &resolver, &temp, Some(fixed_time()))
         .expect("empty");
     assert_eq!(empty, ClipboardImageResult::empty());
-    assert_eq!(calls.get(), 1, "empty png must not resolve project root");
+    assert_eq!(calls.get(), 1, "empty png must not resolve storage dir");
     assert_eq!(
         serde_json::to_value(&empty).expect("json"),
         serde_json::json!({ "hasImage": false })
@@ -195,14 +210,22 @@ fn falls_back_to_temp_for_invalid_missing_or_failed_roots() {
 #[test]
 fn managed_path_checks_are_purely_lexical() {
     let temp = Path::new("/var/tmp/t5-lexical");
+    let home = Path::new("/home/dev/.agent-studio");
     let name = "20261214-120000-abcd1234.png";
     assert!(is_managed_clipboard_image_path(
         &format!("/var/tmp/t5-lexical/agent-studio-clipboard/{name}"),
-        temp
+        temp,
+        home
     ));
     assert!(is_managed_clipboard_image_path(
         &format!("/repo/.agent-studio/tasks/t-1/clipboard/sub/../{name}"),
-        temp
+        temp,
+        home
+    ));
+    assert!(is_managed_clipboard_image_path(
+        &format!("/home/dev/.agent-studio/tasks/t-1/clipboard/sub/../{name}"),
+        temp,
+        home
     ));
     for bad in [
         format!("/repo/{name}"),
@@ -211,8 +234,9 @@ fn managed_path_checks_are_purely_lexical() {
         format!("/var/tmp/t5-lexical/agent-studio-clipboard/../{name}"),
         format!("/repo/.agent-studio/tasks/../bad-id/clipboard/{name}"),
         format!("/repo/.agent-studio/tasks/-bad/clipboard/{name}"),
+        format!("/home/dev/.agent-studio/tasks/../bad-id/clipboard/{name}"),
     ] {
-        assert!(!is_managed_clipboard_image_path(&bad, temp), "{bad}");
+        assert!(!is_managed_clipboard_image_path(&bad, temp, home), "{bad}");
     }
 }
 
@@ -220,23 +244,31 @@ fn managed_path_checks_are_purely_lexical() {
 #[test]
 fn managed_path_checks_are_purely_lexical_on_windows() {
     let temp = Path::new(r"C:\Users\dev\AppData\Local\Temp");
+    let home = Path::new(r"C:\Users\dev\.agent-studio-beta");
     let name = "20261214-120000-abcd1234.png";
     assert!(is_managed_clipboard_image_path(
         &format!(r"C:/Users/dev/AppData/Local/Temp/agent-studio-clipboard/{name}"),
-        temp
+        temp,
+        home
     ));
     assert!(is_managed_clipboard_image_path(
         &format!(r"C:\repo\.agent-studio\tasks\t-1\clipboard\sub\..\{name}"),
-        temp
+        temp,
+        home
     ));
-    assert!(!is_managed_clipboard_image_path(
-        &format!(r"\\?\C:\repo\.agent-studio\tasks\t-1\clipboard\..\..\..\{name}"),
-        temp
+    assert!(is_managed_clipboard_image_path(
+        &format!(r"C:\Users\dev\.agent-studio-beta\tasks\t-1\clipboard\{name}"),
+        temp,
+        home
     ));
-    assert!(!is_managed_clipboard_image_path(
-        &format!(r"\repo\.agent-studio\tasks\t-1\clipboard\{name}"),
-        temp
-    ));
+    for bad in [
+        format!(r"\\?\C:\repo\.agent-studio\tasks\t-1\clipboard\..\..\..\{name}"),
+        format!(r"\repo\.agent-studio\tasks\t-1\clipboard\{name}"),
+        format!(r"C:\Users\dev\.agent-studio-beta-evil\tasks\t-1\clipboard\{name}"),
+        format!(r"C:\Users\dev\.agent-studio-beta\tasks\-bad\clipboard\{name}"),
+    ] {
+        assert!(!is_managed_clipboard_image_path(&bad, temp, home), "{bad}");
+    }
 }
 
 #[test]
@@ -266,10 +298,15 @@ fn preview_enforces_size_symlink_and_scope_and_encodes_base64() {
     let clipboard = temp.join("agent-studio-clipboard");
     std::fs::create_dir_all(&clipboard).expect("mkdir");
     let good = clipboard.join("20261214-120000-abcd1234.png");
+    let home = dir.0.join("home/.agent-studio-beta");
     std::fs::write(&good, [0x89, 0x50, 0x4e, 0x47]).expect("write");
 
-    let preview =
-        read_managed_clipboard_image_preview(good.to_str(), &temp, CLIPBOARD_PREVIEW_MAX_BYTES);
+    let preview = read_managed_clipboard_image_preview(
+        good.to_str(),
+        &temp,
+        &home,
+        CLIPBOARD_PREVIEW_MAX_BYTES,
+    );
     assert_eq!(
         preview.data_url.as_deref(),
         Some("data:image/png;base64,iVBORw==")
@@ -278,34 +315,35 @@ fn preview_enforces_size_symlink_and_scope_and_encodes_base64() {
         serde_json::to_value(read_managed_clipboard_image_preview(
             good.to_str(),
             &temp,
+            &home,
             2
         ))
         .expect("json"),
         serde_json::json!({ "dataUrl": null })
     );
     assert!(
-        read_managed_clipboard_image_preview(good.to_str(), &temp, 4)
+        read_managed_clipboard_image_preview(good.to_str(), &temp, &home, 4)
             .data_url
             .is_some()
     );
     let empty = clipboard.join("20261214-120002-abcd1234.png");
     std::fs::write(&empty, []).expect("empty");
     assert!(
-        read_managed_clipboard_image_preview(empty.to_str(), &temp, 10)
+        read_managed_clipboard_image_preview(empty.to_str(), &temp, &home, 10)
             .data_url
             .is_none()
     );
     let secret = dir.0.join("secret.png");
     std::fs::write(&secret, [1, 2]).expect("secret");
     assert!(
-        read_managed_clipboard_image_preview(secret.to_str(), &temp, 10)
+        read_managed_clipboard_image_preview(secret.to_str(), &temp, &home, 10)
             .data_url
             .is_none()
     );
     let traversal = clipboard.join("../outside.png");
     std::fs::write(temp.join("outside.png"), [1]).expect("outside");
     assert!(
-        read_managed_clipboard_image_preview(traversal.to_str(), &temp, 10)
+        read_managed_clipboard_image_preview(traversal.to_str(), &temp, &home, 10)
             .data_url
             .is_none()
     );
@@ -315,7 +353,7 @@ fn preview_enforces_size_symlink_and_scope_and_encodes_base64() {
         let link = clipboard.join("20261214-120001-abcd1234.png");
         std::os::unix::fs::symlink(&good, &link).expect("symlink");
         assert!(
-            read_managed_clipboard_image_preview(link.to_str(), &temp, 10)
+            read_managed_clipboard_image_preview(link.to_str(), &temp, &home, 10)
                 .data_url
                 .is_none()
         );
@@ -340,20 +378,24 @@ fn release_schedules_delayed_delete_only_for_managed_paths() {
     std::fs::write(&managed, [1]).expect("write");
     let unmanaged = dir.0.join("keep.png");
     std::fs::write(&unmanaged, [1]).expect("write");
+    let home = dir.0.join("home/.agent-studio");
 
     assert!(!schedule_unused_clipboard_image_cleanup(
         unmanaged.to_str(),
         &temp,
+        &home,
         Duration::from_millis(10)
     ));
     assert!(!schedule_unused_clipboard_image_cleanup(
         None,
         &temp,
+        &home,
         Duration::from_millis(10)
     ));
     assert!(schedule_unused_clipboard_image_cleanup(
         managed.to_str(),
         &temp,
+        &home,
         Duration::from_millis(20)
     ));
     assert!(managed.exists());
@@ -379,22 +421,6 @@ fn encodes_rgba_png_round_trip_and_rejects_bad_dimensions() {
 
     assert_eq!(encode_rgba_png(0, 0, &[]).expect("empty"), None);
     assert!(encode_rgba_png(2, 1, &rgba[..4]).is_err());
-}
-
-#[test]
-fn resolves_project_root_from_snapshot_subset() {
-    use super::snapshot::{project_root_from_snapshot, SnapshotRoots};
-    let snapshot: SnapshotRoots = serde_json::from_value(serde_json::json!({
-        "tasks": [{ "id": "t1", "project_id": "p1", "name": "ignored" }],
-        "projects": [{ "id": "p1", "root_dir": " /repo/root ", "emoji": null }],
-        "nodes": []
-    }))
-    .expect("snapshot");
-    assert_eq!(
-        project_root_from_snapshot(&snapshot, "t1").as_deref(),
-        Some("/repo/root")
-    );
-    assert_eq!(project_root_from_snapshot(&snapshot, "missing"), None);
 }
 
 #[test]
