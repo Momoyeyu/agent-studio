@@ -104,12 +104,14 @@ fn builds_file_names_with_8_hex_suffix_and_safe_relative_paths() {
 fn persists_into_legacy_storage_and_ensures_gitignore() {
     let dir = TempDir::new();
     let root = dir.0.join("project 中文");
+    let home = dir.0.join("home/.agent-studio");
     std::fs::create_dir_all(&root).expect("root");
     let png = [0x89, 0x50, 0x4e, 0x47];
     let result = persist_clipboard_image(
         &png,
         Some("t-123"),
         &|id| (id == "t-123").then(|| root.join(".agent-studio/tasks/t-123")),
+        &home,
         &dir.0.join("temp"),
         Some(fixed_time()),
     )
@@ -153,15 +155,22 @@ fn falls_back_to_temp_for_invalid_missing_or_failed_roots() {
     let dir = TempDir::new();
     let temp = dir.0.join("temp");
     let project = dir.0.join("project");
+    let home = dir.0.join("home/.agent-studio");
     let calls = Cell::new(0_u32);
     let resolver = |_id: &str| {
         calls.set(calls.get() + 1);
         None
     };
     for task_id in [None, Some("../../outside")] {
-        let result =
-            persist_clipboard_image(&[1, 2, 3], task_id, &resolver, &temp, Some(fixed_time()))
-                .expect("fallback");
+        let result = persist_clipboard_image(
+            &[1, 2, 3],
+            task_id,
+            &resolver,
+            &home,
+            &temp,
+            Some(fixed_time()),
+        )
+        .expect("fallback");
         assert!(result.has_image);
         assert_eq!(result.relative_path, None);
         assert!(result
@@ -175,6 +184,7 @@ fn falls_back_to_temp_for_invalid_missing_or_failed_roots() {
         &[1],
         Some("deleted-task"),
         &resolver,
+        &home,
         &temp,
         Some(fixed_time()),
     )
@@ -187,6 +197,7 @@ fn falls_back_to_temp_for_invalid_missing_or_failed_roots() {
         &[1],
         Some("t-empty"),
         &|_| Some(PathBuf::new()),
+        &home,
         &temp,
         Some(fixed_time()),
     )
@@ -196,8 +207,15 @@ fn falls_back_to_temp_for_invalid_missing_or_failed_roots() {
         |path| Path::new(path).parent() == Some(temp.join("agent-studio-clipboard").as_path())
     ));
 
-    let empty = persist_clipboard_image(&[], Some("t-1"), &resolver, &temp, Some(fixed_time()))
-        .expect("empty");
+    let empty = persist_clipboard_image(
+        &[],
+        Some("t-1"),
+        &resolver,
+        &home,
+        &temp,
+        Some(fixed_time()),
+    )
+    .expect("empty");
     assert_eq!(empty, ClipboardImageResult::empty());
     assert_eq!(calls.get(), 1, "empty png must not resolve storage dir");
     assert_eq!(
