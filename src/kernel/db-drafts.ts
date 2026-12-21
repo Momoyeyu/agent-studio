@@ -90,12 +90,11 @@ export const setChatDraftPresence = (
   db.prepare(
     `INSERT INTO node_drafts (node_id, task_id, content, has_chat_draft, updated_at)
      VALUES (?, ?, '', 1, ?)
-     ON CONFLICT(node_id) DO UPDATE SET has_chat_draft = 1, updated_at = excluded.updated_at`
+     ON CONFLICT(node_id) DO UPDATE SET has_chat_draft = 1,
+       updated_at = CASE WHEN content = '' THEN excluded.updated_at ELSE updated_at END`
   ).run(nodeId, taskId, now)
 }
 
-// Startup reconcile (nodeId -> taskId): renderer sessionStorage is empty after a full app quit,
-// so any Chat marker absent from presentNodes is stale. TUI content is never modified.
 export const reconcileChatDraftPresence = (
   db: DatabaseSync,
   presentNodes: ReadonlyMap<string, string>,
