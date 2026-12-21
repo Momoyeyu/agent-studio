@@ -2,7 +2,7 @@ import type { NodeInteractionKind, PresetCapabilities } from '../shared/types.ts
 import { summarizeTerminalTail } from './ansi.ts'
 import { recentActivityStart } from './busy-chrome.ts'
 import { sliceBelowLastBusyLine } from './busy-dialog-scan.ts'
-import { withoutClaudeWaitingRows } from './claude-waiting.ts'
+import { separateClaudeWaiting } from './claude-waiting.ts'
 import { INTERACTION_LABELS, type InteractivePromptMatch } from './interaction-labels.ts'
 import { hasComposerAutocomplete, hasLocalSettingsMenu } from './local-menu.ts'
 import {
@@ -351,8 +351,8 @@ export const analyzeInputScreen = (
 ) => {
   const rendered = preRendered ? text : summarizeTerminalTail(text, { lines: 30, maxBytes: 8192 })
   const lines = normalizeScreenLines(rendered, { preRendered: true })
-  const foreground = withoutClaudeWaitingRows(rendered, lines, capabilities)
-  const nonEmpty = foreground ?? lines
+  const waiting = separateClaudeWaiting(rendered, lines, capabilities)
+  const nonEmpty = waiting?.foreground ?? lines
   const busyScreen = isAgentBusyLines(nonEmpty)
   const prompt = detectInteractivePromptLines(nonEmpty, busyScreen)
   const { composerTop, scanEnd } = findBottomRegion(nonEmpty)
@@ -376,7 +376,7 @@ export const analyzeInputScreen = (
     prompt,
     busy: busyScreen && !prompt,
     ready,
-    claudeWaiting: foreground !== null && !busyScreen && !prompt && !localMenu,
+    claudeWaiting: waiting?.active === true && !busyScreen && !prompt && !localMenu,
     localMenu,
     autocomplete,
     promptRegion,
