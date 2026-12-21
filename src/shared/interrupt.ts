@@ -24,8 +24,16 @@ export interface NodeInterruptResult {
   node_id: string
   name: string
   interrupt: InterruptOutcome
-  delivery?: string
+  delivery?: MessageDeliveryResult['delivery']
   reason?: string
+}
+
+export interface MessageDeliveryResult {
+  node_id: string
+  name: string
+  delivery: 'delivered' | 'queued' | 'failed'
+  reason?: string
+  interrupt?: InterruptOutcome
 }
 
 export const DEFAULT_STOP_KEY_DELAY_MS = 250
