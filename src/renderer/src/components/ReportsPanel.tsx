@@ -154,11 +154,7 @@ const ReportsList = ({
             presets={presets}
             now={now}
             taskName={scope === 'project' ? taskNamesById.get(userReport.task_id) : undefined}
-            onSelectTask={
-              scope === 'project'
-                ? () => onSelectReportTask(userReport.task_id, userReport.node_id)
-                : undefined
-            }
+            onSelectTask={scope === 'project' ? onSelectReportTask : undefined}
             onOpenLink={onOpenLink}
             onDelete={onDelete}
           />

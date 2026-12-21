@@ -3,6 +3,7 @@ import {
   type ComponentType,
   createElement,
   isValidElement,
+  type MemoExoticComponent,
   type ReactElement,
   type ReactNode,
 } from 'react'
@@ -91,7 +92,7 @@ interface ComposerProps {
 }
 
 const { ChatComposer } = await vi.importActual<{
-  ChatComposer: (props: ComposerProps) => ReactElement<{ children: ReactNode }>
+  ChatComposer: MemoExoticComponent<(props: ComposerProps) => ReactElement<{ children: ReactNode }>>
 }>('../../src/renderer/src/components/chat/ChatComposer.tsx')
 
 const { ChatView } = await vi.importActual<{
@@ -133,7 +134,7 @@ class ChatRoot extends EventTarget {
 
 const mountEscapeListener = (selected: AgentNode, interaction?: NodeInteractionState) => {
   const root = new ChatRoot()
-  harness.refs.push(null, root)
+  harness.refs.push([], null, root)
   const querySelector = vi.fn()
   vi.stubGlobal('Node', ChatRoot)
   vi.stubGlobal('document', { querySelector })
@@ -174,7 +175,7 @@ describe('Chat input actions', () => {
   it('rejects file drops and leaves text drops native without reading the clipboard', async () => {
     const selected = node('n-drop')
     const props = composerProps(selected)
-    const root = ChatComposer(props)
+    const root = ChatComposer.type(props)
     const form = Children.toArray(root.props.children).find(
       (child): child is ReactElement<{ onDrop: (event: DropInput) => void }> =>
         isValidElement(child) && child.type === 'form'

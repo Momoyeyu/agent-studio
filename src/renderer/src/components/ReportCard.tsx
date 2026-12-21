@@ -37,7 +37,7 @@ export const ReportCard = memo(function ReportCard({
   presets: CommandPreset[]
   now: number
   taskName?: string
-  onSelectTask?: () => void
+  onSelectTask?: (taskId: string, nodeId: string) => void
   onOpenLink: (url: string) => void
   onDelete: (userReport: UserReport) => void
 }) {
@@ -85,7 +85,7 @@ export const ReportCard = memo(function ReportCard({
             <Button
               variant="ghost"
               size="sm"
-              onClick={onSelectTask}
+              onClick={() => onSelectTask(userReport.task_id, userReport.node_id)}
               title={`跳转到任务：${taskName}`}
               className="h-5 max-w-[132px] shrink-0 cursor-pointer gap-1 rounded-full bg-fill-2 px-2 text-[11px] font-medium text-muted hover:bg-fill-3 hover:text-ink"
             >
