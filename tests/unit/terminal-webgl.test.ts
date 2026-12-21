@@ -362,6 +362,7 @@ describe('attachActiveTerminal onRendererChanged resize re-sync', () => {
           cols: 120,
           rows: 32,
           open: vi.fn(),
+          onData: vi.fn(),
           resize(nextCols: number, nextRows: number) {
             term.cols = nextCols
             term.rows = nextRows
@@ -430,7 +431,6 @@ describe('attachActiveTerminal onRendererChanged resize re-sync', () => {
       activeIdRef: { current: nodeId },
       activeWebglSessionRef: { current: null },
       syncActiveSizeRef: { current: null },
-      sendInputRef: { current: null },
       recoveryStatusRef: { current: null },
       kernelBootIdRef: { current: null },
       hydrateActiveRef: { current: null },
