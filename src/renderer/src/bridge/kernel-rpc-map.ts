@@ -115,6 +115,8 @@ const createTerminalPresetApi = (call: KernelRpcCall) => ({
   terminalHistory: (node_id: string) => call<TerminalSnapshot>('terminal.history', { node_id }),
   upsertPreset: (input: CommandPresetInput) => call<CommandPreset>('preset.upsert', { ...input }),
   deletePreset: (id: string) => call<void>('preset.delete', { id }),
+  listPresets: (input?: { refresh?: boolean }) =>
+    call<CommandPreset[]>('preset.list', input?.refresh ? { refresh: true } : {}),
   listModels: (id: string) => call<PresetModelsResult>('preset.models', { id }),
   getSkillStatus: () => call<SkillStatus>('skill.status', {}),
   installSkill: () => call<SkillStatus>('skill.install', {}),
@@ -162,7 +164,7 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 51 Kernel HTTP RPC members of `AgentStudioBridge` (50 pass-through routes + whitelisted
+ * The 52 Kernel HTTP RPC members of `AgentStudioBridge` (51 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
  * Kernel control RPC contract exactly; reports keep camelCase keys.
  */

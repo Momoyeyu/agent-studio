@@ -59,7 +59,7 @@ export const normalizeHostPlatform = (platform: string): HostPlatform => {
   return 'linux'
 }
 
-/** Exact 68-member renderer capability surface (`02-agent-studio-bridge.d.ts` + `readClipboardText`). */
+/** Exact 69-member renderer capability surface (`02-agent-studio-bridge.d.ts` + `readClipboardText` + `listPresets`). */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
@@ -112,6 +112,7 @@ export interface AgentStudioBridge {
   setActiveTerminal: (node_id: string | null) => Promise<void>
   upsertPreset: (input: CommandPresetInput) => Promise<CommandPreset>
   deletePreset: (id: string) => Promise<void>
+  listPresets: (input?: { refresh?: boolean }) => Promise<CommandPreset[]>
   listModels: (id: string) => Promise<PresetModelsResult>
   getSkillStatus: () => Promise<SkillStatus>
   installSkill: () => Promise<SkillStatus>

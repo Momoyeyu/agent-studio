@@ -106,7 +106,7 @@ const createHarness = (
   return { transport, requests, fetchFn, timers, runNextTimer }
 }
 
-describe('kernel HTTP RPC mapping (51 methods)', () => {
+describe('kernel HTTP RPC mapping (52 methods)', () => {
   it('maps every HTTP member to its exact Kernel route and payload keys', async () => {
     const { transport, requests } = createHarness({ responder: () => ({ ok: true }) })
     const api = transport.api
@@ -239,6 +239,7 @@ describe('kernel HTTP RPC mapping (51 methods)', () => {
         { id: 'x', display_name: 'X', command: 'x' },
       ],
       ['deletePreset', () => api.deletePreset('x'), 'preset.delete', { id: 'x' }],
+      ['listPresets', () => api.listPresets({ refresh: true }), 'preset.list', { refresh: true }],
       ['listModels', () => api.listModels('claude'), 'preset.models', { id: 'claude' }],
       ['getSkillStatus', () => api.getSkillStatus(), 'skill.status', {}],
       ['installSkill', () => api.installSkill(), 'skill.install', {}],
@@ -298,7 +299,7 @@ describe('kernel HTTP RPC mapping (51 methods)', () => {
       ['deleteReport', () => api.deleteReport('r1'), 'report.delete', { reportId: 'r1' }],
       ['markReportsRead', () => api.markReportsRead('t1'), 'report.markRead', { taskId: 't1' }],
     ]
-    expect(cases).toHaveLength(51)
+    expect(cases).toHaveLength(52)
     for (const [label, invoke, route, body] of cases) {
       requests.length = 0
       await invoke()
@@ -556,7 +557,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 13 host members into the exact 68-member AgentStudioBridge surface', () => {
+  it('composes with the 13 host members into the exact 69-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -589,7 +590,7 @@ describe('kernel WebSocket client', () => {
       onNotificationNavigate: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(68)
+    expect(Object.keys(composed)).toHaveLength(69)
     transport.dispose()
   })
 })
