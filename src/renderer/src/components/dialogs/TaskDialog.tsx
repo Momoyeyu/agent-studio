@@ -2,7 +2,11 @@ import { useEffect, useId, useState } from 'react'
 import { Button, Field, Input, Modal } from '@/ui'
 import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
-import { closeAndOpenPresetSettings, pickInitialPresetId } from '../../preset-availability.ts'
+import {
+  closeAndOpenPresetSettings,
+  closeDialogIfIdle,
+  pickInitialPresetId,
+} from '../../preset-availability.ts'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { LaunchConfigWithAdvanced, useLaunchConfig } from './LaunchConfigFields.tsx'
@@ -161,7 +165,7 @@ export const TaskDialog = ({
           config={config}
           onPresetChange={onPresetChange}
           onOpenPresetSettings={closeAndOpenPresetSettings(
-            () => onOpenChange(false),
+            closeDialogIfIdle(busy, () => onOpenChange(false)),
             onOpenPresetSettings
           )}
         />

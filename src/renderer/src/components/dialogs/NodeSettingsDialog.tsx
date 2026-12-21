@@ -11,7 +11,7 @@ import {
   type NodeSettingsPatch,
   startupCommandSpecifiesModel,
 } from '../../node-settings-form.ts'
-import { closeAndOpenPresetSettings } from '../../preset-availability.ts'
+import { closeAndOpenPresetSettings, closeDialogIfIdle } from '../../preset-availability.ts'
 import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
@@ -328,9 +328,10 @@ export const NodeSettingsDialog = ({
           presets={presets}
           config={config}
           onPresetChange={form.clearError}
-          onOpenPresetSettings={closeAndOpenPresetSettings(() => {
-            if (!form.busy) onClose()
-          }, onOpenPresetSettings)}
+          onOpenPresetSettings={closeAndOpenPresetSettings(
+            closeDialogIfIdle(form.busy, onClose),
+            onOpenPresetSettings
+          )}
         />
         <StartupCommandSection
           id={startupCmdId}

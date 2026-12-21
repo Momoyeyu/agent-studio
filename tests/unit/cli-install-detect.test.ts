@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   createKernelTransport,
   KernelRpcError,
@@ -6,6 +6,7 @@ import {
 import {
   CLI_NOT_INSTALLED_CODE,
   closeAndOpenPresetSettings,
+  closeDialogIfIdle,
   formatCliInstallToast,
   getInstallHint,
   isLaunchBlockedByInstall,
@@ -16,6 +17,7 @@ import {
   parseCliNotInstalledError,
   pickHandoffPresetId,
   pickInitialPresetId,
+  resolveUntouchedHandoffPresetId,
   resolveUntouchedPresetId,
   visiblePickerPresets,
 } from '../../src/renderer/src/preset-availability.ts'
@@ -174,15 +176,30 @@ describe('PresetPicker visibility, handoff default and submit guard', () => {
     expect(isLaunchBlockedForPresets(all, all[1], false)).toBe(false)
   })
 
-  it('closes the dialog before opening Settings presets', () => {
+  it('closes the dialog before opening Settings presets, and skips opening when close is blocked', () => {
     const order: string[] = []
-    const handler = closeAndOpenPresetSettings(
-      () => order.push('close'),
-      () => order.push('open')
-    )
-    handler?.()
+    const open = () => order.push('open')
+    const close = vi.fn(() => {
+      order.push('close')
+    })
+
+    closeAndOpenPresetSettings(closeDialogIfIdle(false, close), open)?.()
     expect(order).toEqual(['close', 'open'])
-    expect(closeAndOpenPresetSettings(() => order.push('close'))).toBeUndefined()
+
+    order.length = 0
+    close.mockClear()
+    closeAndOpenPresetSettings(closeDialogIfIdle(true, close), open)?.()
+    expect(close).not.toHaveBeenCalled()
+    expect(order).toEqual([])
+    expect(closeAndOpenPresetSettings(closeDialogIfIdle(false, close))).toBeUndefined()
+  })
+
+  it('re-picks untouched Handoff targets only when the current target is uninstalled', () => {
+    const probed = [preset('claude', { installed: true }), preset('codex', { installed: false })]
+    expect(resolveUntouchedHandoffPresetId(probed, 'codex', 'codex')).toBe('claude')
+    expect(resolveUntouchedHandoffPresetId(probed, 'claude', 'codex')).toBeNull()
+    const noneInstalled = [preset('codex', { installed: false })]
+    expect(resolveUntouchedHandoffPresetId(noneInstalled, 'codex', 'codex')).toBeNull()
   })
 })
 

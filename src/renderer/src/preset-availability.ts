@@ -31,6 +31,21 @@ export const pickHandoffPresetId = (
 }
 
 /**
+ * Late-probe re-pick for an untouched Handoff form: when the current target turns out uninstalled,
+ * move to `pickHandoffPresetId` (first visible installed preset). Returns `null` when it should stay.
+ */
+export const resolveUntouchedHandoffPresetId = (
+  presets: readonly CommandPreset[],
+  currentId: string,
+  sourcePresetId: string
+): string | null => {
+  const current = presets.find((p) => p.id === currentId)
+  if (current?.installed !== false) return null
+  const next = pickHandoffPresetId(presets, sourcePresetId)
+  return next === currentId ? null : next
+}
+
+/**
  * Default preset for a blank launch form: keeps `preferredId` when it exists and is installed,
  * otherwise prefers the first installed alias, then any installed preset, then the legacy fallback
  * (`preferredId` if it exists ?? first alias ?? `presets[0]` ?? `'claude'`). Matches the legacy
@@ -108,15 +123,26 @@ export const isLaunchBlockedForPresets = (
   return presets.length > 0 && visiblePickerPresets(presets).length === 0
 }
 
-/** Closes the current dialog first, then opens Settings → CLI 预设与别名. */
+/** Close guard for `closeAndOpenPresetSettings`: closes and returns `true` only when not busy. */
+export const closeDialogIfIdle =
+  (busy: boolean, close: () => void): (() => boolean) =>
+  () => {
+    if (busy) return false
+    close()
+    return true
+  }
+
+/**
+ * Closes the current dialog first, then opens Settings → CLI 预设与别名 — only when `close`
+ * actually closed the dialog (returns `true`; e.g. `false` while a save/submit is in flight).
+ */
 export const closeAndOpenPresetSettings = (
-  close: () => void,
+  close: () => boolean,
   openPresetSettings?: () => void
 ): (() => void) | undefined =>
   openPresetSettings
     ? () => {
-        close()
-        openPresetSettings()
+        if (close()) openPresetSettings()
       }
     : undefined
 

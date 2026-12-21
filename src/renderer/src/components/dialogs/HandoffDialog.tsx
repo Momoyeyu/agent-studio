@@ -5,7 +5,11 @@ import { resolveNodeDisplayConfig } from '../../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import type { HandoffSubmitInput } from '../../handoff-form.ts'
-import { closeAndOpenPresetSettings, visiblePickerPresets } from '../../preset-availability.ts'
+import {
+  closeAndOpenPresetSettings,
+  closeDialogIfIdle,
+  visiblePickerPresets,
+} from '../../preset-availability.ts'
 import { CliIcon } from '../icons.tsx'
 import { CliInstallErrorAlert, PresetUnavailableNotice } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
@@ -132,9 +136,10 @@ export const HandoffDialog = ({
           id={presetSelectId}
           presets={presets}
           form={form}
-          onOpenPresetSettings={closeAndOpenPresetSettings(() => {
-            if (!form.busy) onClose()
-          }, onOpenPresetSettings)}
+          onOpenPresetSettings={closeAndOpenPresetSettings(
+            closeDialogIfIdle(form.busy, onClose),
+            onOpenPresetSettings
+          )}
         />
 
         <Field label="交接说明（可选）" htmlFor={noteId}>

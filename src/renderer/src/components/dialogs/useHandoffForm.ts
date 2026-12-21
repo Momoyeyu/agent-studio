@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import {
@@ -9,6 +9,7 @@ import {
   hasHandoffHistory,
   resolveHandoffSourceSessionId,
 } from '../../handoff-form.ts'
+import { useUntouchedHandoffPreset } from '../../hooks/useInitialPresetSelection.ts'
 import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
 import { isLaunchBlockedForPresets, pickHandoffPresetId } from '../../preset-availability.ts'
 import { useLaunchError } from '../PresetInstallHint.tsx'
@@ -97,9 +98,23 @@ export const useHandoffForm = ({
   const submitDisabled =
     busy || checkingHistory || Boolean(handoffBoundaryError) || presetInstallBlocked
 
+  const applyPreset = useCallback(
+    (nextId: string) => {
+      setPresetId(nextId)
+      setModel(resolveHandoffInitialModel(node, nextId))
+    },
+    [node]
+  )
+  const markPresetTouched = useUntouchedHandoffPreset({
+    presets,
+    sourcePresetId: node.preset_id,
+    presetId,
+    onRepick: applyPreset,
+  })
+
   const selectPreset = (nextId: string) => {
-    setPresetId(nextId)
-    setModel(resolveHandoffInitialModel(node, nextId))
+    markPresetTouched()
+    applyPreset(nextId)
     clearError()
     if (nextId !== node.preset_id && currentSessionId && sessionId.trim() === currentSessionId) {
       setSessionId('')

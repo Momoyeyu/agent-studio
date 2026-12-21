@@ -109,9 +109,11 @@ export const createCliInstallStore = (deps: {
     try {
       applyJob(await deps.installPreset(presetId, action), 'live')
     } catch (err) {
-      const runningViaWs = isRunning(presetId)
+      if (!isRunning(presetId)) toast?.error(err instanceof Error ? err.message : String(err))
+    } finally {
+      // Clear once the RPC settles (applyJob already read `startedHere` for instant completions),
+      // so a later kernel restart can detect the running job as interrupted.
       if (pendingStarts.delete(presetId)) publish()
-      if (!runningViaWs) toast?.error(err instanceof Error ? err.message : String(err))
     }
   }
 
