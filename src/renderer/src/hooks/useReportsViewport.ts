@@ -214,6 +214,7 @@ export const useReportsViewport = ({
   }
 
   const handleWheel = (event: WheelEvent<HTMLElement>) => {
+    if (event.defaultPrevented || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
     stopAligningToDivider(
       readerGestureDirection({
         kind: 'wheel',
