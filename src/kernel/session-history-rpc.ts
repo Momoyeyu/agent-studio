@@ -1,5 +1,5 @@
 import { lstatSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import type {
   AgentNode,
   ChatSessionSegment,
@@ -21,6 +21,7 @@ import {
   resolveTaskScope,
 } from './rpc-helpers.ts'
 import type { StudioService } from './service.ts'
+import { normalizePathKey } from './session-capture/fs.ts'
 
 const MAX_SOURCE_TRANSCRIPTS = 4
 
@@ -45,11 +46,6 @@ const resolveHistoryNode = (
   return { task, node }
 }
 
-const isInside = (root: string, target: string): boolean => {
-  const rel = relative(root, target)
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-}
-
 /** Regular files only: a symlinked sibling could point anywhere, so it is never offered. */
 const regularFile = (path: string): string | null => {
   try {
@@ -59,18 +55,28 @@ const regularFile = (path: string): string | null => {
   }
 }
 
-/** Accepts only `<task storage>/handoffs/<stamp>-<node id>-<suffix>/handoff.md`. */
+/** `<stamp>-<node id>` plus the optional random suffix that `mkdtemp` appends. */
+const isArtifactDirOf = (name: string, nodeId: string): boolean => {
+  const stamp = /^\d{8}T\d{6}Z-/.exec(name)?.[0]
+  if (!stamp) return false
+  const rest = name.slice(stamp.length)
+  if (rest === nodeId) return true
+  return rest.startsWith(`${nodeId}-`) && /^[A-Za-z0-9]+$/.test(rest.slice(nodeId.length + 1))
+}
+
+/**
+ * Accepts only `<task storage>/handoffs/<stamp>-<node id>-<suffix>/handoff.md` as the kernel wrote
+ * it. Neither the file nor its directory may be a symlink swapped in later, and the parent is
+ * compared by canonical key, so Windows separators and drive-letter case cannot split one path.
+ */
 const validateHandoffBrief = (task: Task, nodeId: string, file: string | null): string | null => {
-  if (!file) return null
+  if (!file || !isAbsolute(file) || basename(file) !== 'handoff.md') return null
   try {
-    const root = realpathSync(join(resolveTaskStorageDir(task), 'handoffs'))
-    const real = realpathSync(file)
-    const dir = dirname(real)
-    if (basename(real) !== 'handoff.md' || dirname(dir) !== root || !isInside(root, real)) {
-      return null
-    }
-    if (!basename(dir).includes(`-${nodeId}-`)) return null
-    return regularFile(real)
+    const dir = dirname(file)
+    if (!lstatSync(file).isFile() || !lstatSync(dir).isDirectory()) return null
+    if (!isArtifactDirOf(basename(dir), nodeId)) return null
+    const root = normalizePathKey(join(resolveTaskStorageDir(task), 'handoffs'))
+    return normalizePathKey(dirname(dir)) === root ? realpathSync(file) : null
   } catch {
     return null
   }

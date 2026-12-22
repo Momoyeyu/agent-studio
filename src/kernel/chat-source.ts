@@ -26,6 +26,18 @@ export interface SafeTranscriptFile {
   stat: Stats
 }
 
+/**
+ * A session id is interpolated into transcript paths and globs, and agents can supply one through
+ * `studio handoff/switch --session-id`. Only a single plain path token may reach the locators:
+ * separators (either platform), `..`, glob syntax, drive or stream colons and control characters
+ * could otherwise resolve another session's transcript inside an allowed CLI root.
+ */
+export const isPathSafeSessionId = (sessionId: string): boolean =>
+  sessionId.length <= 256 &&
+  !sessionId.includes('..') &&
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it rejects.
+  !/[\\/*?[\]{}:\u0000-\u001f\u007f]/.test(sessionId)
+
 const isInsideRoot = (rootReal: string, targetReal: string): boolean => {
   const rel = relative(rootReal, targetReal)
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
@@ -90,7 +102,7 @@ function* locateVerifiedTranscripts(
   segment: ChatSessionSegment,
   preferredPath?: string | null
 ): Generator<SafeTranscriptFile, void> {
-  if (!segment.session_id) return
+  if (!segment.session_id || !isPathSafeSessionId(segment.session_id)) return
   const { brand, preset } = resolveSegmentPreset(db, node, segment)
   if (!SUPPORTED_CHAT_BRANDS.has(brand)) return
   const { roots } = resolvePresetHomeRoots(preset, brand)
