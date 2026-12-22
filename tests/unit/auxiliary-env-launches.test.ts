@@ -1,8 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { runGit } from '../../src/kernel/git-info.ts'
 import { runReadonlyGit } from '../../src/kernel/node-diff-git.ts'
 
@@ -10,7 +18,6 @@ const KERNEL_DIR = resolve(import.meta.dirname, '../../src/kernel')
 const dirs: string[] = []
 
 afterEach(() => {
-  vi.unstubAllEnvs()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -33,34 +40,24 @@ describe('auxiliary processes never inherit Studio control variables', () => {
   })
 
   it.skipIf(process.platform === 'win32')(
-    'keeps Studio tokens from programs a repository configures for git',
+    'never starts the file system monitor a repository configures for git',
     async () => {
       const dir = mkdtempSync(join(tmpdir(), 'studio-aux-git-'))
       dirs.push(dir)
       const repo = join(dir, 'repo')
-      const dump = join(dir, 'env-dump.txt')
-      const hook = join(dir, 'hook.sh')
-      writeFileSync(
-        hook,
-        `#!/bin/sh\nenv >> '${dump}'\necho '--- run' >> '${dump}'\nprintf '\\0'\n`
-      )
+      const marker = join(dir, 'fsmonitor-started')
+      const hook = join(dir, 'fsmonitor.sh')
+      writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\n`)
       chmodSync(hook, 0o755)
       execFileSync('git', ['init', '-q', repo])
       execFileSync('git', ['-C', repo, 'config', 'core.fsmonitor', hook])
       writeFileSync(join(repo, 'file.txt'), 'changed\n')
-      vi.stubEnv('AGENT_STUDIO_MASTER_TOKEN', 'master-secret')
-      vi.stubEnv('AGENT_STUDIO_TOKEN', 'node-secret')
-      vi.stubEnv('AGENT_STUDIO_URL', 'http://127.0.0.1:1')
 
       runGit(repo, ['status', '--porcelain'])
-      await runReadonlyGit(repo, ['status', '--porcelain=v1', '-z'])
+      const result = await runReadonlyGit(repo, ['status', '--porcelain=v1', '-z'])
 
-      const dumped = readFileSync(dump, 'utf8')
-      expect(dumped.match(/--- run/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
-      expect(dumped).not.toContain('master-secret')
-      expect(dumped).not.toContain('node-secret')
-      expect(dumped).not.toMatch(/^AGENT_STUDIO_/m)
-      expect(dumped).toMatch(/^GIT_TERMINAL_PROMPT=0$/m)
+      expect(result.code).toBe(0)
+      expect(existsSync(marker)).toBe(false)
     }
   )
 })
