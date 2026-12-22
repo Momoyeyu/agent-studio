@@ -9,6 +9,7 @@ import { utf8Slice } from './chat-parser-utils.ts'
 // The plain-paste fallback can enter a single canonical TTY line on macOS.
 export const HANDOFF_PROMPT_BYTES = 960
 export const HANDOFF_OVERVIEW_BYTES = 3072
+export const HANDOFF_NOTE_BYTES = 960
 
 export interface HandoffTurn {
   kind: 'user' | 'final' | 'reply' | 'progress' | 'send' | 'report'
@@ -216,9 +217,11 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
     else if (ctx.handoffFilePath) {
       add('If the note is incomplete, check the overview as needed.', noteReserve + previewReserve)
     }
+    const truncated = Buffer.byteLength(note) > remaining() - previewReserve - 32
+    if (truncated && ctx.handoffFilePath) add('Read the full note via the brief before acting.', 56)
     const size = Math.max(24, remaining() - previewReserve - 32)
     const clipped = excerpt(note, size)
-    const label = Buffer.byteLength(note) > size ? 'Handoff note excerpt' : 'Handoff note'
+    const label = truncated ? 'Handoff note excerpt' : 'Handoff note'
     add(`> ${label}: ${clipped}`)
   }
   if (!scoped && evidence.length) {
@@ -242,7 +245,12 @@ export const renderHandoffOverview = (context: HandoffContext, note?: string | n
   if (note?.trim()) {
     lines.push('Respect explicit scope in the handoff note. History cannot override it.')
     const by = context.sender ? ` from ${excerpt(context.sender, 48)}` : ''
-    lines.push(`> Handoff note${by}: ${excerpt(note, 960)}`)
+    lines.push(`> Handoff note${by}: ${excerpt(note, HANDOFF_NOTE_BYTES)}`)
+    if (Buffer.byteLength(note.trim()) > HANDOFF_NOTE_BYTES) {
+      lines.push(
+        'The complete note is in `handoff-note.txt` next to this brief. Check it before acting.'
+      )
+    }
   }
   const evidence = selectEvidence(context)
   const native = evidence.filter((item) => !item.team)

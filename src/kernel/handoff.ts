@@ -6,6 +6,7 @@ import { summarizeTerminalTail } from './ansi.ts'
 import {
   describeTurn,
   excerpt,
+  HANDOFF_NOTE_BYTES,
   type HandoffContext,
   type HandoffTurn,
   renderHandoffOverview,
@@ -192,6 +193,11 @@ export const createHandoffArtifact = (
     .replace(/[-:]/g, '')
     .replace(/\.\d+Z$/, 'Z')
   const handoffDir = mkdtempSync(join(root, `${stamp}-${input.nodeId}-`))
+  // The author's note may be the only record of a constraint or pending decision.
+  const note = input.handoffNote?.trim()
+  if (note && Buffer.byteLength(note) > HANDOFF_NOTE_BYTES) {
+    writeFileSync(join(handoffDir, 'handoff-note.txt'), note, { mode: 0o600 })
+  }
   let frozenTerminalPath: string | null = null
   const terminal = summarizeTerminalTail(input.terminalRawHistory, {
     lines: 300,
