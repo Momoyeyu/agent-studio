@@ -10,15 +10,10 @@ import type {
 } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { WorkspaceDialogsState } from '../hooks/useWorkspaceDialogs.ts'
-import {
-  HandoffDetailDialog,
-  HandoffDialog,
-  ProjectDialog,
-  RecruitDialog,
-  TaskDialog,
-} from './Dialogs.tsx'
+import { HandoffDialog, ProjectDialog, RecruitDialog, TaskDialog } from './Dialogs.tsx'
 import { NodeDeleteDialog } from './dialogs/NodeDeleteDialog.tsx'
 import { NodeSettingsDialog } from './dialogs/NodeSettingsDialog.tsx'
+import { HandoffHistoryDialogs } from './history/HandoffHistoryDialogs.tsx'
 import { ProjectTaskDialogs } from './WorkspaceProjectTaskDialogs.tsx'
 
 interface WorkspaceDialogsProps {
@@ -122,6 +117,7 @@ const HandoffDialogs = ({
   presets,
   projects,
   allTasks,
+  allNodes,
   dialogs,
   handoffDetail,
   handoffDetailNodeName,
@@ -132,6 +128,7 @@ const HandoffDialogs = ({
   | 'presets'
   | 'projects'
   | 'allTasks'
+  | 'allNodes'
   | 'dialogs'
   | 'handoffDetail'
   | 'handoffDetailNodeName'
@@ -139,7 +136,7 @@ const HandoffDialogs = ({
   | 'onOpenPresetSettings'
 >) => {
   const toast = useToast()
-  const { handoffNode, setHandoffNode, handoffDetailNodeId, setHandoffDetailNodeId } = dialogs
+  const { handoffNode, setHandoffNode } = dialogs
   const task = allTasks.find(({ id }) => id === handoffNode?.task_id)
   const directories = projects.find(({ id }) => id === task?.project_id)?.directories ?? []
 
@@ -171,16 +168,14 @@ const HandoffDialogs = ({
           }}
         />
       )}
-      {handoffDetailNodeId && handoffDetail && (
-        <HandoffDetailDialog
-          nodeName={handoffDetailNodeName ?? handoffDetailNodeId}
-          handoff={handoffDetail}
-          onClose={() => setHandoffDetailNodeId(null)}
-          onRetry={async () => {
-            await api.retryHandoff(handoffDetail.task_id, handoffDetail.node_id)
-          }}
-        />
-      )}
+      <HandoffHistoryDialogs
+        presets={presets}
+        allNodes={allNodes}
+        dialogs={dialogs}
+        handoffDetail={handoffDetail}
+        handoffDetailNodeName={handoffDetailNodeName}
+        onUpsertNode={onUpsertNode}
+      />
     </>
   )
 }
@@ -250,6 +245,7 @@ const NodeDialogs = ({
       <HandoffDialogs
         projects={projects}
         allTasks={allTasks}
+        allNodes={allNodes}
         presets={presets}
         dialogs={dialogs}
         handoffDetail={handoffDetail}

@@ -1,5 +1,4 @@
 export { ConfirmDialog, Modal } from '@/ui'
-export { HandoffDetailDialog } from './dialogs/HandoffDetailDialog.tsx'
 export { HandoffDialog } from './dialogs/HandoffDialog.tsx'
 export { LaunchConfigFields } from './dialogs/LaunchConfigFields.tsx'
 export { ModelCombobox, PresetPicker } from './dialogs/PresetPicker.tsx'

@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   AtSign,
   Copy,
+  History,
   MessageCircleQuestion,
   MessageSquareWarning,
   Pencil,
@@ -33,6 +34,7 @@ export interface OrgTreeParentHandlers {
   onRecruit: (node: AgentNode) => void
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
+  onOpenHistory: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
   onMove: (node: AgentNode, target: AgentNode | null) => Promise<void>
   onRestart: (node: AgentNode) => void
@@ -64,6 +66,7 @@ export interface OrgTreeRowController {
   recruit: (node: AgentNode) => void
   openSettings: (node: AgentNode) => void
   handoff: (node: AgentNode) => void
+  history: (node: AgentNode) => void
   restart: (node: AgentNode) => void
   remove: (node: AgentNode) => void
   copy: (text: string, message?: string) => Promise<boolean>
@@ -160,6 +163,9 @@ const NodeMenuItems = ({
     <ContextMenuSeparator />
     <ContextMenuItem icon={<ArrowLeftRight />} onSelect={() => controller.handoff(node)}>
       接力
+    </ContextMenuItem>
+    <ContextMenuItem icon={<History />} onSelect={() => controller.history(node)}>
+      会话历史
     </ContextMenuItem>
     <ContextMenuSeparator />
     <ContextMenuItem

@@ -158,6 +158,7 @@ export const TaskAgents = memo(function TaskAgents({
           onRecruit={dialogs.setRecruitParent}
           onOpenSettings={dialogs.setNodeSettingsNode}
           onHandoffNode={dialogs.setHandoffNode}
+          onOpenHistory={dialogs.setHistoryNode}
           onRename={async (node, name) => {
             await api.renameNode(task.id, node.id, name)
           }}

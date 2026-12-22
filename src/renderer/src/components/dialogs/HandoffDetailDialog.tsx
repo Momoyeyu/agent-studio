@@ -4,13 +4,16 @@ import {
   CheckCircle2,
   Copy,
   FileText,
+  History,
   Loader2,
   RotateCw,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, cn, Modal, useCopy, useToast } from '@/ui'
 import type { NodeHandoffState } from '../../../../shared/types.ts'
+import { useHandoffReturnAvailability } from '../../hooks/useSessionHistory.ts'
 import { HANDOFF_STATUS_META } from '../handoff-status.ts'
+import { HandoffReturnAction, type HandoffReturnRequest } from '../history/HandoffReturnConfirm.tsx'
 import { reportLaunchError } from '../PresetInstallHint.tsx'
 
 const HandoffBadgeIcon = ({ handoffStatus }: { handoffStatus: NodeHandoffState['status'] }) => {
@@ -23,18 +26,34 @@ const HandoffBadgeIcon = ({ handoffStatus }: { handoffStatus: NodeHandoffState['
 export const HandoffDetailDialog = ({
   nodeName,
   handoff,
+  returnBusy,
+  refreshKey,
   onClose,
   onRetry,
+  onOpenHistory,
+  onRequestReturn,
 }: {
   nodeName: string
   handoff: NodeHandoffState
+  /** True while a return confirmation for this node is open or running. */
+  returnBusy: boolean
+  /** Changes after each return attempt settles. */
+  refreshKey: unknown
   onClose: () => void
   onRetry: () => Promise<void>
+  onOpenHistory: () => void
+  onRequestReturn: (request: HandoffReturnRequest) => void
 }) => {
   const toast = useToast()
   const { copy } = useCopy()
   const [retrying, setRetrying] = useState(false)
+  const [recheck, setRecheck] = useState(0)
   const meta = HANDOFF_STATUS_META[handoff.status]
+  const returnAvailability = useHandoffReturnAvailability(
+    handoff,
+    `${String(refreshKey)}|${recheck}`
+  )
+  const node = { id: handoff.node_id, task_id: handoff.task_id, name: nodeName }
 
   const handleRetry = async () => {
     if (retrying) return
@@ -56,6 +75,10 @@ export const HandoffDetailDialog = ({
       width="max-w-[600px]"
       footer={
         <>
+          <Button variant="ghost" className="mr-auto" onClick={onOpenHistory}>
+            <History />
+            会话历史
+          </Button>
           <Button variant="secondary" onClick={() => void copy(handoff.prompt, '已复制接力提示词')}>
             <Copy />
             复制提示词
@@ -98,11 +121,27 @@ export const HandoffDetailDialog = ({
         )}
 
         <div className="space-y-2 text-[12.5px]">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-muted">前序 Session ID</span>
-            <span className="font-mono text-ink">
-              {handoff.previous_session_id ?? '尚未捕获（已通过日志/摘要交接）'}
-            </span>
+          <div className="space-y-1.5" data-handoff-previous-session="">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted">前序 Session ID</span>
+              <span className="font-mono text-ink">
+                {handoff.previous_session_id ?? '尚未捕获（已通过日志/摘要交接）'}
+              </span>
+            </div>
+            {returnAvailability && (
+              <div className="flex justify-end">
+                <HandoffReturnAction
+                  availability={returnAvailability}
+                  busy={returnBusy}
+                  onReturn={(target) => {
+                    if (handoff.segment_id) {
+                      onRequestReturn({ node, segmentId: handoff.segment_id, target })
+                    }
+                  }}
+                  onRecheck={() => setRecheck((value) => value + 1)}
+                />
+              </div>
+            )}
           </div>
 
           {handoff.handoff_file && (

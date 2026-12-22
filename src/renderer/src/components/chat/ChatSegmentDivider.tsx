@@ -4,6 +4,7 @@ import { cn } from '@/ui'
 import { api } from '../../api.ts'
 import { parseMarkdown } from '../../report-markdown.ts'
 import { BlockContent } from '../ReportMarkdown.tsx'
+import { SESSION_KIND_ICONS } from '../session-kind-icons.ts'
 import { useChatRowDisclosure } from './chat-disclosure-scope.ts'
 import { type SegmentDividerData, segmentDividerTitle } from './chat-segment-divider.ts'
 
@@ -28,6 +29,7 @@ export const SegmentDivider = ({
 }) => {
   const { open, toggle } = useChatRowDisclosure(disclosureKey)
   const note = segment.note?.trim() ? segment.note : null
+  const Icon = segment.kind === 'return' ? SESSION_KIND_ICONS.return : Sparkles
   return (
     <div className="my-3 flex flex-col items-center gap-2">
       <button
@@ -40,7 +42,7 @@ export const SegmentDivider = ({
           note ? 'cursor-pointer hover:text-muted' : 'cursor-default'
         )}
       >
-        <Sparkles size={11} aria-hidden="true" />
+        <Icon size={11} aria-hidden="true" data-segment-kind={segment.kind} />
         <span>{segmentDividerTitle(segment)}</span>
         {note &&
           (open ? (
