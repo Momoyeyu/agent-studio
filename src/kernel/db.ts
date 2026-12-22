@@ -243,7 +243,11 @@ export class StudioDb {
   deleteProject(id: string, deleteTasks = false) {
     this.transaction(() => {
       if (deleteTasks) this.prepare('DELETE FROM tasks WHERE project_id = ?').run(id)
-      else this.prepare('UPDATE tasks SET updated_at = ? WHERE project_id = ?').run(Date.now(), id)
+      else {
+        this.prepare(
+          'UPDATE tasks SET updated_at = MAX(?, updated_at + 1) WHERE project_id = ?'
+        ).run(Date.now(), id)
+      }
       this.prepare('DELETE FROM projects WHERE id = ?').run(id)
     })
   }
@@ -266,14 +270,30 @@ export class StudioDb {
 
   moveTask(id: string, projectId: string | null): Task {
     const row = this.prepare(
-      'UPDATE tasks SET project_id = ?, updated_at = ? WHERE id = ? RETURNING *'
+      'UPDATE tasks SET project_id = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ? RETURNING *'
     ).get(projectId, Date.now(), id) as Row | undefined
     if (!row) throw new Error(`Task not found: ${id}`)
     return toTask(row)
   }
 
+  setTaskPinned(id: string, pinned: boolean): Task {
+    const now = Date.now()
+    // Allocate the next pin in the same statement so rapid or concurrent pins sort reliably.
+    const row = this.prepare(
+      `UPDATE tasks
+       SET pinned_at = CASE WHEN ? = 1
+         THEN MAX(?, COALESCE((SELECT MAX(pinned_at) + 1 FROM tasks), 0))
+         ELSE NULL END,
+         updated_at = MAX(?, updated_at + 1)
+       WHERE id = ? AND (pinned_at IS NOT NULL) != ? RETURNING *`
+    ).get(Number(pinned), now, now, id, Number(pinned)) as Row | undefined
+    const task = row ? toTask(row) : this.getTask(id)
+    if (!task) throw new Error(`Task not found: ${id}`)
+    return task
+  }
+
   renameTask(id: string, name: string) {
-    this.prepare('UPDATE tasks SET name = ?, updated_at = ? WHERE id = ?').run(
+    this.prepare('UPDATE tasks SET name = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?').run(
       name.trim(),
       Date.now(),
       id

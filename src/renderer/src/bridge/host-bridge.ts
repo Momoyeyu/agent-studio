@@ -29,6 +29,7 @@ import type {
   RecoverySettings,
   RecoveryStatus,
   RecruitInput,
+  SetTaskPinnedInput,
   SkillStatus,
   StudioEvent,
   StudioSnapshot,
@@ -71,7 +72,7 @@ export const detectHostPlatformFromUserAgent = (userAgent: string): HostPlatform
   return 'linux'
 }
 
-/** Exact 76-member renderer capability surface. */
+/** Renderer capability surface. */
 export interface AgentStudioBridge {
   platform: AgentStudioPlatform
   getSnapshot: () => Promise<StudioSnapshot>
@@ -85,6 +86,7 @@ export interface AgentStudioBridge {
   createTask: (input: CreateTaskInput) => Promise<{ task: Task; root: AgentNode }>
   renameTask: (id: string, name: string) => Promise<void>
   moveTask: (input: MoveTaskInput) => Promise<Task>
+  setTaskPinned: (input: SetTaskPinnedInput) => Promise<Task>
   deleteTask: (id: string, cleanupWorktrees?: boolean) => Promise<void>
   recruit: (input: RecruitInput) => Promise<AgentNode>
   renameNode: (task_id: string, target: string, name: string) => Promise<AgentNode>
