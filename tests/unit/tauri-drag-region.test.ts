@@ -278,7 +278,7 @@ const auditHeaderInlineOverlays = () => {
     const key = `${next.file}|${next.prot}`
     if (visited.has(key)) continue
     visited.add(key)
-    const rel = relative(SRC_ROOT, next.file)
+    const rel = relative(SRC_ROOT, next.file).replaceAll('\\', '/')
     if (!next.prot) reachedUnprotected.add(rel)
     const result = analyzeHeaderModule(rel, readFileSync(next.file, 'utf8'), next.prot)
     violations.push(...result.violations)
