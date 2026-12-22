@@ -225,8 +225,8 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
     TEST_TIMEOUT_MS
   )
 
-  // Kernel defect: stripImplicitContinueArgs treats Codex `-c` (--config) as Claude's --continue.
-  it.skip(
+  // Codex `-c` is a config override (`value_flags`), unlike Claude's `-c` (--continue).
+  it(
     "keeps the preset's `-c key=value` overrides when a Codex session is resumed",
     async () => {
       const context = await codexTeam()
