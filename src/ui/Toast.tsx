@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import type * as React from 'react'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Button } from './Button.tsx'
 import { cn } from './cn.ts'
 import { IconButton } from './IconButton.tsx'
 
@@ -8,6 +9,8 @@ export type ToastVariant = 'info' | 'success' | 'error'
 
 export interface ToastOptions {
   duration?: number
+  actions?: readonly { label: string; onClick: () => void }[]
+  replaceKey?: string
 }
 
 export interface ToastApi {
@@ -17,7 +20,7 @@ export interface ToastApi {
   dismiss: (id: string) => void
 }
 
-interface ToastRecord {
+interface ToastRecord extends ToastOptions {
   id: string
   variant: ToastVariant
   message: string
@@ -31,42 +34,91 @@ const variantIcon: Record<ToastVariant, React.ReactNode> = {
   error: <AlertCircle size={16} strokeWidth={1.75} className="text-danger" />,
 }
 
+const ToastMessage = ({ item, dismiss }: { item: ToastRecord; dismiss: ToastApi['dismiss'] }) => {
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const paused = item.actions && (hovered || focused)
+  useEffect(() => {
+    const duration = item.duration ?? (item.variant === 'error' ? 6000 : 4000)
+    if (paused || duration <= 0) return
+    const timer = setTimeout(() => dismiss(item.id), duration)
+    return () => clearTimeout(timer)
+  }, [item, dismiss, paused])
+
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: hover and focus within the toast pause expiry for its buttons.
+    <div
+      role={item.variant === 'error' ? 'alert' : 'status'}
+      className={cn(
+        'pointer-events-auto flex min-w-[280px] max-w-[400px] items-start gap-3 rounded-[var(--as-radius-md)] border border-line bg-elevated px-4 py-3 text-ink shadow-popover',
+        'motion-safe:animate-toast-in'
+      )}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
+      }}
+    >
+      <span className="mt-0.5 shrink-0">{variantIcon[item.variant]}</span>
+      <div className="min-w-0 flex-1">
+        <p
+          className={cn(
+            'cursor-text py-0.5 text-[13.5px] leading-snug break-words select-text',
+            item.actions && 'line-clamp-2'
+          )}
+        >
+          {item.message}
+        </p>
+        {item.actions && (
+          <div className="mt-1 -ml-2 flex flex-wrap gap-1">
+            {item.actions.map(({ label, onClick }) => (
+              <Button
+                key={label}
+                size="sm"
+                variant="ghost"
+                className="px-2 text-accent"
+                onClick={() => {
+                  dismiss(item.id)
+                  onClick()
+                }}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      <IconButton
+        size="sm"
+        aria-label="Dismiss notification"
+        onClick={() => dismiss(item.id)}
+        className="-mt-1 -mr-2 h-7 w-7"
+      >
+        <X />
+      </IconButton>
+    </div>
+  )
+}
+
 export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
   const [toasts, setToasts] = useState<ToastRecord[]>([])
-  const timersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const counterRef = useRef(0)
 
   const dismiss = useCallback((id: string) => {
-    const timer = timersRef.current.get(id)
-    if (timer) {
-      clearTimeout(timer)
-      timersRef.current.delete(id)
-    }
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
-  useEffect(() => {
-    const timers = timersRef.current
-    return () => {
-      for (const timer of timers.values()) clearTimeout(timer)
-      timers.clear()
-    }
+  const push = useCallback((variant: ToastVariant, message: string, options?: ToastOptions) => {
+    counterRef.current += 1
+    const id = `toast-${counterRef.current}`
+    const item = { id, variant, message, ...options }
+    setToasts((prev) => {
+      const rest = item.replaceKey ? prev.filter((t) => t.replaceKey !== item.replaceKey) : prev
+      return [...rest.slice(-4), item]
+    })
+    return id
   }, [])
-
-  const push = useCallback(
-    (variant: ToastVariant, message: string, options?: ToastOptions) => {
-      counterRef.current += 1
-      const id = `toast-${counterRef.current}`
-      setToasts((prev) => [...prev.slice(-4), { id, variant, message }])
-      const duration = options?.duration ?? (variant === 'error' ? 6000 : 4000)
-      if (duration > 0) {
-        const timer = setTimeout(() => dismiss(id), duration)
-        timersRef.current.set(id, timer)
-      }
-      return id
-    },
-    [dismiss]
-  )
 
   const api = useMemo<ToastApi>(
     () => ({
@@ -86,27 +138,7 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
         className="pointer-events-none fixed right-5 bottom-5 z-[150] flex w-[340px] max-w-[calc(100vw-40px)] flex-col items-end gap-2.5"
       >
         {toasts.map((item) => (
-          <div
-            key={item.id}
-            role={item.variant === 'error' ? 'alert' : 'status'}
-            className={cn(
-              'pointer-events-auto flex min-w-[280px] max-w-[400px] items-start gap-3 rounded-[var(--as-radius-md)] border border-line bg-elevated px-4 py-3 text-ink shadow-popover',
-              'motion-safe:animate-toast-in'
-            )}
-          >
-            <span className="mt-0.5 shrink-0">{variantIcon[item.variant]}</span>
-            <p className="min-w-0 flex-1 cursor-text py-0.5 text-[13.5px] leading-snug break-words select-text">
-              {item.message}
-            </p>
-            <IconButton
-              size="sm"
-              aria-label="Dismiss notification"
-              onClick={() => dismiss(item.id)}
-              className="-mt-1 -mr-2 h-7 w-7"
-            >
-              <X />
-            </IconButton>
-          </div>
+          <ToastMessage key={item.id} item={item} dismiss={dismiss} />
         ))}
       </div>
     </ToastContext.Provider>

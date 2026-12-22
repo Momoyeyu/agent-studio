@@ -15,6 +15,7 @@ import {
   UserPlus,
   UsersRound,
 } from 'lucide-react'
+import type { KeyboardEvent } from 'react'
 import { Badge, Button, cn, IconButton, StatusDot } from '@/ui'
 import type { Project } from '../../../shared/types.ts'
 import type { useTaskDrag } from '../hooks/useTaskDrag.ts'
@@ -156,6 +157,21 @@ export const ProjectRow = ({
   )
 }
 
+const handleTaskMenuKey = (event: KeyboardEvent<HTMLButtonElement>) => {
+  if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
+  event.preventDefault()
+  const bounds = event.currentTarget.getBoundingClientRect()
+  event.currentTarget.dispatchEvent(
+    new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+      clientX: bounds.left,
+      clientY: bounds.bottom,
+    })
+  )
+}
+
 export const TaskRow = ({
   item: { task, nodes },
   attention,
@@ -209,7 +225,22 @@ export const TaskRow = ({
         (isMoving || drag.draggingId === task.id) && 'opacity-50'
       )}
     >
-      <SidebarRowMenu label={`${task.name}的任务操作`} actions={actions}>
+      <SidebarRowMenu
+        label={`${task.name}的任务操作`}
+        actions={actions}
+        quickAction={
+          <IconButton
+            size="xs"
+            tooltip="归档任务"
+            tooltipSide="right"
+            aria-label={`归档「${task.name}」`}
+            disabled={isMoving}
+            onClick={onArchive}
+          >
+            <Archive className="size-[13px]!" />
+          </IconButton>
+        }
+      >
         <Button
           variant="ghost"
           size="sm"
@@ -218,6 +249,8 @@ export const TaskRow = ({
             origin && 'h-11'
           )}
           data-sidebar-row="task"
+          aria-keyshortcuts="Shift+F10"
+          onKeyDown={handleTaskMenuKey}
           data-task-id={task.id}
           data-pinned-copy={origin ? 'true' : undefined}
           title={`${origin ? `${origin} / ` : ''}${task.name} · 拖到项目或独立任务分组即可移动`}

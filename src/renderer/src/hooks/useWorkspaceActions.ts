@@ -4,6 +4,7 @@ import type { Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { reportLaunchError } from '../components/PresetInstallHint.tsx'
 import type { useSettingsView } from './useSettingsView.ts'
+import { useTaskArchive } from './useTaskArchive.ts'
 import type { WorkspaceDialogsState } from './useWorkspaceDialogs.ts'
 import type { useWorkspaceSelection } from './useWorkspaceSelection.ts'
 
@@ -29,20 +30,7 @@ export const useWorkspaceActions = ({
     (id: string, pinned: boolean) => void api.setTaskPinned({ id, pinned }).catch(reportError),
     [reportError]
   )
-  const setTaskArchived = useCallback(
-    async (id: string, archived: boolean): Promise<boolean> => {
-      try {
-        const task = await api.setTaskArchived({ id, archived })
-        updateTask(task)
-        toast.success(archived ? `已归档「${task.name}」` : `已恢复「${task.name}」`)
-        return true
-      } catch (error) {
-        reportError(error)
-        return false
-      }
-    },
-    [reportError, toast, updateTask]
-  )
+  const setTaskArchived = useTaskArchive(toast, updateTask, settings.openArchivedTask)
   const closeSettings = useCallback(() => requestCloseSettings(), [requestCloseSettings])
   const openGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
   const openPresetSettings = useCallback(() => openSettings('presets'), [openSettings])
