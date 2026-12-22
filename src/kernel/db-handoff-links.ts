@@ -27,6 +27,8 @@ export interface HandoffSourceLaunch {
   worktree_branch: string | null
   worktree_base: string | null
   worktree_repo_root: string | null
+  effort: string | null
+  swarm: boolean | null
 }
 
 export interface HandoffLinkRecord {
@@ -90,6 +92,8 @@ export const toHandoffSourceLaunch = (
     | 'worktree_branch'
     | 'worktree_base'
     | 'worktree_repo_root'
+    | 'effort'
+    | 'swarm'
   >
 ): HandoffSourceLaunch => ({
   preset_id: node.preset_id,
@@ -103,6 +107,8 @@ export const toHandoffSourceLaunch = (
   worktree_branch: node.worktree_branch ?? null,
   worktree_base: node.worktree_base ?? null,
   worktree_repo_root: node.worktree_repo_root ?? null,
+  effort: node.effort ?? null,
+  swarm: node.swarm ?? null,
 })
 
 const stringOrNull = (value: unknown): string | null =>
@@ -127,6 +133,8 @@ const parseSourceLaunch = (raw: unknown): HandoffSourceLaunch | null => {
       worktree_branch: stringOrNull(value.worktree_branch),
       worktree_base: stringOrNull(value.worktree_base),
       worktree_repo_root: stringOrNull(value.worktree_repo_root),
+      effort: stringOrNull(value.effort),
+      swarm: typeof value.swarm === 'boolean' ? value.swarm : null,
     }
   } catch {
     return null

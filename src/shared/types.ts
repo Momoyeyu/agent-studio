@@ -1,6 +1,7 @@
 import type { ChatDeltaEvent, ChatResetEvent } from './chat-types.ts'
 import type { CliInstallJob } from './cli-installation.ts'
 import type { InterruptCapability } from './interrupt.ts'
+import type { NativeCapabilities, NativeLaunchOptions } from './native-controls.ts'
 import type { Project, Task } from './project-task-types.ts'
 import type { RecoveryStatus } from './recovery-types.ts'
 import type { ReleaseChannel } from './release-channel.ts'
@@ -9,6 +10,7 @@ import type { NodeWorktreeFields } from './worktree.ts'
 export * from './chat-types.ts'
 export type { CliInstallAction, CliInstallJob, CliInstallJobStatus } from './cli-installation.ts'
 export * from './diff-types.ts'
+export * from './native-controls.ts'
 export * from './project-task-types.ts'
 export * from './recovery-types.ts'
 export * from './session-history.ts'
@@ -65,6 +67,7 @@ export interface PresetCapabilities {
   prompt_ready?: RegExp
   paste_style?: 'bracketed' | 'plain'
   interrupt?: InterruptCapability
+  native?: NativeCapabilities
 }
 
 export interface CommandPreset {
@@ -93,7 +96,7 @@ export interface CommandPresetInput {
 
 export type SessionIssue = 'missing_transcript' | 'owner_conflict' | 'spawn_fault'
 
-export interface AgentNode extends NodeWorktreeFields {
+export interface AgentNode extends NodeWorktreeFields, NativeLaunchOptions {
   id: string
   task_id: string
   parent_id: string | null
@@ -240,7 +243,7 @@ export type StudioEvent =
   | ChatDeltaEvent
   | ChatResetEvent
 
-export interface RecruitInput {
+export interface RecruitInput extends NativeLaunchOptions {
   task_id: string
   parent_id?: string | null
   root?: boolean
@@ -258,7 +261,7 @@ export interface RecruitInput {
   start?: boolean
 }
 
-export interface CreateTaskInput {
+export interface CreateTaskInput extends NativeLaunchOptions {
   project_id?: string | null
   cwd?: string | null
   name: string
@@ -279,7 +282,7 @@ export interface SendMessageInput {
   interrupt?: boolean
 }
 
-export interface UpdateNodeSettingsInput {
+export interface UpdateNodeSettingsInput extends NativeLaunchOptions {
   task_id: string
   target: string
   name?: string
@@ -291,7 +294,7 @@ export interface UpdateNodeSettingsInput {
   keep_awake?: boolean
 }
 
-export interface HandoffNodeInput {
+export interface HandoffNodeInput extends NativeLaunchOptions {
   task_id: string
   target: string
   cwd?: string | null

@@ -15,6 +15,10 @@ import type {
   HandoffReturnResult,
   MessageDeliveryResult,
   MoveTaskInput,
+  NativeCatalog,
+  NativeCatalogInput,
+  NativeCommandInput,
+  NativeCommandResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
@@ -132,6 +136,10 @@ const createNodeApi = (call: KernelRpcCall) => ({
     call<SessionSources>('node.sessionSources', { ...input }),
   returnHandoff: (input: HandoffReturnInput) =>
     call<HandoffReturnResult>('node.returnHandoff', { ...input }),
+  getNativeCommands: (input: NativeCatalogInput) =>
+    call<NativeCatalog>('node.nativeCommands', { ...input }),
+  sendNativeCommand: (input: NativeCommandInput) =>
+    call<NativeCommandResult>('node.nativeCommand', { ...input }),
   dismissInteraction: (node_id: string) => call<void>('node.dismissInteraction', { node_id }),
   markNodeRead: (task_id: string, node_id: string) =>
     call<void>('node.markRead', { task_id, node_id }),
