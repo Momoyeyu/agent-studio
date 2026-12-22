@@ -84,12 +84,13 @@ export class DisconnectRecovery {
 
   private notifyParent(node: AgentNode): void {
     if (!node.parent_id) return
+    const target = /^[\w.-]+$/.test(node.name) ? `@${node.name}` : node.id
     this.deps.db.insertMessage({
       task_id: node.task_id,
       from_node_id: null,
       to_node_id: node.parent_id,
       kind: 'system',
-      body: `[disconnect:recoverable] ${node.name} (${node.id}) disconnected during a response. The user's draft was preserved. Once the draft is safe, run studio restart ${node.id} to recover.`,
+      body: `[disconnect:recoverable] ${node.name} (${node.id}) disconnected during a response. The user's draft was preserved. Once the draft is safe, run studio restart ${target} to recover.`,
     })
     this.deps.db.incrementUnread(node.parent_id, 1)
   }
