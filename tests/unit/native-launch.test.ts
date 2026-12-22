@@ -119,6 +119,27 @@ describe('launch option composition', () => {
     expect(codexArgs.args).toEqual(['--model', 'b', '--config', 'model_reasoning_effort=xhigh'])
   })
 
+  it('keeps options before a preset end-of-options marker and its tail verbatim', () => {
+    const preset = ['--verbose', '--', '--effort', 'literal']
+    const launch = applyNativeLaunch(
+      preset,
+      {},
+      claude,
+      { model: 'm', effort: 'max', swarm: null },
+      true
+    )
+    expect(launch.args).toEqual([
+      '--verbose',
+      '--model',
+      'm',
+      '--effort',
+      'max',
+      '--',
+      '--effort',
+      'literal',
+    ])
+  })
+
   it('sets the swarm environment only for an explicit choice on a CLI that has one', () => {
     const base = { KIMI_CODE_SWARM: 'preset' }
     expect(

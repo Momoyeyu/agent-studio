@@ -254,8 +254,8 @@ export class PtyManager {
     return this.input.sendModelCommand(nodeId, model, isUnblocked)
   }
 
-  sendSlashCommand(nodeId: string, line: string, hasInteraction: () => boolean): Promise<void> {
-    const isUnblocked = () => !hasInteraction() && !hasNodeDraft(this.db.db, nodeId)
+  sendSlashCommand(nodeId: string, line: string, isBlocked: () => boolean): Promise<void> {
+    const isUnblocked = () => !isBlocked() && !hasNodeDraft(this.db.db, nodeId)
     return this.input.sendSlashCommand(nodeId, line, isUnblocked)
   }
 

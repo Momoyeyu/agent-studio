@@ -14,12 +14,21 @@ import { StudioRpcError } from './rpc-error.ts'
 
 type OptionSpec = { flag: string; key?: string; aliases?: string[] }
 
-/** Drops every spelling of an option with its value; config options only for the same key. */
+const END_OF_OPTIONS = '--'
+
+/**
+ * Drops every spelling of an option with its value (config options only for the same key). Tokens
+ * after a `--` end-of-options marker are positional and kept verbatim.
+ */
 export const withoutOption = (args: readonly string[], spec: OptionSpec): string[] => {
   const names = [spec.flag, ...(spec.aliases ?? [])]
   const out: string[] = []
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? ''
+    if (arg === END_OF_OPTIONS) {
+      out.push(...args.slice(i))
+      break
+    }
     const name = names.find((candidate) => arg === candidate || arg.startsWith(`${candidate}=`))
     if (!name) {
       out.push(arg)
@@ -34,6 +43,12 @@ export const withoutOption = (args: readonly string[], spec: OptionSpec): string
     if (inline === null) i += 1
   }
   return out
+}
+
+/** Adds options before a preset's `--` marker, never into its positional tail. */
+const withOptions = (args: readonly string[], extra: readonly string[]): string[] => {
+  const end = args.indexOf(END_OF_OPTIONS)
+  return end === -1 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)]
 }
 
 const effortArgs = (spec: OptionSpec, effort: string): string[] => [
@@ -58,13 +73,11 @@ export const applyNativeLaunch = (
   const native = capabilities?.native
   const modelArgs = node.model && applyModel ? capabilities?.model_args?.(node.model) : undefined
   if (modelArgs?.[0]) {
-    next = [
-      ...withoutOption(next, { flag: modelArgs[0], aliases: native?.model_aliases }),
-      ...modelArgs,
-    ]
+    const modelOption = { flag: modelArgs[0], aliases: native?.model_aliases }
+    next = withOptions(withoutOption(next, modelOption), modelArgs)
   }
   if (native?.effort && node.effort) {
-    next = [...withoutOption(next, native.effort), ...effortArgs(native.effort, node.effort)]
+    next = withOptions(withoutOption(next, native.effort), effortArgs(native.effort, node.effort))
   }
   const swarm = native?.swarm && typeof node.swarm === 'boolean' ? native.swarm : null
   const swarmEnv = swarm && node.swarm ? swarm.on : (swarm?.off ?? {})

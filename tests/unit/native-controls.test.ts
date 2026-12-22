@@ -136,6 +136,7 @@ describe('launch options persistence', () => {
 const liveStub = (overrides: Partial<LiveNode> = {}): LiveNode =>
   ({
     nodeId: 'stub',
+    incarnation: 1,
     userStopped: false,
     status: 'idle',
     claudeWaiting: false,
@@ -198,7 +199,10 @@ describe('native commands', () => {
     goLive(kimi)
     expect((await command(kimi, '/swarm on run this task')).reason).toBe('unsupported')
     expect((await command(kimi, '/my-skill x')).reason).toBe('unverified_command')
-    rememberObservedCommands(kimi.id, ['/my-skill'])
+    const skill = { name: '/my-skill', argument_hint: '<word>', description: 'Project skill' }
+    rememberObservedCommands(kimi.id, 2, [skill])
+    expect((await command(kimi, '/my-skill x')).reason).toBe('unverified_command')
+    rememberObservedCommands(kimi.id, 1, [skill])
     vi.useFakeTimers()
     const observed = command(kimi, '/my-skill x')
     await vi.advanceTimersByTimeAsync(2000)
@@ -285,5 +289,40 @@ describe('native commands', () => {
     expect(
       await codeOf(rpc('node.nativeCommands', { target: child.id, observe: true }, asNode(child)))
     ).toBe('native_command.permission')
+  })
+  it('types only into known CLIs, rechecks scope before the paste and ignores a replaced process', async () => {
+    const { db, service, root, child, grandchild, command, goLive, send, screens, asNode } =
+      await setup()
+    service.upsertPreset({ id: 'shell', display_name: 'Shell', command: 'bash' })
+    db.updateNode(child.id, { preset_id: 'shell' })
+    goLive(child)
+    expect((await command(child, '/status')).reason).toBe('unsupported')
+    db.updateNode(child.id, { preset_id: 'claude' })
+
+    goLive(grandchild)
+    send.mockImplementationOnce(async (_id, _line, isBlocked) => {
+      service.moveNode(root.task_id, grandchild.id, root.id)
+      if (isBlocked()) throw new Error('blocked before paste')
+    })
+    expect((await command(grandchild, '/status', asNode(child))).reason).toBe('stale')
+
+    goLive(child)
+    send.mockImplementationOnce(async () => {
+      screens.push('Replacement process output')
+      goLive(child)
+    })
+    const replaced = await command(child, '/status')
+    expect(replaced).toMatchObject({ status: 'sent', reason: 'process_replaced', evidence: [] })
+  })
+
+  it('keeps omitted and null launch options apart through the RPC routes', async () => {
+    const { db, root, child, rpc } = await setup()
+    await rpc('node.handoff', { target: root.id, handoff: false, restart: false })
+    expect(db.getNode(root.id)?.effort).toBe('max')
+    await rpc('node.handoff', { target: root.id, handoff: false, restart: false, effort: null })
+    expect(db.getNode(root.id)?.effort).toBeNull()
+    await rpc('node.updateSettings', { target: child.id, effort: 'high' })
+    await rpc('node.updateSettings', { target: child.id, name: 'child-renamed' })
+    expect(db.getNode(child.id)?.effort).toBe('high')
   })
 })
