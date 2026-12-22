@@ -56,6 +56,42 @@ describe('applying a task move response', () => {
 })
 
 describe('dispatchStudioEvent', () => {
+  it('keeps newer archive and restore responses when earlier task events arrive', () => {
+    const collections = createStoreCollections()
+    const handlers = makeHandlers()
+    const original: Task = {
+      id: 't1',
+      project_id: null,
+      name: 'Task',
+      root_node_id: 'n1',
+      created_at: 1,
+      updated_at: 1,
+      pinned_at: 1,
+      archived_at: null,
+    }
+    collections.tasks = [original]
+    collections.nodes = [{ id: 'n1', task_id: 't1' } as AgentNode]
+    const archived = { ...original, archived_at: 3, updated_at: 3 }
+    updateTaskInCollections(collections, archived)
+    dispatchStudioEvent(
+      collections,
+      { type: 'tasks', project_id: null, tasks: [original] },
+      handlers
+    )
+    expect(collections.tasks).toEqual([archived])
+
+    const restored = { ...archived, archived_at: null, updated_at: 4 }
+    updateTaskInCollections(collections, restored)
+    dispatchStudioEvent(
+      collections,
+      { type: 'tasks', project_id: null, tasks: [archived] },
+      handlers
+    )
+    expect(collections.tasks).toEqual([restored])
+    expect(collections.nodes).toHaveLength(1)
+    expect(handlers.pruneReportsForTasks).not.toHaveBeenCalled()
+  })
+
   it('delivers terminal output without bumping any metadata collection revision', () => {
     const collections = createStoreCollections()
     const handlers = makeHandlers()
