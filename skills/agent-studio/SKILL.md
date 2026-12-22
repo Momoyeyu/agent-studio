@@ -76,7 +76,7 @@ When recruiting parallel children, give each **disjoint owned paths** and agree 
 ## 4. Handoff, prompts & recovery
 
 - **Hand off before context runs out.** Include the goal, verified progress, running work, constraints, outstanding requests or decisions, and one relevant pointer. State explicitly when the task is complete. For example, `studio handoff --note "Fix export. Parser landed. Integration tests are running. Check test.log, then report the result."` A parent can hand off a descendant with `studio switch @worker --preset codex --note "..."`.
-- **When taking over**, start with the short handoff. Resume open work, answer outstanding requests, or honor a pending decision. If the task is complete, stand by. When evidence is missing, read only the relevant section of `handoff.md`, named file, or transcript excerpt. Avoid replaying completed work or initiating another handoff on arrival.
+- **When taking over**, start with the short handoff. Resume open work, answer outstanding requests, or honor a pending decision. If the task is complete, stand by. When evidence is missing, read only the relevant section of `handoff.md`, named file, or transcript excerpt. For sessions older than the latest brief, `studio history` lists your earlier sessions and `studio history <seq>` prints their validated paths. Avoid replaying completed work or initiating another handoff on arrival.
 - **Answer routine prompts locally; escalate real decisions.** Read paused screens with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys`; use `studio escalate` only when the choice is consequential, sensitive, or genuinely ambiguous for the human.
 - **Never use native blocking dialogs or self-polling tools to ask or wait.** Do not call `AskUserQuestion`, `ScheduleWakeup`, `CronCreate`, or similar harness tools inside an Agent Studio node: native modals block your PTY so teammate `studio send` / `studio report` messages cannot get through. Ask via `studio report --user` (or `studio escalate`), then keep other work moving or wait for incoming messages.
 
@@ -109,6 +109,7 @@ studio escalate <target> "Why user input is needed"
 studio interrupt <target> --message "Course correction"
 studio handoff [--preset <id>] [--note "..."]   # Hand off your own session to a fresh context
 studio switch @worker [--preset <id>] [--note "..."]  # Hand off a descendant to a fresh session / another CLI
+studio history [<seq>]                         # Your earlier sessions, or one entry's source paths
 ```
 
 ## Read on demand

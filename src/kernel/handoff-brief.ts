@@ -48,11 +48,14 @@ export interface HandoffPromptContext {
   handoffNote: string | null
   handoffFilePath?: string | null
   frozenTerminalPath?: string | null
+  /** An earlier handoff precedes this one on the node, so `studio history` can reach its sources. */
+  hasOlderHandoffs?: boolean
   context?: HandoffContext
 }
 
 const RULE =
   'Resume only clearly open work. Respect waits and approvals. If done or on standby, inherit and wait. If unclear, check one missing fact. Do not invent work or hand off again.'
+const OLDER_HANDOFFS = 'Older handoffs if needed: studio history.'
 
 export const excerpt = (raw: string, bytes: number): string => {
   const text = raw.replace(/[\p{Cc}\s]+/gu, ' ').trim()
@@ -212,6 +215,8 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
       add(briefLocator(ctx.handoffFilePath), noteReserve)
     }
   }
+  // A source pointer like the brief link: it only uses room beyond the note and preview reserves.
+  if (ctx.hasOlderHandoffs) add(OLDER_HANDOFFS, previewReserve + noteReserve)
   if (note) {
     if (scoped) add('Use the handoff note for scope. History is optional.', noteReserve)
     else if (ctx.handoffFilePath) {

@@ -102,6 +102,8 @@ Usage:
                  [--note "..."]
   studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>]
                  [--cwd <dir>] [--note "..."] [--no-handoff]
+  studio history [--before <seq>] [--limit <n>]   (your own sessions, newest first; max 50)
+  studio history <seq>                            (validated source paths, never contents)
   studio start <target> | restart <target>
   studio rename <target> <new-name>
   studio move <target> --parent <new-parent> | --root
