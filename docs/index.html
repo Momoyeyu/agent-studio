@@ -765,6 +765,10 @@
     .term-block .p { color: #7DB3FF; }
     .rsi-shot { margin: 0 auto; width: 100%; max-width: 420px; }
     .rsi-shot .shot-frame { border-radius: 12px; }
+    .rsi-shot details { margin-top: 16px; }
+    .rsi-shot summary { cursor: pointer; color: var(--ink); font-weight: 600; font-size: 14px; padding: 6px 0; }
+    .rsi-shot summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    .rsi-shot details .shot-frame { margin-top: 10px; }
     .rsi-shot figcaption { margin-top: 10px; font-size: 12.5px; color: var(--muted); text-align: center; }
 
     .panel {
@@ -1124,8 +1128,10 @@
     @media (max-width: 1100px) {
       .inst-body { grid-template-columns: 1fr; }
       .inst-readout { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; flex-wrap: wrap; }
-      .hook-head, .rsi-grid, .try-grid { grid-template-columns: 1fr; gap: 28px; }
-      .how-grid { grid-template-columns: 1fr; }
+      .hook-head, .rsi-grid, .try-grid { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+      .how-grid { grid-template-columns: minmax(0, 1fr); }
+      .term-block div { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .try-steps code { overflow-wrap: anywhere; }
       .contrast-header { display: none; }
       .contrast-row { grid-template-columns: 1fr; gap: 6px; padding: 18px 20px; }
       .contrast-dim { margin-bottom: 2px; }
@@ -1291,9 +1297,9 @@
       <div class="container hero">
         <div class="hero-head">
           <div class="hero-kicker"><i></i>Local desktop workspace · MIT</div>
-          <h1>Orchestrate your Agent Swarm.</h1>
-          <p class="lede"><strong>Built around orchestration, not tabs.</strong> Agent Studio organizes the coding CLIs on your machine into an elastic leader / worker org tree. Leads absorb worker logs, Handoff keeps every seat moving, and Key Reports bring only conclusions and decisions to you.</p>
-          <p class="hero-peer">Tools like Orca or t3code center on multi-terminal management and tool integration, with orchestration on the side. Agent Studio puts orchestration at the core — so adding agents scales output instead of scrollback.</p>
+          <h1>Run a team of coding agents.</h1>
+          <p class="lede">Give a lead one goal. It can divide the work among your local CLIs, coordinate reviews, and bring decisions back to you in <strong>Key Reports</strong>.</p>
+          <p class="hero-peer">Pin the tasks you come back to, follow each team in its own tree, and use Handoff to continue a conversation across CLIs.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS (Apple Silicon)</a>
             <a class="btn btn-outline" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
@@ -1302,10 +1308,10 @@
             </a>
           </div>
           <div class="hero-specs">
-            <span>macOS (Apple Silicon) · v0.7.12</span>
+            <span>macOS (Apple Silicon) · v0.8.13</span>
             <span>Orchestration · Handoff · Key Reports</span>
             <span>No account · runs locally</span>
-            <span style="opacity:.78">Windows 11: latest build v0.6.3 · new build coming soon</span>
+            <span style="opacity:.78">Windows 11 · latest installer v0.6.3</span>
           </div>
         </div>
 
@@ -1317,13 +1323,13 @@
             </div>
             <picture>
               <source srcset="./assets/hero-workspace-dark.webp" media="(prefers-color-scheme: dark)" />
-              <img src="./assets/hero-workspace-light.webp" alt="Agent Studio workspace with a multi-root agent forest on the left, a Chat timeline with human bubbles and agent message cards in the center, and Markdown milestone cards in the Key Reports panel on the right" width="3200" height="2000" decoding="async" fetchpriority="high" />
+              <img src="./assets/hero-workspace-light.webp" alt="A checkout task with separate task and Agent panes, a Chat timeline, and Key Reports" width="3200" height="2000" decoding="async" fetchpriority="high" />
             </picture>
           </div>
           <div class="shot-captions">
-            <div class="shot-cap"><strong>Team forest &amp; worktrees</strong>Run independent streams in isolated Git worktrees. Any node with children becomes a leader — drag to reshape.</div>
-            <div class="shot-cap"><strong>Chat | Terminal (⌘⇧J)</strong>Global dual view for all 7 built-in CLIs — per-turn collapsed tool summaries, brand accents, and an ANSI-free live fallback.</div>
-            <div class="shot-cap"><strong>Cross-task Key Reports</strong>Scan one task or the whole project with an unread divider, unified status dots, and needs-decision badges.</div>
+            <div class="shot-cap"><strong>Tasks and teams</strong>Pin a task, drag it to a project, or archive it. Expand the Agent tree in its own pane.</div>
+            <div class="shot-cap"><strong>Chat and Terminal (⌘⇧J)</strong>Read the final answer, expand the work behind it, or interact directly with the CLI.</div>
+            <div class="shot-cap"><strong>Key Reports</strong>Review results and outstanding decisions for a single task or the entire project.</div>
           </div>
         </div>
       </div>
@@ -1332,8 +1338,8 @@
       <section class="contrast-section" aria-labelledby="contrast-title">
         <div class="container">
           <div class="contrast-head">
-            <h2 id="contrast-title">Not more tabs. A chain of command.</h2>
-            <p>Most agent desktops integrate terminals and tools. Agent Studio is built to orchestrate a team.</p>
+            <h2 id="contrast-title">How the team works together</h2>
+            <p>A lead can coordinate several tasks while you follow the decisions that affect them.</p>
           </div>
           <div class="contrast-table" role="table" aria-label="Agent Studio compared with typical agent workspaces">
             <div class="contrast-row contrast-header" role="row">
@@ -1344,22 +1350,22 @@
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Core focus</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Multi-terminal management and tool integration first; orchestration is an add-on over flat session lists or experimental modes.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Orchestration-first leader / worker forest.</strong> Mid-level leads absorb worker logs, specialists coordinate directly, and parallel teams run in isolated Git worktrees.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Teams of leaders and workers.</strong> A lead reviews its team’s work. Specialists can share results directly and keep their changes in separate Git worktrees.</div>
             </div>
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Context continuity</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Switching models or tools usually means starting a new session or tab.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Same-seat Handoff across CLIs.</strong> Role, org links, working directory, and a continuous chat timeline stay put while a fresh session — or another CLI — takes over.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Handoff keeps the node in place.</strong> A short English prompt carries context into the next session. Earlier sessions remain discoverable in history.</div>
             </div>
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Decisions &amp; progress</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Digging through terminal scrollback and tab notifications to find what needs your call.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Key Reports, not scrollback.</strong> Milestone conclusions and real trade-offs arrive as Markdown cards across one task or the whole project.</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Key Reports.</strong> Agents publish milestones and questions to a shared panel. An unread divider marks your place.</div>
             </div>
             <div class="contrast-row" role="row">
               <div class="contrast-dim" role="rowheader">Footprint &amp; review</div>
               <div role="cell"><span class="contrast-cell-label">Typical agent IDEs &amp; workspaces</span>Full IDEs with built-in editors, browsers, or cloud relays.</div>
-              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>A local command deck with Chat &amp; Diff review.</strong> No account and no cloud relay — on-demand wake and ~10 min idle auto-sleep keep large teams resident at 0.60% kernel CPU (50 idle agents, macOS).</div>
+              <div role="cell"><span class="contrast-cell-label is-as">Agent Studio</span><strong>Local Chat and Diff review.</strong> Inspect changes and send line-level feedback. Idle background agents sleep until you need them.</div>
             </div>
           </div>
         </div>
@@ -1442,7 +1448,7 @@
           <div class="how-grid">
             <div class="how-card">
               <h3>One prompt builds the team</h3>
-              <p>Tell a lead what you need. Each task is a forest of top-level streams — recruit children or peers in isolated Git worktrees, and any node with children automatically becomes a leader. Every header shows the CLI or alias, model, permission mode, and Session ID at a glance.</p>
+              <p>Recruit agents into isolated Git worktrees. Give a lead the shared interface first, then have workers branch from the verified commit. Each node with children becomes a leader.</p>
               <div class="how-visual" aria-label="Terminal example of recruiting a team in isolated worktrees">
                 <div><span class="p">$ </span>studio recruit --name frontend-dev --preset codex --worktree</div>
                 <div><span class="p">$ </span>studio recruit --name reviewer --root --preset claude --worktree</div>
@@ -1469,18 +1475,18 @@
 
             <div class="how-card">
               <h3>Conclusions land in Key Reports</h3>
-              <p>Milestones and decisions arrive as Markdown cards via <code>studio report --user</code>. Scan one task or the whole project (<code>⌘.</code> wide overlay), with unified status dots (blue working · green idle · red error · gray offline) and needs-decision badges across nodes, tasks, and projects.</p>
+              <p>Agents send results and decisions via <code>studio report --user</code>. Press <code>⌘.</code> to toggle the panel. Expand a report for more room and press <code>Esc</code> to dock it again.</p>
               <div class="how-visual" style="padding:0;overflow:hidden">
-                <img src="./assets/reports-wide.webp" alt="Key Reports panel showing Markdown milestone cards, checklists, and summary tables from the team" width="3200" height="2000" loading="lazy" decoding="async" style="display:block;width:100%;height:auto" />
+                <img src="./assets/reports-wide.webp" alt="Key Reports with a verification table and a rollout decision" width="3200" height="2000" loading="lazy" decoding="async" style="display:block;width:100%;height:auto" />
               </div>
             </div>
 
             <div class="how-card">
               <h3>Same-seat Handoff across CLIs</h3>
-              <p>Context full, or one CLI stuck where another shines? <code>studio handoff</code> writes a handoff brief and opens a fresh session in place; <code>studio switch</code> hands a worker's seat to another CLI. Role, org links, inbox, working directory, and the chat timeline stay put.</p>
+              <p>Use <code>studio handoff</code> to start a fresh session on the same node. The next agent can see the goal, recent work and pending decisions. Inspect earlier sessions with <code>studio history</code>.</p>
               <div class="how-visual light" style="display:flex;flex-direction:column;justify-content:space-between;gap:16px">
                 <div class="cli-chips" id="hero-cli-chips"></div>
-                <div class="report-cmd" style="margin-top:0">$ studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
+                <div class="report-cmd" style="margin-top:0">$ studio handoff --note "Tests passed. Wait for rollout approval."</div>
                 <div class="report-cmd" style="margin-top:0">$ studio switch @frontend-dev --preset gemini</div>
               </div>
             </div>
@@ -1519,25 +1525,31 @@
       <section class="hook-section">
         <div class="container rsi-grid">
           <div class="rsi-copy">
-            <h2>Light enough for a real org chart.</h2>
-            <p><strong>Fifty idle agents use 0.60% kernel CPU on macOS</strong>, and app resources dropped 88% (47.47 → 5.72 MB). Seven built-in CLI presets and custom aliases (<code>studio alias add</code>) run in native terminal sessions. Reopening the app wakes agents on demand — on select or message — and fully idle background agents auto-sleep after ~10 min (configurable, with per-node <strong>Keep Awake</strong>; never with unsent drafts or running background tasks).</p>
-            <p><strong>Click a sleeping or exited node to auto-resume its exact session</strong>; a single <strong>Restart</strong> button in the header and right-click menu replaces Start/Stop (<code>studio restart</code>; the legacy <code>stop</code> subcommand was removed). Interrupted workers get a precise <code>continue</code>, and unsent drafts return to the input box. If another node holds a session, a banner names the holder's <strong>Project / Task / Node</strong> with one-click release-and-resume — and upgrades auto-heal stale ownership records.</p>
+            <h2>Keep your workspace close.</h2>
+            <p><strong>Agent Studio runs locally with Tauri 2 and a Node.js 24 kernel.</strong> Open Settings to see which of the seven supported CLIs are installed. Idle background agents can sleep and wake on demand.</p>
+            <p>Chat drafts survive a restart. If a handoff misses context, open the session history to find earlier work. When the previous session is available, the desktop can return to it in one step while preserving the files in your workspace.</p>
             <div class="term-block" aria-label="Example team forest with handoff and restart commands">
               <div><span class="crown">◆</span> dev-lead              <span class="dim"># splits work, maintains the plan, merges PRs</span></div>
               <div>├─ ○ kernel-dev         <span class="dim"># kernel &amp; studio CLI</span></div>
               <div>└─ ○ desktop-ui-dev     <span class="dim"># Chat view, Diff review, Key Reports</span></div>
               <div>○ qa-reviewer           <span class="dim"># top-level peer (studio recruit --root) for independent review</span></div>
               <div> </div>
-              <div><span class="p">$ </span>studio handoff --preset codex --note "Context at 85%; finish PTY guard"</div>
-              <div><span class="dim"># writes handoff brief + terminal snapshot, then resumes in a fresh Codex session</span></div>
+              <div><span class="p">$ </span>studio history</div>
+              <div><span class="dim"># Find a previous session or its handoff brief</span></div>
               <div><span class="p">$ </span>studio restart @kernel-dev <span class="dim"># same CLI, mode &amp; session · wakes on select, sleeps when idle</span></div>
             </div>
           </div>
           <figure class="rsi-shot">
             <div class="shot-frame">
-              <img src="./assets/handoff.webp" alt="Handoff dialog transferring the current agent context from Claude Code to Codex" width="2336" height="2796" loading="lazy" decoding="async" />
+              <img src="./assets/handoff.webp" alt="Handoff dialog with a note for the next CLI" width="1120" height="1256" loading="lazy" decoding="async" />
             </div>
-            <figcaption>Handoff carries the current node context into a fresh session or another CLI — role, org links, and chat timeline stay put.</figcaption>
+            <details>
+              <summary>See the session history and return action</summary>
+              <div class="shot-frame">
+                <img src="./assets/session-history.webp" alt="Four sessions on one node with a one-step return action beside the latest handoff" width="1280" height="1080" loading="lazy" decoding="async" />
+              </div>
+            </details>
+            <figcaption>Hand off a node to another CLI with an optional note about what to finish or when to wait.</figcaption>
           </figure>
         </div>
       </section>
@@ -1549,23 +1561,23 @@
             <div class="try-copy">
               <h2>Give it a try.</h2>
               <div class="dl-buttons">
-                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.7.12</a>
-                <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64) — new build coming soon</a>
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.8.13</a>
+                <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64)</a>
               </div>
               <ol class="try-steps">
-                <li><strong>Install the app.</strong> Download <strong>v0.7.12 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.7.12-arm64.dmg</code> · 123.4 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. On Windows 11, <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">v0.6.3 (<code>Setup.exe</code> · x64)</a> is the latest build while the new Windows build follows.</li>
-                <li><strong>Install the skill.</strong> First launch and every app update install the <code>/agent-studio</code> skill and <code>studio</code> CLI automatically (a top banner and settings badge appear only if auto-install fails). To install or retry manually, press <code>Cmd/Ctrl+,</code> → <strong>通用 → /agent-studio Skill → 立即安装</strong> <span style="color:var(--faint)">(重试自动安装 on failure; desktop UI is currently in Chinese)</span>, or run <code>studio skill install</code>.</li>
-                <li><strong>Delegate.</strong> Create a task, pick a repo folder, and paste this to your first agent:</li>
+                <li><strong>Install the app.</strong> Get <strong>v0.8.13 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.8.13-arm64.dmg</code> · 52.7 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. Drag the app into Applications. Windows users can download <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" style="color:inherit;text-decoration:underline">v0.6.3</a>.</li>
+                <li><strong>Choose a CLI.</strong> Open Settings (<code>Cmd/Ctrl+,</code>) to check installed tools and set up a supported CLI. Studio syncs the <code>/agent-studio</code> Skill and <code>studio</code> command on launch.</li>
+                <li><strong>Delegate.</strong> Create a task in a project or in an independent workspace and give the first agent a goal.</li>
               </ol>
-              <p class="try-note">Preview builds are unsigned. If macOS Gatekeeper blocks first launch, run <code>xattr -cr "/Applications/Agent Studio.app"</code>. On Windows SmartScreen, choose <strong>More info → Run anyway</strong>.<br>Prefer source? <code>git clone <span data-clone-url>https://github.com/momoyeyu/agent-studio.git</span> &amp;&amp; cd agent-studio &amp;&amp; pnpm install &amp;&amp; pnpm dev</code> (Node.js 24+, pnpm 10+).</p>
+              <p class="try-note">The macOS build is ad hoc signed and has no Apple notarization. Verify the file with the release checksum. The desktop interface currently uses Chinese.<br><a href="https://github.com/Momoyeyu/agent-studio#quick-start" target="_blank" rel="noopener noreferrer">Build from source</a></p>
             </div>
 
             <div class="try-right">
               <figure class="try-shot">
                 <div class="shot-frame">
-                  <img src="./assets/settings-fullpage.webp" alt="Full-page Settings in Agent Studio with a sidebar for general preferences, CLI aliases, terminal shortcuts, and Skill installation" width="2880" height="1840" loading="lazy" decoding="async" />
+                  <img src="./assets/settings-fullpage.webp" alt="Full-page Settings in Agent Studio with a sidebar for general preferences, CLI aliases, terminal shortcuts, and Skill installation" width="3200" height="2000" loading="lazy" decoding="async" />
                 </div>
-                <figcaption>Full-page Settings (<code>Cmd/Ctrl+,</code>) — aliases, shortcuts, and Skill in one place. Agents keep running underneath.</figcaption>
+                <figcaption>Settings includes CLI setup, archived tasks, shortcuts and startup recovery.</figcaption>
               </figure>
 
               <div>
@@ -1576,7 +1588,7 @@
                     <span>Copy</span>
                   </button>
                 </div>
-                <pre class="code-well prompt-well" id="try-prompt" style="margin:0">/agent-studio Recruit a dev-leader (codex, full-access) with frontend and backend workers, each in its own managed git worktree (--worktree). Add an independent top-level reviewer (claude, --root --worktree). Stay aligned on the goal, review the final diff yourself, and send milestone conclusions or decisions to me with studio report --user.</pre>
+                <pre class="code-well prompt-well" id="try-prompt" style="margin:0">/agent-studio Recruit an engineering lead, two workers in separate worktrees, and an independent reviewer. Start with the shared interface. Send decisions to me with studio report --user.</pre>
               </div>
 
               <div class="not-for">
