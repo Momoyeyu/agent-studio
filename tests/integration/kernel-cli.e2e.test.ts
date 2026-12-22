@@ -35,13 +35,16 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
   let kernel: Awaited<ReturnType<typeof bootstrapKernel>>
   let rootDir: string
   let prevHome: string | undefined
+  let prevCodexHome: string | undefined
 
   beforeEach(async () => {
     const home = mkdtempSync(join(tmpdir(), 'studio-home-'))
     rootDir = mkdtempSync(join(tmpdir(), 'studio-root-'))
     tempDirs.push(home, rootDir)
     prevHome = process.env.HOME
+    prevCodexHome = process.env.CODEX_HOME
     process.env.HOME = home
+    process.env.CODEX_HOME = join(home, 'codex')
     process.env.AGENT_STUDIO_HOME = home
     kernel = await bootstrapKernel({ dbPath: ':memory:', masterToken: 'master-test-token' })
     kernel.service.upsertPreset({
@@ -71,6 +74,8 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     delete process.env.AGENT_STUDIO_HOME
     if (prevHome === undefined) delete process.env.HOME
     else process.env.HOME = prevHome
+    if (prevCodexHome === undefined) delete process.env.CODEX_HOME
+    else process.env.CODEX_HOME = prevCodexHome
     for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
@@ -289,6 +294,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
       project_id: project.id,
       name: 'heal-task',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
@@ -307,6 +313,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
       project_id: project.id,
       name: 'no-interrupt',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
     const worker = await kernel.service.recruit(
@@ -770,6 +777,7 @@ process.stdin.on('data', (chunk) => {
       project_id: project.id,
       name: 'trust-flow',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
@@ -836,6 +844,7 @@ process.stdin.on('data', (chunk) => {
       project_id: project.id,
       name: 'question-flow',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
@@ -905,6 +914,7 @@ process.stdin.on('data', (chunk) => {
       project_id: project.id,
       name: 'escalate-flow',
       preset_id: 'fake-cli',
+      root_name: 'boss',
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
