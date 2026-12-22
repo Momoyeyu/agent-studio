@@ -711,7 +711,8 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written).toEqual([])
 
     await renderScreen(IDLE_SCREEN)
-    await vi.advanceTimersByTimeAsync(1000)
+    // Agent sends check paste ownership ~600ms after Enter before resolving.
+    await vi.advanceTimersByTimeAsync(2000)
     const result = await pending
 
     expect(result[0]?.delivery).toBe('delivered')
@@ -728,7 +729,7 @@ describe('human direct PTY submit vs agent reliable submit', () => {
       targets: [worker.id],
       body: '[Agent Studio 交互待处理]',
     })
-    await vi.advanceTimersByTimeAsync(800)
+    await vi.advanceTimersByTimeAsync(2000)
     await systemPending
     expect(db.getNode(worker.id)?.unread_count).toBe(2)
   })
