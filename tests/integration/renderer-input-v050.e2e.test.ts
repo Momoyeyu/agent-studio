@@ -89,7 +89,11 @@ describe('v0.5.0 renderer ↔ kernel Kitty negotiation and reply deduplication',
     projectRoot = makeTemp('studio-v050-input-root-')
     prevStudioHome = process.env.AGENT_STUDIO_HOME
     process.env.AGENT_STUDIO_HOME = studioHome
-    kernel = await bootstrapKernel({ dbPath: ':memory:', masterToken: 'probe-master-token' })
+    kernel = await bootstrapKernel({
+      dbPath: ':memory:',
+      masterToken: 'probe-master-token',
+      autoRestore: false,
+    })
     projectId = kernel.service.createProject({ name: 'probe', root_dir: projectRoot }).id
   })
 
@@ -266,7 +270,11 @@ describe.runIf(runRealCliMatrix)(
       tempDirs.push(home)
       prevStudioHome = process.env.AGENT_STUDIO_HOME
       process.env.AGENT_STUDIO_HOME = home
-      kernel = await bootstrapKernel({ dbPath: ':memory:', masterToken: 'probe-master-token' })
+      kernel = await bootstrapKernel({
+        dbPath: ':memory:',
+        masterToken: 'probe-master-token',
+        autoRestore: false,
+      })
     })
 
     afterEach(async () => {
