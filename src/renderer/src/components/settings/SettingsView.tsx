@@ -13,6 +13,7 @@ import { api } from '../../api.ts'
 import type { AppTheme } from '../../theme.ts'
 import { AboutSection } from './AboutSection.tsx'
 import { AppearanceSection } from './AppearanceSection.tsx'
+import { ArchivedTasksSection } from './ArchivedTasksSection.tsx'
 import { GeneralSection } from './GeneralSection.tsx'
 import { PresetsSection } from './PresetsSection.tsx'
 import { RecoverySection } from './RecoverySection.tsx'
@@ -260,6 +261,14 @@ const SettingsMain = ({
             <RecoverySection
               recoveryStatus={props.recoveryStatus}
               onRetryFailed={props.onRetryFailedRecovery}
+            />
+          )}
+          {section === 'archived-tasks' && (
+            <ArchivedTasksSection
+              archivedTasks={props.archivedTasks}
+              projects={props.projects}
+              target={props.archivedTaskTarget}
+              onRestoreTask={props.onRestoreTask}
             />
           )}
           {section === 'about' && <AboutSection kernelReady={props.kernelReady} />}
