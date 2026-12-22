@@ -16,6 +16,7 @@ import {
   REPORTS_PANEL_DEFAULT_WIDTH,
   REPORTS_PANEL_MAX_WIDTH,
   REPORTS_PANEL_MIN_WIDTH,
+  resolveReportNodeName,
   resolveReportNodeRole,
   sortReportsChronologically,
   type UserReport,
@@ -274,6 +275,15 @@ describe('report feed helpers', () => {
       '9abcdef0-0000-4000-8000-000000000002',
       '12345678-0000-4000-8000-000000000001',
     ])
+  })
+
+  it('uses the current sender name across renames and falls back to the original for deleted nodes', () => {
+    const report = makeReport({ node_name: 'worker' })
+    expect(resolveReportNodeName(report, 'chief')).toBe('chief')
+    expect(resolveReportNodeName(report, '  ')).toBe('worker')
+    expect(resolveReportNodeName(report)).toBe('worker')
+    expect(resolveReportNodeName({ node_name: '' })).toBe('Agent')
+    expect(report.node_name).toBe('worker')
   })
 
   it('prefers the report role snapshot so leader badges survive node changes or deletion', () => {

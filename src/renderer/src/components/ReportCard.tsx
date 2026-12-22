@@ -7,6 +7,7 @@ import {
   formatReportMarkdown,
   formatReportTimestamp,
   type ReportsScope,
+  resolveReportNodeName,
   resolveReportNodeRole,
   type UserReport,
 } from '../reports-types.ts'
@@ -50,7 +51,7 @@ export const ReportCard = memo(function ReportCard({
   const title = userReport.title?.trim()
   const emoji = userReport.emoji?.trim()
   const presetId = userReport.preset_id ?? sender?.presetId ?? 'custom'
-  const senderName = userReport.node_name.trim() || sender?.name || 'Agent'
+  const senderName = resolveReportNodeName(userReport, sender?.name)
   const senderRole = resolveReportNodeRole(userReport, sender?.role)
   const createdAt = new Date(userReport.created_at)
   const isoTime = Number.isNaN(createdAt.getTime()) ? undefined : createdAt.toISOString()
@@ -69,7 +70,7 @@ export const ReportCard = memo(function ReportCard({
           <CliIcon
             presetId={presetId}
             presets={presets}
-            startupCommand={sender?.startupCommand}
+            startupCommand={sender?.presetId === presetId ? sender.startupCommand : null}
             size={22}
           />
         )}
