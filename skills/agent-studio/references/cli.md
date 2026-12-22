@@ -33,7 +33,7 @@ studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [-
 ```
 
 - `--preset` accepts a built-in preset ID, display name, or registered alias. Omit `--model` to use the CLI's default model.
-- `--effort <level>` and `--swarm` / `--no-swarm` are native launch options kept with the node across restarts. They are only accepted where the CLI has the setting (see `studio commands <target>`), and checked before anything is created. They add launch flags or environment only; presets, aliases and user configuration stay unchanged.
+- `--effort <level>` and `--swarm` / `--no-swarm` are native launch options kept with the node across restarts. They are only accepted where the CLI has the setting (see `studio commands <target>`), and checked before anything is created. They add launch flags or environment only; presets, aliases and user configuration stay unchanged. Pass `--effort default` to clear an inherited effort so the node returns to its CLI's own default.
 - `--parent` defaults to the calling node; pass `--root` to recruit a top-level peer node in the same Task for independent parallel streams.
 - `--mode` is CLI-specific: `default`, `auto`, `plan`, `accept-edits`, or `full-access`. Check `studio list-presets --json` for what each preset supports; unsupported modes fall back to the CLI's default behavior.
 - `--command` overrides the launch command (rarely needed; prefer `--preset` or a registered alias). Never pass manual session persistence or resume flags (`--session-id`, `--resume`, `--no-session-persistence`, `CLAUDE_CODE_*`) — the kernel manages sessions automatically.

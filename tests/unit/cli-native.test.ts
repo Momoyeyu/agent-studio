@@ -427,10 +427,64 @@ describe('launch options on recruit, handoff and switch', () => {
     )
   })
 
+  const launchReply = (command: string, effort: string | null) => {
+    const current = node({ effort })
+    if (command === 'recruit') return current
+    const result: HandoffNodeResult = {
+      node: current,
+      handoff_queued: true,
+      previous_session_id: null,
+      transcript_paths: [],
+      handoff_file: null,
+      handoff_state: null,
+    }
+    return result
+  }
+
+  it.each([
+    { command: 'recruit', method: 'node.recruit', argv: ['recruit', '--name', 'w'] },
+    { command: 'handoff', method: 'node.handoff', argv: ['handoff'] },
+    { command: 'switch', method: 'node.handoff', argv: ['switch', '@w'] },
+  ])('$command sends effort: null for --effort default, keeps --effort max, and omits absent --effort', async ({
+    command,
+    method,
+    argv,
+  }) => {
+    rpcMock.mockResolvedValueOnce(launchReply(command, null))
+    await runCli([...argv, '--effort', 'default'])
+    rpcMock.mockResolvedValueOnce(launchReply(command, 'max'))
+    await runCli([...argv, '--effort', 'max'])
+    rpcMock.mockResolvedValueOnce(launchReply(command, null))
+    await runCli(argv)
+
+    expect(rpcMock.mock.calls.map((call) => call[0])).toEqual([method, method, method])
+    const [cleared, explicit, omitted] = rpcMock.mock.calls.map(
+      (call) => call[1] as Record<string, unknown>
+    )
+    expect(cleared).toHaveProperty('effort', null)
+    expect(cleared).not.toHaveProperty('swarm')
+    expect(explicit).toHaveProperty('effort', 'max')
+    expect(omitted).not.toHaveProperty('effort')
+    expect(loggedLines()[0]).not.toContain('effort=')
+    expect(loggedLines()[1]).toContain('effort=max')
+  })
+
+  it('accepts --effort=default and trims whitespace, and shows <level|default> in switch usage', async () => {
+    rpcMock.mockResolvedValue(launchReply('handoff', null))
+    await runCli(['handoff', '--effort=default'])
+    await runCli(['switch', '@w', '--effort', ' default '])
+    expect(rpcMock.mock.calls.map((call) => (call[1] as Record<string, unknown>).effort)).toEqual([
+      null,
+      null,
+    ])
+    await expect(runCli(['switch'])).rejects.toThrow('[--effort <level|default>]')
+  })
+
   it.each([
     [['recruit', '--name', 'w', '--swarm', '--no-swarm'], /cannot be combined/],
     [['recruit', '--name', 'w', '--effort'], /--effort requires a level/],
     [['switch', '@w', '--effort', ''], /--effort requires a level/],
+    [['handoff', '--effort', '   '], /--effort requires a level/],
     [['handoff', '--swarm=on'], /--swarm takes no value/],
   ])('rejects %j before calling the kernel', async (argv, message) => {
     await expect(runCli(argv)).rejects.toThrow(message)
