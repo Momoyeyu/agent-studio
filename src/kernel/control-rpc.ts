@@ -20,6 +20,7 @@ import {
   targetOf,
   whoami,
 } from './rpc-helpers.ts'
+import { sessionHistoryRoutes } from './session-history-rpc.ts'
 import { systemRoutes } from './system-routes.ts'
 
 export type {
@@ -331,6 +332,7 @@ const RPC_ROUTES = new Map<string, RpcHandler>(
     ...systemRoutes,
     ...projectTaskRoutes,
     ...nodeRoutes,
+    ...sessionHistoryRoutes,
     ...collaborationRoutes,
     ...terminalPresetRoutes,
     ...inspectionRoutes,

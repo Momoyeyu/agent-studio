@@ -14,6 +14,8 @@ import type {
   DiffMode,
   HandoffNodeInput,
   HandoffNodeResult,
+  HandoffReturnInput,
+  HandoffReturnResult,
   MessageDeliveryResult,
   MoveTaskInput,
   NodeDiffFilePatch,
@@ -29,6 +31,10 @@ import type {
   RecoverySettings,
   RecoveryStatus,
   RecruitInput,
+  SessionHistoryInput,
+  SessionHistoryPage,
+  SessionSources,
+  SessionSourcesInput,
   SetTaskArchivedInput,
   SetTaskPinnedInput,
   SkillStatus,
@@ -116,6 +122,12 @@ export interface AgentStudioBridge {
   handoffNode: (input: HandoffNodeInput) => Promise<HandoffNodeResult>
   retryHandoff: (task_id: string, target: string) => Promise<NodeHandoffState>
   dismissHandoff: (node_id: string) => Promise<void>
+  /** Newest-first keyset page of a node's session history (handoff, resume, clear, return). */
+  getSessionHistory: (input: SessionHistoryInput) => Promise<SessionHistoryPage>
+  /** Kernel-validated locations for one history entry; never file contents. */
+  getSessionSources: (input: SessionSourcesInput) => Promise<SessionSources>
+  /** Desktop-only one-step return to the latest handoff's previous session. */
+  returnHandoff: (input: HandoffReturnInput) => Promise<HandoffReturnResult>
   dismissInteraction: (node_id: string) => Promise<void>
   markNodeRead: (task_id: string, node_id: string) => Promise<void>
   sendMessage: (input: Record<string, unknown>) => Promise<MessageDeliveryResult[]>

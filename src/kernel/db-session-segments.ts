@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ChatSessionSegment, ChatSessionSegmentKind } from '../shared/chat-types.ts'
-import { closeAllOpenSegmentsForNode } from './session-conflict.ts'
 
-interface SegmentRow {
+export interface SegmentRow {
   id: string
   node_id: string
   task_id: string
@@ -34,7 +33,7 @@ export interface SessionSegmentTransition {
   task_id: string
   previous: ChatSessionSegment | null
   next: ChatSessionSegment
-  reason: 'handoff' | 'clear' | 'resume' | 'bound'
+  reason: 'handoff' | 'return' | 'clear' | 'resume' | 'bound'
 }
 
 const listeners = new Set<(transition: SessionSegmentTransition) => void>()
@@ -48,7 +47,8 @@ export const onSessionSegmentTransition = (
   }
 }
 
-const notifyTransition = (transition: SessionSegmentTransition): void => {
+/** Call only after the transition committed; listeners rebuild timelines from the database. */
+export const notifySessionSegmentTransition = (transition: SessionSegmentTransition): void => {
   for (const listener of listeners) {
     try {
       listener(transition)
@@ -58,7 +58,7 @@ const notifyTransition = (transition: SessionSegmentTransition): void => {
   }
 }
 
-const toSegment = (row: SegmentRow): ChatSessionSegment => ({
+export const toSegment = (row: SegmentRow): ChatSessionSegment => ({
   id: String(row.id),
   node_id: String(row.node_id),
   task_id: String(row.task_id),
@@ -179,10 +179,20 @@ export const listSessionSegments = (db: DatabaseSync, nodeId: string): ChatSessi
       .all(nodeId) as unknown as SegmentRow[]
   ).map(toSegment)
 
-const latestSegment = (db: DatabaseSync, nodeId: string): ChatSessionSegment | null => {
+export const latestSegment = (db: DatabaseSync, nodeId: string): ChatSessionSegment | null => {
   const row = db
     .prepare('SELECT * FROM node_session_segments WHERE node_id = ? ORDER BY seq DESC LIMIT 1')
     .get(nodeId) as unknown as SegmentRow | undefined
+  return row ? toSegment(row) : null
+}
+
+export const getSessionSegment = (
+  db: DatabaseSync,
+  segmentId: string
+): ChatSessionSegment | null => {
+  const row = db
+    .prepare('SELECT * FROM node_session_segments WHERE id = ?')
+    .get(segmentId) as unknown as SegmentRow | undefined
   return row ? toSegment(row) : null
 }
 
@@ -193,7 +203,7 @@ const presetBaseId = (db: DatabaseSync, presetId: string): string | null => {
   return row?.base_preset_id ?? null
 }
 
-const closeSegment = (
+export const closeSegment = (
   db: DatabaseSync,
   segment: ChatSessionSegment,
   now: number
@@ -207,7 +217,7 @@ const closeSegment = (
   return { ...segment, ended_at: endedAt }
 }
 
-const insertSegment = (
+export const insertSegment = (
   db: DatabaseSync,
   node: SegmentNodeRef,
   input: {
@@ -261,7 +271,7 @@ const insertSegment = (
   return segment
 }
 
-const loadNodeRef = (db: DatabaseSync, nodeId: string): SegmentNodeRef | null => {
+export const loadNodeRef = (db: DatabaseSync, nodeId: string): SegmentNodeRef | null => {
   const row = db
     .prepare('SELECT id, task_id, preset_id, session_id, cwd, status FROM nodes WHERE id = ?')
     .get(nodeId) as unknown as SegmentNodeRef | undefined
@@ -331,7 +341,7 @@ export const syncBoundSessionSegment = (
   const next = ensureNodeSessionSegment(db, { ...node, session_id: sessionId }, now)
   if (!before || before.id === next.id) {
     if (before?.session_id !== next.session_id) {
-      notifyTransition({
+      notifySessionSegmentTransition({
         node_id: nodeId,
         task_id: node.task_id,
         previous: before,
@@ -342,59 +352,11 @@ export const syncBoundSessionSegment = (
     return
   }
   const reason = previousStatus === 'stopped' ? 'resume' : 'clear'
-  notifyTransition({ node_id: nodeId, task_id: node.task_id, previous: before, next, reason })
-}
-
-export const recordHandoffSegment = (
-  db: DatabaseSync,
-  nodeId: string,
-  input: {
-    handoff: boolean
-    fromPresetId: string
-    previousSessionId: string | null
-    note: string | null
-  },
-  now = Date.now()
-): ChatSessionSegment | null => {
-  const node = loadNodeRef(db, nodeId)
-  if (!node) return null
-  const latest = latestSegment(db, nodeId)
-  let closed: ChatSessionSegment | null = null
-  if (latest) {
-    if (!latest.session_id && input.previousSessionId) {
-      // Bind and close in one UPDATE so the partial open-session index is never violated even if
-      // a peer currently holds an open segment on the previous session.
-      const endedAt = latest.ended_at ?? Math.max(latest.started_at, now)
-      db.prepare('UPDATE node_session_segments SET session_id = ?, ended_at = ? WHERE id = ?').run(
-        input.previousSessionId,
-        endedAt,
-        latest.id
-      )
-      closed = { ...latest, session_id: input.previousSessionId, ended_at: endedAt }
-    } else {
-      closed = closeSegment(db, latest, now)
-    }
-  }
-  const sessionId = node.session_id?.trim() || null
-  if (sessionId) closeStaleOpenSegments(db, sessionId, nodeId, now)
-  closeAllOpenSegmentsForNode(db, nodeId, now)
-  const materialized = Boolean(
-    sessionId && sessionId === closed?.session_id && hasMaterializedSegment(db, nodeId, sessionId)
-  )
-  const next = insertSegment(db, node, {
-    kind: input.handoff ? 'handoff' : 'launch',
-    sessionId,
-    fromPresetId: input.fromPresetId,
-    note: input.note,
-    startedAt: now,
-    materialized,
-  })
-  notifyTransition({
+  notifySessionSegmentTransition({
     node_id: nodeId,
     task_id: node.task_id,
-    previous: closed,
+    previous: before,
     next,
-    reason: 'handoff',
+    reason,
   })
-  return next
 }

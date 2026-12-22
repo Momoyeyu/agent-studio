@@ -11,6 +11,7 @@ const KERNEL_ROUTE_FILES = [
   'kernel/project-task-rpc.ts',
   'kernel/system-routes.ts',
   'kernel/chat-diff-rpc.ts',
+  'kernel/session-history-rpc.ts',
 ]
 
 // Routes intentionally not called by the renderer: host lifecycle (`shutdown`) and `studio` CLI only.
@@ -69,9 +70,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(61)
-    expect(httpRoutes).toHaveLength(61)
-    expect(new Set(httpRoutes).size).toBe(61)
+    expect(Object.keys(api)).toHaveLength(64)
+    expect(httpRoutes).toHaveLength(64)
+    expect(new Set(httpRoutes).size).toBe(64)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)

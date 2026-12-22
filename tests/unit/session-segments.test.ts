@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
+import { recordHandoffSegment } from '../../src/kernel/db-handoff-segments.ts'
 import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
 import {
   ensureNodeSessionSegment,
   listSessionSegments,
   onSessionSegmentTransition,
-  recordHandoffSegment,
   type SessionSegmentTransition,
 } from '../../src/kernel/db-session-segments.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'

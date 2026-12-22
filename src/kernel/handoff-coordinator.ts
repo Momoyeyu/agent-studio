@@ -10,21 +10,23 @@ import type {
   Task,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { settleHandoffLink } from './db-handoff-links.ts'
 import { claimNodeSession } from './db-session-guard.ts'
-import { recordHandoffSegment } from './db-session-segments.ts'
 import {
   buildNodeHandoffPrompt,
   captureHandoffLaunch,
   EMPTY_HANDOFF_ARTIFACTS,
+  findHandoffTranscripts,
   type HandoffPlan,
   handoffWorkspace,
   planHandoff,
+  recordHandoffDestination,
   writeHandoffArtifact,
 } from './handoff-plan.ts'
 import { clearPendingHandoff, savePendingHandoff } from './handoff-recovery.ts'
+import { tryLockNodeSwitch } from './node-switch-lock.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { readRpcErrorFields } from './rpc-error.ts'
-import { locateSessionTranscripts } from './session-capture.ts'
 import { closeForeignOpenSegments } from './session-conflict.ts'
 
 const AGENT_HANDOFF_COOLDOWN_MS = 30_000
@@ -131,16 +133,6 @@ export class HandoffCoordinator {
     return { task, node }
   }
 
-  private findTranscripts(plan: HandoffPlan, sessionId: string | null): string[] {
-    if (!plan.handoff) return []
-    return locateSessionTranscripts({
-      brand: plan.prevMeta.brand,
-      preset: plan.prevMeta.preset,
-      cwd: plan.prevNode.cwd,
-      sessionId,
-    })
-  }
-
   private updateNodeLaunch(plan: HandoffPlan) {
     const { host } = this
     const { prevNode, nextPresetId, nextModel, nextStartupCmd, presets } = plan
@@ -178,23 +170,10 @@ export class HandoffCoordinator {
     updatedNode: AgentNode,
     prompt: string,
     handoffFile: string | null,
-    transcripts: string[]
+    transcripts: string[],
+    segmentId: string | null
   ) {
-    const { host } = this
-    const msg = host.db.insertMessage({
-      task_id: plan.task.id,
-      from_node_id: null,
-      to_node_id: updatedNode.id,
-      kind: 'system',
-      body: prompt,
-    })
-    savePendingHandoff(host.db, {
-      node_id: updatedNode.id,
-      message_id: msg.id,
-      prompt,
-      previous_session_id: plan.prevSessionId,
-      created_at: Date.now(),
-    })
+    const messageId = this.enqueue(plan.task.id, updatedNode.id, prompt, plan.prevSessionId)
     const state: NodeHandoffState = {
       id: randomUUID(),
       task_id: plan.task.id,
@@ -203,17 +182,52 @@ export class HandoffCoordinator {
       from_label: plan.prevLabel,
       to_label: plan.nextLabel,
       previous_session_id: plan.prevSessionId,
+      segment_id: segmentId,
       handoff_file: handoffFile,
       transcript_paths: transcripts,
       prompt,
       reason: null,
       updated_at: Date.now(),
     }
-    void this.deliver(state, msg.id)
+    void this.deliver(state, messageId)
     return state
   }
 
+  /** Persists the prompt as a pending system message plus its crash-recovery row. */
+  private enqueue(
+    taskId: string,
+    nodeId: string,
+    prompt: string,
+    previousSessionId: string | null
+  ) {
+    const { db } = this.host
+    const msg = db.insertMessage({
+      task_id: taskId,
+      from_node_id: null,
+      to_node_id: nodeId,
+      kind: 'system',
+      body: prompt,
+    })
+    const pending = { node_id: nodeId, message_id: msg.id, prompt, created_at: Date.now() }
+    savePendingHandoff(db, { ...pending, previous_session_id: previousSessionId })
+    return msg.id
+  }
+
   async run(input: HandoffNodeInput, callerId?: string | null): Promise<HandoffNodeResult> {
+    const node = this.host.resolveNode(input.task_id, input.target, callerId)
+    const release = tryLockNodeSwitch(this.host.db, node.id)
+    if (!release) throw new Error(`Another session switch is running for @${node.name}`)
+    try {
+      return await this.switchNode(input, callerId)
+    } finally {
+      release()
+    }
+  }
+
+  private async switchNode(
+    input: HandoffNodeInput,
+    callerId?: string | null
+  ): Promise<HandoffNodeResult> {
     const { host } = this
     const handoff = callerId ? input.handoff !== false : input.handoff === true
     const { task, node: initialNode } = this.authorize(input, callerId, handoff)
@@ -235,7 +249,7 @@ export class HandoffCoordinator {
     host.assertTaskWritable(task.id)
     if (callerId && handoff) this.cooldowns.set(prevNode.id, Date.now())
 
-    const transcriptPaths = this.findTranscripts(plan, plan.prevSessionId)
+    const transcriptPaths = findHandoffTranscripts(plan, plan.prevSessionId)
     if (plan.shouldStart || host.pty.isLive(prevNode.id)) {
       await host.pty.stop(prevNode.id)
     }
@@ -245,7 +259,7 @@ export class HandoffCoordinator {
     const finalPrevSessionId =
       host.db.getNode(prevNode.id)?.session_id?.trim() || plan.prevSessionId
     plan.prevSessionId = finalPrevSessionId
-    const finalTranscripts = this.findTranscripts(plan, finalPrevSessionId)
+    const finalTranscripts = findHandoffTranscripts(plan, finalPrevSessionId)
     const transcripts = finalTranscripts.length > 0 ? finalTranscripts : transcriptPaths
 
     const rollbackLaunch = captureHandoffLaunch(prevNode, finalPrevSessionId)
@@ -253,12 +267,7 @@ export class HandoffCoordinator {
       ? writeHandoffArtifact(host, plan, finalPrevSessionId, transcripts)
       : EMPTY_HANDOFF_ARTIFACTS
     this.updateNodeLaunch(plan)
-    recordHandoffSegment(host.db.db, prevNode.id, {
-      handoff,
-      fromPresetId: prevNode.preset_id,
-      previousSessionId: finalPrevSessionId,
-      note: handoff ? `${plan.prevLabel} → ${plan.nextLabel}` : null,
-    })
+    const destination = recordHandoffDestination(host.db, plan, finalPrevSessionId, artifacts)
 
     const updatedNode = host.requireNode(prevNode.id)
     if (plan.shouldStart) {
@@ -272,6 +281,7 @@ export class HandoffCoordinator {
           excludeSessionIds: finalPrevSessionId ? [finalPrevSessionId] : undefined,
         })
       } catch (error) {
+        if (destination) settleHandoffLink(host.db.db, destination.id, 'failed')
         if (rollbackLaunch.session_id) {
           claimNodeSession(host.db, prevNode.id, rollbackLaunch.session_id)
         }
@@ -285,6 +295,7 @@ export class HandoffCoordinator {
         throw error
       }
     }
+    if (destination) settleHandoffLink(host.db.db, destination.id, 'switched')
 
     let handoffState: NodeHandoffState | null = null
     if (handoff) {
@@ -294,7 +305,8 @@ export class HandoffCoordinator {
         updatedNode,
         prompt,
         artifacts.handoffFilePath,
-        transcripts
+        transcripts,
+        destination?.id ?? null
       )
     } else {
       this.dismiss(updatedNode.id)
@@ -318,20 +330,7 @@ export class HandoffCoordinator {
     const existing = this.handoffs.get(node.id)
     if (!existing) throw new Error('当前节点没有可重试的接力记录')
     if (!host.pty.isLive(node.id)) await host.pty.start(node.id)
-    const msg = host.db.insertMessage({
-      task_id: task.id,
-      from_node_id: null,
-      to_node_id: node.id,
-      kind: 'system',
-      body: existing.prompt,
-    })
-    savePendingHandoff(host.db, {
-      node_id: node.id,
-      message_id: msg.id,
-      prompt: existing.prompt,
-      previous_session_id: existing.previous_session_id,
-      created_at: Date.now(),
-    })
+    const messageId = this.enqueue(task.id, node.id, existing.prompt, existing.previous_session_id)
     const nextState: NodeHandoffState = {
       ...existing,
       id: randomUUID(),
@@ -339,7 +338,7 @@ export class HandoffCoordinator {
       reason: null,
       updated_at: Date.now(),
     }
-    void this.deliver(nextState, msg.id)
+    void this.deliver(nextState, messageId)
     return nextState
   }
 

@@ -11,6 +11,7 @@ export type { CliInstallAction, CliInstallJob, CliInstallJobStatus } from './cli
 export * from './diff-types.ts'
 export * from './project-task-types.ts'
 export * from './recovery-types.ts'
+export * from './session-history.ts'
 export * from './ui-settings.ts'
 export * from './worktree.ts'
 
@@ -144,6 +145,8 @@ export interface NodeHandoffState {
   from_label: string
   to_label: string
   previous_session_id: string | null
+  /** Destination segment of this handoff; targets the one-step return. */
+  segment_id?: string | null
   handoff_file: string | null
   transcript_paths: string[]
   prompt: string
