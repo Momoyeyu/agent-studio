@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   isTreeRenameTarget,
   RECENT_EXCLUDED_PRESS_WINDOW_MS,
@@ -131,5 +131,107 @@ describe('org tree rename commit resolution', () => {
     expect(resolveRenameCommit('Boss', '   ')).toBeNull()
     expect(resolveRenameCommit('Boss', '')).toBeNull()
     expect(resolveRenameCommit('Boss', '  Boss  ')).toBeNull()
+  })
+})
+
+const rowEvent = (key = 'Enter', fromChild = false, defaultPrevented = false) => {
+  const row = {}
+  return {
+    key,
+    target: fromChild ? {} : row,
+    currentTarget: row,
+    defaultPrevented,
+    preventDefault: vi.fn(),
+  }
+}
+
+interface TreeItemTestProps {
+  depth: number
+  label: string
+  selected?: boolean
+  hasChildren?: boolean
+  expanded?: boolean
+  editing?: boolean
+  onSelect?: () => void
+  onToggleExpand?: () => void
+  onKeyDown?: () => void
+}
+
+const { TreeItem } = await vi.importActual<{
+  TreeItem: (props: TreeItemTestProps) => {
+    props: {
+      onClick: (event: ReturnType<typeof rowEvent>) => void
+      onKeyDown: (event: ReturnType<typeof rowEvent>) => void
+    }
+  }
+}>('../../src/ui/TreeItem.tsx')
+
+describe('organization row activation', () => {
+  const branchFixture = () => {
+    let expanded = false
+    const onSelect = vi.fn()
+    const onToggleExpand = vi.fn(() => {
+      expanded = !expanded
+    })
+    const render = (props: Partial<TreeItemTestProps> = {}) =>
+      TreeItem({
+        depth: 0,
+        label: 'parent',
+        selected: true,
+        hasChildren: true,
+        expanded,
+        onSelect,
+        onToggleExpand,
+        ...props,
+      }).props
+    return { render, onSelect, onToggleExpand, isExpanded: () => expanded }
+  }
+
+  it('selects and toggles a branch once for each pointer or Enter activation', () => {
+    const { render, onSelect, onToggleExpand, isExpanded } = branchFixture()
+    render().onClick(rowEvent())
+    expect(isExpanded()).toBe(true)
+    render().onClick(rowEvent())
+    expect(isExpanded()).toBe(false)
+    render().onKeyDown(rowEvent())
+    expect(isExpanded()).toBe(true)
+    render().onKeyDown(rowEvent())
+    expect(isExpanded()).toBe(false)
+    expect(onSelect).toHaveBeenCalledTimes(4)
+    expect(onToggleExpand).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps leaf and search-forced branches selectable without toggling', () => {
+    const { render, onSelect, onToggleExpand } = branchFixture()
+    render({ hasChildren: false }).onClick(rowEvent())
+    render({ onToggleExpand: undefined }).onKeyDown(rowEvent())
+    expect(onSelect).toHaveBeenCalledTimes(2)
+    expect(onToggleExpand).not.toHaveBeenCalled()
+  })
+
+  it('handles arrow disclosure independently and ignores nested control key presses', () => {
+    const { render, onSelect, onToggleExpand, isExpanded } = branchFixture()
+    const onKeyDown = vi.fn()
+    render({ onKeyDown }).onKeyDown(rowEvent('Enter', true))
+    render({ onKeyDown }).onKeyDown(rowEvent('F2', true))
+    expect(onKeyDown).not.toHaveBeenCalled()
+
+    render().onKeyDown(rowEvent('ArrowRight'))
+    expect(isExpanded()).toBe(true)
+    render().onKeyDown(rowEvent('ArrowRight'))
+    render().onKeyDown(rowEvent('ArrowLeft'))
+    expect(isExpanded()).toBe(false)
+    render().onKeyDown(rowEvent('ArrowLeft'))
+    expect(onToggleExpand).toHaveBeenCalledTimes(2)
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('leaves editing and prevented pointer activation untouched', () => {
+    const { render, onSelect, onToggleExpand } = branchFixture()
+    render({ editing: true }).onClick(rowEvent())
+    render({ editing: true }).onKeyDown(rowEvent())
+    render().onClick(rowEvent('Enter', false, true))
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onToggleExpand).not.toHaveBeenCalled()
   })
 })

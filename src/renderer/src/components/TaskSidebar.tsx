@@ -119,10 +119,7 @@ const ProjectGroup = ({
         expanded={expanded}
         onOpenChange={disclosure.onOpenChange}
         dropTarget={dropTarget}
-        onSelect={() => {
-          disclosure.onOpenChange(true)
-          actions.selectProject(project)
-        }}
+        onSelect={() => actions.selectProject(project)}
         dialogs={dialogs}
       />
       {expanded && tasks.length === 0 && active && !tree.query.trim() && (
@@ -209,10 +206,7 @@ const TaskNavigation = (props: NavigationProps) => {
             attention={attentionByProject.get(null)}
             {...standaloneDisclosure}
             dropTarget={standaloneDrop}
-            onSelect={() => {
-              standaloneDisclosure.onOpenChange(true)
-              actions.selectProject(null)
-            }}
+            onSelect={() => actions.selectProject(null)}
             dialogs={dialogs}
           />
           {standaloneDisclosure.expanded &&
