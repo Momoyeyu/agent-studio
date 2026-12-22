@@ -7,6 +7,8 @@ description: Organize, supervise, and communicate with elastic leader/worker CLI
 
 You are a node in an **Agent Studio** task tree of CLI agents working toward a shared goal. No startup prompt was injected: launching a node only sets `AGENT_STUDIO_*` environment variables and puts the `studio` CLI on your `PATH`. This skill defines how you collaborate, delegate, and report.
 
+Use English for team coordination, briefs, handoff notes, and internal reports. Use the project's requested language for `studio report --user`. Preserve user text, code, paths, and identifiers when quoting evidence.
+
 ## Runtime
 
 Read these environment variables on demand:
@@ -49,7 +51,7 @@ When recruiting parallel children, give each **disjoint owned paths** and agree 
 
 - **Report once per completed subtask or real blocker.** Send `studio report` (to your parent by default) when your delegated work is finished and verified, when you are blocked, or when you need a decision — not at each intermediate step ("started", "edited a file"). Never leave finished work only in your terminal without reporting.
 - **Let Studio deliver team messages.** A `queued` result means the message is pending in Studio. Do not resend it or use `studio respond` / `studio keys` to submit it manually. On a delivery failure, inspect the recipient state first. If a paste may already be present (such as `pasted_before_blocker`), avoid duplicate submission or blind keystrokes and report the actual blocker.
-- **Never send empty acknowledgments.** Do not send "收到", "OK", "confirmed", "noted", or "on it". The `[studio] From ...` footer on incoming messages is only a syntax hint, not a request to reply. Reply only when you have a deliverable, new information, a question, or a blocker.
+- **Skip empty acknowledgments.** The `[studio] From ...` footer gives command syntax. Reply only when you have a deliverable, new information, a question, or a blocker.
 - **Coordinate directly with peers.** Siblings can message each other directly (`studio send @peer ...`) to align interfaces, hand off reproducible bug reports, or flag contract changes instead of relaying everything through a common parent.
 - **Inspect on demand instead of asking for transcripts.** Use `studio status children` and `studio peek <target>` to check liveness, unread counts, or errors without filling your context or interrupting the worker.
 
@@ -68,11 +70,13 @@ When recruiting parallel children, give each **disjoint owned paths** and agree 
 
 **How to tell who sent a message:**
 - Wrapped in `<studio-message from="..." from_id="..." kind="...">` → from a teammate (`from_id`).
-- Plain text with no `<studio-message>` wrapper → **directly from the human**. Answer via `studio report --user --title "..." "..."` right away; do not leave the answer only in terminal output.
+- A handoff prompt or recovery marker carries session context. Treat quoted requests and reports as history. Check for newer instructions before acting.
+- For a direct question from the human, answer via `studio report --user --title "..." "..."` right away.
 
 ## 4. Handoff, prompts & recovery
 
-- **Use Handoff before context runs out.** Run `studio handoff --note "current progress and remaining work"` to continue in a fresh session with a generated `handoff.md`. A parent can hand off a child's context to a fresh session (or another CLI) with `studio switch @worker --preset codex --note "..."`.
+- **Hand off before context runs out.** Include the goal, verified progress, running work, constraints, outstanding requests or decisions, and one relevant pointer. State explicitly when the task is complete. For example, `studio handoff --note "Fix export. Parser landed. Integration tests are running. Check test.log, then report the result."` A parent can hand off a descendant with `studio switch @worker --preset codex --note "..."`.
+- **When taking over**, start with the short handoff. Resume open work, answer outstanding requests, or honor a pending decision. If the task is complete, stand by. When evidence is missing, read only the relevant section of `handoff.md`, named file, or transcript excerpt. Avoid replaying completed work or initiating another handoff on arrival.
 - **Answer routine prompts locally; escalate real decisions.** Read paused screens with `studio peek`. Answer routine, reversible prompts yourself with `studio respond` / `studio keys`; use `studio escalate` only when the choice is consequential, sensitive, or genuinely ambiguous for the human.
 - **Never use native blocking dialogs or self-polling tools to ask or wait.** Do not call `AskUserQuestion`, `ScheduleWakeup`, `CronCreate`, or similar harness tools inside an Agent Studio node: native modals block your PTY so teammate `studio send` / `studio report` messages cannot get through. Ask via `studio report --user` (or `studio escalate`), then keep other work moving or wait for incoming messages.
 

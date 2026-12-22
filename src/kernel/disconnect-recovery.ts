@@ -89,7 +89,7 @@ export class DisconnectRecovery {
       from_node_id: null,
       to_node_id: node.parent_id,
       kind: 'system',
-      body: `[disconnect:recoverable] 节点 ${node.name} (${node.id}) 响应中断连，因用户正在输入已保留现场；可执行 studio restart @${node.name} 恢复。`,
+      body: `[disconnect:recoverable] ${node.name} (${node.id}) disconnected during a response. The user's draft was preserved. Once the draft is safe, run studio restart ${node.id} to recover.`,
     })
     this.deps.db.incrementUnread(node.parent_id, 1)
   }
