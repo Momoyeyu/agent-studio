@@ -3,6 +3,7 @@ import {
   createStoreCollections,
   dispatchStudioEvent,
   type StoreEventHandlers,
+  updateTaskInCollections,
 } from '../../src/renderer/src/store-events.ts'
 import { captureSnapshotStartRevisions } from '../../src/renderer/src/store-revisions.ts'
 import { reconcileStudioSnapshot } from '../../src/renderer/src/store-snapshot.ts'
@@ -31,6 +32,28 @@ const makeHandlers = () =>
     pruneReportsForTasks: vi.fn(),
     syncPrunedMemory: vi.fn(),
   }) satisfies StoreEventHandlers
+
+describe('applying a task move response', () => {
+  it('preserves a newer pin and ignores a move response after task deletion', () => {
+    const collections = createStoreCollections()
+    const handlers = makeHandlers()
+    const moved: Task = {
+      id: 't1',
+      project_id: null,
+      name: 'Task',
+      root_node_id: 'n1',
+      created_at: 1,
+      updated_at: 2,
+      pinned_at: null,
+    }
+    const pinned = { ...moved, pinned_at: 3, updated_at: 3 }
+    dispatchStudioEvent(collections, { type: 'tasks', project_id: null, tasks: [pinned] }, handlers)
+    expect(updateTaskInCollections(collections, moved)).toEqual([pinned])
+    dispatchStudioEvent(collections, { type: 'tasks', project_id: null, tasks: [] }, handlers)
+    dispatchStudioEvent(collections, { type: 'nodes', task_id: moved.id, nodes: [] }, handlers)
+    expect(updateTaskInCollections(collections, moved)).toEqual([])
+  })
+})
 
 describe('dispatchStudioEvent', () => {
   it('delivers terminal output without bumping any metadata collection revision', () => {

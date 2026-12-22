@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildTaskGroups,
+  buildTaskNavigation,
   canMoveTask,
   groupName,
 } from '../../src/renderer/src/components/workspace-tree.ts'
@@ -93,6 +94,31 @@ describe('project, task and Agent sidebar', () => {
     const visible = search('阅读', true)
     expect(visible.map((group) => group.project)).toEqual([null, alpha, beta])
     expect(visible.flatMap((group) => group.tasks.map((item) => item.task))).toEqual([standalone])
+  })
+
+  it('projects live pins above their original groups with the most recent first', () => {
+    const pinnedTeam = { ...team, pinned_at: 1 }
+    const pinnedIndependent = { ...standalone, pinned_at: 2 }
+    const navigation = (current: Task[], query = '') =>
+      buildTaskNavigation(buildTaskGroups(projects, current, nodes, presets, query))
+    const initial = navigation([pinnedTeam, pinnedIndependent, other])
+    expect(initial.pinned.map(({ task }) => task)).toEqual([pinnedIndependent, pinnedTeam])
+    expect(initial.pinned[0]?.project).toBeNull()
+    expect(initial.pinned[1]?.project).toBe(alpha)
+    expect(initial.pinned[1]?.task).toBe(initial.projects[0]?.tasks[0]?.task)
+
+    const moved = { ...pinnedTeam, project_id: beta.id, name: 'Renamed Studio' }
+    const afterMove = navigation([moved, pinnedIndependent, other])
+    expect(afterMove.pinned[1]).toMatchObject({ task: moved, project: beta })
+    expect(afterMove.pinned[1]?.task).toBe(afterMove.projects[1]?.tasks[0]?.task)
+    expect(
+      navigation([moved, pinnedIndependent, other], 'qa').pinned.map(({ task }) => task)
+    ).toEqual([moved])
+
+    const unpinned = { ...moved, pinned_at: null }
+    const afterUnpin = navigation([unpinned, other])
+    expect(afterUnpin.pinned).toEqual([])
+    expect(afterUnpin.projects[1]?.tasks[0]?.task).toBe(unpinned)
   })
 
   it('rejects stale sources, missing targets and same-group moves', () => {

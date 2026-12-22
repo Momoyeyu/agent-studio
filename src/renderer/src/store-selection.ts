@@ -15,7 +15,7 @@ import {
 import {
   insertCreatedTask,
   type StoreCollections,
-  upsertTaskInCollections,
+  updateTaskInCollections,
 } from './store-events.ts'
 
 const readStoredSelectionMemory = (): SelectionMemory => {
@@ -234,9 +234,9 @@ export const useSelectionActions = (
     [commitMemory, getMemory, setProjectId, setTaskId, setNodeId]
   )
 
-  const upsertTask = useCallback(
+  const updateTask = useCallback(
     (task: Task) => {
-      setTasks(upsertTaskInCollections(collectionsRef.current, task))
+      setTasks(updateTaskInCollections(collectionsRef.current, task))
     },
     [collectionsRef, setTasks]
   )
@@ -247,6 +247,6 @@ export const useSelectionActions = (
     selectNode,
     selectCreatedTask,
     navigateToNode,
-    upsertTask,
+    updateTask,
   }
 }

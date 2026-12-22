@@ -105,7 +105,7 @@ export const useWorkspaceTree = ({
   selectedProjectId,
   selectedNodeId,
   setSelectedTaskId,
-  upsertTask,
+  updateTask,
 }: StudioStore) => {
   const {
     query,
@@ -120,13 +120,13 @@ export const useWorkspaceTree = ({
   const toast = useToast()
   const handleTaskMoved = useCallback(
     (moved: Task) => {
-      upsertTask(moved)
+      updateTask(moved)
       openTaskGroup(moved.project_id)
       setQuery('')
       const project = projects.find(({ id }) => id === moved.project_id)
       toast.success(`已将「${moved.name}」移至「${groupName(project ?? null)}」`)
     },
-    [upsertTask, openTaskGroup, setQuery, projects, toast]
+    [updateTask, openTaskGroup, setQuery, projects, toast]
   )
   const drag = useTaskDrag(allTasks, projects, handleTaskMoved, (error) =>
     toast.error(formatErrorMessage(error))
