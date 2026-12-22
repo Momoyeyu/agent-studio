@@ -4,6 +4,20 @@ import { hasNodeDraft } from './db-drafts.ts'
 import { hasProtectedInput } from './pty-types.ts'
 import type { StudioService } from './service.ts'
 
+/** Whether the caller may still type into the node, rechecked against its current position. */
+export const isCallerStillAllowed = (
+  service: StudioService,
+  nodeId: string,
+  callerId: string | null
+): boolean => {
+  try {
+    service.assertInteractionTargetAccess(callerId, service.requireNode(nodeId), 'send keys to')
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** First guard that forbids typing into the target now, in the documented order. */
 export const nativeLiveBlock = (
   service: StudioService,

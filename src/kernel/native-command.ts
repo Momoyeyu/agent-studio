@@ -10,7 +10,7 @@ import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type { AgentNode } from '../shared/types.ts'
 import { probeComposerDraft } from './composer-draft-probe.ts'
 import { observedCommands } from './native-catalog.ts'
-import { nativeLiveBlock } from './native-guards.ts'
+import { isCallerStillAllowed, nativeLiveBlock } from './native-guards.ts'
 import { nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
 import { classifyNativeOutcome } from './native-outcome.ts'
 import type { LiveNode } from './pty-types.ts'
@@ -87,15 +87,6 @@ const observeOutcome = async (service: StudioService, live: LiveNode, before: Se
 }
 
 const UNKNOWN_CLI = 'Native commands need a known CLI preset; this node runs another program.'
-
-const isStillAuthorized = (service: StudioService, nodeId: string, callerId: string | null) => {
-  try {
-    service.assertInteractionTargetAccess(callerId, service.requireNode(nodeId), 'send keys to')
-    return true
-  } catch {
-    return false
-  }
-}
 
 const PASTED_NOTE =
   'The command text reached the composer but was not submitted; clear it or answer the CLI first.'
@@ -217,7 +208,7 @@ export const dispatchNativeCommand = async (
   const before = new Set(screenLines(service, node.id))
   // Re-checked right before the paste and the submit: scope may change while the writer waits.
   const isBlocked = () =>
-    Boolean(service.getInteraction(node.id)) || !isStillAuthorized(service, node.id, callerId)
+    Boolean(service.getInteraction(node.id)) || !isCallerStillAllowed(service, node.id, callerId)
   try {
     await service.pty.sendSlashCommand(node.id, input.line, isBlocked)
   } catch (error) {
