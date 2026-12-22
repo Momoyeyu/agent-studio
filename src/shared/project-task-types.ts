@@ -16,6 +16,8 @@ export interface Task {
   storage_dir?: string | null
   name: string
   root_node_id: string
+  /** A nullable pin timestamp. Older snapshots may omit it. */
+  pinned_at?: number | null
   created_at: number
   updated_at: number
 }
@@ -32,6 +34,11 @@ export interface UpdateProjectInput {
   name?: string
   directories?: string[]
   emoji?: string | null
+}
+
+export interface SetTaskPinnedInput {
+  id: string
+  pinned: boolean
 }
 
 export interface MoveTaskInput {

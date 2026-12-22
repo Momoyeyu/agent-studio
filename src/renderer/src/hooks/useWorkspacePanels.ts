@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { type PointerEvent, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import {
   clampReportsOverlayWidth,
   getReportsWidthLimits,
@@ -23,6 +23,12 @@ import {
 } from '../reports-types.ts'
 import { useDiffDrawerOpen } from '../store-diff.ts'
 import { resolveDiffDrawerLayout } from '../workspace-drawers.ts'
+import {
+  AGENT_SIDEBAR_DEFAULT_WIDTH,
+  AGENT_SIDEBAR_MAX_WIDTH,
+  AGENT_SIDEBAR_MIN_WIDTH,
+  getSidebarWidths,
+} from '../workspace-sidebars.ts'
 import { useElementWidth } from './useElementWidth.ts'
 import { usePanelWidth } from './usePanelWidth.ts'
 import { useReportsPanelResize } from './useReportsPanelResize.ts'
@@ -30,6 +36,8 @@ import { useTopWorkspaceDrawer } from './useWorkspaceDrawers.ts'
 
 const SIDEBAR_STORAGE_KEY = 'agent-studio-sidebar-width'
 const SIDEBAR_DEFAULT_WIDTH = 276
+const AGENT_SIDEBAR_WIDTH_STORAGE_KEY = 'agent-studio-agent-sidebar-width'
+const AGENT_SIDEBAR_OPEN_STORAGE_KEY = 'agent-studio-agent-sidebar-open'
 
 const readStorage = (key: string): string | null => {
   try {
@@ -54,6 +62,37 @@ const parseOverlayWidth = (raw: string | null): number => {
   if (!raw) return REPORTS_OVERLAY_DEFAULT_WIDTH
   const parsed = Number(raw)
   return clampReportsOverlayWidth(parsed, Infinity)
+}
+
+const useViewportWidth = () => {
+  const [width, setWidth] = useState(() => window.innerWidth)
+  useEffect(() => {
+    const resize = () => setWidth(window.innerWidth)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  return width
+}
+
+const useAgentSidebarState = () => {
+  const sidebar = usePanelWidth({
+    storageKey: AGENT_SIDEBAR_WIDTH_STORAGE_KEY,
+    defaultWidth: AGENT_SIDEBAR_DEFAULT_WIDTH,
+    min: AGENT_SIDEBAR_MIN_WIDTH,
+    max: AGENT_SIDEBAR_MAX_WIDTH,
+    side: 'right',
+  })
+  const [open, setOpen] = useState(() => readStorage(AGENT_SIDEBAR_OPEN_STORAGE_KEY) !== '0')
+  useEffect(() => {
+    writeStorage(AGENT_SIDEBAR_OPEN_STORAGE_KEY, open ? '1' : '0')
+  }, [open])
+  return {
+    sidebar,
+    open,
+    expand: useCallback(() => setOpen(true), []),
+    collapse: useCallback(() => setOpen(false), []),
+    toggle: useCallback(() => setOpen((previous) => !previous), []),
+  }
 }
 
 const useSidebarPanelState = () => {
@@ -97,6 +136,74 @@ const useSidebarPanelState = () => {
     setSidebarSearchOpen,
     sidebarSearchInputRef,
     openSidebarSearch,
+  }
+}
+
+const visibleSidebar = (
+  panel: ReturnType<typeof usePanelWidth>,
+  width: number,
+  min: number,
+  max: number
+) => ({
+  ...panel,
+  width,
+  min,
+  max,
+  setWidth: (next: number) => panel.setWidth(Math.min(max, Math.max(min, next))),
+  startResize: (event: PointerEvent<HTMLDivElement>) => panel.startResize(event, width, max),
+})
+
+const useWorkspaceSidebars = (taskId: string | null) => {
+  const sidebarState = useSidebarPanelState()
+  const agentSidebar = useAgentSidebarState()
+  const viewportWidth = useViewportWidth()
+  const agentSidebarVisible = agentSidebar.open && taskId !== null
+  const sidebarWidths = getSidebarWidths(
+    viewportWidth,
+    sidebarState.sidebarOpen ? sidebarState.sidebar.width : 0,
+    agentSidebarVisible ? agentSidebar.sidebar.width : 0
+  )
+  const { resetWidth: resetSidebarWidth } = sidebarState.sidebar
+  const { setSidebarOpen } = sidebarState
+  const {
+    expand: expandAgentSidebar,
+    sidebar: { resetWidth: resetAgentSidebarWidth },
+  } = agentSidebar
+  const resetSidebars = useCallback(() => {
+    resetSidebarWidth()
+    setSidebarOpen(true)
+    resetAgentSidebarWidth()
+    expandAgentSidebar()
+  }, [resetSidebarWidth, setSidebarOpen, resetAgentSidebarWidth, expandAgentSidebar])
+
+  return {
+    viewportWidth,
+    resetSidebars,
+    sidebar: visibleSidebar(
+      sidebarState.sidebar,
+      sidebarWidths.sidebarWidth,
+      SIDEBAR_MIN_WIDTH,
+      sidebarWidths.sidebarMaxWidth
+    ),
+    agentSidebar: visibleSidebar(
+      agentSidebar.sidebar,
+      sidebarWidths.agentSidebarWidth,
+      AGENT_SIDEBAR_MIN_WIDTH,
+      sidebarWidths.agentSidebarMaxWidth
+    ),
+    agentSidebarOpen: agentSidebar.open,
+    agentSidebarVisible,
+    toggleAgentSidebar: agentSidebar.toggle,
+    collapseAgentSidebar: agentSidebar.collapse,
+    expandAgentSidebar,
+    sidebarOpen: sidebarState.sidebarOpen,
+    toggleSidebar: sidebarState.toggleSidebar,
+    collapseSidebar: sidebarState.collapseSidebar,
+    expandSidebar: sidebarState.expandSidebar,
+    sidebarSearchOpen: sidebarState.sidebarSearchOpen,
+    setSidebarSearchOpen: sidebarState.setSidebarSearchOpen,
+    sidebarSearchInputRef: sidebarState.sidebarSearchInputRef,
+    openSidebarSearch: sidebarState.openSidebarSearch,
   }
 }
 
@@ -158,6 +265,7 @@ const useReportsPanelState = (projectId: string | null, stageWidth: number | nul
 
   const resize = useReportsPanelResize({
     dockedWidth: docked.width,
+    maxDockedWidth: dockedLimits.max,
     maxWidth: overlayLimits.max,
     setDockedWidth,
     overlayWidth: visibleOverlayWidth,
@@ -209,7 +317,7 @@ export const useWorkspacePanels = (
   reportsLastReadByTask: Readonly<Record<string, number | null>> = {},
   activeNodeId: string | null = null
 ) => {
-  const sidebarState = useSidebarPanelState()
+  const { viewportWidth, resetSidebars, ...sidebars } = useWorkspaceSidebars(taskId)
   const [stage, setStage] = useState<HTMLDivElement | null>(null)
   const measuredWidth = useElementWidth(stage)
   const stageWidthRef = useRef<number | null>(null)
@@ -226,7 +334,7 @@ export const useWorkspacePanels = (
     ? resolveDiffDrawerLayout(
         stageWidth,
         taskId && reportsPanelOpen ? reportsState.reportsPanel.dockedWidth : 0,
-        window.innerWidth
+        viewportWidth
       )
     : null
   const topDrawer = useTopWorkspaceDrawer(
@@ -243,17 +351,14 @@ export const useWorkspacePanels = (
     collapseReportsPanel()
   }, [projectId, taskId, collapseReportsPanel])
 
-  const { resetWidth: resetSidebarWidth } = sidebarState.sidebar
-  const { setSidebarOpen } = sidebarState
   const { resetReportsPanelWidth, setReportsPanelOpen } = reportsState
 
   const resetLayout = useCallback(() => {
-    resetSidebarWidth()
-    setSidebarOpen(true)
+    resetSidebars()
     resetReportsPanelWidth()
     setReportsPanelOpen(true)
     toast.success('已恢复默认面板宽度')
-  }, [resetSidebarWidth, setSidebarOpen, resetReportsPanelWidth, setReportsPanelOpen, toast])
+  }, [resetSidebars, resetReportsPanelWidth, setReportsPanelOpen, toast])
 
   return {
     stageRef: setStage,
@@ -261,15 +366,7 @@ export const useWorkspacePanels = (
     topDrawer,
     reportsCovered,
     reportsVisible: reportsPanelOpen && !reportsCovered,
-    sidebar: sidebarState.sidebar,
-    sidebarOpen: sidebarState.sidebarOpen,
-    toggleSidebar: sidebarState.toggleSidebar,
-    collapseSidebar: sidebarState.collapseSidebar,
-    expandSidebar: sidebarState.expandSidebar,
-    sidebarSearchOpen: sidebarState.sidebarSearchOpen,
-    setSidebarSearchOpen: sidebarState.setSidebarSearchOpen,
-    sidebarSearchInputRef: sidebarState.sidebarSearchInputRef,
-    openSidebarSearch: sidebarState.openSidebarSearch,
+    ...sidebars,
     reportsPanel: reportsState.reportsPanel,
     reportsPanelOpen,
     setReportsPanelOpen: reportsState.setReportsPanelOpen,

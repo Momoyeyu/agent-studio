@@ -85,11 +85,9 @@ const keepAnchorTopLevel = (db: TopologyDb, task: Task, anchorId: string, now: n
     )
     .get(task.id) as { id?: string } | undefined
   if (next?.id && next.id !== anchorId) {
-    db.prepare('UPDATE tasks SET root_node_id = ?, updated_at = ? WHERE id = ?').run(
-      next.id,
-      now,
-      task.id
-    )
+    db.prepare(
+      'UPDATE tasks SET root_node_id = ?, updated_at = MAX(?, updated_at + 1) WHERE id = ?'
+    ).run(next.id, now, task.id)
   }
 }
 
@@ -138,7 +136,7 @@ export const reparentNodeInForest = (
     if (targetId) setRoleIfChanged(db, targetId, 'leader', now)
     refreshParent(db, taskId, oldParentId, now)
     keepAnchorTopLevel(db, task, node.id, now)
-    db.prepare('UPDATE tasks SET updated_at = ? WHERE id = ?').run(now, taskId)
+    db.prepare('UPDATE tasks SET updated_at = MAX(?, updated_at + 1) WHERE id = ?').run(now, taskId)
 
     const updatedTask = db.getTask(taskId)
     const updatedNode = db.getNode(node.id)

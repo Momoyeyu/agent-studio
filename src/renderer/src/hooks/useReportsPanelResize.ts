@@ -8,6 +8,7 @@ import { REPORTS_PANEL_MAX_WIDTH, REPORTS_PANEL_MIN_WIDTH } from '../reports-typ
 
 export const useReportsPanelResize = ({
   dockedWidth,
+  maxDockedWidth = REPORTS_PANEL_MAX_WIDTH,
   maxWidth,
   setDockedWidth,
   overlayWidth,
@@ -17,6 +18,7 @@ export const useReportsPanelResize = ({
   exitOverlay,
 }: {
   dockedWidth: number
+  maxDockedWidth?: number
   maxWidth: number
   setDockedWidth: (width: number) => void
   overlayWidth: number
@@ -37,9 +39,7 @@ export const useReportsPanelResize = ({
       stopRef.current?.()
       const startX = event.clientX
       let mode: ReportsPanelMode = overlayOpen ? 'overlay' : 'docked'
-      let currentWidth = overlayOpen
-        ? overlayWidth
-        : Math.min(dockedWidth, maxWidthRef.current, REPORTS_PANEL_MAX_WIDTH)
+      let currentWidth = overlayOpen ? overlayWidth : Math.min(dockedWidth, maxDockedWidth)
       const startWidth = currentWidth
       const startDockedWidth = dockedWidth
       const prevCursor = document.body.style.cursor
@@ -65,7 +65,7 @@ export const useReportsPanelResize = ({
         }
         currentWidth = next.width
         if (mode === 'overlay') setOverlayWidth(next.width)
-        else setDockedWidth(next.width)
+        else setDockedWidth(Math.min(next.width, maxDockedWidth))
       }
       const stop = () => {
         window.removeEventListener('pointermove', onMove)
@@ -91,6 +91,7 @@ export const useReportsPanelResize = ({
       overlayOpen,
       overlayWidth,
       dockedWidth,
+      maxDockedWidth,
       setDockedWidth,
       setOverlayWidth,
       setOverlayOpen,

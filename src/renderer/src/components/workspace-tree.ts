@@ -63,3 +63,24 @@ export const canMoveTask = (
   source.project_id !== targetId &&
   tasks.some((task) => task.id === source.id && task.project_id === source.project_id) &&
   (targetId === null || projects.some((project) => project.id === targetId))
+
+export type TaskSection = 'pinned' | 'projects' | 'standalone'
+
+export interface PinnedSidebarTask extends SidebarTask {
+  project: Project | null
+}
+
+export const buildTaskNavigation = (groups: readonly TaskGroup[]) => {
+  const pinned: PinnedSidebarTask[] = []
+  for (const { project, tasks } of groups) {
+    for (const item of tasks) {
+      if (item.task.pinned_at != null) pinned.push({ ...item, project })
+    }
+  }
+  pinned.sort((a, b) => Number(b.task.pinned_at) - Number(a.task.pinned_at))
+  return {
+    pinned,
+    projects: groups.filter((group) => group.project !== null),
+    standalone: groups.find((group) => group.project === null)?.tasks ?? [],
+  }
+}

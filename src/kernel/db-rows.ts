@@ -52,6 +52,7 @@ export const toTask = (r: Row): Task => ({
   storage_dir: r.storage_dir === null || r.storage_dir === undefined ? null : String(r.storage_dir),
   name: String(r.name),
   root_node_id: String(r.root_node_id),
+  pinned_at: typeof r.pinned_at === 'number' ? r.pinned_at : null,
   created_at: Number(r.created_at),
   updated_at: Number(r.updated_at),
 })

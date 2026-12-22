@@ -5,12 +5,16 @@ export const REPORTS_OVERLAY_DOCK_SNAP = 400
 export const REPORTS_OVERLAY_DEFAULT_WIDTH = 880
 export const REPORTS_OVERLAY_MAX_WIDTH = 2400
 export const REPORTS_OVERLAY_READING_COLUMN = 880
+const MIN_CONVERSATION_WIDTH_WITH_REPORTS = 220
 
 export type ReportsPanelMode = 'docked' | 'overlay'
 
 export const getReportsWidthLimits = (stageWidth: number | null, mode: ReportsPanelMode) => {
   const stage = Math.max(0, Math.floor(stageWidth ?? REPORTS_OVERLAY_MAX_WIDTH))
-  const max = mode === 'overlay' ? stage : Math.min(stage, REPORTS_PANEL_MAX_WIDTH)
+  const max =
+    mode === 'overlay'
+      ? stage
+      : Math.min(Math.max(0, stage - MIN_CONVERSATION_WIDTH_WITH_REPORTS), REPORTS_PANEL_MAX_WIDTH)
   return { min: Math.min(REPORTS_PANEL_MIN_WIDTH, max), max }
 }
 
