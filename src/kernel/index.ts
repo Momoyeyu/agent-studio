@@ -313,6 +313,9 @@ const writeLinesAndExit = (code: number, stdoutLine: string, stderrLine?: string
 }
 
 if (isMain) {
+  // Consume the bootstrap credential before any auxiliary process can start.
+  const masterToken = process.env.AGENT_STUDIO_MASTER_TOKEN
+  delete process.env.AGENT_STUDIO_MASTER_TOKEN
   process.stdout.on('error', () => undefined)
   process.stderr.on('error', () => undefined)
   let shuttingDown = false
@@ -332,6 +335,7 @@ if (isMain) {
   let kernel: Awaited<ReturnType<typeof bootstrapKernel>> | undefined
   try {
     kernel = await bootstrapKernel({
+      masterToken,
       onShutdownRequest: () => void shutdown(),
     })
   } catch (error) {

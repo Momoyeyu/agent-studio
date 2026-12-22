@@ -298,6 +298,12 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     })
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
 
+    // The raw output can precede the readiness transition. Start the drift
+    // scenario only after this process has finished starting.
+    await waitFor(() => kernel.db.getNode(root.id)?.status === 'idle', 6000)
+    const live = kernel.pty.liveNodes.get(root.id)
+    expect(live).toBeDefined()
+
     // Simulate external DB status drift while PTY process is still alive.
     kernel.db.updateNode(root.id, { status: 'stopped' })
     expect(kernel.db.getNode(root.id)?.status).toBe('stopped')
@@ -305,6 +311,7 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     const started = await kernel.service.startNode(task.id, root.id)
     expect(['running', 'idle']).toContain(started.status)
     expect(kernel.db.getNode(root.id)?.status).toBe(started.status)
+    expect(kernel.pty.liveNodes.get(root.id)).toBe(live)
   })
 
   it('defers incoming agent messages while the user is typing or composing IME input', async () => {
