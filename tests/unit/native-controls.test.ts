@@ -148,7 +148,7 @@ const liveStub = (overrides: Partial<LiveNode> = {}): LiveNode =>
     promptDraft: '',
     draftSlashCommand: false,
     deferredPrompts: [],
-    writer: { hasQueuedWork: false },
+    writer: { hasQueuedWork: false, screenState: () => ({ contentBlocker: null }) },
     ...overrides,
   }) as unknown as LiveNode
 
@@ -233,9 +233,14 @@ describe('native commands', () => {
     upsertNodeDraft(db.db, child.id, child.task_id, 'stored text')
     expect(await reasonFor({})).toBe('draft_pending')
     db.db.prepare('DELETE FROM node_drafts').run()
-    expect(
-      await reasonFor({ writer: { hasQueuedWork: true } } as unknown as Partial<LiveNode>)
-    ).toBe('queued')
+    const writer = (state: Record<string, unknown>) =>
+      ({
+        writer: { hasQueuedWork: false, screenState: () => ({ contentBlocker: null }), ...state },
+      }) as unknown as Partial<LiveNode>
+    expect(await reasonFor(writer({ screenState: () => ({ contentBlocker: 'menu' }) }))).toBe(
+      'dialog_pending'
+    )
+    expect(await reasonFor(writer({ hasQueuedWork: true }))).toBe('queued')
     expect(await reasonFor({ deferredPrompts: [{}] } as unknown as Partial<LiveNode>)).toBe(
       'queued'
     )
@@ -324,5 +329,22 @@ describe('native commands', () => {
     await rpc('node.updateSettings', { target: child.id, effort: 'high' })
     await rpc('node.updateSettings', { target: child.id, name: 'child-renamed' })
     expect(db.getNode(child.id)?.effort).toBe('high')
+  })
+  it('explains writer refusals from the state at that moment instead of calling them stale', async () => {
+    const { child, command, goLive, send } = await setup()
+    goLive(child)
+    send.mockImplementationOnce(async () => {
+      goLive(child, { status: 'running' })
+      throw new Error('blocked before paste')
+    })
+    expect((await command(child, '/status')).reason).toBe('busy')
+    goLive(child)
+    send.mockRejectedValueOnce(
+      Object.assign(new Error('pasted'), { code: 'pasted_before_blocker' })
+    )
+    expect(await command(child, '/status')).toMatchObject({
+      status: 'awaiting_input',
+      reason: 'pasted_before_blocker',
+    })
   })
 })
