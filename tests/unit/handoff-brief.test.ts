@@ -141,6 +141,36 @@ describe('bounded handoff first read', () => {
     expect(brief).toContain('Team report from QA')
   })
 
+  it('keeps an oversized note recoverable without expanding the initial prompt or brief', () => {
+    const handoffNote = [
+      'Scope: finish the migration.',
+      'Earlier results. '.repeat(120),
+      'The reviewer must approve the release first.',
+      'Recent results. '.repeat(120),
+      'Run the migration checks.',
+    ].join('\n')
+    const artifact = createHandoffArtifact({
+      ...input,
+      task: { id: 'task', name: input.taskName, storage_dir: dir },
+      nextCliLabel: 'Claude',
+      handoffNote,
+      transcriptPaths: [],
+      terminalRawHistory: '',
+    })
+    const prompt = buildHandoffPrompt({
+      ...input,
+      handoffFilePath: artifact.handoffFilePath,
+      handoffNote,
+    })
+    checkBudget(prompt)
+    expect(prompt).toContain('note excerpt')
+    expect(prompt).toContain('handoff.md')
+    const brief = readFileSync(artifact.handoffFilePath, 'utf8')
+    expect(brief).toContain('handoff-note.txt')
+    expect(brief).not.toContain('The reviewer must approve')
+    expect(readFileSync(join(artifact.handoffDir, 'handoff-note.txt'), 'utf8')).toBe(handoffNote)
+  })
+
   it('distinguishes a live blocker, progress and an unknown outcome without turning mail into work', () => {
     const context: HandoffContext = {
       ...previous,
