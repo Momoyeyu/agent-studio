@@ -10,6 +10,32 @@ import {
   isTurnBoundaryLine,
   recentActivityStart,
 } from './busy-chrome.ts'
+import {
+  BARE_INPUT_PROMPT_RE,
+  BOX_BOTTOM_BORDER_RE,
+  BOX_TOP_BORDER_RE,
+  BULLET_OPTION_CURSOR_RE,
+  CANCEL_HINT_RE,
+  COMPOSER_PROMPT_LINE_RE,
+  ESC_INTERRUPT_RE,
+  ESC_TO_CANCEL_RE,
+  HORIZONTAL_BOX_BORDER_RE,
+  HORIZONTAL_RULE_RE,
+  IDLE_HINT_RE,
+  INTERRUPT_HINT_RE,
+  MENU_OPTION_TEXT_RE,
+  MIGRATION_BLOCKER_RE,
+  NUMBERED_CURSOR_RE,
+  OPTION_LIKE_LINE_RE,
+  PERMISSION_BLOCKER_RE,
+  PICKER_BLOCKER_RE,
+  PRIMARY_OPTION_CURSOR_RE,
+  QUESTION_CUE_RE,
+  QUESTION_STRONG_RE,
+  STATUS_MODEL_BAR_RE,
+  TIP_OR_TOOL_SUBLINE_RE,
+  TRUST_BLOCKER_RE,
+} from './screen-patterns.ts'
 import { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
 
 export {
@@ -17,54 +43,8 @@ export {
   ASSISTANT_PROSE_LINE_RE,
   INTERRUPTED_BOUNDARY_RE,
 } from './busy-chrome.ts'
+export * from './screen-patterns.ts'
 export { isShellPromptLine, YES_NO_PROMPT_RE } from './shell-prompt.ts'
-
-export const TRUST_BLOCKER_RE =
-  /Do you trust|trust this (?:folder|directory|workspace|project)|trust the files in this|one you trust|Quick safety check|Trust and continue|Yes,\s*I trust/i
-export const MIGRATION_BLOCKER_RE =
-  /Model migration available|is retiring|migrate to (?:the )?(?:new|latest) model/i
-export const PERMISSION_BLOCKER_RE =
-  /Do you want to (?:proceed|allow|run|execute|make this edit|create|delete|write|modify|update|install)|Would you like to (?:run|execute|allow|proceed|apply|grant)|Allow (?:command|execution of|tool use|once|always)|Yes,\s*(?:and\s*)?(?:don'?t ask again|allow all)|Approval required|Permission required|Requesting permission|needs? your approval|requires? approval|Press enter to confirm or esc to cancel/i
-export const QUESTION_STRONG_RE =
-  /Enter to select\s*[·•]\s*↑\/↓ to navigate|\bSubmit answers\b|\bQuestion \d+ of \d+\b|\bSelect an option\b/i
-export const QUESTION_CUE_RE =
-  /\bEnter to select\b|\bType something\.?(?:\s*[│┃])?\s*$|\bAskUserQuestion\b/i
-export const PICKER_BLOCKER_RE =
-  /(?:↑↓|↑\/↓)\s*(?:to\s*)?navigate.*(?:Enter|enter)\s*(?:to\s*)?(?:select|confirm)|(?:Press\s+)?Enter to (?:confirm|select)/i
-export const ESC_TO_CANCEL_RE = /(?:^|[\s(·•|│┃])(?:Press\s+)?Esc to cancel(?:$|[\s)·•|│┃,;])/i
-export const STATUS_MODEL_BAR_RE = /\b(?:auto|default|fast|plan)\s*[·•|]\s*\S/i
-export const LOGIN_BLOCKER_RE =
-  /\b(?:Log in to|Sign in to|Sign in with|Login with|Log in with|Select (?:a )?login method|Choose (?:a )?login method|Select login|Enter your API key|Paste your API key|API usage billing|device code|Authenticate with|Authentication required|Login required)\b|(?:^|[│┃]\s*)(?:Log in|Sign in)\s*[?:.]?\s*$/i
-export const IDLE_HINT_RE =
-  /\?\s+for shortcuts|shift\+tab to cycle|@\s*:\s*mention files|ctrl\+p\s+commands|Type your message|Ask anything|\d+%\s+context left/i
-export const ESC_INTERRUPT_RE =
-  /(?:^|[\s(·•|│┃])(?:(?:esc|escape|ctrl\s*\+\s*c)\s+(?:again\s+)?to\s+interrupt|(?:esc|ctrl\s*\+\s*c)\s+interrupt)(?:$|[\s)·•|│┃,;])/i
-export const BARE_INPUT_PROMPT_RE =
-  /^\s*(?:[│┃]\s*)?(?:[❯›]\s*|>\s*(?:Auto mode\b.*|Mode:.*|Type (?:your )?message.*|Ask anything.*)?|[│┃]\s*[>❯›]\s*(?:Type a message|Type your message|Ask anything)?\s*[│┃]\s*)$/
-export const COMPOSER_LINE_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›]\s+\S/
-export const COMPOSER_PROMPT_LINE_RE = /^\s*(?:[│┃]\s*)?(?:✨\s*)?[>❯›](?:\s|$)/
-export const BOXED_COMPOSER_LINE_RE = /^\s*[│┃]\s*[>❯›]/
-export const HORIZONTAL_RULE_RE = /^\s*[─━]{4,}\s*$/
-export const PRIMARY_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\S/
-export const BULLET_OPTION_CURSOR_RE = /^\s*(?:[│┃]\s*)?[●◉▸▶]\s+\S/
-export const NUMBERED_CURSOR_RE = /^\s*(?:[│┃]\s*)?[❯›➤]\s+\d+[.)]\s+\S/
-export const BOX_TOP_BORDER_RE = /^\s*[╭┌]([─━]{2,}(?:\s+[↑↓]\s+\d+\s+more\s+[─━]*)?)[╮┐]\s*$/
-export const BOX_BOTTOM_BORDER_RE = /^\s*[╰└]([─━]{2,})[╯┘]\s*$/
-export const HORIZONTAL_BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘])\s*$/
-export const BOX_BORDER_RE = /^\s*(?:[╭╰┌└][─━]{2,}[╮╯┐┘]|[│┃].*[│┃])\s*$/
-export const TIP_OR_TOOL_SUBLINE_RE = /^\s*(?:[│┃]\s*)?[└├⎿↳]\s/
-const MENU_OPTION_TEXT_RE =
-  /^(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Allow\b|Accept\b|Decline\b|Skip\b|Trust\b|Type something|Sign in\b|Log in\b)/i
-export const STUDIO_MESSAGE_BOUNDARY_RE = /<\/?studio-message\b/i
-export const TOOL_ACTIVITY_LINE_RE =
-  /^\s*(?:[│┃]\s*)?[●○◉◦▸▶]\s+(?:Ran|Called|Read|Reading|Edited|Edit|Wrote|Write|Writing|Checked|Explored|Searched|Search|Running|Thought|Thinking|Worked|Using|Bash|Glob|Grep|Task|WebFetch|WebSearch|Updated|Created|Deleted|Listed|Found)(?:\b|\()/i
-export const OPTION_LIKE_LINE_RE =
-  /^\s*(?:[│┃]\s*)?(?:\d+[.)]\s+\S|(?:Yes\b|No\b|Option\b|Other\b|Continue\b|Cancel\b|Skip\b|Allow\b|Accept\b|Decline\b|Update\b|Trust\b|Switch\b|Exit\b|Quit\b|Type something|Sign in\b|Log in\b|Use\b))/i
-
-const INTERRUPT_HINT_RE =
-  /(?:^|[\s(·•|│┃,])(?:(?:press\s+)?(?:esc|escape|ctrl\s*\+\s*c)\s+(?:again\s+)?(?:to\s+)?(?:interrupt|cancel|stop|abort)|(?:esc|ctrl\s*\+\s*c)\s+interrupt)(?:$|[\s)·•|│┃,;])/i
-const CANCEL_HINT_RE =
-  /(?:^|[\s(·•|│┃])(?:Esc|Escape)\s+(?:to\s+)?(?:cancel|exit|close|dismiss|back)(?:$|[\s)·•|│┃,;])/i
 
 export const normalizeScreenLines = (
   input: string,
@@ -181,6 +161,9 @@ const findDialogCueAboveStatusBar = (nonEmpty: string[], statusIdx: number): num
   return -1
 }
 
+const hasCursorMenuBelow = (nonEmpty: string[], i: number): boolean =>
+  nonEmpty.slice(i + 1).some((line) => NUMBERED_CURSOR_RE.test(line))
+
 // Locate the persistent input region (composer / idle shortcut footer / shell prompt) so upward
 // scans never mistake its box borders for dialog context or walk into scrollback above it.
 // A status bar directly below a dialog footer does not hide that dialog: scanEnd skips the bar.
@@ -195,6 +178,14 @@ export const findBottomRegion = (nonEmpty: string[]): BottomRegion => {
     const line = nonEmpty[i] ?? ''
     if (isDialogFooterLine(line)) {
       return { composerTop: -1, composerBottom: -1, scanEnd: i }
+    }
+    // A cursor menu drawn below an input line/footer means that composer is stale (a dialog
+    // replaced the bottom of the screen); scan the dialog instead of stopping at the composer.
+    if (
+      (BARE_INPUT_PROMPT_RE.test(line) || IDLE_HINT_RE.test(line)) &&
+      hasCursorMenuBelow(nonEmpty, i)
+    ) {
+      return none
     }
     if (BARE_INPUT_PROMPT_RE.test(line) || INTERRUPTED_BOUNDARY_RE.test(line)) {
       return { composerTop: i, composerBottom: i, scanEnd: i }
