@@ -5,9 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { type CallerContext, dispatchRpc } from '../../src/kernel/control-rpc.ts'
 import { getHandoffLink } from '../../src/kernel/db-handoff-links.ts'
 import { listSessionSegments } from '../../src/kernel/db-session-segments.ts'
+import { RETURN_SURVIVAL_GRACE_MS } from '../../src/kernel/handoff-return.ts'
 import { bootstrapKernel } from '../../src/kernel/index.ts'
 import { parseHandoffReturnError } from '../../src/shared/session-history.ts'
-import type { HandoffReturnResult, SessionHistoryPage } from '../../src/shared/types.ts'
+import type {
+  ChatHistoryPage,
+  HandoffReturnResult,
+  SessionHistoryPage,
+} from '../../src/shared/types.ts'
 
 type Kernel = Awaited<ReturnType<typeof bootstrapKernel>>
 
@@ -172,4 +177,65 @@ describe.skipIf(process.platform === 'win32')('one-step handoff return on real P
     },
     60_000
   )
+
+  it('drops a reverted return segment from a subscribed chat timeline', async () => {
+    const { kernel, root, rpc, wrappers, destinationId } = await bootWithChain()
+    await rpc('chat.subscribe', { node_id: root.id })
+    // Exits inside the survival window but outlives a timeline poll, so the return shows first.
+    writeWrapper(wrappers.a, `sleep ${(RETURN_SURVIVAL_GRACE_MS * 0.8) / 1000}; exit 1`)
+    const timelineSegmentIds = async () =>
+      new Set(
+        (await rpc<ChatHistoryPage>('chat.history', { node_id: root.id, limit: 200 })).items.map(
+          (item) => item.segment_id
+        )
+      )
+    let settled = false
+    const failure = rpc('node.returnHandoff', { segment_id: destinationId })
+      .then(
+        () => 'resolved',
+        (error: { code?: string }) => parseHandoffReturnError(error.code)
+      )
+      .finally(() => {
+        settled = true
+      })
+    // While the predecessor is being confirmed, the polled timeline shows the return segment.
+    let shown: string | null = null
+    while (!settled && !shown) {
+      const latest = listSessionSegments(kernel.db.db, root.id).at(-1)?.id
+      if (latest && latest !== destinationId && (await timelineSegmentIds()).has(latest)) {
+        shown = latest
+      }
+      await sleep(50)
+    }
+    expect(await failure).toBe('start_failed')
+    expect(shown).not.toBeNull()
+    const remaining = listSessionSegments(kernel.db.db, root.id).map((segment) => segment.id)
+    expect(remaining).not.toContain(shown)
+    await waitFor(() => kernel.pty.isLive(root.id), 15_000, 'later session restarted')
+    await sleep(700)
+    expect([...(await timelineSegmentIds())].filter((id) => !remaining.includes(id))).toEqual([])
+    await rpc('chat.unsubscribe', { node_id: root.id })
+    const fresh = await rpc<{ segments: Array<{ id: string }> }>('chat.subscribe', {
+      node_id: root.id,
+    })
+    expect(fresh.segments.map((segment) => segment.id)).toEqual(remaining)
+
+    // The banner outlives the failed return, so Retry re-sends the original prompt to the later
+    // session; under the foundation it was dismissed before the predecessor even started.
+    const retried = await rpc<{ node_id: string; segment_id: string | null }>(
+      'node.retryHandoff',
+      {}
+    )
+    expect(retried).toMatchObject({ node_id: root.id, segment_id: destinationId })
+    const latestPromptDelivery = () =>
+      (
+        kernel.db.db
+          .prepare(
+            `SELECT delivery FROM messages WHERE to_node_id = ? AND kind = 'system'
+             ORDER BY created_at DESC, rowid DESC LIMIT 1`
+          )
+          .get(root.id) as { delivery?: string } | undefined
+      )?.delivery
+    await waitFor(() => latestPromptDelivery() === 'delivered', 15_000, 'retried prompt delivery')
+  }, 60_000)
 })
