@@ -1,6 +1,8 @@
 import type { StatementSync } from 'node:sqlite'
+import { TASK_ARCHIVE_CHANGED_CODE } from '../shared/project-task-types.ts'
 import type { Task } from '../shared/types.ts'
 import { type Row, toTask } from './db-rows.ts'
+import { StudioRpcError } from './rpc-error.ts'
 
 interface TaskStateDb {
   prepare(sql: string): StatementSync
@@ -29,13 +31,34 @@ export const setTaskPinned = (db: TaskStateDb, id: string, pinned: boolean): Tas
   return readTask(db, id, row)
 }
 
-export const setTaskArchived = (db: TaskStateDb, id: string, archived: boolean): Task => {
+export const setTaskArchived = (
+  db: TaskStateDb,
+  id: string,
+  archived: boolean,
+  expectedArchivedAt?: number
+): Task => {
   const now = Date.now()
+  // The task revision also makes successive archives distinguishable within one millisecond.
   const row = db
     .prepare(
-      `UPDATE tasks SET archived_at = ?, updated_at = MAX(?, updated_at + 1)
-     WHERE id = ? AND (archived_at IS NOT NULL) != ? RETURNING *`
+      `UPDATE tasks
+       SET archived_at = CASE WHEN ? = 1 THEN MAX(?, updated_at + 1) ELSE NULL END,
+         updated_at = MAX(?, updated_at + 1)
+       WHERE id = ? AND (archived_at IS NOT NULL) != ?
+         AND (? IS NULL OR archived_at = ?) RETURNING *`
     )
-    .get(archived ? now : null, now, id, Number(archived)) as Row | undefined
-  return readTask(db, id, row)
+    .get(
+      Number(archived),
+      now,
+      now,
+      id,
+      Number(archived),
+      expectedArchivedAt ?? null,
+      expectedArchivedAt ?? null
+    ) as Row | undefined
+  const task = readTask(db, id, row)
+  if (!row && expectedArchivedAt !== undefined) {
+    throw new StudioRpcError('Task archive has changed', { code: TASK_ARCHIVE_CHANGED_CODE })
+  }
+  return task
 }

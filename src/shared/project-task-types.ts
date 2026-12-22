@@ -42,9 +42,13 @@ export interface UpdateProjectInput {
   emoji?: string | null
 }
 
+export const TASK_ARCHIVE_CHANGED_CODE = 'task_archive_changed'
+
 export interface SetTaskArchivedInput {
   id: string
   archived: boolean
+  /** An optional archive identity for undoing a specific archive. */
+  expected_archived_at?: number
 }
 
 export interface SetTaskPinnedInput {

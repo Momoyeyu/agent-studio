@@ -281,8 +281,8 @@ export class StudioDb {
     return setTaskPinned(this, id, pinned)
   }
 
-  setTaskArchived(id: string, archived: boolean): Task {
-    return setTaskArchived(this, id, archived)
+  setTaskArchived(id: string, archived: boolean, expectedArchivedAt?: number): Task {
+    return setTaskArchived(this, id, archived, expectedArchivedAt)
   }
 
   renameTask(id: string, name: string) {

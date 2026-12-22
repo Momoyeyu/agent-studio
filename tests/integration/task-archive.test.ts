@@ -250,7 +250,7 @@ describe('task archive over the kernel control server', () => {
     try {
       for (const archived of [true, false, true]) {
         const next = await setArchived(task.id, archived)
-        expect(next.archived_at).toBe(archived ? now : null)
+        expect(next.archived_at).toBe(archived ? next.updated_at : null)
         expect(next.updated_at).toBeGreaterThan(current.updated_at)
         expected.push(tasksEvent(null, next))
         current = next
@@ -260,7 +260,34 @@ describe('task archive over the kernel control server', () => {
     }
     await expectTasks(events, ...expected)
     expect(await setArchived(task.id, true)).toEqual(current)
+    const firstArchive = expected[0]!.tasks[0]!.archived_at!
+    expect(current.archived_at).toBeGreaterThan(firstArchive)
+    const undo = { id: task.id, archived: false, expected_archived_at: firstArchive }
+    expect(await request('task.setArchived', undo)).toMatchObject({
+      status: 400,
+      ok: false,
+      code: 'task_archive_changed',
+    })
+    expect(
+      await request('task.setArchived', { ...undo, expected_archived_at: 'stale' })
+    ).toMatchObject({
+      status: 400,
+      ok: false,
+    })
     expect((await snapshot()).tasks).toEqual([current])
+    const restored = await rpc<Task>('task.setArchived', {
+      ...undo,
+      expected_archived_at: current.archived_at,
+    })
+    expect(restored.archived_at).toBeNull()
+    expect((await snapshot()).tasks).toEqual([restored])
+    expect(
+      await request('task.setArchived', { ...undo, expected_archived_at: current.archived_at })
+    ).toMatchObject({
+      status: 400,
+      ok: false,
+      code: 'task_archive_changed',
+    })
   })
 
   it('preserves archive and pin order through project moves, detachment, backup and reopen', async () => {
@@ -311,7 +338,11 @@ describe('task archive over the kernel control server', () => {
     }
 
     const independentEvents = await observeTasks()
-    const restored = await setArchived(task.id, false)
+    const restored = await rpc<Task>('task.setArchived', {
+      id: task.id,
+      archived: false,
+      expected_archived_at: archived.archived_at,
+    })
     expect(restored).toEqual({ ...detached, archived_at: null, updated_at: expect.any(Number) })
     await expectTasks(independentEvents, tasksEvent(null, restored))
     const active = await reopen()
