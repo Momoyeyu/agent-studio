@@ -145,6 +145,18 @@ studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> de
   - `studio handoff` always hands off `self`. Bare self-switching (`studio switch self --no-handoff`) is rejected so an agent never silently drops its own context; only the desktop user or a leader targeting a descendant can use `--no-handoff`.
   - Agent-initiated handoffs have a 30-second per-node cooldown to prevent a freshly handed-off session from immediately triggering another handoff on startup.
 
+### Session history
+
+```bash
+studio history                         # Your own sessions, newest first (default 20, max 50)
+studio history --before 41 --limit 50  # Older page; the footer prints the next --before
+studio history 12                      # Validated source paths for entry #12
+```
+
+- One line per session: seq, kind (`launch`, `handoff`, `clear`, `resume` or `return`), preset, short session ID, start and end, predecessor (`from=#<seq>`), handoff `outcome` and `return` status. `legacy` marks handoff rows recorded before links existed; they never get a guessed predecessor.
+- `studio history <seq>` prints only kernel-validated `handoff_file`, `note_file`, `terminal_file`, `transcript` and `previous_transcript` paths, never file contents. Read only the excerpts you need.
+- Agents can read only their own history. Returning to a previous session is a desktop action and is not available from the CLI.
+
 ## Lifecycle & layout
 
 ```bash

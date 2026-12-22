@@ -284,6 +284,14 @@ export const writeHandoffArtifact = (
   }
 }
 
+// The prompt is built after the destination segment is recorded, so it is the newest handoff row.
+// Walking the (node_id, seq) index from the newest stops at a second handoff row: an older one.
+export const OLDER_HANDOFF_SQL = `SELECT 1 FROM node_session_segments WHERE node_id = ? AND kind = 'handoff'
+  ORDER BY seq DESC LIMIT 1 OFFSET 1`
+
+export const hasOlderHandoff = (db: StudioDb, nodeId: string): boolean =>
+  db.prepare(OLDER_HANDOFF_SQL).get(nodeId) !== undefined
+
 export const buildNodeHandoffPrompt = (
   db: StudioDb,
   plan: HandoffPlan,
@@ -306,6 +314,7 @@ export const buildNodeHandoffPrompt = (
     handoffNote: plan.note,
     handoffFilePath: artifacts.promptFilePath,
     frozenTerminalPath: artifacts.frozenTerminalPath,
+    hasOlderHandoffs: hasOlderHandoff(db, updatedNode.id),
     context: artifacts.context,
   })
 
