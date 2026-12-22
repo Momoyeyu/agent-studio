@@ -197,7 +197,7 @@ describe('studio command: results and exit codes', () => {
     rpcMock.mockResolvedValueOnce(
       result({
         status: 'awaiting_input',
-        evidence: ['Select model', '> gpt-5.5', '  gpt-6.2-sol'],
+        evidence: ['Select model', '> gpt-5.5', '  other-model'],
         interaction: {
           kind: 'menu',
           label: 'Select model',

@@ -103,7 +103,7 @@ Usage:
   studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm | --no-swarm]
                  [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]
   studio commands <target> [--refresh] [--observe]   (native CLI launch options and slash commands)
-  studio command <target> [--allow-persistent] [--stdin] </cmd [args...]>   (one native slash command)
+  studio command <target> [--allow-persistent] (/command [args...] | --stdin)
   studio history [--before <seq>] [--limit <n>]   (your own sessions, newest first; max 50)
   studio history <seq>                            (validated source paths, never contents)
   studio start <target> | restart <target>
@@ -116,6 +116,6 @@ Usage:
 Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children.
 studio report defaults to your direct leader; use --user only for human-relevant outcomes or direct answers to the human.
 studio keys accepts modifiers (ctrl/alt/shift/cmd) and chords ("ctrl+x ctrl+s", "ctrl+enter", "ctrl+-").
-studio command sends everything from the first "/" token verbatim; exit 0 sent or applied, 3 awaiting input, 2 blocked or rejected.
+Put Studio flags before /command. Exit 0 means sent or applied, 3 awaits input, and 2 means blocked or rejected.
 Pass --json to any command for JSON output.
 `
