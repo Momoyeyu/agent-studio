@@ -179,6 +179,75 @@ describe('node settings patch', () => {
     expect(hasLaunchConfigChanges(node, { ...unchanged, mode: 'plan' })).toBe(true)
     expect(hasLaunchConfigChanges(node, { ...unchanged, preset_id: 'codex' })).toBe(true)
   })
+
+  it('includes launch fields when given and omits them otherwise', () => {
+    const baseDraft = {
+      name: 'worker',
+      emoji: '',
+      presetId: 'claude',
+      model: 'sonnet',
+      mode: 'auto' as const,
+      startupCommand: '',
+      keepAwake: false,
+    }
+    const withoutLaunch = buildNodeSettingsPatch(baseDraft)
+    expect('effort' in withoutLaunch).toBe(false)
+    expect('swarm' in withoutLaunch).toBe(false)
+
+    const emptyLaunch = buildNodeSettingsPatch({ ...baseDraft, launch: {} })
+    expect('effort' in emptyLaunch).toBe(false)
+    expect('swarm' in emptyLaunch).toBe(false)
+
+    expect(
+      buildNodeSettingsPatch({ ...baseDraft, launch: { effort: 'high', swarm: false } })
+    ).toMatchObject({ model: 'sonnet', effort: 'high', swarm: false })
+
+    expect(
+      buildNodeSettingsPatch({
+        ...baseDraft,
+        startupCommand: 'claude --effort max',
+        launch: { effort: null, swarm: null },
+      })
+    ).toMatchObject({
+      model: null,
+      mode: 'default',
+      startup_command: 'claude --effort max',
+      effort: null,
+      swarm: null,
+    })
+  })
+
+  it('treats effort or swarm alone as a launch config change', () => {
+    const node = makeNode({ effort: null, swarm: null })
+    const baseDraft = {
+      name: node.name,
+      emoji: '',
+      presetId: node.preset_id,
+      model: node.model ?? '',
+      mode: node.mode,
+      startupCommand: '',
+      keepAwake: isNodeKeepAwake(node),
+    }
+    const unchanged = buildNodeSettingsPatch(baseDraft)
+    expect(hasLaunchConfigChanges(node, unchanged)).toBe(false)
+    expect(hasLaunchConfigChanges(node, { ...unchanged, effort: 'high' })).toBe(true)
+    expect(hasLaunchConfigChanges(node, { ...unchanged, effort: null })).toBe(true)
+    expect(hasLaunchConfigChanges(node, { ...unchanged, swarm: true })).toBe(true)
+    expect(hasLaunchConfigChanges(node, { ...unchanged, swarm: false })).toBe(true)
+    expect(hasLaunchConfigChanges(node, { ...unchanged, swarm: null })).toBe(true)
+    expect(
+      hasLaunchConfigChanges(
+        node,
+        buildNodeSettingsPatch({ ...baseDraft, launch: { effort: 'low' } })
+      )
+    ).toBe(true)
+    expect(
+      hasLaunchConfigChanges(
+        node,
+        buildNodeSettingsPatch({ ...baseDraft, launch: { swarm: true } })
+      )
+    ).toBe(true)
+  })
 })
 
 describe('keep awake node setting', () => {

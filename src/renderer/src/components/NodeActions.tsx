@@ -6,6 +6,7 @@ import {
   History,
   RotateCw,
   Settings2,
+  SquareSlash,
   Trash2,
 } from 'lucide-react'
 import { useState } from 'react'
@@ -39,6 +40,7 @@ export interface NodeActionsProps {
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onOpenHistory: (node: AgentNode) => void
+  onOpenNative: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
 
@@ -48,6 +50,7 @@ export const NodeActions = ({
   onOpenSettings,
   onHandoffNode,
   onOpenHistory,
+  onOpenNative,
   onDelete,
 }: NodeActionsProps) => {
   const toast = useToast()
@@ -107,6 +110,9 @@ export const NodeActions = ({
           )}
           <DropdownMenuItem icon={<History />} onSelect={() => onOpenHistory(node)}>
             会话历史
+          </DropdownMenuItem>
+          <DropdownMenuItem icon={<SquareSlash />} onSelect={() => onOpenNative(node)}>
+            原生命令
           </DropdownMenuItem>
           <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
             节点设置…

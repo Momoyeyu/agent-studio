@@ -5,6 +5,12 @@ import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../..
 import { api } from '../../api.ts'
 import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
 import {
+  changedLaunchFields,
+  DEFAULT_NATIVE_DRAFT,
+  nativeDraftOf,
+  resolvePresetBrand,
+} from '../../native-controls-view.ts'
+import {
   buildNodeSettingsPatch,
   hasLaunchConfigChanges,
   isNodeKeepAwake,
@@ -16,6 +22,7 @@ import { ModelMismatchWarning } from '../ModelMismatchWarning.tsx'
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { useLaunchConfig } from './LaunchConfigFields.tsx'
+import { useNodeCatalog } from './NativeLaunchFields.tsx'
 import { NodeSettingsInfo } from './NodeSettingsInfo.tsx'
 import { NodeSettingsLaunchFields } from './NodeSettingsLaunchFields.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
@@ -153,6 +160,19 @@ const NodeSettingsFooter = ({
   </>
 )
 
+/** Launch config of the node; effort and swarm follow the CLI brand, like the kernel. */
+const useNodeLaunchConfig = (node: AgentNode, presets: CommandPreset[]) =>
+  useLaunchConfig(presets, {
+    presetId: presets.find((p) => p.id === node.preset_id)?.id ?? presets[0]?.id ?? 'claude',
+    permissionMode: node.mode,
+    model: node.model ?? '',
+    startupCommand: node.startup_command ?? '',
+    nativeFor: (presetId) =>
+      resolvePresetBrand(presets, presetId) === resolvePresetBrand(presets, node.preset_id)
+        ? nativeDraftOf(node)
+        : DEFAULT_NATIVE_DRAFT,
+  })
+
 const useNodeSettingsForm = (
   node: AgentNode,
   interaction: NodeInteractionState | undefined,
@@ -179,6 +199,12 @@ const useNodeSettingsForm = (
           mode: config.permissionMode,
           startupCommand: config.startupCommand,
           keepAwake,
+          launch: changedLaunchFields(
+            config.native,
+            config.nativeBaseline,
+            config.nativeSupport,
+            config.usingCustomCommand
+          ),
         })
       : null
 
@@ -256,12 +282,8 @@ export const NodeSettingsDialog = ({
   const emojiId = useId()
   const keepAwakeId = useId()
   const startupCmdId = useId()
-  const config = useLaunchConfig(presets, {
-    presetId: presets.find((p) => p.id === node.preset_id)?.id ?? presets[0]?.id ?? 'claude',
-    permissionMode: node.mode,
-    model: node.model ?? '',
-    startupCommand: node.startup_command ?? '',
-  })
+  const config = useNodeLaunchConfig(node, presets)
+  const catalog = useNodeCatalog(node)
   const form = useNodeSettingsForm(node, interaction, config, onClose, onSubmit)
   const ime = useImeFormGuard()
   const commandHasModel = startupCommandSpecifiesModel(
@@ -325,6 +347,7 @@ export const NodeSettingsDialog = ({
         <NodeSettingsLaunchFields
           presets={presets}
           config={config}
+          catalog={catalog}
           onPresetChange={form.clearError}
           onOpenPresetSettings={closeAndOpenPresetSettings(
             closeDialogIfIdle(form.busy, onClose),

@@ -159,6 +159,7 @@ export const TaskAgents = memo(function TaskAgents({
           onOpenSettings={dialogs.setNodeSettingsNode}
           onHandoffNode={dialogs.setHandoffNode}
           onOpenHistory={dialogs.setHistoryNode}
+          onOpenNative={dialogs.setNativeNode}
           onRename={async (node, name) => {
             await api.renameNode(task.id, node.id, name)
           }}

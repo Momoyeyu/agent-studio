@@ -10,6 +10,13 @@ import {
   resolveHandoffSourceSessionId,
 } from '../../handoff-form.ts'
 import { useUntouchedHandoffPreset } from '../../hooks/useInitialPresetSelection.ts'
+import {
+  changedLaunchFields,
+  DEFAULT_NATIVE_DRAFT,
+  nativeDraftOf,
+  nativeLaunchSupport,
+  resolvePresetBrand,
+} from '../../native-controls-view.ts'
 import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
 import { isLaunchBlockedForPresets, pickHandoffPresetId } from '../../preset-availability.ts'
 import { useLaunchError } from '../PresetInstallHint.tsx'
@@ -81,8 +88,12 @@ export const useHandoffForm = ({
   onSubmit: (input: HandoffSubmitInput) => Promise<void>
 }) => {
   const fallbackPreset = pickHandoffPresetId(presets, node.preset_id)
+  // Like the kernel, the same preset inherits effort and swarm; another starts from defaults.
+  const nativeBaseline = (id: string) =>
+    id === node.preset_id ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT
   const [presetId, setPresetId] = useState(fallbackPreset)
   const [model, setModel] = useState(() => resolveHandoffInitialModel(node, fallbackPreset))
+  const [native, setNative] = useState(() => nativeBaseline(fallbackPreset))
   const [sessionId, setSessionId] = useState('')
   const [note, setNote] = useState('')
   const [cwdOverride, setCwdOverride] = useState<string | null>(null)
@@ -91,6 +102,7 @@ export const useHandoffForm = ({
   const [busy, setBusy] = useState(false)
 
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
+  const brand = useMemo(() => resolvePresetBrand(presets, presetId), [presets, presetId])
   const presetInstallBlocked = isLaunchBlockedForPresets(presets, selectedPreset, false)
   const currentSessionId = resolveHandoffSourceSessionId(node.session_id, node.startup_command)
   const { handoffBoundaryError, checkingHistory } = useHandoffHistoryProbe(node, sessionId)
@@ -102,6 +114,7 @@ export const useHandoffForm = ({
     (nextId: string) => {
       setPresetId(nextId)
       setModel(resolveHandoffInitialModel(node, nextId))
+      setNative(nextId === node.preset_id ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT)
     },
     [node]
   )
@@ -126,16 +139,17 @@ export const useHandoffForm = ({
     setBusy(true)
     clearError()
     try {
-      await onSubmit(
-        buildHandoffSubmit({
+      await onSubmit({
+        ...buildHandoffSubmit({
           sourcePresetId: node.preset_id,
           presetId,
           model,
           sessionId,
           note,
           cwd: cwdOverride?.trim() === node.cwd ? undefined : cwdOverride,
-        })
-      )
+        }),
+        ...changedLaunchFields(native, nativeBaseline(presetId), nativeLaunchSupport(brand), false),
+      })
       onClose()
     } catch (err) {
       captureError(err)
@@ -146,6 +160,9 @@ export const useHandoffForm = ({
   return {
     presetId,
     selectedPreset,
+    brand,
+    native,
+    setNative,
     model,
     sessionId,
     note,

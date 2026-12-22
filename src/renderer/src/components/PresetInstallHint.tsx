@@ -1,6 +1,7 @@
 import { Check, Copy, RefreshCw } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { Button, cn, ErrorAlert, formatErrorMessage, IconButton, useCopy, useToast } from '@/ui'
+import { formatNativeLaunchError } from '../native-controls-view.ts'
 import { formatCliInstallToast, parseCliNotInstalledError } from '../preset-availability.ts'
 import { refreshPresets, usePresetRefresh } from '../store-presets.ts'
 
@@ -136,7 +137,8 @@ const EMPTY_LAUNCH_ERROR: LaunchErrorState = { message: '', installHint: '' }
 export const toLaunchErrorState = (err: unknown): LaunchErrorState => {
   const info = parseCliNotInstalledError(err)
   if (info) return info
-  return { message: formatErrorMessage(err), installHint: '' }
+  // Launch-option rejections carry English kernel text; show the localized reason instead.
+  return { message: formatNativeLaunchError(err) ?? formatErrorMessage(err), installHint: '' }
 }
 
 /** Dialog launch-error state; a `cli_not_installed` rejection also forces a preset re-probe. */
@@ -162,7 +164,7 @@ export const useLaunchError = () => {
 export const reportLaunchError = (toast: ReturnType<typeof useToast>, err: unknown): void => {
   const info = parseCliNotInstalledError(err)
   if (!info) {
-    toast.error(formatErrorMessage(err))
+    toast.error(formatNativeLaunchError(err) ?? formatErrorMessage(err))
     return
   }
   toast.error(formatCliInstallToast(info), { duration: CLI_INSTALL_TOAST_DURATION_MS })

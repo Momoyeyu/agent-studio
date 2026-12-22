@@ -8,6 +8,7 @@ import {
   Pencil,
   RotateCw,
   Settings2,
+  SquareSlash,
   Trash2,
   UserPlus,
 } from 'lucide-react'
@@ -35,6 +36,7 @@ export interface OrgTreeParentHandlers {
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onOpenHistory: (node: AgentNode) => void
+  onOpenNative: (node: AgentNode) => void
   onRename: (node: AgentNode, name: string) => Promise<void>
   onMove: (node: AgentNode, target: AgentNode | null) => Promise<void>
   onRestart: (node: AgentNode) => void
@@ -67,6 +69,7 @@ export interface OrgTreeRowController {
   openSettings: (node: AgentNode) => void
   handoff: (node: AgentNode) => void
   history: (node: AgentNode) => void
+  native: (node: AgentNode) => void
   restart: (node: AgentNode) => void
   remove: (node: AgentNode) => void
   copy: (text: string, message?: string) => Promise<boolean>
@@ -166,6 +169,9 @@ const NodeMenuItems = ({
     </ContextMenuItem>
     <ContextMenuItem icon={<History />} onSelect={() => controller.history(node)}>
       会话历史
+    </ContextMenuItem>
+    <ContextMenuItem icon={<SquareSlash />} onSelect={() => controller.native(node)}>
+      原生命令
     </ContextMenuItem>
     <ContextMenuSeparator />
     <ContextMenuItem

@@ -10,6 +10,7 @@ export const useWorkspaceDialogs = () => {
   const [handoffNode, setHandoffNode] = useState<AgentNode | null>(null)
   const [handoffDetailNodeId, setHandoffDetailNodeId] = useState<string | null>(null)
   const [historyNode, setHistoryNode] = useState<AgentNode | null>(null)
+  const [nativeNode, setNativeNode] = useState<AgentNode | null>(null)
   const [deleteNode, setDeleteNode] = useState<AgentNode | null>(null)
   const [renameProject, setRenameProject] = useState<Project | null>(null)
   const [editProject, setEditProject] = useState<Project | null>(null)
@@ -43,6 +44,8 @@ export const useWorkspaceDialogs = () => {
       setHandoffDetailNodeId,
       historyNode,
       setHistoryNode,
+      nativeNode,
+      setNativeNode,
       deleteNode,
       setDeleteNode,
       renameProject,
@@ -70,6 +73,7 @@ export const useWorkspaceDialogs = () => {
       handoffNode,
       handoffDetailNodeId,
       historyNode,
+      nativeNode,
       deleteNode,
       renameProject,
       editProject,
