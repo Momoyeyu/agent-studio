@@ -227,7 +227,7 @@ export class WakeDelivery {
       const delivery = await pty.submitPrompt(target.id, payload, {
         direct,
         // A TUI digesting a long agent paste can swallow the first Enter; retry only on proof.
-        verifySubmit: direct ? undefined : 'owned',
+        verifySubmit: direct || interrupt ? undefined : 'owned',
         interrupt: interrupt === true,
         onDelivered: () => {
           db.setMessageDelivery(messageId, 'delivered')

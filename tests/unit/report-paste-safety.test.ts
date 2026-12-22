@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NodeInputWriter, type WriterTarget } from '../../src/kernel/input-writer.ts'
 import { analyzeInputScreen } from '../../src/kernel/interaction-prompt.ts'
-import { composerHoldsPaste } from '../../src/kernel/paste-ownership.ts'
+import { composerHoldsPaste, UNCONFIRMED_SUBMIT } from '../../src/kernel/paste-ownership.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 
 const REPORT = Array.from({ length: 40 }, (_, i) => `report line ${i + 1} with detail`).join('\n')
@@ -96,9 +96,60 @@ describe('report paste safety: owned retry after a swallowed Enter', () => {
     expect(enters(await run(() => `› ${MARKER}\n  ? for shortcuts`, { draft: false }))).toBe(1)
   })
 
-  it('never retries once a human key arrived during paste→Enter (it would merge their text)', async () => {
-    const written = await run(() => `› ${MARKER}h\n  ? for shortcuts`, { humanKey: true })
-    expect(written).toEqual([PASTE, '\r', 'h'])
+  it('keeps buffered human typing separate while a swallowed first Enter is retried', async () => {
+    const fake = createTarget(
+      () => (enters(fake.written) < 2 ? `› ${MARKER}\n  ? for shortcuts` : '› \n  ? for shortcuts'),
+      () => enters(fake.written) < 2
+    )
+    const writer = new NodeInputWriter(fake.target, PUBLIC_CLI_CAPABILITIES.codex ?? null)
+    const submitting = writer.submitPromptNow(REPORT, { verifySubmit: 'owned' })
+    await vi.advanceTimersByTimeAsync(10)
+    writer.writeUserInput('h')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await submitting).toMatchObject({ blockedBy: null, submitted: true })
+    expect(fake.written).toEqual([PASTE, '\r', '\r', 'h'])
+  })
+
+  it('reports an unconfirmed delivery if both Enter keys are swallowed', async () => {
+    const fake = createTarget(
+      () => `› ${MARKER}\n  ? for shortcuts`,
+      () => true
+    )
+    const partial = vi.fn()
+    fake.target.onPartialPaste = partial
+    const writer = new NodeInputWriter(fake.target, PUBLIC_CLI_CAPABILITIES.codex ?? null)
+    const submitting = writer.submitPromptNow(REPORT, { verifySubmit: 'owned' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await submitting).toMatchObject({ blockedBy: UNCONFIRMED_SUBMIT, pasted: true })
+    expect(partial).toHaveBeenCalledTimes(1)
+    expect(fake.written).toEqual([PASTE, '\r', '\r'])
+  })
+
+  it('does not mistake a size-matched marker with additional text for an owned paste', async () => {
+    const written = await run(() => `› ${MARKER}h\n  ? for shortcuts`)
+    expect(written).toEqual([PASTE, '\r'])
+  })
+
+  it('submits once after a short automatic dialog disappears', async () => {
+    let dialog = false
+    const fake = createTarget(
+      () => {
+        if (dialog) return '? Allow tool execution?\n❯ 1. Yes\n  2. No'
+        return enters(fake.written) ? '› \n  ? for shortcuts' : `› ${MARKER}\n  ? for shortcuts`
+      },
+      () => enters(fake.written) === 0
+    )
+    const writer = new NodeInputWriter(fake.target, PUBLIC_CLI_CAPABILITIES.codex ?? null)
+    const submitting = writer.submitPromptNow(REPORT, { verifySubmit: 'owned' })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(fake.written).toEqual([PASTE])
+    dialog = true
+    await vi.advanceTimersByTimeAsync(300)
+    expect(enters(fake.written)).toBe(0)
+    dialog = false
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(await submitting).toMatchObject({ blockedBy: null, submitted: true })
+    expect(fake.written).toEqual([PASTE, '\r'])
   })
 
   it('matches Claude line-count markers and first-line echoes in the bottom composer only', () => {

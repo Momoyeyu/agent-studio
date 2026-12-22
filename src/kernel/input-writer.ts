@@ -7,7 +7,6 @@ import {
 } from '../shared/interrupt.ts'
 import { isKittyKeyReleaseSeq, isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
-import { summarizeTerminalTail } from './ansi.ts'
 import { analyzeInputScreen } from './interaction-prompt.ts'
 
 export type { InteractivePromptMatch } from './interaction-labels.ts'
@@ -23,7 +22,12 @@ export {
   splitTerminalKeyChord,
 } from './terminal-keys.ts'
 
-import { composerHoldsPaste, hasUnsubmittedPasteInInputBox, PASTE_ACK } from './paste-ownership.ts'
+import {
+  confirmOwnedSubmit,
+  hasUnsubmittedPasteInInputBox,
+  waitForPasteAck,
+  waitForTransientPasteScreen,
+} from './paste-ownership.ts'
 import { readGuardedScreen, SCREEN_PENDING } from './screen-pending.ts'
 
 const PASTE_START = '\u001b[200~'
@@ -96,7 +100,6 @@ export class NodeInputWriter {
   private chain: Promise<unknown> = Promise.resolve()
   private submitDepth = 0
   private userInputSeq = 0
-  private ownedSeq = 0
   private userTypedInLastSubmit = false
   private waitEpoch = 0
   private queuedWork = 0
@@ -331,9 +334,24 @@ export class NodeInputWriter {
     await this.target.syncScreen?.()
     return this.screenState()
   }
+  private ownedHost = () => ({
+    isAlive: () => this.target.isAlive(),
+    screen: () => this.guardedScreenState(),
+    hasHumanInput: () => this.target.hasHumanInput?.() === true,
+    hasScreenDraft: () => this.target.hasScreenDraft?.() === true,
+    pressEnter: () => this.writeKey('\r'),
+  })
   private guardedScreenState = () =>
     readGuardedScreen(this.target.syncScreen, () => this.screenState())
   private hookScreen = (hook: unknown) => (hook ? this.screenState() : null)
+  private postPasteScreen = (owned: boolean) =>
+    owned
+      ? waitForTransientPasteScreen(
+          this.guardedScreenState,
+          this.target.isAlive,
+          () => this.target.hasHumanInput?.() === true
+        )
+      : this.guardedScreenState()
 
   hasVisibleDraft(screen = this.screenState()): boolean {
     return (
@@ -356,67 +374,17 @@ export class NodeInputWriter {
     return true
   }
 
-  private async waitForPasteAck(
-    clean: string,
-    baseline: number,
-    guardBlocker: boolean
-  ): Promise<{ blockedBy: string | null }> {
-    const minDelay = Math.min(1200, Math.max(220, Math.ceil(clean.length / 5)))
-    const startedAt = Date.now()
-    const ackDeadline = startedAt + 2400
-    let acknowledgedAt: number | null = null
-    let lastOutputLen = baseline
-    let lastChangeAt = startedAt
-
-    while (this.target.isAlive()) {
-      if (guardBlocker) {
-        const { blocker: blockedBy } = await this.guardedScreenState()
-        if (blockedBy) return { blockedBy }
-      }
-      const currentLen = this.target.getOutputLength()
-      if (currentLen !== lastOutputLen) {
-        lastOutputLen = currentLen
-        lastChangeAt = Date.now()
-      }
-      const delta = this.target.getOutputSince(baseline)
-      if (acknowledgedAt === null && PASTE_ACK.test(summarizeTerminalTail(delta, { lines: 20 }))) {
-        acknowledgedAt = Date.now()
-      }
-      const now = Date.now()
-      const elapsed = now - startedAt
-      if (acknowledgedAt !== null && now - acknowledgedAt >= 100 && elapsed >= minDelay) break
-      const outputSettled = lastOutputLen > baseline && now - lastChangeAt >= 140
-      if (
-        elapsed >= minDelay &&
-        (outputSettled || (clean.length < 1800 && elapsed >= minDelay + 120) || now >= ackDeadline)
-      ) {
-        break
-      }
-      await sleep(40)
-    }
-    return { blockedBy: null }
-  }
-
-  // `ownedSince` (owned mode): retry only with proof the composer still holds this paste and no
-  // human key arrived since the paste began; silence or a generic paste marker never suffices.
   private async verifySubmittedPaste(
     clean: string,
-    beforeEnterLen: number,
-    ownedSince: number | null
+    beforeEnterLen: number
   ): Promise<SubmitPromptNowResult> {
     const seqAtEnter = this.userInputSeq
     await sleep(600)
     if (!this.target.isAlive()) return { blockedBy: null, pasted: true }
     const { blocker, busy, viewport } = await this.guardedScreenState()
     if (blocker) return { blockedBy: blocker, pasted: true, submitted: true }
-    const stillPasted =
-      ownedSince === null
-        ? this.target.getOutputLength() === beforeEnterLen ||
-          (viewport && hasUnsubmittedPasteInInputBox(viewport, clean))
-        : this.userInputSeq === ownedSince &&
-          this.target.hasScreenDraft?.() === true &&
-          composerHoldsPaste(viewport, clean)
-    if (!busy && stillPasted) {
+    const unchanged = this.target.getOutputLength() === beforeEnterLen
+    if (!busy && (unchanged || (viewport && hasUnsubmittedPasteInInputBox(viewport, clean)))) {
       if (this.userInputSeq === seqAtEnter && !this.target.hasHumanInput?.()) this.writeKey('\r')
       await sleep(500)
     }
@@ -428,7 +396,6 @@ export class NodeInputWriter {
     options: SubmitPromptNowOptions = {}
   ): Promise<SubmitPromptNowResult> {
     const seqAtStart = this.userInputSeq
-    this.ownedSeq = seqAtStart
     this.userTypedInLastSubmit = false
     try {
       return await this.writePromptNow(text, options)
@@ -470,7 +437,12 @@ export class NodeInputWriter {
       }
       pasted = true
       if (bracketed) {
-        const ack = await this.waitForPasteAck(clean, baseline, guardBlocker)
+        const ack = await waitForPasteAck(
+          this.target,
+          clean,
+          baseline,
+          guardBlocker ? () => this.postPasteScreen(options.verifySubmit === 'owned') : undefined
+        )
         if (ack.blockedBy) return { blockedBy: ack.blockedBy, pasted: true }
       } else {
         await sleep(150)
@@ -483,13 +455,20 @@ export class NodeInputWriter {
         submitKey = await options.resolveSubmitKey(screen)
       }
       const submitScreen = guardBlocker
-        ? await this.guardedScreenState()
+        ? await this.postPasteScreen(options.verifySubmit === 'owned')
         : this.hookScreen(options.beforeSubmit)
       const blocker =
         submitScreen?.blocker ?? (submitScreen ? options.beforeSubmit?.(submitScreen) : null)
       if (blocker || !submitKey) return { blockedBy: blocker ?? '交互确认弹窗', pasted: true }
       beforeEnterLen = this.target.getOutputLength()
       if (!this.writeKey(submitKey)) return { blockedBy: '终端已停止', pasted: true }
+      if (bracketed && options.verifySubmit === 'owned') {
+        const owned = await confirmOwnedSubmit(this.ownedHost(), clean)
+        if (!owned.submitted) return { blockedBy: owned.blockedBy, pasted: true }
+        submitted = true
+        this.target.onPromptSubmitted?.(payload, { autoRecovery: options.autoRecovery })
+        return { blockedBy: owned.blockedBy, pasted: true, submitted: true }
+      }
       submitted = true
       this.target.onPromptSubmitted?.(payload, { autoRecovery: options.autoRecovery })
     } finally {
@@ -498,11 +477,7 @@ export class NodeInputWriter {
     }
 
     return bracketed && options.verifySubmit
-      ? this.verifySubmittedPaste(
-          clean,
-          beforeEnterLen,
-          options.verifySubmit === 'owned' ? this.ownedSeq : null
-        )
+      ? this.verifySubmittedPaste(clean, beforeEnterLen)
       : { blockedBy: null, pasted: true }
   }
 
@@ -525,7 +500,7 @@ export class NodeInputWriter {
         if (bracketed) {
           this.target.write(`${PASTE_START}${clean}${PASTE_END}`)
           onWritten(clean)
-          await this.waitForPasteAck(clean, baseline, false)
+          await waitForPasteAck(this.target, clean, baseline)
         } else {
           const singleLine = clean.replace(/\r?\n+/g, '  ')
           this.target.write(singleLine)
