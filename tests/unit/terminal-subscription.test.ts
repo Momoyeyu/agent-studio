@@ -192,6 +192,42 @@ describe('cached terminal subscriptions', () => {
     }
   })
 
+  it('skips repeated idle sync frames on the real write path without losing offsets or output', async () => {
+    const IDLE = '\u001b[?2026h\u001b[39m\u001b[49m\u001b[0m\u001b[1;3H\u001b[?25h\u001b[?2026l'
+    const h = createHarness()
+    try {
+      const a = h.select('A')
+      await h.finishHistory(a, snapshot('A', 1))
+      const write = vi.spyOn(a.term, 'write')
+      let offset = 1
+      const push = (data: string) => {
+        offset += data.length
+        enqueueTerminalWrite(a, { data, endCharOffset: offset })
+      }
+      push(IDLE)
+      for (let i = 0; i < 20; i++) push(IDLE)
+      h.flushFrames()
+      push(`${IDLE}${IDLE}`)
+      h.flushFrames()
+      expect(write.mock.calls.map(([data]) => data)).toEqual([IDLE])
+      expect(a.consumedCharOffset).toBe(offset)
+      expect(a.queuedEndOffset).toBe(offset)
+
+      // A replayed (already-consumed) chunk is still deduped by offset, new output always lands.
+      enqueueTerminalWrite(a, { data: IDLE, endCharOffset: offset })
+      push('new')
+      h.flushFrames()
+      push(IDLE)
+      h.flushFrames()
+      expect(write.mock.calls.map(([data]) => data)).toEqual([IDLE, 'new', IDLE])
+      await flushTerm(a.term)
+      expect(firstLine(a.term)).toBe('A new')
+      expect(a.consumedCharOffset).toBe(offset)
+    } finally {
+      h.dispose()
+    }
+  })
+
   it('rejects input from a replaced terminal instance even when its node ID is active', async () => {
     const h = createHarness()
     try {
