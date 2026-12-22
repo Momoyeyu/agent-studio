@@ -1,6 +1,7 @@
 // Raster image UTIs that AppKit/ImageIO can vend as `NSPasteboardTypeTIFF` (which `arboard` reads).
 // Includes modern UTIs, the legacy AppKit pasteboard type names, and `public.image*`; plain text,
 // URLs, Finder file copies, HTML, and PDF never match.
+#[cfg(any(target_os = "macos", test))]
 const IMAGE_UTIS: [&str; 10] = [
     "public.png",
     "public.tiff",
@@ -13,8 +14,10 @@ const IMAGE_UTIS: [&str; 10] = [
     "public.avif",
     "com.apple.icns",
 ];
+#[cfg(any(target_os = "macos", test))]
 const LEGACY_IMAGE_TYPES: [&str; 2] = ["NSTIFFPboardType", "Apple PNG pasteboard type"];
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn has_image_uti<'a>(types: impl IntoIterator<Item = &'a str>) -> bool {
     types.into_iter().any(|kind| {
         IMAGE_UTIS.contains(&kind)

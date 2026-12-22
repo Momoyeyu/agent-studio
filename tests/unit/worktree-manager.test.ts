@@ -66,6 +66,13 @@ const git = (cwd: string, ...args: string[]): string =>
     }
   ).trim()
 
+// Git for Windows may expand short names and return forward slashes. Compare the
+// actual directory on disk, including the expected main repository for linked worktrees.
+const expectRepoRoot = (actual: string | null | undefined, expected: string) => {
+  expect(actual).toBeTruthy()
+  expect(realpathSync.native(actual!)).toBe(realpathSync.native(expected))
+}
+
 const initRepo = (prefix = 'studio-wt-repo-'): string => {
   const dir = makeTempDir(prefix)
   git(dir, 'init', '-b', 'main')
@@ -147,7 +154,7 @@ describe('createManagedWorktree', () => {
       worktree: true,
     })
     expect(first.worktree_managed).toBe(true)
-    expect(first.worktree_repo_root).toBe(repo)
+    expectRepoRoot(first.worktree_repo_root, repo)
     expect(existsSync(join(repo, '.agent-studio'))).toBe(false)
     const expectedRoot = join(resolveTaskStorageDir(task), 'worktrees')
     const firstShort = first.id.replace(/^n-/, '')
@@ -170,7 +177,7 @@ describe('createManagedWorktree', () => {
     const childShort = child.id.replace(/^n-/, '')
     expect(child.cwd).toBe(join(expectedRoot, `child-worker-${childShort}`))
     expect(child.cwd.startsWith(first.cwd)).toBe(false)
-    expect(child.worktree_repo_root).toBe(repo)
+    expectRepoRoot(child.worktree_repo_root, repo)
     expect(child.worktree_base).toBe(first.worktree_branch)
     expect(git(child.cwd, 'rev-parse', 'HEAD')).toBe(git(first.cwd, 'rev-parse', 'HEAD'))
 
@@ -314,8 +321,8 @@ describe('createManagedWorktree', () => {
       },
       root.id
     )
-    expect(fromParent.worktree_repo_root).toBe(repoB)
-    expect(explicit.worktree_repo_root).toBe(repoA)
+    expectRepoRoot(fromParent.worktree_repo_root, repoB)
+    expectRepoRoot(explicit.worktree_repo_root, repoA)
     expect(branchExists(repoB, fromParent.worktree_branch!)).toBe(true)
     expect(branchExists(repoA, explicit.worktree_branch!)).toBe(true)
     expect(branchExists(repoA, fromParent.worktree_branch!)).toBe(false)

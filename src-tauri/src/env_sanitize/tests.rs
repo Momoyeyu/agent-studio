@@ -140,31 +140,48 @@ fn proxy_stripping_is_case_insensitive_and_keeps_remote_proxies() {
 }
 
 #[test]
-fn no_proxy_merge_double_writes_and_respects_wildcard() {
+fn no_proxy_merge_respects_platform_key_semantics_and_wildcard() {
     let merged = with_loopback_no_proxy(&entries(&[("no_proxy", "Example.com, example.com")]));
     assert_eq!(
-        get(&merged, "NO_PROXY"),
+        lookup_key(&merged, "NO_PROXY"),
         Some("Example.com,example.com,127.0.0.1,localhost,::1,[::1]")
     );
-    assert_eq!(get(&merged, "no_proxy"), get(&merged, "NO_PROXY"));
+    assert_eq!(
+        lookup_key(&merged, "no_proxy"),
+        lookup_key(&merged, "NO_PROXY")
+    );
 
     let wildcard = with_loopback_no_proxy(&entries(&[("NO_PROXY", "*")]));
-    assert_eq!(get(&wildcard, "NO_PROXY"), Some("*"));
-    assert_eq!(get(&wildcard, "no_proxy"), Some("*"));
+    assert_eq!(lookup_key(&wildcard, "NO_PROXY"), Some("*"));
+    assert_eq!(lookup_key(&wildcard, "no_proxy"), Some("*"));
 
-    let empty_upper = with_loopback_no_proxy(&entries(&[("NO_PROXY", ""), ("no_proxy", "corp")]));
-    assert_eq!(
-        get(&empty_upper, "NO_PROXY"),
-        Some("127.0.0.1,localhost,::1,[::1]")
-    );
-    assert_eq!(
-        get(&empty_upper, "no_proxy"),
-        Some("corp,127.0.0.1,localhost,::1,[::1]")
-    );
-
+    // Unix can carry distinct values for both spellings. Windows has a single
+    // case-insensitive variable, including when supplied in mixed case.
+    #[cfg(windows)]
+    {
+        let mixed = with_loopback_no_proxy(&entries(&[("No_Proxy", "corp")]));
+        assert_eq!(mixed.len(), 1);
+        assert_eq!(
+            lookup_key(&mixed, "NO_PROXY"),
+            Some("corp,127.0.0.1,localhost,::1,[::1]")
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let empty_upper =
+            with_loopback_no_proxy(&entries(&[("NO_PROXY", ""), ("no_proxy", "corp")]));
+        assert_eq!(
+            lookup_key(&empty_upper, "NO_PROXY"),
+            Some("127.0.0.1,localhost,::1,[::1]")
+        );
+        assert_eq!(
+            lookup_key(&empty_upper, "no_proxy"),
+            Some("corp,127.0.0.1,localhost,::1,[::1]")
+        );
+    }
     let none = with_loopback_no_proxy(&[]);
     assert_eq!(
-        get(&none, "NO_PROXY"),
+        lookup_key(&none, "NO_PROXY"),
         Some("127.0.0.1,localhost,::1,[::1]")
     );
 }
@@ -195,7 +212,10 @@ fn kernel_env_sets_explicit_vars_after_sanitizing() {
     );
     assert_eq!(get(&env, "AGENT_STUDIO_DB"), Some("/tmp/iso/studio.db"));
     assert_eq!(get(&env, "AGENT_STUDIO_HOME"), Some("/tmp/iso"));
-    assert_eq!(get(&env, "NO_PROXY"), Some("127.0.0.1,localhost,::1,[::1]"));
+    assert_eq!(
+        lookup_key(&env, "NO_PROXY"),
+        Some("127.0.0.1,localhost,::1,[::1]")
+    );
 }
 
 #[test]

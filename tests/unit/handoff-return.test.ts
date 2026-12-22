@@ -340,7 +340,9 @@ describe('one-step handoff return', () => {
     )
 
     const sources = await rpc<SessionSources>('node.sessionSources', { segment_id: dId })
-    expect(sources.handoff_file).toMatch(/handoffs\/[^/]+-n-root-[^/]+\/handoff\.md$/)
+    expect(sources.handoff_file?.replaceAll('\\', '/')).toMatch(
+      /handoffs\/[^/]+-n-root-[^/]+\/handoff\.md$/
+    )
     expect(sources.transcripts).toEqual([realpathSync(transcriptPath(cwd, 'sess-d'))])
     expect(sources.previous?.transcripts).toEqual([realpathSync(transcriptPath(cwd, 'sess-c'))])
     db.db
