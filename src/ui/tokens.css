@@ -23,6 +23,10 @@
   --as-accent-soft: rgba(59, 130, 246, 0.15);
   --as-accent-ink: #ffffff;
 
+  /* The system selection pair follows the active color-scheme in both themes. */
+  --as-text-selection: Highlight;
+  --as-text-selection-ink: HighlightText;
+
   --as-success: #22c55e;
   --as-success-soft: rgba(34, 197, 94, 0.14);
   --as-warning: #f59e0b;
