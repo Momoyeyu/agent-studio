@@ -64,69 +64,79 @@ const seedLegacyDb = (dbPath: string) => {
 }
 
 describe('StudioDb legacy schema migrations', () => {
-  it('adds nullable task pins to a 0.8.8 database and preserves task data on reopen', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'studio-task-pin-migration-'))
+  it.each([
+    { version: '0.8.8', pinnedAt: null },
+    { version: '0.8.9', pinnedAt: 25 },
+  ])('upgrades the $version task schema and preserves task data on reopen', ({
+    version,
+    pinnedAt,
+  }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-task-state-migration-'))
     tempDirs.push(dir)
     const dbPath = join(dir, 'legacy.db')
     const seed = new StudioDb(dbPath)
     const cwd = join(dir, 'project')
     const storage = join(dir, 'original-task-storage')
-    const root = { id: 'root', task_id: 't1', cwd, session_id: 'session-088' }
+    const root = { id: 'root', task_id: 't1', cwd, session_id: 'existing-session' }
     let task: Task
     try {
-      const project = seed.createProject({ name: '0.8.8 project', directories: [cwd] })
+      const project = seed.createProject({ name: `${version} project`, directories: [cwd] })
       task = {
         id: root.task_id,
         project_id: project.id,
         storage_dir: storage,
         root_node_id: root.id,
         name: 'Existing task',
+        pinned_at: pinnedAt,
+        archived_at: null,
         created_at: 10,
         updated_at: 20,
       }
-      // Restore the 0.8.8 tasks schema while keeping its foreign keys and related tables.
-      seed.db.exec('ALTER TABLE tasks DROP COLUMN pinned_at')
       seed.db
         .prepare(
-          `INSERT INTO tasks (id, project_id, storage_dir, root_node_id, name, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO tasks (id, project_id, storage_dir, root_node_id, name, pinned_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 10, 20)`
         )
-        .run(
-          task.id,
-          task.project_id,
-          storage,
-          root.id,
-          task.name,
-          task.created_at,
-          task.updated_at
-        )
+        .run(task.id, task.project_id, storage, root.id, task.name, pinnedAt)
       seed.db
         .prepare(
           `INSERT INTO nodes (id, task_id, name, role, preset_id, cwd, session_id, auth_token, created_at, updated_at)
            VALUES (?, ?, 'root', 'worker', 'claude', ?, ?, 'tok', 10, 20)`
         )
         .run(root.id, root.task_id, cwd, root.session_id)
+      // Recreate each release's tasks table layout while retaining its related tables.
+      seed.db.exec('ALTER TABLE tasks DROP COLUMN archived_at')
+      if (version === '0.8.8') seed.db.exec('ALTER TABLE tasks DROP COLUMN pinned_at')
     } finally {
       seed.close()
     }
 
     const upgraded = new StudioDb(dbPath)
-    let pinned: Task
+    let archived: Task
     try {
       expect(
         upgraded.db
           .prepare(
-            `SELECT type, "notnull" FROM pragma_table_info('tasks') WHERE name = 'pinned_at'`
+            `SELECT name, type, "notnull" FROM pragma_table_info('tasks')
+             WHERE name IN ('archived_at', 'pinned_at') ORDER BY name`
           )
-          .get()
-      ).toEqual({ type: 'INTEGER', notnull: 0 })
-      expect(upgraded.getTask(task.id)).toEqual({ ...task, pinned_at: null, archived_at: null })
+          .all()
+      ).toEqual([
+        { name: 'archived_at', type: 'INTEGER', notnull: 0 },
+        { name: 'pinned_at', type: 'INTEGER', notnull: 0 },
+      ])
+      expect(upgraded.getTask(task.id)).toEqual(task)
       expect(upgraded.getNode(root.id)).toMatchObject(root)
-      pinned = upgraded.setTaskPinned(task.id, true)
+      const pinned = upgraded.setTaskPinned(task.id, true)
       expect(pinned).toEqual({
         ...task,
-        pinned_at: expect.any(Number),
-        archived_at: null,
+        pinned_at: pinnedAt ?? expect.any(Number),
+        updated_at: expect.any(Number),
+      })
+      archived = upgraded.setTaskArchived(task.id, true)
+      expect(archived).toEqual({
+        ...pinned,
+        archived_at: expect.any(Number),
         updated_at: expect.any(Number),
       })
     } finally {
@@ -135,7 +145,7 @@ describe('StudioDb legacy schema migrations', () => {
 
     const reopened = new StudioDb(dbPath)
     try {
-      expect(reopened.listTasks()).toEqual([pinned])
+      expect(reopened.listTasks()).toEqual([archived])
       expect(reopened.listNodes(task.id)).toMatchObject([root])
       expect(reopened.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {
