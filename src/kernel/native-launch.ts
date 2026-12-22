@@ -89,6 +89,14 @@ export const rememberEffortLevels = (
   effortLevelCache.set(`${brand}\u0000${model ?? '*'}`, [...levels])
 }
 
+/** Forget the previous catalogue when a CLI changes or its refreshed data is unavailable. */
+export const clearEffortLevels = (brand: string): void => {
+  const prefix = `${brand}\u0000`
+  for (const key of effortLevelCache.keys()) {
+    if (key.startsWith(prefix)) effortLevelCache.delete(key)
+  }
+}
+
 export const knownEffortLevels = (brand: string, model: string | null): readonly string[] | null =>
   (model ? effortLevelCache.get(`${brand}\u0000${model}`) : undefined) ??
   effortLevelCache.get(`${brand}\u0000*`) ??

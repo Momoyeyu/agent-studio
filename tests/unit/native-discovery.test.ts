@@ -181,6 +181,38 @@ describe.skipIf(process.platform === 'win32')('readTrustedHelp on a trusted CLI'
     expect(calls()).toHaveLength(4)
   })
 
+  it('refreshes unchanged binaries on request and coalesces parallel refreshes', async () => {
+    const values = join(bin, 'levels.txt')
+    writeFileSync(values, '--effort <low|high>')
+    const cli = installCli(
+      'claude',
+      `case "$1" in --version) echo '2.1.0';; *) cat '${values}';; esac`
+    )
+    expect((await readTrustedHelp('claude'))?.effort_levels).toEqual(['low', 'high'])
+    writeFileSync(values, '--effort <medium|max>')
+    expect((await readTrustedHelp('claude'))?.effort_levels).toEqual(['low', 'high'])
+    const refreshed = await Promise.all([
+      readTrustedHelp('claude', { refresh: true }),
+      readTrustedHelp('claude', { refresh: true }),
+    ])
+    expect(refreshed[0]?.effort_levels).toEqual(['medium', 'max'])
+    expect(refreshed[1]).toEqual(refreshed[0])
+    expect(calls()).toHaveLength(4)
+    rmSync(cli)
+    expect(await readTrustedHelp('claude', { refresh: true })).toBeNull()
+    expect(knownEffortLevels('claude', 'sample')).toBeNull()
+  })
+
+  it('runs isolated discovery without unrelated inherited project configuration', async () => {
+    vi.stubEnv('PROJECT_PROBE_MARKER', 'synthetic')
+    installCli(
+      'claude',
+      `if [ -n "$PROJECT_PROBE_MARKER" ]; then exit 1; fi
+case "$1" in --version) echo '2.1.0';; *) echo '--effort <low|max>';; esac`
+    )
+    expect((await readTrustedHelp('claude'))?.effort_levels).toEqual(['low', 'max'])
+  })
+
   it('reads Codex per-model levels offline in an isolated CODEX_HOME, or reports them unavailable', async () => {
     const models = JSON.stringify([
       { slug: 'gpt-x', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'ultra' }] },
@@ -213,6 +245,8 @@ describe.skipIf(process.platform === 'win32')('readTrustedHelp on a trusted CLI'
         reason: '`codex debug models` could not be read offline in an isolated home.',
       },
     ])
+    expect(discoveredModels('codex')).toBeNull()
+    expect(knownEffortLevels('codex', 'gpt-x')).toBeNull()
   })
 
   it('returns null when the bare CLI is not on the PATH, without running anything else', async () => {

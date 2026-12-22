@@ -12,12 +12,7 @@ import {
   observeNativePalette,
   readTrustedHelp,
 } from './native-discovery.ts'
-import {
-  knownEffortLevels,
-  nativeCapabilitiesFor,
-  presetBrand,
-  rememberEffortLevels,
-} from './native-launch.ts'
+import { knownEffortLevels, nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
 import type { StudioService } from './service.ts'
 
 /** Palette entries a guarded live observation saw, bound to the live process that showed them. */
@@ -42,10 +37,11 @@ const effortControl = (brand: string, model: string | null): NativeLaunchControl
   const effort = nativeCapabilitiesFor(brand)?.effort
   if (!effort) return null
   const values = knownEffortLevels(brand, model)
+  const discoveredBy = effort.key ? 'catalog' : 'help'
   return {
     syntax: effort.key ? `${effort.flag} ${effort.key}=<level>` : `${effort.flag} <level>`,
     values: values ? [...values] : null,
-    source: values ? 'help' : 'capability',
+    source: values ? discoveredBy : 'capability',
   }
 }
 
@@ -102,8 +98,7 @@ export const buildNativeCatalog = async (
   const brand = presetBrand(service.db.listPresets(), node.preset_id)
   const unavailable: NativeCatalog['unavailable'] = []
   if (input.refresh) {
-    const help = await readTrustedHelp(brand)
-    if (help?.effort_levels?.length) rememberEffortLevels(brand, null, help.effort_levels)
+    const help = await readTrustedHelp(brand, { refresh: true })
     if (help) unavailable.push(...help.unavailable)
     else unavailable.push({ what: 'CLI help', reason: 'The trusted CLI help could not be read.' })
   }
