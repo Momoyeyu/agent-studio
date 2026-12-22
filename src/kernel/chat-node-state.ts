@@ -13,6 +13,8 @@ import {
 import { BranchInvalidationTracker } from './chat-invalidation.ts'
 import { OutgoingDeliveryTracker } from './chat-outgoing.ts'
 import { type ParsedChatItem, parserForSegment } from './chat-parsers.ts'
+import { segmentStartText } from './chat-segment-text.ts'
+import { SessionWindows } from './chat-session-windows.ts'
 import {
   locateCodexHistoryTranscripts,
   locateSegmentTranscript,
@@ -43,10 +45,14 @@ export class ChatNodeState {
   activeSegmentId: string | null = null
   tailer: TranscriptTailer | null = null
   segmentsDirty = false
+  /** A known segment was deleted: items and cursors read for it are stale, so rebuild the view. */
+  lostSegment = false
   private lastGroupId: string | null = null
   private lastGroupSegmentId: string | null = null
   private nextSeq = SEQ_BASE + 1
   private prevSeq = SEQ_BASE + 1
+  /** Which transcript entries each segment owns when segments share a native session. */
+  readonly windows = new SessionWindows(() => this.segments)
 
   constructor(
     readonly nodeId: string,
@@ -57,8 +63,15 @@ export class ChatNodeState {
     this.outgoingTracker = new OutgoingDeliveryTracker(nodeId, taskId, service)
   }
 
+  /** Re-reads the segments and flags a deleted one (a reverted return) for a rebuild. */
   refreshSegments(): ChatSessionSegment | undefined {
+    const previous = this.segments
     this.segments = listSessionSegments(this.service.db.db, this.nodeId)
+    this.windows.invalidate()
+    if (!this.lostSegment) {
+      const ids = new Set(this.segments.map((segment) => segment.id))
+      this.lostSegment = previous.some((segment) => !ids.has(segment.id))
+    }
     return this.segments[this.segments.length - 1]
   }
 
@@ -78,23 +91,12 @@ export class ChatNodeState {
     this.activeSegmentId = segment.id
     this.lastGroupId = null
     if (!hadPrevious) return
-    let text = `已启动 ${segment.preset_id}`
-    if (segment.kind === 'handoff') {
-      const from = segment.from_preset_id ? `从 ${segment.from_preset_id} ` : ''
-      text = `${from}接力至 ${segment.preset_id}${segment.note ? `（${segment.note}）` : ''}`
-    } else if (segment.kind === 'clear') {
-      text = '已开启新会话（/clear）'
-    } else if (segment.kind === 'resume') {
-      text = '已恢复会话'
-    } else if (segment.kind === 'return') {
-      text = '已返回接力前的会话'
-    }
     this.appendParsed(segment, [
       {
         sourceId: `seg-start-${segment.seq}`,
         kind: 'system',
         created_at: segment.started_at,
-        text,
+        text: segmentStartText(segment),
       },
     ])
   }
@@ -282,8 +284,10 @@ export class ChatNodeState {
   }
 
   private readCursorWindow(cursor: SegmentCursor): ParsedChatItem[] {
-    const items = readSegmentCursorWindow(cursor, DEFAULT_PAGE_SIZE)
-    return cursor.readDoc ? items : this.branches.pruneWindow(cursor.segmentId, items)
+    return this.windows.readOwned(cursor, () => {
+      const items = readSegmentCursorWindow(cursor, DEFAULT_PAGE_SIZE)
+      return cursor.readDoc ? items : this.branches.pruneWindow(cursor.segmentId, items)
+    })
   }
 
   private hasMoreOnDisk(): boolean {

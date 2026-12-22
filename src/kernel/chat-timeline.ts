@@ -1,21 +1,18 @@
 import { type FSWatcher, watch } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type {
   AgentNode,
   ChatCapability,
   ChatHistoryPage,
+  ChatResetEvent,
   ChatSessionSegment,
   ChatSubscribeResult,
   StudioEvent,
 } from '../shared/types.ts'
+import { detectChatCapability, usesFallbackScreen } from './chat-capability.ts'
 import { ChatNodeState } from './chat-node-state.ts'
 import type { ParsedChatItem } from './chat-parsers.ts'
-import {
-  locateSegmentTranscript,
-  type SafeTranscriptFile,
-  SUPPORTED_CHAT_BRANDS,
-} from './chat-source.ts'
+import { locateSegmentTranscript, type SafeTranscriptFile } from './chat-source.ts'
 import { isSqliteChatPath } from './chat-sqlite.ts'
 import { ensureNodeSessionSegment, onSessionSegmentTransition } from './db-session-segments.ts'
 import type { StudioService } from './service.ts'
@@ -26,9 +23,6 @@ const POLL_MS = 500
 const DEBOUNCE_MS = 200
 const FLUSH_MS = 100
 const FALLBACK_SCREEN_LINES = 120
-
-const usesFallbackScreen = (capability: ChatCapability): boolean =>
-  capability === 'terminal_fallback' || capability === 'waiting'
 
 interface NodeWatchers {
   watcher: FSWatcher | null
@@ -51,23 +45,18 @@ export class ChatTimelineService {
     private readonly broadcast: (event: StudioEvent) => void
   ) {
     this.unsubscribeTransitions = onSessionSegmentTransition((transition) => {
-      const state = this.states.get(transition.node_id)
-      if (!state) return
-      this.flushTailer(state)
-      state.refreshSegments()
+      const current = this.states.get(transition.node_id)
+      if (!current) return
+      this.flushTailer(current)
+      // Follow the database, not the event: a reverted return has already deleted its segment.
+      const { state, latest, rebuilt } = this.refreshState(current)
       state.segmentsDirty = true
-      if (transition.reason === 'handoff' || transition.reason === 'return') {
+      if (!rebuilt && (transition.reason === 'handoff' || transition.reason === 'return')) {
         this.flushPending(state)
-        this.broadcast({
-          type: 'chat_reset',
-          node_id: state.nodeId,
-          task_id: state.taskId,
-          reason: transition.reason,
-          segment: transition.next,
-        })
+        this.broadcastReset(state, transition.reason, transition.next)
       }
       this.closeTailer(state.nodeId)
-      state.switchSegment(transition.next)
+      if (latest) state.switchSegment(latest)
       this.scheduleFlush(state)
     })
   }
@@ -90,7 +79,7 @@ export class ChatTimelineService {
       state.loadOlder(DEFAULT_PAGE_SIZE)
       this.startPolling()
     } else {
-      state.refreshSegments()
+      state = this.refreshState(state).state
     }
     const latest = state.segments[state.segments.length - 1]
     if (latest && state.activeSegmentId !== latest.id) {
@@ -98,7 +87,7 @@ export class ChatTimelineService {
       state.switchSegment(latest)
     }
     this.pollNode(state)
-    const { capability, reason } = this.detectCapability(node, state)
+    const { capability, reason } = detectChatCapability(this.service, node, state.segments)
     const entry = this.watchers.get(nodeId)
     if (entry) entry.capability = capability
     const fallbackScreen = this.readFallbackScreen(nodeId, capability)
@@ -150,15 +139,15 @@ export class ChatTimelineService {
     for (const nodeId of [...this.states.keys()]) this.teardownNode(nodeId)
   }
 
-  private pollNode(state: ChatNodeState): void {
-    const node = this.service.db.getNode(state.nodeId)
+  private pollNode(polled: ChatNodeState): void {
+    const node = this.service.db.getNode(polled.nodeId)
     if (!node) {
-      this.teardownNode(state.nodeId)
+      this.teardownNode(polled.nodeId)
       this.stopPollingIfIdle()
       return
     }
     ensureNodeSessionSegment(this.service.db.db, node)
-    const latest = state.refreshSegments()
+    const { state, latest } = this.refreshState(polled)
     if (latest && latest.id !== state.activeSegmentId) {
       this.flushTailer(state)
       state.segmentsDirty = true
@@ -174,7 +163,7 @@ export class ChatTimelineService {
       this.flushTailer(state)
     }
     if (entry?.capability === 'unsupported') {
-      entry.capability = this.detectCapability(node, state).capability
+      entry.capability = detectChatCapability(this.service, node, state.segments).capability
     }
     if (entry && usesFallbackScreen(entry.capability)) {
       if (this.readFallbackScreen(state.nodeId, entry.capability) !== entry.lastScreen)
@@ -220,6 +209,46 @@ export class ChatTimelineService {
     this.watchFile(state, file)
   }
 
+  /**
+   * Re-reads the node's segments. One deleted since (a reverted return) leaves items and cursors
+   * read for it behind, so the view is rebuilt as after a kernel restart; the `return` reset makes
+   * clients re-subscribe to it.
+   */
+  private refreshState(state: ChatNodeState): {
+    state: ChatNodeState
+    latest: ChatSessionSegment | undefined
+    rebuilt: boolean
+  } {
+    const latest = state.refreshSegments()
+    if (!state.lostSegment) return { state, latest, rebuilt: false }
+    this.closeTailer(state.nodeId)
+    const entry = this.watchers.get(state.nodeId)
+    if (entry?.flushTimer) clearTimeout(entry.flushTimer)
+    if (entry) {
+      entry.flushTimer = null
+      entry.pendingHistory = undefined
+    }
+    const fresh = new ChatNodeState(state.nodeId, state.taskId, this.service)
+    this.states.set(state.nodeId, fresh)
+    fresh.loadOlder(DEFAULT_PAGE_SIZE)
+    if (latest) this.broadcastReset(fresh, 'return', latest)
+    return { state: fresh, latest, rebuilt: true }
+  }
+
+  private broadcastReset(
+    state: ChatNodeState,
+    reason: ChatResetEvent['reason'],
+    segment: ChatSessionSegment
+  ): void {
+    this.broadcast({
+      type: 'chat_reset',
+      node_id: state.nodeId,
+      task_id: state.taskId,
+      reason,
+      segment,
+    })
+  }
+
   private readFallbackScreen(nodeId: string, capability: ChatCapability): string {
     if (!usesFallbackScreen(capability) || !this.service.pty.liveNodes.has(nodeId)) return ''
     return this.service.pty.getRenderedScreen(nodeId, FALLBACK_SCREEN_LINES)
@@ -229,6 +258,7 @@ export class ChatTimelineService {
     const active = state.activeSegment
     if (!state.tailer || !active) return
     const inc = state.tailer.readIncrement()
+    const items = state.windows.ownLive(active.id, inc.items)
     if (inc.reset) {
       const isCompact = inc.reset === 'compact'
       const divider: ParsedChatItem = {
@@ -238,45 +268,15 @@ export class ChatTimelineService {
         text: isCompact ? '' : '会话记录已被重写，继续展示最新记录',
         ...(isCompact ? { divider: { kind: 'compact' as const } } : {}),
       }
-      state.appendParsed(active, [divider, ...inc.items])
+      state.appendParsed(active, [divider, ...items])
       this.flushPending(state)
-      this.broadcast({
-        type: 'chat_reset',
-        node_id: state.nodeId,
-        task_id: state.taskId,
-        reason: inc.reset,
-        segment: active,
-      })
+      this.broadcastReset(state, inc.reset, active)
       return
     }
-    if (inc.items.length > 0) {
-      state.appendParsed(active, inc.items)
+    if (items.length > 0) {
+      state.appendParsed(active, items)
       this.scheduleFlush(state)
     }
-  }
-
-  private detectCapability(
-    node: AgentNode,
-    state: ChatNodeState
-  ): { capability: ChatCapability; reason?: string } {
-    for (const segment of [...state.segments].reverse()) {
-      if (locateSegmentTranscript(this.service.db, node, segment)) return { capability: 'jsonl' }
-    }
-    const latest = state.segments[state.segments.length - 1]
-    const brand = latest?.base_preset_id ?? latest?.preset_id ?? node.preset_id
-    if (SUPPORTED_CHAT_BRANDS.has(brand)) {
-      return { capability: 'waiting', reason: '正在等待 Agent 生成会话记录…' }
-    }
-    if (PUBLIC_CLI_CAPABILITIES[brand]) {
-      return {
-        capability: 'terminal_fallback',
-        reason: '该 CLI 暂不支持结构化对话视图，正在展示终端输出摘要',
-      }
-    }
-    const hasOutput = this.service.pty.getSnapshotWithOffset(node).total_chars > 0
-    return hasOutput
-      ? { capability: 'terminal_fallback', reason: '暂不支持结构化对话视图，正在展示终端输出摘要' }
-      : { capability: 'unsupported', reason: '当前节点没有可识别的结构化对话记录' }
   }
 
   private watchFile(state: ChatNodeState, file: SafeTranscriptFile): void {
