@@ -97,6 +97,12 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
       event.capability === 'jsonl'
     )
   } else if (event.type === 'chat_reset') {
+    const subscription = subscriptions.get(nodeId)
+    // A return resumes an older native session; take the kernel's fresh view instead of merging.
+    if (event.reason === 'return' && subscription) {
+      void subscribeChat(nodeId, subscription.readers)
+      return
+    }
     const segment = event.segment as ChatSessionSegment | undefined
     if (segment) {
       const state = getNodeChatState(nodeId)

@@ -121,6 +121,7 @@ type HeaderStageProps = Pick<
   | 'interaction'
   | 'onToggleAgentSidebar'
   | 'onOpenNodeSettings'
+  | 'onOpenNodeHistory'
   | 'onHandoffNode'
   | 'onDeleteNode'
 > & {
@@ -138,6 +139,7 @@ const HeaderStage = ({
   interaction,
   onToggleAgentSidebar,
   onOpenNodeSettings,
+  onOpenNodeHistory,
   onHandoffNode,
   onDeleteNode,
   rightInsetStyle,
@@ -203,6 +205,7 @@ const HeaderStage = ({
               isCompactHeader={isCompactHeader}
               onOpenSettings={onOpenNodeSettings}
               onHandoffNode={onHandoffNode}
+              onOpenHistory={onOpenNodeHistory}
               onDelete={onDeleteNode}
             />
             {reportsToggle}
@@ -238,6 +241,7 @@ export interface AppHeaderProps extends HeaderTaskSectionProps, HeaderAgentSecti
   onCloseSettings: () => void
   onToggleReports: () => void
   onOpenNodeSettings: (node: AgentNode) => void
+  onOpenNodeHistory: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
   onDeleteNode: (node: AgentNode) => void
 }
