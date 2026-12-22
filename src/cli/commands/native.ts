@@ -11,7 +11,7 @@ import { formatInteraction } from '../format.ts'
 
 const COMMANDS_USAGE = 'Usage: studio commands <target> [--refresh] [--observe] [--json]'
 const COMMAND_USAGE =
-  'Usage: studio command <target> [--allow-persistent] [--stdin] [--json] </command [args...]>'
+  'Usage: studio command <target> [--allow-persistent] [--json] (/command [args...] | --stdin)'
 const COMMAND_FLAGS = new Set(['json', 'allow-persistent', 'stdin'])
 
 /** 0 typed or applied, 3 a picker or dialog awaits an explicit answer, 2 blocked or rejected. */

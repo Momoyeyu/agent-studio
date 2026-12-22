@@ -197,8 +197,8 @@ pnpm exec tauri dev
 | `studio handoff [--preset <id>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
 | `studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
 | `studio history [--before <seq>] [--limit <n>]` / `studio history <seq>` | 分页查看当前节点的历史会话，定位某次接力的来源文件。 |
-| `studio commands <target> [--refresh] [--observe]` | 查看节点原生 CLI 的启动选项（模型、推理强度、Swarm）与斜杠命令，并标出可能保存用户默认设置的命令 |
-| `studio command <target> [--allow-persistent] [--stdin] </cmd [args...]>` | 向下级节点原样输入一条原生斜杠命令（如 `/model <slug> --reasoning=max`），不加消息信封；退出码 3 表示有选择框需用 `studio respond` 明确作答 |
+| `studio commands <target> [--refresh] [--observe]` | 查看节点原生 CLI 的启动选项（模型、推理强度、Swarm）、已知斜杠命令及可能保存用户默认设置的命令 |
+| `studio command <target> [--allow-persistent] (/command [args...] \| --stdin)` | 给下级节点发送一条原生命令。Studio 选项放在命令前，用 `--stdin` 可保留原文。可能保存默认值的命令需要 `--allow-persistent`。退出码 3 表示等待选择。 |
 | `studio move <target> --parent <new-parent> \| --root` | 调整节点/子树父子层级或提升为顶层节点（别名：`reparent`）；同级排序参数已移除，侧栏按字母序稳定排列 |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | 管理节点生命周期（`restart` 保持原 CLI、权限模式与会话）；旧版 `stop` 子命令已移除，请改用 `studio restart` 或由空闲自动休眠接管 |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | 注册继承基础 CLI 能力的自定义包装命令别名 |

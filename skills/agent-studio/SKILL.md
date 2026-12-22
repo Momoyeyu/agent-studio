@@ -87,14 +87,14 @@ When recruiting parallel children, give each **disjoint owned paths** and agree 
 
 ## 6. Native model, effort and swarm controls
 
-- **Discover first.** `studio commands @worker` shows the worker CLI's launch options (with values when known), its known slash commands and where each came from, and which commands may save a user default. `--observe` reads the live command palette; do that before typing commands into a CLI that sends unknown commands to the model.
-- **Prefer launch options for session-only changes.** `studio switch @worker --model <model> --effort max` (or `studio recruit ... --effort <level>`, `studio handoff --effort <level>`) relaunches with flags only, with no alias, preset or user configuration change. `--swarm` / `--no-swarm` work for CLIs with a real launch setting, such as Kimi Code. Pass `--effort default` to clear an inherited effort and return to the CLI's own default.
-- **Or change the live session.** `studio command @worker /<name> [args]` types exactly one slash command into a descendant, without a message envelope. Studio options go before the first `/` token; everything from it is sent verbatim.
+- **Discover first.** `studio commands @worker` shows the worker CLI's launch options (with values when known), its known slash commands and where each came from, and which commands may save a user default. Use verified model IDs and effort levels when available. `--observe` reads the live command palette. Do that before typing commands into a CLI that sends unknown commands to the model.
+- **Prefer launch options for session-only changes.** `studio switch @worker --model <model> --effort <level>` (or `studio recruit ... --effort <level>`, `studio handoff --effort <level>`) relaunches with flags only, with no alias, preset or user configuration change. `--swarm` / `--no-swarm` work for CLIs with a real launch setting, such as Kimi Code. Pass `--effort default` to clear an inherited effort and return to the CLI's own default.
+- **Or change the live session.** `studio command @worker /<name> [args]` types exactly one slash command into a descendant, without a message envelope. Put Studio options before the slash command. Pass `--stdin` instead of the command argument to send exact text.
   - Claude Code: `studio command @worker --allow-persistent /model opus`, then `studio command @worker --allow-persistent /effort max`. Each may save the user's default.
-  - Codex: `studio command @worker /model <slug> --reasoning=max` sets model and effort in one line; levels differ per model.
+  - Codex: `studio command @worker /model <model> --reasoning=<level>` sets model and effort in one line using discovered values; levels differ per model. `/fast` may save a user default and needs `--allow-persistent`.
   - Kimi Code: `studio command @worker /swarm on`.
 - **Pickers stay explicit.** Exit code 3 (`awaiting_input`) means a picker or dialog is open: read it with `studio peek`, then answer with `studio respond`. Nothing is chosen for you. Exit code 2 means blocked or rejected; the reason and next step are printed.
-- **Create aliases only for explicitly requested reusable wrappers**, never for a one-off model, effort or swarm change.
+- **Create an alias only when the user asks for a reusable wrapper.** Use launch options or a native command for a one-off model, effort or swarm change.
 
 ## Core commands
 
@@ -122,7 +122,7 @@ studio handoff [--preset <id>] [--note "..."]   # Hand off your own session to a
 studio switch @worker [--preset <id>] [--note "..."]  # Hand off a descendant to a fresh session / another CLI
 studio switch @worker --model <model> --effort <level>  # Session-only native settings via relaunch
 studio commands @worker [--observe]            # A descendant's native launch options and slash commands
-studio command @worker /<name> [args]          # One native slash command, typed verbatim
+studio command @worker /<name> [args]          # One native slash command, typed verbatim (or --stdin)
 studio history [<seq>]                         # Your earlier sessions, or one entry's source paths
 ```
 
