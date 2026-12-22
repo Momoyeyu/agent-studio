@@ -503,11 +503,14 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     const k2 = await bootKernel(dbPath, stateDir, { autoRestore: true })
     const status = await waitRecoveryFinished(k2)
     expect(status.failed).toBe(0)
-    await waitFor(() =>
-      [alpha, beta, gamma, wtOwner, wtPeer].every(
-        (n) => k2.pty.isLive(n.id) && k2.pty.getHistory(n).includes(`FAKE CLAUDE READY ${n.name}`)
-      )
+    await waitFor(
+      () =>
+        k2.pty.isLive(beta.id) && k2.pty.getHistory(beta).includes(`FAKE CLAUDE READY ${beta.name}`)
     )
+    for (const node of [alpha, gamma, wtOwner, wtPeer]) {
+      expect(k2.pty.isLive(node.id)).toBe(false)
+      expect(k2.db.getRecoveryEntry(node.id)).toMatchObject({ state: 'dormant' })
+    }
     await sleep(400)
 
     for (const node of [alpha, beta, gamma, wtOwner, wtPeer]) {
@@ -515,7 +518,7 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       expect(k2.db.getNode(node.id)?.session_id ?? null, `post-recovery ${node.name}`).toBe(
         expected
       )
-      if (!expected) continue
+      if (!expected || !k2.pty.isLive(node.id)) continue
       k2.pty.writeInput(node.id, 'RECALL\r')
       await waitFor(() =>
         k2.pty.getHistory(node).includes(`ECHO[${node.name}] SESSION[${expected}] INPUT[RECALL]`)
@@ -838,7 +841,7 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     expect(k2.pty.isLive(extra2.id) || k2.db.getNode(extra2.id)?.status !== 'running').toBe(true)
   }, 30000)
 
-  it('strips stale loopback proxies inside real PTYs while preserving live loopback and explicit preset.env proxies', async () => {
+  it('strips inherited loopback proxies while preserving explicit preset.env proxies', async () => {
     const home = makeDir('studio-rec-proxy-home-')
     const rootDir = makeDir('studio-rec-proxy-root-')
     const stateDir = makeDir('studio-rec-proxy-state-')
@@ -864,6 +867,7 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
         FAKE_CLI_STATE_DIR: stateDir,
         FAKE_CLI_PID_DIR: stateDir,
         HTTP_PROXY: `http://127.0.0.1:${deadPort}`,
+        HTTPS_PROXY: `http://127.0.0.1:${livePort}`,
       },
     })
     const p = kernel.service.createProject({ name: 'proxy-p', root_dir: rootDir })
@@ -905,11 +909,12 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
     expect(cleanEnv.https_proxy).toBe(
       process.platform === 'win32' ? `http://127.0.0.1:${livePort}` : null
     )
-    expect(cleanEnv.HTTPS_PROXY).toBe(`http://127.0.0.1:${livePort}`)
+    expect(cleanEnv.HTTPS_PROXY).toBeNull()
     expect(cleanEnv.ALL_PROXY).toBe('http://proxy.external.example:8080')
 
     const explicitEnv = await dumpEnv(explicit)
     expect(explicitEnv.HTTP_PROXY).toBe(`http://127.0.0.1:${deadPort}`)
+    expect(explicitEnv.HTTPS_PROXY).toBe(`http://127.0.0.1:${livePort}`)
     expect(explicitEnv.https_proxy).toBe(
       process.platform === 'win32' ? `http://127.0.0.1:${livePort}` : null
     )
