@@ -143,6 +143,41 @@ describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', (
     expect(fake.written).toEqual(['\u001b[200~do work\u001b[201~', 'human-key'])
   })
 
+  it('submits a pasted report while the receiver keeps redrawing (screen always pending)', async () => {
+    // Codex-style receivers redraw continuously; reading the screen flushes a fresh chunk each time.
+    const fake = createFakeWriterTarget({ screen: () => '› ' })
+    const target = { ...fake.target, syncScreen: async () => {}, hasPendingScreen: () => true }
+    const writer = new NodeInputWriter(target, null)
+
+    const submitting = writer.submitPromptNow('line 1\nline 2', { guardBlocker: true })
+    fake.emitOutput('line 1')
+    await advanceUntil(() => fake.written.includes('\r'))
+    const result = await submitting
+    expect(result.blockedBy).toBeNull()
+    expect(fake.written).toEqual(['\u001b[200~line 1\nline 2\u001b[201~', '\r'])
+  })
+
+  it('still stops before Enter when a real prompt is visible behind a pending screen', async () => {
+    let blocked = false
+    const fake = createFakeWriterTarget({
+      screen: () =>
+        blocked
+          ? 'Do you trust the files in this folder?\n❯ No, exit\n  Yes, I trust this folder'
+          : '❯ ',
+    })
+    const target = { ...fake.target, syncScreen: async () => {}, hasPendingScreen: () => true }
+    const writer = new NodeInputWriter(target, null)
+
+    const submitting = writer.submitPromptNow('report', { guardBlocker: true })
+    await advanceUntil(() => fake.written.length === 1)
+    blocked = true
+    await vi.advanceTimersByTimeAsync(400)
+    const result = await submitting
+    expect(result).toMatchObject({ pasted: true })
+    expect(result.blockedBy).toBeTruthy()
+    expect(fake.written).toEqual(['\u001b[200~report\u001b[201~'])
+  })
+
   it('serializes non-bracketed submit over 150ms and flushes human input only after CR', async () => {
     const fake = createFakeWriterTarget({ bracketed: false })
     const writer = new NodeInputWriter(fake.target, null)

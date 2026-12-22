@@ -335,12 +335,26 @@ export class NodeInputWriter {
       ...state,
       viewport: preRendered ? text : '',
       blocker: this.target.hasPendingScreen?.() ? SCREEN_PENDING : blocker,
+      contentBlocker: blocker,
     }
   }
 
   async settledScreenState(): Promise<ReturnType<NodeInputWriter['screenState']>> {
     await this.target.syncScreen?.()
     return this.screenState()
+  }
+
+  // A screen that is still refreshing is not a blocker: the paste echo, spinners and TUI redraws
+  // keep output flowing, and reading the screen itself flushes fresh chunks. Re-sync a few times,
+  // then judge the latest rendered content so continuous output can't strand a paste unsubmitted
+  // (or defer a report forever). Real prompts/menus still block.
+  private async guardedScreenState(): Promise<ReturnType<NodeInputWriter['screenState']>> {
+    let state = await this.settledScreenState()
+    for (let i = 0; i < 4 && state.blocker === SCREEN_PENDING; i += 1) {
+      await sleep(20)
+      state = await this.settledScreenState()
+    }
+    return state.blocker === SCREEN_PENDING ? { ...state, blocker: state.contentBlocker } : state
   }
 
   hasVisibleDraft(screen = this.screenState()): boolean {
@@ -378,8 +392,7 @@ export class NodeInputWriter {
 
     while (this.target.isAlive()) {
       if (guardBlocker) {
-        await this.target.syncScreen?.()
-        const blockedBy = this.currentBlocker()
+        const { blocker: blockedBy } = await this.guardedScreenState()
         if (blockedBy) return { blockedBy }
       }
       const currentLen = this.target.getOutputLength()
@@ -414,8 +427,7 @@ export class NodeInputWriter {
     const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '').trim().slice(0, 24)
     await sleep(600)
     if (!this.target.isAlive()) return { blockedBy: null, pasted: true }
-    await this.target.syncScreen?.()
-    const { blocker, busy, viewport } = this.screenState()
+    const { blocker, busy, viewport } = await this.guardedScreenState()
     if (blocker) return { blockedBy: blocker, pasted: true, submitted: true }
     const unchanged = this.target.getOutputLength() === beforeEnterLen
     if (!busy && (unchanged || (viewport && hasUnsubmittedPasteInInputBox(viewport, firstLine)))) {
@@ -423,6 +435,10 @@ export class NodeInputWriter {
       await sleep(500)
     }
     return { blockedBy: null, pasted: true }
+  }
+
+  private optionalScreen(hook: unknown) {
+    return hook ? this.screenState() : null
   }
 
   async submitPromptNow(
@@ -446,9 +462,10 @@ export class NodeInputWriter {
       options.verifySubmit === true ||
       options.guardBlocker === true ||
       options.resolveSubmitKey !== undefined
-    if (guardBlocker) await this.target.syncScreen?.()
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
-    const screen = guardBlocker || options.beforePaste ? this.screenState() : null
+    const screen = guardBlocker
+      ? await this.guardedScreenState()
+      : this.optionalScreen(options.beforePaste)
     const preBlocker = screen?.blocker ?? (screen ? options.beforePaste?.(screen) : null)
     if (preBlocker) return { blockedBy: preBlocker, pasted: false }
 
@@ -477,13 +494,14 @@ export class NodeInputWriter {
       }
       let submitKey = '\r'
       if (options.resolveSubmitKey) {
-        const screen = await this.settledScreenState()
+        const screen = await this.guardedScreenState()
         if (screen.blocker) return { blockedBy: screen.blocker, pasted: true }
         if (!this.target.isAlive()) return { blockedBy: '终端已停止', pasted: true }
         submitKey = await options.resolveSubmitKey(screen)
       }
-      if (guardBlocker) await this.target.syncScreen?.()
-      const submitScreen = guardBlocker || options.beforeSubmit ? this.screenState() : null
+      const submitScreen = guardBlocker
+        ? await this.guardedScreenState()
+        : this.optionalScreen(options.beforeSubmit)
       const blocker =
         submitScreen?.blocker ?? (submitScreen ? options.beforeSubmit?.(submitScreen) : null)
       if (blocker || !submitKey) return { blockedBy: blocker ?? '交互确认弹窗', pasted: true }
