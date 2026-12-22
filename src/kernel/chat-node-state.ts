@@ -316,7 +316,8 @@ export class ChatNodeState {
     seq: number
   ): { item: ChatTimelineItem; created: boolean } {
     const id = `${segment.id}:${parsed.sourceId}`
-    const existing = this.itemById.get(id)
+    const shared = this.windows.renderedUntimed(segment, parsed)
+    const existing = this.itemById.get(id) ?? (shared ? this.itemById.get(shared) : undefined)
     if (parsed.isToolResult && parsed.tool) {
       const target =
         existing ?? (parsed.toolUseId ? this.toolByUseId.get(parsed.toolUseId) : undefined)
@@ -386,6 +387,7 @@ export class ChatNodeState {
     }
     if (parsed.outgoingHint) item.outgoing = this.outgoingTracker.init(parsed.outgoingHint, item)
     this.itemById.set(id, item)
+    this.windows.noteRendered(segment, parsed, id)
     if (parsed.toolUseId) this.toolByUseId.set(parsed.toolUseId, item)
     return { item, created: true }
   }

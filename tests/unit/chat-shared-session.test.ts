@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ParsedChatItem } from '../../src/kernel/chat-parsers.ts'
-import { ownEntries, sharedSessionWindows } from '../../src/kernel/chat-session-windows.ts'
+import {
+  ownEntries,
+  SessionWindows,
+  sharedSessionWindows,
+} from '../../src/kernel/chat-session-windows.ts'
 import { ChatTimelineService } from '../../src/kernel/chat-timeline.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import {
@@ -227,7 +231,7 @@ describe('shared-session ownership rule', () => {
     expect(windows.get('r2')).toEqual({ from: 300, until: null })
   })
 
-  it('lets untimed entries follow their closest timed neighbour and keeps an untimed batch whole', () => {
+  it('lets untimed entries follow their closest timed neighbour and places an untimed batch', () => {
     const window = { from: 100, until: 200 }
     const owned = ownEntries(
       [entry('lead', null), entry('a', 150), entry('result', null), entry('b', 250)],
@@ -238,7 +242,44 @@ describe('shared-session ownership rule', () => {
     const before = ownEntries([entry('old', 50), entry('tail', null), entry('in', 120)], window)
     expect(before.items.map((item) => item.sourceId)).toEqual(['in'])
     expect(before.older).toBe(true)
-    expect(ownEntries([entry('x', null), entry('y', null)], window).items).toHaveLength(2)
+    const untimed = [entry('x', null), entry('y', null)]
+    expect(ownEntries(untimed, window)).toMatchObject({ items: [], older: false, newer: true })
+    expect(ownEntries(untimed, { from: null, until: 200 }).items).toHaveLength(2)
+    expect(ownEntries(untimed, window, true).items).toHaveLength(2)
+  })
+})
+
+describe('SessionWindows untimed identity', () => {
+  const entry = (id: string, time: number | null) =>
+    ({ sourceId: id, kind: 'user', created_at: time, text: id }) as ParsedChatItem
+
+  it('merges an untimed record only within one shared native session', () => {
+    const at = (id: string, sessionId: string, seq: number) =>
+      ({
+        id,
+        node_id: 'n',
+        task_id: 't',
+        seq,
+        kind: seq === 1 ? 'launch' : 'return',
+        preset_id: 'claude',
+        base_preset_id: null,
+        session_id: sessionId,
+        cwd: '/w',
+        from_preset_id: null,
+        note: null,
+        started_at: seq * 100,
+        ended_at: null,
+      }) satisfies ChatSessionSegment
+    const c = at('c', 's1', 1)
+    const r = at('r', 's1', 3)
+    const other = at('o', 's2', 2)
+    const windows = new SessionWindows(() => [c, other, r])
+    windows.noteRendered(r, entry('u1', null), 'r:u1')
+    expect(windows.renderedUntimed(c, entry('u1', null))).toBe('r:u1')
+    expect(windows.renderedUntimed(c, entry('u2', null))).toBeUndefined()
+    expect(windows.renderedUntimed(other, entry('u1', null))).toBeUndefined()
+    windows.noteRendered(r, entry('t1', 150), 'r:t1')
+    expect(windows.renderedUntimed(c, entry('t1', 150))).toBeUndefined()
   })
 })
 
@@ -274,6 +315,44 @@ describe('ChatTimelineService with a session shared across segments', () => {
     expect(userItems(refreshed.items).map((item) => item.id)).toEqual(
       userItems(first.items).map((item) => item.id)
     )
+  })
+
+  it('does not duplicate native records without timestamps after a return', async () => {
+    const h = await createHarness()
+    h.bind(SESSION_C, 0)
+    h.write(SESSION_C, [userLine('u1', 'legacy', null), userLine('u2', 'legacy', null)])
+    const d = h.handoff(SESSION_D, SESSION_C, 100)
+    h.write(SESSION_D, [userLine('u1', 'different session', null)])
+    h.returnTo(d, SESSION_C, 200)
+    const page = await readAll(h.timeline(), h.nodeId, 5)
+    const users = userItems(page.items)
+    expect(users.filter((item) => item.text === 'legacy')).toHaveLength(2)
+    expect(users.filter((item) => item.text === 'different session')).toHaveLength(1)
+  })
+
+  it('streams untimed live appends under the return and renders each once after a reload', async () => {
+    const h = await createHarness()
+    h.bind(SESSION_C, 0)
+    h.write(SESSION_C, [userLine('u1', 'legacy', null)])
+    const timeline = h.timeline()
+    await timeline.subscribe(h.nodeId)
+    const d = h.handoff(SESSION_D, SESSION_C, 100)
+    await vi.advanceTimersByTimeAsync(1200)
+    const r = h.returnTo(d, SESSION_C, 200)
+    await vi.advanceTimersByTimeAsync(1200)
+    h.write(SESSION_C, [userLine('u9', 'after return', null)])
+    await vi.advanceTimersByTimeAsync(1200)
+
+    const streamed = userItems(
+      h.events.flatMap((event) => (event.type === 'chat_delta' ? event.items : []))
+    )
+    expect(
+      streamed.filter((item) => item.text === 'after return').map((item) => item.segment_id)
+    ).toEqual([r.id])
+    await timeline.unsubscribe(h.nodeId)
+    const reloaded = userItems((await readAll(timeline, h.nodeId, 5)).items)
+    expect(reloaded.filter((item) => item.text === 'legacy')).toHaveLength(1)
+    expect(reloaded.filter((item) => item.text === 'after return')).toHaveLength(1)
   })
 
   it('never replays the predecessor under a live return and tails only later entries', async () => {
