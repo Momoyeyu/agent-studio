@@ -3,6 +3,7 @@ import {
   Copy,
   Ellipsis,
   FolderOpen,
+  History,
   RotateCw,
   Settings2,
   Trash2,
@@ -37,6 +38,7 @@ export interface NodeActionsProps {
   isCompactHeader: boolean
   onOpenSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
+  onOpenHistory: (node: AgentNode) => void
   onDelete: (node: AgentNode) => void
 }
 
@@ -45,6 +47,7 @@ export const NodeActions = ({
   isCompactHeader,
   onOpenSettings,
   onHandoffNode,
+  onOpenHistory,
   onDelete,
 }: NodeActionsProps) => {
   const toast = useToast()
@@ -102,6 +105,9 @@ export const NodeActions = ({
               接力
             </DropdownMenuItem>
           )}
+          <DropdownMenuItem icon={<History />} onSelect={() => onOpenHistory(node)}>
+            会话历史
+          </DropdownMenuItem>
           <DropdownMenuItem icon={<Settings2 />} onSelect={() => onOpenSettings(node)}>
             节点设置…
           </DropdownMenuItem>

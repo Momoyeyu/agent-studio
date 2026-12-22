@@ -55,6 +55,7 @@ export const WorkspaceHeader = ({
         onMoveTask={dialogs.setMoveTaskId}
         onToggleReports={panels.toggleReportsPanel}
         onOpenNodeSettings={dialogs.setNodeSettingsNode}
+        onOpenNodeHistory={dialogs.setHistoryNode}
         onHandoffNode={dialogs.setHandoffNode}
         onDeleteNode={dialogs.setDeleteNode}
       />
