@@ -22,6 +22,7 @@ import {
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
+import { mergeChatItems } from '../../src/renderer/src/chat-merge.ts'
 import {
   type LocalChatEcho,
   reconcileChatEchoes,
@@ -105,7 +106,7 @@ const createHarness = async (brand: 'claude' | 'kimi' | 'codex' = 'claude') => {
     preset_id: presetId,
   })
   const events: StudioEvent[] = []
-  const timeline = new ChatTimelineService(service, (event) => events.push(event))
+  const timeline = new ChatTimelineService(service, (event) => events.push(structuredClone(event)))
   services.push(timeline)
 
   const transcriptPath = (sessionId: string, node: AgentNode = root) => {
@@ -642,7 +643,15 @@ describe('ChatTimelineService', () => {
     ])
     expect(deltaItems.some((i) => i.kind === 'assistant' && i.text === 'First reply.')).toBe(true)
     expect(deltaItems.some((i) => i.text.includes('<system-reminder>'))).toBe(false)
-    expect(new Set(deltaItems.map((i) => i.id)).size).toBe(deltaItems.length)
+    // The final marker updates the existing bubble after the initial history frame.
+    const replies = deltaItems.filter((i) => i.kind === 'assistant')
+    expect(replies.map((i) => i.turn_role)).toEqual(['process', 'final'])
+    expect(replies[1]?.id).toBe(replies[0]?.id)
+    expect(mergeChatItems([], deltaItems).map((i) => i.text)).toEqual([
+      firstPrompt,
+      'First reply.',
+      followPrompt,
+    ])
 
     const echoes: LocalChatEcho[] = [
       { local_id: 'e-1', text: firstPrompt, sent_at: base + 5, status: 'pending_sync' },
@@ -668,5 +677,76 @@ describe('ChatTimelineService', () => {
     expect(older.items[0]?.text).toBe('msg-20')
     await tick(1200)
     expect(events.filter((e) => e.type === 'chat_delta')).toEqual([])
+  })
+})
+
+describe('long and late chat histories', () => {
+  it('still reaches the first message after more than 1500 events and a live reply', async () => {
+    const { root, timeline, transcriptPath, bindSession } = await createHarness()
+    const file = transcriptPath(SESSION_A, bindSession(SESSION_A))
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      Array.from({ length: 3000 }, (_, i) => claudeUser(`u${i}`, `line ${i}`)).join('')
+    )
+    let page = (await timeline.subscribe(root.id)).page
+    const seen = [...page.items]
+    appendFileSync(
+      file,
+      `${JSON.stringify({
+        type: 'assistant',
+        uuid: 'end',
+        timestamp: TS,
+        message: { role: 'assistant', content: 'complete', stop_reason: 'end_turn' },
+      })}\n`
+    )
+    await tick(1100)
+    while (page.has_more) {
+      const cursor = page.oldest_seq
+      page = await timeline.history(root.id, cursor ?? undefined, 90)
+      expect(page.items.length).toBeGreaterThan(0)
+      expect(page.oldest_seq).toBeLessThan(cursor!)
+      seen.unshift(...page.items)
+    }
+    expect(seen.map((i) => i.text)).toEqual(Array.from({ length: 3000 }, (_, i) => `line ${i}`))
+    expect((await timeline.history(root.id, undefined, 1)).items[0]).toMatchObject({
+      text: 'complete',
+      turn_role: 'final',
+    })
+  })
+
+  it('advances past oversized lines, including windows containing only their newline', async () => {
+    const { root, timeline, transcriptPath, bindSession } = await createHarness()
+    const file = transcriptPath(SESSION_A, bindSession(SESSION_A))
+    mkdirSync(dirname(file), { recursive: true })
+    const ignored = JSON.stringify({ type: 'internal', data: 'x'.repeat(9 * 1024 * 1024) })
+    writeFileSync(file, `${claudeUser('a', 'earliest') + ignored}\n${claudeUser('b', 'newest')}`)
+    let page = (await timeline.subscribe(root.id)).page
+    const items = [...page.items]
+    for (let i = 0; i < 4 && page.has_more; i += 1) {
+      page = await timeline.history(root.id, page.oldest_seq ?? undefined, 50)
+      items.unshift(...page.items)
+    }
+    expect(items.map((i) => i.text)).toEqual(['earliest', 'newest'])
+    expect(page.has_more).toBe(false)
+  })
+
+  it('sends a usable cursor when the transcript appears after subscribing', async () => {
+    const { root, timeline, events, transcriptPath, bindSession } = await createHarness()
+    const file = transcriptPath(SESSION_A, bindSession(SESSION_A))
+    expect((await timeline.subscribe(root.id)).page.items).toHaveLength(0)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(
+      file,
+      Array.from({ length: 135 }, (_, i) => claudeUser(`late-${i}`, `row ${i}`)).join('')
+    )
+    await tick(1200)
+    const delta = events.find((e) => e.type === 'chat_delta' && e.items.length > 0)
+    if (delta?.type !== 'chat_delta') throw Error('missing initial delta')
+    expect(delta.items).toHaveLength(50)
+    expect(delta.history).toEqual({ has_more: true, oldest_seq: delta.items[0]?.seq })
+    const older = await timeline.history(root.id, delta.history?.oldest_seq ?? undefined, 100)
+    expect(older.items).toHaveLength(85)
+    expect(older.items[0]?.text).toBe('row 0')
   })
 })

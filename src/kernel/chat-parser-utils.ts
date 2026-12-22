@@ -12,7 +12,7 @@ import { type OutgoingStudioHint, parseOutgoingStudioCommand } from './chat-outg
 export { type OutgoingStudioHint, parseOutgoingStudioCommand } from './chat-outgoing-command.ts'
 
 export const MAX_LINE_BYTES = 512 * 1024
-export const MAX_PARTIAL_BYTES = 256 * 1024
+export const MAX_PARTIAL_BYTES = MAX_LINE_BYTES
 export const MAX_FIELD_BYTES = 32 * 1024
 export const MAX_OUTPUT_LINES = 200
 export const READ_WINDOW_BYTES = 2 * 1024 * 1024
@@ -101,7 +101,7 @@ export const capField = (
   const originalBytes = Buffer.byteLength(raw, 'utf8')
   if (originalBytes <= maxBytes) return { text: raw, truncated: false, originalBytes }
   return {
-    text: `${utf8Slice(raw, maxBytes)}\n…[内容过长已截断]`,
+    text: `${utf8Slice(raw, maxBytes - Math.floor(maxBytes / 4))}\n…[中间内容过长已截断]…\n${utf8Slice(raw, Math.floor(maxBytes / 4), true)}`,
     truncated: true,
     originalBytes,
   }

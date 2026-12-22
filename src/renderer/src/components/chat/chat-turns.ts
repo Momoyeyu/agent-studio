@@ -147,8 +147,16 @@ const foldSettledWork = (entries: readonly ChatTimelineEntry[]): ChatTurnBlock[]
     }
     span = []
   }
-  for (const entry of entries) {
-    if (isFoldableWorkEntry(entry)) {
+  // A tail can start after the turn marker, or end before a separate completion
+  // event. Keep the trailing reply readable even when it still says "process".
+  let replyStart = entries.length
+  while (replyStart > 0) {
+    const entry = entries[replyStart - 1]
+    if (entry?.kind !== 'item' || entry.item.kind !== 'assistant') break
+    replyStart -= 1
+  }
+  for (const [index, entry] of entries.entries()) {
+    if (index < replyStart && isFoldableWorkEntry(entry)) {
       span.push(entry)
       continue
     }
