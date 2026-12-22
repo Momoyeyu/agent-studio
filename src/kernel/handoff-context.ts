@@ -56,7 +56,13 @@ export const getHandoffContext = (
         /(?:^|\n)(?:Brief if needed: |- 交接摘要：)\x60([^\x60\n]+handoff\.md)\x60/.exec(
           message.body
         )
-      if (match?.[1]) previousBrief = resolve(node.cwd, match[1])
+      if (match?.[1]) {
+        const relativeToStorage = message.body.includes(
+          '` under task.storage_dir (studio whoami --json)'
+        )
+        const base = relativeToStorage ? db.getTask(node.task_id)?.storage_dir : node.cwd
+        if (base) previousBrief = resolve(base, match[1])
+      }
       continue
     }
     const text = excerpt(redactImageData(message.body), 640)

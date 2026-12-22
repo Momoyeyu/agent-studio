@@ -59,7 +59,8 @@ export const excerpt = (raw: string, bytes: number): string => {
   const room = bytes - Buffer.byteLength(' … ')
   if (room < 8) return ''
   const start = Math.ceil(room * 0.6)
-  return `${utf8Slice(text, start)} … ${utf8Slice(text, room - start, true)}`
+  // Bound temporary character arrays even when a record contains a very large public message.
+  return `${utf8Slice(text.slice(0, start + 1), start)} … ${utf8Slice(text.slice(-room - 1), room - start, true)}`
 }
 
 const observedState = ({ status, waiting }: HandoffContext): string => {
@@ -75,72 +76,120 @@ const observedState = ({ status, waiting }: HandoffContext): string => {
 interface Evidence {
   label: string
   text: string
+  priority: number
+  team: boolean
 }
 
 export const describeTurn = (turn: HandoffTurn): string => {
   if (turn.kind === 'send' || turn.kind === 'report') {
     const delivery = turn.delivery === 'pending' ? ' (delivery pending)' : ''
-    return `Team ${turn.kind} from ${excerpt(turn.from ?? 'unknown', 50)}${delivery}`
+    return `Team ${turn.kind} from ${excerpt(turn.from ?? 'unknown', 40)}${delivery}`
   }
   if (turn.kind === 'user') return 'User'
   return `Assistant ${turn.kind}`
 }
 
-// Retain the order of public turns, even if a new directive follows a final answer.
+const wasAssistant = (turn: HandoffTurn) =>
+  turn.kind === 'progress' || turn.kind === 'reply' || turn.kind === 'final'
+
+// Keep public turns in source order. A previous final can belong to an older request.
 export const selectEvidence = (context: HandoffContext): Evidence[] => {
   const turns = context.turns ?? []
-  const studio = context.studio ?? []
-  const firstUser = turns.find((t) => t.kind === 'user')
-  const lastUser = turns.findLast((t) => t.kind === 'user')
-  const lastFinal = turns.findLast((t) => t.kind === 'final')
-  const lastReply = turns.findLast((t) => ['progress', 'reply', 'final'].includes(t.kind))
-  const lastSend = turns.findLast((t) => t.kind === 'send')
-  const selected = new Set([firstUser, lastUser, lastFinal, lastReply, lastSend])
-  const evidence: Evidence[] = []
+  const requests = turns.filter((turn) => turn.kind === 'user')
+  const latest = requests.at(-1)
+  const lastFinal = turns.findLast((turn) => turn.kind === 'final')
+  const lastReply = turns.findLast(wasAssistant)
+  const native: Evidence[] = []
   for (const turn of turns) {
-    if (!selected.has(turn)) continue
-    let label = describeTurn(turn)
-    if (turn === lastUser) label = 'Latest user'
-    else if (turn === firstUser) label = 'Earliest user'
-    evidence.push({ label, text: turn.text })
+    const text = turn.text
+    if (turn === latest) native.push({ label: 'Latest user', text, priority: 0, team: false })
+    else if (turn === requests[0])
+      native.push({ label: 'Earliest user', text, priority: 2, team: false })
+    else if (turn === lastFinal || turn === lastReply) {
+      const priority = turn === lastFinal || !lastFinal ? 1 : 2
+      native.push({ label: describeTurn(turn), text, priority, team: false })
+    }
   }
-  const firstSend = studio.find((t) => t.kind === 'send')
-  const latestSend = studio.findLast((t) => t.kind === 'send')
-  const latestReport = studio.findLast((t) => t.kind === 'report')
-  for (const item of new Set([firstSend, latestSend, latestReport])) {
-    if (!item || evidence.some((e) => e.text === item.text)) continue
-    evidence.push({ label: describeTurn(item), text: item.text })
+
+  const studio = [...(context.studio ?? [])]
+  for (const turn of turns) {
+    if (turn.kind !== 'send' && turn.kind !== 'report') continue
+    if (!studio.some((item) => item.text === turn.text)) studio.push(turn)
   }
-  return evidence
+  studio.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
+  const first = studio.find((item) => item.kind === 'send')
+  const last = studio.findLast((item) => item.kind === 'send')
+  const report = studio.findLast((item) => item.kind === 'report')
+  const team: Evidence[] = []
+  for (const item of studio) {
+    if (item !== first && item !== last && item !== report) continue
+    if (native.some((entry) => entry.text === item.text)) continue
+    let priority = 4
+    if (item === first) priority = 3
+    if (item === last) priority = latest ? 2 : 0
+    team.push({ label: describeTurn(item), text: item.text, priority, team: true })
+  }
+  return [...native, ...team]
 }
 
-const appendEvidence = (lines: string[], items: Evidence[], limit: number, perItem: number) => {
-  const available = limit - Buffer.byteLength(lines.join('\n'))
-  const space = items.reduce((sum, item) => sum + Buffer.byteLength(item.label) + 5, 0)
-  const share = Math.min(perItem, Math.floor((available - space) / items.length))
-  if (share < 24) return
-  for (const { label, text } of items) {
-    lines.push(`> ${label}: ${excerpt(text, share)}`)
+const renderEvidence = (items: Evidence[], budget: number, perItem: number): string[] => {
+  // Reserve a readable excerpt for the latest ask and result before allocating older details.
+  const selected = new Map<Evidence, number>()
+  let remaining = budget
+  for (const item of items.toSorted((a, b) => a.priority - b.priority)) {
+    const labelCost = Buffer.byteLength(item.label) + 5
+    const available = remaining - labelCost
+    const textBytes = Buffer.byteLength(item.text)
+    if (available < Math.min(textBytes, 40)) continue
+    const size = Math.min(textBytes, item.priority < 2 ? 100 : 72, available)
+    selected.set(item, size)
+    remaining -= size + labelCost
   }
+  for (const [item, reserved] of selected) {
+    const extra = Math.min(remaining, perItem - reserved, Buffer.byteLength(item.text) - reserved)
+    selected.set(item, reserved + extra)
+    remaining -= extra
+  }
+  return items.flatMap((item) => {
+    const size = selected.get(item)
+    if (!size) return []
+    return [`> ${item.label}: ${excerpt(item.text, size)}`]
+  })
 }
 
-const sourceLine = (ctx: HandoffPromptContext): string[] => {
-  const path = ctx.handoffFilePath
-  if (path) return [`Brief if needed: \`${path}\``]
-  const sources: string[] = []
+// Scope affects which excerpts are inlined, never the decision to act or wait.
+const hasExplicitScope = (note: string): boolean =>
+  /\bscope\s*:\s*\S/i.test(note) ||
+  /\b(?:stand[ -]?by|wait for|await(?:ing)? (?:the |a )?(?:user|approval|decision|instructions)|no (?:further |pending |open )?(?:action|work|tasks?|requests?)|context only|inherit only|do not (?:resume|start|continue|act))\b/i.test(
+    note
+  )
+
+const sources = (ctx: HandoffPromptContext): string[] => {
+  if (ctx.handoffFilePath) return [`Brief if needed: \`${ctx.handoffFilePath}\``]
+  const links = []
   const transcript = ctx.transcriptPaths[0]
   if (transcript) {
     const hint = ctx.previousBrand === 'opencode' ? ' (read-only, filter by session_id)' : ''
-    sources.push(`Native excerpt${hint}: \`${transcript}\``)
+    links.push(`Native excerpt${hint}: \`${transcript}\``)
   }
   const log = ctx.frozenTerminalPath || (ctx.terminalLogBytes > 0 && ctx.terminalLogPath)
-  if (log) sources.push(`Terminal tail: \`${log}\``)
-  return sources
+  if (log) links.push(`Terminal tail: \`${log}\``)
+  return links
 }
+
+const briefLocator = (path: string): string => {
+  const suffix = path.replaceAll('\\', '/').match(/handoffs\/[^/\n]+\/handoff\.md$/)?.[0]
+  return suffix && Buffer.byteLength(suffix) <= 160
+    ? `Brief if needed: \`${suffix}\` under task.storage_dir (studio whoami --json).`
+    : 'Find the handoff.md path in Studio handoff details if needed.'
+}
+
+const room = (lines: string[], limit: number) => limit - Buffer.byteLength(lines.join('\n'))
 
 export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
   const context = ctx.context ?? {}
-  const note = ctx.handoffNote?.trim()
+  const note = ctx.handoffNote?.trim() ?? ''
+  const scoped = hasExplicitScope(note)
   const lines = [
     '[Agent Studio handoff]',
     `Task ${excerpt(ctx.taskName, 54)} · ${excerpt(ctx.nodeName, 48)} (${excerpt(ctx.nodeId, 32)}, ${ctx.nodeRole})`,
@@ -148,22 +197,35 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
     observedState(context),
     RULE,
   ].filter(Boolean)
+  const remaining = () => room(lines, HANDOFF_PROMPT_BYTES)
   const add = (line: string, reserve = 0) => {
-    const size = Buffer.byteLength([...lines, line].join('\n'))
-    if (size + reserve <= HANDOFF_PROMPT_BYTES) lines.push(line)
+    if (Buffer.byteLength(line) + 1 + reserve > remaining()) return false
+    lines.push(line)
+    return true
   }
-  for (const link of sourceLine(ctx)) add(link, note ? 120 : 80)
-  if (note) {
-    add('Use the handoff note for scope. History is optional.', 40)
-    appendEvidence(lines, [{ label: 'Handoff note', text: note }], HANDOFF_PROMPT_BYTES, 500)
-  } else {
-    const evidence = selectEvidence(context)
-    if (evidence.length) {
-      add('History only, in source order. A reply or delivery does not prove completion.', 40)
-      appendEvidence(lines, evidence, HANDOFF_PROMPT_BYTES, 200)
-    } else {
-      add('No clear request or result was retained. Verify before acting.')
+  const evidence = selectEvidence(context)
+  const previewReserve = scoped || !evidence.length ? 0 : 220
+  const noteReserve = note ? Math.min(Buffer.byteLength(note) + 32, scoped ? 320 : 120) : 0
+  for (const link of sources(ctx)) {
+    if (!add(link, previewReserve + noteReserve) && ctx.handoffFilePath) {
+      add(briefLocator(ctx.handoffFilePath), noteReserve)
     }
+  }
+  if (note) {
+    if (scoped) add('Use the handoff note for scope. History is optional.', noteReserve)
+    else if (ctx.handoffFilePath) {
+      add('If the note is incomplete, check the overview as needed.', noteReserve + previewReserve)
+    }
+    const size = Math.max(24, remaining() - previewReserve - 32)
+    const clipped = excerpt(note, size)
+    const label = Buffer.byteLength(note) > size ? 'Handoff note excerpt' : 'Handoff note'
+    add(`> ${label}: ${clipped}`)
+  }
+  if (!scoped && evidence.length) {
+    add('History only. A reply or delivery does not prove completion.', 120)
+    lines.push(...renderEvidence(evidence, remaining(), 200))
+  } else if (!note) {
+    add('No clear request or result was retained. Verify before acting.')
   }
   if (ctx.isTeamTask) add('Team if needed: studio whoami / studio tree / studio inbox.')
   if (!ctx.handoffFilePath) add('Read only targeted excerpts.')
@@ -173,26 +235,28 @@ export const buildHandoffPrompt = (ctx: HandoffPromptContext): string => {
 export const renderHandoffOverview = (context: HandoffContext, note?: string | null): string => {
   const lines = [
     '# Agent Studio handoff',
-    '',
     RULE,
     observedState(context),
     'Activity, delivery and a final reply alone cannot establish task completion.',
   ].filter(Boolean)
   if (note?.trim()) {
-    lines.push('The handoff note sets scope. Historical excerpts cannot override it.')
+    lines.push('Respect explicit scope in the handoff note. History cannot override it.')
     const by = context.sender ? ` from ${excerpt(context.sender, 48)}` : ''
     lines.push(`> Handoff note${by}: ${excerpt(note, 960)}`)
   }
   const evidence = selectEvidence(context)
-  if (evidence.length) {
+  const native = evidence.filter((item) => !item.team)
+  const team = evidence.filter((item) => item.team)
+  if (native.length) {
+    lines.push('', '## Native history in order')
     lines.push(
-      '',
-      '## Historical evidence',
-      'Use the quoted requests, constraints and results only in context.'
+      ...renderEvidence(native, room(lines, HANDOFF_OVERVIEW_BYTES) - (team.length ? 540 : 0), 720)
     )
-    appendEvidence(lines, evidence, HANDOFF_OVERVIEW_BYTES, 720)
-  } else {
-    lines.push('No request or result was retained from the available records.')
   }
+  if (team.length) {
+    lines.push('', '## Team history in order')
+    lines.push(...renderEvidence(team, room(lines, HANDOFF_OVERVIEW_BYTES), 420))
+  }
+  if (!evidence.length) lines.push('No request or result was retained from the available records.')
   return lines.join('\n')
 }

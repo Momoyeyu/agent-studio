@@ -36,12 +36,16 @@ export interface DigestInput {
 
 const HEAD_BYTES = 512 * 1024
 const MAX_FILES = 3
-const ARTIFACT_MARKER = /^\[Agent Studio (?:handoff|会话接力)\]/i
+const ARTIFACT_MARKER = /^\[Agent Studio (?:(?:session )?handoff|会话接力)\]/i
 const HOUSEKEEPING =
   /^(?:# AGENTS\.md instructions for |<(?:environment_context|system-reminder|user_instructions|permissions instructions|INSTRUCTIONS|turn_aborted|task-notification|local-command|command-|system_instruction|developer_instructions|tools|skill)(?:\b|>)|\[studio\] From\b)/i
 
 export const isHandoffNoise = (text: string): boolean =>
-  !text || ARTIFACT_MARKER.test(text) || HOUSEKEEPING.test(text) || isCompactContinuationText(text)
+  !text ||
+  ARTIFACT_MARKER.test(text) ||
+  HOUSEKEEPING.test(text) ||
+  /^\[Request interrupted by user(?: for tool use)?\]$/i.test(text) ||
+  isCompactContinuationText(text)
 
 const publicText = (raw: string): string =>
   redactImageData(raw)
@@ -76,12 +80,13 @@ const toTurns = (items: ParsedChatItem[]): HandoffTurn[] => {
       continue
     }
     const kind = item.turnRole === 'process' ? 'progress' : (item.turnRole ?? 'reply')
+    const clipped = excerpt(text, 1600)
     const previous = lastById.get(item.sourceId)
-    if (previous && previous === turns.at(-1) && previous.text === excerpt(text, 1600)) {
+    if (previous && previous === turns.at(-1) && previous.text === clipped) {
       if (kind === 'final') previous.kind = 'final'
       continue
     }
-    const turn = { kind, text: excerpt(text, 1600), at } satisfies HandoffTurn
+    const turn = { kind, text: clipped, at } satisfies HandoffTurn
     lastById.set(item.sourceId, turn)
     turns.push(turn)
   }
@@ -116,12 +121,23 @@ const parseLine = (brand: string, parser: ChatBrandParser, line: string): Parsed
       if (payload.type !== 'message') return []
       if (payload.recipient && payload.recipient !== 'all') return []
       if (payload.phase === 'analysis') return []
-      const content = publicParts(payload.content)
+      const content = publicText(publicParts(payload.content))
       if (!content) return []
       payload.content = excerpt(content, MAX_LINE_BYTES / 2)
       return parser.parseLine(JSON.stringify(record))
     }
     if (record.type !== 'event_msg' || payload.phase === 'analysis') return []
+    if (payload.type === 'user_message' || payload.type === 'agent_message') {
+      const message = publicText(asString(payload.message))
+      const { type, phase } = payload
+      return parser.parseLine(
+        JSON.stringify({
+          type: 'event_msg',
+          timestamp: record.timestamp,
+          payload: { type, phase, message: excerpt(message, MAX_LINE_BYTES / 2) },
+        })
+      )
+    }
   }
   if (brand === 'agy' && record.type === 'PLANNER_RESPONSE' && !record.content) {
     record.content = asString(record.response) || publicParts(record.parts)
@@ -130,7 +146,7 @@ const parseLine = (brand: string, parser: ChatBrandParser, line: string): Parsed
   if (brand === 'claude' && Buffer.byteLength(line) > MAX_LINE_BYTES) {
     const message = asObject(record.message)
     if (!message) return []
-    message.content = excerpt(publicParts(message.content), MAX_LINE_BYTES / 2)
+    message.content = excerpt(publicText(publicParts(message.content)), MAX_LINE_BYTES / 2)
     return parser.parseLine(JSON.stringify(record))
   }
   if (['codex', 'claude', 'agy', 'gemini', 'qwen', 'kimi'].includes(brand)) {
