@@ -213,6 +213,23 @@ case "$1" in --version) echo '2.1.0';; *) echo '--effort <low|max>';; esac`
     expect((await readTrustedHelp('claude'))?.effort_levels).toEqual(['low', 'max'])
   })
 
+  it('reads a large offline catalog in an existing, empty Codex home', async () => {
+    const catalog = join(bin, 'models.json')
+    const entry = {
+      slug: 'sample-model',
+      description: 'a'.repeat(1_000_000),
+      supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }],
+    }
+    writeFileSync(catalog, JSON.stringify({ models: [entry] }))
+    installCli(
+      'codex',
+      `case "$1" in --version) echo '0.179.0';; debug) test -d "$CODEX_HOME" || exit 1; cat '${catalog}';; *) echo 'Usage: codex';; esac`
+    )
+    const facts = await readTrustedHelp('codex', { refresh: true })
+    expect(facts?.models).toEqual([{ id: 'sample-model', effort_levels: ['low', 'high'] }])
+    expect(facts?.unavailable).toEqual([])
+  })
+
   it('reads Codex per-model levels offline in an isolated CODEX_HOME, or reports them unavailable', async () => {
     const models = JSON.stringify([
       { slug: 'gpt-x', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'ultra' }] },

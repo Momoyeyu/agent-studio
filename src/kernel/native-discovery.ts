@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isNativeLaunchValue } from '../shared/native-controls.ts'
@@ -23,6 +23,8 @@ export interface TrustedHelpFacts {
 const HELP_TIMEOUT_MS = 5_000
 const CATALOG_TIMEOUT_MS = 10_000
 const OUTPUT_CAP_BYTES = 512 * 1024
+// The offline model catalog includes large descriptions that we discard after parsing.
+const CATALOG_CAP_BYTES = 4 * 1024 * 1024
 const MAX_MODELS = 200
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -145,7 +147,8 @@ const runTrusted = (
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
-  timeout: number
+  timeout: number,
+  maxBuffer = OUTPUT_CAP_BYTES
 ) =>
   new Promise<string>((resolve) => {
     // npm shims on Windows are batch files, which only cmd.exe can run; the path comes from PATH.
@@ -159,13 +162,13 @@ const runTrusted = (
           cwd,
           timeout,
           killSignal: 'SIGKILL',
-          maxBuffer: OUTPUT_CAP_BYTES,
+          maxBuffer,
           windowsHide: true,
           windowsVerbatimArguments: isBatch,
           encoding: 'utf8',
         },
         (error, stdout, stderr) =>
-          resolve(error ? '' : String(stdout || stderr || '').slice(0, OUTPUT_CAP_BYTES))
+          resolve(error ? '' : String(stdout || stderr || '').slice(0, maxBuffer))
       )
     } catch {
       resolve('')
@@ -203,6 +206,8 @@ const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot 
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'studio-cli-help-')))
   try {
     const env = isolatedEnv(home, path)
+    // Codex requires an explicitly supplied home to exist, even for offline metadata.
+    if (brand === 'codex' && env.CODEX_HOME) mkdirSync(env.CODEX_HOME, { mode: 0o700 })
     const help = await runTrusted(binary, ['--help'], env, home, HELP_TIMEOUT_MS)
     if (!help.trim()) return null
     const effort = nativeCapabilitiesFor(brand)?.effort
@@ -216,7 +221,7 @@ const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot 
     const catalog = MODEL_CATALOGS[brand]
     if (catalog) {
       facts.models = parseCodexModels(
-        await runTrusted(binary, catalog.args, env, home, CATALOG_TIMEOUT_MS)
+        await runTrusted(binary, catalog.args, env, home, CATALOG_TIMEOUT_MS, CATALOG_CAP_BYTES)
       )
       if (!facts.models) {
         facts.unavailable.push({
