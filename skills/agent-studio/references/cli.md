@@ -74,7 +74,7 @@ studio inbox           # Recent messages sent to you; marks them read
 ```bash
 studio status                      # Your own status
 studio status children             # Direct reports: liveness, unread count, pending interactions
-studio status @worker              # Adds pending_interaction: [等待交互: <label>] / [已上报用户: <label>] — <reason>
+studio status @worker              # Adds [Waiting for input: <label>] or [Escalated to user: <label>] and the reason
 
 studio peek <target> [--lines 60]  # Live headless xterm viewport (preserves TUI layout; alias: tail)
 ```
@@ -123,22 +123,23 @@ studio interrupt @worker --message "Stop exploring X; implement Y first."
 
 Acts only on busy nodes; idle nodes get no extra keystrokes. Bare `studio interrupt` sends the CLI's stop keys (`Esc`, or double `Esc` on OpenCode) to halt the current turn. With `--message`, it uses the CLI's native capability to deliver the correction immediately — steering into the running turn (`Ctrl+S` on Kimi Code, `Enter` on Qwen Code) or stopping the turn first (`Esc`, or double `Esc` on OpenCode) — and prints the actual outcome (`Steered`, `Interrupted`, `was idle`, `already idle`, `Queued`, `Skipped`, `Interrupt sent … still busy`, `Interrupt failed`, or `not running`).
 
-## Handoff (接力)
+## Handoff
 
 ```bash
 # Hand off your own session (e.g. when context is nearly full or you want a fresh CLI)
 studio handoff
-studio handoff --note "Finished schema; next run pnpm test and report to parent"
+studio handoff --note "Finish the migration. Schema complete. Run pnpm test and report to the parent."
 studio handoff --preset codex --model gpt-5 --mode full-access
 
 # Hand off or switch a descendant node (defaults to handoff)
-studio switch @worker --preset codex --note "Stuck on TUI prompt; continue in Codex"
+studio switch @worker --preset codex --note "Migration verified. No open requests. Stand by."
 studio switch self --preset claude
 studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> descendant only)
 ```
 
 - Both commands accept `--preset <id>`, `--model <m>`, `--mode <mode>`, `--session-id <id>`, and `--note "..."`. Omit `--preset` to keep the node's current CLI and start a fresh session.
-- Handoff writes `.agent-studio/tasks/<task-id>/handoffs/<ts>-<node-id>/handoff.md` (plus a terminal snapshot) and starts the new session with a short prompt pointing at that file. It refuses nodes that have no prior session, terminal log, or messages yet.
+- Studio saves `handoff.md` in the task's storage directory and includes a terminal snapshot when available. Follow the path in the prompt, which also works for relocated tasks and older workspaces. Handoff requires an existing session, terminal log, or message.
+- A note is optional. Include the goal, what was verified, any work in progress, remaining requests and the relevant file or decision. A completed assignment can simply say "Complete. No outstanding requests." Use the short prompt first and consult only the missing evidence. Check running work before starting it again.
 - **Permissions & guardrails:**
   - Agents can only target `self` or their own descendants — never ancestors, the root leader (unless you are the root leader targeting `self`), or siblings.
   - `studio handoff` always hands off `self`. Bare self-switching (`studio switch self --no-handoff`) is rejected so an agent never silently drops its own context; only the desktop user or a leader targeting a descendant can use `--no-handoff`.

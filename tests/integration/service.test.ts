@@ -604,11 +604,13 @@ describe('StudioService interaction escalation state', () => {
         root.id
       )
       expect(escalated.escalated_to_user).toBe(true)
+      expect(escalated.label).toBe('Workspace trust')
+      expect(service.getInteraction(worker.id)?.label).toBe(initial?.label)
       expect(escalated.escalation_note).toBe('请确认是否信任该目录')
 
       const escalationsBefore = db
         .listMessages(task.id, worker.id)
-        .filter((m) => m.body.includes('[交互上报用户]')).length
+        .filter((m) => m.body.includes('[interaction:escalated]')).length
       expect(escalationsBefore).toBe(1)
 
       const moved = detectInteractivePrompt(trustScreen(2), { preRendered: true })

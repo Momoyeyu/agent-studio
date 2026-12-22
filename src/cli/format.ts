@@ -36,7 +36,7 @@ export const printTree = (taskName: string, nodes: AgentNode[]) => {
 }
 
 export const formatInteraction = (interaction: NodeInteractionState): string => {
-  const tag = interaction.escalated_to_user ? '已上报用户' : '等待交互'
+  const tag = interaction.escalated_to_user ? 'Escalated to user' : 'Waiting for input'
   const note = interaction.escalation_note ? ` — ${interaction.escalation_note}` : ''
   return `[${tag}: ${interaction.label}]${note}`
 }

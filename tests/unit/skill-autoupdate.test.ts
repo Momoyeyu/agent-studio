@@ -216,6 +216,42 @@ describe('Skill & CLI shim automatic runtime sync', () => {
     ).toContain(isolatedClaudeConfig.replaceAll('\\', '/'))
   })
 
+  it('ships English instructions and only discovers real configuration directories', () => {
+    const config = join(root, 'profiles', 'name=dev')
+    const presets = [
+      makePreset({
+        command: 'codex',
+        base_preset_id: 'codex',
+        args: [
+          '-c',
+          'model_reasoning_effort="max"',
+          '--config=features.plan=true',
+          '--config-dir',
+          config,
+        ],
+      }),
+      makePreset({ command: '/bin/sh', args: ['-c', 'exec an-example', '--config-dir', 'unused'] }),
+    ]
+    const { targets } = getAgentStudioSkillStatus(home, presets, cliEntry, binDir)
+    expect(targets).toContain(join(config, 'skills', 'agent-studio', 'SKILL.md'))
+    expect(targets.join('\n')).not.toMatch(
+      /model_reasoning_effort|features\.plan|exec an-example|unused/
+    )
+
+    syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
+    for (const path of [
+      '.agents/skills/agent-studio/SKILL.md',
+      '.agents/skills/agent-studio/references/cli.md',
+      '.agents/skills/agent-studio/references/supervision.md',
+      '.claude/commands/agent-studio.md',
+      '.gemini/commands/agent-studio.toml',
+    ]) {
+      const instructions = readFileSync(join(home, path), 'utf8')
+      expect(instructions).not.toMatch(/\p{Script=Han}/u)
+      expect(instructions).toContain('studio report --user')
+    }
+  })
+
   it('performs zero disk writes when a second sync finds identical content', () => {
     const first = syncAgentStudioRuntime({ home, binDir, cliEntryPath: cliEntry })
     expect(first.auto_updated).toBe(true)

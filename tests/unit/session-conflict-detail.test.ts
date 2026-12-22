@@ -157,7 +157,7 @@ describe('K4 owner conflict detail formatting', () => {
         .listMessages(root.task_id, root.id)
         .find((m) => m.body.includes('[session_issue:owner_conflict]'))
       expect(notice?.body).toContain(detail)
-      expect(notice?.body).not.toContain('当前属主：Fallback')
+      expect(notice?.body).not.toContain('current owner: Fallback')
     } finally {
       db.close()
     }

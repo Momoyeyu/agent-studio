@@ -211,18 +211,21 @@ export const formatLineRange = (startLine: number, endLine: number): string =>
 export const formatCommentLocation = (draft: DiffCommentDraft): string => {
   const range = formatLineRange(draft.start_line, draft.end_line)
   if (draft.side === 'left') {
-    return `\`${draft.path}\`（已删除行 ${range}）`
+    const label = draft.start_line === draft.end_line ? 'deleted line' : 'deleted lines'
+    return `\`${draft.path}\` (${label} ${range})`
   }
   return `\`${draft.path}:${range}\``
 }
 
 export const REVIEW_MESSAGE_HEADER =
-  '请根据以下代码审阅意见修改（只修改代码，先不要提交或推送，完成后汇报改动）：'
+  'Address the review comments below. Make code changes only. Do not commit or push. Report what you changed.'
 
 export const buildReviewCommentsMessage = (drafts: readonly DiffCommentDraft[]): string => {
   const sections = drafts.map((draft, index) => {
-    const note = draft.stale ? '\n（提示：代码已更新，行号可能漂移，请结合下方片段定位。）' : ''
-    const body = draft.body.trim() || '请检查此处代码。'
+    const note = draft.stale
+      ? '\nThe code has changed. Line numbers may have shifted. Use the excerpt to locate the code.'
+      : ''
+    const body = draft.body.trim() || 'Review this code.'
     const excerpt = draft.excerpt.trimEnd()
     const snippet = excerpt ? `\n\`\`\`diff\n${excerpt.replaceAll('```', '` ` `')}\n\`\`\`` : ''
     return `### ${index + 1}. ${formatCommentLocation(draft)}${note}\n${body}${snippet}`
@@ -236,12 +239,12 @@ export const isMessageNearLimit = (bytes: number, limit = DIFF_MESSAGE_SOFT_LIMI
   bytes >= Math.floor(limit * DIFF_MESSAGE_WARN_RATIO)
 
 export const buildCommitOrPrInstruction = (branch?: string | null): string => {
-  const branchHint = branch ? `（当前分支 \`${branch}\`）` : ''
+  const branchHint = branch ? ` on branch \`${branch}\`` : ''
   return [
-    `请检查并整理当前工作区的改动${branchHint}：`,
-    '1. 确认改动无误后创建清晰的 git commit（如已有未推送提交可一并检查）。',
-    '2. 若当前分支尚未关联 PR，请推送分支并创建 PR；若已有 PR，请常规推送更新。',
-    '3. 不要强推（--force），不要改动或丢弃与本任务无关的文件，不要合并到主干。',
-    '4. 完成后汇报 commit SHA 与 PR 链接。',
+    `Review the current workspace changes${branchHint}.`,
+    '1. Check the changes and any unpushed commits. Commit the verified changes with a clear message.',
+    '2. Push the branch to update its PR, or create a PR if there is none.',
+    '3. Do not force-push (--force), alter or discard unrelated work, or merge into the main branch.',
+    '4. Report the commit SHA and PR link.',
   ].join('\n')
 }

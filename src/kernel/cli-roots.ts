@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
+import { isInterpreterCommand } from '../shared/session-command-scan.ts'
 import type { CommandPreset } from '../shared/types.ts'
 
 const SIMPLE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/
@@ -52,6 +53,7 @@ const pushUnique = (list: string[], value: string | null | undefined) => {
 }
 
 const extractSubcommandAndConfigDirs = (
+  executable: string,
   args: string[],
   home: string
 ): { subcommand: string | null; configDirs: string[] } => {
@@ -68,9 +70,13 @@ const extractSubcommandAndConfigDirs = (
     if (arg.startsWith('-')) {
       const eq = arg.indexOf('=')
       const flag = eq === -1 ? arg : arg.slice(0, eq)
+      // A shell's -c payload and the following script arguments are not config paths.
+      if (flag === '-c' && isInterpreterCommand(executable)) break
       if (CONFIG_ARG_FLAGS.has(flag)) {
         const value = eq === -1 ? args[++i] : arg.slice(eq + 1)
         const trimmed = value?.trim()
+        // Codex and its wrappers also accept inline overrides such as -c key=value.
+        if ((flag === '-c' || flag === '--config') && /^[\w.-]+\s*=/.test(trimmed ?? '')) continue
         if (trimmed) {
           const full = resolveFrom(trimmed, process.cwd(), home)
           pushUnique(
@@ -129,7 +135,12 @@ export const resolvePresetHomeRoots = (
   const wrapperRoots: string[] = []
   const roots: string[] = []
 
-  const { subcommand, configDirs } = extractSubcommandAndConfigDirs(preset?.args ?? [], home)
+  const wrapperName = basename(preset?.command ?? '').replace(/\.[^.]+$/, '')
+  const { subcommand, configDirs } = extractSubcommandAndConfigDirs(
+    wrapperName.toLowerCase(),
+    preset?.args ?? [],
+    home
+  )
   for (const dir of configDirs) {
     pushUnique(wrapperRoots, dir)
     pushUnique(roots, dir)
@@ -144,7 +155,6 @@ export const resolvePresetHomeRoots = (
     }
   }
 
-  const wrapperName = basename(preset?.command ?? '').replace(/\.[^.]+$/, '')
   if (SIMPLE_NAME_RE.test(wrapperName) && wrapperName !== brand) {
     const targets: string[] = []
     if (subcommand && SIMPLE_NAME_RE.test(subcommand)) pushUnique(targets, subcommand)

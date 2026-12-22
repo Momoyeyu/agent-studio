@@ -829,7 +829,9 @@ process.stdin.on('data', (chunk) => {
       kernel.db
         .listMessages(task.id, worker.id)
         .some(
-          (m) => m.body.includes('[代处理交互]') && m.body.includes('Confirm test workspace trust')
+          (m) =>
+            m.body.includes('[interaction:handled]') &&
+            m.body.includes('Confirm test workspace trust')
         )
     ).toBe(true)
 
@@ -935,15 +937,17 @@ process.stdin.on('data', (chunk) => {
     ) as NodeInteractionState
     expect(escalated.node_id).toBe(worker.id)
     expect(escalated.escalated_to_user).toBe(true)
+    expect(escalated.label).toBe('Question')
     expect(escalated.escalation_note).toBe('请确认默认方案')
 
     const statusText = await runCli(root.id, ['status', '@escalate-worker'])
-    expect(statusText).toContain('[已上报用户: 等待回答问题] — 请确认默认方案')
+    expect(statusText).toContain('[Escalated to user: Question] — 请确认默认方案')
 
     const statusJson = JSON.parse(
       await runCli(root.id, ['status', '@escalate-worker', '--json'])
     ) as Array<{ pending_interaction: NodeInteractionState | null }>
     expect(statusJson[0]?.pending_interaction?.escalated_to_user).toBe(true)
+    expect(statusJson[0]?.pending_interaction?.label).toBe('Question')
     expect(statusJson[0]?.pending_interaction?.escalation_note).toBe('请确认默认方案')
 
     // Dismiss via the same master-token RPC used by the desktop IPC handler.
