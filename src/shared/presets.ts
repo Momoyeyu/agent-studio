@@ -71,6 +71,8 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     paste_style: 'bracketed',
     interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
     native: CODEX_NATIVE,
+    // `-c` is a config override here, unlike Claude's `-c` (--continue).
+    value_flags: ['-c', '--config'],
   },
   gemini: {
     brand: 'gemini',

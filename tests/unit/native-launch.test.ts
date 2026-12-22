@@ -205,6 +205,109 @@ describe('launch option composition', () => {
   })
 })
 
+describe('continue flags per CLI', () => {
+  const session = '11111111-2222-4333-8444-555555555555'
+  const withPreset = (id: string, base: string, args: string[]) => {
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    db.upsertPreset({ id, base_preset_id: base, display_name: id, command: base, args })
+    return db
+  }
+
+  it('keeps Codex `-c key=value` overrides on resume, beside explicit launch options', () => {
+    const presetArgs = [
+      '-c',
+      'model_reasoning_effort=low',
+      '-c',
+      'tui.theme=x',
+      '-m',
+      'preset-model',
+    ]
+    const db = withPreset('codex-alias', 'codex', presetArgs)
+    const node = {
+      preset_id: 'codex-alias',
+      model: 'gpt-x',
+      mode: 'default' as const,
+      session_id: session,
+      effort: 'high',
+      swarm: null,
+      startup_command: null,
+    }
+    expect(buildNodeLaunch(db, node, { resume: true }).args).toEqual([
+      '-c',
+      'tui.theme=x',
+      '--config',
+      'model_reasoning_effort=high',
+      'resume',
+      session,
+    ])
+    expect(buildNodeLaunch(db, node, { resume: true, applyModelOverride: true }).args).toEqual([
+      '-c',
+      'tui.theme=x',
+      '--model',
+      'gpt-x',
+      '--config',
+      'model_reasoning_effort=high',
+      'resume',
+      session,
+    ])
+    const presetOnly = { ...node, model: null, effort: null }
+    expect(buildNodeLaunch(db, presetOnly, { resume: true }).args).toEqual([
+      ...presetArgs,
+      'resume',
+      session,
+    ])
+  })
+
+  it('places resume and session arguments before a preset end-of-options marker', () => {
+    const codexDb = withPreset('codex-tail', 'codex', ['--verbose', '--', 'prompt'])
+    const resumed = buildNodeLaunch(
+      codexDb,
+      {
+        preset_id: 'codex-tail',
+        model: null,
+        mode: 'default' as const,
+        session_id: session,
+        effort: null,
+        swarm: null,
+        startup_command: null,
+      },
+      { resume: true }
+    )
+    expect(resumed.args).toEqual(['--verbose', 'resume', session, '--', 'prompt'])
+    const claudeDb = withPreset('claude-tail', 'claude', ['--', 'prompt'])
+    const fresh = buildNodeLaunch(claudeDb, {
+      preset_id: 'claude-tail',
+      model: null,
+      mode: 'default' as const,
+      session_id: null,
+      effort: null,
+      swarm: null,
+      startup_command: null,
+    })
+    expect(fresh.args.slice(0, 2)).toEqual(['--session-id', fresh.freshSessionId])
+    expect(fresh.args.slice(-2)).toEqual(['--', 'prompt'])
+  })
+
+  it("still treats Claude's `-c` as continue and pins the tracked session instead", () => {
+    const db = withPreset('claude-alias', 'claude', ['-c', '--verbose'])
+    const node = {
+      preset_id: 'claude-alias',
+      model: null,
+      mode: 'default' as const,
+      session_id: session,
+      effort: null,
+      swarm: null,
+      startup_command: null,
+    }
+    expect(buildNodeLaunch(db, node, { resume: true }).args).toEqual([
+      '--verbose',
+      '--resume',
+      session,
+    ])
+  })
+})
+
 describe('launch option validation', () => {
   it('gates unsupported, malformed and unlisted values before any side effect', () => {
     expect(errorCode(() => validateNativeLaunch('claude', null, { effort: 'max' }))).toBeNull()
