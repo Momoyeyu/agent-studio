@@ -22,7 +22,7 @@ import {
   submitUrgentPrompt,
   type UrgentInputHost,
 } from './interrupt-delivery.ts'
-import { writeModelCommand } from './pty-model-command.ts'
+import { writeModelCommand, writeSlashCommand } from './pty-model-command.ts'
 import type { PtyOutputPipeline } from './pty-output.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
 import {
@@ -277,18 +277,29 @@ export class PtyInputController {
     return interruptLiveNode(this.urgentHost(), nodeId)
   }
 
-  sendModelCommand(nodeId: string, model: string, isUnblocked: () => boolean): Promise<void> {
+  async sendModelCommand(nodeId: string, model: string, isUnblocked: () => boolean): Promise<void> {
     const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.userStopped) return Promise.reject(new Error('Agent is not running'))
-    return writeModelCommand(
-      liveNode,
-      model,
+    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running')
+    return writeModelCommand(liveNode, model, ...this.commandHooks(liveNode, isUnblocked))
+  }
+
+  async sendSlashCommand(nodeId: string, line: string, isUnblocked: () => boolean): Promise<void> {
+    const liveNode = this.live.get(nodeId)
+    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running')
+    return writeSlashCommand(liveNode, line, ...this.commandHooks(liveNode, isUnblocked))
+  }
+
+  private commandHooks(
+    liveNode: LiveNode,
+    isUnblocked: () => boolean
+  ): [() => boolean, () => void] {
+    return [
       () => isCurrentLiveNode(this.live, liveNode) && isUnblocked(),
       () => {
-        this.markSubmitted(nodeId, liveNode)
+        this.markSubmitted(liveNode.nodeId, liveNode)
         this.readiness.scheduleQuietCheck(liveNode, QUIET_SETTLE_MS)
-      }
-    )
+      },
+    ]
   }
 
   writeInput(nodeId: string, data: string): void {

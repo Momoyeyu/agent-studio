@@ -1,0 +1,205 @@
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { StudioDb } from '../../src/kernel/db.ts'
+import {
+  applyNativeLaunch,
+  nextLaunchOptions,
+  rememberEffortLevels,
+  validateNativeLaunch,
+  withoutOption,
+} from '../../src/kernel/native-launch.ts'
+import { buildNodeLaunch } from '../../src/kernel/presets.ts'
+import { isNativeLaunchValue, parseNativeCommandLine } from '../../src/shared/native-controls.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
+
+const dbs: StudioDb[] = []
+const dirs: string[] = []
+
+afterEach(() => {
+  for (const db of dbs.splice(0)) db.close()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const errorCode = (run: () => void): string | null => {
+  try {
+    run()
+    return null
+  } catch (error) {
+    return (error as { code?: string }).code ?? 'uncoded'
+  }
+}
+
+describe('native command lines', () => {
+  it('splits one slash line into a name and a verbatim tail', () => {
+    expect(parseNativeCommandLine('/model gpt-x --reasoning=xhigh --speed=fast')).toEqual({
+      name: '/model',
+      tail: 'gpt-x --reasoning=xhigh --speed=fast',
+    })
+    expect(parseNativeCommandLine('/plugin:skill  two  spaces')).toEqual({
+      name: '/plugin:skill',
+      tail: ' two  spaces',
+    })
+    expect(parseNativeCommandLine('/status')).toEqual({ name: '/status', tail: '' })
+    expect(parseNativeCommandLine('/model x y')).toEqual({ name: '/model', tail: 'x y' })
+  })
+
+  it('rejects anything that is not exactly one clean slash command line', () => {
+    const rejected = [
+      '',
+      'model x',
+      '/',
+      ' /model x',
+      '/model x ',
+      '/model x\n/effort max',
+      '/model x\r',
+      '/model \u001b[31mx',
+      '/model\tx',
+      '/model x\u2028y',
+      '/model \u0085x',
+      '/-flag',
+      `/model ${'x'.repeat(520)}`,
+    ]
+    for (const line of rejected)
+      expect(parseNativeCommandLine(line), JSON.stringify(line)).toBeNull()
+  })
+
+  it('accepts only single safe tokens as launch values', () => {
+    expect(isNativeLaunchValue('xhigh')).toBe(true)
+    expect(isNativeLaunchValue('max')).toBe(true)
+    for (const value of ['', 'High', 'a=b', 'x y', '-c', 'x'.repeat(40)]) {
+      expect(isNativeLaunchValue(value)).toBe(false)
+    }
+  })
+})
+
+describe('launch option composition', () => {
+  const claude = PUBLIC_CLI_CAPABILITIES.claude ?? null
+  const codex = PUBLIC_CLI_CAPABILITIES.codex ?? null
+  const kimi = PUBLIC_CLI_CAPABILITIES.kimi ?? null
+
+  it('replaces every spelling of an option, and only the same config key', () => {
+    expect(withoutOption(['--effort', 'low', '--effort=high', '-x'], { flag: '--effort' })).toEqual(
+      ['-x']
+    )
+    const spec = { flag: '--config', key: 'model_reasoning_effort', aliases: ['-c'] }
+    expect(
+      withoutOption(
+        ['-c', 'model_reasoning_effort=low', '-c', 'other=1', '--config=model_reasoning_effort=x'],
+        spec
+      )
+    ).toEqual(['-c', 'other=1'])
+  })
+
+  it('makes intentional node values win over preset options without duplicates', () => {
+    const fresh = applyNativeLaunch(
+      ['--model', 'preset-model', '--effort', 'low'],
+      {},
+      claude,
+      { model: 'node-model', effort: 'max', swarm: null },
+      true
+    )
+    expect(fresh.args).toEqual(['--model', 'node-model', '--effort', 'max'])
+    const resumed = applyNativeLaunch(
+      ['--model', 'preset-model'],
+      {},
+      claude,
+      { model: 'node-model', effort: 'max', swarm: null },
+      false
+    )
+    expect(resumed.args).toEqual(['--model', 'preset-model', '--effort', 'max'])
+    const codexArgs = applyNativeLaunch(
+      ['-m', 'a', '-c', 'model_reasoning_effort=low'],
+      {},
+      codex,
+      { model: 'b', effort: 'xhigh', swarm: null },
+      true
+    )
+    expect(codexArgs.args).toEqual(['--model', 'b', '--config', 'model_reasoning_effort=xhigh'])
+  })
+
+  it('sets the swarm environment only for an explicit choice on a CLI that has one', () => {
+    const base = { KIMI_CODE_SWARM: 'preset' }
+    expect(
+      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: true }, true).env
+    ).toEqual({ KIMI_CODE_SWARM: '1' })
+    expect(
+      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: false }, true).env
+    ).toEqual({ KIMI_CODE_SWARM: '0' })
+    expect(
+      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: null }, true).env
+    ).toEqual(base)
+    expect(
+      applyNativeLaunch([], {}, claude, { model: null, effort: null, swarm: true }, true).env
+    ).toEqual({})
+  })
+
+  it('builds real launch vectors, keeping Codex effort clear of resume argument handling', () => {
+    const db = new StudioDb(':memory:')
+    dbs.push(db)
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'studio-native-launch-')))
+    dirs.push(cwd)
+    const node = {
+      preset_id: 'codex',
+      model: 'gpt-x',
+      mode: 'default' as const,
+      session_id: '11111111-2222-4333-8444-555555555555',
+      effort: 'high',
+      swarm: null,
+      startup_command: null,
+    }
+    const resumed = buildNodeLaunch(db, node, { resume: true })
+    expect(resumed.args).toEqual([
+      '--config',
+      'model_reasoning_effort=high',
+      'resume',
+      '11111111-2222-4333-8444-555555555555',
+    ])
+    const fresh = buildNodeLaunch(db, { ...node, session_id: null })
+    expect(fresh.args).toEqual(['--model', 'gpt-x', '--config', 'model_reasoning_effort=high'])
+    const swarm = buildNodeLaunch(db, { ...node, preset_id: 'kimi', effort: null, swarm: true })
+    expect(swarm.env.KIMI_CODE_SWARM).toBe('1')
+  })
+})
+
+describe('launch option validation', () => {
+  it('gates unsupported, malformed and unlisted values before any side effect', () => {
+    expect(errorCode(() => validateNativeLaunch('claude', null, { effort: 'max' }))).toBeNull()
+    expect(errorCode(() => validateNativeLaunch('claude', 'claude --x', { effort: 'max' }))).toBe(
+      'native_launch.custom_command'
+    )
+    expect(errorCode(() => validateNativeLaunch('kimi', null, { effort: 'max' }))).toBe(
+      'native_launch.unsupported'
+    )
+    expect(errorCode(() => validateNativeLaunch('claude', null, { swarm: false }))).toBe(
+      'native_launch.unsupported'
+    )
+    expect(errorCode(() => validateNativeLaunch('claude', null, { effort: 'Max!' }))).toBe(
+      'native_launch.invalid_value'
+    )
+    rememberEffortLevels('codex', 'gpt-narrow', ['low', 'high'])
+    expect(
+      errorCode(() => validateNativeLaunch('codex', null, { effort: 'max' }, 'gpt-narrow'))
+    ).toBe('native_launch.unsupported_value')
+    expect(
+      errorCode(() => validateNativeLaunch('codex', null, { effort: 'high' }, 'gpt-narrow'))
+    ).toBeNull()
+    expect(errorCode(() => validateNativeLaunch('kimi', null, { swarm: true }))).toBeNull()
+    expect(errorCode(() => validateNativeLaunch('claude', null, {}))).toBeNull()
+  })
+
+  it('inherits options on the same CLI, resets them on another and clears on null', () => {
+    const previous = { effort: 'max', swarm: true }
+    expect(nextLaunchOptions({}, previous, true)).toEqual({ effort: 'max', swarm: true })
+    expect(nextLaunchOptions({}, previous, false)).toEqual({ effort: null, swarm: null })
+    expect(nextLaunchOptions({ effort: null, swarm: null }, previous, true)).toEqual({
+      effort: null,
+      swarm: null,
+    })
+    expect(nextLaunchOptions({ effort: ' low ' }, previous, false)).toEqual({
+      effort: 'low',
+      swarm: null,
+    })
+  })
+})

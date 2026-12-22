@@ -1,6 +1,7 @@
 import type { AgentNode, UpdateNodeSettingsInput } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { assertModelSaveAllowed } from './model-validation.ts'
+import { nextLaunchOptions, presetBrand, validateNativeLaunch } from './native-launch.ts'
 import { resolvePreset } from './presets.ts'
 import type { StudioService } from './service.ts'
 
@@ -60,6 +61,14 @@ export const updateNodeSettings = (
       service.staticModelFields(presetId, nextModel, nextStartupCommand, db.listPresets())
     )
   }
+
+  // Launch options follow the CLI: another brand or a custom command starts from its defaults.
+  const presets = db.listPresets()
+  const brand = presetBrand(presets, presetId)
+  const keepsCli = brand === presetBrand(presets, node.preset_id) && !nextStartupCommand
+  const launch = nextLaunchOptions(input, node, keepsCli)
+  validateNativeLaunch(brand, nextStartupCommand, launch, nextModel)
+  Object.assign(patch, launch)
 
   assertModelSaveAllowed(nextModel, options.modelBackendError)
   db.updateNode(node.id, patch)

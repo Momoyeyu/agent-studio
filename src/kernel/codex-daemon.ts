@@ -3,6 +3,7 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { ResolvedLaunch } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 import { findExecutableOnWindows } from './presets.ts'
 
 const PROBE_TIMEOUT_MS = 2000
@@ -142,7 +143,8 @@ export class CodexNoDaemonProbe {
     const cached = this.cache.get(cacheKey)
     if (cached && cached.stamp === stamp) return cached.result
 
-    const result = this.runHelpProbe(binary.execPath, env)
+    // Probe the configured launch binary, never with the agent PTY's Studio control variables.
+    const result = this.runHelpProbe(binary.execPath, auxiliaryProcessEnv(env))
     if (this.cache.size >= MAX_CACHE_ENTRIES) {
       const oldest = this.cache.keys().next().value
       if (oldest !== undefined) this.cache.delete(oldest)

@@ -1,6 +1,7 @@
 import type { PermissionMode } from '../shared/types.ts'
 import {
   assertMaster,
+  launchOptionsOf,
   master,
   nullableString,
   optionalString,
@@ -67,6 +68,7 @@ export const projectTaskRoutes: Record<string, RpcHandler> = {
       mode: (body.mode as PermissionMode | undefined) ?? 'default',
       startup_command: optionalString(body.startup_command) ?? null,
       session_id: optionalString(body.session_id) ?? null,
+      ...launchOptionsOf(body),
     })
   ),
   'task.move': master((body, { service }) => {
