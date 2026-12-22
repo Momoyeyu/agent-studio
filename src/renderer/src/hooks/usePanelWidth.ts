@@ -53,6 +53,7 @@ export const usePanelWidth = ({
       event.preventDefault()
       stopRef.current?.()
       const startX = event.clientX
+      let displayedWidth = startWidth
       const prevCursor = document.body.style.cursor
       const prevUserSelect = document.body.style.userSelect
       document.body.style.cursor = 'col-resize'
@@ -61,7 +62,10 @@ export const usePanelWidth = ({
 
       const onMove = (moveEvent: PointerEvent) => {
         const delta = side === 'right' ? moveEvent.clientX - startX : startX - moveEvent.clientX
-        setWidth(Math.min(maxWidth, clamp(startWidth + delta)))
+        const nextWidth = Math.min(maxWidth, clamp(startWidth + delta))
+        if (nextWidth === displayedWidth) return
+        displayedWidth = nextWidth
+        setWidth(nextWidth)
       }
       const stop = () => {
         window.removeEventListener('pointermove', onMove)

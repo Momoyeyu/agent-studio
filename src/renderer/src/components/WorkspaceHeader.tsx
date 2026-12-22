@@ -1,4 +1,3 @@
-import { api } from '../api.ts'
 import type { TaskAttentionSummary } from '../workspace-badges.ts'
 import { AppHeader } from './AppHeader.tsx'
 import { RecoveryBanner } from './RecoveryBanner.tsx'
@@ -47,9 +46,7 @@ export const WorkspaceHeader = ({
         onSelectTask={store.setSelectedTaskId}
         onNewTask={dialogs.openTask}
         onRecruitRoot={dialogs.setRecruitRootTask}
-        onSetTaskPinned={(id, pinned) =>
-          void api.setTaskPinned({ id, pinned }).catch(actions.reportError)
-        }
+        onSetTaskPinned={actions.setTaskPinned}
         settingsGearRef={settings.settingsGearRef}
         onToggleSettings={settings.toggleSettings}
         onRenameTask={dialogs.setRenameTaskId}
