@@ -55,6 +55,25 @@ fn allows_http_https_mailto_and_local_file_urls() {
 }
 
 #[test]
+fn normalizes_only_the_local_windows_drive_segment() {
+    let legacy = Url::parse("file:///d|/test/a%20b.md").unwrap();
+    assert_eq!(
+        normalize_windows_file_drive(legacy).as_str(),
+        "file:///d:/test/a%20b.md"
+    );
+    for raw in [
+        "file:///C:/work/report.md",
+        "file:///nested/d|/test.md",
+        "file:///1|/test.md",
+        "file:///d%7C/test.md",
+        "https://example.com/d|/test.md",
+    ] {
+        let parsed = Url::parse(raw).unwrap();
+        assert_eq!(normalize_windows_file_drive(parsed.clone()), parsed);
+    }
+}
+
+#[test]
 fn enforces_utf16_length_boundary() {
     let prefix = "https://example.com/";
     let exact = format!(
