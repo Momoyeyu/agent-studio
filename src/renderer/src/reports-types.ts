@@ -2,6 +2,11 @@ import type { NodeRole, UserReport } from '../../shared/types.ts'
 
 export type { UserReport }
 
+export const resolveReportNodeName = (
+  report: Pick<UserReport, 'node_name'>,
+  currentName?: string
+) => currentName?.trim() || report.node_name.trim() || 'Agent'
+
 export const resolveReportNodeRole = (
   userReport: { node_role?: NodeRole | null },
   fallbackRole?: NodeRole | null

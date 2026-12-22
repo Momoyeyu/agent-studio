@@ -10,7 +10,12 @@ import {
 import { useReportsViewport } from '../hooks/useReportsViewport.ts'
 import { useWorkspaceDrawerFocus } from '../hooks/useWorkspaceDrawers.ts'
 import { REPORTS_OVERLAY_READING_COLUMN } from '../reports-layout.ts'
-import { isReportUnread, type ReportsScope, type UserReport } from '../reports-types.ts'
+import {
+  isReportUnread,
+  type ReportsScope,
+  resolveReportNodeName,
+  type UserReport,
+} from '../reports-types.ts'
 import { ReportCard, ReportsEmptyState } from './ReportCard.tsx'
 
 export interface ReportsPanelProps {
@@ -305,7 +310,7 @@ export const ReportsPanel = memo(function ReportsPanel({
       {pendingDeleteReport && (
         <ConfirmDialog
           title="删除汇报"
-          description={`确定删除来自 ${pendingDeleteReport.node_name || 'Agent'} 的这条汇报吗？删除后不可恢复。`}
+          description={`确定删除来自 ${resolveReportNodeName(pendingDeleteReport, nodes.find((node) => node.id === pendingDeleteReport.node_id)?.name)} 的这条汇报吗？删除后不可恢复。`}
           confirmLabel="删除"
           cancelLabel="取消"
           onClose={() => setPendingDeleteReport(null)}
