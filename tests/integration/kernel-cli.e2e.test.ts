@@ -533,16 +533,17 @@ setInterval(() => {}, 10000);
     expect(kernel.db.getTask(task.id)?.root_node_id).toBe(root.id)
     expect(kernel.db.getNode(worker.id)?.parent_id).toBe(root.id)
 
-    await waitFor(() => kernel.pty.peek(root, 60).includes('prev-session-1111'), 10000)
-    const bossTail = kernel.pty.peek(root, 60)
-    expect(bossTail).toContain('[Agent Studio 会话接力]')
+    // Inspect bytes received through the PTY. Screen wrapping can split a session ID.
+    await waitFor(() => kernel.pty.getHistory(root).includes('prev-session-1111'), 10000)
+    const bossTail = kernel.pty.getHistory(root)
+    expect(bossTail).toContain('[Agent Studio handoff]')
     expect(bossTail).toContain('quota exhausted mid-task')
-    expect(bossTail).toContain('请先阅读交接摘要继承上下文')
+    expect(bossTail).toContain('Brief if needed')
     expect(bossTail).toContain('studio whoami')
 
     const deliveredMsgs = kernel.db
       .listMessages(task.id, root.id)
-      .filter((m) => m.kind === 'system' && m.body.includes('[Agent Studio 会话接力]'))
+      .filter((m) => m.kind === 'system' && m.body.includes('[Agent Studio handoff]'))
     expect(deliveredMsgs.length).toBe(1)
     await waitFor(() =>
       kernel.db
@@ -589,7 +590,7 @@ setInterval(() => {}, 10000);
     expect(direct.node.session_id).toBe('target-existing-999')
     await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
     expect(kernel.db.listMessages(task.id, worker.id)).toHaveLength(0)
-    expect(kernel.pty.peek(worker, 40)).not.toContain('[Agent Studio 会话接力]')
+    expect(kernel.pty.peek(worker, 40)).not.toContain('[Agent Studio handoff]')
   })
 
   it('tracks running vs idle status accurately across busy pauses, ANSI redraws, and idle resume', async () => {
@@ -767,7 +768,7 @@ process.stdin.on('data', (chunk) => {
     // 4. Target CLI actually received the handoff prompt referencing workspace handoff.md
     await waitFor(() => kernel.pty.peek(switched.node, 20).includes('HANDOFF_ACCEPTED'), 4000)
     const received = readFileSync(receivedLog, 'utf8')
-    expect(received).toContain('[Agent Studio 会话接力]')
+    expect(received).toContain('[Agent Studio handoff]')
     expect(received).toContain('handoff.md')
   })
 

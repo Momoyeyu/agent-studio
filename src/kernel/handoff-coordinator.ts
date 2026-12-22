@@ -6,6 +6,7 @@ import type {
   HandoffNodeInput,
   HandoffNodeResult,
   NodeHandoffState,
+  NodeInteractionState,
   Task,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
@@ -39,6 +40,7 @@ export interface HandoffHost {
   requireTask(id: string): Task
   assertTaskWritable(id: string): void
   requireNode(id: string): AgentNode
+  getInteraction?(id: string): NodeInteractionState | null
   resolveNode(taskId: string, target: string, callerId?: string | null): AgentNode
   assertNodeInCallerScope(nodeId: string, callerId?: string | null): AgentNode
   assertInteractionTargetAccess(
@@ -219,7 +221,7 @@ export class HandoffCoordinator {
     // Probe session capture one last time before stopping the predecessor process.
     host.pty.flushSessionCapture(initialNode.id)
     const prevNode = host.requireNode(initialNode.id)
-    const plan = planHandoff(host, input, task, prevNode, handoff)
+    const plan = planHandoff(host, input, task, prevNode, handoff, callerId)
     // Refuse switching to an uninstalled CLI before stopping the healthy predecessor or starting
     // the agent handoff cooldown.
     if (plan.shouldStart && host.assertCliLaunchable) {
@@ -242,6 +244,7 @@ export class HandoffCoordinator {
     // Re-probe transcript paths after the predecessor exits (CLIs may flush final turns on exit).
     const finalPrevSessionId =
       host.db.getNode(prevNode.id)?.session_id?.trim() || plan.prevSessionId
+    plan.prevSessionId = finalPrevSessionId
     const finalTranscripts = this.findTranscripts(plan, finalPrevSessionId)
     const transcripts = finalTranscripts.length > 0 ? finalTranscripts : transcriptPaths
 

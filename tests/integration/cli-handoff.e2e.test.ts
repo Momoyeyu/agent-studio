@@ -128,20 +128,20 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
 
     const summaryLine = result.handoff_state?.prompt
       .split('\n')
-      .find((line) => line.startsWith('- 交接摘要：`'))
+      .find((line) => line.startsWith('Brief if needed: `'))
     expect(summaryLine).toBeTruthy()
-    const summaryPath = summaryLine?.slice('- 交接摘要：`'.length, -1) ?? ''
+    const summaryPath = summaryLine?.slice('Brief if needed: `'.length, -1) ?? ''
     expect(summaryPath).not.toContain('\\')
     expect(realpathSync(resolve(rootDir, summaryPath))).toBe(realpathSync(handoffFile))
 
     await waitFor(() => {
-      const screen = kernel.pty.peek(worker, 60)
-      return screen.includes('FAKE READY worker-a') && screen.includes('[Agent Studio 会话接力]')
+      const screen = kernel.pty.getHistory(worker)
+      return screen.includes('FAKE READY worker-a') && screen.includes('[Agent Studio handoff]')
     }, 10000)
-    const screen = kernel.pty.peek(worker, 60)
+    const screen = kernel.pty.getHistory(worker)
     expect(screen).toContain('handoff.md')
     expect(screen).toContain('context nearly full; finish unit tests next')
-    expect(screen).toContain('无需再次发起 handoff')
+    expect(screen).toContain('hand off again')
 
     const newPid = await readPid(worker)
     expect(newPid).not.toBe(oldPid)
@@ -180,7 +180,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     await waitFor(
       () =>
         kernel.pty.peek(worker, 60).includes('FAKE READY worker-a') &&
-        kernel.pty.peek(worker, 60).includes('switching CLI to unblock you'),
+        kernel.pty.getHistory(worker).includes('switching CLI to unblock you'),
       10000
     )
     expect(kernel.db.getNode(worker.id)?.preset_id).toBe('fake-cli-b')
@@ -201,7 +201,7 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
     const handoffMessages = kernel.db
       .listMessages(task.id, worker.id)
-      .filter((m) => m.body.includes('[Agent Studio 会话接力]'))
+      .filter((m) => m.body.includes('[Agent Studio handoff]'))
     expect(handoffMessages).toHaveLength(1)
   })
 
