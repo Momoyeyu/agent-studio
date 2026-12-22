@@ -4,6 +4,8 @@
 
 Agent Studio is an MIT-licensed, AI-native desktop workspace for hierarchical `leader` / `worker` CLI agent teams.
 
+Use English for project work, including internal reports, handoff notes, briefs, and team messages. Use Chinese only for the title and body of `studio report --user`. Preserve original user content, localized interface strings, and quoted evidence.
+
 - **License & Clean Room**: MIT (`LICENSE`). Do not copy code from BUSL/proprietary agent orchestrators. Keep all implementation original.
 - **No vendor lock-in**: Built-in presets must remain generic public CLIs. Company-specific wrappers belong in user-configured aliases (`base_preset_id` inheritance), never hardcoded in source, docs, or tests.
 
@@ -28,13 +30,13 @@ Agent Studio is an MIT-licensed, AI-native desktop workspace for hierarchical `l
 
 ## Code Standards
 
-Principle: **大道至简** — fewer lines for the same behavior, clear names, explicit boundaries. Full rules, coupling metrics, and the naming unification table live in `docs/engineering-standards.md`; UI component rules live in `src/ui/AGENTS.md`.
+Keep the same behavior with simple code, clear names, and explicit boundaries. Full rules, coupling metrics, and the naming unification table live in `docs/engineering-standards.md`. UI component rules live in `src/ui/AGENTS.md`.
 
 - **Formatting & control flow**: Biome enforces 2-space indent, single quotes, LF, no extra semicolons, and sorted imports (`pnpm format`). Zero unused imports/variables, `const` by default, `===`, no `any`, no parameter reassignment. Prefer early `return`; never put `else` after `return`/`throw`; avoid nested ternaries and non-null `!` in `src/**` (allowed in `tests/**`).
 - **Naming**:
   - Internal TS: `camelCase` variables/functions, `PascalCase` types/components, `SCREAMING_SNAKE_CASE` constants. Booleans use `is`/`has`/`can`/`should`; handlers use `handle<Verb>`, callback props `on<Verb>`; input DTOs use `*Input`.
   - Wire/DB boundary: `src/shared/types.ts` DTO fields stay `snake_case` to match SQLite columns and IPC/HTTP JSON directly — do not add a key-conversion layer.
-  - One concept, one name: `handoff` (never "switch handoff" / 切换), `*CharOffset` for terminal cursors, `permissionMode` vs. `decPrivateMode`, `message` (parent) vs. `userReport` (`--user` card). Avoid bare `entry`, `state`, `mode`, `status` when the domain noun is known.
+  - One concept, one name: `handoff`, `*CharOffset` for terminal cursors, `permissionMode` vs. `decPrivateMode`, `message` (parent) vs. `userReport` (`--user` card). Avoid bare `entry`, `state`, `mode`, `status` when the domain noun is known.
 - **File & function size**: New files ≤400 lines; >500 lines is a warning; >800 lines is on the split backlog with a ratchet ceiling (existing oversized files may not grow >25 lines beyond baseline). Target functions ≤60 lines and cognitive complexity ≤25 (Biome warns >80 lines / >50 complexity). Split by single responsibility and process boundary.
 - **Coupling & cohesion**: Zero runtime import cycles. Dependencies point toward stability (`shared` has zero cross-area/runtime deps; `renderer` reaches the Kernel and Tauri host via `src/renderer/src/bridge/`, accesses capabilities only via `src/renderer/src/api.ts`, and uses UI primitives via `@/ui`). `node scripts/check-code-standards.mjs` enforces boundaries, cycles, and size budgets and reports per-module `Ca`/`Ce`/instability.
 - **Packaging & dependencies**: Tauri stages `kernel`, `studio`, and runtime deps as loose files under `runtime/` so Node 24 runs them directly. Renderer packages go in `devDependencies`; keep `dependencies` limited to `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` — keep `ws` external so bundling does not stub its optional `bufferutil` peer. See §2.4 in `docs/engineering-standards.md`.

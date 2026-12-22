@@ -45,7 +45,7 @@ import {
   detectStaticNodeModel,
   staticModelFields,
 } from './model-discovery.ts'
-import { NodeInteractions } from './node-interactions.ts'
+import { agentInteraction, NodeInteractions } from './node-interactions.ts'
 import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import {
@@ -330,7 +330,7 @@ export class StudioService {
         from_node_id: callerId ?? null,
         to_node_id: node.id,
         kind: 'system',
-        body: `[代处理交互] ${caller ? `@${caller.name}` : 'desktop'} -> @${node.name} (${parts.join(' ')})：${input.note.trim()}`,
+        body: `[interaction:handled] ${caller ? `@${caller.name}` : 'desktop'} -> @${node.name} (${parts.join(' ')}) — ${input.note.trim()}`,
       })
       this.emit.nodes(taskId)
     }
@@ -338,7 +338,7 @@ export class StudioService {
       node_id: node.id,
       sent_steps: result.sent_steps,
       screen_after: result.screen_after,
-      interaction_after: this.interactions.get(node.id),
+      interaction_after: this.interactions.get(node.id, callerId),
     }
   }
 
@@ -363,10 +363,10 @@ export class StudioService {
       from_node_id: callerId ?? null,
       to_node_id: node.id,
       kind: 'system',
-      body: `[交互上报用户] ${caller ? `@${caller.name}` : 'desktop'} 将 @${node.name} 的「${next.label}」上报用户${note ? `：${note}` : ''}`,
+      body: `[interaction:escalated] ${caller ? `@${caller.name}` : 'desktop'} escalated @${node.name} (${next.kind}) to the user${note ? ` — ${note}` : ''}`,
     })
     this.emit.nodes(node.task_id)
-    return next
+    return callerId ? agentInteraction(next) : next
   }
 
   dismissHandoff(nodeId: string) {
@@ -789,7 +789,7 @@ export class StudioService {
       ...this.pty.presentNode(n),
       children_count: childCounts ? (childCounts.get(n.id) ?? 0) : this.db.countChildren(n.id),
       live: this.pty.isLive(n.id),
-      pending_interaction: this.interactions.get(n.id),
+      pending_interaction: this.interactions.get(n.id, callerId),
     }))
   }
 

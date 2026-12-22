@@ -152,9 +152,11 @@ describe('diff-comments Markdown assembly and size guard', () => {
     ])
     expect(message.startsWith(REVIEW_MESSAGE_HEADER)).toBe(true)
     expect(message).toContain('`src/foo.ts:10-15`')
-    expect(message).toContain('`src/bar.ts`（已删除行 4）')
+    expect(message).toContain('`src/bar.ts` (deleted line 4)')
     expect(message).toContain('```diff\n-console.error(err);\n```')
-    expect(message).toContain('行号可能漂移')
+    expect(message).toContain('Line numbers may have shifted')
+    expect(message).toContain('Do not commit or push')
+    expect(message).toContain('保留这个错误日志')
   })
 
   it('flags messages approaching the 32KB limit and includes no-force-push guard', () => {
@@ -176,7 +178,8 @@ describe('diff-comments Markdown assembly and size guard', () => {
     ).toBe('`a.ts:7`')
 
     const instruction = buildCommitOrPrInstruction('feat/demo')
-    expect(instruction).toContain('不要强推（--force）')
+    expect(instruction).toContain('Do not force-push (--force)')
+    expect(instruction).not.toMatch(/\p{Script=Han}/u)
     expect(instruction).toContain('feat/demo')
   })
 })

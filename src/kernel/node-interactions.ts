@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { AgentNode, NodeInteractionState } from '../shared/types.ts'
+import type { AgentNode, NodeInteractionKind, NodeInteractionState } from '../shared/types.ts'
 import { type InteractivePromptMatch, stableInteractionKey } from './interaction-labels.ts'
 
 interface InteractionEntry {
@@ -7,6 +7,21 @@ interface InteractionEntry {
   // A dismissed prompt keeps its key until the screen changes.
   state: NodeInteractionState | null
 }
+
+const AGENT_LABELS: Record<NodeInteractionKind, string> = {
+  trust: 'Workspace trust',
+  migration: 'Model migration',
+  login: 'Sign-in required',
+  permission: 'Permission request',
+  question: 'Question',
+  modal: 'Confirmation',
+}
+
+// Keep the desktop's localized label and the original excerpt separate from agent-facing text.
+export const agentInteraction = (state: NodeInteractionState): NodeInteractionState => ({
+  ...state,
+  label: AGENT_LABELS[state.kind],
+})
 
 const describeInteraction = (
   node: AgentNode,
@@ -38,8 +53,9 @@ export class NodeInteractions {
     }
   ) {}
 
-  get(nodeId: string): NodeInteractionState | null {
-    return this.entries.get(nodeId)?.state ?? null
+  get(nodeId: string, callerId?: string | null): NodeInteractionState | null {
+    const state = this.entries.get(nodeId)?.state ?? null
+    return callerId && state ? agentInteraction(state) : state
   }
 
   *values(): IterableIterator<NodeInteractionState> {
