@@ -16,7 +16,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
 const TEST_SHA = 'abc1234def56'
@@ -105,7 +105,7 @@ const HOST_TARGET: TargetInfo = {
   id: `${process.platform}-${process.arch}`,
 }
 
-const createSandboxRepo = (options: { betaIcons?: boolean; nodeVersion?: string } = {}) => {
+const createSandboxRepo = (options: { betaIcons?: boolean } = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'as-tauri-stage-'))
   writeFile(root, 'out/main/kernel/index.js', 'export const kernel = 1\n')
   writeFile(root, 'out/main/cli/studio.js', 'export const cli = 1\n')
@@ -191,7 +191,7 @@ const createSandboxRepo = (options: { betaIcons?: boolean; nodeVersion?: string 
   writeFile(
     root,
     `fake-node/bin/${process.platform === 'win32' ? 'node.exe' : 'node'}`,
-    `#!/bin/sh\necho ${options.nodeVersion ?? '24.22.2'}\n`,
+    '#!/bin/sh\necho 24.22.2\n',
     0o755
   )
   return { root, fakeNode }
@@ -581,19 +581,28 @@ describe('stage-tauri-runtime staging and self-checks', () => {
   )
 
   it('requires beta icons on beta, rejects Node < 24, and supports --no-node', () => {
-    const sandbox = createSandboxRepo({ nodeVersion: '22.11.0' })
+    const sandbox = createSandboxRepo()
     sandboxRoot = sandbox.root
     expect(() =>
       stageMod.stageRuntime({ repoRoot: sandbox.root, channel: 'beta', bundleNode: false })
     ).toThrow(/icon-beta\.png/)
-    expect(() =>
-      stageMod.stageRuntime({
-        repoRoot: sandbox.root,
-        channel: 'stable',
-        target: HOST_TARGET,
-        env: { AGENT_STUDIO_BUNDLE_NODE_BIN: sandbox.fakeNode },
-      })
-    ).toThrow(/>= 24/)
+    // Run the real host executable on every platform. Windows cannot execute a shell script
+    // named node.exe. Only the child version probe sees the older version.
+    const fixture = join(sandbox.root, 'node-version.cjs')
+    writeFileSync(fixture, "Object.defineProperty(process.versions, 'node', { value: '22.11.0' })")
+    vi.stubEnv('NODE_OPTIONS', `--require="${fixture.replaceAll('\\', '/')}"`)
+    try {
+      expect(() =>
+        stageMod.stageRuntime({
+          repoRoot: sandbox.root,
+          channel: 'stable',
+          target: HOST_TARGET,
+          env: { AGENT_STUDIO_BUNDLE_NODE_BIN: process.execPath },
+        })
+      ).toThrow(/>= 24.*22\.11\.0/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
     const noNode = stageMod.stageRuntime({
       repoRoot: sandbox.root,
       channel: 'stable',
