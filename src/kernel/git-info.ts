@@ -6,7 +6,7 @@ import { resolveDirectory } from './paths.ts'
 export const GIT_TIMEOUT_MS = 3000
 
 export const runGit = (cwd: string, args: string[], timeoutMs: number = GIT_TIMEOUT_MS): string =>
-  execFileSync('git', args, {
+  execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
     cwd,
     timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe'],
