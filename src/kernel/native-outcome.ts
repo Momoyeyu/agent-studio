@@ -1,4 +1,5 @@
 import type { NativeCommandStatus, NodeInteractionState } from '../shared/types.ts'
+import { ESC_TO_CANCEL_RE, NUMBERED_CURSOR_RE, PICKER_BLOCKER_RE } from './screen-patterns.ts'
 
 export interface NativeOutcome {
   status: Exclude<NativeCommandStatus, 'blocked'>
@@ -11,7 +12,7 @@ interface BrandOutcomes {
   rejected: RegExp[]
   /** Explicit confirmations, by command name. */
   applied?: Record<string, RegExp>
-  /** On-screen cues of a picker the interaction detector may not have classified yet. */
+  /** Brand-specific picker cues, in addition to the generic picker screen. */
   pickers?: Record<string, RegExp>
   /** Persistence the CLI reported, with a stable description. */
   side_effects?: Array<{ pattern: RegExp; effect: string }>
@@ -45,12 +46,24 @@ const OUTCOMES: Record<string, BrandOutcomes> = {
   },
   kimi: {
     rejected: [/\bUnknown model alias\b/i, /\bNo models configured\b/i],
-    pickers: { '/model': /\bAlt\+S\b|\bEnter to (?:save|confirm|select)\b/i },
+    pickers: { '/model': /\bAlt\+S\b|\bEnter to save\b/i },
   },
 }
 
 const firstMatch = (lines: readonly string[], pattern: RegExp): string | null =>
   lines.find((line) => pattern.test(line))?.trim() ?? null
+
+const SELECT_TITLE_RE = /^\s*(?:[│┃]\s*)?(?:Select|Choose)\b/i
+
+/**
+ * A picker on screen, such as Codex's "Select Model and Effort" menu. The input analyzer treats
+ * these as a local menu without raising an interaction, so the new lines are checked with the
+ * same patterns: a confirm footer, or numbered cursor rows under a cancel hint or a title.
+ */
+const isPickerScreen = (lines: readonly string[]): boolean =>
+  lines.some((line) => PICKER_BLOCKER_RE.test(line)) ||
+  (lines.some((line) => NUMBERED_CURSOR_RE.test(line)) &&
+    lines.some((line) => ESC_TO_CANCEL_RE.test(line) || SELECT_TITLE_RE.test(line)))
 
 /**
  * Classifies a submitted command from explicit evidence only: lines that appeared after the
@@ -74,8 +87,9 @@ export const classifyNativeOutcome = (
   }
   if (interaction) return { status: 'awaiting_input', reason: interaction.label, side_effects }
   const picker = rules?.pickers?.[command]
-  const pickerLine = picker ? firstMatch(evidence, picker) : null
-  if (pickerLine) return { status: 'awaiting_input', reason: pickerLine, side_effects }
+  if (isPickerScreen(evidence) || (picker && firstMatch(evidence, picker))) {
+    return { status: 'awaiting_input', reason: 'picker', side_effects }
+  }
   const confirmation = rules?.applied?.[command]
   const applied = confirmation ? firstMatch(evidence, confirmation) : null
   if (applied) return { status: 'applied', reason: applied, side_effects }
