@@ -75,6 +75,8 @@ export const runReadonlyGit = async (
           'core.pager=cat',
           '-c',
           'color.ui=false',
+          '-c',
+          'core.fsmonitor=false',
           ...args,
         ],
         {
