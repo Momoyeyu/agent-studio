@@ -7,7 +7,6 @@ import type {
   ChatHistoryPage,
   ChatSessionSegment,
   ChatSubscribeResult,
-  ChatTimelineItem,
   StudioEvent,
 } from '../shared/types.ts'
 import { ChatNodeState } from './chat-node-state.ts'
@@ -38,6 +37,7 @@ interface NodeWatchers {
   capability: ChatCapability
   lastScreen: string
   boundFileHint: string | null
+  pendingHistory?: Pick<ChatHistoryPage, 'oldest_seq' | 'has_more'>
 }
 
 export class ChatTimelineService {
@@ -102,7 +102,10 @@ export class ChatTimelineService {
     const entry = this.watchers.get(nodeId)
     if (entry) entry.capability = capability
     const fallbackScreen = this.readFallbackScreen(nodeId, capability)
-    if (entry) entry.lastScreen = fallbackScreen
+    if (entry) {
+      entry.lastScreen = fallbackScreen
+      entry.pendingHistory = undefined
+    }
     state.segmentsDirty = false
     state.pending = []
     state.pendingIds.clear()
@@ -134,7 +137,7 @@ export class ChatTimelineService {
     const hadItems = state.items.length > 0
     const page = state.historyPage(beforeSeq, count)
     if (!hadItems && this.states.has(nodeId) && state.items.length > 0) {
-      this.enqueuePending(state, state.items)
+      this.enqueueFirstPage(state)
       this.scheduleFlush(state)
     }
     return page
@@ -208,9 +211,9 @@ export class ChatTimelineService {
       this.closeTailer(node.id)
     }
     if (state.items.length === 0) {
-      const loaded = state.loadOlder(DEFAULT_PAGE_SIZE)
-      this.enqueuePending(state, loaded)
-      if (loaded.length > 0) this.scheduleFlush(state)
+      state.loadOlder(DEFAULT_PAGE_SIZE)
+      this.enqueueFirstPage(state)
+      this.scheduleFlush(state)
     }
     if (state.attachTailer(active, file)) this.scheduleFlush(state)
     if (entry) entry.capability = 'jsonl'
@@ -305,8 +308,11 @@ export class ChatTimelineService {
     }
   }
 
-  private enqueuePending(state: ChatNodeState, items: readonly ChatTimelineItem[]): void {
-    for (const item of items) {
+  private enqueueFirstPage(state: ChatNodeState): void {
+    const page = state.tailPage()
+    const entry = this.watchers.get(state.nodeId)
+    if (entry) entry.pendingHistory = { has_more: page.has_more, oldest_seq: page.oldest_seq }
+    for (const item of page.items) {
       if (state.pendingIds.has(item.id)) continue
       state.pendingIds.add(item.id)
       state.pending.push(item)
@@ -336,7 +342,9 @@ export class ChatTimelineService {
     const screenChanged =
       entry !== undefined && usesFallbackScreen(capability) && screen !== entry.lastScreen
     if (screenChanged && entry) entry.lastScreen = screen
-    if (state.pending.length === 0 && !segmentsDirty && !screenChanged) return
+    const history = entry?.pendingHistory
+    if (entry) entry.pendingHistory = undefined
+    if (state.pending.length === 0 && !segmentsDirty && !screenChanged && !history) return
     const items = [...state.pending]
     state.pending = []
     state.pendingIds.clear()
@@ -346,6 +354,8 @@ export class ChatTimelineService {
       task_id: state.taskId,
       items,
       ...(segmentsDirty ? { segments: state.segments } : {}),
+      ...(history ? { history } : {}),
+      ...(capability === 'jsonl' ? { capability } : {}),
       ...(screenChanged ? { fallback_screen: screen } : {}),
     })
   }

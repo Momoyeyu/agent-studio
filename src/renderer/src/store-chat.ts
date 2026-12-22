@@ -1,4 +1,5 @@
 import type {
+  ChatDeltaEvent,
   ChatSessionSegment,
   ChatSubscribeResult,
   ChatTimelineItem,
@@ -51,7 +52,9 @@ const applyItems = (
   nodeId: string,
   items: ChatTimelineItem[],
   segments?: ChatSessionSegment[],
-  fallbackScreen?: string
+  fallbackScreen?: string,
+  history?: ChatDeltaEvent['history'],
+  structured = false
 ) => {
   const state = getNodeChatState(nodeId)
   const mergedItems = mergeChatItems(state.items, items)
@@ -59,10 +62,16 @@ const applyItems = (
   patchChatNode(nodeId, {
     items: mergedItems,
     segments: mergedSegments,
+    ...(history && state.oldestSeq === null
+      ? { hasMore: history.has_more, oldestSeq: history.oldest_seq }
+      : {}),
     ...(!state.loading
       ? reconcileChatEchoes(state.echoes, mergedItems, state.matchedItemIds, Date.now())
       : {}),
     ...(fallbackScreen !== undefined ? { fallbackScreen } : {}),
+    ...(structured
+      ? { capability: 'jsonl' as const, reason: undefined, fallbackScreen: null }
+      : {}),
   })
 }
 
@@ -79,7 +88,14 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
       usesLiveFallbackScreen(getNodeChatState(nodeId).capability)
         ? event.fallback_screen
         : undefined
-    applyItems(nodeId, items, segments, fallbackScreen)
+    applyItems(
+      nodeId,
+      items,
+      segments,
+      fallbackScreen,
+      event.history as ChatDeltaEvent['history'],
+      event.capability === 'jsonl'
+    )
   } else if (event.type === 'chat_reset') {
     const segment = event.segment as ChatSessionSegment | undefined
     if (segment) {
@@ -92,19 +108,20 @@ const handleChatEvent = (event: { type: string; node_id?: string } & Record<stri
 const applySubscribeResult = (nodeId: string, result: ChatSubscribeResult) => {
   const current = getNodeChatState(nodeId)
   const page = result.page
+  const capability = current.capability === 'jsonl' ? current.capability : result.capability
   // The tail establishes the cursor. Updates received during its request take precedence by ID.
   const items = mergeChatItems(page?.items ?? [], current.items)
   patchChatNode(nodeId, {
-    capability: result.capability,
-    reason: result.reason,
+    capability,
+    reason: capability === 'jsonl' ? undefined : result.reason,
     loading: false,
     items,
     segments: mergeChatSegments(result.segments ?? [], current.segments),
-    fallbackScreen: usesLiveFallbackScreen(result.capability)
+    fallbackScreen: usesLiveFallbackScreen(capability)
       ? (current.fallbackScreen ?? result.fallback_screen ?? null)
       : null,
-    hasMore: page?.has_more ?? false,
-    oldestSeq: page?.oldest_seq ?? null,
+    hasMore: Boolean(page?.has_more || current.hasMore),
+    oldestSeq: page?.oldest_seq ?? current.oldestSeq,
     ...reconcileChatEchoes(current.echoes, items, current.matchedItemIds, Date.now()),
   })
 }
@@ -206,15 +223,15 @@ export const forgetChatNode = (nodeId: string): void => {
 export const loadEarlierChat = async (nodeId: string): Promise<void> => {
   const subscription = subscriptions.get(nodeId)
   const state = getNodeChatState(nodeId)
-  if (!subscription || state.loadingMore || !state.hasMore || state.oldestSeq === null) return
+  if (!subscription || state.loading || state.loadingMore || !state.hasMore) return
   patchChatNode(nodeId, { loadingMore: true })
   try {
-    const page = await api.getChatHistory(nodeId, state.oldestSeq, 50)
+    const page = await api.getChatHistory(nodeId, state.oldestSeq ?? undefined, 50)
     if (subscriptions.get(nodeId) !== subscription) return
     const latest = getNodeChatState(nodeId)
     const existingIds = new Set(latest.items.map((i) => i.id))
     const older = page.items.filter((item) => !existingIds.has(item.id))
-    const items = older.length > 0 ? [...older, ...latest.items] : latest.items
+    const items = mergeChatItems(latest.items, older)
     patchChatNode(nodeId, {
       items,
       hasMore: page.has_more,

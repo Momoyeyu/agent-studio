@@ -17,7 +17,7 @@ import {
 } from './chat-parser-utils.ts'
 
 interface CodexState {
-  messageCounts: Map<string, number>
+  mirror: { kind: ChatItemKind; hash: string; origin: 'response' | 'event' } | null
   seenCalls: Set<string>
   lastAssistant: ParsedChatItem | null
 }
@@ -97,16 +97,21 @@ const toolResultItem = (callId: string, output: unknown, isError: boolean): Pars
   stepGroup: true,
 })
 
-const dedupeMessage = (state: CodexState, text: string): boolean => {
-  const key = hashId(text.replace(/\s+/g, ' ').trim())
-  const count = state.messageCounts.get(key) ?? 0
-  if (count > 0) {
-    if (count === 1) state.messageCounts.delete(key)
-    else state.messageCounts.set(key, count - 1)
+// Codex often records the same message in both streams. A repeated reply in
+// the same stream or a user quoting the assistant is a new message.
+const isMirror = (
+  state: CodexState,
+  kind: ChatItemKind,
+  text: string,
+  origin: 'response' | 'event'
+): boolean => {
+  const hash = hashId(text.replace(/\s+/g, ' ').trim())
+  const previous = state.mirror
+  if (previous && previous.origin !== origin && previous.kind === kind && previous.hash === hash) {
+    state.mirror = null
     return true
   }
-  if (state.messageCounts.size > 256) state.messageCounts.clear()
-  state.messageCounts.set(key, 1)
+  state.mirror = { kind, hash, origin }
   return false
 }
 
@@ -144,6 +149,27 @@ const codexPhaseRole = (phase: string): ParsedChatItem['turnRole'] => {
   return phase === 'commentary' ? 'process' : undefined
 }
 
+const parseAssistant = (
+  state: CodexState,
+  origin: 'response' | 'event',
+  sourceId: string,
+  raw: string,
+  createdAt: number | null,
+  phase: string
+): ParsedChatItem[] => {
+  const text = raw.trim()
+  if (!text) return []
+  const role = codexPhaseRole(phase)
+  if (isMirror(state, 'assistant', text, origin)) {
+    const previous = state.lastAssistant
+    if (!previous || !role || previous.turnRole === role || previous.turnRole === 'final') return []
+    state.lastAssistant = { ...previous, turnRole: role }
+  } else {
+    state.lastAssistant = textItem(sourceId, 'assistant', text, createdAt, false, undefined, role)
+  }
+  return [state.lastAssistant]
+}
+
 const parseResponseText = (
   state: CodexState,
   payload: JsonObject,
@@ -155,22 +181,11 @@ const parseResponseText = (
     if (role !== 'user' && role !== 'assistant') return []
     const raw = extractContentText(payload.content)
     if (role === 'assistant') {
-      if (!raw.trim() || dedupeMessage(state, raw)) return []
-      const item = textItem(
-        sourceId,
-        'assistant',
-        raw,
-        createdAt,
-        false,
-        undefined,
-        codexPhaseRole(asString(payload.phase))
-      )
-      state.lastAssistant = item
-      return [item]
+      return parseAssistant(state, 'response', sourceId, raw, createdAt, asString(payload.phase))
     }
     state.lastAssistant = null
     const cleaned = cleanUserText(raw)
-    if (!cleaned || dedupeMessage(state, cleaned.text)) return []
+    if (!cleaned || isMirror(state, cleaned.kind, cleaned.text, 'response')) return []
     return [textItem(sourceId, cleaned.kind, cleaned.text, createdAt, false, cleaned.deliveries)]
   }
   const summary = Array.isArray(payload.summary)
@@ -180,7 +195,7 @@ const parseResponseText = (
         .join('\n')
     : ''
   const raw = (summary || extractContentText(payload.content)).trim()
-  if (!raw || dedupeMessage(state, raw)) return []
+  if (!raw || isMirror(state, 'thinking', raw, 'response')) return []
   return [textItem(sourceId, 'thinking', raw, createdAt, true)]
 }
 
@@ -240,36 +255,45 @@ const parseEventMessage = (
   const type = asString(payload.type)
   if (type === 'task_complete') {
     const last = state.lastAssistant
+    const finalText = asString(payload.last_agent_message).trim()
     state.lastAssistant = null
+    state.mirror = null
+    if (finalText && (!last || capField(finalText).text !== last.text)) {
+      return [textItem(lineHash, 'assistant', finalText, createdAt, false, undefined, 'final')]
+    }
     return last ? [{ ...last, turnRole: 'final' }] : []
   }
-  if (type === 'turn_aborted') {
+  if (type === 'turn_aborted' || type === 'task_started') {
     state.lastAssistant = null
+    state.mirror = null
     return []
   }
   if (type === 'user_message') {
     state.lastAssistant = null
     const cleaned = cleanUserText(asString(payload.message))
-    if (!cleaned || dedupeMessage(state, cleaned.text)) return []
+    if (!cleaned || isMirror(state, cleaned.kind, cleaned.text, 'event')) return []
     return [textItem(lineHash, cleaned.kind, cleaned.text, createdAt, false, cleaned.deliveries)]
   }
   if (type === 'agent_message') {
-    const raw = asString(payload.message).trim()
-    if (!raw || dedupeMessage(state, raw)) return []
-    const item = textItem(lineHash, 'assistant', raw, createdAt)
-    state.lastAssistant = item
-    return [item]
+    return parseAssistant(
+      state,
+      'event',
+      lineHash,
+      asString(payload.message),
+      createdAt,
+      asString(payload.phase)
+    )
   }
   if (type === 'agent_reasoning') {
     const raw = asString(payload.text).trim()
-    if (!raw || dedupeMessage(state, raw)) return []
+    if (!raw || isMirror(state, 'thinking', raw, 'event')) return []
     return [textItem(lineHash, 'thinking', raw, createdAt, true)]
   }
   return []
 }
 
 export const parseCodexLine = (): ((line: string) => ParsedChatItem[]) => {
-  const state: CodexState = { messageCounts: new Map(), seenCalls: new Set(), lastAssistant: null }
+  const state: CodexState = { mirror: null, seenCalls: new Set(), lastAssistant: null }
   return (line: string): ParsedChatItem[] => {
     const trimmed = line.trim()
     if (!trimmed || trimmed.charCodeAt(0) !== 123) return []

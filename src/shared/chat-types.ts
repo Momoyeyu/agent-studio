@@ -97,6 +97,8 @@ export interface ChatDeltaEvent {
   task_id: string
   items: ChatTimelineItem[]
   segments?: ChatSessionSegment[]
+  history?: Pick<ChatHistoryPage, 'oldest_seq' | 'has_more'>
+  capability?: ChatCapability
   fallback_screen?: string
 }
 
