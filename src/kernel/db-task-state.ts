@@ -1,8 +1,11 @@
+import type { StatementSync } from 'node:sqlite'
 import type { Task } from '../shared/types.ts'
-import type { StudioDb } from './db.ts'
 import { type Row, toTask } from './db-rows.ts'
 
-type TaskStateDb = Pick<StudioDb, 'prepare' | 'getTask'>
+interface TaskStateDb {
+  prepare(sql: string): StatementSync
+  getTask(id: string): Task | undefined
+}
 
 const readTask = (db: TaskStateDb, id: string, row: Row | undefined): Task => {
   const task = row ? toTask(row) : db.getTask(id)
