@@ -2,13 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import {
   computeOrgTreeFilter,
-  invalidateTaskEntry,
   SIDEBAR_CLEAR_FILTER_EVENT,
   sidebarAttentionStorageKey,
 } from '../components/org-tree-filter.ts'
 
-const readAttentionOnly = (taskId: string | undefined): boolean => {
-  if (!taskId) return false
+const readAttentionOnly = (taskId: string) => {
   try {
     return window.localStorage.getItem(sidebarAttentionStorageKey(taskId)) === '1'
   } catch {
@@ -16,63 +14,46 @@ const readAttentionOnly = (taskId: string | undefined): boolean => {
   }
 }
 
+// Each mounted tree belongs to a keyed task. Searching the whole sidebar temporarily
+// reveals matches even if that task normally only shows nodes needing attention.
 export const useAgentSidebarFilter = (
-  taskId: string | undefined,
+  taskId: string,
   nodes: AgentNode[],
   presets: CommandPreset[],
-  interactionsByNode: Record<string, NodeInteractionState>
+  interactionsByNode: Record<string, NodeInteractionState>,
+  query: string
 ) => {
-  const [queryEntry, setQueryEntry] = useState({ taskId, query: '' })
-  const query = queryEntry.taskId === taskId ? queryEntry.query : ''
-  const setQuery = useCallback((next: string) => setQueryEntry({ taskId, query: next }), [taskId])
-
-  const [attentionEntry, setAttentionEntry] = useState(() => ({
-    taskId,
-    value: readAttentionOnly(taskId),
-  }))
-  const attentionOnly =
-    attentionEntry.taskId === taskId ? attentionEntry.value : readAttentionOnly(taskId)
-  const toggleAttention = useCallback(() => {
-    const next = !attentionOnly
-    setAttentionEntry({ taskId, value: next })
-    if (taskId) {
+  const [attention, setAttention] = useState(() => readAttentionOnly(taskId))
+  const attentionOnly = !query && attention
+  const updateAttention = useCallback(
+    (value: boolean) => {
+      setAttention(value)
       try {
-        window.localStorage.setItem(sidebarAttentionStorageKey(taskId), next ? '1' : '0')
+        window.localStorage.setItem(sidebarAttentionStorageKey(taskId), value ? '1' : '0')
       } catch {
-        // Storage may be unavailable in restricted contexts.
+        // The in-memory filter is still usable.
       }
-    }
-  }, [taskId, attentionOnly])
+    },
+    [taskId]
+  )
 
   const filter = useMemo(
     () => computeOrgTreeFilter(nodes, presets, interactionsByNode, { query, attentionOnly }),
     [nodes, presets, interactionsByNode, query, attentionOnly]
   )
-  const clearFilter = useCallback(() => {
-    setQuery('')
-    if (attentionOnly) toggleAttention()
-  }, [setQuery, attentionOnly, toggleAttention])
-
   useEffect(() => {
     const onClearRequest = (event: Event) => {
-      const targetTaskId = (event as CustomEvent<{ taskId?: string }>).detail?.taskId
-      if (!targetTaskId || targetTaskId === taskId) {
-        clearFilter()
-        return
-      }
-      setQueryEntry((prev) =>
-        invalidateTaskEntry(prev, taskId, targetTaskId, () => ({ taskId, query: '' }))
-      )
-      setAttentionEntry((prev) =>
-        invalidateTaskEntry(prev, taskId, targetTaskId, () => ({
-          taskId,
-          value: readAttentionOnly(taskId),
-        }))
-      )
+      const target = (event as CustomEvent<{ taskId?: string }>).detail?.taskId
+      if (!target || target === taskId) updateAttention(false)
     }
     window.addEventListener(SIDEBAR_CLEAR_FILTER_EVENT, onClearRequest)
     return () => window.removeEventListener(SIDEBAR_CLEAR_FILTER_EVENT, onClearRequest)
-  }, [taskId, clearFilter])
+  }, [taskId, updateAttention])
 
-  return { query, setQuery, attentionOnly, toggleAttention, filter, clearFilter }
+  return {
+    attentionOnly,
+    toggleAttention: () => updateAttention(!attention),
+    filter,
+    clearFilter: () => updateAttention(false),
+  }
 }

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef } from 'react'
+import { type RefObject, useCallback, useLayoutEffect, useRef } from 'react'
 import type { AgentNode, Project, Task } from '../../shared/types.ts'
 import {
   parseSelectionMemory,
@@ -90,10 +90,16 @@ export const useSelectionSync = (
   } = selection
   const { getMemory, commitMemory } = memory
 
-  useEffect(() => {
+  // A nodes event can render just before the recruit RPC selects the new Agent.
+  // Reconcile during that commit so a pending effect cannot replay the old task.
+  useLayoutEffect(() => {
     if (!ready) return
-    const current = getMemory()
     const selectedTask = tasks.find(({ id }) => id === selectedTaskId)
+    const keepNode =
+      selectedTask &&
+      nodes.some((node) => node.id === selectedNodeId && node.task_id === selectedTask.id)
+    if (keepNode && selectedProjectId === selectedTask.project_id) return
+    const current = getMemory()
     let projectId = selectedProjectId
     if (projectId === undefined) {
       projectId = tasks.some((task) => task.project_id === null) ? null : (projects[0]?.id ?? null)
@@ -104,12 +110,7 @@ export const useSelectionSync = (
     const target = selectedTask
       ? resolveTaskSelection(selectedTask.id, tasks, nodes, current)
       : resolveProjectSelection(projectId, tasks, nodes, current)
-    if (
-      selectedTask &&
-      nodes.some((node) => node.id === selectedNodeId && node.task_id === selectedTask.id)
-    ) {
-      target.nodeId = selectedNodeId
-    }
+    if (keepNode) target.nodeId = selectedNodeId
     setProjectId(target.projectId)
     setTaskId(target.taskId)
     setNodeId(target.nodeId)
