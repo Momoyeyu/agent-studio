@@ -1,19 +1,22 @@
 import { useId } from 'react'
 import { Field, SegmentedControl } from '@/ui'
-import type { CommandPreset } from '../../../../shared/types.ts'
+import type { CommandPreset, NativeCatalog } from '../../../../shared/types.ts'
 import { visiblePickerPresets } from '../../preset-availability.ts'
 import { PresetUnavailableNotice } from '../PresetInstallHint.tsx'
 import type { useLaunchConfig } from './LaunchConfigFields.tsx'
+import { NativeLaunchFields } from './NativeLaunchFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 
 export const NodeSettingsLaunchFields = ({
   presets,
   config,
+  catalog,
   onPresetChange,
   onOpenPresetSettings,
 }: {
   presets: CommandPreset[]
   config: ReturnType<typeof useLaunchConfig>
+  catalog: NativeCatalog | null
   onPresetChange: () => void
   onOpenPresetSettings?: () => void
 }) => {
@@ -58,6 +61,13 @@ export const NodeSettingsLaunchFields = ({
         value={config.model}
         onChange={config.setModel}
         disabled={config.usingCustomCommand}
+      />
+      <NativeLaunchFields
+        brand={config.brand}
+        draft={config.native}
+        onChange={config.setNative}
+        disabled={config.usingCustomCommand}
+        catalog={catalog}
       />
     </div>
   )

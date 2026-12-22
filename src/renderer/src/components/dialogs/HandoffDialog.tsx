@@ -5,6 +5,7 @@ import { resolveNodeDisplayConfig } from '../../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../../shared/presets.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import type { HandoffSubmitInput } from '../../handoff-form.ts'
+import { launchStateText } from '../../native-controls-view.ts'
 import {
   closeAndOpenPresetSettings,
   closeDialogIfIdle,
@@ -15,6 +16,7 @@ import { CliInstallErrorAlert, PresetUnavailableNotice } from '../PresetInstallH
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { DirectoryField } from './DirectoryField.tsx'
 import { SessionIdField } from './LaunchConfigFields.tsx'
+import { NativeLaunchFields, useNodeCatalog } from './NativeLaunchFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 import { useHandoffForm } from './useHandoffForm.ts'
 
@@ -47,6 +49,10 @@ const HandoffSourceSummary = ({ node, presets }: { node: AgentNode; presets: Com
       <SourcePill>{display.cliLabel}</SourcePill>
       <SourcePill mono={Boolean(display.model)}>{display.model ?? '默认模型'}</SourcePill>
       {display.sessionId && <SourcePill mono>{formatShortSessionId(display.sessionId)}</SourcePill>}
+      {node.effort && <SourcePill mono>强度 {node.effort}</SourcePill>}
+      {typeof node.swarm === 'boolean' && (
+        <SourcePill>Swarm {launchStateText(node.swarm)}</SourcePill>
+      )}
     </div>
   )
 }
@@ -81,6 +87,57 @@ const HandoffTargetField = ({
   </>
 )
 
+const HandoffAdvancedFields = ({
+  node,
+  directories,
+  form,
+}: {
+  node: AgentNode
+  directories: string[]
+  form: ReturnType<typeof useHandoffForm>
+}) => {
+  const modelId = useId()
+  const sessionInputId = useId()
+  const catalog = useNodeCatalog(node)
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3.5">
+        <ModelCombobox
+          id={modelId}
+          presetId={form.presetId}
+          value={form.model}
+          onChange={form.setModel}
+        />
+        <SessionIdField
+          id={sessionInputId}
+          label="目标 Session ID"
+          preset={form.selectedPreset}
+          value={form.sessionId}
+          placeholder="留空开启全新会话"
+          onChange={(value) => {
+            form.setSessionId(value)
+            form.clearError()
+          }}
+        />
+      </div>
+      <NativeLaunchFields
+        brand={form.brand}
+        draft={form.native}
+        onChange={form.setNative}
+        catalog={catalog}
+      />
+      <DirectoryField
+        label="目标工作目录"
+        directories={directories}
+        defaultDir={node.cwd}
+        override={form.cwdOverride}
+        onChange={form.setCwdOverride}
+        disabled={form.busy}
+      />
+    </>
+  )
+}
+
 export const HandoffDialog = ({
   node,
   directories,
@@ -99,8 +156,6 @@ export const HandoffDialog = ({
   const formId = useId()
   const presetSelectId = useId()
   const noteId = useId()
-  const modelId = useId()
-  const sessionInputId = useId()
   const form = useHandoffForm({ node, presets, onClose, onSubmit })
   const ime = useImeFormGuard()
 
@@ -171,35 +226,7 @@ export const HandoffDialog = ({
             高级选项
           </button>
           {form.advancedOpen && (
-            <>
-              <div className="grid grid-cols-2 gap-3.5">
-                <ModelCombobox
-                  id={modelId}
-                  presetId={form.presetId}
-                  value={form.model}
-                  onChange={form.setModel}
-                />
-                <SessionIdField
-                  id={sessionInputId}
-                  label="目标 Session ID"
-                  preset={form.selectedPreset}
-                  value={form.sessionId}
-                  placeholder="留空开启全新会话"
-                  onChange={(value) => {
-                    form.setSessionId(value)
-                    form.clearError()
-                  }}
-                />
-              </div>
-              <DirectoryField
-                label="目标工作目录"
-                directories={directories}
-                defaultDir={node.cwd}
-                override={form.cwdOverride}
-                onChange={form.setCwdOverride}
-                disabled={form.busy}
-              />
-            </>
+            <HandoffAdvancedFields node={node} directories={directories} form={form} />
           )}
           {form.presetId !== node.preset_id && (
             <p className="text-[12px] text-muted">

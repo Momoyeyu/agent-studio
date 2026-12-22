@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { useWorkspaceTree, type WorkspaceTree } from '../hooks/useWorkspaceTree.ts'
+import { showTerminalView } from '../node-view-store.ts'
 import { REVEAL_NODE_EVENT, revealNodeInSidebar } from '../notification-navigation.ts'
 import type { ProjectAttentionSummary, TaskAttentionSummary } from '../workspace-badges.ts'
 import { AgentSidebar } from './AgentSidebar.tsx'
@@ -159,6 +160,12 @@ const WorkspaceOverlays = ({
       onConfirmSettingsExit={settings.confirmSettingsExit}
       onCancelSettingsExit={settings.cancelSettingsExit}
       onOpenPresetSettings={actions.openPresetSettings}
+      onOpenTerminal={(node) => {
+        const task = store.activeTasks.find(({ id }) => id === node.task_id)
+        if (task)
+          store.navigateToNode({ projectId: task.project_id, taskId: task.id, nodeId: node.id })
+        showTerminalView()
+      }}
     />
   </Suspense>
 )

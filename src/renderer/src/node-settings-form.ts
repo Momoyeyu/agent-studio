@@ -7,6 +7,7 @@ import { resolveNodeBrand, resolveNodeDisplayConfig } from '../../shared/node-co
 import type {
   AgentNode,
   CommandPreset,
+  NativeLaunchOptions,
   NodeInteractionState,
   NodeRole,
   NodeStatus,
@@ -111,6 +112,8 @@ export interface NodeSettingsDraft {
   mode: PermissionMode
   startupCommand: string
   keepAwake: boolean
+  /** Effort and swarm the user changed; omitted fields keep the current value. */
+  launch?: NativeLaunchOptions
 }
 
 export type NodeSettingsPatch = Omit<UpdateNodeSettingsInput, 'task_id' | 'target'>
@@ -129,6 +132,7 @@ export const buildNodeSettingsPatch = (draft: NodeSettingsDraft): NodeSettingsPa
     mode: usingCustomCommand ? 'default' : draft.mode,
     startup_command: startupCommand,
     keep_awake: draft.keepAwake,
+    ...draft.launch,
   }
 }
 
@@ -142,7 +146,9 @@ export const hasLaunchConfigChanges = (
   (patch.model !== undefined && normalized(patch.model) !== normalized(node.model)) ||
   (patch.mode !== undefined && patch.mode !== node.mode) ||
   (patch.startup_command !== undefined &&
-    normalized(patch.startup_command) !== normalized(node.startup_command))
+    normalized(patch.startup_command) !== normalized(node.startup_command)) ||
+  patch.effort !== undefined ||
+  patch.swarm !== undefined
 
 export const supportsSessionModelSlashCommand = (
   node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
