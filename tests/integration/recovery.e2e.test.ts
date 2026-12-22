@@ -524,6 +524,48 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
         k2.pty.getHistory(node).includes(`ECHO[${node.name}] SESSION[${expected}] INPUT[RECALL]`)
       )
     }
+
+    // On-demand wake: each dormant node resumes its own session in its own cwd, without
+    // borrowing a same-cwd sibling's (beta shares rootDir with alpha; wt-peer shares the worktree).
+    const wakeTargets = [
+      { node: wtOwner, cwd: worktreeDir },
+      { node: alpha, cwd: rootDir },
+    ]
+    for (const { node, cwd } of wakeTargets) {
+      const expected = beforeSessions.get(node.name)
+      expect(expected).toBeTruthy()
+      await k2.service.startNode(node.task_id, node.id)
+      await waitFor(
+        () =>
+          k2.pty.isLive(node.id) &&
+          k2.pty.getHistory(node).includes(`FAKE CLAUDE READY ${node.name} ${expected}`)
+      )
+      expect((await k2.pty.waitUntilReadyForRecovery(node.id)).ready).toBe(true)
+      k2.pty.writeInput(node.id, 'RECALL\r')
+      await waitFor(() =>
+        k2.pty.getHistory(node).includes(`ECHO[${node.name}] SESSION[${expected}] INPUT[RECALL]`)
+      )
+      k2.pty.writeInput(node.id, 'WHERE\r')
+      await waitFor(() =>
+        k2.pty.getHistory(node).includes(`WHERE[${node.name}] SESSION[${expected}] CWD[${cwd}]`)
+      )
+      expect(k2.db.getNode(node.id)?.session_id).toBe(expected)
+    }
+    for (const node of tracked) {
+      const own = beforeSessions.get(node.name)
+      const history = k2.pty.isLive(node.id) ? k2.pty.getHistory(node) : ''
+      for (const [otherName, otherSession] of beforeSessions) {
+        if (otherName === node.name || !otherSession) continue
+        expect(history, `${node.name} must not show ${otherName}'s session`).not.toContain(
+          otherSession
+        )
+      }
+      expect(k2.db.getNode(node.id)?.session_id ?? null, `post-wake ${node.name}`).toBe(own)
+    }
+    for (const node of [gamma, wtPeer]) {
+      expect(k2.pty.isLive(node.id)).toBe(false)
+      expect(k2.db.getRecoveryEntry(node.id)).toMatchObject({ state: 'dormant' })
+    }
     expect(k2.db.getNode(delta.id)?.status).toBe('stopped')
     expect(k2.db.getNode(delta.id)?.session_id).toBe(deltaSession)
   }, 30000)

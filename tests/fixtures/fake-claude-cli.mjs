@@ -71,7 +71,9 @@ process.stdin.on('data', (chunk) => {
   while (idx >= 0) {
     const line = buffer.slice(0, idx).trim()
     buffer = buffer.slice(idx + 1).replace(/^\n/, '')
-    if (line) {
+    if (line === 'WHERE') {
+      process.stdout.write(`\r\nFAKE CLAUDE WHERE[${name}] SESSION[${sessionId}] CWD[${cwd}]\r\n❯ `)
+    } else if (line) {
       appendRecord(line === 'continue' ? 'assistant' : 'user', line)
       process.stdout.write(
         `\r\nFAKE CLAUDE ECHO[${name}] SESSION[${sessionId}] INPUT[${line}]\r\n❯ `
