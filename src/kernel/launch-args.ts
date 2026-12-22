@@ -5,6 +5,14 @@ import {
   withFreshClaudeSessionId,
 } from '../shared/handoff-command.ts'
 
+export const END_OF_OPTIONS = '--'
+
+/** Adds options before an end-of-options `--` marker, never into the positional tail after it. */
+export const withOptions = (args: readonly string[], extra: readonly string[]): string[] => {
+  const end = args.indexOf(END_OF_OPTIONS)
+  return end === -1 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)]
+}
+
 export const appendMissing = (base: string[], extra: string[]): string[] => {
   const seen = new Set(base)
   const added: string[] = []
@@ -45,16 +53,35 @@ export const hasExplicitResumeArgs = (args: string[]): boolean => {
   return false
 }
 
-export const hasResumeArgs = (args: string[]): boolean =>
-  hasExplicitResumeArgs(args) ||
-  args.some((arg) => IMPLICIT_CONTINUE_ARGS.has(arg) || arg === 'resume')
+/** Args with every `valueFlags` option and its value removed, for flag-meaning checks only. */
+const withoutValueOptions = (args: string[], valueFlags: readonly string[]): string[] =>
+  args.filter(
+    (_, i) => !valueFlags.includes(args[i] ?? '') && !valueFlags.includes(args[i - 1] ?? '')
+  )
+
+export const hasResumeArgs = (args: string[], valueFlags: readonly string[] = []): boolean => {
+  const flags = withoutValueOptions(args, valueFlags)
+  return (
+    hasExplicitResumeArgs(flags) ||
+    flags.some((arg) => IMPLICIT_CONTINUE_ARGS.has(arg) || arg === 'resume')
+  )
+}
 
 // Preset args such as `claude -c` or `codex resume --last` mean "latest in cwd"; when the node
-// already tracks a session_id, pin the launch to that exact session instead.
-export const stripImplicitContinueArgs = (args: string[]): string[] => {
+// already tracks a session_id, pin the launch to that exact session instead. `valueFlags` are the
+// CLI's own value options (Codex `-c key=value`), kept verbatim with their values.
+export const stripImplicitContinueArgs = (
+  args: string[],
+  valueFlags: readonly string[] = []
+): string[] => {
   const out: string[] = []
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] ?? ''
+    if (valueFlags.includes(arg)) {
+      out.push(...args.slice(i, i + 2))
+      i++
+      continue
+    }
     if (IMPLICIT_CONTINUE_ARGS.has(arg)) continue
     if (arg === 'resume') {
       const next = args[i + 1]

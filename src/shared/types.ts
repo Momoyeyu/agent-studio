@@ -68,6 +68,8 @@ export interface PresetCapabilities {
   paste_style?: 'bracketed' | 'plain'
   interrupt?: InterruptCapability
   native?: NativeCapabilities
+  /** Options that always take the next token as their value, e.g. Codex `-c key=value`. */
+  value_flags?: string[]
 }
 
 export interface CommandPreset {

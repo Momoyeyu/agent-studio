@@ -28,6 +28,7 @@ import {
   type ResumeTargetOptions,
   resolveResumeTarget,
   stripImplicitContinueArgs,
+  withOptions,
 } from './launch-args.ts'
 import { assertModelSaveAllowed } from './model-validation.ts'
 import { applyNativeLaunch } from './native-launch.ts'
@@ -350,15 +351,16 @@ export const buildNodeLaunch = (
     options.resume !== false &&
     capabilities?.resume_args
   ) {
-    args = stripImplicitContinueArgs(args)
+    args = stripImplicitContinueArgs(args, capabilities.value_flags)
   }
   if (resumeSessionId && capabilities?.resume_args && !hasExplicitResumeArgs(args)) {
-    args = [...stripImplicitContinueArgs(args), ...capabilities.resume_args(resumeSessionId)]
+    const kept = stripImplicitContinueArgs(args, capabilities.value_flags)
+    args = withOptions(kept, capabilities.resume_args(resumeSessionId))
   }
   let freshSessionId: string | null = null
   if (
     capabilities?.brand === 'claude' &&
-    !hasResumeArgs(args) &&
+    !hasResumeArgs(args, capabilities.value_flags) &&
     !args.includes('--fork-session')
   ) {
     const existing = findArgSessionId(args)
@@ -366,7 +368,7 @@ export const buildNodeLaunch = (
       freshSessionId = existing.sessionId
     } else if (!existing.present) {
       freshSessionId = unmaterializedId ?? randomUUID()
-      args = [...args, '--session-id', freshSessionId]
+      args = withOptions(args, ['--session-id', freshSessionId])
     }
   }
   return {
