@@ -1,5 +1,5 @@
 import type { HandoffReturnInput, HandoffReturnResult } from '../shared/session-history.ts'
-import type { ChatSessionSegment, Task } from '../shared/types.ts'
+import type { AgentNode, ChatSessionSegment, Task } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { markHandoffReturned, markHandoffReturnFailed } from './db-handoff-links.ts'
@@ -25,6 +25,12 @@ export {
   handoffReturnError,
 } from './handoff-return-gates.ts'
 
+/**
+ * node-pty reports exec failures and immediate exits through `onExit` after `start` resolves, so a
+ * return is confirmed only once the predecessor outlives the early-exit window crash recovery uses.
+ */
+export const RETURN_SURVIVAL_GRACE_MS = 1500
+
 interface AppliedReturn {
   nodeId: string
   linkSegmentId: string
@@ -32,6 +38,11 @@ interface AppliedReturn {
   segment: ChatSessionSegment
   previous: ChatSessionSegment
   successor: ReturnType<typeof captureHandoffLaunch>
+  /** Runtime fields a failed predecessor start overwrites; restored verbatim on revert. */
+  successorRuntime: Pick<
+    AgentNode,
+    'status' | 'exit_code' | 'session_issue' | 'session_issue_detail'
+  >
 }
 
 /** Drops a queued handoff prompt so neither delivery nor crash recovery can replay it later. */
@@ -61,6 +72,12 @@ export const applyHandoffReturn = (
     // Input typed while the successor stopped is flushed as a draft: keep it with that session.
     if (hasNodeDraft(db.db, nodeId)) throw handoffReturnError('draft_pending')
     const successor = captureHandoffLaunch(node, node.session_id)
+    const successorRuntime = {
+      status: node.status,
+      exit_code: node.exit_code,
+      session_issue: node.session_issue ?? null,
+      session_issue_detail: node.session_issue_detail ?? null,
+    }
     const { source } = plan
     db.updateNode(nodeId, {
       preset_id: source.preset_id,
@@ -94,6 +111,7 @@ export const applyHandoffReturn = (
       segment: opened.segment,
       previous: plan.previous,
       successor,
+      successorRuntime,
     }
   })
 
@@ -118,6 +136,8 @@ export const revertHandoffReturn = (
       if (sessionId && !claimNodeSession(db, applied.nodeId, sessionId).ok) {
         throw new Error('The later session is now owned by another Agent')
       }
+      // The failed predecessor start left its exit status or session issue on the node.
+      db.updateNode(applied.nodeId, applied.successorRuntime)
       markHandoffReturnFailed(db.db, applied.linkSegmentId, error, now)
       return destination
     })
@@ -166,7 +186,8 @@ const checkReturnGates = (
 
 /**
  * A resolved start is not proof of a resumed session: launch guards may decline without spawning
- * (session issues, superseded starts). Returns the failure, or `null` once a live process runs.
+ * (session issues, superseded starts), and exec failures or immediate exits arrive after `start`
+ * resolves. Returns the failure, or `null` once a live process outlived the early-exit window.
  */
 const startPredecessor = async (
   host: HandoffReturnHost,
@@ -177,9 +198,14 @@ const startPredecessor = async (
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }
-  if (!host.pty.isLive(nodeId)) return 'The previous session did not start.'
-  const issue = host.db.getNode(nodeId)?.session_issue
-  return issue ? `The previous session reported ${issue}.` : null
+  if (host.pty.isLive(nodeId)) await host.pty.waitForProcessExit(nodeId, RETURN_SURVIVAL_GRACE_MS)
+  const node = host.db.getNode(nodeId)
+  if (!host.pty.isLive(nodeId)) {
+    return typeof node?.exit_code === 'number'
+      ? `The previous session exited (${node.exit_code}).`
+      : 'The previous session did not start.'
+  }
+  return node?.session_issue ? `The previous session reported ${node.session_issue}.` : null
 }
 
 /**
