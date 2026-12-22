@@ -18,7 +18,6 @@ export interface DraftRestoredNotice {
 
 interface WorkspaceChrome {
   requestCloseSettings: (afterClose?: () => void) => void
-  expandAgentSidebar: () => void
   exitReportsOverlay: () => void
 }
 
@@ -48,7 +47,7 @@ export const useDecisionNotifications = ({
   store: StudioStore
   toast: ToastApi
   settings: Pick<WorkspaceChrome, 'requestCloseSettings'>
-  panels: Pick<WorkspaceChrome, 'expandAgentSidebar' | 'exitReportsOverlay'>
+  panels: Pick<WorkspaceChrome, 'exitReportsOverlay'>
 }) => {
   const [draftNotice, setDraftNotice] = useState<DraftRestoredNotice | null>(null)
   const pendingNavRef = useRef<NotificationNavigatePayload | null>(null)
@@ -69,7 +68,6 @@ export const useDecisionNotifications = ({
       }
       setIntroPreviewOpen(false)
       settings.requestCloseSettings()
-      panels.expandAgentSidebar()
       panels.exitReportsOverlay()
       revealNodeInSidebar(task.id, node.id, nodes)
       store.navigateToNode({ projectId: task.project_id, taskId: task.id, nodeId: node.id })

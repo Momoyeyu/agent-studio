@@ -14,7 +14,6 @@ interface WorkspaceAmbientLayerProps {
     requestCloseSettings: (afterClose?: () => void) => void
   }
   panels: {
-    expandAgentSidebar: () => void
     exitReportsOverlay: () => void
   }
   hasProject: boolean

@@ -115,7 +115,6 @@ const useSidebarPanelState = () => {
 
   const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), [])
   const collapseSidebar = useCallback(() => setSidebarOpen(false), [])
-  const expandSidebar = useCallback(() => setSidebarOpen(true), [])
   const openSidebarSearch = useCallback(() => {
     setSidebarOpen(true)
     setSidebarSearchOpen(true)
@@ -131,7 +130,6 @@ const useSidebarPanelState = () => {
     setSidebarOpen,
     toggleSidebar,
     collapseSidebar,
-    expandSidebar,
     sidebarSearchOpen,
     setSidebarSearchOpen,
     sidebarSearchInputRef,
@@ -149,7 +147,10 @@ const visibleSidebar = (
   width,
   min,
   max,
-  setWidth: (next: number) => panel.setWidth(Math.min(max, Math.max(min, next))),
+  setWidth: (next: number) => {
+    const clamped = Math.min(max, Math.max(min, next))
+    if (clamped !== width) panel.setWidth(clamped)
+  },
   startResize: (event: PointerEvent<HTMLDivElement>) => panel.startResize(event, width, max),
 })
 
@@ -199,7 +200,6 @@ const useWorkspaceSidebars = (taskId: string | null) => {
     sidebarOpen: sidebarState.sidebarOpen,
     toggleSidebar: sidebarState.toggleSidebar,
     collapseSidebar: sidebarState.collapseSidebar,
-    expandSidebar: sidebarState.expandSidebar,
     sidebarSearchOpen: sidebarState.sidebarSearchOpen,
     setSidebarSearchOpen: sidebarState.setSidebarSearchOpen,
     sidebarSearchInputRef: sidebarState.sidebarSearchInputRef,

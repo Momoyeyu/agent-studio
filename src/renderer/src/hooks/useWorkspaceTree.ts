@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatErrorMessage, useToast } from '@/ui'
 import type { Task } from '../../../shared/types.ts'
-import { api } from '../api.ts'
 import { parseCollapsedIds, SIDEBAR_CLEAR_FILTER_EVENT } from '../components/org-tree-filter.ts'
 import {
   buildTaskGroups,
   buildTaskNavigation,
   groupName,
-  type SidebarTask,
   type TaskSection,
 } from '../components/workspace-tree.ts'
-import { REVEAL_NODE_EVENT, type RevealNodeDetail } from '../notification-navigation.ts'
 import type { StudioStore } from '../store.ts'
 import { useTaskDrag } from './useTaskDrag.ts'
 
@@ -43,7 +40,6 @@ const useNavigationDisclosure = () => {
     setHiddenMatches(new Set())
   }, [])
   const [collapsed, setCollapsed] = useState(readCollapsed)
-  const [expanded, setExpanded] = useState(() => new Set<string>())
   useEffect(() => {
     try {
       window.localStorage.setItem(DISCLOSURE_KEY, JSON.stringify([...collapsed]))
@@ -57,10 +53,6 @@ const useNavigationDisclosure = () => {
       return id === null ? groups : setMember(groups, sectionKey('projects'), false)
     })
   }, [])
-  const setTaskOpen = useCallback((id: string, open: boolean) => {
-    setExpanded((prev) => setMember(prev, id, open))
-  }, [])
-
   // A search opens matching branches temporarily. Folding a result shouldn't
   // overwrite the user's normal layout when they clear the query.
   const searchDisclosure = (key: string) => ({
@@ -76,47 +68,37 @@ const useNavigationDisclosure = () => {
         }
   const groupDisclosure = (id: string | null) => disclosure(groupKey(id))
   const sectionDisclosure = (section: TaskSection) => disclosure(sectionKey(section))
-  const taskDisclosure = ({ task, nodes, agentQuery }: SidebarTask) =>
-    agentQuery
-      ? searchDisclosure(`task:${task.id}`)
-      : {
-          expanded: nodes.length > 0 && expanded.has(task.id),
-          onOpenChange: (value: boolean) => setTaskOpen(task.id, value),
-        }
-
   return {
     query,
     setQuery,
     openTaskGroup,
-    setTaskOpen,
     sectionDisclosure,
     groupDisclosure,
-    taskDisclosure,
   }
 }
 
-export const useWorkspaceTree = ({
-  projects,
-  allTasks,
-  allNodes,
-  nodes,
-  presets,
-  selectedTaskId,
-  selectedProjectId,
-  selectedNodeId,
-  setSelectedTaskId,
-  updateTask,
-}: StudioStore) => {
-  const {
-    query,
-    setQuery,
-    openTaskGroup,
-    setTaskOpen,
-    sectionDisclosure,
-    groupDisclosure,
-    taskDisclosure,
-  } = useNavigationDisclosure()
+export const useWorkspaceTree = (
+  {
+    projects,
+    allTasks,
+    allNodes,
+    nodes,
+    presets,
+    selectedTaskId,
+    selectedProjectId,
+    setSelectedTaskId,
+    updateTask,
+  }: StudioStore,
+  setTaskPinned: (taskId: string, pinned: boolean) => void
+) => {
+  const { query, setQuery, openTaskGroup, sectionDisclosure, groupDisclosure } =
+    useNavigationDisclosure()
   const list = useRef<HTMLElement>(null)
+  const sidebarSelection = useRef<string | null>(null)
+  const selectTask = (taskId: string) => {
+    if (taskId !== selectedTaskId) sidebarSelection.current = taskId
+    setSelectedTaskId(taskId)
+  }
   const toast = useToast()
   const handleTaskMoved = useCallback(
     (moved: Task) => {
@@ -146,50 +128,26 @@ export const useWorkspaceTree = ({
       ?.tasks.find((item) => item.task.id === task.id)
     return { task, nodes, agentQuery: matchingTask?.agentQuery ?? '' }
   }, [allTasks, selectedTaskId, groups, nodes])
-  const setTaskPinned = async (taskId: string, pinned: boolean) => {
-    try {
-      await api.setTaskPinned({ id: taskId, pinned })
-    } catch (error) {
-      toast.error(formatErrorMessage(error))
-    }
-  }
-
-  const hasTeam = nodes.length > 1
-  useEffect(() => {
-    if (selectedTaskId && hasTeam) setTaskOpen(selectedTaskId, true)
-  }, [selectedTaskId, hasTeam, setTaskOpen])
-
   useEffect(() => {
     const clearSearch = () => setQuery('')
-    const reveal = (event: Event) => {
-      const { taskId } = (event as CustomEvent<RevealNodeDetail>).detail
-      const task = allTasks.find((item) => item.id === taskId)
-      if (task) {
-        openTaskGroup(task.project_id)
-        setTaskOpen(task.id, true)
-      }
-    }
     window.addEventListener(SIDEBAR_CLEAR_FILTER_EVENT, clearSearch)
-    window.addEventListener(REVEAL_NODE_EVENT, reveal)
-    return () => {
-      window.removeEventListener(SIDEBAR_CLEAR_FILTER_EVENT, clearSearch)
-      window.removeEventListener(REVEAL_NODE_EVENT, reveal)
-    }
-  }, [allTasks, openTaskGroup, setTaskOpen, setQuery])
+    return () => window.removeEventListener(SIDEBAR_CLEAR_FILTER_EVENT, clearSearch)
+  }, [setQuery])
 
   useEffect(() => {
-    if (!selectedTaskId || query) return
+    const selectedFromSidebar = sidebarSelection.current === selectedTaskId
+    sidebarSelection.current = null
+    if (!selectedTaskId || query || selectedFromSidebar) return
     const frame = requestAnimationFrame(() => {
+      const selector = `[data-task-id="${CSS.escape(selectedTaskId)}"]`
       const group = list.current?.querySelector(
         `[data-project-id="${CSS.escape(selectedProjectId ?? '')}"]`
       )
-      const agent =
-        selectedNodeId && group?.querySelector(`[data-node-id="${CSS.escape(selectedNodeId)}"]`)
-      const target = agent || group?.querySelector(`[data-task-id="${CSS.escape(selectedTaskId)}"]`)
+      const target = group?.querySelector(selector) ?? list.current?.querySelector(selector)
       target?.scrollIntoView({ block: 'nearest' })
     })
     return () => cancelAnimationFrame(frame)
-  }, [selectedTaskId, selectedProjectId, selectedNodeId, query])
+  }, [selectedTaskId, selectedProjectId, query])
 
   return {
     list,
@@ -201,8 +159,7 @@ export const useWorkspaceTree = ({
     setQuery,
     groupDisclosure,
     sectionDisclosure,
-    taskDisclosure,
-    selectTask: setSelectedTaskId,
+    selectTask,
     setTaskPinned,
     handleTaskMoved,
   }

@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react'
 import type { useToast } from '@/ui'
 import type { Project } from '../../../shared/types.ts'
+import { api } from '../api.ts'
 import { reportLaunchError } from '../components/PresetInstallHint.tsx'
 import type { useSettingsView } from './useSettingsView.ts'
 import type { WorkspaceDialogsState } from './useWorkspaceDialogs.ts'
@@ -22,6 +23,10 @@ export const useWorkspaceActions = ({
   const { requestCloseSettings, openSettings, settingsOpen } = settings
 
   const reportError = useCallback((err: unknown) => reportLaunchError(toast, err), [toast])
+  const setTaskPinned = useCallback(
+    (id: string, pinned: boolean) => void api.setTaskPinned({ id, pinned }).catch(reportError),
+    [reportError]
+  )
   const closeSettings = useCallback(() => requestCloseSettings(), [requestCloseSettings])
   const openGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
   const openPresetSettings = useCallback(() => openSettings('presets'), [openSettings])
@@ -40,6 +45,7 @@ export const useWorkspaceActions = ({
   return useMemo(
     () => ({
       reportError,
+      setTaskPinned,
       closeSettings,
       openGeneralSettings,
       openPresetSettings,
@@ -48,6 +54,7 @@ export const useWorkspaceActions = ({
     }),
     [
       reportError,
+      setTaskPinned,
       closeSettings,
       openGeneralSettings,
       openPresetSettings,
