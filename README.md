@@ -184,7 +184,7 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | --- | --- |
 | `studio whoami` / `tree` / `list-presets` | Inspect your identity, the live org forest, and available CLI presets |
 | `studio tasks [--json]` | List tasks in the current project: node counts, unread counts, waiting prompts, and latest reports |
-| `studio recruit --name <n> [--parent <t> \| --root] [--preset <p>] [--model <m>] [--mode <mode>] [--cwd <dir> \| --worktree [--base <ref>]] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | Spawn a child under yourself or `--parent`, or a top-level peer with `--root`; `--worktree` creates an isolated git worktree + branch |
+| `studio recruit --name <n> [--parent <t> \| --root] [--preset <p>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--cwd <dir> \| --worktree [--base <ref>]] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | Spawn a child under yourself or `--parent`, or a top-level peer with `--root`; `--worktree` creates an isolated git worktree + branch |
 | `studio send <target> [message...] [--stdin] [--interrupt]` | Deliver a message to any node (queued while the user is typing) |
 | `studio report [--to <target>] [message...] [--stdin]` | Report a concise summary to your leader (default: `parent`) |
 | `studio report --user [--title <title>] [markdown...] [--stdin]` | Pin a milestone or decision card to the user's Key Reports panel |
@@ -194,9 +194,11 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send keystrokes or chords (`enter`, `esc`, `ctrl+c`, `"ctrl+x ctrl+s"`, ...) |
 | `studio escalate <target> [reason...] [--stdin]` | Hand a node's pending prompt to the desktop user with a reason |
 | `studio interrupt <target> [--message "..."]` | Stop drift with each CLI's native steer/interrupt (e.g. `Ctrl+S`/`Enter` steer on Kimi/Qwen Code, `Esc`/double `Esc` on others), optionally with a course correction |
-| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
-| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
+| `studio handoff [--preset <id>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
+| `studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
 | `studio history [--before <seq>] [--limit <n>]` / `studio history <seq>` | Page through this node’s sessions or locate an entry’s source files. |
+| `studio commands <target> [--refresh] [--observe]` | Discover a node's native launch options (model, effort, swarm) and slash commands, with persistence warnings |
+| `studio command <target> [--allow-persistent] [--stdin] </cmd [args...]>` | Type one native slash command into a descendant as a clean line, e.g. `/model <slug> --reasoning=max`; exit code 3 means a picker awaits `studio respond` |
 | `studio move <target> --parent <new-parent> \| --root` | Reparent a node/subtree or promote it to top-level (alias: `reparent`); sibling-order flags were removed—the sidebar is alphabetically ordered |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | Manage node lifecycle (`restart` resumes the same CLI, mode, and session); the legacy `stop` subcommand was removed—use `studio restart` or let idle auto-sleep handle it |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a custom wrapper alias inheriting a base CLI |

@@ -184,7 +184,7 @@ pnpm exec tauri dev
 | --- | --- |
 | `studio whoami` / `tree` / `list-presets` | 查看当前节点身份、实时组织森林与可用 CLI 预设 |
 | `studio tasks [--json]` | 只读查看当前项目下的任务列表：节点数量、未读数、待处理交互与最新汇报摘要 |
-| `studio recruit --name <n> [--parent <t> \| --root] [--preset <p>] [--model <m>] [--mode <mode>] [--cwd <dir> \| --worktree [--base <ref>]] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | 在自己或 `--parent` 下招聘子节点，或用 `--root` 新建顶层 Agent；`--worktree` 一键创建独立 git worktree 与分支 |
+| `studio recruit --name <n> [--parent <t> \| --root] [--preset <p>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--cwd <dir> \| --worktree [--base <ref>]] [--command "<cmd>"] [--brief "<text>"] [--no-start]` | 在自己或 `--parent` 下招聘子节点，或用 `--root` 新建顶层 Agent；`--worktree` 一键创建独立 git worktree 与分支 |
 | `studio send <target> [message...] [--stdin] [--interrupt]` | 向任意节点发消息（用户正在输入时自动排队） |
 | `studio report [--to <target>] [message...] [--stdin]` | 向直属上级（默认 `parent`）汇报精炼结论 |
 | `studio report --user [--title <title>] [markdown...] [--stdin]` | 将里程碑结论或待决策事项以 Markdown 卡片推送到右侧「关键汇报」栏 |
@@ -194,9 +194,11 @@ pnpm exec tauri dev
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | 发送按键或组合键（`enter`、`esc`、`ctrl+c`、`"ctrl+x ctrl+s"` 等） |
 | `studio escalate <target> [reason...] [--stdin]` | 将节点当前等待的交互连同原因上报给桌面用户 |
 | `studio interrupt <target> [--message "..."]` | 按各 CLI 原生能力打断或 steer 跑偏节点（如 Kimi/Qwen Code 分别用 `Ctrl+S`/`Enter` 注入当前回合，其余用 `Esc` 或双击 `Esc`），可附带纠偏指令 |
-| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
-| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
+| `studio handoff [--preset <id>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
+| `studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm \| --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
 | `studio history [--before <seq>] [--limit <n>]` / `studio history <seq>` | 分页查看当前节点的历史会话，定位某次接力的来源文件。 |
+| `studio commands <target> [--refresh] [--observe]` | 查看节点原生 CLI 的启动选项（模型、推理强度、Swarm）与斜杠命令，并标出可能保存用户默认设置的命令 |
+| `studio command <target> [--allow-persistent] [--stdin] </cmd [args...]>` | 向下级节点原样输入一条原生斜杠命令（如 `/model <slug> --reasoning=max`），不加消息信封；退出码 3 表示有选择框需用 `studio respond` 明确作答 |
 | `studio move <target> --parent <new-parent> \| --root` | 调整节点/子树父子层级或提升为顶层节点（别名：`reparent`）；同级排序参数已移除，侧栏按字母序稳定排列 |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | 管理节点生命周期（`restart` 保持原 CLI、权限模式与会话）；旧版 `stop` 子命令已移除，请改用 `studio restart` 或由空闲自动休眠接管 |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | 注册继承基础 CLI 能力的自定义包装命令别名 |
