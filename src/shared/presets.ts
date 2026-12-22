@@ -5,6 +5,7 @@ import {
   truncateAtSeparator,
   unwrapShellCommand,
 } from './command-line.ts'
+import { CLAUDE_NATIVE, CODEX_NATIVE, KIMI_NATIVE } from './native-capabilities.ts'
 import type { CommandPreset, PermissionModeOption, PresetCapabilities } from './types.ts'
 
 export {
@@ -40,6 +41,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     prompt_ready: /(?:^|\n)\s*❯(?:[\s\u00a0]|$)/,
     paste_style: 'bracketed',
     interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
+    native: CLAUDE_NATIVE,
   },
   codex: {
     brand: 'codex',
@@ -68,6 +70,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     prompt_ready: /(?:\?\s+for shortcuts|(?:^|\n)\s*›(?:[\s\u00a0]|$))/,
     paste_style: 'bracketed',
     interrupt: { busy_delivery: 'interrupt', stop_keys: ['\u001b'] },
+    native: CODEX_NATIVE,
   },
   gemini: {
     brand: 'gemini',
@@ -108,6 +111,7 @@ export const PUBLIC_CLI_CAPABILITIES: Record<string, PresetCapabilities> = {
     paste_style: 'bracketed',
     // Kimi Code queues Enter while busy by default; Ctrl-S steers into the running turn.
     interrupt: { busy_delivery: 'steer', steer_keys: '\u0013', stop_keys: ['\u001b'] },
+    native: KIMI_NATIVE,
   },
   agy: {
     brand: 'agy',

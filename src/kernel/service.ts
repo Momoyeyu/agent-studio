@@ -11,6 +11,7 @@ import type {
   MessageDeliveryResult,
   MessageKind,
   MoveTaskInput,
+  NativeLaunchOptions,
   NodeHandoffState,
   NodeInteractionState,
   NodeInterruptResult,
@@ -40,11 +41,8 @@ import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
 import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
-import {
-  backfillStaticNodeModels,
-  detectStaticNodeModel,
-  staticModelFields,
-} from './model-discovery.ts'
+import { backfillStaticNodeModels, staticModelFields } from './model-discovery.ts'
+import { nodeLaunchFields } from './native-launch.ts'
 import { agentInteraction, NodeInteractions } from './node-interactions.ts'
 import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
@@ -206,19 +204,14 @@ export class StudioService {
 
   staticModelFields(
     presetId: string,
-    _model: string | null,
+    model: string | null,
     startupCommand: string | null,
-    presets: CommandPreset[]
+    presets: CommandPreset[],
+    launch?: NativeLaunchOptions
   ) {
-    const detected = detectStaticNodeModel(
-      this.db,
-      { preset_id: presetId, startup_command: startupCommand },
-      presets
-    )
-    return {
-      detected_model: detected,
-      detected_model_source: detected ? ('config' as const) : null,
-    }
+    const node = { preset_id: presetId, startup_command: startupCommand }
+    const options = launch ? nodeLaunchFields(presets, presetId, startupCommand, launch, model) : {}
+    return { ...staticModelFields(this.db, node, presets), ...options }
   }
 
   snapshot(): StudioSnapshot {
@@ -507,7 +500,7 @@ export class StudioService {
       presetId,
       startupCommand,
       rootModel,
-      this.staticModelFields(presetId, rootModel, startupCommand, presets)
+      this.staticModelFields(presetId, rootModel, startupCommand, presets, input)
     )
     ensureTaskWorkspace(task, [root])
     this.db.insertTaskWithRoot(task, root, randomUUID() + randomUUID())
@@ -592,7 +585,7 @@ export class StudioService {
       emoji: null,
       preset_id: presetId,
       model: nodeModel,
-      ...this.staticModelFields(presetId, nodeModel, startupCommand, presets),
+      ...this.staticModelFields(presetId, nodeModel, startupCommand, presets, input),
       mode,
       startup_command: startupCommand,
       ...ws,

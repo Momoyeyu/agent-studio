@@ -313,8 +313,9 @@ export class StudioDb {
       `INSERT INTO nodes (
           id, task_id, parent_id, name, role, emoji, preset_id, model, detected_model, detected_model_source,
           mode, startup_command, cwd, status, session_id, session_issue, session_issue_detail, user_stopped, keep_awake, sort_order, unread_count, last_active_at, exit_code,
-          worktree_managed, worktree_branch, worktree_base, worktree_repo_root, auth_token, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          worktree_managed, worktree_branch, worktree_base, worktree_repo_root, auth_token, created_at, updated_at,
+          effort, swarm
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       node.id,
       node.task_id,
@@ -345,7 +346,9 @@ export class StudioDb {
       node.worktree_repo_root ?? null,
       authToken,
       node.created_at,
-      node.updated_at
+      node.updated_at,
+      node.effort ?? null,
+      typeof node.swarm === 'boolean' ? Number(node.swarm) : null
     )
     ensureNodeSessionSegment(this.db, { ...node, session_id: safe.session_id }, node.created_at)
   }
@@ -477,6 +480,8 @@ export class StudioDb {
         | 'detected_model_source'
         | 'mode'
         | 'startup_command'
+        | 'effort'
+        | 'swarm'
       >
     >
   ) {

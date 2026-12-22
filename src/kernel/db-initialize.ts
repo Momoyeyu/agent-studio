@@ -42,6 +42,8 @@ CREATE TABLE ${name === 'nodes' ? 'IF NOT EXISTS ' : ''}${name} (
   worktree_branch TEXT,
   worktree_base TEXT,
   worktree_repo_root TEXT,
+  effort TEXT,
+  swarm INTEGER,
   auth_token TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -274,6 +276,8 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
     ['worktree_managed', 'INTEGER'],
     ['worktree_branch', 'TEXT'],
     ['worktree_base', 'TEXT'],
+    ['effort', 'TEXT'],
+    ['swarm', 'INTEGER'],
   ])
   migrateProjectTaskScope(db, transaction, legacyColumns.has('worktree_repo_root'))
   const taskColumns = tableColumns(db, 'tasks')

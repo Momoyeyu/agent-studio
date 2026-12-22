@@ -7,6 +7,7 @@ import type {
   ChatSessionSegment,
   CommandPreset,
   HandoffNodeInput,
+  NativeLaunchOptions,
   PermissionMode,
   Task,
 } from '../shared/types.ts'
@@ -22,6 +23,7 @@ import {
 import type { HandoffContext } from './handoff-brief.ts'
 import { getHandoffContext } from './handoff-context.ts'
 import { extractTranscriptDigest } from './handoff-transcript.ts'
+import { nextLaunchOptions, validateNativeLaunch } from './native-launch.ts'
 import { resolveDirectory } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -52,6 +54,7 @@ export interface HandoffPlan {
   nextMeta: PresetMetadata
   nextStartupCmd: string | null
   nextModel: string | null
+  nextLaunch: Required<NativeLaunchOptions>
   nextMode: PermissionMode
   nextSessionId: string | null
   nextCwd: string
@@ -181,6 +184,8 @@ export const planHandoff = (
   const fallbackModel = sameCli ? prevNode.model : null
   const requestedModel = input.model !== undefined ? input.model?.trim() || null : fallbackModel
   const nextModel = nextStartupCmd ? null : requestedModel
+  const nextLaunch = nextLaunchOptions(input, prevNode, sameCli && !nextStartupCmd)
+  validateNativeLaunch(nextMeta.brand, nextStartupCmd, nextLaunch, nextModel)
   const nextMode: PermissionMode = nextStartupCmd
     ? 'default'
     : (input.mode ?? prevNode.mode ?? 'default')
@@ -223,6 +228,7 @@ export const planHandoff = (
     nextMeta,
     nextStartupCmd,
     nextModel,
+    nextLaunch,
     nextMode,
     nextSessionId,
     nextCwd,
@@ -322,6 +328,7 @@ export const buildNodeHandoffPrompt = (
   })
 
 export const handoffWorkspace = (plan: HandoffPlan) => ({
+  ...plan.nextLaunch,
   cwd: plan.nextCwd,
   ...(plan.nextCwd !== plan.prevNode.cwd
     ? {
@@ -346,6 +353,8 @@ export const captureHandoffLaunch = (node: AgentNode, sessionId: string | null) 
   worktree_branch: node.worktree_branch ?? null,
   worktree_base: node.worktree_base ?? null,
   worktree_repo_root: node.worktree_repo_root ?? null,
+  effort: node.effort ?? null,
+  swarm: node.swarm ?? null,
 })
 
 /** Opens the destination segment; a context handoff also links it to its predecessor. */

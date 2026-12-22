@@ -30,6 +30,7 @@ import {
   stripImplicitContinueArgs,
 } from './launch-args.ts'
 import { assertModelSaveAllowed } from './model-validation.ts'
+import { applyNativeLaunch } from './native-launch.ts'
 
 export { inferPresetFromStartupCommand, splitCommandLine } from '../shared/presets.ts'
 
@@ -302,7 +303,7 @@ const buildCustomCommandLaunch = (
 
 export const buildNodeLaunch = (
   db: StudioDb,
-  node: Pick<AgentNode, 'preset_id' | 'model' | 'mode' | 'session_id'> & {
+  node: Pick<AgentNode, 'preset_id' | 'model' | 'mode' | 'session_id' | 'effort' | 'swarm'> & {
     startup_command?: string | null
   },
   options: ResumeTargetOptions = {}
@@ -340,14 +341,9 @@ export const buildNodeLaunch = (
   )
   // Resuming a session restores the model chosen inside that session (e.g. `/model`); only inject
   // `--model` for a fresh session or an explicit one-shot "restart and apply" override.
-  if (
-    capabilities &&
-    node.model &&
-    capabilities.model_args &&
-    (!resumeSessionId || options.applyModelOverride === true)
-  ) {
-    args = appendMissing(args, capabilities.model_args(node.model))
-  }
+  const isModelLaunch = !resumeSessionId || options.applyModelOverride === true
+  const native = applyNativeLaunch(args, preset.env, capabilities, node, isModelLaunch)
+  args = native.args
   if (
     trackedSessionId &&
     !resumeSessionId &&
@@ -376,7 +372,7 @@ export const buildNodeLaunch = (
   return {
     command: preset.command,
     args,
-    env: { ...preset.env },
+    env: native.env,
     brand,
     capabilities,
     freshSessionId,

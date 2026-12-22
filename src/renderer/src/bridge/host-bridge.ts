@@ -18,6 +18,10 @@ import type {
   HandoffReturnResult,
   MessageDeliveryResult,
   MoveTaskInput,
+  NativeCatalog,
+  NativeCatalogInput,
+  NativeCommandInput,
+  NativeCommandResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
   NodeHandoffState,
@@ -128,6 +132,10 @@ export interface AgentStudioBridge {
   getSessionSources: (input: SessionSourcesInput) => Promise<SessionSources>
   /** Desktop-only one-step return to the latest handoff's previous session. */
   returnHandoff: (input: HandoffReturnInput) => Promise<HandoffReturnResult>
+  /** Native launch options and commands of a node, each labelled by its source. */
+  getNativeCommands: (input: NativeCatalogInput) => Promise<NativeCatalog>
+  /** Types one guarded slash command into a node's live CLI; never auto-answers a picker. */
+  sendNativeCommand: (input: NativeCommandInput) => Promise<NativeCommandResult>
   dismissInteraction: (node_id: string) => Promise<void>
   markNodeRead: (task_id: string, node_id: string) => Promise<void>
   sendMessage: (input: Record<string, unknown>) => Promise<MessageDeliveryResult[]>

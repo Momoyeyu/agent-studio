@@ -250,11 +250,13 @@ export class PtyManager {
   }
 
   sendModelCommand(nodeId: string, model: string, hasInteraction: () => boolean): Promise<void> {
-    return this.input.sendModelCommand(
-      nodeId,
-      model,
-      () => !hasInteraction() && !hasNodeDraft(this.db.db, nodeId)
-    )
+    const isUnblocked = () => !hasInteraction() && !hasNodeDraft(this.db.db, nodeId)
+    return this.input.sendModelCommand(nodeId, model, isUnblocked)
+  }
+
+  sendSlashCommand(nodeId: string, line: string, hasInteraction: () => boolean): Promise<void> {
+    const isUnblocked = () => !hasInteraction() && !hasNodeDraft(this.db.db, nodeId)
+    return this.input.sendSlashCommand(nodeId, line, isUnblocked)
   }
 
   writeInput(nodeId: string, data: string): void {

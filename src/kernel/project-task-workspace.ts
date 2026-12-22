@@ -66,7 +66,7 @@ export const newTaskRoot = (
   presetId: string,
   startupCommand: string | null,
   model: string | null,
-  modelFields: Pick<AgentNode, 'detected_model' | 'detected_model_source'>
+  modelFields: Pick<AgentNode, 'detected_model' | 'detected_model_source' | 'effort' | 'swarm'>
 ): AgentNode => ({
   id: task.root_node_id,
   task_id: task.id,

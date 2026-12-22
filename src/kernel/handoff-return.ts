@@ -91,6 +91,8 @@ export const applyHandoffReturn = (
       worktree_branch: source.worktree_branch,
       worktree_base: source.worktree_base,
       worktree_repo_root: source.worktree_repo_root,
+      effort: source.effort,
+      swarm: source.swarm,
     })
     const opened = openReturnSegment(
       db.db,

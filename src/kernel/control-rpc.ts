@@ -1,12 +1,14 @@
 import type { CommandPresetInput, PermissionMode } from '../shared/types.ts'
 import { inspectionRoutes } from './chat-diff-rpc.ts'
 import { discoverPresetModels } from './model-discovery.ts'
+import { nativeControlRoutes } from './native-controls-rpc.ts'
 import { updateNodeSettings } from './node-settings.ts'
 import { assertPresetModelSaveAllowed, resolvePreset } from './presets.ts'
 import { projectTaskRoutes } from './project-task-rpc.ts'
 import {
   assertMaster,
   type CallerContext,
+  launchOptionsOf,
   master,
   nullableString,
   optionalBoolean,
@@ -65,6 +67,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
         worktree_repo_root: nullableString(body.worktree_repo_root),
         brief: optionalString(body.brief) ?? null,
         start: body.start !== false,
+        ...launchOptionsOf(body),
       },
       callerId
     )
@@ -90,6 +93,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
         startup_command:
           body.startup_command === null ? null : optionalString(body.startup_command),
         keep_awake: optionalBoolean(body.keep_awake),
+        ...launchOptionsOf(body),
       },
       null,
       { modelBackendError: body.model_probe_error }
@@ -152,6 +156,7 @@ const nodeRoutes: Record<string, RpcHandler> = {
         session_id: nullableString(body.session_id),
         handoff: typeof body.handoff === 'boolean' ? body.handoff : !ctx.isMaster,
         handoff_note: optionalString(body.handoff_note) ?? null,
+        ...launchOptionsOf(body),
         restart: body.restart !== false,
       },
       ctx.node?.id ?? null
@@ -333,6 +338,7 @@ const RPC_ROUTES = new Map<string, RpcHandler>(
     ...projectTaskRoutes,
     ...nodeRoutes,
     ...sessionHistoryRoutes,
+    ...nativeControlRoutes,
     ...collaborationRoutes,
     ...terminalPresetRoutes,
     ...inspectionRoutes,
