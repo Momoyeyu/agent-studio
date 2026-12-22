@@ -747,7 +747,8 @@ describe('CliAvailability', () => {
     const passedEnv = shellResolve.mock.calls[0]?.[1] as NodeJS.ProcessEnv
     const passedPath = passedEnv.PATH ?? passedEnv.Path ?? ''
     expect(passedPath.split(sep)[0]).toBe(emptyBin)
-    expect(passedPath).not.toContain('~')
+    // Windows temporary paths may contain short names such as RUNNER~1.
+    expect(passedPath.split(sep)).not.toContainEqual(expect.stringMatching(/^~(?:[\\/]|$)/))
     expect(shellResolve.mock.calls[0]?.[3]).toEqual({ cwd: home })
   })
 

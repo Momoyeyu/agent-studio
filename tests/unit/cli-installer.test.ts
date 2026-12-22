@@ -33,9 +33,10 @@ const makeDir = (prefix = 'studio-cli-installer-') => {
 
 const writeExecutable = (dir: string, name: string) => {
   mkdirSync(dir, { recursive: true })
-  const file = join(dir, name)
-  writeFileSync(file, '#!/bin/sh\nexit 0\n')
-  chmodSync(file, 0o755)
+  const windows = process.platform === 'win32'
+  const file = join(dir, windows ? `${name}.cmd` : name)
+  writeFileSync(file, windows ? '@echo off\r\n' : '#!/bin/sh\nexit 0\n')
+  if (!windows) chmodSync(file, 0o755)
   return file
 }
 
