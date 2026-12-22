@@ -62,7 +62,7 @@ export interface SubmitPromptOptions {
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
-  verifySubmit?: boolean
+  verifySubmit?: boolean | 'owned'
   onBlockerChange?: (reason: string | null) => void
   onSending?: () => void
   onDelivered?: () => void
