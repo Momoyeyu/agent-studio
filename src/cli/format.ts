@@ -86,8 +86,8 @@ Usage:
   studio tasks [--json]
   studio list-presets [--refresh] [--json]
   studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <m>]
-                 [--mode <mode>] [--command "<cmd>"] [--cwd <dir>] [--brief <text>]
-                 [--worktree [--base <ref>] [--worktree-repo-root <dir>]]
+                 [--effort <level>] [--swarm | --no-swarm] [--mode <mode>] [--command "<cmd>"]
+                 [--cwd <dir>] [--brief <text>] [--worktree [--base <ref>] [--worktree-repo-root <dir>]]
   studio send <target> [message...] [--stdin] [--interrupt]
   studio report [--to <target>] [message...] [--stdin]   (to your leader; routine results)
   studio report --user [--title <title>] [markdown...] [--stdin]   (only when human attention is needed)
@@ -98,10 +98,12 @@ Usage:
   studio escalate <target> [reason...] [--stdin]
   studio interrupt <target> [--message "..."]
   studio inbox
-  studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>]
-                 [--note "..."]
-  studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>]
-                 [--cwd <dir>] [--note "..."] [--no-handoff]
+  studio handoff [--preset <id>] [--model <m>] [--effort <level>] [--swarm | --no-swarm]
+                 [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]
+  studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm | --no-swarm]
+                 [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]
+  studio commands <target> [--refresh] [--observe]   (native CLI launch options and slash commands)
+  studio command <target> [--allow-persistent] [--stdin] </cmd [args...]>   (one native slash command)
   studio history [--before <seq>] [--limit <n>]   (your own sessions, newest first; max 50)
   studio history <seq>                            (validated source paths, never contents)
   studio start <target> | restart <target>
@@ -114,5 +116,6 @@ Usage:
 Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children.
 studio report defaults to your direct leader; use --user only for human-relevant outcomes or direct answers to the human.
 studio keys accepts modifiers (ctrl/alt/shift/cmd) and chords ("ctrl+x ctrl+s", "ctrl+enter", "ctrl+-").
+studio command sends everything from the first "/" token verbatim; exit 0 sent or applied, 3 awaiting input, 2 blocked or rejected.
 Pass --json to any command for JSON output.
 `

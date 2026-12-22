@@ -85,6 +85,17 @@ When recruiting parallel children, give each **disjoint owned paths** and agree 
 - **Recruit with `--preset`; let the kernel own sessions.** Prefer `studio recruit --preset <preset>` over hand-written `--command` wrappers. Never pass `CLAUDE_CODE_*`, `--session-id`, `--resume`, or `--no-session-persistence` in recruited CLI startup commands or environment variables — Agent Studio manages session persistence, resume, and `/clear` binding.
 - **Never restart or upgrade the host desktop app from a node PTY.** Do not run `open -a`, installer/updater scripts, or app launch scripts inside an Agent Studio node: node environment variables (such as `CLAUDE_CODE_CHILD_SESSION` and `NO_COLOR`) would leak into the desktop main process and every child node. Leave desktop releases and upgrades to release packaging or the human.
 
+## 6. Native model, effort and swarm controls
+
+- **Discover first.** `studio commands @worker` shows the worker CLI's launch options (with values when known), its known slash commands and where each came from, and which commands may save a user default. `--observe` reads the live command palette; do that before typing commands into a CLI that sends unknown commands to the model.
+- **Prefer launch options for session-only changes.** `studio switch @worker --model <model> --effort max` (or `studio recruit ... --effort <level>`, `studio handoff --effort <level>`) relaunches with flags only, with no alias, preset or user configuration change. `--swarm` / `--no-swarm` work for CLIs with a real launch setting, such as Kimi Code.
+- **Or change the live session.** `studio command @worker /<name> [args]` types exactly one slash command into a descendant, without a message envelope. Studio options go before the first `/` token; everything from it is sent verbatim.
+  - Claude Code: `studio command @worker --allow-persistent /model opus`, then `studio command @worker --allow-persistent /effort max`. Each may save the user's default.
+  - Codex: `studio command @worker /model <slug> --reasoning=max` sets model and effort in one line; levels differ per model.
+  - Kimi Code: `studio command @worker /swarm on`.
+- **Pickers stay explicit.** Exit code 3 (`awaiting_input`) means a picker or dialog is open: read it with `studio peek`, then answer with `studio respond`. Nothing is chosen for you. Exit code 2 means blocked or rejected; the reason and next step are printed.
+- **Create aliases only for explicitly requested reusable wrappers**, never for a one-off model, effort or swarm change.
+
 ## Core commands
 
 Targets accept `<node-id>`, `@<node-id>`, `<name>`, `@<name>`, `parent`, or `children`. Pass `--json` to any command for machine-readable output.
@@ -109,6 +120,9 @@ studio escalate <target> "Why user input is needed"
 studio interrupt <target> --message "Course correction"
 studio handoff [--preset <id>] [--note "..."]   # Hand off your own session to a fresh context
 studio switch @worker [--preset <id>] [--note "..."]  # Hand off a descendant to a fresh session / another CLI
+studio switch @worker --model <model> --effort <level>  # Session-only native settings via relaunch
+studio commands @worker [--observe]            # A descendant's native launch options and slash commands
+studio command @worker /<name> [args]          # One native slash command, typed verbatim
 studio history [<seq>]                         # Your earlier sessions, or one entry's source paths
 ```
 

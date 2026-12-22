@@ -21,9 +21,17 @@ const BOOLEAN_FLAGS = new Set([
   'worktree',
   'root',
   'refresh',
+  'observe',
+  'allow-persistent',
+  'swarm',
+  'no-swarm',
   'help',
   'h',
 ])
+
+// Arguments of these commands end at the first `/` token: from there on, every token belongs to
+// one verbatim native command line, so `--reasoning=xhigh` is never read as a Studio flag.
+const RAW_TAIL_COMMANDS = new Set(['command'])
 
 const SHORT_FLAGS: Record<string, string> = {
   n: 'name',
@@ -43,6 +51,8 @@ export interface ParsedArgs {
 
 export interface CliContext extends ParsedArgs {
   out: (data: unknown, human: () => void) => void
+  /** Sets a non-default process exit code (errors already exit with 1). */
+  exit?: (code: number) => void
 }
 
 export type CommandHandler = (ctx: CliContext) => Promise<void>
@@ -86,10 +96,15 @@ export const parseArgs = (argv: string[]): ParsedArgs => {
   const rest = isFlagOnly ? argv : rawRest
   const positional: string[] = []
   const flags: Flags = {}
+  const rawTail = RAW_TAIL_COMMANDS.has(command)
   for (let i = 0; i < rest.length; i++) {
     const token = rest[i] ?? ''
     if (token === '--') {
       positional.push(...rest.slice(i + 1))
+      break
+    }
+    if (rawTail && token.startsWith('/')) {
+      positional.push(...rest.slice(i))
       break
     }
     if (token.startsWith('--')) {
@@ -114,13 +129,19 @@ export const requireTarget = (target: string | boolean | undefined, usage: strin
   return value
 }
 
-export const readStdin = async (): Promise<string> => {
+const readStdinText = async (): Promise<string> => {
   const chunks: Buffer[] = []
   for await (const chunk of process.stdin) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
   }
-  return Buffer.concat(chunks).toString('utf8').trim()
+  return Buffer.concat(chunks).toString('utf8')
 }
+
+export const readStdin = async (): Promise<string> => (await readStdinText()).trim()
+
+/** Exact stdin text; only one trailing newline (LF or CRLF) is removed. */
+export const readStdinExact = async (): Promise<string> =>
+  (await readStdinText()).replace(/\r?\n$/, '')
 
 export const requireMessage = async (positional: string[], flags: Flags): Promise<string> => {
   if (flags.stdin === true) return readStdin()
@@ -139,6 +160,28 @@ export const parseMode = (flags: Flags): PermissionMode | undefined => {
     throw new Error(`Invalid --mode "${mode}" (expected ${KNOWN_MODES.join(' | ')})`)
   }
   return mode as PermissionMode | undefined
+}
+
+/** `--effort <level>` and `--swarm` / `--no-swarm`; options left out stay absent (inherited). */
+export const parseLaunchOptions = (flags: Flags): { effort?: string; swarm?: boolean } => {
+  for (const name of ['swarm', 'no-swarm']) {
+    if (flags[name] !== undefined && flags[name] !== true) {
+      throw new Error(`--${name} takes no value (use --swarm or --no-swarm)`)
+    }
+  }
+  if (flags.swarm === true && flags['no-swarm'] === true) {
+    throw new Error('--swarm cannot be combined with --no-swarm')
+  }
+  const options: { effort?: string; swarm?: boolean } = {}
+  if (flags.effort !== undefined) {
+    if (typeof flags.effort !== 'string' || !flags.effort.trim()) {
+      throw new Error('--effort requires a level (e.g. --effort max)')
+    }
+    options.effort = flags.effort.trim()
+  }
+  if (flags.swarm === true) options.swarm = true
+  if (flags['no-swarm'] === true) options.swarm = false
+  return options
 }
 
 export const parseDelayMs = (flags: Flags): number | undefined => {

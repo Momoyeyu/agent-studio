@@ -22,6 +22,9 @@ const main = async () => {
       if (json) console.log(JSON.stringify(data, null, 2))
       else human()
     },
+    exit: (code) => {
+      process.exitCode = code
+    },
   })
 }
 
