@@ -50,7 +50,7 @@ export interface UrgentSubmitOptions {
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
-  verifySubmit?: boolean
+  verifySubmit?: boolean | 'owned'
   onSending?: () => void
   onBlockerChange?: (reason: string | null) => void
   onDelivered?: () => void

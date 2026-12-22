@@ -8,7 +8,7 @@ import {
 import { isKittyKeyReleaseSeq, isTerminalProtocolReply } from '../shared/terminal.ts'
 import type { PresetCapabilities } from '../shared/types.ts'
 import { summarizeTerminalTail } from './ansi.ts'
-import { analyzeInputScreen, normalizeScreenLines } from './interaction-prompt.ts'
+import { analyzeInputScreen } from './interaction-prompt.ts'
 
 export type { InteractivePromptMatch } from './interaction-labels.ts'
 export {
@@ -23,11 +23,11 @@ export {
   splitTerminalKeyChord,
 } from './terminal-keys.ts'
 
+import { composerHoldsPaste, hasUnsubmittedPasteInInputBox, PASTE_ACK } from './paste-ownership.ts'
 import { readGuardedScreen, SCREEN_PENDING } from './screen-pending.ts'
 
 const PASTE_START = '\u001b[200~'
 const PASTE_END = '\u001b[201~'
-const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines pasted)/i
 const IDLE_FAST_TURN_GRACE_MS = 200
 const LOCAL_MENU = '终端设置菜单'
 const hasTurnToInterrupt = ({ busy, claudeWaiting }: { busy: boolean; claudeWaiting: boolean }) =>
@@ -69,7 +69,7 @@ export interface WaitForPromptOptions {
 }
 
 export interface SubmitPromptNowOptions {
-  verifySubmit?: boolean
+  verifySubmit?: boolean | 'owned'
   autoRecovery?: boolean
   resolveSubmitKey?: (
     screen: ReturnType<NodeInputWriter['screenState']>
@@ -87,20 +87,6 @@ export interface SubmitPromptNowResult {
   submitted?: boolean
 }
 
-const hasUnsubmittedPasteInInputBox = (screen: string, firstLineSnippet: string): boolean => {
-  const bottom = normalizeScreenLines(screen, { preRendered: true }).slice(-8)
-  const joined = bottom.join('\n')
-  if (PASTE_ACK.test(joined)) return true
-  if (firstLineSnippet.length >= 8) {
-    for (const line of bottom) {
-      if (/(?:^\s*[│┃]?\s*[>❯›]\s+)/.test(line) && line.includes(firstLineSnippet)) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
 interface PendingUserInput {
   data: string
   onWritten?: () => void
@@ -110,6 +96,7 @@ export class NodeInputWriter {
   private chain: Promise<unknown> = Promise.resolve()
   private submitDepth = 0
   private userInputSeq = 0
+  private ownedSeq = 0
   private userTypedInLastSubmit = false
   private waitEpoch = 0
   private queuedWork = 0
@@ -410,18 +397,26 @@ export class NodeInputWriter {
     return { blockedBy: null }
   }
 
+  // `ownedSince` (owned mode): retry only with proof the composer still holds this paste and no
+  // human key arrived since the paste began; silence or a generic paste marker never suffices.
   private async verifySubmittedPaste(
     clean: string,
-    beforeEnterLen: number
+    beforeEnterLen: number,
+    ownedSince: number | null
   ): Promise<SubmitPromptNowResult> {
     const seqAtEnter = this.userInputSeq
-    const firstLine = (clean.split('\n').find((l) => l.trim().length > 0) ?? '').trim().slice(0, 24)
     await sleep(600)
     if (!this.target.isAlive()) return { blockedBy: null, pasted: true }
     const { blocker, busy, viewport } = await this.guardedScreenState()
     if (blocker) return { blockedBy: blocker, pasted: true, submitted: true }
-    const unchanged = this.target.getOutputLength() === beforeEnterLen
-    if (!busy && (unchanged || (viewport && hasUnsubmittedPasteInInputBox(viewport, firstLine)))) {
+    const stillPasted =
+      ownedSince === null
+        ? this.target.getOutputLength() === beforeEnterLen ||
+          (viewport && hasUnsubmittedPasteInInputBox(viewport, clean))
+        : this.userInputSeq === ownedSince &&
+          this.target.hasScreenDraft?.() === true &&
+          composerHoldsPaste(viewport, clean)
+    if (!busy && stillPasted) {
       if (this.userInputSeq === seqAtEnter && !this.target.hasHumanInput?.()) this.writeKey('\r')
       await sleep(500)
     }
@@ -433,6 +428,7 @@ export class NodeInputWriter {
     options: SubmitPromptNowOptions = {}
   ): Promise<SubmitPromptNowResult> {
     const seqAtStart = this.userInputSeq
+    this.ownedSeq = seqAtStart
     this.userTypedInLastSubmit = false
     try {
       return await this.writePromptNow(text, options)
@@ -446,7 +442,7 @@ export class NodeInputWriter {
     options: SubmitPromptNowOptions
   ): Promise<SubmitPromptNowResult> {
     const guardBlocker =
-      options.verifySubmit === true ||
+      Boolean(options.verifySubmit) ||
       options.guardBlocker === true ||
       options.resolveSubmitKey !== undefined
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
@@ -502,7 +498,11 @@ export class NodeInputWriter {
     }
 
     return bracketed && options.verifySubmit
-      ? this.verifySubmittedPaste(clean, beforeEnterLen)
+      ? this.verifySubmittedPaste(
+          clean,
+          beforeEnterLen,
+          options.verifySubmit === 'owned' ? this.ownedSeq : null
+        )
       : { blockedBy: null, pasted: true }
   }
 

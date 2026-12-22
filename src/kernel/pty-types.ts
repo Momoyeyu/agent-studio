@@ -31,7 +31,8 @@ export interface DeferredPrompt {
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
-  verifySubmit?: boolean
+  // 'owned': retry Enter only on proof the composer still holds this paste (never on silence).
+  verifySubmit?: boolean | 'owned'
   protectVisibleDraft?: boolean
   onBlockerChange?: (reason: string | null) => void
   onSending?: () => void

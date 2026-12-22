@@ -223,8 +223,11 @@ export class WakeDelivery {
       let outcome: SubmitPromptOutcome | undefined
       let queued = false
       let failedReason: string | undefined
+      const direct = fromNode === null && kind !== 'system'
       const delivery = await pty.submitPrompt(target.id, payload, {
-        direct: fromNode === null && kind !== 'system',
+        direct,
+        // A TUI digesting a long agent paste can swallow the first Enter; retry only on proof.
+        verifySubmit: direct ? undefined : 'owned',
         interrupt: interrupt === true,
         onDelivered: () => {
           db.setMessageDelivery(messageId, 'delivered')
