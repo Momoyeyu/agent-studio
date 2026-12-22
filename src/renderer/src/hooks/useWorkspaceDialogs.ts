@@ -3,7 +3,7 @@ import type { AgentNode, Project, Task } from '../../../shared/types.ts'
 
 export const useWorkspaceDialogs = () => {
   const [showProject, setShowProject] = useState(false)
-  const [showTask, setShowTask] = useState(false)
+  const [newTask, setNewTask] = useState<{ projectId?: string | null } | null>(null)
   const [recruitParent, setRecruitParent] = useState<AgentNode | null>(null)
   const [recruitRootTask, setRecruitRootTask] = useState<Task | null>(null)
   const [nodeSettingsNode, setNodeSettingsNode] = useState<AgentNode | null>(null)
@@ -18,16 +18,18 @@ export const useWorkspaceDialogs = () => {
   const [moveTaskId, setMoveTaskId] = useState<string | null>(null)
 
   const openProject = useCallback(() => setShowProject(true), [])
-  const openTask = useCallback(() => setShowTask(true), [])
+  const openTask = useCallback(() => setNewTask({}), [])
+  const openTaskInProject = useCallback((projectId: string | null) => setNewTask({ projectId }), [])
 
   return useMemo(
     () => ({
       showProject,
       setShowProject,
       openProject,
-      showTask,
-      setShowTask,
+      newTask,
+      setNewTask,
       openTask,
+      openTaskInProject,
       recruitParent,
       setRecruitParent,
       recruitRootTask,
@@ -56,8 +58,9 @@ export const useWorkspaceDialogs = () => {
     [
       showProject,
       openProject,
-      showTask,
+      newTask,
       openTask,
+      openTaskInProject,
       recruitParent,
       recruitRootTask,
       nodeSettingsNode,

@@ -44,6 +44,8 @@ If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers 
 
 ## 1. Run an org chart, not a tab bar
 
+The sidebar groups tasks by project. Use **+** beside a group to create a task there. Drag a task onto a project name or **独立任务** (independent tasks), or choose **移动到项目…** from its menu. Moving a task keeps its working directories and sessions intact. Expand the task to manage its agents.
+
 Give your first agent a goal and it runs `studio recruit` to spin up leads and workers, each in its own `--cwd` or one-click `--worktree` (with uncommitted and unpushed work protected on delete). Roles follow the tree: any node with children is a `leader`, leaves are `worker`s, and `studio recruit --root` (or **新建顶层 Agent**) starts another top-level team alongside. Leads watch terminals with `studio peek`, clear routine prompts with `studio respond`, stop drift with `studio interrupt`, and scan other tasks with `studio tasks`—so dozens of parallel agents don't bury the one decision that needs you. Independent features A/B/C/D advance like an OS pipeline, stage by stage: while devs build feature B, QA is already verifying feature A and a PM agent is scoping C and D, instead of everyone waiting in lockstep on one ticket.
 
 ```text

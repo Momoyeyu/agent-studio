@@ -1,6 +1,8 @@
 import { lazy, Suspense } from 'react'
-import type { ProjectAttentionSummary } from '../workspace-badges.ts'
-import { ProjectRail } from './ProjectRail.tsx'
+import { useWorkspaceTree, type WorkspaceTree } from '../hooks/useWorkspaceTree.ts'
+import { revealNodeInSidebar } from '../notification-navigation.ts'
+import type { ProjectAttentionSummary, TaskAttentionSummary } from '../workspace-badges.ts'
+import { AgentSidebar } from './AgentSidebar.tsx'
 import { isSkillSyncHealthy } from './settings/settings-sections.ts'
 import { WorkspaceBody } from './WorkspaceBody.tsx'
 import { WorkspaceSettings } from './WorkspaceSettings.tsx'
@@ -15,10 +17,12 @@ export const preloadWorkspaceDialogs = loadWorkspaceDialogs
 
 type WorkspaceContentProps = WorkspaceShellProps & {
   attentionByProject: ReadonlyMap<string | null, ProjectAttentionSummary>
+  attentionByTask: ReadonlyMap<string, TaskAttentionSummary>
   onOpenReportLink: (url: string) => void
 }
 
 const WorkspacePanelsRow = ({
+  tree,
   store,
   selection,
   settings,
@@ -29,30 +33,29 @@ const WorkspacePanelsRow = ({
   theme,
   actions,
   attentionByProject,
+  attentionByTask,
   onOpenReportLink,
-}: WorkspaceContentProps) => {
+}: WorkspaceContentProps & { tree: WorkspaceTree }) => {
   const { project, task, node, rootNode, handoff, interaction } = selection
   const showSkillDot =
     skillReminder.skillStatus !== null && !isSkillSyncHealthy(skillReminder.skillStatus)
 
   return (
     <div className="flex min-h-0 flex-1">
-      <ProjectRail
-        projects={store.projects}
-        selectedProjectId={store.selectedProjectId}
-        attentionByProject={attentionByProject}
-        settingsOpen={settings.settingsOpen}
-        settingsGearRef={settings.settingsGearRef}
-        theme={theme.theme}
-        showSkillDot={showSkillDot}
-        onSelectProject={actions.selectProject}
-        onNewProject={dialogs.openProject}
-        onRenameProject={dialogs.setRenameProject}
-        onEditProject={dialogs.setEditProject}
-        onDeleteProject={dialogs.setDeleteProject}
-        onToggleTheme={theme.toggleTheme}
-        onToggleSettings={settings.toggleSettings}
-      />
+      {panels.sidebarOpen && (
+        <AgentSidebar
+          tree={tree}
+          store={store}
+          dialogs={dialogs}
+          actions={actions}
+          panels={panels}
+          settings={settings}
+          theme={theme}
+          showSkillDot={showSkillDot}
+          attentionByProject={attentionByProject}
+          attentionByTask={attentionByTask}
+        />
+      )}
 
       <WorkspaceBody
         settingsOpen={settings.settingsOpen}
@@ -63,8 +66,6 @@ const WorkspacePanelsRow = ({
         presets={store.presets}
         recoveryStatus={store.recoveryStatus}
         kernelBootId={store.kernelBootId}
-        interactionsByNode={store.interactionsByNode}
-        selectedNodeId={store.selectedNodeId}
         project={project}
         task={task}
         node={node}
@@ -81,12 +82,7 @@ const WorkspacePanelsRow = ({
         onSelectTask={store.setSelectedTaskId}
         onSelectNode={store.selectNode}
         onRetryHandoff={lifecycle.retryHandoff}
-        onRecruitNode={dialogs.setRecruitParent}
-        onRecruitTopLevel={dialogs.setRecruitRootTask}
         onRecruitRoot={actions.recruitRoot}
-        onOpenNodeSettings={dialogs.setNodeSettingsNode}
-        onHandoffNode={dialogs.setHandoffNode}
-        onDeleteNode={dialogs.setDeleteNode}
         onShowHandoffDetail={dialogs.setHandoffDetailNodeId}
         onNewProject={dialogs.openProject}
         onNewTask={dialogs.openTask}
@@ -115,12 +111,13 @@ const WorkspacePanelsRow = ({
 }
 
 const WorkspaceOverlays = ({
+  tree,
   store,
   selection,
   settings,
   dialogs,
   actions,
-}: WorkspaceShellProps) => (
+}: WorkspaceShellProps & { tree: WorkspaceTree }) => (
   <Suspense fallback={null}>
     <WorkspaceDialogs
       projects={store.projects}
@@ -133,10 +130,19 @@ const WorkspaceOverlays = ({
       handoffDetailNodeName={selection.handoffDetailNodeName}
       dialogs={dialogs}
       settingsExitPending={settings.hasPendingSettingsExit}
-      onSelectCreatedTask={store.selectCreatedTask}
-      onSelectNode={store.selectNode}
+      onSelectCreatedTask={(task, root) => {
+        tree.setQuery('')
+        store.selectCreatedTask(task, root)
+      }}
+      onRecruited={(node) => {
+        const task = store.allTasks.find(({ id }) => id === node.task_id)
+        if (!task) return
+        store.upsertNode(node)
+        revealNodeInSidebar(task.id, node.id, [...store.allNodes, node])
+        store.navigateToNode({ projectId: task.project_id, taskId: task.id, nodeId: node.id })
+      }}
       onUpsertNode={store.upsertNode}
-      onTaskMoved={store.upsertTask}
+      onTaskMoved={tree.handleTaskMoved}
       onConfirmSettingsExit={settings.confirmSettingsExit}
       onCancelSettingsExit={settings.cancelSettingsExit}
       onOpenPresetSettings={actions.openPresetSettings}
@@ -144,9 +150,12 @@ const WorkspaceOverlays = ({
   </Suspense>
 )
 
-export const WorkspaceContent = (props: WorkspaceContentProps) => (
-  <>
-    <WorkspacePanelsRow {...props} />
-    <WorkspaceOverlays {...props} />
-  </>
-)
+export const WorkspaceContent = (props: WorkspaceContentProps) => {
+  const tree = useWorkspaceTree(props.store)
+  return (
+    <>
+      <WorkspacePanelsRow {...props} tree={tree} />
+      <WorkspaceOverlays {...props} tree={tree} />
+    </>
+  )
+}

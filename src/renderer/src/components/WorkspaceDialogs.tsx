@@ -33,7 +33,7 @@ interface WorkspaceDialogsProps {
   dialogs: WorkspaceDialogsState
   settingsExitPending: boolean
   onSelectCreatedTask: (task: Task, root: AgentNode) => void
-  onSelectNode: (nodeId: string) => void
+  onRecruited: (node: AgentNode) => void
   onUpsertNode: (node: AgentNode) => void
   onTaskMoved: (task: Task) => void
   onConfirmSettingsExit: () => void
@@ -47,7 +47,7 @@ const RecruitDialogs = ({
   allTasks,
   allNodes,
   dialogs,
-  onSelectNode,
+  onRecruited,
   onOpenPresetSettings,
 }: Pick<
   WorkspaceDialogsProps,
@@ -56,7 +56,7 @@ const RecruitDialogs = ({
   | 'allTasks'
   | 'allNodes'
   | 'dialogs'
-  | 'onSelectNode'
+  | 'onRecruited'
   | 'onOpenPresetSettings'
 >) => {
   const toast = useToast()
@@ -84,7 +84,7 @@ const RecruitDialogs = ({
               parent_id: recruitParent.id,
               ...input,
             })
-            onSelectNode(child.id)
+            onRecruited(child)
             toast.success(`已招聘 ${child.name}`)
           }}
         />
@@ -109,7 +109,7 @@ const RecruitDialogs = ({
               parent_id: null,
               ...input,
             })
-            onSelectNode(created.id)
+            onRecruited(created)
             toast.success(`已创建顶层节点 ${created.name}`)
           }}
         />
@@ -194,7 +194,7 @@ const NodeDialogs = ({
   dialogs,
   handoffDetail,
   handoffDetailNodeName,
-  onSelectNode,
+  onRecruited,
   onUpsertNode,
   onOpenPresetSettings,
 }: Pick<
@@ -207,7 +207,7 @@ const NodeDialogs = ({
   | 'dialogs'
   | 'handoffDetail'
   | 'handoffDetailNodeName'
-  | 'onSelectNode'
+  | 'onRecruited'
   | 'onUpsertNode'
   | 'onOpenPresetSettings'
 >) => {
@@ -225,7 +225,7 @@ const NodeDialogs = ({
         allTasks={allTasks}
         allNodes={allNodes}
         dialogs={dialogs}
-        onSelectNode={onSelectNode}
+        onRecruited={onRecruited}
         onOpenPresetSettings={onOpenPresetSettings}
       />
       {liveSettingsNode && (
@@ -280,7 +280,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   dialogs,
   settingsExitPending,
   onSelectCreatedTask,
-  onSelectNode,
+  onRecruited,
   onUpsertNode,
   onTaskMoved,
   onConfirmSettingsExit,
@@ -288,18 +288,20 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   onOpenPresetSettings,
 }: WorkspaceDialogsProps) {
   const toast = useToast()
-  const { showProject, setShowProject, showTask, setShowTask } = dialogs
+  const { showProject, setShowProject, newTask, setNewTask } = dialogs
 
   return (
     <>
       {showProject && <ProjectDialog open onOpenChange={setShowProject} />}
-      {showTask && (
+      {newTask && (
         <TaskDialog
-          open={showTask}
-          onOpenChange={setShowTask}
+          open
+          onOpenChange={(open) => !open && setNewTask(null)}
           presets={presets}
           projects={projects}
-          selectedProjectId={selectedProjectId}
+          selectedProjectId={
+            newTask.projectId === undefined ? selectedProjectId : newTask.projectId
+          }
           onOpenPresetSettings={onOpenPresetSettings}
           onCreate={async (input) => {
             const { task, root } = await api.createTask(input)
@@ -328,7 +330,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
         dialogs={dialogs}
         handoffDetail={handoffDetail}
         handoffDetailNodeName={handoffDetailNodeName}
-        onSelectNode={onSelectNode}
+        onRecruited={onRecruited}
         onUpsertNode={onUpsertNode}
         onOpenPresetSettings={onOpenPresetSettings}
       />

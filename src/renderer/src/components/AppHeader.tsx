@@ -1,4 +1,4 @@
-import { ArrowLeft, PanelLeft, PanelRight } from 'lucide-react'
+import { ArrowLeft, PanelLeft, PanelLeftClose, PanelRight, Search } from 'lucide-react'
 import { memo, type ReactNode, useState } from 'react'
 import { Badge, Button, cn, IconButton, useCopy } from '@/ui'
 import { resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
@@ -28,7 +28,6 @@ import { NodeViewSwitcher } from './NodeViewSwitcher.tsx'
 import { TaskSwitcher } from './TaskSwitcher.tsx'
 import { TauriWindowControls } from './TauriWindowControls.tsx'
 
-export const RAIL_WIDTH = 56
 export const SETTINGS_SIDEBAR_WIDTH = 224
 const IS_MAC = api.platform === 'darwin'
 
@@ -90,20 +89,14 @@ const ReportsToggle = ({
   </div>
 )
 
-const ExpandSidebarButton = ({
-  onClick,
-  className,
-}: {
-  onClick: () => void
-  className?: string
-}) => (
+const ExpandSidebarButton = ({ onClick }: { onClick: () => void }) => (
   <IconButton
     size="sm"
     tooltip={`展开侧栏（${IS_MAC ? '⌘B' : 'Ctrl+Shift+B'}）`}
     aria-label="展开侧栏"
     onClick={onClick}
     data-tauri-drag-region="false"
-    className={cn('-ml-1 shrink-0', className)}
+    className="-ml-1 shrink-0"
   >
     <PanelLeft />
   </IconButton>
@@ -122,7 +115,7 @@ const SettingsHeader = ({
         'flex h-full shrink-0 items-center border-r border-line pr-3',
         IS_MAC ? 'pl-[86px]' : 'pl-3.5'
       )}
-      style={{ width: RAIL_WIDTH + SETTINGS_SIDEBAR_WIDTH }}
+      style={{ width: SETTINGS_SIDEBAR_WIDTH }}
     >
       <Button
         variant="ghost"
@@ -156,6 +149,8 @@ type HeaderTaskSectionProps = Pick<
   AppHeaderProps,
   | 'sidebarOpen'
   | 'sidebarWidth'
+  | 'onToggleSidebar'
+  | 'onSearch'
   | 'project'
   | 'tasks'
   | 'task'
@@ -170,15 +165,9 @@ type HeaderTaskSectionProps = Pick<
 const HeaderTaskSection = ({
   sidebarOpen,
   sidebarWidth,
-  project,
-  tasks,
-  task,
-  attentionByTask,
-  onSelectTask,
-  onNewTask,
-  onRenameTask,
-  onDeleteTask,
-  onMoveTask,
+  onToggleSidebar,
+  onSearch,
+  ...taskSwitcher
 }: HeaderTaskSectionProps) => (
   <div
     className={cn(
@@ -186,24 +175,36 @@ const HeaderTaskSection = ({
       sidebarOpen && 'border-r border-line',
       IS_MAC ? 'pl-[86px]' : 'pl-3.5'
     )}
-    style={sidebarOpen ? { width: RAIL_WIDTH + sidebarWidth } : undefined}
+    style={sidebarOpen ? { width: sidebarWidth } : undefined}
   >
-    <div
-      className={cn('flex min-w-0 items-center gap-1.5', sidebarOpen ? 'flex-1' : 'max-w-[260px]')}
-    >
-      <TaskSwitcher
-        project={project}
-        tasks={tasks}
-        task={task}
-        attentionByTask={attentionByTask}
-        onSelectTask={onSelectTask}
-        onNewTask={onNewTask}
-        onRenameTask={onRenameTask}
-        onDeleteTask={onDeleteTask}
-        onMoveTask={onMoveTask}
-      />
-      <HeaderBetaBadge />
-    </div>
+    {sidebarOpen ? (
+      <IconButton
+        size="sm"
+        tooltip={`收起侧栏（${IS_MAC ? '⌘B' : 'Ctrl+Shift+B'}）`}
+        aria-label="收起侧栏"
+        onClick={onToggleSidebar}
+        data-tauri-drag-region="false"
+      >
+        <PanelLeftClose />
+      </IconButton>
+    ) : (
+      <div className="flex min-w-0 max-w-[260px] items-center gap-1.5">
+        <TaskSwitcher {...taskSwitcher} />
+      </div>
+    )}
+    <HeaderBetaBadge />
+    {sidebarOpen && (
+      <IconButton
+        size="sm"
+        className="ml-auto"
+        tooltip={`搜索（/ 或 ${IS_MAC ? '⌘⇧F' : 'Ctrl+Shift+F'}）`}
+        aria-label="搜索项目、任务和 Agent"
+        onClick={onSearch}
+        data-tauri-drag-region="false"
+      >
+        <Search />
+      </IconButton>
+    )}
   </div>
 )
 
@@ -336,6 +337,7 @@ export interface AppHeaderProps {
   unreadReportsCount: number
   onCloseSettings: () => void
   onToggleSidebar: () => void
+  onSearch: () => void
   onSelectTask: (taskId: string) => void
   onNewTask: () => void
   onRenameTask: (taskId: string) => void

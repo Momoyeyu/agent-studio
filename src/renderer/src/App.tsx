@@ -110,6 +110,7 @@ export const App = () => {
       <WorkspaceContent
         {...shell}
         attentionByProject={attentionByProject}
+        attentionByTask={attentionByTask}
         onOpenReportLink={openReportLink}
       />
       <WorkspaceAmbientLayer
