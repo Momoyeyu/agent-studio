@@ -7,6 +7,7 @@ import {
   SquareTerminal,
   TriangleAlert,
 } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { Badge, Button, cn } from '@/ui'
 import type { NativeCommandResult, NativeCommandStatus } from '../../../../shared/types.ts'
 import {
@@ -15,6 +16,7 @@ import {
   resultEvidence,
   sideEffectTexts,
 } from '../../native-controls-view.ts'
+import { scrollRowIntoView } from '../../scroll-row-into-view.ts'
 
 const STATUS_ICONS: Record<NativeCommandStatus, typeof Ban> = {
   applied: CircleCheck,
@@ -42,6 +44,10 @@ export const NativeCommandResultCard = ({
   brand: string
   onOpenTerminal: () => void
 }) => {
+  const cardRef = useRef<HTMLElement | null>(null)
+  const headerRef = useRef<HTMLDivElement | null>(null)
+  const reasonRef = useRef<HTMLParagraphElement | null>(null)
+  const actionRef = useRef<HTMLDivElement | null>(null)
   const meta = NATIVE_STATUS_META[result.status]
   const Icon = STATUS_ICONS[result.status]
   const reason = nativeResultReasonText(result, brand)
@@ -49,14 +55,27 @@ export const NativeCommandResultCard = ({
   const effects = sideEffectTexts(brand, result.side_effects)
   const pickerLabel = result.interaction?.label ?? null
 
+  useLayoutEffect(() => {
+    const scroller = cardRef.current?.closest<HTMLElement>('.as-scroll')
+    const header = headerRef.current
+    if (!scroller || !header) return
+    const summaryEnd =
+      result.status === 'awaiting_input'
+        ? (actionRef.current ?? header)
+        : (reasonRef.current ?? header)
+    if (summaryEnd !== header) scrollRowIntoView(scroller, summaryEnd)
+    scrollRowIntoView(scroller, header)
+  }, [result])
+
   return (
     <section
+      ref={cardRef}
       aria-label="命令结果"
       aria-live="polite"
       data-native-result={result.status}
       className="space-y-2 rounded-[var(--as-radius-md)] border border-line bg-fill-1/60 px-3.5 py-3"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div ref={headerRef} className="flex min-w-0 items-center gap-2">
         <Icon
           size={15}
           className={cn('shrink-0', STATUS_COLOR[result.status])}
@@ -65,9 +84,16 @@ export const NativeCommandResultCard = ({
         <Badge tone={meta.tone}>{meta.label}</Badge>
         <span className="truncate font-mono text-[12.5px] text-ink">{result.command}</span>
       </div>
-      {reason && <p className="text-[12.5px] leading-relaxed text-muted">{reason}</p>}
+      {reason && (
+        <p ref={reasonRef} className="text-[12.5px] leading-relaxed text-muted">
+          {reason}
+        </p>
+      )}
       {result.status === 'awaiting_input' && (
-        <div className="flex items-center justify-between gap-2 rounded-[var(--as-radius-sm)] bg-warning/10 px-3 py-2">
+        <div
+          ref={actionRef}
+          className="flex items-center justify-between gap-2 rounded-[var(--as-radius-sm)] bg-warning/10 px-3 py-2"
+        >
           <span
             className="min-w-0 truncate font-mono text-[12px] text-ink"
             title={pickerLabel ?? undefined}
