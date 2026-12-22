@@ -6,11 +6,13 @@ import {
   type NativeCommandResult,
   parseNativeCommandLine,
 } from '../shared/native-controls.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type { AgentNode } from '../shared/types.ts'
-import { observedCommandNames } from './native-catalog.ts'
+import { observedCommands } from './native-catalog.ts'
 import { nativeLiveBlock } from './native-guards.ts'
 import { nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
 import { classifyNativeOutcome } from './native-outcome.ts'
+import type { LiveNode } from './pty-types.ts'
 import { readRpcErrorFields, StudioRpcError } from './rpc-error.ts'
 import type { StudioService } from './service.ts'
 
@@ -62,19 +64,36 @@ const screenLines = (service: StudioService, nodeId: string): string[] =>
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** Lines that appeared after the submission (never stale output) and any detected dialog. */
-const observeOutcome = async (service: StudioService, nodeId: string, before: Set<string>) => {
+/**
+ * Lines that appeared after the submission (never stale output) and any detected dialog, read only
+ * while the same live process runs: a restarted or replaced process yields no evidence.
+ */
+const observeOutcome = async (service: StudioService, live: LiveNode, before: Set<string>) => {
+  const { nodeId } = live
+  const isSameProcess = () => service.pty.liveNodes.get(nodeId) === live && !live.userStopped
   const deadline = Date.now() + OUTCOME_WINDOW_MS
   let interaction = service.getInteraction(nodeId)
-  while (!interaction && Date.now() < deadline) {
+  while (!interaction && Date.now() < deadline && isSameProcess()) {
     await sleep(OUTCOME_POLL_MS)
     interaction = service.getInteraction(nodeId)
   }
+  if (!isSameProcess()) return { evidence: [], interaction: null, replaced: true }
   const evidence = screenLines(service, nodeId)
     .filter((line) => !before.has(line))
     .slice(-EVIDENCE_LINES)
     .map((line) => line.slice(0, EVIDENCE_CHARS))
-  return { evidence, interaction }
+  return { evidence, interaction, replaced: false }
+}
+
+const UNKNOWN_CLI = 'Native commands need a known CLI preset; this node runs another program.'
+
+const isStillAuthorized = (service: StudioService, nodeId: string, callerId: string | null) => {
+  try {
+    service.assertInteractionTargetAccess(callerId, service.requireNode(nodeId), 'send keys to')
+    return true
+  } catch {
+    return false
+  }
 }
 
 const authorizeTarget = (
@@ -134,13 +153,17 @@ export const dispatchNativeCommand = async (
   }
   const command = parsed.name
   if (node.startup_command?.trim()) return blocked(node, command, 'custom_command')
-  const native = nativeCapabilitiesFor(presetBrand(service.db.listPresets(), node.preset_id))
+  const brand = presetBrand(service.db.listPresets(), node.preset_id)
+  // Only a known CLI's composer receives a slash line, never a shell or an unknown program.
+  if (!PUBLIC_CLI_CAPABILITIES[brand]) return blocked(node, command, 'unsupported', UNKNOWN_CLI)
+  const native = nativeCapabilitiesFor(brand)
   const known = native?.commands?.find((item) => item.name === command)
   if (known?.arguments && !known.arguments.includes(parsed.tail)) {
     const allowed = known.arguments.join(' or ')
     return blocked(node, command, 'unsupported', `${command} accepts only ${allowed}.`)
   }
-  const isVerified = Boolean(known) || observedCommandNames(node.id).has(command)
+  const isVerified =
+    Boolean(known) || observedCommands(service, node.id).some((item) => item.name === command)
   if (native?.unknown_command !== 'rejected' && !isVerified) {
     return blocked(node, command, 'unverified_command')
   }
@@ -149,20 +172,23 @@ export const dispatchNativeCommand = async (
     return blocked(node, command, 'persistence_unacknowledged', undefined, [persistence.effect])
   }
   const guard = nativeLiveBlock(service, node)
-  if (guard) return blocked(node, command, guard)
+  const live = service.pty.liveNodes.get(node.id)
+  if (guard || !live) return blocked(node, command, guard ?? 'not_running')
   const before = new Set(screenLines(service, node.id))
+  // Re-checked right before the paste and the submit: scope may change while the writer waits.
+  const isBlocked = () =>
+    Boolean(service.getInteraction(node.id)) || !isStillAuthorized(service, node.id, callerId)
   try {
-    await service.pty.sendSlashCommand(node.id, input.line, () =>
-      Boolean(service.getInteraction(node.id))
-    )
+    await service.pty.sendSlashCommand(node.id, input.line, isBlocked)
   } catch (error) {
     if (readRpcErrorFields(error).code === 'pasted_before_blocker') throw error
     return blocked(node, command, 'stale')
   }
   recordAudit(service, node, callerId, input.line)
-  const { evidence, interaction } = await observeOutcome(service, node.id, before)
-  const brand = presetBrand(service.db.listPresets(), node.preset_id)
-  const outcome = classifyNativeOutcome(brand, command, evidence, interaction)
+  const { evidence, interaction, replaced } = await observeOutcome(service, live, before)
+  const outcome = replaced
+    ? { status: 'sent' as const, reason: 'process_replaced', side_effects: [] }
+    : classifyNativeOutcome(brand, command, evidence, interaction)
   return {
     node_id: node.id,
     command,
