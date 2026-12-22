@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
+import type { Task } from '../../src/shared/types.ts'
 
 const tempDirs: string[] = []
 
@@ -63,6 +64,84 @@ const seedLegacyDb = (dbPath: string) => {
 }
 
 describe('StudioDb legacy schema migrations', () => {
+  it('adds nullable task pins to a 0.8.8 database and preserves task data on reopen', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-task-pin-migration-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'legacy.db')
+    const seed = new StudioDb(dbPath)
+    const cwd = join(dir, 'project')
+    const storage = join(dir, 'original-task-storage')
+    const root = { id: 'root', task_id: 't1', cwd, session_id: 'session-088' }
+    let task: Task
+    try {
+      const project = seed.createProject({ name: '0.8.8 project', directories: [cwd] })
+      task = {
+        id: root.task_id,
+        project_id: project.id,
+        storage_dir: storage,
+        root_node_id: root.id,
+        name: 'Existing task',
+        created_at: 10,
+        updated_at: 20,
+      }
+      // Restore the 0.8.8 tasks schema while keeping its foreign keys and related tables.
+      seed.db.exec('ALTER TABLE tasks DROP COLUMN pinned_at')
+      seed.db
+        .prepare(
+          `INSERT INTO tasks (id, project_id, storage_dir, root_node_id, name, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          task.id,
+          task.project_id,
+          storage,
+          root.id,
+          task.name,
+          task.created_at,
+          task.updated_at
+        )
+      seed.db
+        .prepare(
+          `INSERT INTO nodes (id, task_id, name, role, preset_id, cwd, session_id, auth_token, created_at, updated_at)
+           VALUES (?, ?, 'root', 'worker', 'claude', ?, ?, 'tok', 10, 20)`
+        )
+        .run(root.id, root.task_id, cwd, root.session_id)
+    } finally {
+      seed.close()
+    }
+
+    const upgraded = new StudioDb(dbPath)
+    let pinned: Task
+    try {
+      expect(
+        upgraded.db
+          .prepare(
+            `SELECT type, "notnull" FROM pragma_table_info('tasks') WHERE name = 'pinned_at'`
+          )
+          .get()
+      ).toEqual({ type: 'INTEGER', notnull: 0 })
+      expect(upgraded.getTask(task.id)).toEqual({ ...task, pinned_at: null })
+      expect(upgraded.getNode(root.id)).toMatchObject(root)
+      pinned = upgraded.setTaskPinned(task.id, true)
+      expect(pinned).toEqual({
+        ...task,
+        pinned_at: expect.any(Number),
+        updated_at: expect.any(Number),
+      })
+    } finally {
+      upgraded.close()
+    }
+
+    const reopened = new StudioDb(dbPath)
+    try {
+      expect(reopened.listTasks()).toEqual([pinned])
+      expect(reopened.listNodes(task.id)).toMatchObject([root])
+      expect(reopened.db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    } finally {
+      reopened.close()
+    }
+  })
+
   it('freezes legacy task paths and managed repositories before project scope can change', () => {
     const dir = mkdtempSync(join(tmpdir(), 'studio-project-task-migration-'))
     tempDirs.push(dir)
