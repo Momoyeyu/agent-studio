@@ -146,7 +146,7 @@ const ReportsList = ({
       className="as-scroll h-full cursor-text overflow-y-auto px-3 py-3 select-text focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring"
     >
       <div
-        className="mx-auto w-full space-y-2.5"
+        className="as-reading-column mx-auto w-full gap-2.5"
         style={overlay ? { maxWidth: REPORTS_OVERLAY_READING_COLUMN } : undefined}
       >
         {reports.map((userReport) => (

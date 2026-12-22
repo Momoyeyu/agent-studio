@@ -24,6 +24,18 @@ body,
   background: var(--as-accent-soft);
 }
 
+/* In WebKit a block column paints multi-line selection gaps across the entire
+   scrollport. A flex column keeps the highlight on the selected lines. */
+.as-reading-column {
+  display: flex;
+  flex-direction: column;
+}
+
+.as-reading-column ::selection {
+  background-color: var(--as-text-selection);
+  color: var(--as-text-selection-ink);
+}
+
 .xterm {
   height: 100%;
   padding: 12px 10px 10px 16px;

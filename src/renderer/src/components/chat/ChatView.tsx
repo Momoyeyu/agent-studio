@@ -162,7 +162,7 @@ const ChatTranscriptBody = ({
     chat.capability !== 'unsupported' &&
     chat.capability !== 'terminal_fallback'
   return (
-    <div className={`${CHAT_COLUMN_CLASS} flex min-h-full flex-col`}>
+    <div className={`${CHAT_COLUMN_CLASS} as-reading-column min-h-full`}>
       {chat.loadingMore && (
         <div className="flex items-center justify-center gap-1.5 py-2 text-[12px] text-faint">
           <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
