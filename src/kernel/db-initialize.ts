@@ -274,9 +274,9 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
     ['worktree_base', 'TEXT'],
   ])
   migrateProjectTaskScope(db, transaction, legacyColumns.has('worktree_repo_root'))
-  if (!tableColumns(db, 'tasks').has('pinned_at')) {
-    db.exec('ALTER TABLE tasks ADD COLUMN pinned_at INTEGER')
-  }
+  const taskColumns = tableColumns(db, 'tasks')
+  if (!taskColumns.has('pinned_at')) db.exec('ALTER TABLE tasks ADD COLUMN pinned_at INTEGER')
+  if (!taskColumns.has('archived_at')) db.exec('ALTER TABLE tasks ADD COLUMN archived_at INTEGER')
   db.exec(SCHEMA_INDEXES)
   migrateNodeDrafts(db)
   normalizeTopologyRoles(db)

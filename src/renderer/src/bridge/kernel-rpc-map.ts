@@ -25,6 +25,7 @@ import type {
   RecoverySettings,
   RecoveryStatus,
   RecruitInput,
+  SetTaskArchivedInput,
   SetTaskPinnedInput,
   SkillStatus,
   StudioSnapshot,
@@ -83,6 +84,7 @@ const createProjectTaskApi = (call: KernelRpcCall) => ({
   renameTask: (id: string, name: string) => call<void>('task.rename', { id, name }),
   moveTask: (input: MoveTaskInput) => call<Task>('task.move', { ...input }),
   setTaskPinned: (input: SetTaskPinnedInput) => call<Task>('task.setPinned', { ...input }),
+  setTaskArchived: (input: SetTaskArchivedInput) => call<Task>('task.setArchived', { ...input }),
   deleteTask: (id: string, cleanupWorktrees = false) =>
     call<void>('task.delete', { id, cleanup_worktrees: cleanupWorktrees }),
 })

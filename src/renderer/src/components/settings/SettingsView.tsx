@@ -2,7 +2,13 @@ import { Search } from 'lucide-react'
 import type * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmDialog, cn, Input } from '@/ui'
-import type { CommandPreset, RecoveryStatus, SkillStatus } from '../../../../shared/types.ts'
+import type {
+  ArchivedTask,
+  CommandPreset,
+  Project,
+  RecoveryStatus,
+  SkillStatus,
+} from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import type { AppTheme } from '../../theme.ts'
 import { AboutSection } from './AboutSection.tsx'
@@ -36,6 +42,10 @@ export interface SettingsViewProps {
   onRetryFailedRecovery: () => Promise<void> | void
   kernelReady: boolean
   onDirtyChange: (dirty: boolean) => void
+  archivedTasks: readonly ArchivedTask[]
+  projects: readonly Project[]
+  archivedTaskTarget: { taskId: string } | null
+  onRestoreTask: (taskId: string) => Promise<boolean>
 }
 
 const handleSettingsNavKeyDown = (

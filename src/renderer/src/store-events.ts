@@ -127,6 +127,12 @@ const applyTasksEvent = (
   collections.revisions.tasks += 1
   bumpScopedRevision(collections.taskRevisionsByProject, event.project_id)
   const remainingTaskIds = new Set(event.tasks.map((t) => t.id))
+  const previousTasks = new Map(collections.tasks.map((task) => [task.id, task]))
+  const incomingTasks = event.tasks.map((task) => {
+    const previous = previousTasks.get(task.id)
+    // A local RPC response may have applied a newer archive, pin or move.
+    return previous && previous.updated_at > task.updated_at ? previous : task
+  })
   for (const task of collections.tasks) {
     if (remainingTaskIds.has(task.id)) {
       collections.pendingTaskRemovals.delete(task.id)
@@ -139,7 +145,7 @@ const applyTasksEvent = (
   }
   const nextTasks = [
     ...collections.tasks.filter((t) => !remainingTaskIds.has(t.id)),
-    ...event.tasks,
+    ...incomingTasks,
   ]
   collections.tasks = nextTasks
   handlers.setTasks(nextTasks)
@@ -315,7 +321,7 @@ export const insertCreatedTask = (
 export const updateTaskInCollections = (collections: StoreCollections, task: Task): Task[] => {
   const index = collections.tasks.findIndex(({ id }) => id === task.id)
   const previous = collections.tasks[index]
-  // A move's HTTP response can arrive after its task's deletion events.
+  // An RPC response can arrive after its task's deletion events.
   if (!previous || previous.updated_at > task.updated_at) return collections.tasks
   collections.revisions.tasks += 1
   bumpScopedRevision(collections.taskRevisionsByProject, previous.project_id)

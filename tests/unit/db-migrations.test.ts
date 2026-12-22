@@ -120,12 +120,13 @@ describe('StudioDb legacy schema migrations', () => {
           )
           .get()
       ).toEqual({ type: 'INTEGER', notnull: 0 })
-      expect(upgraded.getTask(task.id)).toEqual({ ...task, pinned_at: null })
+      expect(upgraded.getTask(task.id)).toEqual({ ...task, pinned_at: null, archived_at: null })
       expect(upgraded.getNode(root.id)).toMatchObject(root)
       pinned = upgraded.setTaskPinned(task.id, true)
       expect(pinned).toEqual({
         ...task,
         pinned_at: expect.any(Number),
+        archived_at: null,
         updated_at: expect.any(Number),
       })
     } finally {

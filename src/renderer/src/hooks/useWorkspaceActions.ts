@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import type { useToast } from '@/ui'
-import type { Project } from '../../../shared/types.ts'
+import type { Project, Task } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { reportLaunchError } from '../components/PresetInstallHint.tsx'
 import type { useSettingsView } from './useSettingsView.ts'
@@ -9,12 +9,14 @@ import type { useWorkspaceSelection } from './useWorkspaceSelection.ts'
 
 export const useWorkspaceActions = ({
   setSelectedProjectId,
+  updateTask,
   settings,
   dialogs,
   rootNode,
   toast,
 }: {
   setSelectedProjectId: (projectId: string | null) => void
+  updateTask: (task: Task) => void
   settings: ReturnType<typeof useSettingsView>
   dialogs: WorkspaceDialogsState
   rootNode: ReturnType<typeof useWorkspaceSelection>['rootNode']
@@ -26,6 +28,20 @@ export const useWorkspaceActions = ({
   const setTaskPinned = useCallback(
     (id: string, pinned: boolean) => void api.setTaskPinned({ id, pinned }).catch(reportError),
     [reportError]
+  )
+  const setTaskArchived = useCallback(
+    async (id: string, archived: boolean): Promise<boolean> => {
+      try {
+        const task = await api.setTaskArchived({ id, archived })
+        updateTask(task)
+        toast.success(archived ? `已归档「${task.name}」` : `已恢复「${task.name}」`)
+        return true
+      } catch (error) {
+        reportError(error)
+        return false
+      }
+    },
+    [reportError, toast, updateTask]
   )
   const closeSettings = useCallback(() => requestCloseSettings(), [requestCloseSettings])
   const openGeneralSettings = useCallback(() => openSettings('general'), [openSettings])
@@ -46,6 +62,7 @@ export const useWorkspaceActions = ({
     () => ({
       reportError,
       setTaskPinned,
+      setTaskArchived,
       closeSettings,
       openGeneralSettings,
       openPresetSettings,
@@ -55,6 +72,7 @@ export const useWorkspaceActions = ({
     [
       reportError,
       setTaskPinned,
+      setTaskArchived,
       closeSettings,
       openGeneralSettings,
       openPresetSettings,

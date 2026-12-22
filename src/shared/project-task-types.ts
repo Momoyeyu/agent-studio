@@ -18,9 +18,15 @@ export interface Task {
   root_node_id: string
   /** A nullable pin timestamp. Older snapshots may omit it. */
   pinned_at?: number | null
+  /** Null or omitted for active tasks. */
+  archived_at?: number | null
   created_at: number
   updated_at: number
 }
+
+export type ArchivedTask = Task & { archived_at: number }
+
+export const isTaskArchived = (task: Task): task is ArchivedTask => task.archived_at != null
 
 export interface CreateProjectInput {
   name: string
@@ -34,6 +40,11 @@ export interface UpdateProjectInput {
   name?: string
   directories?: string[]
   emoji?: string | null
+}
+
+export interface SetTaskArchivedInput {
+  id: string
+  archived: boolean
 }
 
 export interface SetTaskPinnedInput {

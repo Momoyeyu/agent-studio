@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ToastApi } from '@/ui'
+import { isTaskArchived } from '../../../shared/project-task-types.ts'
 import type { NotificationNavigatePayload } from '../../../shared/ui-settings.ts'
 import { api } from '../api.ts'
 import { revealNodeInSidebar } from '../notification-navigation.ts'
@@ -18,6 +19,7 @@ export interface DraftRestoredNotice {
 
 interface WorkspaceChrome {
   requestCloseSettings: (afterClose?: () => void) => void
+  openArchivedTask: (taskId: string) => void
   exitReportsOverlay: () => void
 }
 
@@ -46,7 +48,7 @@ export const useDecisionNotifications = ({
 }: {
   store: StudioStore
   toast: ToastApi
-  settings: Pick<WorkspaceChrome, 'requestCloseSettings'>
+  settings: Pick<WorkspaceChrome, 'requestCloseSettings' | 'openArchivedTask'>
   panels: Pick<WorkspaceChrome, 'exitReportsOverlay'>
 }) => {
   const [draftNotice, setDraftNotice] = useState<DraftRestoredNotice | null>(null)
@@ -61,6 +63,12 @@ export const useDecisionNotifications = ({
     (target: NotificationNavigatePayload): boolean => {
       const { tasks, nodes } = collectionsRef.current
       const task = tasks.find((item) => item.id === target.task_id)
+      if (task && isTaskArchived(task)) {
+        setIntroPreviewOpen(false)
+        panels.exitReportsOverlay()
+        settings.openArchivedTask(task.id)
+        return true
+      }
       const node = nodes.find((item) => item.id === target.node_id && item.task_id === task?.id)
       if (!task || !node) {
         toast.info('该节点已不存在')
