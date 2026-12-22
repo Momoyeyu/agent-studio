@@ -11,6 +11,8 @@ import type {
   DiffMode,
   HandoffNodeInput,
   HandoffNodeResult,
+  HandoffReturnInput,
+  HandoffReturnResult,
   MessageDeliveryResult,
   MoveTaskInput,
   NodeDiffFilePatch,
@@ -25,6 +27,10 @@ import type {
   RecoverySettings,
   RecoveryStatus,
   RecruitInput,
+  SessionHistoryInput,
+  SessionHistoryPage,
+  SessionSources,
+  SessionSourcesInput,
   SetTaskArchivedInput,
   SetTaskPinnedInput,
   SkillStatus,
@@ -120,6 +126,12 @@ const createNodeApi = (call: KernelRpcCall) => ({
   retryHandoff: (task_id: string, target: string) =>
     call<NodeHandoffState>('node.retryHandoff', { task_id, target }),
   dismissHandoff: (node_id: string) => call<void>('node.dismissHandoff', { node_id }),
+  getSessionHistory: (input: SessionHistoryInput) =>
+    call<SessionHistoryPage>('node.sessionHistory', { ...input }),
+  getSessionSources: (input: SessionSourcesInput) =>
+    call<SessionSources>('node.sessionSources', { ...input }),
+  returnHandoff: (input: HandoffReturnInput) =>
+    call<HandoffReturnResult>('node.returnHandoff', { ...input }),
   dismissInteraction: (node_id: string) => call<void>('node.dismissInteraction', { node_id }),
   markNodeRead: (task_id: string, node_id: string) =>
     call<void>('node.markRead', { task_id, node_id }),

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import { migrateNodeDrafts } from './db-drafts.ts'
+import { migrateHandoffLinks } from './db-handoff-links.ts'
 import {
   migrateProjectTaskScope,
   PROJECT_TASK_SCHEMA,
@@ -266,6 +267,7 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
   ])
   db.prepare('UPDATE nodes SET user_stopped = 0 WHERE user_stopped != 0').run()
   migrateSessionSegments(db)
+  migrateHandoffLinks(db)
   migrateUniqueNodeSession(db, transaction)
   migrateZombieSessionSegments(db)
   addNodeColumns(db, columns, [

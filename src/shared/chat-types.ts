@@ -55,7 +55,13 @@ export interface ChatTimelineItem {
   original_bytes?: number
 }
 
-export type ChatSessionSegmentKind = 'launch' | 'handoff' | 'clear' | 'compact' | 'resume'
+export type ChatSessionSegmentKind =
+  | 'launch'
+  | 'handoff'
+  | 'clear'
+  | 'compact'
+  | 'resume'
+  | 'return'
 
 export interface ChatSessionSegment {
   id: string
@@ -106,6 +112,6 @@ export interface ChatResetEvent {
   type: 'chat_reset'
   node_id: string
   task_id: string
-  reason: 'handoff' | 'compact' | 'truncated'
+  reason: 'handoff' | 'return' | 'compact' | 'truncated'
   segment: ChatSessionSegment
 }

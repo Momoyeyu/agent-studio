@@ -56,13 +56,13 @@ export class ChatTimelineService {
       this.flushTailer(state)
       state.refreshSegments()
       state.segmentsDirty = true
-      if (transition.reason === 'handoff') {
+      if (transition.reason === 'handoff' || transition.reason === 'return') {
         this.flushPending(state)
         this.broadcast({
           type: 'chat_reset',
           node_id: state.nodeId,
           task_id: state.taskId,
-          reason: 'handoff',
+          reason: transition.reason,
           segment: transition.next,
         })
       }
