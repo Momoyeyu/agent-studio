@@ -8,6 +8,7 @@ import {
 } from '../shared/native-controls.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type { AgentNode } from '../shared/types.ts'
+import { probeComposerDraft } from './composer-draft-probe.ts'
 import { observedCommands } from './native-catalog.ts'
 import { nativeLiveBlock } from './native-guards.ts'
 import { nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
@@ -96,6 +97,45 @@ const isStillAuthorized = (service: StudioService, nodeId: string, callerId: str
   }
 }
 
+const PASTED_NOTE =
+  'The command text reached the composer but was not submitted; clear it or answer the CLI first.'
+
+/**
+ * Explains a refusal inside the writer from the state at that moment. `stale` is reserved for a
+ * replaced process or a change no guard explains.
+ */
+const writerRefusal = (
+  service: StudioService,
+  node: AgentNode,
+  live: LiveNode,
+  command: string,
+  error: unknown
+): NativeCommandResult => {
+  if (readRpcErrorFields(error).code === 'pasted_before_blocker') {
+    return {
+      node_id: node.id,
+      command,
+      status: 'awaiting_input',
+      reason: 'pasted_before_blocker',
+      evidence: [PASTED_NOTE],
+      interaction: service.getInteraction(node.id),
+      side_effects: [],
+    }
+  }
+  const guard = nativeLiveBlock(service, node)
+  if (guard) return blocked(node, command, guard)
+  if (service.pty.liveNodes.get(node.id) !== live) return blocked(node, command, 'stale')
+  if (live.headless && probeComposerDraft(live.headless).hasDraft) {
+    return blocked(
+      node,
+      command,
+      'draft_pending',
+      'The composer shows unsent text; clear it first.'
+    )
+  }
+  return blocked(node, command, 'stale')
+}
+
 const authorizeTarget = (
   service: StudioService,
   input: NativeCommandInput,
@@ -181,8 +221,7 @@ export const dispatchNativeCommand = async (
   try {
     await service.pty.sendSlashCommand(node.id, input.line, isBlocked)
   } catch (error) {
-    if (readRpcErrorFields(error).code === 'pasted_before_blocker') throw error
-    return blocked(node, command, 'stale')
+    return writerRefusal(service, node, live, command, error)
   }
   recordAudit(service, node, callerId, input.line)
   const { evidence, interaction, replaced } = await observeOutcome(service, live, before)
