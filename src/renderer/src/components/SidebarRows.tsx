@@ -228,7 +228,9 @@ export const TaskRow = ({
           onDragEnd={drag.endDrag}
           onClick={onSelect}
         >
-          <MessageCircle className="text-muted" />
+          <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">
+            <MessageCircle className="size-[13px]! text-muted" />
+          </span>
           <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
             <span className={cn('truncate', active && 'font-medium')}>{task.name}</span>
             {origin && (
@@ -242,7 +244,10 @@ export const TaskRow = ({
               className="flex items-center gap-1 text-[11px] text-muted tabular-nums @max-[250px]/sidebar:hidden"
               title={`${nodes.length} 个 Agent`}
             >
-              <UsersRound aria-hidden="true" className="size-3" /> {nodes.length}
+              <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">
+                <UsersRound className="size-3!" />
+              </span>
+              {nodes.length}
             </span>
           )}
           <UnreadBadge count={attention?.unread ?? 0} />
@@ -261,7 +266,7 @@ export const TaskRow = ({
             : 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100'
         }
       >
-        <PinIcon />
+        <PinIcon className="size-3!" />
       </IconButton>
     </div>
   )
