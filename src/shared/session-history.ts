@@ -37,6 +37,10 @@ export interface SessionHistoryEntry {
   session_id: string | null
   cwd: string
   from_preset_id: string | null
+  /**
+   * CLI labels of a linked handoff (`from → to`), never a raw startup command. Withheld (`null`)
+   * for legacy rows, whose stored labels may embed one.
+   */
   note: string | null
   started_at: number
   ended_at: number | null
