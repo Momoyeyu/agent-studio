@@ -25,6 +25,17 @@ const capturePrependAnchor = (scroller: HTMLElement): PrependAnchor => {
   }
 }
 
+interface AutoFill {
+  remaining: number
+  first: string | undefined
+}
+
+// Many tool calls can collapse into a single row. Fetch only a few pages automatically, then let
+// the user ask for more, including after errors. An empty first tail (newest windows hold no
+// messages) still retries within that budget instead of waiting for a click.
+export const shouldAutoFillEarlier = (fill: AutoFill, first: string | undefined): boolean =>
+  fill.remaining > 0 && (first === undefined || first !== fill.first)
+
 interface HistoryInput {
   nodeId: string
   hasMore: boolean
@@ -48,9 +59,7 @@ export const useEarlierPage = (
     }
     const el = scrollRef.current
     if (!enabled || !el?.clientHeight || el.scrollHeight > el.clientHeight) return
-    // Many tool calls can collapse into a single row. Fetch only a few distinct
-    // pages automatically, then let the user ask for more, including after errors.
-    if (!fill.current.remaining || !first || first === fill.current.first) return
+    if (!shouldAutoFillEarlier(fill.current, first)) return
     fill.current.first = first
     fill.current.remaining -= 1
     onLoadEarlier()
