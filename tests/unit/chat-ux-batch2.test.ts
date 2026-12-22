@@ -196,7 +196,7 @@ describe('composer live markdown preview helpers', () => {
       '对比 [图片 2] 与 @[图片  12 ] 和 ![图片 3](x.png) [图片 4](https://example.com)',
       '**加粗 @[图片 1]** `code span` *斜体* ~~删除~~ [链接](https://example.com)',
       '未闭合 **加粗 `code @[图片 1] 与 \\*转义\\* 以及 intra_word_snake_case',
-      'Mixed English/path /Users/dev/Projects/agent-studio 与中文混排 wrap test',
+      'Mixed English/path /projects/sample/checkout 与中文混排 wrap test',
     ]
     for (const sample of samples) {
       const segments = tokenizeComposerInline(sample)

@@ -22,10 +22,10 @@ const runCli = async (argv: string[]) => {
 
 const TASKS_RESULT: ProjectTaskListResult = {
   project: { id: 'p-1', name: 'agent-studio', root_dir: '/repo' },
-  current_task_id: '1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e',
+  current_task_id: '11111111-2222-4333-8444-555555555555',
   tasks: [
     {
-      id: '1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e',
+      id: '11111111-2222-4333-8444-555555555555',
       name: 'v0.7.x-multi-boss',
       is_current: true,
       node_count: 47,
@@ -61,7 +61,7 @@ const TASKS_RESULT: ProjectTaskListResult = {
 
 const makeNode = (overrides: Partial<AgentNode> = {}): AgentNode => ({
   id: 'n-a1b2c3d4',
-  task_id: '1a7ae9c9-2e74-485a-9f6e-43d3946fbf4e',
+  task_id: '11111111-2222-4333-8444-555555555555',
   parent_id: 'n-root',
   name: 'worker-1',
   role: 'worker',
@@ -107,7 +107,7 @@ describe('studio tasks', () => {
     ).toBe(
       [
         'Project: agent-studio (/repo)',
-        '* v0.7.x-multi-boss [current] (1a7ae9c9) — nodes: 47 (12 active), unread: 3, waiting: 1 (escalated: 1)',
+        '* v0.7.x-multi-boss [current] (11111111) — nodes: 47 (12 active), unread: 3, waiting: 1 (escalated: 1)',
         '  cwd: /repo',
         '  report [2026-12-13T10:20:00.000Z] PM-Docs: v0.6.2 QA 47/47 passed, ready for release',
         '  v0.6.3-restore (8f2c1d04) — nodes: 5 (0 active), unread: 0, waiting: 0',
@@ -133,7 +133,7 @@ describe('studio tasks', () => {
       tasks: [
         {
           ...TASKS_RESULT.tasks[0]!,
-          cwd: '/home/user/.agent-studio/tasks/1a7ae9c9/workspace',
+          cwd: '/home/user/.agent-studio/tasks/11111111/workspace',
         },
       ],
     }
@@ -149,8 +149,8 @@ describe('studio tasks', () => {
     ).toBe(
       [
         'Unassigned tasks',
-        '* v0.7.x-multi-boss [current] (1a7ae9c9) — nodes: 47 (12 active), unread: 3, waiting: 1 (escalated: 1)',
-        '  cwd: /home/user/.agent-studio/tasks/1a7ae9c9/workspace',
+        '* v0.7.x-multi-boss [current] (11111111) — nodes: 47 (12 active), unread: 3, waiting: 1 (escalated: 1)',
+        '  cwd: /home/user/.agent-studio/tasks/11111111/workspace',
         '  report [2026-12-13T10:20:00.000Z] PM-Docs: v0.6.2 QA 47/47 passed, ready for release',
       ].join('\n')
     )
@@ -199,7 +199,7 @@ describe('studio recruit --worktree', () => {
   it('passes worktree and worktree_base and prints cwd and branch', async () => {
     rpcMock.mockResolvedValueOnce(
       makeNode({
-        cwd: '/repo/.agent-studio/tasks/1a7ae9c9/worktrees/worker-1-a1b2c3d4',
+        cwd: '/repo/.agent-studio/tasks/11111111/worktrees/worker-1-a1b2c3d4',
         worktree_managed: true,
         worktree_branch: 'studio/multi-boss/worker-1-a1b2c3d4',
         worktree_base: 'develop',
@@ -229,13 +229,13 @@ describe('studio recruit --worktree', () => {
       .mock.calls.map((c) => c[0])
       .join('\n')
     expect(output).toContain(
-      '  cwd=/repo/.agent-studio/tasks/1a7ae9c9/worktrees/worker-1-a1b2c3d4 branch=studio/multi-boss/worker-1-a1b2c3d4'
+      '  cwd=/repo/.agent-studio/tasks/11111111/worktrees/worker-1-a1b2c3d4 branch=studio/multi-boss/worker-1-a1b2c3d4'
     )
   })
 
   it('exposes cwd and branch in --json output when the node has a worktree branch', async () => {
     const node = makeNode({
-      cwd: '/repo/.agent-studio/tasks/1a7ae9c9/worktrees/worker-1-a1b2c3d4',
+      cwd: '/repo/.agent-studio/tasks/11111111/worktrees/worker-1-a1b2c3d4',
       worktree_managed: true,
       worktree_branch: 'studio/multi-boss/worker-1-a1b2c3d4',
       worktree_base: null,

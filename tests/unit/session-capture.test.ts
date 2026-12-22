@@ -304,7 +304,7 @@ describe('session capture', () => {
     const fakeHome = mkdtempSync(join(tmpdir(), 'studio-claude-slug-'))
     tempDirs.push(fakeHome)
     const configDir = join(fakeHome, 'claude-config')
-    const myWorkspace = join(fakeHome, 'ws', 'other-workspace-test')
+    const myWorkspace = join(fakeHome, 'ws', 'sample-project')
     const otherWorkspace = join(fakeHome, 'ws', 'other-workspace', 'test')
     mkdirSync(myWorkspace, { recursive: true })
     mkdirSync(otherWorkspace, { recursive: true })
@@ -616,11 +616,14 @@ describe('session capture', () => {
     try {
       const wrapper = resolveSessionCapturePreset(
         db,
-        { preset_id: 'claude', startup_command: 'acme -- claude --dangerously-skip-permissions' },
+        {
+          preset_id: 'claude',
+          startup_command: 'wrapper -- claude --dangerously-skip-permissions',
+        },
         'claude'
       )
       expect(wrapper).toMatchObject({
-        command: 'acme',
+        command: 'wrapper',
         args: ['--', 'claude', '--dangerously-skip-permissions'],
         base_preset_id: 'claude',
       })
