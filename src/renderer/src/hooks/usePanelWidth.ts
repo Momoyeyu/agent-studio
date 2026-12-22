@@ -49,11 +49,10 @@ export const usePanelWidth = ({
   const resetWidth = useCallback(() => setWidth(defaultWidth), [defaultWidth])
 
   const startResize = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
+    (event: React.PointerEvent<HTMLDivElement>, startWidth = width, maxWidth = max) => {
       event.preventDefault()
       stopRef.current?.()
       const startX = event.clientX
-      const startWidth = width
       const prevCursor = document.body.style.cursor
       const prevUserSelect = document.body.style.userSelect
       document.body.style.cursor = 'col-resize'
@@ -62,7 +61,7 @@ export const usePanelWidth = ({
 
       const onMove = (moveEvent: PointerEvent) => {
         const delta = side === 'right' ? moveEvent.clientX - startX : startX - moveEvent.clientX
-        setWidth(clamp(startWidth + delta))
+        setWidth(Math.min(maxWidth, clamp(startWidth + delta)))
       }
       const stop = () => {
         window.removeEventListener('pointermove', onMove)
@@ -78,7 +77,7 @@ export const usePanelWidth = ({
       window.addEventListener('pointerup', stop)
       window.addEventListener('pointercancel', stop)
     },
-    [width, clamp, side]
+    [width, max, clamp, side]
   )
 
   return useMemo(

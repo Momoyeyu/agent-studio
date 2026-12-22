@@ -119,7 +119,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_task ON reports(task_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_command_presets_order ON command_presets(is_builtin DESC, created_at ASC);
 `
 
-type TableName = 'nodes' | 'nodes_cascade' | 'reports'
+type TableName = 'nodes' | 'nodes_cascade' | 'reports' | 'tasks'
 
 const tableColumns = (db: DatabaseSync, table: TableName): Set<string> =>
   new Set(
@@ -274,6 +274,9 @@ export const initializeDatabase = (db: DatabaseSync, transaction: Transaction): 
     ['worktree_base', 'TEXT'],
   ])
   migrateProjectTaskScope(db, transaction, legacyColumns.has('worktree_repo_root'))
+  if (!tableColumns(db, 'tasks').has('pinned_at')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN pinned_at INTEGER')
+  }
   db.exec(SCHEMA_INDEXES)
   migrateNodeDrafts(db)
   normalizeTopologyRoles(db)

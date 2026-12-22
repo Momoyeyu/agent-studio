@@ -24,6 +24,7 @@ CREATE TABLE ${name} (
   storage_dir TEXT,
   name TEXT NOT NULL,
   root_node_id TEXT NOT NULL,
+  pinned_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
