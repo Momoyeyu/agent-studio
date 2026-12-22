@@ -161,6 +161,39 @@ const findComposerWindow = (
   return null
 }
 
+/** Non-empty screen rows and the composer window among them. */
+const readComposer = (screen: ComposerScreenSource, composerOnly: boolean) => {
+  const buf = screen.buffer.active
+  const nonEmpty: string[] = []
+  const rowIndexes: number[] = []
+  for (let row = 0; row < screen.rows; row += 1) {
+    const y = buf.baseY + row
+    const text = buf.getLine(y)?.translateToString(true) ?? ''
+    if (text.trim().length === 0) continue
+    nonEmpty.push(text)
+    rowIndexes.push(y)
+  }
+  const lineAt = (i: number) => {
+    const y = rowIndexes[i]
+    return y === undefined ? undefined : buf.getLine(y)
+  }
+  return { nonEmpty, lineAt, window: findComposerWindow(nonEmpty, lineAt, composerOnly) }
+}
+
+/** A prompt row's text without its prompt marker and box borders. */
+const promptText = (row: string) =>
+  row
+    .replace(PROMPT_TOKEN_RE, '')
+    .replace(/[│┃]\s*$/, '')
+    .trim()
+
+/** Whether the composer's prompt row holds nothing but `/`, the key that opens a palette. */
+export const hasLoneSlashDraft = (screen: ComposerScreenSource): boolean => {
+  const { nonEmpty, window } = readComposer(screen, false)
+  const row = window ? (nonEmpty[window.promptIndex] ?? '') : ''
+  return PROMPT_TOKEN_RE.test(row) && promptText(row) === '/'
+}
+
 // Unfocused CLIs (e.g. Kimi on ?1004h focus-out) dim the whole composer including its prompt,
 // whereas focused composers dim only placeholder text relative to a bright prompt.
 const detectComposerDimmed = (
@@ -195,21 +228,7 @@ export const probeComposerDraft = (
   screen: ComposerScreenSource,
   { composerOnly = false } = {}
 ): ComposerDraftProbeResult => {
-  const buf = screen.buffer.active
-  const nonEmpty: string[] = []
-  const rowIndexes: number[] = []
-  for (let row = 0; row < screen.rows; row += 1) {
-    const y = buf.baseY + row
-    const text = buf.getLine(y)?.translateToString(true) ?? ''
-    if (text.trim().length === 0) continue
-    nonEmpty.push(text)
-    rowIndexes.push(y)
-  }
-  const lineAt = (i: number) => {
-    const y = rowIndexes[i]
-    return y === undefined ? undefined : buf.getLine(y)
-  }
-  const window = findComposerWindow(nonEmpty, lineAt, composerOnly)
+  const { nonEmpty, lineAt, window } = readComposer(screen, composerOnly)
   if (!window) return { hasDraft: false }
   if (hasComposerAutocomplete(nonEmpty, window.promptIndex)) {
     return { hasDraft: true, reason: 'autocomplete' }
@@ -228,16 +247,7 @@ export const probeComposerDraft = (
   for (let i = window.start; i <= window.end; i += 1) {
     const line = lineAt(i)
     const text = nonEmpty[i] ?? ''
-    if (
-      composerOnly &&
-      i === window.promptIndex &&
-      PROMPT_PLACEHOLDER_RE.test(
-        text
-          .replace(PROMPT_TOKEN_RE, '')
-          .replace(/[│┃]\s*$/, '')
-          .trim()
-      )
-    ) {
+    if (composerOnly && i === window.promptIndex && PROMPT_PLACEHOLDER_RE.test(promptText(text))) {
       continue
     }
     const promptCol = i === window.promptIndex ? promptStartCol(line, text, screen.cols) : 0

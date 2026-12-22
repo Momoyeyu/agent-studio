@@ -23,9 +23,9 @@ const {
   parseCliVersion,
   parseCodexModels,
   parseHelpEffortLevels,
-  parsePaletteRows,
   readTrustedHelp,
 } = await import('../../src/kernel/native-discovery.ts')
+const { parsePaletteRows } = await import('../../src/kernel/native-observe.ts')
 const { knownEffortLevels } = await import('../../src/kernel/native-launch.ts')
 
 const CLAUDE_HELP = `Usage: claude [options] [command] [prompt]

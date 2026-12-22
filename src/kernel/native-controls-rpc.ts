@@ -1,5 +1,6 @@
 import { buildNativeCatalog } from './native-catalog.ts'
 import { dispatchNativeCommand, nativeCommandError } from './native-command.ts'
+import { isCallerStillAllowed } from './native-guards.ts'
 import { type RpcHandler, resolveTaskScope, targetOf } from './rpc-helpers.ts'
 
 export const nativeControlRoutes: Record<string, RpcHandler> = {
@@ -14,7 +15,13 @@ export const nativeControlRoutes: Record<string, RpcHandler> = {
     } catch (error) {
       throw nativeCommandError('permission', error instanceof Error ? error.message : String(error))
     }
-    return buildNativeCatalog(service, node, { refresh: body.refresh === true, observe })
+    // `--refresh` may await before the palette probe: scope is rechecked right before typing.
+    const isAuthorized = () => isCallerStillAllowed(service, node.id, callerId)
+    return buildNativeCatalog(service, node, {
+      refresh: body.refresh === true,
+      observe,
+      isAuthorized,
+    })
   },
   'node.nativeCommand': (ctx, body, { service }) =>
     dispatchNativeCommand(

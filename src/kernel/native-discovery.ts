@@ -4,21 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isNativeLaunchValue } from '../shared/native-controls.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
-import type { AgentNode, NativeCommandBlock, NativeCommandInfo } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
 import { findCliExecutable } from './cli-probe.ts'
-import { probeComposerDraft } from './composer-draft-probe.ts'
-import { hasNodeDraft } from './db-drafts.ts'
-import { nativeLiveBlock } from './native-guards.ts'
-import {
-  clearEffortLevels,
-  nativeCapabilitiesFor,
-  presetBrand,
-  rememberEffortLevels,
-} from './native-launch.ts'
+import { clearEffortLevels, nativeCapabilitiesFor, rememberEffortLevels } from './native-launch.ts'
 import { discoverUserPath, readEnvPathKey } from './paths.ts'
-import { hasProtectedInput } from './pty-types.ts'
-import type { StudioService } from './service.ts'
 
 /** Launch facts read from the trusted public CLI's own help output and read-only catalogs. */
 export interface TrustedHelpFacts {
@@ -31,19 +20,10 @@ export interface TrustedHelpFacts {
   unavailable: Array<{ what: string; reason: string }>
 }
 
-/** A palette entry as the CLI showed it. */
-export type ObservedCommand = Pick<NativeCommandInfo, 'name' | 'argument_hint' | 'description'>
-
-/** Entries are valid only for the live process (`incarnation`) that showed them. */
-export type PaletteObservation =
-  | { incarnation: number; commands: ObservedCommand[]; evidence: string[] }
-  | { blocked: string; evidence: string[] }
-
 const HELP_TIMEOUT_MS = 5_000
 const CATALOG_TIMEOUT_MS = 10_000
 const OUTPUT_CAP_BYTES = 512 * 1024
 const MAX_MODELS = 200
-const FIELD_CHARS = 200
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -282,144 +262,3 @@ export const readTrustedHelp = (
 /** The last verified per-model effort levels for a brand, or `null` when none were read. */
 export const discoveredModels = (brand: string): TrustedHelpFacts['models'] =>
   helpCache.get(brand)?.facts.models ?? null
-
-const PALETTE_ROW_RE = /^\s*(?:[❯›>▶▸•*]\s+)?(\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\s+(.+))?$/
-const HINT_RE = /^(?:[<[]|--?[A-Za-z]|\S*\|\S*)/
-
-/** Palette rows (`/name  [hint]  description`) among the lines that appeared after typing `/`. */
-export const parsePaletteRows = (lines: readonly string[]): ObservedCommand[] => {
-  const seen = new Map<string, ObservedCommand>()
-  for (const line of lines) {
-    const match = PALETTE_ROW_RE.exec(stripAnsi(line).trimEnd())
-    if (!match?.[1] || seen.has(match[1])) continue
-    const parts = (match[2] ?? '')
-      .split(/\s{2,}/)
-      .map((part) => part.trim())
-      .filter(Boolean)
-    const hint = parts[0] && HINT_RE.test(parts[0]) ? parts.shift() : undefined
-    seen.set(match[1], {
-      name: match[1],
-      argument_hint: hint?.slice(0, FIELD_CHARS) ?? null,
-      description: parts.join(' ').slice(0, FIELD_CHARS) || null,
-    })
-  }
-  return [...seen.values()].slice(0, 200)
-}
-
-const GUARD_MESSAGES: Partial<Record<NativeCommandBlock, string>> = {
-  not_running: 'The target CLI is not running.',
-  dialog_pending: 'A dialog or picker is open; it was not answered.',
-  busy: 'The CLI is busy; observe it once it is idle.',
-  draft_pending: 'The target has unsent input; nothing was typed.',
-  queued: 'Other input is queued for the target.',
-}
-
-const PALETTE_WAIT_MS = 1_200
-const PALETTE_POLL_MS = 60
-const CLEAN_WAIT_MS = 1_000
-const EVIDENCE_LINES = 12
-const ESC = '\u001b'
-const BACKSPACE = '\u007f'
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
-/**
- * Explicit, guarded live observation of a node's command palette: type `/`, read the screen,
- * dismiss with one Esc, remove our `/` with at most one Backspace, and require a clean composer.
- * Never Enter or a second Esc (Claude rewinds, Codex backtracks on a double Esc); a dialog or
- * text left behind, user typing or a replaced process means blocked, and nothing is answered.
- */
-export const observeNativePalette = async (
-  service: StudioService,
-  node: AgentNode
-): Promise<PaletteObservation> => {
-  if (node.startup_command?.trim()) {
-    return { blocked: 'A custom startup command is never typed into.', evidence: [] }
-  }
-  if (!PUBLIC_CLI_CAPABILITIES[presetBrand(service.db.listPresets(), node.preset_id)]) {
-    return { blocked: 'Only a known public CLI is observed, never a shell.', evidence: [] }
-  }
-  const guard = nativeLiveBlock(service, node)
-  const live = service.pty.liveNodes.get(node.id)
-  if (guard || !live) {
-    return {
-      blocked: GUARD_MESSAGES[guard ?? 'not_running'] ?? 'Not observable now.',
-      evidence: [],
-    }
-  }
-  const { incarnation, userInputSeq, writer } = live
-  const isSame = () =>
-    service.pty.liveNodes.get(node.id) === live &&
-    live.incarnation === incarnation &&
-    !live.userStopped
-  const untouched = () => isSame() && live.userInputSeq === userInputSeq
-  const hasDialog = () =>
-    Boolean(
-      live.activeInteraction ||
-        service.getInteraction(node.id) ||
-        writer.screenState().contentBlocker
-    )
-  const composerClean = () => !probeComposerDraft(live.headless).hasDraft
-  const lines = async () => {
-    await writer.settledScreenState()
-    return service.pty
-      .getRenderedScreen(node.id, 40)
-      .split('\n')
-      .map((line) => line.trimEnd())
-      .filter(Boolean)
-  }
-  return writer.enqueue(async (): Promise<PaletteObservation> => {
-    const ready =
-      untouched() &&
-      live.status === 'idle' &&
-      !live.claudeWaiting &&
-      !hasDialog() &&
-      !hasProtectedInput(live) &&
-      !hasNodeDraft(service.db.db, node.id) &&
-      composerClean()
-    if (!ready)
-      return { blocked: 'The target changed before observing; nothing was typed.', evidence: [] }
-    const before = new Set(await lines())
-    if (!writer.writeKey('/')) return { blocked: 'The target CLI is not running.', evidence: [] }
-    let fresh: string[] = []
-    let commands: ObservedCommand[] = []
-    for (
-      let waited = 0;
-      waited < PALETTE_WAIT_MS && commands.length === 0;
-      waited += PALETTE_POLL_MS
-    ) {
-      await sleep(PALETTE_POLL_MS)
-      fresh = (await lines()).filter((line) => !before.has(line))
-      commands = parsePaletteRows(fresh)
-    }
-    if (commands.length > 0) {
-      await sleep(PALETTE_POLL_MS * 2)
-      fresh = (await lines()).filter((line) => !before.has(line))
-      commands = parsePaletteRows(fresh)
-    }
-    const evidence = fresh.slice(-EVIDENCE_LINES).map((line) => line.slice(0, FIELD_CHARS))
-    // Someone typed into the composer meanwhile: their text is not ours to delete.
-    if (!untouched())
-      return { blocked: 'Input or a restart interrupted the observation.', evidence }
-    writer.writeKey(ESC)
-    await sleep(PALETTE_POLL_MS * 2)
-    await writer.settledScreenState()
-    if (untouched() && !composerClean()) writer.writeKey(BACKSPACE)
-    let clean = false
-    for (let waited = 0; waited <= CLEAN_WAIT_MS && !clean; waited += PALETTE_POLL_MS) {
-      await sleep(PALETTE_POLL_MS)
-      await writer.settledScreenState()
-      clean = untouched() && composerClean() && !hasDialog()
-    }
-    if (!isSame()) return { blocked: 'The CLI process changed during the observation.', evidence }
-    if (!clean) {
-      return {
-        blocked:
-          'The composer did not return to a clean state, or a dialog is open; nothing was answered.',
-        evidence,
-      }
-    }
-    if (commands.length === 0)
-      return { blocked: 'No command palette appeared after "/".', evidence }
-    return { incarnation, commands, evidence }
-  })
-}
