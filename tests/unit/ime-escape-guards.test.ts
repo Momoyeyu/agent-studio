@@ -165,17 +165,19 @@ describe('IME-guarded Escape/Enter call-site wiring contract', () => {
     expect(settings).toMatch(/detachIme\(\)\s+\}\s+\}, \[settingsOpen\]\)/)
   })
 
-  it('DiffCommentEditor and AgentSidebarHeader wire element-scoped composition handlers', () => {
+  it('DiffCommentEditor and both sidebar searches wire element-scoped composition handlers', () => {
     const diff = readSrc('components/diff/DiffCommentEditor.tsx')
     expect(diff).toContain('data-diff-comment-editor=""')
     expect(diff).toContain('onCompositionStart={ime.onCompositionStart}')
     expect(diff).toContain('onCompositionEnd={ime.onCompositionEnd}')
     expect(diff).toContain('if (ime.isImeKey(e.nativeEvent)) return')
 
-    const sidebar = readSrc('components/AgentSidebarHeader.tsx')
+    const sidebar = readSrc('components/SidebarSearch.tsx')
     expect(sidebar).toContain('onCompositionStart={ime.onCompositionStart}')
     expect(sidebar).toContain('onCompositionEnd={ime.onCompositionEnd}')
     expect(sidebar).toContain("event.key !== 'Escape' || ime.isImeKey(event.nativeEvent)")
     expect(sidebar).toContain('if (!searchOpen) ime.reset()')
+    expect(readSrc('components/TaskSidebarHeader.tsx')).toContain('<SidebarSearch')
+    expect(readSrc('components/TaskAgents.tsx')).toContain('<SidebarSearch')
   })
 })

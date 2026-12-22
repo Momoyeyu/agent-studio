@@ -14,7 +14,7 @@ export const HEADER_NODE_CLUSTER_CLASSES = {
   fixedItem: 'shrink-0',
   nodeName:
     'min-w-0 max-w-[180px] truncate text-[14.5px] font-semibold tracking-tight text-ink @[600px]:max-w-[240px] @[896px]:max-w-[320px]',
-  badges: 'flex shrink-0 items-center gap-1.5',
+  badges: 'flex shrink-0 items-center gap-1.5 @max-[420px]:hidden',
 } as const
 
 export const isCompactHeaderWidth = (width: number | null): boolean =>

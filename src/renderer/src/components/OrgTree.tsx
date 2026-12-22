@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from 'react'
+import { type KeyboardEvent, memo, useMemo, useRef } from 'react'
 import { Button, cn, useCopy } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { useOrgTreeDrag } from '../hooks/useOrgTreeDrag.ts'
@@ -122,6 +122,19 @@ const renderTreeBranch = (
   )
 }
 
+const navigateTreeRows = (event: KeyboardEvent<HTMLDivElement>) => {
+  if (!(event.target instanceof HTMLElement) || event.target.getAttribute('role') !== 'treeitem')
+    return
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="treeitem"]'))
+  const index = rows.indexOf(event.target)
+  let next = index + (event.key === 'ArrowDown' ? 1 : -1)
+  if (event.key === 'Home') next = 0
+  if (event.key === 'End') next = rows.length - 1
+  event.preventDefault()
+  rows[next]?.focus()
+}
+
 const EmptyFilterNotice = ({ onClearFilter }: { onClearFilter: () => void }) => (
   <div className="flex flex-col items-center gap-2 px-4 py-8 text-center select-none">
     <p className="text-[12.5px] text-muted">没有匹配的 Agent</p>
@@ -196,8 +209,9 @@ export const OrgTree = memo(function OrgTree({
       <div
         ref={rename.treeRef}
         role="tree"
-        aria-label="Agent organization"
-        className="flex flex-col gap-0.5 px-1.5 py-0.5"
+        aria-label="Agent 组织树"
+        onKeyDown={navigateTreeRows}
+        className="flex flex-col gap-0.5 px-1 py-0.5"
       >
         {index.roots.map((root) => renderTreeBranch(root, 0, '/', branchCtx))}
       </div>

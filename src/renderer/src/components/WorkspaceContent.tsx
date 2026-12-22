@@ -1,9 +1,10 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { useWorkspaceTree, type WorkspaceTree } from '../hooks/useWorkspaceTree.ts'
-import { revealNodeInSidebar } from '../notification-navigation.ts'
+import { REVEAL_NODE_EVENT, revealNodeInSidebar } from '../notification-navigation.ts'
 import type { ProjectAttentionSummary, TaskAttentionSummary } from '../workspace-badges.ts'
 import { AgentSidebar } from './AgentSidebar.tsx'
 import { isSkillSyncHealthy } from './settings/settings-sections.ts'
+import { TaskSidebar } from './TaskSidebar.tsx'
 import { WorkspaceBody } from './WorkspaceBody.tsx'
 import { WorkspaceSettings } from './WorkspaceSettings.tsx'
 import type { WorkspaceShellProps } from './workspace-types.ts'
@@ -43,7 +44,7 @@ const WorkspacePanelsRow = ({
   return (
     <div className="flex min-h-0 flex-1">
       {panels.sidebarOpen && (
-        <AgentSidebar
+        <TaskSidebar
           tree={tree}
           store={store}
           dialogs={dialogs}
@@ -53,6 +54,21 @@ const WorkspacePanelsRow = ({
           theme={theme}
           showSkillDot={showSkillDot}
           attentionByProject={attentionByProject}
+          attentionByTask={attentionByTask}
+        />
+      )}
+
+      {panels.agentSidebarVisible && tree.agentItem && (
+        <AgentSidebar
+          tree={tree}
+          item={tree.agentItem}
+          store={store}
+          dialogs={dialogs}
+          actions={actions}
+          panels={panels}
+          settings={settings}
+          theme={theme}
+          showSkillDot={showSkillDot}
           attentionByTask={attentionByTask}
         />
       )}
@@ -152,6 +168,11 @@ const WorkspaceOverlays = ({
 
 export const WorkspaceContent = (props: WorkspaceContentProps) => {
   const tree = useWorkspaceTree(props.store)
+  const { expandAgentSidebar } = props.panels
+  useEffect(() => {
+    window.addEventListener(REVEAL_NODE_EVENT, expandAgentSidebar)
+    return () => window.removeEventListener(REVEAL_NODE_EVENT, expandAgentSidebar)
+  }, [expandAgentSidebar])
   return (
     <>
       <WorkspacePanelsRow {...props} tree={tree} />
