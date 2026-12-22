@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import type { ProjectGitInfo } from '../shared/types.ts'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 import { resolveDirectory } from './paths.ts'
 
 export const GIT_TIMEOUT_MS = 3000
@@ -9,7 +10,8 @@ export const runGit = (cwd: string, args: string[], timeoutMs: number = GIT_TIME
     cwd,
     timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    // Repository config can run programs (fsmonitor, diff drivers): never hand them Studio tokens.
+    env: { ...auxiliaryProcessEnv(process.env), GIT_TERMINAL_PROMPT: '0' },
     encoding: 'utf8',
   })
 
