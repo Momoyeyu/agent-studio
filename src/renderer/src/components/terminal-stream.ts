@@ -122,6 +122,7 @@ export const useNodeLifecycleSync = (
         return
       }
       if (session.wasLive && !live) {
+        session.lastIdleFrame = null
         session.term.write(TERMINAL_MODE_RESET)
       } else if (!session.wasLive && live) {
         session.lastSentCols = 0
