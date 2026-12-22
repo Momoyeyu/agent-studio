@@ -53,6 +53,7 @@ export const toTask = (r: Row): Task => ({
   name: String(r.name),
   root_node_id: String(r.root_node_id),
   pinned_at: typeof r.pinned_at === 'number' ? r.pinned_at : null,
+  archived_at: typeof r.archived_at === 'number' ? r.archived_at : null,
   created_at: Number(r.created_at),
   updated_at: Number(r.updated_at),
 })

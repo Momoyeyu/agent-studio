@@ -12,6 +12,7 @@ export type SettingsSectionId =
   | 'terminal'
   | 'presets'
   | 'recovery'
+  | 'archived-tasks'
   | 'about'
 
 export interface SettingsSectionMeta {
@@ -118,6 +119,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       '自动休眠',
       '空闲',
     ],
+  },
+  {
+    id: 'archived-tasks',
+    group: '偏好',
+    label: '已归档任务',
+    subtitle: '将已归档的任务恢复到原分组',
+    keywords: ['archive', '归档', '任务', '恢复任务'],
   },
   {
     id: 'about',

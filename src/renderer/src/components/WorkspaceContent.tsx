@@ -112,15 +112,12 @@ const WorkspacePanelsRow = ({
       />
 
       <WorkspaceSettings
-        settings={settings}
-        presets={store.presets}
-        theme={theme.theme}
-        onThemeChange={theme.setTheme}
-        skillReminder={skillReminder}
+        actions={actions}
         panels={panels}
-        recoveryStatus={store.recoveryStatus}
-        onRetryFailedRecovery={store.retryFailedRecovery}
-        kernelReady={store.ready}
+        settings={settings}
+        skillReminder={skillReminder}
+        store={store}
+        theme={theme}
       />
     </div>
   )
@@ -151,9 +148,9 @@ const WorkspaceOverlays = ({
         store.selectCreatedTask(task, root)
       }}
       onRecruited={(node) => {
-        const task = store.allTasks.find(({ id }) => id === node.task_id)
-        if (!task) return
         store.upsertNode(node)
+        const task = store.activeTasks.find(({ id }) => id === node.task_id)
+        if (!task) return
         revealNodeInSidebar(task.id, node.id, [...store.allNodes, node])
         store.navigateToNode({ projectId: task.project_id, taskId: task.id, nodeId: node.id })
       }}

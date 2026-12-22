@@ -1,3 +1,4 @@
+import { isTaskArchived } from '../../shared/project-task-types.ts'
 import type { AgentNode, Project, Task } from '../../shared/types.ts'
 
 export const SELECTION_MEMORY_STORAGE_KEY = 'agent-studio-selection-memory'
@@ -210,7 +211,9 @@ export const resolveProjectSelection = (
   nodes: readonly AgentNode[],
   memory: SelectionMemory
 ): SelectionTarget => {
-  const projectTasks = tasks.filter((task) => task.project_id === projectId)
+  const projectTasks = tasks.filter(
+    (task) => task.project_id === projectId && !isTaskArchived(task)
+  )
   const taskId = resolveProjectTaskId(
     projectTasks,
     projectId === null ? memory.lastIndependentTask : readOwn(memory.lastTaskByProject, projectId)
@@ -232,6 +235,8 @@ export const resolveTaskSelection = (
   memory: SelectionMemory
 ): SelectionTarget => {
   const task = taskId ? tasks.find((item) => item.id === taskId) : undefined
+  if (task && isTaskArchived(task))
+    return { projectId: task.project_id, taskId: null, nodeId: null }
   const taskNodes = taskId ? nodes.filter((node) => node.task_id === taskId) : []
   const nodeId = resolveTaskNodeId(
     taskNodes,

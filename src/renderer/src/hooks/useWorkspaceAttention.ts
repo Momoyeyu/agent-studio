@@ -5,7 +5,7 @@ import { buildProjectAttentionMap, buildTaskAttentionMap } from '../workspace-ba
 export const useWorkspaceAttention = (store: StudioStore) => {
   const {
     ready,
-    allTasks,
+    activeTasks,
     allNodes,
     projects,
     interactionsByNode,
@@ -15,12 +15,12 @@ export const useWorkspaceAttention = (store: StudioStore) => {
   } = store
   useEffect(() => {
     if (!ready) return
-    for (const task of allTasks) void refreshReports(task.id, true)
-  }, [ready, allTasks, refreshReports])
+    for (const task of activeTasks) void refreshReports(task.id, true)
+  }, [ready, activeTasks, refreshReports])
 
   const unreadByTask = useMemo(() => {
     const counts: Record<string, number> = {}
-    for (const task of allTasks) {
+    for (const task of activeTasks) {
       const items = reportsByTask[task.id]
       if (!items || items.length === 0) continue
       const threshold = reportsLastReadByTask[task.id] ?? 0
@@ -31,15 +31,15 @@ export const useWorkspaceAttention = (store: StudioStore) => {
       if (unread > 0) counts[task.id] = unread
     }
     return counts
-  }, [allTasks, reportsByTask, reportsLastReadByTask])
+  }, [activeTasks, reportsByTask, reportsLastReadByTask])
 
   const attentionByTask = useMemo(
-    () => buildTaskAttentionMap(allTasks, allNodes, interactionsByNode, unreadByTask),
-    [allTasks, allNodes, interactionsByNode, unreadByTask]
+    () => buildTaskAttentionMap(activeTasks, allNodes, interactionsByNode, unreadByTask),
+    [activeTasks, allNodes, interactionsByNode, unreadByTask]
   )
   const attentionByProject = useMemo(
-    () => buildProjectAttentionMap(projects, allTasks, attentionByTask),
-    [projects, allTasks, attentionByTask]
+    () => buildProjectAttentionMap(projects, activeTasks, attentionByTask),
+    [projects, activeTasks, attentionByTask]
   )
 
   return { attentionByTask, attentionByProject, unreadByTask }

@@ -80,7 +80,7 @@ const useNavigationDisclosure = () => {
 export const useWorkspaceTree = (
   {
     projects,
-    allTasks,
+    activeTasks,
     allNodes,
     nodes,
     presets,
@@ -110,24 +110,24 @@ export const useWorkspaceTree = (
     },
     [updateTask, openTaskGroup, setQuery, projects, toast]
   )
-  const drag = useTaskDrag(allTasks, projects, handleTaskMoved, (error) =>
+  const drag = useTaskDrag(activeTasks, projects, handleTaskMoved, (error) =>
     toast.error(formatErrorMessage(error))
   )
   const showDropTargets = Boolean(drag.draggingId && query.trim())
   const groups = useMemo(
-    () => buildTaskGroups(projects, allTasks, allNodes, presets, query, showDropTargets),
-    [projects, allTasks, allNodes, presets, query, showDropTargets]
+    () => buildTaskGroups(projects, activeTasks, allNodes, presets, query, showDropTargets),
+    [projects, activeTasks, allNodes, presets, query, showDropTargets]
   )
 
   const navigation = useMemo(() => buildTaskNavigation(groups), [groups])
   const agentItem = useMemo(() => {
-    const task = allTasks.find((item) => item.id === selectedTaskId)
+    const task = activeTasks.find((item) => item.id === selectedTaskId)
     if (!task) return null
     const matchingTask = groups
       .find((group) => (group.project?.id ?? null) === task.project_id)
       ?.tasks.find((item) => item.task.id === task.id)
     return { task, nodes, agentQuery: matchingTask?.agentQuery ?? '' }
-  }, [allTasks, selectedTaskId, groups, nodes])
+  }, [activeTasks, selectedTaskId, groups, nodes])
   useEffect(() => {
     const clearSearch = () => setQuery('')
     window.addEventListener(SIDEBAR_CLEAR_FILTER_EVENT, clearSearch)

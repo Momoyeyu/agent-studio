@@ -29,6 +29,7 @@ import type {
   RecoverySettings,
   RecoveryStatus,
   RecruitInput,
+  SetTaskArchivedInput,
   SetTaskPinnedInput,
   SkillStatus,
   StudioEvent,
@@ -87,6 +88,7 @@ export interface AgentStudioBridge {
   renameTask: (id: string, name: string) => Promise<void>
   moveTask: (input: MoveTaskInput) => Promise<Task>
   setTaskPinned: (input: SetTaskPinnedInput) => Promise<Task>
+  setTaskArchived: (input: SetTaskArchivedInput) => Promise<Task>
   deleteTask: (id: string, cleanupWorktrees?: boolean) => Promise<void>
   recruit: (input: RecruitInput) => Promise<AgentNode>
   renameNode: (task_id: string, target: string, name: string) => Promise<AgentNode>
