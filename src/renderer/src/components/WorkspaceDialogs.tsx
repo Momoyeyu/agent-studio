@@ -14,6 +14,7 @@ import { HandoffDialog, ProjectDialog, RecruitDialog, TaskDialog } from './Dialo
 import { NodeDeleteDialog } from './dialogs/NodeDeleteDialog.tsx'
 import { NodeSettingsDialog } from './dialogs/NodeSettingsDialog.tsx'
 import { HandoffHistoryDialogs } from './history/HandoffHistoryDialogs.tsx'
+import { NativeCommandsHost } from './native/NativeCommandsHost.tsx'
 import { ProjectTaskDialogs } from './WorkspaceProjectTaskDialogs.tsx'
 
 interface WorkspaceDialogsProps {
@@ -34,6 +35,8 @@ interface WorkspaceDialogsProps {
   onConfirmSettingsExit: () => void
   onCancelSettingsExit: () => void
   onOpenPresetSettings: () => void
+  /** Selects the node and shows its terminal, e.g. to answer a picker a command opened. */
+  onOpenTerminal: (node: AgentNode) => void
 }
 
 const RecruitDialogs = ({
@@ -71,6 +74,7 @@ const RecruitDialogs = ({
           parentName={recruitParent.name}
           presets={presets}
           defaultPresetId={recruitParent.preset_id}
+          catalogNode={recruitParent}
           onClose={() => setRecruitParent(null)}
           onOpenPresetSettings={onOpenPresetSettings}
           onSubmit={async (input) => {
@@ -95,6 +99,7 @@ const RecruitDialogs = ({
           parentName={null}
           presets={presets}
           defaultPresetId={defaultPresetId}
+          catalogNode={rootNode ?? null}
           onClose={() => setRecruitRootTask(null)}
           onOpenPresetSettings={onOpenPresetSettings}
           onSubmit={async (input) => {
@@ -282,6 +287,7 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
   onConfirmSettingsExit,
   onCancelSettingsExit,
   onOpenPresetSettings,
+  onOpenTerminal,
 }: WorkspaceDialogsProps) {
   const toast = useToast()
   const { showProject, setShowProject, newTask, setNewTask } = dialogs
@@ -329,6 +335,12 @@ export const WorkspaceDialogs = memo(function WorkspaceDialogs({
         onRecruited={onRecruited}
         onUpsertNode={onUpsertNode}
         onOpenPresetSettings={onOpenPresetSettings}
+      />
+      <NativeCommandsHost
+        presets={presets}
+        allNodes={allNodes}
+        dialogs={dialogs}
+        onOpenTerminal={onOpenTerminal}
       />
       <ProjectTaskDialogs
         dialogs={dialogs}

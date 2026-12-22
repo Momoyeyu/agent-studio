@@ -1,7 +1,13 @@
 import { useId, useState } from 'react'
 import { Button, Field, Input, Modal, Textarea } from '@/ui'
-import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import type {
+  AgentNode,
+  CommandPreset,
+  NativeLaunchOptions,
+  PermissionMode,
+} from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
+import { newNodeLaunchFields } from '../../native-controls-view.ts'
 import {
   closeAndOpenPresetSettings,
   closeDialogIfIdle,
@@ -10,6 +16,7 @@ import {
 import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { LaunchConfigWithAdvanced, useLaunchConfig } from './LaunchConfigFields.tsx'
+import { useNodeCatalog } from './NativeLaunchFields.tsx'
 import { RecruitWorkspaceFields, useRecruitWorkspace } from './RecruitWorktreeSection.tsx'
 
 const RecruitFooter = ({
@@ -35,7 +42,7 @@ const RecruitFooter = ({
   </>
 )
 
-export interface RecruitSubmitInput {
+export interface RecruitSubmitInput extends NativeLaunchOptions {
   cwd?: string | null
   worktree_repo_root?: string
   name: string
@@ -67,6 +74,7 @@ const buildRecruitSubmitInput = ({
   startup_command: config.startupCommand.trim() || null,
   session_id: config.usingCustomCommand ? null : config.sessionId.trim() || null,
   brief: brief.trim() || null,
+  ...newNodeLaunchFields(config.native, config.nativeSupport, config.usingCustomCommand),
   ...workspace,
 })
 
@@ -76,6 +84,7 @@ export const RecruitDialog = ({
   parentName,
   presets,
   defaultPresetId,
+  catalogNode = null,
   onClose,
   onSubmit,
   onOpenPresetSettings,
@@ -85,6 +94,8 @@ export const RecruitDialog = ({
   parentName: string | null
   presets: CommandPreset[]
   defaultPresetId: string
+  /** An existing node whose cached catalog may list verified effort values for the same CLI. */
+  catalogNode?: Pick<AgentNode, 'task_id' | 'id'> | null
   onClose: () => void
   onSubmit: (input: RecruitSubmitInput) => Promise<void>
   onOpenPresetSettings?: () => void
@@ -102,6 +113,7 @@ export const RecruitDialog = ({
     permissionMode: 'full-access',
   })
   const { setPresetId } = config
+  const catalog = useNodeCatalog(catalogNode)
   const isTopLevel = parentName === null
   const ime = useImeFormGuard()
   const { onPresetChange } = useInitialPresetSelection({
@@ -161,6 +173,7 @@ export const RecruitDialog = ({
         <LaunchConfigWithAdvanced
           presets={presets}
           config={config}
+          catalog={catalog}
           onPresetChange={onPresetChange}
           onOpenPresetSettings={closeAndOpenPresetSettings(
             closeDialogIfIdle(busy, onClose),

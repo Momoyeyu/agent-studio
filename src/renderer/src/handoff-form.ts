@@ -1,5 +1,5 @@
 import { extractCommandSessionId, getHandoffBoundaryError } from '../../shared/handoff-command.ts'
-import type { NodeStatus } from '../../shared/types.ts'
+import type { NativeLaunchOptions, NodeStatus } from '../../shared/types.ts'
 
 export interface HandoffHistoryInput {
   sessionId: string | null
@@ -19,7 +19,7 @@ export interface HandoffFormValidationInput {
   nextStartupCommand: string | null
 }
 
-export interface HandoffSubmitInput {
+export interface HandoffSubmitInput extends NativeLaunchOptions {
   cwd?: string | null
   preset_id: string
   model?: string | null

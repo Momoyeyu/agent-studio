@@ -1,7 +1,13 @@
 import { useId, useState } from 'react'
 import { Button, Field, Input, Modal, Select } from '@/ui'
-import type { CommandPreset, PermissionMode, Project } from '../../../../shared/types.ts'
+import type {
+  CommandPreset,
+  NativeLaunchOptions,
+  PermissionMode,
+  Project,
+} from '../../../../shared/types.ts'
 import { useInitialPresetSelection } from '../../hooks/useInitialPresetSelection.ts'
+import { newNodeLaunchFields } from '../../native-controls-view.ts'
 import {
   closeAndOpenPresetSettings,
   closeDialogIfIdle,
@@ -88,7 +94,7 @@ const TaskLocationFields = ({
   </>
 )
 
-export interface TaskCreateInput {
+export interface TaskCreateInput extends NativeLaunchOptions {
   project_id: string | null
   cwd: string | null
   name: string
@@ -158,6 +164,7 @@ export const TaskDialog = ({
         model: usingCustomCommand ? null : config.model.trim() || null,
         startup_command: config.startupCommand.trim() || null,
         session_id: usingCustomCommand ? null : config.sessionId.trim() || null,
+        ...newNodeLaunchFields(config.native, config.nativeSupport, usingCustomCommand),
       })
       onOpenChange(false)
     } catch (err) {

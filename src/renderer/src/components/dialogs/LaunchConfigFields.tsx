@@ -1,17 +1,23 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Field, Input, SegmentedControl } from '@/ui'
 import {
   PUBLIC_CLI_CAPABILITIES,
   permissionModesForPreset,
   preferredPermissionMode,
 } from '../../../../shared/presets.ts'
-import type { CommandPreset, PermissionMode } from '../../../../shared/types.ts'
+import type { CommandPreset, NativeCatalog, PermissionMode } from '../../../../shared/types.ts'
+import {
+  customCommandHint,
+  DEFAULT_NATIVE_DRAFT,
+  type NativeLaunchDraft,
+  nativeLaunchSupport,
+  resolvePresetBrand,
+} from '../../native-controls-view.ts'
 import { isLaunchBlockedForPresets, visiblePickerPresets } from '../../preset-availability.ts'
 import { PresetUnavailableNotice } from '../PresetInstallHint.tsx'
+import { NativeLaunchFields } from './NativeLaunchFields.tsx'
 import { ModelCombobox, PresetPicker } from './PresetPicker.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
-
-const CUSTOM_COMMAND_HINT = '使用自定义启动指令时，权限模式、模型与 Session ID 由指令决定'
 
 export const SessionIdField = ({
   id,
@@ -68,6 +74,8 @@ export interface LaunchConfigInit {
   model?: string
   startupCommand?: string
   sessionId?: string
+  /** Effort and swarm shown for a preset before any edit (inherited or current values). */
+  nativeFor?: (presetId: string) => NativeLaunchDraft
 }
 
 export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigInit) => {
@@ -76,8 +84,14 @@ export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigI
   const [model, setModel] = useState(initial.model ?? '')
   const [sessionId, setSessionId] = useState(initial.sessionId ?? '')
   const [startupCommand, setStartupCommand] = useState(initial.startupCommand ?? '')
+  const nativeFor = useRef(initial.nativeFor)
+  nativeFor.current = initial.nativeFor
+  const baselineFor = (id: string) => nativeFor.current?.(id) ?? DEFAULT_NATIVE_DRAFT
+  const [native, setNative] = useState(() => baselineFor(initial.presetId))
 
   const selectedPreset = useMemo(() => presets.find((p) => p.id === presetId), [presets, presetId])
+  const brand = useMemo(() => resolvePresetBrand(presets, presetId), [presets, presetId])
+  const nativeSupport = useMemo(() => nativeLaunchSupport(brand), [brand])
   const permissionModeOptions = useMemo(
     () => permissionModesForPreset(selectedPreset),
     [selectedPreset]
@@ -98,6 +112,7 @@ export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigI
   const selectPreset = (id: string) => {
     setPresetId(id)
     setModel('')
+    setNative(baselineFor(id))
   }
 
   return {
@@ -110,6 +125,11 @@ export const useLaunchConfig = (presets: CommandPreset[], initial: LaunchConfigI
     permissionModeOptions,
     usingCustomCommand,
     presetInstallBlocked,
+    brand,
+    nativeSupport,
+    native,
+    nativeBaseline: baselineFor(presetId),
+    setNative,
     setPresetId,
     selectPreset,
     setPermissionMode,
@@ -131,10 +151,13 @@ export const LaunchConfigFields = ({
   onPresetChange,
   onSessionIdChange,
   onOpenPresetSettings,
+  catalog = null,
   className = 'space-y-4',
 }: {
   presets: CommandPreset[]
   config: LaunchConfig
+  /** A same-CLI node catalog that may list verified effort values. */
+  catalog?: NativeCatalog | null
   cliLabel?: string
   sessionLabel?: string
   sessionPlaceholder?: string
@@ -202,9 +225,16 @@ export const LaunchConfigFields = ({
           }}
         />
       </div>
+      <NativeLaunchFields
+        brand={config.brand}
+        draft={config.native}
+        onChange={config.setNative}
+        disabled={config.usingCustomCommand}
+        catalog={catalog}
+      />
       {(sessionHint || config.usingCustomCommand) && (
         <p className="text-[12px] text-muted">
-          {config.usingCustomCommand ? CUSTOM_COMMAND_HINT : sessionHint}
+          {config.usingCustomCommand ? customCommandHint(config.nativeSupport) : sessionHint}
         </p>
       )}
     </div>
@@ -215,11 +245,13 @@ export const LaunchConfigFields = ({
 export const LaunchConfigWithAdvanced = ({
   presets,
   config,
+  catalog,
   onPresetChange,
   onOpenPresetSettings,
 }: {
   presets: CommandPreset[]
   config: LaunchConfig
+  catalog?: NativeCatalog | null
   onPresetChange?: (id: string) => void
   onOpenPresetSettings?: () => void
 }) => {
@@ -229,6 +261,7 @@ export const LaunchConfigWithAdvanced = ({
       <LaunchConfigFields
         presets={presets}
         config={config}
+        catalog={catalog}
         onPresetChange={onPresetChange}
         onOpenPresetSettings={onOpenPresetSettings}
       />
