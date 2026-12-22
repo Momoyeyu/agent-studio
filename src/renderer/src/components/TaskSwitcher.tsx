@@ -1,4 +1,5 @@
 import {
+  Archive,
   Check,
   ChevronsUpDown,
   Ellipsis,
@@ -53,6 +54,7 @@ export interface TaskSwitcherProps {
   onSetTaskPinned: (taskId: string, pinned: boolean) => void
   onRenameTask: (taskId: string) => void
   onMoveTask: (taskId: string) => void
+  onArchiveTask: (taskId: string) => void
   onDeleteTask: (taskId: string) => void
 }
 
@@ -126,6 +128,7 @@ export const TaskSwitcher = memo(function TaskSwitcher({
   onSetTaskPinned,
   onRenameTask,
   onMoveTask,
+  onArchiveTask,
   onDeleteTask,
 }: TaskSwitcherProps) {
   const grouped = [null, ...projects].map((owner) => ({
@@ -208,6 +211,10 @@ export const TaskSwitcher = memo(function TaskSwitcher({
             </DropdownMenuItem>
             <DropdownMenuItem icon={<Pencil />} onSelect={() => onRenameTask(task.id)}>
               重命名任务
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem icon={<Archive />} onSelect={() => onArchiveTask(task.id)}>
+              归档任务
             </DropdownMenuItem>
             <DropdownMenuItem icon={<Trash2 />} danger onSelect={() => onDeleteTask(task.id)}>
               删除任务

@@ -11,6 +11,7 @@ interface AgentSidebarHeaderProps extends Pick<WorkspaceShellProps, 'store' | 'd
   item: SidebarTask
   tree: WorkspaceTree
   attentionByTask: ReadonlyMap<string, TaskAttentionSummary>
+  onArchiveTask: (taskId: string) => void
   onGlobalSearch?: () => void
 }
 
@@ -20,6 +21,7 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
   dialogs,
   tree,
   attentionByTask,
+  onArchiveTask,
   onGlobalSearch,
 }: AgentSidebarHeaderProps) {
   const project = store.projects.find((candidate) => candidate.id === item.task.project_id) ?? null
@@ -40,6 +42,7 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
           onRecruitRoot={dialogs.setRecruitRootTask}
           onSetTaskPinned={tree.setTaskPinned}
           onRenameTask={dialogs.setRenameTaskId}
+          onArchiveTask={onArchiveTask}
           onDeleteTask={dialogs.setDeleteTaskId}
           onMoveTask={dialogs.setMoveTaskId}
         />

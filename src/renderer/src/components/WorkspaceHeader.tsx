@@ -50,6 +50,7 @@ export const WorkspaceHeader = ({
         settingsGearRef={settings.settingsGearRef}
         onToggleSettings={settings.toggleSettings}
         onRenameTask={dialogs.setRenameTaskId}
+        onArchiveTask={(id) => void actions.setTaskArchived(id, true)}
         onDeleteTask={dialogs.setDeleteTaskId}
         onMoveTask={dialogs.setMoveTaskId}
         onToggleReports={panels.toggleReportsPanel}

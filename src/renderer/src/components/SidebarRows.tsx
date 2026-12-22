@@ -1,4 +1,5 @@
 import {
+  Archive,
   ChevronRight,
   Folder,
   FolderInput,
@@ -159,6 +160,7 @@ export const TaskRow = ({
   nested,
   onSelect,
   onSetPinned,
+  onArchive,
   dialogs,
   drag,
 }: Pick<RowProps, 'active' | 'onSelect' | 'dialogs'> & {
@@ -167,6 +169,7 @@ export const TaskRow = ({
   origin?: string
   nested?: boolean
   onSetPinned: (pinned: boolean) => void
+  onArchive: () => void
   drag: ReturnType<typeof useTaskDrag>
 }) => {
   const pinned = task.pinned_at != null
@@ -182,6 +185,7 @@ export const TaskRow = ({
     },
     { label: '移动到项目…', icon: <FolderInput />, onSelect: () => dialogs.setMoveTaskId(task.id) },
     { label: '重命名任务', icon: <Pencil />, onSelect: () => dialogs.setRenameTaskId(task.id) },
+    { label: '归档任务', icon: <Archive />, onSelect: onArchive },
     {
       label: '删除任务',
       icon: <Trash2 />,
