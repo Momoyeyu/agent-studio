@@ -99,11 +99,11 @@
   <rect x="584" y="24" width="352" height="342" rx="12" fill="#181b22" stroke="#282d3a" stroke-width="1"/>
   <text x="604" y="52" class="t-sans" font-size="11.5" font-weight="600" letter-spacing="0.08em" fill="#34d399">LOCAL-FIRST RUNTIME</text>
 
-  <!-- Layer 1: Electron Desktop -->
+  <!-- Layer 1: Tauri Desktop -->
   <rect x="604" y="70" width="312" height="72" rx="10" fill="#1e222c" stroke="#334155" stroke-width="1"/>
-  <text x="620" y="92" class="t-sans" font-size="13" font-weight="600" fill="#f8fafc">Electron Desktop UI</text>
+  <text x="620" y="92" class="t-sans" font-size="13" font-weight="600" fill="#f8fafc">Tauri 2 Desktop UI</text>
   <text x="620" y="111" class="t-sans" font-size="11.5" fill="#94a3b8">React 19 · xterm.js WebGL · @agent-studio/ui</text>
-  <text x="620" y="129" class="t-mono" font-size="10.5" fill="#60a5fa">Typed IPC + WebSocket event stream</text>
+  <text x="620" y="129" class="t-mono" font-size="10.5" fill="#60a5fa">Local HTTP + WebSocket events</text>
 
   <!-- Connector L1 -> L2 -->
   <line x1="760" y1="142" x2="760" y2="164" stroke="#60a5fa" stroke-width="1.4" marker-end="url(#arrowBlue)"/>

@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>Orchestrate coding CLIs as elastic Leader/Worker teams—with same-seat Handoff and Key Reports that bring only decisions to you.</strong>
+  <strong>Run a team of coding CLIs from one workspace. Delegate work, read Key Reports, and hand a task to a new session without losing the thread.</strong>
 </p>
 
 <p align="center">
@@ -26,27 +26,31 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio workspace: Leader/Worker team forest on the left, Chat timeline in the center, Key Reports panel on the right" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="A checkout team in Agent Studio with pinned tasks, the Agent tree, a conversation, and Key Reports" width="100%" />
   </picture><br/>
   <sub>Left: Leader/Worker team forest &nbsp;·&nbsp; Center: Chat &amp; Terminal views &nbsp;·&nbsp; Right: Key Reports—only milestones and decisions reach you.</sub>
 </p>
 
-If you use **Orca**, **t3code**, or similar agent desktops, Agent Studio offers a different—and for multi-agent work, better—experience. Tools like Orca center on multi-terminal management and tool integration, with orchestration on the side; Agent Studio is built around **orchestration itself**: an elastic Leader/Worker org tree, same-seat **Handoff**, and **Key Reports** that surface only conclusions and decisions.
+Give each project its own tasks, each task its own team, and each worker a clear deliverable. Leaders can check progress and resolve routine questions while you review the decisions that need your attention.
 
 | | Typical agent IDEs / desktops | Agent Studio |
 | --- | --- | --- |
 | **Core focus** | Multi-terminal management &amp; tool integration; orchestration is an add-on (flat session lists or experimental modes) | **Orchestration-first `Leader / Worker` forest** — mid-level leads absorb worker logs, specialists coordinate directly, and adding agents scales output instead of scrollback |
-| **Context continuity** | Switching models or tools usually means starting a new session or tab | **Same-seat Handoff** — carry context into a fresh session or another CLI in place; role, org links, inbox, working directory, and chat timeline stay put |
+| **Context continuity** | A new session needs background and a current assignment | **Handoff** carries the goal, recent progress and open work into a fresh session. You can trace older sessions on the same node. |
 | **Decisions &amp; progress** | Digging through terminal scrollback and tab notifications to find what needs you | **Key Reports** — milestone conclusions and real trade-offs arrive as Markdown cards across one task or the whole project, so you never play messenger |
-| **Footprint &amp; review** | Full IDEs bundling editors, browsers, and cloud relays | **Local command deck with Chat &amp; Diff review** — structured Chat &amp; Terminal views across 7 built-in CLIs, line-level Diff annotations, and idle auto-sleep; no account, no cloud relay, 0.60% kernel CPU for 50 idle agents on macOS (v0.6.x benchmark) |
+| **Runtime and review** | A full IDE may include an editor, browser and cloud services | The Tauri desktop shell runs locally, with Chat, Terminal, Diff review and automatic sleep for idle agents. |
 
 ---
 
-## 1. Run an org chart, not a tab bar
+## 1. Organize the work and the team
 
-The sidebar groups tasks by project. Use **+** beside a group to create a task there. Drag a task onto a project name or **独立任务** (independent tasks), or choose **移动到项目…** from its menu. Moving a task keeps its working directories and sessions intact. Expand the task to manage its agents.
+Select a task on the left to see its Agent tree in the next pane. Both panes resize and collapse independently. Pin a task for quick access, or drag it to a different project or **Independent tasks**. The move preserves the working directories and sessions.
 
-Give your first agent a goal and it runs `studio recruit` to spin up leads and workers, each in its own `--cwd` or one-click `--worktree` (with uncommitted and unpushed work protected on delete). Roles follow the tree: any node with children is a `leader`, leaves are `worker`s, and `studio recruit --root` (or **新建顶层 Agent**) starts another top-level team alongside. Leads watch terminals with `studio peek`, clear routine prompts with `studio respond`, stop drift with `studio interrupt`, and scan other tasks with `studio tasks`—so dozens of parallel agents don't bury the one decision that needs you. Independent features A/B/C/D advance like an OS pipeline, stage by stage: while devs build feature B, QA is already verifying feature A and a PM agent is scoping C and D, instead of everyone waiting in lockstep on one ticket.
+Archive a task from its row to hide it from both lists. **Undo** restores it immediately. **View archived tasks** takes you to its entry in Settings. Active agents continue working while the task is archived.
+
+A lead can use `studio recruit` to give each worker a directory or an isolated Git worktree. For example, one team can test a checkout fix while another starts work on search. Use `studio recruit --root` to add a peer team. Nodes with children become leaders automatically.
+
+Leaders inspect work with `studio peek`, answer routine prompts with `studio respond`, and redirect a busy worker with `studio interrupt`. Use `studio tasks` to see what needs attention in other tasks.
 
 ```text
 ◆ product-team          # leader: aligns on goals, reviews diffs, makes the calls
@@ -61,29 +65,37 @@ In Chat view, your prompts stay in right-aligned bubbles while other agents' dis
 
 Large teams stay light: selecting a dormant or exited node resumes its session automatically (without re-launching a node that just failed during the same visit), and a single **Restart** button in the header and context menu replaces the old Start/Stop pair—restarting in place with the same CLI, permission mode, and session. Reopening the app wakes nodes on demand when you select or message them instead of launching every historical node at once, and fully idle background nodes auto-sleep after ~10 minutes by default (configurable in Settings, with per-node **Keep Awake** / `保持唤醒`). A node never auto-sleeps while it has an unsent draft, a running background command, or a pending interaction.
 
-## 2. Key Reports: conclusions, not scrollback
+## 2. Read Key Reports across a project
 
-Routine progress stays inside the team; only milestone conclusions and real trade-offs reach **Key Reports** via `studio report --user`. Flip between the current task and the whole project—opening the panel jumps to the first unread card across a dashed divider—and press `Cmd+.` (`Ctrl+Shift+.` on Windows) to toggle the panel, or click its expand button (`展开为宽抽屉阅读`) to open a wide overlay for long reports (`Esc` docks it back) without squeezing any terminal. Unified status dots (blue working · green idle · red error · gray offline) roll up from node to task to project, and conversations mark themselves read while you follow the bottom. When the window is unfocused, coalesced macOS notifications and a Dock badge jump straight to the agent waiting on your call.
+Agents post milestones and decisions with `studio report --user`. Choose the current task or the whole project. The first unread report appears next to a divider. Your reading position is preserved when the pane changes width.
+
+Press `Cmd+.` on macOS or `Ctrl+Shift+.` on Windows to show or hide the panel. Expand it for a wider view, then press `Esc` to dock it. A desktop notification opens the Agent waiting for a decision.
 
 <p align="center">
-  <img src="./assets/readme/reports-wide.png" alt="Key Reports panel showing Markdown milestone cards, checklists, and summary tables from the team" width="960" /><br/>
+  <img src="./assets/readme/reports-wide.png" alt="Key Reports with a verification table and a rollout decision" width="960" /><br/>
   <sub><strong>Key Reports</strong> — milestone cards across the current task or the entire project, with unified status dots and needs-decision badges.</sub>
 </p>
 
-## 3. Hand off in the same seat
+## 3. Continue work across sessions
 
-Context window full, or one CLI stuck on a problem another solves better? `studio handoff` writes a handoff brief and opens a fresh session in place; `studio switch @worker --preset codex` hands that worker's seat to a different CLI. The node keeps its place in the tree, inbox, working directory, and continuous chat timeline. Just changing models or permission modes? Node Settings hot-saves defaults without restarting the session, and the top-bar model picker lists your local models—highlighting the active session model and syncing live with `/model` inside the CLI. If another node holds the same session, a conflict banner names the holder's Project / Task / Node and status with a one-click release-and-resume button (`解除占用并恢复`; desktop UI copy is currently Chinese) that won't stop nodes already on another session; upgrades also self-heal stale ownership records idempotently on open.
+Use `studio handoff` to open a fresh session on the same node, or `studio switch @worker --preset codex` to hand a worker’s task to a different CLI. The new session receives a short English prompt. It can use the original goal, latest request, progress, and any pending decision to decide whether to resume work or wait. Include a note for constraints that may be missing from the sampled history.
 
-<p align="center">
-  <img src="./assets/readme/handoff.png" alt="Handoff dialog: carry the current node context into a fresh session or another CLI" width="440" /><br/>
-  <sub><strong>Handoff</strong> — choose a target CLI and permission mode; the handoff brief is written from the current session.</sub>
-</p>
+Open **Node actions → Session history** to find an earlier session, or run `studio history` and then `studio history 2` to locate the sources for entry 2. Each agent can inspect its own history.
+
+The desktop can return one step after an eligible handoff recorded by v0.8.13 or later. This requires the original CLI preset, directory and resumable session. The later conversation and your working files are preserved. Older handoffs and custom startup commands are available for reference only.
+
+<table>
+  <tr>
+    <td width="45%"><img src="./assets/readme/handoff.png" alt="Handoff from Codex to Claude Code with an optional note" width="100%" /></td>
+    <td width="55%"><img src="./assets/readme/session-history.png" alt="Four linked sessions with a return action on the latest handoff" width="100%" /></td>
+  </tr>
+</table>
 
 ## 4. Review and steer in Chat or Terminal
 
-One global **对话 | 终端** (Chat | Terminal) toggle (`Cmd/Ctrl+Shift+J`) now covers all 7 built-in CLIs—Claude Code, Codex, Gemini CLI, Kimi Code, Antigravity CLI, OpenCode, and Qwen Code—and stays in your chosen view as you switch nodes or tasks, putting keyboard focus straight into the CLI when you switch to Terminal. Tool calls and thinking collapse per turn into single-line summaries with duration while final answers and errors expand in full, styled with each CLI's brand accent and prompt glyph; when no structured transcript exists yet, Chat shows an ANSI-free live screen fallback. Press Enter to queue follow-ups while an agent is running (the primary button shows **Interrupt** when the composer is empty and switches to **Send** once you type, while `Esc` still interrupts mid-draft), answer permission prompts in an inline live terminal card with zero terminal resize, and write in an IME-safe inline Markdown composer that turns pasted screenshots into thumbnails with `@` references (`@[图片 N]`) tied to a specific passage.
+Switch between **Chat** and **Terminal** with `Cmd/Ctrl+Shift+J`. Chat groups tool activity by turn, keeps final replies visible and loads earlier messages as you scroll. The terminal stays available for the CLI’s native interface, including interactive prompts.
 
-To review code, open a node's read-only **Diff drawer** (`变更 N`, now left of the view switcher) to inspect working-tree or base-branch changes, select lines to annotate, and send every comment back to the agent in one click. Unsent drafts are restored after a restart without pressing Enter.
+Select a line range in **Diff** to annotate changes and send the review to an agent. Drafts survive restarts. Git commits and pull requests use a separate action that asks for confirmation.
 
 <table>
   <tr>
@@ -110,7 +122,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
   </tr>
 </table>
 
-<sub>Engineering notes (macOS): v0.6.x benchmarks measured 0.60% kernel CPU for 50 idle agents and 88% smaller app resources; v0.7.x keeps large teams light after quit through on-demand wake and idle auto-sleep (no resident background daemon). v0.7.12 (f452b3c) passes 1,379 automated tests (1 skipped across 159 test files) with check / standards / typecheck gates green and zero electron imports in kernel/CLI bundles; local macOS packaged acceptance passed install smoke 12/12, legacy-issue repro 7/7, idempotent upgrade self-heal, one-click session-conflict release, lifecycle ownership checks, 0.7.11 core regression, and package/host hygiene 14/14 with zero open P0/P1/P2; a real-data v0.7.11 → v0.7.12 in-place upgrade kept all 70 nodes' sessions, messages, reports, and handoffs intact.</sub>
+<sub>The desktop uses Tauri 2, the system webview and a Node.js 24 kernel. The macOS build includes its runtime. Your chosen coding CLI still uses its own login and model configuration.</sub>
 
 ---
 
@@ -120,25 +132,28 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS (Apple Silicon) — v0.7.12**: open `Agent-Studio-0.7.12-arm64.dmg` (123.4 MiB / 129.4 MB) and drag **Agent Studio** to **Applications**. Builds aren't notarized yet; if Gatekeeper blocks the first launch, run `xattr -cr "/Applications/Agent Studio.app"`.
-- **Windows 11 (x64)**: v0.6.3 remains the latest Windows build (`Agent-Studio-Setup-0.6.3-x64.exe` on the Releases page); the new build follows. If SmartScreen warns about an unsigned build, choose **More info → Run anyway**.
+- **macOS 12+ (Apple Silicon) — v0.8.13**. Open `Agent-Studio-0.8.13-arm64.dmg` (52.7 MiB / 55.3 MB) and drag **Agent Studio** into **Applications**. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
+- **Windows 11 (x64)**. [v0.6.3](https://github.com/Momoyeyu/agent-studio/releases/tag/v0.6.3) is the latest Windows installer. The features described here target the current macOS release.
 
-**From source** (requires **Node.js 24+** and **pnpm 10+**):
+**From source** requires Node.js 24+, pnpm 10+, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```bash
 git clone https://github.com/Momoyeyu/agent-studio.git
 cd agent-studio
-pnpm install
+pnpm install --frozen-lockfile
+pnpm build
 pnpm dev
+# In another terminal at the repository root
+pnpm exec tauri dev
 ```
 
 ### 2. Open it—the `/agent-studio` skill installs itself
 
-On first launch and after every update, Agent Studio silently installs the `/agent-studio` skill and `studio` CLI globally for your CLIs. If a global directory isn't writable, a banner offers a one-click retry (**设置** `Cmd/Ctrl+,` → **通用** → **`/agent-studio` Skill** → **重试自动安装**; desktop UI is currently in Chinese) or you can run `studio skill install` in any Agent Studio terminal.
+Studio installs the `studio` command and the `/agent-studio` Skill on first launch and syncs them on updates. Open **Settings** (`Cmd/Ctrl+,`) to detect, install or update a supported CLI. If Skill sync fails, retry it in **General** or run `studio skill install`. The desktop interface currently uses Chinese.
 
 <p align="center">
-  <img src="./assets/readme/settings-fullpage.png" alt="Full-page Settings with six sidebar sections, search, and editable CLI aliases" width="760" /><br/>
-  <sub><strong>Settings</strong> (<code>Cmd/Ctrl+,</code>) — six searchable sections for aliases, shortcuts, startup recovery, and idle auto-sleep, without pausing running agents.</sub>
+  <img src="./assets/readme/settings-fullpage.png" alt="Settings with CLI setup, startup recovery and archived tasks" width="760" /><br/>
+  <sub>Search Settings for CLI presets, startup behavior, shortcuts and archived tasks.</sub>
 </p>
 
 ### 3. Give your first agent a goal
@@ -146,7 +161,7 @@ On first launch and after every update, Agent Studio silently installs the `/age
 Create a task—your first node starts as a `worker`—and send it a goal:
 
 ```text
-/agent-studio Recruit a dev-leader (codex, full-access) with two workers (frontend, backend) in isolated git worktrees (--worktree), plus an independent reviewer (claude). Keep yourself focused on alignment and final review; post milestones or decisions to me with studio report --user.
+/agent-studio Recruit an engineering lead with two workers in separate worktrees and an independent reviewer. Have the lead land the shared interface first. Send milestones and decisions with studio report --user.
 ```
 
 Running two efforts at once? Click **新建顶层 Agent** in the sidebar (or run `studio recruit --root --name research-scout`) to add a parallel top-level agent.
@@ -179,8 +194,9 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | Send keystrokes or chords (`enter`, `esc`, `ctrl+c`, `"ctrl+x ctrl+s"`, ...) |
 | `studio escalate <target> [reason...] [--stdin]` | Hand a node's pending prompt to the desktop user with a reason |
 | `studio interrupt <target> [--message "..."]` | Stop drift with each CLI's native steer/interrupt (e.g. `Ctrl+S`/`Enter` steer on Kimi/Qwen Code, `Esc`/double `Esc` on others), optionally with a course correction |
-| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
-| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
+| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | Hand your own session off to a fresh context (optionally another CLI) |
+| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | Hand off a descendant session to a fresh context or another CLI |
+| `studio history [--before <seq>] [--limit <n>]` / `studio history <seq>` | Page through this node’s sessions or locate an entry’s source files. |
 | `studio move <target> --parent <new-parent> \| --root` | Reparent a node/subtree or promote it to top-level (alias: `reparent`); sibling-order flags were removed—the sidebar is alphabetically ordered |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | Manage node lifecycle (`restart` resumes the same CLI, mode, and session); the legacy `stop` subcommand was removed—use `studio restart` or let idle auto-sleep handle it |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a custom wrapper alias inheriting a base CLI |
