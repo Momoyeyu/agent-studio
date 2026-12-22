@@ -6,13 +6,9 @@ import type {
   NativeCommandInfo,
   NativeLaunchControl,
 } from '../shared/types.ts'
-import {
-  discoveredModels,
-  type ObservedCommand,
-  observeNativePalette,
-  readTrustedHelp,
-} from './native-discovery.ts'
+import { discoveredModels, readTrustedHelp } from './native-discovery.ts'
 import { knownEffortLevels, nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
+import { type ObservedCommand, observeNativePalette } from './native-observe.ts'
 import type { StudioService } from './service.ts'
 
 /** Palette entries a guarded live observation saw, bound to the live process that showed them. */
@@ -93,7 +89,7 @@ const catalogCommands = (
 export const buildNativeCatalog = async (
   service: StudioService,
   node: AgentNode,
-  input: Pick<NativeCatalogInput, 'refresh' | 'observe'>
+  input: Pick<NativeCatalogInput, 'refresh' | 'observe'> & { isAuthorized?: () => boolean }
 ): Promise<NativeCatalog> => {
   const brand = presetBrand(service.db.listPresets(), node.preset_id)
   const unavailable: NativeCatalog['unavailable'] = []
@@ -103,7 +99,7 @@ export const buildNativeCatalog = async (
     else unavailable.push({ what: 'CLI help', reason: 'The trusted CLI help could not be read.' })
   }
   if (input.observe) {
-    const observation = await observeNativePalette(service, node)
+    const observation = await observeNativePalette(service, node, input.isAuthorized)
     if ('commands' in observation) {
       rememberObservedCommands(node.id, observation.incarnation, observation.commands)
     } else unavailable.push({ what: 'live command list', reason: observation.blocked })
