@@ -121,10 +121,13 @@ describe('node_handoff_links', () => {
       (db.db.prepare('SELECT COUNT(*) AS n FROM node_handoff_links').get() as { n: number }).n
     expect(count(reopened)).toBe(0)
     expect(count(again)).toBe(0)
+    again.db
+      .prepare("UPDATE node_session_segments SET note = ? WHERE id = 'seg-legacy'")
+      .run('Claude (SECRET_TOKEN=abc claude) → Claude')
     const { entries } = listSessionHistory(again.db, root.id)
-    expect(entries.map((entry) => [entry.seq, entry.kind, entry.handoff])).toEqual([
-      [2, 'handoff', null],
-      [1, 'launch', null],
+    expect(entries.map((entry) => [entry.seq, entry.kind, entry.handoff, entry.note])).toEqual([
+      [2, 'handoff', null, null],
+      [1, 'launch', null, null],
     ])
   })
 
@@ -194,6 +197,7 @@ describe('node_handoff_links', () => {
       source: { preset_id: 'claude', model: 'c-model', custom_command: false },
     })
     expect(first.entries[0]?.handoff).not.toHaveProperty('startup_command')
+    expect(first.entries[0]?.note).toBe('c-model → d-model')
     expect(first.nextBeforeSeq).toBe(c.seq)
     const second = listSessionHistory(db.db, root.id, { beforeSeq: first.nextBeforeSeq, limit: 2 })
     expect(second.entries.map((entry) => entry.segment_id)).toEqual([

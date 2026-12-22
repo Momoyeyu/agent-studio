@@ -178,12 +178,13 @@ describe('studio history end-to-end (real kernel, SQLite, PTY and CLI)', () => {
     const agent = await rawRpc(workerToken, 'node.sessionHistory', {})
     expect(agent.data).not.toHaveProperty('return_eligibility')
 
-    // A handoff row without a link renders as legacy and never gains a guessed predecessor.
+    // A handoff row without a link renders as legacy and never gains a guessed predecessor. Its
+    // stored label is withheld: legacy labels may embed a raw custom startup command.
     kernel.db.db
       .prepare('DELETE FROM node_handoff_links WHERE segment_id = ?')
       .run(page.entries[1]?.segment_id ?? '')
     const relisted = (await runCli(worker.id, ['history'])).split('\n')
-    expect(relisted[1]).toMatch(/^#2 handoff fake-cli-b session=none .* legacy · Fake CLI → Fake/)
+    expect(relisted[1]).toMatch(/^#2 handoff fake-cli-b session=none .* legacy$/)
     expect(relisted[1]).not.toContain('from=')
   }, 60000)
 
@@ -210,7 +211,8 @@ describe('studio history end-to-end (real kernel, SQLite, PTY and CLI)', () => {
 
     const firstPage = (await runCli(idle.id, ['history'])).trimEnd().split('\n')
     expect(firstPage).toHaveLength(21)
-    expect(firstPage[0]).toMatch(/^#60 handoff fake-cli session=sess-60 .* legacy · Wrapper/)
+    expect(firstPage[0]).toMatch(/^#60 handoff fake-cli session=sess-60 .* legacy$/)
+    expect(firstPage.join('\n')).not.toContain('Wrapper --flag')
     expect(firstPage.at(-1)).toBe(
       'Older: studio history --before 41 · Sources: studio history <seq>'
     )

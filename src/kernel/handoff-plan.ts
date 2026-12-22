@@ -118,6 +118,16 @@ export const resolvePresetMetadata = (
 const cliLabel = (meta: PresetMetadata, model: string | null | undefined): string =>
   model ? `${meta.label} (${model})` : meta.label
 
+/** History labels outlive the launch and reach APIs, so they never embed a startup command. */
+const historyLabel = (
+  meta: PresetMetadata,
+  startupCommand: string | null,
+  model: string | null | undefined
+): string =>
+  startupCommand?.trim()
+    ? cliLabel({ ...meta, label: meta.preset?.display_name ?? 'Custom command' }, model)
+    : cliLabel(meta, model)
+
 const assertNewWorkspaceSession = (
   meta: PresetMetadata,
   startupCommand: string | null,
@@ -356,7 +366,9 @@ export const recordHandoffDestination = (
     handoff: plan.handoff,
     fromPresetId: plan.prevNode.preset_id,
     previousSessionId,
-    note: plan.handoff ? `${plan.prevLabel} → ${plan.nextLabel}` : null,
+    note: plan.handoff
+      ? `${historyLabel(plan.prevMeta, plan.prevNode.startup_command, plan.prevNode.model)} → ${historyLabel(plan.nextMeta, plan.nextStartupCmd, plan.nextModel)}`
+      : null,
     link: plan.handoff
       ? {
           handoffFile: artifacts.handoffFilePath,
