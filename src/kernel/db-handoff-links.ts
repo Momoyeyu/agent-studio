@@ -259,7 +259,8 @@ const toHistoryEntry = (row: Record<string, unknown>): SessionHistoryEntry => ({
   session_id: stringOrNull(row.session_id),
   cwd: String(row.cwd),
   from_preset_id: stringOrNull(row.from_preset_id),
-  note: typeof row.note === 'string' ? row.note : null,
+  // Legacy notes may embed a raw custom startup command; linked rows store credential-free labels.
+  note: typeof row.note === 'string' && row.l_outcome ? row.note : null,
   started_at: Number(row.started_at),
   ended_at: row.ended_at === null ? null : Number(row.ended_at),
   handoff: toPublicLink(row),

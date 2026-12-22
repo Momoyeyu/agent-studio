@@ -465,4 +465,16 @@ describe('one-step handoff return', () => {
     const retried = await rpc<HandoffReturnResult>('node.returnHandoff', { segment_id: dId })
     expect(retried.node).toMatchObject({ session_id: 'sess-c', model: 'c-model' })
   })
+  it('records credential-free history labels for a custom startup command', async () => {
+    const fixture = createFixture()
+    fixture.db.updateNode(fixture.root.id, { startup_command: 'SECRET_TOKEN=abc claude' })
+    fixture.bind('sess-a')
+    await fixture.handoff('b-model', 'sess-b')
+    const history = await fixture.rpc<SessionHistoryPage>('node.sessionHistory', {})
+    const latest = history.entries[0]
+    expect(latest?.note).toBeTruthy()
+    expect(JSON.stringify(history)).not.toContain('SECRET_TOKEN')
+    expect(latest?.handoff?.source).toMatchObject({ custom_command: true })
+    expect(history.return_eligibility?.reason).toBe('custom_command')
+  })
 })
