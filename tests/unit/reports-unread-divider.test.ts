@@ -16,6 +16,7 @@ import {
   type UserReport,
 } from '../../src/renderer/src/reports-types.ts'
 import { parseSelectionMemory } from '../../src/renderer/src/selection-memory.ts'
+import { createStoreCollections } from '../../src/renderer/src/store-events.ts'
 import { useReportsStore } from '../../src/renderer/src/store-reports.ts'
 import { useSelectionActions } from '../../src/renderer/src/store-selection.ts'
 import type { AgentNode } from '../../src/shared/types.ts'
@@ -272,7 +273,18 @@ describe('read eligibility by visible workspace and focus', () => {
 
   it('does not clear unread messages when selecting a node or following a notification', () => {
     const node = { id: 'n-read', task_id: 't1', unread_count: 1 } as AgentNode
-    const collections = { current: { nodes: [node] } } as Parameters<typeof useSelectionActions>[0]
+    const collections = { current: createStoreCollections() }
+    collections.current.nodes = [node]
+    collections.current.tasks = [
+      {
+        id: 't1',
+        project_id: 'p1',
+        name: 'Task',
+        root_node_id: node.id,
+        created_at: 1,
+        updated_at: 1,
+      },
+    ]
     const memory = parseSelectionMemory(null)
     const setNodeId = vi.fn()
     const actions = hookHarness.render(() =>
