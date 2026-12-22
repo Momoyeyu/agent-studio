@@ -6,7 +6,12 @@ import type {
   NativeCommandInfo,
   NativeLaunchControl,
 } from '../shared/types.ts'
-import { observeNativePalette, readTrustedHelp } from './native-discovery.ts'
+import {
+  discoveredModels,
+  type ObservedCommand,
+  observeNativePalette,
+  readTrustedHelp,
+} from './native-discovery.ts'
 import {
   knownEffortLevels,
   nativeCapabilitiesFor,
@@ -15,18 +20,22 @@ import {
 } from './native-launch.ts'
 import type { StudioService } from './service.ts'
 
-/** Command names a guarded live observation saw on a node's palette, kept for that process. */
-const observedByNode = new Map<string, { names: Set<string>; observedAt: number }>()
+/** Palette entries a guarded live observation saw, bound to the live process that showed them. */
+const observedByNode = new Map<string, { incarnation: number; commands: ObservedCommand[] }>()
 
-export const rememberObservedCommands = (nodeId: string, names: readonly string[]): void => {
-  observedByNode.set(nodeId, { names: new Set(names), observedAt: Date.now() })
+export const rememberObservedCommands = (
+  nodeId: string,
+  incarnation: number,
+  commands: readonly ObservedCommand[]
+): void => {
+  observedByNode.set(nodeId, { incarnation, commands: [...commands] })
 }
 
-export const observedCommandNames = (nodeId: string): ReadonlySet<string> =>
-  observedByNode.get(nodeId)?.names ?? new Set()
-
-export const forgetObservedCommands = (nodeId: string): void => {
-  observedByNode.delete(nodeId)
+/** Observed entries for the node's current process; a restart or handoff invalidates them. */
+export const observedCommands = (service: StudioService, nodeId: string): ObservedCommand[] => {
+  const live = service.pty.liveNodes.get(nodeId)
+  const entry = observedByNode.get(nodeId)
+  return live && entry?.incarnation === live.incarnation ? entry.commands : []
 }
 
 const effortControl = (brand: string, model: string | null): NativeLaunchControl | null => {
@@ -54,7 +63,10 @@ const swarmControl = (brand: string): NativeLaunchControl | null => {
   }
 }
 
-const catalogCommands = (brand: string, nodeId: string): NativeCommandInfo[] => {
+const catalogCommands = (
+  brand: string,
+  observed: readonly ObservedCommand[]
+): NativeCommandInfo[] => {
   const native = nativeCapabilitiesFor(brand)
   const persistence = new Map(native?.persistent_commands?.map((item) => [item.name, item.effect]))
   const known: NativeCommandInfo[] = (native?.commands ?? []).map((command) => ({
@@ -65,18 +77,16 @@ const catalogCommands = (brand: string, nodeId: string): NativeCommandInfo[] => 
     persistence: persistence.get(command.name) ?? null,
   }))
   const listed = new Set(known.map((command) => command.name))
-  const observed = [...observedCommandNames(nodeId)]
-    .filter((name) => !listed.has(name))
+  const extra = observed
+    .filter((command) => !listed.has(command.name))
     .map(
-      (name): NativeCommandInfo => ({
-        name,
-        argument_hint: null,
-        description: null,
+      (command): NativeCommandInfo => ({
+        ...command,
         origin: 'observed',
-        persistence: persistence.get(name) ?? null,
+        persistence: persistence.get(command.name) ?? null,
       })
     )
-  return [...known, ...observed]
+  return [...known, ...extra]
 }
 
 /**
@@ -94,14 +104,17 @@ export const buildNativeCatalog = async (
   if (input.refresh) {
     const help = await readTrustedHelp(brand)
     if (help?.effort_levels?.length) rememberEffortLevels(brand, null, help.effort_levels)
-    if (!help)
-      unavailable.push({ what: 'CLI help', reason: 'The trusted CLI help could not be read.' })
+    if (help) unavailable.push(...help.unavailable)
+    else unavailable.push({ what: 'CLI help', reason: 'The trusted CLI help could not be read.' })
   }
   if (input.observe) {
     const observation = await observeNativePalette(service, node)
-    if ('names' in observation) rememberObservedCommands(node.id, observation.names)
-    else unavailable.push({ what: 'live command list', reason: observation.blocked })
-  } else if (!observedByNode.has(node.id)) {
+    if ('commands' in observation) {
+      rememberObservedCommands(node.id, observation.incarnation, observation.commands)
+    } else unavailable.push({ what: 'live command list', reason: observation.blocked })
+  }
+  const observed = observedCommands(service, node.id)
+  if (!input.observe && observed.length === 0) {
     unavailable.push({
       what: 'live command list',
       reason: 'Not observed yet; `studio commands <target> --observe` reads the CLI palette.',
@@ -129,8 +142,8 @@ export const buildNativeCatalog = async (
       effort: effortControl(brand, node.model),
       swarm: swarmControl(brand),
     },
-    commands: catalogCommands(brand, node.id),
-    models: null,
+    commands: catalogCommands(brand, observed),
+    models: discoveredModels(brand),
     unknown_command: nativeCapabilitiesFor(brand)?.unknown_command ?? 'unknown',
     unavailable,
     observed_at: Date.now(),
