@@ -669,8 +669,10 @@ export class StudioService {
       throw new StudioRpcError(woke.reason, { code: woke.code, installHint: woke.install_hint })
     }
     const updated = this.requireNode(node.id)
+    if (woke.ok && (updated.status === 'stopped' || updated.status === 'exited'))
+      this.pty.reuseRunningProcess(updated, true)
     this.emit.nodes(node.task_id)
-    return this.pty.presentNode(updated)
+    return this.pty.presentNode(this.requireNode(node.id))
   }
 
   async restartNode(

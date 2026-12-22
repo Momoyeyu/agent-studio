@@ -110,16 +110,18 @@ export class PtyReadinessMonitor {
     confirmMs = 300
   ): Promise<void> {
     if (!this.isActive(liveNode)) return
+    let settled: boolean
     if (detectInteractivePrompt(firstScreen, { preRendered: true })) {
       await new Promise((resolve) => setTimeout(resolve, confirmMs))
       if (!this.isActive(liveNode)) return
       this.screen.flushWrite(liveNode)
-      if (await this.screen.waitForBarrier(liveNode, 500)) {
-        this.applyParsedScreenStatus(nodeId, liveNode, 'quiet')
-        return
-      }
+      settled = await this.screen.waitForBarrier(liveNode, 500)
+    } else {
+      settled = await this.screen.syncInputScreen(liveNode)
     }
-    this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
+    // Settle synchronously so callers' `interaction_after` already reflects the keys.
+    if (settled) this.applyParsedScreenStatus(nodeId, liveNode, 'quiet')
+    else this.evaluateScreenStatus(nodeId, liveNode, 'quiet')
   }
 
   noteOutput(nodeId: string, liveNode: LiveNode, data: string): void {
