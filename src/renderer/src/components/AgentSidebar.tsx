@@ -48,6 +48,7 @@ export const AgentSidebar = memo(function AgentSidebar({
         store={store}
         dialogs={dialogs}
         attentionByTask={attentionByTask}
+        onArchiveTask={(id) => void actions.setTaskArchived(id, true)}
         onGlobalSearch={panels.sidebarOpen ? undefined : panels.openSidebarSearch}
       />
       <TaskAgents

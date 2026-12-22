@@ -69,10 +69,11 @@ const NavigationTask = ({
   tree,
   store,
   dialogs,
+  actions,
   attentionByTask,
   origin,
   nested,
-}: Pick<NavigationProps, 'tree' | 'store' | 'dialogs' | 'attentionByTask'> & {
+}: Pick<NavigationProps, 'tree' | 'store' | 'dialogs' | 'actions' | 'attentionByTask'> & {
   item: SidebarTask
   origin?: string
   nested?: boolean
@@ -85,6 +86,7 @@ const NavigationTask = ({
     nested={nested}
     onSelect={() => tree.selectTask(item.task.id)}
     onSetPinned={(pinned) => void tree.setTaskPinned(item.task.id, pinned)}
+    onArchive={() => void actions.setTaskArchived(item.task.id, true)}
     dialogs={dialogs}
     drag={tree.drag}
   />
