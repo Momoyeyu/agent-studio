@@ -1,53 +1,31 @@
-import { ArrowLeft, PanelLeft, PanelLeftClose, PanelRight, Search } from 'lucide-react'
+import { ArrowLeft, PanelRight } from 'lucide-react'
 import { memo, type ReactNode, useState } from 'react'
-import { Badge, Button, cn, IconButton, useCopy } from '@/ui'
+import { Button, cn, IconButton, useCopy } from '@/ui'
 import { resolveNodeDisplayConfig } from '../../../shared/node-config.ts'
-import type {
-  AgentNode,
-  CommandPreset,
-  NodeInteractionState,
-  Project,
-  Task,
-} from '../../../shared/types.ts'
+import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import { useElementWidth } from '../hooks/useElementWidth.ts'
 import { useTitlebarInset } from '../hooks/useTitlebarInset.ts'
 import { topologyRoleLabel } from '../node-settings-form.ts'
-import {
-  BETA_BADGE_LABEL,
-  BETA_BADGE_TOOLTIP,
-  shouldShowBetaBadge,
-} from '../release-identity-ui.ts'
-import { formatBadgeCount, type TaskAttentionSummary } from '../workspace-badges.ts'
+import { formatBadgeCount } from '../workspace-badges.ts'
 import { HEADER_NODE_CLUSTER_CLASSES, isCompactHeaderWidth } from './header-layout.ts'
 import { CliIcon } from './icons.tsx'
 import { NodeActions } from './NodeActions.tsx'
 import { NodeConfigBadges } from './NodeConfigBadges.tsx'
 import { NodeStatusDot } from './NodeStatusDot.tsx'
 import { NodeViewSwitcher } from './NodeViewSwitcher.tsx'
-import { TaskSwitcher } from './TaskSwitcher.tsx'
+import {
+  AgentSidebarToggle,
+  HeaderAgentSection,
+  type HeaderAgentSectionProps,
+  HeaderBetaBadge,
+  HeaderTaskSection,
+  type HeaderTaskSectionProps,
+} from './SidebarHeaderSections.tsx'
 import { TauriWindowControls } from './TauriWindowControls.tsx'
 
 export const SETTINGS_SIDEBAR_WIDTH = 224
 const IS_MAC = api.platform === 'darwin'
-
-// Renders nothing on stable builds so the titlebar DOM and layout stay identical.
-const HeaderBetaBadge = () => {
-  if (!shouldShowBetaBadge()) return null
-  return (
-    <Badge
-      tone="warning"
-      size="xs"
-      data-testid="header-beta-badge"
-      title={BETA_BADGE_TOOLTIP}
-      aria-label={BETA_BADGE_TOOLTIP}
-      data-tauri-drag-region="false"
-      className="border border-warning/30 bg-warning/10 tracking-wide uppercase"
-    >
-      {BETA_BADGE_LABEL}
-    </Badge>
-  )
-}
 
 const reportsToggleTooltip = (open: boolean, unreadCount: number): string => {
   const shortcut = IS_MAC ? '⌘.' : 'Ctrl+Shift+.'
@@ -87,19 +65,6 @@ const ReportsToggle = ({
       </span>
     )}
   </div>
-)
-
-const ExpandSidebarButton = ({ onClick }: { onClick: () => void }) => (
-  <IconButton
-    size="sm"
-    tooltip={`展开侧栏（${IS_MAC ? '⌘B' : 'Ctrl+Shift+B'}）`}
-    aria-label="展开侧栏"
-    onClick={onClick}
-    data-tauri-drag-region="false"
-    className="-ml-1 shrink-0"
-  >
-    <PanelLeft />
-  </IconButton>
 )
 
 const SettingsHeader = ({
@@ -145,78 +110,16 @@ const SettingsHeader = ({
   </>
 )
 
-type HeaderTaskSectionProps = Pick<
-  AppHeaderProps,
-  | 'sidebarOpen'
-  | 'sidebarWidth'
-  | 'onToggleSidebar'
-  | 'onSearch'
-  | 'project'
-  | 'tasks'
-  | 'task'
-  | 'attentionByTask'
-  | 'onSelectTask'
-  | 'onNewTask'
-  | 'onRenameTask'
-  | 'onDeleteTask'
-  | 'onMoveTask'
->
-
-const HeaderTaskSection = ({
-  sidebarOpen,
-  sidebarWidth,
-  onToggleSidebar,
-  onSearch,
-  ...taskSwitcher
-}: HeaderTaskSectionProps) => (
-  <div
-    className={cn(
-      'flex h-full shrink-0 items-center gap-1.5 pr-2.5',
-      sidebarOpen && 'border-r border-line',
-      IS_MAC ? 'pl-[86px]' : 'pl-3.5'
-    )}
-    style={sidebarOpen ? { width: sidebarWidth } : undefined}
-  >
-    {sidebarOpen ? (
-      <IconButton
-        size="sm"
-        tooltip={`收起侧栏（${IS_MAC ? '⌘B' : 'Ctrl+Shift+B'}）`}
-        aria-label="收起侧栏"
-        onClick={onToggleSidebar}
-        data-tauri-drag-region="false"
-      >
-        <PanelLeftClose />
-      </IconButton>
-    ) : (
-      <div className="flex min-w-0 max-w-[260px] items-center gap-1.5">
-        <TaskSwitcher {...taskSwitcher} />
-      </div>
-    )}
-    <HeaderBetaBadge />
-    {sidebarOpen && (
-      <IconButton
-        size="sm"
-        className="ml-auto"
-        tooltip={`搜索（/ 或 ${IS_MAC ? '⌘⇧F' : 'Ctrl+Shift+F'}）`}
-        aria-label="搜索项目、任务和 Agent"
-        onClick={onSearch}
-        data-tauri-drag-region="false"
-      >
-        <Search />
-      </IconButton>
-    )}
-  </div>
-)
-
 type HeaderStageProps = Pick<
   AppHeaderProps,
-  | 'sidebarOpen'
+  | 'agentSidebarOpen'
+  | 'agentSidebarVisible'
   | 'project'
   | 'node'
   | 'preset'
   | 'presets'
   | 'interaction'
-  | 'onToggleSidebar'
+  | 'onToggleAgentSidebar'
   | 'onOpenNodeSettings'
   | 'onHandoffNode'
   | 'onDeleteNode'
@@ -226,13 +129,14 @@ type HeaderStageProps = Pick<
 }
 
 const HeaderStage = ({
-  sidebarOpen,
+  agentSidebarOpen,
+  agentSidebarVisible,
   project,
   node,
   preset,
   presets,
   interaction,
-  onToggleSidebar,
+  onToggleAgentSidebar,
   onOpenNodeSettings,
   onHandoffNode,
   onDeleteNode,
@@ -242,7 +146,9 @@ const HeaderStage = ({
   const { copy } = useCopy()
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   const isCompactHeader = isCompactHeaderWidth(useElementWidth(container))
-  const expandButton = !sidebarOpen && <ExpandSidebarButton onClick={onToggleSidebar} />
+  const agentToggle = !agentSidebarVisible && (
+    <AgentSidebarToggle open={agentSidebarOpen} visible={false} onClick={onToggleAgentSidebar} />
+  )
   const cliTooltip = node
     ? [
         resolveNodeDisplayConfig(node, preset, presets).cliLabel,
@@ -256,13 +162,13 @@ const HeaderStage = ({
   return (
     <div
       ref={setContainer}
-      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-3 bg-app pr-4 pl-4"
+      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-2 bg-app pr-2 pl-2"
       style={rightInsetStyle}
     >
       {node ? (
         <>
           <div className={HEADER_NODE_CLUSTER_CLASSES.row}>
-            {expandButton}
+            {agentToggle}
             <span
               title={cliTooltip}
               className={cn('flex items-center', HEADER_NODE_CLUSTER_CLASSES.fixedItem)}
@@ -305,7 +211,7 @@ const HeaderStage = ({
       ) : (
         <>
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            {expandButton}
+            {agentToggle}
             <span className="min-w-0 truncate text-[13px] font-medium text-faint">
               {project?.name ?? '独立任务'}
             </span>
@@ -321,14 +227,8 @@ const HeaderStage = ({
   )
 }
 
-export interface AppHeaderProps {
+export interface AppHeaderProps extends HeaderTaskSectionProps, HeaderAgentSectionProps {
   settingsOpen: boolean
-  sidebarOpen: boolean
-  sidebarWidth: number
-  project: Project | null
-  tasks: Task[]
-  task: Task | null
-  attentionByTask?: ReadonlyMap<string, TaskAttentionSummary>
   node: AgentNode | null
   preset: CommandPreset | undefined
   presets: CommandPreset[]
@@ -336,13 +236,6 @@ export interface AppHeaderProps {
   reportsPanelOpen: boolean
   unreadReportsCount: number
   onCloseSettings: () => void
-  onToggleSidebar: () => void
-  onSearch: () => void
-  onSelectTask: (taskId: string) => void
-  onNewTask: () => void
-  onRenameTask: (taskId: string) => void
-  onDeleteTask: (taskId: string) => void
-  onMoveTask: (taskId: string) => void
   onToggleReports: () => void
   onOpenNodeSettings: (node: AgentNode) => void
   onHandoffNode: (node: AgentNode) => void
@@ -362,7 +255,8 @@ export const AppHeader = memo(function AppHeader(props: AppHeaderProps) {
         <SettingsHeader onCloseSettings={props.onCloseSettings} rightInsetStyle={rightInsetStyle} />
       ) : (
         <>
-          <HeaderTaskSection {...props} />
+          {(props.sidebarOpen || !props.agentSidebarVisible) && <HeaderTaskSection {...props} />}
+          {props.agentSidebarVisible && <HeaderAgentSection {...props} />}
           <HeaderStage
             {...props}
             rightInsetStyle={rightInsetStyle}

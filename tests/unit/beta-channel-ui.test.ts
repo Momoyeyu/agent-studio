@@ -86,29 +86,20 @@ describe('beta channel renderer identity helpers', () => {
 describe('beta channel renderer wiring contracts', () => {
   it('renders the header Beta badge across task, empty-project, and settings headers but nothing on stable', () => {
     const header = readRendererSrc('components/AppHeader.tsx')
-    const badgeBody = header.slice(
-      header.indexOf('const HeaderBetaBadge'),
-      header.indexOf('const reportsToggleTooltip')
+    const sections = readRendererSrc('components/SidebarHeaderSections.tsx')
+    const badgeBody = sections.slice(
+      sections.indexOf('const HeaderBetaBadge'),
+      sections.indexOf('const TaskSidebarToggle')
     )
     expect(badgeBody).toContain('if (!shouldShowBetaBadge()) return null')
     expect(badgeBody).toContain('tone="warning"')
     expect(badgeBody).toContain('title={BETA_BADGE_TOOLTIP}')
-    // All task buckets, including the empty independent bucket, share one header.
-    expect(header.match(/<HeaderBetaBadge \/>/g)).toHaveLength(2)
-
-    const settingsSlice = header.slice(
-      header.indexOf('const SettingsHeader'),
-      header.indexOf('type HeaderTaskSectionProps')
-    )
-    const taskSlice = header.slice(
-      header.indexOf('const HeaderTaskSection'),
-      header.indexOf('type HeaderStageProps')
-    )
-    expect(settingsSlice).toContain('<HeaderBetaBadge />')
-    expect(taskSlice.indexOf('<HeaderBetaBadge />')).toBeGreaterThan(
-      taskSlice.indexOf('<TaskSwitcher')
-    )
-    expect(taskSlice).not.toContain('{project ?')
+    // Settings, task navigation, or the first visible Agent column displays the single badge.
+    expect(header.match(/<HeaderBetaBadge \/>/g)).toHaveLength(1)
+    expect(sections.match(/<HeaderBetaBadge \/>/g)).toHaveLength(2)
+    expect(sections).toContain('!sidebarOpen && <HeaderBetaBadge />')
+    expect(header).toContain('props.sidebarOpen || !props.agentSidebarVisible')
+    expect(header).toContain('props.agentSidebarVisible && <HeaderAgentSection')
   })
 
   it('drives About, notification hint, and window title from the release identity contract', () => {
