@@ -2,7 +2,7 @@ import { installAgentStudioSkill } from '../../kernel/skill.ts'
 import { detectManualSessionOverrides } from '../../shared/handoff-command.ts'
 import { splitCommandLine } from '../../shared/presets.ts'
 import type { AgentNode, HandoffNodeResult } from '../../shared/types.ts'
-import { type CommandHandler, parseMode, requireTarget } from '../args.ts'
+import { type CommandHandler, parseLaunchOptions, parseMode, requireTarget } from '../args.ts'
 import { rpc } from '../client.ts'
 import { printJson } from '../format.ts'
 
@@ -10,6 +10,16 @@ interface MoveResult {
   task: { id: string; root_node_id: string }
   node: AgentNode
   promoted_root: boolean
+}
+
+const SWITCH_USAGE =
+  'Usage: studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm | --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]'
+
+/** Launch options the node keeps across restarts, shown only when set. */
+const launchSummary = (node: AgentNode): string => {
+  const effort = node.effort ? ` effort=${node.effort}` : ''
+  if (typeof node.swarm !== 'boolean') return effort
+  return `${effort} swarm=${node.swarm ? 'on' : 'off'}`
 }
 
 const recruit: CommandHandler = async ({ positional, flags, out }) => {
@@ -34,6 +44,7 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
   const worktreeBase =
     typeof flags.base === 'string' && flags.base.trim() ? flags.base.trim() : undefined
   const mode = parseMode(flags)
+  const launch = parseLaunchOptions(flags)
   const startupCommand = flags['startup-command'] ?? flags.command
   if (typeof startupCommand === 'string' && startupCommand.trim()) {
     const overrides = detectManualSessionOverrides(startupCommand)
@@ -57,11 +68,12 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
     worktree_base: worktreeBase,
     worktree_repo_root: repoRoot,
     start: flags['no-start'] !== true,
+    ...launch,
   })
   const result = node.worktree_branch ? { ...node, branch: node.worktree_branch } : node
   out(result, () => {
     console.log(
-      `Recruited ${node.name} (${node.id}) role=${node.role} parent=${node.parent_id} preset=${node.preset_id} status=${node.status}`
+      `Recruited ${node.name} (${node.id}) role=${node.role} parent=${node.parent_id} preset=${node.preset_id}${launchSummary(node)} status=${node.status}`
     )
     if (node.worktree_branch) {
       console.log(`  cwd=${node.cwd} branch=${node.worktree_branch}`)
@@ -71,14 +83,12 @@ const recruit: CommandHandler = async ({ positional, flags, out }) => {
 
 const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out }) => {
   const isSelfHandoff = command === 'handoff'
-  const target = requireTarget(
-    isSelfHandoff ? 'self' : positional[0],
-    'Usage: studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]'
-  )
+  const target = requireTarget(isSelfHandoff ? 'self' : positional[0], SWITCH_USAGE)
   if (isSelfHandoff && flags['no-handoff'] === true) {
     throw new Error('studio handoff always preserves context (--no-handoff is not supported)')
   }
   const mode = parseMode(flags)
+  const launch = parseLaunchOptions(flags)
   const handoff = isSelfHandoff || flags['no-handoff'] !== true
   if (flags.cwd !== undefined && (typeof flags.cwd !== 'string' || !flags.cwd.trim())) {
     throw new Error('--cwd requires a directory')
@@ -94,10 +104,11 @@ const switchOrHandoff: CommandHandler = async ({ command, positional, flags, out
     session_id: flags['session-id'] !== undefined ? String(flags['session-id']) : undefined,
     handoff,
     handoff_note: flags.note ? String(flags.note) : undefined,
+    ...launch,
   })
   out(result, () => {
     const { node } = result
-    const config = `preset=${node.preset_id}${node.model ? ` model=${node.model}` : ''} mode=${node.mode}`
+    const config = `preset=${node.preset_id}${node.model ? ` model=${node.model}` : ''} mode=${node.mode}${launchSummary(node)}`
     if (result.handoff_queued) {
       console.log(`Handoff started for ${node.name} (${node.id}) -> ${config}`)
       if (result.handoff_file) console.log(`handoff_file=${result.handoff_file}`)

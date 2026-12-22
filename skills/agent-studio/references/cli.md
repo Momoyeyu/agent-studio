@@ -26,12 +26,14 @@ Multiple submodules of one shared goal belong in a single Task with multiple Lea
 
 ```bash
 studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [--model <model>]
+               [--effort <level>] [--swarm | --no-swarm]
                [--mode <mode>] [--command "<cmd>"]
                [--cwd <dir>] [--brief "<text>"] [--no-start]
                [--worktree [--base <ref>]]
 ```
 
 - `--preset` accepts a built-in preset ID, display name, or registered alias. Omit `--model` to use the CLI's default model.
+- `--effort <level>` and `--swarm` / `--no-swarm` are native launch options kept with the node across restarts. They are only accepted where the CLI has the setting (see `studio commands <target>`), and checked before anything is created. They add launch flags or environment only; presets, aliases and user configuration stay unchanged.
 - `--parent` defaults to the calling node; pass `--root` to recruit a top-level peer node in the same Task for independent parallel streams.
 - `--mode` is CLI-specific: `default`, `auto`, `plan`, `accept-edits`, or `full-access`. Check `studio list-presets --json` for what each preset supports; unsupported modes fall back to the CLI's default behavior.
 - `--command` overrides the launch command (rarely needed; prefer `--preset` or a registered alias). Never pass manual session persistence or resume flags (`--session-id`, `--resume`, `--no-session-persistence`, `CLAUDE_CODE_*`) — the kernel manages sessions automatically.
@@ -135,9 +137,15 @@ studio handoff --preset codex --model gpt-5 --mode full-access
 studio switch @worker --preset codex --note "Migration verified. No open requests. Stand by."
 studio switch self --preset claude
 studio switch @worker --preset gemini --no-handoff   # Bare switch (leader -> descendant only)
+
+# Session-only native settings: relaunch with launch options instead of an alias
+studio switch @worker --model opus --effort max
+studio switch @worker --preset kimi --swarm
+studio handoff --effort high --note "Continue the review with more reasoning."
 ```
 
-- Both commands accept `--preset <id>`, `--model <m>`, `--mode <mode>`, `--session-id <id>`, and `--note "..."`. Omit `--preset` to keep the node's current CLI and start a fresh session.
+- Both commands accept `--preset <id>`, `--model <m>`, `--effort <level>`, `--swarm` / `--no-swarm`, `--mode <mode>`, `--session-id <id>`, and `--note "..."`. Omit `--preset` to keep the node's current CLI and start a fresh session.
+- A handoff to the same CLI keeps the node's effort and swarm settings unless you pass new ones; a handoff to another CLI starts from that CLI's defaults. Unsupported values are rejected before the current session stops.
 - Studio saves `handoff.md` in the task's storage directory and includes a terminal snapshot when available. Follow the path in the prompt, which also works for relocated tasks and older workspaces. Handoff requires an existing session, terminal log, or message.
 - A note is optional. Include the goal, what was verified, any work in progress, remaining requests and the relevant file or decision. A completed assignment can simply say "Complete. No outstanding requests." Use the short prompt first and consult only the missing evidence. Check running work before starting it again.
 - **Permissions & guardrails:**
@@ -156,6 +164,32 @@ studio history 12                      # Validated source paths for entry #12
 - One line per session: seq, kind (`launch`, `handoff`, `clear`, `resume` or `return`), preset, short session ID, start and end, predecessor (`from=#<seq>`), handoff `outcome` and `return` status. `legacy` marks handoff rows recorded before links existed; they never get a guessed predecessor.
 - `studio history <seq>` prints only kernel-validated `handoff_file`, `note_file`, `terminal_file`, `transcript` and `previous_transcript` paths, never file contents. Read only the excerpts you need.
 - Agents can read only their own history. Returning to a previous session is a desktop action and is not available from the CLI.
+
+## Native CLI controls
+
+```bash
+studio commands @worker                # Launch options, known slash commands, persistence warnings
+studio commands @worker --refresh      # Re-read the trusted CLI help (for example effort values)
+studio commands @worker --observe      # Read the live slash palette of an idle descendant
+
+studio command @worker /model gpt-6.2-sol --reasoning=max     # Codex: model and effort in one line
+studio command @worker --allow-persistent /model opus         # Claude Code: may save the default model
+studio command @worker --allow-persistent /effort max         # Claude Code: may save the default effort
+studio command @worker /swarm on                              # Kimi Code: swarm for this session
+studio command @worker --stdin < command.txt                  # Exact text from stdin
+```
+
+- **Discovery.** `studio commands` lists the node's current launch settings and its launch options. Each option shows the Studio flag, the native syntax, the accepted values and where they came from. It also lists known slash commands with their origin (`capability`, `help` or `observed`), any persistence warnings, how the CLI treats unknown slash commands, and the sources that are unavailable. You can read your own node or a descendant. `--observe` briefly types into the target's palette, so it works on descendants only.
+- **Raw line.** Studio options (`--allow-persistent`, `--stdin`, `--json`) go before the first token that starts with `/`. Everything from that token on is sent verbatim, joined by single spaces, so `--reasoning=max` is never read as a Studio flag. `--stdin` sends the exact text, minus one trailing newline. The line must be a single line of at most 512 bytes with no control characters.
+- **Delivery.** The command is typed into a descendant's live CLI as one clean line. There is no message envelope and no team message. An audit entry records the command name; its arguments are withheld. The CLI must be idle, with no unsent input, open dialog or queued input. Self, siblings, ancestors and other Tasks are denied.
+- **Results and exit codes:**
+  - `0`: `sent` or `applied`.
+  - `3`: `awaiting_input`. A picker or dialog is open. Read it with `studio peek`, then answer with `studio respond`; nothing is chosen for you.
+  - `2`: `blocked` (for example `busy`, `draft_pending`, `dialog_pending`, `queued`, `stale`, `unverified_command` or `persistence_unacknowledged`) or `rejected` by the CLI. The reason, the screen evidence and the next step are printed.
+  - `1`: request errors (permission, invalid line, unknown target).
+- **Persistence.** Commands that may save a user default need `--allow-persistent`, and the effect is printed. Prefer launch options (`studio switch @worker --model <model> --effort <level>`) for a change that ends with the session.
+- **CLIs that prompt on unknown commands** (Kimi Code) only accept names Studio already knows or has observed. Run `studio commands @worker --observe` first.
+- **Aliases** are for explicitly requested reusable wrappers, not for one-off settings.
 
 ## Lifecycle & layout
 
