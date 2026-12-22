@@ -15,7 +15,9 @@ afterEach(() => {
 const agentEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   PATH: process.env.PATH ?? '/usr/bin:/bin',
   HOME: '/home/example',
-  AGENT_STUDIO_TOKEN: 'token-value',
+  AGENT_STUDIO_TOKEN: 'example',
+  AGENT_STUDIO_MASTER_TOKEN: 'example',
+  Agent_Studio_Test: 'example',
   AGENT_STUDIO_URL: 'http://127.0.0.1:1',
   AGENT_STUDIO_NODE_ID: 'n-example',
   AGENT_STUDIO_TASK_ID: 't-example',
@@ -26,6 +28,8 @@ const agentEnv = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
 
 const PRESENCE_KEYS = [
   'AGENT_STUDIO_TOKEN',
+  'AGENT_STUDIO_MASTER_TOKEN',
+  'Agent_Studio_Test',
   'AGENT_STUDIO_URL',
   'AGENT_STUDIO_NODE_ID',
   'AGENT_STUDIO_TASK_ID',
@@ -40,6 +44,8 @@ const presence = (env: NodeJS.ProcessEnv) =>
 
 const EXPECTED = {
   AGENT_STUDIO_TOKEN: false,
+  AGENT_STUDIO_MASTER_TOKEN: false,
+  Agent_Studio_Test: false,
   AGENT_STUDIO_URL: false,
   AGENT_STUDIO_NODE_ID: false,
   AGENT_STUDIO_TASK_ID: false,
@@ -82,7 +88,9 @@ describe('auxiliary probe environment', () => {
         `#!/bin/sh\n{\n${checks}\n} > '${report}'\necho 'Usage: codex [--no-daemon]'\n`
       )
       chmodSync(fixture, 0o755)
-      const probe = new CodexNoDaemonProbe()
+      // A newly written executable can take several seconds to start on a busy
+      // host. This fixture checks the inherited environment, not probe latency.
+      const probe = new CodexNoDaemonProbe({ timeoutMs: 10_000 })
       expect(await probe.supportsNoDaemon(fixture, agentEnv())).toBe(true)
       const seen = Object.fromEntries(
         readFileSync(report, 'utf8')
