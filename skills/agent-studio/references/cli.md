@@ -172,22 +172,23 @@ studio commands @worker                # Launch options, known slash commands, p
 studio commands @worker --refresh      # Re-read the trusted CLI help (for example effort values)
 studio commands @worker --observe      # Read the live slash palette of an idle descendant
 
-studio command @worker /model gpt-6.2-sol --reasoning=max     # Codex: model and effort in one line
+studio command @worker /model <model> --reasoning=<level>     # Codex: model and effort from studio commands
+studio command @worker --allow-persistent /fast               # Codex: saves the fast tier in user config
 studio command @worker --allow-persistent /model opus         # Claude Code: may save the default model
 studio command @worker --allow-persistent /effort max         # Claude Code: may save the default effort
 studio command @worker /swarm on                              # Kimi Code: swarm for this session
-studio command @worker --stdin < command.txt                  # Exact text from stdin
+studio command @worker --stdin < command.txt                  # Exact text from stdin instead of a command argument
 ```
 
-- **Discovery.** `studio commands` lists the node's current launch settings and its launch options. Each option shows the Studio flag, the native syntax, the accepted values and where they came from. It also lists known slash commands with their origin (`capability`, `help` or `observed`), any persistence warnings, how the CLI treats unknown slash commands, and the sources that are unavailable. You can read your own node or a descendant. `--observe` briefly types into the target's palette, so it works on descendants only.
-- **Raw line.** Studio options (`--allow-persistent`, `--stdin`, `--json`) go before the first token that starts with `/`. Everything from that token on is sent verbatim, joined by single spaces, so `--reasoning=max` is never read as a Studio flag. `--stdin` sends the exact text, minus one trailing newline. The line must be a single line of at most 512 bytes with no control characters.
+- **Discovery.** `studio commands` lists the node's current launch settings and its launch options. Each option shows the Studio flag, the native syntax, the accepted values and where they came from. It also lists known slash commands with their origin (`capability`, `help` or `observed`), any persistence warnings, how the CLI treats unknown slash commands, and the sources that are unavailable. Use the model IDs and effort levels it reports rather than assuming a specific model exists locally. You can read your own node or a descendant. `--observe` briefly types into the target's palette, so it works on descendants only.
+- **Raw line.** Studio options (`--allow-persistent`, `--stdin`, `--json`) go before the first token that starts with `/`. Everything from that token on is sent verbatim, joined by single spaces, so `--reasoning=<level>` is never read as a Studio flag. Use `--stdin` instead of a command argument (not both) to send the exact text, minus one trailing newline. The line must be a single line of at most 512 bytes with no control characters.
 - **Delivery.** The command is typed into a descendant's live CLI as one clean line. There is no message envelope and no team message. An audit entry records the command name; its arguments are withheld. The CLI must be idle, with no unsent input, open dialog or queued input. Self, siblings, ancestors and other Tasks are denied.
 - **Results and exit codes:**
   - `0`: `sent` or `applied`.
   - `3`: `awaiting_input`. A picker or dialog is open. Read it with `studio peek`, then answer with `studio respond`; nothing is chosen for you.
   - `2`: `blocked` (for example `busy`, `draft_pending`, `dialog_pending`, `queued`, `stale`, `unverified_command` or `persistence_unacknowledged`) or `rejected` by the CLI. The reason, the screen evidence and the next step are printed.
   - `1`: request errors (permission, invalid line, unknown target).
-- **Persistence.** Commands that may save a user default need `--allow-persistent`, and the effect is printed. Prefer launch options (`studio switch @worker --model <model> --effort <level>`) for a change that ends with the session.
+- **Persistence.** Commands that may save a user default (such as Claude Code `/model` and `/effort`, Codex `/fast`, or saving in Kimi Code's `/model` picker) need `--allow-persistent`, and the effect is printed. Prefer launch options (`studio switch @worker --model <model> --effort <level>`) for a one-off change that ends with the session, without creating an alias.
 - **CLIs that prompt on unknown commands** (Kimi Code) only accept names Studio already knows or has observed. Run `studio commands @worker --observe` first.
 - **Aliases** are for explicitly requested reusable wrappers, not for one-off settings.
 
