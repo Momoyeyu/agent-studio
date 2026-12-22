@@ -162,8 +162,8 @@ export const parseMode = (flags: Flags): PermissionMode | undefined => {
   return mode as PermissionMode | undefined
 }
 
-/** `--effort <level>` and `--swarm` / `--no-swarm`; options left out stay absent (inherited). */
-export const parseLaunchOptions = (flags: Flags): { effort?: string; swarm?: boolean } => {
+/** `--effort <level|default>` and `--swarm` / `--no-swarm`; omitted options stay absent (inherited), and `default` clears effort (`null`). */
+export const parseLaunchOptions = (flags: Flags): { effort?: string | null; swarm?: boolean } => {
   for (const name of ['swarm', 'no-swarm']) {
     if (flags[name] !== undefined && flags[name] !== true) {
       throw new Error(`--${name} takes no value (use --swarm or --no-swarm)`)
@@ -172,12 +172,13 @@ export const parseLaunchOptions = (flags: Flags): { effort?: string; swarm?: boo
   if (flags.swarm === true && flags['no-swarm'] === true) {
     throw new Error('--swarm cannot be combined with --no-swarm')
   }
-  const options: { effort?: string; swarm?: boolean } = {}
+  const options: { effort?: string | null; swarm?: boolean } = {}
   if (flags.effort !== undefined) {
     if (typeof flags.effort !== 'string' || !flags.effort.trim()) {
       throw new Error('--effort requires a level (e.g. --effort max)')
     }
-    options.effort = flags.effort.trim()
+    const effort = flags.effort.trim()
+    options.effort = effort === 'default' ? null : effort
   }
   if (flags.swarm === true) options.swarm = true
   if (flags['no-swarm'] === true) options.swarm = false

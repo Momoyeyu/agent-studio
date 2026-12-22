@@ -13,7 +13,7 @@ interface MoveResult {
 }
 
 const SWITCH_USAGE =
-  'Usage: studio switch <target> [--preset <id>] [--model <m>] [--effort <level>] [--swarm | --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]'
+  'Usage: studio switch <target> [--preset <id>] [--model <m>] [--effort <level|default>] [--swarm | --no-swarm] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]'
 
 /** Launch options the node keeps across restarts, shown only when set. */
 const launchSummary = (node: AgentNode): string => {
