@@ -59,8 +59,9 @@ const effortArgs = (spec: OptionSpec, effort: string): string[] => [
 /**
  * Applies a node's launch settings on top of preset args and env. An intentional node value
  * replaces the same option in the preset instead of being skipped or duplicated. Effort and swarm
- * apply to every launch; the model only to fresh sessions or an explicit override, because a
- * resumed session restores its in-session model.
+ * apply to every launch. An explicit node model always displaces a preset's model flag, but is
+ * itself passed only to fresh sessions or an explicit override: a resumed session restores its
+ * in-session model. Without a node model, the preset's own model flag stays as configured.
  */
 export const applyNativeLaunch = (
   args: readonly string[],
@@ -71,10 +72,10 @@ export const applyNativeLaunch = (
 ): { args: string[]; env: Record<string, string> } => {
   let next = [...args]
   const native = capabilities?.native
-  const modelArgs = node.model && applyModel ? capabilities?.model_args?.(node.model) : undefined
+  const modelArgs = node.model ? capabilities?.model_args?.(node.model) : undefined
   if (modelArgs?.[0]) {
-    const modelOption = { flag: modelArgs[0], aliases: native?.model_aliases }
-    next = withOptions(withoutOption(next, modelOption), modelArgs)
+    next = withoutOption(next, { flag: modelArgs[0], aliases: native?.model_aliases })
+    if (applyModel) next = withOptions(next, modelArgs)
   }
   if (native?.effort && node.effort) {
     next = withOptions(withoutOption(next, native.effort), effortArgs(native.effort, node.effort))
