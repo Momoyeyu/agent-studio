@@ -10,11 +10,10 @@ import type {
   HandoffNodeInput,
   PresetCapabilities,
 } from '../shared/types.ts'
+import { END_OF_OPTIONS, withOptions } from './launch-args.ts'
 import { StudioRpcError } from './rpc-error.ts'
 
 type OptionSpec = { flag: string; key?: string; aliases?: string[] }
-
-const END_OF_OPTIONS = '--'
 
 /**
  * Drops every spelling of an option with its value (config options only for the same key). Tokens
@@ -43,12 +42,6 @@ export const withoutOption = (args: readonly string[], spec: OptionSpec): string
     if (inline === null) i += 1
   }
   return out
-}
-
-/** Adds options before a preset's `--` marker, never into its positional tail. */
-const withOptions = (args: readonly string[], extra: readonly string[]): string[] => {
-  const end = args.indexOf(END_OF_OPTIONS)
-  return end === -1 ? [...args, ...extra] : [...args.slice(0, end), ...extra, ...args.slice(end)]
 }
 
 const effortArgs = (spec: OptionSpec, effort: string): string[] => [
