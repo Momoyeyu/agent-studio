@@ -101,8 +101,50 @@ describe('classifyNativeOutcome', () => {
         ['k2-turbo   thinking ◀ high ▶', 'Enter to save · Alt+S session only'],
         null
       )
-    ).toMatchObject({ status: 'awaiting_input', reason: 'Enter to save · Alt+S session only' })
+    ).toMatchObject({ status: 'awaiting_input', reason: 'picker' })
     expect(classifyNativeOutcome('kimi', '/swarm', ['Alt+S'], null).status).toBe('sent')
+  })
+
+  // QA F2: the input analyzer reports these as a local menu and raises no interaction.
+  it.each([
+    [
+      'plain',
+      [
+        'Select Model and Effort',
+        '› 1. gpt-6.2-sol (current)   Balanced',
+        '  2. gpt-6.3-astra           Deepest',
+        'Press enter to confirm or esc to cancel',
+      ],
+    ],
+    [
+      'boxed',
+      [
+        '╭──────────────────────────────────╮',
+        '│ Select Model and Effort          │',
+        '│ ❯ 1. gpt-6.2-sol                 │',
+        '│   2. gpt-6.3-astra               │',
+        '╰──────────────────────────────────╯',
+      ],
+    ],
+    ['footer only', ['  Press enter to confirm or esc to cancel']],
+    ['cancel hint', ['❯ 1. low', '  2. high', 'esc to cancel']],
+  ])('reports a %s picker screen as awaiting input without an interaction', (_kind, lines) => {
+    for (const brand of ['codex', 'claude', 'kimi']) {
+      expect(classifyNativeOutcome(brand, '/model', lines, null)).toEqual({
+        status: 'awaiting_input',
+        reason: 'picker',
+        side_effects: [],
+      })
+    }
+  })
+
+  it('does not mistake ordinary numbered output for a picker', () => {
+    expect(
+      classifyNativeOutcome('codex', '/status', ['1. model: gpt-6.2-sol', '2. effort: high'], null)
+    ).toMatchObject({ status: 'sent' })
+    expect(
+      classifyNativeOutcome('codex', '/status', ['› 1. a numbered reply line', 'more text'], null)
+    ).toMatchObject({ status: 'sent' })
   })
 
   it('never borrows another CLI wording and reports plain delivery as sent', () => {

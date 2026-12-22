@@ -319,7 +319,12 @@ export const observeNativePalette = async (
     live.incarnation === incarnation &&
     !live.userStopped
   const untouched = () => isSame() && live.userInputSeq === userInputSeq
-  const hasDialog = () => Boolean(live.activeInteraction || service.getInteraction(node.id))
+  const hasDialog = () =>
+    Boolean(
+      live.activeInteraction ||
+        service.getInteraction(node.id) ||
+        writer.screenState().contentBlocker
+    )
   const composerClean = () => !probeComposerDraft(live.headless).hasDraft
   const lines = async () => {
     await writer.settledScreenState()
