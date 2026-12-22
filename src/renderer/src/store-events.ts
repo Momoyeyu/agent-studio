@@ -312,16 +312,16 @@ export const insertCreatedTask = (
   return { tasks, nodes }
 }
 
-export const upsertTaskInCollections = (collections: StoreCollections, task: Task): Task[] => {
+export const updateTaskInCollections = (collections: StoreCollections, task: Task): Task[] => {
   const index = collections.tasks.findIndex(({ id }) => id === task.id)
   const previous = collections.tasks[index]
-  if (previous && previous.updated_at > task.updated_at) return collections.tasks
+  // A move's HTTP response can arrive after its task's deletion events.
+  if (!previous || previous.updated_at > task.updated_at) return collections.tasks
   collections.revisions.tasks += 1
-  if (previous) bumpScopedRevision(collections.taskRevisionsByProject, previous.project_id)
+  bumpScopedRevision(collections.taskRevisionsByProject, previous.project_id)
   bumpScopedRevision(collections.taskRevisionsByProject, task.project_id)
   collections.pendingTaskRemovals.delete(task.id)
-  collections.tasks =
-    index === -1 ? [...collections.tasks, task] : collections.tasks.with(index, task)
+  collections.tasks = collections.tasks.with(index, task)
   return collections.tasks
 }
 
