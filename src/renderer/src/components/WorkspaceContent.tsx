@@ -167,7 +167,7 @@ const WorkspaceOverlays = ({
 )
 
 export const WorkspaceContent = (props: WorkspaceContentProps) => {
-  const tree = useWorkspaceTree(props.store)
+  const tree = useWorkspaceTree(props.store, props.actions.setTaskPinned)
   const { expandAgentSidebar } = props.panels
   useEffect(() => {
     window.addEventListener(REVEAL_NODE_EVENT, expandAgentSidebar)
