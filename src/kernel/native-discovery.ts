@@ -6,12 +6,16 @@ import { isNativeLaunchValue } from '../shared/native-controls.ts'
 import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 import type { AgentNode, NativeCommandBlock, NativeCommandInfo } from '../shared/types.ts'
 import { stripAnsi } from './ansi.ts'
-import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 import { findCliExecutable } from './cli-probe.ts'
 import { probeComposerDraft } from './composer-draft-probe.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { nativeLiveBlock } from './native-guards.ts'
-import { nativeCapabilitiesFor, presetBrand, rememberEffortLevels } from './native-launch.ts'
+import {
+  clearEffortLevels,
+  nativeCapabilitiesFor,
+  presetBrand,
+  rememberEffortLevels,
+} from './native-launch.ts'
 import { discoverUserPath, readEnvPathKey } from './paths.ts'
 import { hasProtectedInput } from './pty-types.ts'
 import type { StudioService } from './service.ts'
@@ -40,8 +44,6 @@ const CATALOG_TIMEOUT_MS = 10_000
 const OUTPUT_CAP_BYTES = 512 * 1024
 const MAX_MODELS = 200
 const FIELD_CHARS = 200
-// Secrets are never needed to print help or an offline catalog, so none reach these processes.
-const SECRET_ENV_RE = /(?:API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -120,15 +122,22 @@ const MODEL_CATALOGS: Record<string, { args: string[]; label: string }> = {
   codex: { args: ['debug', 'models'], label: '`codex debug models`' },
 }
 
-/** Auxiliary env with throwaway homes: the CLI reads no user config and writes nowhere real. */
+// Help is independent of the user's project or launch profile. Pass only the essentials for
+// locating system programs, including the Windows command processor for npm shims.
 const isolatedEnv = (home: string, path: string): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {}
-  for (const [key, value] of Object.entries(auxiliaryProcessEnv(process.env))) {
-    if (!SECRET_ENV_RE.test(key) && key.toUpperCase() !== 'OLDPWD') env[key] = value
+  if (process.platform === 'win32') {
+    for (const key of ['SystemRoot', 'WINDIR', 'ComSpec', 'PATHEXT']) {
+      if (process.env[key]) env[key] = process.env[key]
+    }
   }
   env[readEnvPathKey(env, process.platform)] = path
   return {
     ...env,
+    LANG: 'en_US.UTF-8',
+    TMPDIR: home,
+    TMP: home,
+    TEMP: home,
     HOME: home,
     PWD: home,
     USERPROFILE: home,
@@ -175,25 +184,26 @@ const runTrusted = (
           windowsVerbatimArguments: isBatch,
           encoding: 'utf8',
         },
-        (_error, stdout, stderr) =>
-          resolve(String(stdout || stderr || '').slice(0, OUTPUT_CAP_BYTES))
+        (error, stdout, stderr) =>
+          resolve(error ? '' : String(stdout || stderr || '').slice(0, OUTPUT_CAP_BYTES))
       )
     } catch {
       resolve('')
     }
   })
 
-const helpCache = new Map<string, { stamp: string; facts: TrustedHelpFacts }>()
-const modelCache = new Map<string, NonNullable<TrustedHelpFacts['models']>>()
+type HelpSnapshot = { stamp: string; facts: TrustedHelpFacts }
+const helpCache = new Map<string, HelpSnapshot>()
+const inFlight = new Map<string, Promise<TrustedHelpFacts | null>>()
 
 /**
  * Bounded, isolated `--help` read of the trusted public CLI for a brand, resolved by its bare
  * command name on the user PATH. Never a wrapper, alias, preset or custom startup command; the
- * environment comes from `auxiliaryProcessEnv` with throwaway homes and no secrets, and the
+ * environment is limited to system paths and throwaway homes, and the
  * process runs in an empty directory, so no project hooks or files are involved. Results are
  * cached per binary (realpath, mtime, size). Returns `null` when the CLI cannot be read.
  */
-export const readTrustedHelp = async (brand: string): Promise<TrustedHelpFacts | null> => {
+const probeHelp = async (brand: string, refresh: boolean): Promise<HelpSnapshot | null> => {
   const command = PUBLIC_CLI_CAPABILITIES[brand]?.command
   if (!command) return null
   const path = await discoverUserPath()
@@ -209,7 +219,7 @@ export const readTrustedHelp = async (brand: string): Promise<TrustedHelpFacts |
     return null
   }
   const cached = helpCache.get(brand)
-  if (cached?.stamp === stamp) return cached.facts
+  if (!refresh && cached?.stamp === stamp) return cached
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'studio-cli-help-')))
   try {
     const env = isolatedEnv(home, path)
@@ -228,27 +238,50 @@ export const readTrustedHelp = async (brand: string): Promise<TrustedHelpFacts |
       facts.models = parseCodexModels(
         await runTrusted(binary, catalog.args, env, home, CATALOG_TIMEOUT_MS)
       )
-      if (facts.models) modelCache.set(brand, facts.models)
-      else {
+      if (!facts.models) {
         facts.unavailable.push({
           what: 'per-model effort levels',
           reason: `${catalog.label} could not be read offline in an isolated home.`,
         })
       }
     }
-    if (facts.effort_levels) rememberEffortLevels(brand, null, facts.effort_levels)
-    for (const model of facts.models ?? [])
-      rememberEffortLevels(brand, model.id, model.effort_levels)
-    helpCache.set(brand, { stamp, facts })
-    return facts
+    return { stamp, facts }
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
 }
 
+/** Replace the help, model list and validators together. Concurrent callers share one probe. */
+export const readTrustedHelp = (
+  brand: string,
+  { refresh = false }: { refresh?: boolean } = {}
+): Promise<TrustedHelpFacts | null> => {
+  const current = inFlight.get(brand)
+  if (current) return current
+  const pending = probeHelp(brand, refresh)
+    .catch(() => null)
+    .then((snapshot) => {
+      if (snapshot && snapshot === helpCache.get(brand)) return snapshot.facts
+      clearEffortLevels(brand)
+      if (!snapshot) {
+        helpCache.delete(brand)
+        return null
+      }
+      const { facts } = snapshot
+      if (facts.effort_levels) rememberEffortLevels(brand, null, facts.effort_levels)
+      for (const model of facts.models ?? [])
+        rememberEffortLevels(brand, model.id, model.effort_levels)
+      helpCache.set(brand, snapshot)
+      return facts
+    })
+    .finally(() => inFlight.delete(brand))
+  inFlight.set(brand, pending)
+  return pending
+}
+
 /** The last verified per-model effort levels for a brand, or `null` when none were read. */
 export const discoveredModels = (brand: string): TrustedHelpFacts['models'] =>
-  modelCache.get(brand) ?? null
+  helpCache.get(brand)?.facts.models ?? null
 
 const PALETTE_ROW_RE = /^\s*(?:[❯›>▶▸•*]\s+)?(\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127})(?:\s+(.+))?$/
 const HINT_RE = /^(?:[<[]|--?[A-Za-z]|\S*\|\S*)/
