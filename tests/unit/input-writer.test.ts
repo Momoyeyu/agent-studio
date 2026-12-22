@@ -178,6 +178,17 @@ describe('input-writer: paste→Enter mutex & verifySubmit human-draft guard', (
     expect(fake.written).toEqual(['\u001b[200~report\u001b[201~'])
   })
 
+  it('keeps a pending screen blocked when the parse barrier times out', async () => {
+    const fake = createFakeWriterTarget({ screen: () => '› ' })
+    const target = { ...fake.target, syncScreen: async () => false, hasPendingScreen: () => true }
+    const writer = new NodeInputWriter(target, null)
+
+    const submitting = writer.submitPromptNow('report', { guardBlocker: true })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await submitting).toMatchObject({ pasted: false, blockedBy: expect.any(String) })
+    expect(fake.written).toEqual([])
+  })
+
   it('serializes non-bracketed submit over 150ms and flushes human input only after CR', async () => {
     const fake = createFakeWriterTarget({ bracketed: false })
     const writer = new NodeInputWriter(fake.target, null)
