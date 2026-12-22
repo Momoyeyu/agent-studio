@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import type { IPty } from '@lydell/node-pty'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 
 // Only signal a PTY leader we spawned (its pid doubles as the POSIX process group id); never
 // broadcast to our own pid/group or pid 0/1.
@@ -63,7 +64,7 @@ export const killProcessTreeWindows = (pid: number): Promise<void> =>
       execFile(
         'taskkill',
         ['/pid', String(pid), '/T', '/F'],
-        { windowsHide: true, timeout: 5000 },
+        { env: auxiliaryProcessEnv(process.env), windowsHide: true, timeout: 5000 },
         () => resolveKill()
       )
     } catch {

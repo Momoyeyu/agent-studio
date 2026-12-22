@@ -1,0 +1,224 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const fakePath = vi.hoisted(() => ({ value: '' }))
+vi.mock('../../src/kernel/paths.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/kernel/paths.ts')>()),
+  // Only the fake bin dir: a real CLI on the machine's PATH must never run in tests.
+  discoverUserPath: async () => fakePath.value,
+}))
+
+const {
+  discoveredModels,
+  parseCliVersion,
+  parseCodexModels,
+  parseHelpEffortLevels,
+  parsePaletteRows,
+  readTrustedHelp,
+} = await import('../../src/kernel/native-discovery.ts')
+const { knownEffortLevels } = await import('../../src/kernel/native-launch.ts')
+
+const CLAUDE_HELP = `Usage: claude [options] [command] [prompt]
+
+Options:
+  --effort <level>                      Effort level for the current session
+                                        (low, medium, high, xhigh, max)
+  --model <model>                       Model for the current session. Use an
+                                        alias for the latest model (e.g.
+                                        'fable', 'opus', or 'sonnet')
+`
+
+describe('native discovery parsers', () => {
+  it('reads the effort choices listed for a flag, in the formats CLIs print', () => {
+    expect(parseHelpEffortLevels(CLAUDE_HELP, '--effort')).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(
+      parseHelpEffortLevels('  -e, --effort <E>  Effort [possible values: low, high]', '--effort')
+    ).toEqual(['low', 'high'])
+    expect(parseHelpEffortLevels('  --effort <low|max>  Effort', '--effort')).toEqual([
+      'low',
+      'max',
+    ])
+    expect(
+      parseHelpEffortLevels('\u001b[1m--effort\u001b[0m <l>  (choices: "low", "high")', '--effort')
+    ).toEqual(['low', 'high'])
+    // Prose in parentheses is not a value list, and another flag's list never counts.
+    expect(parseHelpEffortLevels(CLAUDE_HELP, '--model')).toBeNull()
+    expect(parseHelpEffortLevels(CLAUDE_HELP, '--reasoning')).toBeNull()
+    expect(parseHelpEffortLevels('  --effort-mode <m>  (a, b)', '--effort')).toBeNull()
+  })
+
+  it('extracts a semantic version from version banners', () => {
+    expect(parseCliVersion('2.1.346 (Claude Code)')).toBe('2.1.346')
+    expect(parseCliVersion('codex-cli 0.179.0\n')).toBe('0.179.0')
+    expect(parseCliVersion('kimi, version 2.10.2-beta.1')).toBe('2.10.2-beta.1')
+    expect(parseCliVersion('no version here')).toBeNull()
+  })
+
+  it('reads per-model levels from string or object entries and drops anything unsafe', () => {
+    const models = parseCodexModels(
+      `warning: telemetry off\n${JSON.stringify([
+        { slug: 'gpt-a', supported_reasoning_levels: ['low', 'xhigh'] },
+        {
+          slug: 'gpt-b',
+          supported_reasoning_levels: [{ effort: 'low', description: 'Fast' }, { effort: 'max' }],
+        },
+        { slug: 'gpt-c', supported_reasoning_levels: [] },
+        { slug: '../evil', supported_reasoning_levels: ['low'] },
+        { slug: 'gpt-d', supported_reasoning_levels: ['low', 'Bad Level', '$(x)'] },
+      ])}`
+    )
+    expect(models).toEqual([
+      { id: 'gpt-a', effort_levels: ['low', 'xhigh'] },
+      { id: 'gpt-b', effort_levels: ['low', 'max'] },
+      { id: 'gpt-d', effort_levels: ['low'] },
+    ])
+    expect(
+      parseCodexModels(
+        JSON.stringify({ models: [{ slug: 'm', supported_reasoning_levels: ['high'] }] })
+      )
+    ).toEqual([{ id: 'm', effort_levels: ['high'] }])
+    expect(parseCodexModels('not json')).toBeNull()
+    expect(parseCodexModels('[]')).toBeNull()
+  })
+
+  it('parses visible palette rows with hints and descriptions, never the composer line', () => {
+    expect(
+      parsePaletteRows([
+        '❯ /',
+        '  /model                      Switch the model',
+        '❯ /effort <level>             Set the reasoning effort',
+        '  /swarm   on|off             Turn swarm mode on or off',
+        '  /fixture-hello  <word>      (project) Say hello',
+        '  /plugin:skill               A plugin skill',
+        '  /model                      duplicate',
+        '\u001b[2m  /fast\u001b[0m',
+        'This mentions /model mid-sentence',
+      ])
+    ).toEqual([
+      { name: '/model', argument_hint: null, description: 'Switch the model' },
+      { name: '/effort', argument_hint: '<level>', description: 'Set the reasoning effort' },
+      { name: '/swarm', argument_hint: 'on|off', description: 'Turn swarm mode on or off' },
+      { name: '/fixture-hello', argument_hint: '<word>', description: '(project) Say hello' },
+      { name: '/plugin:skill', argument_hint: null, description: 'A plugin skill' },
+      { name: '/fast', argument_hint: null, description: null },
+    ])
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('readTrustedHelp on a trusted CLI', () => {
+  let bin = ''
+  let log = ''
+  const tempDirs: string[] = []
+
+  /** A fake trusted CLI that logs argv, cwd and the env it received, then answers. */
+  const installCli = (name: string, body: string) => {
+    const file = join(bin, name)
+    writeFileSync(
+      file,
+      `#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' "$*" "$PWD" "$HOME" "$AGENT_STUDIO_MASTER_TOKEN$ANTHROPIC_API_KEY" "$CODEX_HOME" >> '${log}'\n${body}\n`
+    )
+    chmodSync(file, 0o755)
+    return file
+  }
+  const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [])
+
+  beforeEach(() => {
+    bin = mkdtempSync(join(tmpdir(), 'studio-trusted-bin-'))
+    tempDirs.push(bin)
+    log = join(bin, 'calls.log')
+    // The fake CLIs use system tools; no real CLI lives in these system directories.
+    fakePath.value = [bin, '/usr/bin', '/bin'].join(':')
+    vi.stubEnv('AGENT_STUDIO_MASTER_TOKEN', 'master-secret')
+    vi.stubEnv('ANTHROPIC_API_KEY', 'api-secret')
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reads launch effort levels from the bare CLI in a throwaway home and caches by binary', async () => {
+    const claude = installCli(
+      'claude',
+      `case "$1" in --version) echo '2.1.346 (Claude Code)';; *) cat <<'EOF'\n${CLAUDE_HELP}EOF\n;; esac`
+    )
+    const facts = await readTrustedHelp('claude')
+    expect(facts).toEqual({
+      version: '2.1.346',
+      effort_levels: ['low', 'medium', 'high', 'xhigh', 'max'],
+      models: null,
+      unavailable: [],
+    })
+    expect(knownEffortLevels('claude', 'any-model')).toEqual(facts?.effort_levels)
+    const runs = calls().map((line) => line.split('|'))
+    expect(runs.map(([argv]) => argv)).toEqual(['--help', '--version'])
+    for (const [, cwd, home, secrets] of runs) {
+      expect(cwd).toBe(home)
+      expect(home).not.toBe(homedir())
+      expect(existsSync(home ?? '')).toBe(false)
+      expect(secrets).toBe('')
+    }
+    await readTrustedHelp('claude')
+    expect(calls()).toHaveLength(2)
+    utimesSync(claude, new Date(), new Date(Date.now() + 60_000))
+    await readTrustedHelp('claude')
+    expect(calls()).toHaveLength(4)
+  })
+
+  it('reads Codex per-model levels offline in an isolated CODEX_HOME, or reports them unavailable', async () => {
+    const models = JSON.stringify([
+      { slug: 'gpt-x', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'ultra' }] },
+    ])
+    installCli(
+      'codex',
+      `case "$1" in --version) echo 'codex-cli 0.179.0';; debug) [ -n "$FAIL_MODELS" ] && exit 1; echo '${models}';; *) echo 'Usage: codex  -c, --config <key=value>';; esac`
+    )
+    const facts = await readTrustedHelp('codex')
+    expect(facts).toMatchObject({
+      version: '0.179.0',
+      effort_levels: null,
+      models: [{ id: 'gpt-x', effort_levels: ['low', 'ultra'] }],
+      unavailable: [],
+    })
+    expect(discoveredModels('codex')).toEqual(facts?.models)
+    expect(knownEffortLevels('codex', 'gpt-x')).toEqual(['low', 'ultra'])
+    const debug = calls()
+      .map((line) => line.split('|'))
+      .find(([argv]) => argv === 'debug models')
+    expect(debug?.[4]?.startsWith(debug?.[2] ?? '\u0000')).toBe(true)
+
+    installCli(
+      'codex',
+      `case "$1" in --version) echo 'codex-cli 0.180.0';; debug) exit 1;; *) echo 'Usage: codex';; esac`
+    )
+    expect((await readTrustedHelp('codex'))?.unavailable).toEqual([
+      {
+        what: 'per-model effort levels',
+        reason: '`codex debug models` could not be read offline in an isolated home.',
+      },
+    ])
+  })
+
+  it('returns null when the bare CLI is not on the PATH, without running anything else', async () => {
+    installCli('my-claude-wrapper', 'echo should never run')
+    expect(await readTrustedHelp('claude')).toBeNull()
+    expect(await readTrustedHelp('not-a-cli')).toBeNull()
+    expect(calls()).toEqual([])
+  })
+})
