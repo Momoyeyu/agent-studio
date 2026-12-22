@@ -6,7 +6,7 @@ import type { ParsedChatItem } from './chat-parser-utils.ts'
 export const isSqliteChatPath = (filePath: string): boolean =>
   /\.(?:db|sqlite|sqlite3)$/i.test(filePath)
 
-const SQLITE_MAX_ROWS = 5000
+const SQL_PAGE_ROWS = 160
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const withReadOnlyDb = <T>(realPath: string, read: (db: DatabaseSync) => T, fallback: T): T => {
@@ -49,8 +49,51 @@ const hasOpenCodeSession = (db: DatabaseSync, tables: Set<string>, sessionId: st
   return false
 }
 
-const readOpenCodeDb = (db: DatabaseSync, sessionId: string): ParsedChatItem[] => {
-  if (!sessionId) return []
+interface SqlKey {
+  sort: number | string
+  row: number
+}
+
+interface SqlPage {
+  items: ParsedChatItem[]
+  before?: SqlKey
+  head?: SqlKey
+}
+
+interface OrderedRow extends Record<string, unknown>, OpenCodeRow {
+  chat_sort: number | string
+  chat_row: number
+}
+
+// Anchor on the actual oldest row, not an OFFSET that changes on live inserts.
+const readRows = (
+  db: DatabaseSync,
+  table: string,
+  order: string,
+  before: SqlKey | undefined,
+  sessionId?: string
+) => {
+  const scope = sessionId === undefined ? '1' : 'session_id = ?'
+  const filter = before ? ` AND (${order}, rowid) < (?, ?)` : ''
+  const params: (number | string)[] = sessionId === undefined ? [] : [sessionId]
+  if (before) params.push(before.sort, before.row)
+  const rows = db
+    .prepare(
+      `SELECT *, ${order} AS chat_sort, rowid AS chat_row FROM "${table}"
+     WHERE ${scope}${filter} ORDER BY ${order} DESC, rowid DESC LIMIT ?`
+    )
+    .all(...params, SQL_PAGE_ROWS + 1) as unknown as OrderedRow[]
+  const more = rows.length > SQL_PAGE_ROWS
+  if (more) rows.pop()
+  rows.reverse()
+  const oldest = rows[0]
+  const next = more && oldest ? { sort: oldest.chat_sort, row: oldest.chat_row } : undefined
+  const head = rows.at(-1)
+  return { rows, before: next, head: head && { sort: head.chat_sort, row: head.chat_row } }
+}
+
+const readOpenCodeDb = (db: DatabaseSync, sessionId: string, before?: SqlKey): SqlPage => {
+  if (!sessionId) return { items: [] }
   const tables = listTables(db)
   const pairs: Array<[string, string]> = [
     ['message', 'part'],
@@ -61,49 +104,41 @@ const readOpenCodeDb = (db: DatabaseSync, sessionId: string): ParsedChatItem[] =
     const msgCols = listColumns(db, msgTable)
     const partCols = listColumns(db, partTable)
     if (!msgCols.has('data') || !msgCols.has('session_id') || !partCols.has('data')) continue
-    const orderCol = msgCols.has('time_created') ? 'time_created' : 'rowid'
+    const order = msgCols.has('time_created') ? 'time_created' : 'rowid'
     const partOrder = partCols.has('time_created') ? 'time_created' : 'rowid'
-    const partFilter = partCols.has('session_id')
-      ? { sql: 'session_id = ?', args: [sessionId] as const }
-      : {
-          sql: `message_id IN (SELECT id FROM "${msgTable}" WHERE session_id = ?)`,
-          args: [sessionId] as const,
-        }
-    const messages = db
-      .prepare(`SELECT * FROM "${msgTable}" WHERE session_id = ? ORDER BY ${orderCol} ASC LIMIT ?`)
-      .all(sessionId, SQLITE_MAX_ROWS) as unknown as OpenCodeRow[]
+    const page = readRows(db, msgTable, order, before, sessionId)
+    const ids = page.rows.map((row) => String(row.id))
+    if (!ids.length) return { items: [] }
+    const scoped = partCols.has('session_id')
+    const fields = ids.map(() => '?').join(',')
     const parts = db
       .prepare(
-        `SELECT * FROM "${partTable}" WHERE ${partFilter.sql} ORDER BY ${partOrder} ASC LIMIT ?`
+        `SELECT * FROM "${partTable}" WHERE message_id IN (${fields})${scoped ? ' AND session_id = ?' : ''}
+       ORDER BY ${partOrder}, rowid`
       )
-      .all(partFilter.args[0], SQLITE_MAX_ROWS * 3) as unknown as OpenCodeRow[]
-    return parseOpenCodeMessages(messages, parts)
+      .all(...ids, ...(scoped ? [sessionId] : [])) as unknown as OpenCodeRow[]
+    return { items: parseOpenCodeMessages(page.rows, parts), before: page.before, head: page.head }
   }
-  return []
+  return { items: [] }
 }
 
-const readAgyDb = (db: DatabaseSync): ParsedChatItem[] => {
+const readAgyDb = (db: DatabaseSync, before?: SqlKey): SqlPage => {
   const tables = listTables(db)
-  if (tables.has('steps')) {
-    const rows = db
-      .prepare('SELECT * FROM steps ORDER BY idx ASC LIMIT ?')
-      .all(SQLITE_MAX_ROWS * 2) as unknown as AgyStepRow[]
-    return rows.flatMap(parseAgyStepRow)
-  }
-  for (const table of tables) {
+  for (const table of tables.has('steps') ? ['steps'] : tables) {
     if (table.startsWith('sqlite_')) continue
     const cols = listColumns(db, table)
     if (!cols.has('content') && !cols.has('text') && !cols.has('step_payload')) continue
     let orderCol = 'rowid'
     if (cols.has('idx')) orderCol = 'idx'
     else if (cols.has('created_at')) orderCol = 'created_at'
-    const rows = db
-      .prepare(`SELECT * FROM "${table}" ORDER BY ${orderCol} ASC LIMIT ?`)
-      .all(SQLITE_MAX_ROWS) as unknown as AgyStepRow[]
-    const items = rows.flatMap(parseAgyStepRow)
-    if (items.length > 0) return items
+    const page = readRows(db, table, orderCol, before)
+    const items = page.rows.flatMap((row: AgyStepRow) =>
+      parseAgyStepRow(row.idx === undefined ? { ...row, idx: Number(row.chat_row) } : row)
+    )
+    if (items.length || page.before || table === 'steps')
+      return { items, before: page.before, head: page.head }
   }
-  return []
+  return { items: [] }
 }
 
 export const sqliteHasSession = (realPath: string, brand: string, sessionId: string): boolean =>
@@ -121,17 +156,63 @@ export const sqliteHasSession = (realPath: string, brand: string, sessionId: str
     false
   )
 
+export interface SqliteChatPage {
+  items: ParsedChatItem[]
+  head?: SqlKey
+  before?: SqlKey
+  older?: () => SqliteChatPage
+}
+
+export const readSqliteChatPage = (
+  realPath: string,
+  brand: string,
+  sessionId: string,
+  before?: SqlKey
+): SqliteChatPage => {
+  const page = withReadOnlyDb<SqlPage>(
+    realPath,
+    (db) => {
+      if (brand === 'opencode') return readOpenCodeDb(db, sessionId, before)
+      if (brand === 'agy') return readAgyDb(db, before)
+      return { items: [] }
+    },
+    { items: [] }
+  )
+  const next = page.before
+  return {
+    ...page,
+    older: next ? () => readSqliteChatPage(realPath, brand, sessionId, next) : undefined,
+  }
+}
+
 export const readSqliteChatDocument = (
   realPath: string,
   brand: string,
   sessionId: string
-): ParsedChatItem[] =>
-  withReadOnlyDb(
-    realPath,
-    (db) => {
-      if (brand === 'opencode') return readOpenCodeDb(db, sessionId)
-      if (brand === 'agy') return readAgyDb(db)
-      return []
-    },
-    []
-  )
+): ParsedChatItem[] => readSqliteChatPage(realPath, brand, sessionId).items
+
+// If more than one page arrived between polls, walk back as far as the previous head.
+// An overlap is intentional: a model can finish editing the last message in place.
+export const sqliteLiveReader = (
+  readLatest: () => SqliteChatPage,
+  initial: SqliteChatPage
+): (() => ParsedChatItem[]) => {
+  let head = initial.head
+  return () => {
+    const latest = readLatest()
+    let page = latest
+    const parts = [page.items]
+    while (
+      page.older &&
+      page.before &&
+      (!head ||
+        page.before.sort > head.sort ||
+        (page.before.sort === head.sort && page.before.row > head.row))
+    ) {
+      page = page.older()
+      parts.push(page.items)
+    }
+    if (latest.head) head = latest.head
+    return parts.length === 1 ? latest.items : parts.reverse().flat()
+  }
+}

@@ -243,11 +243,12 @@ const parseAssistantRecord = (
     const raw = extractBlocksText(content).text.trim() || 'API request failed'
     return [errorItem(recordId, createdAt, summarizeChatError(raw, 'api'))]
   }
-  if (!Array.isArray(content)) return []
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content
+  if (!Array.isArray(blocks)) return []
   const turnRole = claudeTurnRole(record)
   const out: ParsedChatItem[] = []
   let index = 0
-  for (const entry of content) {
+  for (const entry of blocks) {
     const block = asObject(entry)
     if (!block) continue
     const sourceId = `${recordId}:${index++}`

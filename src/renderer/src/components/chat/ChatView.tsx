@@ -136,6 +136,7 @@ const useChatEscapeInterrupt = (
 }
 
 const ChatTranscriptBody = ({
+  requestEarlier,
   nodeId,
   chat,
   nodes,
@@ -148,6 +149,7 @@ const ChatTranscriptBody = ({
 }: {
   nodeId: string
   chat: NodeChatState
+  requestEarlier: () => void
   nodes: readonly ChatNodeLookup[]
   brandFamily: ChatBrandFamily
   clipboardScope: ClipboardPreviewScope
@@ -163,10 +165,17 @@ const ChatTranscriptBody = ({
     chat.capability !== 'terminal_fallback'
   return (
     <div className={`${CHAT_COLUMN_CLASS} as-reading-column min-h-full`}>
-      {chat.loadingMore && (
-        <div className="flex items-center justify-center gap-1.5 py-2 text-[12px] text-faint">
-          <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
-          正在加载更早的记录…
+      {chat.hasMore && !chat.loading && (
+        <div className="flex shrink-0 justify-center pb-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={chat.loadingMore}
+            onClick={requestEarlier}
+            className="text-[12px]"
+          >
+            {chat.loadingMore ? '正在加载更早的消息…' : '加载更早的消息'}
+          </Button>
         </div>
       )}
       {chat.loading ? (
@@ -292,18 +301,20 @@ export const ChatView = ({
   const handleLoadEarlier = useCallback(() => {
     void loadEarlierChat(nodeId)
   }, [nodeId])
-  const { scrollRef, showJump, jumpToLatest, scrollerProps } = useChatStickToBottom({
-    nodeId,
-    items: chat.items,
-    echoes: chat.echoes,
-    fallbackScreen: chat.fallbackScreen,
-    readable: !chat.loading && (chat.items.length > 0 || Boolean(chat.fallbackScreen)),
-    loading: chat.loading,
-    turnActive,
-    hasMore: chat.hasMore,
-    loadingMore: chat.loadingMore,
-    onLoadEarlier: handleLoadEarlier,
-  })
+  const { scrollRef, showJump, jumpToLatest, requestEarlier, scrollerProps } = useChatStickToBottom(
+    {
+      nodeId,
+      items: chat.items,
+      echoes: chat.echoes,
+      fallbackScreen: chat.fallbackScreen,
+      readable: !chat.loading && (chat.items.length > 0 || Boolean(chat.fallbackScreen)),
+      loading: chat.loading,
+      turnActive,
+      hasMore: chat.hasMore,
+      loadingMore: chat.loadingMore,
+      onLoadEarlier: handleLoadEarlier,
+    }
+  )
   const focusComposer = useCallback(() => {
     const textarea = textareaRef.current
     if (canFocusWorkspaceElement(textarea)) textarea.focus({ preventScroll: true })
@@ -336,6 +347,7 @@ export const ChatView = ({
           className={`as-scroll h-full overflow-y-auto py-4 select-text [overflow-anchor:none] focus:outline-none ${CHAT_GUTTER_CLASS}`}
         >
           <ChatTranscriptBody
+            requestEarlier={requestEarlier}
             nodeId={nodeId}
             chat={chat}
             nodes={chatNodes}

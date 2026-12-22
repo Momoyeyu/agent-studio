@@ -7,6 +7,7 @@ import {
   readSync,
   statSync,
 } from 'node:fs'
+import { readLargeGeminiDocument } from './chat-gemini-document.ts'
 import { JsonlLineBuffer, parseChunkLines } from './chat-jsonl-lines.ts'
 import {
   type ChatBrandParser,
@@ -107,7 +108,9 @@ export const readJsonlWindowBackwards = (
     return { items, windowStart: 0, nextOffset: 0, reachedStart: true }
   }
   const firstNewline = buffer.indexOf(10)
-  if (firstNewline === -1) {
+  // A single oversized record can occupy the whole window, including its
+  // trailing delimiter. Returning endOffset here would repeat this page forever.
+  if (firstNewline === -1 || firstNewline === buffer.length - 1) {
     return { items: [], windowStart: start, nextOffset: start, reachedStart: false }
   }
   return {
@@ -123,14 +126,15 @@ export const readGeminiDocumentWindow = (
   parser: ChatBrandParser
 ): ParsedChatItem[] => {
   if (!parser.parseDocument) return []
-  const buffer = withReadOnlyFd(realPath, (fd) => {
-    const size = fstatSync(fd).size
-    const start = Math.max(0, size - GEMINI_DOC_WINDOW_BYTES)
-    return readUpTo(fd, start, size - start)
-  })
-  if (!buffer) return []
+  const parse = parser.parseDocument
   try {
-    return parser.parseDocument(buffer.toString('utf8'))
+    return (
+      withReadOnlyFd(realPath, (fd) => {
+        const size = fstatSync(fd).size
+        if (size > GEMINI_DOC_WINDOW_BYTES) return readLargeGeminiDocument(fd, size)
+        return parse(readUpTo(fd, 0, size).toString('utf8'))
+      }) ?? []
+    )
   } catch {
     return []
   }
@@ -189,7 +193,8 @@ export class TranscriptTailer {
     private readonly file: SafeTranscriptFile,
     private readonly parser: ChatBrandParser,
     startOffset: number,
-    private readonly readDoc?: () => ParsedChatItem[]
+    private readonly readDoc?: () => ParsedChatItem[],
+    initialDocItems?: readonly ParsedChatItem[]
   ) {
     this.isDoc = Boolean(readDoc) || file.path.toLowerCase().endsWith('.json')
     this.isSqlite = isSqliteChatPath(file.realPath)
@@ -197,6 +202,7 @@ export class TranscriptTailer {
     this.initialIno = file.stat.ino
     this.offset = this.isDoc ? 0 : startOffset
     this.lines = new JsonlLineBuffer(parser)
+    if (initialDocItems) this.diffDocument(initialDocItems)
   }
 
   get currentOffset(): number {
@@ -226,7 +232,7 @@ export class TranscriptTailer {
   readIncrement(): TailIncrement {
     if (this.isDoc) return this.readDocIncrement()
     const chunk = this.readJsonlChunk()
-    if (!chunk) return { items: [] }
+    if (!chunk) return { items: this.lines.flushComplete() }
     const items = chunk.buffer.length > 0 ? this.lines.consume(chunk.buffer) : []
     return chunk.reset ? { items, reset: chunk.reset } : { items }
   }
@@ -337,6 +343,10 @@ export class TranscriptTailer {
     const parsed = this.readDoc
       ? this.readDoc()
       : readGeminiDocumentWindow(this.file.realPath, this.parser)
+    return this.diffDocument(parsed)
+  }
+
+  private diffDocument(parsed: readonly ParsedChatItem[]): ParsedChatItem[] {
     const fresh: ParsedChatItem[] = []
     for (const item of parsed) {
       const key = item.toolUseId && item.isToolResult ? `${item.toolUseId}:result` : item.sourceId
@@ -353,7 +363,6 @@ export class TranscriptTailer {
       this.seenDocItems.set(key, sig)
       fresh.push(item)
     }
-    if (this.seenDocItems.size > 4096) this.seenDocItems.clear()
     return fresh
   }
 

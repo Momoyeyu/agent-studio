@@ -48,11 +48,20 @@ const parseToolCalls = (toolCalls: unknown, createdAt: number | null): ParsedCha
   return out
 }
 
-const parseMessage = (
-  rawEntry: unknown,
-  fallbackId: string,
-  turnRole?: ParsedChatItem['turnRole']
-): ParsedChatItem[] => {
+const messageText = (entry: Record<string, unknown>): string => {
+  const parts = asObject(entry.content)?.parts ?? entry.content
+  if (!Array.isArray(parts)) return asString(entry.content) || asString(entry.text)
+  return parts
+    .map((part) => {
+      const block = asObject(part)
+      if (block?.thought || block?.type === 'thinking') return ''
+      return asString(part) || asString(block?.text)
+    })
+    .filter(Boolean)
+    .join('\n')
+}
+
+const parseMessage = (rawEntry: unknown, fallbackId: string): ParsedChatItem[] => {
   const wrapper = asObject(rawEntry)
   if (!wrapper) return []
   const nested = asObject(wrapper.message)
@@ -63,7 +72,7 @@ const parseMessage = (
   const out: ParsedChatItem[] = []
 
   if (type === 'user') {
-    const content = asString(entry.content) || asString(entry.text)
+    const content = messageText(entry)
     const cleaned = cleanUserText(content)
     if (!cleaned) return []
     const capped = capField(cleaned.text)
@@ -102,7 +111,7 @@ const parseMessage = (
         })
       }
     }
-    const content = (asString(entry.content) || asString(entry.text)).trim()
+    const content = messageText(entry).trim()
     if (content) {
       const capped = capField(content)
       out.push({
@@ -110,7 +119,6 @@ const parseMessage = (
         kind: 'assistant',
         created_at: createdAt,
         text: capped.text,
-        ...(turnRole ? { turnRole } : {}),
         ...(capped.truncated ? { truncated: true, original_bytes: capped.originalBytes } : {}),
       })
     }
@@ -143,50 +151,36 @@ const geminiMessageType = (rawEntry: unknown): string => {
   return asString(entry.type) || asString(wrapper.type) || asString(entry.role)
 }
 
-const markGeminiTurnFinals = (messages: unknown[]): Map<unknown, 'final' | 'process'> => {
-  const roles = new Map<unknown, 'final' | 'process'>()
-  let lastTextEntry: unknown = null
-  const closeTurn = () => {
-    if (lastTextEntry) roles.set(lastTextEntry, 'final')
-    lastTextEntry = null
-  }
+export const parseGeminiMessages = (messages: Iterable<unknown>): ParsedChatItem[] => {
+  const out: ParsedChatItem[] = []
+  let lastText: ParsedChatItem | undefined
+  let index = 0
   for (const raw of messages) {
-    const wrapper = asObject(raw)
-    const entry = (wrapper ? asObject(wrapper.message) : null) ?? wrapper
     const type = geminiMessageType(raw)
+    const items = parseMessage(raw, `m${index++}`)
     if (type === 'user') {
-      closeTurn()
-      continue
-    }
-    if ((type === 'gemini' || type === 'model' || type === 'assistant') && entry) {
-      const hasTools = Array.isArray(entry.toolCalls) && entry.toolCalls.length > 0
-      const hasText = Boolean((asString(entry.content) || asString(entry.text)).trim())
-      if (hasTools) {
-        if (lastTextEntry) {
-          roles.set(lastTextEntry, 'process')
-          lastTextEntry = null
-        }
-        if (hasText) roles.set(raw, 'process')
-      } else if (hasText) {
-        if (lastTextEntry) roles.set(lastTextEntry, 'process')
-        lastTextEntry = raw
+      if (lastText) lastText.turnRole = 'final'
+      lastText = undefined
+    } else if (type === 'gemini' || type === 'model' || type === 'assistant') {
+      const wrapper = asObject(raw)
+      const entry = asObject(wrapper?.message) ?? wrapper
+      const hasTools = Array.isArray(entry?.toolCalls) && entry.toolCalls.length > 0
+      const text = items.find((item) => item.kind === 'assistant')
+      if (hasTools || text) {
+        if (lastText) lastText.turnRole = 'process'
+        if (text && hasTools) text.turnRole = 'process'
+        lastText = hasTools ? undefined : text
       }
     }
+    out.push(...items)
   }
-  closeTurn()
-  return roles
+  if (lastText) lastText.turnRole = 'final'
+  return out
 }
 
 export const parseGeminiDocument = (text: string): ParsedChatItem[] => {
   const doc = safeJsonParse(text)
-  if (!doc || !Array.isArray(doc.messages)) return []
-  const turnRoles = markGeminiTurnFinals(doc.messages)
-  const out: ParsedChatItem[] = []
-  let index = 0
-  for (const entry of doc.messages) {
-    out.push(...parseMessage(entry, `m${index++}`, turnRoles.get(entry)))
-  }
-  return out
+  return Array.isArray(doc?.messages) ? parseGeminiMessages(doc.messages) : []
 }
 
 export const parseGeminiLine = (line: string): ParsedChatItem[] => {

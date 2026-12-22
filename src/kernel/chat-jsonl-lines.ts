@@ -1,13 +1,64 @@
 import {
+  asObject,
+  asString,
   type ChatBrandParser,
+  capField,
   extractOversizedLineHint,
+  hashId,
   MAX_LINE_BYTES,
   MAX_PARTIAL_BYTES,
   type ParsedChatItem,
+  parseTimestamp,
+  redactImageData,
   safeJsonParse,
 } from './chat-parser-utils.ts'
 
 const EMPTY_BUFFER = Buffer.alloc(0)
+
+// Large records often contain a short public answer alongside a large image.
+// Only extract message text, never the raw payload or hidden model fields.
+const oversizedMessage = (line: string): ParsedChatItem[] => {
+  const record = safeJsonParse(line)
+  if (!record || record.isApiErrorMessage) return extractOversizedLineHint(line)
+  const payload = asObject(record.payload) ?? asObject(record.message) ?? record
+  const type = asString(payload.type)
+  const assistant =
+    record.type === 'assistant' ||
+    payload.role === 'assistant' ||
+    type === 'agent_message' ||
+    type === 'task_complete' ||
+    record.type === 'PLANNER_RESPONSE'
+  if (!assistant) return extractOversizedLineHint(line)
+  const content = payload.last_agent_message ?? payload.content ?? payload.message
+  const parts = Array.isArray(content) ? content : [content]
+  const raw = parts
+    .map((part) => {
+      const block = asObject(part)
+      if (!block) return asString(part)
+      if (block.type !== 'text' && block.type !== 'output_text') return ''
+      return asString(block.text)
+    })
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+  if (!raw) return extractOversizedLineHint(line)
+  const text = capField(redactImageData(raw))
+  const id = asString(payload.id) || asString(record.uuid) || hashId(line)
+  return [
+    {
+      sourceId: id,
+      kind: 'assistant',
+      created_at: parseTimestamp(record.timestamp ?? record.created_at),
+      text: text.text,
+      ...(payload.phase === 'final_answer' ||
+      type === 'task_complete' ||
+      payload.stop_reason === 'end_turn'
+        ? { turnRole: 'final' as const }
+        : {}),
+      ...(text.truncated ? { truncated: true, original_bytes: text.originalBytes } : {}),
+    },
+  ]
+}
 
 export const parseChunkLines = (buffer: Buffer, parser: ChatBrandParser): ParsedChatItem[] => {
   const out: ParsedChatItem[] = []
@@ -16,7 +67,7 @@ export const parseChunkLines = (buffer: Buffer, parser: ChatBrandParser): Parsed
     if (!line) continue
     try {
       const isOversized = Buffer.byteLength(line, 'utf8') > MAX_LINE_BYTES
-      out.push(...(isOversized ? extractOversizedLineHint(line) : parser.parseLine(line)))
+      out.push(...(isOversized ? oversizedMessage(line) : parser.parseLine(line)))
     } catch {
       // Skip a single unparseable line without dropping the rest of the window.
     }
@@ -50,6 +101,15 @@ export class JsonlLineBuffer {
     } else {
       this.partial = Buffer.from(rest)
     }
+  }
+
+  // Some CLIs end a turn with a complete JSON object but no newline. Wait
+  // for a quiet poll so an in-flight split write still follows normal framing.
+  flushComplete(): ParsedChatItem[] {
+    if (!this.partial.length || !safeJsonParse(this.partial.toString('utf8'))) return []
+    const complete = this.partial
+    this.reset(true)
+    return parseChunkLines(complete, this.parser)
   }
 
   consume(buffer: Buffer): ParsedChatItem[] {

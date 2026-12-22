@@ -28,11 +28,13 @@ import {
   type StickToBottomSnapshot,
 } from './chat-scroll.ts'
 
+import { type PrependAnchor, useEarlierPage } from './use-chat-history.ts'
+
 const NEAR_TOP_PX = 80
 
 interface ScrollSession {
   controller: StickToBottomController
-  prependAnchor: { row: HTMLElement | null; top: number; height: number } | null
+  prependAnchor: PrependAnchor | null
   prevEchoCount: number
   scrollbarDrag: boolean
   lastScrollTop: number
@@ -43,21 +45,6 @@ const geometryOf = (el: HTMLElement): ScrollGeometry => ({
   scrollHeight: el.scrollHeight,
   clientHeight: el.clientHeight,
 })
-
-const capturePrependAnchor = (
-  scroller: HTMLElement
-): NonNullable<ScrollSession['prependAnchor']> => {
-  const viewportTop = scroller.getBoundingClientRect().top
-  const rows = scroller.querySelectorAll<HTMLElement>('[data-chat-turn-row]')
-  const row = Array.from(rows).find(
-    (candidate) => candidate.getBoundingClientRect().bottom > viewportTop
-  )
-  return {
-    row: row ?? null,
-    top: row?.getBoundingClientRect().top ?? 0,
-    height: scroller.scrollHeight,
-  }
-}
 
 const isEditableTarget = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement &&
@@ -237,6 +224,7 @@ export interface ChatStickToBottom {
   scrollRef: RefObject<HTMLDivElement | null>
   showJump: boolean
   jumpToLatest: () => void
+  requestEarlier: () => void
   scrollerProps: ChatScrollerProps
 }
 
@@ -257,18 +245,8 @@ const useJumpToLatest = (
     el.scrollTo({ top: target, behavior: 'smooth' })
   }, [scrollRef, sessionRef, setShowJump])
 
-export const useChatStickToBottom = ({
-  nodeId,
-  items,
-  echoes,
-  fallbackScreen,
-  readable,
-  loading,
-  turnActive,
-  hasMore,
-  loadingMore,
-  onLoadEarlier,
-}: ChatStickToBottomInput): ChatStickToBottom => {
+export const useChatStickToBottom = (input: ChatStickToBottomInput): ChatStickToBottom => {
+  const { nodeId, echoes, readable } = input
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<ScrollSession>({
     controller: createStickToBottomController(),
@@ -308,13 +286,7 @@ export const useChatStickToBottom = ({
   }, [nodeId])
 
   useChatContentPin({
-    nodeId,
-    items,
-    echoes,
-    fallbackScreen,
-    loading,
-    loadingMore,
-    turnActive,
+    ...input,
     scrollRef,
     sessionRef,
     syncSnapshot,
@@ -328,6 +300,8 @@ export const useChatStickToBottom = ({
     [pinNow, syncSnapshot]
   )
   useViewportResizePin(scrollRef, handleViewportResize)
+
+  const requestEarlier = useEarlierPage(scrollRef, sessionRef, input)
 
   const onScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
@@ -344,20 +318,22 @@ export const useChatStickToBottom = ({
         !session.controller.isFollowing() &&
         geometry.scrollHeight > geometry.clientHeight &&
         geometry.scrollTop < NEAR_TOP_PX
-      if (readerNearTop && hasMore && !loadingMore && session.prependAnchor === null) {
-        session.prependAnchor = capturePrependAnchor(event.currentTarget)
-        onLoadEarlier()
-      }
+      if (readerNearTop) requestEarlier()
     },
-    [hasMore, loadingMore, onLoadEarlier, syncSnapshot]
+    [requestEarlier, syncSnapshot]
   )
 
-  const onGesture = useCallback<GestureHandler>((gesture, event) => {
-    const scroller = event.currentTarget
-    if (!gestureReachesScroller(event.target, scroller, readerGestureDirection(gesture))) return
-    const snapshot = sessionRef.current.controller.onGesture(gesture, geometryOf(scroller))
-    setShowJump((prev) => (prev === snapshot.showJump ? prev : snapshot.showJump))
-  }, [])
+  const onGesture = useCallback<GestureHandler>(
+    (gesture, event) => {
+      const scroller = event.currentTarget
+      if (!gestureReachesScroller(event.target, scroller, readerGestureDirection(gesture))) return
+      // A collapsed page can be shorter than the viewport and never fire scroll.
+      if (scroller.scrollTop <= 0 && readerGestureDirection(gesture) < 0) requestEarlier()
+      const snapshot = sessionRef.current.controller.onGesture(gesture, geometryOf(scroller))
+      setShowJump((prev) => (prev === snapshot.showJump ? prev : snapshot.showJump))
+    },
+    [requestEarlier]
+  )
 
   const jumpToLatest = useJumpToLatest(scrollRef, sessionRef, setShowJump)
 
@@ -365,6 +341,7 @@ export const useChatStickToBottom = ({
     scrollRef,
     showJump,
     jumpToLatest,
+    requestEarlier,
     scrollerProps: buildChatScrollerProps(sessionRef, onScroll, onGesture),
   }
 }

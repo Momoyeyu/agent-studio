@@ -82,6 +82,39 @@ describe('store-chat live fallback screen', () => {
     expect(getNodeChatState('node-a').fallbackScreen).toBe('')
   })
 
+  it('adopts structured chat and its paging cursor when a transcript first becomes available', async () => {
+    harness.api.subscribeChat.mockResolvedValueOnce(
+      subscribeResult({ fallback_screen: 'terminal snapshot' })
+    )
+    acquireChatSubscription('node-a')
+    await flushSubscribe()
+    harness.emit({
+      type: 'chat_delta',
+      node_id: 'node-a',
+      task_id: 'task-1',
+      capability: 'jsonl',
+      history: { oldest_seq: 7, has_more: true },
+      items: [
+        {
+          id: 'last',
+          kind: 'assistant',
+          text: 'Ready',
+          seq: 7,
+          created_at: 1,
+          segment_id: 's',
+          turn_role: 'final',
+        },
+      ],
+    })
+    expect(getNodeChatState('node-a')).toMatchObject({
+      capability: 'jsonl',
+      fallbackScreen: null,
+      oldestSeq: 7,
+      hasMore: true,
+      items: [{ text: 'Ready' }],
+    })
+  })
+
   it('preserves the current screen when a delta omits fallback_screen', async () => {
     harness.api.subscribeChat.mockResolvedValueOnce(
       subscribeResult({ fallback_screen: 'screen v1' })

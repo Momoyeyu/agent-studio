@@ -6,6 +6,7 @@ import type {
 } from '../shared/types.ts'
 import {
   createSegmentCursor,
+  historyEnd,
   readSegmentCursorWindow,
   type SegmentCursor,
 } from './chat-history-cursor.ts'
@@ -23,7 +24,6 @@ import type { StudioService } from './service.ts'
 
 const SEQ_BASE = 1_000_000_000
 const DEFAULT_PAGE_SIZE = 50
-const MAX_LOADED_ITEMS = 1500
 
 const isCompactDivider = (item: { divider?: { kind: string } } | undefined): boolean =>
   item?.divider?.kind === 'compact'
@@ -35,6 +35,8 @@ export class ChatNodeState {
   private readonly outgoingTracker: OutgoingDeliveryTracker
   private readonly branches = new BranchInvalidationTracker()
   readonly pendingIds = new Set<string>()
+  // One ordered reference per existing itemById entry. The disk cursor has
+  // advanced past these records, so evicting only the order loses history.
   items: ChatTimelineItem[] = []
   pending: ChatTimelineItem[] = []
   segments: ChatSessionSegment[]
@@ -108,8 +110,14 @@ export class ChatNodeState {
       ])
       this.primeCursor(segment, cursor)
     }
-    const parser = parserForSegment(segment.preset_id, segment.base_preset_id)
-    this.tailer = new TranscriptTailer(file, parser, cursor.readUpToOffset, cursor.readDoc)
+    const parser = cursor.liveParser ?? parserForSegment(segment.preset_id, segment.base_preset_id)
+    this.tailer = new TranscriptTailer(
+      file,
+      parser,
+      cursor.readUpToOffset,
+      cursor.readDoc,
+      cursor.docItems
+    )
     return changedFile
   }
 
@@ -157,8 +165,6 @@ export class ChatNodeState {
       }
       this.enqueuePending(item)
     }
-    if (this.items.length > MAX_LOADED_ITEMS)
-      this.items.splice(0, this.items.length - MAX_LOADED_ITEMS)
   }
 
   tailPage(): ChatHistoryPage {
@@ -173,13 +179,13 @@ export class ChatNodeState {
 
   historyPage(beforeSeq: number | undefined, limit: number): ChatHistoryPage {
     const anchor = beforeSeq ?? Number.MAX_SAFE_INTEGER
-    const inMemory = this.items.filter((item) => item.seq < anchor)
-    if (inMemory.length > 0) {
-      const older = inMemory.slice(-limit)
+    const end = historyEnd(this.items, anchor)
+    if (end > 0) {
+      const older = this.items.slice(Math.max(0, end - limit), end)
       return {
         node_id: this.nodeId,
         items: older,
-        has_more: inMemory.length > limit || this.hasMoreOnDisk(),
+        has_more: end > limit || this.hasMoreOnDisk(),
         oldest_seq: older[0]?.seq ?? null,
       }
     }
@@ -199,7 +205,6 @@ export class ChatNodeState {
     let count = 0
     while (count < DEFAULT_PAGE_SIZE && !cursor.reachedStart && batches.length < 3) {
       const items = this.readCursorWindow(cursor)
-      if (items.length === 0) break
       batches.unshift(items)
       count += items.length
     }
@@ -212,19 +217,21 @@ export class ChatNodeState {
     const initial = this.items.length === 0
     const batches: Array<{ segment: ChatSessionSegment; items: ParsedChatItem[] }> = []
     let total = 0
-    for (const segment of [...this.segments].reverse()) {
+    history: for (const segment of [...this.segments].reverse()) {
       if (total >= limit) break
       for (const cursor of this.getCursors(node, segment)) {
         let windows = 0
         while (total < limit && !cursor.reachedStart && windows < 3) {
           windows += 1
           const items = this.readCursorWindow(cursor)
-          if (items.length === 0) break
+          if (items.length === 0) continue
           batches.push({ segment, items })
           total += items.filter(
             (item) => !this.itemById.has(`${segment.id}:${item.sourceId}`)
           ).length
         }
+        // Never interleave older segments ahead of unread bytes in this file.
+        if (!cursor.reachedStart) break history
       }
     }
     batches.reverse()
