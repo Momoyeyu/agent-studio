@@ -106,6 +106,23 @@ describe('confirmInteractionAfterKeys transition debounce', () => {
     }
   })
 
+  it('clears an answered interaction before resolving so interaction_after is already current', async () => {
+    const { db, screen, liveNode, monitor, changes } = createFixture()
+    try {
+      liveNode.headless.write(TRUST_SCREEN)
+      await vi.advanceTimersByTimeAsync(50)
+      monitor.setInteraction('n-confirm', liveNode, { kind: 'trust', label: 'trust', excerpt: '' })
+      screen.queueWrite(liveNode, '\x1b[2J\x1b[HFAKE READY worker\r\n')
+      const atResolve = monitor
+        .confirmInteractionAfterKeys('n-confirm', liveNode, 'FAKE READY worker')
+        .then(() => ({ active: liveNode.activeInteraction, last: changes.at(-1) }))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(await atResolve).toEqual({ active: null, last: null })
+    } finally {
+      db.close()
+    }
+  })
+
   it('does not notify the parent for a local /model picker while keeping input unready', async () => {
     const { db, screen, liveNode, monitor, changes } = createFixture()
     const modelScreen = [

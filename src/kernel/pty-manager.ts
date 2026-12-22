@@ -486,12 +486,13 @@ export class PtyManager {
     this.syncLatestSize(liveNode)
   }
 
-  private reuseRunningProcess(node: AgentNode): boolean {
+  reuseRunningProcess(node: AgentNode, healOnly = false): boolean {
     const existing = this.liveNodes.get(node.id)
     if (!existing) return false
-    if (!existing.userStopped && isPidAlive(existing.proc.pid)) {
+    if (!existing.userStopped && !existing.disposed && isPidAlive(existing.proc.pid)) {
       const { ready, claudeWaiting } = existing.writer.screenState()
-      const liveStatus = ready ? 'idle' : 'running'
+      let liveStatus: LiveNode['status'] = ready ? 'idle' : 'running'
+      if (healOnly && existing.status === 'starting' && !ready) liveStatus = 'starting'
       existing.claudeWaiting = claudeWaiting
       existing.status = liveStatus
       this.db.updateNode(node.id, {
@@ -503,6 +504,7 @@ export class PtyManager {
       this.syncLatestSize(existing)
       return true
     }
+    if (healOnly) return false
     // Take over from a stale or user-stopping liveNode; only clear the stale incarnation so the
     // in-flight start() guard registered by beginStart() stays valid for the replacement PTY.
     this.releaseLiveNode(existing)
