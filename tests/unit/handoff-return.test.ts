@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -465,16 +473,31 @@ describe('one-step handoff return', () => {
     const retried = await rpc<HandoffReturnResult>('node.returnHandoff', { segment_id: dId })
     expect(retried.node).toMatchObject({ session_id: 'sess-c', model: 'c-model' })
   })
-  it('records credential-free history labels for a custom startup command', async () => {
+  it('keeps a custom startup command out of labels, prompt, artifact, messages and history', async () => {
     const fixture = createFixture()
     fixture.db.updateNode(fixture.root.id, { startup_command: 'SECRET_TOKEN=abc claude' })
     fixture.bind('sess-a')
-    await fixture.handoff('b-model', 'sess-b')
+    fixture.notice.mockClear()
+    const result = await fixture.handoff('b-model', 'sess-b')
+    const state = result.handoff_state
+    const messages = fixture.db.db.prepare('SELECT body FROM messages').all() as Array<{
+      body: string
+    }>
     const history = await fixture.rpc<SessionHistoryPage>('node.sessionHistory', {})
-    const latest = history.entries[0]
-    expect(latest?.note).toBeTruthy()
-    expect(JSON.stringify(history)).not.toContain('SECRET_TOKEN')
-    expect(latest?.handoff?.source).toMatchObject({ custom_command: true })
+    const surfaces = {
+      labels: `${state?.from_label} ${state?.to_label}`,
+      prompt: state?.prompt ?? '',
+      artifact: readFileSync(result.handoff_file ?? '', 'utf8'),
+      messages: messages.map((message) => message.body).join('\n'),
+      notices: JSON.stringify(fixture.notice.mock.calls),
+      history: JSON.stringify(history),
+    }
+    for (const [surface, text] of Object.entries(surfaces)) {
+      expect(text, surface).toBeTruthy()
+      expect(text, surface).not.toContain('SECRET_TOKEN')
+    }
+    expect(history.entries[0]?.note).toBe(`${state?.from_label} → ${state?.to_label}`)
+    expect(history.entries[0]?.handoff?.source).toMatchObject({ custom_command: true })
     expect(history.return_eligibility?.reason).toBe('custom_command')
   })
 })

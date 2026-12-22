@@ -83,6 +83,12 @@ interface PlanDeps {
   ) => string
 }
 
+const CUSTOM_COMMAND_LABEL = 'Custom command'
+
+/**
+ * Labels reach prompts, handoff files, banners, messages and history, so they never embed a raw
+ * startup command (it may carry credentials). The command itself stays in the launch path.
+ */
 export const resolvePresetMetadata = (
   db: StudioDb,
   presets: CommandPreset[],
@@ -91,14 +97,11 @@ export const resolvePresetMetadata = (
 ): PresetMetadata => {
   if (startupCommand?.trim()) {
     const inferred = inferPresetFromStartupCommand(presets, startupCommand)
-    if (inferred.preset) {
-      return {
-        preset: inferred.preset,
-        brand: inferred.brand,
-        label: `${inferred.preset.display_name} (${startupCommand.trim()})`,
-      }
+    return {
+      preset: inferred.preset,
+      brand: inferred.brand,
+      label: inferred.preset?.display_name ?? CUSTOM_COMMAND_LABEL,
     }
-    return { preset: null, brand: inferred.brand, label: startupCommand.trim() }
   }
   if (presetId && presetId !== 'custom') {
     try {
@@ -117,16 +120,6 @@ export const resolvePresetMetadata = (
 
 const cliLabel = (meta: PresetMetadata, model: string | null | undefined): string =>
   model ? `${meta.label} (${model})` : meta.label
-
-/** History labels outlive the launch and reach APIs, so they never embed a startup command. */
-const historyLabel = (
-  meta: PresetMetadata,
-  startupCommand: string | null,
-  model: string | null | undefined
-): string =>
-  startupCommand?.trim()
-    ? cliLabel({ ...meta, label: meta.preset?.display_name ?? 'Custom command' }, model)
-    : cliLabel(meta, model)
 
 const assertNewWorkspaceSession = (
   meta: PresetMetadata,
@@ -366,9 +359,7 @@ export const recordHandoffDestination = (
     handoff: plan.handoff,
     fromPresetId: plan.prevNode.preset_id,
     previousSessionId,
-    note: plan.handoff
-      ? `${historyLabel(plan.prevMeta, plan.prevNode.startup_command, plan.prevNode.model)} → ${historyLabel(plan.nextMeta, plan.nextStartupCmd, plan.nextModel)}`
-      : null,
+    note: plan.handoff ? `${plan.prevLabel} → ${plan.nextLabel}` : null,
     link: plan.handoff
       ? {
           handoffFile: artifacts.handoffFilePath,
