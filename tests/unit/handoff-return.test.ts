@@ -500,4 +500,42 @@ describe('one-step handoff return', () => {
     expect(history.entries[0]?.handoff?.source).toMatchObject({ custom_command: true })
     expect(history.return_eligibility?.reason).toBe('custom_command')
   })
+  it('reports a predecessor that never spawned without the stale successor exit code', async () => {
+    const { db, root, rpc, dId, stop, start, isLive } = await seedChain()
+    stop.mockImplementationOnce(async () => {
+      db.updateNode(root.id, { status: 'stopped', exit_code: 129 })
+    })
+    start.mockImplementationOnce(async () => {
+      isLive.mockReturnValue(false)
+      db.updateNode(root.id, { status: 'stopped', session_issue: 'missing_transcript' })
+    })
+    expect(await reasonOf(rpc('node.returnHandoff', { segment_id: dId }))).toBe('start_failed')
+    const error = getHandoffLink(db.db, dId)?.return_error ?? ''
+    expect(error).toContain('did not start (missing_transcript)')
+    expect(error).not.toContain('129')
+  })
+
+  it('keeps the handoff banner after a reverted return so its prompt can be retried', async () => {
+    const fixture = createFixture()
+    fixture.bind('sess-a')
+    await fixture.handoff('b-model', 'sess-b')
+    fixture.submit.mockImplementation(() => new Promise(() => {}))
+    const result = await fixture.handoff('c-model', 'sess-c')
+    fixture.start.mockRejectedValueOnce(new Error('spawn exploded'))
+    const segmentId = result.handoff_state?.segment_id
+    expect(await reasonOf(fixture.rpc('node.returnHandoff', { segment_id: segmentId }))).toBe(
+      'start_failed'
+    )
+    expect(getPendingHandoff(fixture.db, fixture.root.id)).toBeNull()
+    const banners = fixture.service.snapshot().handoffs ?? []
+    expect(banners.map((state) => state.node_id)).toContain(fixture.root.id)
+    fixture.submit.mockResolvedValue('delivered')
+    const retried = await fixture.service.retryHandoff('t-1', fixture.root.id)
+    expect(retried.prompt).toBe(result.handoff_state?.prompt)
+    expect(fixture.submit).toHaveBeenLastCalledWith(
+      fixture.root.id,
+      result.handoff_state?.prompt,
+      expect.anything()
+    )
+  })
 })
