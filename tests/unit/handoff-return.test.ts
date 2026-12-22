@@ -94,6 +94,7 @@ const createFixture = () => {
   const start = vi.spyOn(pty, 'start').mockResolvedValue()
   const notice = vi.spyOn(pty, 'appendNotice').mockImplementation(() => null)
   const submit = vi.spyOn(pty, 'submitPrompt').mockResolvedValue('delivered')
+  const waitExit = vi.spyOn(pty, 'waitForProcessExit').mockResolvedValue('survived')
   const service = new StudioService(db, pty, {
     projects: () => {},
     tasks: () => {},
@@ -120,7 +121,21 @@ const createFixture = () => {
     bind(sessionId)
     return result
   }
-  return { db, cwd, root, service, rpc, bind, handoff, stop, start, submit, isLive, notice }
+  return {
+    db,
+    cwd,
+    root,
+    service,
+    rpc,
+    bind,
+    handoff,
+    stop,
+    start,
+    submit,
+    isLive,
+    notice,
+    waitExit,
+  }
 }
 
 const reasonOf = async (promise: Promise<unknown>) => {
@@ -425,5 +440,29 @@ describe('one-step handoff return', () => {
     const linked = await rpc<SessionSources>('node.sessionSources', { segment_id: dId })
     expect(linked.note_file).toBeNull()
     expect(linked.handoff_file).toBe(sources.handoff_file)
+  })
+  it('reverts to the exact later-session state when the predecessor exits in the survival window', async () => {
+    const { db, root, rpc, dId, start, isLive, waitExit } = await seedChain()
+    const before = db.getNode(root.id) as AgentNode
+    start.mockClear()
+    waitExit.mockImplementationOnce(async () => {
+      isLive.mockReturnValue(false)
+      db.updateNode(root.id, { status: 'exited', exit_code: 1, session_issue: 'spawn_fault' })
+      return 'exited'
+    })
+    expect(await reasonOf(rpc('node.returnHandoff', { segment_id: dId }))).toBe('start_failed')
+    expect(waitExit).toHaveBeenCalledWith(root.id, 1500)
+    expect(getHandoffLink(db.db, dId)?.return_error).toContain('exited (1)')
+    expect(db.getNode(root.id)).toMatchObject({
+      session_id: 'sess-d',
+      model: 'd-model',
+      status: before.status,
+      exit_code: before.exit_code,
+      session_issue: null,
+    })
+    expect(start).toHaveBeenCalledTimes(2)
+    isLive.mockReturnValue(true)
+    const retried = await rpc<HandoffReturnResult>('node.returnHandoff', { segment_id: dId })
+    expect(retried.node).toMatchObject({ session_id: 'sess-c', model: 'c-model' })
   })
 })
