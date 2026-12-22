@@ -108,7 +108,7 @@ describe('launch option composition', () => {
       { model: 'node-model', effort: 'max', swarm: null },
       false
     )
-    expect(resumed.args).toEqual(['--model', 'preset-model', '--effort', 'max'])
+    expect(resumed.args).toEqual(['--effort', 'max'])
     const codexArgs = applyNativeLaunch(
       ['-m', 'a', '-c', 'model_reasoning_effort=low'],
       {},
@@ -117,6 +117,27 @@ describe('launch option composition', () => {
       true
     )
     expect(codexArgs.args).toEqual(['--model', 'b', '--config', 'model_reasoning_effort=xhigh'])
+  })
+
+  it('lets an explicit node model displace alias model flags on resume without injecting one', () => {
+    const node = { model: 'target', effort: null, swarm: null }
+    for (const [capabilities, preset] of [
+      [claude, ['--model', 'legacy', '--verbose']],
+      [codex, ['-m', 'legacy', '--verbose']],
+      [codex, ['--model=legacy', '--verbose']],
+    ] as const) {
+      expect(applyNativeLaunch(preset, {}, capabilities, node, true).args).toEqual([
+        '--verbose',
+        '--model',
+        'target',
+      ])
+      expect(applyNativeLaunch(preset, {}, capabilities, node, false).args).toEqual(['--verbose'])
+      const unset = { model: null, effort: null, swarm: null }
+      expect(applyNativeLaunch(preset, {}, capabilities, unset, false).args).toEqual([...preset])
+      expect(applyNativeLaunch(preset, {}, capabilities, unset, true).args).toEqual([...preset])
+    }
+    const tail = ['--', '--model', 'literal']
+    expect(applyNativeLaunch(tail, {}, claude, node, false).args).toEqual(tail)
   })
 
   it('keeps options before a preset end-of-options marker and its tail verbatim', () => {
