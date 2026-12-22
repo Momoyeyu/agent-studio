@@ -21,10 +21,20 @@ export const observeTerminalReadSurface = (
   isVisible: () => boolean
 ) => {
   const sync = () => syncTerminalReadSurface(session, container, isActive(), isVisible)
-  const scrollListener = session.term.onScroll(sync)
-  const writeListener = session.term.onWriteParsed(sync)
+  // `offsetParent` forces layout; trackpad scroll and TUI redraws fire many events per frame, so
+  // read it at most once per animation frame instead of on every event.
+  let rafId: number | null = null
+  const scheduleSync = () => {
+    rafId ??= requestAnimationFrame(() => {
+      rafId = null
+      sync()
+    })
+  }
+  const scrollListener = session.term.onScroll(scheduleSync)
+  const writeListener = session.term.onWriteParsed(scheduleSync)
   sync()
   return () => {
+    if (rafId !== null) cancelAnimationFrame(rafId)
     clearReadSurface(session.nodeId, 'terminal')
     scrollListener.dispose()
     writeListener.dispose()
