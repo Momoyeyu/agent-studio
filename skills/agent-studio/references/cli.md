@@ -65,7 +65,7 @@ studio report --user --stdin < milestone.md
 studio inbox           # Recent messages sent to you; marks them read
 ```
 
-`studio report` sends a `report`-kind message to your direct `parent` by default (`--to` overrides the target). Use it for routine deliverables, blockers, and milestone conclusions your leader needs; no ACK or reply is expected unless action is required.
+`studio report` sends a `report`-kind message to your direct `parent` by default (`--to` overrides the target). Team deliveries can return `queued` while the receiver is busy or has protected input. Leave the queued message to Studio. If a send fails with `pasted_before_blocker`, inspect the recipient state before any retry, because the report may already be in its input box. Use it for routine deliverables, blockers, and milestone conclusions your leader needs; no ACK or reply is expected unless action is required.
 
 `studio report --user` posts a persistent Markdown card (up to 64KB) directly to the user's Reports panel for the current task, attributed to your node. Use `--user` only for human-relevant outcomes or direct answers to the human's questions—keep routine progress, questions, and team coordination in `studio send` / plain `studio report` so the user's panel stays high-signal. Flags: `--title <text>`, `--stdin`, `--json`.
 

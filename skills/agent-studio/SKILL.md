@@ -43,11 +43,12 @@ A recruited node starts with zero conversation history. Never send a bare comman
 4. **Verification** — the exact commands, tests, or checks that prove the work is correct (e.g. `pnpm typecheck && pnpm test:ci`).
 5. **Integration** — owned files/directories, branch or `--worktree` expectations, and how to hand back the result (`studio report` summary, commit SHA if commits were requested, open questions).
 
-When recruiting parallel children, give each **disjoint owned paths** and agree on shared interfaces up front so they never edit the same files. Add `--worktree [--base <ref>]` when a child needs an isolated Git worktree.
+When recruiting parallel children, give each **disjoint owned paths** and agree on shared interfaces up front so they never edit the same files. For a change that depends on new shared architecture or common code, the responsible leader implements and verifies that foundation first. Workers then branch from the same concrete commit and implement their assigned details against it. Add `--worktree [--base <ref>]` when a child needs an isolated Git worktree.
 
 ## 3. Communication & reporting: high signal, zero ACKs
 
 - **Report once per completed subtask or real blocker.** Send `studio report` (to your parent by default) when your delegated work is finished and verified, when you are blocked, or when you need a decision — not at each intermediate step ("started", "edited a file"). Never leave finished work only in your terminal without reporting.
+- **Let Studio deliver team messages.** A `queued` result means the message is pending in Studio. Do not resend it or use `studio respond` / `studio keys` to submit it manually. On a delivery failure, inspect the recipient state first. If a paste may already be present (such as `pasted_before_blocker`), avoid duplicate submission or blind keystrokes and report the actual blocker.
 - **Never send empty acknowledgments.** Do not send "收到", "OK", "confirmed", "noted", or "on it". The `[studio] From ...` footer on incoming messages is only a syntax hint, not a request to reply. Reply only when you have a deliverable, new information, a question, or a blocker.
 - **Coordinate directly with peers.** Siblings can message each other directly (`studio send @peer ...`) to align interfaces, hand off reproducible bug reports, or flag contract changes instead of relaying everything through a common parent.
 - **Inspect on demand instead of asking for transcripts.** Use `studio status children` and `studio peek <target>` to check liveness, unread counts, or errors without filling your context or interrupting the worker.
