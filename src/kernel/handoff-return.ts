@@ -200,18 +200,20 @@ const startPredecessor = async (
   }
   if (host.pty.isLive(nodeId)) await host.pty.waitForProcessExit(nodeId, RETURN_SURVIVAL_GRACE_MS)
   const node = host.db.getNode(nodeId)
-  if (!host.pty.isLive(nodeId)) {
-    return typeof node?.exit_code === 'number'
-      ? `The previous session exited (${node.exit_code}).`
-      : 'The previous session did not start.'
+  const issue = node?.session_issue ? ` (${node.session_issue})` : ''
+  if (host.pty.isLive(nodeId)) return issue ? `The previous session reported${issue}.` : null
+  // Only an `exited` status comes from the predecessor; a stopped successor leaves a stale code.
+  if (node?.status === 'exited' && typeof node.exit_code === 'number') {
+    return `The previous session exited (${node.exit_code}).`
   }
-  return node?.session_issue ? `The previous session reported ${node.session_issue}.` : null
+  return `The previous session did not start${issue}.`
 }
 
 /**
  * Desktop-only one-step return from the latest handoff destination to its predecessor session.
  * Holds the node's switch lock, so it never interleaves with a handoff of the same node.
- * `dismissHandoff` clears the transient handoff banner once the switch committed.
+ * `dismissHandoff` clears the transient handoff banner only after a confirmed start: a reverted
+ * return keeps it, so an undelivered handoff prompt can still be retried on the later session.
  */
 export const runHandoffReturn = async (
   host: HandoffReturnHost,
@@ -236,7 +238,6 @@ export const runHandoffReturn = async (
       if (wasLive) await startQuietly(host, node.id)
       throw error
     }
-    dismissHandoff(node.id)
     emitNodes(host, task)
     const transition = { node_id: node.id, task_id: task.id, reason: 'return' as const }
     const failure = await startPredecessor(host, node.id)
@@ -250,6 +251,7 @@ export const runHandoffReturn = async (
       if (reopened && wasLive) await startQuietly(host, node.id)
       throw handoffReturnError('start_failed', failure)
     }
+    dismissHandoff(node.id)
     notifySessionSegmentTransition({
       ...transition,
       previous: applied.destination,
