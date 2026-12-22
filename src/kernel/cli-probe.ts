@@ -3,13 +3,13 @@ import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, win32 as pathWin32, resolve } from 'node:path'
 import { tokenizeStartupCommand } from '../shared/cli-flags.ts'
 import { extractExecutableToken, installHintForBrand } from '../shared/cli-installation.ts'
-import { sanitizeInheritedEnv } from '../shared/inherited-env.ts'
 import {
   inferPresetFromStartupCommand,
   PUBLIC_CLI_CAPABILITIES,
   skipCommandEnvPrefix,
 } from '../shared/presets.ts'
 import type { CommandPreset } from '../shared/types.ts'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 import { mergeEnvPath } from './paths.ts'
 import { findExecutableOnWindows } from './presets.ts'
 
@@ -215,7 +215,7 @@ export const buildCliProbeEnv = (input: {
 }): NodeJS.ProcessEnv => {
   const platform = input.platform ?? process.platform
   const pathSep = pathSeparatorFor(platform)
-  const baseEnv = sanitizeInheritedEnv(input.baseEnv ?? process.env, { allAgentStudioKeys: true })
+  const baseEnv = auxiliaryProcessEnv(input.baseEnv ?? process.env)
   const prepend = [
     ...input.userPath.split(pathSep).filter(Boolean),
     ...(input.extraPath ?? '').split(pathSep).filter(Boolean),

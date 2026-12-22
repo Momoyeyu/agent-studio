@@ -1,5 +1,6 @@
 import { type ExecFileSyncOptionsWithStringEncoding, execFileSync } from 'node:child_process'
 import { readlinkSync, realpathSync } from 'node:fs'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 
 export interface ProcessIdentity {
   startedAtMs: number
@@ -130,7 +131,7 @@ const probeUnixStartTimeMs = (pid: number): number | null => {
     timeout: 2000,
     maxBuffer: 4096,
     stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+    env: { ...auxiliaryProcessEnv(process.env), LC_ALL: 'C', TZ: 'UTC' },
   }
   try {
     return parsePsLstart(execFileSync('/bin/ps', args, options))
@@ -146,6 +147,7 @@ const probeUnixStartTimeMs = (pid: number): number | null => {
 
 const probeDarwinExePath = (pid: number): string | null => {
   const raw = execFileSync('/usr/sbin/lsof', ['-a', '-p', String(pid), '-d', 'txt', '-F', 'pn'], {
+    env: auxiliaryProcessEnv(process.env),
     encoding: 'utf8',
     timeout: 2000,
     maxBuffer: 65536,
@@ -172,6 +174,7 @@ const probeWindowsIdentity = (pid: number): ProcessIdentity | null => {
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-Command', script],
     {
+      env: auxiliaryProcessEnv(process.env),
       encoding: 'utf8',
       timeout: 5000,
       windowsHide: true,

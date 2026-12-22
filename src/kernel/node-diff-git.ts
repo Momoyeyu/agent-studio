@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { DiffFileStatus, NodeDiffFilePatch } from '../shared/diff-types.ts'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 
 export const MAX_PATCH_BYTES = 512 * 1024
 export const MAX_PATCH_LINES = 5000
@@ -49,8 +50,9 @@ export interface CommandResult {
   timedOut?: boolean
 }
 
+// Worktree config can run programs (fsmonitor, diff drivers): never hand them Studio tokens.
 const gitEnv = (): NodeJS.ProcessEnv => ({
-  ...process.env,
+  ...auxiliaryProcessEnv(process.env),
   GIT_OPTIONAL_LOCKS: '0',
   GIT_TERMINAL_PROMPT: '0',
   LC_ALL: 'C',
@@ -113,7 +115,12 @@ export const probePrUrl = async (cwd: string): Promise<string | null> => {
         ['pr', 'view', '--json', 'url', '-q', '.url'],
         {
           cwd,
-          env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' },
+          env: {
+            ...auxiliaryProcessEnv(process.env),
+            GH_PROMPT_DISABLED: '1',
+            GIT_TERMINAL_PROMPT: '0',
+            LC_ALL: 'C',
+          },
           timeout: 3000,
           maxBuffer: 256 * 1024,
           windowsHide: true,

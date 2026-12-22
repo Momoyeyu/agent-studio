@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { BUILD_IDENTITY } from '../shared/release-channel.ts'
 import type { CliShimStatus, RuntimeSyncFailure, Task } from '../shared/types.ts'
+import { auxiliaryProcessEnv } from './auxiliary-env.ts'
 import { listCommonCliBinDirs } from './cli-bin-dirs.ts'
 
 const execFileAsync = promisify(execFile)
@@ -344,7 +345,8 @@ const discoverUserPathUncached = async (): Promise<string> => {
     try {
       const { stdout } = await execFileAsync(shell, ['-ilc', 'printf "%s" "$PATH"'], {
         timeout: 2500,
-        env: { ...process.env, HOME: home },
+        // An interactive login shell sources user rc files: no Studio tokens in its environment.
+        env: { ...auxiliaryProcessEnv(process.env), HOME: home },
       })
       loginEntries = stdout.split(delimiter).filter(Boolean)
     } catch {
