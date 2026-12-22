@@ -37,18 +37,19 @@ const handleItemKeyDown = (
     hasChildren,
     expanded,
     onKeyDown,
-    onSelect,
+    onActivate,
     onToggleExpand,
   }: Pick<
     TreeItemProps,
-    'editing' | 'hasChildren' | 'expanded' | 'onKeyDown' | 'onSelect' | 'onToggleExpand'
-  >
+    'editing' | 'hasChildren' | 'expanded' | 'onKeyDown' | 'onToggleExpand'
+  > & { onActivate: () => void }
 ) => {
+  if (e.target !== e.currentTarget) return
   onKeyDown?.(e)
   if (e.defaultPrevented || editing) return
   if (e.key === 'Enter') {
     e.preventDefault()
-    onSelect?.()
+    onActivate()
   } else if (e.key === 'ArrowRight' && hasChildren && !expanded && onToggleExpand) {
     e.preventDefault()
     onToggleExpand()
@@ -146,60 +147,74 @@ export const TreeItem = ({
   onKeyDown,
   ref,
   ...props
-}: TreeItemProps) => (
-  <div
-    {...props}
-    ref={ref}
-    role="treeitem"
-    aria-selected={selected}
-    aria-expanded={hasChildren ? expanded : undefined}
-    tabIndex={editing ? -1 : 0}
-    data-selected={selected}
-    className={cn(
-      'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2 rounded-[var(--as-radius-sm)] pr-2 text-[13.5px] outline-none transition-colors select-none',
-      'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
-      selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
-      className
-    )}
-    style={{ paddingLeft: capTreeIndent(BASE_INDENT + depth * indentStep), ...style }}
-    onClick={(e) => {
-      onClick?.(e)
-      if (!e.defaultPrevented && !editing) onSelect?.()
-    }}
-    onKeyDown={(e) =>
-      handleItemKeyDown(e, { editing, hasChildren, expanded, onKeyDown, onSelect, onToggleExpand })
-    }
-  >
-    <TreeRowDecorations depth={depth} indentStep={indentStep} dropIndicator={dropIndicator} />
-    <TreeExpandButton
-      hasChildren={hasChildren}
-      expanded={expanded}
-      onToggleExpand={onToggleExpand}
-    />
+}: TreeItemProps) => {
+  const activate = () => {
+    if (hasChildren) onToggleExpand?.()
+    onSelect?.()
+  }
 
-    {icon && <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>}
-
-    {editing ? (
-      <TreeRenameInput
-        value={editValue}
-        onChange={onEditChange}
-        onCommit={onEditCommit}
-        onCancel={onEditCancel}
+  return (
+    <div
+      {...props}
+      ref={ref}
+      role="treeitem"
+      aria-selected={selected}
+      aria-expanded={hasChildren ? expanded : undefined}
+      tabIndex={editing ? -1 : 0}
+      data-selected={selected}
+      className={cn(
+        'group relative flex h-9 min-h-[36px] cursor-default items-center gap-2 rounded-[var(--as-radius-sm)] pr-2 text-[13.5px] outline-none transition-colors select-none',
+        'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring',
+        selected ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
+        className
+      )}
+      style={{ paddingLeft: capTreeIndent(BASE_INDENT + depth * indentStep), ...style }}
+      onClick={(e) => {
+        onClick?.(e)
+        if (!e.defaultPrevented && !editing) activate()
+      }}
+      onKeyDown={(e) =>
+        handleItemKeyDown(e, {
+          editing,
+          hasChildren,
+          expanded,
+          onKeyDown,
+          onActivate: activate,
+          onToggleExpand,
+        })
+      }
+    >
+      <TreeRowDecorations depth={depth} indentStep={indentStep} dropIndicator={dropIndicator} />
+      <TreeExpandButton
+        hasChildren={hasChildren}
+        expanded={expanded}
+        onToggleExpand={onToggleExpand}
       />
-    ) : (
-      <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
-    )}
 
-    {((!editing && actions) || badge || trailing) && (
-      <span data-no-rename="" className="flex shrink-0 items-center gap-1.5">
-        {!editing && actions && (
-          <span className="hidden shrink-0 items-center group-hover:inline-flex group-has-[:focus-visible]:inline-flex">
-            {actions}
-          </span>
-        )}
-        {badge}
-        {trailing}
-      </span>
-    )}
-  </div>
-)
+      {icon && <span className="flex h-5 w-5 shrink-0 items-center justify-center">{icon}</span>}
+
+      {editing ? (
+        <TreeRenameInput
+          value={editValue}
+          onChange={onEditChange}
+          onCommit={onEditCommit}
+          onCancel={onEditCancel}
+        />
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-[13.5px]">{label}</span>
+      )}
+
+      {((!editing && actions) || badge || trailing) && (
+        <span data-no-rename="" className="flex shrink-0 items-center gap-1.5">
+          {!editing && actions && (
+            <span className="hidden shrink-0 items-center group-hover:inline-flex group-has-[:focus-visible]:inline-flex">
+              {actions}
+            </span>
+          )}
+          {badge}
+          {trailing}
+        </span>
+      )}
+    </div>
+  )
+}

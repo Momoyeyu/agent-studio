@@ -116,13 +116,17 @@ export const ProjectRow = ({
           size="sm"
           className="min-w-0 flex-1 justify-start gap-2 px-0.5 font-semibold text-inherit hover:bg-transparent"
           data-sidebar-row="project"
+          aria-expanded={expanded}
           aria-current={active ? 'true' : undefined}
           title={tooltip}
           onKeyDown={(event) => {
             if (event.key === 'ArrowRight') onOpenChange(true)
             if (event.key === 'ArrowLeft') onOpenChange(false)
           }}
-          onClick={onSelect}
+          onClick={() => {
+            onOpenChange(!expanded)
+            onSelect()
+          }}
         >
           {project ? (project.emoji ?? <FolderIcon />) : <MessagesSquare />}
           <span className="min-w-0 truncate">{name}</span>
