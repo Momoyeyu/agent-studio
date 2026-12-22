@@ -72,6 +72,8 @@ const useSettingsShortcuts = (
 export const useSettingsView = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general')
+  const [settingsVisit, setSettingsVisit] = useState(0)
+  const [archivedTaskTarget, setArchivedTaskTarget] = useState<{ taskId: string } | null>(null)
   const [settingsFormDirty, setSettingsFormDirty] = useState(false)
   const [pendingSettingsExit, setPendingSettingsExit] = useState<(() => void) | null>(null)
   const pendingSettingsExitRef = useRef<(() => void) | null>(null)
@@ -81,6 +83,8 @@ export const useSettingsView = () => {
     pendingSettingsExitRef.current = null
     setPendingSettingsExit(null)
     setSettingsSection(section)
+    setArchivedTaskTarget(null)
+    setSettingsVisit((current) => current + 1)
     setSettingsOpen(true)
   }, [])
 
@@ -106,6 +110,16 @@ export const useSettingsView = () => {
     [settingsFormDirty, closeSettings]
   )
 
+  const openArchivedTask = useCallback(
+    (taskId: string) => {
+      requestCloseSettings(() => {
+        openSettings('archived-tasks')
+        setArchivedTaskTarget({ taskId })
+      })
+    },
+    [openSettings, requestCloseSettings]
+  )
+
   const toggleSettings = useCallback(() => {
     if (settingsOpen) requestCloseSettings()
     else openSettings('general')
@@ -129,11 +143,14 @@ export const useSettingsView = () => {
     () => ({
       settingsOpen,
       settingsSection,
+      settingsVisit,
+      archivedTaskTarget,
       setSettingsSection,
       setSettingsFormDirty,
       hasPendingSettingsExit: pendingSettingsExit !== null,
       settingsGearRef,
       openSettings,
+      openArchivedTask,
       requestCloseSettings,
       toggleSettings,
       confirmSettingsExit,
@@ -142,8 +159,11 @@ export const useSettingsView = () => {
     [
       settingsOpen,
       settingsSection,
+      settingsVisit,
+      archivedTaskTarget,
       pendingSettingsExit,
       openSettings,
+      openArchivedTask,
       requestCloseSettings,
       toggleSettings,
       confirmSettingsExit,

@@ -12,6 +12,7 @@ interface WorkspaceAmbientLayerProps {
   settings: {
     settingsOpen: boolean
     requestCloseSettings: (afterClose?: () => void) => void
+    openArchivedTask: (taskId: string) => void
   }
   panels: {
     exitReportsOverlay: () => void

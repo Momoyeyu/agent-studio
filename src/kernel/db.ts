@@ -42,6 +42,7 @@ import {
   sanitizeInsertNodeSession,
 } from './db-session-guard.ts'
 import { ensureNodeSessionSegment } from './db-session-segments.ts'
+import { setTaskArchived, setTaskPinned } from './db-task-state.ts'
 import { resolveTaskStorageDir } from './paths.ts'
 import { reparentNodeInForest } from './topology-roles.ts'
 
@@ -277,19 +278,11 @@ export class StudioDb {
   }
 
   setTaskPinned(id: string, pinned: boolean): Task {
-    const now = Date.now()
-    // Allocate the next pin in the same statement so rapid or concurrent pins sort reliably.
-    const row = this.prepare(
-      `UPDATE tasks
-       SET pinned_at = CASE WHEN ? = 1
-         THEN MAX(?, COALESCE((SELECT MAX(pinned_at) + 1 FROM tasks), 0))
-         ELSE NULL END,
-         updated_at = MAX(?, updated_at + 1)
-       WHERE id = ? AND (pinned_at IS NOT NULL) != ? RETURNING *`
-    ).get(Number(pinned), now, now, id, Number(pinned)) as Row | undefined
-    const task = row ? toTask(row) : this.getTask(id)
-    if (!task) throw new Error(`Task not found: ${id}`)
-    return task
+    return setTaskPinned(this, id, pinned)
+  }
+
+  setTaskArchived(id: string, archived: boolean): Task {
+    return setTaskArchived(this, id, archived)
   }
 
   renameTask(id: string, name: string) {

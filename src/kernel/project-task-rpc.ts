@@ -74,6 +74,14 @@ export const projectTaskRoutes: Record<string, RpcHandler> = {
     if (projectId === undefined) throw new Error('project_id must be a project ID or null')
     return service.moveTask({ id: String(body.id), project_id: projectId })
   }),
+  'task.setArchived': master((body, { service }) => {
+    if (typeof body.id !== 'string' || !body.id) throw new Error('Task ID is required')
+    if (typeof body.archived !== 'boolean') throw new Error('archived must be a boolean')
+    service.assertTaskWritable(body.id)
+    const task = service.db.setTaskArchived(body.id, body.archived)
+    service.emit.tasks(task.project_id)
+    return task
+  }),
   'task.setPinned': master((body, { service }) => {
     if (typeof body.id !== 'string' || !body.id) throw new Error('Task ID is required')
     if (typeof body.pinned !== 'boolean') throw new Error('pinned must be a boolean')

@@ -41,9 +41,10 @@ describe('settings section registry', () => {
       'terminal',
       'presets',
       'recovery',
+      'archived-tasks',
       'about',
     ])
-    expect(new Set(SETTINGS_SECTION_IDS).size).toBe(6)
+    expect(new Set(SETTINGS_SECTION_IDS).size).toBe(7)
     for (const section of SETTINGS_SECTIONS) {
       expect(section.label.length).toBeGreaterThan(0)
       expect(section.subtitle.length).toBeGreaterThan(0)
@@ -62,8 +63,8 @@ describe('settings section registry', () => {
 
 describe('settings search filtering', () => {
   it('returns all sections for empty or whitespace-only queries', () => {
-    expect(filterSettingsSections('')).toHaveLength(6)
-    expect(filterSettingsSections('   ')).toHaveLength(6)
+    expect(filterSettingsSections('')).toHaveLength(7)
+    expect(filterSettingsSections('   ')).toHaveLength(7)
   })
 
   it('matches Chinese labels and case-insensitive keywords', () => {

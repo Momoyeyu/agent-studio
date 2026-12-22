@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { ToastApi } from '@/ui'
 import type { AgentNode, NodeHandoffState, NodeInteractionState } from '../../../shared/types.ts'
+import { bindCliInstallToast } from '../store-cli-install.ts'
 
 export interface UseWorkspaceToastsOptions {
   toast: ToastApi
@@ -20,6 +21,7 @@ export const useWorkspaceToasts = ({
   const notifiedHandoffsRef = useRef(new Set<string>())
   const nodesRef = useRef(nodes)
   nodesRef.current = nodes
+  useEffect(() => bindCliInstallToast(toast), [toast])
 
   useEffect(() => {
     return onInputRejected((nodeId, message) => {

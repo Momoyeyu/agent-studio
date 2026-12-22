@@ -31,7 +31,13 @@ import {
 import { bindPresetRefreshSink } from './store-presets.ts'
 import { useReportsStore } from './store-reports.ts'
 import { captureSnapshotStartRevisions } from './store-revisions.ts'
-import { useSelectionActions, useSelectionMemory, useSelectionSync } from './store-selection.ts'
+import {
+  useScopedCollection,
+  useSelectionActions,
+  useSelectionMemory,
+  useSelectionSync,
+  useTaskProjections,
+} from './store-selection.ts'
 import { applySnapshotPatch, reconcileStudioSnapshot } from './store-snapshot.ts'
 import { ensureUiSettingsLoaded, markWorkspaceHasTasks } from './ui-settings-store.ts'
 
@@ -277,41 +283,18 @@ const useStudioSubscription = ({
   }
 }
 
-const useScopedCollection = <T>(
-  items: T[],
-  scopeId: string | null,
-  matches: (item: T, scopeId: string | null) => boolean
-): T[] => {
-  const cacheRef = useRef<{ scopeId: string | null; result: T[] } | null>(null)
-  return useMemo(() => {
-    const next = items.filter((item) => matches(item, scopeId))
-    const cache = cacheRef.current
-    if (
-      cache &&
-      cache.scopeId === scopeId &&
-      cache.result.length === next.length &&
-      cache.result.every((item, index) => item === next[index])
-    ) {
-      return cache.result
-    }
-    cacheRef.current = { scopeId, result: next }
-    return next
-  }, [items, scopeId, matches])
-}
-
 const matchesProject = (task: Task, projectId: string | null) => task.project_id === projectId
 const matchesTask = (node: AgentNode, taskId: string | null) => node.task_id === taskId
 
 export const useStudioStore = () => {
   const memory = useSelectionMemory()
   const [projectSelection, setSelectedProjectId] = useState<string | null | undefined>(undefined)
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [taskSelection, setSelectedTaskId] = useState<string | null>(null)
+  const [nodeSelection, setSelectedNodeId] = useState<string | null>(null)
   const selectedTaskIdRef = useRef<string | null>(null)
-  selectedTaskIdRef.current = selectedTaskId
 
   const { pruneReportsForTasks, refreshReports, syncReportsAfterReconnect, ...reports } =
-    useReportsStore(selectedTaskId)
+    useReportsStore(taskSelection)
   const handleReconnectHydrated = useCallback(
     (tasks: Task[]) => {
       syncReportsAfterReconnect(new Set(tasks.map((task) => task.id)), selectedTaskIdRef.current)
@@ -326,7 +309,11 @@ export const useStudioStore = () => {
       onReconnectHydrated: handleReconnectHydrated,
     })
   const { ready, projects, tasks, nodes } = studio
-  const activeTask = tasks.find(({ id }) => id === selectedTaskId)
+  const { activeTasks, archivedTasks } = useTaskProjections(tasks)
+  const activeTask = activeTasks.find(({ id }) => id === taskSelection)
+  const selectedTaskId = activeTask?.id ?? null
+  const selectedNodeId = activeTask ? nodeSelection : null
+  selectedTaskIdRef.current = selectedTaskId
   const selectedProjectId = activeTask ? activeTask.project_id : (projectSelection ?? null)
 
   useEffect(() => {
@@ -337,7 +324,7 @@ export const useStudioStore = () => {
     })
   }, [ready, tasks.length])
 
-  const projectTasks = useScopedCollection(tasks, selectedProjectId, matchesProject)
+  const projectTasks = useScopedCollection(activeTasks, selectedProjectId, matchesProject)
   const taskNodes = useScopedCollection(nodes, selectedTaskId, matchesTask)
   const liveAgentCount = useMemo(
     () => nodes.reduce((count, node) => count + (isNodeLiveStatus(node) ? 1 : 0), 0),
@@ -345,14 +332,14 @@ export const useStudioStore = () => {
   )
   const selection = {
     projectId: projectSelection,
-    taskId: selectedTaskId,
-    nodeId: selectedNodeId,
+    taskId: taskSelection,
+    nodeId: nodeSelection,
     setProjectId: setSelectedProjectId,
     setTaskId: setSelectedTaskId,
     setNodeId: setSelectedNodeId,
   }
 
-  useSelectionSync(ready, projects, tasks, nodes, selection, memory)
+  useSelectionSync(ready, projects, activeTasks, nodes, selection, memory)
 
   const actions = useSelectionActions(
     collectionsRef,
@@ -376,6 +363,8 @@ export const useStudioStore = () => {
   return {
     ...studio,
     allTasks: tasks,
+    activeTasks,
+    archivedTasks,
     allNodes: nodes,
     tasks: projectTasks,
     nodes: taskNodes,

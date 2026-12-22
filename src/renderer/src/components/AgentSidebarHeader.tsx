@@ -32,7 +32,7 @@ export const AgentSidebarHeader = memo(function AgentSidebarHeader({
         <TaskSwitcher
           project={project}
           projects={store.projects}
-          tasks={store.allTasks}
+          tasks={store.activeTasks}
           task={item.task}
           attentionByTask={attentionByTask}
           onSelectTask={tree.selectTask}
