@@ -1,214 +1,230 @@
-import { FolderClosed, Plus } from 'lucide-react'
-import { memo, type RefObject, useCallback } from 'react'
-import { Button, ResizeHandle, useToast } from '@/ui'
-import type {
-  AgentNode,
-  CommandPreset,
-  NodeInteractionState,
-  Project,
-  Task,
-} from '../../../shared/types.ts'
+import { Moon, Settings2, Sun } from 'lucide-react'
+import { type KeyboardEvent, memo } from 'react'
+import { Button, IconButton, ResizeHandle } from '@/ui'
 import { api } from '../api.ts'
-import { useAgentSidebarFilter } from '../hooks/useAgentSidebarFilter.ts'
-import { useOrgTreeCollapse } from '../hooks/useOrgTreeCollapse.ts'
-import type { usePanelWidth } from '../hooks/usePanelWidth.ts'
+import { useDragScroll } from '../hooks/useDragScroll.ts'
+import type { WorkspaceTree } from '../hooks/useWorkspaceTree.ts'
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../reports-types.ts'
+import type { ProjectAttentionSummary, TaskAttentionSummary } from '../workspace-badges.ts'
 import { AgentSidebarHeader } from './AgentSidebarHeader.tsx'
-import { OrgTree } from './OrgTree.tsx'
+import { ProjectRow, TaskRow } from './SidebarRows.tsx'
+import { TaskAgents } from './TaskAgents.tsx'
+import { groupName, type TaskGroup } from './workspace-tree.ts'
+import type { WorkspaceShellProps } from './workspace-types.ts'
 
-interface AgentSidebarProps {
-  nodes: AgentNode[]
-  presets: CommandPreset[]
-  interactionsByNode: Record<string, NodeInteractionState>
-  selectedNodeId: string | null
-  project: Project | null
-  task: Task | null
-  panel: ReturnType<typeof usePanelWidth>
-  minWidth: number
-  maxWidth: number
-  searchOpen: boolean
-  onSearchOpenChange: (open: boolean) => void
-  searchInputRef: RefObject<HTMLInputElement | null>
-  onCollapseSidebar: () => void
-  isMac: boolean
-  onSelectNode: (nodeId: string) => void
-  onRecruitNode: (node: AgentNode) => void
-  onRecruitTopLevel: (task: Task) => void
-  onOpenNodeSettings: (node: AgentNode) => void
-  onHandoffNode: (node: AgentNode) => void
-  onDeleteNode: (node: AgentNode) => void
-  onNewProject: () => void
-  onNewTask: () => void
-  onError: (err: unknown) => void
+interface AgentSidebarProps
+  extends Pick<
+    WorkspaceShellProps,
+    'store' | 'panels' | 'dialogs' | 'settings' | 'theme' | 'actions'
+  > {
+  tree: WorkspaceTree
+  showSkillDot: boolean
+  attentionByProject: ReadonlyMap<string | null, ProjectAttentionSummary>
+  attentionByTask: ReadonlyMap<string, TaskAttentionSummary>
 }
 
-const SidebarEmptyPrompt = ({
-  project,
-  onNewProject,
-  onNewTask,
-}: {
-  project: Project | null
-  onNewProject: () => void
-  onNewTask: () => void
-}) => (
-  <div className="flex flex-1 flex-col items-center justify-center gap-3.5 px-6 py-8 text-center">
-    <div className="flex h-11 w-11 items-center justify-center rounded-[var(--as-radius-md)] border border-line bg-elevated text-muted">
-      <FolderClosed size={20} strokeWidth={1.75} />
-    </div>
-    <div className="space-y-1.5">
-      <p className="text-[14px] font-medium text-ink">还没有任务</p>
-      <p className="text-[13px] leading-relaxed text-muted">
-        {project ? '创建任务以组建 Agent 团队' : '直接创建独立任务，或选择一个项目'}
-      </p>
-    </div>
-    <Button variant="secondary" size="sm" onClick={onNewTask}>
-      <Plus />
-      新建任务
+const SidebarFooter = ({
+  theme,
+  settings,
+  showSkillDot,
+}: Pick<AgentSidebarProps, 'theme' | 'settings' | 'showSkillDot'>) => (
+  <div className="flex shrink-0 items-center gap-1 border-t border-line px-2 py-2">
+    <Button
+      ref={settings.settingsGearRef}
+      variant="ghost"
+      size="sm"
+      className="min-w-0 flex-1 justify-start gap-2 px-2.5"
+      title={api.platform === 'darwin' ? '设置（⌘,）' : '设置（Ctrl+,）'}
+      aria-expanded={settings.settingsOpen}
+      onClick={settings.toggleSettings}
+    >
+      <Settings2 /> 设置
+      {showSkillDot && (
+        <span className="h-2 w-2 rounded-full bg-warning" title="Skill / CLI 自动更新需处理" />
+      )}
     </Button>
-    {!project && (
-      <Button variant="ghost" size="sm" onClick={onNewProject}>
-        新建项目
-      </Button>
-    )}
+    <IconButton
+      size="sm"
+      tooltip={theme.theme === 'dark' ? '切换为浅色模式' : '切换为深色模式'}
+      tooltipSide="top"
+      onClick={theme.toggleTheme}
+    >
+      {theme.theme === 'dark' ? <Sun /> : <Moon />}
+    </IconButton>
   </div>
 )
 
-type SidebarTaskContentProps = Pick<
-  AgentSidebarProps,
-  | 'nodes'
-  | 'presets'
-  | 'interactionsByNode'
-  | 'selectedNodeId'
-  | 'searchOpen'
-  | 'onSearchOpenChange'
-  | 'searchInputRef'
-  | 'onCollapseSidebar'
-  | 'isMac'
-  | 'onSelectNode'
-  | 'onRecruitNode'
-  | 'onRecruitTopLevel'
-  | 'onOpenNodeSettings'
-  | 'onHandoffNode'
-  | 'onDeleteNode'
-  | 'onError'
-> & {
-  task: Task
+const navigateRows = (event: KeyboardEvent<HTMLElement>) => {
+  const target = event.target
+  if (!(target instanceof HTMLElement) || !target.hasAttribute('data-sidebar-row')) return
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  const rows = Array.from(
+    event.currentTarget.querySelectorAll<HTMLElement>('[data-sidebar-row]:not(:disabled)')
+  )
+  const next = rows.indexOf(target) + (event.key === 'ArrowDown' ? 1 : -1)
+  event.preventDefault()
+  rows[next]?.focus()
 }
 
-const SidebarTaskContent = ({
-  nodes,
-  presets,
-  interactionsByNode,
-  selectedNodeId,
-  task,
-  searchOpen,
-  onSearchOpenChange,
-  searchInputRef,
-  onCollapseSidebar,
-  isMac,
-  onSelectNode,
-  onRecruitNode,
-  onRecruitTopLevel,
-  onOpenNodeSettings,
-  onHandoffNode,
-  onDeleteNode,
-  onError,
-}: SidebarTaskContentProps) => {
-  const toast = useToast()
-  const taskId = task.id
-  const { query, setQuery, attentionOnly, toggleAttention, filter, clearFilter } =
-    useAgentSidebarFilter(taskId, nodes, presets, interactionsByNode)
-  const collapse = useOrgTreeCollapse(taskId, nodes, interactionsByNode)
+interface SidebarGroupProps
+  extends Pick<
+    AgentSidebarProps,
+    'store' | 'dialogs' | 'actions' | 'attentionByTask' | 'attentionByProject'
+  > {
+  group: TaskGroup
+  tree: WorkspaceTree
+}
 
-  const handleMove = useCallback(
-    async (node: AgentNode, target: AgentNode | null) => {
-      await api.moveNode(node.task_id, node.id, target ? target.id : null)
-      if (!target) {
-        toast.success(`已将 ${node.name} 提升为顶层节点`)
-      } else {
-        toast.success(`已将 ${node.name} 移至 ${target.name} 下`)
-      }
-    },
-    [toast]
-  )
-  const handleRename = useCallback(async (node: AgentNode, name: string) => {
-    await api.renameNode(node.task_id, node.id, name)
-  }, [])
-  const handleRestart = useCallback(
-    (node: AgentNode) => void api.restartNode(node.task_id, node.id).catch(onError),
-    [onError]
-  )
+const SidebarGroup = ({
+  group: { project, tasks },
+  tree,
+  store,
+  dialogs,
+  actions,
+  attentionByProject,
+  attentionByTask,
+}: SidebarGroupProps) => {
+  const id = project?.id ?? null
+  const active = id === store.selectedProjectId
+  const disclosure = tree.groupDisclosure(id)
+  const open = disclosure.expanded
+  const { drag } = tree
+  const dropTarget = drag.hovered === id
 
   return (
-    <>
-      <AgentSidebarHeader
-        totalCount={nodes.length}
-        matchCount={filter.matchCount}
-        filterActive={filter.active}
-        query={query}
-        onQueryChange={setQuery}
-        searchOpen={searchOpen}
-        onSearchOpenChange={onSearchOpenChange}
-        searchInputRef={searchInputRef}
-        attentionOnly={attentionOnly}
-        onToggleAttention={toggleAttention}
-        allCollapsed={collapse.allCollapsed}
-        hasParents={collapse.hasParents}
-        onToggleAllCollapse={collapse.toggleAllCollapse}
-        onCollapseSidebar={onCollapseSidebar}
-        onRecruitTopLevel={() => onRecruitTopLevel(task)}
-        isMac={isMac}
+    <section
+      aria-label={groupName(project)}
+      data-project-id={id ?? ''}
+      data-task-drop-target={dropTarget || undefined}
+      {...drag.dropProps(project)}
+      className="space-y-0.5 rounded-as-sm data-[task-drop-target=true]:bg-accent/5"
+    >
+      <ProjectRow
+        project={project}
+        active={active}
+        attention={attentionByProject.get(id)}
+        {...disclosure}
+        dropTarget={dropTarget}
+        onSelect={() => {
+          disclosure.onOpenChange(true)
+          actions.selectProject(project)
+        }}
+        dialogs={dialogs}
       />
-      <OrgTree
-        nodes={nodes}
-        presets={presets}
-        interactionsByNode={interactionsByNode}
-        rootNodeId={task.root_node_id}
-        selectedNodeId={selectedNodeId}
-        filter={filter}
-        collapsed={collapse.collapsed}
-        expandNode={collapse.expandNode}
-        toggleCollapse={collapse.toggleCollapse}
-        onClearFilter={clearFilter}
-        onSelect={onSelectNode}
-        onRecruit={onRecruitNode}
-        onOpenSettings={onOpenNodeSettings}
-        onHandoffNode={onHandoffNode}
-        onRename={handleRename}
-        onMove={handleMove}
-        onRestart={handleRestart}
-        onDelete={onDeleteNode}
-      />
-    </>
+      {open && tasks.length === 0 && (active || !project) && !tree.query.trim() && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => dialogs.openTaskInProject(id)}
+          className="ml-10 h-7 px-2 text-[12px] font-normal text-muted"
+        >
+          {dropTarget ? '松开移入任务' : '新建任务或拖到这里'}
+        </Button>
+      )}
+      {open &&
+        tasks.map((item) => {
+          const { task, nodes } = item
+          const branch = tree.taskDisclosure(item)
+          return (
+            <div key={task.id}>
+              <TaskRow
+                item={item}
+                active={task.id === store.selectedTaskId}
+                attention={attentionByTask.get(task.id)}
+                {...branch}
+                onSelect={() => {
+                  store.setSelectedTaskId(task.id)
+                  if (nodes.length > 1) branch.onOpenChange(true)
+                }}
+                dialogs={dialogs}
+                drag={drag}
+              />
+              {branch.expanded && (
+                <TaskAgents
+                  item={item}
+                  store={store}
+                  dialogs={dialogs}
+                  onError={actions.reportError}
+                />
+              )}
+            </div>
+          )
+        })}
+    </section>
   )
 }
 
-export const AgentSidebar = memo(function AgentSidebar(props: AgentSidebarProps) {
-  const { task, project, panel, minWidth, maxWidth, onCollapseSidebar, onNewProject, onNewTask } =
-    props
+export const AgentSidebar = memo(function AgentSidebar({
+  tree,
+  panels,
+  store,
+  dialogs,
+  settings,
+  theme,
+  showSkillDot,
+  actions,
+  attentionByProject,
+  attentionByTask,
+}: AgentSidebarProps) {
+  const panel = panels.sidebar
+  const scrollProps = useDragScroll(tree.drag.draggingId !== null)
 
   return (
     <aside
-      className="relative flex shrink-0 flex-col border-r border-line bg-panel"
+      aria-label="工作区侧栏"
+      hidden={settings.settingsOpen}
+      inert={settings.settingsOpen}
+      className="@container/sidebar relative flex shrink-0 flex-col border-r border-line bg-panel"
       style={{ width: panel.width }}
     >
-      <div className="as-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pb-3">
-        {task ? (
-          <SidebarTaskContent {...props} task={task} />
-        ) : (
-          <SidebarEmptyPrompt project={project} onNewProject={onNewProject} onNewTask={onNewTask} />
+      <AgentSidebarHeader
+        query={tree.query}
+        onQueryChange={tree.setQuery}
+        searchOpen={panels.sidebarSearchOpen}
+        onSearchOpenChange={panels.setSidebarSearchOpen}
+        searchInputRef={panels.sidebarSearchInputRef}
+        onNewProject={dialogs.openProject}
+        onNewTask={dialogs.openTask}
+      />
+      <nav
+        aria-label="项目和任务"
+        ref={tree.list}
+        {...scrollProps}
+        onKeyDown={navigateRows}
+        className="as-scroll min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pt-1 pb-3"
+      >
+        {tree.groups.map((group) => (
+          <SidebarGroup
+            key={group.project?.id ?? ''}
+            group={group}
+            tree={tree}
+            store={store}
+            dialogs={dialogs}
+            actions={actions}
+            attentionByProject={attentionByProject}
+            attentionByTask={attentionByTask}
+          />
+        ))}
+        {tree.groups.length === 0 && (
+          <div className="px-1 py-6 text-center text-[13px] text-muted">
+            <p>没有匹配的项目、任务或 Agent</p>
+            <Button size="sm" variant="ghost" onClick={() => tree.setQuery('')}>
+              清空搜索
+            </Button>
+          </div>
         )}
-      </div>
-
+      </nav>
+      <SidebarFooter theme={theme} settings={settings} showSkillDot={showSkillDot} />
       <ResizeHandle
         side="right"
         label="调整侧栏宽度（双击折叠）"
         value={panel.width}
-        min={minWidth}
-        max={maxWidth}
+        min={SIDEBAR_MIN_WIDTH}
+        max={SIDEBAR_MAX_WIDTH}
         resizing={panel.resizing}
         onResizeStart={panel.startResize}
         onChange={panel.setWidth}
-        onReset={onCollapseSidebar}
+        onReset={panels.collapseSidebar}
       />
     </aside>
   )

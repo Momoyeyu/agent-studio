@@ -50,7 +50,7 @@ interface TaskSwitcherProps {
   onDeleteTask: (taskId: string) => void
 }
 
-const TaskStatusIndicator = ({ summary }: { summary: TaskAttentionSummary | undefined }) => {
+export const TaskStatusIndicator = ({ summary }: { summary: TaskAttentionSummary | undefined }) => {
   if (!summary) return null
   const status = resolveAggregateStatus(summary)
   if (!status) return null

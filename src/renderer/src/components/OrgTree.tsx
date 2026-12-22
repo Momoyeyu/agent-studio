@@ -40,13 +40,11 @@ const useOrgTreeIndex = (nodes: AgentNode[], rootNodeId: string | undefined) => 
 
 const RootDropZone = ({
   active,
-  dragging,
   onHover,
   onLeave,
   onDrop,
 }: {
   active: boolean
-  dragging: boolean
   onHover: (event: React.DragEvent) => void
   onLeave: (event: React.DragEvent) => void
   onDrop: (event: React.DragEvent) => void
@@ -57,8 +55,7 @@ const RootDropZone = ({
     onDragLeave={onLeave}
     onDrop={onDrop}
     className={cn(
-      'relative mx-2 flex min-h-[56px] flex-1 items-center justify-center rounded transition-colors',
-      dragging && 'border border-dashed border-line/70',
+      'relative mx-2 flex min-h-[56px] items-center justify-center rounded border border-dashed border-line/70 transition-colors',
       active && 'bg-accent-soft/70 ring-1 ring-accent'
     )}
   >
@@ -195,7 +192,7 @@ export const OrgTree = memo(function OrgTree({
   const isRootDropActive = dragEnabled && drag.dropTarget?.kind === 'root'
 
   return (
-    <div className="@container/org flex min-h-full flex-col">
+    <div className="@container/org flex flex-col">
       <div
         ref={rename.treeRef}
         role="tree"
@@ -204,13 +201,14 @@ export const OrgTree = memo(function OrgTree({
       >
         {index.roots.map((root) => renderTreeBranch(root, 0, '/', branchCtx))}
       </div>
-      <RootDropZone
-        dragging={isDragging}
-        active={isRootDropActive}
-        onHover={(e) => dragEnabled && drag.handlers.hoverRootZone(e)}
-        onLeave={(e) => dragEnabled && drag.handlers.leaveDrag(null, e)}
-        onDrop={(e) => dragEnabled && drag.handlers.dropRootZone(e)}
-      />
+      {isDragging && (
+        <RootDropZone
+          active={isRootDropActive}
+          onHover={(e) => dragEnabled && drag.handlers.hoverRootZone(e)}
+          onLeave={(e) => dragEnabled && drag.handlers.leaveDrag(null, e)}
+          onDrop={(e) => dragEnabled && drag.handlers.dropRootZone(e)}
+        />
+      )}
     </div>
   )
 })

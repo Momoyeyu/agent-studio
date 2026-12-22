@@ -37,6 +37,7 @@ export const WorkspaceHeader = ({
         unreadReportsCount={unreadReportsCount}
         onCloseSettings={actions.closeSettings}
         onToggleSidebar={panels.toggleSidebar}
+        onSearch={panels.openSidebarSearch}
         onSelectTask={store.setSelectedTaskId}
         onNewTask={dialogs.openTask}
         onRenameTask={dialogs.setRenameTaskId}
