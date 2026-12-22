@@ -7,6 +7,7 @@ import type { AgentNode } from '../../../shared/types.ts'
 import { api } from '../api.ts'
 import type { TerminalImeContextHandle } from './ime-context.ts'
 import { TERMINAL_FONT_FAMILY } from './terminal-font.ts'
+import { dropRepeatedIdleFrames } from './terminal-idle-frames.ts'
 import {
   applyKittyKeyboardPop,
   applyKittyKeyboardPush,
@@ -57,6 +58,7 @@ export interface TerminalSession {
   savedViewportY: number
   recoveryResetPending: boolean
   shouldDeferReset: (() => boolean) | null
+  lastIdleFrame: string | null
 }
 
 export const MAX_CACHED_SESSIONS = 6
@@ -186,8 +188,12 @@ export const createTerminalSession = (nodeId: string, isLive: boolean): Terminal
     savedViewportY: 0,
     recoveryResetPending: false,
     shouldDeferReset: null,
+    lastIdleFrame: null,
   }
   registerKittyParserHandlers(session)
+  term.onResize(() => {
+    session.lastIdleFrame = null
+  })
   return session
 }
 
@@ -201,6 +207,7 @@ export const resetTerminalSessionState = (session: TerminalSession) => {
   session.wasAtBottom = true
   session.savedViewportY = 0
   session.recoveryResetPending = false
+  session.lastIdleFrame = null
 }
 
 // Keep the current frame on screen until hydrateTerminalSession paints the fresh snapshot.
@@ -211,6 +218,7 @@ export const resetForRehydrate = (session: TerminalSession) => {
   session.consumedCharOffset = 0
   cancelPendingWrites(session)
   session.recoveryResetPending = false
+  session.lastIdleFrame = null
 }
 
 export const syncSessionBoot = (session: TerminalSession, bootId: string | undefined): boolean => {
@@ -234,7 +242,10 @@ const writeBatch = (session: TerminalSession, batch: string) => {
     session,
     batch,
     () => resetTerminalSessionState(session),
-    (data) => session.term.write(data)
+    (data) => {
+      const kept = dropRepeatedIdleFrames(session, data)
+      if (kept) session.term.write(kept)
+    }
   )
 }
 
