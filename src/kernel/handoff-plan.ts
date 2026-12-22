@@ -7,7 +7,6 @@ import type {
   CommandPreset,
   HandoffNodeInput,
   PermissionMode,
-  StudioMessage,
   Task,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
@@ -17,6 +16,9 @@ import {
   toHandoffPromptPath,
   validateHandoffRequest,
 } from './handoff.ts'
+import type { HandoffContext } from './handoff-brief.ts'
+import { getHandoffContext } from './handoff-context.ts'
+import { extractTranscriptDigest } from './handoff-transcript.ts'
 import { resolveDirectory } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
@@ -37,7 +39,8 @@ export interface HandoffPlan {
   shouldStart: boolean
   prevMeta: PresetMetadata
   prevSessionId: string | null
-  prevMessages: StudioMessage[]
+  callerId?: string | null
+  waiting?: HandoffContext['waiting']
   prevLog: { path: string; bytes: number }
   prevHistory: string
   prevLabel: string
@@ -57,6 +60,7 @@ export interface HandoffArtifacts {
   handoffFilePath: string | null
   promptFilePath: string | null
   frozenTerminalPath: string | null
+  context?: HandoffContext
 }
 
 export const EMPTY_HANDOFF_ARTIFACTS: HandoffArtifacts = {
@@ -68,6 +72,7 @@ export const EMPTY_HANDOFF_ARTIFACTS: HandoffArtifacts = {
 interface PlanDeps {
   db: StudioDb
   pty: PtyManager
+  getInteraction?: (nodeId: string) => HandoffContext['waiting']
   resolvePresetId: (
     presets: CommandPreset[],
     presetRef: string | null | undefined,
@@ -132,7 +137,8 @@ export const planHandoff = (
   input: HandoffNodeInput,
   task: Task,
   prevNode: AgentNode,
-  handoff: boolean
+  handoff: boolean,
+  callerId?: string | null
 ): HandoffPlan => {
   const { db, pty } = deps
   const requestedCwd = input.cwd?.trim() ? resolveDirectory(input.cwd, prevNode.cwd) : prevNode.cwd
@@ -144,7 +150,11 @@ export const planHandoff = (
   const prevSessionId =
     prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
   const prevLog = pty.getLogFileInfo(prevNode)
-  const prevMessages = db.listMessages(task.id, prevNode.id)
+  const hasMessages = Boolean(
+    db
+      .prepare('SELECT 1 FROM messages WHERE task_id = ? AND to_node_id = ? LIMIT 1')
+      .get(task.id, prevNode.id)
+  )
 
   const rawStartupCmd = input.startup_command?.trim() || null
   let nextStartupCmd = rawStartupCmd
@@ -182,7 +192,7 @@ export const planHandoff = (
     previousStartupCommand: prevNode.startup_command,
     previousSessionId: prevSessionId,
     previousHasLog: prevLog.bytes > 0,
-    previousHasMessages: prevMessages.length > 0,
+    previousHasMessages: hasMessages,
     allowEmptyPredecessor: changesCwd && prevNode.status === 'stopped' && !prevSessionId,
     nextPresetId,
     nextBrand: nextMeta.brand,
@@ -197,7 +207,8 @@ export const planHandoff = (
     shouldStart: handoff || input.restart !== false,
     prevMeta,
     prevSessionId,
-    prevMessages,
+    callerId,
+    waiting: handoff ? deps.getInteraction?.(prevNode.id) : null,
     prevLog,
     prevHistory: handoff ? pty.getHistory(prevNode) : '',
     prevLabel: cliLabel(prevMeta, prevNode.model),
@@ -222,36 +233,51 @@ export const writeHandoffArtifact = (
 ): HandoffArtifacts => {
   const { db, pty } = deps
   const { prevNode, task } = plan
-  const nodeNamesById = new Map(db.listNodes(task.id).map((n) => [n.id, n.name]))
-  const artifact = createHandoffArtifact({
-    task,
-    nodeId: prevNode.id,
-    nodeName: prevNode.name,
-    nodeRole: prevNode.role,
-    previousCliLabel: plan.prevLabel,
-    previousBrand: plan.prevMeta.brand,
-    previousSessionId: sessionId,
-    nextCliLabel: plan.nextLabel,
+  const digest = extractTranscriptDigest({
+    brand: plan.prevMeta.brand,
     transcriptPaths: transcripts,
-    terminalRawHistory: plan.prevHistory || pty.getHistory(prevNode),
-    handoffNote: plan.note,
-    recentStudioMessages: plan.prevMessages.slice(-5).map((m) => ({
-      from: m.from_node_id ? (nodeNamesById.get(m.from_node_id) ?? m.from_node_id) : 'system',
-      kind: m.kind,
-      body: m.body,
-    })),
+    sessionId,
   })
-  const relativePath = relative(plan.nextCwd, artifact.handoffFilePath)
-  const insideCwd =
-    relativePath &&
-    !isAbsolute(relativePath) &&
-    relativePath !== '..' &&
-    !relativePath.startsWith(`..${sep}`)
-  const promptPath = insideCwd ? relativePath : artifact.handoffFilePath
-  return {
-    handoffFilePath: artifact.handoffFilePath,
-    promptFilePath: toHandoffPromptPath(promptPath),
-    frozenTerminalPath: artifact.frozenTerminalPath,
+  const context: HandoffContext = {
+    ...getHandoffContext(db, prevNode, plan.nextCwd, plan.callerId),
+    waiting: plan.waiting,
+    turns: digest.turns,
+    sampled: digest.sampled,
+  }
+  try {
+    const artifact = createHandoffArtifact(
+      {
+        task,
+        nodeId: prevNode.id,
+        nodeName: prevNode.name,
+        nodeRole: prevNode.role,
+        previousCliLabel: plan.prevLabel,
+        previousBrand: plan.prevMeta.brand,
+        previousSessionId: sessionId,
+        nextCliLabel: plan.nextLabel,
+        transcriptPaths: transcripts,
+        terminalRawHistory: plan.prevHistory || pty.getHistory(prevNode),
+        handoffNote: plan.note,
+        context,
+      },
+      digest
+    )
+    const relativePath = relative(plan.nextCwd, artifact.handoffFilePath)
+    const insideCwd =
+      relativePath &&
+      !isAbsolute(relativePath) &&
+      relativePath !== '..' &&
+      !relativePath.startsWith(`..${sep}`)
+    const promptPath = insideCwd ? relativePath : artifact.handoffFilePath
+    return {
+      handoffFilePath: artifact.handoffFilePath,
+      promptFilePath: toHandoffPromptPath(promptPath),
+      frozenTerminalPath: artifact.frozenTerminalPath,
+      context,
+    }
+  } catch {
+    // A read-only task directory must not strand the stopped predecessor.
+    return { ...EMPTY_HANDOFF_ARTIFACTS, context }
   }
 }
 
@@ -277,6 +303,7 @@ export const buildNodeHandoffPrompt = (
     handoffNote: plan.note,
     handoffFilePath: artifacts.promptFilePath,
     frozenTerminalPath: artifacts.frozenTerminalPath,
+    context: artifacts.context,
   })
 
 export const handoffWorkspace = (plan: HandoffPlan) => ({
