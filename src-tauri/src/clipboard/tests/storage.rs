@@ -4,9 +4,8 @@ use std::time::{Duration, Instant};
 use super::{fixed_time, TempDir};
 use crate::clipboard::snapshot::{storage_dir_from_snapshot, SnapshotRoots};
 use crate::clipboard::{
-    is_managed_clipboard_image_path, legacy_project_root, persist_clipboard_image,
-    read_managed_clipboard_image_preview, schedule_unused_clipboard_image_cleanup,
-    CLIPBOARD_PREVIEW_MAX_BYTES,
+    legacy_project_root, persist_clipboard_image, read_managed_clipboard_image_preview,
+    schedule_unused_clipboard_image_cleanup, CLIPBOARD_PREVIEW_MAX_BYTES,
 };
 use crate::release_channel::{resolve_studio_home, ReleaseChannel, ReleaseIdentity};
 
@@ -134,64 +133,48 @@ fn persists_into_home_or_custom_storage_without_gitignore_or_relative_path() {
 
 #[test]
 fn legacy_project_root_requires_agent_studio_tasks_id_under_non_root() {
-    let stable_home = Path::new("/home/dev/.agent-studio");
+    // A leading slash alone is drive-relative on Windows. The caller passes
+    // absolute storage directories to legacy_project_root on every platform.
+    let root = Path::new(if cfg!(windows) { "C:/" } else { "/" });
+    let repo = root.join("repo");
+    let home = root.join("home/dev");
+    let stable_home = home.join(".agent-studio");
     assert_eq!(
-        legacy_project_root(
-            Path::new("/repo/.agent-studio/tasks/t-1"),
-            "t-1",
-            stable_home
-        ),
-        Some(Path::new("/repo"))
+        legacy_project_root(&repo.join(".agent-studio/tasks/t-1"), "t-1", &stable_home),
+        Some(repo.as_path())
     );
     assert_eq!(
-        legacy_project_root(
-            Path::new("/repo/.agent-studio/tasks/t-2"),
-            "t-1",
-            stable_home
-        ),
+        legacy_project_root(&repo.join(".agent-studio/tasks/t-2"), "t-1", &stable_home),
         None
     );
+    let central_task = stable_home.join("tasks/t-1");
     assert_eq!(
-        legacy_project_root(
-            Path::new("/home/dev/.agent-studio/tasks/t-1"),
-            "t-1",
-            stable_home
-        ),
+        legacy_project_root(&central_task, "t-1", &stable_home),
         None,
-        "Stable's own home is centralized storage, not a legacy project root"
+        "Stable's own home is centralized storage"
     );
     assert_eq!(
-        legacy_project_root(
-            Path::new("/home/dev/.agent-studio/tasks/t-1"),
-            "t-1",
-            Path::new("/home/dev/./.agent-studio/")
-        ),
+        legacy_project_root(&central_task, "t-1", &home.join("./.agent-studio/")),
         None,
         "home comparison is lexical-normalized"
     );
+    let custom = root.join("srv/.agent-studio");
     assert_eq!(
-        legacy_project_root(
-            Path::new("/srv/.agent-studio/tasks/t-1"),
-            "t-1",
-            Path::new("/srv/.agent-studio")
-        ),
+        legacy_project_root(&custom.join("tasks/t-1"), "t-1", &custom),
         None,
         "custom AGENT_STUDIO_HOME ending in .agent-studio is centralized storage"
     );
+    let beta = home.join(".agent-studio-beta");
     assert_eq!(
-        legacy_project_root(
-            Path::new("/home/dev/.agent-studio-beta/tasks/t-1"),
-            "t-1",
-            Path::new("/home/dev/.agent-studio-beta")
-        ),
+        legacy_project_root(&beta.join("tasks/t-1"), "t-1", &beta),
         None
     );
     assert_eq!(
-        legacy_project_root(Path::new("/home/dev/tasks/t-1"), "t-1", stable_home),
+        legacy_project_root(&home.join("tasks/t-1"), "t-1", &stable_home),
         None
     );
     assert_eq!(
-        legacy_project_root(Path::new("/.agent-studio/tasks/t-1"), "t-1", stable_home),
+        legacy_project_root(&root.join(".agent-studio/tasks/t-1"), "t-1", &stable_home),
         None,
         "filesystem root is never a project root"
     );
@@ -200,6 +183,8 @@ fn legacy_project_root_requires_agent_studio_tasks_id_under_non_root() {
 #[cfg(unix)]
 #[test]
 fn managed_path_scope_tracks_stable_beta_and_custom_homes() {
+    use crate::clipboard::is_managed_clipboard_image_path;
+
     let temp = Path::new("/var/tmp/clip");
     let os_home = Path::new("/home/dev");
     let stable = preset_home(ReleaseChannel::Stable, None, os_home);

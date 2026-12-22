@@ -161,7 +161,7 @@ fn is_legacy_kernel_process(
     {
         let _ = (timeouts, registration_mtime);
         let probe = win_cmdline::native::NativeProbe::open(pid);
-        return win_cmdline::verify_legacy_kernel(
+        win_cmdline::verify_legacy_kernel(
             pid,
             std::process::id(),
             remaining,
@@ -169,7 +169,7 @@ fn is_legacy_kernel_process(
             |_| probe.check_image(),
             |_| probe.read_command_line(),
             run_powershell_probe,
-        );
+        )
     }
     #[cfg(not(windows))]
     {

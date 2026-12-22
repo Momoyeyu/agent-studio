@@ -92,9 +92,27 @@ pub fn is_executable_file_path(file_path: &str) -> bool {
     EXECUTABLE_FILE_EXTENSIONS.contains(&&base_name[dot_index..])
 }
 
+// Some URL parsers leave the historical drive separator intact. Only a
+// leading drive segment in a local file URL is eligible for conversion.
+#[cfg(any(windows, test))]
+fn normalize_windows_file_drive(mut parsed: Url) -> Url {
+    let path = parsed.path();
+    if parsed.scheme() == "file"
+        && parsed.host_str().is_none()
+        && matches!(path.as_bytes(), [b'/', drive, b'|', b'/', ..] if drive.is_ascii_alphabetic())
+    {
+        let mut normalized = path.to_string();
+        normalized.replace_range(2..3, ":");
+        parsed.set_path(&normalized);
+    }
+    parsed
+}
+
 pub fn file_url_to_local_path(href: &str) -> Option<PathBuf> {
-    // `url` already normalizes WHATWG `file:///C|/...` to `C:` during parsing.
-    Url::parse(href).ok()?.to_file_path().ok()
+    let parsed = Url::parse(href).ok()?;
+    #[cfg(windows)]
+    let parsed = normalize_windows_file_drive(parsed);
+    parsed.to_file_path().ok()
 }
 
 static OPENER_QUEUE: OnceLock<Option<mpsc::SyncSender<String>>> = OnceLock::new();

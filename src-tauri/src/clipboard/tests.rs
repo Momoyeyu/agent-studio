@@ -124,7 +124,10 @@ fn persists_into_legacy_storage_and_ensures_gitignore() {
             .expect("name"),
     );
     assert!(result.has_image);
-    assert_eq!(result.file_path.as_deref(), expected_path.to_str());
+    assert_eq!(
+        result.file_path.as_deref().map(Path::new),
+        Some(expected_path.as_path())
+    );
     assert!(result.relative_path.as_deref().is_some_and(|rel| rel
         .starts_with(".agent-studio/tasks/t-123/clipboard/")
         && !rel.contains('\\')));
