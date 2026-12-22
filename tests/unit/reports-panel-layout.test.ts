@@ -19,6 +19,7 @@ import {
   type UserReport,
 } from '../../src/renderer/src/reports-types.ts'
 import { resolveDiffDrawerLayout } from '../../src/renderer/src/workspace-drawers.ts'
+import { getSidebarWidths } from '../../src/renderer/src/workspace-sidebars.ts'
 
 const report = (id: string, taskId: string, createdAt: number): UserReport =>
   ({
@@ -51,6 +52,44 @@ describe('reports scope and overlay layout', () => {
       compact: false,
     })
     expect(getReportsStageSpacerWidth(true, 'overlay', 360)).toBe(360)
+  })
+
+  it('fits two independently visible sidebars, reports and terminal at 960px', () => {
+    const viewport = 960
+    const { sidebarWidth, agentSidebarWidth } = getSidebarWidths(viewport, 276, 248)
+    expect(sidebarWidth).toBeGreaterThanOrEqual(220)
+    expect(agentSidebarWidth).toBeGreaterThanOrEqual(200)
+    const sidebars = sidebarWidth + agentSidebarWidth
+    const stage = viewport - sidebars
+    const dockedWidth = getReportsWidthLimits(stage, 'docked').max
+    expect(dockedWidth).toBeGreaterThanOrEqual(280)
+    expect(resolveDiffDrawerLayout(stage, dockedWidth, viewport)).toEqual({
+      overlay: true,
+      width: stage,
+      compact: true,
+    })
+    const stageFor = (reportsMode: ReportsPanelMode) =>
+      getStageWidth({
+        workspaceWidth: viewport,
+        sidebarWidth: sidebars,
+        reportsOpen: true,
+        reportsMode,
+        dockedWidth,
+      })
+    expect(stageFor('docked')).toBeGreaterThanOrEqual(220)
+    expect(stageFor('overlay')).toBe(stageFor('docked'))
+    expect(getSidebarWidths(viewport, 0, 248)).toMatchObject({
+      sidebarWidth: 0,
+      agentSidebarWidth: 248,
+    })
+    expect(getSidebarWidths(viewport, 276, 0)).toMatchObject({
+      sidebarWidth: 276,
+      agentSidebarWidth: 0,
+    })
+    expect(getSidebarWidths(1440, 440, 440)).toMatchObject({
+      sidebarWidth: 440,
+      agentSidebarWidth: 440,
+    })
   })
 
   it('merges project reports chronologically and parses persisted scope', () => {
