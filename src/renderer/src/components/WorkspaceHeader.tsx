@@ -1,3 +1,4 @@
+import { api } from '../api.ts'
 import type { TaskAttentionSummary } from '../workspace-badges.ts'
 import { AppHeader } from './AppHeader.tsx'
 import { RecoveryBanner } from './RecoveryBanner.tsx'
@@ -25,8 +26,12 @@ export const WorkspaceHeader = ({
         settingsOpen={settings.settingsOpen}
         sidebarOpen={panels.sidebarOpen}
         sidebarWidth={panels.sidebar.width}
+        agentSidebarOpen={panels.agentSidebarOpen}
+        agentSidebarVisible={panels.agentSidebarVisible}
+        agentSidebarWidth={panels.agentSidebar.width}
         project={project}
-        tasks={store.tasks}
+        projects={store.projects}
+        tasks={store.allTasks}
         task={task}
         attentionByTask={attentionByTask}
         node={node}
@@ -37,9 +42,16 @@ export const WorkspaceHeader = ({
         unreadReportsCount={unreadReportsCount}
         onCloseSettings={actions.closeSettings}
         onToggleSidebar={panels.toggleSidebar}
+        onToggleAgentSidebar={panels.toggleAgentSidebar}
         onSearch={panels.openSidebarSearch}
         onSelectTask={store.setSelectedTaskId}
         onNewTask={dialogs.openTask}
+        onRecruitRoot={dialogs.setRecruitRootTask}
+        onSetTaskPinned={(id, pinned) =>
+          void api.setTaskPinned({ id, pinned }).catch(actions.reportError)
+        }
+        settingsGearRef={settings.settingsGearRef}
+        onToggleSettings={settings.toggleSettings}
         onRenameTask={dialogs.setRenameTaskId}
         onDeleteTask={dialogs.setDeleteTaskId}
         onMoveTask={dialogs.setMoveTaskId}

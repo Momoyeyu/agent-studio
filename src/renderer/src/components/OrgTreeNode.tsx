@@ -269,11 +269,15 @@ export const OrgTreeNode = memo(function OrgTreeNode({
             }}
             onDragEnd={dragEnabled ? controller.endDrag : undefined}
             className={cn(
+              'gap-1.5 pr-1.5',
+              depth === 0 && !hasChildren && '[&>button:first-of-type]:hidden',
               depth >= 3 && '@max-[232px]/org:gap-1',
               isDragging && 'opacity-45',
               isDropTarget && 'bg-accent-soft/80 text-ink ring-2 ring-inset ring-accent'
             )}
             depth={depth}
+            indentStep={14}
+            style={{ paddingLeft: `min(${8 + depth * 14}px, max(8px, calc(100% - 150px)))` }}
             selected={isSelected}
             hasChildren={hasChildren}
             expanded={expanded}

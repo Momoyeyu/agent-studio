@@ -3,10 +3,11 @@ import {
   Folder,
   FolderInput,
   FolderOpen,
-  GripVertical,
   MessageCircle,
   MessagesSquare,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Settings2,
   Trash2,
@@ -62,6 +63,11 @@ export const ProjectRow = ({
   const actions = project
     ? [
         {
+          label: '新建任务',
+          icon: <Plus />,
+          onSelect: () => dialogs.openTaskInProject(project.id),
+        },
+        {
           label: '项目设置（名称与目录）',
           icon: <Settings2 />,
           onSelect: () => dialogs.setEditProject(project),
@@ -78,7 +84,13 @@ export const ProjectRow = ({
           onSelect: () => dialogs.setDeleteProject(project),
         },
       ]
-    : []
+    : [
+        {
+          label: '新建任务',
+          icon: <Plus />,
+          onSelect: () => dialogs.openTaskInProject(null),
+        },
+      ]
   return (
     <div
       className={cn(
@@ -143,17 +155,26 @@ export const TaskRow = ({
   item: { task, nodes },
   attention,
   active,
-  expanded,
-  onOpenChange,
+  origin,
+  nested,
   onSelect,
+  onSetPinned,
   dialogs,
   drag,
-}: RowProps & {
+}: Pick<RowProps, 'active' | 'onSelect' | 'dialogs'> & {
   item: SidebarTask
   attention?: TaskAttentionSummary
+  origin?: string
+  nested?: boolean
+  onSetPinned: (pinned: boolean) => void
   drag: ReturnType<typeof useTaskDrag>
 }) => {
+  const pinned = task.pinned_at != null
+  const PinIcon = pinned ? PinOff : Pin
+  const pinLabel = pinned ? '取消置顶' : '置顶任务'
+  const togglePinned = () => onSetPinned(!pinned)
   const actions = [
+    { label: pinLabel, icon: <PinIcon />, onSelect: togglePinned },
     {
       label: '新建顶层 Agent',
       icon: <UserPlus />,
@@ -169,61 +190,46 @@ export const TaskRow = ({
     },
   ]
   const isMoving = drag.movingId === task.id
-  const dragProps = {
-    draggable: !drag.movingId,
-    onDragStart: (event: React.DragEvent) => drag.startDrag(task, event),
-    onDragEnd: drag.endDrag,
-  }
+
   return (
     <div
       className={cn(
-        'group/row relative ml-8 flex h-9 items-center gap-0.5 rounded-as-sm pr-1 pl-1 @max-[250px]/sidebar:ml-6',
-        active && !expanded ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
+        'group/row relative flex items-center gap-0.5 rounded-as-sm pr-1 pl-1',
+        origin ? 'h-12' : 'h-9',
+        nested && 'ml-4',
+        active ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
         (isMoving || drag.draggingId === task.id) && 'opacity-50'
       )}
     >
-      <IconButton
-        size="xs"
-        {...dragProps}
-        className="h-6 w-6 text-faint"
-        disabled={!nodes.length || isMoving}
-        aria-label={`${expanded ? '折叠' : '展开'}「${task.name}」的 Agent`}
-        aria-expanded={expanded}
-        onClick={() => onOpenChange(!expanded)}
-      >
-        {nodes.length < 2 && !expanded ? (
-          <MessageCircle />
-        ) : (
-          <ChevronRight
-            className={cn('motion-safe:transition-transform', expanded && 'rotate-90')}
-          />
-        )}
-      </IconButton>
       <SidebarRowMenu label={`${task.name}的任务操作`} actions={actions}>
         <Button
           variant="ghost"
           size="sm"
-          className="min-w-0 flex-1 cursor-grab justify-start gap-1.5 px-1 text-[13.5px] font-normal text-inherit hover:bg-transparent active:cursor-grabbing"
+          className={cn(
+            'min-w-0 flex-1 cursor-grab justify-start gap-1.5 px-1.5 text-[13.5px] font-normal text-inherit hover:bg-transparent active:cursor-grabbing',
+            origin && 'h-11'
+          )}
           data-sidebar-row="task"
           data-task-id={task.id}
-          title={`${task.name} · 拖到项目或独立任务分组即可移动`}
+          data-pinned-copy={origin ? 'true' : undefined}
+          title={`${origin ? `${origin} / ` : ''}${task.name} · 拖到项目或独立任务分组即可移动`}
           aria-current={active ? 'page' : undefined}
           disabled={isMoving}
-          {...dragProps}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowRight' && nodes.length) onOpenChange(true)
-            if (event.key === 'ArrowLeft') onOpenChange(false)
-          }}
+          draggable={!drag.movingId}
+          onDragStart={(event) => drag.startDrag(task, event)}
+          onDragEnd={drag.endDrag}
           onClick={onSelect}
         >
-          <GripVertical
-            aria-hidden="true"
-            className="absolute -left-4 text-faint opacity-0 group-hover/row:opacity-100"
-          />
-          <span className={cn('min-w-0 flex-1 truncate text-left', active && 'font-medium')}>
-            {task.name}
+          <MessageCircle className="text-muted" />
+          <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+            <span className={cn('truncate', active && 'font-medium')}>{task.name}</span>
+            {origin && (
+              <span className="truncate text-[11px] text-muted" title={origin}>
+                {origin}
+              </span>
+            )}
           </span>
-          {nodes.length > 1 && !expanded && (
+          {nodes.length > 1 && (
             <span
               className="flex items-center gap-1 text-[11px] text-muted tabular-nums @max-[250px]/sidebar:hidden"
               title={`${nodes.length} 个 Agent`}
@@ -235,6 +241,20 @@ export const TaskRow = ({
           <TaskStatusIndicator summary={attention} />
         </Button>
       </SidebarRowMenu>
+      <IconButton
+        size="xs"
+        tooltip={pinLabel}
+        aria-label={`${pinLabel}「${task.name}」`}
+        aria-pressed={pinned}
+        onClick={togglePinned}
+        className={
+          pinned
+            ? 'text-accent'
+            : 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100'
+        }
+      >
+        <PinIcon />
+      </IconButton>
     </div>
   )
 }
