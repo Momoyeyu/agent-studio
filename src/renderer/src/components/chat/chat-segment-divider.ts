@@ -18,6 +18,7 @@ export const segmentDividerTitle = (segment: SegmentDividerData): string => {
   if (segment.kind === 'summary') return '会话摘要'
   if (segment.kind === 'clear') return '会话已清空，开始新对话'
   if (segment.kind === 'resume') return `已恢复会话 · ${segment.preset_id ?? ''}`
+  if (segment.kind === 'return') return `已返回接力前的会话 · ${segment.preset_id ?? ''}`
   return `会话开始 · ${segment.preset_id ?? ''}`
 }
 

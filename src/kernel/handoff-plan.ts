@@ -4,12 +4,15 @@ import { stripSessionResumeArgs } from '../shared/handoff-command.ts'
 import { scanSessionResumeArgs } from '../shared/session-command-scan.ts'
 import type {
   AgentNode,
+  ChatSessionSegment,
   CommandPreset,
   HandoffNodeInput,
   PermissionMode,
   Task,
 } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { toHandoffSourceLaunch } from './db-handoff-links.ts'
+import { recordHandoffSegment } from './db-handoff-segments.ts'
 import {
   buildHandoffPrompt,
   createHandoffArtifact,
@@ -23,7 +26,7 @@ import { resolveDirectory } from './paths.ts'
 import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { normalizePathKey } from './session-capture/fs.ts'
-import { extractSessionIdFromCommand } from './session-capture.ts'
+import { extractSessionIdFromCommand, locateSessionTranscripts } from './session-capture.ts'
 import { getFreshStartupCommand } from './session-issue.ts'
 
 export interface PresetMetadata {
@@ -332,3 +335,34 @@ export const captureHandoffLaunch = (node: AgentNode, sessionId: string | null) 
   worktree_base: node.worktree_base ?? null,
   worktree_repo_root: node.worktree_repo_root ?? null,
 })
+
+/** Opens the destination segment; a context handoff also links it to its predecessor. */
+export const recordHandoffDestination = (
+  db: StudioDb,
+  plan: HandoffPlan,
+  previousSessionId: string | null,
+  artifacts: HandoffArtifacts
+): ChatSessionSegment | null =>
+  recordHandoffSegment(db.db, plan.prevNode.id, {
+    handoff: plan.handoff,
+    fromPresetId: plan.prevNode.preset_id,
+    previousSessionId,
+    note: plan.handoff ? `${plan.prevLabel} → ${plan.nextLabel}` : null,
+    link: plan.handoff
+      ? {
+          handoffFile: artifacts.handoffFilePath,
+          sourceLaunch: toHandoffSourceLaunch(plan.prevNode),
+        }
+      : undefined,
+  })
+
+/** Native records of the predecessor session; a plain switch reads none. */
+export const findHandoffTranscripts = (plan: HandoffPlan, sessionId: string | null): string[] => {
+  if (!plan.handoff) return []
+  return locateSessionTranscripts({
+    brand: plan.prevMeta.brand,
+    preset: plan.prevMeta.preset,
+    cwd: plan.prevNode.cwd,
+    sessionId,
+  })
+}

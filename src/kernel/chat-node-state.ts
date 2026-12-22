@@ -86,6 +86,8 @@ export class ChatNodeState {
       text = '已开启新会话（/clear）'
     } else if (segment.kind === 'resume') {
       text = '已恢复会话'
+    } else if (segment.kind === 'return') {
+      text = '已返回接力前的会话'
     }
     this.appendParsed(segment, [
       {

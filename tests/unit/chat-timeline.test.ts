@@ -15,10 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as chatSource from '../../src/kernel/chat-source.ts'
 import { ChatTimelineService } from '../../src/kernel/chat-timeline.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import {
-  ensureNodeSessionSegment,
-  recordHandoffSegment,
-} from '../../src/kernel/db-session-segments.ts'
+import { recordHandoffSegment } from '../../src/kernel/db-handoff-segments.ts'
+import { ensureNodeSessionSegment } from '../../src/kernel/db-session-segments.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'

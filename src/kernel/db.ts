@@ -21,6 +21,7 @@ import type {
   UpdateProjectInput,
   UserReport,
 } from '../shared/types.ts'
+import { runAtomic } from './db-atomic.ts'
 import { initializeDatabase } from './db-initialize.ts'
 import { insertProject, updateProjectRecord } from './db-projects.ts'
 import {
@@ -209,15 +210,7 @@ export class StudioDb {
   }
 
   transaction<T>(fn: () => T): T {
-    this.prepare('BEGIN IMMEDIATE').run()
-    try {
-      const result = fn()
-      this.prepare('COMMIT').run()
-      return result
-    } catch (error) {
-      this.prepare('ROLLBACK').run()
-      throw error
-    }
+    return runAtomic(this.db, fn)
   }
 
   listProjects(): Project[] {
