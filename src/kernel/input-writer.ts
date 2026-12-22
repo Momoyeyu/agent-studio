@@ -23,11 +23,12 @@ export {
   splitTerminalKeyChord,
 } from './terminal-keys.ts'
 
+import { readGuardedScreen, SCREEN_PENDING } from './screen-pending.ts'
+
 const PASTE_START = '\u001b[200~'
 const PASTE_END = '\u001b[201~'
 const PASTE_ACK = /\[(?:Pasted text #\d+|Pasted Content [\d,]+ chars|\d+ lines pasted)/i
 const IDLE_FAST_TURN_GRACE_MS = 200
-const SCREEN_PENDING = '终端画面正在刷新'
 const LOCAL_MENU = '终端设置菜单'
 const hasTurnToInterrupt = ({ busy, claudeWaiting }: { busy: boolean; claudeWaiting: boolean }) =>
   busy || claudeWaiting
@@ -48,7 +49,7 @@ export interface WriterTarget {
   getOutputSince: (offset: number) => string
   getTail: () => string
   getScreen?: () => string
-  syncScreen?: () => Promise<void>
+  syncScreen?: () => Promise<unknown>
   hasPendingScreen?: () => boolean
   hasHumanInput?: () => boolean
   hasScreenDraft?: () => boolean
@@ -343,19 +344,9 @@ export class NodeInputWriter {
     await this.target.syncScreen?.()
     return this.screenState()
   }
-
-  // A screen that is still refreshing is not a blocker: the paste echo, spinners and TUI redraws
-  // keep output flowing, and reading the screen itself flushes fresh chunks. Re-sync a few times,
-  // then judge the latest rendered content so continuous output can't strand a paste unsubmitted
-  // (or defer a report forever). Real prompts/menus still block.
-  private async guardedScreenState(): Promise<ReturnType<NodeInputWriter['screenState']>> {
-    let state = await this.settledScreenState()
-    for (let i = 0; i < 4 && state.blocker === SCREEN_PENDING; i += 1) {
-      await sleep(20)
-      state = await this.settledScreenState()
-    }
-    return state.blocker === SCREEN_PENDING ? { ...state, blocker: state.contentBlocker } : state
-  }
+  private guardedScreenState = () =>
+    readGuardedScreen(this.target.syncScreen, () => this.screenState())
+  private hookScreen = (hook: unknown) => (hook ? this.screenState() : null)
 
   hasVisibleDraft(screen = this.screenState()): boolean {
     return (
@@ -437,10 +428,6 @@ export class NodeInputWriter {
     return { blockedBy: null, pasted: true }
   }
 
-  private optionalScreen(hook: unknown) {
-    return hook ? this.screenState() : null
-  }
-
   async submitPromptNow(
     text: string,
     options: SubmitPromptNowOptions = {}
@@ -465,7 +452,7 @@ export class NodeInputWriter {
     if (!this.target.isAlive()) throw new Error('Agent process is not running')
     const screen = guardBlocker
       ? await this.guardedScreenState()
-      : this.optionalScreen(options.beforePaste)
+      : this.hookScreen(options.beforePaste)
     const preBlocker = screen?.blocker ?? (screen ? options.beforePaste?.(screen) : null)
     if (preBlocker) return { blockedBy: preBlocker, pasted: false }
 
@@ -501,7 +488,7 @@ export class NodeInputWriter {
       }
       const submitScreen = guardBlocker
         ? await this.guardedScreenState()
-        : this.optionalScreen(options.beforeSubmit)
+        : this.hookScreen(options.beforeSubmit)
       const blocker =
         submitScreen?.blocker ?? (submitScreen ? options.beforeSubmit?.(submitScreen) : null)
       if (blocker || !submitKey) return { blockedBy: blocker ?? '交互确认弹窗', pasted: true }

@@ -274,10 +274,11 @@ export class HeadlessScreenManager {
     }
   }
 
-  async syncInputScreen(liveNode: LiveNode): Promise<void> {
-    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return
+  // Resolves false only when the parse barrier timed out (screen may lag the flushed bytes).
+  async syncInputScreen(liveNode: LiveNode): Promise<boolean> {
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return true
     this.flushWrite(liveNode)
-    if (liveNode.headlessWritesPending > 0) await this.waitForBarrier(liveNode, 500)
+    return liveNode.headlessWritesPending > 0 ? this.waitForBarrier(liveNode, 500) : true
   }
 
   waitForBarrier(liveNode: LiveNode, timeoutMs: number): Promise<boolean> {
