@@ -35,7 +35,7 @@ const flushAll = async () => {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
-// Frozen 67-member surface from $TD/tauri-v080/contracts/02-agent-studio-bridge.d.ts @ c19218c,
+// The original 67-member Tauri bridge contract at c19218c,
 // plus `readClipboardText` (0.8.0), `listPresets` (0.8.1 detection) and `installPreset` /
 // `listPresetInstalls` (0.8.1 one-click install), `interruptNode` and `sendModelCommand`
 // (0.8.2), plus the three project/task members added in 0.8.4.
