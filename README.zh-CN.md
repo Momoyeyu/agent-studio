@@ -5,7 +5,7 @@
 <h1 align="center">Agent Studio</h1>
 
 <p align="center">
-  <strong>以组织编排为核心，把 Coding CLI 编成弹性 Leader / Worker 团队——同座位接力不断档，关键汇报直达拍板人。</strong>
+  <strong>在一个工作区里编排多种编程 CLI，把任务交给团队，在关键汇报里做决策，换会话时接着做。</strong>
 </p>
 
 <p align="center">
@@ -26,27 +26,31 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/workspace-dark.png" />
-    <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作台：左侧 Leader/Worker 团队组织树，中间对话时间线，右侧关键汇报面板" width="960" />
+    <img src="./assets/readme/workspace-light.png" alt="Agent Studio 工作区，左侧是置顶任务和 Agent 组织树，中间是对话，右侧是关键汇报" width="100%" />
   </picture><br/>
   <sub>左：Leader/Worker 团队组织树 &nbsp;·&nbsp; 中：对话与终端视图 &nbsp;·&nbsp; 右：关键汇报——只有里程碑结论和待拍板事项才会推给你。</sub>
 </p>
 
-如果你在用 **Orca**、**t3code** 这类 Agent 桌面工具，Agent Studio 会带来不一样、且在多 Agent 协作上更好的体验：Orca 主要在做多终端管理与工具集成，编排是附带的；Agent Studio 则把重心放在 **Orchestration 本身**——弹性 `Leader / Worker` 组织树、**同座位接力**，以及只把结论和待拍板事项送到你面前的**关键汇报**。
+项目下可以有多个任务，每个任务都能组织自己的团队。上层 Agent 跟踪进度、处理日常问题，把需要你拍板的事项汇总到关键汇报。
 
 | | 常见 Agent IDE / 桌面工作台 | Agent Studio |
 | --- | --- | --- |
 | **核心重心** | 以多终端管理和工具集成为主，Orchestration 是附带能力（扁平会话列表或实验性任务 DAG） | **以 Orchestration 为核心的 `Leader / Worker` 森林**：中层吸收 Worker 日志、专员同级直连，加 Agent 放大的是产出，而不是滚动条 |
-| **上下文连续性** | 换模型 / 换工具通常要另开会话或标签页 | **同座位接力（Handoff）**：原地开新会话或换家 CLI 接着干，角色、组织关系、收件箱、工作目录与对话时间线全部保留 |
+| **上下文连续性** | 换会话后需要补充任务背景 | **接力**带上任务目标、近期进展和未完成事项。同一节点可以回看更早的会话。 |
 | **汇报与决策** | 在终端滚动条和标签页通知里翻找需要你处理的事 | **关键汇报（Key Reports）**：里程碑结论和关键取舍以卡片直达当前任务或整个项目，你不必当传话筒 |
-| **形态与审阅** | 内置编辑器、浏览器与云端中继的重型 IDE | **纯本地轻量指挥台 + 对话 / Diff 审阅**：覆盖 7 款内置 CLI 的对话与终端双视图、Diff 圈行批注与空闲自动休眠；不要账号、无云端中继，macOS 上 50 个节点空闲时内核 CPU 仅 0.60%（v0.6.x 实测） |
+| **运行与审阅** | 完整 IDE 可能集成编辑器、浏览器和云端服务 | Tauri 桌面端在本机运行，支持对话、终端、代码审阅和 Agent 空闲休眠。 |
 
 ---
 
-## 1. 带一支组织树，而不是一排标签页
+## 1. 组织任务和团队
 
-侧栏按项目列出任务。点分组旁的 **＋** 可以在该组直接新建任务。把任务拖到项目名或「独立任务」上即可更改归属，也可以打开任务菜单选择「移动到项目…」。移动后工作目录和会话保持不变。展开任务即可管理它的 Agent。
+在左栏选中任务，旁边一栏会显示它的 Agent 组织树。两栏可以分别调整宽度和收起。把常用任务置顶，也可以把任务拖到其他项目或「独立任务」分组。工作目录和会话会随任务保留。
 
-给第一个 Agent 一句目标，它自己用 `studio recruit` 招 Lead 和 Worker，各自指定独立 `--cwd`，或用 `--worktree` 一键隔离 git worktree（删除节点时保护未提交与未推送的改动）。角色由组织树自动决定：有子节点就是 `leader`，叶子节点就是 `worker`；运行 `studio recruit --root`（或点「新建顶层 Agent」）还能并行再开一支顶层团队。Lead 用 `studio peek` 盯屏幕、`studio respond` 点掉常规确认、`studio interrupt` 及时纠偏、`studio tasks` 扫一眼其他任务，把日志噪音拦在中层——几十路 Agent 并行，也不会淹没真正需要你拍板的那一个问题。独立需求 A/B/C/D 由此像操作系统流水线一样逐段重叠推进：Dev 在实现需求 B 时，QA 正在验收需求 A，PM 同步梳理需求 C/D——不再全员卡在同一条需求上同步等待。
+点击任务行的归档图标，可以同时收起置顶和原分组里的入口。提示框支持「撤销」，也能点「查看已归档任务」跳到设置里的对应条目。归档期间，已启动的 Agent 继续工作。
+
+上层 Agent 可通过 `studio recruit` 为每名成员指定工作目录或独立的 Git worktree。一支团队验证结账流程时，另一支可以着手改进搜索。用 `studio recruit --root` 可新增并行的顶层团队。任何拥有下级的节点都会自动成为 leader。
+
+用 `studio peek` 查看进度，`studio respond` 回应常规交互，`studio interrupt` 调整正在进行的工作，`studio tasks` 查看其他任务中的待处理事项。
 
 ```text
 ◆ product-team          # leader：对齐目标、审查代码，只拍板关键取舍
@@ -61,29 +65,37 @@
 
 几十人的大团队也能低耗常驻：选中休眠或已退出的节点即自动恢复其原会话（同一次访问不会重复拉起刚异常退出的节点）；顶栏与右键菜单以单个「重启」按钮替代原启动 / 停止按钮，原地重启并保持原 CLI、权限模式与会话。重开 App 不再一次性拉起全部历史节点，被选中或收到消息时按需唤醒；完全空闲的后台节点默认闲置约 10 分钟自动休眠（可在设置中调整时长，也可为单个节点开启「保持唤醒」）。有未发送草稿、后台命令仍在运行或待处理交互时绝不休眠。
 
-## 2. 关键汇报：只看结论，不翻滚动条
+## 2. 跨任务查看关键汇报
 
-日常推进留在团队内部；只有里程碑结论和关键取舍通过 `studio report --user` 推送到「关键汇报」。既可按当前任务过滤，也能一键切到整个项目，打开时自动定位未读并用虚线分隔新旧消息；按 `Cmd+.`（Windows 为 `Ctrl+Shift+.`）开关汇报面板，也可点面板上的「展开为宽抽屉阅读」按钮铺开宽幅浮层阅读长报告（`Esc` 还原停靠），不挤占终端空间。节点、任务、项目三级状态点语义统一（蓝=工作中 · 绿=空闲 · 红=异常 · 灰=离线），停留在对话底部即自动已读；窗口不在前台时，合并后的 macOS 系统通知和 Dock 徽标一点即达等你拍板的那个 Agent。
+Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可以查看当前任务或整个项目。第一条未读汇报处有分隔线，调整侧栏宽度时会保留阅读位置。
+
+在 macOS 上按 `Cmd+.`、Windows 上按 `Ctrl+Shift+.` 开关汇报面板。需要阅读长文时可展开宽幅视图，按 `Esc` 恢复停靠。桌面通知能带你到等待决策的节点。
 
 <p align="center">
   <img src="./assets/readme/reports-wide.png" alt="关键汇报面板：以 Markdown 卡片集中呈现团队的里程碑结论、清单与汇总表格" width="960" /><br/>
   <sub><strong>关键汇报</strong> — 当前任务或整个项目的里程碑结论集中呈现，状态点与待拍板标记一目了然。</sub>
 </p>
 
-## 3. 同座位接力，换脑不换岗
+## 3. 在同一节点接力
 
-上下文快满了，或者这家 CLI 卡住了、换一家更擅长？`studio handoff` 会写好交接文档、原地开启新会话；`studio switch @worker --preset codex` 能把某个节点的位置直接交给另一家 CLI。节点在组织树中的位置、收件箱、工作目录和连续的对话时间线全部保留。只想换模型或权限模式？节点设置支持热保存默认配置，不必重启会话；顶栏模型选择器直接列出本地可用模型，高亮当前会话模型，在 CLI 内通过 `/model` 切换也会实时同步。若会话被其他节点占用，提示条会直接显示占用方所在的「项目 / 任务 / 节点」及状态，点击「解除占用并恢复」即可一键释放并继续原会话，不会误停已切换到其他会话的节点；升级打开时还会幂等自愈历史遗留的失效占用记录。
+用 `studio handoff` 在当前节点开启新会话，或用 `studio switch @worker --preset codex` 让另一款 CLI 接手。新会话会先收到一段简短的英文提示，根据任务目标、近期请求、工作进度和待决事项判断是继续执行还是待命。抽样记录里可能缺少的关键约束，可以写入交接说明。
 
-<p align="center">
-  <img src="./assets/readme/handoff.png" alt="接力弹窗：继承当前节点上下文，开启新会话或换用其他 CLI" width="440" /><br/>
-  <sub><strong>接力</strong> — 选好目标 CLI 与权限模式，交接文档会根据当前会话自动生成。</sub>
-</p>
+在「节点操作 → 会话历史」里可回看更早的会话。Agent 也能用 `studio history` 分页查看自己的会话，用 `studio history 2` 定位第 2 条记录的来源文件。
+
+从 v0.8.13 开始，新记录的接力可以在桌面端返回上一次会话，前提是原 CLI 预设、工作目录和可恢复的会话仍可用。后续对话和工作区文件会保留。旧版接力记录和使用自定义启动命令的会话仅供回看。
+
+<table>
+  <tr>
+    <td width="45%"><img src="./assets/readme/handoff.png" alt="从 Codex 接力到 Claude Code 并附上交接说明" width="100%" /></td>
+    <td width="55%"><img src="./assets/readme/session-history.png" alt="四次会话的接力关系和返回上一次会话的入口" width="100%" /></td>
+  </tr>
+</table>
 
 ## 4. 在对话与终端里顺畅审阅和纠偏
 
-全局「对话 | 终端」双视图（`Cmd/Ctrl+Shift+J`）现已覆盖全部 7 款内置 CLI——Claude Code、Codex、Gemini CLI、Kimi Code、Antigravity CLI、OpenCode、Qwen Code——切换节点或任务时保持当前视图，切到终端时键盘焦点直达 CLI。工具调用与思考按轮次折叠为单行摘要（含耗时），每轮最终结论与错误完整展开，并配各家 CLI 专属品牌强调色与提示符样式；暂无结构化记录时显示无 ANSI 乱码的实时画面兜底。Agent 运行中可直接回车排队追问（输入框为空时主按钮显示「中断」，输入后即切换为「发送」，写到一半按 `Esc` 仍可中断），CLI 请求授权时在内嵌实时终端卡片里即点即答、零终端重排；输入框兼容原生输入法、边打字边渲染 Markdown，粘贴截图自动生成缩略图，输入 `@` 可插入指向具体文段的行内图片引用（`@[图片 N]`）。
+按 `Cmd/Ctrl+Shift+J` 在「对话」和「终端」之间切换。对话按轮次折叠工具活动，保留最终答复，上翻时加载早期消息。在终端里可以直接使用 CLI 原生界面和交互提示。
 
-审代码也不用切窗口：只读「变更 N」Diff 抽屉入口现位于视图切换左侧，可查看工作区改动或相对基准分支的差异，圈选代码行写批注并一键发回给 Agent。重启后未发送的草稿自动回填到输入框，绝不替你按回车。
+在「变更」抽屉选中代码行，写下批注，一次发给 Agent。草稿会在重启后恢复。提交和创建 PR 有单独的确认入口。
 
 <table>
   <tr>
@@ -110,7 +122,7 @@
   </tr>
 </table>
 
-<sub>工程数据（macOS）：v0.6.x 实测 50 个空闲节点内核 CPU 约 0.60%、应用资源体积缩小 88%；v0.7.x 退出后通过按需唤醒与空闲自动休眠保持大团队低耗（不再常驻后台守护进程）。v0.7.12（f452b3c）通过 1,379 项自动化测试（159 个测试文件，1 项跳过），check / standards / typecheck 门禁全绿，内核与 CLI 产物零 electron 依赖；macOS 本机打包版验收通过安装冒烟 12/12、旧版问题复现 7/7、覆盖升级幂等自愈、会话冲突一键解除、全生命周期归属校验、0.7.11 核心回归与安装包/宿主机卫生 14/14，零未闭环 P0/P1/P2；真实数据 v0.7.11 → v0.7.12 覆盖升级后，全部 70 个节点的会话、消息、汇报与接力记录完整保留。</sub>
+<sub>桌面端使用 Tauri 2、系统 WebView 和 Node.js 24 内核。macOS 安装包已包含运行时，各款编程 CLI 使用自己的登录和模型配置。</sub>
 
 ---
 
@@ -120,25 +132,28 @@
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS（Apple Silicon）— v0.7.12**：打开 `Agent-Studio-0.7.12-arm64.dmg`（123.4 MiB / 129.4 MB），把 **Agent Studio** 拖入「应用程序」。当前构建暂未公证，如首次打开被 Gatekeeper 拦截，可在终端执行 `xattr -cr "/Applications/Agent Studio.app"`。
-- **Windows 11（x64）**：v0.6.3 仍是最新 Windows 版（Releases 页面中的 `Agent-Studio-Setup-0.6.3-x64.exe`），新版随后跟进。如遇 SmartScreen 未签名提示，选择 **更多信息 → 仍要运行**。
+- **macOS 12 及以上（Apple Silicon）v0.8.13**。打开 `Agent-Studio-0.8.13-arm64.dmg`（52.7 MiB / 55.3 MB），把 **Agent Studio** 拖入「应用程序」。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
+- **Windows 11（x64）**。最新 Windows 安装包是 [v0.6.3](https://github.com/Momoyeyu/agent-studio/releases/tag/v0.6.3)。本页新功能以当前 macOS 版为准。
 
-**源码运行**（需要 **Node.js 24+** 与 **pnpm 10+**）：
+**从源码运行**需要 Node.js 24+、pnpm 10+、Rust 和 [Tauri 开发环境](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
 git clone https://github.com/Momoyeyu/agent-studio.git
 cd agent-studio
-pnpm install
+pnpm install --frozen-lockfile
+pnpm build
 pnpm dev
+# In another terminal at the repository root
+pnpm exec tauri dev
 ```
 
 ### 2. 打开即用——`/agent-studio` Skill 会自动装好
 
-首次启动和每次升级时，Agent Studio 都会静默为各 CLI 全局安装 `/agent-studio` Skill 与 `studio` CLI。如果全局目录无写权限，顶部横幅提供一键重试（**设置** `Cmd/Ctrl+,` → **通用** → **`/agent-studio` Skill** → **重试自动安装**），也可在任意 Agent Studio 终端执行 `studio skill install`。
+首次启动时会自动安装 `studio` 命令和 `/agent-studio` Skill，更新应用时自动同步。打开「设置」（`Cmd/Ctrl+,`）可检测、安装或更新受支持的 CLI。若 Skill 同步失败，可在「通用」里重试，或运行 `studio skill install`。
 
 <p align="center">
-  <img src="./assets/readme/settings-fullpage.png" alt="全页分栏设置：左侧六个分栏与搜索，右侧管理 CLI 预设与别名" width="760" /><br/>
-  <sub><strong>全页设置</strong>（<code>Cmd/Ctrl+,</code>）— 六个可搜索分栏，集中管理别名、快捷键、启动恢复与空闲自动休眠，后台 Agent 照常运行。</sub>
+  <img src="./assets/readme/settings-fullpage.png" alt="设置页，包含 CLI 配置、启动恢复和已归档任务" width="760" /><br/>
+  <sub>可在设置里搜索 CLI 预设、启动恢复、快捷键和已归档任务。</sub>
 </p>
 
 ### 3. 给第一个 Agent 下目标
@@ -146,7 +161,7 @@ pnpm dev
 新建一个任务——首个节点默认从 `worker` 起步——直接给它发：
 
 ```text
-/agent-studio 招一个 dev-leader（codex，full-access），下面配 frontend 和 backend 两个 worker，各用 --worktree 在独立 git worktree 里开发；再配一个独立的 reviewer（claude）。你自己只管对齐目标和最终验收，有里程碑结论或要我拍板的事用 studio report --user 发我。
+/agent-studio Recruit an engineering lead with two workers in separate worktrees and an independent reviewer. Have the lead land the shared interface first. Send milestones and decisions with studio report --user.
 ```
 
 想同时推进两件事？点侧边栏「新建顶层 Agent」（或运行 `studio recruit --root --name research-scout`）即可并行加开一个顶层 Agent。
@@ -179,8 +194,9 @@ pnpm dev
 | `studio keys <target> <key...> [--delay 90] [--note "..."]` | 发送按键或组合键（`enter`、`esc`、`ctrl+c`、`"ctrl+x ctrl+s"` 等） |
 | `studio escalate <target> [reason...] [--stdin]` | 将节点当前等待的交互连同原因上报给桌面用户 |
 | `studio interrupt <target> [--message "..."]` | 按各 CLI 原生能力打断或 steer 跑偏节点（如 Kimi/Qwen Code 分别用 `Ctrl+S`/`Enter` 注入当前回合，其余用 `Esc` 或双击 `Esc`），可附带纠偏指令 |
-| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
-| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
+| `studio handoff [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."]` | 将当前会话接力到全新上下文（可选其他 CLI） |
+| `studio switch <target> [--preset <id>] [--model <m>] [--mode <mode>] [--session-id <id>] [--cwd <dir>] [--note "..."] [--no-handoff]` | 将下级节点的会话接力到新上下文或另一家 CLI |
+| `studio history [--before <seq>] [--limit <n>]` / `studio history <seq>` | 分页查看当前节点的历史会话，定位某次接力的来源文件。 |
 | `studio move <target> --parent <new-parent> \| --root` | 调整节点/子树父子层级或提升为顶层节点（别名：`reparent`）；同级排序参数已移除，侧栏按字母序稳定排列 |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | 管理节点生命周期（`restart` 保持原 CLI、权限模式与会话）；旧版 `stop` 子命令已移除，请改用 `studio restart` 或由空闲自动休眠接管 |
 | `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | 注册继承基础 CLI 能力的自定义包装命令别名 |
