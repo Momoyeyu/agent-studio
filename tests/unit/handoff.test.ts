@@ -381,7 +381,7 @@ describe('buildHandoffPrompt', () => {
     expect(prompt).toContain('Read only targeted excerpts')
     expect(prompt).toContain('/repo/.agent-studio/tasks/t1/logs/n-boss1234.log')
     expect(prompt).toContain('前序额度用完，请继续完成发布前验证')
-    expect(prompt).toContain('Use the handoff note for scope')
+    expect(prompt).not.toContain('check the overview')
     expect(prompt).toContain('studio whoami')
     assertMinimalistGuidance(prompt)
   })
@@ -437,7 +437,7 @@ describe('buildHandoffPrompt', () => {
       'Brief if needed: `.agent-studio/tasks/t3/handoffs/20261209-n-worker01/handoff.md`'
     )
     expect(prompt).not.toContain('sess-prev-1.jsonl')
-    expect(prompt).toContain('History is optional')
+    expect(prompt).toContain('check the overview as needed')
     expect(prompt).toContain('Brief if needed')
     expect(prompt).toContain('studio whoami')
     assertMinimalistGuidance(prompt)

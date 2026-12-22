@@ -1,5 +1,13 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -276,6 +284,68 @@ describe('Agent-initiated handoff & switch (studio handoff / studio switch)', ()
     expect(res.ok).toBe(true)
     expect(payload.ok).toBe(true)
     expect(payload.data.handoff_queued).toBe(true)
+    const latest = readFileSync(payload.data.handoff_file!, 'utf8')
+    expect(latest).toContain(first.handoff_file!.replaceAll('\\', '/'))
+    expect(latest).not.toContain('[Agent Studio handoff]')
+    expect(latest).not.toContain('> Latest user:')
+    expect(first.handoff_file).not.toBe(payload.data.handoff_file)
+  })
+
+  it('keeps the oldest assignment and latest request despite report noise and a legacy handoff', async () => {
+    const { task, root } = await createTeam()
+    const worker = await kernel.service.recruit(
+      { task_id: task.id, parent_id: root.id, name: 'worker-a', preset_id: 'fake-cli' },
+      root.id
+    )
+    await waitFor(() => kernel.pty.peek(worker, 20).includes('FAKE READY worker-a'))
+    const message = (kind: 'send' | 'report' | 'system', body: string) => {
+      const saved = kernel.db.insertMessage({
+        task_id: task.id,
+        from_node_id: kind === 'system' ? null : root.id,
+        to_node_id: worker.id,
+        kind,
+        body,
+      })
+      kernel.db.setMessageDelivery(saved.id, 'delivered')
+    }
+    message('send', 'Original assignment: verify the local app. Keep user settings.')
+    message(
+      'system',
+      '[Agent Studio 会话接力]\n- 交接摘要：`handoffs/earlier/handoff.md`\nOld note must not become a request.'
+    )
+    message('send', 'New priority: verify the tests. Wait for approval.')
+    for (let n = 0; n < 65; n++) message('report', `Status report ${n}`)
+    message('system', 'Housekeeping should not be promoted.')
+    const result = JSON.parse(
+      await runCli(root.id, ['switch', '@worker-a', '--json'])
+    ) as HandoffNodeResult
+    const brief = readFileSync(result.handoff_file!, 'utf8')
+    expect(brief).toContain('Original assignment')
+    expect(brief).toContain('New priority')
+    expect(brief).toContain('Status report 64')
+    expect(brief).toContain('Team report from boss')
+    expect(brief).toContain('handoffs/earlier/handoff.md')
+    expect(brief).toContain('Parent: boss')
+    expect(brief).not.toMatch(/Housekeeping|Old note|Latest user:|Status report 1\b/)
+    expect(result.handoff_state?.prompt).toContain('New priority')
+    await waitFor(() => kernel.pty.getHistory(worker).includes('New priority'))
+  })
+
+  it('delivers the English fallback with context when the artifact directory cannot be created', async () => {
+    const { root, task } = await createTeam()
+    const target = join(resolveTaskStorageDir(task), 'handoffs')
+    rmdirSync(target)
+    writeFileSync(target, 'existing file')
+    const result = JSON.parse(
+      await runCli(root.id, ['handoff', '--note', 'Scope: verify the smoke test only.', '--json'])
+    ) as HandoffNodeResult
+    expect(result.handoff_file).toBeNull()
+    const prompt = result.handoff_state!.prompt
+    expect(prompt).toContain('Scope: verify the smoke test only.')
+    expect(prompt).toContain('Terminal tail:')
+    expect(prompt).not.toContain('Brief if needed:')
+    expect(Buffer.byteLength(prompt.replace(/\n+/g, '  '))).toBeLessThan(1024)
+    await waitFor(() => kernel.pty.getHistory(root).includes('Scope: verify the smoke test only.'))
   })
 
   it('politely rejects handoff on a brand-new node with no history without arming the cooldown', async () => {
