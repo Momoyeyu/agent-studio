@@ -77,8 +77,18 @@ export const projectTaskRoutes: Record<string, RpcHandler> = {
   'task.setArchived': master((body, { service }) => {
     if (typeof body.id !== 'string' || !body.id) throw new Error('Task ID is required')
     if (typeof body.archived !== 'boolean') throw new Error('archived must be a boolean')
+    const expected = body.expected_archived_at
+    if (
+      expected !== undefined &&
+      (body.archived ||
+        typeof expected !== 'number' ||
+        !Number.isSafeInteger(expected) ||
+        expected < 0)
+    ) {
+      throw new Error('expected_archived_at must be a valid archive timestamp for restoration')
+    }
     service.assertTaskWritable(body.id)
-    const task = service.db.setTaskArchived(body.id, body.archived)
+    const task = service.db.setTaskArchived(body.id, body.archived, expected)
     service.emit.tasks(task.project_id)
     return task
   }),
