@@ -37,9 +37,12 @@ interface StageSummary {
 }
 
 interface PackageTauriModule {
-  parseArgs: (argv: string[]) => {
+  parseArgs: (
+    argv: string[],
+    platform?: NodeJS.Platform
+  ) => {
     channel: 'stable' | 'beta'
-    bundles: 'dmg' | 'app'
+    bundles: 'dmg' | 'app' | 'nsis'
     outDir: string
     dryRun: boolean
     noNode: boolean
@@ -68,6 +71,7 @@ interface PackageTauriModule {
   requiredAppResources: (platform?: NodeJS.Platform, opts?: { requireNode?: boolean }) => string[]
   FORBIDDEN_BINARY_NEEDLES: string[]
   artifactFileName: (channel: string, version: string) => string
+  windowsArtifactNames: (channel: string, version: string) => Record<string, string>
 }
 
 interface StageRuntimeModule {
@@ -137,6 +141,10 @@ const createSandboxRepo = (options: { betaIcons?: boolean } = {}) => {
     'package.json': JSON.stringify({ name: platformPkg, exports: './lib/index.js' }),
     'lib/index.js': 'module.exports = {}\n',
     [`prebuilds/${HOST_TARGET.id}/pty.node`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty.node`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty_console_list.node`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty/conpty.dll`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty/OpenConsole.exe`]: 'binary\n',
     [`prebuilds/${HOST_TARGET.id}/spawn-helper`]: '#!/bin/sh\n',
     'README.md': 'readme\n',
     LICENSE: 'MIT\n',
@@ -235,7 +243,7 @@ describe('tauri packaging script contract', () => {
       'build',
       '--ci',
       '--bundles',
-      process.platform === 'darwin' ? 'app' : 'dmg',
+      ({ darwin: 'app', win32: 'nsis' } as Record<string, string>)[process.platform] ?? 'dmg',
       '--config',
       'src-tauri/tauri.bundle.conf.json',
     ])
@@ -282,7 +290,7 @@ describe('tauri packaging script contract', () => {
       'build',
       '--ci',
       '--bundles',
-      process.platform === 'darwin' ? 'app' : 'dmg',
+      ({ darwin: 'app', win32: 'nsis' } as Record<string, string>)[process.platform] ?? 'dmg',
       '--config',
       'src-tauri/tauri.bundle.conf.json',
       '--config',
@@ -330,7 +338,7 @@ describe('tauri packaging script contract', () => {
       CARGO_ENCODED_RUSTFLAGS: '--remap-path-prefix=/repo=/agent-studio',
       AGENT_STUDIO_BUNDLE_NODE: '0',
     })
-    expect(pkgMod.parseArgs([])).toEqual({
+    expect(pkgMod.parseArgs([], 'darwin')).toEqual({
       channel: 'stable',
       bundles: 'dmg',
       outDir: '',
@@ -338,7 +346,17 @@ describe('tauri packaging script contract', () => {
       noNode: false,
     })
     expect(() => pkgMod.parseArgs(['--channel', 'canary'])).toThrow(/Unsupported channel/)
-    expect(() => pkgMod.parseArgs(['--bundles', 'nsis'])).toThrow(/Unsupported bundles/)
+    expect(() => pkgMod.parseArgs(['--bundles', 'unknown'])).toThrow(/Unsupported bundles/)
+  })
+
+  it('defaults to the native NSIS target on Windows and keeps release asset names stable', () => {
+    expect(pkgMod.parseArgs([], 'win32').bundles).toBe('nsis')
+    expect(runDry(['--bundles', 'nsis']).tauriArgs).toContain('nsis')
+    expect(pkgMod.windowsArtifactNames('stable', '0.8.13')).toEqual({
+      bundled: 'Agent Studio_0.8.13_x64-setup.exe',
+      installer: 'Agent-Studio-Setup-0.8.13-x64.exe',
+      portable: 'Agent-Studio-0.8.13-x64-portable.zip',
+    })
   })
 
   it('injects \\x1f-joined CARGO_ENCODED_RUSTFLAGS remapping cargo home, sysroot, and repo root', () => {
