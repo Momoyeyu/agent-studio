@@ -825,6 +825,34 @@ describe('selection-memory: per-project Task & Node restoration', () => {
     expect(rememberTaskForProject(mem, 'projA', 'a-task2')).toBe(mem)
   })
 
+  it('skips archived tasks even when pinned and remembers their Agent for restoration', () => {
+    const mem = rememberNodeForTask(
+      rememberTaskForProject(createEmptySelectionMemory(), 'projA', 'a-task2'),
+      'a-task2',
+      'a-worker'
+    )
+    const archived = tasks.map((task) =>
+      task.id === 'a-task2' ? { ...task, archived_at: 15, pinned_at: 5 } : task
+    )
+    expect(resolveProjectSelection('projA', archived, nodes, mem)).toEqual({
+      projectId: 'projA',
+      taskId: 'a-task1',
+      nodeId: 'a-root1',
+    })
+    expect(resolveTaskSelection('a-task2', archived, nodes, mem)).toEqual({
+      projectId: 'projA',
+      taskId: null,
+      nodeId: null,
+    })
+    expect(resolveProjectSelection('projA', archived.slice(1), nodes, mem)).toEqual({
+      projectId: 'projA',
+      taskId: null,
+      nodeId: null,
+    })
+    const pruned = pruneSelectionMemory(mem, projects, archived, nodes)
+    expect(resolveTaskSelection('a-task2', tasks, nodes, pruned).nodeId).toBe('a-worker')
+  })
+
   it('falls back to latest task when remembered task is deleted, and prunes stale entries', () => {
     let mem = rememberTaskForProject(createEmptySelectionMemory(), 'projA', 'a-task1')
     mem = rememberNodeForTask(mem, 'a-task1', 'a-root1')
