@@ -44,8 +44,8 @@
         meterWorker: 'ui-worker',
       },
       zones: {
-        shell: ['DESKTOP SHELL · ELECTRON', 'BaseWindow + xterm.js · zero clutter'],
-        kernel: ['LOCAL NODE 24 KERNEL · 127.0.0.1', 'SQLite · node-pty · zero Electron ABI rebuilds'],
+        shell: ['DESKTOP SHELL · TAURI 2', 'System webview + xterm.js'],
+        kernel: ['LOCAL NODE 24 KERNEL · 127.0.0.1', 'SQLite · node-pty · built-in runtime'],
         org: ['HIERARCHICAL AGENT ORG TREE', 'Leaders stay aligned & clean · workers absorb heavy noise'],
         ws: ['WORKSPACE & CLIS', 'Shared repo · isolated tasks'],
         corridorLeft: 'PTY stdin / stdout · monotonic offset',
@@ -94,7 +94,7 @@
             'Human sends "/agent-studio Create ui, api, core leaders with one worker each" in xterm. Root reads the on-demand Skill.',
             'Root invokes `studio recruit --name ui` (and api, core) via loopback HTTP using its per-node bearer token; each starts as a `worker` and Root auto-promotes to `leader`.',
             'Root uses `--parent ui` to spawn `ui-worker` (and siblings). Any node with children auto-promotes from `worker` to `leader`.',
-            'Kernel broadcasts WebSocket `nodes` events to Electron: IDE Org Tree renders all 3 tiers live with zero clutter.',
+            'The kernel sends `nodes` events over WebSocket. The Agent tree shows all three levels as the team grows.',
           ],
         },
         delegate: {
@@ -163,8 +163,8 @@
         meterWorker: 'ui-worker',
       },
       zones: {
-        shell: ['桌面端壳层 · ELECTRON', 'BaseWindow + xterm.js · 极简无干扰'],
-        kernel: ['本地 NODE 24 内核 · 127.0.0.1', 'SQLite · node-pty · 零 Electron ABI 编译坑'],
+        shell: ['桌面端壳层 · TAURI 2', '系统 WebView + xterm.js'],
+        kernel: ['本地 NODE 24 内核 · 127.0.0.1', 'SQLite · node-pty · 内置运行时'],
         org: ['多层 Agent 组织树', '高层 Leader 保持上下文干净 · Worker 承接执行噪音'],
         ws: ['工作区与 CLI 生态', '同目录多任务 · 零冲突隔离'],
         corridorLeft: 'PTY stdin / stdout · 单调水位去重',
@@ -213,7 +213,7 @@
             '用户在终端输入 "/agent-studio 创建 ui、api、core 三个 leader 及各自 worker"，Agent 按需读取 Skill 理解调度协议。',
             '根节点通过节点令牌调用 loopback API：`studio recruit --name ui`（并同步建 api、core）；新节点均以 `worker` 启动，根节点因拥有子节点自动升级为 `leader`。',
             '根 Leader 使用 `--parent ui` 挂载子节点 `ui-worker`（及兄弟组）；凡挂载子节点的节点自动从 `worker` 升级为 `leader`。',
-            '内核通过 WebSocket 广播 `nodes` 事件：Electron 左侧 IDE 组织树实时渲染三层架构，点击任意节点即刻对话。',
+            '内核通过 WebSocket 发送 `nodes` 事件，Agent 组织树实时显示团队的三个层级。',
           ],
         },
         delegate: {
