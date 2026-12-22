@@ -315,7 +315,21 @@ describe('read eligibility by visible workspace and focus', () => {
   })
 })
 
-describe('ReportsPanel header actions', () => {
+describe('ReportsPanel layout', () => {
+  it('shares the WebKit selection boundary with chat without clipping scrollable Markdown', () => {
+    const renderer = join(REPO_ROOT, 'src/renderer/src')
+    const chat = readFileSync(join(renderer, 'components/chat/ChatView.tsx'), 'utf8')
+    const css = readFileSync(join(renderer, 'index.css'), 'utf8')
+    for (const view of [REPORTS_PANEL_TSX, chat]) {
+      expect(view).toContain('as-reading-column')
+    }
+    const column = css.match(/\.as-reading-column\s*\{([^}]*)\}/)?.[1]
+    expect(column).toContain('display: flex')
+    expect(column).toContain('flex-direction: column')
+    expect(column).not.toContain('overflow')
+    expect(css).toContain('.as-reading-column ::selection')
+  })
+
   it('removes the duplicate collapse button, keeping only the overlay expand/restore toggle', () => {
     expect(REPORTS_PANEL_TSX).not.toContain('PanelRightClose')
     expect(REPORTS_PANEL_TSX).not.toContain('收起汇报面板')
