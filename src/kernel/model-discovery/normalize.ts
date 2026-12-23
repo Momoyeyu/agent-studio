@@ -44,6 +44,17 @@ const claudeFamilyAliasMatch = (
 }
 
 /**
+ * True when `alias` is a bare Claude family name (`opus`, `sonnet`, `haiku`) and `resolvedId` is a
+ * concrete model in that family. Used only after the CLI itself confirms which version it chose,
+ * where the catalog's multi-version ambiguity guard no longer applies.
+ */
+export const isClaudeFamilyAliasOf = (alias: string, resolvedId: string): boolean => {
+  const key = brandKey(alias, 'claude')
+  if (!(CLAUDE_FAMILIES as readonly string[]).includes(key)) return false
+  return brandKey(resolvedId, 'claude').startsWith(key)
+}
+
+/**
  * Map a CLI-printed model display name (e.g. "Opus 4.6") to a discovered model ID
  * (e.g. "claude-opus-4-6"). Exact id/label matches win first, then separator-insensitive
  * alphanumeric matches (with the brand prefix stripped). Ambiguous or unknown names keep

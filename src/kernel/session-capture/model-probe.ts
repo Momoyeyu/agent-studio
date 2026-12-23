@@ -1,5 +1,6 @@
-import { createSessionModelCatalog, type SessionModelCatalog } from '../model-discovery.ts'
+import { createSessionModelCatalog } from '../model-discovery.ts'
 import { statOrNull } from './fs.ts'
+import { createRequestConfirmer, STALE_RECORD_TOLERANCE_MS } from './model-request.ts'
 import {
   extractModelSwitchFromOutput,
   normalizeModelOutputLines,
@@ -11,7 +12,7 @@ import { readCaptureOutput } from './output.ts'
 import { isQwenSidecarOrRegistry } from './qwen.ts'
 import type { CaptureSetup, SessionBindingState } from './state.ts'
 import { locateSessionTranscripts } from './transcripts.ts'
-import type { DetectedModelMeta, ModelCommandRequest, SessionCaptureInput } from './types.ts'
+import type { DetectedModelMeta, SessionCaptureInput } from './types.ts'
 
 const ESC = '\u001b'
 const BEL = '\u0007'
@@ -21,7 +22,6 @@ const INCOMPLETE_ANSI_RE = new RegExp(
 const MAX_PENDING_LINE_CHARS = 1024
 const MAX_RECENT_SWITCH_KEYS = 12
 const OUTPUT_SCAN_DEBOUNCE_MS = 100
-const STALE_RECORD_TOLERANCE_MS = 250
 const SAME_SWITCH_DEDUP_MS = 2000
 
 interface ExplicitModelLock {
@@ -251,30 +251,6 @@ const createTranscriptFileResolver = (
   }
 }
 
-// Evidence confirms a `/model` only when Studio observed the command in this run: a targeted
-// command must match the requested model (so rejections and stale repaints never confirm), and a
-// bare picker must land on a model other than the one already reported (so cancelling never does).
-const createRequestConfirmer = (
-  input: SessionCaptureInput,
-  catalog: SessionModelCatalog,
-  getLastReported: () => string | null
-) => {
-  return (detected: string, record?: { value: TranscriptModelRecord; fileMtimeMs: number }) => {
-    const request: ModelCommandRequest | null = input.getModelCommandRequest?.() ?? null
-    if (!request) return false
-    if (record) {
-      const at = record.value.timestampMs ?? record.fileMtimeMs
-      if (at < request.at - STALE_RECORD_TOLERANCE_MS) return false
-    }
-    const lastReported = getLastReported()
-    const confirmed = request.model
-      ? catalog.isEquivalent(request.model, detected)
-      : request.picker && (lastReported === null || !catalog.isEquivalent(lastReported, detected))
-    if (confirmed) input.clearModelCommandRequest?.()
-    return confirmed
-  }
-}
-
 export const createBoundModelProbe = (
   input: SessionCaptureInput,
   setup: CaptureSetup,
@@ -345,8 +321,8 @@ export const createBoundModelProbe = (
     }
     const resolved = record.fromCommand ? catalog.resolve(record.model) : record.model
     const confirmed = confirmModelRequest(resolved, {
-      value: record,
-      fileMtimeMs: fileStat.mtimeMs,
+      explicit: Boolean(record.fromCommand),
+      record: { value: record, fileMtimeMs: fileStat.mtimeMs },
     })
     reportModel(resolved, confirmed ? { confirmed: true } : undefined)
   }
@@ -357,7 +333,7 @@ export const createBoundModelProbe = (
     if (!explicit && lock.isActive()) return
     const resolved = catalog.resolve(raw)
     if (explicit && history.isHistoricalRepaint(`explicit:${resolved.toLowerCase()}`)) return
-    const confirmed = confirmModelRequest(resolved)
+    const confirmed = confirmModelRequest(resolved, { explicit })
     // A passive footer repeating the reported model is not a switch; locking on it would block the
     // next real footer change. It may still confirm an explicit `/model <same>`.
     const isRepeat = lastReported !== null && catalog.isEquivalent(lastReported, resolved)

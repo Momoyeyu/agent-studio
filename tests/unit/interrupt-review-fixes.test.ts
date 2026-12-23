@@ -459,6 +459,31 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     expect(written).toEqual([`\x1b[200~/model ${model}\x1b[201~`, '\r'])
   })
 
+  it('records header and studio /model submissions once through the writer submit hook', async () => {
+    const spy = vi.spyOn(SessionBindingArbiter.prototype, 'recordSubmittedPrompt')
+    try {
+      const claude = await createInputHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null)
+      claude.liveNode.status = 'idle'
+      claude.render(CLAUDE_IDLE)
+      await vi.advanceTimersByTimeAsync(1500)
+      const header = claude.input.sendModelCommand(claude.nodeId, 'opus', () => true)
+      await vi.advanceTimersByTimeAsync(1000)
+      await expect(header).resolves.toBeUndefined()
+      expect(spy.mock.calls.map((call) => call[1])).toEqual(['/model opus'])
+
+      spy.mockClear()
+      claude.liveNode.status = 'idle'
+      claude.render(CLAUDE_IDLE)
+      await vi.advanceTimersByTimeAsync(1500)
+      const command = claude.input.sendSlashCommand(claude.nodeId, '/model', () => true)
+      await vi.advanceTimersByTimeAsync(1000)
+      await expect(command).resolves.toBeUndefined()
+      expect(spy.mock.calls.map((call) => call[1])).toEqual(['/model'])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('rejects model switches on a running terminal or a CLI without the session command', async () => {
     const claude = await createInputHarness(PUBLIC_CLI_CAPABILITIES.claude ?? null)
     claude.render(CLAUDE_BUSY)

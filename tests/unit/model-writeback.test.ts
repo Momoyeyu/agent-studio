@@ -57,7 +57,9 @@ interface HarnessOptions {
   brand: Brand
   model: string | null
   startupCommand?: string | null
-  sessionModel: string
+  /** `null` starts with an empty transcript so no session model has been reported yet. */
+  sessionModel: string | null
+  claudeSettings?: Record<string, unknown>
 }
 
 const createHarness = (options: HarnessOptions) => {
@@ -93,8 +95,14 @@ const createHarness = (options: HarnessOptions) => {
           timestamp: isoAt(t0 - 5000),
           payload: { cwd, model: options.sessionModel },
         }
-  writeFileSync(transcript, `${JSON.stringify(initialRecord)}\n`)
+  writeFileSync(
+    transcript,
+    options.sessionModel === null ? '' : `${JSON.stringify(initialRecord)}\n`
+  )
   touchAt(transcript, t0 - 1000)
+  if (options.claudeSettings) {
+    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify(options.claudeSettings))
+  }
 
   const db = new StudioDb(':memory:')
   const project = db.createProject({ name: 'writeback', root_dir: home })
@@ -420,6 +428,78 @@ describe('confirmed /model write-back', () => {
       expect(h.node()).toMatchObject({ model: 'gpt-picked', detected_model: 'gpt-picked' })
     } finally {
       h.close()
+    }
+  })
+
+  it('confirms a Claude family alias from an explicit notice even with several versions in the catalog', () => {
+    const h = createHarness({
+      brand: 'claude',
+      model: 'claude-haiku-4-5',
+      sessionModel: 'claude-haiku-4-5',
+      claudeSettings: {
+        model: 'claude-opus-4-5',
+        availableModels: ['claude-opus-4-5', 'claude-opus-4-6'],
+      },
+    })
+    try {
+      h.entry.sessionCapture?.flushNow()
+      vi.setSystemTime(h.t0 + 1000)
+      // A passive assistant record does not prove which version `/model opus` resolved to.
+      h.submit('/model opus')
+      h.appendRecord(
+        {
+          type: 'assistant',
+          timestamp: isoAt(h.t0 + 1100),
+          message: { model: 'claude-opus-4-6', content: 'reply' },
+        },
+        h.t0 + 1100
+      )
+      expect(h.node().model).toBe('claude-haiku-4-5')
+
+      vi.setSystemTime(h.t0 + 2000)
+      h.submit('/model opus')
+      h.emit('Set model to Opus 4.6 and saved as your default for new sessions\n')
+      expect(h.node()).toMatchObject({
+        model: 'claude-opus-4-6',
+        detected_model: 'claude-opus-4-6',
+      })
+    } finally {
+      h.close()
+    }
+  })
+
+  it('does not let a passive first-turn record confirm a bare picker before any model is known', () => {
+    const passive = createHarness({ brand: 'claude', model: null, sessionModel: null })
+    try {
+      passive.entry.sessionCapture?.flushNow()
+      vi.setSystemTime(passive.t0 + 1000)
+      passive.submit('/model')
+      passive.appendRecord(
+        {
+          type: 'assistant',
+          timestamp: isoAt(passive.t0 + 1200),
+          message: { model: 'claude-sonnet-4-6', content: 'queued turn reply' },
+        },
+        passive.t0 + 1200
+      )
+      expect(passive.node()).toMatchObject({
+        model: null,
+        detected_model: 'claude-sonnet-4-6',
+        detected_model_source: 'session',
+      })
+    } finally {
+      passive.close()
+    }
+
+    const picked = createHarness({ brand: 'claude', model: null, sessionModel: null })
+    try {
+      picked.entry.sessionCapture?.flushNow()
+      vi.setSystemTime(picked.t0 + 1000)
+      picked.submit('/model')
+      picked.emit('Set model to Opus 4.6\n')
+      expect(picked.node()).toMatchObject({ model: 'claude-opus-4-6' })
+    } finally {
+      picked.close()
     }
   })
 })

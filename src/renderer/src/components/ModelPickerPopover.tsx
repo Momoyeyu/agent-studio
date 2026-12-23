@@ -183,7 +183,7 @@ const ModelRow = ({
           </span>
           {showStartupPin && (
             <span
-              title="启动默认（下次新建会话或接力时生效）"
+              title="启动默认（下次启动、重启或接力时生效）"
               className="inline-flex shrink-0 text-faint"
             >
               <Pin size={11} strokeWidth={1.75} role="img" aria-label="启动默认" />
@@ -224,7 +224,8 @@ const PopoverFooterNote = ({
   feedback: string | null
   guard: SessionModelSendGuard
 }) => {
-  let message = '点选型号设为启动默认，将在下次新建会话或接力时生效；会话内可用 /model 即时切换。'
+  let message =
+    '点选型号设为启动默认，将在下次启动、重启或接力时生效；会话内确认生效的 /model 也会保存。'
   if (feedback) {
     message = feedback
   } else if (guard.visible) {
@@ -247,7 +248,7 @@ const useSaveStartupDefault = (node: AgentNode, onClose: () => void) => {
     try {
       await api.updateNodeSettings({ task_id: node.task_id, target: node.id, model })
       onClose()
-      toast.success('已设为启动默认模型，下次新建会话或接力时生效')
+      toast.success('已设为启动默认模型，下次启动、重启或接力时生效')
     } catch (err) {
       toast.error(formatErrorMessage(err))
       setSaving(false)
