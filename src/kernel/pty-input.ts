@@ -272,13 +272,12 @@ export class PtyInputController {
 
   async sendModelCommand(nodeId: string, model: string, isUnblocked: () => boolean): Promise<void> {
     const liveNode = this.requireRunningNode(nodeId)
-    const hooks = this.commandHooks(liveNode, isUnblocked, `/model ${model}`)
-    return writeModelCommand(liveNode, model, ...hooks)
+    return writeModelCommand(liveNode, model, ...this.commandHooks(liveNode, isUnblocked))
   }
 
   async sendSlashCommand(nodeId: string, line: string, isUnblocked: () => boolean): Promise<void> {
     const liveNode = this.requireRunningNode(nodeId)
-    return writeSlashCommand(liveNode, line, ...this.commandHooks(liveNode, isUnblocked, line))
+    return writeSlashCommand(liveNode, line, ...this.commandHooks(liveNode, isUnblocked))
   }
 
   private requireRunningNode(nodeId: string): LiveNode {
@@ -289,14 +288,12 @@ export class PtyInputController {
 
   private commandHooks(
     liveNode: LiveNode,
-    isUnblocked: () => boolean,
-    line: string
+    isUnblocked: () => boolean
   ): [() => boolean, () => void] {
     return [
       () => isCurrentLiveNode(this.live, liveNode) && isUnblocked(),
       () => {
         this.markSubmitted(liveNode.nodeId, liveNode)
-        this.sessions.recordSubmittedPrompt(liveNode, line)
         this.readiness.scheduleQuietCheck(liveNode, QUIET_SETTLE_MS)
       },
     ]

@@ -94,7 +94,7 @@ const commands: CommandHandler = async ({ positional, flags, out }) => {
 
 const BLOCKED_NEXT: Record<string, (target: string) => string> = {
   persistence_unacknowledged: (target) =>
-    `Re-run with --allow-persistent to accept that effect, or relaunch with \`studio switch ${target} --model <model> --effort <level>\` for a session-only change.`,
+    `Re-run with --allow-persistent to accept that effect, or relaunch with \`studio switch ${target} --model <model> --effort <level>\` for a durable launch change that leaves CLI defaults untouched.`,
   unverified_command: (target) =>
     `Read the CLI's commands first: studio commands ${target} --observe`,
   busy: (target) => `Retry once the target is idle (studio status ${target}).`,
