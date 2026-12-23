@@ -29,7 +29,11 @@ import {
 } from './session-capture.ts'
 import { SessionClaimGuard } from './session-claim-guard.ts'
 import { closeForeignOpenSegments } from './session-conflict.ts'
-import { SessionModelTracker } from './session-model-tracker.ts'
+import {
+  confirmedNodeModel,
+  parseModelCommandLine,
+  SessionModelTracker,
+} from './session-model-tracker.ts'
 import { createPeerLineageInspector, type PeerLineageSubject } from './session-peer-lineage.ts'
 import { SameCwdStartupLock } from './session-startup-lock.ts'
 
@@ -58,6 +62,8 @@ type CaptureOverrides = Omit<
   | 'onClaimedCandidate'
   | 'hasResumeSignal'
   | 'hasModelCommandSignal'
+  | 'getModelCommandRequest'
+  | 'clearModelCommandRequest'
   | 'initialModel'
   | 'onCapture'
   | 'onModelDetected'
@@ -124,7 +130,8 @@ export class SessionBindingArbiter {
     const normalized = normalizeSessionPromptText(rawText)
     if (normalized.startsWith('/')) {
       const command = normalized.slice(1).split(' ', 1)[0] ?? ''
-      if (command.toLowerCase() === 'model') this.models.noteModelCommand(liveNode.nodeId, now)
+      const modelCommand = parseModelCommandLine(normalized)
+      if (modelCommand) this.models.noteModelCommand(liveNode.nodeId, modelCommand, now)
       if (isSessionSwitchCommand(liveNode.capabilities?.brand, command)) {
         liveNode.lastSessionSignalAt = now
         liveNode.pendingSwitchAt = now
@@ -207,6 +214,8 @@ export class SessionBindingArbiter {
       onClaimedCandidate: (sessionId) => this.claims.notifyClaimedSession(nodeId, sessionId),
       hasResumeSignal: () => isPendingSessionSwitch(options.getLiveRef()?.pendingSwitchAt ?? 0),
       hasModelCommandSignal: () => this.models.hasModelCommandSignal(nodeId),
+      getModelCommandRequest: () => this.models.modelCommandRequest(nodeId),
+      clearModelCommandRequest: () => this.models.clearModelCommandRequest(nodeId),
       onCapture: (sessionId, file) => {
         if (isEntryActive())
           this.handleSessionCapture(nodeId, node.cwd, sessionId, file, options.getLiveRef)
@@ -215,12 +224,11 @@ export class SessionBindingArbiter {
         ? (model, meta) => {
             if (!isEntryActive()) return
             const current = this.db.getNode(nodeId)
-            if (
-              !current ||
-              (current.detected_model === model && current.detected_model_source === 'session')
-            ) {
-              return
-            }
+            if (!current) return
+            const detectedChanged =
+              current.detected_model !== model || current.detected_model_source !== 'session'
+            const nextModel = meta?.confirmed ? confirmedNodeModel(current, model) : undefined
+            if (!detectedChanged && nextModel === undefined) return
             this.models.recordDetected(
               nodeId,
               options.getLiveRef()?.boundSessionId ?? current.session_id,
@@ -229,6 +237,7 @@ export class SessionBindingArbiter {
             this.db.updateNode(nodeId, {
               detected_model: model,
               detected_model_source: 'session',
+              ...(nextModel !== undefined ? { model: nextModel } : {}),
             })
             this.onNodesChanged(current.task_id)
           }
@@ -382,6 +391,7 @@ export class SessionBindingArbiter {
   stop(liveNode: LiveNode, finalFlush = false): void {
     clearTimer(liveNode, 'sessionFlushTimer')
     clearTimer(liveNode, 'promptProbeTimer')
+    this.models.clearModelCommandRequest(liveNode.nodeId)
     liveNode.sessionCapture?.stop(finalFlush)
     liveNode.abortCapture.abort()
     closeForeignOpenSegments(this.db.db, liveNode.nodeId)
