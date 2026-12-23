@@ -189,7 +189,7 @@ describe('studio command: results and exit codes', () => {
       'blocked /model on @w: persistence_unacknowledged',
       '  | This command may save a user default; confirm with allow_persistent.',
       'Side effects: May save the model as the default for new Claude Code sessions.',
-      'Next: Re-run with --allow-persistent to accept that effect, or relaunch with `studio switch @w --model <model> --effort <level>` for a session-only change.',
+      'Next: Re-run with --allow-persistent to accept that effect, or relaunch with `studio switch @w --model <model> --effort <level>` for a durable launch change that leaves CLI defaults untouched.',
     ])
   })
 
