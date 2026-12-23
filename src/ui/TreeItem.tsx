@@ -149,7 +149,10 @@ export const TreeItem = ({
   ...props
 }: TreeItemProps) => {
   const activate = () => {
-    if (hasChildren) onToggleExpand?.()
+    if (selected && hasChildren && onToggleExpand) {
+      onToggleExpand()
+      return
+    }
     onSelect?.()
   }
 
