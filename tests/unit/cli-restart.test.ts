@@ -155,7 +155,7 @@ describe('node.restart RPC permission matrix', () => {
       )) as AgentNode
       expect(restarted.id).toBe(workerA.id)
       expect(stopSpy).toHaveBeenCalledWith(workerA.id)
-      expect(startSpy).toHaveBeenCalledWith(workerA.id, { applyModelOverride: false })
+      expect(startSpy).toHaveBeenCalledWith(workerA.id)
       expect(stopSpy.mock.invocationCallOrder[0]).toBeLessThan(
         startSpy.mock.invocationCallOrder[0] ?? 0
       )
@@ -265,7 +265,7 @@ describe('node.restart RPC permission matrix', () => {
       )) as AgentNode
       expect(restarted).toMatchObject({ id: workerA.id, session_id: sessionId })
       expect(stopSpy).toHaveBeenCalledWith(workerA.id)
-      expect(startSpy).toHaveBeenCalledWith(workerA.id, { applyModelOverride: false })
+      expect(startSpy).toHaveBeenCalledWith(workerA.id)
       expect(db.getNode(workerA.id)?.session_id).toBe(sessionId)
     } finally {
       db.close()

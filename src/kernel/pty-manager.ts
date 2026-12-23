@@ -339,10 +339,7 @@ export class PtyManager {
     })
   }
 
-  async start(
-    nodeId: string,
-    options?: { excludeSessionIds?: string[]; applyModelOverride?: boolean }
-  ): Promise<void> {
+  async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
     if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
     return this.spawnScheduler.run(nodeId, async () => {
       const stopping = this.liveNodes.get(nodeId)?.stopPromise
@@ -351,7 +348,7 @@ export class PtyManager {
       const node = this.db.getNode(nodeId)
       if (!node) throw new Error(`Node not found: ${nodeId}`)
       const guard = this.lifecycle.beginStart(nodeId)
-      const launchOptions = { resume: true, applyModelOverride: options?.applyModelOverride }
+      const launchOptions = { resume: true }
       const launch = buildLaunchWithTranscriptGuard(this.db, node, launchOptions)
       const launchAndStart = async (afterLock: boolean) => {
         if (!guard.isCurrent()) return

@@ -109,7 +109,7 @@ export interface AgentStudioBridge {
     parent: string | null
   ) => Promise<{ task: Task; node: AgentNode; promoted_root: boolean }>
   startNode: (task_id: string, target: string) => Promise<AgentNode>
-  restartNode: (task_id: string, target: string, applyModelOverride?: boolean) => Promise<AgentNode>
+  restartNode: (task_id: string, target: string) => Promise<AgentNode>
   deleteNode: (
     task_id: string,
     target: string,

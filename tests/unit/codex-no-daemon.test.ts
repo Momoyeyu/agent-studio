@@ -69,20 +69,6 @@ describe('withCodexNoDaemon', () => {
         'never',
         '--sandbox',
         'workspace-write',
-        'resume',
-        sessionId,
-      ])
-      expect(
-        buildNodeLaunch(
-          db,
-          { preset_id: 'codex', mode: 'auto', model: 'gpt-5.3-codex', session_id: sessionId },
-          { applyModelOverride: true }
-        ).args
-      ).toEqual([
-        '--ask-for-approval',
-        'never',
-        '--sandbox',
-        'workspace-write',
         '--model',
         'gpt-5.3-codex',
         'resume',
