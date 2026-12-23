@@ -15,6 +15,12 @@ import { StudioRpcError } from './rpc-error.ts'
 
 type OptionSpec = { flag: string; key?: string; aliases?: string[] }
 
+const configKeyMatches = (key: string, value: string): boolean => {
+  const trimmed = value.trimStart()
+  if (!trimmed.startsWith(key)) return false
+  return trimmed.slice(key.length).trimStart().startsWith('=')
+}
+
 /**
  * Drops every spelling of an option with its value (config options only for the same key). Tokens
  * after a `--` end-of-options marker are positional and kept verbatim.
@@ -35,7 +41,7 @@ export const withoutOption = (args: readonly string[], spec: OptionSpec): string
     }
     const inline = arg === name ? null : arg.slice(name.length + 1)
     const value = inline ?? args[i + 1] ?? ''
-    if (spec.key && !value.startsWith(`${spec.key}=`)) {
+    if (spec.key && !configKeyMatches(spec.key, value)) {
       out.push(arg)
       continue
     }
@@ -51,24 +57,24 @@ const effortArgs = (spec: OptionSpec, effort: string): string[] => [
 
 /**
  * Applies a node's launch settings on top of preset args and env. An intentional node value
- * replaces the same option in the preset instead of being skipped or duplicated. Effort and swarm
- * apply to every launch. An explicit node model always displaces a preset's model flag, but is
- * itself passed only to fresh sessions or an explicit override: a resumed session restores its
- * in-session model. Without a node model, the preset's own model flag stays as configured.
+ * replaces the same option in the preset instead of being skipped or duplicated. Effort, swarm and
+ * an explicit node model apply to every launch, fresh or resumed: node metadata is the launch
+ * authority, so a stale native session or global default cannot override it. Without a node model
+ * (`null`, follow CLI default), the preset's own model flags stay as configured.
  */
 export const applyNativeLaunch = (
   args: readonly string[],
   env: Record<string, string>,
   capabilities: PresetCapabilities | null,
-  node: Pick<AgentNode, 'model' | 'effort' | 'swarm'>,
-  applyModel: boolean
+  node: Pick<AgentNode, 'model' | 'effort' | 'swarm'>
 ): { args: string[]; env: Record<string, string> } => {
   let next = [...args]
   const native = capabilities?.native
   const modelArgs = node.model ? capabilities?.model_args?.(node.model) : undefined
   if (modelArgs?.[0]) {
     next = withoutOption(next, { flag: modelArgs[0], aliases: native?.model_aliases })
-    if (applyModel) next = withOptions(next, modelArgs)
+    if (native?.model_config) next = withoutOption(next, native.model_config)
+    next = withOptions(next, modelArgs)
   }
   if (native?.effort && node.effort) {
     next = withOptions(withoutOption(next, native.effort), effortArgs(native.effort, node.effort))

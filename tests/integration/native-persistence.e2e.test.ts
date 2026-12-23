@@ -9,12 +9,14 @@ import {
   createSandbox,
   createTeam,
   eventsOf,
+  expectNeverDuring,
   installNativeE2eHooks,
   type Kernel,
   launchesOf,
   linesOf,
   nextLaunch,
   rpc,
+  runStudio,
   type Sandbox,
   shutdownKernel,
   waitFor,
@@ -83,8 +85,10 @@ describe.skipIf(process.platform === 'win32')(
         expect(kernel.db.getNode(kimi)).toMatchObject({ effort: null, swarm: true })
         const start = (target: string) => () =>
           rpc(kernel, 'node.start', { task_id: team.task.id, target })
-        // A resumed session restores its own model; the stored effort applies to every launch.
+        // The explicit model and effort both apply to every launch, fresh or resumed.
         expect((await relaunch(kernel, sandbox, root, start(root))).argv).toEqual([
+          '--model',
+          'opus-x',
           '--effort',
           'high',
           '--resume',
@@ -128,7 +132,14 @@ describe.skipIf(process.platform === 'win32')(
           swarm: null,
           session_id: sessionA,
         })
-        expect(predecessor.argv).toEqual(['--effort', 'high', '--resume', sessionA])
+        expect(predecessor.argv).toEqual([
+          '--model',
+          'opus-x',
+          '--effort',
+          'high',
+          '--resume',
+          sessionA,
+        ])
         expect(predecessor.env).not.toHaveProperty('KIMI_CODE_SWARM')
         expect(eventsOf(sandbox, root, 'start').at(-1)).toMatchObject({
           session: sessionA,
@@ -199,6 +210,69 @@ describe.skipIf(process.platform === 'win32')(
         expect(changed.filter((path) => !isCliRecord(path))).toEqual([])
         // The exclusion is not vacuous: the CLIs did write their own session records meanwhile.
         expect(changed.filter(isCliRecord).length).toBeGreaterThan(0)
+      },
+      TEST_TIMEOUT_MS
+    )
+
+    it(
+      'persists confirmed /model switches into node.model and resumes with them',
+      async () => {
+        const sandbox = createSandbox()
+        let kernel = await bootKernel(sandbox)
+        const team = await createTeam(kernel, sandbox, { model: 'opus-x' })
+        const worker = (await team.recruit({ name: 'worker', preset_id: 'nat-claude' })).id
+        const codex = (await team.recruit({ name: 'codex', preset_id: 'nat-codex' })).id
+        for (const id of [team.rootId, worker, codex]) await waitIdle(kernel, id)
+        const workerSession = await boundSession(kernel, sandbox, worker)
+        const codexSession = await boundSession(kernel, sandbox, codex)
+
+        // Real `studio command` from root: a confirmed Claude switch becomes launch authority.
+        const sent = await runStudio(kernel, team.rootId, [
+          'command',
+          '--allow-persistent',
+          '@worker',
+          '/model',
+          'sonnet-y',
+        ])
+        expect(sent.stdout.split('\n')[0]).toBe('applied /model on @worker: Set model to sonnet-y')
+        await waitFor(() => kernel.db.getNode(worker)?.model === 'sonnet-y', 'claude write-back')
+        expect(kernel.db.getNode(worker)).toMatchObject({
+          model: 'sonnet-y',
+          detected_model: 'sonnet-y',
+          detected_model_source: 'session',
+        })
+
+        // A rejected Codex switch leaves follow-CLI-default (`null`) untouched.
+        await waitIdle(kernel, codex)
+        expect(await team.command(codex, '/model gpt-missing')).toMatchObject({
+          status: 'rejected',
+        })
+        await waitIdle(kernel, codex)
+        await expectNeverDuring(
+          () => kernel.db.getNode(codex)?.model !== null,
+          600,
+          'rejected /model write-back'
+        )
+
+        // The header `/model` action confirms through Codex's switch notice.
+        await rpc(kernel, 'node.sendModelCommand', {
+          task_id: team.task.id,
+          node_id: codex,
+          model: 'gpt-fake-2',
+        })
+        await waitFor(() => kernel.db.getNode(codex)?.model === 'gpt-fake-2', 'codex write-back')
+
+        // Warm restart and cold kernel recovery both launch with the persisted model.
+        const warm = await relaunch(kernel, sandbox, worker, () =>
+          rpc(kernel, 'node.restart', { task_id: team.task.id, target: worker })
+        )
+        expect(warm.argv).toEqual(['--model', 'sonnet-y', '--resume', workerSession])
+        await shutdownKernel(kernel)
+        kernel = await bootKernel(sandbox)
+        const cold = await relaunch(kernel, sandbox, codex, () =>
+          rpc(kernel, 'node.start', { task_id: team.task.id, target: codex })
+        )
+        expect(cold.argv).toEqual(['--model', 'gpt-fake-2', 'resume', codexSession])
       },
       TEST_TIMEOUT_MS
     )

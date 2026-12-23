@@ -340,10 +340,9 @@ export const buildNodeLaunch = (
     Boolean(capabilities?.resume_args),
     options
   )
-  // Resuming a session restores the model chosen inside that session (e.g. `/model`); only inject
-  // `--model` for a fresh session or an explicit one-shot "restart and apply" override.
-  const isModelLaunch = !resumeSessionId || options.applyModelOverride === true
-  const native = applyNativeLaunch(args, preset.env, capabilities, node, isModelLaunch)
+  // Node metadata is the launch authority for an explicit model on fresh and resumed sessions
+  // alike; `model: null` intentionally follows the preset/CLI default.
+  const native = applyNativeLaunch(args, preset.env, capabilities, node)
   args = native.args
   if (
     trackedSessionId &&

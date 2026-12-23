@@ -118,16 +118,15 @@ describe('StudioService hierarchy & workspace isolation', () => {
       expect(db.getNode(root.id)?.session_id).toBe(sessionId)
       expect(buildNodeLaunch(db, root)).toMatchObject({
         command: 'claude-wrapper',
-        args: ['--permission-mode', 'acceptEdits', '--resume', sessionId],
+        args: [
+          '--permission-mode',
+          'acceptEdits',
+          '--model',
+          'claude-sonnet-4-5',
+          '--resume',
+          sessionId,
+        ],
       })
-      expect(buildNodeLaunch(db, root, { applyModelOverride: true }).args).toEqual([
-        '--permission-mode',
-        'acceptEdits',
-        '--model',
-        'claude-sonnet-4-5',
-        '--resume',
-        sessionId,
-      ])
 
       const codexWorker = await service.recruit(
         {

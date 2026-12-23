@@ -208,9 +208,9 @@ describe('kernel HTTP RPC mapping (66 methods)', () => {
       ['startNode', () => api.startNode('t1', 'n1'), 'node.start', { task_id: 't1', target: 'n1' }],
       [
         'restartNode',
-        () => api.restartNode('t1', 'n1', true),
+        () => api.restartNode('t1', 'n1'),
         'node.restart',
-        { task_id: 't1', target: 'n1', apply_model_override: true },
+        { task_id: 't1', target: 'n1' },
       ],
       [
         'deleteNode',

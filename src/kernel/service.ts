@@ -668,12 +668,7 @@ export class StudioService {
     return this.pty.presentNode(this.requireNode(node.id))
   }
 
-  async restartNode(
-    taskId: string,
-    target: string,
-    callerId?: string | null,
-    options?: { applyModelOverride?: boolean }
-  ): Promise<AgentNode> {
+  async restartNode(taskId: string, target: string, callerId?: string | null): Promise<AgentNode> {
     this.assertTaskWritable(taskId)
     const node = this.resolveNode(taskId, target, callerId)
     this.assertInteractionTargetAccess(callerId, node, 'restart')
@@ -682,7 +677,7 @@ export class StudioService {
     this.wakeDelivery.cancel(node.id)
     await this.pty.stop(node.id)
     this.assertTaskWritable(taskId)
-    await this.pty.start(node.id, options)
+    await this.pty.start(node.id)
     return this.requireNode(node.id)
   }
 

@@ -26,7 +26,18 @@ export interface InitialSessionModel {
 
 export interface DetectedModelMeta {
   explicit?: boolean
+  /** Confirms a `/model` submitted in Studio during this run; authorizes updating `node.model`. */
+  confirmed?: boolean
   switchedAt?: number
+}
+
+/** A `/model` command observed in the live PTY, within the confirmation window. */
+export interface ModelCommandRequest {
+  /** Requested model token (`/model X`); `null` for a bare picker or flag-only command. */
+  model: string | null
+  /** Bare `/model`, which opens an interactive picker. */
+  picker: boolean
+  at: number
 }
 
 export interface SessionCaptureInput {
@@ -53,6 +64,8 @@ export interface SessionCaptureInput {
   onClaimedCandidate?: (sessionId: string) => void
   hasResumeSignal?: () => boolean
   hasModelCommandSignal?: () => boolean
+  getModelCommandRequest?: () => ModelCommandRequest | null
+  clearModelCommandRequest?: () => void
   onModelDetected?: (model: string, meta?: DetectedModelMeta) => void
 }
 

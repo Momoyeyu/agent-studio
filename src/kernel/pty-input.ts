@@ -1,18 +1,13 @@
 import type { InterruptOutcome } from '../shared/interrupt.ts'
 import {
-  isCtrlEnterSeq,
-  isCtrlNSeq,
-  isCtrlSSeq,
-  isCtrlXSeq,
   isDraftClearControlSeq,
   isKittyKeyReleaseSeq,
-  isSubmitEnterSeq,
   isTerminalProtocolReply,
 } from '../shared/terminal.ts'
 import { probeComposerDraft } from './composer-draft-probe.ts'
 import { DeferredPromptQueue } from './deferred-prompts.ts'
 import type { HeadlessScreenManager } from './headless-screen.ts'
-import { extractHeadlessLines, extractHeadlessViewportText } from './headless-text.ts'
+import { extractHeadlessViewportText } from './headless-text.ts'
 import { NodeInputWriter, PromptWaitPreemptedError } from './input-writer.ts'
 import {
   interruptLiveNode,
@@ -25,6 +20,7 @@ import {
 import { writeModelCommand, writeSlashCommand } from './pty-model-command.ts'
 import type { PtyOutputPipeline } from './pty-output.ts'
 import type { PtyReadinessMonitor } from './pty-readiness.ts'
+import { type SendKeysInput, sendLiveNodeKeys } from './pty-send-keys.ts'
 import {
   clearTimer,
   FLUSH_AFTER_SUBMIT_MS,
@@ -37,12 +33,9 @@ import {
   syncComposingWatchdog,
 } from './pty-types.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
-import { encodeTerminalKey, encodeTerminalKeySteps } from './terminal-keys.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
-const ESC = '\u001b'
 const RUNNING_TURN_SETTLE_MS = 300
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 // A running turn can flash a ready-looking frame during spinner redraws (e.g. Kimi switching
 // between its moon spinner and a tool box); require readiness to hold briefly so ordinary sends
@@ -278,15 +271,19 @@ export class PtyInputController {
   }
 
   async sendModelCommand(nodeId: string, model: string, isUnblocked: () => boolean): Promise<void> {
-    const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running')
+    const liveNode = this.requireRunningNode(nodeId)
     return writeModelCommand(liveNode, model, ...this.commandHooks(liveNode, isUnblocked))
   }
 
   async sendSlashCommand(nodeId: string, line: string, isUnblocked: () => boolean): Promise<void> {
+    const liveNode = this.requireRunningNode(nodeId)
+    return writeSlashCommand(liveNode, line, ...this.commandHooks(liveNode, isUnblocked))
+  }
+
+  private requireRunningNode(nodeId: string): LiveNode {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running')
-    return writeSlashCommand(liveNode, line, ...this.commandHooks(liveNode, isUnblocked))
+    return liveNode
   }
 
   private commandHooks(
@@ -303,8 +300,7 @@ export class PtyInputController {
   }
 
   writeInput(nodeId: string, data: string): void {
-    const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running')
+    const liveNode = this.requireRunningNode(nodeId)
     if (data && !isTerminalProtocolReply(data) && !isKittyKeyReleaseSeq(data)) {
       liveNode.userInputSeq += 1
     }
@@ -327,71 +323,21 @@ export class PtyInputController {
     })
   }
 
-  async sendKeys(
+  sendKeys(
     nodeId: string,
-    input: { keys?: string[]; text?: string; submit?: boolean; delayMs?: number }
+    input: SendKeysInput
   ): Promise<{ sent_steps: number; screen_after: string }> {
-    const liveNode = this.live.get(nodeId)
-    if (!liveNode || liveNode.userStopped) throw new Error('Agent is not running; start it first')
-    const { writer } = liveNode
-    const sequence = liveNode.userInputSeq
-    const isActive = () => isCurrentLiveNode(this.live, liveNode) && !liveNode.userStopped
-    const canWrite = () =>
-      isActive() && !hasProtectedInput(liveNode) && liveNode.userInputSeq === sequence
-    const keys = (input.keys ?? []).map((k) => k.trim()).filter(Boolean)
-    const text = input.text ?? ''
-    if (keys.length === 0 && !text) throw new Error('No keys or text provided')
-    const delayMs = Math.max(20, Math.min(1000, Math.round(input.delayMs ?? 90)))
-
-    const sentSteps = await writer.enqueue(async () => {
-      await this.screen.syncInputScreen(liveNode)
-      if (!canWrite()) return 0
-      const kittyFlags = this.screen.currentKittyFlags(liveNode)
-      const steps = encodeTerminalKeySteps(
-        keys,
-        liveNode.headless.modes.applicationCursorKeysMode,
-        kittyFlags
-      )
-      let count = 0
-      const writeStep = (data: string) => {
-        if (!canWrite() || !writer.writeKey(data)) return false
-        count += 1
-        return true
-      }
-      for (const key of steps) {
-        if (!writeStep(key)) return count
-        if (isCtrlNSeq(key) || isCtrlXSeq(key)) this.sessions.noteSessionProbe(liveNode)
-        if (isCtrlXSeq(key)) liveNode.pendingCtrlXAt = Date.now()
-        else if (isCtrlSSeq(key) || isCtrlEnterSeq(key) || isSubmitEnterSeq(key)) {
-          liveNode.pendingCtrlXAt = 0
-        }
-        await sleep(delayMs)
-      }
-      const bracketed = text.includes('\n') && liveNode.headless.modes.bracketedPasteMode
-      if (text && writeStep(bracketed ? `${ESC}[200~${text}${ESC}[201~` : text)) {
-        await sleep(120)
-        if (input.submit !== false && writeStep(encodeTerminalKey('enter', false, kittyFlags))) {
-          this.clearSubmittedDraft(liveNode)
-          liveNode.lastSubmitAt = Date.now()
-          this.sessions.recordSubmittedPrompt(liveNode, text)
-          await sleep(delayMs)
-        }
-      }
-      return count
-    })
-    if (!sentSteps) {
-      if (!isActive()) throw new Error('Agent is not running')
-      throw new Error('用户正在该节点终端输入中，已取消代为按键，请稍后重试')
-    }
-    await sleep(450)
-    if (!isActive()) return { sent_steps: sentSteps, screen_after: '' }
-    this.screen.flushWrite(liveNode)
-    await this.screen.waitForBarrier(liveNode, 1500)
-    if (!isActive()) return { sent_steps: sentSteps, screen_after: '' }
-    const screenAfter = extractHeadlessLines(liveNode.headless, 40)
-    liveNode.activeOutputChars = 0
-    await this.readiness.confirmInteractionAfterKeys(nodeId, liveNode, screenAfter)
-    if (canWrite()) this.deferred.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
-    return { sent_steps: sentSteps, screen_after: screenAfter }
+    return sendLiveNodeKeys(
+      {
+        live: this.live,
+        screen: this.screen,
+        sessions: this.sessions,
+        readiness: this.readiness,
+        deferred: this.deferred,
+        clearSubmittedDraft: (liveNode) => this.clearSubmittedDraft(liveNode),
+      },
+      nodeId,
+      input
+    )
   }
 }

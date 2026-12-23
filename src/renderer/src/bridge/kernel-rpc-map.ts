@@ -113,8 +113,8 @@ const createNodeApi = (call: KernelRpcCall) => ({
     }),
   startNode: (task_id: string, target: string) =>
     call<AgentNode>('node.start', { task_id, target }),
-  restartNode: (task_id: string, target: string, applyModelOverride = false) =>
-    call<AgentNode>('node.restart', { task_id, target, apply_model_override: applyModelOverride }),
+  restartNode: (task_id: string, target: string) =>
+    call<AgentNode>('node.restart', { task_id, target }),
   deleteNode: (task_id: string, target: string, recursive = false, cleanupWorktrees = false) =>
     call<{ deleted_ids: string[] }>('node.delete', {
       task_id,
