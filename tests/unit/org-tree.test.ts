@@ -167,8 +167,8 @@ const { TreeItem } = await vi.importActual<{
 }>('../../src/ui/TreeItem.tsx')
 
 describe('organization row activation', () => {
-  const branchFixture = () => {
-    let expanded = false
+  const branchFixture = (initiallyExpanded = false) => {
+    let expanded = initiallyExpanded
     const onSelect = vi.fn()
     const onToggleExpand = vi.fn(() => {
       expanded = !expanded
@@ -187,7 +187,28 @@ describe('organization row activation', () => {
     return { render, onSelect, onToggleExpand, isExpanded: () => expanded }
   }
 
-  it('selects and toggles a branch once for each pointer or Enter activation', () => {
+  it.each([true, false])('preserves expanded=%s when switching to a parent', (expanded) => {
+    const { render, onSelect, onToggleExpand, isExpanded } = branchFixture(expanded)
+    render({ selected: false }).onClick(rowEvent())
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onToggleExpand).not.toHaveBeenCalled()
+    expect(isExpanded()).toBe(expanded)
+
+    render({ selected: true }).onClick(rowEvent())
+    expect(isExpanded()).toBe(!expanded)
+    expect(onToggleExpand).toHaveBeenCalledOnce()
+    expect(onSelect).toHaveBeenCalledOnce()
+  })
+
+  it('selects an unselected parent on Enter without collapsing it', () => {
+    const { render, onSelect, onToggleExpand, isExpanded } = branchFixture(true)
+    render({ selected: false }).onKeyDown(rowEvent())
+    expect(isExpanded()).toBe(true)
+    expect(onSelect).toHaveBeenCalledOnce()
+    expect(onToggleExpand).not.toHaveBeenCalled()
+  })
+
+  it('toggles the selected branch once per click or Enter without navigating again', () => {
     const { render, onSelect, onToggleExpand, isExpanded } = branchFixture()
     render().onClick(rowEvent())
     expect(isExpanded()).toBe(true)
@@ -197,7 +218,7 @@ describe('organization row activation', () => {
     expect(isExpanded()).toBe(true)
     render().onKeyDown(rowEvent())
     expect(isExpanded()).toBe(false)
-    expect(onSelect).toHaveBeenCalledTimes(4)
+    expect(onSelect).not.toHaveBeenCalled()
     expect(onToggleExpand).toHaveBeenCalledTimes(4)
   })
 
@@ -216,12 +237,12 @@ describe('organization row activation', () => {
     render({ onKeyDown }).onKeyDown(rowEvent('F2', true))
     expect(onKeyDown).not.toHaveBeenCalled()
 
-    render().onKeyDown(rowEvent('ArrowRight'))
+    render({ selected: false }).onKeyDown(rowEvent('ArrowRight'))
     expect(isExpanded()).toBe(true)
-    render().onKeyDown(rowEvent('ArrowRight'))
-    render().onKeyDown(rowEvent('ArrowLeft'))
+    render({ selected: false }).onKeyDown(rowEvent('ArrowRight'))
+    render({ selected: false }).onKeyDown(rowEvent('ArrowLeft'))
     expect(isExpanded()).toBe(false)
-    render().onKeyDown(rowEvent('ArrowLeft'))
+    render({ selected: false }).onKeyDown(rowEvent('ArrowLeft'))
     expect(onToggleExpand).toHaveBeenCalledTimes(2)
     expect(onSelect).not.toHaveBeenCalled()
   })
