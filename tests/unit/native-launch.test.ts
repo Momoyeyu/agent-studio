@@ -90,65 +90,81 @@ describe('launch option composition', () => {
         spec
       )
     ).toEqual(['-c', 'other=1'])
+    const modelSpec = { flag: '--config', key: 'model', aliases: ['-c'] }
+    expect(
+      withoutOption(
+        [
+          '-c',
+          'model_reasoning_effort=low',
+          '-c',
+          'model = legacy',
+          '--config=model=o3',
+          '-c',
+          'model_provider=x',
+        ],
+        modelSpec
+      )
+    ).toEqual(['-c', 'model_reasoning_effort=low', '-c', 'model_provider=x'])
   })
 
   it('makes intentional node values win over preset options without duplicates', () => {
-    const fresh = applyNativeLaunch(
-      ['--model', 'preset-model', '--effort', 'low'],
-      {},
-      claude,
-      { model: 'node-model', effort: 'max', swarm: null },
-      true
-    )
+    const fresh = applyNativeLaunch(['--model', 'preset-model', '--effort', 'low'], {}, claude, {
+      model: 'node-model',
+      effort: 'max',
+      swarm: null,
+    })
     expect(fresh.args).toEqual(['--model', 'node-model', '--effort', 'max'])
-    const resumed = applyNativeLaunch(
-      ['--model', 'preset-model'],
-      {},
-      claude,
-      { model: 'node-model', effort: 'max', swarm: null },
-      false
-    )
-    expect(resumed.args).toEqual(['--effort', 'max'])
+    const resumed = applyNativeLaunch(['--model', 'preset-model'], {}, claude, {
+      model: 'node-model',
+      effort: 'max',
+      swarm: null,
+    })
+    expect(resumed.args).toEqual(['--model', 'node-model', '--effort', 'max'])
     const codexArgs = applyNativeLaunch(
       ['-m', 'a', '-c', 'model_reasoning_effort=low'],
       {},
       codex,
-      { model: 'b', effort: 'xhigh', swarm: null },
-      true
+      { model: 'b', effort: 'xhigh', swarm: null }
     )
     expect(codexArgs.args).toEqual(['--model', 'b', '--config', 'model_reasoning_effort=xhigh'])
   })
 
-  it('lets an explicit node model displace alias model flags on resume without injecting one', () => {
+  it('lets an explicit node model displace alias model flags, keeping preset flags when unset', () => {
     const node = { model: 'target', effort: null, swarm: null }
-    for (const [capabilities, preset] of [
-      [claude, ['--model', 'legacy', '--verbose']],
-      [codex, ['-m', 'legacy', '--verbose']],
-      [codex, ['--model=legacy', '--verbose']],
-    ] as const) {
-      expect(applyNativeLaunch(preset, {}, capabilities, node, true).args).toEqual([
-        '--verbose',
+    const cases: Array<[typeof claude, string[], string[]]> = [
+      [claude, ['--model', 'legacy', '--verbose'], ['--verbose']],
+      [codex, ['-m', 'legacy', '--verbose'], ['--verbose']],
+      [codex, ['--model=legacy', '--verbose'], ['--verbose']],
+      [codex, ['-c', 'model=legacy', '--verbose'], ['--verbose']],
+      [codex, ['--config', 'model = legacy', '--verbose'], ['--verbose']],
+      [codex, ['--config=model=legacy', '-c', 'tui.theme=x'], ['-c', 'tui.theme=x']],
+    ]
+    for (const [capabilities, preset, untouched] of cases) {
+      expect(applyNativeLaunch(preset, {}, capabilities, node).args).toEqual([
+        ...untouched,
         '--model',
         'target',
       ])
-      expect(applyNativeLaunch(preset, {}, capabilities, node, false).args).toEqual(['--verbose'])
       const unset = { model: null, effort: null, swarm: null }
-      expect(applyNativeLaunch(preset, {}, capabilities, unset, false).args).toEqual([...preset])
-      expect(applyNativeLaunch(preset, {}, capabilities, unset, true).args).toEqual([...preset])
+      expect(applyNativeLaunch(preset, {}, capabilities, unset).args).toEqual([...preset])
     }
     const tail = ['--', '--model', 'literal']
-    expect(applyNativeLaunch(tail, {}, claude, node, false).args).toEqual(tail)
+    expect(applyNativeLaunch(tail, {}, claude, node).args).toEqual([
+      '--model',
+      'target',
+      '--',
+      '--model',
+      'literal',
+    ])
   })
 
   it('keeps options before a preset end-of-options marker and its tail verbatim', () => {
     const preset = ['--verbose', '--', '--effort', 'literal']
-    const launch = applyNativeLaunch(
-      preset,
-      {},
-      claude,
-      { model: 'm', effort: 'max', swarm: null },
-      true
-    )
+    const launch = applyNativeLaunch(preset, {}, claude, {
+      model: 'm',
+      effort: 'max',
+      swarm: null,
+    })
     expect(launch.args).toEqual([
       '--verbose',
       '--model',
@@ -164,20 +180,20 @@ describe('launch option composition', () => {
   it('sets the swarm environment only for an explicit choice on a CLI that has one', () => {
     const base = { KIMI_CODE_SWARM: 'preset' }
     expect(
-      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: true }, true).env
+      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: true }).env
     ).toEqual({ KIMI_CODE_SWARM: '1' })
     expect(
-      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: false }, true).env
+      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: false }).env
     ).toEqual({ KIMI_CODE_SWARM: '0' })
     expect(
-      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: null }, true).env
+      applyNativeLaunch([], base, kimi, { model: null, effort: null, swarm: null }).env
     ).toEqual(base)
     expect(
-      applyNativeLaunch([], {}, claude, { model: null, effort: null, swarm: true }, true).env
+      applyNativeLaunch([], {}, claude, { model: null, effort: null, swarm: true }).env
     ).toEqual({})
   })
 
-  it('builds real launch vectors, keeping Codex effort clear of resume argument handling', () => {
+  it('builds real launch vectors, keeping Codex model and effort before resume', () => {
     const db = new StudioDb(':memory:')
     dbs.push(db)
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'studio-native-launch-')))
@@ -193,6 +209,8 @@ describe('launch option composition', () => {
     }
     const resumed = buildNodeLaunch(db, node, { resume: true })
     expect(resumed.args).toEqual([
+      '--model',
+      'gpt-x',
       '--config',
       'model_reasoning_effort=high',
       'resume',
@@ -236,18 +254,52 @@ describe('continue flags per CLI', () => {
     expect(buildNodeLaunch(db, node, { resume: true }).args).toEqual([
       '-c',
       'tui.theme=x',
+      '--model',
+      'gpt-x',
       '--config',
       'model_reasoning_effort=high',
       'resume',
       session,
     ])
-    expect(buildNodeLaunch(db, node, { resume: true, applyModelOverride: true }).args).toEqual([
+    const configModel = withPreset('codex-config-model', 'codex', [
+      '-c',
+      'model=legacy',
+      '--config',
+      'model = spaced',
+      '-c',
+      'tui.theme=x',
+    ])
+    expect(
+      buildNodeLaunch(configModel, { ...node, preset_id: 'codex-config-model' }, { resume: true })
+        .args
+    ).toEqual([
       '-c',
       'tui.theme=x',
       '--model',
       'gpt-x',
       '--config',
       'model_reasoning_effort=high',
+      'resume',
+      session,
+    ])
+    expect(
+      buildNodeLaunch(
+        configModel,
+        {
+          ...node,
+          preset_id: 'codex-config-model',
+          model: null,
+          effort: null,
+        },
+        { resume: true }
+      ).args
+    ).toEqual([
+      '-c',
+      'model=legacy',
+      '--config',
+      'model = spaced',
+      '-c',
+      'tui.theme=x',
       'resume',
       session,
     ])

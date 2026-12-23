@@ -1,23 +1,65 @@
 import type { AgentNode } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { staticModelFields } from './model-discovery.ts'
-import type { DetectedModelMeta, InitialSessionModel } from './session-capture/types.ts'
+import { isModelCommandTarget } from './pty-model-command.ts'
+import type {
+  DetectedModelMeta,
+  InitialSessionModel,
+  ModelCommandRequest,
+} from './session-capture/types.ts'
 
 const MODEL_COMMAND_SIGNAL_WINDOW_MS = 15000
+
+type ModelCommandShape = Pick<ModelCommandRequest, 'model' | 'picker'>
+
+/**
+ * Parses a normalized `/model` line: the first non-flag token is the requested model, bare `/model`
+ * opens a picker, and flag-only forms (Codex `/model --reasoning=high`) keep the current model.
+ */
+export const parseModelCommandLine = (normalized: string): ModelCommandShape | null => {
+  if (!normalized.startsWith('/')) return null
+  const [name, ...tokens] = normalized.split(' ')
+  if (name?.toLowerCase() !== '/model') return null
+  if (tokens.length === 0) return { model: null, picker: true }
+  return { model: tokens.find((token) => token && !token.startsWith('-')) ?? null, picker: false }
+}
+
+/**
+ * Launch authority after a confirmed `/model`: `default` restores follow-CLI-default (`null`), an
+ * unresolved display label (e.g. "Opus 4.6" with no catalog match) stays display-only, and a custom
+ * startup command keeps owning its own flags (`model` stays `null`).
+ */
+export const confirmedNodeModel = (node: AgentNode, model: string): string | null | undefined => {
+  if (node.startup_command?.trim()) return undefined
+  const trimmed = model.trim()
+  const next = trimmed.toLowerCase() === 'default' ? null : trimmed
+  if (next !== null && !isModelCommandTarget(next)) return undefined
+  return next === node.model ? undefined : next
+}
 
 // Tracks which session owns a node's session-detected model and when an explicit `/model` switch
 // happened, so same-session restarts keep guarding against pre-switch transcript records.
 export class SessionModelTracker {
   private readonly sessionIds = new Map<string, string>()
   private readonly switchedAt = new Map<string, { sessionId: string; at: number }>()
-  private readonly commandAt = new Map<string, number>()
+  private readonly commandRequests = new Map<string, ModelCommandRequest>()
 
-  noteModelCommand(nodeId: string, now: number): void {
-    this.commandAt.set(nodeId, now)
+  noteModelCommand(nodeId: string, request: ModelCommandShape, now: number): void {
+    this.commandRequests.set(nodeId, { ...request, at: now })
+  }
+
+  modelCommandRequest(nodeId: string): ModelCommandRequest | null {
+    const request = this.commandRequests.get(nodeId)
+    if (!request || Date.now() - request.at >= MODEL_COMMAND_SIGNAL_WINDOW_MS) return null
+    return request
+  }
+
+  clearModelCommandRequest(nodeId: string): void {
+    this.commandRequests.delete(nodeId)
   }
 
   hasModelCommandSignal(nodeId: string): boolean {
-    return Date.now() - (this.commandAt.get(nodeId) ?? 0) < MODEL_COMMAND_SIGNAL_WINDOW_MS
+    return this.modelCommandRequest(nodeId) !== null
   }
 
   buildInitialModel(

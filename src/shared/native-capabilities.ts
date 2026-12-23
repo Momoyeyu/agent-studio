@@ -24,6 +24,7 @@ export const CLAUDE_NATIVE: NativeCapabilities = {
 export const CODEX_NATIVE: NativeCapabilities = {
   effort: { flag: '--config', key: 'model_reasoning_effort', aliases: ['-c'] },
   model_aliases: ['-m'],
+  model_config: { flag: '--config', key: 'model', aliases: ['-c'] },
   unknown_command: 'rejected',
   commands: [
     {

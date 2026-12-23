@@ -16,6 +16,8 @@ export interface NativeCapabilities {
   swarm?: { on: Record<string, string>; off: Record<string, string> }
   /** Model flag spellings a preset may already contain, replaced by an intentional node model. */
   model_aliases?: string[]
+  /** Config-override spelling of the model (Codex `-c model=…`), replaced by an explicit node model. */
+  model_config?: { flag: string; key: string; aliases?: string[] }
   /** How an unrecognized slash command is handled: rejected by the CLI or sent as a prompt. */
   unknown_command: 'rejected' | 'prompt'
   /**

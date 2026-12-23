@@ -216,12 +216,7 @@ const useNodeSettingsForm = (
     clearError()
     try {
       await onSubmit(patch)
-      if (restartAfter) {
-        const presetChanged = patch.preset_id !== undefined && patch.preset_id !== node.preset_id
-        const modelChanged =
-          patch.model !== undefined && (patch.model ?? '').trim() !== (node.model ?? '').trim()
-        await api.restartNode(node.task_id, node.id, presetChanged || modelChanged)
-      }
+      if (restartAfter) await api.restartNode(node.task_id, node.id)
       onClose()
     } catch (err) {
       captureError(err)
@@ -367,7 +362,7 @@ export const NodeSettingsDialog = ({
         )}
         <ModelMismatchWarning message={startupModelWarning} className="-mt-2" />
         <p className="rounded-[var(--as-radius-sm)] bg-fill-1/70 px-3 py-2 text-[12px] leading-relaxed text-muted">
-          默认配置将在下次新建会话或接力时生效。只想切换当前对话的模型？在终端输入 /model 即可。
+          默认配置将在下次启动、重启或接力时生效；终端中确认生效的 /model 也会保存为默认模型。
         </p>
         <CliInstallErrorAlert message={form.error} installHint={form.installHint} />
       </form>
