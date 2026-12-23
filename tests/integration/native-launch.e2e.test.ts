@@ -72,8 +72,8 @@ const setup = async () => {
 }
 
 /**
- * Binds a Codex session, then relaunches it with and without a one-shot model override. The node
- * is stopped afterwards, so the next one never shares its cwd with a live Codex peer.
+ * Binds a Codex session, then relaunches it twice. The node is stopped afterwards, so the next one
+ * never shares its cwd with a live Codex peer.
  */
 const resumeCodex = async (
   { sandbox, kernel, team }: { sandbox: Sandbox; kernel: Kernel; team: Team },
@@ -84,16 +84,16 @@ const resumeCodex = async (
   const codex = await team.recruit({ name, preset_id: presetId, ...launch })
   await waitIdle(kernel, codex.id, 'codex')
   const session = await boundSession(kernel, sandbox, codex.id)
-  const relaunch = async (body: Record<string, unknown>) => {
+  const relaunch = async () => {
     const count = launchesOf(sandbox, codex.id).length
-    await rpc(kernel, 'node.restart', { task_id: team.task.id, target: codex.id, ...body })
+    await rpc(kernel, 'node.restart', { task_id: team.task.id, target: codex.id })
     return (await nextLaunch(kernel, sandbox, codex.id, count)).argv
   }
-  const withModel = await relaunch({ apply_model_override: true })
-  const plain = await relaunch({})
+  const first = await relaunch()
+  const second = await relaunch()
   expect(eventsOf(sandbox, codex.id, 'start').at(-1)).toMatchObject({ session, resumed: true })
   await kernel.pty.stop(codex.id)
-  return { session, withModel, plain }
+  return { session, first, second }
 }
 
 const codexTeam = async () => {
@@ -204,23 +204,19 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
   )
 
   it(
-    'keeps launch options before `resume <id>` when a Codex session is resumed',
+    'keeps launch options before `resume <id>` on every resume of a Codex session',
     async () => {
-      const { session, withModel, plain } = await resumeCodex(
-        await codexTeam(),
-        'codex',
-        'nat-codex'
-      )
-      expect(withModel).toEqual([
+      const { session, first, second } = await resumeCodex(await codexTeam(), 'codex', 'nat-codex')
+      const expected = [
         '--model',
         'gpt-fake-1',
         '--config',
         'model_reasoning_effort=high',
         'resume',
         session,
-      ])
-      // A plain resume restores the in-session model, so only the effort override is passed.
-      expect(plain).toEqual(['--config', 'model_reasoning_effort=high', 'resume', session])
+      ]
+      expect(first).toEqual(expected)
+      expect(second).toEqual(expected)
     },
     TEST_TIMEOUT_MS
   )
@@ -230,9 +226,9 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
     "keeps the preset's `-c key=value` overrides when a Codex session is resumed",
     async () => {
       const context = await codexTeam()
-      const { session, withModel, plain } = await resumeCodex(context, 'codex', 'nat-codex-low')
+      const { session, first } = await resumeCodex(context, 'codex', 'nat-codex-low')
       expect
-        .soft(withModel)
+        .soft(first)
         .toEqual([
           '-c',
           'tui.theme=fixture',
@@ -243,20 +239,10 @@ describe.skipIf(process.platform === 'win32')('native launch options on real PTY
           'resume',
           session,
         ])
-      expect
-        .soft(plain)
-        .toEqual([
-          '-c',
-          'tui.theme=fixture',
-          '--config',
-          'model_reasoning_effort=high',
-          'resume',
-          session,
-        ])
       // Without a node effort, the preset's own effort override must survive the resume too.
       const presetOnly = await resumeCodex(context, 'preset-only', 'nat-codex-low', {})
       expect
-        .soft(presetOnly.plain)
+        .soft(presetOnly.first)
         .toEqual([
           '-c',
           'model_reasoning_effort=low',

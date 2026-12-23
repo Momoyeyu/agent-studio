@@ -267,7 +267,7 @@ describe('in-session /model capture', () => {
     }
   })
 
-  it('persists the switched model in StudioDb across warm restarts and cold kernel recovery without touching node.model', () => {
+  it('persists a confirmed /model switch as node.model across warm restarts and cold kernel recovery', () => {
     const home = makeDir('studio-arbiter-model-')
     process.env.HOME = home
     const cwd = join(home, 'workspace')
@@ -391,7 +391,7 @@ describe('in-session /model capture', () => {
 
       expect(db.getNode(root.id)?.detected_model).toBe('claude-opus-4-6')
       expect(db.getNode(root.id)?.detected_model_source).toBe('session')
-      expect(db.getNode(root.id)?.model).toBe('claude-haiku-4-5')
+      expect(db.getNode(root.id)?.model).toBe('claude-opus-4-6')
       expect(first.broadcasts).toContain(root.task_id)
 
       first.stop()
@@ -411,7 +411,7 @@ describe('in-session /model capture', () => {
       cold.entry.sessionCapture?.flushNow()
       expect(db.getNode(root.id)?.detected_model).toBe('claude-opus-4-6')
       expect(db.getNode(root.id)?.detected_model_source).toBe('session')
-      expect(db.getNode(root.id)?.model).toBe('claude-haiku-4-5')
+      expect(db.getNode(root.id)?.model).toBe('claude-opus-4-6')
       cold.stop()
     } finally {
       db.close()

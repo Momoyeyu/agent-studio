@@ -243,7 +243,7 @@ const NodeDialogs = ({
               ...patch,
             })
             onUpsertNode(updated)
-            toast.success('已保存节点配置，下次新建会话或接力时生效')
+            toast.success('已保存节点配置，下次启动、重启或接力时生效')
           }}
         />
       )}

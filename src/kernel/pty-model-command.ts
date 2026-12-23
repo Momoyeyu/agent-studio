@@ -7,6 +7,10 @@ const MODEL_COMMAND_BLOCKED = '请等待终端空闲并清空输入后再切换�
 const SLASH_COMMAND_BLOCKED =
   'The CLI is not ready for a command: wait until it is idle with no unsent input or dialog.'
 
+/** Single-token model IDs safe to pass as `--model <id>` on launch. */
+export const isModelCommandTarget = (value: string): boolean =>
+  value.length > 0 && value.length <= 256 && MODEL_ID_RE.test(value)
+
 /** A guard failed at dispatch or right before the paste; nothing reached the composer. */
 export class SlashCommandBlockedError extends Error {
   constructor(message: string) {
@@ -61,7 +65,7 @@ export const writeModelCommand = async (
   isCurrentAndUnblocked: () => boolean,
   onSubmitted: () => void
 ): Promise<void> => {
-  if (model.length > 256 || !MODEL_ID_RE.test(model)) throw new Error('无效的模型 ID')
+  if (!isModelCommandTarget(model)) throw new Error('无效的模型 ID')
   const { brand } = liveNode.capabilities ?? {}
   if (brand !== 'claude' && brand !== 'codex') throw new Error('该 CLI 不支持 /model 切换')
   return writeSlashCommand(

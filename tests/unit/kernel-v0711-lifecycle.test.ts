@@ -165,7 +165,7 @@ describe('v0.7.11 kernel manual-stop retirement', () => {
       startSpy.mockClear()
       await service.restartNode(task.id, worker.id)
       expect(stopSpy).toHaveBeenCalledWith(worker.id)
-      expect(startSpy).toHaveBeenCalledWith(worker.id, undefined)
+      expect(startSpy).toHaveBeenCalledWith(worker.id)
       expect(db.getNode(worker.id)?.session_id).toBe(workerSid)
     } finally {
       db.close()
@@ -302,7 +302,7 @@ describe('v0.7.11 kernel manual-stop retirement', () => {
       startSpy.mockClear()
       await service.restartNode(task.id, worker.id)
       expect(stopSpy).toHaveBeenCalledWith(worker.id)
-      expect(startSpy).toHaveBeenCalledWith(worker.id, undefined)
+      expect(startSpy).toHaveBeenCalledWith(worker.id)
     } finally {
       db.close()
     }
