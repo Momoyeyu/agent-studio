@@ -14,6 +14,7 @@ import { isReportUnread, type UserReport } from '../reports-types.ts'
 const DIVIDER_TOP_PX = 18
 const CARD_END_TOLERANCE_PX = 8
 const BOTTOM_TOLERANCE_PX = 1
+const TOP_ANCHOR_MIN_VISIBLE_PX = 24
 
 interface ReportsViewportOptions {
   viewKey: string
@@ -32,6 +33,11 @@ const viewportSize = (viewport: HTMLElement) => ({
   contentHeight: viewport.scrollHeight,
 })
 
+interface ReportsAnchor {
+  reportId: string
+  offsetTop: number
+}
+
 interface ReportsScrollPosition {
   viewport: HTMLElement
   viewKey: string
@@ -41,6 +47,7 @@ interface ReportsScrollPosition {
   top: number
   hasUserScrolled: boolean
   atBottom: boolean
+  anchor: ReportsAnchor | null
 }
 
 const sizeChanged = (a: ReportsScrollPosition['size'], b: ReportsScrollPosition['size']) =>
@@ -53,6 +60,51 @@ const alignUnreadDivider = (viewport: HTMLElement) => {
   const divider = viewport.querySelector('[data-reports-unread-divider="true"]')
   if (!divider) return
   viewport.scrollTop += divider.getBoundingClientRect().top - viewportTop(viewport) - DIVIDER_TOP_PX
+}
+
+// Ignore a thin sliver of a mostly scrolled-past card so the card being read stays put.
+const captureTopAnchor = (viewport: HTMLElement): ReportsAnchor | null => {
+  const top = viewportTop(viewport)
+  const cards = viewport.querySelectorAll<HTMLElement>('[data-report-id]')
+  for (let index = 0; index < cards.length; index += 1) {
+    const card = cards[index]
+    if (!card) continue
+    const rect = card.getBoundingClientRect()
+    if (rect.bottom <= top + TOP_ANCHOR_MIN_VISIBLE_PX) continue
+    const reportId = card.dataset.reportId
+    return reportId ? { reportId, offsetTop: rect.top - top } : null
+  }
+  return null
+}
+
+const restoreTopAnchor = (viewport: HTMLElement, anchor: ReportsAnchor) => {
+  const cards = viewport.querySelectorAll<HTMLElement>('[data-report-id]')
+  for (let index = 0; index < cards.length; index += 1) {
+    const card = cards[index]
+    if (card?.dataset.reportId !== anchor.reportId) continue
+    viewport.scrollTop +=
+      card.getBoundingClientRect().top - viewportTop(viewport) - anchor.offsetTop
+    return
+  }
+}
+
+type LayoutTarget = Omit<ReportsScrollPosition, 'top' | 'atBottom' | 'anchor'>
+
+const applyLayoutPosition = (previous: ReportsScrollPosition | null, target: LayoutTarget) => {
+  const { viewport, viewKey, overlay, dividerId, size, hasUserScrolled } = target
+  const sameView = previous?.viewport === viewport && previous.viewKey === viewKey
+  const reflowed = !sameView || sizeChanged(previous.size, size) || previous.overlay !== overlay
+  const dividerChanged = !sameView || previous.dividerId !== dividerId
+  if (dividerId && !hasUserScrolled && (reflowed || dividerChanged)) {
+    alignUnreadDivider(viewport)
+    return
+  }
+  if (!reflowed) return
+  if (!sameView || previous.atBottom) {
+    viewport.scrollTop = maxScrollTop(viewport)
+    return
+  }
+  if (previous.anchor) restoreTopAnchor(viewport, previous.anchor)
 }
 
 const maxScrollTop = (viewport: HTMLElement) =>
@@ -160,23 +212,20 @@ export const useReportsViewport = ({
     const sameView = previous?.viewport === viewport && previous.viewKey === viewKey
     if (previous && previous.viewKey !== viewKey) onFlushRead()
     const hasUserScrolled = sameView && previous.hasUserScrolled
-    const reflowed = !sameView || sizeChanged(previous.size, size) || previous.overlay !== overlay
-    const dividerChanged = !sameView || previous.dividerId !== firstUnreadId
-    if (firstUnreadId && !hasUserScrolled && (reflowed || dividerChanged)) {
-      alignUnreadDivider(viewport)
-    } else if (reflowed && (!sameView || previous.atBottom)) {
-      viewport.scrollTop = maxScrollTop(viewport)
-    }
-
-    lastPositionRef.current = {
+    const target: LayoutTarget = {
       viewport,
       viewKey,
       overlay,
       dividerId: firstUnreadId,
       size,
-      top: viewport.scrollTop,
       hasUserScrolled,
+    }
+    applyLayoutPosition(previous, target)
+    lastPositionRef.current = {
+      ...target,
+      top: viewport.scrollTop,
       atBottom: isAtBottom(viewport),
+      anchor: captureTopAnchor(viewport),
     }
     const progress = measureVisibleReports(viewport, reports, lastReadByTask)
     setUnreadBelow(progress.unreadBelow)
