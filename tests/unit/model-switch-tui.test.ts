@@ -506,7 +506,7 @@ describe('Ink full-screen /model capture', () => {
       const updated = db.getNode(root.id)
       expect(updated?.detected_model).toBe('test-model-1215')
       expect(updated?.detected_model_source).toBe('session')
-      expect(updated?.model).toBe('test-model-pro-1211-alpha')
+      expect(updated?.model).toBe('test-model-1215')
       expect(broadcasts).toEqual([root.task_id])
     } finally {
       arbiter.stop(entry, false)
