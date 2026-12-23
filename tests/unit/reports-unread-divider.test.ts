@@ -474,15 +474,22 @@ class ReportsGeometry {
       : { getBoundingClientRect: () => ({ top: 48 + this.dividerTop }) }
   }
 
+  cardOffset(id: string) {
+    const index = this.reports.findIndex((item) => item.id === id)
+    return (
+      index * this.cardHeight +
+      (this.dividerIndex >= 0 && index >= this.dividerIndex ? 32 : 0) -
+      this.scrollTop
+    )
+  }
+
   querySelectorAll() {
-    return this.reports.map((_, index) => ({
-      getBoundingClientRect: () => ({
-        bottom:
-          48 +
-          (index + 1) * this.cardHeight +
-          (this.dividerIndex >= 0 && index >= this.dividerIndex ? 32 : 0) -
-          this.scrollTop,
-      }),
+    return this.reports.map((item) => ({
+      dataset: { reportId: item.id },
+      getBoundingClientRect: () => {
+        const top = 48 + this.cardOffset(item.id)
+        return { top, bottom: top + this.cardHeight }
+      },
     }))
   }
 
@@ -594,13 +601,64 @@ describe('Reports viewport read progress', () => {
     for (const resize of observers) resize()
     expect(reader.geometry.dividerTop).toBe(18)
 
+    const reading = reader.render(true)
     reader.geometry.scrollTop += 72
-    reader.render(true).handleScroll()
-    const readingTop = reader.geometry.scrollTop
+    reading.handleScroll()
+    const anchorOffset = reader.geometry.cardOffset('r3')
+    expect(anchorOffset).toBeLessThan(0)
     reader.geometry.clientWidth = 360
     reader.geometry.cardHeight = 220
     reader.render()
-    expect(reader.geometry.scrollTop).toBe(readingTop)
+    expect(reader.geometry.cardOffset('r3')).toBe(anchorOffset)
+  })
+
+  it('keeps the top visible report in place across continuous width drags once the reader scrolls', () => {
+    const reader = setup(undefined, { t1: 700 })
+    const view = reader.render()
+    // Scroll up from the end so r5 is partly above the viewport top.
+    reader.geometry.scrollTop += reader.geometry.cardOffset('r5') + 60
+    view.handleScroll()
+    const anchorOffset = reader.geometry.cardOffset('r5')
+    expect(anchorOffset).toBe(-60)
+
+    // Narrowing makes every card taller; keeping the old pixel offset (940) would show r4 on top.
+    for (const [width, cardHeight] of [
+      [320, 260],
+      [300, 300],
+      [460, 170],
+      [380, 210],
+    ] as const) {
+      reader.geometry.clientWidth = width
+      reader.geometry.cardHeight = cardHeight
+      for (const resize of observers) resize()
+      expect(reader.geometry.cardOffset('r5')).toBe(anchorOffset)
+      expect(reader.geometry.scrollTop).toBe(4 * cardHeight + 60)
+    }
+  })
+
+  it('anchors to the card being read when only a thin sliver of the previous card shows', () => {
+    const reader = setup(undefined, { t1: 700 })
+    const view = reader.render()
+    // Leave only 10px of r4 visible above r5.
+    reader.geometry.scrollTop += reader.geometry.cardOffset('r5') - 10
+    view.handleScroll()
+    expect(reader.geometry.cardOffset('r5')).toBe(10)
+
+    reader.geometry.clientWidth = 300
+    reader.geometry.cardHeight = 320
+    for (const resize of observers) resize()
+    expect(reader.geometry.cardOffset('r5')).toBe(10)
+  })
+
+  it('stays pinned to the latest report on resize while the reader is at the bottom', () => {
+    const reader = setup(undefined, { t1: 700 })
+    reader.render()
+    reader.geometry.clientWidth = 300
+    reader.geometry.cardHeight = 300
+    for (const resize of observers) resize()
+    expect(reader.geometry.scrollTop).toBe(
+      reader.geometry.scrollHeight - reader.geometry.clientHeight
+    )
   })
 
   it('keeps a tall card unread until the bottom enters the viewport', () => {
