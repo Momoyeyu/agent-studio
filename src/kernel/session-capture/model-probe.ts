@@ -1,4 +1,4 @@
-import { createSessionModelCatalog } from '../model-discovery.ts'
+import { createSessionModelCatalog, type SessionModelCatalog } from '../model-discovery.ts'
 import { statOrNull } from './fs.ts'
 import {
   extractModelSwitchFromOutput,
@@ -11,7 +11,7 @@ import { readCaptureOutput } from './output.ts'
 import { isQwenSidecarOrRegistry } from './qwen.ts'
 import type { CaptureSetup, SessionBindingState } from './state.ts'
 import { locateSessionTranscripts } from './transcripts.ts'
-import type { DetectedModelMeta, SessionCaptureInput } from './types.ts'
+import type { DetectedModelMeta, ModelCommandRequest, SessionCaptureInput } from './types.ts'
 
 const ESC = '\u001b'
 const BEL = '\u0007'
@@ -123,17 +123,23 @@ interface ProbeDeps {
 
 const createExplicitModelLock = (deps: ProbeDeps) => {
   let lock: ExplicitModelLock | null = null
-  let pending: { model: string; switchedAt: number } | null = null
+  let pending: { model: string; switchedAt: number; confirmed: boolean } | null = null
 
-  const arm = (model: string, switchedAt: number) => {
+  const arm = (model: string, switchedAt: number, confirmed = false) => {
     if (!deps.isCaptured()) {
-      pending = { model, switchedAt }
+      pending = { model, switchedAt, confirmed }
       return
     }
-    if (lock?.model === model && switchedAt - lock.switchedAt < SAME_SWITCH_DEDUP_MS) return
+    if (
+      !confirmed &&
+      lock?.model === model &&
+      switchedAt - lock.switchedAt < SAME_SWITCH_DEDUP_MS
+    ) {
+      return
+    }
     const { file, stat } = deps.resolveFile(null)
     lock = { model, switchedAt, file, byteOffset: fileByteSize(file, stat) }
-    deps.report(model, { explicit: true, switchedAt })
+    deps.report(model, { explicit: true, confirmed, switchedAt })
   }
 
   const seed = (model: string, switchedAt: number) => {
@@ -148,9 +154,9 @@ const createExplicitModelLock = (deps: ProbeDeps) => {
 
   const flushPending = () => {
     if (!pending) return
-    const { model, switchedAt } = pending
+    const { model, switchedAt, confirmed } = pending
     pending = null
-    arm(model, switchedAt)
+    arm(model, switchedAt, confirmed)
   }
 
   // Returns the canonical model to keep when the lock stays authoritative, or null when the
@@ -210,6 +216,65 @@ const createSwitchHistoryGuard = (input: SessionCaptureInput) => {
   }
 }
 
+const createTranscriptFileResolver = (
+  input: SessionCaptureInput,
+  setup: CaptureSetup,
+  binding: SessionBindingState
+) => {
+  let transcriptFile: string | null = null
+  return {
+    reset: () => {
+      transcriptFile = null
+    },
+    resolve: (boundStat: ReturnType<typeof statOrNull>) => {
+      const { captured, boundFile } = binding
+      // Qwen binds sessions/<pid>.json first; sample the session's chats/*.jsonl for the model.
+      const usableBound =
+        boundFile && !(setup.brand === 'qwen' && isQwenSidecarOrRegistry(boundFile))
+          ? boundFile
+          : null
+      if (!usableBound && !transcriptFile && captured) {
+        transcriptFile =
+          locateSessionTranscripts({
+            brand: setup.brand,
+            preset: input.preset,
+            cwd: setup.cwd,
+            sessionId: captured,
+          })[0] ?? null
+      }
+      const file = usableBound ?? transcriptFile
+      if (!file) return { file: null, stat: null }
+      const stat = (file === boundFile ? boundStat : null) ?? statOrNull(file)
+      if (!stat && file === transcriptFile) transcriptFile = null
+      return { file: stat ? file : null, stat }
+    },
+  }
+}
+
+// Evidence confirms a `/model` only when Studio observed the command in this run: a targeted
+// command must match the requested model (so rejections and stale repaints never confirm), and a
+// bare picker must land on a model other than the one already reported (so cancelling never does).
+const createRequestConfirmer = (
+  input: SessionCaptureInput,
+  catalog: SessionModelCatalog,
+  getLastReported: () => string | null
+) => {
+  return (detected: string, record?: { value: TranscriptModelRecord; fileMtimeMs: number }) => {
+    const request: ModelCommandRequest | null = input.getModelCommandRequest?.() ?? null
+    if (!request) return false
+    if (record) {
+      const at = record.value.timestampMs ?? record.fileMtimeMs
+      if (at < request.at - STALE_RECORD_TOLERANCE_MS) return false
+    }
+    const lastReported = getLastReported()
+    const confirmed = request.model
+      ? catalog.isEquivalent(request.model, detected)
+      : request.picker && (lastReported === null || !catalog.isEquivalent(lastReported, detected))
+    if (confirmed) input.clearModelCommandRequest?.()
+    return confirmed
+  }
+}
+
 export const createBoundModelProbe = (
   input: SessionCaptureInput,
   setup: CaptureSetup,
@@ -222,42 +287,22 @@ export const createBoundModelProbe = (
   let lastFile: string | null = null
   let lastFileKey = ''
   let lastReported: string | null = null
-  let transcriptFile: string | null = null
   const history = createSwitchHistoryGuard(input)
-
-  const resolveModelFile = (boundStat: ReturnType<typeof statOrNull>) => {
-    const { captured, boundFile } = binding
-    // Qwen binds sessions/<pid>.json first; sample the session's chats/*.jsonl for the model.
-    const usableBound =
-      boundFile && !(setup.brand === 'qwen' && isQwenSidecarOrRegistry(boundFile))
-        ? boundFile
-        : null
-    if (!usableBound && !transcriptFile && captured) {
-      transcriptFile =
-        locateSessionTranscripts({
-          brand: setup.brand,
-          preset: input.preset,
-          cwd: setup.cwd,
-          sessionId: captured,
-        })[0] ?? null
-    }
-    const file = usableBound ?? transcriptFile
-    if (!file) return { file: null, stat: null }
-    const stat = (file === boundFile ? boundStat : null) ?? statOrNull(file)
-    if (!stat && file === transcriptFile) transcriptFile = null
-    return { file: stat ? file : null, stat }
-  }
+  const files = createTranscriptFileResolver(input, setup, binding)
+  const confirmModelRequest = createRequestConfirmer(input, catalog, () => lastReported)
 
   const reportModel = (model: string, meta?: DetectedModelMeta) => {
     if (!input.onModelDetected || !binding.captured) return
-    if (lastReported && catalog.isEquivalent(lastReported, model)) return
+    // A confirmed `/model` still reports when the session already ran that model, so a drifted
+    // `node.model` can catch up with the user's explicit choice.
+    if (!meta?.confirmed && lastReported && catalog.isEquivalent(lastReported, model)) return
     lastReported = model
     input.onModelDetected(model, meta)
   }
 
   const lock = createExplicitModelLock({
     isCaptured: () => Boolean(binding.captured),
-    resolveFile: resolveModelFile,
+    resolveFile: files.resolve,
     report: reportModel,
   })
 
@@ -266,7 +311,7 @@ export const createBoundModelProbe = (
     lastSession = sessionId
     lastFile = null
     lastFileKey = ''
-    transcriptFile = null
+    files.reset()
     history.reset()
     lock.reset(switchedSession)
     const initial = input.initialModel
@@ -282,7 +327,7 @@ export const createBoundModelProbe = (
     if (!enabled || !binding.captured) return
     if (binding.captured !== lastSession) resetForSession(binding.captured)
     lock.flushPending()
-    const { file, stat: fileStat } = resolveModelFile(boundStat)
+    const { file, stat: fileStat } = files.resolve(boundStat)
     if (!file || !fileStat) return
     if (file !== lastFile) {
       lastFile = file
@@ -298,7 +343,12 @@ export const createBoundModelProbe = (
       lastReported = kept
       return
     }
-    reportModel(record.fromCommand ? catalog.resolve(record.model) : record.model)
+    const resolved = record.fromCommand ? catalog.resolve(record.model) : record.model
+    const confirmed = confirmModelRequest(resolved, {
+      value: record,
+      fileMtimeMs: fileStat.mtimeMs,
+    })
+    reportModel(resolved, confirmed ? { confirmed: true } : undefined)
   }
 
   const scanner = createModelOutputScanner(input, setup.brand, (raw, explicit) => {
@@ -307,7 +357,12 @@ export const createBoundModelProbe = (
     if (!explicit && lock.isActive()) return
     const resolved = catalog.resolve(raw)
     if (explicit && history.isHistoricalRepaint(`explicit:${resolved.toLowerCase()}`)) return
-    lock.arm(resolved, Date.now())
+    const confirmed = confirmModelRequest(resolved)
+    // A passive footer repeating the reported model is not a switch; locking on it would block the
+    // next real footer change. It may still confirm an explicit `/model <same>`.
+    const isRepeat = lastReported !== null && catalog.isEquivalent(lastReported, resolved)
+    if (!explicit && !confirmed && isRepeat) return
+    lock.arm(resolved, Date.now(), confirmed)
   })
   const noop = () => {}
 
