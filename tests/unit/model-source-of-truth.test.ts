@@ -32,7 +32,7 @@ const createHarness = () => {
 }
 
 describe('model single source of truth', () => {
-  it('passes --model on fresh launch, omits it on resume, and allows explicit applyModelOverride', async () => {
+  it('passes an explicit --model on both fresh launch and resume so node metadata stays authoritative', async () => {
     const { db, service, project, startSpy } = createHarness()
     try {
       const { task, root } = await service.createTask({
@@ -51,11 +51,12 @@ describe('model single source of truth', () => {
       const resumed = db.getNode(root.id)
       if (!resumed) throw new Error('missing node')
       const resumeArgs = buildNodeLaunch(db, resumed).args
-      expect(resumeArgs).not.toContain('--model')
-      expect(resumeArgs).toContain('--resume')
+      expect(resumeArgs[resumeArgs.indexOf('--model') + 1]).toBe('claude-sonnet-4-5')
+      expect(resumeArgs.indexOf('--model')).toBeLessThan(resumeArgs.indexOf('--resume'))
+      expect(resumeArgs).toContain(sessionId)
 
-      await service.restartNode(task.id, root.id, undefined, { applyModelOverride: true })
-      expect(startSpy).toHaveBeenCalledWith(root.id, { applyModelOverride: true })
+      await service.restartNode(task.id, root.id)
+      expect(startSpy).toHaveBeenCalledWith(root.id)
     } finally {
       db.close()
     }
@@ -146,17 +147,10 @@ describe('model single source of truth', () => {
       })
       expect(updated.model).toBe('claude-fable-5-2')
 
-      const applyArgs = buildNodeLaunch(db, updated, {
-        resume: true,
-        applyModelOverride: true,
-      }).args
-      expect(applyArgs).toContain('--resume')
-      expect(applyArgs.filter((arg) => arg === '--model')).toHaveLength(1)
-      expect(applyArgs[applyArgs.indexOf('--model') + 1]).toBe('claude-fable-5-2')
-
       const resumeArgs = buildNodeLaunch(db, updated, { resume: true }).args
       expect(resumeArgs).toContain('--resume')
-      expect(resumeArgs).not.toContain('--model')
+      expect(resumeArgs.filter((arg) => arg === '--model')).toHaveLength(1)
+      expect(resumeArgs[resumeArgs.indexOf('--model') + 1]).toBe('claude-fable-5-2')
     } finally {
       db.close()
     }

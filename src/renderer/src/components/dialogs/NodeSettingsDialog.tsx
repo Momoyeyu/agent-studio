@@ -216,12 +216,7 @@ const useNodeSettingsForm = (
     clearError()
     try {
       await onSubmit(patch)
-      if (restartAfter) {
-        const presetChanged = patch.preset_id !== undefined && patch.preset_id !== node.preset_id
-        const modelChanged =
-          patch.model !== undefined && (patch.model ?? '').trim() !== (node.model ?? '').trim()
-        await api.restartNode(node.task_id, node.id, presetChanged || modelChanged)
-      }
+      if (restartAfter) await api.restartNode(node.task_id, node.id)
       onClose()
     } catch (err) {
       captureError(err)
