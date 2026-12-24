@@ -12,14 +12,14 @@ import {
   useState,
 } from 'react'
 import { isImeComposingKey } from '../ime-guard.ts'
-import type { ComposerTextRange } from './composer-markdown.ts'
+import { type ComposerTextRange, findAtomicBackspaceRange } from './composer-markdown.ts'
 import {
   measureTextareaHeight,
   resolveCompositionRange,
   shouldShowMarkdownPreview,
   syncPreviewScroll,
 } from './composer-preview.ts'
-import { useImageMentions } from './use-image-mentions.ts'
+import { focusCaret, useImageMentions } from './use-image-mentions.ts'
 
 export const useComposerEditor = ({
   draft,
@@ -102,10 +102,19 @@ export const useComposerEditor = ({
     setCaret(nextCaret)
   }
 
+  const handleAtomicBackspace = (range: ComposerTextRange) => {
+    setDismissed(false)
+    mentions.setActiveIndex(0)
+    setCaret(range.start)
+    onDraftChange(draft.slice(0, range.start) + draft.slice(range.end))
+    focusCaret(textareaRef, range.start)
+  }
+
   const textareaHandlers = buildTextareaHandlers({
     previewRef,
     compositionRefs: { composingRef, compositionStartRef, lastCompositionEndAtRef },
     canSend,
+    readOnly,
     mentions,
     syncCaret,
     setComposing,
@@ -113,6 +122,7 @@ export const useComposerEditor = ({
     setDismissed,
     setCaret,
     resetMentionIndex: mentions.setActiveIndex,
+    onAtomicBackspace: handleAtomicBackspace,
     onDraftChange,
     onPasteImage,
     onSend,
@@ -139,11 +149,16 @@ interface CompositionRefs {
   lastCompositionEndAtRef: RefObject<number | null>
 }
 
+const isPlainBackspace = (event: KeyboardEvent<HTMLTextAreaElement>): boolean =>
+  event.key === 'Backspace' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
+
 const handleComposerKeyDown = (
   event: KeyboardEvent<HTMLTextAreaElement>,
   compositionRefs: CompositionRefs,
   canSend: boolean,
+  readOnly: boolean,
   mentions: { handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean },
+  onAtomicBackspace: (range: ComposerTextRange) => void,
   onSend: () => void
 ) => {
   if (
@@ -158,6 +173,18 @@ const handleComposerKeyDown = (
     if (event.key === 'Escape') event.stopPropagation()
     return
   }
+  if (!readOnly && isPlainBackspace(event)) {
+    const el = event.currentTarget
+    const range =
+      el.selectionStart === el.selectionEnd
+        ? findAtomicBackspaceRange(el.value, el.selectionStart)
+        : null
+    if (range) {
+      event.preventDefault()
+      onAtomicBackspace(range)
+      return
+    }
+  }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
     if (canSend) onSend()
@@ -168,6 +195,7 @@ function buildTextareaHandlers({
   previewRef,
   compositionRefs,
   canSend,
+  readOnly,
   mentions,
   syncCaret,
   setComposing,
@@ -175,6 +203,7 @@ function buildTextareaHandlers({
   setDismissed,
   setCaret,
   resetMentionIndex,
+  onAtomicBackspace,
   onDraftChange,
   onPasteImage,
   onSend,
@@ -182,6 +211,7 @@ function buildTextareaHandlers({
   previewRef: RefObject<HTMLDivElement | null>
   compositionRefs: CompositionRefs
   canSend: boolean
+  readOnly: boolean
   mentions: { handleKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean }
   syncCaret: (el: HTMLTextAreaElement, reopen?: boolean) => void
   setComposing: (next: boolean) => void
@@ -189,6 +219,7 @@ function buildTextareaHandlers({
   setDismissed: (next: boolean) => void
   setCaret: (next: number) => void
   resetMentionIndex: (next: number) => void
+  onAtomicBackspace: (range: ComposerTextRange) => void
   onDraftChange: (next: string) => void
   onPasteImage: () => void
   onSend: () => void
@@ -227,7 +258,15 @@ function buildTextareaHandlers({
       syncCaret(event.currentTarget, true)
     },
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) =>
-      handleComposerKeyDown(event, compositionRefs, canSend, mentions, onSend),
+      handleComposerKeyDown(
+        event,
+        compositionRefs,
+        canSend,
+        readOnly,
+        mentions,
+        onAtomicBackspace,
+        onSend
+      ),
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const hasImage = Array.from(event.clipboardData.items).some((item) =>
         item.type.startsWith('image/')

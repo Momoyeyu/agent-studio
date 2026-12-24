@@ -6,6 +6,7 @@ export type MarkdownInline =
   | { type: 'strikethrough'; children: MarkdownInline[] }
   | { type: 'link'; url: string; children: MarkdownInline[] }
   | { type: 'image_ref'; index: number; label: string }
+  | { type: 'mention_ref'; kind: 'node' | 'path'; label: string }
 
 export type MarkdownTableAlign = 'left' | 'center' | 'right' | null
 
