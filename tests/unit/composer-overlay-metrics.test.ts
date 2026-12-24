@@ -1,57 +1,42 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { COMPOSER_HIGHLIGHT_NAMES } from '../../src/renderer/src/components/chat/composer-highlights.ts'
 import {
-  annotateComposingSegments,
-  type ComposerInlineTone,
   splitComposerLines,
   tokenizeComposerInline,
 } from '../../src/renderer/src/components/chat/composer-markdown.ts'
 import {
-  COMPOSER_COMPOSING_SEGMENT_CLASS,
   COMPOSER_FIELD_SIZING_CLASS,
   COMPOSER_MAX_HEIGHT,
-  COMPOSER_PREVIEW_TONE_CLASSES,
   COMPOSER_TEXT_METRICS_CLASS,
-  shouldShowMarkdownPreview,
   supportsFieldSizing,
 } from '../../src/renderer/src/components/chat/composer-preview.ts'
 
-// Utilities that change glyph advance width, line height or line-box width relative to the native textarea.
-const WIDTH_SHIFTING_CLASS_RE =
-  /(?:^|\s)(?:font-(?:medium|semibold|bold|extrabold|mono|serif)|italic|tracking-\S+|leading-\S+|text-(?:xs|sm|base|lg|xl|\[\d)|border(?:-\S+)?|inline-flex|flex|gap-\S+|p[xytrbl]?-\S+|m[xytrbl]?-\S+)(?:\s|$)/
+const indexCss = readFileSync(new URL('../../src/renderer/src/index.css', import.meta.url), 'utf8')
 
-const stripBalancedBleed = (classes: string): string =>
-  classes.replace('-ml-[1px]', '').replace('pl-[1px]', '')
-
-describe('composer overlay metric parity (OC-P0-B)', () => {
+describe('composer highlight styling contracts', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  it('keeps the highlight overlay visible for non-empty drafts regardless of IME composition', () => {
-    expect(shouldShowMarkdownPreview('')).toBe(false)
-    expect(shouldShowMarkdownPreview('这里 @[图片 1] 还是有一点不符合yu')).toBe(true)
+  it('defines a ::highlight() rule for every registered custom highlight name', () => {
+    for (const name of COMPOSER_HIGHLIGHT_NAMES) {
+      expect(indexCss, name).toContain(`[data-composer-host]::highlight(${name})`)
+    }
   })
 
-  it('uses color/decoration-only tone classes so tokens never change wrap points', () => {
-    for (const [tone, classes] of Object.entries(COMPOSER_PREVIEW_TONE_CLASSES) as Array<
-      [Exclude<ComposerInlineTone, 'plain'>, string]
-    >) {
-      expect(classes, `tone ${tone}`).not.toMatch(WIDTH_SHIFTING_CLASS_RE)
-    }
-    for (const tone of ['ref-prefix', 'ref-label', 'ref-suffix'] as const) {
-      expect(COMPOSER_PREVIEW_TONE_CLASSES[tone]).not.toContain('inline-flex')
-      expect(COMPOSER_PREVIEW_TONE_CLASSES[tone]).not.toContain('border')
-    }
-    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-prefix']).toContain('text-transparent')
-    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-suffix']).toContain('text-transparent')
-  })
-
-  it('keeps the IME preedit mask horizontally net-zero (-ml-[1px] paired with pl-[1px])', () => {
-    expect(COMPOSER_COMPOSING_SEGMENT_CLASS).toContain('-ml-[1px]')
-    expect(COMPOSER_COMPOSING_SEGMENT_CLASS).toContain('pl-[1px]')
-    expect(stripBalancedBleed(COMPOSER_COMPOSING_SEGMENT_CLASS)).not.toMatch(
-      WIDTH_SHIFTING_CLASS_RE
+  it('styles custom highlights with semantic --as-* tokens only (zero raw hex)', () => {
+    const blocks =
+      indexCss.match(/(?:\[data-composer-host\]::highlight\([^)]+\),?\s*)+\{[^}]*\}/g) ?? []
+    expect(blocks.length).toBeGreaterThan(0)
+    const covered = blocks.flatMap((block) =>
+      Array.from(block.matchAll(/::highlight\(([^)]+)\)/g), (m) => m[1])
     )
+    expect(covered.sort()).toEqual([...COMPOSER_HIGHLIGHT_NAMES].sort())
+    for (const block of blocks) {
+      expect(block).toContain('var(--as-')
+      expect(block).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+    }
   })
 
   it('shares one literal typography/padding/wrap class string and a literal field-sizing max height', () => {
@@ -72,45 +57,28 @@ describe('composer overlay metric parity (OC-P0-B)', () => {
     expect(COMPOSER_FIELD_SIZING_CLASS).toContain(`max-h-[${COMPOSER_MAX_HEIGHT}px]`)
   })
 
-  it('reproduces every source line losslessly for image refs, lists, CJK mix, fences and IME preedit', () => {
+  it('reproduces every source line losslessly for lists, CJK mix, fences and inline markdown', () => {
     const draft = [
-      '1. 这个顶部 @[图片 1] 好像有一点太挤了，感觉需要重新设计一下这块的UIUX布局，',
+      '1. 这个顶部 @[file:"src/main.ts"] 好像有一点太挤了，需要重新设计UIUX布局，',
       '2. 对话界面的这个输入法有问题，输入 `code` 与 **粗体** [链接](https://example.com)',
       '```ts',
       'const x = "@[图片 2]"',
       '```',
-      '这里 @[图片 1] 还是有一点不符合yu',
+      '这里还是有一点不符合yu',
       '',
     ].join('\n')
     const lines = splitComposerLines(draft)
     expect(lines.map((line) => line.marker + line.body).join('\n')).toBe(draft)
+    expect(lines[2]).toMatchObject({ inCode: true, isFence: true })
+    expect(lines[3]).toMatchObject({ inCode: true, isFence: false })
+    expect(lines[4]).toMatchObject({ inCode: true, isFence: true })
+    expect(lines[5]).toMatchObject({ inCode: false })
 
-    const preeditLineIndex = 5
-    const preeditLine = lines[preeditLineIndex]
-    expect(preeditLine).toBeDefined()
-    if (!preeditLine) return
-    const yuStart = preeditLine.body.length - 2
-    const inline = preeditLine.body ? tokenizeComposerInline(preeditLine.body) : []
-    const raw = [
-      ...(preeditLine.marker ? [{ text: preeditLine.marker, tone: 'accent' as const }] : []),
-      ...inline,
-    ]
-    const annotated = annotateComposingSegments(raw, preeditLine.marker.length, {
-      start: preeditLine.marker.length + yuStart,
-      end: preeditLine.marker.length + yuStart + 2,
-    })
-    expect(annotated.map((segment) => segment.text).join('')).toBe(
-      preeditLine.marker + preeditLine.body
-    )
-    expect(
-      annotated
-        .filter((segment) => segment.composing)
-        .map((segment) => segment.text)
-        .join('')
-    ).toBe('yu')
-    expect(annotated.some((segment) => segment.tone === 'ref-label' && !segment.composing)).toBe(
-      true
-    )
+    for (const line of lines) {
+      if (line.inCode) continue
+      const inline = tokenizeComposerInline(line.body)
+      expect(inline.map((segment) => segment.text).join('')).toBe(line.body)
+    }
   })
 
   it('detects native CSS field-sizing support safely', () => {

@@ -73,7 +73,7 @@ const CHAT_OVERLAY_SELECTOR = [
   '[role="dialog"]:not([data-state="closed"])',
   '[role="alertdialog"]:not([data-state="closed"])',
   '[role="menu"]',
-  '[role="listbox"][aria-label="引用图片"]',
+  '[data-testid="chat-mention-popup"]',
   '[data-reports-mode="overlay"]',
   'aside[aria-label="代码变更审阅"]',
 ].join(', ')

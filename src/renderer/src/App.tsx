@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useToast } from '@/ui'
+import { useReferenceCopy } from './components/use-reference-copy.ts'
 import { WorkspaceAmbientLayer } from './components/WorkspaceAmbientLayer.tsx'
 import { preloadWorkspaceDialogs, WorkspaceContent } from './components/WorkspaceContent.tsx'
 import { WorkspaceHeader } from './components/WorkspaceHeader.tsx'
@@ -26,6 +27,7 @@ const WORKSPACE_PRELOADERS = [loadTerminalView, loadSettingsView, preloadWorkspa
 
 export const App = () => {
   useIdlePreload(WORKSPACE_PRELOADERS)
+  useReferenceCopy()
   const store = useStudioStore()
   // After useStudioStore so the store drains pre-mount buffered Kernel events first.
   useRendererDecisionNotifications()

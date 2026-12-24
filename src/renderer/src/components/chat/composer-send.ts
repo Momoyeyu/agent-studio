@@ -13,7 +13,7 @@ import {
   setChatDraftSnapshot,
   settleChatEcho,
 } from '../../store-chat.ts'
-import { serializeDraftWithImages } from './chat-image-refs.ts'
+import { serializeDraftForSend } from './composer-doc.ts'
 
 export interface ChatSendMessageInput {
   task_id: string
@@ -27,6 +27,7 @@ export interface ChatSendMessageInput {
 export interface SubmitChatDraftInput {
   taskId: string
   nodeId: string
+  attachmentIds: readonly string[]
   imagePaths: readonly string[]
   sendMessage: (input: ChatSendMessageInput) => Promise<MessageDeliveryResult[]>
   onError?: (message: string) => void
@@ -40,6 +41,7 @@ export interface SubmitChatDraftInput {
 export const submitChatDraft = async ({
   taskId,
   nodeId,
+  attachmentIds,
   imagePaths,
   sendMessage,
   onError,
@@ -47,7 +49,7 @@ export const submitChatDraft = async ({
 }: SubmitChatDraftInput): Promise<boolean> => {
   const draft = getChatDraftSnapshot(nodeId)
   const nodeIdentity = getChatNodeIdentity(nodeId)
-  const body = serializeDraftWithImages(draft.text, [...imagePaths])
+  const body = serializeDraftForSend(draft.text, attachmentIds, imagePaths)
   if (!body) return false
   const clearedDraft = { text: '', attachments: [] }
   setChatDraftSnapshot(nodeId, clearedDraft)

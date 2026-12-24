@@ -26,7 +26,6 @@ import {
 import { clearChatDisclosures } from './components/chat/chat-disclosure.ts'
 import { type LocalChatEcho, reconcileChatEchoes } from './components/chat/chat-echo.ts'
 import { usesLiveFallbackScreen } from './components/chat/chat-fallback-screen.ts'
-import { removeImageRefAndRenumber } from './components/chat/chat-image-refs.ts'
 
 export type { ChatAttachment, ChatDraftSnapshot } from './chat-store-state.ts'
 export {
@@ -320,10 +319,11 @@ export const addChatAttachment = (nodeId: string, attachment: ChatAttachment): v
 
 export const removeChatAttachment = (nodeId: string, filePath: string): void => {
   const draft = getChatDraftSnapshot(nodeId)
-  const index = draft.attachments.findIndex((attachment) => attachment.filePath === filePath)
-  if (index < 0) return
+  if (!draft.attachments.some((attachment) => attachment.filePath === filePath)) return
+  // Draft text is left untouched: image chips bind the attachment's filePath, so removed-image
+  // chips render invalid in place and remaining chips renumber live instead of silently rebinding.
   setChatDraftSnapshot(nodeId, {
-    text: removeImageRefAndRenumber(draft.text, index + 1),
+    ...draft,
     attachments: draft.attachments.filter((a) => a.filePath !== filePath),
   })
   void api.releaseClipboardImage({ filePath }).catch(() => undefined)

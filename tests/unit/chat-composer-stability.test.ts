@@ -145,6 +145,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const pending = submitChatDraft({
       taskId: 'task-1',
       nodeId: 'node-a',
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })
@@ -188,12 +189,14 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const first = submitChatDraft({
       taskId: 'task-1',
       nodeId: 'node-a',
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })
     const duplicate = await submitChatDraft({
       taskId: 'task-1',
       nodeId: 'node-a',
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })
@@ -204,6 +207,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const second = submitChatDraft({
       taskId: 'task-1',
       nodeId: 'node-a',
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })
@@ -231,6 +235,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
       return submitChatDraft({
         taskId: 'task-1',
         nodeId,
+        attachmentIds: [],
         imagePaths: [],
         sendMessage: harness.api.sendMessage,
       })
@@ -266,6 +271,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const failed = await submitChatDraft({
       taskId: 'task-1',
       nodeId: 'node-a',
+      attachmentIds: ['/tmp/as-test/img.png'],
       imagePaths: ['/tmp/as-test/img.png'],
       sendMessage: harness.api.sendMessage,
       onError,
@@ -286,6 +292,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const inFlight = submitChatDraft({
       taskId: 'task-1',
       nodeId: 'node-a',
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })
@@ -307,6 +314,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const ok = await submitChatDraft({
       taskId: 'task-1',
       nodeId,
+      attachmentIds: [attachment.filePath],
       imagePaths: [attachment.filePath],
       sendMessage: harness.api.sendMessage,
       onError,
@@ -331,6 +339,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
     const pending = submitChatDraft({
       taskId: 'task-1',
       nodeId,
+      attachmentIds: [original.filePath],
       imagePaths: [original.filePath],
       sendMessage: harness.api.sendMessage,
     })
@@ -376,6 +385,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
       submitChatDraft({
         taskId: 'task',
         nodeId,
+        attachmentIds: [],
         imagePaths: [],
         sendMessage: harness.api.sendMessage,
         onError,
@@ -402,6 +412,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
       submitChatDraft({
         taskId: 'task',
         nodeId,
+        attachmentIds: [],
         imagePaths: [],
         sendMessage: harness.api.sendMessage,
         onQueued,
@@ -432,6 +443,7 @@ describe('composer and store stability (P0 send flicker regressions)', () => {
       submitChatDraft({
         taskId: 'task',
         nodeId,
+        attachmentIds: [],
         imagePaths: [],
         sendMessage: harness.api.sendMessage,
         onError,

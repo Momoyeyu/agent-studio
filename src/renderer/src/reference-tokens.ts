@@ -1,84 +1,217 @@
-export type ReferenceKind = 'image' | 'node' | 'path'
+export type ReferenceKind = 'node' | 'file' | 'image'
 
-export interface ReferenceToken {
-  kind: ReferenceKind
-  /** Exact source slice (`@[图片 1]`, `@Dev-Lead`, `@"a b.png"`). Never rewritten on the wire. */
-  raw: string
-  /** Opening syntax hidden visually by chip rendering (`@[`, `[`, `@`, `@"`). */
-  prefix: string
-  /** Closing syntax hidden visually by chip rendering (`]`, `"`, or ''). */
-  suffix: string
-  /** Exact source slice between prefix and suffix (`图片 1`, `Dev-Lead`, `a b.png`). */
-  label: string
-  /** Parsed 1-based attachment index when kind === 'image'. */
-  imageIndex: number | null
+export interface NodeReference {
+  kind: 'node'
+  nodeId: string
+  /** Captured at creation time; shown only when the node is absent from the live directory. */
+  fallbackName: string
 }
 
-const IMAGE_REF_RE = /^@?\[图片\s*(\d+)\]/
-const QUOTED_PATH_RE = /^@"((?:[^"\\\n]|\\.)+)"/
-// A slash is required so unquoted `@path` never collides with `@node` mentions or bare `@file.ext`.
-const SLASH_PATH_RE = /^@(?=[A-Za-z0-9_./+-]*\/)([A-Za-z0-9_./+-]*[A-Za-z0-9_/+-])/
-// Lookahead also rejects word chars so `@package.json` cannot backtrack into a bogus `@packag`.
-const NODE_MENTION_RE = /^@([\p{Script=Han}A-Za-z0-9_-]+)(?![\p{Script=Han}A-Za-z0-9_./\\@-])/u
-// Only start-of-text, whitespace, or opening/clause punctuation may precede `@`; this rejects
-// emails (`a@b.com`), URLs (`https://u@h`), and escaped `\@` without a denylist.
-const MENTION_BOUNDARY_RE = /[\s([{'"“‘（【「『，,、:：;；>。！？!?]/
+export interface FileReference {
+  kind: 'file'
+  /** Path relative to the composer's node cwd, POSIX separators. */
+  path: string
+}
 
-const isMentionBoundary = (prev: string | undefined): boolean =>
-  prev === undefined || MENTION_BOUNDARY_RE.test(prev)
+export interface ImageReference {
+  kind: 'image'
+  /** Stable attachment id (`ChatAttachment.filePath`). Null only for legacy index-only tokens. */
+  attachmentId: string | null
+  /** 1-based attachment index; resolved live from `attachmentId` whenever it is set. */
+  index: number
+}
 
-const buildToken = (
-  kind: ReferenceKind,
-  prefix: string,
-  label: string,
-  suffix: string,
-  imageIndex: number | null = null
-): ReferenceToken => ({
-  kind,
-  raw: `${prefix}${label}${suffix}`,
-  prefix,
-  label,
-  suffix,
-  imageIndex,
-})
+export type ReferenceTarget = NodeReference | FileReference | ImageReference
 
-const matchImageRef = (text: string, i: number): ReferenceToken | null => {
+export interface ReferenceToken {
+  target: ReferenceTarget
+  /** Exact source slice. Never rewritten except by an explicit serializer. */
+  raw: string
+  start: number
+  end: number
+}
+
+/** Private clipboard flavor carrying structured segments losslessly between in-app composers. */
+export const REFERENCE_CLIPBOARD_MIME = 'application/x-agent-studio-refs'
+
+const NODE_TOKEN_RE = /^@\[node:([A-Za-z0-9_-]+) "((?:[^"\\\n]|\\.)*)"\]/
+const FILE_TOKEN_RE = /^@\[file:"((?:[^"\\\n]|\\.)*)"\]/
+const IMAGE_ID_TOKEN_RE = /^@\[image:"((?:[^"\\\n]|\\.)*)"\]/
+const IMAGE_INDEX_TOKEN_RE = /^@?\[图片\s*(\d+)\]/
+const NODE_ID_RE = /^[A-Za-z0-9_-]+$/
+
+const escapeQuoted = (value: string): string =>
+  value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+
+const unescapeQuoted = (value: string): string => value.replace(/\\(.)/g, '$1')
+
+export const imageRefLabel = (index: number): string => `图片 ${index}`
+
+export const fileBaseName = (path: string): string => {
+  const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '')
+  return normalized.slice(normalized.lastIndexOf('/') + 1) || path
+}
+
+/**
+ * Canonical wire form. Plain typed `@worker` or `@src/main.ts` never matches this grammar, so a
+ * chip can only come from an explicit pick, an image `@` button, or a chip-bearing paste.
+ */
+export const formatReferenceToken = (target: ReferenceTarget): string => {
+  if (target.kind === 'node') {
+    return `@[node:${target.nodeId} "${escapeQuoted(target.fallbackName)}"]`
+  }
+  if (target.kind === 'file') return `@[file:"${escapeQuoted(target.path)}"]`
+  if (target.attachmentId) return `@[image:"${escapeQuoted(target.attachmentId)}"]`
+  return `@[${imageRefLabel(target.index)}]`
+}
+
+/** Stable identity key for React lists and chip reconciliation. */
+export const referenceIdentity = (target: ReferenceTarget): string => {
+  if (target.kind === 'node') return `node:${target.nodeId}`
+  if (target.kind === 'file') return `file:${target.path}`
+  return target.attachmentId ? `image:${target.attachmentId}` : `image:#${target.index}`
+}
+
+export const isSameReference = (a: ReferenceTarget, b: ReferenceTarget): boolean =>
+  referenceIdentity(a) === referenceIdentity(b)
+
+/**
+ * Resolves an image chip's live 1-based index. Returns null when the attachment is gone (or the
+ * legacy positional index is out of range), which callers render as the invalid chip state.
+ */
+export const resolveImageIndex = (
+  target: ImageReference,
+  attachmentIds: readonly string[]
+): number | null => {
+  if (target.attachmentId) {
+    const found = attachmentIds.indexOf(target.attachmentId)
+    return found >= 0 ? found + 1 : null
+  }
+  return target.index >= 1 && target.index <= attachmentIds.length ? target.index : null
+}
+
+const matchStructuredToken = (
+  text: string,
+  i: number
+): Omit<ReferenceToken, 'start' | 'end'> | null => {
+  const rest = text.slice(i)
+  const node = NODE_TOKEN_RE.exec(rest)
+  if (node?.[1] !== undefined && node[2] !== undefined) {
+    return {
+      target: { kind: 'node', nodeId: node[1], fallbackName: unescapeQuoted(node[2]) },
+      raw: node[0],
+    }
+  }
+  const file = FILE_TOKEN_RE.exec(rest)
+  if (file?.[1]) return { target: { kind: 'file', path: unescapeQuoted(file[1]) }, raw: file[0] }
+  const image = IMAGE_ID_TOKEN_RE.exec(rest)
+  if (image?.[1]) {
+    return {
+      target: { kind: 'image', attachmentId: unescapeQuoted(image[1]), index: 1 },
+      raw: image[0],
+    }
+  }
+  return null
+}
+
+const matchImageIndexToken = (
+  text: string,
+  i: number
+): Omit<ReferenceToken, 'start' | 'end'> | null => {
   const ch = text[i]
   if (ch === '@') {
     if (text[i + 1] !== '[') return null
   } else if (ch !== '[' || text[i - 1] === '@' || text[i - 1] === '!') {
     return null
   }
-  const match = IMAGE_REF_RE.exec(text.slice(i))
-  if (!match) return null
+  const match = IMAGE_INDEX_TOKEN_RE.exec(text.slice(i))
+  if (!match?.[1]) return null
   if (ch === '[' && text[i + match[0].length] === '(') return null
   const index = Number(match[1])
   if (!Number.isInteger(index) || index < 1) return null
-  const prefix = ch === '@' ? '@[' : '['
-  return buildToken('image', prefix, match[0].slice(prefix.length, -1), ']', index)
-}
-
-const matchAtReference = (text: string, i: number): ReferenceToken | null => {
-  if (!isMentionBoundary(text[i - 1])) return null
-  const rest = text.slice(i)
-  const quoted = QUOTED_PATH_RE.exec(rest)
-  if (quoted?.[1]) return buildToken('path', '@"', quoted[1], '"')
-  const path = SLASH_PATH_RE.exec(rest)
-  if (path?.[1]) return buildToken('path', '@', path[1], '')
-  const node = NODE_MENTION_RE.exec(rest)
-  if (node?.[1]) return buildToken('node', '@', node[1], '')
-  return null
+  return { target: { kind: 'image', attachmentId: null, index }, raw: match[0] }
 }
 
 /**
- * Matches a display-only inline reference at `text[i]`. Shared by the composer overlay and
- * Markdown rendering so every surface chips the exact same syntaxes; callers remain responsible
- * for skipping code spans/fences and for preserving `raw` byte-for-byte.
+ * Matches a canonical reference sentinel at `text[i]`. Structured sentinels match at any offset
+ * (CJK prose has no spaces before a chip); ordinary `@name` / `@path` text never matches.
+ * Callers remain responsible for skipping code spans and fenced code blocks.
  */
 export const matchReferenceToken = (text: string, i: number): ReferenceToken | null => {
   const ch = text[i]
   if (ch !== '@' && ch !== '[') return null
-  const image = matchImageRef(text, i)
-  if (image) return image
-  return ch === '@' ? matchAtReference(text, i) : null
+  const matched =
+    (ch === '@' ? matchStructuredToken(text, i) : null) ?? matchImageIndexToken(text, i)
+  if (!matched) return null
+  return { ...matched, start: i, end: i + matched.raw.length }
+}
+
+export const parseReferenceTokens = (text: string): ReferenceToken[] => {
+  const tokens: ReferenceToken[] = []
+  let i = 0
+  while (i < text.length) {
+    const token = matchReferenceToken(text, i)
+    if (!token) {
+      i += 1
+      continue
+    }
+    tokens.push(token)
+    i = token.end
+  }
+  return tokens
+}
+
+/** Serializes a node reference's display label from the live directory, falling back when gone. */
+export const nodeReferenceLabel = (
+  target: NodeReference,
+  liveName: string | undefined
+): { label: string; missing: boolean } => {
+  if (liveName) return { label: liveName, missing: false }
+  return { label: target.fallbackName || target.nodeId, missing: true }
+}
+
+export const isValidNodeId = (value: string): boolean => NODE_ID_RE.test(value)
+
+export const REF_DATA_ATTR = 'data-as-ref'
+export const REF_ID_ATTR = 'data-as-ref-id'
+export const REF_NAME_ATTR = 'data-as-ref-name'
+export const REF_INDEX_ATTR = 'data-as-ref-index'
+
+/** Shared by React chips and imperative composer chips so `text/html` clipboard round-trips. */
+export const referenceDataAttributes = (target: ReferenceTarget): Record<string, string> => {
+  if (target.kind === 'node') {
+    return {
+      [REF_DATA_ATTR]: 'node',
+      [REF_ID_ATTR]: target.nodeId,
+      [REF_NAME_ATTR]: target.fallbackName,
+    }
+  }
+  if (target.kind === 'file') return { [REF_DATA_ATTR]: 'file', [REF_ID_ATTR]: target.path }
+  const attrs: Record<string, string> = {
+    [REF_DATA_ATTR]: 'image',
+    [REF_INDEX_ATTR]: String(target.index),
+  }
+  if (target.attachmentId) attrs[REF_ID_ATTR] = target.attachmentId
+  return attrs
+}
+
+/** Inverse of `referenceDataAttributes`; returns null for foreign or malformed elements. */
+export const readReferenceDataAttributes = (
+  getAttr: (name: string) => string | null
+): ReferenceTarget | null => {
+  const kind = getAttr(REF_DATA_ATTR)
+  const id = getAttr(REF_ID_ATTR)
+  if (kind === 'node' && id && NODE_ID_RE.test(id)) {
+    return { kind: 'node', nodeId: id, fallbackName: getAttr(REF_NAME_ATTR) ?? id }
+  }
+  if (kind === 'file' && id) return { kind: 'file', path: id }
+  if (kind === 'image') {
+    const index = Number.parseInt(getAttr(REF_INDEX_ATTR) ?? '', 10)
+    if (!id && (!Number.isInteger(index) || index < 1)) return null
+    return { kind: 'image', attachmentId: id || null, index: index >= 1 ? index : 1 }
+  }
+  return null
 }

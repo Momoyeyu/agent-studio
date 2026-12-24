@@ -1,12 +1,34 @@
 import { Bot, FileText, Image as ImageIcon } from 'lucide-react'
-import { cn } from '@/ui'
-import type { ReferenceKind } from '../reference-tokens.ts'
+import { cn, StatusDot, Tooltip } from '@/ui'
+import type { NodeStatus } from '../../../shared/types.ts'
+import {
+  REFERENCE_CHIP_CLASS,
+  REFERENCE_CHIP_INVALID_CLASS,
+  type ReferenceDisplay,
+  resolveReferenceDisplay,
+} from '../reference-display.ts'
+import {
+  type ReferenceKind,
+  type ReferenceTarget,
+  referenceDataAttributes,
+} from '../reference-tokens.ts'
+import { formatReportTimestamp } from '../reports-types.ts'
+import { type NodeDirectoryEntry, useNodeDirectoryEntry } from '../store-node-directory.ts'
+import { useClipboardImagePreview } from './chat/use-clipboard-preview.ts'
 
 const REFERENCE_ICONS = {
   image: ImageIcon,
   node: Bot,
-  path: FileText,
+  file: FileText,
 } as const
+
+export const NODE_STATUS_LABELS: Record<NodeStatus, string> = {
+  running: '运行中',
+  starting: '启动中',
+  idle: '空闲',
+  exited: '已退出',
+  stopped: '已停止',
+}
 
 export const ReferenceIcon = ({
   kind,
@@ -21,30 +43,128 @@ export const ReferenceIcon = ({
   return <Icon size={size} strokeWidth={1.75} aria-hidden="true" className={className} />
 }
 
+const NodePreview = ({
+  label,
+  entry,
+  missing,
+}: {
+  label: string
+  entry: NodeDirectoryEntry | undefined
+  missing: boolean
+}) => (
+  <div className="space-y-1">
+    <div className="flex items-center gap-1.5 font-medium">
+      <ReferenceIcon kind="node" size={13} className="shrink-0" />
+      <span className="truncate">{label}</span>
+    </div>
+    {entry ? (
+      <div className="flex items-center gap-1.5 text-[11.5px] opacity-80">
+        <StatusDot status={entry.status} size="sm" />
+        <span>{NODE_STATUS_LABELS[entry.status]}</span>
+        {entry.lastActiveAt !== null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span>活跃于 {formatReportTimestamp(entry.lastActiveAt).relative}</span>
+          </>
+        )}
+      </div>
+    ) : (
+      missing && <div className="text-[11.5px] text-danger">该节点已不存在</div>
+    )}
+  </div>
+)
+
+const ImagePreview = ({ label, filePath }: { label: string; filePath: string | null }) => {
+  const dataUrl = useClipboardImagePreview(filePath ?? '')
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 font-medium">
+        <ReferenceIcon kind="image" size={13} className="shrink-0" />
+        <span>{label}</span>
+      </div>
+      {dataUrl ? (
+        <img
+          src={dataUrl}
+          alt={label}
+          className="max-h-40 max-w-[240px] rounded-[var(--as-radius-xs)] object-contain"
+        />
+      ) : (
+        <div className="text-[11.5px] opacity-80">预览不可用</div>
+      )}
+    </div>
+  )
+}
+
+export const ReferencePreview = ({
+  target,
+  display,
+  entry,
+  imagePath,
+}: {
+  target: ReferenceTarget
+  display: ReferenceDisplay
+  entry?: NodeDirectoryEntry
+  imagePath?: string | null
+}) => {
+  if (target.kind === 'node') {
+    return <NodePreview label={display.label} entry={entry} missing={display.missing} />
+  }
+  if (target.kind === 'file') {
+    return (
+      <div className="flex items-start gap-1.5">
+        <ReferenceIcon kind="file" size={13} className="mt-[2px] shrink-0" />
+        <span className="font-mono text-[11.5px] break-all">{target.path}</span>
+      </div>
+    )
+  }
+  return <ImagePreview label={display.label} filePath={imagePath ?? target.attachmentId} />
+}
+
 /**
  * Inline reference chip for rendered Markdown (sent bubbles, reports). Plain `inline` box keeps the
  * label on the paragraph baseline while the icon optically centers against CJK and Latin text.
  */
 export const ReferenceChip = ({
-  kind,
-  label,
-  imageIndex,
+  target,
+  imageCount,
+  imagePath,
   className,
 }: {
-  kind: ReferenceKind
-  label: string
-  imageIndex?: number
+  target: ReferenceTarget
+  imageCount?: number
+  imagePath?: string | null
   className?: string
-}) => (
-  <span
-    data-ref-kind={kind}
-    data-image-ref={kind === 'image' && imageIndex !== undefined ? String(imageIndex) : undefined}
-    className={cn(
-      'rounded-[3px] bg-accent/10 px-[3px] text-accent [box-decoration-break:clone]',
-      className
-    )}
-  >
-    <ReferenceIcon kind={kind} size={12.5} className="mr-[3px] inline-block align-[-0.15em]" />
-    {label}
-  </span>
-)
+}) => {
+  const nodeId = target.kind === 'node' ? target.nodeId : ''
+  const { entry, hydrated } = useNodeDirectoryEntry(nodeId)
+  const display = resolveReferenceDisplay(target, entry, hydrated, imageCount)
+  return (
+    <Tooltip
+      content={
+        <ReferencePreview target={target} display={display} entry={entry} imagePath={imagePath} />
+      }
+      className={target.kind === 'image' ? 'max-w-[280px]' : undefined}
+    >
+      <span
+        {...referenceDataAttributes(target)}
+        data-ref-kind={target.kind}
+        data-ref-missing={display.missing ? 'true' : undefined}
+        data-image-ref={target.kind === 'image' ? String(target.index) : undefined}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: focusable so keyboard users can open the reference preview
+        tabIndex={0}
+        className={cn(
+          display.missing ? REFERENCE_CHIP_INVALID_CLASS : REFERENCE_CHIP_CLASS,
+          'outline-none focus-visible:ring-1 focus-visible:ring-accent/50',
+          className
+        )}
+      >
+        <ReferenceIcon
+          kind={target.kind}
+          size={12.5}
+          className="mr-[3px] inline-block align-[-0.15em]"
+        />
+        {display.label}
+      </span>
+    </Tooltip>
+  )
+}

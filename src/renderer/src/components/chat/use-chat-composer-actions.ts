@@ -4,13 +4,8 @@ import { resolveImagePaste } from '../../../../shared/image-paste.ts'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { getChatNodeIdentity } from '../../chat-store-state.ts'
-import {
-  addChatAttachment,
-  type ChatAttachment,
-  getChatAttachments,
-  setChatDraft,
-} from '../../store-chat.ts'
-import { insertImageRef } from './chat-image-refs.ts'
+import { addChatAttachment, type ChatAttachment, getChatAttachments } from '../../store-chat.ts'
+import type { ComposerEditorHandle } from './composer-handle.ts'
 import { submitChatDraft } from './composer-send.ts'
 
 export const formatAttachmentPath = (
@@ -36,16 +31,14 @@ export const useChatComposerActions = ({
   node,
   preset,
   projectRootDir,
-  draft,
   disabled,
-  textareaRef,
+  composerRef,
 }: {
   node: AgentNode
   preset: CommandPreset | undefined
   projectRootDir: string | null
-  draft: string
   disabled: boolean
-  textareaRef: RefObject<HTMLTextAreaElement | null>
+  composerRef: RefObject<ComposerEditorHandle | null>
 }) => {
   const toast = useToast()
 
@@ -73,26 +66,26 @@ export const useChatComposerActions = ({
   }
 
   const mentionImage = (index: number) => {
-    const el = textareaRef.current
-    const start = el?.selectionStart ?? draft.length
-    const end = el?.selectionEnd ?? draft.length
-    const result = insertImageRef(draft, start, end, index)
-    setChatDraft(node.id, result.text)
-    requestAnimationFrame(() => {
-      if (!el) return
-      el.focus()
-      el.setSelectionRange(result.caret, result.caret)
+    const attachment = getChatAttachments(node.id)[index - 1]
+    if (!attachment) return
+    composerRef.current?.insertReference({
+      kind: 'image',
+      attachmentId: attachment.filePath,
+      index,
     })
   }
 
   const send = async (): Promise<void> => {
     if (disabled) return
-    const imagePaths = getChatAttachments(node.id).map((att) =>
+    const attachments = getChatAttachments(node.id)
+    const attachmentIds = attachments.map((att) => att.filePath)
+    const imagePaths = attachments.map((att) =>
       formatAttachmentPath(att, node, preset, projectRootDir)
     )
     await submitChatDraft({
       taskId: node.task_id,
       nodeId: node.id,
+      attachmentIds,
       imagePaths,
       sendMessage: (input) => api.sendMessage({ ...input }),
       onError: toast.error,

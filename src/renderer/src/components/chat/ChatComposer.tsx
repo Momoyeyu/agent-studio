@@ -17,6 +17,7 @@ import {
   resolveComposerGate,
   resolveComposerPlaceholder,
 } from './composer-action.ts'
+import type { ComposerEditorHandle } from './composer-handle.ts'
 import { useChatComposerActions } from './use-chat-composer-actions.ts'
 
 interface ChatComposerProps {
@@ -24,7 +25,7 @@ interface ChatComposerProps {
   preset: CommandPreset | undefined
   projectRootDir: string | null
   interactionPending: boolean
-  textareaRef: RefObject<HTMLTextAreaElement | null>
+  composerRef: RefObject<ComposerEditorHandle | null>
 }
 
 const FailedChatDrafts = ({
@@ -67,7 +68,7 @@ export const ChatComposer = memo(function ChatComposer({
   preset,
   projectRootDir,
   interactionPending,
-  textareaRef,
+  composerRef,
 }: ChatComposerProps) {
   const {
     draft: { text: draft, attachments },
@@ -92,9 +93,8 @@ export const ChatComposer = memo(function ChatComposer({
     node,
     preset,
     projectRootDir,
-    draft,
     disabled: gate.disabled,
-    textareaRef,
+    composerRef,
   })
 
   const placeholder = resolveComposerPlaceholder({
@@ -135,13 +135,15 @@ export const ChatComposer = memo(function ChatComposer({
           onRemove={(filePath) => removeChatAttachment(node.id, filePath)}
         />
         <ChatComposerEditor
+          nodeId={node.id}
+          taskId={node.task_id}
           draft={draft}
+          attachments={attachments}
           disabled={!gate.canCompose}
           readOnly={interactionPending}
           placeholder={placeholder}
           canSend={canSend}
-          attachmentCount={attachments.length}
-          textareaRef={textareaRef}
+          composerRef={composerRef}
           onDraftChange={(next) => setChatDraft(node.id, next)}
           onPasteImage={() => void captureClipboardImage()}
           onSend={() => void send()}
