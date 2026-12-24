@@ -1,7 +1,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use time::macros::format_description;
@@ -16,6 +16,8 @@ pub const CLIPBOARD_PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
 // clipboard cannot freeze or kill the WebContent process.
 pub const CLIPBOARD_TEXT_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const CLIPBOARD_RELEASE_DELAY: Duration = Duration::from_millis(5_000);
+pub const CLIPBOARD_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+pub const CLIPBOARD_MAX_FILES: usize = 200;
 const CLIPBOARD_TEMP_SUBDIR: &str = "agent-studio-clipboard";
 const UTF8_BOM: &[u8; 3] = b"\xef\xbb\xbf";
 
@@ -180,6 +182,7 @@ pub fn persist_clipboard_image(
     std::fs::create_dir_all(&clipboard_dir).map_err(|error| error.to_string())?;
     let file_path = clipboard_dir.join(&file_name);
     std::fs::write(&file_path, png_bytes).map_err(|error| error.to_string())?;
+    cleanup::prune_clipboard_dir(&clipboard_dir, SystemTime::now());
     Ok(ClipboardImageResult {
         has_image: true,
         file_path: Some(file_path.to_string_lossy().into_owned()),
@@ -213,6 +216,7 @@ fn try_persist_in_task_storage(
     std::fs::create_dir_all(&clipboard_dir).ok()?;
     let file_path = clipboard_dir.join(file_name);
     std::fs::write(&file_path, png_bytes).ok()?;
+    cleanup::prune_clipboard_dir(&clipboard_dir, SystemTime::now());
     Some(ClipboardImageResult {
         has_image: true,
         file_path: Some(file_path.to_string_lossy().into_owned()),
