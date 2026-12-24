@@ -36,6 +36,7 @@ export type ChipGuardAction =
   | { type: 'allow' }
   | { type: 'remove-chip'; chip: GuardNode }
   | { type: 'move-caret'; chip: GuardNode; side: 'before' | 'after' }
+  | { type: 'insert-outside'; chip: GuardNode; side: 'before' | 'after' }
 
 const BACKWARD_DELETES = new Set([
   'deleteContentBackward',
@@ -203,7 +204,17 @@ export const resolveChipGuard = (
     }
     return { type: 'remove-chip', chip: inside }
   }
-  if (!selection.collapsed || kind === 'insert') return { type: 'allow' }
+  if (!selection.collapsed) return { type: 'allow' }
+  if (kind === 'insert') {
+    // WKWebView inserts natively at an element boundary into the adjacent inline
+    // `contenteditable="false"` chip; a caret already inside a text node is safe.
+    if (selection.anchor.node.kind !== 'block') return { type: 'allow' }
+    const after = adjacentChip(selection.anchor, 'after', root)
+    if (after) return { type: 'insert-outside', chip: after, side: 'before' }
+    const before = adjacentChip(selection.anchor, 'before', root)
+    if (before) return { type: 'insert-outside', chip: before, side: 'after' }
+    return { type: 'allow' }
+  }
   if (kind !== 'delete-forward') {
     const before = adjacentChip(selection.anchor, 'before', root)
     if (before) return { type: 'remove-chip', chip: before }
