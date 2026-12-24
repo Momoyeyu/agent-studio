@@ -127,7 +127,10 @@ describe('markdown inline image_ref parsing', () => {
     expect(json).toContain('"type":"image_ref","index":1')
     expect(json).not.toContain('"type":"image_ref","index":2')
     expect(json).not.toContain('"type":"image_ref","index":3')
-    expect(parseInline('@[foo] @name')).toEqual([{ type: 'text', text: '@[foo] @name' }])
+    expect(parseInline('@[foo] @name')).toEqual([
+      { type: 'text', text: '@[foo] ' },
+      { type: 'mention_ref', kind: 'node', label: 'name' },
+    ])
   })
 })
 
@@ -203,9 +206,19 @@ describe('composer live markdown preview helpers', () => {
       expect(segments.map((s) => s.text).join('')).toBe(sample)
     }
 
+    const imageRef = {
+      kind: 'image' as const,
+      raw: '@[图片 1]',
+      prefix: '@[',
+      suffix: ']',
+      label: '图片 1',
+      imageIndex: 1,
+    }
     expect(tokenizeComposerInline('这里 @[图片 1] 不对')).toEqual([
       { text: '这里 ', tone: 'plain' },
-      { text: '@[图片 1]', tone: 'image' },
+      { text: '@[', tone: 'ref-prefix', refKind: 'image', ref: imageRef },
+      { text: '图片 1', tone: 'ref-label', ref: imageRef },
+      { text: ']', tone: 'ref-suffix', ref: imageRef },
       { text: ' 不对', tone: 'plain' },
     ])
     expect(tokenizeComposerInline('**重点**')).toEqual([
