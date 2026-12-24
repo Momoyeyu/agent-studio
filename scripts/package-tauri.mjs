@@ -12,12 +12,15 @@ import {
   renameSync,
   rmSync,
   statSync,
-  symlinkSync,
   unlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { buildInstallerApp, planDmgLayout } from './build-mac-installer.mjs'
+import { buildDsStore } from './mac-installer/dsstore.mjs'
+import { renderDmgBackgroundTiff } from './mac-installer/generate-assets.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const BUNDLE_CONFIG = 'src-tauri/tauri.bundle.conf.json'
@@ -342,8 +345,23 @@ const removeDmgStage = (target) => {
   rmSync(targetReal, { recursive: true, force: true }) // qa-lint-allow: RAW_RECURSIVE_DELETE -- guarded clean of a per-build dir strictly inside src-tauri/target/release/bundle/dmg-cli (uid!=0, symlink-safe, nested symlinks pre-unlinked)
 }
 
-const createDmgWithHdiutil = ({ appPath, channel, version, outDmgPath }) => {
+// Matches `bundle.macOS.signingIdentity` in src-tauri/tauri.conf.json ("-", ad-hoc).
+export const resolveSigningIdentity = (env = process.env) =>
+  env.AGENT_STUDIO_INSTALLER_SIGN_IDENTITY?.trim() || '-'
+
+export const planDmgForChannel = ({ channel, version, buildVersion }) => {
   const spec = CHANNELS[channel]
+  return planDmgLayout({
+    productName: spec.productName,
+    version,
+    channel,
+    buildVersion,
+  })
+}
+
+const createDmgWithHdiutil = ({ appPath, channel, version, buildVersion, outDmgPath }) => {
+  const spec = CHANNELS[channel]
+  const layout = planDmgForChannel({ channel, version, buildVersion })
   const stageDir = join(DMG_STAGE_ROOT, `${channel}-${version}`)
   const iconSrc = join(
     REPO_ROOT,
@@ -356,15 +374,28 @@ const createDmgWithHdiutil = ({ appPath, channel, version, outDmgPath }) => {
   removeDmgStage(stageDir)
   mkdirSync(stageDir, { recursive: true })
   try {
-    execFileSync('ditto', [appPath, join(stageDir, `${spec.productName}.app`)])
-    symlinkSync('/Applications', join(stageDir, 'Applications'))
+    buildInstallerApp({
+      appPath,
+      outDir: stageDir,
+      productName: spec.productName,
+      targetBundleId: spec.appId,
+      version,
+      buildVersion,
+      channel,
+      signingIdentity: resolveSigningIdentity(),
+    })
+    renderDmgBackgroundTiff({
+      ...layout.background,
+      outPath: join(stageDir, layout.backgroundFile),
+    })
+    writeFileSync(join(stageDir, '.DS_Store'), buildDsStore(layout.dsStore))
     if (existsSync(iconSrc)) copyFileSync(iconSrc, join(stageDir, '.VolumeIcon.icns'))
     execFileSync(
       'hdiutil',
       [
         'create',
         '-volname',
-        spec.productName,
+        layout.volumeName,
         '-srcfolder',
         stageDir,
         '-ov',
@@ -434,7 +465,13 @@ const main = () => {
     }
     mkdirSync(outDir, { recursive: true })
     dmgPath = join(outDir, artifactFileName(options.channel, version))
-    createDmgWithHdiutil({ appPath, channel: options.channel, version, outDmgPath: dmgPath })
+    createDmgWithHdiutil({
+      appPath,
+      channel: options.channel,
+      version,
+      buildVersion: shortSha,
+      outDmgPath: dmgPath,
+    })
     dmgBytes = statSync(dmgPath).size
     dmgSha256 = sha256File(dmgPath)
   }
