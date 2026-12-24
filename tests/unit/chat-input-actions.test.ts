@@ -58,12 +58,20 @@ const harness = vi.hoisted(() => ({
   showJump: false,
   focusTranscript: vi.fn(),
   jumpToLatest: vi.fn(),
-  textareaKeys: vi.fn<(event: Record<string, unknown>) => void>(),
+  composerSend: vi.fn<() => void>(),
   cleanup: [] as (() => void)[],
   refs: [] as unknown[],
 }))
 
 vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
+// Enter/Escape key routing lives in rich-composer-handlers (covered by chat-mention-keyboard.test.ts);
+// this harness only needs the composer's send callback.
+vi.mock('../../src/renderer/src/components/chat/ChatComposerEditor.tsx', () => ({
+  ChatComposerEditor: ({ onSend }: { onSend: () => void }) => {
+    harness.composerSend.mockImplementation(onSend)
+    return createElement('div', { 'data-testid': 'chat-composer-input' })
+  },
+}))
 vi.mock('../../src/renderer/src/components/chat/use-chat-stick-to-bottom.ts', () => ({
   useChatStickToBottom: () => ({
     showJump: harness.showJump,
@@ -120,10 +128,8 @@ vi.mock('@/ui', () => {
     Button,
     IconButton,
     EmptyState: () => null,
-    Textarea: ({ value, onKeyDown }: { value: string; onKeyDown: (e: object) => void }) => {
-      harness.textareaKeys.mockImplementation(onKeyDown)
-      return createElement('textarea', { value, readOnly: true })
-    },
+    Textarea: ({ value }: { value: string }) =>
+      createElement('textarea', { value, readOnly: true }),
     cn: (...classes: string[]) => classes.filter(Boolean).join(' '),
     useCopy: () => ({ copied: false, copy: vi.fn() }),
     useToast: () => harness.toast,
@@ -337,10 +343,9 @@ describe('Chat input actions', () => {
       { node_id: selected.id, name: selected.name, delivery: 'delivered' },
     ])
     renderToStaticMarkup(createElement(ChatComposer, props))
-    const preventDefault = vi.fn()
-    harness.textareaKeys({ key: 'Enter', nativeEvent: { key: 'Enter' }, preventDefault })
+    harness.composerSend()
+    await Promise.resolve()
 
-    expect(preventDefault).toHaveBeenCalledOnce()
     expect(harness.api.sendMessage.mock.calls).toEqual([
       [
         {
@@ -398,6 +403,7 @@ describe('Chat input actions', () => {
     await submitChatDraft({
       taskId: selected.task_id,
       nodeId: selected.id,
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })
@@ -420,6 +426,7 @@ describe('Chat input actions', () => {
     await submitChatDraft({
       taskId: selected.task_id,
       nodeId: selected.id,
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: harness.api.sendMessage,
     })

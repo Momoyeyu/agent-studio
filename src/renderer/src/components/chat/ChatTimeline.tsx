@@ -136,7 +136,7 @@ const UserBubble = memo(function UserBubble({
             {brand.promptGlyph}
           </span>
           <div className="min-w-0 flex-1 space-y-2 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
-            <BlockContent blocks={blocks} onOpenLink={openLink} />
+            <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
           </div>
         </div>
         {thumbs && <div className="pl-5">{thumbs}</div>}
@@ -149,7 +149,7 @@ const UserBubble = memo(function UserBubble({
   return (
     <div className="flex flex-col items-end gap-1" data-chat-prompt-style="card">
       <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
-        <BlockContent blocks={blocks} onOpenLink={openLink} />
+        <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
       </div>
       {thumbs && <div className="flex max-w-[85%] justify-end">{thumbs}</div>}
       <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />

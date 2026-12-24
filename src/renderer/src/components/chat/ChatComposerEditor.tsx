@@ -1,95 +1,174 @@
-import { type RefObject, useId, useState } from 'react'
-import { cn, Textarea } from '@/ui'
-import { ChatComposerPreview } from './ChatComposerPreview.tsx'
-import { ChatImageMentionPopup, getImageMentionOptionId } from './ChatImageMentionPopup.tsx'
+import { type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
+import { cn } from '@/ui'
+import { type ReferenceDisplay, resolveComposerChipDisplay } from '../../reference-display.ts'
+import type { ChatAttachment } from '../../store-chat.ts'
+import { getNodeDirectorySnapshot, useNodeDirectoryEntry } from '../../store-node-directory.ts'
+import { ReferenceIcon, ReferencePreview } from '../ReferenceChip.tsx'
+import { ChatMentionPopup, getMentionOptionId } from './ChatMentionPopup.tsx'
+import type { ComposerEditorHandle, HoveredChip } from './composer-handle.ts'
 import {
   COMPOSER_FIELD_SIZING_CLASS,
   COMPOSER_TEXT_METRICS_CLASS,
-  composerTextareaOverlayClass,
   supportsFieldSizing,
 } from './composer-preview.ts'
-import { useComposerEditor } from './use-composer-editor.ts'
+import { useRichComposer } from './use-rich-composer.ts'
+
+const REFERENCE_KINDS = ['node', 'file', 'image'] as const
+
+const ChipHoverPreview = ({
+  hovered,
+  attachments,
+}: {
+  hovered: HoveredChip
+  attachments: readonly ChatAttachment[]
+}) => {
+  const { target, rect } = hovered
+  const nodeId = target.kind === 'node' ? target.nodeId : ''
+  const { entry } = useNodeDirectoryEntry(nodeId)
+  const ids = attachments.map((attachment) => attachment.filePath)
+  const display: ReferenceDisplay = resolveComposerChipDisplay(
+    target,
+    getNodeDirectorySnapshot(),
+    ids
+  )
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - 296))
+  return (
+    <div
+      role="tooltip"
+      data-testid="composer-chip-preview"
+      style={{ left, top: rect.top - 6, transform: 'translateY(-100%)' }}
+      className="pointer-events-none fixed z-[120] max-w-[280px] select-none rounded-[var(--as-radius-xs)] border border-tooltip-line bg-tooltip-surface px-2.5 py-1.5 text-[12.5px] leading-snug text-tooltip-ink shadow-popover"
+    >
+      <ReferencePreview
+        target={target}
+        display={display}
+        entry={entry}
+        imagePath={target.kind === 'image' ? target.attachmentId : null}
+      />
+    </div>
+  )
+}
 
 interface ChatComposerEditorProps {
+  nodeId: string
+  taskId: string
   draft: string
+  attachments: readonly ChatAttachment[]
   disabled: boolean
   readOnly: boolean
   placeholder: string
   canSend: boolean
-  attachmentCount: number
-  textareaRef: RefObject<HTMLTextAreaElement | null>
+  composerRef: RefObject<ComposerEditorHandle | null>
   onDraftChange: (next: string) => void
   onPasteImage: () => void
   onSend: () => void
 }
 
+/**
+ * Uncontrolled `contentEditable` host: React renders it with no children so the browser owns text
+ * nodes, caret, IME composition and native undo. Chips are `contenteditable="false"` islands.
+ */
 export const ChatComposerEditor = ({
+  nodeId,
+  taskId,
   draft,
+  attachments,
   disabled,
   readOnly,
   placeholder,
   canSend,
-  attachmentCount,
-  textareaRef,
+  composerRef,
   onDraftChange,
   onPasteImage,
   onSend,
 }: ChatComposerEditorProps) => {
   const [nativeFieldSizing] = useState(supportsFieldSizing)
   const mentionPopupId = useId()
-  const { previewRef, height, showPreview, compositionRange, mentions, textareaHandlers } =
-    useComposerEditor({
-      draft,
-      disabled,
-      readOnly,
-      canSend,
-      attachmentCount,
-      nativeFieldSizing,
-      textareaRef,
-      onDraftChange,
-      onPasteImage,
-      onSend,
-    })
-  const activeMention = mentions.open ? mentions.items[mentions.activeIndex] : undefined
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const iconTemplatesRef = useRef<HTMLDivElement | null>(null)
+  const { editable, height, isEmpty, hovered, handle, picker, hostHandlers } = useRichComposer({
+    nodeId,
+    taskId,
+    draft,
+    attachments,
+    disabled,
+    readOnly,
+    canSend,
+    nativeFieldSizing,
+    hostRef,
+    iconTemplatesRef,
+    onDraftChange,
+    onPasteImage,
+    onSend,
+  })
+
+  useLayoutEffect(() => {
+    composerRef.current = handle
+    return () => {
+      composerRef.current = null
+    }
+  }, [composerRef, handle])
 
   return (
     <div className="relative">
-      <ChatComposerPreview
-        previewRef={previewRef}
-        draft={draft}
-        visible={showPreview}
-        compositionRange={compositionRange}
-      />
-      <Textarea
-        ref={textareaRef}
-        data-testid="chat-composer-input"
-        aria-controls={mentions.open ? mentionPopupId : undefined}
+      {isEmpty && (
+        <div
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute inset-0 select-none overflow-hidden text-faint',
+            COMPOSER_TEXT_METRICS_CLASS
+          )}
+        >
+          {placeholder}
+        </div>
+      )}
+      {/* biome-ignore lint/a11y/useSemanticElements: contentEditable host is required for atomic inline chips */}
+      <div
+        ref={hostRef}
+        contentEditable={editable}
+        suppressContentEditableWarning
+        role="textbox"
+        tabIndex={0}
+        aria-multiline="true"
+        aria-label={placeholder}
+        aria-disabled={disabled || undefined}
+        aria-readonly={readOnly || undefined}
+        aria-controls={picker.open ? mentionPopupId : undefined}
         aria-activedescendant={
-          activeMention && getImageMentionOptionId(mentionPopupId, activeMention.index)
+          picker.open && picker.items.length > 0
+            ? getMentionOptionId(mentionPopupId, picker.activeIndex)
+            : undefined
         }
-        value={draft}
-        disabled={disabled}
-        readOnly={readOnly}
-        rows={2}
-        placeholder={placeholder}
+        data-composer-host=""
+        data-testid="chat-composer-input"
+        spellCheck={false}
         style={height ? { height: `${height}px` } : undefined}
-        {...textareaHandlers}
+        {...hostHandlers}
         className={cn(
-          'as-scroll relative block min-h-[44px] resize-none overflow-y-auto border-0 bg-transparent shadow-none focus:ring-0 disabled:opacity-100',
+          'as-scroll relative block min-h-[44px] w-full overflow-y-auto text-ink caret-ink outline-none select-text',
+          !editable && 'cursor-not-allowed opacity-60',
           COMPOSER_TEXT_METRICS_CLASS,
-          nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS,
-          composerTextareaOverlayClass(draft)
+          nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS
         )}
       />
-      {mentions.open && (
-        <ChatImageMentionPopup
+      <div ref={iconTemplatesRef} hidden aria-hidden="true">
+        {REFERENCE_KINDS.map((kind) => (
+          <span key={kind} data-icon-template={kind}>
+            <ReferenceIcon kind={kind} size={12.5} />
+          </span>
+        ))}
+      </div>
+      {picker.open && (
+        <ChatMentionPopup
           id={mentionPopupId}
-          items={mentions.items}
-          activeIndex={mentions.activeIndex}
-          onActiveChange={mentions.setActiveIndex}
-          onSelect={mentions.select}
+          sections={picker.sections}
+          activeIndex={picker.activeIndex}
+          showFileHint={picker.showFileHint}
+          onActiveChange={picker.setActiveIndex}
+          onSelect={picker.select}
         />
       )}
+      {hovered && <ChipHoverPreview hovered={hovered} attachments={attachments} />}
     </div>
   )
 }

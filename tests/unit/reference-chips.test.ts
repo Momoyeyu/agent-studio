@@ -1,201 +1,294 @@
-import { describe, expect, it } from 'vitest'
-import { serializeDraftWithImages } from '../../src/renderer/src/components/chat/chat-image-refs.ts'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { segmentsToClipboardHtml } from '../../src/renderer/src/components/chat/composer-clipboard.ts'
 import {
-  findAtomicBackspaceRange,
-  splitComposerLines,
-  tokenizeComposerInline,
-} from '../../src/renderer/src/components/chat/composer-markdown.ts'
-import { COMPOSER_PREVIEW_TONE_CLASSES } from '../../src/renderer/src/components/chat/composer-preview.ts'
+  decodeClipboardPayload,
+  encodeClipboardPayload,
+  parseComposerWire,
+  REFERENCE_CLIPBOARD_MIME,
+  serializeComposerSegments,
+  serializeDraftForSend,
+} from '../../src/renderer/src/components/chat/composer-doc.ts'
+import { tokenizeComposerInline } from '../../src/renderer/src/components/chat/composer-markdown.ts'
 import { parseInline } from '../../src/renderer/src/markdown-inline.ts'
-import { matchReferenceToken } from '../../src/renderer/src/reference-tokens.ts'
+import type { MarkdownInline } from '../../src/renderer/src/markdown-types.ts'
+import { resolveComposerChipDisplay } from '../../src/renderer/src/reference-display.ts'
+import {
+  formatReferenceToken,
+  isSameReference,
+  matchReferenceToken,
+  parseReferenceTokens,
+  REF_DATA_ATTR,
+  type ReferenceTarget,
+  readReferenceDataAttributes,
+  referenceDataAttributes,
+  referenceIdentity,
+} from '../../src/renderer/src/reference-tokens.ts'
 import { parseMarkdown } from '../../src/renderer/src/report-markdown.ts'
+import {
+  getNodeDirectorySnapshot,
+  rememberNodeDirectory,
+  resetNodeDirectory,
+} from '../../src/renderer/src/store-node-directory.ts'
+import type { AgentNode } from '../../src/shared/types.ts'
 
-const composerRefTokens = (line: string) =>
-  tokenizeComposerInline(line)
-    .filter((segment) => segment.tone === 'ref-prefix')
-    .map((segment) => segment.ref)
+const NODE_REF: ReferenceTarget = { kind: 'node', nodeId: 'n-05679eff', fallbackName: 'Dev-Lead' }
+const FILE_REF: ReferenceTarget = { kind: 'file', path: 'src/renderer/src/App.tsx' }
+const IMAGE_REF: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/a.png', index: 1 }
 
-const markdownRefNodes = (text: string) =>
-  parseInline(text).filter((node) => node.type === 'image_ref' || node.type === 'mention_ref')
+// Typed-by-hand text that must stay plain text in the composer, sent bubble and report alike.
+const PLAIN_MENTIONS = '@worker @src/main.ts @foo a@b.com \\@node @[unknown] @[node:]'
 
-describe('reference token grammar', () => {
-  it('splits image, node, and path refs into lossless prefix/label/suffix parts', () => {
-    expect(matchReferenceToken('@[图片 12] 后', 0)).toEqual({
-      kind: 'image',
-      raw: '@[图片 12]',
-      prefix: '@[',
-      suffix: ']',
-      label: '图片 12',
-      imageIndex: 12,
-    })
-    expect(matchReferenceToken('[图片 2]', 0)).toMatchObject({
-      kind: 'image',
-      prefix: '[',
-      suffix: ']',
-      label: '图片 2',
-      imageIndex: 2,
-    })
-    expect(matchReferenceToken('@Agent-Studio-Boss，', 0)).toMatchObject({
-      kind: 'node',
-      raw: '@Agent-Studio-Boss',
-      prefix: '@',
-      suffix: '',
-      label: 'Agent-Studio-Boss',
-    })
-    expect(matchReferenceToken('(@前端开发)', 1)).toMatchObject({
-      kind: 'node',
-      label: '前端开发',
-    })
-    expect(matchReferenceToken('@src/renderer/App.tsx.', 0)).toMatchObject({
-      kind: 'path',
-      raw: '@src/renderer/App.tsx',
-      prefix: '@',
-      suffix: '',
-      label: 'src/renderer/App.tsx',
-    })
-    expect(matchReferenceToken('@"/tmp/my shot.png" ', 0)).toMatchObject({
-      kind: 'path',
-      raw: '@"/tmp/my shot.png"',
-      prefix: '@"',
-      suffix: '"',
-      label: '/tmp/my shot.png',
-    })
-  })
+const collectReferences = (nodes: readonly MarkdownInline[]): ReferenceTarget[] => {
+  const found: ReferenceTarget[] = []
+  for (const node of nodes) {
+    if (node.type === 'reference') found.push(node.target)
+    else if ('children' in node && Array.isArray(node.children)) {
+      found.push(...collectReferences(node.children))
+    }
+  }
+  return found
+}
 
-  it('never false-positives on emails, URLs, bare filenames, unknown brackets, or escaped @', () => {
-    const negatives = [
-      'mail me at foo@bar.com please',
-      'user.name+tag@example.com',
-      'https://user@host.com/path',
-      'see @package.json and @README.md',
-      '@[foo] is not a ref',
-      '![图片 1](https://example.com/a.png)',
-      '[图片 1](https://example.com)',
-      '\\\\@Dev-Lead',
-      'trailing @',
+const makeNode = (overrides: Partial<AgentNode> & Pick<AgentNode, 'id' | 'name'>): AgentNode =>
+  ({
+    task_id: 'task-1',
+    status: 'idle',
+    last_active_at: 1_700_000_000_000,
+    ...overrides,
+  }) as AgentNode
+
+describe('structured reference wire grammar', () => {
+  it('round-trips node, file and image sentinels through format and parse', () => {
+    const targets: ReferenceTarget[] = [
+      { kind: 'node', nodeId: 'n-1', fallbackName: 'Router "A" \\ lead' },
+      { kind: 'file', path: 'src/my "quoted"/文件 name.ts' },
+      { kind: 'image', attachmentId: '/tmp/shot 1.png', index: 2 },
     ]
-    for (const sample of negatives) {
-      expect(composerRefTokens(sample), sample).toEqual([])
-      expect(markdownRefNodes(sample), sample).toEqual([])
+    for (const target of targets) {
+      const wire = formatReferenceToken(target)
+      const matched = matchReferenceToken(wire, 0)
+      expect(matched?.raw).toBe(wire)
+      expect(isSameReference(matched!.target, target)).toBe(true)
+      // Image wire form intentionally omits the display index; it is re-derived live from the
+      // attachment list so removing an image renumbers survivors instead of leaving stale numbers.
+      const expected = target.kind === 'image' ? { ...target, index: 1 } : target
+      expect(matched?.target).toEqual(expected)
     }
   })
 
-  it('skips refs inside inline code spans and fenced code blocks on both surfaces', () => {
-    const inline = 'run `@[图片 1] @Dev-Lead @src/a.ts` then @Dev-Lead'
-    expect(composerRefTokens(inline).map((ref) => ref?.raw)).toEqual(['@Dev-Lead'])
-    expect(markdownRefNodes(inline)).toEqual([
-      { type: 'mention_ref', kind: 'node', label: 'Dev-Lead' },
+  it('still recognizes legacy positional [图片 N] and @[图片 N] history tokens', () => {
+    expect(parseReferenceTokens('[图片 2] and @[图片 3]').map((t) => t.target)).toEqual([
+      { kind: 'image', attachmentId: null, index: 2 },
+      { kind: 'image', attachmentId: null, index: 3 },
     ])
-
-    const fenced = ['```md', '@[图片 1] @Dev-Lead @src/a.ts', '```', '@[图片 2]'].join('\n')
-    const composerLines = splitComposerLines(fenced).flatMap((line) =>
-      line.inCode ? [] : composerRefTokens(line.body)
-    )
-    expect(composerLines.map((ref) => ref?.raw)).toEqual(['@[图片 2]'])
-    expect(JSON.stringify(parseMarkdown(fenced))).not.toContain('Dev-Lead"')
-    expect(markdownRefNodes('@[图片 2]')).toHaveLength(1)
   })
 
-  it('chips the exact same syntaxes in the composer overlay and Markdown renderer', () => {
-    const corpus = [
-      '对比 @[图片 1] 和 [图片 2]，交给 @Kernel-Dev 看 @src/kernel/pty.ts',
-      '附件 @"/Users/me/a b.png" 与 @/abs/path.txt',
-      '邮箱 a@b.com、`@No-Chip`、@[图片 0]',
-      '**加粗 @QA-Lead** 与 (@Shell-Dev)',
-    ]
-    for (const sample of corpus) {
-      const composer = composerRefTokens(sample).map((ref) => [ref?.kind, ref?.label])
-      const markdown = markdownRefNodes(sample).map((node) =>
-        node.type === 'image_ref' ? ['image', node.label] : [node.kind, node.label]
-      )
-      expect(composer, sample).toEqual(markdown)
-    }
+  it('matches sentinels embedded in CJK prose without surrounding spaces', () => {
+    const wire = `请看${formatReferenceToken(NODE_REF)}和${formatReferenceToken(FILE_REF)}。`
+    expect(parseReferenceTokens(wire).map((t) => t.target)).toEqual([NODE_REF, FILE_REF])
+  })
+
+  it('never auto-converts hand-typed @names, @paths, emails or escaped @ into tokens', () => {
+    expect(parseReferenceTokens(PLAIN_MENTIONS)).toEqual([])
+    expect(matchReferenceToken('@worker', 0)).toBeNull()
+    expect(matchReferenceToken('@src/main.ts', 0)).toBeNull()
+    expect(matchReferenceToken('@[node:bad id "x"]', 0)).toBeNull()
   })
 })
 
-describe('composer icon-slot width invariants', () => {
-  it('reserves the icon slot with real hidden glyphs whose text sums to the exact source', () => {
-    const line = '看 @[图片 1]、@Dev-Lead 和 @"/tmp/a b.png" 以及 @src/a.ts'
-    const segments = tokenizeComposerInline(line)
-    expect(segments.map((segment) => segment.text).join('')).toBe(line)
+describe('plain-text negative contract across composer, sent bubble and report', () => {
+  it('keeps plain @mentions as a single untouched text segment in the composer document', () => {
+    expect(parseComposerWire(PLAIN_MENTIONS)).toEqual([{ type: 'text', text: PLAIN_MENTIONS }])
+    expect(tokenizeComposerInline(PLAIN_MENTIONS).every((s) => s.tone === 'plain')).toBe(true)
+  })
 
-    const groups = segments.filter((segment) => segment.ref)
-    expect(groups.map((segment) => [segment.tone, segment.text])).toEqual([
-      ['ref-prefix', '@['],
-      ['ref-label', '图片 1'],
-      ['ref-suffix', ']'],
-      ['ref-prefix', '@'],
-      ['ref-label', 'Dev-Lead'],
-      ['ref-prefix', '@"'],
-      ['ref-label', '/tmp/a b.png'],
-      ['ref-suffix', '"'],
-      ['ref-prefix', '@'],
-      ['ref-label', 'src/a.ts'],
-    ])
-    for (const segment of groups) {
-      const ref = segment.ref
-      expect(ref).toBeDefined()
-      if (!ref) continue
-      expect(ref.prefix + ref.label + ref.suffix).toBe(ref.raw)
-      expect(segment.refKind !== undefined).toBe(segment.tone === 'ref-prefix')
-      if (segment.tone === 'ref-prefix') expect(ref.prefix.length).toBeGreaterThan(0)
+  it('produces zero reference nodes in rendered Markdown (shared by sent bubbles and reports)', () => {
+    expect(collectReferences(parseInline(PLAIN_MENTIONS))).toEqual([])
+    const blocks = parseMarkdown(`${PLAIN_MENTIONS}\n\n- @worker\n- @src/main.ts`)
+    expect(JSON.stringify(blocks)).not.toContain('"reference"')
+  })
+
+  it('renders structured sentinels as reference nodes while skipping code spans and fences', () => {
+    const wire = `ask ${formatReferenceToken(NODE_REF)} about ${formatReferenceToken(FILE_REF)}`
+    expect(collectReferences(parseInline(wire))).toEqual([NODE_REF, FILE_REF])
+    expect(collectReferences(parseInline(`\`${formatReferenceToken(NODE_REF)}\``))).toEqual([])
+    const fenced = `\`\`\`\n${formatReferenceToken(NODE_REF)}\n\`\`\``
+    expect(JSON.stringify(parseMarkdown(fenced))).not.toContain('"reference"')
+  })
+})
+
+describe('reference DOM data attributes', () => {
+  it('round-trips every target kind through data attributes', () => {
+    for (const target of [NODE_REF, FILE_REF, IMAGE_REF]) {
+      const attrs = referenceDataAttributes(target)
+      expect(attrs[REF_DATA_ATTR]).toBe(target.kind)
+      expect(readReferenceDataAttributes((name) => attrs[name] ?? null)).toEqual(target)
     }
   })
 
-  it('hides prefix/suffix glyphs with color only and never shifts advance width', () => {
-    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-prefix'].split(' ')).toEqual(
-      expect.arrayContaining(['relative', 'text-transparent', 'bg-accent/10'])
-    )
-    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-suffix'].split(' ')).toContain('text-transparent')
-    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-label'].split(' ')).toContain('text-accent')
-  })
-})
-
-describe('atomic reference backspace', () => {
-  it('deletes a complete image, node, or path token when the caret sits right after it', () => {
-    const image = '看看 @[图片 1]'
-    expect(findAtomicBackspaceRange(image, image.length)).toEqual({ start: 3, end: image.length })
-    const node = '交给 @Dev-Lead'
-    expect(findAtomicBackspaceRange(node, node.length)).toEqual({ start: 3, end: node.length })
-    const quoted = '看 @"/tmp/a b.png"'
-    expect(findAtomicBackspaceRange(quoted, quoted.length)).toEqual({
-      start: 2,
-      end: quoted.length,
-    })
-    const secondLine = '第一行\n@src/a.ts'
-    expect(findAtomicBackspaceRange(secondLine, secondLine.length)).toEqual({
-      start: 4,
-      end: secondLine.length,
-    })
-    const listItem = '- @[图片 2]'
-    expect(findAtomicBackspaceRange(listItem, listItem.length)).toEqual({
-      start: 2,
-      end: listItem.length,
-    })
-  })
-
-  it('falls back to normal single-character backspace everywhere else', () => {
-    expect(findAtomicBackspaceRange('@[图片 1]', 0)).toBeNull()
-    expect(findAtomicBackspaceRange('@[图片 1]', 5)).toBeNull()
-    expect(findAtomicBackspaceRange('@[图片 1] ', 8)).toBeNull()
-    expect(findAtomicBackspaceRange('`@[图片 1]`', 9)).toBeNull()
-    expect(findAtomicBackspaceRange('`@[图片 1]`', 10)).toBeNull()
-    expect(findAtomicBackspaceRange('```\n@[图片 1]\n```', 11)).toBeNull()
-    expect(findAtomicBackspaceRange('mail a@b.com', 12)).toBeNull()
-    expect(findAtomicBackspaceRange('plain text', 10)).toBeNull()
-  })
-})
-
-describe('wire format stability', () => {
-  it('keeps serializeDraftWithImages byte-identical for drafts with every chip type', () => {
-    const paths = ['/tmp/one.png', '/tmp/two.png']
+  it('rejects incomplete or unknown attribute sets', () => {
+    expect(readReferenceDataAttributes(() => null)).toBeNull()
     expect(
-      serializeDraftWithImages('对比 @[图片 1] 和 @[图片 2]，问 @Dev-Lead 看 @src/a.ts', paths)
+      readReferenceDataAttributes((name) => (name === REF_DATA_ATTR ? 'bogus' : null))
+    ).toBeNull()
+    expect(
+      readReferenceDataAttributes((name) => (name === REF_DATA_ATTR ? 'node' : null))
+    ).toBeNull()
+  })
+
+  it('keys identity on stable ids rather than display names', () => {
+    const renamed: ReferenceTarget = { ...NODE_REF, fallbackName: 'Renamed Lead' }
+    expect(referenceIdentity(NODE_REF)).toBe(referenceIdentity(renamed))
+    expect(isSameReference(NODE_REF, renamed)).toBe(true)
+  })
+})
+
+describe('composer chip display resolution', () => {
+  beforeEach(() => resetNodeDirectory())
+
+  it('uses the live node name after a rename and marks deleted nodes invalid once hydrated', () => {
+    rememberNodeDirectory([makeNode({ id: 'n-05679eff', name: 'Dev-Lead' })])
+    expect(resolveComposerChipDisplay(NODE_REF, getNodeDirectorySnapshot(), [])).toEqual({
+      label: 'Dev-Lead',
+      missing: false,
+    })
+
+    rememberNodeDirectory([makeNode({ id: 'n-05679eff', name: 'Dev Lead v2' })])
+    expect(resolveComposerChipDisplay(NODE_REF, getNodeDirectorySnapshot(), [])).toEqual({
+      label: 'Dev Lead v2',
+      missing: false,
+    })
+
+    rememberNodeDirectory([makeNode({ id: 'n-other', name: 'Other' })])
+    expect(resolveComposerChipDisplay(NODE_REF, getNodeDirectorySnapshot(), [])).toEqual({
+      label: 'Dev-Lead',
+      missing: true,
+    })
+  })
+
+  it('does not flash invalid before the first directory snapshot hydrates', () => {
+    expect(resolveComposerChipDisplay(NODE_REF, getNodeDirectorySnapshot(), [])).toEqual({
+      label: 'Dev-Lead',
+      missing: false,
+    })
+  })
+
+  it('binds image chips to attachment identity so removal invalidates only its own chip', () => {
+    const second: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/b.png', index: 2 }
+    const both = ['/tmp/a.png', '/tmp/b.png']
+    expect(resolveComposerChipDisplay(second, getNodeDirectorySnapshot(), both)).toEqual({
+      label: '图片 2',
+      missing: false,
+    })
+
+    const afterRemoval = ['/tmp/b.png']
+    expect(resolveComposerChipDisplay(IMAGE_REF, getNodeDirectorySnapshot(), afterRemoval)).toEqual(
+      {
+        label: '图片 1',
+        missing: true,
+      }
+    )
+    expect(resolveComposerChipDisplay(second, getNodeDirectorySnapshot(), afterRemoval)).toEqual({
+      label: '图片 1',
+      missing: false,
+    })
+  })
+
+  it('keeps legacy positional image chips and file chips valid', () => {
+    const legacy: ReferenceTarget = { kind: 'image', attachmentId: null, index: 4 }
+    expect(resolveComposerChipDisplay(legacy, getNodeDirectorySnapshot(), [])).toEqual({
+      label: '图片 4',
+      missing: false,
+    })
+    expect(resolveComposerChipDisplay(FILE_REF, getNodeDirectorySnapshot(), [])).toEqual({
+      label: 'App.tsx',
+      missing: false,
+    })
+  })
+})
+
+describe('node directory store', () => {
+  beforeEach(() => resetNodeDirectory())
+
+  it('preserves entry identity for unchanged nodes and replaces only changed ones', () => {
+    const a = makeNode({ id: 'n-a', name: 'A' })
+    const b = makeNode({ id: 'n-b', name: 'B' })
+    rememberNodeDirectory([a, b])
+    const first = getNodeDirectorySnapshot()
+    expect(first.hydrated).toBe(true)
+
+    rememberNodeDirectory([a, b])
+    expect(getNodeDirectorySnapshot()).toBe(first)
+
+    rememberNodeDirectory([{ ...a, name: 'A2' }, b])
+    const next = getNodeDirectorySnapshot()
+    expect(next.byId.get('n-b')).toBe(first.byId.get('n-b'))
+    expect(next.byId.get('n-a')?.name).toBe('A2')
+  })
+})
+
+describe('outgoing message serialization', () => {
+  it('keeps node and file sentinels verbatim and collapses image chips by attachment identity', () => {
+    const imgB: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/b.png', index: 2 }
+    const imgA: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/a.png', index: 1 }
+    const wire = [
+      `cc ${formatReferenceToken(NODE_REF)} see ${formatReferenceToken(FILE_REF)} `,
+      `${formatReferenceToken(imgB)} then ${formatReferenceToken(imgA)}`,
+    ].join('')
+    expect(
+      serializeDraftForSend(wire, ['/tmp/a.png', '/tmp/b.png'], ['/tmp/a.png', '/tmp/b.png'])
     ).toBe(
-      `对比 [图片 1] 和 [图片 2]，问 @Dev-Lead 看 @src/a.ts\n\n图片 1: ${paths[0]}\n图片 2: ${paths[1]}`
+      `cc ${formatReferenceToken(NODE_REF)} see ${formatReferenceToken(FILE_REF)} [图片 2] then [图片 1]\n\n图片 1: /tmp/a.png\n图片 2: /tmp/b.png`
     )
-    expect(serializeDraftWithImages('交给 @Kernel-Dev 处理 @"/tmp/a b.png"', [])).toBe(
-      '交给 @Kernel-Dev 处理 @"/tmp/a b.png"'
+  })
+
+  it('drops unattached image chips and keeps plain @mentions untouched', () => {
+    const wire = `ping @worker ${formatReferenceToken(IMAGE_REF)}`
+    expect(serializeDraftForSend(wire, [], [])).toBe('ping @worker')
+  })
+
+  it('serializes image-only drafts to just the manifest', () => {
+    expect(serializeDraftForSend('', ['/tmp/a.png'], ['/tmp/a.png'])).toBe('图片 1: /tmp/a.png')
+  })
+})
+
+describe('clipboard payload and HTML', () => {
+  it('uses a versioned private MIME payload that round-trips chips and text', () => {
+    expect(REFERENCE_CLIPBOARD_MIME).toBe('application/x-agent-studio-refs')
+    const segments = parseComposerWire(
+      `hi ${formatReferenceToken(NODE_REF)}\n${formatReferenceToken(FILE_REF)}`
     )
+    const encoded = encodeClipboardPayload(segments)
+    expect(decodeClipboardPayload(encoded)).toEqual(segments)
+    expect(serializeComposerSegments(decodeClipboardPayload(encoded)!)).toBe(
+      serializeComposerSegments(segments)
+    )
+  })
+
+  it('rejects malformed, wrong-version and oversized clipboard payloads', () => {
+    expect(decodeClipboardPayload('not json')).toBeNull()
+    expect(decodeClipboardPayload(JSON.stringify({ version: 2, segments: [] }))).toBeNull()
+    expect(
+      decodeClipboardPayload(
+        JSON.stringify({ version: 1, segments: [{ type: 'ref', target: { kind: 'node' } }] })
+      )
+    ).toBeNull()
+    const tooMany = Array.from({ length: 513 }, () => ({ type: 'text', text: 'x' }))
+    expect(decodeClipboardPayload(JSON.stringify({ version: 1, segments: tooMany }))).toBeNull()
+  })
+
+  it('escapes external HTML in clipboard output while preserving chip attributes and blank lines', () => {
+    const html = segmentsToClipboardHtml(
+      [
+        { type: 'text', text: '<script>alert("x")</script>\n\n' },
+        { type: 'ref', target: NODE_REF },
+      ],
+      () => ({ label: 'Dev-Lead', missing: false })
+    )
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;script&gt;')
+    expect(html).toContain('<div><br></div>')
+    expect(html).toContain(`${REF_DATA_ATTR}="node"`)
+    expect(html).toContain('data-as-ref-id="n-05679eff"')
   })
 })

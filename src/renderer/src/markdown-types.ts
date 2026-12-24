@@ -1,3 +1,5 @@
+import type { ReferenceTarget } from './reference-tokens.ts'
+
 export type MarkdownInline =
   | { type: 'text'; text: string }
   | { type: 'code'; text: string }
@@ -5,8 +7,7 @@ export type MarkdownInline =
   | { type: 'emphasis'; children: MarkdownInline[] }
   | { type: 'strikethrough'; children: MarkdownInline[] }
   | { type: 'link'; url: string; children: MarkdownInline[] }
-  | { type: 'image_ref'; index: number; label: string }
-  | { type: 'mention_ref'; kind: 'node' | 'path'; label: string }
+  | { type: 'reference'; target: ReferenceTarget }
 
 export type MarkdownTableAlign = 'left' | 'center' | 'right' | null
 
