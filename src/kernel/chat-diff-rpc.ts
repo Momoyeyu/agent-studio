@@ -1,6 +1,7 @@
 import type { DiffMode } from '../shared/diff-types.ts'
 import { ChatTimelineService } from './chat-timeline.ts'
 import { NodeDiffService } from './node-diff.ts'
+import { listFilesInDirectory } from './node-files.ts'
 import { getNodeViews, setNodeView } from './node-views.ts'
 import { master, type RpcHandler } from './rpc-helpers.ts'
 import type { StudioService } from './service.ts'
@@ -73,5 +74,10 @@ export const inspectionRoutes: Record<string, RpcHandler> = {
       String(body.path ?? ''),
       parseDiffMode(body.mode)
     )
+  ),
+  'node.listFiles': master((body, { service }) =>
+    listFilesInDirectory(service.requireNode(String(body.node_id ?? '')).cwd, {
+      force: body.force === true,
+    })
   ),
 }
