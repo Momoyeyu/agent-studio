@@ -1,8 +1,11 @@
-import { Image as ImageIcon, X } from 'lucide-react'
+import { AtSign, Image as ImageIcon, Trash2 } from 'lucide-react'
 import { IconButton } from '@/ui'
 import type { ChatAttachment } from '../../store-chat.ts'
 import { imageRefToken } from './chat-image-refs.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
+
+const ACTION_BUTTON_CLASS =
+  'pointer-events-auto h-[26px] w-[26px] rounded-full bg-media-control text-media-control-ink shadow-sm hover:bg-media-control-hover hover:text-media-control-ink active:bg-media-control-hover'
 
 const AttachmentThumb = ({
   attachment,
@@ -21,14 +24,14 @@ const AttachmentThumb = ({
   const mentionLabel = `提及图片 ${index}`
   const removeLabel = `移除图片 ${index}`
   return (
-    <div className="group relative h-14 w-14 shrink-0">
+    <div className="group relative h-16 w-16 shrink-0">
       <button
         type="button"
         aria-label={mentionLabel}
         title={`${attachment.name} · 插入 ${imageRefToken(index)}`}
         disabled={disabled}
         onClick={() => onMention(index)}
-        className="block h-full w-full overflow-hidden rounded-[var(--as-radius-sm)] border border-line bg-panel outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed"
+        className="block h-full w-full overflow-hidden rounded-[var(--as-radius-md)] border border-line bg-panel outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed"
       >
         {dataUrl ? (
           <img
@@ -45,21 +48,43 @@ const AttachmentThumb = ({
       </button>
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-1 left-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-line bg-panel/90 px-1 font-mono text-[10px] leading-none text-muted"
+        className="pointer-events-none absolute bottom-1 left-1 flex h-4 min-w-4 items-center justify-center rounded-full border border-line bg-panel/90 px-1 font-mono text-[10px] leading-none text-muted transition-opacity group-focus-within:opacity-0 group-hover:opacity-0"
       >
         {index}
       </span>
-      <IconButton
-        size="xs"
-        tooltip={removeLabel}
-        tooltipSide="top"
-        aria-label={removeLabel}
-        disabled={disabled}
-        onClick={() => onRemove(attachment.filePath)}
-        className="absolute top-1 right-1 h-5 w-5 rounded-full border border-line bg-panel/95 text-ink opacity-0 shadow-xs transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-elevated hover:text-danger focus-visible:opacity-100"
+      <div
+        data-testid="chat-attachment-actions"
+        className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1 rounded-[var(--as-radius-md)] bg-media-scrim opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 motion-reduce:transition-none"
       >
-        <X size={11} />
-      </IconButton>
+        <IconButton
+          size="xs"
+          tooltip={mentionLabel}
+          tooltipSide="top"
+          aria-label={mentionLabel}
+          disabled={disabled}
+          onClick={(event) => {
+            event.stopPropagation()
+            onMention(index)
+          }}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <AtSign size={14} aria-hidden="true" />
+        </IconButton>
+        <IconButton
+          size="xs"
+          tooltip={removeLabel}
+          tooltipSide="top"
+          aria-label={removeLabel}
+          disabled={disabled}
+          onClick={(event) => {
+            event.stopPropagation()
+            onRemove(attachment.filePath)
+          }}
+          className={ACTION_BUTTON_CLASS}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+        </IconButton>
+      </div>
     </div>
   )
 }
