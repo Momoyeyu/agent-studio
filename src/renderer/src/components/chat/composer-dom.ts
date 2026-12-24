@@ -8,6 +8,7 @@ import {
   readReferenceDataAttributes,
   referenceDataAttributes,
 } from '../../reference-tokens.ts'
+import { CUSHION, isCushionText, stripCushions } from './composer-chip-guard.ts'
 import { type ComposerSegment, normalizeSegments } from './composer-doc.ts'
 import { findMentionTrigger, type MentionTrigger } from './mention-search.ts'
 
@@ -83,7 +84,9 @@ const readLooseElement = (element: Node, out: ComposerSegment[]): void => {
   let seenContent = false
   for (const child of Array.from(element.childNodes)) {
     if (child.nodeType === Node.TEXT_NODE) {
-      out.push({ type: 'text', text: (child as Text).data })
+      const text = stripCushions((child as Text).data)
+      if (!text) continue
+      out.push({ type: 'text', text })
       seenContent = true
       continue
     }
@@ -119,8 +122,14 @@ export const readContainerSegments = (container: Node): ComposerSegment[] => {
   return normalizeSegments(out)
 }
 
+const isCushionNode = (node: Node): boolean =>
+  node.nodeType === Node.TEXT_NODE && isCushionText((node as Text).data)
+
 const isEmptyHostDom = (host: HTMLElement): boolean => {
-  const nodes = Array.from(host.childNodes).filter((node) => !isSentinel(node))
+  const nodes = Array.from(host.childNodes).filter(
+    (node) => !isSentinel(node) && !isCushionNode(node)
+  )
+  if (nodes.length === 0) return true
   if (nodes.length !== 1) return false
   const only = nodes[0]
   if (!only || only.nodeType !== Node.ELEMENT_NODE) return false
@@ -154,6 +163,28 @@ export const syncTrailingSentinel = (host: HTMLElement): void => {
   host.appendChild(br)
 }
 
+const isNonEmptyText = (node: Node | null): node is Text =>
+  Boolean(node && node.nodeType === Node.TEXT_NODE && (node as Text).data.length > 0)
+
+/**
+ * Guarantees a non-empty text node on both sides of every chip so WebKit's `VisiblePosition`
+ * canonicalization always has a caret stop outside the chip. Insert-only by design: removing
+ * leftover cushions with raw DOM calls detaches nodes referenced by WebKit's native undo stack.
+ */
+export const syncChipCushions = (host: HTMLElement): void => {
+  const doc = host.ownerDocument
+  for (const chip of Array.from(host.querySelectorAll<HTMLElement>(CHIP_SELECTOR))) {
+    const parent = chip.parentNode
+    if (!parent) continue
+    if (!isNonEmptyText(chip.previousSibling)) {
+      parent.insertBefore(doc.createTextNode(CUSHION), chip)
+    }
+    if (!isNonEmptyText(chip.nextSibling)) {
+      parent.insertBefore(doc.createTextNode(CUSHION), chip.nextSibling)
+    }
+  }
+}
+
 export const renderSegmentsToHost = (
   host: HTMLElement,
   segments: readonly ComposerSegment[],
@@ -165,6 +196,7 @@ export const renderSegmentsToHost = (
     if (segment.type === 'text') host.appendChild(doc.createTextNode(segment.text))
     else host.appendChild(createChip(segment.target))
   }
+  syncChipCushions(host)
   syncTrailingSentinel(host)
 }
 
@@ -217,6 +249,7 @@ export const insertSegmentsAtRange = (
   after.collapse(true)
   selection.removeAllRanges()
   selection.addRange(after)
+  syncChipCushions(host)
   syncTrailingSentinel(host)
 }
 
@@ -245,6 +278,17 @@ const textRunBeforeCaret = (
   return null
 }
 
+/** Maps an index in cushion-stripped text back to its raw DOM offset inside the same text node. */
+export const rawOffsetFor = (raw: string, strippedOffset: number): number => {
+  let seen = 0
+  for (let index = 0; index < raw.length; index += 1) {
+    if (raw[index] === CUSHION) continue
+    if (seen === strippedOffset) return index
+    seen += 1
+  }
+  return raw.length
+}
+
 /**
  * Finds an active `@query` ending at a collapsed caret. Only the current text run is searched, so
  * a chip between `@` and the caret naturally closes the picker.
@@ -254,11 +298,12 @@ export const findHostTrigger = (host: HTMLElement): HostTrigger | null => {
   if (!selection?.collapsed) return null
   const run = textRunBeforeCaret(host, selection)
   if (!run) return null
-  const prefix = run.node.data.slice(0, run.end)
+  const rawPrefix = run.node.data.slice(0, run.end)
+  const prefix = stripCushions(rawPrefix)
   const trigger = findMentionTrigger(prefix, prefix.length)
   if (!trigger) return null
   const range = host.ownerDocument.createRange()
-  range.setStart(run.node, trigger.start)
+  range.setStart(run.node, rawOffsetFor(rawPrefix, trigger.start))
   range.setEnd(run.node, run.end)
   return { trigger, range }
 }
