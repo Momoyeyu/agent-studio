@@ -103,7 +103,7 @@ process.exit(0);
 }
 
 #[test]
-fn retries_locked_kernel_until_third_attempt_then_reports_locked() {
+fn lock_retry_loop_keeps_retrying_past_three_attempts_until_deadline() {
     let dir = TempDir::new();
     let counter = dir.0.join("attempts");
     let entry = dir.script(
@@ -113,7 +113,7 @@ fn retries_locked_kernel_until_third_attempt_then_reports_locked() {
 const counter = {counter:?};
 const n = Number(__fs.existsSync(counter) ? __fs.readFileSync(counter, 'utf8').trim() : '0') + 1;
 __fs.writeFileSync(counter, String(n));
-if (n < 3) {{
+if (n < 6) {{
   console.log(JSON.stringify({{ type: 'studio-kernel-locked' }}));
   process.exit(0);
 }}
@@ -125,21 +125,172 @@ process.stdin.on('end', () => process.exit(0));
         ),
     );
     let manager = KernelManager::new();
+    let mut config = dir.config(entry);
+    config.lock_deadline = Duration::from_secs(5);
     let info = manager
-        .boot_blocking(&dir.config(entry))
-        .expect("third attempt succeeds");
+        .boot_blocking(&config)
+        .expect("sixth attempt succeeds well past the old 3-attempt cap");
     assert_eq!(info.url, "http://127.0.0.1:2");
-    assert_eq!(fs::read_to_string(&counter).expect("counter").trim(), "3");
+    assert_eq!(fs::read_to_string(&counter).expect("counter").trim(), "6");
     manager.stop(Instant::now() + Duration::from_secs(2));
 
+    let locked_counter = dir.0.join("locked-attempts");
     let always_locked = dir.script(
         "locked-kernel.cjs",
-        "console.log(JSON.stringify({ type: 'studio-kernel-locked' })); process.exit(0);",
+        &format!(
+            r#"
+const counter = {counter:?};
+const n = Number(__fs.existsSync(counter) ? __fs.readFileSync(counter, 'utf8').trim() : '0') + 1;
+__fs.writeFileSync(counter, String(n));
+console.log(JSON.stringify({{ type: 'studio-kernel-locked' }}));
+process.exit(0);
+"#,
+            counter = locked_counter.to_string_lossy()
+        ),
     );
     let mut config = dir.config(always_locked);
-    config.lock_deadline = Duration::from_secs(5);
+    config.lock_deadline = Duration::from_millis(1_200);
+    let started = Instant::now();
     let error = KernelManager::new().boot_blocking(&config).unwrap_err();
+    let elapsed = started.elapsed();
     assert_eq!(error.code, KernelErrorCode::KernelLocked);
+    let attempts: u32 = fs::read_to_string(&locked_counter)
+        .expect("locked counter")
+        .trim()
+        .parse()
+        .expect("attempt count");
+    assert!(
+        attempts > 3,
+        "must keep retrying past 3 attempts, got {attempts}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(1_000),
+        "gave up before lock_deadline: {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(4),
+        "overshot lock_deadline: {elapsed:?}"
+    );
+}
+
+#[test]
+fn retry_boot_after_terminal_error_reboots_and_publishes_ready() {
+    let dir = TempDir::new();
+    let locked = dir.script(
+        "locked-once.cjs",
+        "console.log(JSON.stringify({ type: 'studio-kernel-locked' })); process.exit(0);",
+    );
+    let mut locked_config = dir.config(locked);
+    locked_config.lock_deadline = Duration::from_millis(150);
+    let manager = Arc::new(KernelManager::new());
+    let first = manager.kernel_info();
+    assert!(first.is_err(), "boot has not started yet");
+    manager.start_boot(locked_config);
+    let error = manager.kernel_info().unwrap_err();
+    assert_eq!(error.code, KernelErrorCode::KernelLocked);
+    assert_eq!(manager.cached_result(), Some(Err(error)));
+
+    let ready = dir.script(
+        "ready-after-retry.cjs",
+        r#"
+__fs.writeFileSync(`${__file}.pid`, String(process.pid));
+console.log(JSON.stringify({ type: 'studio-kernel-ready', url: 'http://127.0.0.1:7' }));
+process.stdin.resume();
+process.stdin.on('end', () => process.exit(0));
+"#,
+    );
+    let info = manager
+        .retry_boot(dir.config(ready.clone()))
+        .expect("retry boots after terminal error");
+    assert_eq!(info.url, "http://127.0.0.1:7");
+    assert_eq!(manager.ready_info(), Some(info));
+    assert_eq!(manager.kernel_pid(), Some(read_pid(&ready)));
+    manager.stop(Instant::now() + Duration::from_secs(2));
+}
+
+#[test]
+fn retry_boot_is_refused_while_stopping() {
+    let dir = TempDir::new();
+    let spawns = dir.0.join("spawns");
+    let entry = dir.script(
+        "fail.cjs",
+        &format!(
+            "__fs.writeFileSync({spawns:?}, String(Number(__fs.existsSync({spawns:?}) ? __fs.readFileSync({spawns:?}, 'utf8') : '0') + 1)); process.exit(3);",
+            spawns = spawns.to_string_lossy()
+        ),
+    );
+    let manager = Arc::new(KernelManager::new());
+    assert!(manager.boot_blocking(&dir.config(entry.clone())).is_err());
+    manager.stop(Instant::now() + Duration::from_secs(2));
+
+    let error = manager.retry_boot(dir.config(entry)).unwrap_err();
+    assert_eq!(error.message, "Shell is quitting");
+    assert_eq!(fs::read_to_string(&spawns).expect("spawns"), "1");
+}
+
+#[test]
+fn retry_boot_is_noop_when_kernel_is_already_live() {
+    let dir = TempDir::new();
+    let spawns = dir.0.join("spawns");
+    let entry = dir.script(
+        "ready-live.cjs",
+        &format!(
+            r#"
+__fs.writeFileSync({spawns:?}, String(Number(__fs.existsSync({spawns:?}) ? __fs.readFileSync({spawns:?}, 'utf8') : '0') + 1));
+console.log(JSON.stringify({{ type: 'studio-kernel-ready', url: 'http://127.0.0.1:8' }}));
+process.stdin.resume();
+process.stdin.on('end', () => process.exit(0));
+"#,
+            spawns = spawns.to_string_lossy()
+        ),
+    );
+    let manager = Arc::new(KernelManager::new());
+    let first = manager
+        .boot_blocking(&dir.config(entry.clone()))
+        .expect("boot");
+    let pid = manager.kernel_pid().expect("pid");
+
+    let again = manager
+        .retry_boot(dir.config(entry))
+        .expect("live kernel returns cached info");
+    assert_eq!(again, first);
+    assert_eq!(manager.kernel_pid(), Some(pid));
+    assert_eq!(fs::read_to_string(&spawns).expect("spawns"), "1");
+    manager.stop(Instant::now() + Duration::from_secs(2));
+}
+
+#[test]
+fn retry_boot_joins_in_flight_boot_without_spawning_a_second() {
+    let dir = TempDir::new();
+    let spawns = dir.0.join("spawns");
+    let entry = dir.script(
+        "slow-ready.cjs",
+        &format!(
+            r#"
+__fs.writeFileSync({spawns:?}, String(Number(__fs.existsSync({spawns:?}) ? __fs.readFileSync({spawns:?}, 'utf8') : '0') + 1));
+setTimeout(() => {{
+  console.log(JSON.stringify({{ type: 'studio-kernel-ready', url: 'http://127.0.0.1:9' }}));
+  process.stdin.resume();
+  process.stdin.on('end', () => process.exit(0));
+}}, 300);
+"#,
+            spawns = spawns.to_string_lossy()
+        ),
+    );
+    let manager = Arc::new(KernelManager::new());
+    manager.start_boot(dir.config(entry.clone()));
+    let wait_spawn = Instant::now() + Duration::from_secs(3);
+    while manager.kernel_pid().is_none() {
+        assert!(Instant::now() < wait_spawn, "kernel never spawned");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let info = manager
+        .retry_boot(dir.config(entry))
+        .expect("joins the in-flight boot");
+    assert_eq!(info.url, "http://127.0.0.1:9");
+    assert_eq!(fs::read_to_string(&spawns).expect("spawns"), "1");
+    manager.stop(Instant::now() + Duration::from_secs(2));
 }
 
 #[test]
