@@ -20,6 +20,7 @@
     "test:ci": "vitest run tests/unit tests/integration/service.test.ts tests/integration/recovery-manager.test.ts",
     "audit:boundaries": "node tests/audit-process-boundaries.mjs",
     "icons:beta": "node scripts/generate-beta-icon.mjs",
+    "icons:installer": "node scripts/mac-installer/generate-assets.mjs icons",
     "dist:tauri": "node scripts/package-tauri.mjs",
     "dist:tauri:beta": "node scripts/package-tauri.mjs --channel beta",
     "dist:tauri:dir": "node scripts/package-tauri.mjs --bundles app",
