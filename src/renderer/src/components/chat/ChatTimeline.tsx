@@ -26,6 +26,7 @@ import {
 } from './chat-node-messages.ts'
 import { timelineDividerData } from './chat-segment-divider.ts'
 import { buildChatTurns, type ChatTurn, flattenTurnEntries } from './chat-turns.ts'
+import { stripImageManifest } from './composer-doc.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const ClipboardImageThumb = ({ filePath }: { filePath: string }) => {
@@ -113,7 +114,8 @@ const UserBubble = memo(function UserBubble({
   onEditPrompt?: (text: string) => void
 }) {
   const images = useMemo(() => extractClipboardPaths(text, clipboardScope), [text, clipboardScope])
-  const blocks = useMemo(() => parseMarkdown(text), [text])
+  const displayText = useMemo(() => stripImageManifest(text), [text])
+  const blocks = useMemo(() => parseMarkdown(displayText), [displayText])
   const openLink = (url: string) => void api.openExternal(url).catch(() => undefined)
   const thumbs = images.length > 0 && (
     <div className="flex flex-wrap gap-2 select-none">
@@ -128,31 +130,35 @@ const UserBubble = memo(function UserBubble({
         className="group/prompt flex flex-col gap-1.5 rounded-[var(--as-radius-md)] bg-fill-1 px-3 py-2"
         data-chat-prompt-style="prompt-strip"
       >
-        <div className="flex items-start gap-2">
-          <span
-            aria-hidden="true"
-            className="mt-[1px] shrink-0 font-mono text-[14px] leading-relaxed text-[var(--chat-brand)] select-none"
-          >
-            {brand.promptGlyph}
-          </span>
-          <div className="min-w-0 flex-1 space-y-2 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
-            <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
+        {blocks.length > 0 && (
+          <div className="flex items-start gap-2">
+            <span
+              aria-hidden="true"
+              className="mt-[1px] shrink-0 font-mono text-[14px] leading-relaxed text-[var(--chat-brand)] select-none"
+            >
+              {brand.promptGlyph}
+            </span>
+            <div className="min-w-0 flex-1 space-y-2 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+              <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
+            </div>
           </div>
-        </div>
-        {thumbs && <div className="pl-5">{thumbs}</div>}
+        )}
+        {thumbs && <div className={blocks.length > 0 ? 'pl-5' : undefined}>{thumbs}</div>}
         <div className="flex justify-end pl-5 opacity-70 transition-opacity group-hover/prompt:opacity-100">
-          <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
+          <PromptActions text={displayText} status={status} onEditPrompt={onEditPrompt} />
         </div>
       </div>
     )
   }
   return (
     <div className="flex flex-col items-end gap-1" data-chat-prompt-style="card">
-      <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
-        <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
-      </div>
+      {blocks.length > 0 && (
+        <div className="max-w-[85%] space-y-2 rounded-[var(--as-radius-lg)] border border-line bg-[var(--chat-brand-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed break-words text-ink select-text cursor-text">
+          <BlockContent blocks={blocks} onOpenLink={openLink} images={images} />
+        </div>
+      )}
       {thumbs && <div className="flex max-w-[85%] justify-end">{thumbs}</div>}
-      <PromptActions text={text} status={status} onEditPrompt={onEditPrompt} />
+      <PromptActions text={displayText} status={status} onEditPrompt={onEditPrompt} />
     </div>
   )
 })
