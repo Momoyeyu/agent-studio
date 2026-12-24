@@ -1,7 +1,6 @@
 import { classifyExternalUrl } from '../../shared/ipc.ts'
 import { MARKDOWN_MAX_DEPTH, type MarkdownInline } from './markdown-types.ts'
-
-const IMAGE_REF_RE = /^@?\[图片\s*(\d+)\]/
+import { matchReferenceToken } from './reference-tokens.ts'
 
 const ASCII_PUNCTUATION_RE = /^[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]$/
 const ALPHANUMERIC_RE = /^[A-Za-z0-9]$/
@@ -229,28 +228,22 @@ const tryParseEmphasis = (text: string, i: number, depth: number): InlineMatch |
   return plainMatch(marker, i + markerLen)
 }
 
-const tryParseImageRef = (text: string, i: number, _depth: number): InlineMatch | null => {
-  const ch = text[i]
-  const startsToken =
-    ch === '@' ? text[i + 1] === '[' : ch === '[' && text[i - 1] !== '@' && text[i - 1] !== '!'
-  if (!startsToken) return null
-  const match = IMAGE_REF_RE.exec(text.slice(i))
-  const index = Number(match?.[1] ?? 0)
-  if (!match || !Number.isInteger(index) || index < 1) return null
-  const next = i + match[0].length
-  if (ch === '[' && text[next] === '(') return null
-  return {
-    node: { type: 'image_ref', index, label: `图片 ${index}` },
-    plain: '',
-    next,
+const tryParseReference = (text: string, i: number, _depth: number): InlineMatch | null => {
+  const ref = matchReferenceToken(text, i)
+  if (!ref) return null
+  const next = i + ref.raw.length
+  if (ref.kind !== 'image') {
+    return { node: { type: 'mention_ref', kind: ref.kind, label: ref.label }, plain: '', next }
   }
+  const index = ref.imageIndex ?? 1
+  return { node: { type: 'image_ref', index, label: `图片 ${index}` }, plain: '', next }
 }
 
 const INLINE_PARSERS = [
   tryParseEscape,
   tryParseCodeSpan,
   tryParseAutolink,
-  tryParseImageRef,
+  tryParseReference,
   tryParseLink,
   tryParseEmphasis,
 ]
