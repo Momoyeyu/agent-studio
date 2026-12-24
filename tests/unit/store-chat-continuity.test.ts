@@ -75,10 +75,13 @@ const release = (nodeId: string) => {
   releaseChatSubscription(nodeId)
 }
 
+const kernelCleanups: Array<() => Promise<void>> = []
+
 beforeEach(() => vi.resetAllMocks())
-afterEach(() => {
-  for (const nodeId of [...openNodes]) release(nodeId)
+afterEach(async () => {
   vi.useRealTimers()
+  for (const nodeId of [...openNodes]) release(nodeId)
+  for (const cleanup of kernelCleanups.splice(0)) await cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -173,7 +176,16 @@ const bindTimeline = (rootDir: string, db: StudioDb) => {
   harness.api.subscribeChat.mockImplementation((nodeId) => timeline.subscribe(nodeId))
   harness.api.unsubscribeChat.mockImplementation((nodeId) => timeline.unsubscribe(nodeId))
   harness.api.getChatHistory.mockImplementation((...args) => timeline.history(...args))
-  return { nodeId: root.id, file, timeline }
+  kernelCleanups.push(async () => {
+    timeline.dispose()
+    try {
+      await pty.stopAll()
+    } finally {
+      db.close()
+      rmSync(rootDir, { recursive: true, force: true })
+    }
+  })
+  return { nodeId: root.id, file }
 }
 
 const transcript = (start: number, count: number, padding: number) =>
@@ -195,32 +207,25 @@ describe('Chat subscription continuity', () => {
     vi.useFakeTimers()
     const rootDir = mkdtempSync(join(tmpdir(), 'studio-chat-continuity-'))
     const db = new StudioDb(':memory:')
-    const { nodeId, file, timeline } = bindTimeline(rootDir, db)
-    try {
-      writeFileSync(file, transcript(1, start, padding))
-      await acquire(nodeId)
-      if (start > 50) await loadEarlierChat(nodeId)
-      release(nodeId)
-      appendFileSync(file, transcript(start + 1, added, padding))
-      await acquire(nodeId)
-      for (let requests = 0; requests < 8 && getNodeChatState(nodeId).hasMore; requests += 1) {
-        await loadEarlierChat(nodeId)
-      }
-      const { items, hasMore } = getNodeChatState(nodeId)
-      expect(items.map((entry) => Number(entry.text.split(' ')[1]))).toEqual(
-        Array.from({ length: start + added }, (_, index) => index + 1)
-      )
-      expect(new Set(items.map((entry) => entry.id)).size).toBe(start + added)
-      expect(items.every((entry, index) => index === 0 || entry.seq > items[index - 1]!.seq)).toBe(
-        true
-      )
-      expect(hasMore).toBe(false)
-    } finally {
-      release(nodeId)
-      timeline.dispose()
-      db.close()
-      rmSync(rootDir, { recursive: true, force: true })
+    const { nodeId, file } = bindTimeline(rootDir, db)
+    writeFileSync(file, transcript(1, start, padding))
+    await acquire(nodeId)
+    if (start > 50) await loadEarlierChat(nodeId)
+    release(nodeId)
+    appendFileSync(file, transcript(start + 1, added, padding))
+    await acquire(nodeId)
+    for (let requests = 0; requests < 8 && getNodeChatState(nodeId).hasMore; requests += 1) {
+      await loadEarlierChat(nodeId)
     }
+    const { items, hasMore } = getNodeChatState(nodeId)
+    expect(items.map((entry) => Number(entry.text.split(' ')[1]))).toEqual(
+      Array.from({ length: start + added }, (_, index) => index + 1)
+    )
+    expect(new Set(items.map((entry) => entry.id)).size).toBe(start + added)
+    expect(items.every((entry, index) => index === 0 || entry.seq > items[index - 1]!.seq)).toBe(
+      true
+    )
+    expect(hasMore).toBe(false)
   })
 
   it('releases 50 histories of 100 records while retaining drafts and pending echoes', async () => {
