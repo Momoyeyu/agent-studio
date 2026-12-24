@@ -59,6 +59,12 @@ const BOOT_ERROR_TITLES: Partial<Record<KernelBootErrorCode, string>> = {
 export const kernelBootErrorTitle = (code: string): string =>
   BOOT_ERROR_TITLES[code as KernelBootErrorCode] ?? '本地内核启动失败'
 
+/** Retry action label on the boot-error screen: zh by default (matching boot-error copy), `en*` gets English. */
+export const kernelBootRetryLabel = (locale?: string): string => {
+  const tag = (locale ?? (typeof navigator === 'undefined' ? '' : navigator.language)).toLowerCase()
+  return tag.startsWith('en') ? 'Retry' : '重试'
+}
+
 /** Tauri rejects `invoke` with the deserialized plain object `{ code, message }`, not an `Error`. */
 export const parseKernelBootError = (err: unknown): KernelBootError => {
   if (isRecord(err)) {
@@ -200,6 +206,7 @@ const createHostEventListeners = (listen: TauriEventListen) => ({
 
 export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) => ({
   getKernelInfo: () => invoke<KernelInfo>('host_get_kernel_info'),
+  retryKernelBoot: () => invoke<KernelInfo>('host_retry_kernel_boot'),
   getAppInfo: () => invoke<AppInfo>('host_get_app_info'),
   pickDirectory: async (input?: { title?: string; defaultPath?: string }) => {
     try {
