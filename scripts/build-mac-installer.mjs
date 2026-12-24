@@ -23,6 +23,10 @@ export const INSTALLER_ICON_FILE = 'InstallerIcon.icns'
 export const DMG_BACKGROUND_FILE = '.background.tiff'
 export const DMG_ICON_SIZE = 128
 export const DMG_WINDOW_ORIGIN = { x: 360, y: 300 }
+// Finder's `WindowBounds` is the whole window frame, title bar included, so the visible content
+// rect is `height - chrome`. Reserving the standard 28pt title bar keeps the 640x400pt background
+// unclipped; even under macOS 26's 32pt unified bar the footer still clears the fold by 22pt.
+export const DMG_WINDOW_CHROME_HEIGHT = 28
 export const DMG_ICON_CENTER = { x: 320, y: 162 }
 
 export const installerBundleName = (productName) => `${productName} Installer.app`
@@ -114,7 +118,11 @@ export const planDmgLayout = ({ productName, version, channel, buildVersion }) =
   dsStore: {
     volumeName: productName,
     backgroundFileName: DMG_BACKGROUND_FILE,
-    windowBounds: { ...DMG_WINDOW_ORIGIN, ...DMG_BACKGROUND_SIZE },
+    windowBounds: {
+      ...DMG_WINDOW_ORIGIN,
+      width: DMG_BACKGROUND_SIZE.width,
+      height: DMG_BACKGROUND_SIZE.height + DMG_WINDOW_CHROME_HEIGHT,
+    },
     iconSize: DMG_ICON_SIZE,
     items: [{ name: installerBundleName(productName), ...DMG_ICON_CENTER }],
   },

@@ -359,12 +359,26 @@ describe('installer bundle and DMG layout plan', () => {
       version: '0.9.2-beta.abc1234',
       beta: true,
     })
-    expect(layout.dsStore.windowBounds).toEqual({ x: 360, y: 300, width: 640, height: 400 })
+    expect(layout.dsStore.windowBounds).toEqual({ x: 360, y: 300, width: 640, height: 428 })
     expect(layout.dsStore.iconSize).toBe(128)
     expect(layout.dsStore.items).toEqual([
       { name: 'Agent Studio Beta Installer.app', x: 320, y: 162 },
     ])
     expect(JSON.stringify(layout)).not.toContain('/Applications')
+  })
+
+  it('reserves Finder title-bar chrome so the 640x400pt background footer stays above the fold', () => {
+    const { windowBounds } = pkgMod.planDmgForChannel({
+      channel: 'stable',
+      version: '0.9.2',
+      buildVersion: 'abc1234',
+    }).dsStore
+    // Lowest ink in buildDmgBackgroundSvg: footer baseline at y=742px plus descenders (~6px) @2x.
+    const FOOTER_BOTTOM_PT = 748 / 2
+    const MACOS_TITLE_BAR_PT = 28
+    const MACOS_UNIFIED_BAR_PT = 32
+    expect(windowBounds.height - MACOS_TITLE_BAR_PT).toBeGreaterThanOrEqual(400)
+    expect(windowBounds.height - MACOS_UNIFIED_BAR_PT).toBeGreaterThan(FOOTER_BOTTOM_PT + 16)
   })
 })
 
