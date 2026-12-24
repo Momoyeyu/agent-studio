@@ -1,4 +1,5 @@
 import { REF_DATA_ATTR } from '../../reference-tokens.ts'
+import { CUSHION } from './composer-chip-guard.ts'
 import {
   type ComposerInlineTone,
   splitComposerLines,
@@ -87,17 +88,21 @@ export const collectTextLines = (host: HTMLElement): { text: string; pieces: Tex
         offset += 1
       }
       const target = lines[lines.length - 1]
-      if (!part || !target) {
-        offset += part.length
-        return
+      // Cushions are invisible caret scaffolding: exclude them from line text while keeping each
+      // piece's raw DOM offset so Markdown ranges never shift or highlight a cushion.
+      let cursor = offset
+      for (const run of part.split(CUSHION)) {
+        if (run && target) {
+          target.pieces.push({
+            node,
+            offset: cursor,
+            start: target.text.length,
+            end: target.text.length + run.length,
+          })
+          target.text += run
+        }
+        cursor += run.length + 1
       }
-      target.pieces.push({
-        node,
-        offset,
-        start: target.text.length,
-        end: target.text.length + part.length,
-      })
-      target.text += part
       offset += part.length
     })
   }

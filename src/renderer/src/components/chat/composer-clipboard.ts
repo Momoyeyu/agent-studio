@@ -1,5 +1,6 @@
 import type { ReferenceDisplay } from '../../reference-display.ts'
 import { type ReferenceTarget, referenceDataAttributes } from '../../reference-tokens.ts'
+import { CUSHION } from './composer-chip-guard.ts'
 import {
   type ComposerSegment,
   decodeClipboardPayload,
@@ -64,7 +65,8 @@ export const segmentsToClipboardHtml = (
  * Serializes segments into composer-ready HTML using real `contenteditable="false"` chip elements,
  * so `execCommand('insertHTML')` keeps paste and chip insertion on the browser's native undo stack.
  * Lines are separated by literal `\n` (not `<div>`) so inserting mid-line never splits the host's
- * current line or invents a leading newline when read back by `readContainerSegments`.
+ * current line or invents a leading newline when read back by `readContainerSegments`. Each chip
+ * is wrapped in caret cushions inside the same undo unit so WebKit never has to insert them later.
  */
 export const segmentsToEditorHtml = (
   segments: readonly ComposerSegment[],
@@ -72,7 +74,9 @@ export const segmentsToEditorHtml = (
 ): string =>
   normalizeSegments(segments)
     .map((segment) =>
-      segment.type === 'ref' ? createChip(segment.target).outerHTML : escapeHtml(segment.text)
+      segment.type === 'ref'
+        ? `${CUSHION}${createChip(segment.target).outerHTML}${CUSHION}`
+        : escapeHtml(segment.text)
     )
     .join('')
 
@@ -132,8 +136,8 @@ export const readSelectedSegments = (container: HTMLElement): ComposerSegment[] 
 }
 
 /**
- * Overrides native copy only when the selection actually contains a chip, so ordinary text copy
- * keeps native browser behavior (newlines, bidi, keyboard shortcuts).
+ * Overrides native copy only when the selection actually contains a chip (or a stray caret
+ * cushion), so ordinary text copy keeps native browser behavior (newlines, bidi, shortcuts).
  */
 export const copySelectionWithChips = (
   event: ClipboardEvent,
@@ -142,7 +146,9 @@ export const copySelectionWithChips = (
 ): boolean => {
   if (!event.clipboardData) return false
   const segments = readSelectedSegments(container)
-  if (!segments || !hasReferenceSegment(segments)) return false
+  if (!segments) return false
+  const hasCushion = getHostSelectionRange(container)?.toString().includes(CUSHION) ?? false
+  if (!hasReferenceSegment(segments) && !hasCushion) return false
   event.preventDefault()
   writeSegmentsToDataTransfer(event.clipboardData, segments, resolve)
   return true
