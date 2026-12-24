@@ -124,6 +124,10 @@ const escapeXml = (text) =>
 /**
  * 1280x800 (@2x of a 640x400pt window) DMG background with a centered isometric plinth,
  * product name, version pill, and the bilingual double-click hint.
+ *
+ * Finder always draws an icon caption below the icon (no `.DS_Store` key can hide it). With
+ * `DMG_ICON_CENTER.y = 136` the caption pill lands at y=421..455px, so the plinth sits 44px lower
+ * (top vertex y=462px) to give that caption a clear dark band instead of straddling the cyan rim.
  */
 export const buildDmgBackgroundSvg = ({ productName, version, beta = false }) => {
   const label = escapeXml(productName)
@@ -181,18 +185,20 @@ export const buildDmgBackgroundSvg = ({ productName, version, beta = false }) =>
   <g opacity=".26" stroke="#B5D8FF" stroke-width="1.5" fill="none">
     <path d="M64 132V84H112M1168 84H1216V132M64 668V716H112M1168 716H1216V668"/>
   </g>
-  <ellipse cx="640" cy="516" rx="345" ry="98" fill="url(#plinthGlow)" filter="url(#blur28)"/>
-  <ellipse cx="640" cy="524" rx="272" ry="58" fill="#01030A" fill-opacity=".5" filter="url(#blur28)"/>
-  <g>
-    <path d="M380 496L640 574V592L380 514V496Z" fill="#0E1428" fill-opacity=".92"/>
-    <path d="M900 496L640 574V592L900 514V496Z" fill="#141C38" fill-opacity=".92"/>
-    <path d="M640 418L900 496L640 574L380 496L640 418Z" fill="url(#plinthTop)"/>
-    <path d="M640 418L900 496L640 574L380 496L640 418Z" stroke="url(#plinthRim)" stroke-width="2.5" stroke-linejoin="round"/>
-    <path d="M640 446L808 496L640 546L472 496L640 446Z" stroke="#8FD8FF" stroke-opacity=".28" stroke-width="1.5" stroke-dasharray="9 8"/>
+  <g transform="translate(0 44)">
+    <ellipse cx="640" cy="516" rx="345" ry="98" fill="url(#plinthGlow)" filter="url(#blur28)"/>
+    <ellipse cx="640" cy="524" rx="272" ry="58" fill="#01030A" fill-opacity=".5" filter="url(#blur28)"/>
+    <g>
+      <path d="M380 496L640 574V592L380 514V496Z" fill="#0E1428" fill-opacity=".92"/>
+      <path d="M900 496L640 574V592L900 514V496Z" fill="#141C38" fill-opacity=".92"/>
+      <path d="M640 418L900 496L640 574L380 496L640 418Z" fill="url(#plinthTop)"/>
+      <path d="M640 418L900 496L640 574L380 496L640 418Z" stroke="url(#plinthRim)" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M640 446L808 496L640 546L472 496L640 446Z" stroke="#8FD8FF" stroke-opacity=".28" stroke-width="1.5" stroke-dasharray="9 8"/>
+    </g>
+    <ellipse cx="640" cy="468" rx="152" ry="34" fill="#6FE3FF" fill-opacity=".18" filter="url(#blur10)"/>
+    <ellipse cx="640" cy="476" rx="118" ry="26" fill="#01030A" fill-opacity=".45" filter="url(#blur10)"/>
   </g>
-  <ellipse cx="640" cy="468" rx="152" ry="34" fill="#6FE3FF" fill-opacity=".18" filter="url(#blur10)"/>
-  <ellipse cx="640" cy="476" rx="118" ry="26" fill="#01030A" fill-opacity=".45" filter="url(#blur10)"/>
-  <g transform="translate(640 668)">
+  <g transform="translate(640 676)">
     <text x="0" y="0" text-anchor="middle" font-family="${FONT}" font-size="28" font-weight="600" letter-spacing="0.4" fill="#FFFFFF" fill-opacity=".9">${label}</text>
     <g transform="translate(0 34)">
       <rect x="${-pillHalf}" y="-18" width="${pillWidth}" height="28" rx="14" fill="#FFFFFF" fill-opacity=".06" stroke="#FFFFFF" stroke-opacity=".13" stroke-width="1"/>
