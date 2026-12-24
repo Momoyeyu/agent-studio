@@ -81,6 +81,40 @@ enum InstallDecision: Equatable {
     if installed == payload { return .reinstall(version: payload.raw) }
     return installed < payload ? .upgrade(from: installed.raw) : .downgrade(from: installed.raw)
   }
+
+  /// Pure confirmation-sheet policy so the destructive-action rules stay unit-tested without
+  /// AppKit. A downgrade is tinted destructive and never bound to Return, so a stray Return
+  /// activates Cancel instead of installing an older version.
+  var confirmSheetPlan: ConfirmSheetPlan? {
+    switch self {
+    case .freshInstall, .upgrade:
+      return nil
+    case .reinstall:
+      return ConfirmSheetPlan(
+        titleKey: "confirm.reinstall.title",
+        bodyKey: "confirm.reinstall.body",
+        confirmTitleKey: "confirm.reinstall.confirm",
+        isConfirmDestructive: false,
+        isConfirmDefault: true
+      )
+    case .downgrade:
+      return ConfirmSheetPlan(
+        titleKey: "confirm.downgrade.title",
+        bodyKey: "confirm.downgrade.body",
+        confirmTitleKey: "confirm.downgrade.confirm",
+        isConfirmDestructive: true,
+        isConfirmDefault: false
+      )
+    }
+  }
+}
+
+struct ConfirmSheetPlan: Equatable {
+  let titleKey: String
+  let bodyKey: String
+  let confirmTitleKey: String
+  let isConfirmDestructive: Bool
+  let isConfirmDefault: Bool
 }
 
 /// Same-volume paths for a transactional replace of `/Applications/<Product>.app`.
@@ -119,7 +153,7 @@ enum SwapRecovery: Equatable {
 }
 
 /// Controlled, localizable failure categories. Raw NSError details stay in the log only.
-enum InstallerFailure: String, Equatable {
+enum InstallerFailure: String, CaseIterable, Equatable {
   case alreadyRunning = "error.alreadyRunning"
   case payloadMissing = "error.payloadMissing"
   case signatureInvalid = "error.signatureInvalid"

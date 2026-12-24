@@ -9,6 +9,12 @@ enum InstallerViewState: Equatable {
   case failed(InstallerFailure)
 }
 
+/// Top-left origin container matching `InstallerView.isFlipped`; a plain `NSView` would lay the
+/// action area out bottom-up and invert every card, button, and hint.
+private final class FlippedContainerView: NSView {
+  override var isFlipped: Bool { true }
+}
+
 /// Lays out the fixed 440x500pt installer canvas and swaps only the action area per state.
 final class InstallerView: NSView {
   var onPrimaryAction: (() -> Void)?
@@ -18,7 +24,7 @@ final class InstallerView: NSView {
   private let productName: String
   private let titleLabel: NSTextField
   private let subtitleLabel: NSTextField
-  private let actionContainer = NSView(frame: NSRect(x: 0, y: 320, width: 440, height: 145))
+  let actionContainer: NSView = FlippedContainerView(frame: NSRect(x: 0, y: 320, width: 440, height: 145))
   private var progressBar: GradientProgressBar?
   private var percentLabel: NSTextField?
   private(set) var primaryButton: PillButton?
@@ -187,20 +193,8 @@ final class InstallerView: NSView {
       body: strings.text("running.body", productName),
       hint: strings.text("running.hint")
     )
-    card.frame = NSRect(x: 52, y: 0, width: 336, height: 82)
-    actionContainer.addSubview(card)
-    _ = makeButton(
-      strings.text("action.cancel"),
-      style: .secondary,
-      frame: NSRect(x: 108, y: 100, width: 100, height: 33),
-      isPrimary: false
-    )
-    _ = makeButton(
-      strings.text("action.continue"),
-      style: .primary,
-      frame: NSRect(x: 218, y: 100, width: 114, height: 33),
-      isPrimary: true
-    )
+    layoutNotice(card, secondaryTitle: strings.text("action.cancel"),
+                 primaryTitle: strings.text("action.continue"))
   }
 
   private func renderDone() {
@@ -234,21 +228,55 @@ final class InstallerView: NSView {
       body: strings.text(failure.rawValue, productName),
       hint: ""
     )
-    card.frame = NSRect(x: 52, y: 0, width: 336, height: 82)
+    let canRetry = failure != .alreadyRunning && failure != .payloadMissing
+    layoutNotice(
+      card,
+      secondaryTitle: strings.text("action.close"),
+      primaryTitle: canRetry ? strings.text("action.retry") : nil
+    )
+  }
+
+  /// Centers a notice card and its button row vertically inside `actionContainer` so taller
+  /// wrapped cards (e.g. two-line English copy) never collide with the buttons. Pill widths
+  /// follow their titles so longer labels keep symmetric padding and a lone button stays centered.
+  private func layoutNotice(_ card: NoticeCardView, secondaryTitle: String, primaryTitle: String?) {
+    let gap: CGFloat = 12
+    let buttonGap: CGFloat = 10
+    let buttonHeight: CGFloat = 33
+    let totalHeight = card.contentHeight + gap + buttonHeight
+    let top = max(0, (actionContainer.bounds.height - totalHeight) / 2)
+    card.frame = NSRect(
+      x: (actionContainer.bounds.width - NoticeCardView.cardWidth) / 2,
+      y: top,
+      width: NoticeCardView.cardWidth,
+      height: card.contentHeight
+    )
     actionContainer.addSubview(card)
+
+    let secondaryWidth = Self.pillWidth(for: secondaryTitle, minimum: 100)
+    let primaryWidth = primaryTitle.map { Self.pillWidth(for: $0, minimum: 114) } ?? 0
+    let rowWidth = secondaryWidth + (primaryTitle == nil ? 0 : buttonGap + primaryWidth)
+    var x = (actionContainer.bounds.width - rowWidth) / 2
+    let buttonY = top + card.contentHeight + gap
     _ = makeButton(
-      strings.text("action.close"),
+      secondaryTitle,
       style: .secondary,
-      frame: NSRect(x: 108, y: 100, width: 100, height: 33),
+      frame: NSRect(x: x, y: buttonY, width: secondaryWidth, height: buttonHeight),
       isPrimary: false
     )
-    if failure != .alreadyRunning && failure != .payloadMissing {
-      _ = makeButton(
-        strings.text("action.retry"),
-        style: .primary,
-        frame: NSRect(x: 218, y: 100, width: 114, height: 33),
-        isPrimary: true
-      )
-    }
+    guard let primaryTitle else { return }
+    x += secondaryWidth + buttonGap
+    _ = makeButton(
+      primaryTitle,
+      style: .primary,
+      frame: NSRect(x: x, y: buttonY, width: primaryWidth, height: buttonHeight),
+      isPrimary: true
+    )
+  }
+
+  private static func pillWidth(for title: String, minimum: CGFloat) -> CGFloat {
+    let font = NSFont.systemFont(ofSize: 13.5, weight: .semibold)
+    let textWidth = NSAttributedString(string: title, attributes: [.font: font]).size().width
+    return max(minimum, ceil(textWidth) + 32)
   }
 }
