@@ -13,7 +13,7 @@ use crate::clipboard::{
 use crate::external_url::{
     classify_external_url, file_url_to_local_path, is_executable_file_path, ExternalUrlTarget,
 };
-use crate::kernel_proc::{KernelError, KernelInfo, KernelManager};
+use crate::kernel_proc::{KernelBootConfig, KernelError, KernelInfo, KernelManager};
 use crate::notify::{self, ClickQueue};
 use crate::release_channel::{build_app_info, AppInfo, ReleaseIdentity};
 use crate::window::MAIN_WINDOW_LABEL;
@@ -62,6 +62,28 @@ pub async fn host_get_kernel_info(
     tauri::async_runtime::spawn_blocking(move || kernel.kernel_info())
         .await
         .map_err(|error| KernelError::internal(format!("Kernel boot task failed: {error}")))?
+}
+
+#[tauri::command]
+pub async fn host_retry_kernel_boot(
+    webview: WebviewWindow<Wry>,
+    app: AppHandle<Wry>,
+    identity: State<'_, ReleaseIdentity>,
+    kernel: State<'_, Arc<KernelManager>>,
+) -> Result<KernelInfo, KernelError> {
+    if !is_main_window(&webview) {
+        return Err(KernelError::internal("Untrusted IPC sender"));
+    }
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(crate::process_util::simplify_verbatim_path);
+    let config = KernelBootConfig::from_identity(&identity, resource_dir.as_deref());
+    let kernel = Arc::clone(&kernel);
+    tauri::async_runtime::spawn_blocking(move || kernel.retry_boot(config))
+        .await
+        .map_err(|error| KernelError::internal(format!("Kernel retry task failed: {error}")))?
 }
 
 #[tauri::command]

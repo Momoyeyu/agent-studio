@@ -52,6 +52,9 @@
   --as-media-control-hover: rgba(58, 62, 70, 0.94);
   --as-media-control-ink: rgba(255, 255, 255, 0.95);
   --as-switch-thumb: #ffffff;
+  --as-tooltip-surface: #e8eaed;
+  --as-tooltip-ink: #17191d;
+  --as-tooltip-line: rgba(15, 23, 42, 0.12);
   --as-shadow-popover:
     0 12px 32px -6px rgba(0, 0, 0, 0.5), 0 4px 12px -4px rgba(0, 0, 0, 0.35),
     0 0 0 1px rgba(255, 255, 255, 0.04);
@@ -116,6 +119,9 @@
   --as-media-control-hover: rgba(51, 65, 85, 0.94);
   --as-media-control-ink: #ffffff;
   --as-switch-thumb: #ffffff;
+  --as-tooltip-surface: var(--as-bg-elevated);
+  --as-tooltip-ink: var(--as-label-primary);
+  --as-tooltip-line: var(--as-border);
   --as-shadow-popover:
     0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08),
     0 0 0 1px rgba(15, 23, 42, 0.04);
@@ -187,6 +193,9 @@
   --color-media-control-hover: var(--as-media-control-hover);
   --color-media-control-ink: var(--as-media-control-ink);
   --color-switch-thumb: var(--as-switch-thumb);
+  --color-tooltip-surface: var(--as-tooltip-surface);
+  --color-tooltip-ink: var(--as-tooltip-ink);
+  --color-tooltip-line: var(--as-tooltip-line);
 
   --radius-as-xs: var(--as-radius-xs);
   --radius-as-sm: var(--as-radius-sm);

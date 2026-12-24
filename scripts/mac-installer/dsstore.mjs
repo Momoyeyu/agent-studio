@@ -218,7 +218,7 @@ const writeFreeLists = (buf, startOffset) => {
 export const buildDsStore = ({
   volumeName,
   backgroundFileName = '.background.tiff',
-  windowBounds = { x: 360, y: 300, width: 640, height: 400 },
+  windowBounds = { x: 360, y: 300, width: 640, height: 428 },
   iconSize = 128,
   gridSpacing = 100,
   textSize = 12,

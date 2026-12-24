@@ -359,12 +359,49 @@ describe('installer bundle and DMG layout plan', () => {
       version: '0.9.2-beta.abc1234',
       beta: true,
     })
-    expect(layout.dsStore.windowBounds).toEqual({ x: 360, y: 300, width: 640, height: 400 })
+    expect(layout.dsStore.windowBounds).toEqual({ x: 360, y: 300, width: 640, height: 428 })
     expect(layout.dsStore.iconSize).toBe(128)
     expect(layout.dsStore.items).toEqual([
-      { name: 'Agent Studio Beta Installer.app', x: 320, y: 162 },
+      { name: 'Agent Studio Beta Installer.app', x: 320, y: 136 },
     ])
     expect(JSON.stringify(layout)).not.toContain('/Applications')
+  })
+
+  it('reserves Finder title-bar chrome so the 640x400pt background footer stays above the fold', () => {
+    const { windowBounds } = pkgMod.planDmgForChannel({
+      channel: 'stable',
+      version: '0.9.2',
+      buildVersion: 'abc1234',
+    }).dsStore
+    // Lowest ink in buildDmgBackgroundSvg: footer baseline at y=750px plus descenders (~6px) @2x.
+    const FOOTER_BOTTOM_PT = 756 / 2
+    const MACOS_TITLE_BAR_PT = 28
+    const MACOS_UNIFIED_BAR_PT = 32
+    expect(windowBounds.height - MACOS_TITLE_BAR_PT).toBeGreaterThanOrEqual(400)
+    expect(windowBounds.height - MACOS_UNIFIED_BAR_PT).toBeGreaterThan(FOOTER_BOTTOM_PT + 16)
+  })
+
+  it('gives the unhideable Finder icon caption a clear band above the plinth on both channels', () => {
+    for (const channel of ['stable', 'beta']) {
+      const layout = pkgMod.planDmgForChannel({
+        channel,
+        version: channel === 'beta' ? '0.9.2-beta.abc1234' : '0.9.2',
+        buildVersion: 'abc1234',
+      })
+      const svg = art.buildDmgBackgroundSvg(layout.background)
+      const plinthDy = Number(
+        svg.match(/<g transform="translate\(0 (\d+)\)">\s*<ellipse cx="640" cy="516"/)?.[1]
+      )
+      const textY = Number(svg.match(/<g transform="translate\(640 (\d+)\)">/)?.[1])
+      const iconCenterY = Number(layout.dsStore.items.at(0)?.y)
+      expect(iconCenterY).toBe(136)
+      // Measured on macOS 26: a 128pt icon sits in a 144pt frame, with a 17pt caption pill 2.5pt below.
+      const captionBottomPt = iconCenterY + 72 + 2.5 + 17
+      const plinthTopVertexPt = (418 + plinthDy) / 2
+      expect(plinthTopVertexPt, channel).toBeGreaterThan(captionBottomPt)
+      const plinthBasePt = (592 + plinthDy) / 2
+      expect(plinthBasePt, channel).toBeLessThan(textY / 2 - 14)
+    }
   })
 })
 
