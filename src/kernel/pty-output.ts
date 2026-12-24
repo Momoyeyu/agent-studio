@@ -20,6 +20,7 @@ import {
 } from './ansi.ts'
 import type { StudioDb } from './db.ts'
 import { resolveTaskStorageDir } from './paths.ts'
+import { trimOversizedLog } from './pty-log-cap.ts'
 import { clearTimer, type LiveNode, type PtyManagerEvents } from './pty-types.ts'
 
 const BUFFER_LIMIT = 256 * 1024
@@ -177,6 +178,9 @@ export class PtyOutputPipeline {
         }
         if (error) {
           console.warn(`[pty-output] log write failed for ${liveNode.nodeId}: ${error.message}`)
+        } else {
+          // Runs while logWriting is still true, so no concurrent append can land on a stale inode.
+          trimOversizedLog(liveNode.logPath)
         }
         resolve()
       })
@@ -257,6 +261,7 @@ export class PtyOutputPipeline {
       const logPath = this.logPathFor(node)
       mkdirSync(dirname(logPath), { recursive: true })
       appendFileSync(logPath, formatNotice(text))
+      if (!this.getLiveNode(node.id)?.logWriting) trimOversizedLog(logPath)
     } catch {
       // Best-effort log marker.
     }
@@ -266,6 +271,7 @@ export class PtyOutputPipeline {
     const payload = formatNotice(text)
     try {
       appendFileSync(liveNode.logPath, payload)
+      if (!liveNode.logWriting) trimOversizedLog(liveNode.logPath)
     } catch {
       // Best-effort log marker.
     }
