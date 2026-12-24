@@ -1,5 +1,6 @@
 import type { AgentNode, Task } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
+import { cleanupStudioTaskDirs } from './task-storage-cleanup.ts'
 import { cleanupManagedWorktrees } from './worktree-lifecycle.ts'
 
 interface RemovalEvents {
@@ -43,6 +44,7 @@ export class TaskRemoval {
           for (const node of this.db.listNodes(task.id)) await this.stopRemovedNode(node.id)
         }
         this.db.deleteProject(id, true)
+        for (const task of tasks) cleanupStudioTaskDirs(task)
       } finally {
         this.deletingProjects.delete(id)
       }
@@ -64,6 +66,7 @@ export class TaskRemoval {
       const nodes = this.db.listNodes(task.id)
       for (const node of nodes) await this.stopRemovedNode(node.id)
       this.db.deleteTask(task.id)
+      cleanupStudioTaskDirs(task)
       if (cleanupWorktrees) cleanupManagedWorktrees(nodes)
       this.emit.tasks(task.project_id)
       this.emit.nodes(task.id, [])
