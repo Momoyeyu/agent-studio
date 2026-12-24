@@ -47,6 +47,10 @@
 
   --as-focus-ring: rgba(59, 130, 246, 0.45);
   --as-backdrop: rgba(8, 10, 14, 0.58);
+  --as-media-scrim: rgba(8, 10, 14, 0.55);
+  --as-media-control: rgba(16, 18, 22, 0.86);
+  --as-media-control-hover: rgba(58, 62, 70, 0.94);
+  --as-media-control-ink: rgba(255, 255, 255, 0.95);
   --as-switch-thumb: #ffffff;
   --as-shadow-popover:
     0 12px 32px -6px rgba(0, 0, 0, 0.5), 0 4px 12px -4px rgba(0, 0, 0, 0.35),
@@ -107,6 +111,10 @@
 
   --as-focus-ring: rgba(37, 99, 235, 0.35);
   --as-backdrop: rgba(15, 23, 42, 0.28);
+  --as-media-scrim: rgba(15, 23, 42, 0.45);
+  --as-media-control: rgba(15, 23, 42, 0.86);
+  --as-media-control-hover: rgba(51, 65, 85, 0.94);
+  --as-media-control-ink: #ffffff;
   --as-switch-thumb: #ffffff;
   --as-shadow-popover:
     0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08),
@@ -174,6 +182,10 @@
 
   --color-focus-ring: var(--as-focus-ring);
   --color-backdrop: var(--as-backdrop);
+  --color-media-scrim: var(--as-media-scrim);
+  --color-media-control: var(--as-media-control);
+  --color-media-control-hover: var(--as-media-control-hover);
+  --color-media-control-ink: var(--as-media-control-ink);
   --color-switch-thumb: var(--as-switch-thumb);
 
   --radius-as-xs: var(--as-radius-xs);
