@@ -27,7 +27,7 @@ export const DMG_WINDOW_ORIGIN = { x: 360, y: 300 }
 // rect is `height - chrome`. Reserving the standard 28pt title bar keeps the 640x400pt background
 // unclipped; even under macOS 26's 32pt unified bar the footer still clears the fold by 22pt.
 export const DMG_WINDOW_CHROME_HEIGHT = 28
-export const DMG_ICON_CENTER = { x: 320, y: 162 }
+export const DMG_ICON_CENTER = { x: 320, y: 136 }
 
 export const installerBundleName = (productName) => `${productName} Installer.app`
 export const installerExecutableName = (productName) => `${productName} Installer`
