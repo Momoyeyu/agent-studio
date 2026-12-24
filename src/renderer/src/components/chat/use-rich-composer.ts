@@ -32,6 +32,7 @@ import {
   readHostSegments,
   refreshChipDisplays,
   renderSegmentsToHost,
+  syncChipCushions,
   syncTrailingSentinel,
 } from './composer-dom.ts'
 import type { ComposerEditorHandle, HoveredChip } from './composer-handle.ts'
@@ -144,6 +145,7 @@ export const useRichComposer = ({
   const syncFromDom = useCallback(() => {
     const host = hostRef.current
     if (!host) return
+    syncChipCushions(host)
     syncTrailingSentinel(host)
     publishWire(serializeComposerSegments(readHostSegments(host)))
     applyComposerHighlights(host)
