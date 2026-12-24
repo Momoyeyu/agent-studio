@@ -1,18 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import {
   adjacentChip,
+  CUSHION,
   classifyInputType,
   type GuardNode,
   type GuardSelection,
+  isCushionText,
   resolveChipGuard,
+  safeCushionCaretOffset,
   snapSideForChipPoint,
+  stripCushions,
 } from '../../src/renderer/src/components/chat/composer-chip-guard.ts'
+import { rawOffsetFor } from '../../src/renderer/src/components/chat/composer-dom.ts'
 
 interface MutableNode {
   kind: GuardNode['kind']
   parent: MutableNode | null
   children: MutableNode[]
   length: number
+  text?: string
   ignored?: boolean
 }
 
@@ -21,6 +27,7 @@ const makeText = (value: string): MutableNode => ({
   parent: null,
   children: [],
   length: value.length,
+  text: value,
 })
 
 const makeBlock = (children: MutableNode[], ignored = false): MutableNode => {
@@ -231,5 +238,116 @@ describe('resolveChipGuard', () => {
     expect(snapSideForChipPoint({ node: labelNode, offset: 2 }, chip)).toBe('before')
     expect(snapSideForChipPoint({ node: labelNode, offset: 3 }, chip)).toBe('after')
     expect(snapSideForChipPoint({ node: labelNode, offset: 5 }, chip)).toBe('after')
+  })
+
+  it('removes the whole chip instead of eating an adjacent caret cushion', () => {
+    const { chip } = makeChip('alpha')
+    const beforeCushion = makeText(CUSHION)
+    const afterCushion = makeText(CUSHION)
+    const host = makeBlock([beforeCushion, chip, afterCushion, makeText(' ')])
+
+    expect(resolveChipGuard('deleteContentBackward', collapsed(afterCushion, 1), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+    expect(resolveChipGuard('deleteContentBackward', collapsed(afterCushion, 0), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+    expect(resolveChipGuard('deleteContentForward', collapsed(beforeCushion, 0), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+    expect(resolveChipGuard('deleteWordBackward', collapsed(afterCushion, 1), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+  })
+
+  it('skips standalone cushion nodes when scanning for an adjacent chip', () => {
+    const { chip } = makeChip('alpha')
+    const lead = makeText('foo ')
+    const tail = makeText(' bar')
+    const host = makeBlock([lead, makeText(CUSHION), chip, makeText(CUSHION), tail])
+
+    expect(adjacentChip({ node: lead, offset: 4 }, 'after', host)).toBe(chip)
+    expect(adjacentChip({ node: tail, offset: 0 }, 'before', host)).toBe(chip)
+    expect(resolveChipGuard('deleteContentForward', collapsed(lead, 4), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+    expect(resolveChipGuard('deleteContentBackward', collapsed(tail, 0), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+  })
+
+  it('leaves the cushion itself natively deletable when real text sits beside it', () => {
+    const { chip } = makeChip('alpha')
+    const lead = makeText(`foo ${CUSHION}`)
+    const tail = makeText(`${CUSHION} bar`)
+    const host = makeBlock([lead, chip, tail])
+
+    expect(resolveChipGuard('deleteContentForward', collapsed(lead, 4), host)).toEqual({
+      type: 'allow',
+    })
+    expect(resolveChipGuard('deleteContentBackward', collapsed(tail, 1), host)).toEqual({
+      type: 'allow',
+    })
+    expect(resolveChipGuard('deleteContentForward', collapsed(lead, 5), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+    expect(resolveChipGuard('deleteContentBackward', collapsed(tail, 0), host)).toEqual({
+      type: 'remove-chip',
+      chip,
+    })
+  })
+
+  it('allows typing inside a cushion so WebKit edits natively', () => {
+    const { chip } = makeChip('alpha')
+    const beforeCushion = makeText(CUSHION)
+    const afterCushion = makeText(CUSHION)
+    const host = makeBlock([beforeCushion, chip, afterCushion])
+
+    expect(resolveChipGuard('insertText', collapsed(beforeCushion, 0), host)).toEqual({
+      type: 'allow',
+    })
+    expect(resolveChipGuard('insertCompositionText', collapsed(beforeCushion, 0), host)).toEqual({
+      type: 'allow',
+    })
+    expect(resolveChipGuard('insertText', collapsed(afterCushion, 1), host)).toEqual({
+      type: 'allow',
+    })
+  })
+})
+
+describe('cushion helpers', () => {
+  it('strips cushions from serialized text and detects cushion-only nodes', () => {
+    expect(stripCushions(`${CUSHION}z${CUSHION} `)).toBe('z ')
+    expect(stripCushions(`${CUSHION}${CUSHION}`)).toBe('')
+    expect(isCushionText(CUSHION)).toBe(true)
+    expect(isCushionText(`${CUSHION}${CUSHION}`)).toBe(true)
+    expect(isCushionText('')).toBe(false)
+    expect(isCushionText(`${CUSHION}z`)).toBe(false)
+    expect(isCushionText(' ')).toBe(false)
+  })
+
+  it('keeps @ trigger offsets aligned when cushions precede the query', () => {
+    const raw = `${CUSHION}@brav`
+    const stripped = stripCushions(raw)
+    expect(stripped).toBe('@brav')
+    expect(rawOffsetFor(raw, 0)).toBe(1)
+    expect(rawOffsetFor(`a${CUSHION}b@x`, 3)).toBe(4)
+    expect(rawOffsetFor(raw, stripped.length)).toBe(raw.length)
+  })
+
+  it('picks WebKit-safe caret offsets on each side of a chip', () => {
+    expect(safeCushionCaretOffset(CUSHION, 'before')).toBe(0)
+    expect(safeCushionCaretOffset(CUSHION, 'after')).toBe(1)
+    expect(safeCushionCaretOffset(`hi ${CUSHION}`, 'before')).toBe(3)
+    expect(safeCushionCaretOffset(`${CUSHION} y`, 'after')).toBe(1)
+    expect(safeCushionCaretOffset('abc', 'before')).toBe(0)
+    expect(safeCushionCaretOffset('abc', 'after')).toBe(0)
   })
 })

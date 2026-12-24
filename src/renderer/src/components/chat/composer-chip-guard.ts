@@ -17,8 +17,32 @@ export interface GuardNode {
   readonly children: readonly GuardNode[]
   /** Character count for `text`/`chip`, child count for `block`. */
   readonly length: number
+  /** Raw character data for `text` nodes, used to spot caret cushions. */
+  readonly text?: string
   /** Non-content filler (the trailing-newline sentinel `<br>`), skipped when scanning siblings. */
   readonly ignored?: boolean
+}
+
+/**
+ * Zero-width no-break space placed immediately before and after every chip. WebKit canonicalizes
+ * an element boundary (and an empty text node) next to an inline `contenteditable="false"` island
+ * back INTO that island, so a non-empty text node is the only stable caret position outside a chip.
+ */
+export const CUSHION = '﻿'
+
+export const stripCushions = (text: string): string => text.replaceAll(CUSHION, '')
+
+export const isCushionText = (text: string): boolean =>
+  text.length > 0 && stripCushions(text) === ''
+
+/**
+ * Caret offset inside the text node adjacent to a chip that WebKit will not canonicalize back into
+ * the chip: before its trailing cushion on the left (`0` for a pure cushion), and after its
+ * leading cushion on the right (`length` for a pure cushion — offset `0` resolves into the chip).
+ */
+export const safeCushionCaretOffset = (data: string, side: 'before' | 'after'): number => {
+  if (side === 'before') return data.endsWith(CUSHION) ? data.length - 1 : 0
+  return data.startsWith(CUSHION) ? 1 : 0
 }
 
 export interface GuardPoint {
@@ -121,7 +145,8 @@ export const snapSideForChipPoint = (point: GuardPoint, chip: GuardNode): 'befor
   textOffsetInChip(point, chip) * 2 <= chip.length ? 'before' : 'after'
 
 const isSkippable = (node: GuardNode): boolean =>
-  Boolean(node.ignored) || (node.kind === 'text' && node.length === 0)
+  Boolean(node.ignored) ||
+  (node.kind === 'text' && (node.length === 0 || isCushionText(node.text ?? '')))
 
 const edgeChild = (node: GuardNode, direction: 'before' | 'after'): GuardNode | null => {
   const kids = node.children
@@ -184,6 +209,28 @@ export const adjacentChip = (
 }
 
 /**
+ * A caret resting inside a pure-cushion text node is logically at the chip's edge. Deleting the
+ * invisible cushion would look like a dead keystroke, so remove the whole chip instead.
+ */
+const cushionAdjacentChip = (
+  point: GuardPoint,
+  kind: GuardInputKind,
+  root: GuardNode
+): GuardNode | null => {
+  const { node, offset } = point
+  if (node.kind !== 'text' || !isCushionText(node.text ?? '')) return null
+  if (kind !== 'delete-forward' && offset === node.length) {
+    const before = adjacentChip({ node, offset: 0 }, 'before', root)
+    if (before) return before
+  }
+  if (kind !== 'delete-backward' && offset === 0) {
+    const after = adjacentChip({ node, offset: node.length }, 'after', root)
+    if (after) return after
+  }
+  return null
+}
+
+/**
  * Decides how the composer must intercept a `beforeinput` event so chips stay atomic. `allow`
  * means the browser's native edit cannot touch chip internals.
  */
@@ -215,6 +262,8 @@ export const resolveChipGuard = (
     if (before) return { type: 'insert-outside', chip: before, side: 'after' }
     return { type: 'allow' }
   }
+  const cushion = cushionAdjacentChip(selection.anchor, kind, root)
+  if (cushion) return { type: 'remove-chip', chip: cushion }
   if (kind !== 'delete-forward') {
     const before = adjacentChip(selection.anchor, 'before', root)
     if (before) return { type: 'remove-chip', chip: before }
