@@ -9,7 +9,9 @@ use crate::process_util::absolutize;
 use crate::release_channel::ReleaseIdentity;
 
 pub const READY_TIMEOUT: Duration = Duration::from_millis(15_000);
-pub const LOCK_RETRY_DEADLINE: Duration = Duration::from_millis(10_000);
+// Must stay strictly above `QUIT_BUDGET`, or a slow-but-healthy quit makes the next launch fail
+// with `kernel_locked`. Matches `KernelLockWait.defaultTimeout` on the macOS installer side.
+pub const LOCK_RETRY_DEADLINE: Duration = Duration::from_millis(15_000);
 pub const LOCK_RETRY_BACKOFF_MIN: Duration = Duration::from_millis(100);
 pub const LOCK_RETRY_BACKOFF_MAX: Duration = Duration::from_millis(500);
 pub const SHUTDOWN_RPC_TIMEOUT: Duration = Duration::from_millis(5_000);
