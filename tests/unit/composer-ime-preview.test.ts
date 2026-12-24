@@ -75,12 +75,13 @@ describe('composer IME composition stability', () => {
 
   it('keeps preview visibility, textarea overlay classes and existing highlights constant across a full IME session', () => {
     const baselineTones = flattenTones(renderPreviewModel(richDraft, null))
-    expect(baselineTones).toContainEqual({
-      inCode: false,
-      isFence: false,
-      text: '@[图片 1]',
-      tone: 'image',
-    })
+    for (const [text, tone] of [
+      ['@[', 'ref-prefix'],
+      ['图片 1', 'ref-label'],
+      [']', 'ref-suffix'],
+    ] as const) {
+      expect(baselineTones).toContainEqual({ inCode: false, isFence: false, text, tone })
+    }
     expect(baselineTones.some((entry) => entry.tone === 'link')).toBe(true)
     expect(baselineTones.some((entry) => entry.tone === 'code')).toBe(true)
     expect(baselineTones.some((entry) => entry.inCode && entry.text === 'const a = 1')).toBe(true)
@@ -167,7 +168,14 @@ describe('composer IME composition stability', () => {
       { text: 'a', tone: 'plain' },
       { text: 'bc', tone: 'plain', composing: true },
     ])
-    expect(model[1]?.segments).toEqual([{ text: '@[图片 1]', tone: 'image', composing: true }])
+    expect(model[1]?.segments.map((segment) => [segment.text, segment.tone])).toEqual([
+      ['@[', 'ref-prefix'],
+      ['图片 1', 'ref-label'],
+      [']', 'ref-suffix'],
+    ])
+    expect(model[1]?.segments.every((segment) => segment.composing)).toBe(true)
+    // Only the leading prefix segment carries the icon slot, so a chip never paints two icons.
+    expect(model[1]?.segments.filter((segment) => segment.refKind)).toHaveLength(1)
     expect(model[2]?.segments).toEqual([
       { text: 'de', tone: 'plain', composing: true },
       { text: 'f', tone: 'plain' },

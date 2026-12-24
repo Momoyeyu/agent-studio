@@ -1,5 +1,6 @@
 import { type RefObject, useMemo } from 'react'
 import { cn } from '@/ui'
+import { ReferenceIcon } from '../ReferenceChip.tsx'
 import {
   annotateComposingSegments,
   type ComposerInlineSegment,
@@ -10,6 +11,7 @@ import {
   tokenizeComposerInline,
 } from './composer-markdown.ts'
 import {
+  COMPOSER_REF_ICON_SIZE,
   COMPOSER_TEXT_METRICS_CLASS,
   COMPOSER_COMPOSING_SEGMENT_CLASS as COMPOSING_SEGMENT_CLASS,
   COMPOSER_PREVIEW_TONE_CLASSES as TONE_CLASSES,
@@ -56,6 +58,7 @@ const ComposerPreviewLineRow = ({
         segmentOffset += segment.text.length
         const className = cn(
           segment.tone !== 'plain' && TONE_CLASSES[segment.tone],
+          segment.tone === 'ref-label' && !segment.ref?.suffix && 'rounded-r-[3px]',
           segment.composing && COMPOSING_SEGMENT_CLASS
         )
         if (!className) return segment.text
@@ -63,9 +66,17 @@ const ComposerPreviewLineRow = ({
           <span
             key={offset}
             data-composing={segment.composing ? 'true' : undefined}
+            data-ref-kind={segment.refKind}
             className={className}
           >
             {segment.text}
+            {segment.refKind && (
+              <ReferenceIcon
+                kind={segment.refKind}
+                size={COMPOSER_REF_ICON_SIZE}
+                className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-accent"
+              />
+            )}
           </span>
         )
       })}

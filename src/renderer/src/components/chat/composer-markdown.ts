@@ -1,3 +1,9 @@
+import {
+  matchReferenceToken,
+  type ReferenceKind,
+  type ReferenceToken,
+} from '../../reference-tokens.ts'
+
 export type ComposerLineKind = 'heading' | 'blockquote' | 'list' | 'code' | 'text'
 
 export interface ComposerPreviewLine {
@@ -62,7 +68,9 @@ export type ComposerInlineTone =
   | 'plain'
   | 'marker'
   | 'accent'
-  | 'image'
+  | 'ref-prefix'
+  | 'ref-label'
+  | 'ref-suffix'
   | 'code'
   | 'strong'
   | 'emphasis'
@@ -73,6 +81,10 @@ export interface ComposerInlineSegment {
   text: string
   tone: ComposerInlineTone
   composing?: boolean
+  /** Set on the prefix segment of a reference token so the overlay can paint its type icon. */
+  refKind?: ReferenceKind
+  /** Set on every segment of a reference token (`prefix + label + suffix === ref.raw`). */
+  ref?: ReferenceToken
 }
 
 export interface ComposerTextRange {
@@ -85,7 +97,6 @@ interface InlineToken {
   next: number
 }
 
-const IMAGE_REF_RE = /^@?\[图片\s*\d+\]/
 const EMPHASIS_OPEN_RE = /^(\*{1,3}|_{1,3}|~~)(?=\S)/
 
 const delimitedTone = (delim: string): ComposerInlineTone => {
@@ -127,13 +138,23 @@ const wrapDelimited = (
   next: close + delim.length,
 })
 
+// Splits a reference into hidden prefix / visible label / hidden suffix segments. Concatenating
+// their text reproduces `ref.raw` exactly, so the transparent glyphs keep their native advance
+// width and the overlay never drifts from the textarea caret.
+const referenceSegments = (ref: ReferenceToken): ComposerInlineSegment[] => {
+  const segments: ComposerInlineSegment[] = [
+    { text: ref.prefix, tone: 'ref-prefix', refKind: ref.kind, ref },
+    { text: ref.label, tone: 'ref-label', ref },
+  ]
+  if (ref.suffix) segments.push({ text: ref.suffix, tone: 'ref-suffix', ref })
+  return segments
+}
+
 const tryBracketToken = (text: string, i: number): InlineToken | null => {
   const ch = text[i]
   if (ch === '[' && text[i - 1] === '!') return null
-  const refMatch = ch === '@' && text[i + 1] !== '[' ? null : IMAGE_REF_RE.exec(text.slice(i))
-  if (refMatch && !(ch === '[' && text[i + refMatch[0].length] === '(')) {
-    return { segments: [{ text: refMatch[0], tone: 'image' }], next: i + refMatch[0].length }
-  }
+  const ref = matchReferenceToken(text, i)
+  if (ref) return { segments: referenceSegments(ref), next: i + ref.raw.length }
   if (ch !== '[') return null
   const closeBracket = text.indexOf('](', i + 1)
   if (closeBracket <= i + 1) return null
@@ -219,13 +240,47 @@ export const annotateComposingSegments = (
       out.push(segment)
       continue
     }
-    if (from > segStart) out.push({ ...segment, text: segment.text.slice(0, from - segStart) })
+    const leading = from > segStart
+    if (leading) out.push({ ...segment, text: segment.text.slice(0, from - segStart) })
     out.push({
       ...segment,
       text: segment.text.slice(from - segStart, to - segStart),
       composing: true,
+      refKind: leading ? undefined : segment.refKind,
     })
-    if (to < segEnd) out.push({ ...segment, text: segment.text.slice(to - segStart) })
+    if (to < segEnd) {
+      out.push({ ...segment, text: segment.text.slice(to - segStart), refKind: undefined })
+    }
   }
   return out
+}
+
+/**
+ * Returns the full span of a complete reference token ending exactly at `caret` (outside code
+ * fences and code spans), so Backspace can remove the chip atomically. Returns null otherwise.
+ */
+export const findAtomicBackspaceRange = (
+  draft: string,
+  caret: number
+): ComposerTextRange | null => {
+  if (caret <= 0 || caret > draft.length) return null
+  const lineStart = draft.lastIndexOf('\n', caret - 1) + 1
+  const lineEndIndex = draft.indexOf('\n', caret)
+  const lineEnd = lineEndIndex === -1 ? draft.length : lineEndIndex
+  const line = splitComposerLines(draft.slice(0, lineEnd)).at(-1)
+  if (!line || line.inCode) return null
+  const bodyColumn = caret - lineStart - line.marker.length
+  if (bodyColumn <= 0) return null
+  let offset = 0
+  for (const segment of tokenizeComposerInline(line.body)) {
+    const end = offset + segment.text.length
+    const isTokenEnd = segment.ref && !segment.ref.suffix
+    if (end === bodyColumn && (segment.tone === 'ref-suffix' || isTokenEnd)) {
+      const tokenLength = segment.ref?.raw.length ?? 0
+      const start = lineStart + line.marker.length + end - tokenLength
+      return tokenLength > 0 ? { start, end: caret } : null
+    }
+    offset = end
+  }
+  return null
 }

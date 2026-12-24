@@ -1,6 +1,7 @@
-import { Check, Copy, Image as ImageIcon } from 'lucide-react'
+import { Check, Copy } from 'lucide-react'
 import { cn, IconButton, useCopy } from '@/ui'
 import type { MarkdownBlock, MarkdownInline } from '../report-markdown.ts'
+import { ReferenceChip } from './ReferenceChip.tsx'
 
 const CodeCopyButton = ({ code }: { code: string }) => {
   const { copied, copy } = useCopy()
@@ -36,18 +37,7 @@ export const ImageRefPill = ({
   if (imageCount !== undefined && index > imageCount) {
     return <>{compact ? `@[图片 ${index}]` : label}</>
   }
-  return (
-    <span
-      data-image-ref={String(index)}
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full border border-accent/30 bg-panel/85 py-0 align-baseline text-[0.92em] leading-snug font-medium text-accent',
-        compact ? '-mx-0.5 px-1.5' : 'mx-0.5 px-2'
-      )}
-    >
-      <ImageIcon size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-      {label}
-    </span>
-  )
+  return <ReferenceChip kind="image" label={label} imageIndex={index} />
 }
 
 const InlineContent = ({ nodes, onOpenLink, imageCount }: InlineContentProps) => (
@@ -61,6 +51,8 @@ const InlineContent = ({ nodes, onOpenLink, imageCount }: InlineContentProps) =>
           return (
             <ImageRefPill key={key} index={node.index} label={node.label} imageCount={imageCount} />
           )
+        case 'mention_ref':
+          return <ReferenceChip key={key} kind={node.kind} label={node.label} />
         case 'code':
           return (
             <code

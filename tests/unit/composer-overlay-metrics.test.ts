@@ -38,8 +38,12 @@ describe('composer overlay metric parity (OC-P0-B)', () => {
     >) {
       expect(classes, `tone ${tone}`).not.toMatch(WIDTH_SHIFTING_CLASS_RE)
     }
-    expect(COMPOSER_PREVIEW_TONE_CLASSES.image).not.toContain('inline-flex')
-    expect(COMPOSER_PREVIEW_TONE_CLASSES.image).not.toContain('border')
+    for (const tone of ['ref-prefix', 'ref-label', 'ref-suffix'] as const) {
+      expect(COMPOSER_PREVIEW_TONE_CLASSES[tone]).not.toContain('inline-flex')
+      expect(COMPOSER_PREVIEW_TONE_CLASSES[tone]).not.toContain('border')
+    }
+    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-prefix']).toContain('text-transparent')
+    expect(COMPOSER_PREVIEW_TONE_CLASSES['ref-suffix']).toContain('text-transparent')
   })
 
   it('keeps the IME preedit mask horizontally net-zero (-ml-[1px] paired with pl-[1px])', () => {
@@ -104,7 +108,9 @@ describe('composer overlay metric parity (OC-P0-B)', () => {
         .map((segment) => segment.text)
         .join('')
     ).toBe('yu')
-    expect(annotated.some((segment) => segment.tone === 'image' && !segment.composing)).toBe(true)
+    expect(annotated.some((segment) => segment.tone === 'ref-label' && !segment.composing)).toBe(
+      true
+    )
   })
 
   it('detects native CSS field-sizing support safely', () => {

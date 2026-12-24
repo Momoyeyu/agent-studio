@@ -26,16 +26,25 @@ export const supportsFieldSizing = (): boolean => {
 
 // Color/background/decoration only: changing font-weight, font-style, font-size, padding, margins,
 // borders or inline-flex pills here would shift glyph positions relative to the native textarea.
+// `ref-prefix`/`ref-suffix` hide `@`, `[`, `]`, `"` with transparent glyphs so they still occupy
+// their exact native advance width; `relative` on `ref-prefix` anchors an absolutely positioned
+// (zero-layout) type icon inside that reserved slot without any runtime measurement.
 export const COMPOSER_PREVIEW_TONE_CLASSES: Record<Exclude<ComposerInlineTone, 'plain'>, string> = {
   marker: 'text-faint',
   accent: 'text-accent',
-  image: 'rounded-[3px] bg-accent/10 text-accent',
+  'ref-prefix':
+    'relative rounded-l-[3px] bg-accent/10 text-transparent [box-decoration-break:clone]',
+  'ref-label': 'bg-accent/10 text-accent [box-decoration-break:clone]',
+  'ref-suffix': 'rounded-r-[3px] bg-accent/10 text-transparent [box-decoration-break:clone]',
   code: 'rounded-[3px] bg-fill-2 text-ink [box-decoration-break:clone]',
   strong: 'text-ink',
   emphasis: 'text-ink',
   strikethrough: 'text-muted line-through',
   link: 'text-accent underline decoration-accent/40 underline-offset-2',
 }
+
+// Fits inside a single `@` advance (~12.6px at 13.5px) and centers cleanly in the wider `@[` slot.
+export const COMPOSER_REF_ICON_SIZE = 12.5
 
 // Chromium paints an opaque native marked-text highlight behind transparent textarea glyphs, so
 // the preview sits above the textarea (z-10) and masks that block with an opaque bg-selected fill.
