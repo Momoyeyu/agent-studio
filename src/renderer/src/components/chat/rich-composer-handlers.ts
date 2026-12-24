@@ -1,0 +1,190 @@
+import type { ClipboardEvent, CompositionEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
+import type { ReferenceTarget } from '../../reference-tokens.ts'
+import { isImeComposingKey } from '../ime-guard.ts'
+import {
+  copySelectionWithChips,
+  cutSelectionWithChips,
+  readClipboardSegments,
+} from './composer-clipboard.ts'
+import type { ComposerSegment } from './composer-doc.ts'
+import { getHostSelectionRange, placeCaretAtEnd, readChipTarget } from './composer-dom.ts'
+import type { HoveredChip } from './composer-handle.ts'
+import type { MentionItem } from './mention-items.ts'
+
+export const ensureSelectionInHost = (host: HTMLElement): void => {
+  if (!getHostSelectionRange(host)) placeCaretAtEnd(host)
+}
+
+export const runExecCommand = (doc: Document, command: string, value: string): boolean => {
+  try {
+    return typeof doc.execCommand === 'function' && doc.execCommand(command, false, value)
+  } catch {
+    return false
+  }
+}
+
+export const needsTrailingSpace = (range: Range | undefined): boolean => {
+  if (!range || range.endContainer.nodeType !== Node.TEXT_NODE) return true
+  const next = (range.endContainer as Text).data[range.endOffset]
+  return next === undefined || !/\s/.test(next)
+}
+
+const chipFromEventTarget = (host: HTMLElement, target: EventTarget | null): HTMLElement | null => {
+  if (!(target instanceof Element)) return null
+  const chip = target.closest('[data-as-ref]')
+  return chip instanceof HTMLElement && host.contains(chip) ? chip : null
+}
+
+export interface RichComposerHandlerDeps {
+  hostRef: RefObject<HTMLDivElement | null>
+  editable: boolean
+  disabled: boolean
+  canSend: boolean
+  composingRef: RefObject<boolean>
+  lastCompositionEndAtRef: RefObject<number | null>
+  pickerOpen: boolean
+  items: readonly MentionItem[]
+  activeIndex: number
+  hovered: HoveredChip | null
+  resolveDisplay: (target: ReferenceTarget) => { label: string; missing: boolean }
+  insertSegments: (host: HTMLElement, segments: ComposerSegment[]) => void
+  selectMention: (item: MentionItem) => void
+  setActiveIndex: (index: number) => void
+  setDismissed: (next: boolean) => void
+  setTriggerQuery: (next: string | null) => void
+  setHovered: (next: HoveredChip | null) => void
+  readWire: () => string
+  publishWire: (wire: string) => void
+  syncFromDom: () => void
+  syncHeight: () => void
+  updateTrigger: () => void
+  refreshDisplays: (host: HTMLElement) => void
+  onPasteImage: () => void
+  onSend: () => void
+}
+
+const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerHandlerDeps) => {
+  if (
+    isImeComposingKey(event.nativeEvent, {
+      composing: deps.composingRef.current,
+      lastCompositionEndAt: deps.lastCompositionEndAtRef.current,
+    })
+  ) {
+    return
+  }
+  if (deps.pickerOpen) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      deps.setDismissed(true)
+      deps.setTriggerQuery(null)
+      return
+    }
+    if (deps.items.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        const count = deps.items.length
+        deps.setActiveIndex((deps.activeIndex + delta + count) % count)
+        return
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey) {
+        event.preventDefault()
+        const item = deps.items[deps.activeIndex]
+        if (item) deps.selectMention(item)
+        return
+      }
+    }
+  }
+  if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    if (deps.canSend) deps.onSend()
+  }
+}
+
+const handlePaste = (event: ClipboardEvent<HTMLDivElement>, deps: RichComposerHandlerDeps) => {
+  const hasImage = Array.from(event.clipboardData.items).some((item) =>
+    item.type.startsWith('image/')
+  )
+  if (hasImage) {
+    event.preventDefault()
+    if (!deps.disabled) deps.onPasteImage()
+    return
+  }
+  // Always intercept paste so external HTML/styles can never enter the composer DOM.
+  event.preventDefault()
+  const host = event.currentTarget
+  if (!deps.editable) return
+  const read = readClipboardSegments(event.clipboardData, host.ownerDocument)
+  if (!read) return
+  ensureSelectionInHost(host)
+  deps.insertSegments(host, read.segments)
+  deps.setDismissed(false)
+  deps.updateTrigger()
+}
+
+export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
+  onInput: () => {
+    deps.setDismissed(false)
+    deps.setHovered(null)
+    // Mid-composition: read the DOM only. Mutating it here would cancel the IME preedit.
+    if (deps.composingRef.current) {
+      deps.publishWire(deps.readWire())
+      return
+    }
+    deps.syncFromDom()
+    deps.syncHeight()
+    deps.updateTrigger()
+  },
+  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => handleKeyDown(event, deps),
+  onKeyUp: (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape') deps.updateTrigger()
+  },
+  onClick: () => {
+    deps.setDismissed(false)
+    deps.updateTrigger()
+  },
+  onBlur: () => {
+    deps.setTriggerQuery(null)
+    deps.setHovered(null)
+  },
+  onCompositionStart: (_event: CompositionEvent<HTMLDivElement>) => {
+    deps.composingRef.current = true
+    deps.setDismissed(true)
+    deps.setTriggerQuery(null)
+  },
+  onCompositionEnd: (_event: CompositionEvent<HTMLDivElement>) => {
+    deps.composingRef.current = false
+    deps.lastCompositionEndAtRef.current = Date.now()
+    const host = deps.hostRef.current
+    if (host) deps.refreshDisplays(host)
+    deps.syncFromDom()
+    deps.syncHeight()
+    deps.updateTrigger()
+  },
+  onPaste: (event: ClipboardEvent<HTMLDivElement>) => handlePaste(event, deps),
+  onCopy: (event: ClipboardEvent<HTMLDivElement>) => {
+    copySelectionWithChips(event.nativeEvent, event.currentTarget, deps.resolveDisplay)
+  },
+  onCut: (event: ClipboardEvent<HTMLDivElement>) => {
+    if (!deps.editable) {
+      event.preventDefault()
+      return
+    }
+    if (!cutSelectionWithChips(event.nativeEvent, event.currentTarget, deps.resolveDisplay)) return
+    deps.syncFromDom()
+    deps.syncHeight()
+    deps.updateTrigger()
+  },
+  onMouseOver: (event: MouseEvent<HTMLDivElement>) => {
+    const chip = chipFromEventTarget(event.currentTarget, event.target)
+    const target = chip ? readChipTarget(chip) : null
+    if (!chip || !target) {
+      if (deps.hovered) deps.setHovered(null)
+      return
+    }
+    deps.setHovered({ target, rect: chip.getBoundingClientRect() })
+  },
+  onMouseLeave: () => deps.setHovered(null),
+  onScroll: () => deps.setHovered(null),
+})

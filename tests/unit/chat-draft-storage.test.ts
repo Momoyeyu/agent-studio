@@ -136,6 +136,7 @@ describe('Chat draft presence sync (auto-sleep guard)', () => {
     const ok = await submitChatDraft({
       taskId: 'task-1',
       nodeId,
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: async () => {
         throw new Error('offline')

@@ -25,6 +25,7 @@ import { shouldShowWaitingFallback } from './chat-fallback-screen.ts'
 import { CHAT_COLUMN_CLASS, CHAT_GUTTER_CLASS } from './chat-layout.ts'
 import type { ChatNodeLookup } from './chat-node-messages.ts'
 import { hasOpenChatOverlay, shouldInterruptOnEscape } from './composer-action.ts'
+import type { ComposerEditorHandle } from './composer-handle.ts'
 import { useChatStickToBottom } from './use-chat-stick-to-bottom.ts'
 
 type NodeChatState = ReturnType<typeof useChatStore>
@@ -217,23 +218,21 @@ interface ChatViewProps {
   onSelectNode: (nodeId: string) => void
 }
 
-const useEditPrompt = (nodeId: string, textareaRef: RefObject<HTMLTextAreaElement | null>) =>
+const useEditPrompt = (nodeId: string, composerRef: RefObject<ComposerEditorHandle | null>) =>
   useCallback(
     (text: string) => {
       const draft = getChatDraftSnapshot(nodeId)
       if (draft.text || draft.attachments.length) {
-        textareaRef.current?.focus()
+        composerRef.current?.focus()
         return
       }
       setChatDraft(nodeId, text)
       requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        el.focus()
-        el.setSelectionRange(text.length, text.length)
+        composerRef.current?.focus()
+        composerRef.current?.moveCaretToEnd()
       })
     },
-    [nodeId, textareaRef]
+    [nodeId, composerRef]
   )
 
 const useChatNodeLookups = (nodes: readonly AgentNode[]): readonly ChatNodeLookup[] => {
@@ -295,7 +294,7 @@ export const ChatView = ({
   )
   const chat = useChatStore(nodeId)
   const chatNodes = useChatNodeLookups(nodes)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const composerRef = useRef<ComposerEditorHandle | null>(null)
   const turnActive = node.status === 'running' || node.status === 'starting'
   useChatSubscriptionLifecycle(nodeId)
   const handleLoadEarlier = useCallback(() => {
@@ -316,10 +315,10 @@ export const ChatView = ({
     }
   )
   const focusComposer = useCallback(() => {
-    const textarea = textareaRef.current
-    if (canFocusWorkspaceElement(textarea)) textarea.focus({ preventScroll: true })
+    const handle = composerRef.current
+    if (canFocusWorkspaceElement(handle?.getElement() ?? null)) handle?.focus()
   }, [])
-  const editPrompt = useEditPrompt(nodeId, textareaRef)
+  const editPrompt = useEditPrompt(nodeId, composerRef)
   const rootRef = useRef<HTMLDivElement | null>(null)
   useChatEscapeInterrupt(rootRef, node, Boolean(interaction))
   const brandFamily = useMemo(
@@ -374,7 +373,7 @@ export const ChatView = ({
           preset={preset}
           projectRootDir={projectRootDir}
           interactionPending={Boolean(interaction)}
-          textareaRef={textareaRef}
+          composerRef={composerRef}
         />
       </div>
     </div>

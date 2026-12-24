@@ -17,6 +17,10 @@ const loadPreview = async (filePath: string): Promise<string | null> => {
 export const useClipboardImagePreview = (filePath: string): string | null => {
   const [dataUrl, setDataUrl] = useState<string | null>(null)
   useEffect(() => {
+    if (!filePath) {
+      setDataUrl(null)
+      return
+    }
     let active = true
     void loadPreview(filePath).then((url) => {
       if (active) setDataUrl(url)

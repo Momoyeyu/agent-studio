@@ -154,3 +154,39 @@ body,
   --chat-brand: #6d28d9;
   --chat-brand-soft: rgba(109, 40, 217, 0.08);
 }
+
+/* Composer Markdown highlighting via the CSS Custom Highlight API. Paints over live text nodes in
+   the contentEditable host without inserting wrapper elements, so IME composition, caret position
+   and native undo stay intact. Unsupported engines (macOS < 14.2) ignore these rules. */
+[data-composer-host]::highlight(as-md-marker) {
+  color: var(--as-label-tertiary);
+}
+
+[data-composer-host]::highlight(as-md-accent) {
+  color: var(--as-accent);
+}
+
+[data-composer-host]::highlight(as-md-ink),
+[data-composer-host]::highlight(as-md-strong),
+[data-composer-host]::highlight(as-md-emphasis) {
+  color: var(--as-label-primary);
+}
+
+[data-composer-host]::highlight(as-md-muted) {
+  color: var(--as-label-secondary);
+}
+
+[data-composer-host]::highlight(as-md-code) {
+  background-color: var(--as-fill-2);
+  color: var(--as-label-primary);
+}
+
+[data-composer-host]::highlight(as-md-strikethrough) {
+  color: var(--as-label-secondary);
+  text-decoration: line-through;
+}
+
+[data-composer-host]::highlight(as-md-link) {
+  color: var(--as-accent);
+  text-decoration: underline;
+}

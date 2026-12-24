@@ -28,6 +28,7 @@ import {
   type StoreEventHandlers,
   upsertNodeInCollections,
 } from './store-events.ts'
+import { rememberNodeDirectory } from './store-node-directory.ts'
 import { bindPresetRefreshSink } from './store-presets.ts'
 import { useReportsStore } from './store-reports.ts'
 import { captureSnapshotStartRevisions } from './store-revisions.ts'
@@ -211,6 +212,10 @@ const useStudioSubscription = ({
   const collectionsRef = useRef<StoreCollections>(createStoreCollections())
   const recoveryRevRef = useRef(0)
   const [listeners] = useState(createStudioListeners)
+  const applyNodes = useCallback((next: AgentNode[]) => {
+    rememberNodeDirectory(next)
+    setNodes(next)
+  }, [])
   const { recoveryStatus, setRecoveryStatus, ...recoveryActions } =
     useRecoveryActions(recoveryRevRef)
 
@@ -218,7 +223,7 @@ const useStudioSubscription = ({
     const handlers: StoreEventHandlers = {
       setProjects,
       setTasks,
-      setNodes,
+      setNodes: applyNodes,
       setPresets: (next) => {
         rememberCliInstallPresetNames(next)
         setPresets(next)
@@ -251,6 +256,7 @@ const useStudioSubscription = ({
     })
   }, [
     listeners,
+    applyNodes,
     setRecoveryStatus,
     syncPrunedMemory,
     pruneReportsForTasks,
@@ -279,7 +285,7 @@ const useStudioSubscription = ({
     notifyNodeLifecycle: listeners.nodeLifecycle.notify,
     collectionsRef,
     setTasks,
-    setNodes,
+    setNodes: applyNodes,
   }
 }
 

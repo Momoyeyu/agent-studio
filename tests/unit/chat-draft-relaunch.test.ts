@@ -167,6 +167,7 @@ describe('local Chat draft persistence', () => {
       send({
         taskId: 'task',
         nodeId: 'n-sent',
+        attachmentIds: [],
         imagePaths: [],
         sendMessage: api.sendMessage,
       })
@@ -224,6 +225,7 @@ describe('local Chat draft persistence', () => {
     const result = send({
       taskId: 'task',
       nodeId: 'n-failed',
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: () => response.promise,
     })

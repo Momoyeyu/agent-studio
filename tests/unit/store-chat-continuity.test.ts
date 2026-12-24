@@ -389,6 +389,7 @@ describe('Chat subscription continuity', () => {
     const send = submitChatDraft({
       taskId: 'task',
       nodeId,
+      attachmentIds: [],
       imagePaths: [],
       sendMessage: () => response.promise,
     })

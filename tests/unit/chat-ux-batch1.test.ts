@@ -234,7 +234,7 @@ describe('composer Esc interrupt priority', () => {
       })
     ).toBe(true)
     expect(seenSelector).toContain('[role="dialog"]')
-    expect(seenSelector).toContain('[role="listbox"][aria-label="引用图片"]')
+    expect(seenSelector).toContain('[data-testid="chat-mention-popup"]')
     expect(seenSelector).toContain('[data-reports-mode="overlay"]')
     expect(seenSelector).toContain('aside[aria-label="代码变更审阅"]')
   })

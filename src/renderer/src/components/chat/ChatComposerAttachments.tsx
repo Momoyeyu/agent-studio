@@ -1,7 +1,7 @@
 import { AtSign, Image as ImageIcon, Trash2 } from 'lucide-react'
 import { IconButton } from '@/ui'
+import { imageRefLabel } from '../../reference-tokens.ts'
 import type { ChatAttachment } from '../../store-chat.ts'
-import { imageRefToken } from './chat-image-refs.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
 
 const ACTION_BUTTON_CLASS =
@@ -28,7 +28,7 @@ const AttachmentThumb = ({
       <button
         type="button"
         aria-label={mentionLabel}
-        title={`${attachment.name} · 插入 ${imageRefToken(index)}`}
+        title={`${attachment.name} · 插入 ${imageRefLabel(index)}`}
         disabled={disabled}
         onClick={() => onMention(index)}
         className="block h-full w-full overflow-hidden rounded-[var(--as-radius-md)] border border-line bg-panel outline-none transition-colors hover:border-line-strong focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed"
