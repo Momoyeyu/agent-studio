@@ -1,6 +1,7 @@
 import type { ClipboardEvent, CompositionEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
 import type { ReferenceTarget } from '../../reference-tokens.ts'
 import { isImeComposingKey } from '../ime-guard.ts'
+import { snapSelectionOutOfChips } from './composer-chip-guard-dom.ts'
 import {
   copySelectionWithChips,
   cutSelectionWithChips,
@@ -12,7 +13,11 @@ import type { HoveredChip } from './composer-handle.ts'
 import type { MentionItem } from './mention-items.ts'
 
 export const ensureSelectionInHost = (host: HTMLElement): void => {
-  if (!getHostSelectionRange(host)) placeCaretAtEnd(host)
+  if (!getHostSelectionRange(host)) {
+    placeCaretAtEnd(host)
+    return
+  }
+  snapSelectionOutOfChips(host)
 }
 
 export const runExecCommand = (doc: Document, command: string, value: string): boolean => {

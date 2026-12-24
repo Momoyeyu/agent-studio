@@ -26,8 +26,8 @@ export const readChipTarget = (element: HTMLElement): ReferenceTarget | null =>
   readReferenceDataAttributes((name) => element.getAttribute(name))
 
 /**
- * Builds an atomic `contenteditable="false"` chip island. The caret can never enter it, so
- * updating its label on a live node rename never disturbs selection or IME composition.
+ * Builds a `contenteditable="false"` chip island. Blink keeps the caret out of it natively;
+ * WKWebView does not, so `composer-chip-guard.ts` enforces atomic edits and caret snap-out.
  */
 export const createChipElement = (
   doc: Document,

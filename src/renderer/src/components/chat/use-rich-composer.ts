@@ -16,6 +16,7 @@ import {
   subscribeNodeDirectory,
   useTaskNodeDirectory,
 } from '../../store-node-directory.ts'
+import { attachComposerChipGuard } from './composer-chip-guard-dom.ts'
 import { hasReferenceSegment, segmentsToEditorHtml } from './composer-clipboard.ts'
 import {
   type ComposerSegment,
@@ -283,6 +284,7 @@ export const useRichComposer = ({
     const host = hostRef.current
     if (!host) return
     const onBeforeInput = (event: InputEvent) => {
+      if (event.defaultPrevented) return
       if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return
       event.preventDefault()
       if (!editable) return
@@ -292,6 +294,21 @@ export const useRichComposer = ({
     host.addEventListener('beforeinput', onBeforeInput)
     return () => host.removeEventListener('beforeinput', onBeforeInput)
   }, [editable, hostRef, insertSegments])
+
+  // WKWebView lets the caret step inside inline `contenteditable="false"` chips, so chip
+  // atomicity is enforced explicitly rather than relying on `contentEditable` alone.
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    return attachComposerChipGuard(host, {
+      isComposing: () => composingRef.current,
+      onMutated: () => {
+        syncFromDom()
+        syncHeight()
+        updateTrigger()
+      },
+    })
+  }, [hostRef, syncFromDom, syncHeight, updateTrigger])
 
   const refreshDisplays = useCallback(
     (host: HTMLElement) => refreshChipDisplays(host, resolveDisplay),
