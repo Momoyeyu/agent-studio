@@ -131,6 +131,25 @@ describe('buildMentionSections', () => {
     expect(sections[0]?.items).toHaveLength(3)
     const current = sections[0]?.items.find((item) => item.kind === 'node' && item.isCurrent)
     expect(current?.target).toEqual({ kind: 'node', nodeId: 'n-2', fallbackName: 'Dev-Lead' })
+    expect(sections[1]?.title).toBe('图片')
+    expect(sections[1]?.items).toEqual([
+      {
+        kind: 'image',
+        target: { kind: 'image', attachmentId: '/tmp/shot.png', index: 1 },
+        label: '图片 1',
+        name: 'shot.png',
+        filePath: '/tmp/shot.png',
+        indices: [],
+      },
+      {
+        kind: 'image',
+        target: { kind: 'image', attachmentId: '/tmp/router-diagram.png', index: 2 },
+        label: '图片 2',
+        name: 'router-diagram.png',
+        filePath: '/tmp/router-diagram.png',
+        indices: [],
+      },
+    ])
   })
 
   it('searches nodes, files and images together once a query is typed', () => {
