@@ -103,6 +103,16 @@ process.exit(0);
 }
 
 #[test]
+fn lock_retry_deadline_exceeds_quit_budget() {
+    assert!(
+        LOCK_RETRY_DEADLINE > crate::quit::QUIT_BUDGET,
+        "LOCK_RETRY_DEADLINE ({LOCK_RETRY_DEADLINE:?}) must exceed QUIT_BUDGET ({:?}) so a slow \
+         but healthy quit cannot make the next launch fail with kernel_locked",
+        crate::quit::QUIT_BUDGET
+    );
+}
+
+#[test]
 fn lock_retry_loop_keeps_retrying_past_three_attempts_until_deadline() {
     let dir = TempDir::new();
     let counter = dir.0.join("attempts");
