@@ -21,6 +21,7 @@ import type {
   NativeCommandResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
+  NodeFileListResult,
   NodeHandoffState,
   NodeInterruptResult,
   NodeViewKind,
@@ -195,6 +196,7 @@ const createChatDiffApi = (call: KernelRpcCall) => ({
     call<NodeDiffSummary>('node.diffSummary', { node_id, mode, force }),
   getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) =>
     call<NodeDiffFilePatch>('node.diffFile', { node_id, path, mode }),
+  listNodeFiles: (node_id: string) => call<NodeFileListResult>('node.listFiles', { node_id }),
 })
 
 const createRecoveryReportApi = (call: KernelRpcCall) => ({
@@ -210,7 +212,7 @@ const createRecoveryReportApi = (call: KernelRpcCall) => ({
 })
 
 /**
- * The 59 Kernel HTTP RPC members of `AgentStudioBridge` (58 pass-through routes + whitelisted
+ * The 67 Kernel HTTP RPC members of `AgentStudioBridge` (66 pass-through routes + whitelisted
  * `settings.update`). Route names, payload keys, and camelCase→snake_case conversions match the
  * Kernel control RPC contract exactly; reports keep camelCase keys.
  */

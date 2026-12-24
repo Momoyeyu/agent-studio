@@ -24,6 +24,7 @@ import type {
   NativeCommandResult,
   NodeDiffFilePatch,
   NodeDiffSummary,
+  NodeFileListResult,
   NodeHandoffState,
   NodeInterruptResult,
   NodeViewKind,
@@ -176,6 +177,7 @@ export interface AgentStudioBridge {
     force?: boolean
   ) => Promise<NodeDiffSummary>
   getNodeDiffFile: (node_id: string, path: string, mode?: DiffMode) => Promise<NodeDiffFilePatch>
+  listNodeFiles: (node_id: string) => Promise<NodeFileListResult>
   reportWindowFocus: (focused: boolean, visible: boolean) => void
   onNotificationNavigate: (callback: (payload: NotificationNavigatePayload) => void) => Unsubscribe
   getAppInfo: () => Promise<AppInfo>

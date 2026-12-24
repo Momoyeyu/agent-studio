@@ -71,9 +71,9 @@ describe('renderer bridge ↔ kernel RPC wiring contracts', () => {
     })
     const { httpRoutes, wsFallbackRoutes } = extractRendererRoutes()
 
-    expect(Object.keys(api)).toHaveLength(66)
-    expect(httpRoutes).toHaveLength(66)
-    expect(new Set(httpRoutes).size).toBe(66)
+    expect(Object.keys(api)).toHaveLength(67)
+    expect(httpRoutes).toHaveLength(67)
+    expect(new Set(httpRoutes).size).toBe(67)
     expect(wsFallbackRoutes.sort()).toEqual(['terminal.composing', 'terminal.input'])
     for (const route of [...httpRoutes, ...wsFallbackRoutes]) {
       expect(canonical.has(route), `kernel has no canonical route '${route}'`).toBe(true)
