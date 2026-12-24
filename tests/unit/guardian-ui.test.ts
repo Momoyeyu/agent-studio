@@ -340,7 +340,9 @@ describe('main.tsx guardian wiring', () => {
     expect(main).toContain(
       'installHostBridge(runtime.bridge, runtime.onReconnect, runtime.dispatchNavigate)'
     )
-    expect(main).toContain('renderApp(<TauriGuardianLayer runtime={runtime} />)')
+    expect(main).toContain(
+      '<TauriGuardianLayer key={bootGeneration} runtime={runtime} onRecovered={mountRuntime} />'
+    )
     expect(main).not.toMatch(/isTauriRuntime|BUILD_IDENTITY|document\.title/)
   })
 })

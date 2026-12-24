@@ -1,3 +1,8 @@
+export {
+  type BootRetryController,
+  type BootRetrySnapshot,
+  createBootRetryController,
+} from './boot-retry.ts'
 export type {
   AgentStudioBridge,
   AgentStudioPlatform,
@@ -25,6 +30,7 @@ export {
   type KernelBootError,
   type KernelBootErrorCode,
   type KernelInfo,
+  kernelBootRetryLabel,
   type NotificationPermissionState,
   normalizeNotificationClick,
   parseKernelBootError,
@@ -33,6 +39,7 @@ export {
 export {
   bootstrapTauriBridge,
   createFocusAggregator,
+  retryTauriBridge,
   type TauriRuntimeBridge,
 } from './tauri-transport.ts'
 export { isWKWebView, isWKWebViewUserAgent } from './web-engine.ts'
