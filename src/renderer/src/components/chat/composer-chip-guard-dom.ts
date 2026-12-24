@@ -6,6 +6,7 @@ import {
   type GuardPoint,
   type GuardSelection,
   resolveChipGuard,
+  safeCushionCaretOffset,
   snapSideForChipPoint,
 } from './composer-chip-guard.ts'
 
@@ -47,6 +48,9 @@ const createGuardDomView = (host: HTMLElement): GuardDomView => {
       get length() {
         return (node.textContent ?? '').length
       },
+      get text() {
+        return kind === 'text' ? (node as Text).data : undefined
+      },
     }
     forward.set(node, view)
     reverse.set(view, node)
@@ -66,15 +70,58 @@ const chipBoundary = (
   return { node: parent, offset: side === 'before' ? index : index + 1 }
 }
 
-const placeCaretBesideChip = (doc: Document, chip: HTMLElement, side: 'before' | 'after'): void => {
+const placeCaret = (doc: Document, node: Node, offset: number): void => {
   const selection = doc.getSelection()
-  const boundary = chipBoundary(chip, side)
-  if (!selection || !boundary) return
+  if (!selection) return
   const range = doc.createRange()
-  range.setStart(boundary.node, boundary.offset)
+  range.setStart(node, offset)
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)
+}
+
+/**
+ * Picks a caret stop that WebKit will not canonicalize back into `chip`: before the trailing
+ * cushion on the left (an element boundary resolves forward into the chip), and after the leading
+ * cushion on the right (offset 0 of a post-chip cushion resolves backward into the chip).
+ */
+const safeCaretBesideChip = (
+  chip: HTMLElement,
+  side: 'before' | 'after'
+): { node: Node; offset: number } | null => {
+  const sibling = side === 'before' ? chip.previousSibling : chip.nextSibling
+  if (sibling?.nodeType === Node.TEXT_NODE) {
+    return { node: sibling, offset: safeCushionCaretOffset((sibling as Text).data, side) }
+  }
+  return chipBoundary(chip, side)
+}
+
+const placeCaretBesideChip = (doc: Document, chip: HTMLElement, side: 'before' | 'after'): void => {
+  const target = safeCaretBesideChip(chip, side)
+  if (target) placeCaret(doc, target.node, target.offset)
+}
+
+const execInsertText = (doc: Document, data: string): boolean => {
+  try {
+    return typeof doc.execCommand === 'function' && doc.execCommand('insertText', false, data)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Redirects an element-boundary insert into the adjacent cushion text node and re-issues it via
+ * `execCommand('insertText')` so the keystroke is neither routed into the chip nor swallowed.
+ */
+const insertOutsideChip = (
+  doc: Document,
+  chip: HTMLElement,
+  side: 'before' | 'after',
+  data: string | null
+): boolean => {
+  placeCaretBesideChip(doc, chip, side)
+  if (!data) return false
+  return execInsertText(doc, data)
 }
 
 const execDelete = (doc: Document): boolean => {
@@ -121,51 +168,6 @@ const readGuardSelection = (
   }
 }
 
-const placeCaret = (doc: Document, node: Node, offset: number): void => {
-  const selection = doc.getSelection()
-  if (!selection) return
-  const range = doc.createRange()
-  range.setStart(node, offset)
-  range.collapse(true)
-  selection.removeAllRanges()
-  selection.addRange(range)
-}
-
-const execInsertText = (doc: Document, data: string): boolean => {
-  try {
-    return typeof doc.execCommand === 'function' && doc.execCommand('insertText', false, data)
-  } catch {
-    return false
-  }
-}
-
-const ensureTextBesideChip = (chip: HTMLElement, side: 'before' | 'after'): Text => {
-  const sibling = side === 'before' ? chip.previousSibling : chip.nextSibling
-  if (sibling?.nodeType === Node.TEXT_NODE) return sibling as Text
-  const text = chip.ownerDocument.createTextNode('')
-  chip.parentNode?.insertBefore(text, side === 'before' ? chip : chip.nextSibling)
-  return text
-}
-
-/**
- * Moves the caret into a text node on `side` of `chip` and inserts `data` there via
- * `execCommand('insertText')` so the edit stays on the native undo stack.
- */
-const insertOutsideChip = (
-  doc: Document,
-  chip: HTMLElement,
-  side: 'before' | 'after',
-  data: string | null
-): void => {
-  const text = ensureTextBesideChip(chip, side)
-  placeCaret(doc, text, side === 'before' ? text.data.length : 0)
-  if (!data) return
-  if (execInsertText(doc, data)) return
-  const inserted = doc.createTextNode(data)
-  text.parentNode?.insertBefore(inserted, side === 'before' ? text.nextSibling : text)
-  placeCaret(doc, inserted, inserted.data.length)
-}
-
 const applyChipGuardAction = (
   host: HTMLElement,
   view: GuardDomView,
@@ -180,8 +182,7 @@ const applyChipGuardAction = (
     return true
   }
   if (action.type === 'insert-outside') {
-    insertOutsideChip(host.ownerDocument, chip, action.side, data)
-    return true
+    return insertOutsideChip(host.ownerDocument, chip, action.side, data)
   }
   placeCaretBesideChip(host.ownerDocument, chip, action.side)
   return false
@@ -196,7 +197,7 @@ const snapTarget = (
   if (!guardChip) return { node: view.toDom(point.node) ?? host, offset: point.offset }
   const chip = view.toDom(guardChip)
   if (!(chip instanceof HTMLElement)) return null
-  return chipBoundary(chip, snapSideForChipPoint(point, guardChip))
+  return safeCaretBesideChip(chip, snapSideForChipPoint(point, guardChip))
 }
 
 /** Moves any selection endpoint resting inside a chip to that chip's nearest outer edge. */
@@ -247,40 +248,21 @@ export const attachComposerChipGuard = (
   { isComposing, onMutated }: ComposerChipGuardOptions
 ): (() => void) => {
   let applying = false
-  const resolveCurrentAction = (inputType: string) => {
-    const selection = host.ownerDocument.getSelection()
-    if (!selection) return null
-    const view = createGuardDomView(host)
-    const guardSelection = readGuardSelection(host, selection, view)
-    if (!guardSelection) return null
-    const action = resolveChipGuard(inputType, guardSelection, view.toGuard(host))
-    return action.type === 'allow' ? null : { action, view }
-  }
   const onBeforeInput = (event: Event) => {
     if (applying || isComposing() || event.defaultPrevented) return
-    const inputEvent = event as InputEvent
-    if (typeof inputEvent.inputType !== 'string') return
-    const resolved = resolveCurrentAction(inputEvent.inputType)
-    if (!resolved) return
+    const { inputType } = event as InputEvent
+    if (typeof inputType !== 'string') return
+    const selection = host.ownerDocument.getSelection()
+    if (!selection) return
+    const view = createGuardDomView(host)
+    const guardSelection = readGuardSelection(host, selection, view)
+    if (!guardSelection) return
+    const action = resolveChipGuard(inputType, guardSelection, view.toGuard(host))
+    if (action.type === 'allow') return
     event.preventDefault()
     applying = true
     try {
-      if (applyChipGuardAction(host, resolved.view, resolved.action, inputEvent.data)) onMutated()
-    } finally {
-      applying = false
-    }
-  }
-  // Runs on the host before React's delegated `onCompositionStart` sets `composingRef`, so a
-  // composition started at an element boundary lands in a real text node instead of the chip.
-  const onCompositionStart = () => {
-    if (applying || isComposing()) return
-    const resolved = resolveCurrentAction('insertText')
-    if (resolved?.action.type !== 'insert-outside') return
-    const chip = resolved.view.toDom(resolved.action.chip)
-    if (!(chip instanceof HTMLElement)) return
-    applying = true
-    try {
-      insertOutsideChip(host.ownerDocument, chip, resolved.action.side, null)
+      if (applyChipGuardAction(host, view, action, (event as InputEvent).data)) onMutated()
     } finally {
       applying = false
     }
@@ -291,11 +273,9 @@ export const attachComposerChipGuard = (
   }
   const doc = host.ownerDocument
   host.addEventListener('beforeinput', onBeforeInput)
-  host.addEventListener('compositionstart', onCompositionStart)
   doc.addEventListener('selectionchange', onSelectionChange)
   return () => {
     host.removeEventListener('beforeinput', onBeforeInput)
-    host.removeEventListener('compositionstart', onCompositionStart)
     doc.removeEventListener('selectionchange', onSelectionChange)
   }
 }
