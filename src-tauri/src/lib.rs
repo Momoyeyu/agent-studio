@@ -70,6 +70,7 @@ pub fn run() {
         .manage(BadgePresenter::default())
         .invoke_handler(tauri::generate_handler![
             commands::host_get_kernel_info,
+            commands::host_retry_kernel_boot,
             commands::host_get_app_info,
             commands::host_pick_directory,
             commands::host_open_path,
