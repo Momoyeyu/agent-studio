@@ -350,3 +350,16 @@ export const bootstrapTauriBridge = async (
     },
   }
 }
+
+/**
+ * User-triggered recovery from a terminal boot error: asks the shell to re-run kernel boot
+ * (`host_retry_kernel_boot`), then builds a fresh runtime against the new `{ url, token }`. Rejects
+ * with the shell's `{ code, message }` when the retry fails again.
+ */
+export const retryTauriBridge = async (
+  options: BootstrapTauriBridgeOptions = {}
+): Promise<TauriRuntimeBridge> => {
+  const host = await (options.loadHost ?? loadDefaultTauriHost)()
+  await host.retryKernelBoot()
+  return bootstrapTauriBridge({ ...options, loadHost: async () => host })
+}

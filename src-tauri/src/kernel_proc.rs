@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 pub use guardian::{EventSink, KernelEvent, KERNEL_ERROR_EVENT, KERNEL_RESTARTED_EVENT};
 pub use support::{
     generate_master_token, loopback_http_agent, resolve_kernel_entry, KernelBootConfig,
-    KernelError, KernelErrorCode, KernelInfo, RestoredFromBackup, LOCK_MAX_ATTEMPTS,
-    LOCK_RETRY_BACKOFF_MAX, LOCK_RETRY_DEADLINE, READY_TIMEOUT, SHUTDOWN_RPC_TIMEOUT,
+    KernelError, KernelErrorCode, KernelInfo, RestoredFromBackup, LOCK_RETRY_BACKOFF_MAX,
+    LOCK_RETRY_BACKOFF_MIN, LOCK_RETRY_DEADLINE, READY_TIMEOUT, SHUTDOWN_RPC_TIMEOUT,
     TERMINATE_GRACE,
 };
 
@@ -114,6 +114,48 @@ impl KernelManager {
         if !self.mark_started() {
             return;
         }
+        self.spawn_boot_thread(config);
+    }
+
+    // User-triggered recovery after a terminal boot error (e.g. `kernel_locked` right after an
+    // upgrade relaunch). Returns the live info if already ready, joins an in-flight boot, refuses
+    // while quitting, and otherwise clears the terminal error and re-runs boot + supervision.
+    pub fn retry_boot(
+        self: &Arc<Self>,
+        config: KernelBootConfig,
+    ) -> Result<KernelInfo, KernelError> {
+        if self.is_stopping() {
+            return Err(KernelError::internal("Shell is quitting"));
+        }
+        if let Some(Ok(info)) = self.cached_result() {
+            return Ok(info);
+        }
+        if self.begin_retry() {
+            self.spawn_boot_thread(config);
+        }
+        self.kernel_info()
+    }
+
+    // Starts a fresh boot thread only from a terminal error or a never-started manager. `BootCache`
+    // (`legacy_cleaned`, `node_path`) is intentionally reused: both already succeeded before any
+    // lock error, and a failed Node probe is never cached so `node_not_found` still re-probes.
+    fn begin_retry(&self) -> bool {
+        let mut state = self.lock_state();
+        if self.is_stopping() {
+            return false;
+        }
+        if matches!(state.live_result(self.is_stopping()), Some(Ok(_))) {
+            return false;
+        }
+        if state.started && state.result.is_none() {
+            return false;
+        }
+        state.started = true;
+        state.result = None;
+        true
+    }
+
+    fn spawn_boot_thread(self: &Arc<Self>, config: KernelBootConfig) {
         let manager = Arc::clone(self);
         // Legacy cleanup, Node discovery, lock retries, and guardian backoff block; keep them off
         // the UI thread.
@@ -311,7 +353,8 @@ impl KernelManager {
             .map_err(BootFailure::FailClosed)?;
         let token = generate_master_token().map_err(BootFailure::FailClosed)?;
         let lock_deadline = Instant::now() + config.lock_deadline;
-        for attempt in 0..LOCK_MAX_ATTEMPTS {
+        let mut lock_backoff = LOCK_RETRY_BACKOFF_MIN;
+        loop {
             if self.is_stopping() {
                 return Err(BootFailure::Stopping(KernelError::internal(
                     "Shell is quitting",
@@ -329,15 +372,7 @@ impl KernelManager {
                     return Ok((info, slot));
                 }
                 Err(SpawnError { error, .. }) if error.code == KernelErrorCode::KernelLocked => {
-                    let remaining = lock_deadline.saturating_duration_since(Instant::now());
-                    if attempt + 1 >= LOCK_MAX_ATTEMPTS || remaining.is_zero() {
-                        return Err(BootFailure::FailClosed(error));
-                    }
-                    if !self.sleep_unless_stopping(LOCK_RETRY_BACKOFF_MAX.min(remaining)) {
-                        return Err(BootFailure::Stopping(KernelError::internal(
-                            "Shell is quitting",
-                        )));
-                    }
+                    self.wait_out_kernel_lock(error, lock_deadline, &mut lock_backoff)?;
                 }
                 Err(SpawnError { error, fail_closed }) => {
                     return Err(match (self.is_stopping(), fail_closed) {
@@ -348,7 +383,27 @@ impl KernelManager {
                 }
             }
         }
-        Err(BootFailure::FailClosed(spawn::locked_error()))
+    }
+
+    // A quitting predecessor can hold `kernel.lock` for up to `QUIT_BUDGET`, so keep retrying until
+    // `lock_deadline` (not a fixed attempt count), backing off 100ms -> 500ms and waking on `stop()`.
+    fn wait_out_kernel_lock(
+        &self,
+        error: KernelError,
+        lock_deadline: Instant,
+        backoff: &mut Duration,
+    ) -> Result<(), BootFailure> {
+        let remaining = lock_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(BootFailure::FailClosed(error));
+        }
+        if !self.sleep_unless_stopping((*backoff).min(remaining)) {
+            return Err(BootFailure::Stopping(KernelError::internal(
+                "Shell is quitting",
+            )));
+        }
+        *backoff = (*backoff * 2).min(LOCK_RETRY_BACKOFF_MAX);
+        Ok(())
     }
 }
 

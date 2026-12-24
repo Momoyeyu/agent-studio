@@ -10,7 +10,7 @@ use crate::release_channel::ReleaseIdentity;
 
 pub const READY_TIMEOUT: Duration = Duration::from_millis(15_000);
 pub const LOCK_RETRY_DEADLINE: Duration = Duration::from_millis(10_000);
-pub const LOCK_MAX_ATTEMPTS: u32 = 3;
+pub const LOCK_RETRY_BACKOFF_MIN: Duration = Duration::from_millis(100);
 pub const LOCK_RETRY_BACKOFF_MAX: Duration = Duration::from_millis(500);
 pub const SHUTDOWN_RPC_TIMEOUT: Duration = Duration::from_millis(5_000);
 pub const TERMINATE_GRACE: Duration = Duration::from_millis(9_000);
