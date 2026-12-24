@@ -162,8 +162,50 @@ describe('resolveChipGuard', () => {
       type: 'remove-chip',
       chip,
     })
-    expect(resolveChipGuard('insertText', collapsed(host, 1), host)).toEqual({ type: 'allow' })
+    expect(resolveChipGuard('insertText', collapsed(host, 1), host)).toEqual({
+      type: 'insert-outside',
+      chip,
+      side: 'before',
+    })
     expect(resolveChipGuard('historyUndo', collapsed(host, 1), host)).toEqual({ type: 'allow' })
+  })
+
+  it('redirects typing at an element boundary immediately before a chip', () => {
+    const { chip } = makeChip('alpha')
+    const host = makeBlock([chip])
+
+    expect(resolveChipGuard('insertText', collapsed(host, 0), host)).toEqual({
+      type: 'insert-outside',
+      chip,
+      side: 'before',
+    })
+  })
+
+  it('redirects typing at an element boundary immediately after a chip', () => {
+    const { chip } = makeChip('alpha')
+    const onlyChip = makeBlock([chip])
+    const withTail = makeBlock([chip, makeText(' y')])
+
+    expect(resolveChipGuard('insertText', collapsed(onlyChip, 1), onlyChip)).toEqual({
+      type: 'insert-outside',
+      chip,
+      side: 'after',
+    })
+    expect(resolveChipGuard('insertText', collapsed(withTail, 1), withTail)).toEqual({
+      type: 'insert-outside',
+      chip,
+      side: 'after',
+    })
+  })
+
+  it('still allows typing inside an existing text node adjacent to a chip', () => {
+    const { chip } = makeChip('alpha')
+    const lead = makeText('see ')
+    const tail = makeText(' y')
+    const host = makeBlock([lead, chip, tail])
+
+    expect(resolveChipGuard('insertText', collapsed(lead, 4), host)).toEqual({ type: 'allow' })
+    expect(resolveChipGuard('insertText', collapsed(tail, 0), host)).toEqual({ type: 'allow' })
   })
 
   it('skips sentinels and empty text nodes and descends into undo block wrappers', () => {
