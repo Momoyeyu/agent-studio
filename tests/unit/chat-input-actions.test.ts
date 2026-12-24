@@ -13,6 +13,7 @@ import type { LocalChatEcho } from '../../src/renderer/src/components/chat/chat-
 import { submitChatDraft } from '../../src/renderer/src/components/chat/composer-send.ts'
 import {
   addChatAttachment,
+  type ChatAttachment,
   getChatAttachments,
   getChatDraft,
   getNodeChatState,
@@ -24,6 +25,19 @@ import type { AgentNode, NodeInteractionState } from '../../src/shared/types.ts'
 interface DropInput {
   dataTransfer: { types: string[]; files: object[] }
   preventDefault: () => void
+}
+
+interface ClickEvent {
+  detail?: number
+  stopPropagation?: () => void
+}
+
+interface IconButtonRecord {
+  ariaLabel?: string
+  tooltip?: ReactNode
+  tooltipSide?: string
+  className?: string
+  disabled?: boolean
 }
 
 const harness = vi.hoisted(() => ({
@@ -39,7 +53,8 @@ const harness = vi.hoisted(() => ({
     previewClipboardImage: vi.fn(async (_input: { filePath: string }) => ({ dataUrl: null })),
   },
   toast: { info: vi.fn(), error: vi.fn() },
-  clicks: new Map<string, (event?: { detail: number }) => void>(),
+  clicks: new Map<string, (event?: ClickEvent) => void>(),
+  iconButtons: [] as IconButtonRecord[],
   showJump: false,
   focusTranscript: vi.fn(),
   jumpToLatest: vi.fn(),
@@ -74,7 +89,7 @@ vi.mock('@/ui', () => {
   const Button = (props: {
     children: ReactNode
     disabled?: boolean
-    onClick?: (event?: { detail: number }) => void
+    onClick?: (event?: ClickEvent) => void
     'aria-label'?: string
     'data-testid'?: string
   }) => {
@@ -82,9 +97,28 @@ vi.mock('@/ui', () => {
     if (!props.disabled && props.onClick) harness.clicks.set(label, props.onClick)
     return createElement('button', { type: 'button', disabled: props.disabled }, props.children)
   }
+  const IconButton = (props: {
+    children: ReactNode
+    disabled?: boolean
+    onClick?: (event?: ClickEvent) => void
+    'aria-label'?: string
+    'data-testid'?: string
+    tooltip?: ReactNode
+    tooltipSide?: string
+    className?: string
+  }) => {
+    harness.iconButtons.push({
+      ariaLabel: props['aria-label'],
+      tooltip: props.tooltip,
+      tooltipSide: props.tooltipSide,
+      className: props.className,
+      disabled: props.disabled,
+    })
+    return Button(props)
+  }
   return {
     Button,
-    IconButton: Button,
+    IconButton,
     EmptyState: () => null,
     Textarea: ({ value, onKeyDown }: { value: string; onKeyDown: (e: object) => void }) => {
       harness.textareaKeys.mockImplementation(onKeyDown)
@@ -127,6 +161,40 @@ const { ChatTimeline } = await vi.importActual<{
     clipboardScope: ClipboardPreviewScope
   }>
 }>('../../src/renderer/src/components/chat/ChatTimeline.tsx')
+
+interface AttachmentsProps {
+  attachments: ChatAttachment[]
+  disabled: boolean
+  onMention: (index: number) => void
+  onRemove: (filePath: string) => void
+}
+
+interface ThumbButtonProps {
+  'aria-label'?: string
+  disabled?: boolean
+  onClick?: () => void
+}
+
+interface OverlayProps {
+  'data-testid'?: string
+  className?: string
+  children?: ReactNode
+}
+
+interface OverlayButtonProps {
+  'aria-label'?: string
+  tooltip?: ReactNode
+  tooltipSide?: string
+  disabled?: boolean
+  className?: string
+  onClick?: (event: ClickEvent) => void
+}
+
+type StripElement = ReactElement<{ children?: ReactNode }>
+
+const { ChatComposerAttachments } = await vi.importActual<{
+  ChatComposerAttachments: (props: AttachmentsProps) => StripElement | null
+}>('../../src/renderer/src/components/chat/ChatComposerAttachments.tsx')
 
 const node = (id: string): AgentNode =>
   ({ id, name: id, task_id: 'chat-task', status: 'running', preset_id: 'claude' }) as AgentNode
@@ -173,6 +241,7 @@ const mountEscapeListener = (selected: AgentNode, interaction?: NodeInteractionS
 beforeEach(() => {
   vi.clearAllMocks()
   harness.clicks.clear()
+  harness.iconButtons.length = 0
   harness.showJump = false
   harness.refs.length = 0
   vi.useFakeTimers()
@@ -218,7 +287,7 @@ describe('Chat input actions', () => {
     renderToStaticMarkup(createElement(ChatComposer, props))
     const remove = harness.clicks.get('移除图片 1')
     expect(remove).toBeDefined()
-    remove?.()
+    remove?.({ stopPropagation: vi.fn() })
     expect(getChatAttachments(selected.id)).toEqual([])
     expect(harness.api.releaseClipboardImage).toHaveBeenCalledWith({
       filePath: attachment.filePath,
@@ -393,5 +462,171 @@ describe('Chat input actions', () => {
       [{ filePath: '/trusted/tasks/chat-task/clipboard/20261220-090001-abcdef12.png' }],
     ])
     expect(html).toContain('20261220-090001-abcdef12.png')
+  })
+})
+
+const ATTACHMENT_FIXTURES: ChatAttachment[] = [
+  { filePath: '/fixture/a.png', name: 'a.png' },
+  { filePath: '/fixture/b.png', name: 'b.png' },
+]
+
+const attachmentProps = (overrides: Partial<AttachmentsProps> = {}): AttachmentsProps => ({
+  attachments: ATTACHMENT_FIXTURES,
+  disabled: false,
+  onMention: vi.fn(),
+  onRemove: vi.fn(),
+  ...overrides,
+})
+
+const classTokens = (className?: string): string[] => (className ?? '').split(/\s+/).filter(Boolean)
+
+const asElement = <P>(node: ReactNode): ReactElement<P> | null =>
+  isValidElement<P>(node) ? node : null
+
+const expandAttachmentThumbs = (props: AttachmentsProps) => {
+  let strip!: StripElement | null
+  const StripProbe = () => {
+    strip = ChatComposerAttachments(props)
+    return null
+  }
+  renderToStaticMarkup(createElement(StripProbe))
+  const thumbs = Children.toArray(strip?.props.children)
+    .map((child) => asElement<Record<string, unknown>>(child))
+    .filter((child) => child !== null)
+
+  return thumbs.map((thumb) => {
+    let tree!: ReactElement<{ className?: string; children?: ReactNode }>
+    const renderThumb = thumb.type as (
+      input: Record<string, unknown>
+    ) => ReactElement<{ className?: string; children?: ReactNode }>
+    const ThumbProbe = () => {
+      tree = renderThumb(thumb.props)
+      return null
+    }
+    renderToStaticMarkup(createElement(ThumbProbe))
+    const parts = Children.toArray(tree.props.children)
+    const button = parts
+      .map((part) => asElement<ThumbButtonProps>(part))
+      .find((part) => part?.type === 'button')
+    const actions = parts
+      .map((part) => asElement<OverlayProps>(part))
+      .find((part) => part?.props['data-testid'] === 'chat-attachment-actions')
+    const actionButtons = Children.toArray(actions?.props.children)
+      .map((child) => asElement<OverlayButtonProps>(child))
+      .filter((child) => child !== null)
+    return { root: tree, button, actions, actionButtons }
+  })
+}
+
+describe('ChatComposerAttachments hover actions', () => {
+  it('reveals the dimmed centered action overlay on hover and keyboard focus', () => {
+    const thumbs = expandAttachmentThumbs(attachmentProps())
+    expect(thumbs).toHaveLength(2)
+    for (const thumb of thumbs) {
+      expect(thumb.actions).toBeDefined()
+      expect(classTokens(thumb.actions?.props.className)).toEqual(
+        expect.arrayContaining([
+          'opacity-0',
+          'group-hover:opacity-100',
+          'group-focus-within:opacity-100',
+          'bg-media-scrim',
+          'items-center',
+          'justify-center',
+        ])
+      )
+    }
+  })
+
+  it('styles both overlay actions as centered circular dark buttons without corner offsets', () => {
+    const thumbs = expandAttachmentThumbs(attachmentProps())
+    for (const thumb of thumbs) {
+      expect(thumb.actionButtons).toHaveLength(2)
+      for (const action of thumb.actionButtons) {
+        const classes = classTokens(action.props.className)
+        expect(classes).toEqual(
+          expect.arrayContaining([
+            'rounded-full',
+            'h-[26px]',
+            'w-[26px]',
+            'bg-media-control',
+            'text-media-control-ink',
+          ])
+        )
+        for (const legacy of ['top-1', 'right-1', 'h-5', 'w-5']) {
+          expect(classes).not.toContain(legacy)
+        }
+      }
+    }
+  })
+
+  it('labels and tooltips each thumbnail action with its 1-based image index', () => {
+    renderToStaticMarkup(createElement(ChatComposerAttachments, attachmentProps()))
+    const labels = harness.iconButtons.map(({ ariaLabel, tooltip, tooltipSide }) => ({
+      ariaLabel,
+      tooltip,
+      tooltipSide,
+    }))
+    expect(labels).toEqual([
+      { ariaLabel: '提及图片 1', tooltip: '提及图片 1', tooltipSide: 'top' },
+      { ariaLabel: '移除图片 1', tooltip: '移除图片 1', tooltipSide: 'top' },
+      { ariaLabel: '提及图片 2', tooltip: '提及图片 2', tooltipSide: 'top' },
+      { ariaLabel: '移除图片 2', tooltip: '移除图片 2', tooltipSide: 'top' },
+    ])
+  })
+
+  it('mentions the image from both the thumbnail and the AtSign overlay button', () => {
+    const props = attachmentProps()
+    const [first] = expandAttachmentThumbs(props)
+    expect(first?.button?.props.onClick).toBeDefined()
+    first?.button?.props.onClick?.()
+    expect(props.onMention).toHaveBeenCalledTimes(1)
+    expect(props.onMention).toHaveBeenCalledWith(1)
+
+    renderToStaticMarkup(createElement(ChatComposerAttachments, props))
+    const mention = harness.clicks.get('提及图片 1')
+    expect(mention).toBeDefined()
+    const event = { stopPropagation: vi.fn() }
+    mention?.(event)
+    expect(event.stopPropagation).toHaveBeenCalledOnce()
+    expect(props.onMention).toHaveBeenCalledTimes(2)
+    expect(props.onMention).toHaveBeenNthCalledWith(2, 1)
+    expect(props.onRemove).not.toHaveBeenCalled()
+  })
+
+  it('removes the image from the Trash2 overlay button without mentioning it', () => {
+    const props = attachmentProps()
+    renderToStaticMarkup(createElement(ChatComposerAttachments, props))
+    const remove = harness.clicks.get('移除图片 1')
+    expect(remove).toBeDefined()
+    const event = { stopPropagation: vi.fn() }
+    remove?.(event)
+    expect(event.stopPropagation).toHaveBeenCalledOnce()
+    expect(props.onRemove).toHaveBeenCalledTimes(1)
+    expect(props.onRemove).toHaveBeenCalledWith('/fixture/a.png')
+    expect(props.onMention).not.toHaveBeenCalled()
+  })
+
+  it('disables thumbnail and overlay actions when the composer is disabled', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChatComposerAttachments, attachmentProps({ disabled: true }))
+    )
+    expect(harness.iconButtons).toHaveLength(4)
+    for (const record of harness.iconButtons) {
+      expect(record.disabled).toBe(true)
+    }
+    expect(harness.clicks.has('提及图片 1')).toBe(false)
+    expect(harness.clicks.has('移除图片 1')).toBe(false)
+    expect(html).toMatch(/<button[^>]*aria-label="提及图片 1"[^>]*disabled=""/)
+    expect(html).toMatch(/<button[^>]*aria-label="提及图片 2"[^>]*disabled=""/)
+  })
+
+  it('renders the fallback icon without an img tag when the clipboard preview is empty', async () => {
+    harness.api.previewClipboardImage.mockResolvedValue({ dataUrl: null })
+    const html = renderToStaticMarkup(createElement(ChatComposerAttachments, attachmentProps()))
+    await Promise.resolve()
+    expect(harness.api.previewClipboardImage).toHaveBeenCalledWith({ filePath: '/fixture/a.png' })
+    expect(harness.api.previewClipboardImage).toHaveBeenCalledWith({ filePath: '/fixture/b.png' })
+    expect(html).not.toContain('<img')
+    expect(html).toContain('bg-fill-2')
   })
 })
