@@ -144,3 +144,14 @@ export const serializeDraftForSend = (
   const manifest = imagePaths.map((path, i) => `${imageRefLabel(i + 1)}: ${path}`).join('\n')
   return body ? `${body}\n\n${manifest}` : manifest
 }
+
+const MANIFEST_LABEL_PREFIX = imageRefLabel(1).replace(/\d+$/, '')
+const IMAGE_MANIFEST_TAIL_RE = new RegExp(
+  `(?:^|\\n\\n)${MANIFEST_LABEL_PREFIX}\\d+: [^\\n]+(?:\\n${MANIFEST_LABEL_PREFIX}\\d+: [^\\n]+)*\\n?$`
+)
+
+/**
+ * Removes the trailing image-path manifest appended by `serializeDraftForSend` so sent bubbles
+ * never render internal clipboard paths. Display-only: the wire body sent to agents keeps it.
+ */
+export const stripImageManifest = (text: string): string => text.replace(IMAGE_MANIFEST_TAIL_RE, '')

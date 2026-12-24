@@ -44,10 +44,12 @@ const harness = vi.hoisted(() => {
 vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
 
 import { submitChatDraft } from '../../src/renderer/src/components/chat/composer-send.ts'
+import { buildMentionSections } from '../../src/renderer/src/components/chat/mention-items.ts'
 import {
   acquireChatSubscription,
   addChatAttachment,
   getChatDraft,
+  getChatDraftSnapshot,
   releaseChatSubscription,
   removeChatAttachment,
   setChatDraft,
@@ -191,6 +193,43 @@ describe('Chat draft presence sync (auto-sleep guard)', () => {
       [nodeId, false],
     ])
     expect(harness.api.releaseClipboardImage).toHaveBeenCalledWith({ filePath: image.filePath })
+  })
+
+  it('feeds stored attachments into the empty-query @ picker for the owning node only', () => {
+    const image = { filePath: '/tmp/clip/my shot.png', name: 'my shot.png' }
+    addChatAttachment('n-owner', image)
+
+    const pickerSectionsFor = (nodeId: string) =>
+      buildMentionSections('', {
+        nodes: [],
+        currentNodeId: nodeId,
+        files: ['src/App.tsx'],
+        attachments: getChatDraftSnapshot(nodeId).attachments.map((a) => ({
+          filePath: a.filePath,
+          name: a.name,
+        })),
+      })
+
+    expect(pickerSectionsFor('n-owner')).toEqual([
+      {
+        kind: 'image',
+        title: '图片',
+        items: [
+          {
+            kind: 'image',
+            target: { kind: 'image', attachmentId: image.filePath, index: 1 },
+            label: '图片 1',
+            name: image.name,
+            filePath: image.filePath,
+            indices: [],
+          },
+        ],
+      },
+    ])
+    expect(pickerSectionsFor('n-other')).toEqual([])
+
+    removeChatAttachment('n-owner', image.filePath)
+    expect(pickerSectionsFor('n-owner')).toEqual([])
   })
 
   it('retries presence sync on the next draft update after a transient IPC failure', async () => {

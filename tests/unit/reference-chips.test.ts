@@ -7,6 +7,7 @@ import {
   REFERENCE_CLIPBOARD_MIME,
   serializeComposerSegments,
   serializeDraftForSend,
+  stripImageManifest,
 } from '../../src/renderer/src/components/chat/composer-doc.ts'
 import { tokenizeComposerInline } from '../../src/renderer/src/components/chat/composer-markdown.ts'
 import { parseInline } from '../../src/renderer/src/markdown-inline.ts'
@@ -249,6 +250,47 @@ describe('outgoing message serialization', () => {
 
   it('serializes image-only drafts to just the manifest', () => {
     expect(serializeDraftForSend('', ['/tmp/a.png'], ['/tmp/a.png'])).toBe('图片 1: /tmp/a.png')
+  })
+})
+
+describe('stripImageManifest (bubble display only)', () => {
+  it('reduces a manifest-only body to empty text', () => {
+    const sent = serializeDraftForSend('', ['/tmp/a.png'], ['/tmp/a.png'])
+    expect(stripImageManifest(sent)).toBe('')
+    expect(stripImageManifest('图片 1: /tmp/a.png\n图片 2: /tmp/b.png\n')).toBe('')
+  })
+
+  it('strips a blank-line-separated multi-image manifest while keeping inline markers', () => {
+    const imgA: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/a.png', index: 1 }
+    const imgB: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/b.png', index: 2 }
+    const wire = `compare ${formatReferenceToken(imgA)} with ${formatReferenceToken(imgB)}`
+    const sent = serializeDraftForSend(
+      wire,
+      ['/tmp/a.png', '/tmp/b.png'],
+      ['/tmp/a.png', '/tmp/b.png']
+    )
+    expect(sent).toBe('compare [图片 1] with [图片 2]\n\n图片 1: /tmp/a.png\n图片 2: /tmp/b.png')
+    expect(stripImageManifest(sent)).toBe('compare [图片 1] with [图片 2]')
+  })
+
+  it('strips manifest paths that contain spaces', () => {
+    const dir = '/Users/x/.agent-studio/tasks/t 1/clipboard'
+    const sent = serializeDraftForSend(
+      'see',
+      [`${dir}/my shot.png`],
+      [`${dir}/my shot.png`, `${dir}/second image 2.png`]
+    )
+    expect(stripImageManifest(sent)).toBe('see')
+  })
+
+  it('never eats mid-message or single-newline 图片 N: lines', () => {
+    expect(stripImageManifest('see 图片 1: foo for details')).toBe('see 图片 1: foo for details')
+    expect(stripImageManifest('图片 1: foo\n\nbar')).toBe('图片 1: foo\n\nbar')
+    expect(stripImageManifest('note\n图片 1: foo')).toBe('note\n图片 1: foo')
+    expect(stripImageManifest('图片 1: foo\n\nbar\n\n图片 1: /tmp/a.png')).toBe(
+      '图片 1: foo\n\nbar'
+    )
+    expect(stripImageManifest('plain text')).toBe('plain text')
   })
 })
 
