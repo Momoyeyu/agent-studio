@@ -3,6 +3,7 @@ import {
   buildMentionSections,
   flattenMentionSections,
   MAX_FILE_RESULTS,
+  MAX_FOLDER_RESULTS,
   MAX_NODE_RESULTS,
   type MentionSources,
   mentionTargetOf,
@@ -38,6 +39,7 @@ const node = (
 const sources = (overrides: Partial<MentionSources> = {}): MentionSources => ({
   nodes: [node('n-1', 'Router A'), node('n-2', 'Dev-Lead'), node('n-3', 'QA-Lead')],
   currentNodeId: 'n-2',
+  dirs: ['src', 'src/renderer/src', 'src/kernel', 'docs'],
   files: ['src/renderer/src/App.tsx', 'src/kernel/index.ts', 'docs/Router A notes.md'],
   attachments: [
     { filePath: '/tmp/shot.png', name: 'shot.png' },
@@ -199,12 +201,32 @@ describe('buildMentionSections', () => {
     expect(byName.Crashed).toEqual(['exited', '异常'])
   })
 
-  it('drops empty sections and caps node and file result counts', () => {
+  it('lists folders ahead of files on a query and omits them on an empty query', () => {
+    expect(buildMentionSections('', sources()).map((s) => s.kind)).toEqual(['node', 'image'])
+    const sections = buildMentionSections('renderer', sources())
+    expect(sections.map((s) => s.kind)).toEqual(['folder', 'file'])
+    expect(sections[0]?.title).toBe('文件夹')
+    expect(sections[0]?.items).toEqual([
+      {
+        kind: 'folder',
+        target: { kind: 'folder', path: 'src/renderer/src' },
+        path: 'src/renderer/src',
+        indices: [4, 5, 6, 7, 8, 9, 10, 11],
+      },
+    ])
+  })
+
+  it('drops empty sections and caps node, folder and file result counts', () => {
     const manyNodes = Array.from({ length: 20 }, (_, i) => node(`n-${i}`, `Worker ${i}`))
+    const manyDirs = Array.from({ length: 20 }, (_, i) => `src/worker-${i}`)
     const manyFiles = Array.from({ length: 40 }, (_, i) => `src/worker-${i}.ts`)
-    const sections = buildMentionSections('worker', sources({ nodes: manyNodes, files: manyFiles }))
+    const sections = buildMentionSections(
+      'worker',
+      sources({ nodes: manyNodes, dirs: manyDirs, files: manyFiles })
+    )
     const byKind = Object.fromEntries(sections.map((s) => [s.kind, s.items.length]))
     expect(byKind.node).toBe(MAX_NODE_RESULTS)
+    expect(byKind.folder).toBe(MAX_FOLDER_RESULTS)
     expect(byKind.file).toBe(MAX_FILE_RESULTS)
     expect(byKind.image).toBeUndefined()
   })

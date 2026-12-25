@@ -1,4 +1,4 @@
-import { Bot, FileText, Image as ImageIcon } from 'lucide-react'
+import { Bot, FileText, Folder, Image as ImageIcon } from 'lucide-react'
 import { cn, StatusDot, Tooltip } from '@/ui'
 import {
   REFERENCE_CHIP_CLASS,
@@ -24,6 +24,7 @@ const REFERENCE_ICONS = {
   image: ImageIcon,
   node: Bot,
   file: FileText,
+  folder: Folder,
 } as const
 
 export const ReferenceIcon = ({
@@ -114,11 +115,12 @@ export const ReferencePreview = ({
   if (target.kind === 'node') {
     return <NodePreview label={display.label} entry={entry} missing={display.missing} />
   }
-  if (target.kind === 'file') {
+  if (target.kind === 'file' || target.kind === 'folder') {
+    const path = target.kind === 'folder' ? `${target.path}/` : target.path
     return (
       <div className="flex items-start gap-1.5">
-        <ReferenceIcon kind="file" size={13} className="mt-[2px] shrink-0" />
-        <span className="font-mono text-[11.5px] break-all">{target.path}</span>
+        <ReferenceIcon kind={target.kind} size={13} className="mt-[2px] shrink-0" />
+        <span className="font-mono text-[11.5px] break-all">{path}</span>
       </div>
     )
   }

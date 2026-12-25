@@ -13,7 +13,7 @@ import {
 } from './composer-preview.ts'
 import { useRichComposer } from './use-rich-composer.ts'
 
-const REFERENCE_KINDS = ['node', 'file', 'image'] as const
+const REFERENCE_KINDS = ['node', 'file', 'folder', 'image'] as const
 
 const ChipHoverPreview = ({
   hovered,

@@ -33,6 +33,7 @@ const items = flattenMentionSections(
       },
     ],
     currentNodeId: 'n-2',
+    dirs: [],
     files: [],
     attachments: [],
   })

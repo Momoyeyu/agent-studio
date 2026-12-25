@@ -106,7 +106,7 @@ export const useRichComposer = ({
   const taskNodes = useTaskNodeDirectory(taskId)
   const editable = !disabled && !readOnly
   const pickerOpen = editable && !dismissed && triggerQuery !== null
-  const files = useNodeFiles(nodeId, pickerOpen)
+  const { files, dirs } = useNodeFiles(nodeId, pickerOpen)
 
   const resolveDisplay = useCallback((target: ReferenceTarget) => {
     const ids = attachmentsRef.current.map((attachment) => attachment.filePath)
@@ -242,11 +242,12 @@ export const useRichComposer = ({
         ? buildMentionSections(triggerQuery, {
             nodes: taskNodes,
             currentNodeId: nodeId,
+            dirs,
             files,
             attachments: attachments.map((a) => ({ filePath: a.filePath, name: a.name })),
           })
         : [],
-    [attachments, files, nodeId, pickerOpen, taskNodes, triggerQuery]
+    [attachments, dirs, files, nodeId, pickerOpen, taskNodes, triggerQuery]
   )
   const items = useMemo(() => flattenMentionSections(sections), [sections])
   const clampedIndex = items.length > 0 ? Math.min(activeIndex, items.length - 1) : 0
@@ -372,7 +373,7 @@ export const useRichComposer = ({
       sections,
       items,
       activeIndex: clampedIndex,
-      showFileHint: pickerOpen && triggerQuery === '' && files.length > 0,
+      showFileHint: pickerOpen && triggerQuery === '' && (files.length > 0 || dirs.length > 0),
       setActiveIndex,
       select: selectMention,
     },

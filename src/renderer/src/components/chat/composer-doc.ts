@@ -27,7 +27,9 @@ const isValidTarget = (value: unknown): value is ReferenceTarget => {
       typeof candidate.fallbackName === 'string'
     )
   }
-  if (candidate.kind === 'file') return typeof candidate.path === 'string' && candidate.path !== ''
+  if (candidate.kind === 'file' || candidate.kind === 'folder') {
+    return typeof candidate.path === 'string' && candidate.path !== ''
+  }
   if (candidate.kind === 'image') {
     const idOk = candidate.attachmentId === null || typeof candidate.attachmentId === 'string'
     const index = candidate.index
@@ -111,8 +113,8 @@ export const decodeClipboardPayload = (raw: string): ComposerSegment[] | null =>
 export { REFERENCE_CLIPBOARD_MIME }
 
 /**
- * Builds the outgoing `StudioMessage.body`. Node and file sentinels travel verbatim; image chips
- * collapse to the existing `[图片 N]` + manifest wire format. Unattached image chips are dropped.
+ * Builds the outgoing `StudioMessage.body`. Node, file, and folder sentinels travel verbatim; image
+ * chips collapse to the existing `[图片 N]` + manifest wire format. Unattached image chips are dropped.
  */
 export const serializeDraftForSend = (
   wire: string,
