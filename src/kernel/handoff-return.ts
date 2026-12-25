@@ -166,6 +166,11 @@ const assertPredecessorCli = async (host: HandoffReturnHost, plan: ReturnPlan): 
       startupCommand: null,
       presets: host.db.listPresets(),
       cwd: plan.source.cwd,
+      existingNode: {
+        preset_id: plan.source.preset_id,
+        startup_command: null,
+        segmentBasePresetId: plan.previous.base_preset_id ?? plan.previous.preset_id,
+      },
     })
   } catch (error) {
     const { install_hint: hint } = readRpcErrorFields(error)
