@@ -50,7 +50,7 @@ Archive a task from its row to hide it from both lists. **Undo** restores it imm
 
 A lead can use `studio recruit` to give each worker a directory or an isolated Git worktree. For example, one team can test a checkout fix while another starts work on search. Use `studio recruit --root` to add a peer team. Nodes with children become leaders automatically.
 
-Leaders inspect work with `studio peek`, answer routine prompts with `studio respond`, and redirect a busy worker with `studio interrupt`. Use `studio tasks` to see what needs attention in other tasks.
+Leaders inspect work with `studio peek`, answer routine prompts with `studio respond`, and redirect a busy worker with `studio interrupt`. Use `studio tasks` to see what needs attention in other tasks. With `studio commands` and `studio command`, a lead can also discover and set a descendant’s native model, reasoning effort (Claude Code, Codex), or Swarm mode (Kimi Code)—or send a guarded slash command straight to its CLI.
 
 ```text
 ◆ product-team          # leader: aligns on goals, reviews diffs, makes the calls
@@ -63,7 +63,7 @@ Leaders inspect work with `studio peek`, answer routine prompts with `studio res
 
 In Chat view, your prompts stay in right-aligned bubbles while other agents' dispatches and reports arrive as left-aligned cards—click any sender to jump straight to that node—and messages sent by the current agent appear as a lightweight delivery strip (queued / delivered / failed).
 
-Large teams stay light: selecting a dormant or exited node resumes its session automatically (without re-launching a node that just failed during the same visit), and a single **Restart** button in the header and context menu replaces the old Start/Stop pair—restarting in place with the same CLI, permission mode, and session. Reopening the app wakes nodes on demand when you select or message them instead of launching every historical node at once, and fully idle background nodes auto-sleep after ~10 minutes by default (configurable in Settings, with per-node **Keep Awake** / `保持唤醒`). A node never auto-sleeps while it has an unsent draft, a running background command, or a pending interaction.
+Large teams stay light: selecting a dormant or exited node resumes its session automatically (without re-launching a node that just failed during the same visit), and a single **Restart** button in the header and context menu replaces the old Start/Stop pair—restarting in place with the same CLI, permission mode, and session. Reopening the app wakes nodes on demand when you select or message them instead of launching every historical node at once, and fully idle background nodes auto-sleep after ~10 minutes by default (configurable in Settings, with per-node **Keep Awake** / `保持唤醒`). A node never auto-sleeps while it has an unsent draft, a running background command, or a pending interaction. Sleeping and stopped nodes show the same gray stopped status across the sidebar, task rollups, `@` picker, and hover cards, and still wake when you select or message them.
 
 ## 2. Read Key Reports across a project
 
@@ -97,18 +97,31 @@ Switch between **Chat** and **Terminal** with `Cmd/Ctrl+Shift+J`. Chat groups to
 
 Select a line range in **Diff** to annotate changes and send the review to an agent. Drafts survive restarts. Git commits and pull requests use a separate action that asks for confirmation.
 
+Type `@` in the composer to search agents, folders, files, and attached images in one picker and insert an explicit reference chip. Chips stay bound to their node or path—following renames, flagging deleted targets, and surviving copy and paste—while plain typed `@name` stays plain text. Each node’s menu also includes a native command panel for checking its CLI launch options and sending slash commands.
+
+<table>
+  <tr>
+    <td width="50%"><img src="./assets/readme/mention-picker.png" alt="Kimi agent with the Swarm header badge and the unified @ picker listing folders, files, and an attached image" width="100%" /></td>
+    <td width="50%"><img src="./assets/readme/native-commands.png" alt="Native command panel showing a Claude Code node's --model and --effort launch options and guarded slash commands" width="100%" /></td>
+  </tr>
+  <tr>
+    <td><sub><strong>Unified <code>@</code> picker</strong> — folders, files, images, and agents in one menu; Kimi nodes show their <code>Swarm</code> state in the header.</sub></td>
+    <td><sub><strong>Native commands</strong> — inspect per-node launch options and send guarded slash commands without leaving Studio.</sub></td>
+  </tr>
+</table>
+
 <table>
   <tr>
     <td width="50%"><img src="./assets/readme/chat-takeover.png" alt="Chat view with a structured conversation timeline and an inline live terminal permission card" width="100%" /></td>
     <td width="50%"><img src="./assets/readme/diff-review.png" alt="Read-only Diff drawer with line-level review annotations ready to send back to the agent" width="100%" /></td>
   </tr>
   <tr>
-    <td><sub><strong>Chat | Terminal</strong> — answer permission prompts in an inline terminal card, and write in a live Markdown composer with <code>@</code> image references.</sub></td>
+    <td><sub><strong>Chat | Terminal</strong> — answer permission prompts in an inline terminal card, and write in a live Markdown composer with <code>@</code> reference chips for agents, folders, files, and images.</sub></td>
     <td><sub><strong>Diff review</strong> — select lines in the read-only Diff drawer and send annotations straight back to the agent.</sub></td>
   </tr>
 </table>
 
-Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`studio alias add`), or any shell command—each in its own native session with native keys and permission modes intact.
+Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`studio alias add`), or any shell command—each in its own native session with native keys, permission modes, and supported launch options (`--model`, `--effort`, `--swarm`) intact. A confirmed `/model` switch is saved as the node’s launch model and applied on every restart and resume.
 
 <table align="center">
   <tr>
@@ -132,7 +145,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`stu
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS 12+ (Apple Silicon) — v0.8.13**. Open `Agent-Studio-0.8.13-arm64.dmg` (52.7 MiB / 55.3 MB) and drag **Agent Studio** into **Applications**. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
+- **macOS 12+ (Apple Silicon) — v0.9.5**. Open `Agent-Studio-0.9.5-arm64.dmg` (55.8 MiB / 58.5 MB) and launch **Agent Studio Installer** to install into **Applications**. Quit a running copy with `Cmd+Q` first—the installer never force-quits it and continues automatically once it exits. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
 - **Windows 11 (x64)**. [v0.6.3](https://github.com/Momoyeyu/agent-studio/releases/tag/v0.6.3) is the latest Windows installer. The features described here target the current macOS release.
 
 **From source** requires Node.js 24+, pnpm 10+, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).

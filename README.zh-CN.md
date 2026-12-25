@@ -50,7 +50,7 @@
 
 上层 Agent 可通过 `studio recruit` 为每名成员指定工作目录或独立的 Git worktree。一支团队验证结账流程时，另一支可以着手改进搜索。用 `studio recruit --root` 可新增并行的顶层团队。任何拥有下级的节点都会自动成为 leader。
 
-用 `studio peek` 查看进度，`studio respond` 回应常规交互，`studio interrupt` 调整正在进行的工作，`studio tasks` 查看其他任务中的待处理事项。
+用 `studio peek` 查看进度，`studio respond` 回应常规交互，`studio interrupt` 调整正在进行的工作，`studio tasks` 查看其他任务中的待处理事项。配合 `studio commands` 和 `studio command`，上层 Agent 还能发现并设置下级节点的原生模型、推理强度（Claude Code、Codex）或 Swarm 模式（Kimi Code），或直接向它的 CLI 发送受保护的原生斜杠命令。
 
 ```text
 ◆ product-team          # leader：对齐目标、审查代码，只拍板关键取舍
@@ -63,7 +63,7 @@
 
 对话里一眼分清谁在说话：你的指令在右侧气泡，其他 Agent 的派活和汇报在左侧卡片（点名字直达该节点），当前 Agent 发出的消息则显示为轻量投递条（排队 / 已送达 / 失败）。
 
-几十人的大团队也能低耗常驻：选中休眠或已退出的节点即自动恢复其原会话（同一次访问不会重复拉起刚异常退出的节点）；顶栏与右键菜单以单个「重启」按钮替代原启动 / 停止按钮，原地重启并保持原 CLI、权限模式与会话。重开 App 不再一次性拉起全部历史节点，被选中或收到消息时按需唤醒；完全空闲的后台节点默认闲置约 10 分钟自动休眠（可在设置中调整时长，也可为单个节点开启「保持唤醒」）。有未发送草稿、后台命令仍在运行或待处理交互时绝不休眠。
+几十人的大团队也能低耗常驻：选中休眠或已退出的节点即自动恢复其原会话（同一次访问不会重复拉起刚异常退出的节点）；顶栏与右键菜单以单个「重启」按钮替代原启动 / 停止按钮，原地重启并保持原 CLI、权限模式与会话。重开 App 不再一次性拉起全部历史节点，被选中或收到消息时按需唤醒；完全空闲的后台节点默认闲置约 10 分钟自动休眠（可在设置中调整时长，也可为单个节点开启「保持唤醒」）。有未发送草稿、后台命令仍在运行或待处理交互时绝不休眠。休眠与已停止的节点在侧栏、任务汇总、`@` 选择器和悬停卡片中统一显示为灰色「已停止」，点选或发消息仍会照常唤醒。
 
 ## 2. 跨任务查看关键汇报
 
@@ -97,18 +97,31 @@ Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可�
 
 在「变更」抽屉选中代码行，写下批注，一次发给 Agent。草稿会在重启后恢复。提交和创建 PR 有单独的确认入口。
 
+在输入框里敲 `@`，一个选择器就能搜到 Agent、文件夹、文件和已附加的图片，选中后插入显式引用标签。标签绑定的是节点或路径本身——改名自动跟随、目标失效会标出、复制粘贴完整保留；直接手打 `@名字` 则保持纯文本，不会被自动转换。节点菜单里还新增了原生命令面板，可查看该 CLI 的启动选项并发送斜杠命令。
+
+<table>
+  <tr>
+    <td width="50%"><img src="./assets/readme/mention-picker.png" alt="Kimi 节点顶栏显示 Swarm 状态，统一 @ 选择器列出文件夹、文件和已附加图片" width="100%" /></td>
+    <td width="50%"><img src="./assets/readme/native-commands.png" alt="原生命令面板展示 Claude Code 节点的 --model 与 --effort 启动选项及受保护的斜杠命令" width="100%" /></td>
+  </tr>
+  <tr>
+    <td><sub><strong>统一 <code>@</code> 选择器</strong> — 文件夹、文件、图片和 Agent 同栏搜索；Kimi 节点顶栏直接显示 <code>Swarm</code> 状态。</sub></td>
+    <td><sub><strong>原生命令</strong> — 查看节点级启动选项，直接发送受保护的斜杠命令，不必离开 Studio。</sub></td>
+  </tr>
+</table>
+
 <table>
   <tr>
     <td width="50%"><img src="./assets/readme/chat-takeover.png" alt="对话视图：结构化会话时间线搭配内嵌实时终端授权卡片" width="100%" /></td>
     <td width="50%"><img src="./assets/readme/diff-review.png" alt="只读 Diff 抽屉：圈选代码行添加批注，一键发回给 Agent" width="100%" /></td>
   </tr>
   <tr>
-    <td><sub><strong>对话 | 终端</strong> — 在内嵌终端卡片里即点即答权限请求；输入框即时渲染 Markdown，支持 <code>@</code> 图片引用。</sub></td>
+    <td><sub><strong>对话 | 终端</strong> — 在内嵌终端卡片里即点即答权限请求；输入框即时渲染 Markdown，支持用 <code>@</code> 插入 Agent、文件夹、文件和图片引用标签。</sub></td>
     <td><sub><strong>Diff 审阅</strong> — 在只读 Diff 抽屉里圈选代码行写批注，一键发回给 Agent 修改。</sub></td>
   </tr>
 </table>
 
-直接驱动你已经在用的 CLI——内置 7 个公开预设，也支持自定义包装命令别名（`studio alias add`）或任意 Shell 指令；每个节点运行各自的原生会话，各家快捷键与权限模式原样保留。
+直接驱动你已经在用的 CLI——内置 7 个公开预设，也支持自定义包装命令别名（`studio alias add`）或任意 Shell 指令；每个节点运行各自的原生会话，各家快捷键、权限模式以及受支持的启动选项（`--model`、`--effort`、`--swarm`）原样保留。在 CLI 里确认生效的 `/model` 切换会保存为该节点的启动模型，重启与恢复会话时一律沿用。
 
 <table align="center">
   <tr>
@@ -132,7 +145,7 @@ Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可�
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS 12 及以上（Apple Silicon）v0.8.13**。打开 `Agent-Studio-0.8.13-arm64.dmg`（52.7 MiB / 55.3 MB），把 **Agent Studio** 拖入「应用程序」。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
+- **macOS 12 及以上（Apple Silicon）v0.9.5**。打开 `Agent-Studio-0.9.5-arm64.dmg`（55.8 MiB / 58.5 MB），运行 **Agent Studio Installer** 安装到「应用程序」。若旧版正在运行，请先用 `Cmd+Q` 退出——安装器不会强制结束进程，退出后会自动继续安装。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
 - **Windows 11（x64）**。最新 Windows 安装包是 [v0.6.3](https://github.com/Momoyeyu/agent-studio/releases/tag/v0.6.3)。本页新功能以当前 macOS 版为准。
 
 **从源码运行**需要 Node.js 24+、pnpm 10+、Rust 和 [Tauri 开发环境](https://v2.tauri.app/start/prerequisites/)。
