@@ -1,4 +1,3 @@
-import type { NodeStatus } from '../../../../shared/types.ts'
 import {
   type FileReference,
   type ImageReference,
@@ -7,7 +6,8 @@ import {
   type ReferenceKind,
   type ReferenceTarget,
 } from '../../reference-tokens.ts'
-import type { NodeDirectoryEntry } from '../../store-node-directory.ts'
+import { type NodeDirectoryEntry, nodePresenceOf } from '../../store-node-directory.ts'
+import type { NodePresenceInput } from '../../workspace-badges.ts'
 import {
   compareLex,
   type MentionMatch,
@@ -25,7 +25,7 @@ export type MentionItem =
       kind: 'node'
       target: NodeReference
       name: string
-      status: NodeStatus
+      presence: NodePresenceInput
       isCurrent: boolean
       indices: readonly number[]
     }
@@ -87,7 +87,7 @@ const nodeItems = (query: string, sources: MentionSources): MentionItem[] => {
     kind: 'node',
     target: { kind: 'node', nodeId: item.id, fallbackName: item.name },
     name: item.name,
-    status: item.status,
+    presence: nodePresenceOf(item),
     isCurrent: item.id === sources.currentNodeId,
     indices: match.indices,
   }))

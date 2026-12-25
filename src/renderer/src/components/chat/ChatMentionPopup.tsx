@@ -2,7 +2,8 @@ import { Fragment, useLayoutEffect, useRef } from 'react'
 import { cn, StatusDot } from '@/ui'
 import { fileBaseName, referenceIdentity } from '../../reference-tokens.ts'
 import { scrollRowIntoView } from '../../scroll-row-into-view.ts'
-import { NODE_STATUS_LABELS, ReferenceIcon } from '../ReferenceChip.tsx'
+import { formatCompactNodeStatusLabel, resolveNodeDotStatus } from '../../workspace-badges.ts'
+import { ReferenceIcon } from '../ReferenceChip.tsx'
 import type { MentionItem, MentionSection } from './mention-items.ts'
 import { splitHighlightRuns } from './mention-search.ts'
 import { useClipboardImagePreview } from './use-clipboard-preview.ts'
@@ -81,8 +82,8 @@ const MentionRowContent = ({ item }: { item: MentionItem }) => {
           </span>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-faint">
-          <StatusDot status={item.status} size="sm" />
-          {NODE_STATUS_LABELS[item.status]}
+          <StatusDot status={resolveNodeDotStatus(item.presence)} size="sm" />
+          {formatCompactNodeStatusLabel(item.presence)}
         </span>
       </>
     )

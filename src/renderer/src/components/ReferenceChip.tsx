@@ -1,6 +1,5 @@
 import { Bot, FileText, Image as ImageIcon } from 'lucide-react'
 import { cn, StatusDot, Tooltip } from '@/ui'
-import type { NodeStatus } from '../../../shared/types.ts'
 import {
   REFERENCE_CHIP_CLASS,
   REFERENCE_CHIP_INVALID_CLASS,
@@ -13,7 +12,12 @@ import {
   referenceDataAttributes,
 } from '../reference-tokens.ts'
 import { formatReportTimestamp } from '../reports-types.ts'
-import { type NodeDirectoryEntry, useNodeDirectoryEntry } from '../store-node-directory.ts'
+import {
+  type NodeDirectoryEntry,
+  nodePresenceOf,
+  useNodeDirectoryEntry,
+} from '../store-node-directory.ts'
+import { formatCompactNodeStatusLabel, resolveNodeDotStatus } from '../workspace-badges.ts'
 import { useClipboardImagePreview } from './chat/use-clipboard-preview.ts'
 
 const REFERENCE_ICONS = {
@@ -21,14 +25,6 @@ const REFERENCE_ICONS = {
   node: Bot,
   file: FileText,
 } as const
-
-export const NODE_STATUS_LABELS: Record<NodeStatus, string> = {
-  running: '运行中',
-  starting: '启动中',
-  idle: '空闲',
-  exited: '已退出',
-  stopped: '已停止',
-}
 
 export const ReferenceIcon = ({
   kind,
@@ -41,6 +37,16 @@ export const ReferenceIcon = ({
 }) => {
   const Icon = REFERENCE_ICONS[kind]
   return <Icon size={size} strokeWidth={1.75} aria-hidden="true" className={className} />
+}
+
+const NodePresenceStatus = ({ entry }: { entry: NodeDirectoryEntry }) => {
+  const presence = nodePresenceOf(entry)
+  return (
+    <>
+      <StatusDot status={resolveNodeDotStatus(presence)} size="sm" />
+      <span>{formatCompactNodeStatusLabel(presence)}</span>
+    </>
+  )
 }
 
 const NodePreview = ({
@@ -59,8 +65,7 @@ const NodePreview = ({
     </div>
     {entry ? (
       <div className="flex items-center gap-1.5 text-[11.5px] opacity-80">
-        <StatusDot status={entry.status} size="sm" />
-        <span>{NODE_STATUS_LABELS[entry.status]}</span>
+        <NodePresenceStatus entry={entry} />
         {entry.lastActiveAt !== null && (
           <>
             <span aria-hidden="true">·</span>
