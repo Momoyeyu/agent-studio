@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ChatSessionSegment, ChatSessionSegmentKind } from '../shared/chat-types.ts'
+import { PUBLIC_CLI_CAPABILITIES, resolvePresetFallbackBrand } from '../shared/presets.ts'
 
 export interface SegmentRow {
   id: string
@@ -186,6 +187,18 @@ export const latestSegment = (db: DatabaseSync, nodeId: string): ChatSessionSegm
   return row ? toSegment(row) : null
 }
 
+/** Newest segment whose `base_preset_id ?? preset_id` still names a built-in CLI. */
+export const latestResolvableSegmentBrand = (db: DatabaseSync, nodeId: string): string | null => {
+  const segments = listSessionSegments(db, nodeId)
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index]
+    if (!segment) continue
+    const brand = resolvePresetFallbackBrand([], segment.base_preset_id ?? segment.preset_id)
+    if (PUBLIC_CLI_CAPABILITIES[brand]) return brand
+  }
+  return null
+}
+
 export const getSessionSegment = (
   db: DatabaseSync,
   segmentId: string
@@ -196,11 +209,14 @@ export const getSessionSegment = (
   return row ? toSegment(row) : null
 }
 
-const presetBaseId = (db: DatabaseSync, presetId: string): string | null => {
+const presetBaseId = (db: DatabaseSync, nodeId: string, presetId: string): string | null => {
   const row = db.prepare('SELECT base_preset_id FROM command_presets WHERE id = ?').get(presetId) as
     | { base_preset_id?: string | null }
     | undefined
-  return row?.base_preset_id ?? null
+  if (row) return row.base_preset_id ?? null
+  // Deleted alias: inherit the node's last known built-in brand so the new segment never poisons it.
+  if (presetId !== 'custom') return latestResolvableSegmentBrand(db, nodeId)
+  return null
 }
 
 export const closeSegment = (
@@ -241,7 +257,7 @@ export const insertSegment = (
     seq: Number(seqRow.next_seq),
     kind: input.kind,
     preset_id: node.preset_id,
-    base_preset_id: presetBaseId(db, node.preset_id),
+    base_preset_id: presetBaseId(db, node.id, node.preset_id),
     session_id: input.sessionId,
     cwd: node.cwd,
     from_preset_id: input.fromPresetId ?? null,

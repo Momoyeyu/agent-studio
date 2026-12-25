@@ -5,7 +5,7 @@ import {
 } from '../shared/presets.ts'
 import type { AgentNode, CommandPreset, PresetCapabilities } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { latestSegment } from './db-session-segments.ts'
+import { latestResolvableSegmentBrand } from './db-session-segments.ts'
 
 export interface PresetMetadata {
   preset: CommandPreset | null
@@ -82,9 +82,8 @@ export interface NodePresetRef {
 const segmentBaseOf = (db: StudioDb, node: NodePresetRef): string | null => {
   if (node.segmentBasePresetId !== undefined) return node.segmentBasePresetId
   if (node.resolved_brand) return node.resolved_brand
-  const segment = node.id ? latestSegment(db.db, node.id) : null
-  // Builtin presets record `base_preset_id: null`, so their own `preset_id` is the brand.
-  return segment ? (segment.base_preset_id ?? segment.preset_id) : null
+  if (!node.id || node.preset_id === 'custom') return null
+  return latestResolvableSegmentBrand(db.db, node.id)
 }
 
 /**
@@ -119,7 +118,7 @@ export const resolveNodePreset = (
 export const degradedNodeBrand = (db: StudioDb, node: AgentNode): string | null => {
   if (!node.preset_id || node.preset_id === 'custom' || db.getPreset(node.preset_id)) return null
   const brand = resolvePresetFallbackBrand(db.listPresets(), node.preset_id, {
-    segmentBasePresetId: latestSegment(db.db, node.id)?.base_preset_id ?? null,
+    segmentBasePresetId: latestResolvableSegmentBrand(db.db, node.id),
     startupCommand: node.startup_command,
   })
   return brand === node.preset_id ? null : brand
