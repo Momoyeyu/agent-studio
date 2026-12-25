@@ -3,7 +3,7 @@ import { CliAvailability } from './cli-availability.ts'
 import { CliInstaller, type CliInstallerDeps } from './cli-installer.ts'
 import type { StudioDb } from './db.ts'
 import { discoverUserPath } from './paths.ts'
-import { resolvePreset } from './presets.ts'
+import { resolveNodePreset, resolvePreset } from './preset-resolution.ts'
 
 export interface CliAvailabilityHost {
   db: StudioDb
@@ -61,6 +61,20 @@ export const reprobePresetsInBackground = (host: CliAvailabilityHost): void => {
     .catch(() => undefined)
 }
 
+const resolveProbePreset = (
+  db: StudioDb,
+  input: {
+    presetId: string
+    startupCommand: string | null
+    presets: CommandPreset[]
+    existingNode?: Pick<AgentNode, 'id' | 'preset_id' | 'startup_command'>
+  }
+): CommandPreset | null => {
+  if (input.startupCommand) return input.presets.find((p) => p.id === input.presetId) ?? null
+  if (input.existingNode) return resolveNodePreset(db, input.existingNode, input.presets).preset
+  return resolvePreset(db, input.presetId, input.presets).preset
+}
+
 export const assertCliLaunchable = async (
   cliAvailability: CliAvailability | undefined,
   db: StudioDb,
@@ -69,12 +83,11 @@ export const assertCliLaunchable = async (
     startupCommand: string | null
     presets: CommandPreset[]
     cwd?: string
+    existingNode?: Pick<AgentNode, 'id' | 'preset_id' | 'startup_command'>
   }
 ): Promise<void> => {
   if (!cliAvailability) return
-  const preset = input.startupCommand
-    ? (input.presets.find((p) => p.id === input.presetId) ?? null)
-    : resolvePreset(db, input.presetId, input.presets).preset
+  const preset = resolveProbePreset(db, input)
   await cliAvailability.assertNodeCliInstalled({
     preset,
     startupCommand: input.startupCommand,
@@ -95,6 +108,7 @@ export const assertExistingNodeCliLaunchable = (
     startupCommand: node.startup_command?.trim() || null,
     presets: db.listPresets(),
     cwd: node.cwd,
+    existingNode: node,
   })
 
 export interface CliInstallerHost {

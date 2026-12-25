@@ -308,6 +308,7 @@ export const OrgTreeNode = memo(function OrgTreeNode({
                 presetId={node.preset_id}
                 presets={controller.presets}
                 startupCommand={node.startup_command}
+                fallbackBrand={node.resolved_brand}
                 size={19}
               />
             }

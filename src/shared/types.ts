@@ -107,6 +107,9 @@ export interface AgentNode extends NodeWorktreeFields, NativeLaunchOptions {
   role: NodeRole
   emoji: string | null
   preset_id: string
+  // Derived by the kernel at presentation time when `preset_id` is no longer in `command_presets`;
+  // never persisted to SQLite.
+  resolved_brand?: string | null
   model: string | null
   detected_model?: string | null
   detected_model_source?: DetectedModelSource | null

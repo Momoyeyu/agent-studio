@@ -150,7 +150,12 @@ export const NativeCommandsDialog = ({
   const [line, setLine] = useState('')
   const [pending, setPending] = useState<PendingCommand | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const brand = native.catalog?.brand ?? resolvePresetBrand(presets, node.preset_id)
+  const brand =
+    native.catalog?.brand ??
+    resolvePresetBrand(presets, node.preset_id, {
+      segmentBasePresetId: node.resolved_brand,
+      startupCommand: node.startup_command,
+    })
   const command = line.trim()
   const focusInput = () => requestAnimationFrame(() => inputRef.current?.focus())
 

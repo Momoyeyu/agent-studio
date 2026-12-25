@@ -2,7 +2,7 @@ import type { AgentNode, UpdateNodeSettingsInput } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { assertModelSaveAllowed } from './model-validation.ts'
 import { nextLaunchOptions, presetBrand, validateNativeLaunch } from './native-launch.ts'
-import { resolvePreset } from './presets.ts'
+import { resolvePreset } from './preset-resolution.ts'
 import type { StudioService } from './service.ts'
 
 const optionalTrimmed = (value: string | null | undefined): string | null | undefined =>

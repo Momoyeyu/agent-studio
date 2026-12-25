@@ -121,7 +121,7 @@ Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可�
   </tr>
 </table>
 
-直接驱动你已经在用的 CLI——内置 7 个公开预设，也支持自定义包装命令别名（`studio alias add`）或任意 Shell 指令；每个节点运行各自的原生会话，各家快捷键、权限模式以及受支持的启动选项（`--model`、`--effort`、`--swarm`）原样保留。在 CLI 里确认生效的 `/model` 切换会保存为该节点的启动模型，重启与恢复会话时一律沿用。
+直接驱动你已经在用的 CLI——内置 7 个公开预设，也支持在设置中配置自定义包装命令别名，或任意 Shell 指令；每个节点运行各自的原生会话，各家快捷键、权限模式以及受支持的启动选项（`--model`、`--effort`、`--swarm`）原样保留。在 CLI 里确认生效的 `/model` 切换会保存为该节点的启动模型，重启与恢复会话时一律沿用。
 
 <table align="center">
   <tr>
@@ -214,7 +214,6 @@ pnpm exec tauri dev
 | `studio command <target> [--allow-persistent] (/command [args...] \| --stdin)` | 给下级节点发送一条原生命令。Studio 选项放在命令前，用 `--stdin` 可保留原文。可能保存默认值的命令需要 `--allow-persistent`。退出码 3 表示等待选择。 |
 | `studio move <target> --parent <new-parent> \| --root` | 调整节点/子树父子层级或提升为顶层节点（别名：`reparent`）；同级排序参数已移除，侧栏按字母序稳定排列 |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | 管理节点生命周期（`restart` 保持原 CLI、权限模式与会话）；旧版 `stop` 子命令已移除，请改用 `studio restart` 或由空闲自动休眠接管 |
-| `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | 注册继承基础 CLI 能力的自定义包装命令别名 |
 | `studio skill install` | 安装或同步全局 `/agent-studio` Skill |
 
 ---

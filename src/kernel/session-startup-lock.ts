@@ -7,7 +7,7 @@ import {
 import { inferPresetFromStartupCommand } from '../shared/presets.ts'
 import type { AgentNode, ResolvedLaunch } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
-import { resolvePreset } from './presets.ts'
+import { resolveNodePreset } from './preset-resolution.ts'
 import type { LiveNodeLookup } from './pty-types.ts'
 import { RESUME_IN_PLACE_BRANDS, STARTUP_SESSION_BIND_WINDOW_MS } from './session-arbitration.ts'
 import { normalizePathKey } from './session-capture/fs.ts'
@@ -43,7 +43,7 @@ export const syncStartupCommandSessionId = (
   const caps =
     inferPresetFromStartupCommand(presets, command).capabilities ??
     (node.preset_id && node.preset_id !== 'custom'
-      ? resolvePreset(db, node.preset_id, presets).capabilities
+      ? resolveNodePreset(db, node, presets).capabilities
       : null)
   if (!caps?.resume_args) return null
   const synced = syncCommandSessionId(command, sessionId, caps.resume_args)

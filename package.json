@@ -1,6 +1,6 @@
 {
   "name": "agent-studio",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "private": true,
   "license": "MIT",
   "description": "AI-native hierarchical agent workspace for desktop",

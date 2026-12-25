@@ -135,7 +135,11 @@ const useNodeLaunchConfig = (node: AgentNode, presets: CommandPreset[]) =>
     model: node.model ?? '',
     startupCommand: node.startup_command ?? '',
     nativeFor: (presetId) =>
-      resolvePresetBrand(presets, presetId) === resolvePresetBrand(presets, node.preset_id)
+      resolvePresetBrand(presets, presetId) ===
+      resolvePresetBrand(presets, node.preset_id, {
+        segmentBasePresetId: node.resolved_brand,
+        startupCommand: node.startup_command,
+      })
         ? nativeDraftOf(node)
         : DEFAULT_NATIVE_DRAFT,
   })
