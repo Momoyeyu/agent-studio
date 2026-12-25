@@ -11,12 +11,14 @@ export const NodeSettingsLaunchFields = ({
   presets,
   config,
   catalog,
+  swarmNotice,
   onPresetChange,
   onOpenPresetSettings,
 }: {
   presets: CommandPreset[]
   config: ReturnType<typeof useLaunchConfig>
   catalog: NativeCatalog | null
+  swarmNotice?: React.ReactNode
   onPresetChange: () => void
   onOpenPresetSettings?: () => void
 }) => {
@@ -69,6 +71,7 @@ export const NodeSettingsLaunchFields = ({
         disabled={config.usingCustomCommand}
         catalog={catalog}
       />
+      {swarmNotice}
     </div>
   )
 }

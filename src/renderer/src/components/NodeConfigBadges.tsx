@@ -1,10 +1,14 @@
-import { ChevronDown, GitBranch, Link2, TriangleAlert } from 'lucide-react'
+import { ChevronDown, GitBranch, Link2, TriangleAlert, Waypoints } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Badge, cn, useCopy } from '@/ui'
 import type { NodeModelSource } from '../../../shared/node-config.ts'
 import { formatShortSessionId } from '../../../shared/presets.ts'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../shared/types.ts'
-import { resolveModelBadgeSummary } from '../node-settings-form.ts'
+import {
+  resolveModelBadgeSummary,
+  resolveSwarmBadge,
+  type SwarmBadgeState,
+} from '../node-settings-form.ts'
 import { describeSessionIssue } from '../session-issue.ts'
 import { ModelPickerPopover } from './ModelPickerPopover.tsx'
 import { formatWorktreeBranchLabel } from './worktree-ui.ts'
@@ -59,6 +63,25 @@ const SessionBadge = ({
     </Badge>
   )
 
+const SwarmBadge = ({
+  badge,
+  surface,
+}: {
+  badge: SwarmBadgeState
+  surface: 'fill-1' | 'fill-2'
+}) => (
+  <Badge
+    tone={badge.enabled ? 'accent' : 'neutral'}
+    surface={surface}
+    title={badge.tooltip}
+    data-tauri-drag-region="false"
+    className={cn('@max-[760px]:hidden', !badge.enabled && 'text-faint')}
+  >
+    <Waypoints size={11} strokeWidth={1.75} aria-hidden="true" />
+    {badge.label}
+  </Badge>
+)
+
 export const NodeConfigBadges = ({
   node,
   preset,
@@ -82,6 +105,7 @@ export const NodeConfigBadges = ({
   const summary = resolveModelBadgeSummary(node, preset, presets)
   const config = summary.display
   const sessionId = config.sessionId
+  const swarmBadge = resolveSwarmBadge(node, preset, presets)
   const worktreeBranch = node.worktree_branch?.trim() || ''
   const pillSurface = surface === 'fill-2' ? 'bg-fill-2' : 'bg-fill-1'
   const modelClass = cn(
@@ -126,6 +150,7 @@ export const NodeConfigBadges = ({
       >
         {config.modeLabel}
       </span>
+      {swarmBadge && <SwarmBadge badge={swarmBadge} surface={surface} />}
       {worktreeBranch && (
         <button
           type="button"

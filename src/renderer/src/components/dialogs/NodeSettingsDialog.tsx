@@ -1,6 +1,6 @@
-import { Coffee, RotateCw } from 'lucide-react'
+import { RotateCw } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
-import { Button, Field, Input, Modal, Switch } from '@/ui'
+import { Button, Modal } from '@/ui'
 import type { AgentNode, CommandPreset, NodeInteractionState } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
 import { extractCommandModel, useModelMismatchWarning } from '../../model-warning.ts'
@@ -23,73 +23,40 @@ import { CliInstallErrorAlert, useLaunchError } from '../PresetInstallHint.tsx'
 import { useImeFormGuard } from '../use-ime-composition-guard.ts'
 import { useLaunchConfig } from './LaunchConfigFields.tsx'
 import { useNodeCatalog } from './NativeLaunchFields.tsx'
+import { IdentityFields, KeepAwakeField } from './NodeSettingsIdentityFields.tsx'
 import { NodeSettingsInfo } from './NodeSettingsInfo.tsx'
 import { NodeSettingsLaunchFields } from './NodeSettingsLaunchFields.tsx'
 import { StartupCommandSection } from './StartupCommandSection.tsx'
+import { NodeSettingsSwarmNotice } from './SwarmSessionNotice.tsx'
 
-const IdentityFields = ({
-  nameId,
-  emojiId,
-  name,
-  emoji,
-  onNameChange,
-  onEmojiChange,
-}: {
-  nameId: string
-  emojiId: string
-  name: string
-  emoji: string
-  onNameChange: (value: string) => void
-  onEmojiChange: (value: string) => void
-}) => (
-  <div className="grid grid-cols-[1fr_128px] gap-3.5">
-    <Field label="节点名称" htmlFor={nameId} required>
-      <Input
-        id={nameId}
-        value={name}
-        placeholder="worker"
-        onChange={(e) => onNameChange(e.target.value)}
-      />
-    </Field>
-    <Field label="Emoji" htmlFor={emojiId}>
-      <Input
-        id={emojiId}
-        value={emoji}
-        placeholder="可选"
-        maxLength={8}
-        onChange={(e) => onEmojiChange(e.target.value)}
-      />
-    </Field>
-  </div>
-)
-
-const KeepAwakeField = ({
+const StartupSection = ({
   id,
-  checked,
-  disabled,
-  onChange,
+  config,
+  commandHasModel,
+  modelWarning,
 }: {
   id: string
-  checked: boolean
-  disabled: boolean
-  onChange: (checked: boolean) => void
+  config: ReturnType<typeof useLaunchConfig>
+  commandHasModel: boolean
+  modelWarning: string | null
 }) => (
-  <div className="flex items-center justify-between gap-4 rounded-[var(--as-radius-md)] border border-line bg-fill-1/50 px-3.5 py-2.5">
-    <label
-      htmlFor={id}
-      className="flex cursor-default items-center gap-2 text-[13px] font-medium text-ink select-none"
-    >
-      <Coffee size={15} strokeWidth={1.75} aria-hidden="true" className="text-muted" />
-      保持唤醒
-    </label>
-    <Switch
+  <>
+    <StartupCommandSection
       id={id}
-      data-testid="node-keep-awake"
-      checked={checked}
-      disabled={disabled}
-      onCheckedChange={onChange}
+      preset={config.selectedPreset}
+      value={config.startupCommand}
+      onChange={config.setStartupCommand}
     />
-  </div>
+    {commandHasModel && (
+      <p className="-mt-1 text-[12px] text-muted">
+        启动指令中已指定模型，每次启动都会覆盖会话内切换
+      </p>
+    )}
+    <ModelMismatchWarning message={modelWarning} className="-mt-2" />
+    <p className="rounded-[var(--as-radius-sm)] bg-fill-1/70 px-3 py-2 text-[12px] leading-relaxed text-muted">
+      默认配置将在下次启动、重启或接力时生效；终端中确认生效的 /model 也会保存为默认模型。
+    </p>
+  </>
 )
 
 const NodeSettingsFooter = ({
@@ -250,9 +217,25 @@ const useNodeSettingsForm = (
     canSave: Boolean(name.trim()),
     restartBlocked: config.presetInstallBlocked,
     launchChanged: currentPatch ? hasLaunchConfigChanges(node, currentPatch) : false,
+    swarmChange: currentPatch?.swarm,
     save,
     handleRestartApply,
   }
+}
+
+const useStartupModelCheck = (
+  config: ReturnType<typeof useLaunchConfig>,
+  presets: CommandPreset[]
+) => {
+  const commandHasModel = startupCommandSpecifiesModel(
+    config.startupCommand,
+    config.selectedPreset?.base_preset_id ?? config.selectedPreset?.id ?? ''
+  )
+  const startupModel = useMemo(
+    () => extractCommandModel(config.startupCommand, config.presetId, presets),
+    [config.startupCommand, config.presetId, presets]
+  )
+  return { commandHasModel, warning: useModelMismatchWarning(config.presetId, startupModel) }
 }
 
 export const NodeSettingsDialog = ({
@@ -281,15 +264,7 @@ export const NodeSettingsDialog = ({
   const catalog = useNodeCatalog(node)
   const form = useNodeSettingsForm(node, interaction, config, onClose, onSubmit)
   const ime = useImeFormGuard()
-  const commandHasModel = startupCommandSpecifiesModel(
-    config.startupCommand,
-    config.selectedPreset?.base_preset_id ?? config.selectedPreset?.id ?? ''
-  )
-  const startupModel = useMemo(
-    () => extractCommandModel(config.startupCommand, config.presetId, presets),
-    [config.startupCommand, config.presetId, presets]
-  )
-  const startupModelWarning = useModelMismatchWarning(config.presetId, startupModel)
+  const startupCheck = useStartupModelCheck(config, presets)
 
   return (
     <Modal
@@ -343,27 +318,28 @@ export const NodeSettingsDialog = ({
           presets={presets}
           config={config}
           catalog={catalog}
+          swarmNotice={
+            <NodeSettingsSwarmNotice
+              node={node}
+              presets={presets}
+              config={config}
+              swarmChange={form.swarmChange}
+              interaction={interaction}
+              onOpenTerminal={onClose}
+            />
+          }
           onPresetChange={form.clearError}
           onOpenPresetSettings={closeAndOpenPresetSettings(
             closeDialogIfIdle(form.busy, onClose),
             onOpenPresetSettings
           )}
         />
-        <StartupCommandSection
+        <StartupSection
           id={startupCmdId}
-          preset={config.selectedPreset}
-          value={config.startupCommand}
-          onChange={config.setStartupCommand}
+          config={config}
+          commandHasModel={startupCheck.commandHasModel}
+          modelWarning={startupCheck.warning}
         />
-        {commandHasModel && (
-          <p className="-mt-1 text-[12px] text-muted">
-            启动指令中已指定模型，每次启动都会覆盖会话内切换
-          </p>
-        )}
-        <ModelMismatchWarning message={startupModelWarning} className="-mt-2" />
-        <p className="rounded-[var(--as-radius-sm)] bg-fill-1/70 px-3 py-2 text-[12px] leading-relaxed text-muted">
-          默认配置将在下次启动、重启或接力时生效；终端中确认生效的 /model 也会保存为默认模型。
-        </p>
         <CliInstallErrorAlert message={form.error} installHint={form.installHint} />
       </form>
     </Modal>
