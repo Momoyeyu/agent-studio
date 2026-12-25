@@ -107,6 +107,7 @@ describe('listFilesInDirectory', () => {
         'tracked.txt',
         'untracked.md',
       ],
+      dirs: ['src', 'src/deep'],
       truncated: false,
       source: 'git',
     })
@@ -127,12 +128,14 @@ describe('listFilesInDirectory', () => {
     const rootResult = await listFilesInDirectory(repo)
     expect(rootResult.source).toBe('git')
     expect(rootResult.files).toEqual(['sub/a.txt', 'sub/deep/b.txt', 'top.txt'])
+    expect(rootResult.dirs).toEqual(['sub', 'sub/deep'])
     expect(rootResult.files.some((f) => f.endsWith('/'))).toBe(false)
     expect(new Set(rootResult.files).size).toBe(rootResult.files.length)
 
     const subResult = await listFilesInDirectory(join(repo, 'sub'))
     expect(subResult).toEqual({
       files: ['a.txt', 'deep/b.txt'],
+      dirs: ['deep'],
       truncated: false,
       source: 'git',
     })
@@ -174,6 +177,7 @@ describe('listFilesInDirectory', () => {
     const result = await listFilesInDirectory(dir)
     expect(result).toEqual({
       files: ['.env', 'a.txt', 'src/nested/b.ts'],
+      dirs: ['src', 'src/nested'],
       truncated: false,
       source: 'walk',
     })
@@ -183,7 +187,7 @@ describe('listFilesInDirectory', () => {
     const dir = makeTempDir('studio-listfiles-missing-')
     const filePath = join(dir, 'plain.txt')
     writeFileSync(filePath, 'x\n')
-    const empty: NodeFileListResult = { files: [], truncated: false, source: 'walk' }
+    const empty: NodeFileListResult = { files: [], dirs: [], truncated: false, source: 'walk' }
 
     expect(await listFilesInDirectory(join(dir, 'does-not-exist'))).toEqual(empty)
     expect(await listFilesInDirectory('')).toEqual(empty)
@@ -197,7 +201,7 @@ describe('listFilesInDirectory', () => {
     git(repo, 'add', '.')
 
     const capped = await listFilesInDirectory(repo, { maxFiles: 2 })
-    expect(capped).toEqual({ files: ['a.txt', 'b.txt'], truncated: true, source: 'git' })
+    expect(capped).toEqual({ files: ['a.txt', 'b.txt'], dirs: [], truncated: true, source: 'git' })
 
     const exact = await listFilesInDirectory(repo, { maxFiles: 4 })
     expect(exact.truncated).toBe(false)
@@ -218,7 +222,7 @@ describe('listFilesInDirectory', () => {
     git(repo, 'add', '.')
 
     const capped = await listFilesInDirectory(repo, { maxPathBytes: 10 })
-    expect(capped).toEqual({ files: ['aaaa.txt'], truncated: true, source: 'git' })
+    expect(capped).toEqual({ files: ['aaaa.txt'], dirs: [], truncated: true, source: 'git' })
     expect(MAX_NODE_FILES).toBe(20_000)
     expect(MAX_NODE_PATH_BYTES).toBe(1536 * 1024)
   })
@@ -281,7 +285,7 @@ describe('node.listFiles RPC route', () => {
     await expect(rpc('node.listFiles', { node_id: 'n-missing' })).rejects.toThrow()
 
     const result = (await rpc('node.listFiles', { node_id: root.id })) as NodeFileListResult
-    expect(result).toEqual({ files: ['hello.ts'], truncated: false, source: 'git' })
+    expect(result).toEqual({ files: ['hello.ts'], dirs: [], truncated: false, source: 'git' })
 
     writeFile(repo, 'added.ts')
     const cached = (await rpc('node.listFiles', { node_id: root.id })) as NodeFileListResult
@@ -295,6 +299,6 @@ describe('node.listFiles RPC route', () => {
 
     db.db.prepare('UPDATE nodes SET cwd = ? WHERE id = ?').run(join(repo, 'gone'), root.id)
     const missing = (await rpc('node.listFiles', { node_id: root.id })) as NodeFileListResult
-    expect(missing).toEqual({ files: [], truncated: false, source: 'walk' })
+    expect(missing).toEqual({ files: [], dirs: [], truncated: false, source: 'walk' })
   })
 })
