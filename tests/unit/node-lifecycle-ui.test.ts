@@ -6,9 +6,14 @@ import {
 import { describeSessionIssue } from '../../src/renderer/src/session-issue.ts'
 import { isNodeLiveStatus } from '../../src/renderer/src/store-events.ts'
 import {
+  getNodeDirectorySnapshot,
+  nodePresenceOf,
+  rememberNodeDirectory,
+  resetNodeDirectory,
+} from '../../src/renderer/src/store-node-directory.ts'
+import {
+  formatCompactNodeStatusLabel,
   formatNodeStatusLabel,
-  isNodeDormant,
-  isNodeWakeable,
   resolveNodeDotStatus,
   resolveNodePresence,
   summarizeTaskAttention,
@@ -30,7 +35,7 @@ const node = (overrides: Partial<AgentNode> = {}): AgentNode =>
     ...overrides,
   }) as AgentNode
 
-describe('0.7.9 node logical presence vs physical PTY residency', () => {
+describe('node presence across sidebar, aggregates, @ picker and chip hover', () => {
   it('keeps isNodeLiveStatus strictly physical so terminal attach never mistakes dormancy for a live PTY', () => {
     expect(isNodeLiveStatus(node({ status: 'idle' }))).toBe(true)
     expect(isNodeLiveStatus(node({ status: 'running' }))).toBe(true)
@@ -40,46 +45,44 @@ describe('0.7.9 node logical presence vs physical PTY residency', () => {
     expect(isNodeLiveStatus(undefined)).toBe(false)
   })
 
-  it('treats dormant non-resident nodes without user_stopped=1 as online with a normal green idle dot', () => {
+  it('shows dormant non-resident nodes as offline gray regardless of user_stopped', () => {
     for (const dormant of [
       node({ status: 'stopped', user_stopped: 0 }),
       node({ status: 'stopped' }),
       node({ status: 'exited', exit_code: 0, user_stopped: 0 }),
       node({ status: 'exited', exit_code: 143 }),
     ]) {
-      expect(resolveNodePresence(dormant)).toBe('online')
-      expect(resolveNodeDotStatus(dormant)).toBe('idle')
-      expect(formatNodeStatusLabel(dormant)).toBe('空闲（休眠，发消息即唤醒）')
-      expect(isNodeDormant(dormant)).toBe(true)
-      expect(isNodeWakeable(dormant)).toBe(true)
+      expect(resolveNodePresence(dormant)).toBe('offline')
+      expect(resolveNodeDotStatus(dormant)).toBe('stopped')
+      expect(formatNodeStatusLabel(dormant)).toBe('已停止')
+      expect(formatCompactNodeStatusLabel(dormant)).toBe('已停止')
     }
   })
 
-  it('keeps resident idle indistinguishable in dot color from dormant online', () => {
+  it('keeps PTY-resident idle green and distinct from dormant gray', () => {
     const resident = node({ status: 'idle', user_stopped: 0 })
     expect(resolveNodePresence(resident)).toBe('online')
     expect(resolveNodeDotStatus(resident)).toBe('idle')
-    expect(resolveNodeDotStatus(resident)).toBe(
+    expect(formatNodeStatusLabel(resident)).toBe('空闲')
+    expect(formatCompactNodeStatusLabel(resident)).toBe('空闲')
+    expect(resolveNodeDotStatus(resident)).not.toBe(
       resolveNodeDotStatus(node({ status: 'stopped', user_stopped: 0 }))
     )
-    expect(formatNodeStatusLabel(resident)).toBe('空闲')
-    expect(isNodeDormant(resident)).toBe(false)
   })
 
-  it('marks only explicit user_stopped=1 as offline gray while still wakeable by human input', () => {
+  it('marks explicit user_stopped=1 as offline gray with the same label as dormant', () => {
     for (const status of ['stopped', 'exited'] as const) {
       const stopped = node({ status, exit_code: 0, user_stopped: 1 })
       expect(resolveNodePresence(stopped)).toBe('offline')
       expect(resolveNodeDotStatus(stopped)).toBe('stopped')
       expect(formatNodeStatusLabel(stopped)).toBe('已停止')
-      expect(isNodeDormant(stopped)).toBe(false)
-      expect(isNodeWakeable(stopped)).toBe(true)
+      expect(formatCompactNodeStatusLabel(stopped)).toBe('已停止')
     }
   })
 
   it('surfaces starting, running, session_issue faults and abnormal exits as distinct states', () => {
     expect(resolveNodeDotStatus(node({ status: 'starting', user_stopped: 0 }))).toBe('starting')
-    expect(isNodeWakeable(node({ status: 'starting' }))).toBe(false)
+    expect(formatNodeStatusLabel(node({ status: 'starting' }))).toBe('启动中')
     expect(resolveNodeDotStatus(node({ status: 'running' }))).toBe('running')
     expect(formatNodeStatusLabel(node({ status: 'running' }))).toBe('运行中')
 
@@ -87,8 +90,7 @@ describe('0.7.9 node logical presence vs physical PTY residency', () => {
     expect(resolveNodePresence(spawnFault)).toBe('fault')
     expect(resolveNodeDotStatus(spawnFault)).toBe('exited')
     expect(formatNodeStatusLabel(spawnFault)).toBe('启动失败')
-    expect(isNodeWakeable(spawnFault)).toBe(false)
-    expect(isNodeDormant(spawnFault)).toBe(false)
+    expect(formatCompactNodeStatusLabel(spawnFault)).toBe('异常')
 
     expect(formatNodeStatusLabel(node({ session_issue: 'owner_conflict' }))).toBe('会话归属冲突')
     expect(formatNodeStatusLabel(node({ session_issue: 'missing_transcript' }))).toBe(
@@ -99,9 +101,10 @@ describe('0.7.9 node logical presence vs physical PTY residency', () => {
     expect(resolveNodePresence(crashed)).toBe('fault')
     expect(resolveNodeDotStatus(crashed)).toBe('exited')
     expect(formatNodeStatusLabel(crashed)).toBe('异常退出（退出码 1）')
+    expect(formatCompactNodeStatusLabel(crashed)).toBe('异常')
   })
 
-  it('counts dormant online nodes as idle (not offline) and spawn_fault as exited in task summaries', () => {
+  it('counts dormant and user-stopped nodes as offline and spawn_fault as exited in task summaries', () => {
     const summary = summarizeTaskAttention(
       [
         node({ id: 'd1', status: 'stopped', user_stopped: 0 }),
@@ -112,10 +115,54 @@ describe('0.7.9 node logical presence vs physical PTY residency', () => {
       {},
       0
     )
-    expect(summary.idle).toBe(2)
-    expect(summary.offline).toBe(1)
+    expect(summary.idle).toBe(0)
+    expect(summary.offline).toBe(3)
     expect(summary.exited).toBe(1)
     expect(summary.running).toBe(0)
+  })
+
+  it('resolves directory entries (for @ popup and chip hover) to the same dot status as the sidebar', () => {
+    const nodes = [
+      node({ id: 'n-dormant', status: 'stopped', user_stopped: 0 }),
+      node({ id: 'n-fault', status: 'stopped', session_issue: 'spawn_fault' }),
+      node({ id: 'n-crash', status: 'exited', exit_code: 137 }),
+      node({ id: 'n-idle', status: 'idle' }),
+    ]
+    rememberNodeDirectory(nodes)
+    try {
+      const byId = getNodeDirectorySnapshot().byId
+      for (const source of nodes) {
+        const entry = byId.get(source.id)
+        expect(entry).toBeDefined()
+        const presence = nodePresenceOf(entry!)
+        expect(resolveNodeDotStatus(presence)).toBe(resolveNodeDotStatus(source))
+      }
+      expect(resolveNodeDotStatus(nodePresenceOf(byId.get('n-dormant')!))).toBe('stopped')
+      expect(formatCompactNodeStatusLabel(nodePresenceOf(byId.get('n-dormant')!))).toBe('已停止')
+      expect(resolveNodeDotStatus(nodePresenceOf(byId.get('n-fault')!))).toBe('exited')
+      expect(formatCompactNodeStatusLabel(nodePresenceOf(byId.get('n-fault')!))).toBe('异常')
+      expect(resolveNodeDotStatus(nodePresenceOf(byId.get('n-crash')!))).toBe('exited')
+      expect(resolveNodeDotStatus(nodePresenceOf(byId.get('n-idle')!))).toBe('idle')
+    } finally {
+      resetNodeDirectory()
+    }
+  })
+
+  it('replaces a directory entry when only session_issue or exit_code changes', () => {
+    const base = node({ id: 'n-x', status: 'exited', exit_code: 0 })
+    rememberNodeDirectory([base])
+    const clean = getNodeDirectorySnapshot().byId.get('n-x')
+    expect(resolveNodeDotStatus(nodePresenceOf(clean!))).toBe('stopped')
+
+    rememberNodeDirectory([{ ...base, exit_code: 1 }])
+    const crashed = getNodeDirectorySnapshot().byId.get('n-x')
+    expect(crashed).not.toBe(clean)
+    expect(resolveNodeDotStatus(nodePresenceOf(crashed!))).toBe('exited')
+
+    rememberNodeDirectory([{ ...base, status: 'stopped', session_issue: 'owner_conflict' }])
+    const faulted = getNodeDirectorySnapshot().byId.get('n-x')
+    expect(resolveNodeDotStatus(nodePresenceOf(faulted!))).toBe('exited')
+    resetNodeDirectory()
   })
 })
 

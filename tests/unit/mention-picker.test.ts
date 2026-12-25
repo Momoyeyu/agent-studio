@@ -15,13 +15,24 @@ import {
   splitHighlightRuns,
 } from '../../src/renderer/src/components/chat/mention-search.ts'
 import type { NodeDirectoryEntry } from '../../src/renderer/src/store-node-directory.ts'
+import {
+  formatCompactNodeStatusLabel,
+  resolveNodeDotStatus,
+} from '../../src/renderer/src/workspace-badges.ts'
 
-const node = (id: string, name: string): NodeDirectoryEntry => ({
+const node = (
+  id: string,
+  name: string,
+  overrides: Partial<NodeDirectoryEntry> = {}
+): NodeDirectoryEntry => ({
   id,
   taskId: 'task-1',
   name,
   status: 'idle',
+  sessionIssue: null,
+  exitCode: null,
   lastActiveAt: 1_700_000_000_000,
+  ...overrides,
 })
 
 const sources = (overrides: Partial<MentionSources> = {}): MentionSources => ({
@@ -164,6 +175,28 @@ describe('buildMentionSections', () => {
       flat.some((item) => item.kind === 'image' && item.filePath === '/tmp/router-diagram.png')
     ).toBe(true)
     expect(mentionTargetOf(flat[0]!)).toEqual(flat[0]!.target)
+  })
+
+  it('carries fault and dormant presence so @ rows match the sidebar dot', () => {
+    const sections = buildMentionSections('', {
+      ...sources(),
+      nodes: [
+        node('n-dormant', 'Sleeper', { status: 'stopped' }),
+        node('n-fault', 'Broken', { status: 'stopped', sessionIssue: 'spawn_fault' }),
+        node('n-crash', 'Crashed', { status: 'exited', exitCode: 1 }),
+      ],
+    })
+    const byName = Object.fromEntries(
+      flattenMentionSections(sections).map((item) => [
+        item.kind === 'node' ? item.name : '',
+        item.kind === 'node'
+          ? [resolveNodeDotStatus(item.presence), formatCompactNodeStatusLabel(item.presence)]
+          : null,
+      ])
+    )
+    expect(byName.Sleeper).toEqual(['stopped', '已停止'])
+    expect(byName.Broken).toEqual(['exited', '异常'])
+    expect(byName.Crashed).toEqual(['exited', '异常'])
   })
 
   it('drops empty sections and caps node and file result counts', () => {

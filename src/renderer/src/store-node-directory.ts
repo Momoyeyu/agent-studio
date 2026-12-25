@@ -1,13 +1,22 @@
 import { useSyncExternalStore } from 'react'
-import type { AgentNode } from '../../shared/types.ts'
+import type { AgentNode, SessionIssue } from '../../shared/types.ts'
+import type { NodePresenceInput } from './workspace-badges.ts'
 
 export interface NodeDirectoryEntry {
   id: string
   taskId: string
   name: string
   status: AgentNode['status']
+  sessionIssue: SessionIssue | null
+  exitCode: number | null
   lastActiveAt: number | null
 }
+
+export const nodePresenceOf = (entry: NodeDirectoryEntry): NodePresenceInput => ({
+  status: entry.status,
+  session_issue: entry.sessionIssue,
+  exit_code: entry.exitCode,
+})
 
 export interface NodeDirectorySnapshot {
   /** False until the first snapshot lands, so chips do not flash "deleted" during boot. */
@@ -32,6 +41,8 @@ const sameEntry = (a: NodeDirectoryEntry | undefined, b: NodeDirectoryEntry): bo
     a &&
       a.name === b.name &&
       a.status === b.status &&
+      a.sessionIssue === b.sessionIssue &&
+      a.exitCode === b.exitCode &&
       a.lastActiveAt === b.lastActiveAt &&
       a.taskId === b.taskId
   )
@@ -53,23 +64,16 @@ export const rememberNodeDirectory = (nodes: readonly AgentNode[]): void => {
 
   for (const node of nodes) {
     const previous = snapshot.byId.get(node.id)
-    const entry: NodeDirectoryEntry =
-      previous &&
-      sameEntry(previous, {
-        id: node.id,
-        taskId: node.task_id,
-        name: node.name,
-        status: node.status,
-        lastActiveAt: node.last_active_at,
-      })
-        ? previous
-        : {
-            id: node.id,
-            taskId: node.task_id,
-            name: node.name,
-            status: node.status,
-            lastActiveAt: node.last_active_at,
-          }
+    const next: NodeDirectoryEntry = {
+      id: node.id,
+      taskId: node.task_id,
+      name: node.name,
+      status: node.status,
+      sessionIssue: node.session_issue ?? null,
+      exitCode: node.exit_code ?? null,
+      lastActiveAt: node.last_active_at,
+    }
+    const entry = previous && sameEntry(previous, next) ? previous : next
     if (entry !== previous) changed = true
     byId.set(node.id, entry)
     const bucket = taskBuckets.get(node.task_id)
