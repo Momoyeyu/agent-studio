@@ -228,8 +228,8 @@ const tryParseEmphasis = (text: string, i: number, depth: number): InlineMatch |
   return plainMatch(marker, i + markerLen)
 }
 
-// Only canonical sentinels (`@[node:...]`, `@[file:...]`, `[图片 N]`) become chips; plain typed
-// `@worker` or `@src/main.ts` stays ordinary text in every rendered surface.
+// Only canonical sentinels (`@[node:...]`, `@[file:...]`, `@[folder:...]`, `[图片 N]`) become
+// chips; plain typed `@worker` or `@src/main.ts` stays ordinary text in every rendered surface.
 const tryParseReference = (text: string, i: number, _depth: number): InlineMatch | null => {
   const ref = matchReferenceToken(text, i)
   if (!ref) return null

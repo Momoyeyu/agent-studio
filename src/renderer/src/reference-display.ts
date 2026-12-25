@@ -29,7 +29,9 @@ export const resolveReferenceDisplay = (
     const resolved = nodeReferenceLabel(target, entry?.name)
     return { label: resolved.label, missing: resolved.missing && hydrated }
   }
-  if (target.kind === 'file') return { label: fileBaseName(target.path), missing: false }
+  if (target.kind === 'file' || target.kind === 'folder') {
+    return { label: fileBaseName(target.path), missing: false }
+  }
   const index = target.index
   const missing = imageCount !== undefined && (index < 1 || index > imageCount)
   return { label: imageRefLabel(index), missing }
@@ -48,7 +50,9 @@ export const resolveComposerChipDisplay = (
   if (target.kind === 'node') {
     return resolveReferenceDisplay(target, directory.byId.get(target.nodeId), directory.hydrated)
   }
-  if (target.kind === 'file') return { label: fileBaseName(target.path), missing: false }
+  if (target.kind === 'file' || target.kind === 'folder') {
+    return { label: fileBaseName(target.path), missing: false }
+  }
   // Legacy `[图片 N]` chips (pasted from a sent bubble) carry no attachment id, so they stay valid.
   if (!target.attachmentId) return { label: imageRefLabel(target.index), missing: false }
   const index = resolveImageIndex(target, attachmentIds)

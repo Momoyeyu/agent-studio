@@ -1,5 +1,6 @@
 import {
   type FileReference,
+  type FolderReference,
   type ImageReference,
   imageRefLabel,
   type NodeReference,
@@ -17,6 +18,7 @@ import {
 } from './mention-search.ts'
 
 export const MAX_NODE_RESULTS = 8
+export const MAX_FOLDER_RESULTS = 8
 export const MAX_FILE_RESULTS = 12
 export const MAX_IMAGE_RESULTS = 6
 
@@ -27,6 +29,12 @@ export type MentionItem =
       name: string
       presence: NodePresenceInput
       isCurrent: boolean
+      indices: readonly number[]
+    }
+  | {
+      kind: 'folder'
+      target: FolderReference
+      path: string
       indices: readonly number[]
     }
   | {
@@ -58,6 +66,7 @@ export interface MentionAttachment {
 export interface MentionSources {
   nodes: readonly NodeDirectoryEntry[]
   currentNodeId: string
+  dirs: readonly string[]
   files: readonly string[]
   attachments: readonly MentionAttachment[]
 }
@@ -93,10 +102,15 @@ const nodeItems = (query: string, sources: MentionSources): MentionItem[] => {
   }))
 }
 
-const fileItems = (query: string, files: readonly string[]): MentionItem[] => {
+const pathItems = (
+  kind: 'file' | 'folder',
+  query: string,
+  paths: readonly string[],
+  limit: number
+): MentionItem[] => {
   if (!query) return []
   const scored: { path: string; match: MentionMatch }[] = []
-  for (const path of files) {
+  for (const path of paths) {
     const match = matchFilePath(query, path)
     if (match) scored.push({ path, match })
   }
@@ -105,12 +119,12 @@ const fileItems = (query: string, files: readonly string[]): MentionItem[] => {
     if (a.path.length !== b.path.length) return a.path.length - b.path.length
     return compareLex(a.path, b.path)
   })
-  return scored.slice(0, MAX_FILE_RESULTS).map(({ path, match }) => ({
-    kind: 'file',
-    target: { kind: 'file', path },
-    path,
-    indices: match.indices,
-  }))
+  return scored.slice(0, limit).map(({ path, match }) => {
+    if (kind === 'folder') {
+      return { kind: 'folder', target: { kind: 'folder', path }, path, indices: match.indices }
+    }
+    return { kind: 'file', target: { kind: 'file', path }, path, indices: match.indices }
+  })
 }
 
 const imageItems = (query: string, attachments: readonly MentionAttachment[]): MentionItem[] => {
@@ -139,14 +153,23 @@ const imageItems = (query: string, attachments: readonly MentionAttachment[]): M
 }
 
 /**
- * Builds the unified `@` picker sections. With an empty query, files are omitted (a 20k-file repo
- * has no useful "first 12"); nodes and attached images are listed immediately.
+ * Builds the unified `@` picker sections. With an empty query, folders and files are omitted (a
+ * 20k-file repo has no useful "first 12"); nodes and attached images are listed immediately.
  */
 export const buildMentionSections = (query: string, sources: MentionSources): MentionSection[] => {
   const trimmed = query.trim()
   const sections: MentionSection[] = [
     { kind: 'node', title: '节点', items: nodeItems(trimmed, sources) },
-    { kind: 'file', title: '文件', items: fileItems(trimmed, sources.files) },
+    {
+      kind: 'folder',
+      title: '文件夹',
+      items: pathItems('folder', trimmed, sources.dirs, MAX_FOLDER_RESULTS),
+    },
+    {
+      kind: 'file',
+      title: '文件',
+      items: pathItems('file', trimmed, sources.files, MAX_FILE_RESULTS),
+    },
     { kind: 'image', title: '图片', items: imageItems(trimmed, sources.attachments) },
   ]
   return sections.filter((section) => section.items.length > 0)

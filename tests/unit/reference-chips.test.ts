@@ -34,10 +34,12 @@ import type { AgentNode } from '../../src/shared/types.ts'
 
 const NODE_REF: ReferenceTarget = { kind: 'node', nodeId: 'n-05679eff', fallbackName: 'Dev-Lead' }
 const FILE_REF: ReferenceTarget = { kind: 'file', path: 'src/renderer/src/App.tsx' }
+const FOLDER_REF: ReferenceTarget = { kind: 'folder', path: 'src/renderer/src/components' }
 const IMAGE_REF: ReferenceTarget = { kind: 'image', attachmentId: '/tmp/a.png', index: 1 }
 
 // Typed-by-hand text that must stay plain text in the composer, sent bubble and report alike.
-const PLAIN_MENTIONS = '@worker @src/main.ts @foo a@b.com \\@node @[unknown] @[node:]'
+const PLAIN_MENTIONS =
+  '@worker @src/main.ts @src/renderer/ @foo a@b.com \\@node @[unknown] @[node:]'
 
 const collectReferences = (nodes: readonly MarkdownInline[]): ReferenceTarget[] => {
   const found: ReferenceTarget[] = []
@@ -59,10 +61,11 @@ const makeNode = (overrides: Partial<AgentNode> & Pick<AgentNode, 'id' | 'name'>
   }) as AgentNode
 
 describe('structured reference wire grammar', () => {
-  it('round-trips node, file and image sentinels through format and parse', () => {
+  it('round-trips node, file, folder and image sentinels through format and parse', () => {
     const targets: ReferenceTarget[] = [
       { kind: 'node', nodeId: 'n-1', fallbackName: 'Router "A" \\ lead' },
       { kind: 'file', path: 'src/my "quoted"/文件 name.ts' },
+      { kind: 'folder', path: 'src/my "quoted"/目录 name' },
       { kind: 'image', attachmentId: '/tmp/shot 1.png', index: 2 },
     ]
     for (const target of targets) {
@@ -93,7 +96,49 @@ describe('structured reference wire grammar', () => {
     expect(parseReferenceTokens(PLAIN_MENTIONS)).toEqual([])
     expect(matchReferenceToken('@worker', 0)).toBeNull()
     expect(matchReferenceToken('@src/main.ts', 0)).toBeNull()
+    expect(matchReferenceToken('@src/renderer/', 0)).toBeNull()
+    expect(matchReferenceToken('@[folder:""]', 0)).toBeNull()
     expect(matchReferenceToken('@[node:bad id "x"]', 0)).toBeNull()
+  })
+})
+
+describe('folder reference sentinels', () => {
+  it('formats the canonical @[folder:"<path>"] wire form and parses it back verbatim', () => {
+    const raw = '@[folder:"src/renderer/src/components"]'
+    expect(formatReferenceToken(FOLDER_REF)).toBe(raw)
+    expect(parseReferenceTokens(`看看${raw}里的组件`)).toEqual([
+      { target: FOLDER_REF, raw, start: 2, end: 2 + raw.length },
+    ])
+  })
+
+  it('keeps folder and file chips on the same path distinct', () => {
+    const sameFile: ReferenceTarget = { kind: 'file', path: 'src/shared' }
+    const sameFolder: ReferenceTarget = { kind: 'folder', path: 'src/shared' }
+    expect(referenceIdentity(sameFolder)).toBe('folder:src/shared')
+    expect(referenceIdentity(sameFile)).toBe('file:src/shared')
+    expect(isSameReference(sameFolder, sameFile)).toBe(false)
+    expect(matchReferenceToken('@[folder:"src/shared"', 0)).toBeNull()
+    expect(parseReferenceTokens('@[file:"src/shared"] @[folder:"src/shared"]')).toHaveLength(2)
+  })
+
+  it('renders folder sentinels as chips with their basename and never marks them missing', () => {
+    expect(collectReferences(parseInline(formatReferenceToken(FOLDER_REF)))).toEqual([FOLDER_REF])
+    expect(resolveComposerChipDisplay(FOLDER_REF, getNodeDirectorySnapshot(), [])).toEqual({
+      label: 'components',
+      missing: false,
+    })
+  })
+
+  it('sends folder sentinels verbatim and round-trips them through the clipboard', () => {
+    const wire = `review ${formatReferenceToken(FOLDER_REF)} and ${formatReferenceToken(FILE_REF)}`
+    expect(serializeDraftForSend(wire, [], [])).toBe(wire)
+
+    const segments = parseComposerWire(wire)
+    expect(decodeClipboardPayload(encodeClipboardPayload(segments))).toEqual(segments)
+
+    const html = segmentsToClipboardHtml(segments, () => ({ label: 'components', missing: false }))
+    expect(html).toContain(`${REF_DATA_ATTR}="folder"`)
+    expect(html).toContain('data-as-ref-id="src/renderer/src/components"')
   })
 })
 
@@ -120,7 +165,7 @@ describe('plain-text negative contract across composer, sent bubble and report',
 
 describe('reference DOM data attributes', () => {
   it('round-trips every target kind through data attributes', () => {
-    for (const target of [NODE_REF, FILE_REF, IMAGE_REF]) {
+    for (const target of [NODE_REF, FILE_REF, FOLDER_REF, IMAGE_REF]) {
       const attrs = referenceDataAttributes(target)
       expect(attrs[REF_DATA_ATTR]).toBe(target.kind)
       expect(readReferenceDataAttributes((name) => attrs[name] ?? null)).toEqual(target)

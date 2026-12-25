@@ -35,7 +35,7 @@ const HighlightedText = ({
   </span>
 )
 
-const FileRowLabel = ({ path, indices }: { path: string; indices: readonly number[] }) => {
+const PathRowLabel = ({ path, indices }: { path: string; indices: readonly number[] }) => {
   const base = fileBaseName(path)
   const dir = path.slice(0, path.length - base.length)
   const baseStart = dir.length
@@ -88,11 +88,11 @@ const MentionRowContent = ({ item }: { item: MentionItem }) => {
       </>
     )
   }
-  if (item.kind === 'file') {
+  if (item.kind === 'file' || item.kind === 'folder') {
     return (
       <>
-        <ReferenceIcon kind="file" size={14} className="shrink-0 text-accent" />
-        <FileRowLabel path={item.path} indices={item.indices} />
+        <ReferenceIcon kind={item.kind} size={14} className="shrink-0 text-accent" />
+        <PathRowLabel path={item.path} indices={item.indices} />
       </>
     )
   }
@@ -136,7 +136,7 @@ export const ChatMentionPopup = ({
       id={id}
       ref={listRef}
       role="listbox"
-      aria-label="引用节点、文件或图片"
+      aria-label="引用节点、文件夹、文件或图片"
       data-testid="chat-mention-popup"
       className="as-scroll absolute bottom-full left-3 z-30 mb-1.5 max-h-72 w-[380px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-as-md border border-line bg-elevated p-1 shadow-popover"
     >
@@ -174,7 +174,7 @@ export const ChatMentionPopup = ({
       ))}
       {isEmpty && <div className="px-2.5 py-2 text-[12px] text-faint">无匹配结果</div>}
       {showFileHint && (
-        <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-faint">继续输入以搜索文件</div>
+        <div className="px-2.5 pt-1 pb-0.5 text-[11px] text-faint">继续输入以搜索文件夹或文件</div>
       )}
     </div>
   )
