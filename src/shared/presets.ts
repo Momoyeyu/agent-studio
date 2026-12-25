@@ -309,3 +309,52 @@ export const inferPresetFromTokens = (
   const fallbackBrand = isShellExecutable(firstNorm) ? 'custom' : (firstNorm ?? 'custom')
   return { preset: null, capabilities: null, brand: fallbackBrand }
 }
+
+export type PresetLink = Pick<CommandPreset, 'id' | 'base_preset_id'>
+
+export interface NodeBrandFallback {
+  /** `base_preset_id` recorded on the node's most recent session segment. */
+  segmentBasePresetId?: string | null
+  startupCommand?: string | null
+}
+
+const walkAliasRoot = (presets: readonly PresetLink[], presetId: string): string | null => {
+  let current: PresetLink | undefined = presets.find((preset) => preset.id === presetId)
+  if (!current) return null
+  for (let depth = 0; current?.base_preset_id && depth < 8; depth += 1) {
+    const baseId: string = current.base_preset_id
+    current = presets.find((preset) => preset.id === baseId) ?? { id: baseId, base_preset_id: null }
+  }
+  return current?.id ?? null
+}
+
+const builtinBrandOf = (id: string | null | undefined): string | null => {
+  const trimmed = id?.trim()
+  return trimmed && PUBLIC_CLI_CAPABILITIES[trimmed] ? trimmed : null
+}
+
+/**
+ * Resolves a node's public CLI brand even after its alias row was deleted from `command_presets`:
+ * alias inheritance -> builtin `preset_id` -> latest session segment's `base_preset_id` ->
+ * `startup_command` inference. Returns the raw `presetId` when nothing matches.
+ */
+export const resolvePresetFallbackBrand = (
+  presets: readonly PresetLink[],
+  presetId: string,
+  fallback: NodeBrandFallback = {}
+): string => {
+  const chained = walkAliasRoot(presets, presetId)
+  if (chained) return chained
+  const direct = builtinBrandOf(presetId)
+  if (direct) return direct
+  const fromSegment =
+    walkAliasRoot(presets, fallback.segmentBasePresetId ?? '') ??
+    builtinBrandOf(fallback.segmentBasePresetId)
+  if (fromSegment) return fromSegment
+  const startupCommand = fallback.startupCommand?.trim()
+  if (startupCommand) {
+    const inferred = inferPresetFromStartupCommand([], startupCommand)
+    if (inferred.capabilities) return inferred.capabilities.brand
+  }
+  return presetId
+}

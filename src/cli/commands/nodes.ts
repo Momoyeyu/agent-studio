@@ -1,6 +1,5 @@
 import { installAgentStudioSkill } from '../../kernel/skill.ts'
 import { detectManualSessionOverrides } from '../../shared/handoff-command.ts'
-import { splitCommandLine } from '../../shared/presets.ts'
 import type { AgentNode, HandoffNodeResult } from '../../shared/types.ts'
 import { type CommandHandler, parseLaunchOptions, parseMode, requireTarget } from '../args.ts'
 import { rpc } from '../client.ts'
@@ -158,23 +157,6 @@ const deleteNode: CommandHandler = async ({ positional, flags, out }) => {
   out(result, () => printJson(result))
 }
 
-const alias: CommandHandler = async ({ positional, flags, out }) => {
-  if (positional[0] !== 'add') {
-    throw new Error('Usage: studio alias add --id <id> --base <preset> --command "<cmd...>"')
-  }
-  const [cmd, ...args] = splitCommandLine(String(flags.command ?? ''))
-  if (!cmd) throw new Error('--command is required')
-  const id = String(flags.id ?? '')
-  const preset = await rpc('preset.upsert', {
-    id,
-    base_preset_id: flags.base ? String(flags.base) : null,
-    display_name: String(flags.name ?? id),
-    command: cmd,
-    args,
-  })
-  out(preset, () => console.log(`Saved alias ${id}: ${[cmd, ...args].join(' ')}`))
-}
-
 const skill: CommandHandler = async ({ positional, out }) => {
   if (positional[0] !== 'install') {
     throw new Error('Usage: studio skill install')
@@ -195,6 +177,5 @@ export const nodeCommands: Record<string, CommandHandler> = {
   move,
   reparent: move,
   delete: deleteNode,
-  alias,
   skill,
 }

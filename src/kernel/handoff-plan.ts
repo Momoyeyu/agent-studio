@@ -25,17 +25,11 @@ import { getHandoffContext } from './handoff-context.ts'
 import { extractTranscriptDigest } from './handoff-transcript.ts'
 import { nextLaunchOptions, validateNativeLaunch } from './native-launch.ts'
 import { resolveDirectory } from './paths.ts'
-import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
+import { nodePresetMetadata, type PresetMetadata } from './preset-resolution.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { normalizePathKey } from './session-capture/fs.ts'
 import { extractSessionIdFromCommand, locateSessionTranscripts } from './session-capture.ts'
 import { getFreshStartupCommand } from './session-issue.ts'
-
-export interface PresetMetadata {
-  preset: CommandPreset | null
-  brand: string
-  label: string
-}
 
 export interface HandoffPlan {
   task: Task
@@ -86,41 +80,6 @@ interface PlanDeps {
   ) => string
 }
 
-const CUSTOM_COMMAND_LABEL = 'Custom command'
-
-/**
- * Labels reach prompts, handoff files, banners, messages and history, so they never embed a raw
- * startup command (it may carry credentials). The command itself stays in the launch path.
- */
-export const resolvePresetMetadata = (
-  db: StudioDb,
-  presets: CommandPreset[],
-  presetId: string,
-  startupCommand: string | null
-): PresetMetadata => {
-  if (startupCommand?.trim()) {
-    const inferred = inferPresetFromStartupCommand(presets, startupCommand)
-    return {
-      preset: inferred.preset,
-      brand: inferred.brand,
-      label: inferred.preset?.display_name ?? CUSTOM_COMMAND_LABEL,
-    }
-  }
-  if (presetId && presetId !== 'custom') {
-    try {
-      const resolved = resolvePreset(db, presetId, presets)
-      return {
-        preset: resolved.preset,
-        brand: resolved.capabilities?.brand ?? resolved.preset.id,
-        label: resolved.preset.display_name,
-      }
-    } catch {
-      // Fallback when preset was removed after node creation.
-    }
-  }
-  return { preset: null, brand: presetId || 'custom', label: presetId || 'custom' }
-}
-
 const cliLabel = (meta: PresetMetadata, model: string | null | undefined): string =>
   model ? `${meta.label} (${model})` : meta.label
 
@@ -155,7 +114,7 @@ export const planHandoff = (
   const nextCwd = changesCwd ? requestedCwd : prevNode.cwd
   if (changesCwd && !handoff) throw new Error('更换工作目录必须通过新会话接力')
   const presets = db.listPresets()
-  const prevMeta = resolvePresetMetadata(db, presets, prevNode.preset_id, prevNode.startup_command)
+  const prevMeta = nodePresetMetadata(db, presets, prevNode)
   const prevSessionId =
     prevNode.session_id?.trim() || extractSessionIdFromCommand(prevNode.startup_command)
   const prevLog = pty.getLogFileInfo(prevNode)
@@ -179,7 +138,7 @@ export const planHandoff = (
     throw new Error('请选择目标 CLI 预设或填写自定义启动指令')
   }
 
-  const nextMeta = resolvePresetMetadata(db, presets, nextPresetId, nextStartupCmd)
+  const nextMeta = nodePresetMetadata(db, presets, prevNode, nextPresetId, nextStartupCmd)
   const sameCli = prevNode.preset_id === nextPresetId && prevMeta.brand === nextMeta.brand
   const fallbackModel = sameCli ? prevNode.model : null
   const requestedModel = input.model !== undefined ? input.model?.trim() || null : fallbackModel

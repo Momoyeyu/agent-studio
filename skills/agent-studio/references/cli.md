@@ -43,12 +43,14 @@ studio recruit --name <name> [--parent <target> | --root] [--preset <preset>] [-
 
 ### Custom CLI aliases
 
-To launch a public CLI through a user-configured wrapper, register an alias that inherits the base preset's capabilities (modes, model flag, resume, TUI behavior):
+Aliases wrap a public CLI while inheriting the base preset's capabilities (modes, model flag, resume, TUI behavior). Only the human configures aliases, in **Settings → CLI aliases**; agents cannot create, edit or delete them. Once an alias exists, use it like any preset:
 
 ```bash
-studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]
+studio list-presets
 studio recruit --name worker-1 --preset <id> --mode auto
 ```
+
+If an alias you need does not exist, use launch options (`--model`, `--effort`, `--swarm`) or a native slash command instead, or ask the human to add the alias in Settings.
 
 ## Communicate
 
@@ -190,7 +192,7 @@ studio command @worker --stdin < command.txt                  # Exact text from 
   - `1`: request errors (permission, invalid line, unknown target).
 - **Persistence.** Commands that may save a user default (such as Claude Code `/model` and `/effort`, Codex `/fast`, or saving in Kimi Code's `/model` picker) need `--allow-persistent`, and the effect is printed. Prefer launch options (`studio switch @worker --model <model> --effort <level>`) for a one-off change that ends with the session, without creating an alias.
 - **CLIs that prompt on unknown commands** (Kimi Code) only accept names Studio already knows or has observed. Run `studio commands @worker --observe` first.
-- **Aliases** are for explicitly requested reusable wrappers, not for one-off settings.
+- **Aliases** are configured by the human in Settings. Agents may use an existing alias with `--preset`, never create or modify one.
 
 ## Lifecycle & layout
 

@@ -9,6 +9,7 @@ import { hasNodeDraft } from './db-drafts.ts'
 import { HeadlessScreenManager } from './headless-screen.ts'
 import { extractHeadlessLines } from './headless-text.ts'
 import { NodeDraftStore } from './node-drafts.ts'
+import { degradedNodeBrand } from './preset-resolution.ts'
 import { PtyInputController, type SubmitPromptOptions } from './pty-input.ts'
 import { createSpawnFaultHandler, type IncarnationGuard, PtyLifecycle } from './pty-lifecycle.ts'
 import { createLiveNode, waitForLiveExit } from './pty-live-node.ts'
@@ -126,9 +127,12 @@ export class PtyManager {
 
   presentNode(node: AgentNode): AgentNode {
     const live = this.liveNodes.get(node.id)
-    return node.status === 'idle' && live?.claudeWaiting && !live.userStopped && !live.disposed
-      ? { ...node, status: 'running' }
-      : node
+    const presented =
+      node.status === 'idle' && live?.claudeWaiting && !live.userStopped && !live.disposed
+        ? { ...node, status: 'running' as const }
+        : node
+    const brand = degradedNodeBrand(this.db, presented)
+    return brand ? { ...presented, resolved_brand: brand } : presented
   }
 
   isStopping(nodeId: string): boolean {

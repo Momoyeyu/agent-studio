@@ -11,23 +11,22 @@ import {
   type NativeLaunchOptions,
   parseNativeCommandLine,
 } from '../../shared/native-controls.ts'
-import { PUBLIC_CLI_CAPABILITIES } from '../../shared/presets.ts'
-import type { CommandPreset } from '../../shared/types.ts'
+import {
+  type NodeBrandFallback,
+  type PresetLink,
+  PUBLIC_CLI_CAPABILITIES,
+  resolvePresetFallbackBrand,
+} from '../../shared/presets.ts'
 
 /** Badge tones used here; structurally the `@/ui` BadgeTone, kept local so Node tests import it. */
 export type NativeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
 
-type PresetLink = Pick<CommandPreset, 'id' | 'base_preset_id'>
-
 /** Public CLI brand of a preset through alias inheritance, resolved like the kernel does. */
-export const resolvePresetBrand = (presets: readonly PresetLink[], presetId: string): string => {
-  let current: PresetLink | undefined = presets.find((preset) => preset.id === presetId)
-  for (let depth = 0; current?.base_preset_id && depth < 8; depth += 1) {
-    const baseId: string = current.base_preset_id
-    current = presets.find((preset) => preset.id === baseId) ?? { id: baseId, base_preset_id: null }
-  }
-  return current?.id ?? presetId
-}
+export const resolvePresetBrand = (
+  presets: readonly PresetLink[],
+  presetId: string,
+  fallback?: NodeBrandFallback
+): string => resolvePresetFallbackBrand(presets, presetId, fallback)
 
 export interface NativeLaunchSupport {
   effort: boolean

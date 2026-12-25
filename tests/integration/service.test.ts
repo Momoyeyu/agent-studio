@@ -10,6 +10,7 @@ import { detectInteractivePrompt } from '../../src/kernel/input-writer.ts'
 import { resolveTaskStorageDir } from '../../src/kernel/paths.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 
 const tempDirs: string[] = []
@@ -697,6 +698,13 @@ describe('StudioService interaction escalation state', () => {
       const stopSpy = vi.spyOn(pty, 'stop').mockImplementation(async (nodeId) => {
         calls.push(`stop:${nodeId}`)
       })
+      pty.start = async (nodeId) => {
+        pty.liveNodes.set(nodeId, {
+          status: 'running',
+          userStopped: false,
+          disposed: true,
+        } as unknown as LiveNode)
+      }
       const project = service.createProject({ name: 'demo', root_dir: rootDir })
       const { task, root } = await service.createTask({
         project_id: project.id,

@@ -32,7 +32,12 @@ export const NodeSettingsSwarmNotice = ({
       swarmChanged: swarmChange !== undefined,
       target: swarmChange ?? null,
       hasSession: Boolean(node.session_id),
-      brandChanged: config.brand !== resolvePresetBrand(presets, node.preset_id),
+      brandChanged:
+        config.brand !==
+        resolvePresetBrand(presets, node.preset_id, {
+          segmentBasePresetId: node.resolved_brand,
+          startupCommand: node.startup_command,
+        }),
       usingCustomCommand: config.usingCustomCommand,
       status: node.status,
       interaction,
