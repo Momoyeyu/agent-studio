@@ -6,6 +6,8 @@ import { runReadonlyGit } from './node-diff-git.ts'
 
 export const MAX_NODE_FILES = 20_000
 export const MAX_NODE_PATH_BYTES = 1536 * 1024
+export const MAX_NODE_DIRS = 5000
+export const MAX_NODE_DIR_BYTES = 256 * 1024
 const MAX_WALK_DIRS = 20_000
 const CACHE_TTL_MS = 5000
 const CACHE_MAX_ENTRIES = 32
@@ -26,11 +28,20 @@ export interface ListNodeFilesOptions {
   force?: boolean
   maxFiles?: number
   maxPathBytes?: number
+  maxDirs?: number
+  maxDirBytes?: number
 }
 
 interface ListLimits {
   maxFiles: number
   maxPathBytes: number
+  maxDirs: number
+  maxDirBytes: number
+}
+
+interface CappedList {
+  entries: string[]
+  truncated: boolean
 }
 
 interface CacheEntry {
@@ -44,7 +55,12 @@ export const resetNodeFileListCache = (): void => {
   cache.clear()
 }
 
-const emptyWalkResult = (): NodeFileListResult => ({ files: [], truncated: false, source: 'walk' })
+const emptyWalkResult = (): NodeFileListResult => ({
+  files: [],
+  dirs: [],
+  truncated: false,
+  source: 'walk',
+})
 
 const resolveCwd = async (cwd: string): Promise<string | null> => {
   if (!cwd.trim()) return null
@@ -68,22 +84,42 @@ const normalizeRelPath = (raw: string): string | null => {
 
 const pathBytes = (relPath: string): number => Buffer.byteLength(relPath, 'utf8') + 1
 
-const applyCaps = (
-  sorted: readonly string[],
-  limits: ListLimits,
-  source: NodeFileListResult['source']
-): NodeFileListResult => {
-  const files: string[] = []
+const applyCaps = (sorted: readonly string[], maxEntries: number, maxBytes: number): CappedList => {
+  const entries: string[] = []
   let bytes = 0
   for (const relPath of sorted) {
     const nextBytes = pathBytes(relPath)
-    if (files.length >= limits.maxFiles || bytes + nextBytes > limits.maxPathBytes) {
-      return { files, truncated: true, source }
+    if (entries.length >= maxEntries || bytes + nextBytes > maxBytes) {
+      return { entries, truncated: true }
     }
-    files.push(relPath)
+    entries.push(relPath)
     bytes += nextBytes
   }
-  return { files, truncated: false, source }
+  return { entries, truncated: false }
+}
+
+const buildResult = (
+  files: readonly string[],
+  dirs: readonly string[],
+  limits: ListLimits,
+  source: NodeFileListResult['source']
+): NodeFileListResult => {
+  const cappedFiles = applyCaps(files, limits.maxFiles, limits.maxPathBytes)
+  const cappedDirs = applyCaps(dirs, limits.maxDirs, limits.maxDirBytes)
+  return {
+    files: cappedFiles.entries,
+    dirs: cappedDirs.entries,
+    truncated: cappedFiles.truncated || cappedDirs.truncated,
+    source,
+  }
+}
+
+const addAncestors = (relPath: string, dirs: Set<string>): void => {
+  let slash = relPath.indexOf('/')
+  while (slash !== -1) {
+    dirs.add(relPath.slice(0, slash))
+    slash = relPath.indexOf('/', slash + 1)
+  }
 }
 
 const collectFromGit = async (
@@ -98,12 +134,15 @@ const collectFromGit = async (
     '-z',
   ])
   if (res.code !== 0 || res.timedOut) return null
-  const unique = new Set<string>()
+  const files = new Set<string>()
+  const dirs = new Set<string>()
   for (const raw of res.stdout.split('\0')) {
     const rel = normalizeRelPath(raw)
-    if (rel) unique.add(rel)
+    if (!rel) continue
+    files.add(rel)
+    addAncestors(rel, dirs)
   }
-  return applyCaps([...unique].sort(), limits, 'git')
+  return buildResult([...files].sort(), [...dirs].sort(), limits, 'git')
 }
 
 const readDirSafe = async (absDir: string): Promise<Dirent[]> => {
@@ -118,16 +157,29 @@ const isSkippedDir = (name: string): boolean => name.startsWith('.') || SKIP_DIR
 
 const collectFromWalk = async (cwd: string, limits: ListLimits): Promise<NodeFileListResult> => {
   const files: string[] = []
+  const dirs: string[] = []
   const queue: string[] = ['']
-  let bytes = 0
-  let truncated = false
+  let fileBytes = 0
+  let dirBytes = 0
+  let filesDone = false
+  let dirsDone = false
 
-  for (let head = 0; head < queue.length && !truncated; head += 1) {
+  for (let head = 0; head < queue.length && (!filesDone || !dirsDone); head += 1) {
     if (head >= MAX_WALK_DIRS) {
-      truncated = true
+      filesDone = true
+      dirsDone = true
       break
     }
     const relDir = queue[head] ?? ''
+    if (relDir && !dirsDone) {
+      const nextBytes = pathBytes(relDir)
+      if (dirs.length >= limits.maxDirs || dirBytes + nextBytes > limits.maxDirBytes) {
+        dirsDone = true
+      } else {
+        dirs.push(relDir)
+        dirBytes += nextBytes
+      }
+    }
     const entries = await readDirSafe(relDir ? join(cwd, relDir) : cwd)
     for (const dirent of entries) {
       if (dirent.isDirectory()) {
@@ -136,19 +188,20 @@ const collectFromWalk = async (cwd: string, limits: ListLimits): Promise<NodeFil
         continue
       }
       // Symlinks, sockets, and `.git` gitfiles are never listed by the walk fallback.
-      if (!dirent.isFile() || dirent.name === '.git') continue
+      if (filesDone || !dirent.isFile() || dirent.name === '.git') continue
       const relPath = relDir ? `${relDir}/${dirent.name}` : dirent.name
       const nextBytes = pathBytes(relPath)
-      if (files.length >= limits.maxFiles || bytes + nextBytes > limits.maxPathBytes) {
-        truncated = true
-        break
+      if (files.length >= limits.maxFiles || fileBytes + nextBytes > limits.maxPathBytes) {
+        filesDone = true
+        continue
       }
       files.push(relPath)
-      bytes += nextBytes
+      fileBytes += nextBytes
     }
   }
   files.sort()
-  return { files, truncated, source: 'walk' }
+  dirs.sort()
+  return { files, dirs, truncated: filesDone || dirsDone, source: 'walk' }
 }
 
 const readCache = (key: string, nowMs: number): NodeFileListResult | null => {
@@ -179,8 +232,16 @@ export const listFilesInDirectory = async (
   const limits: ListLimits = {
     maxFiles: options.maxFiles ?? MAX_NODE_FILES,
     maxPathBytes: options.maxPathBytes ?? MAX_NODE_PATH_BYTES,
+    maxDirs: options.maxDirs ?? MAX_NODE_DIRS,
+    maxDirBytes: options.maxDirBytes ?? MAX_NODE_DIR_BYTES,
   }
-  const cacheKey = `${realCwd}\0${limits.maxFiles}\0${limits.maxPathBytes}`
+  const cacheKey = [
+    realCwd,
+    limits.maxFiles,
+    limits.maxPathBytes,
+    limits.maxDirs,
+    limits.maxDirBytes,
+  ].join('\0')
   if (!options.force) {
     const cached = readCache(cacheKey, Date.now())
     if (cached) return cached
