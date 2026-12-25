@@ -2,27 +2,37 @@ import { useEffect, useState } from 'react'
 import { api } from '../../api.ts'
 
 const NODE_FILES_TTL_MS = 15_000
-const EMPTY_FILES: readonly string[] = []
+const EMPTY_PATHS: readonly string[] = []
 
-const cache = new Map<string, { files: readonly string[]; fetchedAt: number }>()
-const inflight = new Map<string, Promise<readonly string[]>>()
+export interface NodePathListing {
+  files: readonly string[]
+  dirs: readonly string[]
+}
+
+const EMPTY_LISTING: NodePathListing = { files: EMPTY_PATHS, dirs: EMPTY_PATHS }
+
+const cache = new Map<string, { listing: NodePathListing; fetchedAt: number }>()
+const inflight = new Map<string, Promise<NodePathListing>>()
 
 export const resetNodeFilesCache = (): void => {
   cache.clear()
   inflight.clear()
 }
 
-const fetchNodeFiles = (nodeId: string): Promise<readonly string[]> => {
+const fetchNodePaths = (nodeId: string): Promise<NodePathListing> => {
   const pending = inflight.get(nodeId)
   if (pending) return pending
   const request = api
     .listNodeFiles(nodeId)
     .then((result) => {
-      const files: readonly string[] = Array.isArray(result?.files) ? result.files : EMPTY_FILES
-      cache.set(nodeId, { files, fetchedAt: Date.now() })
-      return files
+      const listing: NodePathListing = {
+        files: Array.isArray(result?.files) ? result.files : EMPTY_PATHS,
+        dirs: Array.isArray(result?.dirs) ? result.dirs : EMPTY_PATHS,
+      }
+      cache.set(nodeId, { listing, fetchedAt: Date.now() })
+      return listing
     })
-    .catch(() => cache.get(nodeId)?.files ?? EMPTY_FILES)
+    .catch(() => cache.get(nodeId)?.listing ?? EMPTY_LISTING)
     .finally(() => {
       inflight.delete(nodeId)
     })
@@ -30,23 +40,23 @@ const fetchNodeFiles = (nodeId: string): Promise<readonly string[]> => {
   return request
 }
 
-/** Lazily loads the node's ignore-aware file list only while the `@` picker is open. */
-export const useNodeFiles = (nodeId: string, enabled: boolean): readonly string[] => {
-  const [files, setFiles] = useState<readonly string[]>(
-    () => cache.get(nodeId)?.files ?? EMPTY_FILES
+/** Lazily loads the node's ignore-aware file and directory lists only while the `@` picker is open. */
+export const useNodeFiles = (nodeId: string, enabled: boolean): NodePathListing => {
+  const [listing, setListing] = useState<NodePathListing>(
+    () => cache.get(nodeId)?.listing ?? EMPTY_LISTING
   )
   useEffect(() => {
     if (!enabled) return
     const cached = cache.get(nodeId)
-    if (cached) setFiles(cached.files)
+    if (cached) setListing(cached.listing)
     if (cached && Date.now() - cached.fetchedAt < NODE_FILES_TTL_MS) return
     let cancelled = false
-    void fetchNodeFiles(nodeId).then((next) => {
-      if (!cancelled) setFiles(next)
+    void fetchNodePaths(nodeId).then((next) => {
+      if (!cancelled) setListing(next)
     })
     return () => {
       cancelled = true
     }
   }, [nodeId, enabled])
-  return files
+  return listing
 }

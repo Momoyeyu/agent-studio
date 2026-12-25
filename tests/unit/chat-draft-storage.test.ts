@@ -203,6 +203,7 @@ describe('Chat draft presence sync (auto-sleep guard)', () => {
       buildMentionSections('', {
         nodes: [],
         currentNodeId: nodeId,
+        dirs: ['src'],
         files: ['src/App.tsx'],
         attachments: getChatDraftSnapshot(nodeId).attachments.map((a) => ({
           filePath: a.filePath,

@@ -1,4 +1,4 @@
-export type ReferenceKind = 'node' | 'file' | 'image'
+export type ReferenceKind = 'node' | 'file' | 'folder' | 'image'
 
 export interface NodeReference {
   kind: 'node'
@@ -13,6 +13,12 @@ export interface FileReference {
   path: string
 }
 
+export interface FolderReference {
+  kind: 'folder'
+  /** Directory path relative to the composer's node cwd, POSIX separators, no trailing slash. */
+  path: string
+}
+
 export interface ImageReference {
   kind: 'image'
   /** Stable attachment id (`ChatAttachment.filePath`). Null only for legacy index-only tokens. */
@@ -21,7 +27,7 @@ export interface ImageReference {
   index: number
 }
 
-export type ReferenceTarget = NodeReference | FileReference | ImageReference
+export type ReferenceTarget = NodeReference | FileReference | FolderReference | ImageReference
 
 export interface ReferenceToken {
   target: ReferenceTarget
@@ -36,6 +42,7 @@ export const REFERENCE_CLIPBOARD_MIME = 'application/x-agent-studio-refs'
 
 const NODE_TOKEN_RE = /^@\[node:([A-Za-z0-9_-]+) "((?:[^"\\\n]|\\.)*)"\]/
 const FILE_TOKEN_RE = /^@\[file:"((?:[^"\\\n]|\\.)*)"\]/
+const FOLDER_TOKEN_RE = /^@\[folder:"((?:[^"\\\n]|\\.)*)"\]/
 const IMAGE_ID_TOKEN_RE = /^@\[image:"((?:[^"\\\n]|\\.)*)"\]/
 const IMAGE_INDEX_TOKEN_RE = /^@?\[图片\s*(\d+)\]/
 const NODE_ID_RE = /^[A-Za-z0-9_-]+$/
@@ -64,6 +71,7 @@ export const formatReferenceToken = (target: ReferenceTarget): string => {
     return `@[node:${target.nodeId} "${escapeQuoted(target.fallbackName)}"]`
   }
   if (target.kind === 'file') return `@[file:"${escapeQuoted(target.path)}"]`
+  if (target.kind === 'folder') return `@[folder:"${escapeQuoted(target.path)}"]`
   if (target.attachmentId) return `@[image:"${escapeQuoted(target.attachmentId)}"]`
   return `@[${imageRefLabel(target.index)}]`
 }
@@ -72,6 +80,7 @@ export const formatReferenceToken = (target: ReferenceTarget): string => {
 export const referenceIdentity = (target: ReferenceTarget): string => {
   if (target.kind === 'node') return `node:${target.nodeId}`
   if (target.kind === 'file') return `file:${target.path}`
+  if (target.kind === 'folder') return `folder:${target.path}`
   return target.attachmentId ? `image:${target.attachmentId}` : `image:#${target.index}`
 }
 
@@ -107,6 +116,10 @@ const matchStructuredToken = (
   }
   const file = FILE_TOKEN_RE.exec(rest)
   if (file?.[1]) return { target: { kind: 'file', path: unescapeQuoted(file[1]) }, raw: file[0] }
+  const folder = FOLDER_TOKEN_RE.exec(rest)
+  if (folder?.[1]) {
+    return { target: { kind: 'folder', path: unescapeQuoted(folder[1]) }, raw: folder[0] }
+  }
   const image = IMAGE_ID_TOKEN_RE.exec(rest)
   if (image?.[1]) {
     return {
@@ -190,6 +203,7 @@ export const referenceDataAttributes = (target: ReferenceTarget): Record<string,
     }
   }
   if (target.kind === 'file') return { [REF_DATA_ATTR]: 'file', [REF_ID_ATTR]: target.path }
+  if (target.kind === 'folder') return { [REF_DATA_ATTR]: 'folder', [REF_ID_ATTR]: target.path }
   const attrs: Record<string, string> = {
     [REF_DATA_ATTR]: 'image',
     [REF_INDEX_ATTR]: String(target.index),
@@ -208,6 +222,7 @@ export const readReferenceDataAttributes = (
     return { kind: 'node', nodeId: id, fallbackName: getAttr(REF_NAME_ATTR) ?? id }
   }
   if (kind === 'file' && id) return { kind: 'file', path: id }
+  if (kind === 'folder' && id) return { kind: 'folder', path: id }
   if (kind === 'image') {
     const index = Number.parseInt(getAttr(REF_INDEX_ATTR) ?? '', 10)
     if (!id && (!Number.isInteger(index) || index < 1)) return null
