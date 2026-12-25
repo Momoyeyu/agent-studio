@@ -19,13 +19,6 @@ import {
 } from './store-revisions.ts'
 
 export { isNodeLiveStatus } from './store-nodes.ts'
-export {
-  isNodeDormant,
-  isNodeWakeable,
-  type NodePresence,
-  type NodePresenceInput,
-  resolveNodePresence,
-} from './workspace-badges.ts'
 
 export interface StoreCollections {
   revisions: CollectionRevisions

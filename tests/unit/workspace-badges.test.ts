@@ -3,6 +3,7 @@ import {
   buildProjectAttentionMap,
   buildTaskAttentionMap,
   formatBadgeCount,
+  formatCompactNodeStatusLabel,
   formatNodeStatusLabel,
   formatProjectAttentionTooltip,
   isAbnormalNodeExit,
@@ -39,25 +40,35 @@ describe('workspace-badges', () => {
     expect(isAbnormalNodeExit({ status: 'exited', exit_code: 137 })).toBe(true)
   })
 
-  it('maps explicitly stopped normal exits to gray, dormant normal exits to green, and abnormal exits to red', () => {
+  it('maps dormant and explicitly stopped normal exits to gray, and abnormal exits to red', () => {
     for (const code of [0, 129, 143, null]) {
       const offline = { status: 'exited' as const, exit_code: code, user_stopped: 1 }
       expect(resolveNodeDotStatus(offline)).toBe('stopped')
       expect(formatNodeStatusLabel(offline)).toBe('已停止')
+      expect(formatCompactNodeStatusLabel(offline)).toBe('已停止')
 
       const dormant = { status: 'exited' as const, exit_code: code, user_stopped: 0 }
-      expect(resolveNodeDotStatus(dormant)).toBe('idle')
-      expect(formatNodeStatusLabel(dormant)).toBe('空闲（休眠，发消息即唤醒）')
+      expect(resolveNodeDotStatus(dormant)).toBe('stopped')
+      expect(formatNodeStatusLabel(dormant)).toBe('已停止')
+      expect(formatCompactNodeStatusLabel(dormant)).toBe('已停止')
     }
-    expect(resolveNodeDotStatus({ status: 'exited', exit_code: 1 })).toBe('exited')
-    expect(formatNodeStatusLabel({ status: 'exited', exit_code: 1 })).toBe('异常退出（退出码 1）')
+    const crashed = { status: 'exited' as const, exit_code: 1 }
+    expect(resolveNodeDotStatus(crashed)).toBe('exited')
+    expect(formatNodeStatusLabel(crashed)).toBe('异常退出（退出码 1）')
+    expect(formatCompactNodeStatusLabel(crashed)).toBe('异常')
     expect(formatNodeStatusLabel({ status: 'exited', exit_code: 137 })).toBe(
       '异常退出（退出码 137）'
     )
     expect(resolveNodeDotStatus({ status: 'idle', exit_code: null })).toBe('idle')
+    expect(formatCompactNodeStatusLabel({ status: 'idle', exit_code: null })).toBe('空闲')
+    expect(formatCompactNodeStatusLabel({ status: 'running' })).toBe('运行中')
+    expect(formatCompactNodeStatusLabel({ status: 'starting' })).toBe('启动中')
+    expect(formatCompactNodeStatusLabel({ status: 'stopped', session_issue: 'spawn_fault' })).toBe(
+      '异常'
+    )
   })
 
-  it('counts explicit stops as offline and dormant clean exits as idle rather than exited alerts', () => {
+  it('counts explicit stops and dormant clean exits as offline rather than idle or exited alerts', () => {
     const summary = summarizeTaskAttention(
       [
         node('n0', 't1', { status: 'exited', exit_code: 0, user_stopped: 1 }),
@@ -85,9 +96,9 @@ describe('workspace-badges', () => {
       0
     )
     expect(dormantSummary.exited).toBe(0)
-    expect(dormantSummary.offline).toBe(0)
-    expect(dormantSummary.idle).toBe(2)
-    expect(resolveAggregateStatus(dormantSummary)).toBe('idle')
+    expect(dormantSummary.idle).toBe(0)
+    expect(dormantSummary.offline).toBe(2)
+    expect(resolveAggregateStatus(dormantSummary)).toBe('stopped')
 
     const crashed = summarizeTaskAttention(
       [node('n1', 't1', { status: 'exited', exit_code: 1 })],

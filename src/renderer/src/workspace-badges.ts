@@ -46,24 +46,15 @@ export type NodePresence = 'starting' | 'running' | 'online' | 'fault' | 'offlin
 export const isAbnormalNodeExit = (node: NodeExitState): boolean =>
   isAbnormalExitStatus(node.status, node.exit_code)
 
-const isPtyResident = (status: AgentNode['status']): boolean =>
-  status === 'starting' || status === 'running' || status === 'idle'
-
-// Logical presence: a node stays online (green) unless the user explicitly stopped it
-// (user_stopped === 1) or it has a fault. Dormant PTYs never downgrade to gray.
+// Any non-resident, non-fault PTY (dormant or user-stopped) reads as offline gray.
 export const resolveNodePresence = (node: NodePresenceInput): NodePresence => {
   if (node.session_issue || isAbnormalNodeExit(node)) return 'fault'
   if (node.user_stopped === 1) return 'offline'
   if (node.status === 'starting') return 'starting'
   if (node.status === 'running') return 'running'
-  return 'online'
+  if (node.status === 'idle') return 'online'
+  return 'offline'
 }
-
-export const isNodeDormant = (node: NodePresenceInput): boolean =>
-  !isPtyResident(node.status) && resolveNodePresence(node) === 'online'
-
-export const isNodeWakeable = (node: NodePresenceInput): boolean =>
-  !node.session_issue && node.status !== 'starting'
 
 export const resolveNodeDotStatus = (node: NodePresenceInput): NodeStatus => {
   switch (resolveNodePresence(node)) {
@@ -94,9 +85,21 @@ export const formatNodeStatusLabel = (node: NodePresenceInput): string => {
     case 'running':
       return '运行中'
     default:
-      return isPtyResident(node.status) ? '空闲' : '空闲（休眠，发消息即唤醒）'
+      return '空闲'
   }
 }
+
+const COMPACT_NODE_STATUS_LABELS: Record<NodeStatus, string> = {
+  running: '运行中',
+  starting: '启动中',
+  idle: '空闲',
+  exited: '异常',
+  stopped: '已停止',
+}
+
+/** Short label for dense surfaces (`@` picker, chip hover card) that share the sidebar dot. */
+export const formatCompactNodeStatusLabel = (node: NodePresenceInput): string =>
+  COMPACT_NODE_STATUS_LABELS[resolveNodeDotStatus(node)]
 
 export const formatBadgeCount = (count: number): string => (count > 99 ? '99+' : String(count))
 

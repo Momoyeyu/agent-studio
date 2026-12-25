@@ -13,8 +13,24 @@ import {
 const items = flattenMentionSections(
   buildMentionSections('', {
     nodes: [
-      { id: 'n-1', taskId: 't', name: 'Router A', status: 'idle', lastActiveAt: null },
-      { id: 'n-2', taskId: 't', name: 'Dev-Lead', status: 'running', lastActiveAt: null },
+      {
+        id: 'n-1',
+        taskId: 't',
+        name: 'Router A',
+        status: 'idle',
+        sessionIssue: null,
+        exitCode: null,
+        lastActiveAt: null,
+      },
+      {
+        id: 'n-2',
+        taskId: 't',
+        name: 'Dev-Lead',
+        status: 'running',
+        sessionIssue: null,
+        exitCode: null,
+        lastActiveAt: null,
+      },
     ],
     currentNodeId: 'n-2',
     files: [],
