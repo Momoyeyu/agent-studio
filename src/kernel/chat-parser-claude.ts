@@ -295,6 +295,7 @@ const parseClaudeRecord = (line: string, state: ClaudeParseState): ParsedChatIte
   const lineHash = hashId(trimmed)
   switch (record.type) {
     case 'user':
+      if (record.promptSource === 'system') return []
       return parseUserRecord(record, createdAt, lineHash, state)
     case 'attachment':
       return parseClaudeAttachment(record, createdAt, lineHash, state.queue)

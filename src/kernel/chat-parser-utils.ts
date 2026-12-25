@@ -116,6 +116,8 @@ export const tailLines = (raw: string, maxLines = MAX_OUTPUT_LINES): string => {
 const STUDIO_ENVELOPE_GLOBAL_RE = /<studio-message\b([^>]*)>([\s\S]*?)<\/studio-message>/gi
 const CLI_NOISE_RE =
   /<(?:command-message|command-name|command-args|local-command-stdout|local-command-caveat)\b[^>]*>[\s\S]*?<\/(?:command-message|command-name|command-args|local-command-stdout|local-command-caveat)>/gi
+const TASK_NOTIFICATION_RE = /<task-notification\b[^>]*>[\s\S]*?<\/task-notification>/gi
+const TASK_NOTIFICATION_UNCLOSED_RE = /<task-notification\b[^>]*>[\s\S]*$/gi
 
 export const MAX_DELIVERY_BODY_BYTES = 16 * 1024
 
@@ -163,6 +165,8 @@ export const cleanUserText = (
     .replace(/<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi, '')
     .replace(/<user_instructions\b[^>]*>[\s\S]*?<\/user_instructions>/gi, '')
     .replace(CLI_NOISE_RE, '')
+    .replace(TASK_NOTIFICATION_RE, '')
+    .replace(TASK_NOTIFICATION_UNCLOSED_RE, '')
     .trim()
   if (!cleaned) return null
   if (/^<(?:local-command|command-)/.test(cleaned)) return null

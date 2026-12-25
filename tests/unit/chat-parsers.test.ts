@@ -339,6 +339,59 @@ describe('Claude transcript parser', () => {
     })
   })
 
+  it('drops Claude task-notification user records without affecting real user input', () => {
+    const userLine = (content: unknown, extra: Record<string, unknown> = {}): string =>
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-task',
+        timestamp: TS,
+        ...extra,
+        message: { role: 'user', content },
+      })
+    const notification = [
+      '<task-notification>',
+      '<task-id>b7x2</task-id>',
+      '<status>completed</status>',
+      '<summary>Background command "pnpm test" completed (exit code 0)</summary>',
+      '</task-notification>',
+    ].join('\n')
+    const unclosed = '<task-notification>\n<task-id>b7x2</task-id>\n<status>killed</status>'
+
+    expect(parseClaudeLine(userLine(notification, { promptSource: 'system' }))).toEqual([])
+    expect(parseClaudeLine(userLine(notification))).toEqual([])
+    expect(parseClaudeLine(userLine(unclosed))).toEqual([])
+    expect(parseClaudeLine(userLine(`${notification}\n${notification}`))).toEqual([])
+    expect(parseClaudeLine(userLine(`${notification}\n${unclosed}`))).toEqual([])
+    expect(cleanUserText(notification)).toBeNull()
+
+    expect(parseClaudeLine(userLine(`先看一下\n${notification}`))[0]).toMatchObject({
+      kind: 'user',
+      text: '先看一下',
+    })
+    expect(parseClaudeLine(userLine('继续', { promptSource: 'typed' }))[0]).toMatchObject({
+      kind: 'user',
+      text: '继续',
+    })
+    expect(parseClaudeLine(userLine('排队消息', { promptSource: 'queued' }))[0]).toMatchObject({
+      kind: 'user',
+      text: '排队消息',
+    })
+
+    const compact = parseClaudeLine(
+      userLine(
+        'This session is being continued from a previous conversation.\n\nSummary:\n- keep',
+        {
+          isCompactSummary: true,
+        }
+      )
+    )
+    expect(compact[0]).toMatchObject({
+      kind: 'system',
+      text: '- keep',
+      divider: { kind: 'compact' },
+    })
+  })
+
   it('cleans escaped XML meta blocks without leaking tags into the summary note', () => {
     const cleaned = cleanCompactSummary(
       [
