@@ -3,7 +3,8 @@ import { inspectionRoutes } from './chat-diff-rpc.ts'
 import { discoverPresetModels } from './model-discovery.ts'
 import { nativeControlRoutes } from './native-controls-rpc.ts'
 import { updateNodeSettings } from './node-settings.ts'
-import { assertPresetModelSaveAllowed, resolvePreset } from './presets.ts'
+import { resolvePreset } from './preset-resolution.ts'
+import { assertPresetModelSaveAllowed } from './presets.ts'
 import { projectTaskRoutes } from './project-task-rpc.ts'
 import {
   assertMaster,
@@ -306,11 +307,11 @@ const terminalPresetRoutes: Record<string, RpcHandler> = {
       recentModels: service.db.listRecentModels(preset.id),
     })
   },
-  'preset.upsert': (_ctx, body, { service }) => {
+  'preset.upsert': master((body, { service }) => {
     const input = body as unknown as CommandPresetInput
     assertPresetModelSaveAllowed(input, body.model_probe_error)
     return service.upsertPreset(input)
-  },
+  }),
   'preset.delete': master((body, { service }) => service.deletePreset(String(body.id ?? ''))),
   'preset.install': master((body, { service }) =>
     requireCliInstaller(service).start({ id: body.id, action: body.action })

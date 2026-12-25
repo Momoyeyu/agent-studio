@@ -196,14 +196,21 @@ export interface SwarmBadgeState {
  * render nothing, while an explicit `false` stays visible as a muted "off" pill.
  */
 export const resolveSwarmBadge = (
-  node: Pick<AgentNode, 'preset_id' | 'startup_command' | 'swarm' | 'session_id'>,
+  node: Pick<
+    AgentNode,
+    'preset_id' | 'resolved_brand' | 'startup_command' | 'swarm' | 'session_id'
+  >,
   preset?: CommandPreset | null,
   presets: readonly CommandPreset[] = []
 ): SwarmBadgeState | null => {
   if (node.startup_command?.trim() || typeof node.swarm !== 'boolean') return null
   const links =
     preset && !presets.some((item) => item.id === preset.id) ? [preset, ...presets] : presets
-  if (!nativeLaunchSupport(resolvePresetBrand(links, node.preset_id)).swarm) return null
+  const brand = resolvePresetBrand(links, node.preset_id, {
+    segmentBasePresetId: node.resolved_brand,
+    startupCommand: node.startup_command,
+  })
+  if (!nativeLaunchSupport(brand).swarm) return null
   const stateLabel = node.swarm ? '开启' : '关闭'
   const tooltip = node.session_id
     ? `Swarm 启动设置：${stateLabel}（仅对新会话生效；重启会接续当前会话）`

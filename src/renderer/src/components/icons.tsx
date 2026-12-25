@@ -52,11 +52,12 @@ const inferCliFamilyFromCommand = (command: string | null | undefined): string |
 export const resolveCliFamily = (
   preset: CommandPreset | undefined,
   presets: CommandPreset[],
-  startupCommand?: string | null
+  startupCommand?: string | null,
+  fallbackBrand?: string | null
 ): string => {
   const startupFamily = inferCliFamilyFromCommand(startupCommand)
   if (startupFamily) return startupFamily
-  if (!preset) return 'generic'
+  if (!preset) return fallbackBrand && CLI_LOGOS[fallbackBrand] ? fallbackBrand : 'generic'
   if (preset.base_preset_id) {
     const basePreset = presets.find((candidate) => candidate.id === preset.base_preset_id)
     if (basePreset) return resolveCliFamily(basePreset, presets)
@@ -69,17 +70,19 @@ export const CliIcon = ({
   presetId,
   presets,
   startupCommand,
+  fallbackBrand,
   size = 18,
   className,
 }: {
   presetId: string
   presets: CommandPreset[]
   startupCommand?: string | null
+  fallbackBrand?: string | null
   size?: number
   className?: string
 }) => {
   const preset = presets.find((candidate) => candidate.id === presetId)
-  const cliFamily = resolveCliFamily(preset, presets, startupCommand)
+  const cliFamily = resolveCliFamily(preset, presets, startupCommand, fallbackBrand)
   const logo = CLI_LOGOS[cliFamily]
   const isAlias = Boolean(preset?.base_preset_id)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)

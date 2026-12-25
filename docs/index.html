@@ -1702,7 +1702,7 @@
           <div class="alias-out">
             <dl class="inherit-list" id="alias-inherit"></dl>
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:var(--muted)">
-              <span>Generated command</span>
+              <span>Configure in Settings, then use</span>
               <button class="copy-btn" type="button" id="alias-copy">
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="5" y="5" width="8" height="9" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9A1.5 1.5 0 0 0 3.5 10.5H5" stroke="currentColor" stroke-width="1.3"/></svg>
                 <span>Copy</span>
@@ -2257,7 +2257,6 @@
         { id: 'switch', cat: 'team', catLabel: 'Team', desc: 'Hand off or switch yourself or a descendant to another CLI', syntax: 'studio switch @ui-worker --preset codex --note "Continue in Codex"', long: 'Usage: studio switch <target> [--preset <id>] [--model <m>] [--effort <level|default>] [--swarm | --no-swarm] [--mode <mode>] [--session-id <id>] [--note "..."] [--no-handoff]. Defaults to handoff (writes handoff.md and carries context forward). --model, --effort and --swarm / --no-swarm relaunch with native launch options only, the session-only way to change model, reasoning effort or swarm without an alias; --effort default clears an inherited effort back to the CLI\'s own default. Agents may target self or their own descendants only; --no-handoff (bare switch without context transfer) is restricted to the desktop user or a leader targeting a descendant.' },
         { id: 'history', cat: 'team', catLabel: 'Team', desc: 'List your own sessions and locate the sources of older handoffs', syntax: 'studio history --limit 10', long: 'Usage: studio history [--before <seq>] [--limit <n>] | studio history <seq>. Lists your own sessions newest first (default 20, max 50), one line each: seq, kind (launch, handoff, clear, resume or return), preset, short session ID, start and end, predecessor (from=#seq), handoff outcome and return status. Handoff rows recorded before links existed are marked legacy and never get a guessed predecessor. Page with --before <seq> as the footer suggests. studio history <seq> prints kernel-validated paths only (handoff brief, full note, terminal tail, native transcripts and the predecessor transcripts), never file contents. Agents can read only their own history; returning to a previous session is a desktop action.' },
         { id: 'list-presets', cat: 'setup', catLabel: 'Setup', desc: 'List built-in CLI presets and custom aliases', syntax: 'studio list-presets', long: 'Alias: studio presets. Prints every preset ID, launch command, and inherited base preset (e.g. "my-codex my-wrapper codex (inherits codex)"). Supports --json.' },
-        { id: 'alias add', cat: 'setup', catLabel: 'Setup', desc: 'Register a custom wrapper inheriting a base CLI', syntax: 'studio alias add --id my-codex --base codex --command "my-wrapper codex" --name "My Codex"', long: 'Flags: --id, --base <preset>, --command "<cmd...>", --name "<display>" (defaults to --id). Creates a preset with base_preset_id set to --base, inheriting its exact permission_modes, --model flag, session capture/resume args, prompt-ready regex, and paste style.' },
         { id: 'skill install', cat: 'setup', catLabel: 'Setup', desc: 'Install /agent-studio skill and slash commands', syntax: 'studio skill install', long: 'Installs the progressive-disclosure skill tree (SKILL.md plus on-demand references/cli.md and references/supervision.md) to ~/.agents/skills/agent-studio/, ~/.claude/skills/agent-studio/, ~/.codex/skills/agent-studio/, ~/.gemini/skills/agent-studio/, and ~/.gemini/antigravity-cli/skills/agent-studio/, plus ~/.claude/commands/agent-studio.md and ~/.gemini/commands/agent-studio.toml. Also available outside a PTY as node out/main/cli/studio.js skill install or in full-page Settings (Cmd/Ctrl+,) → 通用 → /agent-studio Skill.' },
       ];
       let cliFilter = 'all';
@@ -2381,10 +2380,10 @@
           <div class="inherit-row"><dt>Paste style</dt><dd>${esc(p.paste_style)} (waits for prompt)</dd></div>
           <div class="inherit-row"><dt>Model discovery</dt><dd>${esc(p.config_discovery)}</dd></div>`;
 
-        const addCmd = `studio alias add --id ${rawId} --base ${aliasBase} --command "${rawCmd}"`;
+        const settingsHint = `# Add "${rawId}" in Settings → CLI aliases (base: ${aliasBase}, command: ${rawCmd})`;
         const useCmd = `studio recruit --name reviewer --preset ${rawId} --mode ${mode.id}`;
-        $('#alias-preview').innerHTML = `<span class="pr">$ </span>${esc(addCmd)}\n<span class="pr">$ </span>${esc(useCmd)}`;
-        $('#alias-copy')._cmd = `${addCmd}\n${useCmd}`;
+        $('#alias-preview').innerHTML = `${esc(settingsHint)}\n<span class="pr">$ </span>${esc(useCmd)}`;
+        $('#alias-copy')._cmd = `${settingsHint}\n${useCmd}`;
       }
 
       $('#alias-bases').addEventListener('click', (e) => {

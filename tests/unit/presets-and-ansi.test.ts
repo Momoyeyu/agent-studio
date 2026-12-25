@@ -10,11 +10,11 @@ import {
 } from '../../src/kernel/ansi.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { buildCliShimArtifacts, mergeEnvPath } from '../../src/kernel/paths.ts'
+import { resolvePreset } from '../../src/kernel/preset-resolution.ts'
 import {
   buildNodeLaunch,
   createShellLaunch,
   inferPresetFromStartupCommand,
-  resolvePreset,
 } from '../../src/kernel/presets.ts'
 import { getAgentStudioSkillStatus, installAgentStudioSkill } from '../../src/kernel/skill.ts'
 import {

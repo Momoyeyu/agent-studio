@@ -94,7 +94,7 @@ When recruiting parallel children, give each **disjoint owned paths** and agree 
   - Codex: `studio command @worker /model <model> --reasoning=<level>` sets model and effort in one line using discovered values; levels differ per model. `/fast` may save a user default and needs `--allow-persistent`.
   - Kimi Code: `studio command @worker /swarm on`.
 - **Pickers stay explicit.** Exit code 3 (`awaiting_input`) means a picker or dialog is open: read it with `studio peek`, then answer with `studio respond`. Nothing is chosen for you. Exit code 2 means blocked or rejected; the reason and next step are printed.
-- **Create an alias only when the user asks for a reusable wrapper.** Use launch options or a native command for a one-off model, effort or swarm change.
+- **Aliases are configured by the human in Settings.** Agents never create, edit or delete aliases. Use an existing alias via `--preset`, and use launch options (`--model`/`--effort`/`--swarm`) or native slash commands for model, effort or swarm changes.
 
 ## Core commands
 

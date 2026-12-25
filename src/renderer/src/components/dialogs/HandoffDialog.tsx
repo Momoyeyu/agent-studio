@@ -44,6 +44,7 @@ const HandoffSourceSummary = ({ node, presets }: { node: AgentNode; presets: Com
         presetId={node.preset_id}
         presets={presets}
         startupCommand={node.startup_command}
+        fallbackBrand={node.resolved_brand}
         size={16}
       />
       <SourcePill>{display.cliLabel}</SourcePill>

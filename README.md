@@ -121,7 +121,7 @@ Type `@` in the composer to search agents, folders, files, and attached images i
   </tr>
 </table>
 
-Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (`studio alias add`), or any shell command—each in its own native session with native keys, permission modes, and supported launch options (`--model`, `--effort`, `--swarm`) intact. A confirmed `/model` switch is saved as the node’s launch model and applied on every restart and resume.
+Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (configured in Settings), or any shell command—each in its own native session with native keys, permission modes, and supported launch options (`--model`, `--effort`, `--swarm`) intact. A confirmed `/model` switch is saved as the node’s launch model and applied on every restart and resume.
 
 <table align="center">
   <tr>
@@ -214,7 +214,6 @@ Available on `PATH` inside every Agent Studio terminal. Every command accepts `-
 | `studio command <target> [--allow-persistent] (/command [args...] \| --stdin)` | Send one slash command to a descendant. Put Studio flags first. Use `--stdin` for exact text. Commands that may save defaults require `--allow-persistent`. Exit 3 means the CLI needs a choice. |
 | `studio move <target> --parent <new-parent> \| --root` | Reparent a node/subtree or promote it to top-level (alias: `reparent`); sibling-order flags were removed—the sidebar is alphabetically ordered |
 | `studio start <t>` / `restart <t>` / `rename <t> <new-name>` / `delete <t> [--recursive]` | Manage node lifecycle (`restart` resumes the same CLI, mode, and session); the legacy `stop` subcommand was removed—use `studio restart` or let idle auto-sleep handle it |
-| `studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]` | Register a custom wrapper alias inheriting a base CLI |
 | `studio skill install` | Install or sync the global `/agent-studio` skill |
 
 ---

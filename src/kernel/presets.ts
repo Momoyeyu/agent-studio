@@ -5,7 +5,6 @@ import { findArgSessionId, syncCommandSessionId } from '../shared/handoff-comman
 import {
   inferPresetFromStartupCommand,
   normalizeExecutableName,
-  PUBLIC_CLI_CAPABILITIES,
   skipCommandEnvPrefix,
   splitCommandLine,
   truncateAtSeparator,
@@ -32,6 +31,7 @@ import {
 } from './launch-args.ts'
 import { assertModelSaveAllowed } from './model-validation.ts'
 import { applyNativeLaunch } from './native-launch.ts'
+import { matchPreset, resolveNodePreset } from './preset-resolution.ts'
 
 export { inferPresetFromStartupCommand, splitCommandLine } from '../shared/presets.ts'
 
@@ -50,9 +50,6 @@ export const assertPresetModelSaveAllowed = (
     input.env?.GEMINI_MODEL
   assertModelSaveAllowed(flagModel ?? envModel ?? null, backendError)
 }
-
-export const presetLaunchString = (preset: CommandPreset): string =>
-  [preset.command, ...preset.args].join(' ')
 
 export const createShellLaunch = (
   startupCommand: string,
@@ -182,33 +179,6 @@ export const toPtySpawnArgs = (
   return launch.args
 }
 
-const matchPreset = (presets: readonly CommandPreset[], ref: string): CommandPreset | undefined => {
-  const lower = ref.trim().toLowerCase()
-  return (
-    presets.find((p) => p.id.toLowerCase() === lower) ??
-    presets.find((p) => p.display_name.toLowerCase() === lower) ??
-    presets.find((p) => presetLaunchString(p).toLowerCase() === lower)
-  )
-}
-
-export const resolvePreset = (
-  db: StudioDb,
-  ref: string,
-  presets?: readonly CommandPreset[]
-): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
-  const needle = ref.trim()
-  const direct = presets ? presets.find((p) => p.id === needle) : db.getPreset(needle)
-  const list = direct ? presets : (presets ?? db.listPresets())
-  const preset = direct ?? (list ? matchPreset(list, needle) : undefined)
-  if (!preset) {
-    const available = (list ?? []).map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
-    throw new Error(`Unknown preset "${ref}". Available presets: ${available}`)
-  }
-  const capabilityRootId = preset.base_preset_id ?? preset.id
-  const capabilities = PUBLIC_CLI_CAPABILITIES[capabilityRootId] ?? null
-  return { preset, capabilities }
-}
-
 export const resolveSessionCapturePreset = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
@@ -252,7 +222,7 @@ export const resolveSessionCapturePreset = (
 
 const buildCustomCommandLaunch = (
   db: StudioDb,
-  node: Pick<AgentNode, 'preset_id' | 'session_id'> & { startup_command: string },
+  node: Pick<AgentNode, 'preset_id' | 'session_id'> & { id?: string; startup_command: string },
   customCommand: string,
   options: ResumeTargetOptions
 ): ResolvedLaunch => {
@@ -263,7 +233,7 @@ const buildCustomCommandLaunch = (
   let fallbackCaps: PresetCapabilities | null = inferred.capabilities
   if (!fallbackPreset && node.preset_id && node.preset_id !== 'custom') {
     try {
-      const resolved = resolvePreset(db, node.preset_id, presets)
+      const resolved = resolveNodePreset(db, node, presets)
       fallbackPreset = resolved.preset
       fallbackCaps = fallbackCaps ?? resolved.capabilities
     } catch {
@@ -305,6 +275,7 @@ const buildCustomCommandLaunch = (
 export const buildNodeLaunch = (
   db: StudioDb,
   node: Pick<AgentNode, 'preset_id' | 'model' | 'mode' | 'session_id' | 'effort' | 'swarm'> & {
+    id?: string
     startup_command?: string | null
   },
   options: ResumeTargetOptions = {}
@@ -313,14 +284,23 @@ export const buildNodeLaunch = (
   if (customCommand) {
     return buildCustomCommandLaunch(
       db,
-      { preset_id: node.preset_id, session_id: node.session_id, startup_command: customCommand },
+      {
+        ...(node.id ? { id: node.id } : {}),
+        preset_id: node.preset_id,
+        session_id: node.session_id,
+        startup_command: customCommand,
+      },
       customCommand,
       options
     )
   }
 
   const trackedSessionId = node.session_id?.trim() || null
-  const { preset, capabilities } = resolvePreset(db, node.preset_id)
+  const { preset, capabilities } = resolveNodePreset(db, {
+    ...(node.id ? { id: node.id } : {}),
+    preset_id: node.preset_id,
+    startup_command: node.startup_command ?? null,
+  })
   let args = [...preset.args]
   const mode: PermissionMode = node.mode ?? 'default'
   if (capabilities && mode !== 'default') {

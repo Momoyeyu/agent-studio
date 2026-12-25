@@ -53,6 +53,7 @@ export const resolveNodeDisplayConfig = (
   node: Pick<
     AgentNode,
     | 'preset_id'
+    | 'resolved_brand'
     | 'model'
     | 'mode'
     | 'startup_command'

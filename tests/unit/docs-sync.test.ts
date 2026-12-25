@@ -47,10 +47,7 @@ const extractUsageCommands = (usage: string): string[] => {
       if (!head || head.startsWith('-') || head.startsWith('<')) continue
       const sub = tokens[1]
       const cmd =
-        (head === 'alias' || head === 'skill') &&
-        sub &&
-        !sub.startsWith('-') &&
-        !sub.startsWith('<')
+        head === 'skill' && sub && !sub.startsWith('-') && !sub.startsWith('<')
           ? `${head} ${sub}`
           : head
       commands.push(cmd)

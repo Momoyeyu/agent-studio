@@ -295,12 +295,13 @@ export const parseCliCommand = (
 }
 
 export const resolveNodeBrand = (
-  node: Pick<AgentNode, 'preset_id' | 'startup_command'>,
+  node: Pick<AgentNode, 'preset_id' | 'startup_command' | 'resolved_brand'>,
   preset: CommandPreset | null | undefined,
   presets: readonly CommandPreset[] = []
 ): { brand: string; preset: CommandPreset | null; matchedPreset: CommandPreset | null } => {
   const resolvedInput = preset ?? presets.find((p) => p.id === node.preset_id) ?? null
-  const ownRootId = resolvedInput?.base_preset_id ?? resolvedInput?.id ?? node.preset_id
+  const ownRootId =
+    resolvedInput?.base_preset_id ?? resolvedInput?.id ?? node.resolved_brand ?? node.preset_id
   const ownBrand = PUBLIC_CLI_CAPABILITIES[ownRootId]?.brand ?? null
   const startup = node.startup_command?.trim()
   if (!startup) {

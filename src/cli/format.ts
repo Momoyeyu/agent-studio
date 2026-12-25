@@ -110,7 +110,6 @@ Usage:
   studio rename <target> <new-name>
   studio move <target> --parent <new-parent> | --root
   studio delete <target> [--recursive]
-  studio alias add --id <id> --base <preset> --command "<cmd...>" [--name "<display>"]
   studio skill install
 
 Targets accept <node-id>, @<node-id>, <name>, @<name>, parent, or children.

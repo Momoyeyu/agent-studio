@@ -181,6 +181,7 @@ const HeaderStage = ({
                 presetId={node.preset_id}
                 presets={presets}
                 startupCommand={node.startup_command}
+                fallbackBrand={node.resolved_brand}
                 size={20}
               />
             </span>

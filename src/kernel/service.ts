@@ -45,7 +45,8 @@ import { backfillStaticNodeModels, staticModelFields } from './model-discovery.t
 import { nodeLaunchFields } from './native-launch.ts'
 import { agentInteraction, NodeInteractions } from './node-interactions.ts'
 import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
-import { inferPresetFromStartupCommand, resolvePreset } from './presets.ts'
+import { resolvePreset } from './preset-resolution.ts'
+import { inferPresetFromStartupCommand } from './presets.ts'
 import {
   newTask,
   newTaskRoot,
@@ -658,10 +659,13 @@ export class StudioService {
       allowSessionIssue: true,
       waitReady: false,
     })
-    if (!woke.ok && woke.code === CLI_NOT_INSTALLED_CODE) {
-      throw new StudioRpcError(woke.reason, { code: woke.code, installHint: woke.install_hint })
-    }
     const updated = this.requireNode(node.id)
+    if (!woke.ok && (woke.code === CLI_NOT_INSTALLED_CODE || !updated.session_issue)) {
+      throw new StudioRpcError(woke.reason, {
+        code: woke.code ?? 'start_failed',
+        installHint: woke.install_hint,
+      })
+    }
     if (woke.ok && (updated.status === 'stopped' || updated.status === 'exited'))
       this.pty.reuseRunningProcess(updated, true)
     this.emit.nodes(node.task_id)

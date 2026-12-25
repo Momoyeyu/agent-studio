@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StudioDb } from '../../src/kernel/db.ts'
 import { NodeInputWriter, type WriterTarget } from '../../src/kernel/input-writer.ts'
 import { deliverUrgentPrompt } from '../../src/kernel/interrupt-delivery.ts'
-import { resolvePreset } from '../../src/kernel/presets.ts'
+import { resolvePreset } from '../../src/kernel/preset-resolution.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import {
   DEFAULT_INTERRUPT_CAPABILITY,
