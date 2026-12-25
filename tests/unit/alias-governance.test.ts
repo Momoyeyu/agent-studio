@@ -1,12 +1,18 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { COMMANDS } from '../../src/cli/commands/index.ts'
 import { USAGE } from '../../src/cli/format.ts'
+import { CliAvailability } from '../../src/kernel/cli-availability.ts'
 import { type CallerContext, dispatchRpc, type RpcDeps } from '../../src/kernel/control-rpc.ts'
 import { StudioDb } from '../../src/kernel/db.ts'
-import { ensureNodeSessionSegment, loadNodeRef } from '../../src/kernel/db-session-segments.ts'
+import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
+import {
+  ensureNodeSessionSegment,
+  latestSegment,
+  loadNodeRef,
+} from '../../src/kernel/db-session-segments.ts'
 import { degradedNodeBrand, resolveNodePreset } from '../../src/kernel/preset-resolution.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
@@ -18,18 +24,36 @@ import type { AgentNode, CommandPreset, SessionIssue } from '../../src/shared/ty
 
 const tempDirs: string[] = []
 
-const setup = async () => {
-  const rootDir = mkdtempSync(join(tmpdir(), 'studio-alias-governance-'))
-  tempDirs.push(rootDir)
+const makeTempDir = (prefix: string) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
+  tempDirs.push(dir)
+  return dir
+}
+
+const setup = async (options: { withCli?: boolean } = {}) => {
+  const rootDir = makeTempDir('studio-alias-governance-')
+  vi.stubEnv('AGENT_STUDIO_HOME', makeTempDir('studio-alias-home-'))
   const db = new StudioDb(':memory:')
   const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
   vi.spyOn(pty, 'start').mockResolvedValue()
-  const service = new StudioService(db, pty, {
-    projects: () => {},
-    tasks: () => {},
-    nodes: () => {},
-    presets: () => {},
-  })
+  const cliAvailability = options.withCli
+    ? new CliAvailability({
+        getUserPath: async () => '',
+        probeExecutable: () => '/usr/local/bin/claude',
+      })
+    : undefined
+  const service = new StudioService(
+    db,
+    pty,
+    {
+      projects: () => {},
+      tasks: () => {},
+      nodes: () => {},
+      presets: () => {},
+    },
+    undefined,
+    cliAvailability
+  )
   const deps: RpcDeps = { service, broadcast: () => {} }
   const master: CallerContext = { isMaster: true, node: null }
   const project = service.createProject({ name: 'proj', root_dir: rootDir })
@@ -58,6 +82,7 @@ const recordSegment = (db: StudioDb, nodeId: string) => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
@@ -225,6 +250,113 @@ describe('node.start surfaces real pre-spawn failures', () => {
       const started = await service.startNode(task.id, root.id)
       expect(started.id).toBe(root.id)
       expect(started.session_issue).toBe('spawn_fault')
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('handoff and handoff return on a deleted alias', () => {
+  const stubIdlePty = (pty: PtyManager) => {
+    vi.spyOn(pty, 'flushSessionCapture').mockImplementation(() => null)
+    vi.spyOn(pty, 'stop').mockResolvedValue()
+    vi.spyOn(pty, 'appendNotice').mockImplementation(() => null)
+    vi.spyOn(pty, 'submitPrompt').mockResolvedValue('delivered')
+    vi.spyOn(pty, 'waitForProcessExit').mockResolvedValue('survived')
+  }
+
+  it('switches a node whose alias was deleted when the target preset is unchanged', async () => {
+    const { db, pty, service, task, root } = await setup({ withCli: true })
+    try {
+      addAlias(db, 'wrapper-claude', 'claude')
+      db.updateNode(root.id, { preset_id: 'wrapper-claude' })
+      recordSegment(db, root.id)
+      service.deletePreset('wrapper-claude')
+
+      stubIdlePty(pty)
+      vi.spyOn(pty, 'isLive').mockReturnValue(false)
+      const start = vi.spyOn(pty, 'start').mockResolvedValue()
+      start.mockClear()
+
+      const switched = await service.handoffNode({
+        task_id: task.id,
+        target: root.id,
+        handoff: false,
+      })
+      expect(switched.node.id).toBe(root.id)
+      expect(switched.node.preset_id).toBe('wrapper-claude')
+      expect(start).toHaveBeenCalledTimes(1)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('returns to a predecessor session whose alias was deleted', async () => {
+    const { db, pty, service, deps, master, task, root } = await setup({ withCli: true })
+    try {
+      const homeDir = makeTempDir('studio-alias-home-')
+      vi.stubEnv('HOME', homeDir)
+      const cwd = (db.getNode(root.id) as AgentNode).cwd
+      const writeTranscript = (sessionId: string) => {
+        const dir = join(homeDir, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+        mkdirSync(dir, { recursive: true })
+        writeFileSync(
+          join(dir, `${sessionId}.jsonl`),
+          `{"type":"user","sessionId":"${sessionId}"}\n`
+        )
+      }
+      stubIdlePty(pty)
+      vi.spyOn(pty, 'isLive').mockReturnValue(true)
+
+      addAlias(db, 'wrapper-claude', 'claude')
+      db.updateNode(root.id, { preset_id: 'wrapper-claude' })
+      recordSegment(db, root.id)
+      expect(claimNodeSession(db, root.id, 'sess-a').ok).toBe(true)
+      writeTranscript('sess-a')
+
+      await service.handoffNode({
+        task_id: task.id,
+        target: root.id,
+        handoff: true,
+        preset_id: 'claude',
+      })
+      expect(claimNodeSession(db, root.id, 'sess-b').ok).toBe(true)
+      writeTranscript('sess-b')
+
+      service.deletePreset('wrapper-claude')
+      const destination = latestSegment(db.db, root.id)
+      await expect(
+        dispatchRpc(
+          'node.returnHandoff',
+          { task_id: task.id, target: root.id, segment_id: destination?.id },
+          master,
+          deps
+        )
+      ).resolves.toBeDefined()
+      expect(db.getNode(root.id)?.preset_id).toBe('wrapper-claude')
+      expect(db.getNode(root.id)?.session_id).toBe('sess-a')
+    } finally {
+      db.close()
+    }
+  })
+
+  it('still rejects a handoff to an explicitly requested nonexistent preset', async () => {
+    const { db, pty, service, task, root } = await setup({ withCli: true })
+    try {
+      addAlias(db, 'wrapper-claude', 'claude')
+      db.updateNode(root.id, { preset_id: 'wrapper-claude' })
+      recordSegment(db, root.id)
+      service.deletePreset('wrapper-claude')
+      stubIdlePty(pty)
+
+      await expect(
+        service.handoffNode({
+          task_id: task.id,
+          target: root.id,
+          handoff: false,
+          preset_id: 'no-such-preset',
+        })
+      ).rejects.toThrow(/Unknown preset/i)
     } finally {
       db.close()
     }

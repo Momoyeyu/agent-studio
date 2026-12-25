@@ -3,7 +3,16 @@ import { CliAvailability } from './cli-availability.ts'
 import { CliInstaller, type CliInstallerDeps } from './cli-installer.ts'
 import type { StudioDb } from './db.ts'
 import { discoverUserPath } from './paths.ts'
-import { resolveNodePreset, resolvePreset } from './preset-resolution.ts'
+import { type NodePresetRef, resolveNodePreset, resolvePreset } from './preset-resolution.ts'
+
+export interface CliLaunchableProbe {
+  presetId: string
+  startupCommand: string | null
+  presets: CommandPreset[]
+  cwd?: string
+  /** Set when probing an existing node's own (possibly deleted) preset so it degrades instead of throwing. */
+  existingNode?: NodePresetRef
+}
 
 export interface CliAvailabilityHost {
   db: StudioDb
@@ -61,15 +70,7 @@ export const reprobePresetsInBackground = (host: CliAvailabilityHost): void => {
     .catch(() => undefined)
 }
 
-const resolveProbePreset = (
-  db: StudioDb,
-  input: {
-    presetId: string
-    startupCommand: string | null
-    presets: CommandPreset[]
-    existingNode?: Pick<AgentNode, 'id' | 'preset_id' | 'startup_command'>
-  }
-): CommandPreset | null => {
+const resolveProbePreset = (db: StudioDb, input: CliLaunchableProbe): CommandPreset | null => {
   if (input.startupCommand) return input.presets.find((p) => p.id === input.presetId) ?? null
   if (input.existingNode) return resolveNodePreset(db, input.existingNode, input.presets).preset
   return resolvePreset(db, input.presetId, input.presets).preset
@@ -78,13 +79,7 @@ const resolveProbePreset = (
 export const assertCliLaunchable = async (
   cliAvailability: CliAvailability | undefined,
   db: StudioDb,
-  input: {
-    presetId: string
-    startupCommand: string | null
-    presets: CommandPreset[]
-    cwd?: string
-    existingNode?: Pick<AgentNode, 'id' | 'preset_id' | 'startup_command'>
-  }
+  input: CliLaunchableProbe
 ): Promise<void> => {
   if (!cliAvailability) return
   const preset = resolveProbePreset(db, input)

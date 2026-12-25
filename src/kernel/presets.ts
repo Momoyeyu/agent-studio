@@ -277,6 +277,7 @@ export const buildNodeLaunch = (
   node: Pick<AgentNode, 'preset_id' | 'model' | 'mode' | 'session_id' | 'effort' | 'swarm'> & {
     id?: string
     startup_command?: string | null
+    resolved_brand?: string | null
   },
   options: ResumeTargetOptions = {}
 ): ResolvedLaunch => {
@@ -300,6 +301,7 @@ export const buildNodeLaunch = (
     ...(node.id ? { id: node.id } : {}),
     preset_id: node.preset_id,
     startup_command: node.startup_command ?? null,
+    resolved_brand: node.resolved_brand ?? null,
   })
   let args = [...preset.args]
   const mode: PermissionMode = node.mode ?? 'default'

@@ -27,6 +27,7 @@ import { clearPendingHandoff, savePendingHandoff } from './handoff-recovery.ts'
 import { tryLockNodeSwitch } from './node-switch-lock.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { readRpcErrorFields } from './rpc-error.ts'
+import type { CliLaunchableProbe } from './service-cli-availability.ts'
 import { closeForeignOpenSegments } from './session-conflict.ts'
 
 const AGENT_HANDOFF_COOLDOWN_MS = 30_000
@@ -56,12 +57,7 @@ export interface HandoffHost {
     presetRef: string | null | undefined,
     startupCommand: string | null
   ): string
-  assertCliLaunchable?(input: {
-    presetId: string
-    startupCommand: string | null
-    presets: CommandPreset[]
-    cwd?: string
-  }): Promise<void>
+  assertCliLaunchable?(input: CliLaunchableProbe): Promise<void>
   staticModelFields(
     presetId: string,
     model: string | null,
@@ -244,6 +240,7 @@ export class HandoffCoordinator {
         startupCommand: plan.nextStartupCmd,
         presets: host.db.listPresets(),
         cwd: plan.nextCwd,
+        existingNode: plan.nextPresetId === prevNode.preset_id ? prevNode : undefined,
       })
     }
     host.assertTaskWritable(task.id)

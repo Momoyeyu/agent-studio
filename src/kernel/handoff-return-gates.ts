@@ -5,7 +5,7 @@ import {
   type HandoffReturnErrorReason,
   handoffReturnErrorCode,
 } from '../shared/session-history.ts'
-import type { AgentNode, ChatSessionSegment, CommandPreset, Task } from '../shared/types.ts'
+import type { AgentNode, ChatSessionSegment, Task } from '../shared/types.ts'
 import type { StudioDb } from './db.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import {
@@ -19,6 +19,7 @@ import { isNodeSwitchLocked } from './node-switch-lock.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { hasProtectedInput } from './pty-types.ts'
 import { StudioRpcError } from './rpc-error.ts'
+import type { CliLaunchableProbe } from './service-cli-availability.ts'
 import {
   buildLaunchWithTranscriptGuard,
   hasSessionTranscriptOnDisk,
@@ -33,12 +34,7 @@ export interface HandoffReturnHost {
   assertTaskWritable(id: string): void
   requireNode(id: string): AgentNode
   resolveNode(taskId: string, target: string, callerId?: string | null): AgentNode
-  assertCliLaunchable?(input: {
-    presetId: string
-    startupCommand: string | null
-    presets: CommandPreset[]
-    cwd?: string
-  }): Promise<void>
+  assertCliLaunchable?(input: CliLaunchableProbe): Promise<void>
   syncTaskManifest(task: Task): AgentNode[] | null
 }
 
@@ -126,6 +122,7 @@ const isDirectory = (path: string): boolean => {
 const predecessorNode = (node: AgentNode, plan: ReturnPlan): AgentNode => ({
   ...node,
   preset_id: plan.source.preset_id,
+  resolved_brand: plan.previous.base_preset_id ?? plan.previous.preset_id,
   model: plan.source.model,
   mode: plan.source.mode,
   startup_command: null,
