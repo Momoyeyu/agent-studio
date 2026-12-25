@@ -247,12 +247,7 @@ export class StudioService {
     return presetAvailability.refreshPresetAvailability(this.cliAvailabilityHost())
   }
 
-  assertCliLaunchable(input: {
-    presetId: string
-    startupCommand: string | null
-    presets: CommandPreset[]
-    cwd?: string
-  }): Promise<void> {
+  assertCliLaunchable(input: presetAvailability.CliLaunchableProbe): Promise<void> {
     return presetAvailability.assertCliLaunchable(this.cliAvailability, this.db, input)
   }
 

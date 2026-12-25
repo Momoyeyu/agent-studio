@@ -69,6 +69,24 @@ const builtinPresetFor = (
   }
 }
 
+export interface NodePresetRef {
+  id?: string
+  preset_id: string
+  startup_command: string | null
+  /** Overrides the latest-segment lookup when probing a node's earlier launch (handoff return). */
+  segmentBasePresetId?: string | null
+  /** Already-derived fallback brand (e.g. from `predecessorNode`); consulted before the latest segment. */
+  resolved_brand?: string | null
+}
+
+const segmentBaseOf = (db: StudioDb, node: NodePresetRef): string | null => {
+  if (node.segmentBasePresetId !== undefined) return node.segmentBasePresetId
+  if (node.resolved_brand) return node.resolved_brand
+  const segment = node.id ? latestSegment(db.db, node.id) : null
+  // Builtin presets record `base_preset_id: null`, so their own `preset_id` is the brand.
+  return segment ? (segment.base_preset_id ?? segment.preset_id) : null
+}
+
 /**
  * Resolves the launch preset for an EXISTING node. When the node's stored `preset_id` is gone from
  * `command_presets` (the user deleted an alias), degrades to its base brand — from the latest
@@ -78,15 +96,14 @@ const builtinPresetFor = (
  */
 export const resolveNodePreset = (
   db: StudioDb,
-  node: Pick<AgentNode, 'preset_id' | 'startup_command'> & { id?: string },
+  node: NodePresetRef,
   presets: readonly CommandPreset[] = db.listPresets()
 ): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
   try {
     return resolvePreset(db, node.preset_id, presets)
   } catch (error) {
-    const segmentBase = node.id ? (latestSegment(db.db, node.id)?.base_preset_id ?? null) : null
     const brand = resolvePresetFallbackBrand(presets, node.preset_id, {
-      segmentBasePresetId: segmentBase,
+      segmentBasePresetId: segmentBaseOf(db, node),
       startupCommand: node.startup_command,
     })
     const preset = builtinPresetFor(brand, presets)
