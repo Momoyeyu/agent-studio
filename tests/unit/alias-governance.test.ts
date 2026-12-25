@@ -11,11 +11,13 @@ import { claimNodeSession } from '../../src/kernel/db-session-guard.ts'
 import {
   ensureNodeSessionSegment,
   latestSegment,
+  listSessionSegments,
   loadNodeRef,
 } from '../../src/kernel/db-session-segments.ts'
 import { degradedNodeBrand, resolveNodePreset } from '../../src/kernel/preset-resolution.ts'
 import { buildNodeLaunch } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
+import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import { resolvePresetBrand } from '../../src/renderer/src/native-controls-view.ts'
 import { resolveNodeBrand } from '../../src/shared/cli-flags.ts'
@@ -265,6 +267,17 @@ describe('handoff and handoff return on a deleted alias', () => {
     vi.spyOn(pty, 'waitForProcessExit').mockResolvedValue('survived')
   }
 
+  const stubLiveStart = (pty: PtyManager) => {
+    vi.spyOn(pty, 'isLive').mockImplementation((nodeId) => pty.liveNodes.has(nodeId))
+    return vi.spyOn(pty, 'start').mockImplementation(async (nodeId) => {
+      pty.liveNodes.set(nodeId, {
+        status: 'running',
+        userStopped: false,
+        disposed: true,
+      } as unknown as LiveNode)
+    })
+  }
+
   it('switches a node whose alias was deleted when the target preset is unchanged', async () => {
     const { db, pty, service, task, root } = await setup({ withCli: true })
     try {
@@ -286,6 +299,55 @@ describe('handoff and handoff return on a deleted alias', () => {
       expect(switched.node.id).toBe(root.id)
       expect(switched.node.preset_id).toBe('wrapper-claude')
       expect(start).toHaveBeenCalledTimes(1)
+
+      const opened = latestSegment(db.db, root.id)
+      expect(opened?.kind).toBe('launch')
+      expect(opened?.preset_id).toBe('wrapper-claude')
+      expect(opened?.base_preset_id).toBe('claude')
+
+      const after = db.getNode(root.id) as AgentNode
+      expect(degradedNodeBrand(db, after)).toBe('claude')
+      expect(resolveNodePreset(db, after).preset.id).toBe('claude')
+      db.updateNode(root.id, { status: 'stopped' })
+      stubLiveStart(pty)
+      await expect(service.startNode(task.id, root.id)).resolves.toBeDefined()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('recovers a node already carrying a null-base segment on a deleted alias', async () => {
+    const { db, pty, service, task, root } = await setup({ withCli: true })
+    try {
+      addAlias(db, 'wrapper-claude', 'claude')
+      db.updateNode(root.id, { preset_id: 'wrapper-claude' })
+      const earlier = recordSegment(db, root.id)
+      expect(earlier.base_preset_id).toBe('claude')
+      service.deletePreset('wrapper-claude')
+
+      const node = db.getNode(root.id) as AgentNode
+      db.db
+        .prepare(
+          `INSERT INTO node_session_segments (
+             id, node_id, task_id, seq, kind, preset_id, base_preset_id, session_id, cwd, started_at, ended_at, materialized
+           ) VALUES ('seg_poisoned', ?, ?, ?, 'launch', 'wrapper-claude', NULL, NULL, ?, ?, ?, 0)`
+        )
+        .run(
+          node.id,
+          node.task_id,
+          earlier.seq + 1,
+          node.cwd,
+          earlier.started_at + 1,
+          earlier.started_at + 1
+        )
+
+      expect(latestSegment(db.db, root.id)?.base_preset_id).toBeNull()
+      const poisoned = db.getNode(root.id) as AgentNode
+      expect(degradedNodeBrand(db, poisoned)).toBe('claude')
+      expect(resolveNodePreset(db, poisoned).preset.id).toBe('claude')
+      db.updateNode(root.id, { status: 'stopped' })
+      stubLiveStart(pty)
+      await expect(service.startNode(task.id, root.id)).resolves.toBeDefined()
     } finally {
       db.close()
     }
@@ -348,6 +410,7 @@ describe('handoff and handoff return on a deleted alias', () => {
       recordSegment(db, root.id)
       service.deletePreset('wrapper-claude')
       stubIdlePty(pty)
+      const before = listSessionSegments(db.db, root.id).length
 
       await expect(
         service.handoffNode({
@@ -357,6 +420,7 @@ describe('handoff and handoff return on a deleted alias', () => {
           preset_id: 'no-such-preset',
         })
       ).rejects.toThrow(/Unknown preset/i)
+      expect(listSessionSegments(db.db, root.id)).toHaveLength(before)
     } finally {
       db.close()
     }
