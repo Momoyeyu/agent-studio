@@ -1308,7 +1308,7 @@
             </a>
           </div>
           <div class="hero-specs">
-            <span>macOS (Apple Silicon) · v0.8.13</span>
+            <span>macOS (Apple Silicon) · v0.9.5</span>
             <span>Orchestration · Handoff · Key Reports</span>
             <span>No account · runs locally</span>
             <span style="opacity:.78">Windows 11 · latest installer v0.6.3</span>
@@ -1507,14 +1507,43 @@
 
             <div class="how-card">
               <h3>Circle a diff line, send it back</h3>
-              <p>Open the read-only Diff drawer from the header button just left of the <code>Chat | Terminal</code> switcher, select a line range, and send review notes back in one click. Queue follow-ups while an agent runs (one button switches between Send and Interrupt, or press <code>Esc</code> to interrupt), write in a live Markdown composer with <code>@</code> image-reference pills for pasted screenshots, and jump from macOS notifications or the Dock badge straight to the waiting agent.</p>
+              <p>Open the read-only Diff drawer from the header button just left of the <code>Chat | Terminal</code> switcher, select a line range, and send review notes back in one click. Queue follow-ups while an agent runs (one button switches between Send and Interrupt, or press <code>Esc</code> to interrupt), write in a live Markdown composer with <code>@</code> reference chips, and jump from macOS notifications or the Dock badge straight to the waiting agent.</p>
               <div class="how-visual" aria-label="Read-only diff drawer with a line-range review comment and Markdown composer">
                 <div><span class="dim">⇄ Diff |</span> src/checkout/discount.ts <span class="warn">+1 -1</span></div>
                 <div>@@ -16,2 +16,2 @@</div>
                 <div>- const discount = promo?.percent ?? 0</div>
                 <div>+ const discount = promo.percent</div>
                 <div><span class="p">↩ Send to agent:</span> "Guard promo when undefined"</div>
-                <div><span class="dim">✎ Composer:</span> Match spacing in @[图片 1]</div>
+                <div><span class="dim">✎ Composer:</span> Match spacing in @图片 1</div>
+              </div>
+            </div>
+
+            <div class="how-card">
+              <h3>Native CLI controls, per node</h3>
+              <p>Set each node's launch options—<code>--model</code>, <code>--effort</code> for Claude Code and Codex, <code>--swarm</code> for Kimi Code—from the desktop or <code>studio recruit</code> / <code>handoff</code> / <code>switch</code>. Leaders discover and run guarded slash commands with <code>studio commands</code> and <code>studio command</code>, or from the node's native command panel. A confirmed <code>/model</code> switch is saved as the node's launch model across restarts and resumes.</p>
+              <div class="how-visual" aria-label="Terminal example of native launch options and guarded slash commands">
+                <div><span class="p">$ </span>studio recruit --name api-dev --preset codex --effort high --worktree</div>
+                <div><span class="p">$ </span>studio recruit --name scout --preset kimi --swarm</div>
+                <div><span class="p">$ </span>studio commands @api-dev</div>
+                <div>Launch settings now: model=default effort=high swarm=default</div>
+                <div>  effort  studio --effort &lt;level&gt; -&gt; --config model_reasoning_effort=&lt;level&gt;</div>
+                <div>  /model [model] [--reasoning=&lt;level&gt;] [--speed=&lt;tier&gt;] <span class="dim">[capability]</span></div>
+                <div><span class="p">$ </span>studio command @api-dev /model gpt-5.3-codex --reasoning=high</div>
+                <div><span class="ok">applied</span> · confirmed /model saved as this node's launch model</div>
+              </div>
+            </div>
+
+            <div class="how-card">
+              <h3>One <code>@</code> picker, explicit reference chips</h3>
+              <p>Type <code>@</code> in the composer to search agents, folders, files, and attached images in one popup. Picking an item inserts an explicit chip bound to that node or path—it follows renames, flags deleted targets, and survives copy and paste. Plain typed <code>@name</code> stays plain text, never auto-converted.</p>
+              <div class="how-visual" aria-label="Unified @ reference picker over agents, folders, files, and images">
+                <div><span class="p">@</span>check <span class="dim">· agents · folders · files · images</span></div>
+                <div> ▸ <span class="warn">◆</span> checkout-lead   <span class="dim">● running</span></div>
+                <div>   ○ checkout-qa     <span class="dim">○ 已停止</span></div>
+                <div>   <span class="dim">[dir]</span>  src/checkout/</div>
+                <div>   <span class="dim">[file]</span> src/checkout/discount.ts</div>
+                <div>   <span class="dim">[img]</span>  图片 1</div>
+                <div><span class="dim">→ inserts an atomic chip · plain @text stays text</span></div>
               </div>
             </div>
           </div>
@@ -1561,11 +1590,11 @@
             <div class="try-copy">
               <h2>Give it a try.</h2>
               <div class="dl-buttons">
-                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.8.13</a>
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.9.5</a>
                 <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64)</a>
               </div>
               <ol class="try-steps">
-                <li><strong>Install the app.</strong> Get <strong>v0.8.13 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.8.13-arm64.dmg</code> · 52.7 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. Drag the app into Applications. Windows users can download <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" style="color:inherit;text-decoration:underline">v0.6.3</a>.</li>
+                <li><strong>Install the app.</strong> Get <strong>v0.9.5 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.9.5-arm64.dmg</code> · 55.8 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. Open the disk image and run <strong>Agent Studio Installer</strong> to install into Applications. Windows users can download <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" style="color:inherit;text-decoration:underline">v0.6.3</a>.</li>
                 <li><strong>Choose a CLI.</strong> Open Settings (<code>Cmd/Ctrl+,</code>) to check installed tools and set up a supported CLI. Studio syncs the <code>/agent-studio</code> Skill and <code>studio</code> command on launch.</li>
                 <li><strong>Delegate.</strong> Create a task in a project or in an independent workspace and give the first agent a goal.</li>
               </ol>
