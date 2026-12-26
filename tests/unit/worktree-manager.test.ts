@@ -286,6 +286,17 @@ describe('createManagedWorktree', () => {
       })
     ).rejects.toThrow('Base ref not found: missing-branch')
 
+    const before = git(repo, 'worktree', 'list', '--porcelain')
+    await expect(
+      service.recruit({
+        task_id: task.id,
+        name: 'Bad Swarm',
+        worktree: true,
+        swarm: true,
+        start: false,
+      })
+    ).rejects.toMatchObject({ code: 'native_launch.unsupported' })
+    expect(git(repo, 'worktree', 'list', '--porcelain')).toBe(before)
     expect(db.listNodes(task.id)).toHaveLength(1)
     expect(started).toEqual([task.root_node_id])
   })
