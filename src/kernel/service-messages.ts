@@ -5,10 +5,10 @@ import type {
   NodeInterruptResult,
   SendMessageInput,
 } from '../shared/types.ts'
-import type { StudioService } from './service.ts'
+import type { NodeServiceHost } from './node-service-host.ts'
 
 type MessageHost = Pick<
-  StudioService,
+  NodeServiceHost,
   'assertTaskWritable' | 'requireNode' | 'resolveTargets' | 'db' | 'pty' | 'emit'
 >
 
@@ -73,7 +73,7 @@ export const sendMessages = async (
 }
 
 export const interruptNodes = async (
-  service: Pick<StudioService, 'resolveTargets' | 'pty' | 'send'>,
+  service: Pick<NodeServiceHost, 'resolveTargets' | 'pty' | 'send'>,
   taskId: string,
   target: string,
   message?: string,

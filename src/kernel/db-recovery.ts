@@ -1,5 +1,5 @@
+import type { DatabaseSync } from 'node:sqlite'
 import type { AgentNode, RecoveryEntry, RecoverySettings } from '../shared/types.ts'
-import type { StudioDb } from './db.ts'
 
 export const DEFAULT_RECOVERY_SETTINGS: RecoverySettings = {
   auto_restore_on_startup: true,
@@ -90,42 +90,40 @@ export const buildCrashRecoveryEntries = (
 }
 
 export const writeRecoveryEntries = (
-  db: Pick<StudioDb, 'prepare' | 'transaction'>,
+  db: Pick<DatabaseSync, 'prepare'>,
   entries: readonly RecoveryEntry[],
   preserveUnresolvedFailed = false
 ) => {
-  db.transaction(() => {
-    // node_id is the primary key. REPLACE overwrites any failed row that is present
-    // in the new snapshot, so no variable-length NOT IN statement is needed.
-    db.prepare(
-      preserveUnresolvedFailed
-        ? "DELETE FROM recovery_entries WHERE state <> 'failed'"
-        : 'DELETE FROM recovery_entries'
-    ).run()
-    const stmt = db.prepare(
-      `INSERT OR REPLACE INTO recovery_entries (
+  // node_id is the primary key. REPLACE overwrites any failed row that is present
+  // in the new snapshot, so no variable-length NOT IN statement is needed.
+  db.prepare(
+    preserveUnresolvedFailed
+      ? "DELETE FROM recovery_entries WHERE state <> 'failed'"
+      : 'DELETE FROM recovery_entries'
+  ).run()
+  const stmt = db.prepare(
+    `INSERT OR REPLACE INTO recovery_entries (
           node_id, task_id, project_id, node_name, source, was_status, needs_continue,
           had_interaction, session_id, priority, state, error, captured_at, continued_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+  for (const entry of entries) {
+    stmt.run(
+      entry.node_id,
+      entry.task_id,
+      entry.project_id,
+      entry.node_name,
+      entry.source,
+      entry.was_status,
+      entry.needs_continue ? 1 : 0,
+      entry.had_interaction ? 1 : 0,
+      entry.session_id,
+      entry.priority,
+      entry.state,
+      entry.error,
+      entry.captured_at,
+      entry.continued_at,
+      entry.updated_at
     )
-    for (const entry of entries) {
-      stmt.run(
-        entry.node_id,
-        entry.task_id,
-        entry.project_id,
-        entry.node_name,
-        entry.source,
-        entry.was_status,
-        entry.needs_continue ? 1 : 0,
-        entry.had_interaction ? 1 : 0,
-        entry.session_id,
-        entry.priority,
-        entry.state,
-        entry.error,
-        entry.captured_at,
-        entry.continued_at,
-        entry.updated_at
-      )
-    }
-  })
+  }
 }
