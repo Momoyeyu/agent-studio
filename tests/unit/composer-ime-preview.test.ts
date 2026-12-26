@@ -51,7 +51,8 @@ describe('rich composer IME anti-flicker source contracts', () => {
       hookSource.match(/if \(!host \|\| composingRef\.current\) return/g) ?? []
     expect(composingGuards.length).toBeGreaterThanOrEqual(2)
     // The picker stays closed while composing.
-    expect(hookSource).toContain('if (!host || !editable || composingRef.current)')
+    const pickerSource = readSource('../../src/renderer/src/components/chat/use-mention-picker.ts')
+    expect(pickerSource).toContain('if (!host || !editable || composingRef.current)')
     // Reconciliation happens on compositionend.
     expect(handlersSource).toContain('deps.composingRef.current = false')
     expect(handlersSource).toContain('deps.refreshDisplays(host)')

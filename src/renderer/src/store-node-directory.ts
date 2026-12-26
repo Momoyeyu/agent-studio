@@ -34,6 +34,7 @@ const EMPTY_SNAPSHOT: NodeDirectorySnapshot = {
 }
 
 let snapshot: NodeDirectorySnapshot = EMPTY_SNAPSHOT
+let labelRevision = 0
 const listeners = new Set<() => void>()
 
 const sameEntry = (a: NodeDirectoryEntry | undefined, b: NodeDirectoryEntry): boolean =>
@@ -60,10 +61,12 @@ const sameList = (
 export const rememberNodeDirectory = (nodes: readonly AgentNode[]): void => {
   const byId = new Map<string, NodeDirectoryEntry>()
   const taskBuckets = new Map<string, NodeDirectoryEntry[]>()
-  let changed = !snapshot.hydrated || nodes.length !== snapshot.byId.size
+  let labelsChanged = !snapshot.hydrated || nodes.length !== snapshot.byId.size
+  let changed = labelsChanged
 
   for (const node of nodes) {
     const previous = snapshot.byId.get(node.id)
+    if (previous?.name !== node.name) labelsChanged = true
     const next: NodeDirectoryEntry = {
       id: node.id,
       taskId: node.task_id,
@@ -92,15 +95,20 @@ export const rememberNodeDirectory = (nodes: readonly AgentNode[]): void => {
   }
   if (!changed && byTask.size === snapshot.byTask.size) return
 
+  if (labelsChanged) labelRevision++
   snapshot = { hydrated: true, byId, byTask }
   for (const listener of listeners) listener()
 }
 
 export const resetNodeDirectory = (): void => {
   if (snapshot === EMPTY_SNAPSHOT) return
+  labelRevision++
   snapshot = EMPTY_SNAPSHOT
   for (const listener of listeners) listener()
 }
+
+// Composer chips only render names and membership. Ignore unrelated activity/status ticks.
+export const getNodeLabelRevision = (): number => labelRevision
 
 export const getNodeDirectorySnapshot = (): NodeDirectorySnapshot => snapshot
 
@@ -119,8 +127,8 @@ export const useNodeDirectoryEntry = (
   return { entry, hydrated }
 }
 
-export const useTaskNodeDirectory = (taskId: string): readonly NodeDirectoryEntry[] =>
+export const useTaskNodeDirectory = (taskId: string | null): readonly NodeDirectoryEntry[] =>
   useSyncExternalStore(
     subscribeNodeDirectory,
-    () => snapshot.byTask.get(taskId) ?? EMPTY_TASK_NODES
+    () => (taskId ? snapshot.byTask.get(taskId) : undefined) ?? EMPTY_TASK_NODES
   )
