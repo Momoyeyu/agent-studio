@@ -45,7 +45,7 @@ import { backfillStaticNodeModels, staticModelFields } from './model-discovery.t
 import { nodeLaunchFields } from './native-launch.ts'
 import { agentInteraction, NodeInteractions } from './node-interactions.ts'
 import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
-import { resolvePreset } from './preset-resolution.ts'
+import { resolveNodePreset, resolvePreset } from './preset-resolution.ts'
 import { inferPresetFromStartupCommand } from './presets.ts'
 import {
   newTask,
@@ -192,15 +192,14 @@ export class StudioService {
   resolvePresetId(
     presets: CommandPreset[],
     presetRef: string | null | undefined,
-    startupCommand: string | null,
-    fallbackRef = ''
+    startupCommand: string | null
   ): string {
     if (startupCommand) {
       const inferred = inferPresetFromStartupCommand(presets, startupCommand).preset
       if (inferred) return inferred.id
       return presetRef?.trim() ? resolvePreset(this.db, presetRef, presets).preset.id : 'custom'
     }
-    return resolvePreset(this.db, presetRef?.trim() || fallbackRef, presets).preset.id
+    return resolvePreset(this.db, presetRef?.trim() ?? '', presets).preset.id
   }
 
   staticModelFields(
@@ -550,12 +549,11 @@ export class StudioService {
 
     const startupCommand = input.startup_command?.trim() || null
     const presets = this.db.listPresets()
-    const presetId = this.resolvePresetId(
-      presets,
-      input.preset_id,
-      startupCommand,
-      reference.preset_id !== 'custom' ? reference.preset_id : ''
-    )
+    const inheritPreset =
+      !startupCommand && !input.preset_id?.trim() && reference.preset_id !== 'custom'
+    const presetId = inheritPreset
+      ? resolveNodePreset(this.db, reference, presets).preset.id
+      : this.resolvePresetId(presets, input.preset_id, startupCommand)
     const mode: PermissionMode = startupCommand
       ? 'default'
       : (input.mode ?? reference.mode ?? 'default')
