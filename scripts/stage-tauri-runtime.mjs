@@ -301,7 +301,11 @@ const stageBundledNode = (runtimeDir, target, env) => {
   const configured = env.AGENT_STUDIO_BUNDLE_NODE_BIN?.trim()
   const sourceBin = realpathSync(configured || process.execPath)
   const nodeVersion = probeNodeVersion(sourceBin)
-  const licenseSrc = resolve(dirname(sourceBin), '..', 'LICENSE')
+  // Official Windows archives put LICENSE next to node.exe, Unix archives use bin/node.
+  const licenseSrc =
+    target.platform === 'win32'
+      ? join(dirname(sourceBin), 'LICENSE')
+      : resolve(dirname(sourceBin), '..', 'LICENSE')
   if (!existsSync(licenseSrc)) throw new Error(`Missing Node LICENSE: ${licenseSrc}`)
   const destBin = join(runtimeDir, 'node', 'bin', nodeBinaryName(target))
   copyFilePreservingMode(sourceBin, destBin)

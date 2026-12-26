@@ -15,6 +15,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -39,7 +40,7 @@ const CHANNELS = {
     defaultOutRoot: 'release-tauri-beta',
   },
 }
-const BUNDLES = new Set(['dmg', 'app'])
+const BUNDLES = new Set(['dmg', 'app', 'nsis'])
 const BETA_ASSETS = [
   'src-tauri/icons-beta/icon.icns',
   'resources/icon-beta.png',
@@ -80,8 +81,9 @@ export const FORBIDDEN_BINARY_NEEDLES = [
   '--kernel-smoke',
 ]
 
-export const parseArgs = (argv) => {
-  const options = { channel: 'stable', bundles: 'dmg', outDir: '', dryRun: false, noNode: false }
+export const parseArgs = (argv, platform = process.platform) => {
+  const bundles = platform === 'win32' ? 'nsis' : 'dmg'
+  const options = { channel: 'stable', bundles, outDir: '', dryRun: false, noNode: false }
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--dry-run') options.dryRun = true
@@ -95,7 +97,9 @@ export const parseArgs = (argv) => {
     throw new Error(`Unsupported channel: ${options.channel || '(missing)'} (expected stable|beta)`)
   }
   if (!BUNDLES.has(options.bundles)) {
-    throw new Error(`Unsupported bundles: ${options.bundles || '(missing)'} (expected dmg|app)`)
+    throw new Error(
+      `Unsupported bundles: ${options.bundles || '(missing)'} (expected dmg|app|nsis)`
+    )
   }
   return options
 }
@@ -419,6 +423,54 @@ const createDmgWithHdiutil = ({ appPath, channel, version, buildVersion, outDmgP
 
 const sha256File = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
+export const windowsArtifactNames = (channel, version) => {
+  const { artifactPrefix, productName } = CHANNELS[channel]
+  return {
+    bundled: `${productName}_${version}_x64-setup.exe`,
+    installer: `${artifactPrefix}-Setup-${version}-x64.exe`,
+    portable: `${artifactPrefix}-${version}-x64-portable.zip`,
+  }
+}
+
+const packageWindows = (options, version, outDir) => {
+  if (process.platform !== 'win32' || process.arch !== 'x64') {
+    throw new Error('NSIS packaging requires Windows x64')
+  }
+  const release = join(REPO_ROOT, 'src-tauri', 'target', 'release')
+  const exe = 'agent-studio.exe'
+  const hits = findForbiddenBinaryStrings(readFileSync(join(release, exe)))
+  if (hits.length) throw new Error(`Unexpected paths or smoke flags in ${exe}: ${hits.join(', ')}`)
+  const names = windowsArtifactNames(options.channel, version)
+  const installer = join(outDir, names.installer)
+  const portable = join(outDir, names.portable)
+  const staging = join(REPO_ROOT, '.tauri-staging')
+  for (const item of requiredAppResources('win32', { requireNode: !options.noNode })) {
+    const root = item.startsWith('runtime/') ? staging : REPO_ROOT
+    if (!existsSync(join(root, item))) throw new Error(`Missing Windows resource: ${item}`)
+  }
+  mkdirSync(outDir, { recursive: true })
+  copyFileSync(join(release, 'bundle', 'nsis', names.bundled), installer)
+  // The webview is embedded. Node, the kernel and native PTY binaries must stay beside the exe.
+  const binaries = [exe]
+  if (existsSync(join(release, 'WebView2Loader.dll'))) binaries.push('WebView2Loader.dll')
+  execFileSync('tar.exe', [
+    '-a',
+    '-cf',
+    portable,
+    '-C',
+    release,
+    ...binaries,
+    '-C',
+    staging,
+    'runtime',
+    '-C',
+    REPO_ROOT,
+    'LICENSE',
+    'THIRD_PARTY_NOTICES.md',
+  ])
+  return { installer, portable }
+}
+
 const isMainModule = () =>
   Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href
 
@@ -447,12 +499,20 @@ const main = () => {
     console.log(JSON.stringify(plan, null, 2))
     return
   }
-  const result = spawnSync('pnpm', ['exec', ...tauriArgs], {
+  // Invoke the pinned JS entry point directly. Windows .cmd shims need an extra shell.
+  const cli = createRequire(import.meta.url).resolve('@tauri-apps/cli/tauri.js')
+  const result = spawnSync(process.execPath, [cli, ...tauriArgs.slice(1)], {
     cwd: REPO_ROOT,
     env,
     stdio: 'inherit',
   })
+  if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
+  if (options.bundles === 'nsis') {
+    const artifacts = packageWindows(options, version, outDir)
+    console.log(JSON.stringify({ channel: options.channel, version, sha, ...artifacts }, null, 2))
+    return
+  }
   const bundleRoot = join(REPO_ROOT, 'src-tauri', 'target', 'release', 'bundle')
   const appPath = join(bundleRoot, 'macos', `${CHANNELS[options.channel].productName}.app`)
   verifyAppBundle({ appPath, channel: options.channel, version, requireNode: !options.noNode })
