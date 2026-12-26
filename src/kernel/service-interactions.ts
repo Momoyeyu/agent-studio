@@ -1,10 +1,10 @@
 import type { NodeInteractionState, NodeKeyInput, NodeKeyResult } from '../shared/types.ts'
 import { detectInteractivePrompt } from './input-writer.ts'
 import { agentInteraction, type NodeInteractions } from './node-interactions.ts'
-import type { StudioService } from './service.ts'
+import type { NodeServiceHost } from './node-service-host.ts'
 
 type InteractionHost = Pick<
-  StudioService,
+  NodeServiceHost,
   'requireTask' | 'resolveNode' | 'assertInteractionTargetAccess' | 'db' | 'pty' | 'emit'
 >
 

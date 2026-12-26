@@ -702,7 +702,7 @@ export class StudioDb {
     entries: RecoveryEntry[],
     options: { preserveUnresolvedFailed?: boolean } = {}
   ) {
-    writeRecoveryEntries(this, entries, options.preserveUnresolvedFailed)
+    this.transaction(() => writeRecoveryEntries(this, entries, options.preserveUnresolvedFailed))
   }
 
   listRecoveryEntries(): RecoveryEntry[] {

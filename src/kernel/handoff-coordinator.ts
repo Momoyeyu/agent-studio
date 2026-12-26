@@ -2,14 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { formatShortSessionId } from '../shared/presets.ts'
 import type {
   AgentNode,
-  CommandPreset,
   HandoffNodeInput,
   HandoffNodeResult,
   NodeHandoffState,
-  NodeInteractionState,
-  Task,
 } from '../shared/types.ts'
-import type { StudioDb } from './db.ts'
 import { settleHandoffLink } from './db-handoff-links.ts'
 import { claimNodeSession } from './db-session-guard.ts'
 import {
@@ -24,48 +20,14 @@ import {
   writeHandoffArtifact,
 } from './handoff-plan.ts'
 import { clearPendingHandoff, savePendingHandoff } from './handoff-recovery.ts'
+import type { NodeServiceHost } from './node-service-host.ts'
 import { tryLockNodeSwitch } from './node-switch-lock.ts'
-import type { PtyManager } from './pty-manager.ts'
 import { readRpcErrorFields } from './rpc-error.ts'
-import type { CliLaunchableProbe } from './service-cli-availability.ts'
 import { closeForeignOpenSegments } from './session-conflict.ts'
 
 const AGENT_HANDOFF_COOLDOWN_MS = 30_000
 
-export interface HandoffHost {
-  readonly db: StudioDb
-  readonly pty: PtyManager
-  readonly emit: {
-    nodes: (taskId: string, nodes?: AgentNode[] | null) => void
-    handoff?: (state: NodeHandoffState) => void
-    handoffCleared?: (nodeId: string) => void
-  }
-  requireTask(id: string): Task
-  assertTaskWritable(id: string): void
-  requireNode(id: string): AgentNode
-  getInteraction?(id: string): NodeInteractionState | null
-  resolveNode(taskId: string, target: string, callerId?: string | null): AgentNode
-  assertNodeInCallerScope(nodeId: string, callerId?: string | null): AgentNode
-  assertInteractionTargetAccess(
-    callerId: string | null | undefined,
-    target: AgentNode,
-    action: 'send keys to' | 'escalate' | 'switch' | 'start' | 'restart',
-    options?: { allowSelf?: boolean }
-  ): void
-  resolvePresetId(
-    presets: CommandPreset[],
-    presetRef: string | null | undefined,
-    startupCommand: string | null
-  ): string
-  assertCliLaunchable?(input: CliLaunchableProbe): Promise<void>
-  staticModelFields(
-    presetId: string,
-    model: string | null,
-    startupCommand: string | null,
-    presets: CommandPreset[]
-  ): { detected_model: string | null; detected_model_source: 'config' | null }
-  syncTaskManifest(task: Task): AgentNode[] | null
-}
+export type HandoffHost = Omit<NodeServiceHost, 'resolveTargets' | 'send'>
 
 export class HandoffCoordinator {
   private readonly handoffs = new Map<string, NodeHandoffState>()
