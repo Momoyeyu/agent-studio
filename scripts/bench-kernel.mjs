@@ -23,7 +23,7 @@
  * Covered kernel paths (equal weight 1/12):
  *   1. db.crud            File-backed SQLite WAL CRUD: getNode, listNodes, getNodeByName,
  *                         updateNode, insertMessage, listMessages, getRecoverySettings.
- *   2. service.snapshot   StudioService.snapshot() full hydration over 240 nodes / 12 tasks /
+ *   2. service.snapshot   StudioService.snapshot() full hydration over 300 nodes / 12 tasks /
  *                         8 projects / presets in steady state.
  *   3. service.lifecycle  createTask -> recruit x6 -> renameNode -> moveNode x3 -> status ->
  *                         deleteNode(recursive) -> deleteTask (pty.start/stop stubbed; measures
@@ -423,7 +423,7 @@ for (let t = 0; t < 12; t += 1) {
   tasks.push(task)
   allNodes.push(rootNode)
 
-  // 10 tasks x 15 nodes + 2 tasks x 75 nodes = 240 nodes total.
+  // 10 tasks x 15 nodes + 2 tasks x 75 nodes = 300 nodes total.
   const extra = t < 2 ? 74 : 14
   const parents = [rootNode]
   for (let k = 0; k < extra; k += 1) {
@@ -454,9 +454,9 @@ for (let t = 0; t < 12; t += 1) {
 const nodeTokens = new Map()
 for (const n of allNodes) nodeTokens.set(n.id, db.getNodeAuthToken(n.id))
 
-const bigTask = tasks[0]
+const bigTask = db.getTask(tasks[0].id)
 const bigTaskNodes = db.listNodes(bigTask.id)
-const bigLogDir = join(projects[0].root_dir, '.agent-studio', 'tasks', bigTask.id, 'logs')
+const bigLogDir = join(bigTask.storage_dir, 'logs')
 mkdirSync(bigLogDir, { recursive: true })
 for (const n of bigTaskNodes) {
   writeFileSync(join(bigLogDir, `${n.id}.log`), ansiLog.slice(-48000))
@@ -556,24 +556,20 @@ const liveEntry = {
   kittyAltFlags: 0,
   kittyStackMain: [],
   kittyStackAlt: [],
-  emittedReset: true,
+  showDiskTail: false,
   pendingSnapshots: new Set(),
   status: 'running',
   bufferChunks: [],
   bufferChars: 0,
-  totalChars: 0,
+  totalCharOffset: 0,
   terminalChunks: [],
   terminalChars: 0,
   terminalFlushTimer: null,
   headlessChunks: [],
   headlessChars: 0,
+  headlessWritesPending: 0,
   headlessTimer: null,
   logPath: join(bigLogDir, `${liveNode.id}.log`),
-  logChunks: [],
-  logBytes: 0,
-  logTimer: null,
-  logWriting: false,
-  logDirty: false,
   userStopped: false,
   disposed: false,
   exitCode: null,
@@ -624,8 +620,6 @@ const resetLiveEntry = () => {
   liveEntry.terminalChars = 0
   liveEntry.headlessChunks = []
   liveEntry.headlessChars = 0
-  liveEntry.logChunks = []
-  liveEntry.logBytes = 0
   liveEntry.activeOutputChars = 0
   liveEntry.lastStatusWrite = Date.now()
 }
@@ -727,7 +721,7 @@ const benches = [
         const snap = service.snapshot()
         count += snap.nodes.length + snap.tasks.length + snap.projects.length + snap.presets.length
       }
-      assertBench(count >= 8 * 240, 'service.snapshot node count')
+      assertBench(count >= 8 * allNodes.length, 'service.snapshot node count')
     },
   },
   {
@@ -1015,9 +1009,7 @@ const benches = [
       })
       assertBench(digest.recentUserPrompts.length > 0, 'handoff.recovery digest prompts')
       const artifact = createHandoffArtifact({
-        projectRootDir: projects[0].root_dir,
-        taskId: bigTask.id,
-        taskName: bigTask.name,
+        task: bigTask,
         nodeId: liveNode.id,
         nodeName: liveNode.name,
         nodeRole: 'worker',

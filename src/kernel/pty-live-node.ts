@@ -34,11 +34,6 @@ const initialStreamState = () => ({
   headlessChars: 0,
   headlessWritesPending: 0,
   headlessTimer: null,
-  logChunks: [],
-  logBytes: 0,
-  logTimer: null,
-  logWriting: false,
-  logDirty: false,
 })
 
 export const createLiveNode = (
@@ -50,6 +45,7 @@ export const createLiveNode = (
     freshSessionId: string | null
     proc: IPty
     initialSize: { cols: number; rows: number }
+    freshScreen?: boolean
     initialOffset: number
     logPath: string
     startedAt: number
@@ -85,8 +81,7 @@ export const createLiveNode = (
     kittyAltFlags: 0,
     kittyStackMain: [],
     kittyStackAlt: [],
-    emittedReset: false,
-    hasPtyOutput: false,
+    showDiskTail: !init.freshScreen,
     ...initialStreamState(),
     status: 'starting',
     claudeWaiting: false,

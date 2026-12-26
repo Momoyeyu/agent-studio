@@ -1,4 +1,4 @@
-import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { writeFileAtomicSync } from './paths.ts'
 
 export const LOG_MAX_BYTES = 1024 * 1024
@@ -19,15 +19,15 @@ const findSafeTrimStart = (buf: Buffer): number => {
 export const trimOversizedLog = (logPath: string): void => {
   let tail: Buffer | null = null
   try {
+    const size = statSync(logPath).size
+    if (size <= LOG_MAX_BYTES) return
     const fd = openSync(logPath, 'r')
     try {
-      const size = fstatSync(fd).size
-      if (size <= LOG_MAX_BYTES) return
-      const keep = Math.min(size, LOG_KEEP_BYTES)
+      const keep = LOG_KEEP_BYTES
       const buf = Buffer.allocUnsafe(keep)
       const bytesRead = readSync(fd, buf, 0, keep, size - keep)
-      const window = buf.subarray(0, bytesRead)
-      tail = window.subarray(findSafeTrimStart(window))
+      if (bytesRead !== keep) return
+      tail = buf.subarray(findSafeTrimStart(buf))
     } finally {
       closeSync(fd)
     }

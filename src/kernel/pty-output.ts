@@ -1,14 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import {
-  appendFile,
-  appendFileSync,
-  closeSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  statSync,
-} from 'node:fs'
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { TERMINAL_MODE_RESET } from '../shared/terminal.ts'
 import type { AgentNode, TerminalSnapshot } from '../shared/types.ts'
@@ -19,14 +10,13 @@ import {
   trimRingBuffer,
 } from './ansi.ts'
 import type { StudioDb } from './db.ts'
+import type { HeadlessScreenManager } from './headless-screen.ts'
 import { resolveTaskStorageDir } from './paths.ts'
-import { trimOversizedLog } from './pty-log-cap.ts'
+import { PtyLogWriter } from './pty-log-writer.ts'
 import { clearTimer, type LiveNode, type PtyManagerEvents } from './pty-types.ts'
 
 const BUFFER_LIMIT = 256 * 1024
 const LOG_READ_LIMIT = 96 * 1024
-const LOG_FLUSH_INTERVAL_MS = 50
-const LOG_FLUSH_BYTES = 32 * 1024
 const TERMINAL_COALESCE_MS = 16
 const TERMINAL_IMMEDIATE_CHARS = 64 * 1024
 const TERMINAL_ECHO_IMMEDIATE_MS = 150
@@ -54,7 +44,7 @@ export class PtyOutputPipeline {
   readonly bootId = randomUUID()
   // Monotonic per-node char offsets survive PTY restarts so renderer baseOffset dedup never drops output.
   readonly offsets = new Map<string, number>()
-  private pendingLogWrites = new Set<{ nodeId: string; done: Promise<void> }>()
+  private readonly logs = new PtyLogWriter()
 
   constructor(
     private readonly db: StudioDb,
@@ -72,13 +62,14 @@ export class PtyOutputPipeline {
     liveNode.bufferChars += chunk.length
     if (liveNode.bufferChars <= BUFFER_LIMIT) return
     const target = Math.floor(BUFFER_LIMIT / 2)
-    while (
-      liveNode.bufferChunks.length > 1 &&
-      liveNode.bufferChars - (liveNode.bufferChunks[0]?.length ?? 0) >= target
-    ) {
-      const dropped = liveNode.bufferChunks.shift()
-      if (dropped) liveNode.bufferChars -= dropped.length
+    // Drop the prefix once. Repeated shift() moves the remaining array for every tiny PTY write.
+    let start = 0
+    for (const part of liveNode.bufferChunks) {
+      if (liveNode.bufferChars - part.length < target) break
+      liveNode.bufferChars -= part.length
+      start++
     }
+    if (start) liveNode.bufferChunks = liveNode.bufferChunks.slice(start)
     if (liveNode.bufferChars > BUFFER_LIMIT) {
       const trimmed = trimRingBuffer(this.bufferText(liveNode), target)
       liveNode.bufferChunks = trimmed ? [trimmed] : []
@@ -146,98 +137,24 @@ export class PtyOutputPipeline {
   }
 
   queueLogWrite(liveNode: LiveNode, data: string): void {
-    if (!data) return
-    liveNode.logChunks.push(data)
-    liveNode.logBytes += Buffer.byteLength(data, 'utf8')
-    if (liveNode.logBytes >= LOG_FLUSH_BYTES) {
-      this.flushLog(liveNode)
-      return
-    }
-    if (!liveNode.logTimer) {
-      liveNode.logTimer = setTimeout(() => {
-        liveNode.logTimer = null
-        this.flushLog(liveNode)
-      }, LOG_FLUSH_INTERVAL_MS)
-      liveNode.logTimer.unref?.()
-    }
-  }
-
-  private writeLogWithRetry(liveNode: LiveNode, payload: string, retried: boolean): Promise<void> {
-    return new Promise<void>((resolve) => {
-      appendFile(liveNode.logPath, payload, (error) => {
-        const code = (error as NodeJS.ErrnoException | null)?.code
-        if (error && !retried && (code === 'EBUSY' || code === 'EPERM')) {
-          console.warn(
-            `[pty-output] transient log write error (${code}) for ${liveNode.nodeId}; retrying once`
-          )
-          const timer = setTimeout(() => {
-            void this.writeLogWithRetry(liveNode, payload, true).then(resolve)
-          }, 80)
-          timer.unref?.()
-          return
-        }
-        if (error) {
-          console.warn(`[pty-output] log write failed for ${liveNode.nodeId}: ${error.message}`)
-        } else {
-          // Runs while logWriting is still true, so no concurrent append can land on a stale inode.
-          trimOversizedLog(liveNode.logPath)
-        }
-        resolve()
-      })
-    })
+    this.logs.queue(liveNode.nodeId, liveNode.logPath, data)
   }
 
   flushLog(liveNode: LiveNode): void {
-    clearTimer(liveNode, 'logTimer')
-    if (liveNode.logWriting) {
-      liveNode.logDirty = true
-      return
-    }
-    if (liveNode.logChunks.length === 0) return
-    const payload =
-      liveNode.logChunks.length === 1 ? (liveNode.logChunks[0] ?? '') : liveNode.logChunks.join('')
-    liveNode.logChunks = []
-    liveNode.logBytes = 0
-    liveNode.logDirty = false
-    liveNode.logWriting = true
-    const record = { nodeId: liveNode.nodeId, done: Promise.resolve() }
-    record.done = this.writeLogWithRetry(liveNode, payload, false).finally(() => {
-      liveNode.logWriting = false
-      this.pendingLogWrites.delete(record)
-      if (liveNode.logDirty || liveNode.logChunks.length > 0) {
-        this.flushLog(liveNode)
-      }
-    })
-    this.pendingLogWrites.add(record)
+    void this.logs.flush(liveNode.nodeId)
   }
 
-  async flushPendingLogs(nodeId?: string, liveNodes?: Iterable<LiveNode>): Promise<void> {
-    if (liveNodes) {
-      for (const liveNode of liveNodes) {
-        if (!nodeId || liveNode.nodeId === nodeId) this.flushLog(liveNode)
-      }
-    }
-    const waitAll = (async () => {
-      while (true) {
-        const batch = [...this.pendingLogWrites]
-          .filter((item) => !nodeId || item.nodeId === nodeId)
-          .map((item) => item.done)
-        if (batch.length === 0) return
-        await Promise.all(batch)
-      }
-    })()
-    let timer: NodeJS.Timeout | null = null
-    try {
-      await Promise.race([
-        waitAll,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, 1500)
-          timer.unref?.()
-        }),
-      ])
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
+  flushPendingLogs(nodeId?: string): Promise<void> {
+    return this.logs.flushPending(nodeId)
+  }
+
+  markStarted(liveNode: LiveNode, startedAt: number): void {
+    const stamp = new Date(startedAt).toISOString()
+    this.logs.marker(
+      liveNode.nodeId,
+      liveNode.logPath,
+      `\r\n\x1b[2m── agent-studio started ${stamp} ──\x1b[0m\r\n`
+    )
   }
 
   logPathFor(node: AgentNode, knownStorageDir?: string | null): string {
@@ -260,8 +177,7 @@ export class PtyOutputPipeline {
     try {
       const logPath = this.logPathFor(node)
       mkdirSync(dirname(logPath), { recursive: true })
-      appendFileSync(logPath, formatNotice(text))
-      if (!this.getLiveNode(node.id)?.logWriting) trimOversizedLog(logPath)
+      this.logs.marker(node.id, logPath, formatNotice(text))
     } catch {
       // Best-effort log marker.
     }
@@ -270,8 +186,7 @@ export class PtyOutputPipeline {
   emitLiveNotice(liveNode: LiveNode, text: string): void {
     const payload = formatNotice(text)
     try {
-      appendFileSync(liveNode.logPath, payload)
-      if (!liveNode.logWriting) trimOversizedLog(liveNode.logPath)
+      this.logs.marker(liveNode.nodeId, liveNode.logPath, payload)
     } catch {
       // Best-effort log marker.
     }
@@ -318,35 +233,53 @@ export class PtyOutputPipeline {
     return { data, total_chars: base }
   }
 
-  diskTailSnapshot(node: AgentNode, totalChars: number): TerminalSnapshot {
-    const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
-    const cleaned = tail ? stripTerminalQueries(sliceSafeUtf8Tail(tail.buf, tail.truncated)) : ''
-    return {
-      data: cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : '',
-      total_chars: totalChars,
-      serialized: false,
-      kitty_flags: 0,
-      boot_id: this.bootId,
-      kitty_state: {
-        main_flags: 0,
-        main_stack: [],
-        alt_flags: 0,
-        alt_stack: [],
-        alt_active: false,
-      },
+  async getSnapshotAsync(
+    node: AgentNode,
+    screen: HeadlessScreenManager
+  ): Promise<TerminalSnapshot> {
+    const liveNode = this.getLiveNode(node.id)
+    if (liveNode) {
+      // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
+      // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
+      this.flushTerminalEmit(liveNode)
+      screen.flushWrite(liveNode)
+      const snapOffset = liveNode.totalCharOffset
+      if (liveNode.showDiskTail) return this.diskTailSnapshot(node, snapOffset)
+      const serialized = await screen.serializeSnapshot(liveNode)
+      if (serialized.ok) {
+        return {
+          data: serialized.data,
+          total_chars: snapOffset,
+          cols: serialized.cols,
+          rows: serialized.rows,
+          serialized: true,
+          kitty_flags: serialized.kittyFlags,
+          kitty_state: serialized.kittyState,
+          boot_id: this.bootId,
+        }
+      }
     }
+    return this.diskSnapshot(node)
+  }
+
+  private diskTailSnapshot(node: AgentNode, totalChars: number): TerminalSnapshot {
+    const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
+    return this.rawSnapshot(tail ? sliceSafeUtf8Tail(tail.buf, tail.truncated) : '', totalChars)
   }
 
   async diskSnapshot(node: AgentNode): Promise<TerminalSnapshot> {
     await this.flushPendingLogs(node.id)
     const raw = this.getHistory(node)
-    const cleaned = stripTerminalQueries(raw)
-    const data = cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : ''
     const base = Math.max(this.offsets.get(node.id) ?? 0, raw.length)
     this.offsets.set(node.id, base)
+    return this.rawSnapshot(raw, base)
+  }
+
+  private rawSnapshot(raw: string, totalChars: number): TerminalSnapshot {
+    const cleaned = stripTerminalQueries(raw)
     return {
-      data,
-      total_chars: base,
+      data: cleaned ? `${cleaned}${TERMINAL_MODE_RESET}` : '',
+      total_chars: totalChars,
       serialized: false,
       kitty_flags: 0,
       boot_id: this.bootId,

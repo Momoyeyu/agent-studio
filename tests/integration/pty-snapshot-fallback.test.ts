@@ -19,7 +19,10 @@ afterEach(async () => {
 })
 
 describe('getSnapshotAsync before first PTY output', () => {
-  it('serves the previous disk tail while keeping the monotonic live offset until first bytes arrive', async () => {
+  it.each([
+    false,
+    true,
+  ])('respects session boundaries before first output (freshScreen=%s)', async (freshScreen) => {
     const rootDir = mkdtempSync(join(tmpdir(), 'studio-snap-fallback-'))
     tempDirs.push(rootDir)
     const db = new StudioDb(':memory:')
@@ -54,16 +57,20 @@ describe('getSnapshotAsync before first PTY output', () => {
 
     const logPath = pty.getLogFileInfo(node).path
     appendFileSync(logPath, 'PREVIOUS_SESSION_TAIL_LINE\r\n')
-    await pty.start(node.id)
+    await pty.start(node.id, { freshScreen })
 
     const early = await pty.getSnapshotAsync(node)
     const liveOffset = pty.liveNodes.get(node.id)!.totalCharOffset
-    expect(early.serialized).toBe(false)
-    expect(early.data).toContain('PREVIOUS_SESSION_TAIL_LINE')
+    if (freshScreen) {
+      expect(early.data).not.toContain('PREVIOUS_SESSION_TAIL_LINE')
+    } else {
+      expect(early.serialized).toBe(false)
+      expect(early.data).toContain('PREVIOUS_SESSION_TAIL_LINE')
+    }
     expect(early.total_chars).toBe(liveOffset)
 
     const deadline = Date.now() + 6000
-    while (Date.now() < deadline && !pty.liveNodes.get(node.id)?.hasPtyOutput) {
+    while (Date.now() < deadline && !pty.getHistory(node).includes('FIRST_LIVE_OUTPUT')) {
       await sleep(30)
     }
     await sleep(150)
