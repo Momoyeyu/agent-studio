@@ -39,15 +39,21 @@ Suggested `package.json` script: `"check:standards": "node scripts/check-code-st
 | Function body | Target **≤ 60 lines**; warn **> 80** non-blank lines | Biome `noExcessiveLinesPerFunction` (`warn`) |
 | Cognitive complexity | Target **≤ 25**; warn **> 50** | Biome `noExcessiveCognitiveComplexity` (`warn`) |
 
-**How to split**: by **single responsibility** and **process boundary**, never by arbitrary line ranges. Shipped examples (v0.6.2):
-- `src/kernel/pty-manager.ts` → a 616-line facade composing single-purpose collaborators: `pty-process.ts` (spawn/exit), `pty-output.ts` (offsets & disk-log hydration), `pty-input.ts` (input queuing), `pty-readiness.ts` (prompt/quiet detection), `pty-types.ts` (shared session types & guards), `session-binding.ts` / `session-arbitration.ts` (CLI session IDs), and `headless-screen.ts` / `headless-text.ts` (lazy xterm rendering).
-- `src/kernel/server.ts` (315 lines) → HTTP/WebSocket transport and bearer auth, delegating the RPC method table to `control-rpc.ts` (397 lines).
-- `src/shared/cli-flags.ts` ← CLI flag/model/mode/brand inference extracted from `node-config.ts` (119 lines), re-exported from `node-config.ts` so kernel and renderer callers stay unchanged.
+Split by responsibility and runtime boundary. Keep public entry points stable. The kernel has these internal boundaries.
 
-Next split candidates:
-- `src/kernel/db.ts` (1282 lines; row mapping already in `db-rows.ts`) → schema/migrations vs. typed repository queries by aggregate (`nodes`, `messages`, `tasks`).
-- `src/kernel/session-capture.ts` (1688 lines), `service.ts` (1393 lines), `model-discovery.ts` (1362 lines), `input-writer.ts` (831 lines).
-- `src/renderer/src/App.tsx` & `components/Dialogs.tsx` → feature hooks + one dialog/panel per file, composing `@/ui` primitives.
+```mermaid
+flowchart TD
+  service[StudioService] --> recruitment[Recruitment and workspace validation]
+  service --> messages[Message delivery and interrupts]
+  service --> interactions[Interaction access and notes]
+  service --> db[StudioDb]
+  db --> recovery[Recovery settings and crash plan]
+  db --> rows[Row decoding]
+  service --> pty[PtyManager]
+  pty --> input[Guarded terminal input]
+  pty --> output[Output and snapshots]
+  output --> logs[Ordered log writes per node]
+```
 
 When you split a file, **lower or remove** its entry in `FILE_LINE_BASELINE` so the budget only ever shrinks.
 
@@ -55,26 +61,13 @@ When you split a file, **lower or remove** its entry in `FILE_LINE_BASELINE` so 
 
 `node scripts/check-code-standards.mjs` builds the internal import graph and computes per-module and per-area coupling:
 
-- **Ca (afferent coupling)**: how many modules import this module. High Ca = wide blast radius; keep high-Ca modules small, stable, and dependency-free (e.g. `src/shared/types.ts`, Ca=73).
-- **Ce (efferent coupling)**: how many modules this module imports. High Ce (>12) = orchestrator/god-module; split by feature.
-- **Instability `I = Ce / (Ca + Ce)`**: `0` = maximally stable, `1` = maximally unstable. Dependencies must point **toward stability** (`shared` → `kernel`/`ui` → `renderer`/`cli`).
+| Measure | Definition | Review guidance |
+| --- | --- | --- |
+| Ca | Modules importing this module | Keep widely used contracts small and stable. |
+| Ce | Modules this module imports | Review modules with more than 12 dependencies for mixed responsibilities. |
+| Instability | `Ce / (Ca + Ce)` | Dependencies should point toward stable modules. |
 
-Historical snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-code-standards.mjs --metrics`; v0.8.0 removed the Electron `preload`/`main` areas — see `AGENTS.md` for current area rules):
-
-| Area | Modules | Ca | Ce | Avg I | Rule (v0.6.2) |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `shared` | 14 | 130 | 12 | 0.18 | Pure TS/types. Zero `electron`, zero `node:*`, zero cross-area imports. |
-| `kernel` | 29 | 87 | 131 | 0.57 | Plain Node 24. Never import `electron`, `main`, `preload`, `renderer`, `ui`, `cli`. |
-| `cli` | 8 | 16 | 25 | 0.60 | Plain Node 24. Never import `electron` or `main`/`preload`/`renderer`/`ui` (may reuse pure Node helpers like `kernel/skill.ts`). |
-| `preload` | 1 | 1 | 2 | 0.67 | Narrow CJS `contextBridge`; imports only `electron` and `shared`. |
-| `ui` | 20 | 78 | 44 | 0.45 | Renderer-only React primitives (see `src/ui/AGENTS.md`). |
-| `renderer` | 64 | 135 | 225 | 0.59 | Capabilities only via `src/renderer/src/api.ts`; UI primitives via `@/ui`. |
-| `main` | 7 | 8 | 16 | 0.52 | Electron Main orchestration. Never import `kernel`, `preload`, `renderer`, `ui`, `cli`; talk to the kernel over loopback HTTP/WS. |
-
-**Hard architectural invariants (errors)**:
-1. **Zero runtime import cycles** (Biome `noImportCycles` + Tarjan SCC in `check-code-standards.mjs`).
-2. **Process boundaries** match the table above and `tests/unit/process-boundaries.test.ts`.
-3. **No preload global**: `window.agentStudio` is forbidden across `src/**` (enforced by `scripts/check-code-standards.mjs`); renderer code reaches the Kernel and Tauri host via `src/renderer/src/bridge/`, and only `src/renderer/src/bridge/tauri-host.ts` may import `@tauri-apps/api`.
+Run `node scripts/check-code-standards.mjs --metrics` for the current graph. Runtime cycles are forbidden. Follow the process boundaries in [AGENTS.md](../AGENTS.md). Renderer capabilities go through `api.ts` and `bridge/`. Only `bridge/tauri-host.ts` imports `@tauri-apps/api`.
 
 **Cohesion heuristic**: one file owns one concept or aggregate. If a module mixes unrelated concerns (e.g. PTY lifecycle + HTTP routing + SQLite), it has low cohesion — extract cohesive modules and unit-test the pure logic in `src/shared/` or plain Node helpers.
 
@@ -82,7 +75,7 @@ Historical snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-co
 
 `scripts/stage-tauri-runtime.mjs` stages `dependencies` as loose files under `runtime/node_modules` for the Tauri desktop shell. Every unused package there adds megabytes and thousands of loose files, slowing installs, startup, and Windows antivirus scans.
 
-1. **Renderer packages belong in `devDependencies`**: Vite already bundles React, Radix, Tailwind, `lucide-react`, and `@xterm/xterm` into `out/renderer`. Keep `dependencies` limited to the 4 Node runtime packages: `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws` (~0.64 MB / 38 files total in `runtime/node_modules`).
+1. **Renderer packages belong in `devDependencies`**: Vite already bundles React, Radix, Tailwind, `lucide-react`, and `@xterm/xterm` into `out/renderer`. Keep `dependencies` limited to the 4 Node runtime packages: `@lydell/node-pty`, `@xterm/headless`, `@xterm/addon-serialize`, and `ws`.
 2. **Stage loose runtime files**: `out/main/kernel/index.js` and `out/main/cli/studio.js` run directly under Node 24 from `runtime/out/main/`. Staging strips `*.map` and `node_modules/**/src/**` and forbids `out/main/index.js` and `out/preload/`.
 3. **Keep `ws` in `RUNTIME_EXTERNALS` in `vite.node.config.ts`**: bundlers can stub `ws`'s uninstalled optional peer `bufferutil` with `{}`, defeating `ws`'s `try/catch` fallback and crashing `bufferUtil.unmask` on WebSocket frames ≥ 32 bytes.
 4. **Keep `@xterm/headless` and `@xterm/addon-serialize` external**: `headless-screen.ts` lazily `require()`s them on the first PTY start, avoiding eager parsing during kernel cold start.
@@ -108,45 +101,21 @@ Historical snapshot (143 modules, v0.6.2 @ `0184ce9`, via `node scripts/check-co
 - **UI handlers vs. callback props**: `handle<Verb>` for component-local handlers (`handleResetLayout`); `on<Verb>` for callback props (`onSelect`, `onHandoffNode`). Subscriptions return an unsubscribe function.
 - **Command input DTOs**: `*Input` (`RecruitInput`, `SendMessageInput`). Do not introduce `*Params` or `*Payload` for the same purpose. Reserve `args: string[]` for CLI argument vectors.
 
-### 3.2 命名统一对照表 A — 同物异名 (One concept, multiple names)
+### 3.2 Domain names and compatibility
 
-| # | Canonical concept (Glossary) | Divergent names today | Unified internal name | Wire / CLI contract (keep compatible) |
-| --- | --- | --- | --- | --- |
-| 1 | **Handoff** (switch active terminal to another node) | `handoff` (UI), `switchNode` / `SwitchNodeInput` (`service.ts:866`), `onSwitchAgent` (`OrgTree.tsx:48`) | `handoffNode`, `HandoffNodeInput`, `onHandoffNode` | Keep `studio switch` alias + `IPC.NODE_SWITCH` channel string; never call it 切换/Handoff |
-| 2 | **Cumulative terminal character cursor** | `entry.totalChars` (`pty-manager.ts:404`), `end_offset` / `total_chars` (wire), `endOffset` / `baseOffset` (`TerminalView.tsx:135-154`), `this.offsets` (`pty-manager.ts:466`) | `totalCharOffset` (emitted total), `consumedCharOffset` (renderer `baseOffset`), `charOffsetsByNodeId` | Keep `end_offset` / `total_chars` on wire |
-| 3 | **CLI family** (claude, codex, gemini…) | `brand` (`types.ts:27,333`), `PUBLIC_CLI_CAPABILITIES` (`shared/presets.ts:7`), `base_preset_id` | `cliFamily` (internal), `CLI_CAPABILITIES_BY_FAMILY` | Keep `brand` / `base_preset_id` on wire |
-| 4 | **Preset definition vs. preset capabilities** | Both called `preset` (`presetLaunchString(capabilities)` in `kernel/presets.ts:30`) | `preset: CommandPreset` vs. `capabilities: PresetCapabilities` | Never name a `PresetCapabilities` value `preset` |
-| 5 | **Working directory vs. project root** | `root_dir` (`Project`), `cwd` (`AgentNode`), `workDir` (`session-capture.ts:490`) | `cwd` (node process working dir), `projectRootDir` (project root) | Keep `root_dir` / `cwd` on wire |
-| 6 | **Live PTY session registry** | `private live = new Map<string, LiveNode>()` (`pty-manager.ts:465`) | `liveNodes: Map<string, LiveNodeSession>` | Internal only |
-| 7 | **CLI session ID** | `node.session_id`, `entry.boundSessionId`, `expectedInitialSessionId` (`pty-manager.ts:243`) | `sessionId` (bound session), `expectedInitialSessionId` (pre-assigned `--session-id`) | Keep `session_id` on wire; do not invent `currentSessionId` / `capturedSessionId` |
-| 8 | **Screen read** | `getRenderedScreen` (`pty-manager.ts:1079`), `peek` (`:1092`) | `peekScreen` (internal), `getRenderedScreen` (raw buffer render) | CLI stays `studio peek` |
-| 9 | **Readiness waits** | `waitUntilReady` (`pty-manager.ts:2034`) vs. `waitForNodeReadyForContinue` (`:2424`) | `waitUntilReady` (initial launch) vs. `waitUntilReadyForRecovery` (continue/resume) | Internal only |
-| 10 | **Parent report vs. user card** | `StudioMessage` (`kind='report'`), `UserReport`, bare `report` in locals | `message: StudioMessage` (node→parent), `userReport: UserReport` (`--user` card) | Never name a variable bare `report` when both are in scope |
-| 11 | **Snapshots** | `StudioSnapshot` (`types.ts:176`) vs. `TerminalSnapshot` (`:193`), both shortened to `snapshot` | `studioSnapshot` vs. `terminalSnapshot` | Keep type names as-is |
-
-### 3.3 命名统一对照表 B — 同名异物 (One name, multiple concepts)
-
-| Ambiguous name | Distinct concepts | Required disambiguation |
+| Domain | Internal distinction | Stable boundary |
 | --- | --- | --- |
-| `mode` | `PermissionMode` (`types.ts:92`, `Dialogs.tsx:484`) vs. terminal DEC private mode 47/1047/1049 (`TerminalView.tsx:442`) | `permissionMode` vs. `decPrivateMode` (keep wire `mode` on DTOs) |
-| `status` | `NodeStatus`, `NodeHandoffStatus`, `RecoveryStatus`, `SkillStatus` | `nodeStatus`, `handoffStatus`, `recoveryStatus`, `skillStatus` |
-| `theme` / "模式" | UI color theme (copy says "深色模式" in `App.tsx:1017`) | Code identifier is `theme` / `colorScheme`, never `mode` |
-| `offset` / `base` | Terminal character cursor vs. string slice index | `*CharOffset` for terminal stream; `startIndex` / `endIndex` for string slices |
-| `entry` | PTY `LiveNode` (`pty-manager.ts`), `RecoveryEntry` (`types.ts:221`), `fs.Dirent` | `liveNode` / `session`, `recoveryEntry`, `dirent` |
-| `pending` | Unflushed terminal chunks (`TerminalView.tsx:463`) vs. `MessageDelivery='pending'` (`types.ts:106`) | `pendingChunks` vs. `deliveryStatus` |
-| `name` | Node name, project name, task name, preset name | `nodeName`, `projectName`, `taskName`, `presetName` in shared scopes |
-| `state` | React state, store state, `NodeHandoffState`, `NodeInteractionState` | `handoffState`, `interactionState`, `studioSnapshot` |
+| Session changes | `handoffNode`, `HandoffNodeInput`, `onHandoffNode` | Preserve `studio switch`, `IPC.NODE_SWITCH` and the RPC alias `node.switch` for `node.handoff`. |
+| Terminal cursors | `totalCharOffset`, `consumedCharOffset`, `queuedEndOffset` | Keep `end_offset` and `total_chars` in character units across log trimming and restarts. |
+| CLI selection | `preset: CommandPreset`, `capabilities: PresetCapabilities`, `brand` | A stored `preset_id` is an identity. Only explicit user references can match a display name or command. |
+| Process identity | `liveNodes`, `liveNode`, `incarnation` | Preserve `session_id` and distinguish it from the current process. |
+| Directory | `projectRootDir`, `cwd` | Keep `root_dir`, `cwd` and task `storage_dir` distinct. |
+| Terminal and launch | `permissionMode`, `decPrivateMode`, `theme` | Preserve `mode` on launch DTOs. |
+| Screen reads | `getRenderedScreen`, `peek`, `waitUntilReadyForRecovery` | Preserve `studio peek`. |
+| Reports | `message: StudioMessage`, `userReport: UserReport` | Parent messages and `--user` cards have distinct recipients. |
+| Snapshots and status | `studioSnapshot`, `terminalSnapshot`, `nodeStatus`, `recoveryStatus` | Keep wire types and names stable. |
 
-### 3.4 Phase-2 Rename Status
-
-Safe internal-only renames (zero protocol/DB impact; verify with `pnpm typecheck && pnpm test:ci`):
-
-- [x] `switchNode` / `SwitchNodeInput` / `SwitchNodeResult` → `handoffNode` / `HandoffNodeInput` / `HandoffNodeResult`; `validateSwitchRequest` → `validateHandoffRequest`; `switch-handoff.ts` → `handoff-form.ts` (`IPC.NODE_SWITCH`, RPC `node.switch`, and `studio switch` CLI alias unchanged).
-- [x] `onSwitchAgent` → `onHandoffNode` in `OrgTree.tsx`.
-- [x] `TerminalView` `baseOffset` → `consumedCharOffset`; `composing` → `isComposing`.
-- [x] `PtyManager.live` → `liveNodes`; `PtyManager.offsets` → `charOffsetsByNodeId`; local `entry` → `liveNode`; `capturedSinceStart` → `hasCapturedSessionSinceStart`; `totalChars` → `totalCharOffset`; `waitForNodeReadyForContinue` → `waitUntilReadyForRecovery` (wire `total_chars` / `end_offset` unchanged).
-
-**Do NOT rename without a wire/storage migration**: DTO fields in `src/shared/types.ts` (`root_dir`, `session_id`, `end_offset`, `base_preset_id`, `brand`, `escalated_to_user`), SQLite column names, IPC channel strings in `src/shared/ipc.ts`, HTTP routes, and CLI subcommands/flags in `src/cli/studio.ts`.
+Changes to DTO fields, SQLite columns, IPC channels, HTTP routes and CLI flags require a compatibility plan.
 
 ## 4. Lint Rule Reference (`biome.json`)
 
