@@ -62,9 +62,9 @@ export const hydrateTerminalSession = ({
       const kittyState = kittyStateOf(snapshot)
       if (kittyState) restoreActiveKittyBuffer(session, kittyState, isCurrent)
       else restoreLegacyKittyFlags(session, snapshot)
-      // An unserialized snapshot during recovery is the pre-respawn disk tail; hold it until
-      // the CLI's first real output arrives, then clear and paint the live stream seamlessly.
-      if (!snapshot.serialized && session.shouldDeferReset?.()) {
+      // Manual starts can also hydrate from disk before the CLI writes its first frame.
+      // A raw fallback from an already active screen must keep its live content.
+      if (snapshot.startup_preview || (!snapshot.serialized && session.shouldDeferReset?.())) {
         session.recoveryResetPending = true
       }
     }
