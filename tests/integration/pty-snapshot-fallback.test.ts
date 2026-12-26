@@ -61,6 +61,7 @@ describe('getSnapshotAsync before first PTY output', () => {
 
     const early = await pty.getSnapshotAsync(node)
     const liveOffset = pty.liveNodes.get(node.id)!.totalCharOffset
+    expect(Boolean(early.startup_preview)).toBe(!freshScreen)
     if (freshScreen) {
       expect(early.data).not.toContain('PREVIOUS_SESSION_TAIL_LINE')
     } else {
@@ -76,6 +77,7 @@ describe('getSnapshotAsync before first PTY output', () => {
     await sleep(150)
     const after = await pty.getSnapshotAsync(node)
     expect(after.serialized).toBe(true)
+    expect(after.startup_preview).toBeUndefined()
     expect(after.total_chars).toBeGreaterThan(early.total_chars)
     expect(pty.getRenderedScreen(node.id)).toContain('FIRST_LIVE_OUTPUT')
   }, 15000)

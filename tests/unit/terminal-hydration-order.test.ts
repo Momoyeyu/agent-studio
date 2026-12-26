@@ -5,6 +5,7 @@ import { hydrateTerminalSession } from '../../src/renderer/src/components/termin
 import {
   type TerminalBootOffsets,
   takeNewChunkText,
+  writeTerminalBatch,
 } from '../../src/renderer/src/components/terminal-write-batch.ts'
 
 const mocks = vi.hoisted(() => ({
@@ -86,6 +87,40 @@ const createHeadlessSession = () => {
 describe('hydrateTerminalSession resize ordering', () => {
   afterEach(() => {
     vi.clearAllMocks()
+  })
+
+  it('replaces a startup preview on first output even outside automatic recovery', async () => {
+    const session = createHeadlessSession()
+    const { term } = session
+    mocks.terminalHistory.mockResolvedValueOnce({
+      data: 'previous screen\r\nstartup marker\r\n',
+      serialized: false,
+      startup_preview: true,
+      total_chars: 42,
+    })
+    hydrateTerminalSession({
+      session: session as never,
+      container: {} as HTMLElement,
+      isCurrent: () => true,
+      isActive: () => false,
+      onHydrated: () => {},
+    })
+    await vi.waitFor(() => expect(session.hydrated).toBe(true))
+    expect(visibleLines(term)).toContain('startup marker')
+    const push = (text: string) =>
+      writeTerminalBatch(
+        session,
+        text,
+        () => term.reset(),
+        (s) => term.write(s)
+      )
+    push('Ready\r\n')
+    await flushTerm(term)
+    push('❯ ')
+    await flushTerm(term)
+    expect(visibleLines(term)).toEqual(['Ready', '❯'])
+    expect(session.consumedCharOffset).toBe(42)
+    term.dispose()
   })
 
   it('fits to Stage columns BEFORE draining live Ink cursor-delta chunks from a narrow snapshot', async () => {

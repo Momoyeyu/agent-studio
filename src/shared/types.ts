@@ -226,6 +226,8 @@ export interface TerminalSnapshot {
   cols?: number
   rows?: number
   serialized?: boolean
+  /** A live PTY has not written its first frame. Replace this disk preview when it does. */
+  startup_preview?: boolean
   kitty_flags?: number
   kitty_state?: TerminalKittyState
   boot_id?: string

@@ -264,7 +264,8 @@ export class PtyOutputPipeline {
 
   private diskTailSnapshot(node: AgentNode, totalChars: number): TerminalSnapshot {
     const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
-    return this.rawSnapshot(tail ? sliceSafeUtf8Tail(tail.buf, tail.truncated) : '', totalChars)
+    const raw = tail ? sliceSafeUtf8Tail(tail.buf, tail.truncated) : ''
+    return { ...this.rawSnapshot(raw, totalChars), startup_preview: true }
   }
 
   async diskSnapshot(node: AgentNode): Promise<TerminalSnapshot> {
