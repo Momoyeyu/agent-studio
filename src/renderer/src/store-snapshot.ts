@@ -8,7 +8,7 @@ import type {
   Task,
 } from '../../shared/types.ts'
 import type { StoreCollections, StoreEventHandlers } from './store-events.ts'
-import { reconcileNodesEvent } from './store-nodes.ts'
+import { reconcileNodeList } from './store-nodes.ts'
 import { isScopeTouched, type SnapshotStartRevisions } from './store-revisions.ts'
 
 export interface SnapshotPatch {
@@ -99,37 +99,24 @@ const reconcileTasksSlice = (
   return [...merged.values()]
 }
 
-const reconcileNodesSlice = (
+// Build the authoritative list once. Running a whole-store update for every task
+// made one racing event turn a reconnect into a quadratic scan.
+const snapshotNodes = (
   collections: StoreCollections,
   snapshot: StudioSnapshot,
-  start: SnapshotStartRevisions,
-  knownTaskIds: ReadonlySet<string> | null,
-  notifyLifecycle: StoreEventHandlers['notifyNodeLifecycle']
-): { nodes: AgentNode[]; interactionsPruned: boolean } => {
-  const snapByTask = groupBy(snapshot.nodes, (node) => node.task_id)
-  const taskIds = new Set<string>([
-    ...collections.nodes.map((node) => node.task_id),
-    ...snapByTask.keys(),
-  ])
-  const untouchedTasks = new Set<string>()
-  for (const taskId of taskIds) {
-    if (isScopeTouched(collections.nodeRevisionsByTask, start.nodeRevisionsByTask, taskId)) continue
-    untouchedTasks.add(taskId)
-    const incoming = knownTaskIds && !knownTaskIds.has(taskId) ? [] : (snapByTask.get(taskId) ?? [])
-    collections.nodes = reconcileNodesEvent(collections, taskId, incoming, notifyLifecycle).nodes
+  start: SnapshotStartRevisions
+): AgentNode[] => {
+  if (collections.revisions.nodes === start.revisions.nodes) return snapshot.nodes
+  const touched = new Set<string>()
+  for (const [taskId, revision] of collections.nodeRevisionsByTask) {
+    if (revision !== start.nodeRevisionsByTask.get(taskId)) touched.add(taskId)
   }
-  const liveNodeIds = new Set(collections.nodes.map((node) => node.id))
-  let pruned: Record<string, NodeInteractionState> | null = null
-  for (const [nodeId, item] of Object.entries(collections.interactions)) {
-    if (!untouchedTasks.has(item.task_id) || liveNodeIds.has(nodeId)) continue
-    pruned ??= { ...collections.interactions }
-    delete pruned[nodeId]
+  const known = new Set(collections.tasks.map((task) => task.id))
+  const merged = collections.nodes.filter((node) => touched.has(node.task_id))
+  for (const node of snapshot.nodes) {
+    if (!touched.has(node.task_id) && known.has(node.task_id)) merged.push(node)
   }
-  if (pruned) {
-    collections.revisions.interactions += 1
-    collections.interactions = pruned
-  }
-  return { nodes: collections.nodes, interactionsPruned: pruned !== null }
+  return merged
 }
 
 export const reconcileStudioSnapshot = (
@@ -153,29 +140,35 @@ export const reconcileStudioSnapshot = (
     collections.tasks = reconcileTasksSlice(collections, snapshot, start)
     patch.tasks = collections.tasks
   }
-  const knownTaskIds = patch.tasks ? new Set(patch.tasks.map((t) => t.id)) : null
-  const interactionsUntouched = rev.interactions === startRev.interactions
-  let interactionsPruned = false
-  if (rev.nodes === startRev.nodes) {
-    collections.nodes = snapshot.nodes
-    patch.nodes = snapshot.nodes
-  } else {
-    const merged = reconcileNodesSlice(collections, snapshot, start, knownTaskIds, notifyLifecycle)
-    patch.nodes = merged.nodes
-    interactionsPruned = merged.interactionsPruned
-  }
+  const { nodes } = reconcileNodeList(
+    collections.nodes,
+    snapshotNodes(collections, snapshot, start),
+    notifyLifecycle
+  )
+  collections.nodes = nodes
+  patch.nodes = nodes
+  const liveNodeIds = new Set(nodes.map((node) => node.id))
   if (rev.presets === startRev.presets) {
     patch.presets = snapshot.presets
   }
   if (rev.handoffs === startRev.handoffs && snapshot.handoffs) {
-    patch.handoffs = indexByNodeId(snapshot.handoffs)
+    patch.handoffs = indexByNodeId(
+      snapshot.handoffs.filter((item) => liveNodeIds.has(item.node_id))
+    )
   }
-  if (interactionsUntouched) {
-    const interactions = indexByNodeId(snapshot.interactions)
-    collections.interactions = interactions
-    patch.interactions = interactions
-  } else if (interactionsPruned) {
+  if (rev.interactions === startRev.interactions) {
+    collections.interactions = indexByNodeId(
+      snapshot.interactions?.filter((item) => liveNodeIds.has(item.node_id))
+    )
     patch.interactions = collections.interactions
+  } else {
+    const current = Object.values(collections.interactions)
+    const retained = current.filter((item) => liveNodeIds.has(item.node_id))
+    if (retained.length !== current.length) {
+      rev.interactions += 1
+      collections.interactions = indexByNodeId(retained)
+      patch.interactions = collections.interactions
+    }
   }
   return patch
 }

@@ -355,4 +355,62 @@ describe('reconcileStudioSnapshot', () => {
     expect(notifyLifecycle).toHaveBeenCalledWith('n-t2-old', true)
     expect(notifyLifecycle).toHaveBeenCalledWith('n-t2-gone', null)
   })
+
+  it('reconciles terminal sessions on reconnect even without a racing node event', () => {
+    const collections = createStoreCollections()
+    const task = { id: 't1', project_id: 'p1' } as Task
+    const node = (id: string, status: AgentNode['status']) =>
+      ({ id, task_id: task.id, status }) as AgentNode
+    const unchanged = node('unchanged', 'running')
+    collections.tasks = [task]
+    collections.nodes = [
+      unchanged,
+      node('stops', 'idle'),
+      node('removed', 'running'),
+      node('starts', 'stopped'),
+    ]
+    const start = captureSnapshotStartRevisions(collections.revisions, collections)
+    const notify = vi.fn()
+    const snapshot: StudioSnapshot = {
+      projects: [{ id: 'p1' } as Project],
+      tasks: [task],
+      presets: [],
+      nodes: [{ ...unchanged }, node('stops', 'stopped'), node('starts', 'starting')],
+    }
+    const patch = reconcileStudioSnapshot(collections, snapshot, start, notify)
+    expect(notify).toHaveBeenCalledTimes(3)
+    expect(notify).toHaveBeenCalledWith('stops', false)
+    expect(notify).toHaveBeenCalledWith('removed', null)
+    expect(notify).toHaveBeenCalledWith('starts', true)
+    expect(patch.nodes?.[0]).toBe(unchanged)
+    expect(patch.nodes).toBe(collections.nodes)
+    expect(reconcileStudioSnapshot(collections, snapshot, start, notify).nodes).toBe(patch.nodes)
+    expect(notify).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not revive a deleted node’s interaction from a racing snapshot', () => {
+    const collections = createStoreCollections()
+    const root = { id: 'keep', task_id: 'task' } as AgentNode
+    const gone = { id: 'gone', task_id: 'task' } as AgentNode
+    collections.nodes = [root, gone]
+    const start = captureSnapshotStartRevisions(collections.revisions, collections)
+    dispatchStudioEvent(
+      collections,
+      { type: 'nodes', task_id: 'task', nodes: [root] },
+      makeHandlers()
+    )
+    const patch = reconcileStudioSnapshot(
+      collections,
+      {
+        projects: [],
+        tasks: [{ id: 'task' } as Task],
+        presets: [],
+        nodes: [root, gone],
+        interactions: [{ node_id: 'gone', task_id: 'task' } as NodeInteractionState],
+      },
+      start
+    )
+    expect(patch.nodes).toEqual([root])
+    expect(patch.interactions).toEqual({})
+  })
 })

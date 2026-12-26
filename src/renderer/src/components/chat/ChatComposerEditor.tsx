@@ -1,5 +1,6 @@
 import { type RefObject, useId, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '@/ui'
+import type { AgentNode } from '../../../../shared/types.ts'
 import { type ReferenceDisplay, resolveComposerChipDisplay } from '../../reference-display.ts'
 import type { ChatAttachment } from '../../store-chat.ts'
 import { getNodeDirectorySnapshot, useNodeDirectoryEntry } from '../../store-node-directory.ts'
@@ -50,8 +51,7 @@ const ChipHoverPreview = ({
 }
 
 interface ChatComposerEditorProps {
-  nodeId: string
-  taskId: string
+  node: Pick<AgentNode, 'id' | 'task_id' | 'cwd'>
   draft: string
   attachments: readonly ChatAttachment[]
   disabled: boolean
@@ -69,8 +69,7 @@ interface ChatComposerEditorProps {
  * nodes, caret, IME composition and native undo. Chips are `contenteditable="false"` islands.
  */
 export const ChatComposerEditor = ({
-  nodeId,
-  taskId,
+  node,
   draft,
   attachments,
   disabled,
@@ -87,8 +86,7 @@ export const ChatComposerEditor = ({
   const hostRef = useRef<HTMLDivElement | null>(null)
   const iconTemplatesRef = useRef<HTMLDivElement | null>(null)
   const { editable, height, isEmpty, hovered, handle, picker, hostHandlers } = useRichComposer({
-    nodeId,
-    taskId,
+    node,
     draft,
     attachments,
     disabled,
