@@ -1,11 +1,11 @@
 import type { AgentNode, PermissionMode, RecruitInput, Task } from '../shared/types.ts'
+import type { NodeServiceHost } from './node-service-host.ts'
 import { resolveNodePreset } from './preset-resolution.ts'
-import type { StudioService } from './service.ts'
 import { allocateUniqueNodeName } from './topology-roles.ts'
 import { resolveRecruitCwd, resolveRecruitWorkspace } from './worktree-lifecycle.ts'
 
 type RecruitHost = Pick<
-  StudioService,
+  NodeServiceHost,
   | 'db'
   | 'pty'
   | 'emit'
