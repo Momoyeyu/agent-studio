@@ -462,9 +462,15 @@ describe('Recovery + graceful shutdown + 30-PTY streaming real PTY integration',
       deltaTranscript,
       `${JSON.stringify({ type: 'assistant', cwd: rootDir, sessionId: deltaSession, message: { role: 'assistant', content: 'LATE_FLUSH_DELTA' } })}\n`
     )
+    // READY bytes precede the quiet-screen transition. Only beta should be active at shutdown.
+    await waitFor(() =>
+      [alpha, beta, gamma, wtOwner, wtPeer].every(
+        (node) => k1.db.getNode(node.id)?.status === 'idle'
+      )
+    )
     k1.pty.writeInput(beta.id, 'CHECK_BETA\r')
     await waitFor(() => k1.pty.getHistory(beta).includes('INPUT[CHECK_BETA]'))
-    await sleep(200)
+    expect(k1.db.getNode(beta.id)?.status).toBe('running')
 
     const tracked = [alpha, beta, gamma, wtOwner, wtPeer, delta]
     const beforeSessions = new Map(

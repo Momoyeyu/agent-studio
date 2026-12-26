@@ -9,7 +9,6 @@ import type {
   HandoffNodeInput,
   HandoffNodeResult,
   MessageDeliveryResult,
-  MessageKind,
   MoveTaskInput,
   NativeLaunchOptions,
   NodeHandoffState,
@@ -17,7 +16,6 @@ import type {
   NodeInterruptResult,
   NodeKeyInput,
   NodeKeyResult,
-  PermissionMode,
   Project,
   ProjectGitInfo,
   ProjectTaskListResult,
@@ -40,23 +38,28 @@ import { reconcileChatDraftPresence, setChatDraftPresence } from './db-drafts.ts
 import { claimNodeSession } from './db-session-guard.ts'
 import { getProjectGitInfo as probeProjectGitInfo } from './git-info.ts'
 import { HandoffCoordinator } from './handoff-coordinator.ts'
-import { detectInteractivePrompt, type InteractivePromptMatch } from './input-writer.ts'
+import type { InteractivePromptMatch } from './input-writer.ts'
 import { backfillStaticNodeModels, staticModelFields } from './model-discovery.ts'
 import { nodeLaunchFields } from './native-launch.ts'
-import { agentInteraction, NodeInteractions } from './node-interactions.ts'
-import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
-import { resolveNodePreset, resolvePreset } from './preset-resolution.ts'
+import { NodeInteractions } from './node-interactions.ts'
+import { resolveTaskStorageDir } from './paths.ts'
+import { resolvePreset } from './preset-resolution.ts'
 import { inferPresetFromStartupCommand } from './presets.ts'
 import {
+  ensureTaskWorkspace,
   newTask,
   newTaskRoot,
   normalizeProjectDirectories,
   resolveNewTaskCwd,
+  writeTaskManifest,
 } from './project-task-workspace.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
 import { StudioRpcError } from './rpc-error.ts'
 import * as presetAvailability from './service-cli-availability.ts'
+import { escalateToUser, sendInteractionKeys } from './service-interactions.ts'
+import { interruptNodes, sendMessages } from './service-messages.ts'
+import { recruitAgent } from './service-recruit.ts'
 import { TaskRemoval } from './service-task-removal.ts'
 import { releaseNodeSessionConflict } from './session-conflict-release.ts'
 import {
@@ -66,7 +69,7 @@ import {
 } from './session-issue.ts'
 import { syncStartupCommandSessionId } from './session-startup-lock.ts'
 import { listProjectTaskSummaries as queryProjectTaskSummaries } from './task-summary.ts'
-import { allocateUniqueNodeName, finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
+import { finalizeNodeDeletion, planNodeDeletion } from './topology-roles.ts'
 import {
   createUserReport,
   deleteUserReport,
@@ -76,11 +79,7 @@ import {
   markReportsRead,
 } from './user-reports.ts'
 import type { WakeDelivery } from './wake-delivery.ts'
-import {
-  cleanupManagedWorktrees,
-  resolveRecruitCwd,
-  resolveRecruitWorkspace,
-} from './worktree-lifecycle.ts'
+import { cleanupManagedWorktrees } from './worktree-lifecycle.ts'
 import { inspectManagedWorktrees } from './worktree-manager.ts'
 
 export const stripMentionPrefix = (target: string): string => target.trim().replace(/^@+/, '')
@@ -299,35 +298,7 @@ export class StudioService {
     input: Omit<NodeKeyInput, 'task_id' | 'target'>,
     callerId?: string | null
   ): Promise<NodeKeyResult> {
-    this.requireTask(taskId)
-    const node = this.resolveNode(taskId, target, callerId)
-    this.assertInteractionTargetAccess(callerId, node, 'send keys to')
-    const result = await this.pty.sendKeys(node.id, {
-      keys: input.keys,
-      text: input.text,
-      submit: input.submit,
-      delayMs: input.delay_ms,
-    })
-    if (input.note?.trim()) {
-      const caller = callerId ? this.db.getNode(callerId) : null
-      const parts: string[] = []
-      if (input.keys?.length) parts.push(`keys=[${input.keys.join(', ')}]`)
-      if (input.text) parts.push(`text=${JSON.stringify(input.text.slice(0, 120))}`)
-      this.db.insertMessage({
-        task_id: taskId,
-        from_node_id: callerId ?? null,
-        to_node_id: node.id,
-        kind: 'system',
-        body: `[interaction:handled] ${caller ? `@${caller.name}` : 'desktop'} -> @${node.name} (${parts.join(' ')}) — ${input.note.trim()}`,
-      })
-      this.emit.nodes(taskId)
-    }
-    return {
-      node_id: node.id,
-      sent_steps: result.sent_steps,
-      screen_after: result.screen_after,
-      interaction_after: this.interactions.get(node.id, callerId),
-    }
+    return sendInteractionKeys(this, this.interactions, taskId, target, input, callerId)
   }
 
   escalateInteraction(
@@ -336,25 +307,7 @@ export class StudioService {
     reason: string,
     callerId?: string | null
   ): NodeInteractionState {
-    this.requireTask(taskId)
-    const node = this.resolveNode(taskId, target, callerId)
-    this.assertInteractionTargetAccess(callerId, node, 'escalate')
-    const note = reason.trim() || null
-    const next = this.interactions.escalate(node, note, () =>
-      this.pty.isLive(node.id)
-        ? detectInteractivePrompt(this.pty.getRenderedScreen(node.id, 28), { preRendered: true })
-        : null
-    )
-    const caller = callerId ? this.db.getNode(callerId) : null
-    this.db.insertMessage({
-      task_id: node.task_id,
-      from_node_id: callerId ?? null,
-      to_node_id: node.id,
-      kind: 'system',
-      body: `[interaction:escalated] ${caller ? `@${caller.name}` : 'desktop'} escalated @${node.name} (${next.kind}) to the user${note ? ` — ${note}` : ''}`,
-    })
-    this.emit.nodes(node.task_id)
-    return callerId ? agentInteraction(next) : next
+    return escalateToUser(this, this.interactions, taskId, target, reason, callerId)
   }
 
   dismissHandoff(nodeId: string) {
@@ -545,67 +498,13 @@ export class StudioService {
     }
     const reference = parent ?? this.requireNode(task.root_node_id)
     const project = this.requireWritableProject(task.project_id)
-    const cwd = resolveRecruitCwd(task, project?.directories[0], reference.cwd, parent?.cwd, input)
-
-    const startupCommand = input.startup_command?.trim() || null
-    const presets = this.db.listPresets()
-    const inheritPreset =
-      !startupCommand && !input.preset_id?.trim() && reference.preset_id !== 'custom'
-    const presetId = inheritPreset
-      ? resolveNodePreset(this.db, reference, presets).preset.id
-      : this.resolvePresetId(presets, input.preset_id, startupCommand)
-    const mode: PermissionMode = startupCommand
-      ? 'default'
-      : (input.mode ?? reference.mode ?? 'default')
-    // A brief auto-starts even with `start: false`, so pre-check it too before creating the node.
-    if (input.start !== false || input.brief?.trim()) {
-      await this.assertCliLaunchable({
-        presetId,
-        startupCommand,
-        presets,
-        cwd,
-      })
-    }
-    this.removals.assertTaskWritable(this.requireTask(task.id))
-    const name = allocateUniqueNodeName(this.db, task.id, input.name)
-    const ws = resolveRecruitWorkspace(task, cwd, name, input)
-    const nodeModel = startupCommand ? null : input.model?.trim() || null
-
-    const { node } = this.db.createNode({
-      task_id: task.id,
-      parent_id: parent?.id ?? null,
-      name,
-      role: 'worker',
-      emoji: null,
-      preset_id: presetId,
-      model: nodeModel,
-      ...this.staticModelFields(presetId, nodeModel, startupCommand, presets, input),
-      mode,
-      startup_command: startupCommand,
-      ...ws,
-      status: 'stopped',
-      session_id: startupCommand ? null : input.session_id?.trim() || null,
-      last_active_at: null,
-      exit_code: null,
+    return recruitAgent(this, input, {
+      task,
+      parent,
+      reference,
+      primaryDir: project?.directories[0],
+      callerId,
     })
-    this.emit.nodes(task.id, this.syncTaskManifest(task))
-
-    if (input.start !== false) {
-      await this.pty.start(node.id)
-    }
-    if (input.brief?.trim()) {
-      await this.send(
-        {
-          task_id: task.id,
-          from_node_id: callerId ?? parent?.id ?? null,
-          targets: [node.id],
-          body: input.brief.trim(),
-          kind: 'send',
-        },
-        { autoStart: true }
-      )
-    }
-    return input.start === false && !input.brief?.trim() ? node : this.requireNode(node.id)
   }
 
   renameNode(
@@ -795,98 +694,14 @@ export class StudioService {
     message?: string,
     callerId?: string | null
   ): Promise<NodeInterruptResult[]> {
-    const nodes = this.resolveTargets(taskId, target, callerId)
-    const body = message?.trim()
-    const results: NodeInterruptResult[] = []
-    for (const node of nodes) {
-      if (!body) {
-        results.push({
-          node_id: node.id,
-          name: node.name,
-          interrupt: await this.pty.interrupt(node.id),
-        })
-        continue
-      }
-      const [delivery] = await this.send(
-        {
-          task_id: taskId,
-          from_node_id: callerId ?? null,
-          targets: [node.id],
-          body,
-          kind: 'send',
-          interrupt: true,
-        },
-        { autoStart: false }
-      )
-      results.push({
-        node_id: node.id,
-        name: node.name,
-        interrupt:
-          delivery?.interrupt ?? (delivery?.delivery === 'failed' ? 'not_running' : 'queued'),
-        ...(delivery?.delivery ? { delivery: delivery.delivery } : {}),
-        ...(delivery?.reason ? { reason: delivery.reason } : {}),
-      })
-    }
-    return results
-  }
-
-  private formatEnvelope(fromNode: AgentNode | null, kind: MessageKind, body: string): string {
-    if (!fromNode) return body
-    const safeBody = body.replaceAll('</studio-message>', '<\\/studio-message>')
-    const replyCmd = fromNode.parent_id
-      ? `studio send ${fromNode.id} "..." | Report to leader: studio report "..."`
-      : `studio send ${fromNode.id} "..."`
-    const hint =
-      kind === 'report'
-        ? `From ${fromNode.name} (${fromNode.id}). No reply needed unless action is required.`
-        : `From ${fromNode.name} (${fromNode.id}). Reply only if action is needed (no ACKs): ${replyCmd} (load /agent-studio skill for team commands)`
-    return [
-      `<studio-message from="${fromNode.name}" from_id="${fromNode.id}" kind="${kind}">`,
-      safeBody,
-      `</studio-message>`,
-      `[studio] ${hint}`,
-    ].join('\n')
+    return interruptNodes(this, taskId, target, message, callerId)
   }
 
   async send(
     input: SendMessageInput,
     options: { autoStart?: boolean } = {}
   ): Promise<MessageDeliveryResult[]> {
-    this.assertTaskWritable(input.task_id)
-    const fromNode = input.from_node_id ? this.requireNode(input.from_node_id) : null
-    const targets = input.targets.flatMap((t) =>
-      this.resolveTargets(input.task_id, t, input.from_node_id)
-    )
-    if (targets.length === 0) return []
-    const kind: MessageKind = input.kind ?? 'send'
-    const payload = this.formatEnvelope(fromNode, kind, input.body)
-    const results: MessageDeliveryResult[] = []
-
-    for (const target of targets) {
-      this.assertTaskWritable(input.task_id)
-      const msg = this.db.insertMessage({
-        task_id: input.task_id,
-        from_node_id: fromNode?.id ?? null,
-        to_node_id: target.id,
-        kind,
-        body: input.body,
-      })
-      const countedUnread = Boolean(fromNode || kind === 'system')
-      if (countedUnread) this.db.incrementUnread(target.id, 1)
-      const delivered = await this.wakeDelivery.deliverMessage({
-        target,
-        messageId: msg.id,
-        payload,
-        fromNode,
-        kind,
-        interrupt: input.interrupt === true,
-        autoStart: options.autoStart,
-      })
-      if (countedUnread && delivered.delivery === 'failed') this.db.incrementUnread(target.id, -1)
-      results.push(delivered)
-    }
-    this.emit.nodes(input.task_id)
-    return results
+    return sendMessages(this, input, options)
   }
 
   inbox(taskId: string, nodeId: string): StudioMessage[] {

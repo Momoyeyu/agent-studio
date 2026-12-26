@@ -25,6 +25,11 @@ import { runAtomic } from './db-atomic.ts'
 import { initializeDatabase } from './db-initialize.ts'
 import { insertProject, updateProjectRecord } from './db-projects.ts'
 import {
+  buildCrashRecoveryEntries,
+  mergeRecoverySettings,
+  writeRecoveryEntries,
+} from './db-recovery.ts'
+import {
   NODE_COLUMNS,
   type NodeRow,
   parseJson,
@@ -49,30 +54,7 @@ import { reparentNodeInForest } from './topology-roles.ts'
 
 export const shortNodeId = () => `n-${randomBytes(4).toString('hex')}`
 
-export const DEFAULT_RECOVERY_SETTINGS: RecoverySettings = {
-  auto_restore_on_startup: true,
-  auto_continue_interrupted: true,
-  auto_sleep_idle_minutes: 10,
-}
-
-const validSleepMinutes = (value: unknown, fallback: number): number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
-
-export const recoveryPriority = (node: Pick<AgentNode, 'role'>, needsContinue: boolean): number =>
-  (needsContinue ? 100 : 0) + (node.role === 'leader' ? 10 : 0)
-
-export const hasResumableSession = (
-  node: Pick<AgentNode, 'session_id' | 'startup_command'>
-): boolean => {
-  if (node.session_id?.trim()) return true
-  const cmd = node.startup_command?.trim()
-  if (!cmd) return false
-  return (
-    /(?:^|\s)--(?:resume|conversation|session|continue)(?:[=:\s]|$)/i.test(cmd) ||
-    /(?:^|\s)-[rSc](?:\s|=|$)/.test(cmd) ||
-    /(?:^|\s)(?:resume|continue)(?:\s|$)/i.test(cmd)
-  )
-}
+export { DEFAULT_RECOVERY_SETTINGS, hasResumableSession, recoveryPriority } from './db-recovery.ts'
 
 export class StudioDb {
   readonly db: DatabaseSync
@@ -114,44 +96,8 @@ export class StudioDb {
       return
     }
 
-    const now = Date.now()
-    const continueGuardMs = 5 * 60 * 1000
-    const previous = new Map(this.listRecoveryEntries().map((entry) => [entry.node_id, entry]))
-    const entries = new Map<string, RecoveryEntry>()
-    for (const entry of previous.values()) {
-      if (entry.state === 'pending' || entry.state === 'starting') {
-        entries.set(entry.node_id, { ...entry, state: 'pending' })
-      }
-    }
-    for (const { node, project_id } of rows) {
-      // A graceful snapshot already recorded whether the PTY was busy before teardown.
-      if (entries.get(node.id)?.source === 'shutdown') continue
-      const prevContinuedAt = previous.get(node.id)?.continued_at ?? null
-      const continuedRecently =
-        prevContinuedAt !== null &&
-        now - prevContinuedAt >= 0 &&
-        now - prevContinuedAt < continueGuardMs
-      const needsContinue =
-        node.status === 'running' && hasResumableSession(node) && !continuedRecently
-      entries.set(node.id, {
-        node_id: node.id,
-        task_id: node.task_id,
-        project_id,
-        node_name: node.name,
-        source: 'crash',
-        was_status: node.status,
-        needs_continue: needsContinue,
-        had_interaction: false,
-        session_id: node.session_id,
-        priority: recoveryPriority(node, needsContinue),
-        state: 'pending',
-        error: null,
-        captured_at: now,
-        continued_at: continuedRecently ? prevContinuedAt : null,
-        updated_at: now,
-      })
-    }
-    this.replaceRecoveryEntries([...entries.values()], { preserveUnresolvedFailed: true })
+    const entries = buildCrashRecoveryEntries(rows, this.listRecoveryEntries(), Date.now())
+    this.replaceRecoveryEntries(entries, { preserveUnresolvedFailed: true })
   }
 
   resetActiveStatuses() {
@@ -740,39 +686,11 @@ export class StudioDb {
     const row = this.prepare('SELECT value FROM app_settings WHERE key = ?').get('recovery') as
       | Row
       | undefined
-    const parsed = parseJson<Partial<RecoverySettings>>(row?.value, {})
-    return {
-      auto_restore_on_startup:
-        typeof parsed.auto_restore_on_startup === 'boolean'
-          ? parsed.auto_restore_on_startup
-          : DEFAULT_RECOVERY_SETTINGS.auto_restore_on_startup,
-      auto_continue_interrupted:
-        typeof parsed.auto_continue_interrupted === 'boolean'
-          ? parsed.auto_continue_interrupted
-          : DEFAULT_RECOVERY_SETTINGS.auto_continue_interrupted,
-      auto_sleep_idle_minutes: validSleepMinutes(
-        parsed.auto_sleep_idle_minutes,
-        DEFAULT_RECOVERY_SETTINGS.auto_sleep_idle_minutes ?? 10
-      ),
-    }
+    return mergeRecoverySettings(parseJson<Partial<RecoverySettings> | null>(row?.value, null))
   }
 
   updateRecoverySettings(patch: Partial<RecoverySettings>): RecoverySettings {
-    const current = this.getRecoverySettings()
-    const next: RecoverySettings = {
-      auto_restore_on_startup:
-        typeof patch.auto_restore_on_startup === 'boolean'
-          ? patch.auto_restore_on_startup
-          : current.auto_restore_on_startup,
-      auto_continue_interrupted:
-        typeof patch.auto_continue_interrupted === 'boolean'
-          ? patch.auto_continue_interrupted
-          : current.auto_continue_interrupted,
-      auto_sleep_idle_minutes: validSleepMinutes(
-        patch.auto_sleep_idle_minutes,
-        current.auto_sleep_idle_minutes ?? 10
-      ),
-    }
+    const next = mergeRecoverySettings(patch, this.getRecoverySettings())
     this.prepare(
       `INSERT INTO app_settings (key, value, updated_at) VALUES ('recovery', ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
@@ -784,45 +702,7 @@ export class StudioDb {
     entries: RecoveryEntry[],
     options: { preserveUnresolvedFailed?: boolean } = {}
   ) {
-    this.transaction(() => {
-      if (options.preserveUnresolvedFailed) {
-        const ids = entries.map((e) => e.node_id)
-        const placeholders = ids.map(() => '?').join(', ')
-        this.prepare(
-          `DELETE FROM recovery_entries
-             WHERE NOT (state = 'failed'${
-               ids.length > 0 ? ` AND node_id NOT IN (${placeholders})` : ''
-             })`
-        ).run(...ids)
-      } else {
-        this.prepare('DELETE FROM recovery_entries').run()
-      }
-      const stmt = this.prepare(
-        `INSERT OR REPLACE INTO recovery_entries (
-          node_id, task_id, project_id, node_name, source, was_status, needs_continue,
-          had_interaction, session_id, priority, state, error, captured_at, continued_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      for (const entry of entries) {
-        stmt.run(
-          entry.node_id,
-          entry.task_id,
-          entry.project_id,
-          entry.node_name,
-          entry.source,
-          entry.was_status,
-          entry.needs_continue ? 1 : 0,
-          entry.had_interaction ? 1 : 0,
-          entry.session_id,
-          entry.priority,
-          entry.state,
-          entry.error,
-          entry.captured_at,
-          entry.continued_at,
-          entry.updated_at
-        )
-      }
-    })
+    this.transaction(() => writeRecoveryEntries(this, entries, options.preserveUnresolvedFailed))
   }
 
   listRecoveryEntries(): RecoveryEntry[] {

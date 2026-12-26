@@ -70,7 +70,7 @@ export const createEventBroadcaster = (
     hasClients,
     bind: (handle: ControlServerHandle, pty: PtyManager) => {
       server = handle
-      presentNode = pty.presentNode.bind(pty)
+      presentNode = (node) => pty.presentNode(node)
     },
   }
 }

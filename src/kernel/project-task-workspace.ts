@@ -3,7 +3,12 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentNode, CreateTaskInput, Project, Task } from '../shared/types.ts'
 import { shortNodeId } from './db.ts'
-import { ensureTaskStorageDir, resolveDirectory, resolveTaskStorageDir } from './paths.ts'
+import {
+  ensureTaskStorageDir,
+  resolveDirectory,
+  resolveTaskStorageDir,
+  writeFileAtomicSync,
+} from './paths.ts'
 import { normalizePathKey } from './session-capture/fs.ts'
 
 export const normalizeProjectDirectories = (directories: readonly string[]): string[] => {
@@ -89,3 +94,44 @@ export const newTaskRoot = (
   created_at: task.created_at,
   updated_at: task.updated_at,
 })
+
+export const writeTaskManifest = (
+  task: Task,
+  nodes: readonly AgentNode[],
+  taskDir = ensureTaskStorageDir(task)
+): string => {
+  const manifestPath = join(taskDir, 'task.json')
+  const payload = {
+    id: task.id,
+    project_id: task.project_id,
+    storage_dir: taskDir,
+    name: task.name,
+    root_node_id: task.root_node_id,
+    created_at: task.created_at,
+    updated_at: task.updated_at,
+    nodes: nodes.map((n) => ({
+      id: n.id,
+      parent_id: n.parent_id,
+      name: n.name,
+      role: n.role,
+      sort_order: n.sort_order,
+      preset_id: n.preset_id,
+      model: n.model,
+      mode: n.mode,
+      startup_command: n.startup_command,
+      session_id: n.session_id,
+      cwd: n.cwd,
+    })),
+  }
+  writeFileAtomicSync(manifestPath, `${JSON.stringify(payload, null, 2)}\n`)
+  return manifestPath
+}
+
+export const ensureTaskWorkspace = (task: Task, nodes: readonly AgentNode[] = []): string => {
+  const taskDir = ensureTaskStorageDir(task)
+  for (const name of ['logs', 'handoffs', 'clipboard', 'worktrees', 'workspace']) {
+    mkdirSync(join(taskDir, name), { recursive: true })
+  }
+  writeTaskManifest(task, nodes, taskDir)
+  return taskDir
+}
