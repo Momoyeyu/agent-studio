@@ -44,7 +44,7 @@ describe('renderer CLI install-detection wiring contracts', () => {
       expect(src, file).toContain('closeDialogIfIdle(busy,')
     }
     const handoffForm = readSrc('src/renderer/src/components/dialogs/useHandoffForm.ts')
-    expect(handoffForm).toContain('pickHandoffPresetId(presets, node.preset_id)')
+    expect(handoffForm).toContain('pickHandoffPresetId(presets, sourcePresetId)')
     expect(handoffForm).toContain('useUntouchedHandoffPreset(')
     expect(handoffForm).toContain('markPresetTouched()')
     expect(handoffForm).toContain('presetInstallBlocked')

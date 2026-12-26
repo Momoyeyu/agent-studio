@@ -10,6 +10,7 @@ import { rememberObservedCommands } from '../../src/kernel/native-catalog.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type {
   AgentNode,
   NativeCatalog,
@@ -171,9 +172,23 @@ describe('native commands', () => {
         ctx
       )
     const goLive = (node: AgentNode, overrides: Partial<LiveNode> = {}) =>
-      fixture.pty.liveNodes.set(node.id, liveStub({ nodeId: node.id, ...overrides }))
+      fixture.pty.liveNodes.set(
+        node.id,
+        liveStub({
+          nodeId: node.id,
+          capabilities: PUBLIC_CLI_CAPABILITIES[node.preset_id] ?? null,
+          ...overrides,
+        })
+      )
     return { ...fixture, child, grandchild, sibling, kimi, send, screens, asNode, command, goLive }
   }
+
+  it('never types commands meant for a different CLI into a still-running process', async () => {
+    const { child, command, goLive, send } = await setup()
+    goLive(child, { capabilities: PUBLIC_CLI_CAPABILITIES.kimi })
+    expect((await command(child, '/status')).reason).toBe('stale')
+    expect(send).not.toHaveBeenCalled()
+  })
 
   it('lets agents command descendants only and rejects malformed lines', async () => {
     const { root, child, grandchild, sibling, command, asNode } = await setup()

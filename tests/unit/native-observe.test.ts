@@ -12,6 +12,7 @@ import { observeNativePalette } from '../../src/kernel/native-observe.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../src/shared/presets.ts'
 import type { AgentNode, NativeCatalog } from '../../src/shared/types.ts'
 
 const helpMock = vi.hoisted(() => {
@@ -132,6 +133,7 @@ const goLive = async (pty: PtyManager, node: AgentNode, options: FakeCliOptions 
   const live = {
     nodeId: node.id,
     taskId: node.task_id,
+    capabilities: PUBLIC_CLI_CAPABILITIES[node.preset_id] ?? null,
     incarnation: 1,
     userStopped: false,
     status: 'idle',

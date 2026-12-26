@@ -1,5 +1,6 @@
 import {
   inferPresetFromStartupCommand,
+  type PresetLink,
   PUBLIC_CLI_CAPABILITIES,
   resolvePresetFallbackBrand,
 } from '../shared/presets.ts'
@@ -18,16 +19,23 @@ const CUSTOM_COMMAND_LABEL = 'Custom command'
 export const presetLaunchString = (preset: CommandPreset): string =>
   [preset.command, ...preset.args].join(' ')
 
-export const matchPreset = (
-  presets: readonly CommandPreset[],
-  ref: string
-): CommandPreset | undefined => {
+const matchPreset = (presets: readonly CommandPreset[], ref: string): CommandPreset | undefined => {
   const lower = ref.trim().toLowerCase()
   return (
     presets.find((p) => p.id.toLowerCase() === lower) ??
     presets.find((p) => p.display_name.toLowerCase() === lower) ??
     presets.find((p) => presetLaunchString(p).toLowerCase() === lower)
   )
+}
+
+const withCapabilities = (preset: CommandPreset) => ({
+  preset,
+  capabilities: PUBLIC_CLI_CAPABILITIES[preset.base_preset_id ?? preset.id] ?? null,
+})
+
+const unknownPreset = (ref: string, presets: readonly CommandPreset[]) => {
+  const available = presets.map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
+  return new Error(`Unknown preset "${ref}". Available presets: ${available}`)
 }
 
 export const resolvePreset = (
@@ -37,15 +45,11 @@ export const resolvePreset = (
 ): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
   const needle = ref.trim()
   const direct = presets ? presets.find((p) => p.id === needle) : db.getPreset(needle)
-  const list = direct ? presets : (presets ?? db.listPresets())
-  const preset = direct ?? (list ? matchPreset(list, needle) : undefined)
-  if (!preset) {
-    const available = (list ?? []).map((p) => `${p.id} (${presetLaunchString(p)})`).join(', ')
-    throw new Error(`Unknown preset "${ref}". Available presets: ${available}`)
-  }
-  const capabilityRootId = preset.base_preset_id ?? preset.id
-  const capabilities = PUBLIC_CLI_CAPABILITIES[capabilityRootId] ?? null
-  return { preset, capabilities }
+  if (direct) return withCapabilities(direct)
+  const list = presets ?? db.listPresets()
+  const preset = matchPreset(list, needle)
+  if (!preset) throw unknownPreset(ref, list)
+  return withCapabilities(preset)
 }
 
 const builtinPresetFor = (
@@ -96,33 +100,52 @@ const segmentBaseOf = (db: StudioDb, node: NodePresetRef): string | null => {
 export const resolveNodePreset = (
   db: StudioDb,
   node: NodePresetRef,
-  presets: readonly CommandPreset[] = db.listPresets()
+  presets?: readonly CommandPreset[]
 ): { preset: CommandPreset; capabilities: PresetCapabilities | null } => {
-  try {
+  // Ad hoc launch requests have no stored identity and may use a name or full command.
+  if (!node.id && !node.resolved_brand && node.segmentBasePresetId === undefined) {
     return resolvePreset(db, node.preset_id, presets)
-  } catch (error) {
-    const brand = resolvePresetFallbackBrand(presets, node.preset_id, {
-      segmentBasePresetId: segmentBaseOf(db, node),
-      startupCommand: node.startup_command,
-    })
-    const preset = builtinPresetFor(brand, presets)
-    if (!preset) throw error
-    console.warn(
-      `[presets] preset "${node.preset_id}" not found; falling back to "${brand}" for node ${node.id ?? 'unknown'}`
-    )
-    return { preset, capabilities: PUBLIC_CLI_CAPABILITIES[brand] ?? null }
   }
+  // Persisted IDs must never match another CLI's display name or launch string.
+  const stored = presets
+    ? presets.find((p) => p.id === node.preset_id)
+    : db.getPreset(node.preset_id)
+  if (stored) return withCapabilities(stored)
+  const list = presets ?? db.listPresets()
+  const brand = missingPresetBrand(db, node, list)
+  const preset = builtinPresetFor(brand, list)
+  if (!preset) throw unknownPreset(node.preset_id, list)
+  console.warn(
+    `[presets] preset "${node.preset_id}" not found; falling back to "${brand}" for node ${node.id ?? 'unknown'}`
+  )
+  return withCapabilities(preset)
 }
 
-/** Brand shown for a node whose `preset_id` is missing from `command_presets`; null when known. */
-export const degradedNodeBrand = (db: StudioDb, node: AgentNode): string | null => {
-  if (!node.preset_id || node.preset_id === 'custom' || db.getPreset(node.preset_id)) return null
-  const brand = resolvePresetFallbackBrand(db.listPresets(), node.preset_id, {
-    segmentBasePresetId: latestResolvableSegmentBrand(db.db, node.id),
+const missingPresetBrand = (db: StudioDb, node: NodePresetRef, presets: readonly PresetLink[]) =>
+  resolvePresetFallbackBrand(presets, node.preset_id, {
+    segmentBasePresetId: segmentBaseOf(db, node),
     startupCommand: node.startup_command,
   })
-  return brand === node.preset_id ? null : brand
+
+/** Only missing aliases need a segment lookup. Built-ins are immutable. */
+export const degradedNodeBrand = (
+  db: StudioDb,
+  node: AgentNode,
+  presets?: readonly PresetLink[]
+): string | null => {
+  const id = node.preset_id
+  if (!id || id === 'custom' || Object.hasOwn(PUBLIC_CLI_CAPABILITIES, id)) return null
+  if (presets ? presets.some((p) => p.id === id) : db.getPreset(id)) return null
+  const brand = missingPresetBrand(db, node, presets ?? db.listPresets())
+  return brand === id ? null : brand
 }
+
+export const nodePresetBrand = (
+  db: StudioDb,
+  node: AgentNode,
+  presets = db.listPresets()
+): string =>
+  degradedNodeBrand(db, node, presets) ?? resolvePresetFallbackBrand(presets, node.preset_id)
 
 /**
  * Labels reach prompts, handoff files, banners, messages and history, so they never embed a raw

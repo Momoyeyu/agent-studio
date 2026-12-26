@@ -104,15 +104,19 @@ export const startupCommandSpecifiesModel = (
   return Boolean(extractModelFromArgs(tokenizeStartupCommand(trimmed), brand))
 }
 
+/** Only orphaned aliases carry resolved_brand. Keep every configured alias distinct. */
+export const effectivePresetId = (node: Pick<AgentNode, 'preset_id' | 'resolved_brand'>): string =>
+  node.resolved_brand ?? node.preset_id
+
 export const resolveHandoffInitialModel = (
-  node: Pick<AgentNode, 'preset_id' | 'model'>,
+  node: Pick<AgentNode, 'preset_id' | 'resolved_brand' | 'model'>,
   targetPresetId: string
-): string => (targetPresetId === node.preset_id ? (node.model ?? '') : '')
+): string => (targetPresetId === effectivePresetId(node) ? (node.model ?? '') : '')
 
 export interface NodeSettingsDraft {
   name: string
   emoji: string
-  presetId: string
+  presetId?: string
   model: string
   mode: PermissionMode
   startupCommand: string
