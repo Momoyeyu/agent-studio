@@ -20,7 +20,6 @@ import { assertCliInstalledForStart, preparePreSpawn } from './pty-start-preflig
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
-  hasProtectedInput,
   isCurrentLiveNode,
   type LiveNode,
   type PtyManagerEvents,
@@ -156,8 +155,8 @@ export class PtyManager {
     this.screen.clearFocusedNode()
   }
 
-  async flushPendingLogs(nodeId?: string): Promise<void> {
-    await this.output.flushPendingLogs(nodeId)
+  flushPendingLogs(nodeId?: string): Promise<void> {
+    return this.output.flushPendingLogs(nodeId)
   }
 
   getLogFileInfo(node: AgentNode): { path: string; bytes: number } {
@@ -290,36 +289,10 @@ export class PtyManager {
     return this.liveNodes.get(nodeId) === liveNode && result === 'survived' ? 'survived' : 'exited'
   }
 
-  async sendRecoveryContinue(nodeId: string, expectedIncarnation?: number): Promise<boolean> {
-    const liveNode = this.liveNodes.get(nodeId)
-    if (!liveNode || liveNode.userStopped) return false
-    if (expectedIncarnation !== undefined && liveNode.incarnation !== expectedIncarnation) {
-      return false
-    }
-    return liveNode.writer.enqueue(async () => {
-      if (!isCurrentLiveNode(this.liveNodes, liveNode) || liveNode.userStopped) return false
-      const result = await liveNode.writer.submitPromptNow('continue', {
-        verifySubmit: true,
-        autoRecovery: true,
-        beforePaste: ({ claudeWaiting }) => {
-          if (claudeWaiting) return 'background_waiting'
-          return hasProtectedInput(liveNode) || hasNodeDraft(this.db.db, nodeId)
-            ? 'user_typing'
-            : null
-        },
-      })
-      if (
-        (result.blockedBy && !result.submitted) ||
-        !isCurrentLiveNode(this.liveNodes, liveNode) ||
-        liveNode.userStopped
-      ) {
-        return false
-      }
-      liveNode.lastSubmitAt = Date.now()
-      liveNode.activeOutputChars = 0
-      this.readiness.setStatus(nodeId, 'running')
-      return true
-    })
+  sendRecoveryContinue(nodeId: string, expectedIncarnation?: number): Promise<boolean> {
+    return this.input.sendRecoveryContinue(nodeId, expectedIncarnation, () =>
+      hasNodeDraft(this.db.db, nodeId)
+    )
   }
 
   async start(nodeId: string, options?: PtyStartOptions): Promise<void> {
