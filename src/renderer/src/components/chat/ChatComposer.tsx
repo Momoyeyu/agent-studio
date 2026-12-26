@@ -135,8 +135,7 @@ export const ChatComposer = memo(function ChatComposer({
           onRemove={(filePath) => removeChatAttachment(node.id, filePath)}
         />
         <ChatComposerEditor
-          nodeId={node.id}
-          taskId={node.task_id}
+          node={node}
           draft={draft}
           attachments={attachments}
           disabled={!gate.canCompose}
