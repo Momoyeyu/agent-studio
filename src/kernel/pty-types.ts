@@ -60,7 +60,6 @@ export interface LiveNode {
   kittyAltFlags: number
   kittyStackMain: number[]
   kittyStackAlt: number[]
-  emittedReset: boolean
   hasPtyOutput: boolean
   pendingSnapshots: Set<() => void>
   status: NodeStatus

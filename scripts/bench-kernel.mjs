@@ -556,7 +556,6 @@ const liveEntry = {
   kittyAltFlags: 0,
   kittyStackMain: [],
   kittyStackAlt: [],
-  emittedReset: true,
   hasPtyOutput: true,
   pendingSnapshots: new Set(),
   status: 'running',
@@ -571,11 +570,6 @@ const liveEntry = {
   headlessWritesPending: 0,
   headlessTimer: null,
   logPath: join(bigLogDir, `${liveNode.id}.log`),
-  logChunks: [],
-  logBytes: 0,
-  logTimer: null,
-  logWriting: false,
-  logDirty: false,
   userStopped: false,
   disposed: false,
   exitCode: null,
@@ -626,8 +620,6 @@ const resetLiveEntry = () => {
   liveEntry.terminalChars = 0
   liveEntry.headlessChunks = []
   liveEntry.headlessChars = 0
-  liveEntry.logChunks = []
-  liveEntry.logBytes = 0
   liveEntry.activeOutputChars = 0
   liveEntry.lastStatusWrite = Date.now()
 }

@@ -80,7 +80,6 @@ export const createLiveNode = (
     kittyAltFlags: 0,
     kittyStackMain: [],
     kittyStackAlt: [],
-    emittedReset: false,
     hasPtyOutput: false,
     ...initialStreamState(),
     status: 'starting',

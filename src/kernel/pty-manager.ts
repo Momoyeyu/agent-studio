@@ -473,7 +473,6 @@ export class PtyManager {
     this.liveNodes.set(nodeId, liveNode)
     this.output.markStarted(liveNode, startedAt)
     if (notice) this.output.emitLiveNotice(liveNode, notice)
-    liveNode.emittedReset = true
     this.screen.queueWrite(liveNode, TERMINAL_SESSION_RESET)
     this.screen.flushWrite(liveNode)
     this.output.appendBuffer(liveNode, TERMINAL_SESSION_RESET)
@@ -519,14 +518,12 @@ export class PtyManager {
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
       liveNode.hasPtyOutput = true
       liveNode.lastOutputAt = Date.now()
-      const out = liveNode.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
-      liveNode.emittedReset = true
-      this.screen.queueWrite(liveNode, out)
-      this.output.appendBuffer(liveNode, out)
-      liveNode.totalCharOffset += out.length
+      this.screen.queueWrite(liveNode, data)
+      this.output.appendBuffer(liveNode, data)
+      liveNode.totalCharOffset += data.length
       this.output.recordOffset(nodeId, liveNode.totalCharOffset)
       this.output.queueLogWrite(liveNode, data)
-      this.output.queueTerminalEmit(liveNode, out)
+      this.output.queueTerminalEmit(liveNode, data)
       if (liveNode.userStopped) return
       liveNode.sessionCapture?.noteOutput()
       this.disconnects.noteOutput(nodeId, data)
