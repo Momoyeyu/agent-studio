@@ -7,8 +7,9 @@ import type {
   NativeLaunchControl,
 } from '../shared/types.ts'
 import { discoveredModels, readTrustedHelp } from './native-discovery.ts'
-import { knownEffortLevels, nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
+import { knownEffortLevels, nativeCapabilitiesFor } from './native-launch.ts'
 import { type ObservedCommand, observeNativePalette } from './native-observe.ts'
+import { nodePresetBrand } from './preset-resolution.ts'
 import type { StudioService } from './service.ts'
 
 /** Palette entries a guarded live observation saw, bound to the live process that showed them. */
@@ -91,7 +92,7 @@ export const buildNativeCatalog = async (
   node: AgentNode,
   input: Pick<NativeCatalogInput, 'refresh' | 'observe'> & { isAuthorized?: () => boolean }
 ): Promise<NativeCatalog> => {
-  const brand = presetBrand(service.db.listPresets(), node.preset_id)
+  const brand = nodePresetBrand(service.db, node)
   const unavailable: NativeCatalog['unavailable'] = []
   if (input.refresh) {
     const help = await readTrustedHelp(brand, { refresh: true })

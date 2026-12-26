@@ -11,8 +11,9 @@ import type { AgentNode } from '../shared/types.ts'
 import { probeComposerDraft } from './composer-draft-probe.ts'
 import { observedCommands } from './native-catalog.ts'
 import { isCallerStillAllowed, nativeLiveBlock } from './native-guards.ts'
-import { nativeCapabilitiesFor, presetBrand } from './native-launch.ts'
+import { nativeCapabilitiesFor } from './native-launch.ts'
 import { classifyNativeOutcome } from './native-outcome.ts'
+import { nodePresetBrand } from './preset-resolution.ts'
 import type { LiveNode } from './pty-types.ts'
 import { readRpcErrorFields, StudioRpcError } from './rpc-error.ts'
 import type { StudioService } from './service.ts'
@@ -184,7 +185,7 @@ export const dispatchNativeCommand = async (
   }
   const command = parsed.name
   if (node.startup_command?.trim()) return blocked(node, command, 'custom_command')
-  const brand = presetBrand(service.db.listPresets(), node.preset_id)
+  const brand = nodePresetBrand(service.db, node)
   // Only a known CLI's composer receives a slash line, never a shell or an unknown program.
   if (!PUBLIC_CLI_CAPABILITIES[brand]) return blocked(node, command, 'unsupported', UNKNOWN_CLI)
   const native = nativeCapabilitiesFor(brand)
@@ -202,7 +203,7 @@ export const dispatchNativeCommand = async (
   if (persistence && input.allow_persistent !== true) {
     return blocked(node, command, 'persistence_unacknowledged', undefined, [persistence.effect])
   }
-  const guard = nativeLiveBlock(service, node)
+  const guard = nativeLiveBlock(service, node, brand)
   const live = service.pty.liveNodes.get(node.id)
   if (guard || !live) return blocked(node, command, guard ?? 'not_running')
   const before = new Set(screenLines(service, node.id))

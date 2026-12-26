@@ -222,7 +222,7 @@ export class StudioService {
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
-      nodes: nodes.map((node) => this.pty.presentNode(node)),
+      nodes: nodes.map((node) => this.pty.presentNode(node, rawPresets)),
       presets: presetAvailability.decoratePresets(this.cliAvailability, rawPresets),
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
@@ -955,10 +955,16 @@ export class StudioService {
     markReportsRead(this.db, taskId, readAt)
   }
 
+  private emitPresetChange(id: string) {
+    this.emit.presets()
+    // Existing nodes gain or lose resolved_brand even when their own row did not change.
+    for (const taskId of this.db.taskIdsUsingPreset(id)) this.emit.nodes(taskId)
+  }
+
   upsertPreset(input: CommandPresetInput) {
     const preset = this.db.upsertPreset(input)
     this.cliAvailability?.invalidate(preset.id, { keepPresetStatus: true })
-    this.emit.presets()
+    this.emitPresetChange(preset.id)
     presetAvailability.reprobePresetsInBackground(this.cliAvailabilityHost())
     return preset
   }
@@ -966,6 +972,6 @@ export class StudioService {
   deletePreset(id: string) {
     this.db.deletePreset(id)
     this.cliAvailability?.invalidate(id)
-    this.emit.presets()
+    this.emitPresetChange(id)
   }
 }

@@ -17,7 +17,7 @@ import {
   nativeLaunchSupport,
   resolvePresetBrand,
 } from '../../native-controls-view.ts'
-import { resolveHandoffInitialModel } from '../../node-settings-form.ts'
+import { effectivePresetId, resolveHandoffInitialModel } from '../../node-settings-form.ts'
 import { isLaunchBlockedForPresets, pickHandoffPresetId } from '../../preset-availability.ts'
 import { useLaunchError } from '../PresetInstallHint.tsx'
 
@@ -87,10 +87,11 @@ export const useHandoffForm = ({
   onClose: () => void
   onSubmit: (input: HandoffSubmitInput) => Promise<void>
 }) => {
-  const fallbackPreset = pickHandoffPresetId(presets, node.preset_id)
+  const sourcePresetId = effectivePresetId(node)
+  const fallbackPreset = pickHandoffPresetId(presets, sourcePresetId)
   // Like the kernel, the same preset inherits effort and swarm; another starts from defaults.
   const nativeBaseline = (id: string) =>
-    id === node.preset_id ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT
+    id === sourcePresetId ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT
   const [presetId, setPresetId] = useState(fallbackPreset)
   const [model, setModel] = useState(() => resolveHandoffInitialModel(node, fallbackPreset))
   const [native, setNative] = useState(() => nativeBaseline(fallbackPreset))
@@ -114,13 +115,13 @@ export const useHandoffForm = ({
     (nextId: string) => {
       setPresetId(nextId)
       setModel(resolveHandoffInitialModel(node, nextId))
-      setNative(nextId === node.preset_id ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT)
+      setNative(nextId === sourcePresetId ? nativeDraftOf(node) : DEFAULT_NATIVE_DRAFT)
     },
-    [node]
+    [node, sourcePresetId]
   )
   const markPresetTouched = useUntouchedHandoffPreset({
     presets,
-    sourcePresetId: node.preset_id,
+    sourcePresetId,
     presetId,
     onRepick: applyPreset,
   })
@@ -129,7 +130,7 @@ export const useHandoffForm = ({
     markPresetTouched()
     applyPreset(nextId)
     clearError()
-    if (nextId !== node.preset_id && currentSessionId && sessionId.trim() === currentSessionId) {
+    if (nextId !== sourcePresetId && currentSessionId && sessionId.trim() === currentSessionId) {
       setSessionId('')
     }
   }
@@ -141,7 +142,7 @@ export const useHandoffForm = ({
     try {
       await onSubmit({
         ...buildHandoffSubmit({
-          sourcePresetId: node.preset_id,
+          sourcePresetId,
           presetId,
           model,
           sessionId,
@@ -158,6 +159,7 @@ export const useHandoffForm = ({
   }
 
   return {
+    sourcePresetId,
     presetId,
     selectedPreset,
     brand,

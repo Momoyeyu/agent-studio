@@ -3,7 +3,7 @@ import {
   type NativeCapabilities,
   type NativeLaunchOptions,
 } from '../shared/native-controls.ts'
-import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
+import { PUBLIC_CLI_CAPABILITIES, resolvePresetFallbackBrand } from '../shared/presets.ts'
 import type {
   AgentNode,
   CommandPreset,
@@ -147,20 +147,6 @@ export const validateNativeLaunch = (
   if (hasSwarm && !native?.swarm) throw launchError('unsupported', `${label} has no swarm setting.`)
 }
 
-/** Public CLI brand of a preset, following alias inheritance (`base_preset_id`). */
-export const presetBrand = (presets: readonly CommandPreset[], presetId: string): string => {
-  let current = presets.find((preset) => preset.id === presetId)
-  for (let depth = 0; current?.base_preset_id && depth < 8; depth += 1) {
-    const baseId: string = current.base_preset_id
-    current = presets.find((preset) => preset.id === baseId) ?? {
-      ...current,
-      id: baseId,
-      base_preset_id: null,
-    }
-  }
-  return current?.id ?? presetId
-}
-
 /** Validated launch fields for a new node; omitted options become `null` (the CLI default). */
 export const nodeLaunchFields = (
   presets: readonly CommandPreset[],
@@ -169,7 +155,12 @@ export const nodeLaunchFields = (
   options: NativeLaunchOptions,
   model: string | null
 ): Required<NativeLaunchOptions> => {
-  validateNativeLaunch(presetBrand(presets, presetId), startupCommand, options, model)
+  validateNativeLaunch(
+    resolvePresetFallbackBrand(presets, presetId),
+    startupCommand,
+    options,
+    model
+  )
   return {
     effort: options.effort?.trim() || null,
     swarm: typeof options.swarm === 'boolean' ? options.swarm : null,
