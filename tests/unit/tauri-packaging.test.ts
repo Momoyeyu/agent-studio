@@ -352,10 +352,10 @@ describe('tauri packaging script contract', () => {
   it('defaults to the native NSIS target on Windows and keeps release asset names stable', () => {
     expect(pkgMod.parseArgs([], 'win32').bundles).toBe('nsis')
     expect(runDry(['--bundles', 'nsis']).tauriArgs).toContain('nsis')
-    expect(pkgMod.windowsArtifactNames('stable', '0.8.13')).toEqual({
-      bundled: 'Agent Studio_0.8.13_x64-setup.exe',
-      installer: 'Agent-Studio-Setup-0.8.13-x64.exe',
-      portable: 'Agent-Studio-0.8.13-x64-portable.zip',
+    expect(pkgMod.windowsArtifactNames('stable', '0.9.11')).toEqual({
+      bundled: 'Agent Studio_0.9.11_x64-setup.exe',
+      installer: 'Agent-Studio-Setup-0.9.11-x64.exe',
+      portable: 'Agent-Studio-0.9.11-x64-portable.zip',
     })
   })
 
