@@ -45,6 +45,7 @@ export const createLiveNode = (
     freshSessionId: string | null
     proc: IPty
     initialSize: { cols: number; rows: number }
+    freshScreen?: boolean
     initialOffset: number
     logPath: string
     startedAt: number
@@ -80,7 +81,7 @@ export const createLiveNode = (
     kittyAltFlags: 0,
     kittyStackMain: [],
     kittyStackAlt: [],
-    hasPtyOutput: false,
+    showDiskTail: !init.freshScreen,
     ...initialStreamState(),
     status: 'starting',
     claudeWaiting: false,

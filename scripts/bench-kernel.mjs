@@ -556,7 +556,7 @@ const liveEntry = {
   kittyAltFlags: 0,
   kittyStackMain: [],
   kittyStackAlt: [],
-  hasPtyOutput: true,
+  showDiskTail: false,
   pendingSnapshots: new Set(),
   status: 'running',
   bufferChunks: [],
