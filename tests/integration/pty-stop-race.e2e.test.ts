@@ -87,13 +87,13 @@ describe('PTY real-exit stop vs respawn overlap (BUG-V079-03)', () => {
     await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY'))
     const firstPid = await readPid(kernel, root)
 
-    const spawnTimes: number[] = []
+    const predecessorAliveAtSpawn: boolean[] = []
     const originalSpawn = PtyProcessSupervisor.prototype.spawn
     vi.spyOn(PtyProcessSupervisor.prototype, 'spawn').mockImplementation(async function (
       this: PtyProcessSupervisor,
       input
     ) {
-      spawnTimes.push(Date.now())
+      predecessorAliveAtSpawn.push(isPidAlive(firstPid))
       return originalSpawn.call(this, input)
     })
 
@@ -111,8 +111,8 @@ describe('PTY real-exit stop vs respawn overlap (BUG-V079-03)', () => {
     expect(isPidAlive(firstPid)).toBe(false)
     expect(isPidAlive(secondPid)).toBe(true)
     expect(firstExitObservedAt - startedStopAt).toBeGreaterThanOrEqual(750)
-    expect(spawnTimes).toHaveLength(1)
-    expect(spawnTimes[0] ?? 0).toBeGreaterThanOrEqual(firstExitObservedAt - 25)
+    // Polling can observe exit late on a busy machine. Check the real boundary directly.
+    expect(predecessorAliveAtSpawn).toEqual([false])
   })
 
   it('waits for SIGKILL reclamation when the CLI ignores SIGHUP entirely', async () => {
