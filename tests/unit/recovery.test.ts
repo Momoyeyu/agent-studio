@@ -261,6 +261,8 @@ describe('StudioDb recovery persistence & crash fallback', () => {
       .prepare('INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)')
       .run('recovery', '{broken json', Date.now())
     expect(db2.getRecoverySettings()).toEqual(DEFAULT_RECOVERY_SETTINGS)
+    db2.db.prepare("UPDATE app_settings SET value = 'null' WHERE key = 'recovery'").run()
+    expect(db2.getRecoverySettings()).toEqual(DEFAULT_RECOVERY_SETTINGS)
   })
 
   it('persists shutdown snapshots ordered by priority and enforces at-most-once claimRecoveryContinue', () => {

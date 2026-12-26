@@ -1,6 +1,6 @@
 [package]
 name = "agent-studio"
-version = "0.9.9"
+version = "0.9.10"
 description = "AI-native hierarchical agent workspace for desktop"
 license = "MIT"
 edition = "2021"
