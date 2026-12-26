@@ -139,7 +139,10 @@ export const planHandoff = (
   }
 
   const nextMeta = nodePresetMetadata(db, presets, prevNode, nextPresetId, nextStartupCmd)
-  const sameCli = prevNode.preset_id === nextPresetId && prevMeta.brand === nextMeta.brand
+  const samePreset =
+    prevNode.preset_id === nextPresetId ||
+    (!prevNode.startup_command && prevMeta.preset?.id === nextPresetId)
+  const sameCli = samePreset && prevMeta.brand === nextMeta.brand
   const fallbackModel = sameCli ? prevNode.model : null
   const requestedModel = input.model !== undefined ? input.model?.trim() || null : fallbackModel
   const nextModel = nextStartupCmd ? null : requestedModel

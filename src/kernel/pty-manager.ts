@@ -1,4 +1,5 @@
 import { normalizePtyExitCode } from '../shared/node-status.ts'
+import type { PresetLink } from '../shared/presets.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
 import { stripTerminalQueries, summarizeTerminalTail } from './ansi.ts'
@@ -125,13 +126,13 @@ export class PtyManager {
     return Boolean(liveNode && !liveNode.userStopped)
   }
 
-  presentNode(node: AgentNode): AgentNode {
+  presentNode(node: AgentNode, presets?: readonly PresetLink[]): AgentNode {
     const live = this.liveNodes.get(node.id)
     const presented =
       node.status === 'idle' && live?.claudeWaiting && !live.userStopped && !live.disposed
         ? { ...node, status: 'running' as const }
         : node
-    const brand = degradedNodeBrand(this.db, presented)
+    const brand = degradedNodeBrand(this.db, presented, presets)
     return brand ? { ...presented, resolved_brand: brand } : presented
   }
 

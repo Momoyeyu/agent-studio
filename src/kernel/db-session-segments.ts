@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { ChatSessionSegment, ChatSessionSegmentKind } from '../shared/chat-types.ts'
-import { PUBLIC_CLI_CAPABILITIES, resolvePresetFallbackBrand } from '../shared/presets.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../shared/presets.ts'
 
 export interface SegmentRow {
   id: string
@@ -187,16 +187,16 @@ export const latestSegment = (db: DatabaseSync, nodeId: string): ChatSessionSegm
   return row ? toSegment(row) : null
 }
 
-/** Newest segment whose `base_preset_id ?? preset_id` still names a built-in CLI. */
+const publicBrands = Object.keys(PUBLIC_CLI_CAPABILITIES)
+const latestBrandSql = `SELECT trim(coalesce(base_preset_id, preset_id)) AS brand
+  FROM node_session_segments
+  WHERE node_id = ? AND trim(coalesce(base_preset_id, preset_id)) IN (${publicBrands.map(() => '?').join(', ')})
+  ORDER BY seq DESC LIMIT 1`
+
+/** Walk the (node_id, seq) index backwards without loading the node's entire chat history. */
 export const latestResolvableSegmentBrand = (db: DatabaseSync, nodeId: string): string | null => {
-  const segments = listSessionSegments(db, nodeId)
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    const segment = segments[index]
-    if (!segment) continue
-    const brand = resolvePresetFallbackBrand([], segment.base_preset_id ?? segment.preset_id)
-    if (PUBLIC_CLI_CAPABILITIES[brand]) return brand
-  }
-  return null
+  const row = db.prepare(latestBrandSql).get(nodeId, ...publicBrands)
+  return typeof row?.brand === 'string' ? row.brand : null
 }
 
 export const getSessionSegment = (

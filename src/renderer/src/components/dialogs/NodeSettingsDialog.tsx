@@ -12,6 +12,7 @@ import {
 } from '../../native-controls-view.ts'
 import {
   buildNodeSettingsPatch,
+  effectivePresetId,
   hasLaunchConfigChanges,
   isNodeKeepAwake,
   type NodeSettingsPatch,
@@ -130,7 +131,8 @@ const NodeSettingsFooter = ({
 /** Launch config of the node; effort and swarm follow the CLI brand, like the kernel. */
 const useNodeLaunchConfig = (node: AgentNode, presets: CommandPreset[]) =>
   useLaunchConfig(presets, {
-    presetId: presets.find((p) => p.id === node.preset_id)?.id ?? presets[0]?.id ?? 'claude',
+    presetId:
+      presets.find((p) => p.id === effectivePresetId(node))?.id ?? presets[0]?.id ?? 'claude',
     permissionMode: node.mode,
     model: node.model ?? '',
     startupCommand: node.startup_command ?? '',
@@ -165,7 +167,8 @@ const useNodeSettingsForm = (
       ? buildNodeSettingsPatch({
           name,
           emoji,
-          presetId: config.presetId,
+          // Saving unrelated fields must not rewrite an orphaned alias to its displayed base.
+          presetId: config.presetId === node.resolved_brand ? undefined : config.presetId,
           model: config.model,
           mode: config.permissionMode,
           startupCommand: config.startupCommand,
