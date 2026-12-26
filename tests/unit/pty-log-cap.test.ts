@@ -78,11 +78,6 @@ const makeLiveNode = (nodeId: string, logPath: string, initialOffset = 0): LiveN
     terminalChunks: [],
     terminalChars: 0,
     terminalFlushTimer: null,
-    logChunks: [],
-    logBytes: 0,
-    logTimer: null,
-    logWriting: false,
-    logDirty: false,
     totalCharOffset: initialOffset,
     lastUserKeyAt: 0,
   }) as unknown as LiveNode
@@ -102,6 +97,45 @@ const drainRenderer = (
 ) => chunks.map((chunk) => takeNewChunkText(offsets, chunk)).join('')
 
 describe('PTY log cap', () => {
+  it('keeps notices between the output that preceded and followed them on disk', async () => {
+    const { node, live, output, logPath } = setup()
+    const first = makeLiveNode(node.id, logPath)
+    live.set(node.id, first)
+    output.queueLogWrite(first, 'before\n')
+    output.appendNotice(node, 'notice')
+    output.queueLogWrite(first, 'after\n')
+    await output.flushPendingLogs(node.id)
+    expect(readFileSync(logPath, 'utf8')).toMatch(/^before\n.*notice.*after\n$/s)
+  })
+
+  it('serializes pending writes and startup markers across process replacement', async () => {
+    const { node, output, logPath } = setup()
+    const previous = makeLiveNode(node.id, logPath)
+    output.queueLogWrite(previous, 'x'.repeat(LOG_MAX_BYTES))
+    output.queueLogWrite(previous, 'old-exit\n')
+    output.flushLog(previous)
+
+    const next = makeLiveNode(node.id, logPath)
+    output.markStarted(next, 0)
+    output.queueLogWrite(next, 'new-output\n')
+    await output.flushPendingLogs(node.id)
+    expect(readFileSync(logPath, 'utf8')).toMatch(
+      /old-exit\n.*agent-studio started.*new-output\n$/s
+    )
+    expect(statSync(logPath).size).toBeLessThanOrEqual(LOG_MAX_BYTES)
+  })
+
+  it('preserves the exact retained suffix across fragmented output', () => {
+    const { node, output, logPath } = setup()
+    const first = makeLiveNode(node.id, logPath)
+    const chunk = 'abcd'
+    for (let i = 0; i < 65536; i++) output.appendBuffer(first, chunk)
+    output.appendBuffer(first, 'end')
+    expect(first.bufferChars).toBe(131075)
+    expect(output.bufferText(first)).toBe(`${chunk.repeat(32768)}end`)
+    expect(output.bufferTail(first, 5)).toBe('cdend')
+  })
+
   it('trims a log past 1 MiB down to the retained tail and drops the prefix', async () => {
     const { node, live, output, logPath } = setup()
     const liveNode = makeLiveNode(node.id, logPath)
@@ -110,7 +144,7 @@ describe('PTY log cap', () => {
     const chunk = `${'a'.repeat(4095)}\n`
     for (let i = 0; i < 300; i += 1) emitChunk(output, liveNode, chunk)
     emitChunk(output, liveNode, 'FINAL-MARKER\n')
-    await output.flushPendingLogs(node.id, [liveNode])
+    await output.flushPendingLogs(node.id)
 
     const size = statSync(logPath).size
     expect(size).toBeLessThanOrEqual(LOG_MAX_BYTES)
@@ -126,7 +160,7 @@ describe('PTY log cap', () => {
     const line = `${'漢'.repeat(1000)}\n`
     const liveNode = makeLiveNode(node.id, logPath)
     output.queueLogWrite(liveNode, line.repeat(400))
-    await output.flushPendingLogs(node.id, [liveNode])
+    await output.flushPendingLogs(node.id)
     const afterFlush = statSync(logPath).size
     trimOversizedLog(logPath)
 
@@ -145,7 +179,7 @@ describe('PTY log cap', () => {
 
     const chunk = `${'b'.repeat(4095)}\n`
     for (let i = 0; i < 300; i += 1) emitChunk(output, first, chunk)
-    await output.flushPendingLogs(node.id, [first])
+    await output.flushPendingLogs(node.id)
     expect(statSync(logPath).size).toBeLessThanOrEqual(LOG_KEEP_BYTES)
     const offsetBeforeStop = first.totalCharOffset
     expect(offsetBeforeStop).toBeGreaterThan(LOG_MAX_BYTES)
@@ -164,7 +198,7 @@ describe('PTY log cap', () => {
     for (let i = 1; i < seen.length; i += 1) {
       expect(seen[i]).toBeGreaterThan(seen[i - 1] ?? 0)
     }
-    await output.flushPendingLogs(node.id, [restarted])
+    await output.flushPendingLogs(node.id)
   })
 
   it('drops no post-restart output in renderer baseOffset dedup after a trim (same kernel)', async () => {
@@ -172,7 +206,7 @@ describe('PTY log cap', () => {
     const first = makeLiveNode(node.id, logPath)
     live.set(node.id, first)
     for (let i = 0; i < 300; i += 1) emitChunk(output, first, `${'c'.repeat(4095)}\n`)
-    await output.flushPendingLogs(node.id, [first])
+    await output.flushPendingLogs(node.id)
     live.delete(node.id)
 
     const renderer: TerminalBootOffsets = {
@@ -192,7 +226,7 @@ describe('PTY log cap', () => {
     output.flushTerminalEmit(restarted)
 
     expect(drainRenderer(renderer, emitted)).toBe('POST-RESTART-LINE\n')
-    await output.flushPendingLogs(node.id, [restarted])
+    await output.flushPendingLogs(node.id)
   })
 
   it('drops no post-restart output after a kernel restart rehydrates a trimmed log', async () => {
@@ -200,7 +234,7 @@ describe('PTY log cap', () => {
     const first = makeLiveNode(node.id, logPath)
     live.set(node.id, first)
     for (let i = 0; i < 300; i += 1) emitChunk(output, first, `${'d'.repeat(4095)}\n`)
-    await output.flushPendingLogs(node.id, [first])
+    await output.flushPendingLogs(node.id)
     live.delete(node.id)
     expect(statSync(logPath).size).toBeLessThanOrEqual(LOG_KEEP_BYTES)
 
@@ -229,7 +263,7 @@ describe('PTY log cap', () => {
     rebooted.flushTerminalEmit(respawned)
 
     expect(drainRenderer(renderer, rebootedEmits)).toBe('AFTER-KERNEL-RESTART\n')
-    await rebooted.flushPendingLogs(node.id, [respawned])
+    await rebooted.flushPendingLogs(node.id)
   })
 
   it('hydrates the identical tail window and base offset before and after a trim', async () => {

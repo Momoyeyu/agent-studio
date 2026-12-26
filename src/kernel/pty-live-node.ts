@@ -34,11 +34,6 @@ const initialStreamState = () => ({
   headlessChars: 0,
   headlessWritesPending: 0,
   headlessTimer: null,
-  logChunks: [],
-  logBytes: 0,
-  logTimer: null,
-  logWriting: false,
-  logDirty: false,
 })
 
 export const createLiveNode = (

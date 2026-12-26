@@ -76,11 +76,6 @@ export interface LiveNode {
   headlessWritesPending: number
   headlessTimer: NodeJS.Timeout | null
   logPath: string
-  logChunks: string[]
-  logBytes: number
-  logTimer: NodeJS.Timeout | null
-  logWriting: boolean
-  logDirty: boolean
   userStopped: boolean
   disposed: boolean
   exitCode: number | null
