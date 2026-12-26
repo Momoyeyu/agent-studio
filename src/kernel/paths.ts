@@ -72,58 +72,6 @@ export const ensureTaskStorageDir = (task: Pick<Task, 'id' | 'storage_dir'>): st
   return taskDir
 }
 
-export interface TaskManifestNode {
-  id: string
-  parent_id: string | null
-  name: string
-  role: string
-  sort_order: number
-  preset_id: string
-  model: string | null
-  mode: string
-  startup_command: string | null
-  session_id: string | null
-  cwd: string
-}
-
-export const writeTaskManifest = (task: Task, nodes: TaskManifestNode[]): string => {
-  const taskDir = ensureTaskStorageDir(task)
-  const manifestPath = join(taskDir, 'task.json')
-  const payload = {
-    id: task.id,
-    project_id: task.project_id,
-    storage_dir: taskDir,
-    name: task.name,
-    root_node_id: task.root_node_id,
-    created_at: task.created_at,
-    updated_at: task.updated_at,
-    nodes: nodes.map((n) => ({
-      id: n.id,
-      parent_id: n.parent_id,
-      name: n.name,
-      role: n.role,
-      sort_order: n.sort_order,
-      preset_id: n.preset_id,
-      model: n.model,
-      mode: n.mode,
-      startup_command: n.startup_command,
-      session_id: n.session_id,
-      cwd: n.cwd,
-    })),
-  }
-  writeFileSync(manifestPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
-  return manifestPath
-}
-
-export const ensureTaskWorkspace = (task: Task, nodes: TaskManifestNode[] = []): string => {
-  const taskDir = ensureTaskStorageDir(task)
-  for (const name of ['logs', 'handoffs', 'clipboard', 'worktrees', 'workspace']) {
-    mkdirSync(join(taskDir, name), { recursive: true })
-  }
-  writeTaskManifest(task, nodes)
-  return taskDir
-}
-
 export const readEnvPathKey = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string => {
   if (platform === 'win32') {
     const existing = Object.keys(env).find((key) => key.toLowerCase() === 'path')

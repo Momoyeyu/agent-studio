@@ -42,14 +42,16 @@ import type { InteractivePromptMatch } from './input-writer.ts'
 import { backfillStaticNodeModels, staticModelFields } from './model-discovery.ts'
 import { nodeLaunchFields } from './native-launch.ts'
 import { NodeInteractions } from './node-interactions.ts'
-import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
+import { resolveTaskStorageDir } from './paths.ts'
 import { resolvePreset } from './preset-resolution.ts'
 import { inferPresetFromStartupCommand } from './presets.ts'
 import {
+  ensureTaskWorkspace,
   newTask,
   newTaskRoot,
   normalizeProjectDirectories,
   resolveNewTaskCwd,
+  writeTaskManifest,
 } from './project-task-workspace.ts'
 import type { PtyManager } from './pty-manager.ts'
 import { RecoveryManager } from './recovery.ts'
