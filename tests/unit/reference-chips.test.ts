@@ -27,6 +27,7 @@ import {
 import { parseMarkdown } from '../../src/renderer/src/report-markdown.ts'
 import {
   getNodeDirectorySnapshot,
+  getNodeLabelRevision,
   rememberNodeDirectory,
   resetNodeDirectory,
 } from '../../src/renderer/src/store-node-directory.ts'
@@ -255,6 +256,20 @@ describe('composer chip display resolution', () => {
 
 describe('node directory store', () => {
   beforeEach(() => resetNodeDirectory())
+
+  it('invalidates composer labels only on hydration, rename or membership changes', () => {
+    const node = makeNode({ id: 'n-a', name: 'Alice' })
+    rememberNodeDirectory([node])
+    const initial = getNodeLabelRevision()
+    rememberNodeDirectory([{ ...node, status: 'running', last_active_at: 12 }])
+    expect(getNodeLabelRevision()).toBe(initial)
+    rememberNodeDirectory([{ ...node, name: 'Bob' }])
+    expect(getNodeLabelRevision()).toBe(initial + 1)
+    rememberNodeDirectory([{ ...node, name: 'Bob', id: 'n-b' }])
+    expect(getNodeLabelRevision()).toBe(initial + 2)
+    rememberNodeDirectory([])
+    expect(getNodeLabelRevision()).toBe(initial + 3)
+  })
 
   it('preserves entry identity for unchanged nodes and replaces only changed ones', () => {
     const a = makeNode({ id: 'n-a', name: 'A' })
