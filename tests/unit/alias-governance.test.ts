@@ -245,6 +245,8 @@ describe('nodes referencing a deleted alias degrade gracefully', () => {
 
       expect(buildNodeLaunch(db, node).command).toBe('claude')
       expect(resolveSessionCapturePreset(db, node, 'claude')?.id).toBe('claude')
+      const child = await service.recruit({ task_id: root.task_id, name: 'child', start: false })
+      expect(child.preset_id).toBe('claude')
       const explicit = resolvePreset(db, 'wrapper-claude')
       expect(explicit.preset.id).toBe('other-brand-alias')
       expect(explicit.capabilities?.brand).toBe('codex')
