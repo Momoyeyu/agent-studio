@@ -14,12 +14,23 @@ import {
   listSessionSegments,
   loadNodeRef,
 } from '../../src/kernel/db-session-segments.ts'
-import { degradedNodeBrand, resolveNodePreset } from '../../src/kernel/preset-resolution.ts'
-import { buildNodeLaunch } from '../../src/kernel/presets.ts'
+import { buildNativeCatalog } from '../../src/kernel/native-catalog.ts'
+import { updateNodeSettings } from '../../src/kernel/node-settings.ts'
+import {
+  degradedNodeBrand,
+  resolveNodePreset,
+  resolvePreset,
+} from '../../src/kernel/preset-resolution.ts'
+import { buildNodeLaunch, resolveSessionCapturePreset } from '../../src/kernel/presets.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
 import { StudioService } from '../../src/kernel/service.ts'
 import { resolvePresetBrand } from '../../src/renderer/src/native-controls-view.ts'
+import {
+  effectivePresetId,
+  resolveHandoffInitialModel,
+} from '../../src/renderer/src/node-settings-form.ts'
+import { pickHandoffPresetId } from '../../src/renderer/src/preset-availability.ts'
 import { resolveNodeBrand } from '../../src/shared/cli-flags.ts'
 import { resolvePresetFallbackBrand } from '../../src/shared/presets.ts'
 import type { AgentNode, CommandPreset, SessionIssue } from '../../src/shared/types.ts'
@@ -207,6 +218,89 @@ describe('nodes referencing a deleted alias degrade gracefully', () => {
       const presented = pty.presentNode(db.getNode(root.id) as AgentNode)
       expect(presented.resolved_brand).toBe('kimi')
       expect(resolveNodeBrand(presented, undefined, db.listPresets()).brand).toBe('kimi')
+    } finally {
+      db.close()
+    }
+  })
+
+  it('falls back to the segment base when another brand alias has the deleted alias id as its display name', async () => {
+    const { db, service, root } = await setup()
+    try {
+      addAlias(db, 'wrapper-claude', 'claude')
+      db.updateNode(root.id, { preset_id: 'wrapper-claude' })
+      recordSegment(db, root.id)
+      db.upsertPreset({
+        id: 'other-brand-alias',
+        base_preset_id: 'codex',
+        display_name: 'wrapper-claude',
+        command: 'other-wrapper',
+        args: ['codex'],
+      })
+      service.deletePreset('wrapper-claude')
+
+      const node = db.getNode(root.id) as AgentNode
+      const resolved = resolveNodePreset(db, node)
+      expect(resolved.preset.id).toBe('claude')
+      expect(resolved.capabilities?.brand).toBe('claude')
+
+      expect(buildNodeLaunch(db, node).command).toBe('claude')
+      expect(resolveSessionCapturePreset(db, node, 'claude')?.id).toBe('claude')
+      const explicit = resolvePreset(db, 'wrapper-claude')
+      expect(explicit.preset.id).toBe('other-brand-alias')
+      expect(explicit.capabilities?.brand).toBe('codex')
+    } finally {
+      db.close()
+    }
+  })
+
+  it('refreshes only affected tasks and keeps the original CLI through settings and handoff', async () => {
+    const { db, service, task, root } = await setup()
+    try {
+      addAlias(db, 'my-kimi', 'kimi')
+      db.updateNode(root.id, { preset_id: 'my-kimi', model: 'my-model', swarm: true })
+      recordSegment(db, root.id)
+      const changed = vi.spyOn(service.emit, 'nodes')
+      service.deletePreset('my-kimi')
+      expect(changed.mock.calls).toEqual([[task.id]])
+
+      const presented = service.snapshot().nodes.find((node) => node.id === root.id)!
+      const presets = db.listPresets()
+      const source = effectivePresetId(presented)
+      expect(source).toBe('kimi')
+      expect(pickHandoffPresetId(presets, source)).toBe('kimi')
+      expect(resolveHandoffInitialModel(presented, source)).toBe('my-model')
+      const raw = service.requireNode(root.id)
+      expect((await buildNativeCatalog(service, raw, {})).brand).toBe('kimi')
+      const renamed = updateNodeSettings(service, {
+        task_id: task.id,
+        target: root.id,
+        name: 'renamed',
+      })
+      expect(renamed).toMatchObject({ preset_id: 'my-kimi', resolved_brand: 'kimi', swarm: true })
+      await service.handoffNode(
+        { task_id: task.id, target: root.id, preset_id: source, restart: false },
+        null
+      )
+      expect(service.requireNode(root.id)).toMatchObject({
+        preset_id: 'kimi',
+        model: 'my-model',
+        swarm: true,
+      })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('reuses the snapshot preset collection instead of loading a preset per node', async () => {
+    const { db, service, root } = await setup()
+    try {
+      addAlias(db)
+      db.updateNode(root.id, { preset_id: 'wrapper-claude' })
+      const get = vi.spyOn(db, 'getPreset')
+      const list = vi.spyOn(db, 'listPresets')
+      service.snapshot()
+      expect(get).not.toHaveBeenCalled()
+      expect(list).toHaveBeenCalledTimes(1)
     } finally {
       db.close()
     }
