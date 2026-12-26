@@ -10,6 +10,7 @@ import {
   trimRingBuffer,
 } from './ansi.ts'
 import type { StudioDb } from './db.ts'
+import type { HeadlessScreenManager } from './headless-screen.ts'
 import { resolveTaskStorageDir } from './paths.ts'
 import { PtyLogWriter } from './pty-log-writer.ts'
 import { clearTimer, type LiveNode, type PtyManagerEvents } from './pty-types.ts'
@@ -232,7 +233,36 @@ export class PtyOutputPipeline {
     return { data, total_chars: base }
   }
 
-  diskTailSnapshot(node: AgentNode, totalChars: number): TerminalSnapshot {
+  async getSnapshotAsync(
+    node: AgentNode,
+    screen: HeadlessScreenManager
+  ): Promise<TerminalSnapshot> {
+    const liveNode = this.getLiveNode(node.id)
+    if (liveNode) {
+      // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
+      // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
+      this.flushTerminalEmit(liveNode)
+      screen.flushWrite(liveNode)
+      const snapOffset = liveNode.totalCharOffset
+      if (liveNode.showDiskTail) return this.diskTailSnapshot(node, snapOffset)
+      const serialized = await screen.serializeSnapshot(liveNode)
+      if (serialized.ok) {
+        return {
+          data: serialized.data,
+          total_chars: snapOffset,
+          cols: serialized.cols,
+          rows: serialized.rows,
+          serialized: true,
+          kitty_flags: serialized.kittyFlags,
+          kitty_state: serialized.kittyState,
+          boot_id: this.bootId,
+        }
+      }
+    }
+    return this.diskSnapshot(node)
+  }
+
+  private diskTailSnapshot(node: AgentNode, totalChars: number): TerminalSnapshot {
     const tail = this.readLogTail(this.logPathFor(node), LOG_READ_LIMIT)
     return this.rawSnapshot(tail ? sliceSafeUtf8Tail(tail.buf, tail.truncated) : '', totalChars)
   }

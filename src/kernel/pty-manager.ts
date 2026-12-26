@@ -23,6 +23,7 @@ import {
   isCurrentLiveNode,
   type LiveNode,
   type PtyManagerEvents,
+  type PtyStartOptions,
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
@@ -174,30 +175,8 @@ export class PtyManager {
     return this.output.getSnapshotWithOffset(node)
   }
 
-  async getSnapshotAsync(node: AgentNode): Promise<TerminalSnapshot> {
-    const liveNode = this.liveNodes.get(node.id)
-    if (liveNode) {
-      // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
-      // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
-      this.output.flushTerminalEmit(liveNode)
-      this.screen.flushWrite(liveNode)
-      const snapOffset = liveNode.totalCharOffset
-      if (!liveNode.hasPtyOutput) return this.output.diskTailSnapshot(node, snapOffset)
-      const serialized = await this.screen.serializeSnapshot(liveNode)
-      if (serialized.ok) {
-        return {
-          data: serialized.data,
-          total_chars: snapOffset,
-          cols: serialized.cols,
-          rows: serialized.rows,
-          serialized: true,
-          kitty_flags: serialized.kittyFlags,
-          kitty_state: serialized.kittyState,
-          boot_id: this.output.bootId,
-        }
-      }
-    }
-    return this.output.diskSnapshot(node)
+  getSnapshotAsync(node: AgentNode): Promise<TerminalSnapshot> {
+    return this.output.getSnapshotAsync(node, this.screen)
   }
 
   getRenderedScreen(nodeId: string, lines = 32): string {
@@ -342,7 +321,7 @@ export class PtyManager {
     })
   }
 
-  async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
+  async start(nodeId: string, options?: PtyStartOptions): Promise<void> {
     if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
     return this.spawnScheduler.run(nodeId, async () => {
       const stopping = this.liveNodes.get(nodeId)?.stopPromise
@@ -382,7 +361,7 @@ export class PtyManager {
     node: AgentNode,
     launch: ResolvedLaunch,
     guard: IncarnationGuard,
-    options?: { excludeSessionIds?: string[] }
+    options?: PtyStartOptions
   ): Promise<void> {
     const nodeId = node.id
     if (this.reuseRunningProcess(node)) return
@@ -434,6 +413,7 @@ export class PtyManager {
         freshSessionId: launch.freshSessionId ?? null,
         proc,
         initialSize,
+        freshScreen: options?.freshScreen,
         initialOffset: this.output.offsets.get(nodeId) ?? 0,
         logPath,
         startedAt: prepared.startedAt,
@@ -516,7 +496,7 @@ export class PtyManager {
     const { nodeId, proc } = liveNode
     proc.onData((data) => {
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
-      liveNode.hasPtyOutput = true
+      liveNode.showDiskTail = false
       liveNode.lastOutputAt = Date.now()
       this.screen.queueWrite(liveNode, data)
       this.output.appendBuffer(liveNode, data)
