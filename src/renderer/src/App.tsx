@@ -25,7 +25,7 @@ import { useTheme } from './theme.ts'
 
 const WORKSPACE_PRELOADERS = [loadTerminalView, loadSettingsView, preloadWorkspaceDialogs]
 
-export const App = () => {
+const useWorkspaceShell = () => {
   useIdlePreload(WORKSPACE_PRELOADERS)
   useReferenceCopy()
   const store = useStudioStore()
@@ -101,6 +101,13 @@ export const App = () => {
     actions,
   }
 
+  return { shell, toast, unreadCount, openReportLink, attentionByTask, attentionByProject }
+}
+
+export const App = () => {
+  const { shell, toast, unreadCount, openReportLink, attentionByTask, attentionByProject } =
+    useWorkspaceShell()
+  const { store, settings, panels, selection, dialogs } = shell
   return (
     <div className="flex h-full flex-col bg-app text-ink">
       <WorkspaceHeader
