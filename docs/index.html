@@ -1301,17 +1301,17 @@
           <p class="lede">Give a lead one goal. It can divide the work among your local CLIs, coordinate reviews, and bring decisions back to you in <strong>Key Reports</strong>.</p>
           <p class="hero-peer">Pin the tasks you come back to, follow each team in its own tree, and use Handoff to continue a conversation across CLIs.</p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS (Apple Silicon)</a>
+            <a class="btn btn-primary" href="#quick-start" data-download>Download for macOS and Windows</a>
             <a class="btn btn-outline" data-repo-link href="https://github.com/momoyeyu/agent-studio" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style="width:16px;height:16px"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.75 2.69 1.25 3.35.95.1-.74.4-1.25.72-1.53-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18 3.15-1.18.62 1.59.23 2.76.11 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.35.78 1.05.78 2.12 0 1.53-.01 2.76-.01 3.14 0 .3.2.67.8.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
               Star on GitHub
             </a>
           </div>
           <div class="hero-specs">
-            <span>macOS (Apple Silicon) · v0.9.5</span>
+            <span>macOS (Apple Silicon) · v0.9.11</span>
             <span>Orchestration · Handoff · Key Reports</span>
             <span>No account · runs locally</span>
-            <span style="opacity:.78">Windows 11 · latest installer v0.6.3</span>
+            <span style="opacity:.78">Windows 11 (x64) · v0.9.11</span>
           </div>
         </div>
 
@@ -1590,15 +1590,15 @@
             <div class="try-copy">
               <h2>Give it a try.</h2>
               <div class="dl-buttons">
-                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.9.5</a>
-                <a class="btn btn-outline btn-sm" data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" target="_blank" rel="noopener noreferrer">Windows 11 (v0.6.3 · x64)</a>
+                <a class="btn btn-primary btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">macOS (.dmg · Apple Silicon) — v0.9.11</a>
+                <a class="btn btn-outline btn-sm" data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer">Windows 11 (x64) — v0.9.11</a>
               </div>
               <ol class="try-steps">
-                <li><strong>Install the app.</strong> Get <strong>v0.9.5 for macOS (Apple Silicon)</strong> (<code>Agent-Studio-0.9.5-arm64.dmg</code> · 55.8 MiB) from <a data-releases-link href="https://github.com/momoyeyu/agent-studio/releases/latest" target="_blank" rel="noopener noreferrer" style="color:inherit;text-decoration:underline">GitHub Releases</a>. Open the disk image and run <strong>Agent Studio Installer</strong> to install into Applications. Windows users can download <a data-releases-tag="v0.6.3" href="https://github.com/momoyeyu/agent-studio/releases/tag/v0.6.3" style="color:inherit;text-decoration:underline">v0.6.3</a>.</li>
+                <li><strong>Install the app.</strong> On Mac, open the disk image and run <strong>Agent Studio Installer</strong>. On Windows, run the x64 setup file or extract the entire portable ZIP and open <code>agent-studio.exe</code>. Keep the <code>runtime</code> folder beside it.</li>
                 <li><strong>Choose a CLI.</strong> Open Settings (<code>Cmd/Ctrl+,</code>) to check installed tools and set up a supported CLI. Studio syncs the <code>/agent-studio</code> Skill and <code>studio</code> command on launch.</li>
                 <li><strong>Delegate.</strong> Create a task in a project or in an independent workspace and give the first agent a goal.</li>
               </ol>
-              <p class="try-note">The macOS build is ad hoc signed and has no Apple notarization. Verify the file with the release checksum. The desktop interface currently uses Chinese.<br><a href="https://github.com/Momoyeyu/agent-studio#quick-start" target="_blank" rel="noopener noreferrer">Build from source</a></p>
+              <p class="try-note">The macOS build is ad hoc signed and has no Apple notarization. The Windows build is unsigned. Verify the file with the release checksum. The desktop interface currently uses Chinese.<br><a href="https://github.com/Momoyeyu/agent-studio#quick-start" target="_blank" rel="noopener noreferrer">Build from source</a></p>
             </div>
 
             <div class="try-right">
@@ -1887,7 +1887,6 @@
       const repoUrl = `https://github.com/${repoSlug}`;
       $$('[data-repo-link]').forEach((a) => { a.href = repoUrl; });
       $$('[data-releases-link]').forEach((a) => { a.href = `${repoUrl}/releases/latest`; });
-      $$('[data-releases-tag]').forEach((a) => { a.href = `${repoUrl}/releases/tag/${a.dataset.releasesTag}`; });
       $$('[data-license-link]').forEach((a) => { a.href = `${repoUrl}/blob/master/LICENSE`; });
       $$('[data-clone-url]').forEach((el) => { el.textContent = `${repoUrl}.git`; });
 
