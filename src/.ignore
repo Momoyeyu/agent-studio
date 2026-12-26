@@ -1,0 +1,3 @@
+# Keep Tailwind's source scan local to the UI, even in archives under ignored directories.
+!renderer/**
+!ui/**
