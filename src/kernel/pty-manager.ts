@@ -1,4 +1,3 @@
-import { appendFileSync } from 'node:fs'
 import { normalizePtyExitCode } from '../shared/node-status.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
@@ -156,7 +155,7 @@ export class PtyManager {
   }
 
   async flushPendingLogs(nodeId?: string): Promise<void> {
-    await this.output.flushPendingLogs(nodeId, this.liveNodes.values())
+    await this.output.flushPendingLogs(nodeId)
   }
 
   getLogFileInfo(node: AgentNode): { path: string; bytes: number } {
@@ -468,12 +467,11 @@ export class PtyManager {
   }
 
   private registerSpawnedNode(liveNode: LiveNode, startedAt: number, notice?: string | null): void {
-    const { nodeId, logPath } = liveNode
+    const { nodeId } = liveNode
     this.screen.attach(liveNode)
     this.input.attachWriter(liveNode, this.output)
     this.liveNodes.set(nodeId, liveNode)
-    const stamp = new Date(startedAt).toISOString()
-    appendFileSync(logPath, `\r\n\x1b[2m── agent-studio started ${stamp} ──\x1b[0m\r\n`)
+    this.output.markStarted(liveNode, startedAt)
     if (notice) this.output.emitLiveNotice(liveNode, notice)
     liveNode.emittedReset = true
     this.screen.queueWrite(liveNode, TERMINAL_SESSION_RESET)
