@@ -48,6 +48,7 @@ const PROXY_KEYS = [
 
 const tempDirs: string[] = []
 const openDbs: StudioDb[] = []
+const managers: PtyManager[] = []
 
 const makeSandboxDir = (prefix = 'as-spawnfault-'): string => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
@@ -72,10 +73,11 @@ const cleanupSandboxDir = (dir: string): void => {
   }
 }
 
-afterEach(() => {
+afterEach(async () => {
+  vi.useRealTimers()
+  for (const pty of managers.splice(0)) await pty.stopAll({ permanent: true })
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
-  vi.useRealTimers()
   for (const key of PROXY_KEYS) delete process.env[key]
   for (const db of openDbs.splice(0)) db.close()
   for (const dir of tempDirs.splice(0)) cleanupSandboxDir(dir)
@@ -471,6 +473,7 @@ describe('claimNodeSession spawn_fault preservation', () => {
     const db = new StudioDb(':memory:')
     openDbs.push(db)
     const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged: () => {} }, () => ({}))
+    managers.push(pty)
     const service = new StudioService(db, pty, {
       projects: () => {},
       tasks: () => {},
@@ -539,6 +542,7 @@ describe('spawn_fault explicit recovery and session_issue gate', () => {
     const db = new StudioDb(':memory:')
     openDbs.push(db)
     const pty = new PtyManager(db, { onTerminal: () => {}, onNodesChanged }, () => ({}))
+    managers.push(pty)
     const service = new StudioService(db, pty, {
       projects: () => {},
       tasks: () => {},
