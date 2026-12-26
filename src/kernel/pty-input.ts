@@ -106,6 +106,40 @@ export class PtyInputController {
     this.readiness.setStatus(nodeId, 'running')
   }
 
+  async sendRecoveryContinue(
+    nodeId: string,
+    expectedIncarnation: number | undefined,
+    hasDraft: () => boolean
+  ): Promise<boolean> {
+    const liveNode = this.live.get(nodeId)
+    if (!liveNode || liveNode.userStopped) return false
+    if (expectedIncarnation !== undefined && liveNode.incarnation !== expectedIncarnation) {
+      return false
+    }
+    return liveNode.writer.enqueue(async () => {
+      if (!isCurrentLiveNode(this.live, liveNode) || liveNode.userStopped) return false
+      const result = await liveNode.writer.submitPromptNow('continue', {
+        verifySubmit: true,
+        autoRecovery: true,
+        beforePaste: ({ claudeWaiting }) => {
+          if (claudeWaiting) return 'background_waiting'
+          return hasProtectedInput(liveNode) || hasDraft() ? 'user_typing' : null
+        },
+      })
+      if (
+        (result.blockedBy && !result.submitted) ||
+        !isCurrentLiveNode(this.live, liveNode) ||
+        liveNode.userStopped
+      ) {
+        return false
+      }
+      liveNode.lastSubmitAt = Date.now()
+      liveNode.activeOutputChars = 0
+      this.readiness.setStatus(nodeId, 'running')
+      return true
+    })
+  }
+
   attachWriter(liveNode: LiveNode, output: PtyOutputPipeline): void {
     const { proc } = liveNode
     liveNode.writer = new NodeInputWriter(
