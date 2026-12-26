@@ -12,56 +12,48 @@ export const isSameNode = (a: AgentNode, b: AgentNode): boolean => {
   return keys.every((key) => a[key] === b[key])
 }
 
-// Preserve per-node object identity across task broadcasts so memoized rows, headers, and
-// terminals skip the ~49 unchanged nodes whenever a single node's status or unread count flips.
+// Both a live task event and a reconnect snapshot describe a complete set of nodes
+// in their scope. Terminal sessions need the same transitions in either case.
+export const reconcileNodeList = (
+  previous: AgentNode[],
+  incoming: AgentNode[],
+  notifyLifecycle: StoreEventHandlers['notifyNodeLifecycle']
+): { nodes: AgentNode[]; membershipChanged: boolean } => {
+  const byId = new Map(previous.map((node) => [node.id, node]))
+  let membershipChanged = previous.length !== incoming.length
+  const nodes = incoming.map((node) => {
+    const prev = byId.get(node.id)
+    if (!prev) {
+      membershipChanged = true
+      if (isNodeLiveStatus(node)) notifyLifecycle?.(node.id, true)
+      return node
+    }
+    byId.delete(node.id)
+    if (isSameNode(prev, node)) return prev
+    const live = isNodeLiveStatus(node)
+    if (live !== isNodeLiveStatus(prev)) notifyLifecycle?.(node.id, live)
+    return node
+  })
+  for (const id of byId.keys()) notifyLifecycle?.(id, null)
+  const unchanged = !membershipChanged && nodes.every((node, index) => node === previous[index])
+  return { nodes: unchanged ? previous : nodes, membershipChanged }
+}
+
 export const reconcileNodesEvent = (
   collections: Pick<StoreCollections, 'nodes'>,
   taskId: string,
   incoming: AgentNode[],
   notifyLifecycle: StoreEventHandlers['notifyNodeLifecycle']
 ): { nodes: AgentNode[]; membershipChanged: boolean } => {
-  const prevById = new Map<string, AgentNode>()
+  const previous: AgentNode[] = []
   const otherNodes: AgentNode[] = []
-  let prevTaskCount = 0
   for (const node of collections.nodes) {
-    if (node.task_id === taskId) {
-      prevById.set(node.id, node)
-      prevTaskCount += 1
-    } else {
-      otherNodes.push(node)
-    }
+    if (node.task_id === taskId) previous.push(node)
+    else otherNodes.push(node)
   }
-
-  let membershipChanged = prevById.size !== incoming.length
-  const taskNodes = incoming.map((node) => {
-    const prev = prevById.get(node.id)
-    if (!prev) {
-      membershipChanged = true
-      if (isNodeLiveStatus(node)) notifyLifecycle?.(node.id, true)
-      return node
-    }
-    prevById.delete(node.id)
-    const live = isNodeLiveStatus(node)
-    if (live !== isNodeLiveStatus(prev)) notifyLifecycle?.(node.id, live)
-    return isSameNode(prev, node) ? prev : node
-  })
-
-  for (const removedId of prevById.keys()) {
-    notifyLifecycle?.(removedId, null)
+  const { nodes, membershipChanged } = reconcileNodeList(previous, incoming, notifyLifecycle)
+  return {
+    nodes: nodes === previous ? collections.nodes : [...otherNodes, ...nodes],
+    membershipChanged,
   }
-
-  let unchanged = prevTaskCount === incoming.length && prevById.size === 0
-  if (unchanged) {
-    let taskIndex = 0
-    for (const node of collections.nodes) {
-      if (node.task_id !== taskId) continue
-      if (taskNodes[taskIndex] !== node) {
-        unchanged = false
-        break
-      }
-      taskIndex += 1
-    }
-  }
-  if (unchanged) return { nodes: collections.nodes, membershipChanged }
-  return { nodes: [...otherNodes, ...taskNodes], membershipChanged }
 }
