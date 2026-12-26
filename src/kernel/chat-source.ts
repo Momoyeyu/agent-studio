@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, type Stats, statSync } from 'node:fs'
+import { realpathSync, type Stats, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
 import type { AgentNode, ChatSessionSegment, CommandPreset } from '../shared/types.ts'
 import { isSqliteChatPath, sqliteHasSession } from './chat-sqlite.ts'
@@ -52,26 +52,19 @@ export const openSafeTranscriptStat = (
     return null
   }
   if (isQwenSidecar(filePath)) return null
+  // A Windows profile or AppData directory may contain the more specific CLI home.
+  // Resolve against the closest enclosing root so a link cannot fall back to an ancestor.
+  let owner: string | undefined
+  for (const root of allowedRoots) {
+    if (owner && root.length <= owner.length) continue
+    if (isInsideRoot(root, filePath)) owner = root
+  }
+  if (!owner) return null
   try {
-    const lst = lstatSync(filePath)
-    let target = filePath
-    if (lst.isSymbolicLink()) {
-      target = realpathSync(filePath)
-      if (lstatSync(target).isSymbolicLink()) return null
-    }
-    const realPath = realpathSync(target)
+    const realPath = realpathSync(filePath)
+    if (!isInsideRoot(realpathSync(owner), realPath)) return null
     const stat = statSync(realPath)
-    if (!stat.isFile()) return null
-    for (const root of allowedRoots) {
-      try {
-        if (isInsideRoot(realpathSync(root), realPath)) {
-          return { path: filePath, realPath, stat }
-        }
-      } catch {
-        // Skip unreadable candidate roots.
-      }
-    }
-    return null
+    return stat.isFile() ? { path: filePath, realPath, stat } : null
   } catch {
     return null
   }
