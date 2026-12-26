@@ -145,8 +145,8 @@ Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可�
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS 12 及以上（Apple Silicon）v0.9.11**。打开 `Agent-Studio-0.9.11-arm64.dmg`，运行 **Agent Studio Installer** 安装到「应用程序」。若旧版正在运行，请先用 `Cmd+Q` 退出——安装器不会强制结束进程，退出后会自动继续安装。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
-- **Windows 11（x64）v0.9.11**。运行 `Agent-Studio-Setup-0.9.11-x64.exe` 安装，或完整解压 `Agent-Studio-0.9.11-x64-portable.zip`，保留 `runtime` 文件夹并启动 `agent-studio.exe`。Windows 版未签名，请先核对发布页的 SHA-256 校验值。
+- **macOS 12 及以上（Apple Silicon）v0.9.12**。打开 `Agent-Studio-0.9.12-arm64.dmg`，运行 **Agent Studio Installer** 安装到「应用程序」。若旧版正在运行，请先用 `Cmd+Q` 退出——安装器不会强制结束进程，退出后会自动继续安装。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
+- **Windows 11（x64）v0.9.12**。运行 `Agent-Studio-Setup-0.9.12-x64.exe` 安装，或完整解压 `Agent-Studio-0.9.12-x64-portable.zip`，保留 `runtime` 文件夹并启动 `agent-studio.exe`。Windows 版未签名，请先核对发布页的 SHA-256 校验值。
 
 **从源码运行**需要 Node.js 24+、pnpm 10+、Rust 和 [Tauri 开发环境](https://v2.tauri.app/start/prerequisites/)。
 
