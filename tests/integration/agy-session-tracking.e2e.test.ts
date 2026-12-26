@@ -251,7 +251,8 @@ describe('agy full-lifecycle session tracking (real PTY + shared last_conversati
     expect(kernel.db.getNode(root.id)?.session_id).toBe(cleared)
     await kernel.pty.stop(root.id)
     await kernel.pty.start(root.id)
-    await waitFor(() => /RESUME_ARG\[cmd-agy\]=[0-9a-f-]{36}/.test(kernel.pty.getHistory(root)))
+    // The CLI prints its arguments before it opens the conversation and reports readiness.
+    await waitFor(() => kernel.pty.getHistory(root).includes(`AGY_READY[${root.name}] ${cleared}`))
     const history = kernel.pty.getHistory(root)
     const resumeMatches = [...history.matchAll(/RESUME_ARG\[cmd-agy\]=([^\r\n]+)/g)]
     expect(resumeMatches.at(-1)?.[1]).toBe(cleared)
