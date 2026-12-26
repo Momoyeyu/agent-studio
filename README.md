@@ -145,8 +145,8 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (conf
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS 12+ (Apple Silicon) — v0.9.11**. Open `Agent-Studio-0.9.11-arm64.dmg` and launch **Agent Studio Installer** to install into **Applications**. Quit a running copy with `Cmd+Q` first—the installer never force-quits it and continues automatically once it exits. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
-- **Windows 11 (x64) — v0.9.11**. Run `Agent-Studio-Setup-0.9.11-x64.exe` or extract the entire `Agent-Studio-0.9.11-x64-portable.zip` and launch `agent-studio.exe` alongside its `runtime` folder. Windows builds are unsigned. Verify the download against `SHA256SUMS.txt` on the release page.
+- **macOS 12+ (Apple Silicon) — v0.9.12**. Open `Agent-Studio-0.9.12-arm64.dmg` and launch **Agent Studio Installer** to install into **Applications**. Quit a running copy with `Cmd+Q` first—the installer never force-quits it and continues automatically once it exits. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
+- **Windows 11 (x64) — v0.9.12**. Run `Agent-Studio-Setup-0.9.12-x64.exe` or extract the entire `Agent-Studio-0.9.12-x64-portable.zip` and launch `agent-studio.exe` alongside its `runtime` folder. Windows builds are unsigned. Verify the download against `SHA256SUMS.txt` on the release page.
 
 **From source** requires Node.js 24+, pnpm 10+, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
