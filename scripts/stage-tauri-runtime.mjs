@@ -22,7 +22,8 @@ const MIN_NODE_MAJOR = 24
 const BASE_PACKAGES = ['@lydell/node-pty', '@xterm/addon-serialize', '@xterm/headless', 'ws']
 const ALLOWED_NODE_MODULES_ROOTS = new Set(['@lydell', '@xterm', 'ws'])
 const EXCLUDED_PACKAGE_DIRS = new Set(['src', 'test', 'tests', 'docs', 'typings', 'site-demos'])
-const EXCLUDED_PACKAGE_FILE_RE = /(?:\.map|\.d\.ts)$|^(?:README|CHANGELOG|HISTORY)|^\.DS_Store$/i
+const EXCLUDED_PACKAGE_FILE_RE =
+  /(?:\.map|\.pdb|\.d\.ts)$|^(?:README|CHANGELOG|HISTORY)|^\.DS_Store$/i
 const ELECTRON_IMPORT_RE =
   /(?:\bfrom\s*['"]electron(?:\/[^'"]*)?['"]|\bimport\s*['"]electron(?:\/[^'"]*)?['"]|\bimport\s*\(\s*['"]electron(?:\/[^'"]*)?['"]|\brequire\s*\(\s*['"]electron(?:\/[^'"]*)?['"])/
 const PLATFORM_ALIASES = { windows: 'win32' }
@@ -374,7 +375,14 @@ const checkBundledBinaries = (runtimeDir, target, bundleNode) => {
     target.id
   )
   if (target.platform === 'win32') {
-    if (!existsSync(join(prebuildDir, 'pty.node'))) violations.push('missing prebuilt pty.node')
+    for (const name of [
+      'conpty.node',
+      'conpty_console_list.node',
+      'conpty/conpty.dll',
+      'conpty/OpenConsole.exe',
+    ]) {
+      if (!existsSync(join(prebuildDir, name))) violations.push(`missing prebuilt ${name}`)
+    }
     return violations
   }
   const helper = join(prebuildDir, 'spawn-helper')

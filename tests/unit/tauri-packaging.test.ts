@@ -141,6 +141,10 @@ const createSandboxRepo = (options: { betaIcons?: boolean } = {}) => {
     'package.json': JSON.stringify({ name: platformPkg, exports: './lib/index.js' }),
     'lib/index.js': 'module.exports = {}\n',
     [`prebuilds/${HOST_TARGET.id}/pty.node`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty.node`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty_console_list.node`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty/conpty.dll`]: 'binary\n',
+    [`prebuilds/${HOST_TARGET.id}/conpty/OpenConsole.exe`]: 'binary\n',
     [`prebuilds/${HOST_TARGET.id}/spawn-helper`]: '#!/bin/sh\n',
     'README.md': 'readme\n',
     LICENSE: 'MIT\n',
@@ -532,7 +536,13 @@ describe('stage-tauri-runtime staging and self-checks', () => {
     for (const excluded of ['a.js.map', 'src/x.ts', 'test/a.js', 'tests/a.js', 'docs/a.md']) {
       expect(stageMod.isExcludedPackageEntry(excluded, false)).toBe(true)
     }
-    for (const excluded of ['typings/a.d.ts', 'node-pty.d.ts', 'README.md', 'CHANGELOG.md']) {
+    for (const excluded of [
+      'typings/a.d.ts',
+      'node-pty.d.ts',
+      'conpty.pdb',
+      'README.md',
+      'CHANGELOG.md',
+    ]) {
       expect(stageMod.isExcludedPackageEntry(excluded, false)).toBe(true)
     }
     expect(stageMod.isExcludedPackageEntry('HISTORY', false)).toBe(true)
