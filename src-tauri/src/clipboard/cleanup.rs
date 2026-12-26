@@ -142,6 +142,7 @@ pub fn prune_clipboard_dir(clipboard_dir: &Path, now: SystemTime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
@@ -166,11 +167,9 @@ mod tests {
 
     fn write_aged(dir: &Path, name: &str, modified: SystemTime) -> PathBuf {
         let path = dir.join(name);
-        std::fs::write(&path, [0x89, 0x50, 0x4e, 0x47]).expect("write");
-        std::fs::File::open(&path)
-            .expect("open")
-            .set_modified(modified)
-            .expect("set_modified");
+        let mut file = std::fs::File::create(&path).expect("create");
+        file.write_all(&[0x89, 0x50, 0x4e, 0x47]).expect("write");
+        file.set_modified(modified).expect("set_modified");
         path
     }
 

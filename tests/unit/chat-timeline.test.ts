@@ -439,11 +439,25 @@ describe('ChatTimelineService', () => {
     mkdirSync(dirname(link), { recursive: true })
     symlinkSync(outside, link)
 
+    // On Windows TEMP can itself be under USERPROFILE or LOCALAPPDATA. A broader
+    // discovery root must not override the CLI directory containing this link.
+    const profile = dirname(outside)
+    const cliDir = join(profile, 'sandbox-claude')
+    for (const roots of [
+      [profile, cliDir],
+      [cliDir, profile],
+    ]) {
+      expect(chatSource.openSafeTranscriptStat(link, roots)).toBeNull()
+    }
     const sub = await timeline.subscribe(root.id)
     expect(sub.capability).toBe('waiting')
     expect(sub.page.items).toEqual([])
     rmSync(link, { force: true })
     rmSync(outside, { force: true })
+    const inside = join(cliDir, 'rotated.jsonl')
+    writeFileSync(inside, claudeUser('u-in', 'retained'))
+    symlinkSync(inside, link)
+    expect(chatSource.openSafeTranscriptStat(link, [profile, cliDir])?.path).toBe(link)
 
     await timeline.unsubscribe(root.id)
     await timeline.unsubscribe(root.id)
