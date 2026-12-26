@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>下载 macOS (Apple Silicon) 版</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>下载 macOS 和 Windows 版</strong></a> &nbsp;·&nbsp;
   <a href="./README.md"><strong>English</strong></a> &nbsp;·&nbsp;
   <a href="https://momoyeyu.github.io/agent-studio/"><strong>产品主页</strong></a> &nbsp;·&nbsp;
   <a href="#快速上手"><strong>快速上手</strong></a> &nbsp;·&nbsp;
@@ -135,7 +135,7 @@ Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可�
   </tr>
 </table>
 
-<sub>桌面端使用 Tauri 2、系统 WebView 和 Node.js 24 内核。macOS 安装包已包含运行时，各款编程 CLI 使用自己的登录和模型配置。</sub>
+<sub>桌面端使用 Tauri 2、系统 WebView 和 Node.js 24 内核。两个平台的安装包都已包含 Node.js 运行时，各款编程 CLI 使用自己的登录和模型配置。</sub>
 
 ---
 
@@ -145,8 +145,8 @@ Agent 用 `studio report --user` 提交里程碑和需要决策的事项。可�
 
 从 [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest) 下载最新安装包：
 
-- **macOS 12 及以上（Apple Silicon）v0.9.5**。打开 `Agent-Studio-0.9.5-arm64.dmg`（55.8 MiB / 58.5 MB），运行 **Agent Studio Installer** 安装到「应用程序」。若旧版正在运行，请先用 `Cmd+Q` 退出——安装器不会强制结束进程，退出后会自动继续安装。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
-- **Windows 11（x64）**。最新 Windows 安装包是 [v0.6.3](https://github.com/Momoyeyu/agent-studio/releases/tag/v0.6.3)。本页新功能以当前 macOS 版为准。
+- **macOS 12 及以上（Apple Silicon）v0.9.11**。打开 `Agent-Studio-0.9.11-arm64.dmg`，运行 **Agent Studio Installer** 安装到「应用程序」。若旧版正在运行，请先用 `Cmd+Q` 退出——安装器不会强制结束进程，退出后会自动继续安装。安装包使用本地签名，尚未经过 Apple 公证。可用发布页的 `SHA256SUMS.txt` 核对下载文件。
+- **Windows 11（x64）v0.9.11**。运行 `Agent-Studio-Setup-0.9.11-x64.exe` 安装，或完整解压 `Agent-Studio-0.9.11-x64-portable.zip`，保留 `runtime` 文件夹并启动 `agent-studio.exe`。Windows 版未签名，请先核对发布页的 SHA-256 校验值。
 
 **从源码运行**需要 Node.js 24+、pnpm 10+、Rust 和 [Tauri 开发环境](https://v2.tauri.app/start/prerequisites/)。
 
