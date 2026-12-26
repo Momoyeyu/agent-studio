@@ -536,6 +536,12 @@ export class StudioDb {
     return reparentNodeInForest(this, taskId, nodeId, targetId)
   }
 
+  taskIdsUsingPreset(id: string): string[] {
+    return this.prepare('SELECT DISTINCT task_id FROM nodes WHERE preset_id = ?')
+      .all(id)
+      .map((row) => String(row.task_id))
+  }
+
   listPresets(): CommandPreset[] {
     return (
       this.prepare(

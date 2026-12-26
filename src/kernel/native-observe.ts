@@ -4,7 +4,7 @@ import { stripAnsi } from './ansi.ts'
 import { hasLoneSlashDraft, probeComposerDraft } from './composer-draft-probe.ts'
 import { hasNodeDraft } from './db-drafts.ts'
 import { nativeLiveBlock } from './native-guards.ts'
-import { presetBrand } from './native-launch.ts'
+import { nodePresetBrand } from './preset-resolution.ts'
 import { hasProtectedInput, type LiveNode } from './pty-types.ts'
 import type { StudioService } from './service.ts'
 
@@ -42,6 +42,7 @@ export const parsePaletteRows = (lines: readonly string[]): ObservedCommand[] =>
 
 const GUARD_MESSAGES: Partial<Record<NativeCommandBlock, string>> = {
   not_running: 'The target CLI is not running.',
+  stale: 'The running CLI differs from the selected preset.',
   dialog_pending: 'A dialog or picker is open; it was not answered.',
   busy: 'The CLI is busy; observe it once it is idle.',
   draft_pending: 'The target has unsent input; nothing was typed.',
@@ -83,7 +84,7 @@ const paletteProbe = (
     return Boolean(
       current &&
         !current.startup_command?.trim() &&
-        presetBrand(service.db.listPresets(), current.preset_id) === brand &&
+        nodePresetBrand(service.db, current) === brand &&
         isAuthorized()
     )
   }
@@ -163,11 +164,11 @@ export const observeNativePalette = async (
   if (node.startup_command?.trim()) {
     return { blocked: 'A custom startup command is never typed into.', evidence: [] }
   }
-  const brand = presetBrand(service.db.listPresets(), node.preset_id)
+  const brand = nodePresetBrand(service.db, node)
   if (!PUBLIC_CLI_CAPABILITIES[brand]) {
     return { blocked: 'Only a known public CLI is observed, never a shell.', evidence: [] }
   }
-  const guard = nativeLiveBlock(service, node)
+  const guard = nativeLiveBlock(service, node, brand)
   const live = service.pty.liveNodes.get(node.id)
   if (guard || !live) {
     return {
