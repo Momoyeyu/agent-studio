@@ -150,7 +150,7 @@ export const revertHandoffReturn = (
 
 const startQuietly = async (host: HandoffReturnHost, nodeId: string): Promise<void> => {
   try {
-    await host.pty.start(nodeId)
+    await host.pty.start(nodeId, { freshScreen: true })
   } catch {
     // The node stays stopped with a consistent launch; the user can start it again.
   }
@@ -201,7 +201,7 @@ const startPredecessor = async (
   nodeId: string
 ): Promise<string | null> => {
   try {
-    await host.pty.start(nodeId)
+    await host.pty.start(nodeId, { freshScreen: true })
   } catch (error) {
     return error instanceof Error ? error.message : String(error)
   }

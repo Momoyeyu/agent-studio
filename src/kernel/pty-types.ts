@@ -41,6 +41,12 @@ export interface DeferredPrompt {
   onOutcome?: (outcome: SubmitPromptOutcome) => void
 }
 
+export interface PtyStartOptions {
+  excludeSessionIds?: string[]
+  /** A switch or return crosses a session boundary. Never replay the predecessor's screen. */
+  freshScreen?: boolean
+}
+
 export interface LiveNode {
   nodeId: string
   taskId: string
@@ -60,7 +66,7 @@ export interface LiveNode {
   kittyAltFlags: number
   kittyStackMain: number[]
   kittyStackAlt: number[]
-  hasPtyOutput: boolean
+  showDiskTail: boolean
   pendingSnapshots: Set<() => void>
   status: NodeStatus
   claudeWaiting: boolean
