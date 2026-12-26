@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>Download for macOS (Apple Silicon)</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/Momoyeyu/agent-studio/releases/latest"><strong>Download for macOS and Windows</strong></a> &nbsp;·&nbsp;
   <a href="./README.zh-CN.md"><strong>简体中文</strong></a> &nbsp;·&nbsp;
   <a href="https://momoyeyu.github.io/agent-studio/"><strong>Website</strong></a> &nbsp;·&nbsp;
   <a href="#quick-start"><strong>Quick Start</strong></a> &nbsp;·&nbsp;
@@ -135,7 +135,7 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (conf
   </tr>
 </table>
 
-<sub>The desktop uses Tauri 2, the system webview and a Node.js 24 kernel. The macOS build includes its runtime. Your chosen coding CLI still uses its own login and model configuration.</sub>
+<sub>The desktop uses Tauri 2, the system webview and a Node.js 24 kernel. Both platforms include the Node.js runtime. Your chosen coding CLI still uses its own login and model configuration.</sub>
 
 ---
 
@@ -145,8 +145,8 @@ Runs the CLIs you already use—7 built-in presets, custom wrapper aliases (conf
 
 Grab the latest build from [**GitHub Releases**](https://github.com/Momoyeyu/agent-studio/releases/latest):
 
-- **macOS 12+ (Apple Silicon) — v0.9.5**. Open `Agent-Studio-0.9.5-arm64.dmg` (55.8 MiB / 58.5 MB) and launch **Agent Studio Installer** to install into **Applications**. Quit a running copy with `Cmd+Q` first—the installer never force-quits it and continues automatically once it exits. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
-- **Windows 11 (x64)**. [v0.6.3](https://github.com/Momoyeyu/agent-studio/releases/tag/v0.6.3) is the latest Windows installer. The features described here target the current macOS release.
+- **macOS 12+ (Apple Silicon) — v0.9.11**. Open `Agent-Studio-0.9.11-arm64.dmg` and launch **Agent Studio Installer** to install into **Applications**. Quit a running copy with `Cmd+Q` first—the installer never force-quits it and continues automatically once it exits. The build is ad hoc signed and has no Apple notarization. Verify the downloaded file against `SHA256SUMS.txt` on the release page.
+- **Windows 11 (x64) — v0.9.11**. Run `Agent-Studio-Setup-0.9.11-x64.exe` or extract the entire `Agent-Studio-0.9.11-x64-portable.zip` and launch `agent-studio.exe` alongside its `runtime` folder. Windows builds are unsigned. Verify the download against `SHA256SUMS.txt` on the release page.
 
 **From source** requires Node.js 24+, pnpm 10+, Rust and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
