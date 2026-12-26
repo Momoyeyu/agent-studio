@@ -229,7 +229,7 @@ export const HandoffDialog = ({
           {form.advancedOpen && (
             <HandoffAdvancedFields node={node} directories={directories} form={form} />
           )}
-          {form.presetId !== node.preset_id && (
+          {form.presetId !== form.sourcePresetId && (
             <p className="text-[12px] text-muted">
               已切换目标 CLI：模型栏留空将使用目标 CLI 的默认模型。
             </p>

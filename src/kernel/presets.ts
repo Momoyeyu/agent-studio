@@ -31,7 +31,7 @@ import {
 } from './launch-args.ts'
 import { assertModelSaveAllowed } from './model-validation.ts'
 import { applyNativeLaunch } from './native-launch.ts'
-import { matchPreset, resolveNodePreset } from './preset-resolution.ts'
+import { resolveNodePreset } from './preset-resolution.ts'
 
 export { inferPresetFromStartupCommand, splitCommandLine } from '../shared/presets.ts'
 
@@ -215,7 +215,10 @@ export const resolveSessionCapturePreset = (
     }
   }
   if (!resolvedPreset && node.preset_id && node.preset_id !== 'custom') {
-    resolvedPreset = matchPreset(presets, node.preset_id) ?? null
+    resolvedPreset =
+      presets.find((p) => p.id === node.preset_id) ??
+      presets.find((p) => p.id === brand && p.is_builtin) ??
+      null
   }
   return resolvedPreset
 }

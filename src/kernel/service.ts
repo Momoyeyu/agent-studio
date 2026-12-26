@@ -45,7 +45,7 @@ import { backfillStaticNodeModels, staticModelFields } from './model-discovery.t
 import { nodeLaunchFields } from './native-launch.ts'
 import { agentInteraction, NodeInteractions } from './node-interactions.ts'
 import { ensureTaskWorkspace, resolveTaskStorageDir, writeTaskManifest } from './paths.ts'
-import { resolvePreset } from './preset-resolution.ts'
+import { resolveNodePreset, resolvePreset } from './preset-resolution.ts'
 import { inferPresetFromStartupCommand } from './presets.ts'
 import {
   newTask,
@@ -192,15 +192,14 @@ export class StudioService {
   resolvePresetId(
     presets: CommandPreset[],
     presetRef: string | null | undefined,
-    startupCommand: string | null,
-    fallbackRef = ''
+    startupCommand: string | null
   ): string {
     if (startupCommand) {
       const inferred = inferPresetFromStartupCommand(presets, startupCommand).preset
       if (inferred) return inferred.id
       return presetRef?.trim() ? resolvePreset(this.db, presetRef, presets).preset.id : 'custom'
     }
-    return resolvePreset(this.db, presetRef?.trim() || fallbackRef, presets).preset.id
+    return resolvePreset(this.db, presetRef?.trim() ?? '', presets).preset.id
   }
 
   staticModelFields(
@@ -222,7 +221,7 @@ export class StudioService {
     return {
       projects: this.db.listProjects(),
       tasks: this.db.listTasks(),
-      nodes: nodes.map((node) => this.pty.presentNode(node)),
+      nodes: nodes.map((node) => this.pty.presentNode(node, rawPresets)),
       presets: presetAvailability.decoratePresets(this.cliAvailability, rawPresets),
       handoffs: this.handoffCoordinator.list(),
       interactions: [...this.interactions.values()],
@@ -550,12 +549,11 @@ export class StudioService {
 
     const startupCommand = input.startup_command?.trim() || null
     const presets = this.db.listPresets()
-    const presetId = this.resolvePresetId(
-      presets,
-      input.preset_id,
-      startupCommand,
-      reference.preset_id !== 'custom' ? reference.preset_id : ''
-    )
+    const inheritPreset =
+      !startupCommand && !input.preset_id?.trim() && reference.preset_id !== 'custom'
+    const presetId = inheritPreset
+      ? resolveNodePreset(this.db, reference, presets).preset.id
+      : this.resolvePresetId(presets, input.preset_id, startupCommand)
     const mode: PermissionMode = startupCommand
       ? 'default'
       : (input.mode ?? reference.mode ?? 'default')
@@ -955,10 +953,16 @@ export class StudioService {
     markReportsRead(this.db, taskId, readAt)
   }
 
+  private emitPresetChange(id: string) {
+    this.emit.presets()
+    // Existing nodes gain or lose resolved_brand even when their own row did not change.
+    for (const taskId of this.db.taskIdsUsingPreset(id)) this.emit.nodes(taskId)
+  }
+
   upsertPreset(input: CommandPresetInput) {
     const preset = this.db.upsertPreset(input)
     this.cliAvailability?.invalidate(preset.id, { keepPresetStatus: true })
-    this.emit.presets()
+    this.emitPresetChange(preset.id)
     presetAvailability.reprobePresetsInBackground(this.cliAvailabilityHost())
     return preset
   }
@@ -966,6 +970,6 @@ export class StudioService {
   deletePreset(id: string) {
     this.db.deletePreset(id)
     this.cliAvailability?.invalidate(id)
-    this.emit.presets()
+    this.emitPresetChange(id)
   }
 }
