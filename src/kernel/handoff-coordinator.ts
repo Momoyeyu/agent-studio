@@ -275,6 +275,7 @@ export class HandoffCoordinator {
       )
       try {
         await host.pty.start(updatedNode.id, {
+          freshScreen: true,
           excludeSessionIds: finalPrevSessionId ? [finalPrevSessionId] : undefined,
         })
       } catch (error) {

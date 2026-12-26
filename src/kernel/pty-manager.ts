@@ -1,4 +1,3 @@
-import { appendFileSync } from 'node:fs'
 import { normalizePtyExitCode } from '../shared/node-status.ts'
 import { TERMINAL_MODE_RESET, TERMINAL_SESSION_RESET } from '../shared/terminal.ts'
 import type { AgentNode, RecoveryEntry, ResolvedLaunch, TerminalSnapshot } from '../shared/types.ts'
@@ -24,6 +23,7 @@ import {
   isCurrentLiveNode,
   type LiveNode,
   type PtyManagerEvents,
+  type PtyStartOptions,
   QUIET_SETTLE_MS,
 } from './pty-types.ts'
 import { SessionBindingArbiter } from './session-binding.ts'
@@ -156,7 +156,7 @@ export class PtyManager {
   }
 
   async flushPendingLogs(nodeId?: string): Promise<void> {
-    await this.output.flushPendingLogs(nodeId, this.liveNodes.values())
+    await this.output.flushPendingLogs(nodeId)
   }
 
   getLogFileInfo(node: AgentNode): { path: string; bytes: number } {
@@ -175,30 +175,8 @@ export class PtyManager {
     return this.output.getSnapshotWithOffset(node)
   }
 
-  async getSnapshotAsync(node: AgentNode): Promise<TerminalSnapshot> {
-    const liveNode = this.liveNodes.get(node.id)
-    if (liveNode) {
-      // Capture offset BEFORE scheduling the write barrier so every chunk up to snapOffset is
-      // reflected in headless while any chunk arriving after snapOffset stays in renderer pending.
-      this.output.flushTerminalEmit(liveNode)
-      this.screen.flushWrite(liveNode)
-      const snapOffset = liveNode.totalCharOffset
-      if (!liveNode.hasPtyOutput) return this.output.diskTailSnapshot(node, snapOffset)
-      const serialized = await this.screen.serializeSnapshot(liveNode)
-      if (serialized.ok) {
-        return {
-          data: serialized.data,
-          total_chars: snapOffset,
-          cols: serialized.cols,
-          rows: serialized.rows,
-          serialized: true,
-          kitty_flags: serialized.kittyFlags,
-          kitty_state: serialized.kittyState,
-          boot_id: this.output.bootId,
-        }
-      }
-    }
-    return this.output.diskSnapshot(node)
+  getSnapshotAsync(node: AgentNode): Promise<TerminalSnapshot> {
+    return this.output.getSnapshotAsync(node, this.screen)
   }
 
   getRenderedScreen(nodeId: string, lines = 32): string {
@@ -343,7 +321,7 @@ export class PtyManager {
     })
   }
 
-  async start(nodeId: string, options?: { excludeSessionIds?: string[] }): Promise<void> {
+  async start(nodeId: string, options?: PtyStartOptions): Promise<void> {
     if (this.lifecycle.isShuttingDown) throw new Error('Kernel is shutting down')
     return this.spawnScheduler.run(nodeId, async () => {
       const stopping = this.liveNodes.get(nodeId)?.stopPromise
@@ -383,7 +361,7 @@ export class PtyManager {
     node: AgentNode,
     launch: ResolvedLaunch,
     guard: IncarnationGuard,
-    options?: { excludeSessionIds?: string[] }
+    options?: PtyStartOptions
   ): Promise<void> {
     const nodeId = node.id
     if (this.reuseRunningProcess(node)) return
@@ -435,6 +413,7 @@ export class PtyManager {
         freshSessionId: launch.freshSessionId ?? null,
         proc,
         initialSize,
+        freshScreen: options?.freshScreen,
         initialOffset: this.output.offsets.get(nodeId) ?? 0,
         logPath,
         startedAt: prepared.startedAt,
@@ -468,14 +447,12 @@ export class PtyManager {
   }
 
   private registerSpawnedNode(liveNode: LiveNode, startedAt: number, notice?: string | null): void {
-    const { nodeId, logPath } = liveNode
+    const { nodeId } = liveNode
     this.screen.attach(liveNode)
     this.input.attachWriter(liveNode, this.output)
     this.liveNodes.set(nodeId, liveNode)
-    const stamp = new Date(startedAt).toISOString()
-    appendFileSync(logPath, `\r\n\x1b[2m── agent-studio started ${stamp} ──\x1b[0m\r\n`)
+    this.output.markStarted(liveNode, startedAt)
     if (notice) this.output.emitLiveNotice(liveNode, notice)
-    liveNode.emittedReset = true
     this.screen.queueWrite(liveNode, TERMINAL_SESSION_RESET)
     this.screen.flushWrite(liveNode)
     this.output.appendBuffer(liveNode, TERMINAL_SESSION_RESET)
@@ -519,16 +496,14 @@ export class PtyManager {
     const { nodeId, proc } = liveNode
     proc.onData((data) => {
       if (!isCurrentLiveNode(this.liveNodes, liveNode)) return
-      liveNode.hasPtyOutput = true
+      liveNode.showDiskTail = false
       liveNode.lastOutputAt = Date.now()
-      const out = liveNode.emittedReset ? data : `${TERMINAL_MODE_RESET}${data}`
-      liveNode.emittedReset = true
-      this.screen.queueWrite(liveNode, out)
-      this.output.appendBuffer(liveNode, out)
-      liveNode.totalCharOffset += out.length
+      this.screen.queueWrite(liveNode, data)
+      this.output.appendBuffer(liveNode, data)
+      liveNode.totalCharOffset += data.length
       this.output.recordOffset(nodeId, liveNode.totalCharOffset)
       this.output.queueLogWrite(liveNode, data)
-      this.output.queueTerminalEmit(liveNode, out)
+      this.output.queueTerminalEmit(liveNode, data)
       if (liveNode.userStopped) return
       liveNode.sessionCapture?.noteOutput()
       this.disconnects.noteOutput(nodeId, data)
