@@ -20,6 +20,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildInstallerApp, planDmgLayout } from './build-mac-installer.mjs'
+import { cachedFileState, WINDOWS_VOICE_DLLS } from './fetch-voice-model.mjs'
 import { buildDsStore } from './mac-installer/dsstore.mjs'
 import { renderDmgBackgroundTiff } from './mac-installer/generate-assets.mjs'
 
@@ -59,7 +60,10 @@ const STRIPPED_ENV_KEYS = new Set([
   'ELECTRON_RUN_AS_NODE',
   'RUSTFLAGS',
 ])
-export const requiredAppResources = (platform = process.platform, { requireNode = true } = {}) => [
+export const requiredAppResources = (
+  platform = process.platform,
+  { requireNode = true, voice = false } = {}
+) => [
   'LICENSE',
   'THIRD_PARTY_NOTICES.md',
   'runtime/out/main/kernel/index.js',
@@ -68,7 +72,34 @@ export const requiredAppResources = (platform = process.platform, { requireNode 
   ...(requireNode
     ? [`runtime/node/bin/${platform === 'win32' ? 'node.exe' : 'node'}`, 'runtime/node/LICENSE']
     : []),
+  ...(voice
+    ? [
+        'runtime/voice/sensevoice/model.int8.onnx',
+        'runtime/voice/sensevoice/tokens.txt',
+        'runtime/voice/sensevoice/MODEL_LICENSE.md',
+      ]
+    : []),
 ]
+
+// Hard package budget for the offline voice model (see 0.10.x voice design): every shipped
+// installer artifact must stay at or under this many bytes.
+export const PACKAGE_SIZE_CAP_BYTES = 300_000_000
+
+export const assertPackageSizeWithinCap = (bytes, label, cap = PACKAGE_SIZE_CAP_BYTES) => {
+  if (bytes > cap) {
+    throw new Error(
+      `${label} is ${bytes} bytes, exceeding the ${cap}-byte package cap by ${bytes - cap} bytes`
+    )
+  }
+}
+
+export const voiceModelStaged = (repoRoot = REPO_ROOT) =>
+  existsSync(join(repoRoot, '.tauri-staging', 'runtime', 'voice', 'sensevoice', 'model.int8.onnx'))
+
+export const voiceDllsStaged = (repoRoot = REPO_ROOT) =>
+  WINDOWS_VOICE_DLLS.every((file) =>
+    existsSync(join(repoRoot, '.tauri-staging', 'voice-dlls', file.name))
+  )
 // Absolute host/build paths only: the relative runtime template `.agent-studio/tasks/{id}/clipboard/`
 // in src-tauri/src/clipboard.rs is legitimate, so task-dir needles require a leading path separator.
 export const FORBIDDEN_BINARY_NEEDLES = [
@@ -179,6 +210,7 @@ export const buildTauriArgs = ({
   bundles = 'dmg',
   version,
   platform = process.platform,
+  voiceDlls = false,
 }) => [
   'tauri',
   'build',
@@ -188,6 +220,24 @@ export const buildTauriArgs = ({
   '--config',
   BUNDLE_CONFIG,
   ...(channel === 'beta' ? ['--config', BETA_CONFIG, '--config', JSON.stringify({ version })] : []),
+  // On Windows, bundle.resources targets land beside the exe in the NSIS install dir, so the
+  // staged sherpa-onnx/onnxruntime DLLs are mapped flat (Windows resolves DLLs from the exe
+  // directory). Merged into tauri.bundle.conf.json via an extra --config layer.
+  ...(platform === 'win32' && voiceDlls
+    ? [
+        '--config',
+        JSON.stringify({
+          bundle: {
+            resources: Object.fromEntries(
+              WINDOWS_VOICE_DLLS.map((file) => [
+                `../.tauri-staging/voice-dlls/${file.name}`,
+                file.name,
+              ])
+            ),
+          },
+        }),
+      ]
+    : []),
 ]
 
 const realpathIfExists = (path) => {
@@ -286,7 +336,7 @@ const listFilesMatching = (dir, predicate) => {
   return hits
 }
 
-const verifyAppBundle = ({ appPath, channel, version, requireNode = true }) => {
+const verifyAppBundle = ({ appPath, channel, version, requireNode = true, voice = false }) => {
   if (!existsSync(appPath)) throw new Error(`Built .app not found: ${appPath}`)
   const spec = CHANNELS[channel]
   const plistPath = join(appPath, 'Contents', 'Info.plist')
@@ -309,7 +359,7 @@ const verifyAppBundle = ({ appPath, channel, version, requireNode = true }) => {
     violations.push(`codesign --verify --strict failed: ${(codesign.stderr || '').trim()}`)
   }
   const resourcesDir = join(appPath, 'Contents', 'Resources')
-  for (const rel of requiredAppResources(process.platform, { requireNode })) {
+  for (const rel of requiredAppResources(process.platform, { requireNode, voice })) {
     if (!existsSync(join(resourcesDir, rel))) violations.push(`missing Contents/Resources/${rel}`)
   }
   for (const asar of listFilesMatching(appPath, (name) => name.endsWith('.asar'))) {
@@ -444,13 +494,29 @@ const packageWindows = (options, version, outDir) => {
   const installer = join(outDir, names.installer)
   const portable = join(outDir, names.portable)
   const staging = join(REPO_ROOT, '.tauri-staging')
-  for (const item of requiredAppResources('win32', { requireNode: !options.noNode })) {
+  const voice = voiceModelStaged(REPO_ROOT)
+  for (const item of requiredAppResources('win32', { requireNode: !options.noNode, voice })) {
     const root = item.startsWith('runtime/') ? staging : REPO_ROOT
     if (!existsSync(join(root, item))) throw new Error(`Missing Windows resource: ${item}`)
   }
+  const voiceDllDir = join(staging, 'voice-dlls')
+  const dllNames = []
+  if (voice) {
+    for (const file of WINDOWS_VOICE_DLLS) {
+      const { state } = cachedFileState(voiceDllDir, file)
+      if (state !== 'ok') {
+        throw new Error(
+          `Staged voice DLL ${file.name} failed pin verification (${state}); re-run scripts/stage-tauri-runtime.mjs`
+        )
+      }
+      dllNames.push(file.name)
+    }
+  }
   mkdirSync(outDir, { recursive: true })
   copyFileSync(join(release, 'bundle', 'nsis', names.bundled), installer)
-  // The webview is embedded. Node, the kernel and native PTY binaries must stay beside the exe.
+  assertPackageSizeWithinCap(statSync(installer).size, names.installer)
+  // The webview is embedded. Node, the kernel, native PTY binaries and the voice DLLs must
+  // stay beside the exe.
   const binaries = [exe]
   if (existsSync(join(release, 'WebView2Loader.dll'))) binaries.push('WebView2Loader.dll')
   execFileSync('tar.exe', [
@@ -460,6 +526,7 @@ const packageWindows = (options, version, outDir) => {
     '-C',
     release,
     ...binaries,
+    ...(dllNames.length > 0 ? ['-C', voiceDllDir, ...dllNames] : []),
     '-C',
     staging,
     'runtime',
@@ -468,6 +535,7 @@ const packageWindows = (options, version, outDir) => {
     'LICENSE',
     'THIRD_PARTY_NOTICES.md',
   ])
+  assertPackageSizeWithinCap(statSync(portable).size, names.portable)
   return { installer, portable }
 }
 
@@ -483,7 +551,12 @@ const main = () => {
   const version = resolveVersion(options.channel, String(pkg.version), sha)
   const outDir = resolveOutDir({ channel: options.channel, version, outDir: options.outDir })
   const env = buildChildEnv({ channel: options.channel, sha, noNode: options.noNode })
-  const tauriArgs = buildTauriArgs({ channel: options.channel, bundles: options.bundles, version })
+  const tauriArgs = buildTauriArgs({
+    channel: options.channel,
+    bundles: options.bundles,
+    version,
+    voiceDlls: process.platform === 'win32' && voiceDllsStaged(REPO_ROOT),
+  })
   if (options.dryRun) {
     const plan = {
       channel: options.channel,
@@ -515,7 +588,13 @@ const main = () => {
   }
   const bundleRoot = join(REPO_ROOT, 'src-tauri', 'target', 'release', 'bundle')
   const appPath = join(bundleRoot, 'macos', `${CHANNELS[options.channel].productName}.app`)
-  verifyAppBundle({ appPath, channel: options.channel, version, requireNode: !options.noNode })
+  verifyAppBundle({
+    appPath,
+    channel: options.channel,
+    version,
+    requireNode: !options.noNode,
+    voice: voiceModelStaged(REPO_ROOT),
+  })
   let dmgPath = null
   let dmgBytes = null
   let dmgSha256 = null
@@ -533,6 +612,7 @@ const main = () => {
       outDmgPath: dmgPath,
     })
     dmgBytes = statSync(dmgPath).size
+    assertPackageSizeWithinCap(dmgBytes, artifactFileName(options.channel, version))
     dmgSha256 = sha256File(dmgPath)
   }
   console.log(

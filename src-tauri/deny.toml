@@ -3,6 +3,8 @@
 # - BSL-1.0 is the Boost Software License (permissive OSI), pulled in on Windows only by
 #   arboard -> clipboard-win -> error-code.
 # - MPL-2.0 (cssparser/selectors/option-ext/dtoa-short) and Unicode-3.0 (ICU4X) come via tauri/wry.
+# - ISC, CDLA-Permissive-2.0 and bzip2-1.0.6 are build-only transitive deps of sherpa-onnx-sys
+#   (voice input); they are used at compile time and are not shipped in the binary.
 allow = [
   "MIT",
   "MIT-0",
@@ -16,6 +18,9 @@ allow = [
   "Unicode-3.0",
   "CC0-1.0",
   "Unlicense",
+  "ISC",
+  "CDLA-Permissive-2.0",
+  "bzip2-1.0.6",
 ]
 confidence-threshold = 0.8
 

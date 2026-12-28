@@ -16,7 +16,7 @@ import {
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { cachedFileState, SENSEVOICE_FILES } from './fetch-voice-model.mjs'
+import { cachedFileState, SENSEVOICE_FILES, WINDOWS_VOICE_DLLS } from './fetch-voice-model.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MIN_NODE_MAJOR = 24
@@ -299,10 +299,12 @@ const stageStaticAssets = (repoRoot, runtimeDir, channel) => {
   )
 }
 
-// Voice model files land in `runtime/voice/`: sensevoice/ holds the pinned, SHA-256-verified
-// sherpa-onnx model (see scripts/fetch-voice-model.mjs); native/<platform>-<arch>/ holds the
-// sherpa-onnx/onnxruntime libraries for the build target. Staging is skipped unless the cache
-// exists; AGENT_STUDIO_REQUIRE_VOICE=1 turns a missing cache into a hard packaging error.
+// Voice model files land in `runtime/voice/sensevoice/` (pinned, SHA-256-verified; see
+// scripts/fetch-voice-model.mjs). On Windows the linked sherpa-onnx/onnxruntime DLLs are
+// staged flat into `.tauri-staging/voice-dlls/`; package-tauri.mjs maps them beside
+// agent-studio.exe for NSIS and the portable zip (Windows resolves DLLs from the exe
+// directory). Staging is skipped unless the cache exists; AGENT_STUDIO_REQUIRE_VOICE=1
+// turns a missing cache into a hard packaging error.
 const stageVoiceModel = (repoRoot, runtimeDir, target, env) => {
   const sensevoiceDir = join(repoRoot, '.voice-model', 'sensevoice')
   if (!existsSync(sensevoiceDir)) {
@@ -320,9 +322,17 @@ const stageVoiceModel = (repoRoot, runtimeDir, target, env) => {
     }
     copyFilePreservingMode(path, join(runtimeDir, 'voice', 'sensevoice', file.name))
   }
-  const nativeSrc = join(repoRoot, '.voice-model', 'native', target.id)
-  if (existsSync(nativeSrc)) {
-    copyTree(nativeSrc, join(runtimeDir, 'voice', 'native'), () => false)
+  if (target.platform === 'win32') {
+    const dllDir = join(repoRoot, '.voice-model', 'sherpa-onnx', 'win-x64-dll')
+    for (const file of WINDOWS_VOICE_DLLS) {
+      const { path, state } = cachedFileState(dllDir, file)
+      if (state !== 'ok') {
+        throw new Error(
+          `Voice DLL cache corrupt: ${file.name} (${state}); re-run scripts/fetch-voice-model.mjs --all`
+        )
+      }
+      copyFilePreservingMode(path, join(repoRoot, '.tauri-staging', 'voice-dlls', file.name))
+    }
   }
   return true
 }
