@@ -8,20 +8,20 @@ describe('ui-settings', () => {
     const db = new StudioDb(':memory:')
     try {
       expect(getUiSettings(db)).toEqual(DEFAULT_UI_SETTINGS)
-      expect(DEFAULT_UI_SETTINGS.notify_on_user_report).toBe(false)
+      expect(DEFAULT_UI_SETTINGS.notify_on_user_report).toBe(true)
 
       db.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('ui', '{bad', 0)").run()
       expect(getUiSettings(db)).toEqual(DEFAULT_UI_SETTINGS)
 
       const updated = updateUiSettings(db, {
         onboarding_dismissed: true,
-        notify_on_user_report: true,
+        notify_on_user_report: false,
         default_node_view: 'chat',
       })
       expect(updated).toEqual({
         ...DEFAULT_UI_SETTINGS,
         onboarding_dismissed: true,
-        notify_on_user_report: true,
+        notify_on_user_report: false,
         default_node_view: 'chat',
       })
       expect(getUiSettings(db)).toEqual(updated)
