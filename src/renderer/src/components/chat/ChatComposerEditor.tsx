@@ -58,10 +58,12 @@ interface ChatComposerEditorProps {
   readOnly: boolean
   placeholder: string
   canSend: boolean
+  canSendNow: boolean
   composerRef: RefObject<ComposerEditorHandle | null>
   onDraftChange: (next: string) => void
   onPasteImage: () => void
   onSend: () => void
+  onSendNow: () => void
 }
 
 /**
@@ -76,10 +78,12 @@ export const ChatComposerEditor = ({
   readOnly,
   placeholder,
   canSend,
+  canSendNow,
   composerRef,
   onDraftChange,
   onPasteImage,
   onSend,
+  onSendNow,
 }: ChatComposerEditorProps) => {
   const [nativeFieldSizing] = useState(supportsFieldSizing)
   const mentionPopupId = useId()
@@ -92,12 +96,14 @@ export const ChatComposerEditor = ({
     disabled,
     readOnly,
     canSend,
+    canSendNow,
     nativeFieldSizing,
     hostRef,
     iconTemplatesRef,
     onDraftChange,
     onPasteImage,
     onSend,
+    onSendNow,
   })
 
   useLayoutEffect(() => {

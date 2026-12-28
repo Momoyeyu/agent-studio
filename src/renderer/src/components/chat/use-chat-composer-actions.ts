@@ -33,12 +33,14 @@ export const useChatComposerActions = ({
   projectRootDir,
   disabled,
   composerRef,
+  onPtyDraftBlocked,
 }: {
   node: AgentNode
   preset: CommandPreset | undefined
   projectRootDir: string | null
   disabled: boolean
   composerRef: RefObject<ComposerEditorHandle | null>
+  onPtyDraftBlocked?: (blocked: boolean) => void
 }) => {
   const toast = useToast()
 
@@ -75,7 +77,7 @@ export const useChatComposerActions = ({
     })
   }
 
-  const send = async (): Promise<void> => {
+  const submit = async (sendNow: boolean): Promise<void> => {
     if (disabled) return
     const attachments = getChatAttachments(node.id)
     const attachmentIds = attachments.map((att) => att.filePath)
@@ -88,10 +90,16 @@ export const useChatComposerActions = ({
       attachmentIds,
       imagePaths,
       sendMessage: (input) => api.sendMessage({ ...input }),
+      sendNow,
       onError: toast.error,
       onQueued: toast.info,
+      onSendNowOutcome: toast.info,
+      onPtyDraftBlocked,
     })
   }
 
-  return { captureClipboardImage, mentionImage, send }
+  const send = (): Promise<void> => submit(false)
+  const sendNow = (): Promise<void> => submit(true)
+
+  return { captureClipboardImage, mentionImage, send, sendNow }
 }

@@ -1,4 +1,4 @@
-import { ArrowUp, ImagePlus, Square } from 'lucide-react'
+import { ArrowUp, ImagePlus, Square, Zap } from 'lucide-react'
 import type { RefObject } from 'react'
 import { cn, IconButton } from '@/ui'
 import { api } from '../../api.ts'
@@ -25,6 +25,7 @@ export const ComposerToolbar = ({
   composerRef,
   onPasteImage,
   onSend,
+  onSendNow,
 }: {
   disabled: boolean
   action: ComposerActionState
@@ -33,6 +34,7 @@ export const ComposerToolbar = ({
   composerRef: RefObject<ComposerEditorHandle | null>
   onPasteImage: () => void
   onSend: () => void
+  onSendNow: () => void
 }) => {
   const handlePrimaryClick = () => {
     if (action.primaryAction === 'interrupt') {
@@ -69,6 +71,19 @@ export const ComposerToolbar = ({
       </div>
       <div className="flex items-center gap-2">
         <ComposerVoiceAction nodeId={nodeId} disabled={disabled} composerRef={composerRef} />
+        {action.sendNow.visible ? (
+          <IconButton
+            size="sm"
+            data-testid="composer-send-now"
+            data-send-now-mode={action.sendNow.mode}
+            tooltip={action.sendNow.tooltip}
+            aria-label={action.sendNow.tooltip}
+            onClick={onSendNow}
+            className="h-8 w-8 rounded-full text-accent hover:bg-accent-soft hover:text-accent active:bg-accent-soft"
+          >
+            <Zap size={15} strokeWidth={1.75} aria-hidden="true" />
+          </IconButton>
+        ) : null}
         <IconButton
           size="sm"
           data-testid="composer-primary-action"

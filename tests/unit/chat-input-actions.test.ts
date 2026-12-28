@@ -100,6 +100,7 @@ vi.mock('react', async (importOriginal) => ({
   useMemo: <T>(read: () => T) => read(),
   useCallback: <T>(callback: T) => callback,
   useRef: (initial: unknown) => ({ current: harness.refs.shift() ?? initial }),
+  useState: <T>(initial: T) => [initial, vi.fn()] as const,
 }))
 vi.mock('@/ui', () => {
   const Button = (props: {

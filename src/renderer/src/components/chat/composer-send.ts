@@ -4,6 +4,8 @@ import {
   DELIVERY_REQUEST_FAILED,
   describeDeliveryFailure,
   describeQueuedDelivery,
+  describeSendNowOutcome,
+  isPtyDraftBlocked,
 } from '../../message-delivery.ts'
 import {
   enqueueChatEcho,
@@ -22,6 +24,7 @@ export interface ChatSendMessageInput {
   body: string
   kind: 'user'
   auto_start: true
+  interrupt?: true
 }
 
 export interface SubmitChatDraftInput {
@@ -30,8 +33,11 @@ export interface SubmitChatDraftInput {
   attachmentIds: readonly string[]
   imagePaths: readonly string[]
   sendMessage: (input: ChatSendMessageInput) => Promise<MessageDeliveryResult[]>
+  sendNow?: boolean
   onError?: (message: string) => void
   onQueued?: (message: string) => void
+  onSendNowOutcome?: (message: string) => void
+  onPtyDraftBlocked?: (blocked: boolean) => void
 }
 
 /**
@@ -44,8 +50,11 @@ export const submitChatDraft = async ({
   attachmentIds,
   imagePaths,
   sendMessage,
+  sendNow = false,
   onError,
   onQueued,
+  onSendNowOutcome,
+  onPtyDraftBlocked,
 }: SubmitChatDraftInput): Promise<boolean> => {
   const draft = getChatDraftSnapshot(nodeId)
   const nodeIdentity = getChatNodeIdentity(nodeId)
@@ -67,22 +76,35 @@ export const submitChatDraft = async ({
       body,
       kind: 'user',
       auto_start: true,
+      ...(sendNow ? { interrupt: true as const } : {}),
     })
     result = results.find((delivery) => delivery.node_id === nodeId)
   } catch {
     requestFailed = true
   }
+  const isSameNode = getChatNodeIdentity(nodeId) === nodeIdentity
+  const notifyAccepted = () => {
+    if (!isSameNode) return
+    onPtyDraftBlocked?.(false)
+    if (sendNow && result) onSendNowOutcome?.(describeSendNowOutcome(result))
+  }
   if (result?.delivery === 'delivered') {
     settleChatEcho(nodeId, localId, 'pending_sync')
+    notifyAccepted()
     return true
   }
   if (result?.delivery === 'queued') {
     settleChatEcho(nodeId, localId, 'queued')
-    onQueued?.(describeQueuedDelivery(result))
+    if (sendNow) {
+      notifyAccepted()
+    } else {
+      if (isSameNode) onPtyDraftBlocked?.(false)
+      onQueued?.(describeQueuedDelivery(result))
+    }
     return true
   }
 
-  if (getChatNodeIdentity(nodeId) !== nodeIdentity) return false
+  if (!isSameNode) return false
   settleChatEcho(nodeId, localId)
   const message = requestFailed ? DELIVERY_REQUEST_FAILED : describeDeliveryFailure(result)
   if (result?.reason !== 'pasted_before_blocker' && getChatDraftSnapshot(nodeId) === clearedDraft) {
@@ -90,6 +112,10 @@ export const submitChatDraft = async ({
   } else {
     saveFailedChatDraft(nodeId, draft, message)
   }
-  onError?.(message)
+  if (!requestFailed && isPtyDraftBlocked(result)) {
+    onPtyDraftBlocked?.(true)
+  } else {
+    onError?.(message)
+  }
   return false
 }
