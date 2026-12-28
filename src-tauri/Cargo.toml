@@ -35,9 +35,15 @@ ureq = { version = "3", default-features = false, features = ["json"] }
 url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2 = { version = "0.6", default-features = false }
 # Already in the dependency graph via arboard/tauri; used for a metadata-only image-type preflight
 # before arboard::get_image() (arboard#256 SIGBUS risk on non-image pasteboards).
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }
+# Real UNUserNotificationCenter permission state: tauri-plugin-notification's desktop
+# permission_state()/request_permission() are hardcoded Granted stubs.
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "UNUserNotificationCenter", "UNNotificationSettings", "bitflags", "block2"] }
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
 sherpa-onnx = "2.0.4"

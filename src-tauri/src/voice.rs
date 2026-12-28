@@ -20,7 +20,7 @@ pub use types::{
     VoiceTranscript, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV,
 };
 
-use capture::lock_buffer;
+use capture::{lock_buffer, normalize_rms, MIN_SPEECH_LEVEL};
 use session::{millis, new_session_id, ActiveRecording, Detached, Phase};
 
 pub const VOICE_STATE_EVENT: &str = "host://voice-state";
@@ -142,7 +142,7 @@ impl VoiceManager {
             level: 0.0,
             error: None,
         });
-        if samples.len() < MIN_TRANSCRIBE_SAMPLES {
+        if samples.len() < MIN_TRANSCRIBE_SAMPLES || normalize_rms(&samples) < MIN_SPEECH_LEVEL {
             return self.finish_transcript(
                 session_id,
                 generation,

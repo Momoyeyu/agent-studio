@@ -386,14 +386,31 @@ pub fn host_window_close(webview: WebviewWindow<Wry>) {
 }
 
 #[tauri::command]
-pub fn host_get_notification_permission(
+pub async fn host_get_notification_permission(
     webview: WebviewWindow<Wry>,
     app: AppHandle<Wry>,
 ) -> String {
     if !is_main_window(&webview) {
         return "default".to_string();
     }
-    notify::permission(&app).to_string()
+    tauri::async_runtime::spawn_blocking(move || notify::permission(&app))
+        .await
+        .unwrap_or("default")
+        .to_string()
+}
+
+#[tauri::command]
+pub async fn host_request_notification_permission(
+    webview: WebviewWindow<Wry>,
+    app: AppHandle<Wry>,
+) -> String {
+    if !is_main_window(&webview) {
+        return "default".to_string();
+    }
+    tauri::async_runtime::spawn_blocking(move || notify::request_permission(&app))
+        .await
+        .unwrap_or("default")
+        .to_string()
 }
 
 #[tauri::command]
