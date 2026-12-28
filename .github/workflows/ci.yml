@@ -55,6 +55,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Cache voice model
+        uses: actions/cache@v4
+        with:
+          path: .voice-model
+          key: voice-model-${{ hashFiles('scripts/fetch-voice-model.mjs') }}
+
+      - name: Fetch voice model (pinned SHA-256)
+        run: node scripts/fetch-voice-model.mjs
+
       - name: Lint & format (Biome)
         run: pnpm check
 
