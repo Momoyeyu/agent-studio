@@ -369,6 +369,50 @@ describe('Kernel + PTY + studio CLI end-to-end', () => {
     await waitFor(() => kernel.pty.peek(root, 40).includes('During IME pre-edit'))
   })
 
+  it('fails a Chat-view send fast when the PTY holds an unsent draft, keeping the draft intact', async () => {
+    const project = kernel.service.createProject({ name: 'chat-draft-guard', root_dir: rootDir })
+    const { task, root } = await kernel.service.createTask({
+      project_id: project.id,
+      name: 'chat-draft',
+      preset_id: 'fake-cli',
+      root_name: 'boss',
+    })
+    await waitFor(() => kernel.pty.peek(root, 20).includes('FAKE READY boss'))
+    await waitFor(() => kernel.pty.liveNodes.get(root.id)?.status === 'idle')
+
+    kernel.pty.writeInput(root.id, 'half typed draft')
+    await waitFor(() => kernel.pty.peek(root, 20).includes('half typed draft'))
+    expect(kernel.pty.isUserTyping(root.id)).toBe(true)
+
+    const res = await kernel.service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [root.id],
+      body: 'chat view message',
+    })
+    expect(res[0]).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
+    expect(kernel.pty.getDeferredPromptCount(root.id)).toBe(0)
+
+    await new Promise((r) => setTimeout(r, 300))
+    const tail = kernel.pty.peek(root, 30)
+    expect(tail).toContain('half typed draft')
+    expect(tail).not.toContain('chat view message')
+
+    kernel.pty.writeInput(root.id, '\r')
+    await waitFor(() => kernel.pty.peek(root, 40).includes('ECHO[boss] half typed draft'))
+    await waitFor(() => !kernel.pty.isUserTyping(root.id))
+    const retry = await kernel.service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [root.id],
+      body: 'chat view message',
+    })
+    expect(retry[0]).toMatchObject({ delivery: 'delivered' })
+    await waitFor(() => kernel.pty.peek(root, 40).includes('chat view message'))
+  })
+
   it('serves clean headless serialized snapshots for heavy >300KB alt-screen CJK TUIs, preserves SGR mouse & cursor modes, and remembers pre-start viewport size', async () => {
     const tuiScript = join(rootDir, 'heavy-tui.mjs')
     writeFileSync(

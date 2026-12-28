@@ -439,35 +439,47 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(db.getNode(worker.id)?.unread_count).toBe(0)
   })
 
-  it('queues a human Chat message while the user is composing in that terminal, then flushes after composing ends', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+  it('fails a human Chat message while the user is composing, and still queues agent sends until composing ends', async () => {
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.setUserComposing(worker.id, true)
 
-    const result = await service.send({
+    const human = await service.send({
       task_id: task.id,
       from_node_id: null,
       kind: 'user',
       targets: [worker.id],
       body: '等你打完字',
     })
-    expect(result[0]?.delivery).toBe('queued')
+    expect(human[0]).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(written).toEqual([])
+
+    const agent = await service.send({
+      task_id: task.id,
+      from_node_id: root.id,
+      kind: 'send',
+      targets: [worker.id],
+      body: 'agent waits for IME',
+    })
+    expect(agent[0]).toMatchObject({ delivery: 'queued', reason: 'user_typing' })
     expect(written).toEqual([])
 
     pty.setUserComposing(worker.id, false)
     await vi.advanceTimersByTimeAsync(1500)
-    expect(written).toEqual(['\x1b[200~等你打完字\x1b[201~', '\r'])
+    expect(written[0]).toContain('agent waits for IME')
+    expect(written[1]).toBe('\r')
   })
 
   it('releases stuck composing via watchdog when compositionend never arrives', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.setUserComposing(worker.id, true)
 
     const result = await service.send({
       task_id: task.id,
-      from_node_id: null,
-      kind: 'user',
+      from_node_id: root.id,
+      kind: 'send',
       targets: [worker.id],
       body: '失焦后仍应送达',
     })
@@ -477,19 +489,20 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written).toEqual([])
 
     await vi.advanceTimersByTimeAsync(2500)
-    expect(written).toEqual(['\x1b[200~失焦后仍应送达\x1b[201~', '\r'])
+    expect(written[0]).toContain('失焦后仍应送达')
+    expect(written[1]).toBe('\r')
     expect(pty.isUserTyping(worker.id)).toBe(false)
   })
 
   it('refreshes the composing watchdog on repeated composing=true and cancels it on false', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.setUserComposing(worker.id, true)
 
     const result = await service.send({
       task_id: task.id,
-      from_node_id: null,
-      kind: 'user',
+      from_node_id: root.id,
+      kind: 'send',
       targets: [worker.id],
       body: '长组词不提前打断',
     })
@@ -503,7 +516,8 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     pty.setUserComposing(worker.id, false)
     expect(pty.liveNodes.get(worker.id)?.composingTimer).toBeNull()
     await vi.advanceTimersByTimeAsync(1500)
-    expect(written).toEqual(['\x1b[200~长组词不提前打断\x1b[201~', '\r'])
+    expect(written[0]).toContain('长组词不提前打断')
+    expect(written[1]).toBe('\r')
 
     written.length = 0
     await vi.advanceTimersByTimeAsync(USER_COMPOSING_TIMEOUT_MS + 1000)
@@ -538,7 +552,7 @@ describe('human direct PTY submit vs agent reliable submit', () => {
   })
 
   it('does not stay stuck in userTyping when an emptied draft is followed by composing', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.writeInput(worker.id, 'a')
     pty.writeInput(worker.id, '\x7f')
@@ -549,8 +563,8 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     pty.setUserComposing(worker.id, true)
     const result = await service.send({
       task_id: task.id,
-      from_node_id: null,
-      kind: 'user',
+      from_node_id: root.id,
+      kind: 'send',
       targets: [worker.id],
       body: '删空草稿后组词也不卡死',
     })
@@ -559,18 +573,19 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     pty.setUserComposing(worker.id, false)
     await vi.advanceTimersByTimeAsync(3000)
     expect(pty.isUserTyping(worker.id)).toBe(false)
-    expect(written).toEqual(['\x1b[200~删空草稿后组词也不卡死\x1b[201~', '\r'])
+    expect(written[0]).toContain('删空草稿后组词也不卡死')
+    expect(written[1]).toBe('\r')
   })
 
   it('keeps IME composing state across an urgent interrupt send so queued messages wait for compositionend', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
     await renderScreen(BUSY_SCREEN)
     pty.setUserComposing(worker.id, true)
 
     const queued = await service.send({
       task_id: task.id,
-      from_node_id: null,
-      kind: 'user',
+      from_node_id: root.id,
+      kind: 'send',
       targets: [worker.id],
       body: '等组词结束',
     })
@@ -680,8 +695,8 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written.every((chunk) => !chunk.includes('old urgent delivery'))).toBe(true)
   })
 
-  it('queues a human Chat message while the user has an in-progress draft in that terminal', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+  it('fails a human Chat message while the user has an in-progress draft in that terminal, leaving the draft untouched', async () => {
+    const { db, pty, service, task, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.writeInput(worker.id, 'git status')
 
@@ -692,8 +707,94 @@ describe('human direct PTY submit vs agent reliable submit', () => {
       targets: [worker.id],
       body: '不要覆盖我的草稿',
     })
-    expect(result[0]?.delivery).toBe('queued')
+    expect(result[0]).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
     expect(written).toEqual(['git status'])
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('git status')
+    expect(db.listMessages(task.id, worker.id).at(-1)?.delivery).toBe('failed')
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(written).toEqual(['git status'])
+
+    pty.writeInput(worker.id, '\r')
+    await renderScreen(IDLE_SCREEN)
+    written.length = 0
+    const retryPending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: '不要覆盖我的草稿',
+    })
+    await vi.advanceTimersByTimeAsync(800)
+    const retry = await retryPending
+    expect(retry[0]).toMatchObject({ delivery: 'delivered' })
+    expect(written).toEqual(['\x1b[200~不要覆盖我的草稿\x1b[201~', '\r'])
+  })
+
+  it('fails a human Chat send with user_typing (not a recovery timeout) when a draft exists while starting', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness('starting')
+    // A non-empty boxed composer matches no prompt_ready rule, so the recovery readiness wait
+    // ends on `timeout` even though the CLI booted fine; the draft guard must still surface user_typing.
+    await renderScreen(
+      [
+        '╭────────────────────────╮',
+        '│ > boot draft           │',
+        '╰────────────────────────╯',
+      ].join('\r\n')
+    )
+    expect(pty.liveNodes.get(worker.id)?.status).toBe('starting')
+    pty.writeInput(worker.id, 'boot draft')
+
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'starting draft send',
+    })
+    await vi.advanceTimersByTimeAsync(26_000)
+    expect((await pending)[0]).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(written).toEqual(['boot draft'])
+  })
+
+  it('fails a human Chat send with user_typing when the user starts typing in the PTY while starting', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness('starting')
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'raced with typing',
+    })
+    await vi.advanceTimersByTimeAsync(200)
+    pty.writeInput(worker.id, 'typed mid-boot')
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(5000)
+
+    expect((await pending)[0]).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(written).toEqual(['typed mid-boot'])
+  })
+
+  it('delivers a human Chat send that arrives while starting once the CLI becomes ready', async () => {
+    const { pty, service, task, worker, written, renderScreen } = await createHarness('starting')
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'after boot',
+    })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(written).toEqual([])
+
+    await renderScreen(IDLE_SCREEN)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect((await pending)[0]).toMatchObject({ delivery: 'delivered' })
+    expect(written).toEqual(['\x1b[200~after boot\x1b[201~', '\r'])
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
   })
 
   it('keeps agent-to-agent sends waiting for prompt readiness, wrapped in an envelope, and increments unread', async () => {

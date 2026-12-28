@@ -232,12 +232,15 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       const { sandbox, kernel, team, worker } = await setup()
       kernel.pty.writeInput(worker.id, 'draft')
       await waitFor(() => inputsOf(sandbox, worker.id).includes('draft'), 'user draft')
-      // A send to a node whose user is typing waits in the node's deferred queue.
-      await rpc(kernel, 'message.send', {
-        task_id: team.task.id,
-        targets: [worker.id],
-        body: 'deferred hello',
-      })
+      // A team (agent-to-agent) send to a node whose user is typing waits in the node's deferred
+      // queue; direct human Chat sends fail fast instead of queueing behind the draft.
+      const sent = await rpc<Array<{ delivery: string; reason?: string }>>(
+        kernel,
+        'message.send',
+        { task_id: team.task.id, targets: [worker.id], body: 'deferred hello' },
+        team.rootId
+      )
+      expect(sent[0]).toMatchObject({ delivery: 'queued', reason: 'user_typing' })
       expect(kernel.pty.liveNodes.get(worker.id)?.deferredPrompts).toHaveLength(1)
       await expectRefused(sandbox, team, worker.id, '/fixture-hello typing', 'draft_pending')
 
@@ -247,7 +250,10 @@ describe.skipIf(process.platform === 'win32')('native command guards on real PTY
       expect(queued).toMatchObject({ status: 'blocked', reason: 'queued' })
       await waitFor(() => linesOf(sandbox, worker.id).length > 0, 'deferred send delivered')
       await waitIdle(kernel, worker.id, 'worker after the deferred send')
-      expect(linesOf(sandbox, worker.id)).toEqual(['deferred hello'])
+      const delivered = linesOf(sandbox, worker.id)
+      expect(delivered).toHaveLength(1)
+      expect(delivered[0]).toContain('<studio-message')
+      expect(delivered[0]).toContain('deferred hello')
       expect(inputsOf(sandbox, worker.id).join('')).not.toContain('/fixture-hello')
     },
     TEST_TIMEOUT_MS

@@ -401,7 +401,9 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     drafts.scheduleRestore(liveNode)
     await vi.advanceTimersByTimeAsync(2000)
     expect(await input.submitPrompt(nodeId, 'ordinary')).toBe('queued')
-    expect(await input.submitPrompt(nodeId, 'direct', { direct: true })).toBe('queued')
+    await expect(input.submitPrompt(nodeId, 'direct', { direct: true })).rejects.toMatchObject({
+      code: 'user_typing',
+    })
     expect(await input.submitPrompt(nodeId, 'urgent', { interrupt: true })).toBe('queued')
     await expect(input.sendKeys(nodeId, { keys: ['enter'] })).rejects.toThrow(/输入中/)
     expect(written).toEqual(['\x1b[200~restore without submitting\x1b[201~'])

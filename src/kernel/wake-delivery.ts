@@ -45,6 +45,7 @@ export interface WakePty {
   ): Promise<'delivered' | 'queued'>
   writeInput(nodeId: string, data: string): void
   appendNotice(node: AgentNode, text: string): void
+  isUserTyping(nodeId: string): boolean
   waitUntilReadyForRecovery(
     nodeId: string,
     timeoutMs?: number
@@ -136,6 +137,14 @@ export class WakeDelivery {
     return this.liveOwner(nodeId) === target.owner ? { ok: true } : STOPPED
   }
 
+  // A live node still `starting` can fail the recovery readiness wait for reasons `submitPrompt`
+  // owns: the user typed in the PTY, or an unsent draft hides the CLI's prompt_ready rule.
+  private shouldDeferToSubmit(nodeId: string, reason: string): boolean {
+    if (!this.liveOwner(nodeId)) return false
+    if (reason === 'user_input') return true
+    return reason === 'timeout' && this.deps.pty.isUserTyping(nodeId)
+  }
+
   private async acquireTarget(nodeId: string, options: WakeOptions): Promise<WakeTarget> {
     const node = this.deps.db.getNode(nodeId)
     if (!node) return { ok: false, delivery: 'failed', reason: `Node not found: ${nodeId}` }
@@ -214,7 +223,7 @@ export class WakeDelivery {
       // or clear its issue; only explicit recovery actions (startNode / restartNode / fresh session) may.
       const receipt = await this.acquireTarget(target.id, { allowSessionIssue: false })
       const woke = this.checkTarget(target.id, receipt)
-      if (!woke.ok) {
+      if (!woke.ok && !this.shouldDeferToSubmit(target.id, woke.reason)) {
         db.setMessageDelivery(messageId, 'failed')
         return result('failed', woke.reason)
       }
@@ -262,8 +271,9 @@ export class WakeDelivery {
       return result('queued', outcome?.reason ?? 'user_typing', interruptOutcome)
     } catch (error) {
       db.setMessageDelivery(messageId, 'failed')
-      if (readRpcErrorFields(error).code === 'pasted_before_blocker') {
-        return result('failed', 'pasted_before_blocker', interrupt ? 'blocked' : undefined)
+      const code = readRpcErrorFields(error).code
+      if (code === 'pasted_before_blocker' || code === 'user_typing') {
+        return result('failed', code, interrupt ? 'blocked' : undefined)
       }
       return result('failed', errorMessage(error))
     }
