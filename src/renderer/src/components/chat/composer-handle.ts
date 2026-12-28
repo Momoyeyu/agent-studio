@@ -6,6 +6,7 @@ export interface ComposerEditorHandle {
   focus: () => void
   moveCaretToEnd: () => void
   insertReference: (target: ReferenceTarget) => void
+  insertText: (text: string, targetRange?: Range | null) => void
 }
 
 export interface HoveredChip {

@@ -124,9 +124,14 @@ const FROZEN_BRIDGE_MEMBERS = [
   'deleteReport',
   'markReportsRead',
   'onEvent',
+  'voiceGetState',
+  'voiceStart',
+  'voiceStop',
+  'voiceCancel',
+  'onVoiceState',
 ] as const
 
-const ON_MEMBERS = ['onNotificationNavigate', 'onOpenSettings', 'onEvent'] as const
+const ON_MEMBERS = ['onNotificationNavigate', 'onOpenSettings', 'onEvent', 'onVoiceState'] as const
 const VOID_SEND_MEMBERS = ['reportWindowFocus'] as const
 
 const createFakeBridgeApi = (platform: AgentStudioBridge['platform'] = 'darwin') => {
@@ -184,10 +189,10 @@ const createMinimalHostBridge = (
   },
 })
 
-describe('bridge 84-member parity & api.ts surface', () => {
-  it('exposes the exact 84-member AgentStudioBridge surface through StudioHostBridge', () => {
+describe('bridge 89-member parity & api.ts surface', () => {
+  it('exposes the exact 89-member AgentStudioBridge surface through StudioHostBridge', () => {
     expect(BRIDGE_TYPE_KEY_PARITY).toBe(true)
-    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(84)
+    expect(FROZEN_BRIDGE_MEMBERS).toHaveLength(89)
     const { bridgeApi } = createFakeBridgeApi('darwin')
     const bridge = createMinimalHostBridge(bridgeApi, 'darwin')
     expect(bridge.platform).toBe('darwin')
@@ -196,7 +201,7 @@ describe('bridge 84-member parity & api.ts surface', () => {
     expect(Object.keys(bridge.api).sort()).toEqual([...FROZEN_BRIDGE_MEMBERS].sort())
   })
 
-  it('composes the real bootstrapTauriBridge api (67 RPC + 4 WS + 13 host) to the exact 84 keys', async () => {
+  it('composes the real bootstrapTauriBridge api (67 RPC + 4 WS + 18 host) to the exact 89 keys', async () => {
     const host = createTauriHost(
       (async (command: string) =>
         command === 'host_get_kernel_info'

@@ -1,0 +1,37 @@
+// Tauri host IPC payloads are camelCase (unlike kernel SQLite/HTTP snake_case DTOs in types.ts).
+
+export type VoiceStatus = 'idle' | 'recording' | 'transcribing'
+
+export type VoiceErrorCode =
+  | 'permission-denied'
+  | 'no-input-device'
+  | 'model-missing'
+  | 'engine-failed'
+  | 'busy'
+
+export interface VoiceError {
+  code: VoiceErrorCode
+  message: string
+}
+
+export interface VoiceStartResult {
+  sessionId: string
+}
+
+export interface VoiceTranscript {
+  sessionId: string
+  text: string
+  /** Captured audio length in ms. */
+  durationMs: number
+  /** ASR decode wall time in ms (not live recording time; see `VoiceStateEvent.elapsedMs`). */
+  elapsedMs: number
+}
+
+export interface VoiceStateEvent {
+  sessionId: string | null
+  status: VoiceStatus
+  elapsedMs: number
+  /** Input RMS level in 0..1; 0 when not recording. */
+  level: number
+  error: VoiceError | null
+}

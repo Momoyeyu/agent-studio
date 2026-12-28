@@ -152,6 +152,7 @@ export const ChatComposer = memo(function ChatComposer({
           action={action}
           taskId={node.task_id}
           nodeId={node.id}
+          composerRef={composerRef}
           onPasteImage={() => void captureClipboardImage()}
           onSend={() => void send()}
         />
