@@ -1,6 +1,7 @@
 import type { ClipboardEvent, CompositionEvent, KeyboardEvent, MouseEvent, RefObject } from 'react'
 import type { ReferenceTarget } from '../../reference-tokens.ts'
 import { isImeComposingKey } from '../ime-guard.ts'
+import { isSendNowShortcut } from './composer-action.ts'
 import { snapSelectionOutOfChips } from './composer-chip-guard-dom.ts'
 import {
   copySelectionWithChips,
@@ -45,6 +46,7 @@ export interface RichComposerHandlerDeps {
   editable: boolean
   disabled: boolean
   canSend: boolean
+  canSendNow: boolean
   composingRef: RefObject<boolean>
   lastCompositionEndAtRef: RefObject<number | null>
   pickerOpen: boolean
@@ -66,6 +68,7 @@ export interface RichComposerHandlerDeps {
   refreshDisplays: (host: HTMLElement) => void
   onPasteImage: () => void
   onSend: () => void
+  onSendNow: () => void
 }
 
 const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerHandlerDeps) => {
@@ -103,6 +106,10 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
   }
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
+    if (deps.canSendNow && isSendNowShortcut(event)) {
+      deps.onSendNow()
+      return
+    }
     if (deps.canSend) deps.onSend()
   }
 }

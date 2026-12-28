@@ -1,4 +1,6 @@
-import type { AgentNode } from '../../../../shared/types.ts'
+import { type BusyDeliveryMode, resolveInterruptCapability } from '../../../../shared/interrupt.ts'
+import { PUBLIC_CLI_CAPABILITIES } from '../../../../shared/presets.ts'
+import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
 import { isImeComposingKey } from '../ime-guard.ts'
 
 export type ComposerPrimaryAction = 'send' | 'interrupt' | 'disabled'
@@ -9,31 +11,72 @@ export interface ComposerActionInput {
   interactionPending: boolean
   sending: boolean
   hasContent: boolean
+  preset?: CommandPreset | undefined
+  platform?: string | undefined
+}
+
+export interface ComposerSendNowState {
+  visible: boolean
+  mode: BusyDeliveryMode
+  tooltip: string
 }
 
 export interface ComposerActionState {
   primaryAction: ComposerPrimaryAction
   tooltip: string
   showRunningDot: boolean
+  sendNow: ComposerSendNowState
+}
+
+export const sendNowShortcutLabel = (platform?: string): string =>
+  platform === 'darwin' ? '⌘Enter' : 'Ctrl+Enter'
+
+export const isSendNowShortcut = (event: {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+}): boolean =>
+  event.key === 'Enter' && !event.shiftKey && !event.altKey && (event.metaKey || event.ctrlKey)
+
+/** Alias presets inherit capabilities from their root preset; unknown CLIs fall back to interrupt. */
+export const resolveSendNowMode = (preset?: CommandPreset): BusyDeliveryMode => {
+  const rootId = preset?.base_preset_id ?? preset?.id
+  const capabilities = rootId ? PUBLIC_CLI_CAPABILITIES[rootId] : undefined
+  return resolveInterruptCapability(capabilities).busy_delivery
+}
+
+const sendNowTooltip = (mode: BusyDeliveryMode, platform?: string): string => {
+  const shortcut = sendNowShortcutLabel(platform)
+  if (mode === 'steer') return `立即发送（${shortcut}）· 注入当前回合`
+  return `中断并发送（${shortcut}）`
 }
 
 export const resolveComposerAction = (input: ComposerActionInput): ComposerActionState => {
   const canInteract = input.isLive && !input.interactionPending
   const showRunningDot = canInteract && input.isRunning
+  const mode = resolveSendNowMode(input.preset)
+  const sendNow: ComposerSendNowState = {
+    visible: canInteract && input.isRunning && input.hasContent && !input.sending,
+    mode,
+    tooltip: sendNowTooltip(mode, input.platform),
+  }
   if (input.sending) {
-    return { primaryAction: 'disabled', tooltip: '发送', showRunningDot }
+    return { primaryAction: 'disabled', tooltip: '发送', showRunningDot, sendNow }
   }
   if (canInteract && input.hasContent) {
     return {
       primaryAction: 'send',
       tooltip: input.isRunning ? '发送（Enter）· Esc 中断当前回合' : '发送（Enter）',
       showRunningDot,
+      sendNow,
     }
   }
   if (canInteract && input.isRunning) {
-    return { primaryAction: 'interrupt', tooltip: '中断当前回合 (Esc)', showRunningDot }
+    return { primaryAction: 'interrupt', tooltip: '中断当前回合 (Esc)', showRunningDot, sendNow }
   }
-  return { primaryAction: 'disabled', tooltip: '发送', showRunningDot }
+  return { primaryAction: 'disabled', tooltip: '发送', showRunningDot, sendNow }
 }
 
 export const resolveComposerPlaceholder = (input: {

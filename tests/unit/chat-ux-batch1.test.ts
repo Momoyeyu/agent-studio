@@ -122,28 +122,42 @@ describe('composer single primary action button', () => {
   }
 
   it('resolves a single primary action for idle empty and idle with content', () => {
+    const hiddenSendNow = {
+      visible: false,
+      mode: 'interrupt',
+      tooltip: '中断并发送（Ctrl+Enter）',
+    }
     expect(resolveComposerAction(idle)).toEqual({
       primaryAction: 'disabled',
       tooltip: '发送',
       showRunningDot: false,
+      sendNow: hiddenSendNow,
     })
     expect(resolveComposerAction({ ...idle, hasContent: true })).toEqual({
       primaryAction: 'send',
       tooltip: '发送（Enter）',
       showRunningDot: false,
+      sendNow: hiddenSendNow,
     })
   })
 
   it('switches the same button between interrupt (running empty) and send (running with draft)', () => {
+    const hiddenSendNow = {
+      visible: false,
+      mode: 'interrupt',
+      tooltip: '中断并发送（Ctrl+Enter）',
+    }
     expect(resolveComposerAction({ ...idle, isRunning: true })).toEqual({
       primaryAction: 'interrupt',
       tooltip: '中断当前回合 (Esc)',
       showRunningDot: true,
+      sendNow: hiddenSendNow,
     })
     expect(resolveComposerAction({ ...idle, isRunning: true, hasContent: true })).toEqual({
       primaryAction: 'send',
       tooltip: '发送（Enter）· Esc 中断当前回合',
       showRunningDot: true,
+      sendNow: { ...hiddenSendNow, visible: true },
     })
     expect(
       resolveComposerAction({ ...idle, isRunning: true, hasContent: true, sending: true })
@@ -151,14 +165,21 @@ describe('composer single primary action button', () => {
       primaryAction: 'disabled',
       tooltip: '发送',
       showRunningDot: true,
+      sendNow: hiddenSendNow,
     })
   })
 
   it('disables the button when a takeover interaction is pending or the node is stopped', () => {
+    const hiddenSendNow = {
+      visible: false,
+      mode: 'interrupt',
+      tooltip: '中断并发送（Ctrl+Enter）',
+    }
     expect(resolveComposerAction({ ...idle, isRunning: true, interactionPending: true })).toEqual({
       primaryAction: 'disabled',
       tooltip: '发送',
       showRunningDot: false,
+      sendNow: hiddenSendNow,
     })
     expect(
       resolveComposerAction({ ...idle, isLive: false, isRunning: true, hasContent: true })
@@ -166,6 +187,7 @@ describe('composer single primary action button', () => {
       primaryAction: 'disabled',
       tooltip: '发送',
       showRunningDot: false,
+      sendNow: hiddenSendNow,
     })
   })
 

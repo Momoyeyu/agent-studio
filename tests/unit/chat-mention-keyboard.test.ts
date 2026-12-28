@@ -44,6 +44,7 @@ const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichCompose
   editable: true,
   disabled: false,
   canSend: true,
+  canSendNow: false,
   composingRef: { current: false },
   lastCompositionEndAtRef: { current: null },
   pickerOpen: false,
@@ -65,18 +66,28 @@ const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichCompose
   refreshDisplays: vi.fn(),
   onPasteImage: vi.fn(),
   onSend: vi.fn(),
+  onSendNow: vi.fn(),
   ...overrides,
 })
 
 const keyEvent = (
   key: string,
-  init: { shiftKey?: boolean; native?: Record<string, unknown> } = {}
+  init: {
+    shiftKey?: boolean
+    metaKey?: boolean
+    ctrlKey?: boolean
+    altKey?: boolean
+    native?: Record<string, unknown>
+  } = {}
 ) => {
   const preventDefault = vi.fn()
   const stopPropagation = vi.fn()
   const event = {
     key,
     shiftKey: init.shiftKey ?? false,
+    metaKey: init.metaKey ?? false,
+    ctrlKey: init.ctrlKey ?? false,
+    altKey: init.altKey ?? false,
     nativeEvent: { key, ...init.native },
     preventDefault,
     stopPropagation,

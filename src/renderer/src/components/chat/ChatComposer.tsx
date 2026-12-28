@@ -1,6 +1,7 @@
-import { memo, type RefObject } from 'react'
+import { memo, type RefObject, useState } from 'react'
 import { Button, useToast } from '@/ui'
 import type { AgentNode, CommandPreset } from '../../../../shared/types.ts'
+import { api } from '../../api.ts'
 import {
   discardFailedChatDraft,
   removeChatAttachment,
@@ -11,6 +12,7 @@ import {
 import { ChatComposerAttachments } from './ChatComposerAttachments.tsx'
 import { ChatComposerEditor } from './ChatComposerEditor.tsx'
 import { ComposerToolbar } from './ChatComposerToolbar.tsx'
+import { ComposerPtyDraftNotice } from './ComposerPtyDraftNotice.tsx'
 import { CHAT_COLUMN_CLASS } from './chat-layout.ts'
 import {
   resolveComposerAction,
@@ -75,6 +77,17 @@ export const ChatComposer = memo(function ChatComposer({
     failedDrafts,
   } = useChatComposerState(node.id)
   const toast = useToast()
+  const nodeId = node.id
+  const [blockedNodeId, setBlockedNodeId] = useState<string | null>(null)
+  const [lastNodeId, setLastNodeId] = useState(nodeId)
+  if (lastNodeId !== nodeId) {
+    setLastNodeId(nodeId)
+    setBlockedNodeId(null)
+  }
+  const ptyDraftBlocked = blockedNodeId === nodeId
+  const handlePtyDraftBlocked = (blocked: boolean) => {
+    setBlockedNodeId(blocked ? nodeId : null)
+  }
   const sessionIssue = Boolean(node.session_issue)
   const gate = resolveComposerGate({
     status: node.status,
@@ -88,13 +101,16 @@ export const ChatComposer = memo(function ChatComposer({
     interactionPending,
     sending: false,
     hasContent,
+    preset,
+    platform: api.platform,
   })
-  const { captureClipboardImage, mentionImage, send } = useChatComposerActions({
+  const { captureClipboardImage, mentionImage, send, sendNow } = useChatComposerActions({
     node,
     preset,
     projectRootDir,
     disabled: gate.disabled,
     composerRef,
+    onPtyDraftBlocked: handlePtyDraftBlocked,
   })
 
   const placeholder = resolveComposerPlaceholder({
@@ -112,6 +128,7 @@ export const ChatComposer = memo(function ChatComposer({
         drafts={failedDrafts}
         canRestore={!gate.disabled && !draft && attachments.length === 0}
       />
+      {ptyDraftBlocked ? <ComposerPtyDraftNotice onDismiss={() => setBlockedNodeId(null)} /> : null}
       <form
         onSubmit={(event) => {
           event.preventDefault()
@@ -142,10 +159,12 @@ export const ChatComposer = memo(function ChatComposer({
           readOnly={interactionPending}
           placeholder={placeholder}
           canSend={canSend}
+          canSendNow={action.sendNow.visible}
           composerRef={composerRef}
           onDraftChange={(next) => setChatDraft(node.id, next)}
           onPasteImage={() => void captureClipboardImage()}
           onSend={() => void send()}
+          onSendNow={() => void sendNow()}
         />
         <ComposerToolbar
           disabled={gate.disabled}
@@ -155,6 +174,7 @@ export const ChatComposer = memo(function ChatComposer({
           composerRef={composerRef}
           onPasteImage={() => void captureClipboardImage()}
           onSend={() => void send()}
+          onSendNow={() => void sendNow()}
         />
       </form>
     </div>

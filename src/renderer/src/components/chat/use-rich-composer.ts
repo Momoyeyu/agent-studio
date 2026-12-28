@@ -53,12 +53,14 @@ export interface UseRichComposerOptions {
   disabled: boolean
   readOnly: boolean
   canSend: boolean
+  canSendNow: boolean
   nativeFieldSizing: boolean
   hostRef: RefObject<HTMLDivElement | null>
   iconTemplatesRef: RefObject<HTMLDivElement | null>
   onDraftChange: (next: string) => void
   onPasteImage: () => void
   onSend: () => void
+  onSendNow: () => void
 }
 
 type HostRef = UseRichComposerOptions['hostRef']
@@ -306,6 +308,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     editable,
     disabled,
     canSend,
+    canSendNow: options.canSendNow,
     composingRef,
     lastCompositionEndAtRef,
     pickerOpen: picker.open,
@@ -327,6 +330,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     refreshDisplays: (host) => refreshChipDisplays(host, resolveDisplay),
     onPasteImage,
     onSend,
+    onSendNow: options.onSendNow,
   })
 
   return { editable, height, isEmpty, hovered, handle, picker, hostHandlers }
