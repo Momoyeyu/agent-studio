@@ -481,7 +481,8 @@ describe('tauri config invariants', () => {
     expect(existsSync(entitlementsPath)).toBe(true)
     const plist = readFileSync(entitlementsPath, 'utf8')
     expect(plist).toContain('<plist version="1.0">')
-    expect(plist).toMatch(/<dict\s*\/>/)
+    expect(plist).toContain('<key>com.apple.security.device.audio-input</key>')
+    expect(plist).toContain('<true/>')
   })
 
   it('keeps runtime and legal resources in the packaging-only overlay and ignores staging dirs', () => {

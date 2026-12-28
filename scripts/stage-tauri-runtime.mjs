@@ -16,6 +16,7 @@ import {
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { cachedFileState, SENSEVOICE_FILES, WINDOWS_VOICE_DLLS } from './fetch-voice-model.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const MIN_NODE_MAJOR = 24
@@ -298,6 +299,44 @@ const stageStaticAssets = (repoRoot, runtimeDir, channel) => {
   )
 }
 
+// Voice model files land in `runtime/voice/sensevoice/` (pinned, SHA-256-verified; see
+// scripts/fetch-voice-model.mjs). On Windows the linked sherpa-onnx/onnxruntime DLLs are
+// staged flat into `.tauri-staging/voice-dlls/`; package-tauri.mjs maps them beside
+// agent-studio.exe for NSIS and the portable zip (Windows resolves DLLs from the exe
+// directory). Staging is skipped unless the cache exists; AGENT_STUDIO_REQUIRE_VOICE=1
+// turns a missing cache into a hard packaging error.
+const stageVoiceModel = (repoRoot, runtimeDir, target, env) => {
+  const sensevoiceDir = join(repoRoot, '.voice-model', 'sensevoice')
+  if (!existsSync(sensevoiceDir)) {
+    if (env.AGENT_STUDIO_REQUIRE_VOICE?.trim() === '1') {
+      throw new Error('Voice model cache missing (run `node scripts/fetch-voice-model.mjs` first)')
+    }
+    return false
+  }
+  for (const file of SENSEVOICE_FILES) {
+    const { path, state } = cachedFileState(sensevoiceDir, file)
+    if (state !== 'ok') {
+      throw new Error(
+        `Voice model cache corrupt: ${file.name} (${state}); re-run scripts/fetch-voice-model.mjs`
+      )
+    }
+    copyFilePreservingMode(path, join(runtimeDir, 'voice', 'sensevoice', file.name))
+  }
+  if (target.platform === 'win32') {
+    const dllDir = join(repoRoot, '.voice-model', 'sherpa-onnx', 'win-x64-dll')
+    for (const file of WINDOWS_VOICE_DLLS) {
+      const { path, state } = cachedFileState(dllDir, file)
+      if (state !== 'ok') {
+        throw new Error(
+          `Voice DLL cache corrupt: ${file.name} (${state}); re-run scripts/fetch-voice-model.mjs --all`
+        )
+      }
+      copyFilePreservingMode(path, join(repoRoot, '.tauri-staging', 'voice-dlls', file.name))
+    }
+  }
+  return true
+}
+
 const stageBundledNode = (runtimeDir, target, env) => {
   const configured = env.AGENT_STUDIO_BUNDLE_NODE_BIN?.trim()
   const sourceBin = realpathSync(configured || process.execPath)
@@ -455,6 +494,7 @@ export const stageRuntime = ({
 } = {}) => {
   let runtimeDir = join(repoRoot, '.tauri-staging', 'runtime')
   let nodeVersion = null
+  let voiceStaged = false
   if (!checkOnly) {
     const buildInputs = assertBuildInputs(repoRoot)
     runtimeDir = cleanRuntimeDir(repoRoot)
@@ -462,10 +502,19 @@ export const stageRuntime = ({
     stageNodeModules(repoRoot, runtimeDir, target)
     stageStaticAssets(repoRoot, runtimeDir, channel)
     if (bundleNode) nodeVersion = stageBundledNode(runtimeDir, target, env)
+    voiceStaged = stageVoiceModel(repoRoot, runtimeDir, target, env)
   }
   const { files, bytes } = verifyRuntime({ runtimeDir, channel, target, bundleNode })
   if (checkOnly && bundleNode) nodeVersion = readStagedNodeVersion(runtimeDir, target)
-  return { channel, target: target.id, files, bytes, nodeBundled: bundleNode, nodeVersion }
+  return {
+    channel,
+    target: target.id,
+    files,
+    bytes,
+    nodeBundled: bundleNode,
+    nodeVersion,
+    voiceStaged,
+  }
 }
 
 const isMainModule = () =>
