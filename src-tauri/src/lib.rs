@@ -91,6 +91,7 @@ pub fn run() {
             commands::host_window_toggle_maximize,
             commands::host_window_close,
             commands::host_get_notification_permission,
+            commands::host_request_notification_permission,
             commands::host_voice_get_state,
             commands::host_voice_start,
             commands::host_voice_stop,

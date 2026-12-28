@@ -66,6 +66,10 @@ pub fn lock_buffer(buffer: &Mutex<CaptureBuffer>) -> MutexGuard<'_, CaptureBuffe
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+// Buffers below -45 dBFS RMS skip ASR entirely: above quiet-room mic noise (-60..-50 dBFS, which
+// SenseVoice hallucinates text on) and ~7 dB below quiet speech (~-38 dBFS).
+pub const MIN_SPEECH_LEVEL: f32 = 0.25;
+
 // Maps RMS loudness from -60..0 dBFS onto 0.0..=1.0 so room noise stays near zero and speech
 // drives the meter across its full range.
 pub fn normalize_rms(chunk: &[f32]) -> f32 {

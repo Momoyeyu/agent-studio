@@ -91,7 +91,11 @@ impl FakeCapture {
     }
 
     fn push_audio(&self, samples: usize) {
-        lock_buffer(&self.active_buffer()).push_samples(&vec![0.25_f32; samples]);
+        self.push_samples(&vec![0.25_f32; samples]);
+    }
+
+    fn push_samples(&self, samples: &[f32]) {
+        lock_buffer(&self.active_buffer()).push_samples(samples);
     }
 
     fn fill_to_cap(&self) {

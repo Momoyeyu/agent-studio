@@ -4,9 +4,14 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Wry};
-use tauri_plugin_notification::{NotificationExt, PermissionState};
+use tauri_plugin_notification::NotificationExt;
+#[cfg(not(target_os = "macos"))]
+use tauri_plugin_notification::PermissionState;
 
 use crate::window::{self, MAIN_WINDOW_LABEL};
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 pub const NOTIFICATION_NAVIGATE_EVENT: &str = "host://notification-navigate";
 const MAX_PENDING_CLICKS: usize = 32;
@@ -285,6 +290,13 @@ pub fn show(
     let _ = builder.show();
 }
 
+// Blocking (bounded wait on an OS callback on macOS): call from `spawn_blocking`, never the main thread.
+#[cfg(target_os = "macos")]
+pub fn permission(_app: &AppHandle<Wry>) -> &'static str {
+    macos::permission()
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn permission(app: &AppHandle<Wry>) -> &'static str {
     app.notification()
         .permission_state()
@@ -292,6 +304,20 @@ pub fn permission(app: &AppHandle<Wry>) -> &'static str {
         .unwrap_or("default")
 }
 
+#[cfg(target_os = "macos")]
+pub fn request_permission(_app: &AppHandle<Wry>) -> &'static str {
+    macos::request_permission()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn request_permission(app: &AppHandle<Wry>) -> &'static str {
+    app.notification()
+        .request_permission()
+        .map(map_permission_state)
+        .unwrap_or("default")
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn map_permission_state(state: PermissionState) -> &'static str {
     match state {
         PermissionState::Granted => "granted",

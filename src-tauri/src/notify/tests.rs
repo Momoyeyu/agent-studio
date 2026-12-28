@@ -339,6 +339,7 @@ fn queue_and_payload_store_are_bounded_fifo() {
     );
 }
 
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn maps_permission_states_to_web_values() {
     assert_eq!(map_permission_state(PermissionState::Granted), "granted");
@@ -348,4 +349,34 @@ fn maps_permission_states_to_web_values() {
         map_permission_state(PermissionState::PromptWithRationale),
         "default"
     );
+}
+
+#[cfg(target_os = "macos")]
+mod macos_permission {
+    use objc2_user_notifications::UNAuthorizationStatus;
+
+    use super::super::macos::{map_authorization_status, permission, request_permission};
+
+    #[test]
+    fn maps_authorization_status_to_web_values() {
+        let cases = [
+            (UNAuthorizationStatus::Authorized, "granted"),
+            (UNAuthorizationStatus::Provisional, "granted"),
+            (UNAuthorizationStatus::Ephemeral, "granted"),
+            (UNAuthorizationStatus::Denied, "denied"),
+            (UNAuthorizationStatus::NotDetermined, "default"),
+            (UNAuthorizationStatus(99), "default"),
+        ];
+        for (status, expected) in cases {
+            assert_eq!(map_authorization_status(status), expected, "{status:?}");
+        }
+    }
+
+    // `cargo test` runs unbundled: both calls must short-circuit before touching
+    // `UNUserNotificationCenter` (which would abort the process with an ObjC exception).
+    #[test]
+    fn unbundled_process_short_circuits_without_touching_notification_center() {
+        assert_eq!(permission(), "granted");
+        assert_eq!(request_permission(), "granted");
+    }
 }
