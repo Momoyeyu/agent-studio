@@ -20,6 +20,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 arboard = "3"
+cpal = "0.18.2"
 getrandom = "0.4"
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
@@ -38,7 +39,15 @@ url = "2"
 # before arboard::get_image() (arboard#256 SIGBUS risk on non-image pasteboards).
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard"] }
 
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+sherpa-onnx = "2.0.4"
+
+# Shared DLLs keep the ~944 MB static /MT onnxruntime.lib out of the Windows binary; CI bundles
+# onnxruntime*.dll + sherpa-onnx-c-api.dll next to agent-studio.exe.
+[target.'cfg(target_os = "windows")'.dependencies]
+sherpa-onnx = { version = "2.0.4", default-features = false, features = ["shared"] }
+
 [profile.release]
 lto = "thin"
 opt-level = "s"
-strip = "debuginfo"
+strip = "symbols"

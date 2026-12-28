@@ -2,9 +2,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, RunEvent, Window, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, RunEvent, Window, WindowEvent, Wry};
 
 use crate::kernel_proc::KernelManager;
+use crate::voice::VoiceManager;
 #[cfg(target_os = "macos")]
 use crate::window;
 
@@ -19,6 +20,14 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 
 pub fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
+}
+
+// Releases any live microphone stream on quit or window close so the OS mic indicator never
+// stays lit after the composer goes away.
+fn release_microphone(app: &AppHandle<Wry>) {
+    if let Some(voice) = app.try_state::<Arc<VoiceManager>>() {
+        voice.shutdown();
+    }
 }
 
 #[derive(Default)]
@@ -38,6 +47,7 @@ impl QuitState {
             return;
         }
         QUITTING.store(true, Ordering::SeqCst);
+        release_microphone(app);
         let watchdog_app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(QUIT_BUDGET);
@@ -76,6 +86,7 @@ pub fn handle_run_event(
         // Last resort for Dock Quit / OS logout paths that bypass `ExitRequested`.
         RunEvent::Exit if !quit.has_started() => {
             QUITTING.store(true, Ordering::SeqCst);
+            release_microphone(app);
             kernel.stop(Instant::now() + LAST_RESORT_STOP_BUDGET);
         }
         _ => {}
@@ -84,13 +95,19 @@ pub fn handle_run_event(
 
 // macOS red-button close hides the window so the WebView (and renderer-resident notification
 // controller) stays alive in the Dock; Windows/Linux close the last window into the quit flow.
+// Both release any live microphone stream first.
 #[cfg(target_os = "macos")]
 pub fn handle_window_event(window: &Window<Wry>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
+        release_microphone(window.app_handle());
         api.prevent_close();
         let _ = window.hide();
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn handle_window_event(_window: &Window<Wry>, _event: &WindowEvent) {}
+pub fn handle_window_event(window: &Window<Wry>, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { .. } = event {
+        release_microphone(window.app_handle());
+    }
+}

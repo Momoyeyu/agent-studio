@@ -12,6 +12,7 @@ pub mod notify;
 pub mod process_util;
 pub mod quit;
 pub mod release_channel;
+pub mod voice;
 pub mod window;
 
 #[cfg(any(debug_assertions, feature = "kernel-smoke"))]
@@ -29,6 +30,7 @@ use kernel_proc::{
 use notify::ClickQueue;
 use quit::QuitState;
 use release_channel::ReleaseIdentity;
+use voice::{VoiceManager, VOICE_STATE_EVENT};
 
 pub fn run() {
     #[cfg(not(debug_assertions))]
@@ -40,9 +42,11 @@ pub fn run() {
     }
     let identity = ReleaseIdentity::current();
     let kernel = Arc::new(KernelManager::new());
+    let voice = Arc::new(VoiceManager::default());
     let quit_state = Arc::new(QuitState::default());
     let click_queue = Arc::new(ClickQueue::default());
     let setup_kernel = Arc::clone(&kernel);
+    let setup_voice = Arc::clone(&voice);
     let setup_identity = identity.clone();
     let setup_clicks = Arc::clone(&click_queue);
     let menu_kernel = Arc::clone(&kernel);
@@ -66,6 +70,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(identity)
         .manage(Arc::clone(&kernel))
+        .manage(voice)
         .manage(click_queue)
         .manage(BadgePresenter::default())
         .invoke_handler(tauri::generate_handler![
@@ -86,6 +91,10 @@ pub fn run() {
             commands::host_window_toggle_maximize,
             commands::host_window_close,
             commands::host_get_notification_permission,
+            commands::host_voice_get_state,
+            commands::host_voice_start,
+            commands::host_voice_stop,
+            commands::host_voice_cancel,
         ])
         .on_menu_event(move |app, event| {
             menu::handle_event(app, event.id().as_ref(), &menu_kernel, &menu_quit);
@@ -101,6 +110,11 @@ pub fn run() {
                 .resource_dir()
                 .ok()
                 .map(process_util::simplify_verbatim_path);
+            setup_voice.set_resource_dir(resource_dir.clone());
+            let voice_app = handle.clone();
+            setup_voice.set_event_sink(Arc::new(move |event| {
+                let _ = voice_app.emit_to(window::MAIN_WINDOW_LABEL, VOICE_STATE_EVENT, event);
+            }));
             let event_app = handle.clone();
             setup_kernel.set_event_sink(Arc::new(move |event| match event {
                 KernelEvent::Restarted => {

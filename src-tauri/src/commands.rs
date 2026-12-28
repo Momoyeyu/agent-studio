@@ -16,6 +16,7 @@ use crate::external_url::{
 use crate::kernel_proc::{KernelBootConfig, KernelError, KernelInfo, KernelManager};
 use crate::notify::{self, ClickQueue};
 use crate::release_channel::{build_app_info, AppInfo, ReleaseIdentity};
+use crate::voice::{VoiceError, VoiceManager, VoiceStartResult, VoiceStateEvent, VoiceTranscript};
 use crate::window::MAIN_WINDOW_LABEL;
 
 const DEFAULT_PICK_DIRECTORY_TITLE: &str = "Choose project directory";
@@ -393,6 +394,58 @@ pub fn host_get_notification_permission(
         return "default".to_string();
     }
     notify::permission(&app).to_string()
+}
+
+#[tauri::command]
+pub fn host_voice_get_state(
+    webview: WebviewWindow<Wry>,
+    voice: State<'_, Arc<VoiceManager>>,
+) -> Result<VoiceStateEvent, VoiceError> {
+    if !is_main_window(&webview) {
+        return Err(VoiceError::engine_failed("Untrusted IPC sender"));
+    }
+    Ok(voice.state())
+}
+
+#[tauri::command]
+pub async fn host_voice_start(
+    webview: WebviewWindow<Wry>,
+    voice: State<'_, Arc<VoiceManager>>,
+) -> Result<VoiceStartResult, VoiceError> {
+    if !is_main_window(&webview) {
+        return Err(VoiceError::engine_failed("Untrusted IPC sender"));
+    }
+    let voice = Arc::clone(&voice);
+    tauri::async_runtime::spawn_blocking(move || voice.start())
+        .await
+        .map_err(|error| VoiceError::engine_failed(format!("Voice start task failed: {error}")))?
+}
+
+#[tauri::command]
+pub async fn host_voice_stop(
+    webview: WebviewWindow<Wry>,
+    voice: State<'_, Arc<VoiceManager>>,
+    session_id: String,
+) -> Result<VoiceTranscript, VoiceError> {
+    if !is_main_window(&webview) {
+        return Err(VoiceError::engine_failed("Untrusted IPC sender"));
+    }
+    let voice = Arc::clone(&voice);
+    tauri::async_runtime::spawn_blocking(move || voice.stop(&session_id))
+        .await
+        .map_err(|error| VoiceError::engine_failed(format!("Voice stop task failed: {error}")))?
+}
+
+#[tauri::command]
+pub fn host_voice_cancel(
+    webview: WebviewWindow<Wry>,
+    voice: State<'_, Arc<VoiceManager>>,
+    session_id: String,
+) -> Result<(), VoiceError> {
+    if !is_main_window(&webview) {
+        return Err(VoiceError::engine_failed("Untrusted IPC sender"));
+    }
+    voice.cancel(&session_id)
 }
 
 #[cfg(test)]
