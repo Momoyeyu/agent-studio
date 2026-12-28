@@ -37,6 +37,7 @@ import {
 } from './composer-dom.ts'
 import type { ComposerEditorHandle, HoveredChip } from './composer-handle.ts'
 import { applyComposerHighlights, clearComposerHighlights } from './composer-highlights.ts'
+import { insertTextAtSavedCaret } from './composer-insert-text.ts'
 import { measureComposerHeight } from './composer-preview.ts'
 import {
   buildRichComposerHandlers,
@@ -213,6 +214,16 @@ const useComposerHandle = (
     [closePicker, editable, hostRef, insertSegments]
   )
 
+  const insertText = useCallback(
+    (text: string, targetRange?: Range | null) => {
+      const host = hostRef.current
+      if (!host || !editable) return
+      insertTextAtSavedCaret(host, text, targetRange, insertSegments)
+      closePicker()
+    },
+    [closePicker, editable, hostRef, insertSegments]
+  )
+
   return useMemo(
     () => ({
       getElement: () => hostRef.current,
@@ -222,8 +233,9 @@ const useComposerHandle = (
         if (host) placeCaretAtEnd(host)
       },
       insertReference,
+      insertText,
     }),
-    [hostRef, insertReference]
+    [hostRef, insertReference, insertText]
   )
 }
 

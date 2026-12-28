@@ -682,7 +682,7 @@ describe('kernel WebSocket client', () => {
     transport.dispose()
   })
 
-  it('composes with the 13 host members into the exact 84-member AgentStudioBridge surface', () => {
+  it('composes with the 18 host members into the exact 89-member AgentStudioBridge surface', () => {
     const { transport } = createHarness()
     const hostMembers: Pick<
       AgentStudioBridge,
@@ -699,6 +699,11 @@ describe('kernel WebSocket client', () => {
       | 'reportWindowFocus'
       | 'onOpenSettings'
       | 'onNotificationNavigate'
+      | 'voiceGetState'
+      | 'voiceStart'
+      | 'voiceStop'
+      | 'voiceCancel'
+      | 'onVoiceState'
     > = {
       platform: 'darwin',
       getAppInfo: vi.fn(),
@@ -713,9 +718,14 @@ describe('kernel WebSocket client', () => {
       reportWindowFocus: vi.fn(),
       onOpenSettings: vi.fn(),
       onNotificationNavigate: vi.fn(),
+      voiceGetState: vi.fn(),
+      voiceStart: vi.fn(),
+      voiceStop: vi.fn(),
+      voiceCancel: vi.fn(),
+      onVoiceState: vi.fn(),
     }
     const composed = { ...transport.api, ...hostMembers }
-    expect(Object.keys(composed)).toHaveLength(84)
+    expect(Object.keys(composed)).toHaveLength(89)
     transport.dispose()
   })
 })

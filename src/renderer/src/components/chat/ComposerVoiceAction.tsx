@@ -1,0 +1,88 @@
+import { Loader2, Mic, X } from 'lucide-react'
+import { memo, type RefObject } from 'react'
+import { cn, IconButton } from '@/ui'
+import type { ComposerEditorHandle } from './composer-handle.ts'
+import { useVoiceInput } from './use-voice-input.ts'
+import { formatVoiceElapsed, type VoiceInputPhase } from './voice-input-controller.ts'
+
+const VOICE_TOOLTIP: Record<VoiceInputPhase, string> = {
+  idle: '语音输入',
+  starting: '语音输入',
+  recording: '停止录音',
+  transcribing: '正在识别…',
+}
+
+const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number }) => {
+  const clamped = Math.min(1, Math.max(0, level))
+  return (
+    <span
+      data-testid="composer-voice-timer"
+      role="status"
+      aria-label="正在录音"
+      className="flex h-6 items-center gap-1.5 rounded-full bg-danger-soft px-2 text-[12px] font-medium tabular-nums text-danger"
+    >
+      <span
+        aria-hidden="true"
+        className="h-1.5 w-1.5 rounded-full bg-danger motion-safe:animate-pulse"
+        style={{ opacity: 0.4 + clamped * 0.6 }}
+      />
+      {formatVoiceElapsed(elapsedMs)}
+    </span>
+  )
+}
+
+/**
+ * Mic toggle plus recording timer and cancel affordance. Isolated from `ChatComposer` so the ~10 Hz
+ * `host://voice-state` level/elapsed updates re-render only this control, never the timeline.
+ */
+export const ComposerVoiceAction = memo(function ComposerVoiceAction({
+  nodeId,
+  disabled,
+  composerRef,
+}: {
+  nodeId: string
+  disabled: boolean
+  composerRef: RefObject<ComposerEditorHandle | null>
+}) {
+  const { phase, elapsedMs, level, toggle, cancel } = useVoiceInput({
+    nodeId,
+    disabled,
+    composerRef,
+  })
+  const isRecording = phase === 'recording'
+  const tooltip = VOICE_TOOLTIP[phase]
+
+  return (
+    <div className="flex items-center gap-1.5">
+      {isRecording ? (
+        <>
+          <RecordingPill elapsedMs={elapsedMs} level={level} />
+          <IconButton
+            size="xs"
+            data-testid="composer-voice-cancel"
+            tooltip="取消录音"
+            aria-label="取消录音"
+            onClick={cancel}
+          >
+            <X />
+          </IconButton>
+        </>
+      ) : null}
+      <IconButton
+        size="sm"
+        data-testid="composer-voice-action"
+        data-voice-state={phase}
+        tooltip={tooltip}
+        aria-label={tooltip}
+        disabled={disabled || phase === 'starting' || phase === 'transcribing'}
+        onClick={toggle}
+        className={cn(
+          isRecording &&
+            'bg-danger-soft text-danger hover:bg-danger-soft hover:text-danger active:bg-danger-soft'
+        )}
+      >
+        {phase === 'transcribing' ? <Loader2 className="motion-safe:animate-spin" /> : <Mic />}
+      </IconButton>
+    </div>
+  )
+})

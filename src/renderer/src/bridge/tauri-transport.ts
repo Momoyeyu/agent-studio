@@ -220,6 +220,24 @@ const createKernelGuardian = () => {
   }
 }
 
+// Tauri's `listen()` resolves asynchronously; unsubscribing before it settles must still unlisten.
+const subscribeAsync = (register: () => Promise<Unsubscribe>): Unsubscribe => {
+  let active = true
+  let unlisten: Unsubscribe | null = null
+  void register().then(
+    (stop) => {
+      if (!active) stop()
+      else unlisten = stop
+    },
+    () => undefined
+  )
+  return () => {
+    active = false
+    unlisten?.()
+    unlisten = null
+  }
+}
+
 const createStudioHostBridge = (deps: {
   host: TauriHost
   kernel: KernelTransport
@@ -246,6 +264,11 @@ const createStudioHostBridge = (deps: {
       reportWindowFocus: focus.report,
       onOpenSettings: (callback) => channels.openSettings.subscribe(() => callback()),
       onNotificationNavigate: (callback) => channels.navigate.subscribe(callback),
+      voiceGetState: () => host.voiceGetState(),
+      voiceStart: () => host.voiceStart(),
+      voiceStop: (sessionId) => host.voiceStop(sessionId),
+      voiceCancel: (sessionId) => host.voiceCancel(sessionId),
+      onVoiceState: (callback) => subscribeAsync(() => host.listenVoiceState(callback)),
     },
     notifications: {
       showNotification: (request) => host.showNotification(request),

@@ -34,6 +34,7 @@ export {
   type NotificationPermissionState,
   normalizeNotificationClick,
   parseKernelBootError,
+  parseVoiceError,
   type TauriHost,
 } from './tauri-host.ts'
 export {

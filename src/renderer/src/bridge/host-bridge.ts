@@ -53,6 +53,7 @@ import type {
   UserReport,
   WorktreeInspectResult,
 } from '../../../shared/types.ts'
+import type { VoiceStartResult, VoiceStateEvent, VoiceTranscript } from '../../../shared/voice.ts'
 
 /** Sync host platform exposed to renderer code (matches `api.platform` on supported desktop OSes). */
 export type HostPlatform = 'darwin' | 'win32' | 'linux'
@@ -201,6 +202,11 @@ export interface AgentStudioBridge {
   deleteReport: (reportId: string) => Promise<void>
   markReportsRead: (taskId: string, readAt?: number) => Promise<void>
   onEvent: (callback: (event: StudioEvent) => void) => Unsubscribe
+  voiceGetState: () => Promise<VoiceStateEvent>
+  voiceStart: () => Promise<VoiceStartResult>
+  voiceStop: (sessionId: string) => Promise<VoiceTranscript>
+  voiceCancel: (sessionId: string) => Promise<void>
+  onVoiceState: (callback: (event: VoiceStateEvent) => void) => Unsubscribe
 }
 
 export interface HostNotificationRequest {

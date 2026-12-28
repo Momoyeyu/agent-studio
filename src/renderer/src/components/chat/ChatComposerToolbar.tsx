@@ -1,7 +1,10 @@
 import { ArrowUp, ImagePlus, Square } from 'lucide-react'
+import type { RefObject } from 'react'
 import { cn, IconButton } from '@/ui'
 import { api } from '../../api.ts'
+import { ComposerVoiceAction } from './ComposerVoiceAction.tsx'
 import type { ComposerActionState } from './composer-action.ts'
+import type { ComposerEditorHandle } from './composer-handle.ts'
 
 const PrimaryActionIcon = ({
   primaryAction,
@@ -19,6 +22,7 @@ export const ComposerToolbar = ({
   action,
   taskId,
   nodeId,
+  composerRef,
   onPasteImage,
   onSend,
 }: {
@@ -26,6 +30,7 @@ export const ComposerToolbar = ({
   action: ComposerActionState
   taskId: string
   nodeId: string
+  composerRef: RefObject<ComposerEditorHandle | null>
   onPasteImage: () => void
   onSend: () => void
 }) => {
@@ -62,26 +67,29 @@ export const ComposerToolbar = ({
           )}
         </span>
       </div>
-      <IconButton
-        size="sm"
-        data-testid="composer-primary-action"
-        data-action={action.primaryAction}
-        tooltip={action.tooltip}
-        aria-label={action.tooltip}
-        disabled={action.primaryAction === 'disabled'}
-        onClick={handlePrimaryClick}
-        className={cn(
-          'h-8 w-8 rounded-full',
-          action.primaryAction === 'send' &&
-            'bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink active:bg-accent-hover',
-          action.primaryAction === 'interrupt' &&
-            'bg-fill-2 text-danger hover:bg-danger-soft hover:text-danger active:bg-danger-soft [&_svg]:h-3 [&_svg]:w-3',
-          action.primaryAction === 'disabled' &&
-            'bg-fill-2 text-faint opacity-40 hover:bg-fill-2 hover:text-faint active:bg-fill-2'
-        )}
-      >
-        <PrimaryActionIcon primaryAction={action.primaryAction} />
-      </IconButton>
+      <div className="flex items-center gap-2">
+        <ComposerVoiceAction nodeId={nodeId} disabled={disabled} composerRef={composerRef} />
+        <IconButton
+          size="sm"
+          data-testid="composer-primary-action"
+          data-action={action.primaryAction}
+          tooltip={action.tooltip}
+          aria-label={action.tooltip}
+          disabled={action.primaryAction === 'disabled'}
+          onClick={handlePrimaryClick}
+          className={cn(
+            'h-8 w-8 rounded-full',
+            action.primaryAction === 'send' &&
+              'bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink active:bg-accent-hover',
+            action.primaryAction === 'interrupt' &&
+              'bg-fill-2 text-danger hover:bg-danger-soft hover:text-danger active:bg-danger-soft [&_svg]:h-3 [&_svg]:w-3',
+            action.primaryAction === 'disabled' &&
+              'bg-fill-2 text-faint opacity-40 hover:bg-fill-2 hover:text-faint active:bg-fill-2'
+          )}
+        >
+          <PrimaryActionIcon primaryAction={action.primaryAction} />
+        </IconButton>
+      </div>
     </div>
   )
 }

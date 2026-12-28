@@ -6,6 +6,9 @@ import type {
   NotificationNavigatePayload,
 } from '../../../shared/types.ts'
 import type { HostNotificationClick, HostNotificationRequest } from './host-bridge.ts'
+import { createVoiceCommands, listenVoiceState } from './tauri-voice.ts'
+
+export { parseVoiceError } from './tauri-voice.ts'
 
 export type TauriInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
 export type TauriEventListen = <T>(
@@ -202,6 +205,7 @@ const createHostEventListeners = (listen: TauriEventListen) => ({
     listen<unknown>('host://kernel-error', (event) => handler(parseKernelBootError(event.payload))),
   listenKernelRestarted: (handler: () => void) =>
     listen<unknown>('host://kernel-restarted', () => handler()),
+  listenVoiceState: listenVoiceState(listen),
 })
 
 export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) => ({
@@ -275,6 +279,7 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
     }
   },
   ...createShellHostCommands(invoke),
+  ...createVoiceCommands(invoke),
   getNotificationPermission: async (): Promise<NotificationPermissionState> => {
     try {
       return normalizePermission(await invoke<unknown>('host_get_notification_permission'))
