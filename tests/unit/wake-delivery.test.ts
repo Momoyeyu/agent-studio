@@ -7,6 +7,7 @@ import {
 import { PtyLifecycle } from '../../src/kernel/pty-lifecycle.ts'
 import { PtyManager } from '../../src/kernel/pty-manager.ts'
 import type { LiveNode } from '../../src/kernel/pty-types.ts'
+import { StudioRpcError } from '../../src/kernel/rpc-error.ts'
 import {
   DisconnectRecovery,
   WakeDelivery,
@@ -114,6 +115,7 @@ const makePty = (db: StudioDb) => {
     }),
     writeInput: vi.fn(),
     appendNotice: vi.fn(),
+    isUserTyping: vi.fn(() => false),
     waitUntilReadyForRecovery: vi.fn(async () => ({ ready: true, incarnation: 1 })),
   }
   return { pty, live, statusAtStart }
@@ -300,6 +302,65 @@ describe('WakeDelivery on-demand lifecycle', () => {
     expect(pty2.submitPrompt).not.toHaveBeenCalled()
     const messages = db.listMessages('t-1', worker.id)
     expect(messages.every((m) => m.delivery === 'failed')).toBe(true)
+  })
+
+  it('hands a live starting node to submitPrompt when readiness ends on user input or a draft-hidden prompt', async () => {
+    const db = newDb()
+    const { worker } = seed(db)
+
+    const typedDuringWait = makePty(db)
+    typedDuringWait.live.set(worker.id, { status: 'starting', incarnation: 1 })
+    typedDuringWait.pty.waitUntilReadyForRecovery = vi.fn(async () => ({
+      ready: false,
+      reason: 'user_input' as const,
+      incarnation: 1,
+    }))
+    const typedResult = await sendVia(
+      db,
+      makeDelivery(db, typedDuringWait.pty).delivery,
+      worker,
+      null,
+      'user'
+    )
+    expect(typedResult).toMatchObject({ delivery: 'delivered' })
+    expect(typedDuringWait.pty.submitPrompt).toHaveBeenCalledTimes(1)
+
+    const draftHiddenPrompt = makePty(db)
+    draftHiddenPrompt.live.set(worker.id, { status: 'starting', incarnation: 1 })
+    draftHiddenPrompt.pty.waitUntilReadyForRecovery = vi.fn(async () => ({
+      ready: false,
+      reason: 'timeout' as const,
+      incarnation: 1,
+    }))
+    draftHiddenPrompt.pty.isUserTyping = vi.fn(() => true)
+    draftHiddenPrompt.pty.submitPrompt = vi.fn(async () => {
+      throw new StudioRpcError('终端有未发送的输入，请先发送或清空终端草稿', {
+        code: 'user_typing',
+      })
+    })
+    const draftResult = await sendVia(
+      db,
+      makeDelivery(db, draftHiddenPrompt.pty).delivery,
+      worker,
+      null,
+      'user'
+    )
+    expect(draftResult).toMatchObject({ delivery: 'failed', reason: 'user_typing' })
+    expect(draftHiddenPrompt.pty.submitPrompt).toHaveBeenCalledTimes(1)
+    expect(db.listMessages('t-1', worker.id).at(-1)?.delivery).toBe('failed')
+  })
+
+  it('still fails a cold wake on user_input because no live node owns the draft', async () => {
+    const db = newDb()
+    const { worker } = seed(db)
+    const { pty, live } = makePty(db)
+    pty.waitUntilReadyForRecovery = vi.fn(async () => {
+      live.delete(worker.id)
+      return { ready: false, reason: 'user_input' as const, incarnation: 1 }
+    })
+    const result = await sendVia(db, makeDelivery(db, pty).delivery, worker, null, 'user')
+    expect(result).toMatchObject({ delivery: 'failed', reason: 'user_input' })
+    expect(pty.submitPrompt).not.toHaveBeenCalled()
   })
 
   it('CUA sleep preserves session_id, open segment, and user_stopped=0', async () => {

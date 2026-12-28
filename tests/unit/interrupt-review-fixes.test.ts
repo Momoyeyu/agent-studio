@@ -401,7 +401,9 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     drafts.scheduleRestore(liveNode)
     await vi.advanceTimersByTimeAsync(2000)
     expect(await input.submitPrompt(nodeId, 'ordinary')).toBe('queued')
-    expect(await input.submitPrompt(nodeId, 'direct', { direct: true })).toBe('queued')
+    await expect(input.submitPrompt(nodeId, 'direct', { direct: true })).rejects.toMatchObject({
+      code: 'user_typing',
+    })
     expect(await input.submitPrompt(nodeId, 'urgent', { interrupt: true })).toBe('queued')
     await expect(input.sendKeys(nodeId, { keys: ['enter'] })).rejects.toThrow(/输入中/)
     expect(written).toEqual(['\x1b[200~restore without submitting\x1b[201~'])
@@ -676,6 +678,46 @@ describe('0.8.1 kernel review Stream A regressions', () => {
     await renderScreen(CLAUDE_IDLE)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(written).toEqual([expect.stringContaining('urgent with menu open'), '\r'])
+  })
+
+  it('#4 fails a human urgent Chat send fast while a screen-only slash draft remains in the composer', async () => {
+    const { db, pty, service, task, worker, written, renderScreen } =
+      await createPtyHarness('claude')
+    await renderScreen(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(pty.liveNodes.get(worker.id)?.status).toBe('idle')
+    await renderScreen(CLAUDE_SLASH_MENU)
+    const live = pty.liveNodes.get(worker.id)!
+    live.activeOutputChars = 0
+    live.status = 'idle'
+    db.updateNode(worker.id, { status: 'idle' })
+    await vi.advanceTimersByTimeAsync(1500)
+    // The tracker saw no keystrokes, so only the visible screen draft can block the send.
+    expect(live.promptDraft).toBe('')
+    expect(live.userDraftChars).toBe(0)
+
+    const startedAt = Date.now()
+    const pending = service.send({
+      task_id: task.id,
+      from_node_id: null,
+      kind: 'user',
+      targets: [worker.id],
+      body: 'human urgent with menu open',
+      interrupt: true,
+    })
+    await vi.advanceTimersByTimeAsync(600)
+    const result = await pending
+    expect(result[0]).toMatchObject({
+      delivery: 'failed',
+      interrupt: 'blocked',
+      reason: 'user_typing',
+    })
+    expect(Date.now() - startedAt).toBeLessThan(1000)
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(db.listMessages(task.id, worker.id)[0]?.delivery).toBe('failed')
+    await renderScreen(CLAUDE_IDLE)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(written).toEqual([])
   })
 
   it('#4 pure studio interrupt returns already_idle without Esc on an idle slash autocomplete', async () => {

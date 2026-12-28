@@ -32,10 +32,14 @@ import {
   QUIET_SETTLE_MS,
   syncComposingWatchdog,
 } from './pty-types.ts'
+import { readRpcErrorFields, userTypingError } from './rpc-error.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
 const RUNNING_TURN_SETTLE_MS = 300
+
+const isUserTypingError = (error: unknown): boolean =>
+  readRpcErrorFields(error).code === 'user_typing'
 
 // A running turn can flash a ready-looking frame during spinner redraws (e.g. Kimi switching
 // between its moon spinner and a tool box); require readiness to hold briefly so ordinary sends
@@ -233,11 +237,9 @@ export class PtyInputController {
 
     return writer.enqueue(async (queuedEpoch) => {
       if (!isActive()) throw new Error('Agent is not running; start it first')
-      if (
-        hasProtectedInput(liveNode) ||
-        liveNode.deferredPrompts.length ||
-        liveNode.flushingDeferred
-      ) {
+      const isProtected = hasProtectedInput(liveNode)
+      if (isProtected && submitOptions.direct) throw userTypingError()
+      if (isProtected || liveNode.deferredPrompts.length || liveNode.flushingDeferred) {
         return defer('user_typing', 80)
       }
 
@@ -282,14 +284,17 @@ export class PtyInputController {
             submitOptions.onFailed?.(pastedBeforeBlockerError())
             return 'queued'
           }
-          if (hasProtectedInput(liveNode)) return defer('user_typing', null)
+          if (hasProtectedInput(liveNode)) {
+            if (submitOptions.direct) throw userTypingError()
+            return defer('user_typing', null)
+          }
           if (!submitOptions.strictReady) return defer('interaction_blocked', 500)
           submitOptions.onBlockerChange?.(result.blockedBy)
           if (attempt === maxAttempts - 1) throw new Error(result.blockedBy)
         }
         throw new Error('等待终端就绪超时')
       } catch (error) {
-        if (partialPaste || !isActive()) throw error
+        if (partialPaste || !isActive() || isUserTypingError(error)) throw error
         if (error instanceof PromptWaitPreemptedError)
           return defer('preempted', FLUSH_AFTER_SUBMIT_MS)
         if (!submitOptions.strictReady && writer.currentBlocker()) {
