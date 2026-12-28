@@ -136,6 +136,9 @@ export const normalizeNotificationClick = (raw: unknown): HostNotificationClick 
 const normalizePermission = (value: unknown): NotificationPermissionState =>
   value === 'granted' || value === 'denied' ? value : 'default'
 
+const webNotificationPermission = (): NotificationPermissionState =>
+  normalizePermission(typeof window !== 'undefined' ? window.Notification?.permission : undefined)
+
 const swallow = (promise: Promise<unknown>): void => {
   void promise.catch(() => undefined)
 }
@@ -284,9 +287,14 @@ export const createTauriHost = (invoke: TauriInvoke, listen: TauriEventListen) =
     try {
       return normalizePermission(await invoke<unknown>('host_get_notification_permission'))
     } catch {
-      return normalizePermission(
-        typeof window !== 'undefined' ? window.Notification?.permission : undefined
-      )
+      return webNotificationPermission()
+    }
+  },
+  requestNotificationPermission: async (): Promise<NotificationPermissionState> => {
+    try {
+      return normalizePermission(await invoke<unknown>('host_request_notification_permission'))
+    } catch {
+      return webNotificationPermission()
     }
   },
   ...createHostEventListeners(listen),

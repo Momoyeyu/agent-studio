@@ -231,6 +231,7 @@ describe('tauri-host command wrappers & boot error parsing', () => {
       if (command === 'host_pick_directory') return { canceled: false, path: null }
       if (command === 'host_open_external') return true
       if (command === 'host_get_notification_permission') return 'denied'
+      if (command === 'host_request_notification_permission') return 'granted'
       if (command === 'host_preview_clipboard_image') throw new Error('missing')
       return undefined
     })
@@ -265,6 +266,7 @@ describe('tauri-host command wrappers & boot error parsing', () => {
     h.host.windowToggleMaximize()
     h.host.windowClose()
     expect(await h.host.getNotificationPermission()).toBe('denied')
+    expect(await h.host.requestNotificationPermission()).toBe('granted')
 
     const byCmd = new Map(h.calls.map((c) => [c.command, c.args]))
     expect(byCmd.get('host_pick_directory')).toEqual({ title: null, defaultPath: '/synthetic' })
@@ -301,6 +303,40 @@ describe('tauri-host command wrappers & boot error parsing', () => {
       'host_window_close',
     ]) {
       expect(byCmd.has(cmd)).toBe(true)
+    }
+    expect(
+      h.calls.find((c) => c.command === 'host_request_notification_permission')?.args
+    ).toBeUndefined()
+  })
+
+  it('normalizes host_request_notification_permission results and falls back on invoke failure', async () => {
+    for (const [raw, expected] of [
+      ['granted', 'granted'],
+      ['denied', 'denied'],
+      ['default', 'default'],
+      ['not-determined', 'default'],
+      [null, 'default'],
+      [42, 'default'],
+      [{ status: 'granted' }, 'default'],
+    ] as const) {
+      const h = createHostHarness(() => raw)
+      expect(await h.host.requestNotificationPermission()).toBe(expected)
+      expect(h.calls).toEqual([
+        { command: 'host_request_notification_permission', args: undefined },
+      ])
+    }
+
+    const failing = createHostHarness(() => {
+      throw new Error('host unavailable')
+    })
+    expect(await failing.host.requestNotificationPermission()).toBe('default')
+
+    vi.stubGlobal('window', { Notification: { permission: 'denied' } })
+    try {
+      expect(await failing.host.requestNotificationPermission()).toBe('denied')
+      expect(await failing.host.getNotificationPermission()).toBe('denied')
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 

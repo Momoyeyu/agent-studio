@@ -12,7 +12,7 @@ export const DEFAULT_UI_SETTINGS: UiSettings = {
   star_card_state: 'pending',
   desktop_notifications: true,
   dock_badge: true,
-  notify_on_user_report: false,
+  notify_on_user_report: true,
   default_node_view: 'terminal',
 }
 

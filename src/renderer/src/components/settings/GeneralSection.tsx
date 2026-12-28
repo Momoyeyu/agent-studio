@@ -11,8 +11,12 @@ import {
 } from '@/ui'
 import type { RuntimeSyncFailure, SkillStatus } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
-import { loadDefaultTauriHost } from '../../bridge/tauri-host.ts'
+import type { NotificationPermissionState } from '../../bridge/tauri-host.ts'
 import { nodeViewShortcutLabel } from '../../node-view-store.ts'
+import {
+  ensureNotificationPermission,
+  shouldShowNotificationPermissionHint,
+} from '../../notification-permission.ts'
 import { formatNotificationPermissionHint } from '../../release-identity-ui.ts'
 import { requestOpenOnboarding, useUiSettings } from '../../ui-settings-store.ts'
 import { SettingGroup } from './SettingGroup.tsx'
@@ -114,33 +118,38 @@ const installLabel = (healthy: boolean, syncFailed: boolean, installed: boolean)
   return installed ? '更新 Skill' : '立即安装'
 }
 
-const useNotificationDenied = (): boolean => {
-  const [denied, setDenied] = useState(false)
+const useNotificationPermission = () => {
+  const [permission, setPermission] = useState<NotificationPermissionState | null>(null)
   useEffect(() => {
     let active = true
-    void loadDefaultTauriHost()
-      .then((host) => host.getNotificationPermission())
-      .then((permission) => {
-        if (active) setDenied(permission === 'denied')
+    void ensureNotificationPermission(false)
+      .then((next) => {
+        if (active) setPermission(next)
       })
       .catch(() => undefined)
     return () => {
       active = false
     }
   }, [])
-  return denied
+  const promptIfUndetermined = () => {
+    void ensureNotificationPermission(true)
+      .then(setPermission)
+      .catch(() => undefined)
+  }
+  return { permission, promptIfUndetermined }
 }
 
 const NotificationsGroup = () => {
   const toast = useToast()
   const { uiSettings, updateUiSettings } = useUiSettings()
-  const denied = useNotificationDenied()
+  const { permission, promptIfUndetermined } = useNotificationPermission()
+  const showPermissionHint = shouldShowNotificationPermissionHint(permission)
 
   const save = (patch: Parameters<typeof updateUiSettings>[0]) => {
     void updateUiSettings(patch).catch((err) => toast.error(`保存失败：${formatErrorMessage(err)}`))
   }
 
-  const desktopDescription = denied
+  const desktopDescription = showPermissionHint
     ? formatNotificationPermissionHint()
     : 'Agent 等待权限、登录或上级升级决策时合并为一条系统通知；仅在窗口失焦时提醒。'
 
@@ -150,12 +159,15 @@ const NotificationsGroup = () => {
         controlId="setting-desktop-notifications"
         title="待决策时发送桌面通知"
         description={desktopDescription}
-        badge={denied ? <Badge tone="neutral">系统通知权限未开启</Badge> : undefined}
+        badge={showPermissionHint ? <Badge tone="neutral">系统通知权限未开启</Badge> : undefined}
         control={
           <Switch
             id="setting-desktop-notifications"
             checked={uiSettings.desktop_notifications}
-            onCheckedChange={(checked) => save({ desktop_notifications: checked })}
+            onCheckedChange={(checked) => {
+              save({ desktop_notifications: checked })
+              if (checked) promptIfUndetermined()
+            }}
           />
         }
       />
@@ -169,7 +181,10 @@ const NotificationsGroup = () => {
             id="setting-notify-user-report"
             checked={uiSettings.notify_on_user_report}
             disabled={!uiSettings.desktop_notifications}
-            onCheckedChange={(checked) => save({ notify_on_user_report: checked })}
+            onCheckedChange={(checked) => {
+              save({ notify_on_user_report: checked })
+              if (checked && uiSettings.desktop_notifications) promptIfUndetermined()
+            }}
           />
         }
       />

@@ -12,6 +12,7 @@ import type {
 import { api } from './api.ts'
 import { onKernelReconnect } from './bridge/runtime.ts'
 import { reconcileStoredChatDrafts, syncChatDraftsAfterReconnect } from './chat-draft-storage.ts'
+import { ensureNotificationPermission } from './notification-permission.ts'
 import { forgetChatNode } from './store-chat.ts'
 import {
   applyCliInstallEvent,
@@ -40,7 +41,11 @@ import {
   useTaskProjections,
 } from './store-selection.ts'
 import { applySnapshotPatch, reconcileStudioSnapshot } from './store-snapshot.ts'
-import { ensureUiSettingsLoaded, markWorkspaceHasTasks } from './ui-settings-store.ts'
+import {
+  ensureUiSettingsLoaded,
+  markWorkspaceHasTasks,
+  useUiSettings,
+} from './ui-settings-store.ts'
 
 export interface StudioHydrateCallbacks {
   onReady: () => void
@@ -322,6 +327,8 @@ export const useStudioStore = () => {
   selectedTaskIdRef.current = selectedTaskId
   const selectedProjectId = activeTask ? activeTask.project_id : (projectSelection ?? null)
 
+  const { uiSettings, uiSettingsLoaded } = useUiSettings()
+
   useEffect(() => {
     if (!ready) return
     void reconcileStoredChatDrafts()
@@ -329,6 +336,11 @@ export const useStudioStore = () => {
       if (tasks.length > 0) markWorkspaceHasTasks()
     })
   }, [ready, tasks.length])
+
+  useEffect(() => {
+    if (!ready || !uiSettingsLoaded) return
+    void ensureNotificationPermission(uiSettings.desktop_notifications).catch(() => undefined)
+  }, [ready, uiSettingsLoaded, uiSettings.desktop_notifications])
 
   const projectTasks = useScopedCollection(activeTasks, selectedProjectId, matchesProject)
   const taskNodes = useScopedCollection(nodes, selectedTaskId, matchesTask)
