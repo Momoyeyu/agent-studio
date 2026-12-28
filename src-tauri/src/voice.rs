@@ -1,0 +1,360 @@
+pub mod capture;
+pub mod engine;
+mod session;
+mod ticker;
+pub mod types;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
+
+pub use capture::{AudioCapture, CaptureBuffer, CaptureStream, CpalCapture};
+pub use engine::{SenseVoiceEngine, VoiceEngine};
+pub use session::samples_to_ms;
+pub use types::{
+    VoiceError, VoiceErrorCode, VoiceModelConfig, VoiceStartResult, VoiceStateEvent, VoiceStatus,
+    VoiceTranscript, DEFAULT_SAMPLE_RATE, MODEL_DIR_ENV,
+};
+
+use capture::lock_buffer;
+use session::{millis, new_session_id, ActiveRecording, Detached, Phase};
+
+pub const VOICE_STATE_EVENT: &str = "host://voice-state";
+
+const MIN_TRANSCRIBE_SAMPLES: usize = 4_000; // 250 ms at 16 kHz
+const CANCELLED_MESSAGE: &str = "录音已取消";
+
+pub type VoiceEventSink = Arc<dyn Fn(VoiceStateEvent) + Send + Sync>;
+
+struct VoiceInner {
+    phase: Phase,
+    model_config: VoiceModelConfig,
+}
+
+pub struct VoiceManager {
+    inner: Mutex<VoiceInner>,
+    next_generation: AtomicU64,
+    event_sink: OnceLock<VoiceEventSink>,
+    capture: Arc<dyn AudioCapture>,
+    engine: Arc<dyn VoiceEngine>,
+}
+
+impl Default for VoiceManager {
+    fn default() -> Self {
+        Self::new(Arc::new(CpalCapture), Arc::new(SenseVoiceEngine::default()))
+    }
+}
+
+impl VoiceManager {
+    pub fn new(capture: Arc<dyn AudioCapture>, engine: Arc<dyn VoiceEngine>) -> Self {
+        Self {
+            inner: Mutex::new(VoiceInner {
+                phase: Phase::Idle,
+                model_config: VoiceModelConfig::resolve(None),
+            }),
+            next_generation: AtomicU64::new(0),
+            event_sink: OnceLock::new(),
+            capture,
+            engine,
+        }
+    }
+
+    pub fn set_event_sink(&self, sink: VoiceEventSink) {
+        let _ = self.event_sink.set(sink);
+    }
+
+    pub fn set_resource_dir(&self, resource_dir: Option<PathBuf>) {
+        self.lock_inner().model_config = VoiceModelConfig::resolve(resource_dir.as_deref());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_model_config(&self, model_config: VoiceModelConfig) {
+        self.lock_inner().model_config = model_config;
+    }
+
+    pub fn state(&self) -> VoiceStateEvent {
+        let inner = self.lock_inner();
+        match &inner.phase {
+            Phase::Idle => VoiceStateEvent::idle(None, 0, None),
+            Phase::Starting { session_id, .. } => VoiceStateEvent {
+                session_id: Some(session_id.clone()),
+                status: VoiceStatus::Recording,
+                elapsed_ms: 0,
+                level: 0.0,
+                error: None,
+            },
+            Phase::Recording(recording) => VoiceStateEvent {
+                session_id: Some(recording.session_id.clone()),
+                status: VoiceStatus::Recording,
+                elapsed_ms: recording.elapsed_ms(),
+                level: lock_buffer(&recording.buffer).level(),
+                error: None,
+            },
+            Phase::Transcribing { session_id, .. } => VoiceStateEvent {
+                session_id: Some(session_id.clone()),
+                status: VoiceStatus::Transcribing,
+                elapsed_ms: 0,
+                level: 0.0,
+                error: None,
+            },
+        }
+    }
+
+    pub fn start(self: &Arc<Self>) -> Result<VoiceStartResult, VoiceError> {
+        let model_config = {
+            let inner = self.lock_inner();
+            if !matches!(inner.phase, Phase::Idle) {
+                return Err(VoiceError::busy("Voice session already active"));
+            }
+            inner.model_config.clone()
+        };
+        model_config.check_files()?;
+        let generation = self.next_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let session_id = new_session_id(generation);
+        self.reserve_start(&session_id, generation)?;
+        self.emit(VoiceStateEvent {
+            session_id: Some(session_id.clone()),
+            status: VoiceStatus::Recording,
+            elapsed_ms: 0,
+            level: 0.0,
+            error: None,
+        });
+        let buffer = Arc::new(Mutex::new(CaptureBuffer::default()));
+        match self.capture.start(Arc::clone(&buffer)) {
+            Ok(stream) => self.finish_start(session_id, generation, buffer, stream),
+            Err(error) => Err(self.fail_start(&session_id, generation, error)),
+        }
+    }
+
+    pub fn stop(self: &Arc<Self>, session_id: &str) -> Result<VoiceTranscript, VoiceError> {
+        let (mut recording, model_config) = self.begin_stop(session_id)?;
+        let generation = recording.generation;
+        let samples = recording.release();
+        let duration_ms = samples_to_ms(samples.len());
+        self.emit(VoiceStateEvent {
+            session_id: Some(session_id.to_string()),
+            status: VoiceStatus::Transcribing,
+            elapsed_ms: duration_ms,
+            level: 0.0,
+            error: None,
+        });
+        if samples.len() < MIN_TRANSCRIBE_SAMPLES {
+            return self.finish_transcript(
+                session_id,
+                generation,
+                Ok(String::new()),
+                duration_ms,
+                0,
+            );
+        }
+        let decode_started = Instant::now();
+        let result = self.engine.transcribe(&model_config, &samples);
+        let elapsed_ms = millis(decode_started.elapsed());
+        self.finish_transcript(session_id, generation, result, duration_ms, elapsed_ms)
+    }
+
+    // Idempotent: already idle, or a `session_id` that does not own the active session, is a no-op.
+    pub fn cancel(&self, session_id: &str) -> Result<(), VoiceError> {
+        let mut elapsed_ms = 0;
+        match self.detach_session(Some(session_id)) {
+            Detached::NotOwned => return Ok(()),
+            Detached::Pending => {}
+            Detached::Recording(mut recording) => {
+                elapsed_ms = recording.elapsed_ms();
+                recording.release();
+            }
+        }
+        self.emit(VoiceStateEvent::idle(
+            Some(session_id.to_string()),
+            elapsed_ms,
+            None,
+        ));
+        Ok(())
+    }
+
+    // Window close / app quit: release the microphone without emitting to a closing WebView.
+    pub fn shutdown(&self) {
+        if let Detached::Recording(mut recording) = self.detach_session(None) {
+            recording.release();
+        }
+    }
+
+    fn lock_inner(&self) -> MutexGuard<'_, VoiceInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn emit(&self, event: VoiceStateEvent) {
+        if let Some(sink) = self.event_sink.get() {
+            sink(event);
+        }
+    }
+
+    fn reserve_start(&self, session_id: &str, generation: u64) -> Result<(), VoiceError> {
+        let mut inner = self.lock_inner();
+        if !matches!(inner.phase, Phase::Idle) {
+            return Err(VoiceError::busy("Voice session already active"));
+        }
+        inner.phase = Phase::Starting {
+            session_id: session_id.to_string(),
+            generation,
+        };
+        Ok(())
+    }
+
+    fn finish_start(
+        self: &Arc<Self>,
+        session_id: String,
+        generation: u64,
+        buffer: Arc<Mutex<CaptureBuffer>>,
+        stream: Box<dyn CaptureStream>,
+    ) -> Result<VoiceStartResult, VoiceError> {
+        let mut inner = self.lock_inner();
+        if !matches!(inner.phase, Phase::Starting { generation: active, .. } if active == generation)
+        {
+            drop(inner);
+            drop(stream);
+            return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
+        }
+        let ticker_stop = Arc::new(AtomicBool::new(false));
+        let ticker = ticker::spawn(
+            self,
+            generation,
+            Arc::clone(&buffer),
+            Arc::clone(&ticker_stop),
+        );
+        inner.phase = Phase::Recording(ActiveRecording::new(
+            session_id.clone(),
+            generation,
+            buffer,
+            stream,
+            ticker_stop,
+            ticker,
+        ));
+        drop(inner);
+        Ok(VoiceStartResult { session_id })
+    }
+
+    fn fail_start(&self, session_id: &str, generation: u64, error: VoiceError) -> VoiceError {
+        let still_starting = {
+            let mut inner = self.lock_inner();
+            let ours = matches!(inner.phase, Phase::Starting { generation: active, .. } if active == generation);
+            if ours {
+                inner.phase = Phase::Idle;
+            }
+            ours
+        };
+        if still_starting {
+            self.emit(VoiceStateEvent::idle(
+                Some(session_id.to_string()),
+                0,
+                Some(error.clone()),
+            ));
+        }
+        error
+    }
+
+    fn begin_stop(
+        &self,
+        session_id: &str,
+    ) -> Result<(ActiveRecording, VoiceModelConfig), VoiceError> {
+        let mut inner = self.lock_inner();
+        let is_owner = matches!(&inner.phase, Phase::Recording(recording) if recording.session_id == session_id);
+        if !is_owner {
+            return Err(VoiceError::engine_failed(format!(
+                "Unknown or inactive voice session: {session_id}"
+            )));
+        }
+        let Phase::Recording(recording) = std::mem::replace(&mut inner.phase, Phase::Idle) else {
+            return Err(VoiceError::engine_failed(
+                "Voice session is no longer recording",
+            ));
+        };
+        inner.phase = Phase::Transcribing {
+            session_id: session_id.to_string(),
+            generation: recording.generation,
+        };
+        Ok((recording, inner.model_config.clone()))
+    }
+
+    fn finish_transcript(
+        &self,
+        session_id: &str,
+        generation: u64,
+        result: Result<String, VoiceError>,
+        duration_ms: u64,
+        elapsed_ms: u64,
+    ) -> Result<VoiceTranscript, VoiceError> {
+        if !self.clear_transcribing(generation) {
+            return Err(VoiceError::engine_failed(CANCELLED_MESSAGE));
+        }
+        match result {
+            Ok(text) => {
+                self.emit(VoiceStateEvent::idle(
+                    Some(session_id.to_string()),
+                    duration_ms,
+                    None,
+                ));
+                Ok(VoiceTranscript {
+                    session_id: session_id.to_string(),
+                    text,
+                    duration_ms,
+                    elapsed_ms,
+                })
+            }
+            Err(error) => {
+                self.emit(VoiceStateEvent::idle(
+                    Some(session_id.to_string()),
+                    duration_ms,
+                    Some(error.clone()),
+                ));
+                Err(error)
+            }
+        }
+    }
+
+    fn clear_transcribing(&self, generation: u64) -> bool {
+        let mut inner = self.lock_inner();
+        if !matches!(inner.phase, Phase::Transcribing { generation: active, .. } if active == generation)
+        {
+            return false;
+        }
+        inner.phase = Phase::Idle;
+        true
+    }
+
+    // Transitions an active session to `Idle`. With `Some(id)`, only the owning session is
+    // detached; with `None` (shutdown), whatever is active is detached.
+    fn detach_session(&self, session_id: Option<&str>) -> Detached {
+        let mut inner = self.lock_inner();
+        let owns = match (&inner.phase, session_id) {
+            (Phase::Idle, _) => false,
+            (_, None) => true,
+            (
+                Phase::Starting {
+                    session_id: active, ..
+                },
+                Some(id),
+            )
+            | (
+                Phase::Transcribing {
+                    session_id: active, ..
+                },
+                Some(id),
+            ) => active == id,
+            (Phase::Recording(recording), Some(id)) => recording.session_id == id,
+        };
+        if !owns {
+            return Detached::NotOwned;
+        }
+        match std::mem::replace(&mut inner.phase, Phase::Idle) {
+            Phase::Recording(recording) => Detached::Recording(recording),
+            _ => Detached::Pending,
+        }
+    }
+}
