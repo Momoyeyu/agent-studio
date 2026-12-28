@@ -26,3 +26,8 @@ export const readRpcErrorFields = (error: unknown): RpcErrorFields => {
       : {}),
   }
 }
+
+// Human Chat sends fail fast instead of queueing behind a PTY draft: nothing flushes a deferred
+// prompt until that draft is submitted or cleared, so queueing silently swallows the message.
+export const userTypingError = (): StudioRpcError =>
+  new StudioRpcError('终端有未发送的输入，请先发送或清空终端草稿', { code: 'user_typing' })

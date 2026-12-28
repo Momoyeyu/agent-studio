@@ -614,8 +614,8 @@ describe('human direct PTY submit vs agent reliable submit', () => {
     expect(written.some((chunk) => chunk.includes('等组词结束'))).toBe(true)
   })
 
-  it('keeps the user draft when an urgent send is blocked, and clears slash-draft state after a successful urgent submit', async () => {
-    const { pty, service, task, worker, written, renderScreen } = await createHarness()
+  it('fails a human urgent Chat send fast on an unsent PTY draft, keeping the draft intact', async () => {
+    const { db, pty, service, task, worker, written, renderScreen } = await createHarness()
     await renderScreen(IDLE_SCREEN)
     pty.writeInput(worker.id, '/mod')
     expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
@@ -627,13 +627,52 @@ describe('human direct PTY submit vs agent reliable submit', () => {
       from_node_id: null,
       kind: 'user',
       targets: [worker.id],
-      body: '被弹窗挡住',
+      body: '被草稿挡住',
       interrupt: true,
     })
-    expect(blocked[0]?.delivery).toBe('queued')
+    expect(blocked[0]).toMatchObject({
+      delivery: 'failed',
+      reason: 'user_typing',
+      interrupt: 'blocked',
+    })
     expect(written).toEqual([])
     expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('/mod')
     expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(0)
+    expect(db.listMessages(task.id, worker.id)[0]?.delivery).toBe('failed')
+
+    // Nothing is queued behind the draft, so clearing it later must not flush the rejected send.
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, '\u0003')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(written.some((chunk) => chunk.includes('被草稿挡住'))).toBe(false)
+  })
+
+  it('still queues an agent urgent send behind a draft and dialog, and flushes it once cleared', async () => {
+    const { pty, service, task, root, worker, written, renderScreen } = await createHarness()
+    await renderScreen(IDLE_SCREEN)
+    pty.writeInput(worker.id, '/mod')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+
+    await renderScreen(TRUST_SCREEN)
+    written.length = 0
+    const blocked = await service.send({
+      task_id: task.id,
+      from_node_id: root.id,
+      kind: 'send',
+      targets: [worker.id],
+      body: '被弹窗挡住',
+      interrupt: true,
+    })
+    expect(blocked[0]).toMatchObject({
+      delivery: 'queued',
+      reason: 'user_typing',
+      interrupt: 'queued',
+    })
+    expect(written).toEqual([])
+    expect(pty.liveNodes.get(worker.id)?.promptDraft).toBe('/mod')
+    expect(pty.liveNodes.get(worker.id)?.draftSlashCommand).toBe(true)
+    expect(pty.getDeferredPromptCount(worker.id)).toBe(1)
 
     // Dialog resolved; once the user clears their draft, the queued urgent message flushes.
     await renderScreen(IDLE_SCREEN)

@@ -32,16 +32,11 @@ import {
   QUIET_SETTLE_MS,
   syncComposingWatchdog,
 } from './pty-types.ts'
-import { readRpcErrorFields, StudioRpcError } from './rpc-error.ts'
+import { readRpcErrorFields, userTypingError } from './rpc-error.ts'
 import type { SessionBindingArbiter } from './session-binding.ts'
 import { isDirectSubmitInput, UserInputTracker } from './user-input-tracker.ts'
 
 const RUNNING_TURN_SETTLE_MS = 300
-
-// Human Chat sends fail fast instead of queueing behind a PTY draft: nothing flushes a deferred
-// prompt until that draft is submitted or cleared, so queueing silently swallows the message.
-const userTypingError = (): StudioRpcError =>
-  new StudioRpcError('终端有未发送的输入，请先发送或清空终端草稿', { code: 'user_typing' })
 
 const isUserTypingError = (error: unknown): boolean =>
   readRpcErrorFields(error).code === 'user_typing'

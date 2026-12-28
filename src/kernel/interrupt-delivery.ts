@@ -19,7 +19,7 @@ import {
   type LiveNode,
   type LiveNodeLookup,
 } from './pty-types.ts'
-import { StudioRpcError } from './rpc-error.ts'
+import { StudioRpcError, userTypingError } from './rpc-error.ts'
 
 const SETTLE_POLL_MS = 60
 const UNKNOWN_CLI_SETTLE_MS = 500
@@ -47,6 +47,7 @@ export interface SubmitPromptOutcome {
 }
 
 export interface UrgentSubmitOptions {
+  direct?: boolean
   readyTimeoutMs?: number
   strictReady?: boolean
   settleMs?: number
@@ -345,6 +346,7 @@ export const submitUrgentPrompt = async (
 ): Promise<'delivered' | 'queued'> => {
   const deferredOptions = { ...options, protectVisibleDraft: true }
   if (hasUnsubmittedDraft(liveNode)) {
+    if (options.direct) throw userTypingError()
     return host.deferred.defer(liveNode, text, deferredOptions, 'user_typing', null)
   }
   liveNode.writer.preemptWaits()
@@ -361,6 +363,7 @@ export const submitUrgentPrompt = async (
     },
   })
   if (outcome.delivery === 'queued' && !outcome.written) {
+    if (options.direct && outcome.reason === 'user_typing') throw userTypingError()
     return host.deferred.defer(
       liveNode,
       text,
