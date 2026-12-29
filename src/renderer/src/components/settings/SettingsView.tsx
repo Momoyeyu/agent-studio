@@ -10,11 +10,13 @@ import type {
   SkillStatus,
 } from '../../../../shared/types.ts'
 import { api } from '../../api.ts'
+import { useLlmSettings } from '../../llm-settings-store.ts'
 import type { AppTheme } from '../../theme.ts'
 import { AboutSection } from './AboutSection.tsx'
 import { AppearanceSection } from './AppearanceSection.tsx'
 import { ArchivedTasksSection } from './ArchivedTasksSection.tsx'
 import { GeneralSection } from './GeneralSection.tsx'
+import { LlmSection } from './LlmSection.tsx'
 import { PresetsSection } from './PresetsSection.tsx'
 import { RecoverySection } from './RecoverySection.tsx'
 import {
@@ -25,6 +27,7 @@ import {
   type SettingsSectionMeta,
 } from './settings-sections.ts'
 import { TerminalSection } from './TerminalSection.tsx'
+import { VoiceSection } from './VoiceSection.tsx'
 
 export interface SettingsViewProps {
   section: SettingsSectionId
@@ -211,15 +214,49 @@ const SettingsSidebar = ({
   )
 }
 
+const LlmVoiceSettingsSection = ({
+  section,
+  onSelectSection,
+}: {
+  section: 'llm' | 'voice'
+  onSelectSection: (section: SettingsSectionId) => void
+}) => {
+  const { llm, voice, loaded, updateLlmConfig, updateVoiceSettings } = useLlmSettings()
+  if (section === 'llm') {
+    return (
+      <LlmSection
+        config={llm}
+        loaded={loaded}
+        onSave={async (patch) => {
+          await updateLlmConfig(patch)
+        }}
+        onTest={(draft) => api.testLlmConnection(draft)}
+      />
+    )
+  }
+  return (
+    <VoiceSection
+      settings={voice}
+      loaded={loaded}
+      onPolishEnabledChange={async (enabled) => {
+        await updateVoiceSettings({ polish_enabled: enabled })
+      }}
+      onOpenLlmSettings={() => onSelectSection('llm')}
+    />
+  )
+}
+
 const SettingsMain = ({
   section,
   presets,
   resetAliasSignal,
   onAliasDirtyChange,
+  onSelectSection,
   ...props
 }: Omit<SettingsViewProps, 'onSectionChange' | 'onDirtyChange'> & {
   resetAliasSignal: number
   onAliasDirtyChange: (dirty: boolean) => void
+  onSelectSection: (section: SettingsSectionId) => void
 }) => {
   const meta = getSettingsSection(section)
   return (
@@ -249,6 +286,9 @@ const SettingsMain = ({
             />
           )}
           {section === 'terminal' && <TerminalSection />}
+          {(section === 'llm' || section === 'voice') && (
+            <LlmVoiceSettingsSection section={section} onSelectSection={onSelectSection} />
+          )}
           <div hidden={section !== 'presets'}>
             <PresetsSection
               presets={presets}
@@ -327,6 +367,7 @@ export const SettingsView = ({
         onSkillStatusChange={onSkillStatusChange}
         resetAliasSignal={resetAliasSignal}
         onAliasDirtyChange={setAliasDirty}
+        onSelectSection={selectSection}
       />
 
       {pendingSection && (
