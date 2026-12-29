@@ -128,6 +128,7 @@ const useComposerChips = (
 const useComposerDocument = (
   { node: { id: nodeId }, hostRef, draft, onDraftChange }: UseRichComposerOptions,
   composingRef: RefObject<boolean>,
+  resetComposition: () => void,
   createChip: ReturnType<typeof useComposerChips>['createChip'],
   syncHeight: () => void,
   resetOverlays: () => void
@@ -165,7 +166,11 @@ const useComposerDocument = (
   // `renderedWireRef` in sync so this never rebuilds the DOM under the caret.
   useLayoutEffect(() => {
     const host = hostRef.current
-    if (!host || composingRef.current) return
+    if (!host) return
+    // Switching nodes mid-composition never delivers `compositionend`; drop the flag so the new
+    // node's draft renders instead of leaking the previous node's uncommitted text.
+    if (nodeId !== renderedNodeRef.current) resetComposition()
+    if (composingRef.current) return
     if (nodeId === renderedNodeRef.current && draft === renderedWireRef.current) return
     renderedNodeRef.current = nodeId
     renderedWireRef.current = draft
@@ -174,7 +179,16 @@ const useComposerDocument = (
     resetOverlays()
     applyComposerHighlights(host)
     syncHeight()
-  }, [composingRef, createChip, draft, hostRef, nodeId, resetOverlays, syncHeight])
+  }, [
+    composingRef,
+    createChip,
+    draft,
+    hostRef,
+    nodeId,
+    resetComposition,
+    resetOverlays,
+    syncHeight,
+  ])
 
   useEffect(() => clearComposerHighlights, [])
 
@@ -263,6 +277,17 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   const composingEnterSeenRef = useRef(false)
   const confirmEnterPendingRef = useRef(false)
   const lastCompositionEndAtRef = useRef<number | null>(null)
+  const resetComposition = useCallback(() => {
+    composingRef.current = false
+    composingEnterSeenRef.current = false
+    confirmEnterPendingRef.current = false
+    lastCompositionEndAtRef.current = null
+  }, [])
+  // An approval prompt or session fault flips contentEditable off mid-composition, and browsers do
+  // not reliably emit `compositionend` then; without this reset Enter would stay swallowed.
+  useEffect(() => {
+    if (!editable) resetComposition()
+  }, [editable, resetComposition])
   const [triggerQuery, setTriggerQuery] = useState<string | null>(null)
   const [hovered, setHovered] = useState<HoveredChip | null>(null)
   const resetOverlays = useCallback(() => {
@@ -274,6 +299,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   const { isEmpty, insertSegments, readWire, publishWire, syncFromDom } = useComposerDocument(
     options,
     composingRef,
+    resetComposition,
     createChip,
     syncHeight,
     resetOverlays
@@ -332,6 +358,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     composingEnterSeenRef,
     confirmEnterPendingRef,
     lastCompositionEndAtRef,
+    resetComposition,
     pickerOpen: picker.open,
     items: picker.items,
     activeIndex: picker.activeIndex,

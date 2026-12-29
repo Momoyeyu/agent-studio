@@ -52,6 +52,7 @@ export interface RichComposerHandlerDeps {
   composingEnterSeenRef: RefObject<boolean>
   confirmEnterPendingRef: RefObject<boolean>
   lastCompositionEndAtRef: RefObject<number | null>
+  resetComposition: () => void
   now?: () => number
   pickerOpen: boolean
   items: readonly MentionItem[]
@@ -176,6 +177,12 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
   onBlur: () => {
     deps.setTriggerQuery(null)
     deps.setHovered(null)
+    if (!deps.composingRef.current) return
+    // Losing focus mid-composition may never deliver `compositionend`; clear the flag so Enter
+    // still sends when focus returns, and capture whatever text the browser committed.
+    deps.resetComposition()
+    deps.syncFromDom()
+    deps.syncHeight()
   },
   onCompositionStart: (_event: CompositionEvent<HTMLDivElement>) => {
     deps.composingRef.current = true

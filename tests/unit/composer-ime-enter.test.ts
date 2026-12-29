@@ -7,6 +7,12 @@ import { IME_COMPOSITION_GRACE_MS } from '../../src/renderer/src/components/ime-
 
 const makeHarness = (overrides: Partial<RichComposerHandlerDeps> = {}) => {
   let clock = 1_000
+  const resetComposition = () => {
+    deps.composingRef.current = false
+    deps.composingEnterSeenRef.current = false
+    deps.confirmEnterPendingRef.current = false
+    deps.lastCompositionEndAtRef.current = null
+  }
   const deps: RichComposerHandlerDeps = {
     hostRef: { current: null },
     editable: true,
@@ -18,6 +24,7 @@ const makeHarness = (overrides: Partial<RichComposerHandlerDeps> = {}) => {
     composingEnterSeenRef: { current: false },
     confirmEnterPendingRef: { current: false },
     lastCompositionEndAtRef: { current: null },
+    resetComposition: vi.fn(resetComposition),
     now: () => clock,
     pickerOpen: false,
     items: [],
@@ -62,11 +69,13 @@ const makeHarness = (overrides: Partial<RichComposerHandlerDeps> = {}) => {
   const startComposition = () =>
     buildRichComposerHandlers(deps).onCompositionStart(compositionEvent)
   const endComposition = () => buildRichComposerHandlers(deps).onCompositionEnd(compositionEvent)
+  const blur = () => buildRichComposerHandlers(deps).onBlur()
   return {
     deps,
     press,
     startComposition,
     endComposition,
+    blur,
     advance: (ms: number) => {
       clock += ms
     },
@@ -137,5 +146,28 @@ describe('composer Enter right after compositionend', () => {
     const shiftEnter = h.press('Enter', {}, true)
     expect(shiftEnter.preventDefault).not.toHaveBeenCalled()
     expect(h.deps.onSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('composer blur mid-composition', () => {
+  it('resets composition state and syncs the DOM so Enter sends after refocus', () => {
+    const h = makeHarness()
+    h.startComposition()
+    h.blur()
+
+    expect(h.deps.resetComposition).toHaveBeenCalledOnce()
+    expect(h.deps.composingRef.current).toBe(false)
+    expect(h.deps.syncFromDom).toHaveBeenCalledOnce()
+
+    h.advance(10)
+    h.press('Enter')
+    expect(h.deps.onSend).toHaveBeenCalledOnce()
+  })
+
+  it('does not sync the DOM on an ordinary blur outside composition', () => {
+    const h = makeHarness()
+    h.blur()
+    expect(h.deps.resetComposition).not.toHaveBeenCalled()
+    expect(h.deps.syncFromDom).not.toHaveBeenCalled()
   })
 })

@@ -50,6 +50,7 @@ const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichCompose
   composingEnterSeenRef: { current: false },
   confirmEnterPendingRef: { current: false },
   lastCompositionEndAtRef: { current: null },
+  resetComposition: vi.fn(),
   pickerOpen: false,
   items,
   activeIndex: 0,

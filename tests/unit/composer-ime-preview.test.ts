@@ -46,10 +46,13 @@ describe('rich composer IME anti-flicker source contracts', () => {
     expect(handlersSource).toMatch(
       /if \(deps\.composingRef\.current\) \{\s*deps\.publishWire\(deps\.readWire\(\)\)\s*return\s*\}/
     )
-    // Both DOM-writing layout effects bail out while composing.
-    const composingGuards =
-      hookSource.match(/if \(!host \|\| composingRef\.current\) return/g) ?? []
+    // Both DOM-writing layout effects bail out while composing; a node switch clears the flag first.
+    const composingGuards = hookSource.match(/composingRef\.current\) return/g) ?? []
     expect(composingGuards.length).toBeGreaterThanOrEqual(2)
+    expect(hookSource).toMatch(
+      /if \(nodeId !== renderedNodeRef\.current\) resetComposition\(\)\s*if \(composingRef\.current\) return/
+    )
+    expect(hookSource).toMatch(/if \(!editable\) resetComposition\(\)/)
     // The picker stays closed while composing.
     const pickerSource = readSource('../../src/renderer/src/components/chat/use-mention-picker.ts')
     expect(pickerSource).toContain('if (!host || !editable || composingRef.current)')
