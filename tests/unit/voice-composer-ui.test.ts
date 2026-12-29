@@ -312,6 +312,7 @@ const idleState: VoiceStateEvent = {
   status: 'idle',
   elapsedMs: 0,
   level: 0,
+  partialText: '',
   error: null,
 }
 
@@ -440,6 +441,7 @@ describe('composer voice input UX', () => {
       status: 'recording',
       elapsedMs: 7_000,
       level: 0.5,
+      partialText: '',
       error: null,
     })
     expect(render()).toContain('0:07')

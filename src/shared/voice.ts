@@ -33,5 +33,7 @@ export interface VoiceStateEvent {
   elapsedMs: number
   /** Input RMS level in 0..1; 0 when not recording. */
   level: number
+  /** Provisional live transcript while `recording`; always `''` once transcribing, idle, or errored. */
+  partialText: string
   error: VoiceError | null
 }

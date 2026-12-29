@@ -20,6 +20,7 @@ const IDLE_STATE: VoiceStateEvent = {
   status: 'idle',
   elapsedMs: 0,
   level: 0,
+  partialText: '',
   error: null,
 }
 
@@ -115,6 +116,7 @@ describe('createVoiceCommands', () => {
       status: 'recording',
       elapsedMs: 1_250,
       level: 0.5,
+      partialText: '',
       error: null,
     })
     expect(invoke).toHaveBeenCalledTimes(1)
@@ -134,6 +136,7 @@ describe('createVoiceCommands', () => {
       status: 'recording',
       elapsedMs: 0,
       level: 1,
+      partialText: '',
       error: null,
     })
     const nonFinite = createCommands(() => ({
@@ -148,6 +151,7 @@ describe('createVoiceCommands', () => {
       status: 'transcribing',
       elapsedMs: 0,
       level: 0,
+      partialText: '',
       error: null,
     })
   })
@@ -294,6 +298,7 @@ describe('listenVoiceState', () => {
       status: 'recording',
       elapsedMs: 900,
       level: 0.25,
+      partialText: '',
       error: null,
     })
     emit?.({
@@ -311,6 +316,7 @@ describe('listenVoiceState', () => {
       status: 'idle',
       elapsedMs: 0,
       level: 0,
+      partialText: '',
       error: { code: 'model-missing', message: 'model-missing' },
     })
     emit?.({
@@ -328,6 +334,7 @@ describe('listenVoiceState', () => {
       status: 'idle',
       elapsedMs: 0,
       level: 0,
+      partialText: '',
       error: { code: 'engine-failed', message: 'engine crashed' },
     })
   })

@@ -23,6 +23,7 @@ const IDLE_VOICE_STATE: VoiceStateEvent = {
   status: 'idle',
   elapsedMs: 0,
   level: 0,
+  partialText: '',
   error: null,
 }
 
@@ -60,6 +61,9 @@ const normalizeVoiceState = (raw: unknown): VoiceStateEvent | null => {
     status: status as VoiceStatus,
     elapsedMs: Math.max(0, finiteOrZero(raw.elapsedMs)),
     level: Math.min(1, Math.max(0, finiteOrZero(raw.level))),
+    // Partials only exist while recording; never surface a stale provisional span after stop/cancel.
+    partialText:
+      status === 'recording' && typeof raw.partialText === 'string' ? raw.partialText : '',
     error: raw.error == null ? null : parseVoiceError(raw.error),
   }
 }

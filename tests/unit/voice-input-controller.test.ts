@@ -18,6 +18,7 @@ const idleState = (overrides: Partial<VoiceStateEvent> = {}): VoiceStateEvent =>
   status: 'idle',
   elapsedMs: 0,
   level: 0,
+  partialText: '',
   error: null,
   ...overrides,
 })
