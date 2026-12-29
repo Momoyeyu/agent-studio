@@ -90,8 +90,13 @@ impl FakeCapture {
             .expect("capture started")
     }
 
+    // 100 ms blocks in a 2 quiet : 1 loud pattern give speech-like dynamics (p50 quiet, p95 loud).
     fn push_audio(&self, samples: usize) {
-        self.push_samples(&vec![0.25_f32; samples]);
+        const BLOCK: usize = 1_600;
+        let audio: Vec<f32> = (0..samples)
+            .map(|i| if (i / BLOCK) % 3 == 2 { 0.25 } else { 0.001 })
+            .collect();
+        self.push_samples(&audio);
     }
 
     fn push_samples(&self, samples: &[f32]) {

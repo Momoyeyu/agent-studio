@@ -1,10 +1,20 @@
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{harness, wait_until, FakeCapture, FakeEngine};
-use crate::voice::capture::MIN_SPEECH_LEVEL;
-use crate::voice::{VoiceErrorCode, VoiceStatus, VoiceTranscript};
+use crate::voice::{VoiceErrorCode, VoiceStateEvent, VoiceStatus, VoiceTranscript};
+
+// `fail_recording` drops the stream just before emitting `Idle`, so wait for the event as well.
+fn wait_for_idle_event(events: &Arc<Mutex<Vec<VoiceStateEvent>>>) -> bool {
+    wait_until(Duration::from_secs(2), || {
+        events
+            .lock()
+            .expect("events")
+            .last()
+            .is_some_and(|event| event.status == VoiceStatus::Idle)
+    })
+}
 
 #[test]
 fn stream_error_during_recording_releases_stream_and_emits_idle() {
@@ -15,6 +25,7 @@ fn stream_error_during_recording_releases_stream_and_emits_idle() {
 
     let released = wait_until(Duration::from_secs(2), || capture.is_released());
     assert!(released, "stream must be dropped after a capture error");
+    assert!(wait_for_idle_event(&events), "idle event must be emitted");
     assert_eq!(manager.state().status, VoiceStatus::Idle);
     let events = events.lock().expect("events");
     let last = events.last().expect("error event");
@@ -38,6 +49,7 @@ fn recording_cap_during_recording_releases_stream_and_emits_idle() {
 
     let released = wait_until(Duration::from_secs(2), || capture.is_released());
     assert!(released, "stream must be dropped at the 120 s cap");
+    assert!(wait_for_idle_event(&events), "idle event must be emitted");
     assert_eq!(manager.state().status, VoiceStatus::Idle);
     let last = events
         .lock()
@@ -138,16 +150,50 @@ fn amplitude_for_dbfs(dbfs: f32) -> f32 {
     10.0_f32.powf(dbfs / 20.0)
 }
 
-fn sine_wave(samples: usize, amplitude: f32) -> Vec<f32> {
-    let step = 2.0 * std::f32::consts::PI * 440.0 / 16_000.0;
-    (0..samples)
-        .map(|i| amplitude * (step * i as f32).sin())
+// 30 interleaved 100 ms frames (3 s): 20 quiet + 10 loud, so p50 == quiet_dbfs and p95 == loud_dbfs.
+fn two_level_buffer(quiet_dbfs: f32, loud_dbfs: f32) -> Vec<f32> {
+    const FRAME: usize = 1_600;
+    let quiet = amplitude_for_dbfs(quiet_dbfs);
+    let loud = amplitude_for_dbfs(loud_dbfs);
+    (0..30)
+        .flat_map(|i| std::iter::repeat_n(if i % 3 == 2 { loud } else { quiet }, FRAME))
         .collect()
 }
 
+// Deterministic broadband noise scaled so whole-buffer RMS sits at `dbfs`.
+fn steady_noise(samples: usize, dbfs: f32) -> Vec<f32> {
+    let mut state = 0x2545_F491_u32;
+    let raw: Vec<f32> = (0..samples)
+        .map(|_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / 16_777_216.0 * 2.0 - 1.0
+        })
+        .collect();
+    let rms = (raw.iter().map(|s| s * s).sum::<f32>() / samples as f32).sqrt();
+    let gain = amplitude_for_dbfs(dbfs) / rms;
+    raw.into_iter().map(|s| s * gain).collect()
+}
+
+// Steady 60 Hz mains hum + harmonics: flat envelope, but SenseVoice decodes it into words.
+fn mains_hum(samples: usize, dbfs: f32) -> Vec<f32> {
+    let raw: Vec<f32> = (0..samples)
+        .map(|i| {
+            let t = i as f32 / 16_000.0;
+            let tau = 2.0 * std::f32::consts::PI;
+            (tau * 60.0 * t).sin() + 0.5 * (tau * 120.0 * t).sin() + 0.25 * (tau * 180.0 * t).sin()
+        })
+        .collect();
+    let rms = (raw.iter().map(|s| s * s).sum::<f32>() / samples as f32).sqrt();
+    let gain = amplitude_for_dbfs(dbfs) / rms;
+    raw.into_iter().map(|s| s * gain).collect()
+}
+
 fn stop_with_samples(samples: &[f32]) -> (VoiceTranscript, usize) {
+    stop_with_engine(samples, FakeEngine::ok("transcribed"))
+}
+
+fn stop_with_engine(samples: &[f32], engine: Arc<FakeEngine>) -> (VoiceTranscript, usize) {
     let capture = FakeCapture::ok();
-    let engine = FakeEngine::ok("transcribed");
     let (manager, _events, _dir) = harness(Arc::clone(&capture), Arc::clone(&engine));
     let started = manager.start().expect("start");
     capture.push_samples(samples);
@@ -167,33 +213,60 @@ fn digital_silence_skips_engine_and_returns_empty_transcript() {
 }
 
 #[test]
-fn room_noise_floor_skips_engine_and_returns_empty_transcript() {
-    // -55 dBFS low-level noise (quiet-room mic floor) must never reach SenseVoice.
-    let noise = vec![amplitude_for_dbfs(-55.0); 16_000];
-    let (transcript, calls) = stop_with_samples(&noise);
-    assert_eq!(transcript.text, "");
-    assert_eq!(transcript.elapsed_ms, 0);
-    assert_eq!(calls, 0);
+fn steady_room_noise_above_minus_45_dbfs_skips_engine() {
+    // A1 regression: built-in mic room noise at -40..-30 dBFS passed the old whole-buffer -45 dBFS
+    // gate and SenseVoice inserted "." / "。". Steady noise has no speech dynamics at any level.
+    for seconds in [3_usize, 14] {
+        let len = seconds * 16_000;
+        for dbfs in [-50.0_f32, -45.0, -40.0, -35.0, -30.0] {
+            for (kind, buffer) in [
+                ("noise", steady_noise(len, dbfs)),
+                ("hum", mains_hum(len, dbfs)),
+            ] {
+                let (transcript, calls) = stop_with_samples(&buffer);
+                assert_eq!(transcript.text, "", "{kind} {dbfs} dBFS {seconds}s");
+                assert_eq!(transcript.elapsed_ms, 0);
+                assert_eq!(calls, 0, "{kind} {dbfs} dBFS {seconds}s reached engine");
+            }
+        }
+    }
 }
 
 #[test]
-fn speech_level_signal_reaches_engine() {
-    // 440 Hz sine peaking at -25 dBFS (RMS ~ -28 dBFS): 1 s = 440 whole cycles at 16 kHz.
-    let (transcript, calls) = stop_with_samples(&sine_wave(16_000, amplitude_for_dbfs(-25.0)));
-    assert_eq!(transcript.text, "transcribed");
+fn speech_gate_enforces_frame_level_and_dynamic_range() {
+    // Loud frames just below MIN_SPEECH_FRAME_DBFS (-40 dBFS) are rejected even with dynamics.
+    let (quiet_speech, calls) = stop_with_samples(&two_level_buffer(-70.0, -41.0));
+    assert_eq!(quiet_speech.text, "");
+    assert_eq!(calls, 0);
+
+    let (audible_speech, calls) = stop_with_samples(&two_level_buffer(-70.0, -39.0));
+    assert_eq!(audible_speech.text, "transcribed");
+    assert_eq!(calls, 1);
+
+    // Loud frames with < MIN_SPEECH_DYNAMIC_DB (4 dB) of p95-p50 spread are steady noise, not speech.
+    let (flat, calls) = stop_with_samples(&two_level_buffer(-23.5, -20.0));
+    assert_eq!(flat.text, "");
+    assert_eq!(calls, 0);
+
+    let (dynamic, calls) = stop_with_samples(&two_level_buffer(-25.0, -20.0));
+    assert_eq!(dynamic.text, "transcribed");
     assert_eq!(calls, 1);
 }
 
 #[test]
-fn energy_gate_boundary_just_below_and_above_min_speech_level() {
-    let threshold_dbfs = MIN_SPEECH_LEVEL * 60.0 - 60.0;
-    let below = vec![amplitude_for_dbfs(threshold_dbfs - 1.0); 16_000];
-    let (rejected, below_calls) = stop_with_samples(&below);
-    assert_eq!(rejected.text, "");
-    assert_eq!(below_calls, 0);
-
-    let above = vec![amplitude_for_dbfs(threshold_dbfs + 1.0); 16_000];
-    let (accepted, above_calls) = stop_with_samples(&above);
-    assert_eq!(accepted.text, "transcribed");
-    assert_eq!(above_calls, 1);
+fn punctuation_only_transcripts_are_dropped() {
+    let speech = two_level_buffer(-50.0, -20.0);
+    for raw in [".", "。", " ,?!… ", ""] {
+        let (transcript, calls) = stop_with_engine(&speech, FakeEngine::ok(raw));
+        assert_eq!(calls, 1);
+        assert_eq!(
+            transcript.text, "",
+            "punctuation-only {raw:?} must be empty"
+        );
+    }
+    for raw in ["嗯。", "OK", "50"] {
+        let (transcript, calls) = stop_with_engine(&speech, FakeEngine::ok(raw));
+        assert_eq!(calls, 1);
+        assert_eq!(transcript.text, raw);
+    }
 }

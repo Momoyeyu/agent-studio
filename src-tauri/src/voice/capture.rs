@@ -66,22 +66,77 @@ pub fn lock_buffer(buffer: &Mutex<CaptureBuffer>) -> MutexGuard<'_, CaptureBuffe
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-// Buffers below -45 dBFS RMS skip ASR entirely: above quiet-room mic noise (-60..-50 dBFS, which
-// SenseVoice hallucinates text on) and ~7 dB below quiet speech (~-38 dBFS).
-pub const MIN_SPEECH_LEVEL: f32 = 0.25;
-
 // Maps RMS loudness from -60..0 dBFS onto 0.0..=1.0 so room noise stays near zero and speech
 // drives the meter across its full range.
 pub fn normalize_rms(chunk: &[f32]) -> f32 {
-    if chunk.is_empty() {
-        return 0.0;
+    ((rms_dbfs(chunk) + 60.0) / 60.0).clamp(0.0, 1.0)
+}
+
+// Silence-gate tuning, measured by `tests/voice_asr_accuracy` against the bundled SenseVoiceSmall
+// model (100 ms frame RMS percentiles over the whole buffer):
+//   - steady ambient noise (white / pink / 60 Hz hum, -50..-30 dBFS, 3 s and 14 s) is flat:
+//     p95 - p50 <= 2.3 dB, and a single click adds <= 2.3 dB, yet SenseVoice still decodes such
+//     buffers into ".", "。", or hallucinated words — whole-buffer RMS alone cannot reject them.
+//   - real speech (zh / en / mixed, clean or attenuated by up to 25 dB, with or without room tone)
+//     has p95 >= -37.3 dBFS and p95 - p50 >= 4.6 dB, and still decodes accurately down there.
+// Whole-buffer RMS also penalizes short utterances inside long recordings; frame p95 does not.
+pub const SPEECH_FRAME_MS: usize = 100;
+pub const MIN_SPEECH_FRAME_DBFS: f32 = -40.0;
+pub const MIN_SPEECH_DYNAMIC_DB: f32 = 4.0;
+
+const SILENCE_DBFS: f32 = -180.0;
+const SPEECH_FRAME_SAMPLES: usize = DEFAULT_SAMPLE_RATE as usize * SPEECH_FRAME_MS / 1_000;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpeechActivity {
+    pub rms_dbfs: f32,
+    pub frame_p50_dbfs: f32,
+    pub frame_p95_dbfs: f32,
+    pub is_speech: bool,
+}
+
+impl SpeechActivity {
+    pub fn dynamic_db(&self) -> f32 {
+        self.frame_p95_dbfs - self.frame_p50_dbfs
     }
-    let sum_squares: f32 = chunk.iter().map(|sample| sample * sample).sum();
-    let rms = (sum_squares / chunk.len() as f32).sqrt();
-    if rms <= 1e-6 {
-        return 0.0;
+}
+
+// Whole-buffer RMS in dBFS, floored at `SILENCE_DBFS` for digital silence.
+pub fn rms_dbfs(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return SILENCE_DBFS;
     }
-    ((20.0 * rms.log10() + 60.0) / 60.0).clamp(0.0, 1.0)
+    let sum_squares: f64 = samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
+    let rms = (sum_squares / samples.len() as f64).sqrt();
+    if rms <= 1e-9 {
+        return SILENCE_DBFS;
+    }
+    (20.0 * rms.log10()) as f32
+}
+
+// A buffer counts as speech only when its loud 100 ms frames reach `MIN_SPEECH_FRAME_DBFS` AND sit
+// at least `MIN_SPEECH_DYNAMIC_DB` above the median frame (p95 resists isolated clicks).
+pub fn measure_speech_activity(samples: &[f32]) -> SpeechActivity {
+    let mut frames: Vec<f32> = samples.chunks(SPEECH_FRAME_SAMPLES).map(rms_dbfs).collect();
+    if frames.is_empty() {
+        return SpeechActivity {
+            rms_dbfs: SILENCE_DBFS,
+            frame_p50_dbfs: SILENCE_DBFS,
+            frame_p95_dbfs: SILENCE_DBFS,
+            is_speech: false,
+        };
+    }
+    frames.sort_by(f32::total_cmp);
+    let percentile = |q: f32| frames[((frames.len() - 1) as f32 * q).round() as usize];
+    let frame_p50_dbfs = percentile(0.50);
+    let frame_p95_dbfs = percentile(0.95);
+    SpeechActivity {
+        rms_dbfs: rms_dbfs(samples),
+        frame_p50_dbfs,
+        frame_p95_dbfs,
+        is_speech: frame_p95_dbfs >= MIN_SPEECH_FRAME_DBFS
+            && frame_p95_dbfs - frame_p50_dbfs >= MIN_SPEECH_DYNAMIC_DB,
+    }
 }
 
 // Dropping the handle must stop and release the microphone (`cpal::Stream` stops on drop).
