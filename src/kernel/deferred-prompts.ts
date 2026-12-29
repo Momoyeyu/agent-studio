@@ -15,6 +15,10 @@ type DeliverOutcome =
   | { status: 'failed'; error: unknown }
   | { status: 'partial'; blocker: string }
 
+// A queued prompt must always own a retry timer, even while the user holds protected input;
+// otherwise a draft cleared by an unhooked path would leave it wedged forever.
+const TYPING_RECHECK_MS = 1000
+
 const isTyping = (live: LiveNodeLookup, nodeId: string): boolean => {
   const liveNode = live.get(nodeId)
   return Boolean(liveNode && hasProtectedInput(liveNode))
@@ -45,6 +49,7 @@ export class DeferredPromptQueue {
       liveNode.flushTimer = null
       void this.flush(nodeId)
     }, delayMs)
+    liveNode.flushTimer.unref?.()
   }
 
   defer(
@@ -60,9 +65,8 @@ export class DeferredPromptQueue {
       return 'queued'
     }
     liveNode.deferredPrompts.push({ text, ...callbacks })
-    if (delayMs !== null && !isTyping(this.live, liveNode.nodeId)) {
-      this.scheduleFlush(liveNode.nodeId, delayMs)
-    }
+    const typing = isTyping(this.live, liveNode.nodeId)
+    this.scheduleFlush(liveNode.nodeId, typing ? TYPING_RECHECK_MS : (delayMs ?? TYPING_RECHECK_MS))
     callbacks.onOutcome?.({ delivery: 'queued', reason, written: false })
     return 'queued'
   }
@@ -74,7 +78,10 @@ export class DeferredPromptQueue {
   private async flush(nodeId: string): Promise<void> {
     const liveNode = this.live.get(nodeId)
     if (!liveNode || liveNode.userStopped || liveNode.flushingDeferred) return
-    if (isTyping(this.live, nodeId)) return
+    if (isTyping(this.live, nodeId)) {
+      this.scheduleFlush(nodeId, TYPING_RECHECK_MS)
+      return
+    }
     liveNode.flushingDeferred = true
     try {
       while (
@@ -91,7 +98,10 @@ export class DeferredPromptQueue {
             break
           }
           liveNode.deferredPrompts.unshift(next)
-          if (!isTyping(this.live, nodeId)) this.scheduleFlush(nodeId, FLUSH_AFTER_SUBMIT_MS)
+          this.scheduleFlush(
+            nodeId,
+            isTyping(this.live, nodeId) ? TYPING_RECHECK_MS : FLUSH_AFTER_SUBMIT_MS
+          )
           break
         }
         if (outcome.status === 'failed') {

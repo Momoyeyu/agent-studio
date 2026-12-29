@@ -85,8 +85,15 @@ export class PtyInputController {
       sessions,
       (entry) => isCurrentLiveNode(live, entry),
       (nodeId, delayMs) => this.deferred.scheduleFlush(nodeId, delayMs),
-      onDraftChange
+      onDraftChange,
+      (entry) => this.hasScreenDraft(entry)
     )
+  }
+
+  private hasScreenDraft(liveNode: LiveNode): boolean {
+    if (!isCurrentLiveNode(this.live, liveNode) || liveNode.disposed) return true
+    this.screen.flushWrite(liveNode)
+    return probeComposerDraft(liveNode.headless, { composerOnly: true }).hasDraft
   }
 
   private clearSubmittedDraft(liveNode: LiveNode): void {
@@ -162,8 +169,7 @@ export class PtyInputController {
         hasPendingScreen: () =>
           liveNode.headlessWritesPending > 0 || liveNode.headlessChunks.length > 0,
         hasHumanInput: () => hasProtectedInput(liveNode),
-        hasScreenDraft: () =>
-          probeComposerDraft(liveNode.headless, { composerOnly: true }).hasDraft,
+        hasScreenDraft: () => this.hasScreenDraft(liveNode),
         isBracketedPasteEnabled: () => liveNode.headless.modes.bracketedPasteMode,
         onPromptSubmitted: (text, meta) => {
           if (!isCurrentLiveNode(this.live, liveNode)) return

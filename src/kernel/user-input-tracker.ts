@@ -24,6 +24,7 @@ import type { SessionBindingArbiter } from './session-binding.ts'
 
 const ESC = '\u001b'
 const USER_EMPTY_GRACE_MS = 1500
+const USER_UNKNOWN_DRAFT_RECHECK_MS = 1500
 const CTRL_X_CHORD_WINDOW_MS = 3000
 const MAX_PROMPT_DRAFT_CHARS = 16384
 
@@ -104,7 +105,11 @@ export class UserInputTracker {
     private readonly sessions: SessionBindingArbiter,
     private readonly isCurrent: (entry: LiveNode) => boolean,
     private readonly scheduleDeferredFlush: (nodeId: string, delayMs: number) => void,
-    private readonly onDraftChange?: (liveNode: LiveNode, kind: 'edit' | 'submit' | 'clear') => void
+    private readonly onDraftChange?: (
+      liveNode: LiveNode,
+      kind: 'edit' | 'submit' | 'clear'
+    ) => void,
+    private readonly hasScreenDraft: (liveNode: LiveNode) => boolean = () => true
   ) {}
 
   private flushIfQueued(liveNode: LiveNode, delayMs: number): void {
@@ -118,6 +123,28 @@ export class UserInputTracker {
     clearTimer(liveNode, 'flushTimer')
     liveNode.userTyping = true
     liveNode.lastUserKeyAt = Date.now()
+    this.armUnknownDraftRecheck(liveNode)
+  }
+
+  // Once a nav key (Cmd+Left/Right, Ctrl+A/E/W, history Up/Down, modified arrows) drops cursor
+  // tracking, keystrokes can no longer prove the composer is empty. Re-sync against the rendered
+  // composer after a short keystroke pause so a deleted draft never latches `userTyping` forever,
+  // while a genuinely recalled or edited draft keeps its protection.
+  private armUnknownDraftRecheck(liveNode: LiveNode): void {
+    if (!liveNode.userTyping || liveNode.draftCursor !== null) return
+    clearTimer(liveNode, 'userIdleTimer')
+    liveNode.userIdleTimer = setTimeout(() => {
+      liveNode.userIdleTimer = null
+      if (!this.isCurrent(liveNode)) return
+      if (!liveNode.userTyping || liveNode.userComposing || liveNode.draftCursor !== null) return
+      if (this.hasScreenDraft(liveNode)) return
+      liveNode.userTyping = false
+      liveNode.userDraftChars = 0
+      liveNode.draftCursor = 0
+      liveNode.draftSlashCommand = false
+      this.flushIfQueued(liveNode, 120)
+    }, USER_UNKNOWN_DRAFT_RECHECK_MS)
+    liveNode.userIdleTimer.unref?.()
   }
 
   private resetDraft(liveNode: LiveNode): void {
@@ -260,16 +287,18 @@ export class UserInputTracker {
       liveNode.lastUserKeyAt = Date.now()
     }
     const cursor = liveNode.draftCursor
-    if (cursor === null) return
-    const key = SIMPLE_CURSOR_RE.exec(data)?.slice(1).find(Boolean)
-    if (key === 'D' || key === '57350') liveNode.draftCursor = Math.max(0, cursor - 1)
-    else if (key === 'C' || key === '57351')
-      liveNode.draftCursor = Math.min(liveNode.userDraftChars, cursor + 1)
-    else if ((key === 'H' || key === '57356') && !liveNode.promptDraft.includes('\n'))
-      liveNode.draftCursor = 0
-    else if ((key === 'F' || key === '57357') && !liveNode.promptDraft.includes('\n'))
-      liveNode.draftCursor = liveNode.userDraftChars
-    else liveNode.draftCursor = null
+    if (cursor !== null) {
+      const key = SIMPLE_CURSOR_RE.exec(data)?.slice(1).find(Boolean)
+      if (key === 'D' || key === '57350') liveNode.draftCursor = Math.max(0, cursor - 1)
+      else if (key === 'C' || key === '57351')
+        liveNode.draftCursor = Math.min(liveNode.userDraftChars, cursor + 1)
+      else if ((key === 'H' || key === '57356') && !liveNode.promptDraft.includes('\n'))
+        liveNode.draftCursor = 0
+      else if ((key === 'F' || key === '57357') && !liveNode.promptDraft.includes('\n'))
+        liveNode.draftCursor = liveNode.userDraftChars
+      else liveNode.draftCursor = null
+    }
+    this.armUnknownDraftRecheck(liveNode)
   }
 
   private trackPrintable(liveNode: LiveNode, data: string): void {
