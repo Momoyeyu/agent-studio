@@ -48,7 +48,12 @@ const makeHarness = (overrides: Partial<RichComposerHandlerDeps> = {}) => {
     onSendNow: vi.fn(),
     ...overrides,
   }
-  const press = (key: string, native: Record<string, unknown> = {}, shiftKey = false) => {
+  const press = (
+    key: string,
+    native: Record<string, unknown> = {},
+    shiftKey = false,
+    mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean } = {}
+  ) => {
     const preventDefault = vi.fn()
     const event = {
       key,
@@ -56,6 +61,7 @@ const makeHarness = (overrides: Partial<RichComposerHandlerDeps> = {}) => {
       metaKey: false,
       ctrlKey: false,
       altKey: false,
+      ...mods,
       nativeEvent: { key, keyCode: key === 'Enter' ? 13 : 0, isComposing: false, ...native },
       preventDefault,
       stopPropagation: vi.fn(),
@@ -146,6 +152,66 @@ describe('composer Enter right after compositionend', () => {
     const shiftEnter = h.press('Enter', {}, true)
     expect(shiftEnter.preventDefault).not.toHaveBeenCalled()
     expect(h.deps.onSend).not.toHaveBeenCalled()
+  })
+
+  it('does not re-arm the confirm-Enter guard when compositionend arrives after a blur reset', () => {
+    const h = makeHarness()
+    h.startComposition()
+    h.blur()
+    expect(h.deps.composingRef.current).toBe(false)
+    expect(h.deps.lastCompositionEndAtRef.current).toBe(null)
+
+    // WebKit can still emit the cancelled composition's `compositionend` after blur/reset.
+    h.endComposition()
+    expect(h.deps.lastCompositionEndAtRef.current).toBe(null)
+    expect(h.deps.confirmEnterPendingRef.current).toBe(false)
+
+    h.advance(10)
+    const enter = h.press('Enter')
+    expect(enter.preventDefault).toHaveBeenCalledOnce()
+    expect(h.deps.onSend).toHaveBeenCalledOnce()
+  })
+
+  it('lets Cmd/Ctrl+Enter send-now inside the grace window without disarming confirm guard', () => {
+    for (const mods of [{ metaKey: true }, { ctrlKey: true }]) {
+      const h = makeHarness({ canSendNow: true })
+      h.startComposition()
+      h.endComposition()
+
+      h.advance(5)
+      const sendNow = h.press('Enter', {}, false, mods)
+      expect(sendNow.preventDefault).toHaveBeenCalledOnce()
+      expect(h.deps.onSendNow).toHaveBeenCalledOnce()
+      expect(h.deps.onSend).not.toHaveBeenCalled()
+
+      h.advance(5)
+      h.press('Enter')
+      expect(h.deps.onSend).not.toHaveBeenCalled()
+    }
+  })
+
+  it('leaves Alt+Enter alone outside and inside the post-composition grace window', () => {
+    const h = makeHarness({ canSendNow: true })
+    const altOutside = h.press('Enter', {}, false, { altKey: true })
+    expect(altOutside.preventDefault).not.toHaveBeenCalled()
+
+    h.startComposition()
+    h.endComposition()
+    h.advance(5)
+    const altInside = h.press('Enter', {}, false, { altKey: true })
+    expect(altInside.preventDefault).not.toHaveBeenCalled()
+    expect(h.deps.onSend).not.toHaveBeenCalled()
+    expect(h.deps.onSendNow).not.toHaveBeenCalled()
+  })
+
+  it('never sends or swallows Enter when the composer is not editable or disabled', () => {
+    for (const overrides of [{ editable: false }, { disabled: true }]) {
+      const h = makeHarness({ ...overrides, canSend: true, canSendNow: true })
+      const enter = h.press('Enter')
+      expect(enter.preventDefault).not.toHaveBeenCalled()
+      expect(h.deps.onSend).not.toHaveBeenCalled()
+      expect(h.deps.onSendNow).not.toHaveBeenCalled()
+    }
   })
 })
 

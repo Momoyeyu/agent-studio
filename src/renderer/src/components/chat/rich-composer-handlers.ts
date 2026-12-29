@@ -78,6 +78,7 @@ export interface RichComposerHandlerDeps {
 }
 
 const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerHandlerDeps) => {
+  if (deps.editable === false || deps.disabled) return
   const now = deps.now ?? Date.now
   const native = event.nativeEvent
   if (isImeComposingKey(native, { composing: deps.composingRef.current })) {
@@ -85,11 +86,14 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
     return
   }
   const withinGrace = isWithinImeCompositionGrace(deps.lastCompositionEndAtRef.current, now())
-  if (event.key === 'Enter' && !event.shiftKey && deps.confirmEnterPendingRef.current) {
+  const isBareEnter =
+    event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
+  if (isBareEnter && deps.confirmEnterPendingRef.current) {
     deps.confirmEnterPendingRef.current = false
     // WebKit can deliver the candidate-confirming Enter after `compositionend`. Swallow that one
     // key and preventDefault so it never lands in the draft as a stray newline; any Enter the IME
     // already received during composition disarms this, so a fast confirm-then-send still sends.
+    // Modifier chords (Cmd/Ctrl+Enter send-now) are app shortcuts, never that late confirming Enter.
     if (withinGrace) {
       event.preventDefault()
       return
@@ -120,7 +124,7 @@ const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>, deps: RichComposerH
       }
     }
   }
-  if (event.key === 'Enter' && !event.shiftKey) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
     event.preventDefault()
     // Draft state excludes uncommitted voice text, so sending now would silently drop it; block
     // both Send and Send-now until dictation is finalized or cancelled (Shift+Enter still breaks).
@@ -196,10 +200,15 @@ export const buildRichComposerHandlers = (deps: RichComposerHandlerDeps) => ({
     deps.setTriggerQuery(null)
   },
   onCompositionEnd: (_event: CompositionEvent<HTMLDivElement>) => {
+    // Blur, node switch, or read-only may already have reset composition; a late `compositionend`
+    // for that cancelled session must not re-arm the Enter guard on the next focus or node.
+    const wasComposing = deps.composingRef.current
     deps.composingRef.current = false
-    deps.confirmEnterPendingRef.current = !deps.composingEnterSeenRef.current
+    if (wasComposing) {
+      deps.confirmEnterPendingRef.current = !deps.composingEnterSeenRef.current
+      deps.lastCompositionEndAtRef.current = (deps.now ?? Date.now)()
+    }
     deps.composingEnterSeenRef.current = false
-    deps.lastCompositionEndAtRef.current = (deps.now ?? Date.now)()
     const host = deps.hostRef.current
     if (host) deps.refreshDisplays(host)
     deps.syncFromDom()
