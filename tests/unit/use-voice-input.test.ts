@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { VoiceInputPhase } from '../../src/renderer/src/components/chat/voice-input-controller.ts'
+
+const harness = vi.hoisted(() => {
+  const state = {
+    phase: 'idle' as VoiceInputPhase,
+    lastDeps: null as Record<string, unknown> | null,
+    polishActive: true,
+  }
+  const api = {
+    polishVoiceTranscript: vi.fn(async () => ({
+      request_id: 'r1',
+      text: 'polished',
+      polished: true,
+      reason: null,
+      elapsed_ms: 1,
+    })),
+    cancelVoicePolish: vi.fn(async () => ({ cancelled: true })),
+  }
+  const ensureLlmSettingsLoaded = vi.fn(async () => undefined)
+  const controller = {
+    mount: vi.fn(),
+    dispose: vi.fn(),
+    toggle: vi.fn(),
+    cancel: vi.fn(),
+    skipPolish: vi.fn(),
+    subscribe: vi.fn(() => () => {}),
+    getSnapshot: () => ({ phase: state.phase, elapsedMs: 0, level: 0, partialText: '' }),
+  }
+  return { state, api, ensureLlmSettingsLoaded, controller }
+})
+
+vi.mock('react', () => ({
+  useRef: <T>(initial: T) => ({ current: initial }),
+  useMemo: <T>(factory: () => T) => factory(),
+  useEffect: (effect: () => undefined | (() => void)) => {
+    effect()
+  },
+  useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
+}))
+
+vi.mock('@/ui', () => ({
+  useToast: () => ({ info: vi.fn(), error: vi.fn() }),
+}))
+
+vi.mock('../../src/renderer/src/api.ts', () => ({ api: harness.api }))
+
+vi.mock('../../src/renderer/src/llm-settings-store.ts', () => ({
+  ensureLlmSettingsLoaded: harness.ensureLlmSettingsLoaded,
+  getLlmSettingsSnapshot: () => ({ voice: { polish_active: harness.state.polishActive } }),
+}))
+
+vi.mock('../../src/renderer/src/components/chat/voice-input-controller.ts', async (original) => {
+  const actual =
+    await original<
+      typeof import('../../src/renderer/src/components/chat/voice-input-controller.ts')
+    >()
+  return {
+    ...actual,
+    createVoiceInputController: (deps: Record<string, unknown>) => {
+      harness.state.lastDeps = deps
+      return harness.controller
+    },
+  }
+})
+
+import { useVoiceInput } from '../../src/renderer/src/components/chat/use-voice-input.ts'
+
+type KeyListener = (event: unknown) => void
+
+const installWindow = () => {
+  const listeners: Array<{ listener: KeyListener; capture: unknown }> = []
+  const removeEventListener = vi.fn()
+  vi.stubGlobal('window', {
+    addEventListener: (_type: string, listener: KeyListener, capture: unknown) => {
+      listeners.push({ listener, capture })
+    },
+    removeEventListener,
+  })
+  vi.stubGlobal('document', { querySelector: () => null })
+  return { listeners, removeEventListener }
+}
+
+const escapeEvent = (overrides: Record<string, unknown> = {}) => ({
+  key: 'Escape',
+  keyCode: 27,
+  isComposing: false,
+  defaultPrevented: false,
+  preventDefault: vi.fn(),
+  stopPropagation: vi.fn(),
+  ...overrides,
+})
+
+const renderHook = (phase: VoiceInputPhase) => {
+  harness.state.phase = phase
+  return useVoiceInput({ nodeId: 'n-1', disabled: false, composerRef: { current: null } })
+}
+
+describe('useVoiceInput glue', () => {
+  beforeEach(() => {
+    harness.state.lastDeps = null
+    harness.state.polishActive = true
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('wires polish deps to the LLM settings store and kernel bridge', async () => {
+    installWindow()
+    renderHook('idle')
+    const polish = harness.state.lastDeps?.polish as {
+      isPolishActive: () => Promise<boolean>
+      polish: (
+        input: { request_id: string; text: string },
+        signal?: AbortSignal
+      ) => Promise<unknown>
+      cancelPolish: (requestId: string) => Promise<unknown>
+    }
+    expect(polish).toBeDefined()
+
+    await expect(polish.isPolishActive()).resolves.toBe(true)
+    expect(harness.ensureLlmSettingsLoaded).toHaveBeenCalledTimes(1)
+    harness.state.polishActive = false
+    await expect(polish.isPolishActive()).resolves.toBe(false)
+
+    const controller = new AbortController()
+    await polish.polish({ request_id: 'r1', text: 'raw' }, controller.signal)
+    expect(harness.api.polishVoiceTranscript).toHaveBeenCalledWith(
+      { request_id: 'r1', text: 'raw' },
+      controller.signal
+    )
+    await polish.cancelPolish('r1')
+    expect(harness.api.cancelVoicePolish).toHaveBeenCalledWith('r1')
+  })
+
+  it('arms a capture-phase Escape listener that skips polish without cancelling or bubbling', () => {
+    const { listeners } = installWindow()
+    renderHook('polishing')
+    expect(listeners).toHaveLength(1)
+    expect(listeners[0]?.capture).toBe(true)
+
+    const event = escapeEvent()
+    listeners[0]?.listener(event)
+    expect(event.preventDefault).toHaveBeenCalledTimes(1)
+    expect(event.stopPropagation).toHaveBeenCalledTimes(1)
+    expect(harness.controller.skipPolish).toHaveBeenCalledTimes(1)
+    expect(harness.controller.cancel).not.toHaveBeenCalled()
+  })
+
+  it('ignores modified Escape while polishing and still cancels an active recording', () => {
+    const { listeners } = installWindow()
+    renderHook('polishing')
+    const modified = escapeEvent({ metaKey: true })
+    listeners[0]?.listener(modified)
+    expect(modified.preventDefault).not.toHaveBeenCalled()
+    expect(harness.controller.skipPolish).not.toHaveBeenCalled()
+
+    harness.state.phase = 'recording'
+    const plain = escapeEvent()
+    listeners[0]?.listener(plain)
+    expect(plain.preventDefault).toHaveBeenCalledTimes(1)
+    expect(harness.controller.cancel).toHaveBeenCalledTimes(1)
+    expect(harness.controller.skipPolish).not.toHaveBeenCalled()
+  })
+
+  it('does not arm Escape while transcribing or idle', () => {
+    const { listeners } = installWindow()
+    renderHook('transcribing')
+    renderHook('idle')
+    expect(listeners).toHaveLength(0)
+  })
+})

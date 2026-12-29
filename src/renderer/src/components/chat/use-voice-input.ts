@@ -1,12 +1,14 @@
 import { type RefObject, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useToast } from '@/ui'
 import { api } from '../../api.ts'
+import { ensureLlmSettingsLoaded, getLlmSettingsSnapshot } from '../../llm-settings-store.ts'
 import { hasOpenChatOverlay } from './composer-action.ts'
 import type { ComposerEditorHandle } from './composer-handle.ts'
 import { captureComposerCaret } from './composer-insert-text.ts'
 import {
   createVoiceInputController,
   shouldCancelRecordingOnEscape,
+  shouldSkipPolishOnEscape,
   type VoiceInputSnapshot,
 } from './voice-input-controller.ts'
 
@@ -50,6 +52,14 @@ export const useVoiceInput = ({
           info: (message) => latest.current.toast.info(message),
           error: (message) => latest.current.toast.error(message),
         },
+        polish: {
+          isPolishActive: async () => {
+            await ensureLlmSettingsLoaded()
+            return getLlmSettingsSnapshot().voice.polish_active
+          },
+          polish: (input, signal) => api.polishVoiceTranscript(input, signal),
+          cancelPolish: (requestId) => api.cancelVoicePolish(requestId),
+        },
       }),
     [nodeId]
   )
@@ -65,14 +75,23 @@ export const useVoiceInput = ({
     controller.getSnapshot
   )
 
-  const isArmed = snapshot.phase === 'recording' || snapshot.phase === 'starting'
+  const isArmed =
+    snapshot.phase === 'recording' ||
+    snapshot.phase === 'starting' ||
+    snapshot.phase === 'polishing'
   useEffect(() => {
     if (!isArmed || typeof window === 'undefined') return
     const onKeyDown = (event: KeyboardEvent) => {
       const overlayOpen = typeof document !== 'undefined' && hasOpenChatOverlay(document)
       const phase = controller.getSnapshot().phase
-      if (!shouldCancelRecordingOnEscape(event, { phase, overlayOpen })) return
       // Capture phase + preventDefault keeps ChatView's bubble-phase Escape-to-interrupt quiet too.
+      if (shouldSkipPolishOnEscape(event, { phase, overlayOpen })) {
+        event.preventDefault()
+        event.stopPropagation()
+        controller.skipPolish()
+        return
+      }
+      if (!shouldCancelRecordingOnEscape(event, { phase, overlayOpen })) return
       event.preventDefault()
       event.stopPropagation()
       controller.cancel()
