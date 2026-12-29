@@ -67,6 +67,21 @@ const jsonResponse = (body: unknown, status = 200): Response =>
     headers: { 'content-type': 'application/json' },
   })
 
+const TEMPERATURE_400_BODY = JSON.stringify({
+  error: {
+    message: 'invalid temperature: only 1 is allowed for this model',
+    type: 'invalid_request_error',
+  },
+})
+
+const requestBodyAt = (
+  fetchImpl: ReturnType<typeof vi.fn>,
+  index: number
+): Record<string, unknown> => {
+  const [, init] = fetchImpl.mock.calls[index] as unknown as [string, RequestInit]
+  return JSON.parse(String(init.body)) as Record<string, unknown>
+}
+
 describe('streamChatCompletion (injected fetch + fake timers)', () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -337,6 +352,291 @@ describe('streamChatCompletion (injected fetch + fake timers)', () => {
       max_tokens: 1,
       messages: [{ role: 'user', content: 'Hi' }],
     })
+  })
+})
+
+describe('streamChatCompletion temperature 400-retry', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('retries once with temperature omitted for both streaming and non-streaming calls', async () => {
+    for (const stream of [false, true]) {
+      const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        if ('temperature' in body) return new Response(TEMPERATURE_400_BODY, { status: 400 })
+        if (!stream) return jsonResponse({ choices: [{ message: { content: 'pong' } }] })
+        const manual = createManualStream()
+        manual.push(`${deltaFrame('你好')}data: [DONE]\n\n`)
+        return sseResponse(manual.stream)
+      })
+      const outcome = await streamChatCompletion(
+        cloudConfig,
+        { ...baseRequest, stream },
+        { deps: { fetchImpl: fetchImpl as unknown as typeof fetch } }
+      )
+
+      expect(outcome).toMatchObject({ ok: true, text: stream ? '你好' : 'pong' })
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(requestBodyAt(fetchImpl, 0).temperature).toBe(0)
+      expect(Object.keys(requestBodyAt(fetchImpl, 1))).toEqual([
+        'model',
+        'stream',
+        'max_tokens',
+        'messages',
+      ])
+    }
+  })
+
+  it('lets testLlmConnection succeed via the retry without logging a warning', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      if ('temperature' in body) return new Response(TEMPERATURE_400_BODY, { status: 400 })
+      return jsonResponse({ choices: [{ message: { content: '' } }] })
+    })
+    const result = await testLlmConnection(cloudConfig, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect('temperature' in requestBodyAt(fetchImpl, 1)).toBe(false)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('does not retry a 400 unrelated to temperature or with an empty body', async () => {
+    const unrelated = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { message: 'unknown model specified' } }), {
+          status: 400,
+        })
+    )
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: unrelated as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: false, error_code: 'bad_request', status: 400 })
+    expect(unrelated).toHaveBeenCalledTimes(1)
+
+    const empty = vi.fn(async () => new Response(null, { status: 400 }))
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: empty as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: false, error_code: 'bad_request', status: 400 })
+    expect(empty).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the retry inside the original hardTimeoutMs budget', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    const fetchImpl = vi.fn(() => {
+      call += 1
+      if (call === 1) {
+        return new Promise<Response>((resolve) => {
+          setTimeout(() => resolve(new Response(TEMPERATURE_400_BODY, { status: 400 })), 3000)
+        })
+      }
+      return new Promise<Response>(() => undefined)
+    })
+    const pending = streamChatCompletion(
+      cloudConfig,
+      { ...baseRequest, firstChunkTimeoutMs: 4000, hardTimeoutMs: 5000, idleTimeoutMs: 4000 },
+      { deps: { fetchImpl: fetchImpl as unknown as typeof fetch, now: () => Date.now() } }
+    )
+
+    let settled = false
+    void pending.then(() => {
+      settled = true
+    })
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(settled).toBe(false)
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await pending).toMatchObject({ ok: false, error_code: 'timeout', latency_ms: 5000 })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('re-arms the TTFT timer for the retry without extending the hard cap', async () => {
+    vi.useFakeTimers()
+    let call = 0
+    const fetchImpl = vi.fn(() => {
+      call += 1
+      const first = call === 1
+      return new Promise<Response>((resolve) => {
+        setTimeout(
+          () =>
+            resolve(
+              first
+                ? new Response(TEMPERATURE_400_BODY, { status: 400 })
+                : jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+            ),
+          first ? 2500 : 1000
+        )
+      })
+    })
+    const pending = streamChatCompletion(
+      cloudConfig,
+      { ...baseRequest, stream: false, firstChunkTimeoutMs: 3000, hardTimeoutMs: 5000 },
+      { deps: { fetchImpl: fetchImpl as unknown as typeof fetch, now: () => Date.now() } }
+    )
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(await pending).toMatchObject({ ok: true, text: 'ok', latency_ms: 3500 })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns the second failure without a third request when the retry also fails', async () => {
+    const cases: Array<[number, string, string]> = [
+      [400, 'bad_request', TEMPERATURE_400_BODY],
+      [500, 'server_error', `second failure ${SECRET}`],
+    ]
+    for (const [secondStatus, secondCode, secondBody] of cases) {
+      let call = 0
+      const fetchImpl = vi.fn(async () => {
+        call += 1
+        if (call === 1) return new Response(TEMPERATURE_400_BODY, { status: 400 })
+        return new Response(secondBody, { status: secondStatus })
+      })
+      const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: fetchImpl as unknown as typeof fetch },
+      })
+      expect(outcome).toMatchObject({ ok: false, error_code: secondCode, status: secondStatus })
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(outcome)).not.toContain(SECRET)
+    }
+  })
+
+  it('never retries non-400 statuses even when the body mentions temperature', async () => {
+    const cases: Array<[number, string]> = [
+      [401, 'unauthorized'],
+      [403, 'forbidden'],
+      [404, 'not_found'],
+      [429, 'rate_limited'],
+      [500, 'server_error'],
+    ]
+    for (const [status, code] of cases) {
+      const fetchImpl = vi.fn(async () => new Response(TEMPERATURE_400_BODY, { status }))
+      const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: fetchImpl as unknown as typeof fetch },
+      })
+      expect(outcome).toMatchObject({ ok: false, error_code: code, status })
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('cancels immediately on external abort during the 400 probe or the retry', async () => {
+    const probeController = new AbortController()
+    const stalledBody = createManualStream()
+    const probeFetch = vi.fn(async () => sseResponse(stalledBody.stream, 400))
+    const duringProbe = streamChatCompletion(cloudConfig, baseRequest, {
+      signal: probeController.signal,
+      deps: { fetchImpl: probeFetch as unknown as typeof fetch },
+    })
+    await vi.waitFor(() => expect(probeFetch).toHaveBeenCalledTimes(1))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    probeController.abort()
+    expect(await duringProbe).toMatchObject({ ok: false, error_code: 'aborted' })
+    expect(probeFetch).toHaveBeenCalledTimes(1)
+
+    const retryController = new AbortController()
+    let call = 0
+    const retryFetch = vi.fn(() => {
+      call += 1
+      if (call === 1) return Promise.resolve(new Response(TEMPERATURE_400_BODY, { status: 400 }))
+      return new Promise<Response>(() => undefined)
+    })
+    const duringRetry = streamChatCompletion(cloudConfig, baseRequest, {
+      signal: retryController.signal,
+      deps: { fetchImpl: retryFetch as unknown as typeof fetch },
+    })
+    await vi.waitFor(() => expect(retryFetch).toHaveBeenCalledTimes(2))
+    retryController.abort()
+    expect(await duringRetry).toMatchObject({ ok: false, error_code: 'aborted' })
+    expect(retryFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('never leaks the 400 body into the outcome, testLlmConnection message, or console output', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => undefined)
+    )
+    const marker = 'sensitive-upstream-detail-7c3a'
+    const body = JSON.stringify({
+      error: {
+        message: `invalid temperature: ${marker} ${SECRET}`,
+        type: 'invalid_request_error',
+      },
+    })
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 400 }))
+
+    const outcome = await streamChatCompletion(cloudConfig, baseRequest, {
+      deps: { fetchImpl: fetchImpl as unknown as typeof fetch },
+    })
+    expect(fetchImpl).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(outcome)).not.toContain(marker)
+    expect(JSON.stringify(outcome)).not.toContain(SECRET)
+
+    const result = await testLlmConnection(cloudConfig, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    })
+    expect(result.message).not.toContain(marker)
+    expect(result.message).not.toContain(SECRET)
+    for (const spy of spies) {
+      for (const call of spy.mock.calls) {
+        const serialized = JSON.stringify(call)
+        expect(serialized).not.toContain(marker)
+        expect(serialized).not.toContain(SECRET)
+        expect(serialized).not.toContain('invalid temperature')
+      }
+    }
+  })
+
+  it('caps the 400 body probe at 4 KB and cancels the stream', async () => {
+    let cancelled = false
+    let pulls = 0
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1
+        controller.enqueue(encoder.encode('x'.repeat(1024)))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const endlessFetch = vi.fn(async () => new Response(endless, { status: 400 }))
+    expect(
+      await streamChatCompletion(cloudConfig, baseRequest, {
+        deps: { fetchImpl: endlessFetch as unknown as typeof fetch },
+      })
+    ).toMatchObject({ ok: false, error_code: 'bad_request', status: 400 })
+    expect(cancelled).toBe(true)
+    expect(pulls).toBeLessThanOrEqual(6)
+    expect(endlessFetch).toHaveBeenCalledTimes(1)
+
+    let hugeCancelled = false
+    const huge = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`${TEMPERATURE_400_BODY}${' '.repeat(1024 * 1024)}`))
+      },
+      cancel() {
+        hugeCancelled = true
+      },
+    })
+    let call = 0
+    const hugeFetch = vi.fn(async () => {
+      call += 1
+      if (call === 1) return new Response(huge, { status: 400 })
+      return jsonResponse({ choices: [{ message: { content: 'ok' } }] })
+    })
+    expect(
+      await streamChatCompletion(
+        cloudConfig,
+        { ...baseRequest, stream: false },
+        { deps: { fetchImpl: hugeFetch as unknown as typeof fetch } }
+      )
+    ).toMatchObject({ ok: true, text: 'ok' })
+    expect(hugeCancelled).toBe(true)
+    expect(hugeFetch).toHaveBeenCalledTimes(2)
   })
 })
 

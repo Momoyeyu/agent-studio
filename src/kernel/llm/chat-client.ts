@@ -7,6 +7,7 @@ import {
   redactSecret,
   resolveLlmEndpoint,
 } from '../../shared/llm.ts'
+import { errorBodyMentionsTemperature } from './error-body-probe.ts'
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant'
@@ -131,6 +132,7 @@ const consumeSseLine = (line: string, state: SseState, onActivity: () => void): 
 
 interface StageTimers {
   noteDataActivity: () => void
+  resetAttempt: () => void
   clearAll: () => void
 }
 
@@ -158,6 +160,11 @@ const createStageTimers = (
       clearFirstChunk()
       clearIdle()
       idleHandle = deps.setTimeoutFn(onTimeout, request.idleTimeoutMs)
+    },
+    resetAttempt: () => {
+      clearFirstChunk()
+      clearIdle()
+      firstChunkHandle = deps.setTimeoutFn(onTimeout, request.firstChunkTimeoutMs)
     },
     clearAll: () => {
       clearFirstChunk()
@@ -237,8 +244,29 @@ const buildHeaders = (apiKey: string): Record<string, string> => {
   return headers
 }
 
+const buildRequestInit = (
+  apiKey: string,
+  request: ChatCompletionRequest,
+  includeTemperature: boolean,
+  signal: AbortSignal
+): RequestInit => ({
+  method: 'POST',
+  headers: buildHeaders(apiKey),
+  body: JSON.stringify({
+    model: request.model,
+    stream: request.stream,
+    ...(includeTemperature ? { temperature: request.temperature } : {}),
+    max_tokens: request.maxTokens,
+    messages: request.messages,
+  }),
+  redirect: 'error',
+  signal,
+})
+
 /**
- * Single-attempt OpenAI-compatible Chat Completions call with staged timeouts and abort propagation.
+ * OpenAI-compatible Chat Completions call with staged timeouts and abort propagation.
+ * Retries at most once with `temperature` omitted when an HTTP 400 body rejects that parameter,
+ * inside the same AbortController and hard-timeout budget.
  * Never throws for provider/network failures and never logs prompts, completions, or the API key.
  */
 export const streamChatCompletion = async (
@@ -285,37 +313,44 @@ export const streamChatCompletion = async (
 
   try {
     const fetchImpl = options.deps?.fetchImpl ?? fetch
-    const response = await Promise.race([
-      fetchImpl(endpoint.url, {
-        method: 'POST',
-        headers: buildHeaders(config.api_key),
-        body: JSON.stringify({
-          model: request.model,
-          stream: request.stream,
-          temperature: request.temperature,
-          max_tokens: request.maxTokens,
-          messages: request.messages,
-        }),
-        redirect: 'error',
-        signal: controller.signal,
-      }),
-      aborted,
-    ])
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined)
-      return {
-        ok: false,
-        error_code: mapHttpStatus(response.status),
-        status: response.status,
-        latency_ms: elapsed(),
+    let includeTemperature = true
+    let canRetry = true
+    for (;;) {
+      const response = await Promise.race([
+        fetchImpl(
+          endpoint.url,
+          buildRequestInit(config.api_key, request, includeTemperature, controller.signal)
+        ),
+        aborted,
+      ])
+      if (response.ok) {
+        const body = await Promise.race([
+          readResponseBody(response, controller.signal, timers.noteDataActivity),
+          aborted,
+        ])
+        if (!body.ok) return { ok: false, error_code: 'bad_response', latency_ms: elapsed() }
+        return { ok: true, text: body.text, latency_ms: elapsed() }
       }
+      const status = response.status
+      const retryable =
+        canRetry &&
+        status === 400 &&
+        (await Promise.race([errorBodyMentionsTemperature(response), aborted]))
+      if (controller.signal.aborted)
+        return { ok: false, error_code: abortCode, latency_ms: elapsed() }
+      if (!retryable) {
+        await response.body?.cancel().catch(() => undefined)
+        return {
+          ok: false,
+          error_code: mapHttpStatus(status),
+          status,
+          latency_ms: elapsed(),
+        }
+      }
+      canRetry = false
+      includeTemperature = false
+      timers.resetAttempt()
     }
-    const body = await Promise.race([
-      readResponseBody(response, controller.signal, timers.noteDataActivity),
-      aborted,
-    ])
-    if (!body.ok) return { ok: false, error_code: 'bad_response', latency_ms: elapsed() }
-    return { ok: true, text: body.text, latency_ms: elapsed() }
   } catch {
     if (controller.signal.aborted)
       return { ok: false, error_code: abortCode, latency_ms: elapsed() }
