@@ -21,7 +21,6 @@ import { attachComposerChipGuard } from './composer-chip-guard-dom.ts'
 import { hasReferenceSegment, segmentsToEditorHtml } from './composer-clipboard.ts'
 import {
   type ComposerSegment,
-  isWireEmpty,
   parseComposerWire,
   serializeComposerSegments,
 } from './composer-doc.ts'
@@ -141,7 +140,7 @@ const useComposerDocument = (
   const onDraftChangeRef = useRef(onDraftChange)
   draftRef.current = draft
   onDraftChangeRef.current = onDraftChange
-  const [isEmpty, setIsEmpty] = useState(() => isWireEmpty(draft))
+  const [isEmpty, setIsEmpty] = useState(() => draft.length === 0)
 
   const readWire = useCallback(
     (): string =>
@@ -151,7 +150,7 @@ const useComposerDocument = (
 
   const publishWire = useCallback((wire: string) => {
     renderedWireRef.current = wire
-    setIsEmpty(isWireEmpty(wire))
+    setIsEmpty(wire.length === 0)
     if (wire !== draftRef.current) onDraftChangeRef.current(wire)
   }, [])
 
@@ -177,7 +176,7 @@ const useComposerDocument = (
     renderedNodeRef.current = nodeId
     renderedWireRef.current = draft
     renderSegmentsToHost(host, parseComposerWire(draft), { createChip })
-    setIsEmpty(isWireEmpty(draft))
+    setIsEmpty(draft.length === 0)
     resetOverlays()
     applyComposerHighlights(host)
     syncHeight()
@@ -272,6 +271,29 @@ const useComposerHandle = (
   )
 }
 
+const useComposerLineBreaks = (
+  hostRef: HostRef,
+  editable: boolean,
+  insertSegments: InsertSegments
+) => {
+  // Native `beforeinput` keeps Shift+Enter / numpad Enter as a literal `\n` instead of letting the
+  // browser wrap new lines in `<div>`s.
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const onBeforeInput = (event: InputEvent) => {
+      if (event.defaultPrevented) return
+      if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return
+      event.preventDefault()
+      if (!editable) return
+      ensureSelectionInHost(host)
+      insertSegments(host, [{ type: 'text', text: '\n' }])
+    }
+    host.addEventListener('beforeinput', onBeforeInput)
+    return () => host.removeEventListener('beforeinput', onBeforeInput)
+  }, [editable, hostRef, insertSegments])
+}
+
 export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
@@ -304,22 +326,7 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   const voice = useVoicePartialHandle(hostRef, editable, insertSegments, closePicker, syncHeight)
   const handle = useComposerHandle(hostRef, editable, insertSegments, closePicker, voice)
 
-  // Native `beforeinput` keeps Shift+Enter / numpad Enter as a literal `\n` instead of letting the
-  // browser wrap new lines in `<div>`s.
-  useEffect(() => {
-    const host = hostRef.current
-    if (!host) return
-    const onBeforeInput = (event: InputEvent) => {
-      if (event.defaultPrevented) return
-      if (event.inputType !== 'insertParagraph' && event.inputType !== 'insertLineBreak') return
-      event.preventDefault()
-      if (!editable) return
-      ensureSelectionInHost(host)
-      insertSegments(host, [{ type: 'text', text: '\n' }])
-    }
-    host.addEventListener('beforeinput', onBeforeInput)
-    return () => host.removeEventListener('beforeinput', onBeforeInput)
-  }, [editable, hostRef, insertSegments])
+  useComposerLineBreaks(hostRef, editable, insertSegments)
 
   // WKWebView lets the caret step inside inline `contenteditable="false"` chips, so chip
   // atomicity is enforced explicitly rather than relying on `contentEditable` alone.

@@ -322,6 +322,31 @@ describe('outgoing message serialization', () => {
     expect(hasSendableDraft('', 1)).toBe(true)
     expect(hasSendableDraft('   ', 0)).toBe(false)
   })
+
+  it('checks Send eligibility against serialization without scanning an entire text draft', () => {
+    const parts = [
+      '',
+      ' ',
+      '\n\u00a0',
+      '@[图片 1]',
+      '[图片2]',
+      '@[image:"a.png"]',
+      '[图片 1](https://example.test)',
+      '![图片 1]',
+      '@[image:"bad',
+      '@[file:"README.md"]',
+      formatReferenceToken(NODE_REF),
+      '确认',
+      'ok',
+    ]
+    for (const prefix of parts) {
+      for (const suffix of parts) {
+        const wire = prefix + suffix
+        expect(hasSendableDraft(wire, 0), wire).toBe(Boolean(serializeDraftForSend(wire, [], [])))
+        expect(hasSendableDraft(wire, 1)).toBe(true)
+      }
+    }
+  })
 })
 
 describe('stripImageManifest (bubble display only)', () => {

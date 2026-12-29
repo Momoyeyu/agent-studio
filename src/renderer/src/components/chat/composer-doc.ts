@@ -1,6 +1,7 @@
 import {
   formatReferenceToken,
   imageRefLabel,
+  matchReferenceToken,
   parseReferenceTokens,
   REFERENCE_CLIPBOARD_MIME,
   type ReferenceTarget,
@@ -77,9 +78,6 @@ export const serializeComposerSegments = (segments: readonly ComposerSegment[]):
     )
     .join('')
 
-export const isWireEmpty = (wire: string): boolean =>
-  parseReferenceTokens(wire).length === 0 && !wire
-
 export const encodeClipboardPayload = (segments: readonly ComposerSegment[]): string =>
   JSON.stringify({
     version: 1,
@@ -152,8 +150,21 @@ export const serializeDraftForSend = (
  * removing an attachment or restoring a persisted draft) serializes to `''`, so it must not enable
  * Send.
  */
-export const hasSendableDraft = (wire: string, attachmentCount: number): boolean =>
-  attachmentCount > 0 || Boolean(serializeDraftForSend(wire, [], []))
+export const hasSendableDraft = (wire: string, attachmentCount: number): boolean => {
+  if (attachmentCount > 0) return true
+  // Most edits start with sendable text. Only skip leading orphan image
+  // references, using the same matcher as the serializer.
+  for (let i = 0; i < wire.length; ) {
+    if (/\s/.test(wire[i] ?? '')) {
+      i++
+      continue
+    }
+    const token = matchReferenceToken(wire, i)
+    if (token?.target.kind !== 'image') return true
+    i = token.end
+  }
+  return false
+}
 
 const MANIFEST_LABEL_PREFIX = imageRefLabel(1).replace(/\d+$/, '')
 const IMAGE_MANIFEST_TAIL_RE = new RegExp(

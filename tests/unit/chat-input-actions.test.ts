@@ -149,8 +149,7 @@ interface ComposerProps {
   node: AgentNode
   interactionPending: boolean
   projectRootDir: null
-  textareaRef: { current: null }
-  composerRef?: {
+  composerRef: {
     current: { hasVoicePartial: () => boolean; setVoicePartial: () => void } | null
   }
 }
@@ -221,7 +220,7 @@ const composerProps = (selected: AgentNode): ComposerProps => ({
   node: selected,
   interactionPending: false,
   projectRootDir: null,
-  textareaRef: { current: null },
+  composerRef: { current: null },
 })
 
 class ChatRoot extends EventTarget {

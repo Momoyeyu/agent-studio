@@ -77,8 +77,16 @@ export const useChatComposerActions = ({
     })
   }
 
+  const notifyVoiceBlocked = () =>
+    toast.info('语音转写中，完成后再发送', { replaceKey: 'voice-partial' })
+
   const submit = async (sendNow: boolean): Promise<void> => {
     if (disabled) return
+    // Form clicks and shortcuts must never send a draft missing the current provisional span.
+    if (composerRef.current?.hasVoicePartial()) {
+      notifyVoiceBlocked()
+      return
+    }
     const attachments = getChatAttachments(node.id)
     const attachmentIds = attachments.map((att) => att.filePath)
     const imagePaths = attachments.map((att) =>
@@ -101,5 +109,5 @@ export const useChatComposerActions = ({
   const send = (): Promise<void> => submit(false)
   const sendNow = (): Promise<void> => submit(true)
 
-  return { captureClipboardImage, mentionImage, send, sendNow }
+  return { captureClipboardImage, mentionImage, send, sendNow, notifyVoiceBlocked }
 }
