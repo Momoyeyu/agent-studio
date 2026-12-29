@@ -79,7 +79,7 @@ export const parseDiffPatch = (patch: string): DiffHunk[] => {
     })
     current = null
   }
-  for (const raw of patch.replace(/\r\n/g, '\n').split('\n')) {
+  for (const raw of patch.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')) {
     const match = HUNK_HEADER_RE.exec(raw)
     if (match) {
       flush()
@@ -120,10 +120,6 @@ export const buildCommentDraft = (input: {
   if (!first || !last) return null
   const firstNum = lineNumberForSide(first, input.side)
   const lastNum = lineNumberForSide(last, input.side)
-  const excerpt = selected
-    .map((line) => `${diffLinePrefix(line.kind)}${line.content}`)
-    .join('\n')
-    .slice(0, EXCERPT_MAX_CHARS)
   return {
     id: input.id,
     path: input.path,
@@ -131,48 +127,81 @@ export const buildCommentDraft = (input: {
     start_line: firstNum ?? low,
     end_line: lastNum ?? high,
     hunk_header: input.hunk.header,
-    excerpt,
+    excerpt: lineExcerpt(selected),
     body: '',
   }
 }
 
-interface SideLine {
-  num: number
-  prefixed: string
+const formatDiffLine = (line: DiffLine) => `${diffLinePrefix(line.kind)}${line.content}`
+
+const lineExcerpt = (lines: DiffLine[]) =>
+  lines.map(formatDiffLine).join('\n').slice(0, EXCERPT_MAX_CHARS)
+
+const sideLines = (hunk: DiffHunk, side: DiffCommentSide) =>
+  hunk.lines.filter((line) => lineNumberForSide(line, side) !== null)
+
+const anchorLine = (
+  hunk: DiffHunk,
+  lines: DiffLine[],
+  draft: DiffCommentDraft
+): DiffLine | undefined => {
+  const first = draft.side === 'left' ? hunk.oldStart : hunk.newStart
+  const start = draft.start_line - first
+  const end = draft.end_line - first
+  if (start < 0 || start > end || end >= lines.length) return
+  if (draft.excerpt !== lineExcerpt(lines.slice(start, end + 1))) return
+  return lines[end]
 }
 
-const collectSideLines = (hunk: DiffHunk, side: DiffCommentSide): SideLine[] => {
-  const result: SideLine[] = []
-  for (const line of hunk.lines) {
-    if (line.kind === 'meta') continue
-    const num = lineNumberForSide(line, side)
-    if (num !== null) {
-      result.push({ num, prefixed: `${diffLinePrefix(line.kind)}${line.content}` })
+// Decide placement before React renders any children. Left and right line numbers
+// can be identical, and a refreshed patch may reuse a number for unrelated code.
+export const placeDiffComments = (hunks: readonly DiffHunk[], comments: DiffCommentDraft[]) => {
+  const byLine = new Map<DiffLine, DiffCommentDraft[]>()
+  const orphans: DiffCommentDraft[] = []
+  if (!comments.length) return { byLine, orphans }
+  const byHeader = new Map(hunks.map((hunk) => [hunk.header, hunk]))
+  const sides = new Map<DiffHunk, Partial<Record<DiffCommentSide, DiffLine[]>>>()
+  for (const draft of comments) {
+    const hunk = byHeader.get(draft.hunk_header)
+    if (!hunk) {
+      orphans.push(draft)
+      continue
     }
+    const cached = sides.get(hunk) ?? {}
+    sides.set(hunk, cached)
+    const lines = cached[draft.side] ?? sideLines(hunk, draft.side)
+    cached[draft.side] = lines
+    const line = anchorLine(hunk, lines, draft)
+    if (!line) {
+      orphans.push(draft)
+      continue
+    }
+    const group = byLine.get(line)
+    if (group) group.push(draft)
+    else byLine.set(line, [draft])
   }
-  return result
+  return { byLine, orphans }
 }
 
 const findExcerptInHunk = (
   hunk: DiffHunk,
-  side: DiffCommentSide,
+  draft: DiffCommentDraft,
   excerptLines: string[]
 ): { start: number; end: number } | null => {
-  const candidates = collectSideLines(hunk, side)
-  if (excerptLines.length === 0 || candidates.length < excerptLines.length) return null
+  const candidates = sideLines(hunk, draft.side)
+  if (hunk.header === draft.hunk_header && anchorLine(hunk, candidates, draft)) {
+    return { start: draft.start_line, end: draft.end_line }
+  }
+  if (!excerptLines.length) return null
+  const first = draft.side === 'left' ? hunk.oldStart : hunk.newStart
   for (let i = 0; i <= candidates.length - excerptLines.length; i += 1) {
-    let matched = true
-    for (let j = 0; j < excerptLines.length; j += 1) {
-      if (candidates[i + j]?.prefixed !== excerptLines[j]) {
-        matched = false
-        break
-      }
-    }
-    const first = candidates[i]
-    const last = candidates[i + excerptLines.length - 1]
-    if (matched && first && last) {
-      return { start: first.num, end: last.num }
-    }
+    if (
+      excerptLines.every((text, offset) => {
+        const line = candidates[i + offset]
+        return line && formatDiffLine(line) === text
+      })
+    )
+      return { start: first + i, end: first + i + excerptLines.length - 1 }
   }
   return null
 }
@@ -187,7 +216,7 @@ export const relocateComment = (
     ...hunks.filter((h) => h.header !== draft.hunk_header),
   ]
   for (const hunk of ordered) {
-    const found = findExcerptInHunk(hunk, draft.side, excerptLines)
+    const found = findExcerptInHunk(hunk, draft, excerptLines)
     if (!found) continue
     const drifted =
       found.start !== draft.start_line ||

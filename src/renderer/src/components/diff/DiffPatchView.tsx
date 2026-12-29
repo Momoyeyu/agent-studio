@@ -9,6 +9,7 @@ import {
   type DiffSelectionRange,
   type PendingCommentEditor,
   parseDiffPatch,
+  placeDiffComments,
 } from './diff-comments.ts'
 
 const DiffPatchBody = ({
@@ -36,6 +37,7 @@ const DiffPatchBody = ({
   onSaveEditor: () => void
   callbacks: CommentCallbacks
 }) => {
+  const { byLine, orphans } = useMemo(() => placeDiffComments(hunks, comments), [hunks, comments])
   if (patch.binary) {
     return (
       <div className="p-8 text-center text-[13px] text-muted select-text">
@@ -48,7 +50,6 @@ const DiffPatchBody = ({
       <div className="p-8 text-center text-[13px] text-muted select-text">文件过大，仅展示摘要</div>
     )
   }
-  const anchoredIds = new Set<string>()
   const blocks = hunks.map((hunk, hunkIndex) => (
     <DiffHunkBlock
       key={`${hunk.oldStart}:${hunk.newStart}:${hunk.header}`}
@@ -56,8 +57,7 @@ const DiffPatchBody = ({
       hunkIndex={hunkIndex}
       selection={selection}
       editor={editor}
-      comments={comments}
-      anchoredIds={anchoredIds}
+      comments={byLine}
       readOnly={readOnly}
       draggingRef={draggingRef}
       onSelectionChange={onSelectionChange}
@@ -66,16 +66,15 @@ const DiffPatchBody = ({
       callbacks={callbacks}
     />
   ))
-  const orphanComments = comments.filter((c) => !anchoredIds.has(c.id))
   return (
     <div className="p-2 font-mono text-[12px] leading-relaxed">
-      {orphanComments.length > 0 && (
+      {orphans.length > 0 && (
         <div className="mb-3 rounded-[var(--as-radius-sm)] border border-warning/40 bg-warning/5 p-2 font-sans select-text">
           <div className="mb-1 flex items-center gap-1.5 text-[11.5px] text-warning">
             <AlertCircle size={12} /> 以下批注所在代码片段已变化，请核对：
           </div>
           <LineCommentExtras
-            comments={orphanComments}
+            comments={orphans}
             editor={null}
             onEditorChange={onEditorChange}
             onSaveEditor={onSaveEditor}

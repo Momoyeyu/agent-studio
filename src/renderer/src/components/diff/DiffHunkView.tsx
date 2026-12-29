@@ -92,13 +92,9 @@ const DiffLineRow = ({
   const num = lineNumberForSide(line, side)
   const text = line.kind === 'meta' ? line.content : `${diffLinePrefix(line.kind)}${line.content}`
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: read-only diff rows support drag-range selection
-    <div
-      onMouseDown={onSelectStart}
-      onMouseEnter={onSelectEnter}
-      className={cn('group', lineRowClasses(line.kind, selected))}
-    >
-      <div className="flex items-start">
+    <div className={cn('group', lineRowClasses(line.kind, selected))}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: read-only diff rows support drag-range selection */}
+      <div className="flex items-start" onMouseDown={onSelectStart} onMouseEnter={onSelectEnter}>
         <span className="w-10 shrink-0 px-1.5 text-right text-[11px] text-faint select-none">
           {line.oldLine ?? ''}
         </span>
@@ -114,7 +110,9 @@ const DiffLineRow = ({
               onClick={onOpenEditor}
               className={cn(
                 'rounded-[3px] p-0.5 text-muted hover:bg-accent hover:text-accent-ink',
-                selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                selected
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
               )}
             >
               <Plus size={12} />
@@ -132,7 +130,7 @@ const DiffLineRow = ({
           {text}
         </span>
       </div>
-      <div className="pr-3 pl-24">{extras}</div>
+      {extras && <div className="pr-3 pl-24 @max-[480px]/review:pl-3">{extras}</div>}
     </div>
   )
 }
@@ -167,8 +165,7 @@ interface DiffHunkBlockProps {
   hunkIndex: number
   selection: DiffSelectionRange | null
   editor: PendingCommentEditor | null
-  comments: DiffCommentDraft[]
-  anchoredIds: Set<string>
+  comments: ReadonlyMap<DiffLine, DiffCommentDraft[]>
   readOnly: boolean
   draggingRef: RefObject<DiffSelectionRange | null>
   onSelectionChange: (range: DiffSelectionRange | null) => void
@@ -183,7 +180,6 @@ export const DiffHunkBlock = ({
   selection,
   editor,
   comments,
-  anchoredIds,
   readOnly,
   draggingRef,
   onSelectionChange,
@@ -204,11 +200,7 @@ export const DiffHunkBlock = ({
       {hunk.lines.map((line, lineIndex) => {
         const side: DiffCommentSide = line.kind === 'del' ? 'left' : 'right'
         const num = lineNumberForSide(line, side)
-        const rangeComments = comments.filter((c) => {
-          if (c.side !== side || num === null) return false
-          if (c.start_line <= num && num <= c.end_line) anchoredIds.add(c.id)
-          return c.end_line === num && c.start_line <= num
-        })
+        const rangeComments = comments.get(line)
         const editorHere =
           editor && editor.hunkIndex === hunkIndex && editor.side === side && editor.endLine === num
         return (
@@ -222,13 +214,15 @@ export const DiffHunkBlock = ({
             onSelectEnter={() => handlers.enterLine(side, num)}
             onOpenEditor={() => handlers.openEditor(side, num)}
             extras={
-              <LineCommentExtras
-                comments={rangeComments}
-                editor={editorHere ? editor : null}
-                onEditorChange={onEditorChange}
-                onSaveEditor={onSaveEditor}
-                callbacks={callbacks}
-              />
+              rangeComments || editorHere ? (
+                <LineCommentExtras
+                  comments={rangeComments ?? []}
+                  editor={editorHere ? editor : null}
+                  onEditorChange={onEditorChange}
+                  onSaveEditor={onSaveEditor}
+                  callbacks={callbacks}
+                />
+              ) : null
             }
           />
         )
