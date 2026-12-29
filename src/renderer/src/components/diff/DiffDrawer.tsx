@@ -124,11 +124,11 @@ const DiffDrawerBody = ({
     return <EmptyState size="sm" title="当前没有未合并的改动" />
   }
   return (
-    <div className="flex h-full min-h-0">
+    <div className="flex h-full min-h-0 @max-[640px]/review:flex-col">
       <div
         id={fileListId}
         hidden={!filesVisible}
-        className="w-[min(250px,48%)] shrink-0 border-r border-line bg-panel/60"
+        className="w-[min(250px,38%)] shrink-0 border-r border-line bg-panel/60 @max-[640px]/review:h-[min(32%,156px)] @max-[640px]/review:w-full @max-[640px]/review:border-r-0 @max-[640px]/review:border-b"
       >
         <DiffFileList
           files={summary.files}
@@ -137,7 +137,7 @@ const DiffDrawerBody = ({
           onSelect={(path) => selectDiffFile(node.id, path)}
         />
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="min-h-0 min-w-0 flex-1">
         <DiffPatchView
           key={`${diff.mode}:${diff.selectedPath ?? ''}`}
           patch={diff.selectedPatch}
@@ -299,7 +299,7 @@ export const DiffDrawer = ({
       ref={panelRef}
       tabIndex={-1}
       aria-label="代码变更审阅"
-      className="flex h-full min-w-0 flex-col border-l border-line bg-app outline-none"
+      className="@container/review flex h-full min-w-0 flex-col border-l border-line bg-app outline-none"
     >
       <DiffDrawerHeader
         summary={summary}

@@ -218,7 +218,7 @@ export const TaskRow = ({
   return (
     <div
       className={cn(
-        'group/row relative flex items-center gap-0.5 rounded-as-sm pr-1 pl-1',
+        'group/row relative flex items-center gap-0.5 rounded-as-sm px-1',
         origin ? 'h-12' : 'h-9',
         nested && 'ml-4',
         active ? 'bg-selected text-ink' : 'text-ink/90 hover:bg-fill-1',
@@ -231,6 +231,7 @@ export const TaskRow = ({
         quickAction={
           <IconButton
             size="xs"
+            className="[@media(hover:hover)]:not-group-hover/row:not-group-focus-within/row:hidden"
             tooltip="归档任务"
             tooltipSide="right"
             aria-label={`归档「${task.name}」`}
@@ -245,7 +246,7 @@ export const TaskRow = ({
           variant="ghost"
           size="sm"
           className={cn(
-            'min-w-0 flex-1 cursor-grab justify-start gap-1.5 px-1.5 text-[13.5px] font-normal text-inherit hover:bg-transparent active:cursor-grabbing',
+            'min-w-0 flex-1 cursor-grab justify-start gap-1.5 px-1 text-[13.5px] font-normal text-inherit hover:bg-transparent active:cursor-grabbing',
             origin && 'h-11'
           )}
           data-sidebar-row="task"
@@ -274,7 +275,7 @@ export const TaskRow = ({
           </span>
           {nodes.length > 1 && (
             <span
-              className="flex items-center gap-1 text-[11px] text-muted tabular-nums @max-[250px]/sidebar:hidden"
+              className="flex items-center gap-1 text-[11px] text-muted tabular-nums @max-[288px]/sidebar:hidden"
               title={`${nodes.length} 个 Agent`}
             >
               <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center">
@@ -296,7 +297,7 @@ export const TaskRow = ({
         className={
           pinned
             ? 'text-accent'
-            : 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100'
+            : '[@media(hover:hover)]:not-group-hover/row:not-group-focus-within/row:hidden'
         }
       >
         <PinIcon className="size-3!" />

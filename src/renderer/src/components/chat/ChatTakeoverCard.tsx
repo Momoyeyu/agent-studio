@@ -217,13 +217,13 @@ export const ChatTakeoverCard = ({
   if (collapsed) {
     return (
       <div
-        className={`${CHAT_COLUMN_CLASS} mb-2 flex items-center justify-between gap-2 rounded-full border border-warning/50 bg-panel px-3.5 py-1.5 text-[12.5px]`}
+        className={`${CHAT_COLUMN_CLASS} mb-2 flex flex-wrap items-center justify-between gap-2 rounded-as-md border border-warning/50 bg-panel px-3.5 py-1.5 text-[12.5px]`}
       >
         <span className="flex min-w-0 items-center gap-2 truncate text-warning">
           <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{interaction.label || 'Agent 正在等待确认'}</span>
         </span>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <Button size="sm" variant="ghost" onClick={() => setDismissedId(null)}>
             展开处理
           </Button>
@@ -239,12 +239,12 @@ export const ChatTakeoverCard = ({
     <div
       className={`${CHAT_COLUMN_CLASS} mb-2 overflow-hidden rounded-[var(--as-radius-md)] border border-warning/60 bg-panel shadow-popover`}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/30 bg-warning/10 px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2 text-[12.5px] font-medium text-warning">
           <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
           <span className="truncate">{interaction.label || 'Agent 正在等待你的按键确认'}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
           <Button size="sm" variant="secondary" onClick={onOpenTerminal}>
             <ExternalLink />
             在完整终端中处理

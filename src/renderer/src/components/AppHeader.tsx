@@ -166,7 +166,7 @@ const HeaderStage = ({
   return (
     <div
       ref={setContainer}
-      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-2 bg-app pr-2 pl-2"
+      className="@container flex h-full min-w-0 flex-1 items-center justify-between gap-2 bg-app px-2"
       style={rightInsetStyle}
     >
       {node ? (
@@ -185,7 +185,9 @@ const HeaderStage = ({
                 size={20}
               />
             </span>
-            <span className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>{node.name}</span>
+            <span title={node.name} className={HEADER_NODE_CLUSTER_CLASSES.nodeName}>
+              {node.name}
+            </span>
             <div className={HEADER_NODE_CLUSTER_CLASSES.badges}>
               <NodeConfigBadges
                 node={node}
@@ -201,7 +203,10 @@ const HeaderStage = ({
               className={HEADER_NODE_CLUSTER_CLASSES.fixedItem}
             />
           </div>
-          <div data-tauri-drag-region="false" className="flex shrink-0 items-center gap-1.5">
+          <div
+            data-tauri-drag-region="false"
+            className="flex shrink-0 items-center gap-1.5 @max-[440px]:gap-0"
+          >
             <NodeViewSwitcher node={node} />
             <NodeActions
               node={node}
@@ -224,7 +229,10 @@ const HeaderStage = ({
             </span>
           </div>
           {reportsToggle && (
-            <div data-tauri-drag-region="false" className="flex shrink-0 items-center gap-1.5">
+            <div
+              data-tauri-drag-region="false"
+              className="flex shrink-0 items-center gap-1.5 @max-[440px]:gap-0"
+            >
               {reportsToggle}
             </div>
           )}

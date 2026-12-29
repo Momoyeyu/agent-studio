@@ -45,7 +45,7 @@ export const ComposerToolbar = ({
   }
 
   return (
-    <div className="flex items-center justify-between gap-2 px-3 pb-2">
+    <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 @[280px]/composer:gap-2 @[280px]/composer:px-3">
       <div className="flex items-center gap-2">
         <IconButton
           size="sm"
@@ -56,7 +56,7 @@ export const ComposerToolbar = ({
         >
           <ImagePlus />
         </IconButton>
-        <span className="flex h-1.5 w-1.5 shrink-0 items-center justify-center">
+        <span className="flex h-1.5 w-1.5 shrink-0 items-center justify-center @max-[260px]/composer:hidden">
           {action.showRunningDot ? (
             <span
               role="status"
@@ -69,7 +69,7 @@ export const ComposerToolbar = ({
           )}
         </span>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 @[280px]/composer:gap-2">
         <ComposerVoiceAction nodeId={nodeId} disabled={disabled} composerRef={composerRef} />
         {action.sendNow.visible ? (
           <IconButton

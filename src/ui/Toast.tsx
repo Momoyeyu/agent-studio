@@ -91,7 +91,7 @@ const ToastMessage = ({ item, dismiss }: { item: ToastRecord; dismiss: ToastApi[
       </div>
       <IconButton
         size="sm"
-        aria-label="Dismiss notification"
+        aria-label="关闭通知"
         onClick={() => dismiss(item.id)}
         className="-mt-1 -mr-2 h-7 w-7"
       >
@@ -135,7 +135,7 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed right-5 bottom-5 z-[150] flex w-[340px] max-w-[calc(100vw-40px)] flex-col items-end gap-2.5"
+        className="pointer-events-none fixed inset-x-0 top-[60px] z-[150] mx-auto flex w-fit max-w-[calc(100vw-40px)] flex-col items-center gap-2.5"
       >
         {toasts.map((item) => (
           <ToastMessage key={item.id} item={item} dismiss={dismiss} />

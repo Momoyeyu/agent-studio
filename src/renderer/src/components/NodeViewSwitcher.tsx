@@ -34,14 +34,20 @@ export const NodeViewSwitcher = memo(function NodeViewSwitcher({ node }: { node:
       size="sm"
       variant="ghost"
       onClick={() => toggleDiffDrawer(node.id)}
-      className={cn('h-7 px-2 text-[12px]', open && 'bg-fill-2 text-ink')}
+      className={cn(
+        'h-8 px-2 text-[12px] @max-[440px]:w-8 @max-[440px]:px-0',
+        open && 'bg-fill-2 text-ink'
+      )}
+      aria-label="查看代码变更与批注"
       title="查看代码变更与批注"
     >
       <GitCompareArrows />
       <span className="@max-[720px]:hidden">变更</span>
-      {summary.files.length > 0 && <span>{summary.files.length}</span>}
+      {summary.files.length > 0 && (
+        <span className="@max-[440px]:hidden">{summary.files.length}</span>
+      )}
       {hasChanges && (
-        <span className="hidden font-mono text-[10.5px] lg:inline">
+        <span className="hidden font-mono text-[10.5px] @[700px]:inline">
           <span className="text-success">+{summary.total_added}</span>{' '}
           <span className="text-danger">-{summary.total_deleted}</span>
         </span>

@@ -58,15 +58,13 @@ export const WorkspaceAmbientLayer = ({
         />
       )}
       {introPreviewOpen && hasTask && !settings.settingsOpen && (
-        <div className="pointer-events-none fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto p-6">
-          <OnboardingCards
-            hasProject={hasProject}
-            onNewProject={onNewProject}
-            onNewTask={onNewTask}
-            onDismiss={dismissOnboarding}
-            className="pointer-events-auto bg-panel shadow-popover"
-          />
-        </div>
+        <OnboardingCards
+          asDialog
+          hasProject={hasProject}
+          onNewProject={onNewProject}
+          onNewTask={onNewTask}
+          onDismiss={dismissOnboarding}
+        />
       )}
     </>
   )

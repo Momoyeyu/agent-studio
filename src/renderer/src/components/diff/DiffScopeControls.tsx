@@ -15,7 +15,7 @@ export const DiffScopeControls = ({
 }) => {
   const filesLabel = files?.visible ? '收起文件列表' : '展开文件列表'
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2">
       {files && Boolean(summary?.files.length) && (
         <IconButton
           size="sm"

@@ -43,9 +43,9 @@ const FailedChatDrafts = ({
   drafts.map(({ id, draft, message }) => (
     <div
       key={id}
-      className="mb-2 flex items-center gap-2 rounded-as-sm border border-line bg-fill-1 p-2 text-[12px]"
+      className="mb-2 flex flex-wrap items-center gap-2 rounded-as-sm border border-line bg-fill-1 p-2 text-[12px]"
     >
-      <div className="min-w-0 flex-1 select-text">
+      <div className="min-w-[132px] flex-1 select-text">
         <div className="text-warning">{message}</div>
         <div className="truncate text-muted">
           {draft.text.trim() || draft.attachments.map((attachment) => attachment.name).join('、')}
@@ -157,7 +157,7 @@ export const ChatComposer = memo(function ChatComposer({
           event.preventDefault()
           toast.info('暂不支持拖入文件，可使用粘贴图片')
         }}
-        className="rounded-[var(--as-radius-lg)] border border-line bg-elevated transition-colors focus-within:border-line-strong"
+        className="@container/composer rounded-as-lg border border-line bg-elevated transition-colors focus-within:border-line-strong"
       >
         <ChatComposerAttachments
           attachments={attachments}

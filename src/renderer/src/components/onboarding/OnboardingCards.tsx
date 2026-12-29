@@ -1,6 +1,6 @@
 import { Compass, GitBranch, Plus, Terminal, X } from 'lucide-react'
 import type * as React from 'react'
-import { Button, cn, IconButton } from '@/ui'
+import { Button, IconButton, Modal } from '@/ui'
 import { ONBOARDING_ACTIONS, ONBOARDING_CARDS, type OnboardingCardCopy } from './onboarding-copy.ts'
 
 const CARD_ICONS: Record<OnboardingCardCopy['id'], React.ReactNode> = {
@@ -14,7 +14,7 @@ export interface OnboardingCardsProps {
   onNewProject: () => void
   onNewTask: () => void
   onDismiss: () => void
-  className?: string
+  asDialog?: boolean
 }
 
 export const OnboardingCards = ({
@@ -22,41 +22,18 @@ export const OnboardingCards = ({
   onNewProject,
   onNewTask,
   onDismiss,
-  className,
+  asDialog,
 }: OnboardingCardsProps) => {
   const handlePrimary = () => {
     onDismiss()
     onNewTask()
   }
 
-  return (
-    <section
-      data-testid="onboarding-cards"
-      aria-label="快速上手"
-      className={cn(
-        'relative w-full max-w-[1040px] rounded-[var(--as-radius-lg)] border border-line bg-panel/80 p-5 text-left shadow-sm sm:p-6',
-        className
-      )}
-    >
-      <div className="mb-4 flex items-start justify-between gap-3 pr-8 select-text">
-        <div>
-          <h2 className="text-[15px] font-semibold tracking-tight text-ink">
-            三步上手 Agent Studio
-          </h2>
-          <p className="mt-0.5 text-[12px] text-muted">定目标、看汇报、拍板，其余交给你的团队。</p>
-        </div>
-      </div>
-      <IconButton
-        size="sm"
-        tooltip={ONBOARDING_ACTIONS.dismiss}
-        aria-label={ONBOARDING_ACTIONS.dismiss}
-        onClick={onDismiss}
-        className="absolute top-4 right-4"
-      >
-        <X />
-      </IconButton>
-
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-3">
+  const title = '三步上手 Agent Studio'
+  const description = '定目标、看汇报、拍板，其余交给你的团队。'
+  const steps = (
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-3 @[620px]:grid-cols-3">
         {ONBOARDING_CARDS.map((card, index) => (
           <article
             key={card.id}
@@ -76,28 +53,68 @@ export const OnboardingCards = ({
           </article>
         ))}
       </div>
+    </div>
+  )
+  const actions = (
+    <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-end">
+      {!hasProject && (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            onDismiss()
+            onNewProject()
+          }}
+        >
+          新建项目
+        </Button>
+      )}
+      <Button variant="ghost" size="sm" onClick={onDismiss}>
+        {ONBOARDING_ACTIONS.secondary}
+      </Button>
+      <Button size="sm" onClick={handlePrimary}>
+        <Plus />
+        {ONBOARDING_ACTIONS.primary}
+      </Button>
+    </div>
+  )
 
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-3 sm:justify-end">
-        {!hasProject && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              onDismiss()
-              onNewProject()
-            }}
-          >
-            新建项目
-          </Button>
-        )}
-        <Button variant="ghost" size="sm" onClick={onDismiss}>
-          {ONBOARDING_ACTIONS.secondary}
-        </Button>
-        <Button size="sm" onClick={handlePrimary}>
-          <Plus />
-          {ONBOARDING_ACTIONS.primary}
-        </Button>
+  if (asDialog) {
+    return (
+      <Modal
+        open
+        onOpenChange={(open) => !open && onDismiss()}
+        title={title}
+        description={description}
+        width="max-w-[1000px]"
+        footer={actions}
+      >
+        {steps}
+      </Modal>
+    )
+  }
+
+  return (
+    <section
+      data-testid="onboarding-cards"
+      aria-label="快速上手"
+      className="relative w-full max-w-[1040px] shrink-0 rounded-as-lg border border-line bg-panel/80 p-5 text-left shadow-sm sm:p-6"
+    >
+      <div className="mb-4 pr-9 select-text">
+        <h2 className="text-[15px] font-semibold tracking-tight text-ink">{title}</h2>
+        <p className="mt-0.5 text-[12px] text-muted">{description}</p>
       </div>
+      <IconButton
+        size="sm"
+        tooltip={ONBOARDING_ACTIONS.dismiss}
+        aria-label={ONBOARDING_ACTIONS.dismiss}
+        onClick={onDismiss}
+        className="absolute top-4 right-4"
+      >
+        <X />
+      </IconButton>
+      {steps}
+      <div className="mt-5">{actions}</div>
     </section>
   )
 }

@@ -336,7 +336,7 @@ export const ChatView = ({
     <div
       ref={rootRef}
       data-chat-brand={brandFamily}
-      className="relative flex h-full min-h-0 flex-col bg-panel"
+      className="@container/chat relative flex h-full min-h-0 flex-col bg-panel"
     >
       <div className="relative min-h-0 flex-1">
         <section
