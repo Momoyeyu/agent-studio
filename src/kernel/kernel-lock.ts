@@ -87,7 +87,7 @@ const isStaleUnparseableLock = (lockPath: string): boolean => {
 export const acquireKernelLock = (dbPath: string): (() => void) => {
   if (dbPath === ':memory:') return () => {}
   const lockPath = kernelLockPath(dbPath)
-  mkdirSync(dirname(lockPath), { recursive: true })
+  mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 })
   const identity = currentProcessIdentity()
   const record: KernelLockRecord = {
     pid: process.pid,
