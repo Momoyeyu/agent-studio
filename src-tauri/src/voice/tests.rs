@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::capture::{lock_buffer, MAX_RECORDING_SAMPLES};
 use super::*;
 
+mod cleanup;
 mod contract;
 mod lifecycle;
 mod partial;

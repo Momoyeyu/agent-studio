@@ -220,14 +220,15 @@ fn punctuation_only_partials_are_dropped() {
         vec![
             ScriptedEngine::text("."),
             ScriptedEngine::text("。"),
-            ScriptedEngine::text("嗯。"),
+            ScriptedEngine::text("嗯，。"),
+            ScriptedEngine::text("好的。"),
         ],
         "final",
     );
     let (manager, events, _dir) = harness_with(Arc::clone(&capture), Arc::clone(&engine) as _);
     let started = manager.start().expect("start");
 
-    for expected_calls in 1..=3 {
+    for expected_calls in 1..=4 {
         capture.push_audio(8_000);
         assert!(
             wait_until(Duration::from_secs(3), || engine
@@ -237,10 +238,10 @@ fn punctuation_only_partials_are_dropped() {
             "partial decode #{expected_calls} did not run"
         );
     }
-    wait_for_partial(&manager, "嗯。");
+    wait_for_partial(&manager, "好的。");
     assert!(snapshot(&events)
         .iter()
-        .all(|event| event.partial_text != "." && event.partial_text != "。"));
+        .all(|event| !matches!(event.partial_text.as_str(), "." | "。" | "嗯，。")));
     manager.cancel(&started.session_id).expect("cleanup");
 }
 

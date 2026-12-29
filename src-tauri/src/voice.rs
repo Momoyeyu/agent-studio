@@ -1,4 +1,5 @@
 pub mod capture;
+mod cleanup;
 pub mod engine;
 mod partial;
 mod session;
@@ -169,11 +170,9 @@ impl VoiceManager {
             );
         }
         let decode_started = Instant::now();
-        let result = self
-            .engine
-            .transcribe(&model_config, &samples)
-            .map(drop_punctuation_only);
+        let result = self.engine.transcribe(&model_config, &samples);
         let elapsed_ms = millis(decode_started.elapsed());
+        let result = result.map(|text| cleanup::postprocess_asr_text(&text));
         self.finish_transcript(session_id, generation, result, duration_ms, elapsed_ms)
     }
 

@@ -204,8 +204,8 @@ fn punctuation_only_engine_output_is_dropped() {
         assert_eq!(text, "", "punctuation-only {raw:?} must be dropped");
     }
     let (text, _elapsed_ms) =
-        stop_through_manager(speech_like_buffer(), StubEngine::returning("嗯。"));
-    assert_eq!(text, "嗯。");
+        stop_through_manager(speech_like_buffer(), StubEngine::returning("好的。"));
+    assert_eq!(text, "好的。");
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
