@@ -117,53 +117,55 @@ export const ChatComposerEditor = ({
   }, [composerRef, handle])
 
   return (
-    <div className="relative">
-      {isEmpty && (
-        <div
-          aria-hidden="true"
-          className={cn(
-            'pointer-events-none absolute inset-0 select-none overflow-hidden text-faint',
-            COMPOSER_TEXT_METRICS_CLASS
-          )}
-        >
-          {placeholder}
-        </div>
-      )}
-      {/* biome-ignore lint/a11y/useSemanticElements: contentEditable host is required for atomic inline chips */}
-      <div
-        ref={hostRef}
-        contentEditable={editable}
-        suppressContentEditableWarning
-        role="textbox"
-        tabIndex={0}
-        aria-multiline="true"
-        aria-label={placeholder}
-        aria-disabled={disabled || undefined}
-        aria-readonly={readOnly || undefined}
-        aria-controls={picker.open ? mentionPopupId : undefined}
-        aria-activedescendant={
-          picker.open && picker.items.length > 0
-            ? getMentionOptionId(mentionPopupId, picker.activeIndex)
-            : undefined
-        }
-        data-composer-host=""
-        data-testid="chat-composer-input"
-        spellCheck={false}
-        style={height ? { height: `${height}px` } : undefined}
-        {...hostHandlers}
-        className={cn(
-          'as-scroll relative block min-h-[44px] w-full overflow-y-auto text-ink caret-ink outline-none select-text',
-          !editable && 'cursor-not-allowed opacity-60',
-          COMPOSER_TEXT_METRICS_CLASS,
-          nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS
+    <>
+      <div className="relative">
+        {isEmpty && (
+          <div
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute inset-0 select-none overflow-hidden text-faint',
+              COMPOSER_TEXT_METRICS_CLASS
+            )}
+          >
+            {placeholder}
+          </div>
         )}
-      />
-      <div ref={iconTemplatesRef} hidden aria-hidden="true">
-        {REFERENCE_KINDS.map((kind) => (
-          <span key={kind} data-icon-template={kind}>
-            <ReferenceIcon kind={kind} size={12.5} />
-          </span>
-        ))}
+        {/* biome-ignore lint/a11y/useSemanticElements: contentEditable host is required for atomic inline chips */}
+        <div
+          ref={hostRef}
+          contentEditable={editable}
+          suppressContentEditableWarning
+          role="textbox"
+          tabIndex={0}
+          aria-multiline="true"
+          aria-label={placeholder}
+          aria-disabled={disabled || undefined}
+          aria-readonly={readOnly || undefined}
+          aria-controls={picker.open ? mentionPopupId : undefined}
+          aria-activedescendant={
+            picker.open && picker.items.length > 0
+              ? getMentionOptionId(mentionPopupId, picker.activeIndex)
+              : undefined
+          }
+          data-composer-host=""
+          data-testid="chat-composer-input"
+          spellCheck={false}
+          style={height ? { height: `${height}px` } : undefined}
+          {...hostHandlers}
+          className={cn(
+            'as-scroll relative block min-h-[44px] w-full overflow-y-auto text-ink caret-ink outline-none select-text',
+            !editable && 'cursor-not-allowed opacity-60',
+            COMPOSER_TEXT_METRICS_CLASS,
+            nativeFieldSizing && COMPOSER_FIELD_SIZING_CLASS
+          )}
+        />
+        <div ref={iconTemplatesRef} hidden aria-hidden="true">
+          {REFERENCE_KINDS.map((kind) => (
+            <span key={kind} data-icon-template={kind}>
+              <ReferenceIcon kind={kind} size={12.5} />
+            </span>
+          ))}
+        </div>
       </div>
       {picker.open && (
         <ChatMentionPopup
@@ -176,6 +178,6 @@ export const ChatComposerEditor = ({
         />
       )}
       {hovered && <ChipHoverPreview hovered={hovered} attachments={attachments} />}
-    </div>
+    </>
   )
 }

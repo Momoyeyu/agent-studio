@@ -87,7 +87,7 @@ export const StarCard = ({
   <aside
     data-testid="star-card"
     aria-label="支持 Agent Studio"
-    className="motion-safe:animate-toast-in fixed right-5 bottom-5 z-[140] w-[340px] max-w-[calc(100vw-40px)] rounded-[var(--as-radius-md)] border border-line bg-elevated p-4 text-ink shadow-popover"
+    className="motion-safe:animate-toast-in pointer-events-auto relative w-[340px] shrink-0 max-w-[calc(100vw-40px)] rounded-[var(--as-radius-md)] border border-line bg-elevated p-4 text-ink shadow-popover"
   >
     <IconButton
       size="sm"

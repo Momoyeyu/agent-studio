@@ -1,4 +1,4 @@
-import type { ToastApi } from '@/ui'
+import { type ToastApi, ToastCompanion } from '@/ui'
 import { useDecisionNotifications } from '../hooks/useDecisionNotifications.ts'
 import type { StudioStore } from '../store.ts'
 import { useUiSettings } from '../ui-settings-store.ts'
@@ -43,20 +43,22 @@ export const WorkspaceAmbientLayer = ({
 
   return (
     <>
-      {decisionNotifications.draftNotice && (
-        <DraftRestoredToast
-          notice={decisionNotifications.draftNotice}
-          onOpen={decisionNotifications.openDraftNotice}
-          onDismiss={decisionNotifications.dismissDraftNotice}
-        />
-      )}
-      {starCard.visible && (
-        <StarCard
-          thanked={starCard.thanked}
-          onStar={starCard.starOnGitHub}
-          onDismiss={starCard.dismiss}
-        />
-      )}
+      <ToastCompanion>
+        {decisionNotifications.draftNotice && (
+          <DraftRestoredToast
+            notice={decisionNotifications.draftNotice}
+            onOpen={decisionNotifications.openDraftNotice}
+            onDismiss={decisionNotifications.dismissDraftNotice}
+          />
+        )}
+        {starCard.visible && (
+          <StarCard
+            thanked={starCard.thanked}
+            onStar={starCard.starOnGitHub}
+            onDismiss={starCard.dismiss}
+          />
+        )}
+      </ToastCompanion>
       {introPreviewOpen && hasTask && !settings.settingsOpen && (
         <OnboardingCards
           asDialog

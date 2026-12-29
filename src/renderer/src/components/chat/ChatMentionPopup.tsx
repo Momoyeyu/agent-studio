@@ -138,7 +138,7 @@ export const ChatMentionPopup = ({
       role="listbox"
       aria-label="引用节点、文件夹、文件或图片"
       data-testid="chat-mention-popup"
-      className="as-scroll absolute bottom-full left-3 z-30 mb-1.5 max-h-72 w-[380px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-as-md border border-line bg-elevated p-1 shadow-popover"
+      className="as-scroll absolute bottom-full left-3 z-30 mb-1.5 max-h-[min(288px,36vh)] w-[380px] max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-as-md border border-line bg-elevated p-1 shadow-popover"
     >
       {sections.map((section) => (
         // biome-ignore lint/a11y/useSemanticElements: ARIA option group; <fieldset> is invalid inside role="listbox"

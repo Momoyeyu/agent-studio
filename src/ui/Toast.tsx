@@ -1,6 +1,7 @@
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import type * as React from 'react'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from './Button.tsx'
 import { cn } from './cn.ts'
 import { IconButton } from './IconButton.tsx'
@@ -28,6 +29,15 @@ interface ToastRecord extends ToastOptions {
 
 const ToastContext = createContext<ToastApi | null>(null)
 
+// Transient workspace cards share the same stack as notifications instead
+// of competing for the composer corner. Their own owners handle dismissal.
+const NoticeOutlet = createContext<HTMLDivElement | null>(null)
+
+export const ToastCompanion = ({ children }: { children: React.ReactNode }) => {
+  const host = useContext(NoticeOutlet)
+  return host ? createPortal(children, host) : null
+}
+
 const variantIcon: Record<ToastVariant, React.ReactNode> = {
   info: <Info size={16} strokeWidth={1.75} className="text-accent" />,
   success: <CheckCircle2 size={16} strokeWidth={1.75} className="text-success" />,
@@ -50,7 +60,7 @@ const ToastMessage = ({ item, dismiss }: { item: ToastRecord; dismiss: ToastApi[
     <div
       role={item.variant === 'error' ? 'alert' : 'status'}
       className={cn(
-        'pointer-events-auto flex min-w-[280px] max-w-[400px] items-start gap-3 rounded-[var(--as-radius-md)] border border-line bg-elevated px-4 py-3 text-ink shadow-popover',
+        'pointer-events-auto flex min-w-[280px] shrink-0 max-w-[400px] items-start gap-3 rounded-[var(--as-radius-md)] border border-line bg-elevated px-4 py-3 text-ink shadow-popover',
         'motion-safe:animate-toast-in'
       )}
       onPointerEnter={() => setHovered(true)}
@@ -102,6 +112,7 @@ const ToastMessage = ({ item, dismiss }: { item: ToastRecord; dismiss: ToastApi[
 }
 
 export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
+  const [host, setHost] = useState<HTMLDivElement | null>(null)
   const [toasts, setToasts] = useState<ToastRecord[]>([])
   const counterRef = useRef(0)
 
@@ -132,14 +143,15 @@ export const ToastProvider = ({ children }: { children: React.ReactNode }) => {
 
   return (
     <ToastContext.Provider value={api}>
-      {children}
+      <NoticeOutlet.Provider value={host}>{children}</NoticeOutlet.Provider>
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 top-[60px] z-[150] mx-auto flex w-fit max-w-[calc(100vw-40px)] flex-col items-center gap-2.5"
+        className="pointer-events-none fixed top-14 right-4 z-[150] flex max-h-[calc(100vh-140px)] w-fit max-w-[calc(100vw-32px)] flex-col items-end gap-2.5 overflow-y-auto overscroll-contain p-2 empty:hidden"
       >
         {toasts.map((item) => (
           <ToastMessage key={item.id} item={item} dismiss={dismiss} />
         ))}
+        <div ref={setHost} className="contents" />
       </div>
     </ToastContext.Provider>
   )

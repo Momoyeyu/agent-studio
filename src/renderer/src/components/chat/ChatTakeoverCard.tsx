@@ -288,7 +288,7 @@ export const ChatTakeoverCard = ({
           ref={scrollRef}
           className={cn(
             'as-scroll overflow-auto bg-terminal px-2 py-1.5',
-            tall ? 'h-[340px]' : 'h-[180px]'
+            tall ? 'h-[min(340px,45vh)] @max-[340px]/chat:max-h-[36vh]' : 'h-[min(180px,30vh)]'
           )}
         >
           <div ref={hostRef} data-chat-takeover="" className="w-fit min-w-full" />

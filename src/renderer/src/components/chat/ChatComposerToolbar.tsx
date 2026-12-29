@@ -45,7 +45,7 @@ export const ComposerToolbar = ({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-1.5 px-2 pb-2 @[280px]/composer:gap-2 @[280px]/composer:px-3">
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 px-2 pb-2 @[280px]/composer:gap-2 @[280px]/composer:px-3">
       <div className="flex items-center gap-2">
         <IconButton
           size="sm"
@@ -69,8 +69,8 @@ export const ComposerToolbar = ({
           )}
         </span>
       </div>
-      <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 @[280px]/composer:gap-2">
-        <ComposerVoiceAction nodeId={nodeId} disabled={disabled} composerRef={composerRef} />
+      <ComposerVoiceAction nodeId={nodeId} disabled={disabled} composerRef={composerRef} />
+      <div className="col-start-3 flex items-center gap-1 @[280px]/composer:gap-2">
         {action.sendNow.visible ? (
           <IconButton
             size="sm"

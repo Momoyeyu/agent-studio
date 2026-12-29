@@ -240,7 +240,7 @@ export const DraftRestoredToast = ({
   <div
     role="status"
     data-testid="draft-restored-toast"
-    className="motion-safe:animate-toast-in pointer-events-none fixed bottom-5 left-1/2 z-[145] flex max-w-[calc(100vw-40px)] -translate-x-1/2 items-center gap-1 rounded-[var(--as-radius-md)] border border-line bg-elevated py-1.5 pr-1.5 pl-3 text-ink shadow-popover"
+    className="motion-safe:animate-toast-in pointer-events-auto flex max-w-[min(400px,calc(100vw-48px))] shrink-0 items-center gap-1 rounded-[var(--as-radius-md)] border border-line bg-elevated py-1.5 pr-1.5 pl-3 text-ink shadow-popover"
   >
     <Undo2 size={14} strokeWidth={1.8} className="shrink-0 text-accent" />
     <button

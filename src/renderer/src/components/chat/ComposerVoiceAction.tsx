@@ -20,7 +20,7 @@ const RecordingPill = ({ elapsedMs, level }: { elapsedMs: number; level: number 
       data-testid="composer-voice-timer"
       role="status"
       aria-label="正在录音"
-      className="flex h-6 items-center gap-1.5 rounded-full bg-danger-soft px-1.5 text-[12px] @[280px]/composer:px-2 font-medium tabular-nums text-danger"
+      className="flex h-6 items-center gap-1.5 rounded-full @max-[265px]/composer:mr-auto bg-danger-soft px-1.5 text-[12px] @[280px]/composer:px-2 font-medium tabular-nums text-danger"
     >
       <span
         aria-hidden="true"
@@ -55,7 +55,12 @@ export const ComposerVoiceAction = memo(function ComposerVoiceAction({
   const tooltip = VOICE_TOOLTIP[phase]
 
   return (
-    <div className="flex items-center gap-1 @[280px]/composer:gap-1.5">
+    <div
+      className={cn(
+        'flex min-w-0 items-center justify-end gap-1 @[280px]/composer:gap-1.5',
+        isRecording && '@max-[265px]/composer:col-span-full @max-[265px]/composer:row-start-1'
+      )}
+    >
       {isRecording ? (
         <>
           <RecordingPill elapsedMs={elapsedMs} level={level} />
