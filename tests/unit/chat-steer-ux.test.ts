@@ -111,6 +111,8 @@ const makeDeps = (overrides: Partial<RichComposerHandlerDeps> = {}): RichCompose
     canSendNow: true,
     hasVoicePartial: () => false,
     composingRef: { current: false },
+    composingEnterSeenRef: { current: false },
+    confirmEnterPendingRef: { current: false },
     lastCompositionEndAtRef: { current: null },
     pickerOpen: false,
     items: [{ kind: 'file', target: { kind: 'file', path: 'a.ts' }, path: 'a.ts', indices: [] }],

@@ -260,6 +260,8 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
   const { hostRef, disabled, readOnly, nativeFieldSizing, canSend, onPasteImage, onSend } = options
   const editable = !disabled && !readOnly
   const composingRef = useRef(false)
+  const composingEnterSeenRef = useRef(false)
+  const confirmEnterPendingRef = useRef(false)
   const lastCompositionEndAtRef = useRef<number | null>(null)
   const [triggerQuery, setTriggerQuery] = useState<string | null>(null)
   const [hovered, setHovered] = useState<HoveredChip | null>(null)
@@ -327,6 +329,8 @@ export const useRichComposer = (options: UseRichComposerOptions) => {
     canSendNow: options.canSendNow,
     hasVoicePartial: voice.isPartialVisible,
     composingRef,
+    composingEnterSeenRef,
+    confirmEnterPendingRef,
     lastCompositionEndAtRef,
     pickerOpen: picker.open,
     items: picker.items,
