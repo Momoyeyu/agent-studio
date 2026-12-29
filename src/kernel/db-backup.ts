@@ -8,6 +8,7 @@ import {
   type ReleaseChannel,
   resolveReleaseChannel,
 } from '../shared/release-channel.ts'
+import { chmodBestEffortSync } from './file-permissions.ts'
 import { writeFileAtomicSync } from './paths.ts'
 
 export const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000
@@ -179,8 +180,25 @@ export const readRecordForBackup = (backupsDir: string, file: string): BackupRec
 
 export const writeBackupRecord = (backupsDir: string, record: BackupRecord): void => {
   const body = `${JSON.stringify(record, null, 2)}\n`
-  writeFileAtomicSync(backupRecordPath(backupsDir, record.file), body)
-  writeFileAtomicSync(join(backupsDir, LAST_BACKUP_FILE), body)
+  writeFileAtomicSync(backupRecordPath(backupsDir, record.file), body, false, 0o600)
+  writeFileAtomicSync(join(backupsDir, LAST_BACKUP_FILE), body, false, 0o600)
+}
+
+/** Tightens backups/ to 0700 and every plain `.db` / `.json` inside it to 0600 (symlinks skipped). */
+export const tightenBackupDirPermissions = (backupsDir: string): void => {
+  if (process.platform === 'win32') return
+  let names: string[]
+  try {
+    names = readdirSync(backupsDir)
+  } catch {
+    return
+  }
+  chmodBestEffortSync(backupsDir, 0o700)
+  for (const name of names) {
+    if (!name.endsWith('.db') && !name.endsWith('.json')) continue
+    const target = resolveSafeBackupFile(backupsDir, name)
+    if (target) chmodBestEffortSync(target, 0o600)
+  }
 }
 
 const compareNewestFirst = (a: string, b: string): number => {

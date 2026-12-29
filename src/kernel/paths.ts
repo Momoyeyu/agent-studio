@@ -162,7 +162,8 @@ export const isFileUpToDate = (
 export const writeFileAtomicSync = (
   targetPath: string,
   content: Buffer | string,
-  executable = false
+  executable = false,
+  mode?: number
 ): void => {
   const dir = dirname(targetPath)
   mkdirSync(dir, { recursive: true })
@@ -173,7 +174,10 @@ export const writeFileAtomicSync = (
   )
   try {
     writeFileSync(tmpPath, content)
-    if (executable && process.platform !== 'win32') chmodSync(tmpPath, 0o755)
+    if (process.platform !== 'win32') {
+      if (executable) chmodSync(tmpPath, 0o755)
+      else if (mode !== undefined) chmodSync(tmpPath, mode)
+    }
     renameWithRetrySync(tmpPath, targetPath)
   } finally {
     try {

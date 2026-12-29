@@ -49,6 +49,7 @@ import {
 } from './db-session-guard.ts'
 import { ensureNodeSessionSegment } from './db-session-segments.ts'
 import { setTaskArchived, setTaskPinned } from './db-task-state.ts'
+import { chmodBestEffortSync, tightenStudioHomeDir } from './file-permissions.ts'
 import { resolveTaskStorageDir } from './paths.ts'
 import { reparentNodeInForest } from './topology-roles.ts'
 
@@ -64,13 +65,23 @@ export class StudioDb {
 
   constructor(path: string, options: { resetActiveStatuses?: boolean } = {}) {
     this.isMemory = path === ':memory:'
-    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true })
+    if (path !== ':memory:') {
+      // `mode` applies only to directories created here; caller-supplied existing dirs stay as-is.
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+      tightenStudioHomeDir(dirname(path))
+    }
     this.db = new DatabaseSync(path)
+    // Tighten the main file before WAL mode so SQLite derives 0600 for any -wal/-shm it creates.
+    if (path !== ':memory:') chmodBestEffortSync(path, 0o600)
     this.db.exec('PRAGMA journal_mode = WAL;')
     // WAL + NORMAL stays crash-consistent and survives process kill; only OS power loss may roll back the last few ms of workspace metadata.
     this.db.exec('PRAGMA synchronous = NORMAL;')
     this.db.exec('PRAGMA foreign_keys = ON;')
     initializeDatabase(this.db, (run) => this.transaction(run))
+    // Sidecars left behind by a pre-hardening 0644 run self-heal on open.
+    if (path !== ':memory:') {
+      for (const suffix of ['-wal', '-shm']) chmodBestEffortSync(`${path}${suffix}`, 0o600)
+    }
     if (options.resetActiveStatuses) {
       this.captureCrashRecoverySnapshot()
       this.resetActiveStatuses()
